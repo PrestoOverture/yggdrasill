@@ -426,3 +426,31 @@ describe("WS run list folding", () => {
     expect(deriveProjectRuns(state, "proj-1")[0]?.status).toBe("cancelled");
   });
 });
+
+describe("WS board signal folding", () => {
+  test("records projectId, rev, and monotonically increments tick even when rev repeats", () => {
+    expect(initialWorkspace.boardSignal).toBeNull();
+
+    let state = reduceWorkspace(initialWorkspace, {
+      type: "board",
+      projectId: "proj-1",
+      rev: 4,
+    });
+    expect(state.boardSignal).toEqual({ projectId: "proj-1", rev: 4, tick: 1 });
+
+    // A test-run or seen update may broadcast the same board rev — tick must still advance
+    state = reduceWorkspace(state, {
+      type: "board",
+      projectId: "proj-1",
+      rev: 4,
+    });
+    expect(state.boardSignal).toEqual({ projectId: "proj-1", rev: 4, tick: 2 });
+
+    state = reduceWorkspace(state, {
+      type: "board",
+      projectId: "proj-2",
+      rev: 1,
+    });
+    expect(state.boardSignal).toEqual({ projectId: "proj-2", rev: 1, tick: 3 });
+  });
+});

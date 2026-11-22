@@ -1,5 +1,12 @@
 import type { AgentEvent, Project, Run, ServerMessage, SessionInfo } from "@ygg/protocol";
+import type { BoardWsMessage } from "./board.js";
 import { foldSessionEvent } from "./events.js";
+
+export type BoardSignal = {
+  projectId: string;
+  rev: number;
+  tick: number;
+};
 
 export type WorkspaceState = {
   projects: readonly Project[];
@@ -8,10 +15,12 @@ export type WorkspaceState = {
   timelines: ReadonlyMap<string, readonly AgentEvent[]>;
   approvalSeqs: ReadonlyMap<string, number>;
   lastSeq: number;
+  boardSignal: BoardSignal | null;
 };
 
 export type WorkspaceAction =
   | ServerMessage
+  | BoardWsMessage
   | { type: "project_added"; project: Project }
   | { type: "projects_loaded"; projects: readonly Project[] }
   | { type: "sessions_loaded"; sessions: readonly SessionInfo[] }
@@ -24,6 +33,7 @@ export const initialWorkspace: WorkspaceState = {
   timelines: new Map(),
   approvalSeqs: new Map(),
   lastSeq: 0,
+  boardSignal: null,
 };
 
 function upsertById<T extends { id: string }>(items: readonly T[], next: T): readonly T[] {
@@ -69,5 +79,14 @@ export function reduceWorkspace(state: WorkspaceState, message: WorkspaceAction)
       return { ...state, runs: message.runs };
     case "run":
       return { ...state, runs: upsertById(state.runs, message.run) };
+    case "board":
+      return {
+        ...state,
+        boardSignal: {
+          projectId: message.projectId,
+          rev: message.rev,
+          tick: (state.boardSignal?.tick ?? 0) + 1,
+        },
+      };
   }
 }

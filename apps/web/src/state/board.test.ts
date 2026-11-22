@@ -1,23 +1,43 @@
 import { describe, expect, test } from "bun:test";
-import type { BoardView, FeatureView, SampleView } from "@ygg/protocol";
+import type { BoardView, FeatureView, Profile, SampleView } from "@ygg/protocol";
 import {
+  BOARD_CONFLICT_NOTICE,
   BOARD_LAYER_LEGEND,
+  BOARD_REFETCH_DEBOUNCE_MS,
   BOARD_STATUS_LEGEND,
+  applyOptimisticFeatureMove,
   buildAskAgentPrompt,
+  classifyBoardAttention,
+  createDebouncedBoardRefetcher,
+  decideBoardRefetch,
+  deriveActivePulseInfo,
   deriveBoardBreadcrumbs,
   deriveBoardCounts,
   deriveBoardGrid,
   deriveBoardSelection,
+  deriveBoardZoomDirection,
+  deriveConfirmAllTargets,
+  deriveDraftEligibleProfiles,
+  deriveDragDropExpansionSlots,
   deriveSampleCounts,
+  deriveUnconfirmedFeatureIds,
   filterCommitsByPaths,
   filterCommitsForFeature,
+  findDraftSession,
   getLayerStyle,
   getSampleStatusStyle,
   initialBoardNav,
+  parseBoardViewPayload,
+  parseBoardWsMessage,
+  parseConflictBoardPayload,
   pathMatchesPrefix,
   reduceBoardNav,
   resolveAskAgentSessionId,
+  resolveOptimisticMove,
+  shouldRefetchBoardOnWsMessage,
+  type WebBoardView,
 } from "./board.js";
+import type { AgentCatalogEntry } from "./catalog.js";
 
 function makeSample(overrides: Partial<SampleView> = {}): SampleView {
   return {
@@ -417,5 +437,382 @@ describe("buildAskAgentPrompt & resolveAskAgentSessionId", () => {
     expect(resolveAskAgentSessionId(sessions, "s-closed")).toBe("s-idle");
     expect(resolveAskAgentSessionId(sessions, null)).toBe("s-idle");
     expect(resolveAskAgentSessionId([{ id: "s-closed", status: "closed" }], "s-closed")).toBeNull();
+  });
+});
+
+
+describe("draft-eligible profiles", () => {
+  test("offers only profiles whose backing agent is available and excludes unavailable or missing agents", () => {
+    const agents: AgentCatalogEntry[] = [
+      { id: "claude", name: "Claude Code", available: true },
+      { id: "codex", name: "Codex", available: false, reason: "npx not found" },
+      { id: "antigravity", name: "Antigravity (Gemini)", available: true },
+    ];
+    const profiles: Profile[] = [
+      { id: "default:claude", name: "Claude Code · default", agentId: "claude", env: [] },
+      { id: "default:codex", name: "Codex · default", agentId: "codex", env: [] },
+      { id: "custom:agy", name: "Antigravity · pro", agentId: "antigravity", model: "gemini-2.5-pro", env: [] },
+      { id: "orphan:kimi", name: "Kimi · custom", agentId: "kimi", env: [] },
+    ];
+
+    const eligible = deriveDraftEligibleProfiles(profiles, agents);
+    expect(eligible.map(choice => choice.profile.id)).toEqual([
+      "default:claude",
+      "custom:agy",
+    ]);
+    expect(eligible.every(choice => choice.available)).toBe(true);
+    expect(eligible.map(choice => choice.agentName)).toEqual([
+      "Claude Code",
+      "Antigravity (Gemini)",
+    ]);
+
+    // Empty agent registry yields no draft-eligible profiles
+    expect(deriveDraftEligibleProfiles(profiles, [])).toEqual([]);
+  });
+
+  test("finds tracked draft session first and falls back to newest active 'Draft board' session", () => {
+    const sessions = [
+      {
+        session: { id: "s-old", createdAt: "2026-11-22T09:00:00.000Z" },
+        title: "Draft board",
+        status: "running" as const,
+      },
+      {
+        session: { id: "s-new", createdAt: "2026-11-22T10:00:00.000Z" },
+        title: "Draft board",
+        status: "running" as const,
+      },
+      {
+        session: { id: "s-tracked", createdAt: "2026-11-22T08:00:00.000Z" },
+        title: "Draft board",
+        status: "idle" as const,
+      },
+    ];
+
+    expect(findDraftSession(sessions, "s-tracked")?.session.id).toBe("s-tracked");
+    expect(findDraftSession(sessions, null)?.session.id).toBe("s-new");
+    expect(
+      findDraftSession(
+        [{ session: { id: "s-chat", createdAt: "2026-11-22T10:00:00.000Z" }, title: "Fix bug", status: "running" as const }],
+        null,
+      ),
+    ).toBeNull();
+  });
+});
+
+describe("confirm-all draft targets", () => {
+  test("targets exactly the unconfirmed features and excludes confirmed ones", () => {
+    const board = makeBoard({
+      features: [
+        makeFeature({ id: "f-confirmed-1", confirmed: true }),
+        makeFeature({ id: "f-draft-1", confirmed: false }),
+        makeFeature({ id: "f-confirmed-2", confirmed: true }),
+        makeFeature({ id: "f-draft-2", confirmed: false }),
+      ],
+    });
+
+    expect(deriveConfirmAllTargets(board.features).map(f => f.id)).toEqual([
+      "f-draft-1",
+      "f-draft-2",
+    ]);
+    expect(deriveUnconfirmedFeatureIds(board)).toEqual(["f-draft-1", "f-draft-2"]);
+
+    const allConfirmed = makeBoard({
+      features: [
+        makeFeature({ id: "f1", confirmed: true }),
+        makeFeature({ id: "f2", confirmed: true }),
+      ],
+    });
+    expect(deriveUnconfirmedFeatureIds(allConfirmed)).toEqual([]);
+  });
+});
+
+describe("optimistic feature move / swap and 409 rollback", () => {
+  test("moving to an occupied slot swaps slots optimistically and rolls back on 409", () => {
+    const featA = makeFeature({ id: "f-a", title: "Auth", slot: { row: 0, col: 0 } });
+    const featB = makeFeature({ id: "f-b", title: "Sessions", slot: { row: 0, col: 1 } });
+    const featC = makeFeature({ id: "f-c", title: "Board", slot: { row: 1, col: 0 } });
+    const initialBoard: WebBoardView = makeBoard({
+      boardRev: 5,
+      features: [featA, featB, featC],
+    });
+
+    // Optimistic swap: move f-a onto f-b's occupied slot (0, 1)
+    const move = applyOptimisticFeatureMove(initialBoard, "f-a", { row: 0, col: 1 });
+    expect(move.moved).toBe(true);
+    expect(move.swappedWithFeatureId).toBe("f-b");
+    expect(move.board.features.find(f => f.id === "f-a")?.slot).toEqual({ row: 0, col: 1 });
+    expect(move.board.features.find(f => f.id === "f-b")?.slot).toEqual({ row: 0, col: 0 });
+    expect(move.board.features.find(f => f.id === "f-c")?.slot).toEqual({ row: 1, col: 0 });
+    // Previous board was not mutated
+    expect(initialBoard.features.find(f => f.id === "f-a")?.slot).toEqual({ row: 0, col: 0 });
+    expect(initialBoard.features.find(f => f.id === "f-b")?.slot).toEqual({ row: 0, col: 1 });
+
+    // On 409 with server's current BoardView: rolls back to server board and surfaces conflict notice
+    const serverBoard: WebBoardView = makeBoard({
+      boardRev: 6,
+      features: [featA, featB, featC],
+    });
+    const conflictWithServer = resolveOptimisticMove(move.previousBoard, move.board, {
+      status: "conflict",
+      board: serverBoard,
+    });
+    expect(conflictWithServer.rolledBack).toBe(true);
+    expect(conflictWithServer.notice).toBe(BOARD_CONFLICT_NOTICE);
+    expect(conflictWithServer.error).toBeNull();
+    expect(conflictWithServer.board).toBe(serverBoard);
+    expect(conflictWithServer.board.features.find(f => f.id === "f-a")?.slot).toEqual({ row: 0, col: 0 });
+    expect(conflictWithServer.board.features.find(f => f.id === "f-b")?.slot).toEqual({ row: 0, col: 1 });
+
+    // On 409 without a returned BoardView: falls back to previousBoard
+    const conflictWithoutServer = resolveOptimisticMove(move.previousBoard, move.board, {
+      status: "conflict",
+      board: null,
+    });
+    expect(conflictWithoutServer.rolledBack).toBe(true);
+    expect(conflictWithoutServer.board).toBe(initialBoard);
+    expect(conflictWithoutServer.notice).toBe(BOARD_CONFLICT_NOTICE);
+
+    // On network/server error: rolls back to previousBoard with error message
+    const failedMove = resolveOptimisticMove(move.previousBoard, move.board, {
+      status: "error",
+      message: "Network offline",
+    });
+    expect(failedMove.rolledBack).toBe(true);
+    expect(failedMove.board).toBe(initialBoard);
+    expect(failedMove.error).toBe("Network offline");
+  });
+
+  test("moving to an empty slot relocates without shifting others and ignores same-slot moves", () => {
+    const featA = makeFeature({ id: "f-a", slot: { row: 0, col: 0 } });
+    const featB = makeFeature({ id: "f-b", slot: { row: 0, col: 1 } });
+    const board: WebBoardView = makeBoard({ features: [featA, featB] });
+
+    const toEmpty = applyOptimisticFeatureMove(board, "f-a", { row: 1, col: 2 });
+    expect(toEmpty.moved).toBe(true);
+    expect(toEmpty.swappedWithFeatureId).toBeNull();
+    expect(toEmpty.board.features.find(f => f.id === "f-a")?.slot).toEqual({ row: 1, col: 2 });
+    expect(toEmpty.board.features.find(f => f.id === "f-b")?.slot).toEqual({ row: 0, col: 1 });
+
+    const sameSlot = applyOptimisticFeatureMove(board, "f-a", { row: 0, col: 0 });
+    expect(sameSlot.moved).toBe(false);
+
+    const grid = deriveBoardGrid(board.features);
+    expect(deriveDragDropExpansionSlots(grid)).toEqual([
+      { row: 1, col: 0 },
+      { row: 1, col: 1 },
+    ]);
+  });
+});
+
+describe("selection preservation across board refetch", () => {
+  test("preserves L1 and L2 selection when feature/sample still exists and falls back to L0 when removed", () => {
+    const sample1 = makeSample({ id: "s-1", text: "Validates token" });
+    const sample2 = makeSample({ id: "s-2", text: "Rejects missing token" });
+    const featAuth = makeFeature({ id: "f-auth", title: "Auth", samples: [sample1, sample2] });
+    const featBoard = makeFeature({ id: "f-board", title: "Board", slot: { row: 0, col: 1 } });
+
+    const refetchedWithFeature = makeBoard({
+      boardRev: 10,
+      features: [
+        { ...featAuth, title: "Auth (updated)", confirmed: true },
+        featBoard,
+      ],
+    });
+
+    // L1 preserved when feature still exists after refetch
+    const l1 = reduceBoardNav(initialBoardNav, { type: "select_feature", featureId: "f-auth" });
+    expect(reduceBoardNav(l1, { type: "reconcile", board: refetchedWithFeature })).toEqual({
+      level: "L1",
+      featureId: "f-auth",
+    });
+
+    // L2 preserved when both feature and sample still exist after refetch
+    const l2 = reduceBoardNav(l1, {
+      type: "select_sample",
+      featureId: "f-auth",
+      sampleId: "s-2",
+    });
+    expect(reduceBoardNav(l2, { type: "reconcile", board: refetchedWithFeature })).toEqual({
+      level: "L2",
+      featureId: "f-auth",
+      sampleId: "s-2",
+    });
+
+    // L1 falls back to L0 when selected feature is removed in refetch
+    const refetchedWithoutAuth = makeBoard({
+      boardRev: 11,
+      features: [featBoard],
+    });
+    expect(reduceBoardNav(l1, { type: "reconcile", board: refetchedWithoutAuth })).toEqual({
+      level: "L0",
+    });
+    expect(reduceBoardNav(l2, { type: "reconcile", board: refetchedWithoutAuth })).toEqual({
+      level: "L0",
+    });
+  });
+});
+
+describe("attention classification (board-vision principle 8)", () => {
+  test("marks changed, failed, and active features loud and others quiet only when something is loud", () => {
+    const calmFeatures = [
+      makeFeature({ id: "f1", status: "passed_unfalsified", changedSinceSeen: false, active: false }),
+      makeFeature({ id: "f2", status: "stale", changedSinceSeen: false, active: false }),
+      makeFeature({ id: "f3", status: "untested", changedSinceSeen: false, active: false }),
+    ];
+
+    // When nothing is changed, failed, or active, every card stays normal (none dimmed/quiet)
+    const calmAttention = classifyBoardAttention(calmFeatures);
+    expect(Object.fromEntries(calmAttention)).toEqual({
+      f1: "normal",
+      f2: "normal",
+      f3: "normal",
+    });
+
+    // When changed, failed, or active features exist, they are loud and stable ones become quiet
+    const mixedFeatures = [
+      makeFeature({ id: "f-stable", status: "passed_unfalsified", changedSinceSeen: false, active: false }),
+      makeFeature({ id: "f-stale-stable", status: "stale", changedSinceSeen: false, active: false }),
+      makeFeature({ id: "f-failed", status: "failed", changedSinceSeen: false, active: false }),
+      makeFeature({ id: "f-changed", status: "passed_unfalsified", changedSinceSeen: true, active: false }),
+      makeFeature({ id: "f-active", status: "untested", changedSinceSeen: false, active: true }),
+      makeFeature({ id: "f-changed-by-list", status: "passed_unfalsified", changedSinceSeen: false, active: false }),
+    ];
+
+    const mixedAttention = classifyBoardAttention(mixedFeatures, ["f-changed-by-list"]);
+    expect(Object.fromEntries(mixedAttention)).toEqual({
+      "f-stable": "quiet",
+      "f-stale-stable": "quiet",
+      "f-failed": "loud",
+      "f-changed": "loud",
+      "f-active": "loud",
+      "f-changed-by-list": "loud",
+    });
+  });
+});
+
+describe("WS board message parsing and debounced refetch decision", () => {
+  test("ignores board WS messages for other projects and schedules debounced refetch only for current project", () => {
+    const rawCurrent = { type: "board", projectId: "proj-1", rev: 7 };
+    const rawOther = { type: "board", projectId: "proj-2", rev: 12 };
+
+    const msgCurrent = parseBoardWsMessage(rawCurrent);
+    const msgOther = parseBoardWsMessage(rawOther);
+    expect(msgCurrent).toEqual({ type: "board", projectId: "proj-1", rev: 7 });
+    expect(msgOther).toEqual({ type: "board", projectId: "proj-2", rev: 12 });
+    expect(parseBoardWsMessage({ type: "run", projectId: "proj-1", rev: 1 })).toBeNull();
+    expect(parseBoardWsMessage({ type: "board", projectId: "", rev: 1 })).toBeNull();
+
+    // Another project does NOT trigger refetch
+    expect(shouldRefetchBoardOnWsMessage(msgOther!, "proj-1")).toBe(false);
+    expect(decideBoardRefetch(msgOther!, "proj-1")).toEqual({ action: "ignore" });
+    expect(decideBoardRefetch(msgCurrent!, null)).toEqual({ action: "ignore" });
+
+    // Current project schedules a ~300ms debounced refetch
+    expect(decideBoardRefetch(msgCurrent!, "proj-1")).toEqual({
+      action: "schedule",
+      projectId: "proj-1",
+      rev: 7,
+      delayMs: BOARD_REFETCH_DEBOUNCE_MS,
+    });
+
+    // Debouncer coalesces rapid messages for current project and ignores foreign projects
+    let nextHandle = 1;
+    const scheduled = new Map<number, { cb: () => void; ms: number }>();
+    const refetched: string[] = [];
+
+    const refetcher = createDebouncedBoardRefetcher<number>(
+      projectId => refetched.push(projectId),
+      300,
+      {
+        schedule: (cb, ms) => {
+          const handle = nextHandle++;
+          scheduled.set(handle, { cb, ms });
+          return handle;
+        },
+        cancel: handle => {
+          scheduled.delete(handle);
+        },
+      },
+    );
+
+    expect(refetcher.onWsMessage(msgOther!, "proj-1")).toBe(false);
+    expect(scheduled.size).toBe(0);
+
+    expect(refetcher.onWsMessage({ type: "board", projectId: "proj-1", rev: 7 }, "proj-1")).toBe(true);
+    expect(refetcher.onWsMessage({ type: "board", projectId: "proj-1", rev: 8 }, "proj-1")).toBe(true);
+    // Coalesced into a single pending timer
+    expect(scheduled.size).toBe(1);
+    const pending = [...scheduled.values()][0]!;
+    expect(pending.ms).toBe(300);
+
+    pending.cb();
+    expect(refetched).toEqual(["proj-1"]);
+  });
+});
+
+describe("defensive M3 payload parsing, construction pulse, and zoom direction", () => {
+  test("preserves optional activeBy on FeatureView and derives construction pulse labels", () => {
+    const rawBoard = {
+      ...makeBoard({
+        features: [
+          makeFeature({ id: "f-active", active: true }),
+          makeFeature({ id: "f-idle", active: false }),
+        ],
+      }),
+      features: [
+        {
+          ...makeFeature({ id: "f-active", active: true }),
+          activeBy: [
+            { sessionId: "sess-1", title: "Draft board" },
+            { sessionId: "sess-2", title: "Fix auth tests" },
+          ],
+        },
+        makeFeature({ id: "f-idle", active: false }),
+      ],
+    };
+
+    const parsed = parseBoardViewPayload(rawBoard);
+    expect(parsed).not.toBeNull();
+    expect(parsed!.features[0]?.activeBy).toEqual([
+      { sessionId: "sess-1", title: "Draft board" },
+      { sessionId: "sess-2", title: "Fix auth tests" },
+    ]);
+
+    // 409 conflict parser accepts both direct BoardView and { board } wrapper
+    expect(parseConflictBoardPayload(rawBoard)?.boardRev).toBe(3);
+    expect(parseConflictBoardPayload({ board: rawBoard })?.boardRev).toBe(3);
+
+    const singlePulse = deriveActivePulseInfo({
+      active: true,
+      activeBy: [{ sessionId: "sess-1", title: "Refactor auth" }],
+    });
+    expect(singlePulse).toEqual({
+      active: true,
+      sessions: [{ sessionId: "sess-1", title: "Refactor auth" }],
+      primarySession: { sessionId: "sess-1", title: "Refactor auth" },
+      label: "being changed by Refactor auth",
+    });
+
+    const multiPulse = deriveActivePulseInfo(parsed!.features[0]!);
+    expect(multiPulse?.label).toBe("being changed by Draft board (+1 more)");
+    expect(multiPulse?.primarySession?.sessionId).toBe("sess-1");
+
+    expect(deriveActivePulseInfo({ active: true })?.label).toBe("being changed");
+    expect(deriveActivePulseInfo({ active: false, activeBy: [{ sessionId: "s", title: "t" }] })).toBeNull();
+  });
+
+  test("derives zoom directions for L0 <-> L1 <-> L2 and lateral switches", () => {
+    const l0 = initialBoardNav;
+    const l1a = { level: "L1" as const, featureId: "f-a" };
+    const l1b = { level: "L1" as const, featureId: "f-b" };
+    const l2a = { level: "L2" as const, featureId: "f-a", sampleId: "s-1" };
+
+    expect(deriveBoardZoomDirection(l0, l1a)).toBe("in");
+    expect(deriveBoardZoomDirection(l1a, l2a)).toBe("in");
+    expect(deriveBoardZoomDirection(l2a, l1a)).toBe("out");
+    expect(deriveBoardZoomDirection(l1a, l0)).toBe("out");
+    expect(deriveBoardZoomDirection(l1a, l1b)).toBe("lateral");
+    expect(deriveBoardZoomDirection(l1a, l1a)).toBe("none");
   });
 });

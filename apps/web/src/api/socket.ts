@@ -1,4 +1,5 @@
 import { serverMessageSchema, type ServerMessage } from "@ygg/protocol";
+import { parseBoardWsMessage, type BoardWsMessage } from "../state/board.js";
 import {
   createHelloMessage,
   initialReconnectState,
@@ -11,6 +12,7 @@ import {
 import type { WebSessionInfo } from "../state/orchestration.js";
 
 export type { ConnectionStatus };
+export type WebServerMessage = ServerMessage | BoardWsMessage;
 
 function preserveSessionExtras(raw: unknown, parsed: ServerMessage): ServerMessage {
   if (typeof raw !== "object" || raw === null) return parsed;
@@ -49,7 +51,7 @@ function preserveSessionExtras(raw: unknown, parsed: ServerMessage): ServerMessa
 
 export function connectSocket(
   token: string,
-  onMessage: (message: ServerMessage) => void,
+  onMessage: (message: WebServerMessage) => void,
   onStatus: (status: ConnectionStatus, reconnect: ReconnectState) => void,
 ): () => void {
   const url = new URL("/ws", window.location.href);
@@ -75,6 +77,13 @@ export function connectSocket(
       } catch {
         return;
       }
+
+      const boardMsg = parseBoardWsMessage(json);
+      if (boardMsg) {
+        onMessage(boardMsg);
+        return;
+      }
+
       const result = serverMessageSchema.safeParse(json);
       if (!result.success) return;
 
