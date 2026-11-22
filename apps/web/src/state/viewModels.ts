@@ -324,7 +324,7 @@ export function deriveSessionViewModel(
     pendingApprovals,
     canPrompt: status === "idle" || status === "error",
     canCancel: status === "running" || status === "awaiting_approval",
-    canResume: status === "interrupted",
+    canResume: status === "interrupted" || status === "error",
     canClose: status !== "closed",
   };
 }

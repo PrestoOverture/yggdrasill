@@ -79,6 +79,7 @@ export function createSessionManager({
   mcp?: McpService;
 }): SessionManager {
   const live = new Map<string, LiveSession>();
+  const resumingForPrompt = new Set<string>();
 
   function get(id: string): SessionInfo {
     const session = store.getSession(id);
@@ -346,30 +347,67 @@ export function createSessionManager({
     return start(session, config, false, requireMcp);
   }
 
-  function beginPrompt(id: string, text: string): Promise<TurnResult> {
+  async function resume(id: string): Promise<SessionInfo> {
     const session = get(id);
+    if (session.status === "starting" || session.status === "closed" || live.get(id)?.turn) {
+      throw new ApiError(409, "Session cannot be resumed in its current state");
+    }
+    const existing = live.get(id);
+    if (existing && session.status === "idle") return session;
+
+    const config = launch(session.profileId);
+    if (config.agentId !== session.agentId) throw new ApiError(409, "Profile agent has changed");
+    transition(session, "starting", modelNote(config));
+    live.delete(id);
+    existing?.mcpAccess?.revoke();
+    try {
+      await existing?.connection.close();
+      const cwd = await checkedCwd(session.cwd);
+      if (get(id).status !== "starting") throw new ApiError(409, "Session was closed");
+      return start({ ...session, cwd }, config, true);
+    } catch (error) {
+      if (get(id).status === "starting") transition(get(id), "error", "Could not resume the agent session");
+      throw error;
+    }
+  }
+
+  async function beginPrompt(id: string, text: string) {
+    let session = get(id);
+    if (session.status !== "idle" || resumingForPrompt.has(id)) {
+      throw new ApiError(409, "Session is not ready for a prompt");
+    }
+    if (!text.trim()) throw new ApiError(400, "Prompt text is required");
+    if (!live.has(id)) {
+      // Reserve the first turn even after startup publishes idle.
+      resumingForPrompt.add(id);
+      try {
+        await resume(id);
+        session = get(id);
+      } finally {
+        resumingForPrompt.delete(id);
+      }
+    }
     const runtime = live.get(id);
     if (!runtime || !session.agentSessionId || session.status !== "idle") {
       throw new ApiError(409, "Session is not ready for a prompt");
     }
-    if (!text.trim()) throw new ApiError(400, "Prompt text is required");
     const { promise, resolve } = Promise.withResolvers<TurnResult>();
     const turn: Turn = { cancelled: false, approvals: new Map(), finalMessage: "", complete: resolve };
     runtime.turn = turn;
     emit(id, { kind: "user_message", text: runtime.connection.redact(text) });
     transition(session, "running");
     void runTurn(id, session.agentSessionId, runtime, turn, text);
-    return promise;
+    return { completion: promise };
   }
 
   return {
     create,
     createWithMcp: request => create(request, undefined, true),
     async prompt(id, text) {
-      void beginPrompt(id, text);
+      await beginPrompt(id, text);
     },
     async promptAndWait(id, text) {
-      return beginPrompt(id, text);
+      return (await beginPrompt(id, text)).completion;
     },
     async cancel(id) {
       const session = get(id);
@@ -419,29 +457,7 @@ export function createSessionManager({
       settleApproval(id, turn, pending, optionId);
       if (!turn.approvals.size) transition(session, "running");
     },
-    async resume(id) {
-      const session = get(id);
-      if (session.status === "starting" || session.status === "closed" || live.get(id)?.turn) {
-        throw new ApiError(409, "Session cannot be resumed in its current state");
-      }
-      const existing = live.get(id);
-      if (existing && session.status === "idle") return session;
-
-      const config = launch(session.profileId);
-      if (config.agentId !== session.agentId) throw new ApiError(409, "Profile agent has changed");
-      transition(session, "starting", modelNote(config));
-      live.delete(id);
-      existing?.mcpAccess?.revoke();
-      try {
-        await existing?.connection.close();
-        const cwd = await checkedCwd(session.cwd);
-        if (get(id).status !== "starting") throw new ApiError(409, "Session was closed");
-        return start({ ...session, cwd }, config, true);
-      } catch (error) {
-        if (get(id).status === "starting") transition(get(id), "error", "Could not resume the agent session");
-        throw error;
-      }
-    },
+    resume,
     async close(id) {
       const session = get(id);
       if (session.status === "closed") return;

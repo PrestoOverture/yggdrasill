@@ -8,16 +8,30 @@ import {
   type AgentDef, type AgentEvent, type ServerMessage, type SessionInfo,
 } from "@ygg/protocol";
 import { loadAgentRegistry } from "../src/agents/registry.js";
+import type { AgentServices } from "../src/http/agent-routes.js";
 import { createRequestHandler } from "../src/http/handler.js";
 import { createProfiles } from "../src/profiles/store.js";
 import { createSessionManager } from "../src/sessions/manager.js";
-import { openStore } from "../src/store/index.js";
+import { openStore, type Store } from "../src/store/index.js";
 import { createWebSocketHub } from "../src/ws/hub.js";
 
 const origin = "http://127.0.0.1:4317";
 const token = "test-token";
 const fixture = fileURLToPath(new URL("./fixtures/fake-acp-agent.ts", import.meta.url));
 const fakeAgent = { id: "fake", name: "Fake ACP", command: process.execPath, args: [fixture] };
+
+function createApi(store: Store, agents: AgentServices) {
+  const handle = createRequestHandler({ store, token, webRoot: "", agents });
+  return async function api(method: string, path: string, body?: unknown): Promise<Response> {
+    const response = await handle(new Request(`${origin}/api${path}`, {
+      method,
+      headers: { Authorization: `Bearer ${token}`, Origin: origin, "Content-Type": "application/json" },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    }), { origin, upgrade: () => false });
+    if (!response) throw new Error("Expected HTTP response");
+    return response;
+  };
+}
 
 async function harness(extraAgents: AgentDef[] = []) {
   const dir = await mkdtemp(join(tmpdir(), "ygg-agents-"));
@@ -31,18 +45,8 @@ async function harness(extraAgents: AgentDef[] = []) {
   const profiles = createProfiles(store, registry, dir);
   const hub = createWebSocketHub(store);
   const sessions = createSessionManager({ store, registry, profiles, hub });
-  const handle = createRequestHandler({ store, token, webRoot: "", agents: { registry, profiles, sessions } });
+  const api = createApi(store, { registry, profiles, sessions });
   const { project } = store.addProject(await realpath(dir));
-
-  async function api(method: string, path: string, body?: unknown): Promise<Response> {
-    const response = await handle(new Request(`${origin}/api${path}`, {
-      method,
-      headers: { Authorization: `Bearer ${token}`, Origin: origin, "Content-Type": "application/json" },
-      body: body === undefined ? undefined : JSON.stringify(body),
-    }), { origin, upgrade: () => false });
-    if (!response) throw new Error("Expected HTTP response");
-    return response;
-  }
 
   return {
     api, store, hub, sessions, project, dir,
@@ -381,6 +385,146 @@ test("resume loads ACP history when advertised and records when context cannot b
       );
       expect(messages).toEqual([agentId === "fake" ? "restored" : "fresh session"]);
     }
+  } finally {
+    await h.close();
+  }
+});
+
+test.each([
+  ["fake", "restored", undefined],
+  ["no-load", "fresh session", "context not restored"],
+])("prompting an idle session after restart automatically starts %s and runs the turn", async (agentId, reply, detail) => {
+  const h = await harness();
+  try {
+    const original = await h.createSession(`default:${agentId}`);
+    expect(original.status).toBe("idle");
+    await h.sessions.close(original.id);
+    // Keep the pre-shutdown status while disposing of the original process.
+    h.store.saveSession(original);
+    const afterSeq = h.store.replayEvents(0, original.id).at(-1)!.seq;
+    const registry = loadAgentRegistry(h.dir);
+    const profiles = createProfiles(h.store, registry, h.dir);
+    const hub = createWebSocketHub(h.store);
+    const sessions = createSessionManager({ store: h.store, registry, profiles, hub });
+    const api = createApi(h.store, { registry, profiles, sessions });
+    const path = `/sessions/${original.id}/prompt`;
+
+    try {
+      let concurrent: Promise<Response> | undefined;
+      hub.websocket.message({
+        send(raw) {
+          const message = JSON.parse(raw) as ServerMessage;
+          if (message.type !== "event" || message.envelope.sessionId !== original.id) return;
+          const { event } = message.envelope;
+          if (event.kind === "status" && event.status === "starting") {
+            concurrent ??= api("POST", path, { text: "competing prompt" });
+          }
+        },
+        close() {},
+      }, JSON.stringify({ type: "hello", afterSeq }));
+
+      expect((await api("POST", path, { text: "resume" })).status).toBe(202);
+      expect((await concurrent)?.status).toBe(409);
+      expect(await h.waitForEvent(original.id, "turn_end")).toEqual({ kind: "turn_end", stopReason: "end_turn" });
+      const events = h.store.replayEvents(afterSeq, original.id).map(({ event }) => event);
+      expect(events.filter(event => event.kind === "status")).toEqual([
+        { kind: "status", status: "starting" },
+        { kind: "status", status: "idle", ...(detail && { detail }) },
+        { kind: "status", status: "running" },
+        { kind: "status", status: "idle" },
+      ]);
+      expect(events.filter(event => event.kind === "user_message")).toEqual([{ kind: "user_message", text: "resume" }]);
+      expect(events).toContainEqual(expect.objectContaining({ kind: "agent_message", text: reply }));
+    } finally {
+      await sessions.close(original.id);
+    }
+  } finally {
+    await h.close();
+  }
+});
+
+test("prompt auto-resume applies the profile default before running a fresh ACP session", async () => {
+  const h = await harness([{ ...fakeAgent, id: "fresh-modes", args: [fixture, "--no-load", "--modes"] }]);
+  try {
+    const modeRequestFile = join(h.dir, "auto-resume-mode.json");
+    const profile = await h.api("POST", "/profiles", {
+      agentId: "fresh-modes", name: "Fresh modes",
+      env: [{ key: "FAKE_MODE_REQUEST_FILE", value: modeRequestFile, secret: false }],
+    });
+    expect(profile.status).toBe(201);
+    const { id: profileId } = publicProfileSchema.parse(await profile.json());
+    const original = await h.createSession(profileId);
+    expect(original.mode?.currentId).toBe("default");
+    expect((await h.api("PATCH", `/profiles/${profileId}`, { defaultMode: "plan" })).status).toBe(200);
+    await h.sessions.close(original.id);
+    h.store.saveSession(original);
+
+    const registry = loadAgentRegistry(h.dir);
+    const profiles = createProfiles(h.store, registry, h.dir);
+    const hub = createWebSocketHub(h.store);
+    const sessions = createSessionManager({ store: h.store, registry, profiles, hub });
+    const api = createApi(h.store, { registry, profiles, sessions });
+    const runningModes: (string | undefined)[] = [];
+    hub.websocket.message({
+      send(frame) {
+        const message = serverMessageSchema.parse(JSON.parse(frame));
+        if (message.type === "session" && message.session.status === "running") {
+          runningModes.push(message.session.mode?.currentId);
+        }
+      },
+      close() {},
+    }, JSON.stringify({ type: "hello" }));
+    try {
+      expect((await api("POST", `/sessions/${original.id}/prompt`, { text: "resume" })).status).toBe(202);
+      expect(await h.waitForEvent(original.id, "turn_end")).toEqual({ kind: "turn_end", stopReason: "end_turn" });
+      expect(runningModes).toEqual(["plan"]);
+      expect(await Bun.file(modeRequestFile).json()).toEqual({
+        method: "session/set_mode", sessionId: original.agentSessionId, modeId: "plan",
+      });
+    } finally {
+      await sessions.close(original.id);
+    }
+  } finally {
+    await h.close();
+  }
+});
+
+test("POST /api/sessions/:id/mode reports validation issues for a malformed modeId", async () => {
+  const h = await harness();
+  try {
+    const session = await h.createSession();
+    const response = await h.api("POST", `/sessions/${session.id}/mode`, { modeId: false });
+    expect(response.status).toBe(400);
+    expect(await response.json()).toEqual({
+      error: "Invalid request body",
+      issues: [{ path: "modeId", message: expect.stringContaining("string") }],
+    });
+  } finally {
+    await h.close();
+  }
+});
+
+test("POST /api/profiles reports invalid field paths without exposing submitted values", async () => {
+  const h = await harness();
+  try {
+    const secret = "fixture-secret-invalid-profile";
+    const response = await h.api("POST", "/profiles", {
+      agentId: "fake", name: "Invalid profile",
+      env: [
+        { key: "FAKE_AGENT_TOKEN", value: secret },
+        { key: "FAKE_AGENT_PASSWORD", secret },
+      ],
+    });
+    expect(response.status).toBe(400);
+    const body = await response.text();
+    expect(body).not.toContain(secret);
+    expect(JSON.parse(body)).toEqual({
+      error: "Invalid request body",
+      issues: [
+        { path: "env.0.secret", message: expect.stringContaining("boolean") },
+        { path: "env.1.secret", message: expect.stringContaining("boolean") },
+      ],
+    });
   } finally {
     await h.close();
   }

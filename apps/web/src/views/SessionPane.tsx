@@ -392,7 +392,7 @@ export function SessionPane({
       )}
 
       <footer className="pane-footer">
-        {vm.canResume ? (
+        {vm.status === "interrupted" ? (
           <div className="interrupted-bar">
             <span>Session was interrupted.</span>
             <button

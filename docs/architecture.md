@@ -131,6 +131,8 @@ type SessionInfo = { id: string; projectId: string; profileId: string; agentId: 
 
 SessionManager: `create`, `prompt`, `cancel`, `resolveApproval`, `close`, `list`. Every event is appended to the store **before** fan-out. One agent process per session in the MVP. On server start, sessions left `running/awaiting_approval/starting` become `interrupted`; `resume` re-spawns and calls `loadSession` when the capability exists, else starts a new agent session and records a `status` event with `detail: "context not restored"`. Pending approvals are listed in an inbox derived from unresolved `approval_request` events.
 
+An `idle` session without a live agent uses the same resume path when prompted. The server starts the turn after the agent is ready and returns 409 for concurrent prompts during startup.
+
 `SessionInfo.mode` reflects the agent's mode state from `session/new` or `session/load`, preferring a `configOptions` select with ID `mode` when present. Successful mode requests and agent `current_mode_update` or `config_option_update` notifications update persisted session info and broadcast the session over WebSocket. Yggdrasill requests a mode change only for a user's selection or a configured profile default.
 
 ## Projects
@@ -140,6 +142,8 @@ SessionManager: `create`, `prompt`, `cancel`, `resolveApproval`, `close`, `list`
 ## API
 
 REST (JSON, all need the token):
+
+HTTP 400 responses with `error: "Invalid request body"` include an `issues` array of dot-separated field paths and validation messages. Each issue has a `path` and `message`.
 
 | Method | Path | Purpose |
 |---|---|---|
