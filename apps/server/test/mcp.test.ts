@@ -113,7 +113,7 @@ test("MCP over HTTP lists tools, commits board changes, and returns the current 
     const client = await h.connect(new StreamableHTTPClientTransport(url));
     const { tools } = await client.listTools();
     expect(tools.map(({ name }) => name).sort()).toEqual([
-      "bind_sample", "no_semantic_change", "set_mapping", "upsert_feature",
+      "apply_board_changes", "bind_sample", "no_semantic_change", "set_mapping", "set_test_command", "upsert_feature",
     ]);
     for (const { inputSchema } of tools) expect(inputSchema.required).toContain("expectedRev");
 
@@ -268,6 +268,284 @@ test("ACP session/new receives HTTP, stdio, or no Yggdrasill server according to
     expect(stdio.args.length).toBe(2);
     expect(new URL(stdio.args[1]).origin).toBe(h.origin);
     expect((await h.startAgent("none")).servers.length).toBe(0);
+  } finally {
+    await h.close();
+  }
+});
+
+test("apply_board_changes writes 3 features, mappings, and 6 bound samples atomically in one rev bump", async () => {
+  const h = await harness();
+  try {
+    const client = await h.connect(new StreamableHTTPClientTransport(httpURL((await h.startAgent("http")).servers)));
+    const testFile = "batch.test.ts";
+    await writeFile(join(h.projectPath, testFile), [
+      'test("f1 s1", () => {});',
+      'test("f1 s2", () => {});',
+      'test("f2 s1", () => {});',
+      'test("f2 s2", () => {});',
+      'test("f3 s1", () => {});',
+      'test("f3 s2", () => {});',
+    ].join("\n"));
+
+    const changes = [
+      ...[1, 2, 3].map(num => ({
+        op: "upsert_feature" as const,
+        featureId: `f-${num}`,
+        title: `Feature ${num}`,
+        summary: `Summary ${num}`,
+        behaviours: [{ id: `b-${num}`, layer: "inference" as const, text: `Behaviour ${num}` }],
+        samples: [
+          { id: `s-${num}-1`, layer: "hypothesis" as const, text: `Sample ${num}.1` },
+          { id: `s-${num}-2`, layer: "hypothesis" as const, text: `Sample ${num}.2` },
+        ],
+      })),
+      ...[1, 2, 3].map(num => ({
+        op: "set_mapping" as const,
+        featureId: `f-${num}`,
+        paths: [`src/f${num}`, testFile],
+      })),
+      ...[1, 2, 3].flatMap(num => [1, 2].map(sampleNum => ({
+        op: "bind_sample" as const,
+        featureId: `f-${num}`,
+        sampleId: `s-${num}-${sampleNum}`,
+        test: { file: testFile, name: `f${num} s${sampleNum}` },
+      }))),
+    ];
+
+    const result = await client.callTool({ name: "apply_board_changes", arguments: { expectedRev: 7, changes } });
+    expect(result.isError).toBe(false);
+
+    const board = await h.readBoard();
+    expect(board.rev).toBe(8);
+    expect(board.features.slice(0, 3)).toEqual(initialBoard.features);
+    const added = board.features.slice(3);
+    expect(added).toHaveLength(3);
+    expect(added.map(feature => feature.slot)).toEqual([
+      { row: 0, col: 1 }, { row: 1, col: 0 }, { row: 1, col: 1 },
+    ]);
+    for (const [index, feature] of added.entries()) {
+      const num = index + 1;
+      expect(feature).toMatchObject({
+        id: `f-${num}`,
+        title: `Feature ${num}`,
+        summary: `Summary ${num}`,
+        confirmed: false,
+        paths: [`src/f${num}`, testFile],
+        behaviours: [{ id: `b-${num}`, layer: "inference", text: `Behaviour ${num}` }],
+        samples: [
+          {
+            id: `s-${num}-1`, layer: "hypothesis", text: `Sample ${num}.1`,
+            test: { file: testFile, name: `f${num} s1`, bodyHash: expect.stringMatching(/^[a-f0-9]{12}$/) },
+          },
+          {
+            id: `s-${num}-2`, layer: "hypothesis", text: `Sample ${num}.2`,
+            test: { file: testFile, name: `f${num} s2`, bodyHash: expect.stringMatching(/^[a-f0-9]{12}$/) },
+          },
+        ],
+      });
+    }
+    expect(result.structuredContent).toEqual({ rev: 8, applied: 12, features: added });
+  } finally {
+    await h.close();
+  }
+});
+
+test("apply_board_changes rejects invalid batches atomically with per-change errors and rejects stale revisions", async () => {
+  const h = await harness();
+  try {
+    const client = await h.connect(new StreamableHTTPClientTransport(httpURL((await h.startAgent("http")).servers)));
+
+    const missingFeature = await client.callTool({
+      name: "apply_board_changes",
+      arguments: {
+        expectedRev: 7,
+        changes: [
+          { op: "upsert_feature", featureId: "valid-draft", title: "Valid Draft" },
+          { op: "set_mapping", featureId: "missing-feature", paths: ["src"] },
+        ],
+      },
+    });
+    expect(missingFeature.isError).toBe(true);
+    expect(missingFeature.structuredContent).toEqual({
+      error: "Invalid board changes",
+      errors: [{ index: 1, op: "set_mapping", error: "Feature not found" }],
+    });
+    expect(await h.readBoard()).toEqual(initialBoard);
+
+    const multipleErrors = await client.callTool({
+      name: "apply_board_changes",
+      arguments: {
+        expectedRev: 7,
+        changes: [
+          {
+            op: "upsert_feature", featureId: "ok", title: "OK",
+            samples: [{ id: "s1", layer: "hypothesis", text: "ok" }],
+          },
+          { op: "bind_sample", featureId: "ok", sampleId: "missing-sample", test: { file: "a.test.ts", name: "t" } },
+          { op: "set_mapping", featureId: "ok", paths: ["../outside"] },
+          {
+            op: "upsert_feature", featureId: "card-0", title: "Card 0",
+            behaviours: [{ id: "fact", layer: "hypothesis", text: "Overwrite fact" }],
+          },
+        ],
+      },
+    });
+    expect(multipleErrors.isError).toBe(true);
+    expect(multipleErrors.structuredContent).toEqual({
+      error: "Invalid board changes",
+      errors: [
+        { index: 1, op: "bind_sample", error: "Sample not found" },
+        { index: 2, op: "set_mapping", error: expect.any(String) },
+        { index: 3, op: "upsert_feature", error: "Fact entries cannot be edited" },
+      ],
+    });
+    expect(await h.readBoard()).toEqual(initialBoard);
+
+    for (const invalidChange of [
+      { op: "upsert_feature", featureId: "bad", title: "Bad", confirmed: true },
+      { op: "upsert_feature", featureId: "bad", title: "Bad", slot: { row: 2, col: 2 } },
+      { op: "upsert_feature", featureId: "bad", title: "Bad", behaviours: [{ id: "f", layer: "fact", text: "x" }] },
+    ]) {
+      const schemaRejected = await client.callTool({
+        name: "apply_board_changes",
+        arguments: {
+          expectedRev: 7,
+          changes: [{ op: "upsert_feature", featureId: "ok", title: "OK" }, invalidChange],
+        },
+      });
+      expect(schemaRejected.isError).toBe(true);
+      expect(schemaRejected.content).toEqual([{ type: "text", text: expect.stringContaining("changes[1]") }]);
+      expect(await h.readBoard()).toEqual(initialBoard);
+    }
+
+    const stale = await client.callTool({
+      name: "apply_board_changes",
+      arguments: {
+        expectedRev: 6,
+        changes: [{ op: "upsert_feature", featureId: "stale-draft", title: "Stale" }],
+      },
+    });
+    expect(stale.isError).toBe(true);
+    expect(stale.structuredContent).toEqual({
+      error: "Revision mismatch", rev: 7, features: initialBoard.features,
+    });
+    expect(await h.readBoard()).toEqual(initialBoard);
+  } finally {
+    await h.close();
+  }
+});
+
+test("set_test_command validates, stores without executing, and works standalone and in apply_board_changes", async () => {
+  const h = await harness();
+  try {
+    const client = await h.connect(new StreamableHTTPClientTransport(httpURL((await h.startAgent("http")).servers)));
+    const marker = join(h.dir, "should-not-run.txt");
+    const cmd = `touch ${JSON.stringify(marker)} && bun test --reporter=junit --reporter-outfile="$YGG_JUNIT_PATH"`;
+
+    const stored = await client.callTool({
+      name: "set_test_command",
+      arguments: { expectedRev: 7, testCommand: cmd },
+    });
+    expect(stored.isError).toBe(false);
+    expect(stored.structuredContent).toEqual({ rev: 8, testCommand: cmd });
+    expect(await h.readBoard()).toEqual({ ...initialBoard, rev: 8, testCommand: cmd });
+    expect(await Bun.file(marker).exists()).toBe(false);
+
+    const maxLenCmd = "x".repeat(500);
+    const withJunit = await client.callTool({
+      name: "set_test_command",
+      arguments: { expectedRev: 8, testCommand: maxLenCmd, junitPath: "reports/junit.xml" },
+    });
+    expect(withJunit.isError).toBe(false);
+    expect(withJunit.structuredContent).toEqual({ rev: 9, testCommand: maxLenCmd, junitPath: "reports/junit.xml" });
+    expect(await h.readBoard()).toEqual({
+      ...initialBoard, rev: 9, testCommand: maxLenCmd, junitPath: "reports/junit.xml",
+    });
+
+    const clearedJunit = await client.callTool({
+      name: "set_test_command",
+      arguments: { expectedRev: 9, testCommand: "bun test" },
+    });
+    expect(clearedJunit.isError).toBe(false);
+    expect(clearedJunit.structuredContent).toEqual({ rev: 10, testCommand: "bun test" });
+    const snapshotRev10 = await h.readBoard();
+    expect(snapshotRev10).toEqual({ ...initialBoard, rev: 10, testCommand: "bun test" });
+
+    const outside = join(h.dir, "outside-junit");
+    await mkdir(outside);
+    await symlink(outside, join(h.projectPath, "junit-link"));
+
+    for (const invalid of [
+      { testCommand: "" },
+      { testCommand: "   " },
+      { testCommand: "bun test\necho hi" },
+      { testCommand: "bun test\recho hi" },
+      { testCommand: "x".repeat(501) },
+      { testCommand: "bun test", junitPath: "../escape.xml" },
+      { testCommand: "bun test", junitPath: "junit-link/report.xml" },
+    ]) {
+      const rejected = await client.callTool({
+        name: "set_test_command",
+        arguments: { expectedRev: 10, ...invalid },
+      });
+      expect(rejected.isError).toBe(true);
+      expect(await h.readBoard()).toEqual(snapshotRev10);
+    }
+
+    const stale = await client.callTool({
+      name: "set_test_command",
+      arguments: { expectedRev: 9, testCommand: "bun test" },
+    });
+    expect(stale.isError).toBe(true);
+    expect(stale.structuredContent).toEqual({ error: "Revision mismatch", rev: 10, testCommand: "bun test" });
+    expect(await h.readBoard()).toEqual(snapshotRev10);
+
+    const batched = await client.callTool({
+      name: "apply_board_changes",
+      arguments: {
+        expectedRev: 10,
+        changes: [
+          { op: "upsert_feature", featureId: "runner", title: "Runner" },
+          { op: "set_test_command", testCommand: 'bun test --reporter=junit --reporter-outfile="$YGG_JUNIT_PATH"', junitPath: "out/junit.xml" },
+        ],
+      },
+    });
+    expect(batched.isError).toBe(false);
+    const snapshotRev11 = await h.readBoard();
+    expect(snapshotRev11.rev).toBe(11);
+    expect(snapshotRev11.testCommand).toBe('bun test --reporter=junit --reporter-outfile="$YGG_JUNIT_PATH"');
+    expect(snapshotRev11.junitPath).toBe("out/junit.xml");
+    expect(snapshotRev11.features.at(-1)?.id).toBe("runner");
+
+    const badBatchPath = await client.callTool({
+      name: "apply_board_changes",
+      arguments: {
+        expectedRev: 11,
+        changes: [
+          { op: "upsert_feature", featureId: "should-rollback", title: "Rollback" },
+          { op: "set_test_command", testCommand: "bun test", junitPath: "../outside.xml" },
+        ],
+      },
+    });
+    expect(badBatchPath.isError).toBe(true);
+    expect(badBatchPath.structuredContent).toEqual({
+      error: "Invalid board changes",
+      errors: [{ index: 1, op: "set_test_command", error: expect.any(String) }],
+    });
+    expect(await h.readBoard()).toEqual(snapshotRev11);
+
+    const badBatchNewline = await client.callTool({
+      name: "apply_board_changes",
+      arguments: {
+        expectedRev: 11,
+        changes: [
+          { op: "upsert_feature", featureId: "should-rollback", title: "Rollback" },
+          { op: "set_test_command", testCommand: "bun test\nrm -rf /" },
+        ],
+      },
+    });
+    expect(badBatchNewline.isError).toBe(true);
+    expect(await h.readBoard()).toEqual(snapshotRev11);
   } finally {
     await h.close();
   }

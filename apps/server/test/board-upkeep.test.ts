@@ -237,3 +237,14 @@ test("WebSocket publishes board revisions after MCP writes, verdicts, test runs 
     await h.close();
   }
 });
+
+test("draft board prompt instructs batching with apply_board_changes and configuring the test command", async () => {
+  const { draftBoardPrompt } = await import("../src/board/draft-prompt.js");
+  expect(draftBoardPrompt).toMatch(/read this repository/i);
+  expect(draftBoardPrompt).toContain("apply_board_changes");
+  expect(draftBoardPrompt).toMatch(/1[–-]3/);
+  expect(draftBoardPrompt).toContain("set_test_command");
+  expect(draftBoardPrompt).toContain("testCommand");
+  expect(draftBoardPrompt).toContain("JUnit");
+  expect(draftBoardPrompt).toContain("unset");
+});
