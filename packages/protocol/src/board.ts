@@ -74,6 +74,7 @@ export const runningBoardRunSchema = z.object({
 
 export const boardRunSchema = boardRunBaseSchema.extend({
   dirty: z.boolean(),
+  dirtyFiles: z.array(z.string()).optional(),
   results: z.array(testResultSchema),
 });
 

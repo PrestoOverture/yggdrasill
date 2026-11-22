@@ -1,11 +1,11 @@
-import { mkdtemp, rm, stat } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join, posix, resolve } from "node:path";
+import { stat } from "node:fs/promises";
+import { resolve } from "node:path";
 import type { Board, FeatureView, SessionInfo } from "@ygg/protocol";
 import { readManagedWorktrees } from "../orchestration/worktrees.js";
 import type { Store } from "../store/index.js";
 import { isMissing, reportFile } from "./files.js";
-import { git, gitLine, repositoryEnv, type Repository } from "./git.js";
+import { git, gitLine, type Repository } from "./git.js";
+import { matchFeaturesByPaths } from "./pathspecs.js";
 
 type Activity = Map<string, NonNullable<FeatureView["activeBy"]>[number][]>;
 type Features = Board["features"];
@@ -23,60 +23,6 @@ function currentLocations(store: Store, session: SessionInfo): string[] {
     }
   }
   return [];
-}
-
-async function gitPathspecMatches(root: string, locations: string[], features: Features): Promise<string[]> {
-  // Git can match pathspecs against an index even when a reported file no longer exists.
-  const dir = await mkdtemp(join(tmpdir(), "ygg-locations-"));
-  try {
-    const oid = await gitLine(root, "rev-parse", "--verify", "HEAD");
-    const matches = new Set<string>();
-    const batches = new Map<number, string[]>();
-    for (const path of locations) {
-      // Index entries at a common depth cannot shadow one another as file/directory conflicts.
-      const depth = path.split("/").length;
-      const batch = batches.get(depth) ?? [];
-      batch.push(path);
-      batches.set(depth, batch);
-    }
-    for (const [depth, batch] of batches) {
-      const env = { ...repositoryEnv(), GIT_INDEX_FILE: join(dir, String(depth)) };
-      const stdin = new Blob(batch.map(path => `100644 ${oid}\t${path}\0`));
-      const index = Bun.spawn(["git", "-C", root, "update-index", "-z", "--index-info"], {
-        env, stdin, stdout: "ignore", stderr: "ignore",
-      });
-      if (await index.exited) throw new Error("Could not index tool locations");
-      await Promise.all(features.filter(feature => !matches.has(feature.id)).map(async feature => {
-        const list = Bun.spawn(["git", "-C", root, "ls-files", "-z", "--", ...feature.paths], {
-          env, stdout: "pipe", stderr: "ignore",
-        });
-        const files = await new Response(list.stdout).text();
-        if (await list.exited) throw new Error("Could not match tool locations");
-        if (files) matches.add(feature.id);
-      }));
-    }
-    return [...matches];
-  } finally {
-    await rm(dir, { recursive: true, force: true });
-  }
-}
-
-async function toolMatches(root: string, locations: string[], features: Features): Promise<string[]> {
-  if (!locations.length) return [];
-  const matched: string[] = [];
-  const pathspecs: Features = [];
-  for (const feature of features) {
-    if (feature.paths.some(path => path.startsWith(":") || /[*?[\]\\]/.test(path))) {
-      pathspecs.push(feature);
-    } else if (feature.paths.some(path => {
-      const prefix = posix.normalize(path).replace(/\/$/, "");
-      return prefix === "." || locations.some(file => file === prefix || file.startsWith(prefix + "/"));
-    })) {
-      matched.push(feature.id);
-    }
-  }
-  if (pathspecs.length) matched.push(...await gitPathspecMatches(root, locations, pathspecs));
-  return matched;
 }
 
 async function worktreeMatches(path: string, mainHead: string, features: Features): Promise<string[]> {
@@ -137,8 +83,8 @@ export async function readBoardActivity(
       }
     }
     const [projectMatches, localMatches, changes] = await Promise.all([
-      toolMatches(repo.root, project, mapped),
-      toolMatches(session.cwd, local, mapped),
+      matchFeaturesByPaths(repo.root, project, mapped),
+      matchFeaturesByPaths(session.cwd, local, mapped),
       worktree ?? [],
     ]);
     return new Set([...projectMatches, ...localMatches, ...changes]);

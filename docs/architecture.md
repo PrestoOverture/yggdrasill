@@ -168,7 +168,7 @@ type Layer = 'fact' | 'inference' | 'hypothesis' | 'verdict';
 ```
 - **Local**: `<git-common-dir>/yggdrasill/state.json` (shared by all worktrees, never committed)
 ```ts
-type BoardState = { runs: { id: string; commit: string; dirty: boolean; startedAt: string; exitCode: number | null;
+type BoardState = { runs: { id: string; commit: string; dirty: boolean; dirtyFiles?: string[]; startedAt: string; exitCode: number | null;
                             timedOut?: boolean; timeoutSec?: number; error?: string;
                             results: { file: string; name: string; status: 'passed'|'failed'|'skipped'; message?: string; durationMs?: number }[] }[];
                     lastSeen?: { eventSeq: number; commit: string; ts: string } };
@@ -176,7 +176,7 @@ type BoardState = { runs: { id: string; commit: string; dirty: boolean; startedA
 
 Test identity = `file` (repo-relative) + full `name` (suite path joined with ` > `). Parse JUnit XML (`testsuite`/`testcase`, `classname`/`file` attributes, nested suites). `bun test --reporter=junit --reporter-outfile=<path>` is the reference producer. JUnit ingestion resolves each testcase file relative to `testCwd` (defaulting to the project root) and normalises it to a repository-relative path; if that path does not exist in the repository (and, when `testCwd` is set, does not exist relative to the repository root either), it falls back to a unique path-segment suffix match against the board's bound sample test files (ambiguous suffixes stay unmatched).
 
-`POST /api/projects/:id/board/test-run` validates the board config, starts at most one background run per repository (returning **202** `{runId}` immediately, or **409** `{runId}` while a run is already active), and broadcasts WS `{type:"board", projectId, rev}` when the run finishes. The test command runs in `<repo>/<testCwd>` when `testCwd` is set (validated to exist, be a directory, and stay inside the repository) or in the project root otherwise, with a configurable `testTimeoutSec` (integer 10–3600, default 900 seconds). On timeout, the server kills the entire process group (`SIGKILL`) so no orphan processes remain. It receives the absolute output path in `YGG_JUNIT_PATH`. A configured `junitPath` is relative to the project root. The default is a temporary report under the Git common directory. Every finished run is recorded in `state.runs`: a timed-out run records `exitCode: null`, `timedOut: true`, `timeoutSec`, and whatever valid partial JUnit results were written; a completed command with a fresh JUnit report records its exit code and results, including when tests fail; a completed command missing a fresh valid JUnit report records `error` and `results: []` without ingesting any prior report. A run records the commit and worktree dirtiness at launch and is also dirty if HEAD changes during the command.
+`POST /api/projects/:id/board/test-run` validates the board config, starts at most one background run per repository (returning **202** `{runId}` immediately, or **409** `{runId}` while a run is already active), and broadcasts WS `{type:"board", projectId, rev}` when the run finishes. The test command runs in `<repo>/<testCwd>` when `testCwd` is set (validated to exist, be a directory, and stay inside the repository) or in the project root otherwise, with a configurable `testTimeoutSec` (integer 10–3600, default 900 seconds). On timeout, the server kills the entire process group (`SIGKILL`) so no orphan processes remain. It receives the absolute output path in `YGG_JUNIT_PATH`. A configured `junitPath` is relative to the project root. The default is a temporary report under the Git common directory. Every finished run is recorded in `state.runs`: a timed-out run records `exitCode: null`, `timedOut: true`, `timeoutSec`, and whatever valid partial JUnit results were written; a completed command with a fresh JUnit report records its exit code and results, including when tests fail; a completed command missing a fresh valid JUnit report records `error` and `results: []` without ingesting any prior report. A run records the commit and `dirtyFiles` (repo-relative tracked modifications and untracked files from `git status --porcelain=v1 -z --untracked-files=all`, excluding `.yggdrasill/`) at launch with `dirty: dirtyFiles.length > 0`, and if HEAD changes during the command marks `dirty: true` without `dirtyFiles` (treated as dirty everywhere).
 
 `bodyHash`: sha256 (first 12 hex) of the test's source block, located by its last name segment in `file` (JS/TS: the `test(`/`it(` call's balanced parentheses). Unlocatable → no hash.
 
@@ -184,9 +184,9 @@ Sample status (no solid green in the MVP):
 
 | status | when |
 |---|---|
-| `failed` (red) | the test failed in the latest run on HEAD, or in an older clean run with no relevant change since |
-| `passed_unfalsified` (dashed green) | the test passed in the latest clean run on HEAD with a matching bodyHash, or in an older clean run with no relevant change since |
-| `stale` (yellow) | the test passed or failed, and `git diff <runCommit>..HEAD` touches the test file or any feature path, the bodyHash changed, or the run was dirty |
+| `failed` (red) | the test failed in the latest run on HEAD, or in an older run whose dirt and commits since do not touch the sample's test file or feature paths |
+| `passed_unfalsified` (dashed green) | the test passed in the latest run on HEAD (or an older run) with a matching bodyHash and no dirt or commits since touching the sample's test file or feature paths |
+| `stale` (yellow) | the test passed or failed, and `git diff <runCommit>..HEAD` touches the test file or any feature path, the bodyHash changed, or the run's `dirtyFiles` touches the test file or matches any feature path (legacy `dirty: true` runs without `dirtyFiles`, or runs where HEAD changed mid-run, are treated as dirty everywhere) |
 | `untested` (orange) | no `test` binding, no matching result in the latest run, or the test was skipped |
 
 A matching failure on HEAD takes precedence over staleness. The current body hash is compared with the test source at the run's commit and with the binding's hash if supplied.
