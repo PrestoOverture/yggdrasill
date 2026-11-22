@@ -7,10 +7,10 @@ import {
 } from "@ygg/protocol";
 import { bodyHash } from "../src/board/body-hash.js";
 import { loadBoard } from "../src/board/files.js";
-import { gitLine, openRepository } from "../src/board/git.js";
+import { gitLine, openRepository, parsePorcelainDirtyFiles } from "../src/board/git.js";
 import { parseJUnit } from "../src/board/junit.js";
 import { runBoardTests } from "../src/board/run.js";
-import { boardStatePath, readBoardState } from "../src/board/state.js";
+import { boardStatePath, readBoardState, updateBoardState } from "../src/board/state.js";
 import { createRequestHandler } from "../src/http/handler.js";
 import { openStore } from "../src/store/index.js";
 
@@ -136,7 +136,7 @@ test("board statuses distinguish clean passes, failures, stale test files, stale
     expect(before.lastRun).toBeUndefined();
 
     const passed = await api.run();
-    expect(passed).toMatchObject({ commit: initial, dirty: false, exitCode: 0 });
+    expect(passed).toMatchObject({ commit: initial, dirty: false, dirtyFiles: [], exitCode: 0 });
     let view = await api.get();
     expect(view.lastRun).toMatchObject({ id: passed.id, commit: initial, exitCode: 0, resultCount: passed.results.length });
     expect(view.features[0].status).toBe("passed_unfalsified");
@@ -177,6 +177,7 @@ test("board statuses distinguish clean passes, failures, stale test files, stale
 
     const clean = await api.run();
     expect(clean.dirty).toBe(false);
+    expect(clean.dirtyFiles).toEqual([]);
     await write(root, testFile, probe(2));
     view = await api.get();
     expect(view.head).toBe(clean.commit);
@@ -184,11 +185,25 @@ test("board statuses distinguish clean passes, failures, stale test files, stale
 
     await write(root, testFile, commented);
     await write(root, "scratch.txt", "dirty at launch");
-    const dirty = await api.run();
-    expect(dirty).toMatchObject({ commit: clean.commit, dirty: true, exitCode: 0 });
+    const dirtyUnrelated = await api.run();
+    expect(dirtyUnrelated).toMatchObject({
+      commit: clean.commit, dirty: true, dirtyFiles: ["scratch.txt"], exitCode: 0,
+    });
     await rm(join(root, "scratch.txt"));
     view = await api.get();
+    expect(view.features[0].status).toBe("passed_unfalsified");
+    expect(view.features[1].samples[1].status).toBe("passed_unfalsified");
+    expect(view.features[1].samples[3].status).toBe("untested");
+
+    await write(root, "src/dirty.ts", "export const dirty = true;\n");
+    const dirtyOwned = await api.run();
+    expect(dirtyOwned).toMatchObject({
+      commit: clean.commit, dirty: true, dirtyFiles: ["src/dirty.ts"], exitCode: 0,
+    });
+    await rm(join(root, "src/dirty.ts"));
+    view = await api.get();
     expect(view.features[0].status).toBe("stale");
+    expect(view.features[1].samples[1].status).toBe("passed_unfalsified");
     expect(view.features[1].samples[3].status).toBe("untested");
 
     const rerun = await api.run();
@@ -523,5 +538,301 @@ test("board rejects invalid testCwd values (traversal, nonexistent, file, absolu
       expect((await api.request("/test-run", { method: "POST" })).status).toBe(400);
       await expect(runBoardTests(repo, { ...board, testTimeoutSec: invalidTimeout })).rejects.toMatchObject({ status: 400 });
     }
+  });
+});
+
+function passingTestSource(suite: string, name: string): string {
+  return `import { describe, expect, test } from "bun:test";
+describe(${JSON.stringify(suite)}, () => {
+  test(${JSON.stringify(name)}, () => expect(1).toBe(1));
+});\n`;
+}
+
+test("parsePorcelainDirtyFiles extracts repo-relative files, handles renames and spaces, and excludes .yggdrasill/", () => {
+  expect(parsePorcelainDirtyFiles("")).toEqual([]);
+  expect(parsePorcelainDirtyFiles(
+    "?? .yggdrasill/\0?? .yggdrasill/board.json\0 M .yggdrasill/board.json\0?? .yggdrasill/nested/file.json\0",
+  )).toEqual([]);
+  expect(parsePorcelainDirtyFiles(
+    [
+      "?? .yggdrasill/board.json",
+      "?? .yggdrasill-notes.txt",
+      " M src/a.ts",
+      "?? untracked dir/nested file.ts",
+      "A   leading-space.ts",
+      "R  new/moved.ts",
+      "old/orig.ts",
+      "C  copy/dup.ts",
+      "src/template.ts",
+      "R  src/exported.json",
+      ".yggdrasill/internal.json",
+      "?? trailing/",
+      "",
+    ].join("\0"),
+  )).toEqual([
+    " leading-space.ts",
+    ".yggdrasill-notes.txt",
+    "copy/dup.ts",
+    "new/moved.ts",
+    "old/orig.ts",
+    "src/a.ts",
+    "src/exported.json",
+    "src/template.ts",
+    "trailing",
+    "untracked dir/nested file.ts",
+  ]);
+});
+
+test("untracked .yggdrasill/board.json alone leaves passing samples passed_unfalsified even with root pathspecs", async () => {
+  await withRepository(async ({ root, store }) => {
+    await write(root, "src/a/mod.ts", "export const a = 1;\n");
+    await write(root, "src/b/mod.ts", "export const b = 1;\n");
+    await write(root, "tests/a.test.ts", passingTestSource("A", "passes"));
+    await write(root, "tests/b.test.ts", passingTestSource("B", "passes"));
+    await write(root, "tests/root.test.ts", passingTestSource("Root", "passes"));
+    const head = await commit(root, "Commit code and tests before drafting board");
+
+    const draftedBoard: Board = {
+      version: 1,
+      rev: 1,
+      testCommand,
+      features: [
+        {
+          id: "a",
+          title: "Feature A",
+          slot: { row: 0, col: 0 },
+          confirmed: false,
+          paths: ["src/a"],
+          behaviours: [],
+          samples: [{ id: "sa", text: "A passes", layer: "fact", test: { file: "tests/a.test.ts", name: "A > passes" } }],
+        },
+        {
+          id: "b",
+          title: "Feature B",
+          slot: { row: 0, col: 1 },
+          confirmed: false,
+          paths: ["src/b"],
+          behaviours: [],
+          samples: [{ id: "sb", text: "B passes", layer: "fact", test: { file: "tests/b.test.ts", name: "B > passes" } }],
+        },
+        {
+          id: "root-feat",
+          title: "Repo Root",
+          slot: { row: 0, col: 2 },
+          confirmed: false,
+          paths: ["."],
+          behaviours: [],
+          samples: [{ id: "sr", text: "Root passes", layer: "fact", test: { file: "tests/root.test.ts", name: "Root > passes" } }],
+        },
+      ],
+    };
+    await write(root, ".yggdrasill/board.json", JSON.stringify(draftedBoard));
+    await write(root, ".yggdrasill/extra.json", "{}\n");
+
+    const api = boardApi(store, root);
+    const run = await api.run();
+    expect(run).toMatchObject({ commit: head, dirty: false, dirtyFiles: [], exitCode: 0 });
+
+    const view = await api.get();
+    expect(view.features.map(f => f.status)).toEqual(["passed_unfalsified", "passed_unfalsified", "passed_unfalsified"]);
+    expect(view.features.flatMap(f => f.samples.map(s => s.status))).toEqual([
+      "passed_unfalsified", "passed_unfalsified", "passed_unfalsified",
+    ]);
+  });
+});
+
+test("dirtyFiles scopes staleness per feature for tracked edits, nested untracked files, exclusions, and renames", async () => {
+  await withRepository(async ({ root, store }) => {
+    await write(root, "src/a/mod.ts", "export const a = 1;\n");
+    await write(root, "src/a/ignored.ts", "export const ignored = 1;\n");
+    await write(root, "src/b/mod.ts", "export const b = 1;\n");
+    await write(root, "tests/a.test.ts", passingTestSource("A", "passes"));
+    await write(root, "tests/b.test.ts", passingTestSource("B", "passes"));
+    const head = await commit(root, "Commit features A and B");
+
+    const scopedBoard: Board = {
+      version: 1,
+      rev: 1,
+      testCommand,
+      features: [
+        {
+          id: "a",
+          title: "Feature A",
+          slot: { row: 0, col: 0 },
+          confirmed: true,
+          paths: [":(glob)src/a/**/*.ts", ":(exclude)src/a/ignored.ts"],
+          behaviours: [],
+          samples: [{ id: "sa", text: "A passes", layer: "fact", test: { file: "tests/a.test.ts", name: "A > passes" } }],
+        },
+        {
+          id: "b",
+          title: "Feature B",
+          slot: { row: 0, col: 1 },
+          confirmed: true,
+          paths: ["src/b"],
+          behaviours: [],
+          samples: [{ id: "sb", text: "B passes", layer: "fact", test: { file: "tests/b.test.ts", name: "B > passes" } }],
+        },
+      ],
+    };
+    await write(root, ".yggdrasill/board.json", JSON.stringify(scopedBoard));
+    const api = boardApi(store, root);
+
+    await write(root, "src/a/mod.ts", "export const a = 2;\n");
+    const trackedEdit = await api.run();
+    expect(trackedEdit).toMatchObject({ commit: head, dirty: true, dirtyFiles: ["src/a/mod.ts"], exitCode: 0 });
+    expect((await api.get()).features.map(f => f.status)).toEqual(["stale", "passed_unfalsified"]);
+
+    await gitLine(root, "checkout", "--", "src/a/mod.ts");
+    await write(root, "src/a/nested/new.ts", "export const nested = true;\n");
+    const nestedUntracked = await api.run();
+    expect(nestedUntracked).toMatchObject({ commit: head, dirty: true, dirtyFiles: ["src/a/nested/new.ts"], exitCode: 0 });
+    expect((await api.get()).features.map(f => f.status)).toEqual(["stale", "passed_unfalsified"]);
+
+    await rm(join(root, "src/a/nested/new.ts"));
+    await write(root, "src/a/ignored.ts", "export const ignored = 2;\n");
+    const excludedEdit = await api.run();
+    expect(excludedEdit).toMatchObject({ commit: head, dirty: true, dirtyFiles: ["src/a/ignored.ts"], exitCode: 0 });
+    expect((await api.get()).features.map(f => f.status)).toEqual(["passed_unfalsified", "passed_unfalsified"]);
+
+    await gitLine(root, "checkout", "--", "src/a/ignored.ts");
+    await mkdir(join(root, "notes"), { recursive: true });
+    await gitLine(root, "mv", "src/a/mod.ts", "notes/moved.ts");
+    const stagedRename = await api.run();
+    expect(stagedRename).toMatchObject({
+      commit: head, dirty: true, dirtyFiles: ["notes/moved.ts", "src/a/mod.ts"], exitCode: 0,
+    });
+    expect((await api.get()).features.map(f => f.status)).toEqual(["stale", "passed_unfalsified"]);
+  });
+});
+
+test("uncommitted edit to a sample test file stales only that sample, leaving sibling samples and other features passed_unfalsified", async () => {
+  await withRepository(async ({ root, store }) => {
+    const a1Source = passingTestSource("A1", "passes");
+    await write(root, "src/a/mod.ts", "export const a = 1;\n");
+    await write(root, "src/b/mod.ts", "export const b = 1;\n");
+    await write(root, "tests/a1.test.ts", a1Source);
+    await write(root, "tests/a2.test.ts", passingTestSource("A2", "passes"));
+    await write(root, "tests/b.test.ts", passingTestSource("B", "passes"));
+    const head = await commit(root, "Commit two samples for A and one for B");
+
+    const sampleBoard: Board = {
+      version: 1,
+      rev: 1,
+      testCommand,
+      features: [
+        {
+          id: "a",
+          title: "Feature A",
+          slot: { row: 0, col: 0 },
+          confirmed: true,
+          paths: ["src/a"],
+          behaviours: [],
+          samples: [
+            { id: "a1", text: "A1 passes", layer: "fact", test: { file: "tests/a1.test.ts", name: "A1 > passes" } },
+            { id: "a2", text: "A2 passes", layer: "fact", test: { file: "tests/a2.test.ts", name: "A2 > passes" } },
+          ],
+        },
+        {
+          id: "b",
+          title: "Feature B",
+          slot: { row: 0, col: 1 },
+          confirmed: true,
+          paths: ["src/b"],
+          behaviours: [],
+          samples: [
+            { id: "b1", text: "B passes", layer: "fact", test: { file: "tests/b.test.ts", name: "B > passes" } },
+          ],
+        },
+      ],
+    };
+    await write(root, ".yggdrasill/board.json", JSON.stringify(sampleBoard));
+
+    const commentedA1 = "// dirty comment outside test body\n" + a1Source;
+    expect(bodyHash("tests/a1.test.ts", commentedA1, "A1 > passes"))
+      .toBe(bodyHash("tests/a1.test.ts", a1Source, "A1 > passes"));
+    await write(root, "tests/a1.test.ts", commentedA1);
+
+    const api = boardApi(store, root);
+    const run = await api.run();
+    expect(run).toMatchObject({ commit: head, dirty: true, dirtyFiles: ["tests/a1.test.ts"], exitCode: 0 });
+
+    const view = await api.get();
+    expect(view.features[0].samples.map(s => s.status)).toEqual(["stale", "passed_unfalsified"]);
+    expect(view.features[0].status).toBe("stale");
+    expect(view.features[1].samples.map(s => s.status)).toEqual(["passed_unfalsified"]);
+    expect(view.features[1].status).toBe("passed_unfalsified");
+  });
+});
+
+test("legacy dirty runs without dirtyFiles stay stale everywhere, partial dirty runs carry over clean features, and mid-run HEAD moves stale everywhere", async () => {
+  await withRepository(async ({ root, store }) => {
+    await write(root, "src/a/mod.ts", "export const a = 1;\n");
+    await write(root, "src/b/mod.ts", "export const b = 1;\n");
+    await write(root, "tests/a.test.ts", passingTestSource("A", "passes"));
+    await write(root, "tests/b.test.ts", passingTestSource("B", "passes"));
+    const legacyBoard: Board = {
+      version: 1,
+      rev: 1,
+      testCommand,
+      features: [
+        {
+          id: "a",
+          title: "Feature A",
+          slot: { row: 0, col: 0 },
+          confirmed: true,
+          paths: ["src/a"],
+          behaviours: [],
+          samples: [{ id: "sa", text: "A passes", layer: "fact", test: { file: "tests/a.test.ts", name: "A > passes" } }],
+        },
+        {
+          id: "b",
+          title: "Feature B",
+          slot: { row: 0, col: 1 },
+          confirmed: true,
+          paths: ["src/b"],
+          behaviours: [],
+          samples: [{ id: "sb", text: "B passes", layer: "fact", test: { file: "tests/b.test.ts", name: "B > passes" } }],
+        },
+      ],
+    };
+    await write(root, ".yggdrasill/board.json", JSON.stringify(legacyBoard));
+    await commit(root, "Commit features A, B, and board");
+
+    const api = boardApi(store, root);
+    const repo = await openRepository(root);
+    const statePath = await boardStatePath(repo);
+    const baseline = await api.run();
+
+    updateBoardState(statePath, state => {
+      state.runs.push({ ...baseline, id: "legacy-dirty", dirty: true, dirtyFiles: undefined });
+    });
+    expect((await api.get()).features.map(f => f.status)).toEqual(["stale", "stale"]);
+
+    updateBoardState(statePath, state => {
+      state.runs.push({ ...baseline, id: "legacy-clean", dirty: false, dirtyFiles: undefined });
+    });
+    expect((await api.get()).features.map(f => f.status)).toEqual(["passed_unfalsified", "passed_unfalsified"]);
+
+    await write(root, "src/a/mod.ts", "export const a = 2;\n");
+    const partialDirty = await api.run();
+    expect(partialDirty).toMatchObject({ dirty: true, dirtyFiles: ["src/a/mod.ts"], exitCode: 0 });
+    await gitLine(root, "checkout", "--", "src/a/mod.ts");
+    await write(root, "README.md", "Unrelated commit after partial dirty run\n");
+    await commit(root, "Unrelated commit");
+    expect((await api.get()).features.map(f => f.status)).toEqual(["stale", "passed_unfalsified"]);
+
+    const headMovingBoard: Board = {
+      ...legacyBoard,
+      rev: 2,
+      testCommand: `${testCommand} && printf 'mid-run\\n' > notes.txt && git add notes.txt && git -c core.hooksPath=/dev/null commit --quiet --no-gpg-sign -m "Mid-run commit"`,
+    };
+    await write(root, ".yggdrasill/board.json", JSON.stringify(headMovingBoard));
+    await commit(root, "Configure mid-run HEAD move");
+
+    const headMoved = await api.run();
+    expect(headMoved.dirty).toBe(true);
+    expect(headMoved.dirtyFiles).toBeUndefined();
+    expect((await api.get()).features.map(f => f.status)).toEqual(["stale", "stale"]);
   });
 });

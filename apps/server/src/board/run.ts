@@ -6,7 +6,7 @@ import {
   DEFAULT_TEST_TIMEOUT_SEC, testTimeoutSecSchema, type Board, type BoardRun, type RunningBoardRun,
 } from "@ygg/protocol";
 import { boardDir, boardPath, isMissing } from "./files.js";
-import { BoardError, git, gitLine, repositoryEnv, type Repository } from "./git.js";
+import { BoardError, git, gitLine, parsePorcelainDirtyFiles, repositoryEnv, type Repository } from "./git.js";
 import { parseJUnit } from "./junit.js";
 import { boardStatePath, updateBoardState } from "./state.js";
 
@@ -175,17 +175,20 @@ export async function startBoardTestRun(
       const before = await reportStamp(report);
       const [commit, status] = await Promise.all([
         gitLine(root, "rev-parse", "--verify", "HEAD"),
-        git(root, "status", "--porcelain=v1", "-z", "--untracked-files=normal"),
+        git(root, "status", "--porcelain=v1", "-z", "--untracked-files=all"),
       ]);
+      const dirtyFiles = parsePorcelainDirtyFiles(status);
       const outcome = await runCommand(testCommand, cwd, report, timeoutMs);
       const headAfter = await gitLine(root, "rev-parse", "--verify", "HEAD").catch(() => commit);
-      const dirty = status.length > 0 || commit !== headAfter;
+      const headChanged = commit !== headAfter;
+      const dirty = dirtyFiles.length > 0 || headChanged;
       const { results, parseError } = await readFreshJUnit(repo, board, report, before, sampleFiles);
       const error = outcome.timedOut ? undefined : outcome.error ?? parseError;
       const run: BoardRun = {
         id,
         commit,
         dirty,
+        ...(headChanged ? {} : { dirtyFiles }),
         startedAt,
         exitCode: outcome.exitCode,
         ...(outcome.timedOut ? { timedOut: true, timeoutSec } : {}),

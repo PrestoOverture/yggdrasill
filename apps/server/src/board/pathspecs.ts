@@ -1,0 +1,74 @@
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join, posix } from "node:path";
+import type { Feature } from "@ygg/protocol";
+import { gitLine, repositoryEnv } from "./git.js";
+
+type PathFeature = Pick<Feature, "id" | "paths">;
+
+async function gitPathspecMatches(
+  root: string,
+  locations: readonly string[],
+  features: readonly PathFeature[],
+  oid?: string,
+): Promise<string[]> {
+  // Git can match pathspecs against an index even when a reported file no longer exists.
+  const dir = await mkdtemp(join(tmpdir(), "ygg-locations-"));
+  try {
+    const resolvedOid = oid ?? await gitLine(root, "rev-parse", "--verify", "HEAD");
+    const matches = new Set<string>();
+    const batches = new Map<number, string[]>();
+    for (const path of locations) {
+      // Index entries at a common depth cannot shadow one another as file/directory conflicts.
+      const depth = path.split("/").length;
+      const batch = batches.get(depth) ?? [];
+      batch.push(path);
+      batches.set(depth, batch);
+    }
+    for (const [depth, batch] of batches) {
+      const env = { ...repositoryEnv(), GIT_INDEX_FILE: join(dir, String(depth)) };
+      const stdin = new Blob(batch.map(path => `100644 ${resolvedOid}\t${path}\0`));
+      const index = Bun.spawn(["git", "-C", root, "update-index", "-z", "--index-info"], {
+        env, stdin, stdout: "ignore", stderr: "ignore",
+      });
+      if (await index.exited) throw new Error("Could not index pathspec locations");
+      await Promise.all(features.filter(feature => !matches.has(feature.id)).map(async feature => {
+        const list = Bun.spawn(["git", "-C", root, "ls-files", "-z", "--", ...feature.paths], {
+          env, stdout: "pipe", stderr: "ignore",
+        });
+        const files = await new Response(list.stdout).text();
+        if (await list.exited) throw new Error("Could not match feature pathspecs");
+        if (files) matches.add(feature.id);
+      }));
+    }
+    return [...matches];
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}
+
+export async function matchFeaturesByPaths(
+  root: string,
+  files: readonly string[],
+  features: readonly PathFeature[],
+  oid?: string,
+): Promise<string[]> {
+  const normalizedFiles = [...new Set(files.map(file => file.replace(/\/+$/, "")).filter(Boolean))];
+  if (!normalizedFiles.length) return [];
+  const matched: string[] = [];
+  const pathspecs: PathFeature[] = [];
+  for (const feature of features) {
+    if (!feature.paths.length) continue;
+    if (feature.paths.some(path => path.startsWith(":") || /[*?[\]\\]/.test(path))) {
+      pathspecs.push(feature);
+    } else if (feature.paths.some(path => {
+      const prefix = posix.normalize(path).replace(/\/$/, "");
+      if (!prefix) return false;
+      return prefix === "." || normalizedFiles.some(file => file === prefix || file.startsWith(prefix + "/"));
+    })) {
+      matched.push(feature.id);
+    }
+  }
+  if (pathspecs.length) matched.push(...await gitPathspecMatches(root, normalizedFiles, pathspecs, oid));
+  return matched;
+}

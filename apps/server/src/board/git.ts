@@ -26,6 +26,32 @@ export function gitFields(output: string): string[] {
   return output ? output.slice(0, -1).split("\0") : [];
 }
 
+function isBoardMetadataPath(path: string): boolean {
+  return path === ".yggdrasill" || path.startsWith(".yggdrasill/");
+}
+
+export function parsePorcelainDirtyFiles(status: string): string[] {
+  const entries = gitFields(status);
+  const files = new Set<string>();
+  const addPath = (raw: string | undefined) => {
+    if (!raw) return;
+    const normalized = raw.replace(/\/+$/, "");
+    if (!normalized || isBoardMetadataPath(normalized)) return;
+    files.add(normalized);
+  };
+  for (let i = 0; i < entries.length; i++) {
+    const entry = entries[i];
+    if (entry.length < 4) continue;
+    const x = entry[0];
+    const y = entry[1];
+    addPath(entry.slice(3));
+    if (x === "R" || x === "C" || y === "R" || y === "C") {
+      addPath(entries[++i]);
+    }
+  }
+  return [...files].sort();
+}
+
 export function isCommitId(commit: string): boolean {
   return /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(commit);
 }

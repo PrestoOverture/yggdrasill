@@ -5,6 +5,7 @@ import type {
 import { bodyHash } from "./body-hash.js";
 import { boardPath, isMissing, reportFile } from "./files.js";
 import { git, gitFields, gitLine, isCommitId } from "./git.js";
+import { matchFeaturesByPaths } from "./pathspecs.js";
 
 const statusRank: Record<SampleStatus, number> = {
   passed_unfalsified: 0,
@@ -81,11 +82,20 @@ export async function createBoardView(
   if (run && !isCommitId(run.commit)) throw new Error("Invalid board run commit");
   const range = run && run.commit !== head ? `${run.commit}..${head}` : undefined;
   const changedFiles = new Set(range ? await diffPaths(root, range) : []);
+  const dirtyEverywhere = Boolean(run && run.dirty && run.dirtyFiles === undefined);
+  const dirtyFiles = (run?.dirtyFiles ?? []).map(path => path.replace(/\/+$/, "")).filter(Boolean);
+  const dirtyFileSet = new Set(dirtyFiles);
+  const dirtyFeatures = new Set(
+    run && dirtyFiles.length
+      ? await matchFeaturesByPaths(root, dirtyFiles, board.features, head)
+      : [],
+  );
   const changes = await sinceLastSeen(root, head, board, state.lastSeen);
   const changedFeatures = new Set(changes.sinceLastSeen?.changedFeatureIds);
   const results = new Map(run?.results.map(result => [testKey(result), result]));
 
   const features = await Promise.all(board.features.map(async feature => {
+    const featureDirty = dirtyEverywhere || dirtyFeatures.has(feature.id);
     const featureChanged = !!(range && changedFiles.size && feature.paths.length
       && (await diffPaths(root, range, feature.paths)).length);
     const samples: SampleView[] = await Promise.all(feature.samples.map(async sample => {
@@ -97,7 +107,7 @@ export async function createBoardView(
       let status: SampleStatus = "untested";
       if (run.commit === head && result.status === "failed") status = "failed";
       else if (result.status !== "skipped") {
-        const stale = run.dirty || featureChanged || changedFiles.has(file)
+        const stale = featureDirty || dirtyFileSet.has(file) || featureChanged || changedFiles.has(file)
           || await changedBody(root, file, test, run.commit);
         if (stale) status = "stale";
         else status = result.status === "failed" ? "failed" : "passed_unfalsified";
