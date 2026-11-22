@@ -1,5 +1,5 @@
 import {
-  AgentApp, ndJsonStream, PROTOCOL_VERSION, type McpServer, type SessionUpdate,
+  AgentApp, ndJsonStream, PROTOCOL_VERSION, RequestError, type McpServer, type SessionUpdate,
 } from "@agentclientprotocol/sdk";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
@@ -99,7 +99,9 @@ const connection = new AgentApp()
         const tools = (await mcp.listTools()).tools.map(tool => tool.name);
         const tasks = prompt.text === "cancel run"
           ? ["cancel first", "cancel second"]
-          : ["first task\nEdit a tracked file and add a new file.", "second task"];
+          : prompt.text === "worker quota fail"
+            ? ["quota error", "second task"]
+            : ["first task\nEdit a tracked file and add a new file.", "second task"];
         const first = await call("delegate", { task: tasks[0] });
         const second = await call("delegate", { task: tasks[1], profileId: "default:other-worker" });
         if (!("workerId" in first) || !("workerId" in second)) throw new Error("Expected worker IDs");
@@ -117,6 +119,9 @@ const connection = new AgentApp()
       return { stopReason: "end_turn" };
     }
     if (runRole === "worker") {
+      if (prompt.text === "quota error") {
+        throw new RequestError(-32000, "You've hit your usage limit — try again at 11:19 PM");
+      }
       if (prompt.text !== "second task") {
         if (await permission("edit") === "allow-current") {
           await writeFile("tracked.txt", "worker edit\n");
@@ -175,6 +180,18 @@ const connection = new AgentApp()
         process.stderr.write(`simulated failure: ${process.env.FAKE_AGENT_TOKEN}\n`);
         process.exit(7);
         break;
+      case "fail-acp-quota":
+        throw new RequestError(-32000, "You've hit your usage limit — try again at 11:19 PM");
+      case "fail-agent-message-quota":
+        await message("You've hit your usage limit — try again at 11:19 PM");
+        throw new RequestError(-32603, "Internal error");
+      case "fail-stderr-429":
+        writeSync(2, `HTTP 429 Too Many Requests for ${process.env.FAKE_AGENT_TOKEN}\n`);
+        throw new RequestError(-32603, "Internal error");
+      case "fail-secret":
+        throw new RequestError(-32000, `Upstream auth error with ${process.env.FAKE_AGENT_TOKEN}`);
+      case "fail-long":
+        throw new RequestError(-32000, `${"x".repeat(470)}${process.env.FAKE_AGENT_TOKEN ?? "secret"}${"y".repeat(100)}`);
       case "resume":
         await message(loaded ? "restored" : "fresh session");
         break;

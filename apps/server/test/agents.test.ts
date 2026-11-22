@@ -383,3 +383,93 @@ test("agents.json replaces a built-in launch command and reports a missing execu
     await h.close();
   }
 });
+
+test.each([
+  [
+    "fail-acp-quota",
+    "Agent prompt failed: You've hit your usage limit — try again at 11:19 PM",
+    "quota",
+  ],
+  [
+    "fail-agent-message-quota",
+    "Agent prompt failed: You've hit your usage limit — try again at 11:19 PM",
+    "quota",
+  ],
+  [
+    "fail-stderr-429",
+    "Agent prompt failed: HTTP 429 Too Many Requests for ••••",
+    "quota",
+  ],
+  [
+    "fail-secret",
+    "Agent prompt failed: Upstream auth error with ••••",
+    undefined,
+  ],
+] as const)(
+  "prompt failure %s surfaces redacted reason and quota status detail",
+  async (promptText, expectedError, expectedDetail) => {
+    const h = await harness();
+    try {
+      const secret = "prompt-secret-value-12345";
+      const profileResponse = await h.api("POST", "/profiles", {
+        agentId: "fake",
+        name: "Prompt failure profile",
+        env: [{ key: "FAKE_AGENT_TOKEN", value: secret, secret: true }],
+      });
+      expect(profileResponse.status).toBe(201);
+      const profile = publicProfileSchema.parse(await profileResponse.json());
+      const session = await h.createSession(profile.id);
+
+      expect((await h.api("POST", `/sessions/${session.id}/prompt`, { text: promptText })).status).toBe(202);
+      for (let attempt = 0; attempt < 300 && h.store.getSession(session.id)?.status !== "error"; attempt++) {
+        await Bun.sleep(10);
+      }
+      expect(h.store.getSession(session.id)?.status).toBe("error");
+
+      const events = h.store.replayEvents(0, session.id).map(({ event }) => event);
+      expect(JSON.stringify(events)).not.toContain(secret);
+      expect(events).toContainEqual({ kind: "error", message: expectedError });
+      expect(events).toContainEqual({ kind: "turn_end", stopReason: "error" });
+      expect(events.at(-1)).toEqual(
+        expectedDetail
+          ? { kind: "status", status: "error", detail: expectedDetail }
+          : { kind: "status", status: "error" },
+      );
+    } finally {
+      await h.close();
+    }
+  },
+);
+
+test("prompt failure redacts secrets before truncating to 500 characters", async () => {
+  const h = await harness();
+  try {
+    const secret = "long-boundary-secret-98765";
+    const profileResponse = await h.api("POST", "/profiles", {
+      agentId: "fake",
+      name: "Long error profile",
+      env: [{ key: "FAKE_AGENT_TOKEN", value: secret, secret: true }],
+    });
+    expect(profileResponse.status).toBe(201);
+    const profile = publicProfileSchema.parse(await profileResponse.json());
+    const session = await h.createSession(profile.id);
+
+    expect((await h.api("POST", `/sessions/${session.id}/prompt`, { text: "fail-long" })).status).toBe(202);
+    for (let attempt = 0; attempt < 300 && h.store.getSession(session.id)?.status !== "error"; attempt++) {
+      await Bun.sleep(10);
+    }
+    expect(h.store.getSession(session.id)?.status).toBe("error");
+
+    const events = h.store.replayEvents(0, session.id).map(({ event }) => event);
+    const errorEvent = events.find((event): event is Extract<AgentEvent, { kind: "error" }> => event.kind === "error");
+    expect(errorEvent).toBeDefined();
+    expect(errorEvent!.message.startsWith("Agent prompt failed: ")).toBe(true);
+    expect(errorEvent!.message.length).toBeLessThanOrEqual(500);
+    expect(errorEvent!.message).toContain("••••");
+    expect(errorEvent!.message).not.toContain(secret.slice(0, 6));
+    expect(JSON.stringify(events)).not.toContain(secret);
+    expect(events.at(-1)).toEqual({ kind: "status", status: "error" });
+  } finally {
+    await h.close();
+  }
+});

@@ -118,9 +118,14 @@ export function createRunEngine({ store, sessions, hub }: {
 
   async function answer(state: ActiveRun, session: SessionInfo, text: string): Promise<string> {
     state.stop.signal.throwIfAborted();
-    const { stopReason, finalMessage } = await sessions.promptAndWait(session.id, text);
+    const { stopReason, finalMessage, error } = await sessions.promptAndWait(session.id, text);
     if (stopReason === "error" || stopReason === "cancelled") {
-      throw new ApiError(502, `The ${session.role} turn ended with status ${stopReason}`);
+      throw new ApiError(
+        502,
+        error
+          ? `The ${session.role} turn ended with status ${stopReason}: ${error}`
+          : `The ${session.role} turn ended with status ${stopReason}`,
+      );
     }
     return finalMessage;
   }
@@ -172,13 +177,21 @@ export function createRunEngine({ store, sessions, hub }: {
       const turn = await sessions.promptAndWait(session.id, worker.task);
       state.stop.signal.throwIfAborted();
       const endedEarly = turn.stopReason === "error" || turn.stopReason === "cancelled";
-      if (!endedEarly) finalMessage = turn.finalMessage;
+      if (turn.stopReason === "error") finalMessage = turn.error || turn.finalMessage;
+      else if (!endedEarly) finalMessage = turn.finalMessage;
       const diffStat = await finishWorkerWorktree(state.projectPath, worker.workerId, getWorkerTask(store, session.id));
       state.stop.signal.throwIfAborted();
       if (endedEarly) return { status: "error", finalMessage, diffStat };
       return { status: "done", finalMessage, diffStat };
-    } catch {
-      return { status: state.stop.signal.aborted ? "cancelled" : "error", finalMessage, diffStat: "" };
+    } catch (error) {
+      if (state.stop.signal.aborted) {
+        return { status: "cancelled", finalMessage: "", diffStat: "" };
+      }
+      return {
+        status: "error",
+        finalMessage: finalMessage || (error instanceof ApiError ? error.message : ""),
+        diffStat: "",
+      };
     }
   }
 

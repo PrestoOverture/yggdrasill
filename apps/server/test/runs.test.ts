@@ -371,3 +371,52 @@ test("cancelling a stored roundtable closes interrupted sessions and discards th
     await h.close();
   }
 });
+
+test("lead–workers reports failed worker reason in wait_worker finalMessage and marks quota detail", async () => {
+  const h = await harness();
+  try {
+    const { id } = await h.launch(leads.id, "worker quota fail");
+    const done = await h.terminal(id);
+    expect(done.status).toBe("done");
+
+    const lead = h.store.listSessions().find(session => session.role === "lead");
+    if (!lead) throw new Error("Expected lead session");
+    const reply = h.events(lead.id).find(event => event.kind === "agent_message" && event.text.includes('"waits"'));
+    if (reply?.kind !== "agent_message") throw new Error("Expected worker results from the lead");
+    const { waits, after } = JSON.parse(reply.text);
+    expect(waits).toEqual([
+      {
+        status: "error",
+        finalMessage: "You've hit your usage limit — try again at 11:19 PM",
+        diffStat: "",
+      },
+      {
+        status: "done",
+        finalMessage: "Worker reply: second task",
+        diffStat: "",
+      },
+    ]);
+    expect(after.workers.map((worker: { status: string }) => worker.status)).toEqual(["error", "done"]);
+
+    const failedWorker = h.store.listSessions().find(session =>
+      session.role === "worker" &&
+      h.events(session.id).some(event => event.kind === "user_message" && event.text === "quota error"),
+    );
+    const succeededWorker = h.store.listSessions().find(session =>
+      session.role === "worker" &&
+      h.events(session.id).some(event => event.kind === "user_message" && event.text === "second task"),
+    );
+    if (!failedWorker || !succeededWorker) throw new Error("Expected both worker sessions");
+
+    const failedEvents = h.events(failedWorker.id);
+    expect(failedEvents).toContainEqual({
+      kind: "error",
+      message: "Agent prompt failed: You've hit your usage limit — try again at 11:19 PM",
+    });
+    expect(failedEvents.at(-1)).toEqual({ kind: "status", status: "error", detail: "quota" });
+    expect(h.store.getSession(failedWorker.id)?.status).toBe("error");
+    expect(h.store.getSession(succeededWorker.id)?.status).toBe("idle");
+  } finally {
+    await h.close();
+  }
+});
