@@ -36,6 +36,7 @@ export const publicProfileSchema = profileSchema.extend({
 });
 
 export const createPresetRequestSchema = presetSchema.omit({ id: true });
+export const updatePresetRequestSchema = createPresetRequestSchema.partial();
 export const createRunRequestSchema = runSchema.pick({ projectId: true, presetId: true, prompt: true });
 
 export const clientMessageSchema = z.object({

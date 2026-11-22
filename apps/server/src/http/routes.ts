@@ -1,6 +1,7 @@
 import type { Store } from "../store/index.js";
 import { agentRoutes, type AgentServices } from "./agent-routes.js";
 import { handleBoard } from "./board.js";
+import { orchestrationRoutes } from "./orchestration-routes.js";
 import { postProject } from "./projects.js";
 
 type RouteHandler = (request: Request, params: Record<string, string | undefined>) =>
@@ -34,6 +35,7 @@ export function createRoutes(store: Store, services?: AgentServices) {
       handle: (request, { id }) => handleBoard(request, store, id, "seen"),
     },
     ...(services ? agentRoutes(store, services) : []),
+    ...orchestrationRoutes(store),
   ];
 
   return function route(request: Request): Response | Promise<Response> {

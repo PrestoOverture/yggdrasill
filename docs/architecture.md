@@ -212,11 +212,11 @@ type Run = { id: string; projectId: string; presetId: string; topology: Preset['
 ```
 
 - **Worktrees**: `<git-common-dir>/yggdrasill/worktrees/<id>`, branch `ygg/<id>` from the project HEAD. Merge = `git merge --no-ff` into the project's current branch from the main worktree; on conflict, abort and report files. Discard = remove worktree + branch.
-- **Lead–workers**: the lead session receives the built-in MCP server; tools `delegate({task, profileId?}) → {workerId}`, `wait_worker({workerId}) → {finalMessage, diffStat}`, `list_workers()`. A lead must have `mcpHttp || mcpStdio`; otherwise the preset is rejected for that profile.
+- **Lead–workers**: the lead session receives the built-in MCP server; tools `delegate({task, profileId?}) → {workerId}`, `wait_worker({workerId}) → {finalMessage, diffStat}`, `list_workers()`. A lead must have `mcpHttp || mcpStdio`. The run engine checks this after ACP initialization and rejects the preset for that profile if neither capability is available.
 - **Roundtable**: every participant runs in a **snapshot** worktree (detached, discarded after the run) and every approval request that is not read-only is auto-rejected. Round 1: the same prompt to all, independently. Round k>1: each sees all others' previous answers. Then the synthesizer gets all final answers and writes the synthesis (`run.result`).
 - **Built-in MCP server**: streamable HTTP at `http://127.0.0.1:<port>/mcp/<sessionToken>` (per-session token), plus a stdio bridge (`bun apps/server/src/mcp/bridge.ts <url>`) for agents without HTTP MCP. Board tools: `upsert_feature`, `set_mapping`, `bind_sample`, `no_semantic_change` — zod-validated, each takes `expectedRev`; mismatch returns the current feature; writes are atomic (write temp + rename) and bump `rev`. Agents never get a tool that edits `slot` or facts.
 
-API additions (M2): `GET/POST /api/presets`, `POST /api/runs {projectId, presetId, prompt}`, `GET /api/runs`, `POST /api/runs/:id/cancel`, `POST /api/worktrees/:id/merge`, `POST /api/worktrees/:id/discard`; WS `{type:"run", run}`.
+API additions (M2) include `GET/POST /api/presets`, `PATCH/DELETE /api/presets/:id`, `POST /api/runs {projectId, presetId, prompt}`, `GET /api/runs`, `POST /api/runs/:id/cancel`, `POST /api/worktrees/:id/merge`, and `POST /api/worktrees/:id/discard`. The WebSocket message is `{type:"run", run}`. Presets and runs are stored in SQLite. Built-in presets are seeded when the presets table is created. Run creation and cancellation return HTTP 501 until the engine lands. Worktree actions resolve the ID against Git worktrees in registered projects. Merge conflicts return HTTP 409 with `{status:"conflict", files}`.
 
 ## Web (`apps/web`)
 

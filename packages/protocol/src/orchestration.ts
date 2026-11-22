@@ -30,3 +30,29 @@ export const runSchema = z.object({
 
 export type Preset = z.infer<typeof presetSchema>;
 export type Run = z.infer<typeof runSchema>;
+
+export const validatedPresetSchema = presetSchema.superRefine((preset, ctx) => {
+  const count = (role: Preset["roles"][number]["role"]) =>
+    preset.roles.filter(entry => entry.role === role).length;
+  const issue = (field: "roles" | "rounds", message: string) =>
+    ctx.addIssue({ code: "custom", path: [field], message });
+
+  switch (preset.topology) {
+    case "solo":
+      if (count("participant") < 1) issue("roles", "Solo requires at least one participant");
+      break;
+    case "lead_workers":
+      if (count("lead") !== 1 || count("worker") < 1) {
+        issue("roles", "Lead–workers requires exactly one lead and at least one worker");
+      }
+      break;
+    case "roundtable":
+      if (count("participant") < 2 || count("synthesizer") !== 1) {
+        issue("roles", "Roundtable requires at least two participants and exactly one synthesizer");
+      }
+      if (preset.rounds === undefined || !Number.isInteger(preset.rounds) || preset.rounds < 1 || preset.rounds > 5) {
+        issue("rounds", "Roundtable requires an integer number of rounds from 1 to 5");
+      }
+      break;
+  }
+});
