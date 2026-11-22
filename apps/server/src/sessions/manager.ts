@@ -7,6 +7,7 @@ import type {
 import { spawnAcp } from "../agents/acp/adapter.js";
 import type { AgentRegistry } from "../agents/registry.js";
 import { ApiError } from "../http/errors.js";
+import type { McpService } from "../mcp/server.js";
 import type { Profiles } from "../profiles/store.js";
 import type { Store } from "../store/index.js";
 import { createWebSocketHub } from "../ws/hub.js";
@@ -31,6 +32,7 @@ type PendingApproval = {
 type Turn = { cancelled: boolean; approvals: Map<string, PendingApproval> };
 type LiveSession = {
   connection: ReturnType<typeof spawnAcp>;
+  mcpAccess?: ReturnType<McpService["issue"]>;
   turn?: Turn;
 };
 type TurnEnd = Extract<AgentEvent, { kind: "turn_end" }>;
@@ -48,12 +50,13 @@ async function checkedCwd(path: string): Promise<string> {
 }
 
 export function createSessionManager({
-  store, registry, profiles, hub = createWebSocketHub(store),
+  store, registry, profiles, hub = createWebSocketHub(store), mcp,
 }: {
   store: Store;
   registry: AgentRegistry;
   profiles: Profiles;
   hub?: ReturnType<typeof createWebSocketHub>;
+  mcp?: McpService;
 }): SessionManager {
   const live = new Map<string, LiveSession>();
 
@@ -140,10 +143,12 @@ export function createSessionManager({
 
   async function start(session: SessionInfo, config: ReturnType<typeof launch>, restoring: boolean) {
     const { id } = session;
+    const mcpAccess = mcp?.issue(session);
     let runtime: LiveSession | undefined;
     try {
-      const connection = spawnAcp({ ...config, cwd: session.cwd });
-      const owned: LiveSession = { connection };
+      const secretValues = mcpAccess ? [...config.secretValues, mcpAccess.token] : config.secretValues;
+      const connection = spawnAcp({ ...config, cwd: session.cwd, secretValues });
+      const owned: LiveSession = { connection, mcpAccess };
       runtime = owned;
       live.set(id, owned);
 
@@ -151,6 +156,7 @@ export function createSessionManager({
         if (live.get(id) !== owned) return;
         if (event.kind === "status" && event.status === "error") {
           live.delete(id);
+          mcpAccess?.revoke();
           finishTurn(id, owned, "error");
           transition(get(id), "error", event.detail);
         } else {
@@ -168,17 +174,20 @@ export function createSessionManager({
       });
 
       await connection.initialize();
+      if (live.get(id) !== owned) throw new Error("Agent disconnected during startup");
+      const mcpServers = mcpAccess?.serversFor(connection.capabilities) ?? [];
       let agentSessionId = session.agentSessionId;
       let restored = false;
       if (restoring && agentSessionId && connection.capabilities.loadSession && connection.loadSession) {
-        await connection.loadSession(agentSessionId, session.cwd);
+        await connection.loadSession(agentSessionId, session.cwd, mcpServers);
         restored = true;
       } else {
-        ({ agentSessionId } = await connection.newSession({ cwd: session.cwd, mcpServers: [] }));
+        ({ agentSessionId } = await connection.newSession({ cwd: session.cwd, mcpServers }));
       }
       if (live.get(id) !== owned) throw new Error("Agent disconnected during startup");
       return transition({ ...session, agentSessionId }, "idle", restoring && !restored ? "context not restored" : undefined);
     } catch {
+      mcpAccess?.revoke();
       if (!runtime || live.get(id) === runtime) {
         live.delete(id);
         transition(get(id), "error", "Could not start the agent session");
@@ -289,6 +298,7 @@ export function createSessionManager({
       if (config.agentId !== session.agentId) throw new ApiError(409, "Profile agent has changed");
       transition(session, "starting", modelNote(config));
       live.delete(id);
+      existing?.mcpAccess?.revoke();
       try {
         await existing?.connection.close();
         const cwd = await checkedCwd(session.cwd);
@@ -304,6 +314,7 @@ export function createSessionManager({
       if (session.status === "closed") return;
       const runtime = live.get(id);
       live.delete(id);
+      runtime?.mcpAccess?.revoke();
       if (runtime) finishTurn(id, runtime, "cancelled");
       transition(session, "closed");
       await runtime?.connection.close();

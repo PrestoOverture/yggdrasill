@@ -50,7 +50,7 @@ export function reportFile(root: string, file: string): string | undefined {
   if (path && within(root, resolve(root, path))) return path.split(sep).join("/");
 }
 
-async function validatePathspec(root: string, pathspec: string): Promise<void> {
+export async function validatePathspec(root: string, pathspec: string): Promise<void> {
   // Git pathspec magic precedes the path. Match with Git itself, including exclusions.
   const path = pathspec.startsWith(":(")
     ? pathspec.replace(/^:\([^)]*\)/, "")
@@ -59,8 +59,10 @@ async function validatePathspec(root: string, pathspec: string): Promise<void> {
   await boardPath(root, path);
 }
 
+export const boardFile = ".yggdrasill/board.json";
+
 export async function loadBoard(root: string): Promise<Board> {
-  const path = await boardPath(root, ".yggdrasill/board.json");
+  const path = await boardPath(root, boardFile);
   const source = await readFile(path, "utf8").catch(error => {
     if (isMissing(error)) throw new BoardError(404, "Board not found");
     throw error;

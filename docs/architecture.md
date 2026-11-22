@@ -95,7 +95,7 @@ At startup, detection resolves each command on PATH without spawning it or insta
 interface AgentConnection {
   capabilities: AgentCapabilities;
   newSession(opts: { cwd: string; mcpServers: McpServerSpec[] }): Promise<{ agentSessionId: string }>;
-  loadSession?(agentSessionId: string, cwd: string): Promise<void>;
+  loadSession?(agentSessionId: string, cwd: string, mcpServers?: McpServerSpec[]): Promise<void>;
   prompt(agentSessionId: string, text: string): Promise<{ stopReason: string }>;
   cancel(agentSessionId: string): Promise<void>;
   onEvent(cb: (agentSessionId: string, e: AgentEvent) => void): void;
@@ -215,6 +215,10 @@ type Run = { id: string; projectId: string; presetId: string; topology: Preset['
 - **Lead–workers**: the lead session receives the built-in MCP server; tools `delegate({task, profileId?}) → {workerId}`, `wait_worker({workerId}) → {finalMessage, diffStat}`, `list_workers()`. A lead must have `mcpHttp || mcpStdio`; otherwise the preset is rejected for that profile.
 - **Roundtable**: every participant runs in a **snapshot** worktree (detached, discarded after the run) and every approval request that is not read-only is auto-rejected. Round 1: the same prompt to all, independently. Round k>1: each sees all others' previous answers. Then the synthesizer gets all final answers and writes the synthesis (`run.result`).
 - **Built-in MCP server**: streamable HTTP at `http://127.0.0.1:<port>/mcp/<sessionToken>` (per-session token), plus a stdio bridge (`bun apps/server/src/mcp/bridge.ts <url>`) for agents without HTTP MCP. Board tools: `upsert_feature`, `set_mapping`, `bind_sample`, `no_semantic_change` — zod-validated, each takes `expectedRev`; mismatch returns the current feature; writes are atomic (write temp + rename) and bump `rev`. Agents never get a tool that edits `slot` or facts.
+  - The same Origin check applies to MCP. The URL token grants access to the session's project and is revoked when the agent connection ends. ACP v1 treats stdio as baseline support. An agent can explicitly opt out with `agentCapabilities.mcpCapabilities._meta["yggdrasill.dev/mcpStdio"] = false`. HTTP is preferred when advertised.
+  - All four tools take `featureId` and the board's `expectedRev`. A successful write returns `{ rev, feature }`. A revision conflict returns the current revision and feature, or `null` for a missing feature.
+  - `upsert_feature` takes `title` and optionally `summary`, `behaviours`, and `samples`. Behaviours and samples merge by ID. A new feature starts unconfirmed and takes the first free slot in a four-column, row-major grid.
+  - `set_mapping` replaces `paths`. `bind_sample` takes `sampleId` and `test: { file, name }` and derives `bodyHash` when the test block can be located. `no_semantic_change` acknowledges the feature and advances the revision with its contents intact.
 
 API additions (M2): `GET/POST /api/presets`, `POST /api/runs {projectId, presetId, prompt}`, `GET /api/runs`, `POST /api/runs/:id/cancel`, `POST /api/worktrees/:id/merge`, `POST /api/worktrees/:id/discard`; WS `{type:"run", run}`.
 
