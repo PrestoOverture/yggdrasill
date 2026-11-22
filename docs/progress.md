@@ -36,3 +36,9 @@
 | 3.2 Board upkeep UI | Gemini (`gemini/t32`) | merged main in, re-ran checks (109 tests), WS-filter mutation caught; merged `368895c` |
 | 3.1 Board upkeep backend | Codex `f470c7f9` | running |
 | 2.5 Worker auto-commit fix | Codex `75febabd` | running |
+| 3.1 Board upkeep backend | Codex `f470c7f9` (146k) + sync `b8e2daa1` (58k) | evidence passed, falsified; 7-file conflict resolved via sync; merged `e3a5abb` |
+| — | Codex quota | 2026-11-22 ~20:00 local: Codex hit its usage limit (reset 23:19) during the 2.5 fix (`75febabd`, discarded; partial diff handed over). Remaining tasks moved to Gemini. |
+| 3.3 Polish + README + board refresh | Gemini (`gemini/t33`) | re-ran checks (117 tests); turn-end tool status mutation caught; merged `90c3aa3` |
+| 2.5 Worker auto-commit + nothing_to_merge | Gemini (`gemini/t25`) | merged main in, re-ran checks (120 tests); disabling auto-commit fails 3 tests; merged `f13d912` |
+
+| M3 | PASS 2026-11-22 | Local clone of c2c. "Draft board" with Claude → 9 behaviour-first features (e.g. "Delegate a task to Codex with a Goal Contract", "Jobs survive restarts and every outcome is logged"), all unconfirmed (dashed), 49 samples bound to real tests, slots row-major. Inefficiency: ~490 MCP tool calls (350 bind_sample) and rev 68 for one draft → add a batch write tool. UI "Confirm all drafts (9)" → 9/9 confirmed. Mark as read → commit touching `mcp/src/evidence.ts` → reload: only "Independent verification evidence for every handoff" marked changed, strip shows the commit; Mark as read clears it. |
