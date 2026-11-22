@@ -229,3 +229,14 @@ API additions (M2) include `GET/POST /api/presets`, `PATCH/DELETE /api/presets/:
 - Board mode: L0 = grid of cards at `slot` (stable; empty slots visible), colour = status, badges for changed-since-seen / active; header counts and "mark as read". L1 = selected card panel (behaviours, samples with layer styling, recent commits for its paths). L2 = selected sample (test file + name, input/output, status, message, run commit, "ask an agent about this" → opens chat with `@feature @sample` prefilled).
 - Layer styling: fact = solid border, inference = dotted, hypothesis = dashed, verdict = highlighted.
 - All folding of events into views lives in `src/state` as pure functions with unit tests.
+
+## Board upkeep (M3)
+
+- **Draft**: `POST /api/projects/:id/board/draft {profileId}` starts a session titled "Draft board" whose first prompt (server-side constant in `apps/server/src/board/draft-prompt.ts`) tells the agent to read the repository and describe it **by user-visible behaviour, not by module**, using only the MCP board tools (`upsert_feature`, `set_mapping`, `bind_sample`), 5–12 features, samples bound to existing tests where they exist. Returns `{sessionId}`. 409 if the profile's agent has no MCP capability. Drafted features are `confirmed:false`.
+- **Human verdicts** (never available as MCP tools):
+  - `POST /api/projects/:id/board/features/:featureId/confirm` → `confirmed:true`.
+  - `DELETE /api/projects/:id/board/features/:featureId` → remove (reject a draft or retire a feature).
+  - `POST /api/projects/:id/board/features/:featureId/move {slot:{row,col}}` → move; if the target slot is taken the two features swap.
+  All take `{expectedRev}` in the body and return 409 with the current BoardView on mismatch.
+- **Active**: `FeatureView.active` is true when a session of this project is `running`/`awaiting_approval` and a `tool_call` in its current turn has a location under the feature's paths, or an un-merged run worktree has changed files (vs its base) under those paths. `FeatureView.activeBy?: {sessionId: string; title: string}[]` lists them.
+- **Live refresh**: the server broadcasts WS `{type:"board", projectId, rev}` whenever board.json is written (MCP tools, verdict routes) or a test run / seen update finishes; clients refetch the BoardView.
