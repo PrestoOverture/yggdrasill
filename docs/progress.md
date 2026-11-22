@@ -50,9 +50,10 @@ M1, M2, M3 implemented and Real-Tested (all PASS; M2 after one fix). 120 tests, 
 
 Known gaps / next candidates:
 1. Board draft is token-heavy (~490 MCP calls for 9 features): add a batch write tool and have the draft set `testCommand`.
-2. Approval flow untested with real agents (Codex `approval_policy = "never"`, Claude did not ask); covered by fake-agent e2e only.
+2. ~~Board draft cost~~ fixed by 4.1; real-repo board flow fixed by 4.3–4.5.
+2b. Approval flow untested with real agents (Codex `approval_policy = "never"`, Claude did not ask); covered by fake-agent e2e only.
 3. Agents other than Claude / Codex not live-tested (Antigravity CLI not on PATH, Qwen/Kimi/MiMo/DeepSeek/MiniMax not installed; MiMo launch command unverified).
-4. Error events say "Agent prompt failed" while the real reason (e.g. Codex usage limit) only appears as an agent message → surface it in the error event.
+4. ~~Error reason hidden~~ fixed by 4.2.
 5. Falsification (c2c evidence) not integrated: board never shows solid green by design.
 6. Server bundle 10 MB (TypeScript parser for bodyHash).
 
@@ -66,4 +67,4 @@ Known gaps / next candidates:
 | 4.3 `testCwd`, JUnit path resolution (cwd-relative + unique suffix fallback), failed-run banner | Gemini (`gemini/t43`) | checks re-run (136 tests); removing cwd-relative resolution fails the subdirectory test; merged `a12995d`. Live re-check blocked by the next defect |
 | 4.4 Async test runs + configurable timeout | Gemini (`gemini/t44`) | running — live: c2c suite takes ~132 s, board test-run is synchronous with a hard 120 s timeout → HTTP 504, no results |
 | 4.4 Async test runs (202/409, `testTimeoutSec`, `runningRun`) | Gemini (`gemini/t44`) | checks re-run (139 tests); removing the concurrent-run guard fails a test; merged `639a3f5`. **Live** on c2c clone: 202, concurrent 409, 134 results ingested, all 72 samples matched (4.3 confirmed) — but all `stale` |
-| 4.5 Per-feature dirty staleness | Gemini (`gemini/t45`) | running — live: only dirt was the untracked `.yggdrasill/board.json`, yet `dirty:true` made every sample stale |
+| 4.5 Per-feature dirty staleness (`dirtyFiles`, `.yggdrasill/` ignored) | Gemini (`gemini/t45`) | checks re-run (144 tests); reverting to run-wide dirt fails 4 tests; merged `5203939`. **Live end-to-end on the c2c clone**: Claude drafts 12 features in 10 tool calls → Run tests (async, 134 results, exit 0) → all 72 samples `passed_unfalsified`, every card dashed green |
