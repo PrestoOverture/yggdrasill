@@ -1,0 +1,17 @@
+{
+  "name": "yggdrasill",
+  "private": true,
+  "type": "module",
+  "packageManager": "bun@1.4.0",
+  "workspaces": ["packages/*", "apps/*"],
+  "scripts": {
+    "test": "bun test",
+    "typecheck": "bun run --filter '@ygg/*' typecheck",
+    "build": "bun run --filter '@ygg/*' build",
+    "dev": "bun run --parallel --filter '@ygg/*' dev"
+  },
+  "devDependencies": {
+    "@types/bun": "^1.3.3",
+    "typescript": "~5.9.3"
+  }
+}

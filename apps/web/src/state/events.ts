@@ -1,0 +1,43 @@
+import type { AgentEvent } from "@ygg/protocol";
+
+export function foldSessionEvent(
+  events: readonly AgentEvent[],
+  event: AgentEvent,
+): readonly AgentEvent[] {
+  let index: number;
+  let merged: AgentEvent = event;
+
+  switch (event.kind) {
+    case "agent_message": {
+      index = events.findIndex(item =>
+        item.kind === "agent_message" && item.messageId === event.messageId);
+      const previous = events[index];
+      if (previous?.kind === "agent_message") {
+        if (previous.final) return events;
+        merged = { ...event, text: previous.text + event.text };
+      }
+      break;
+    }
+    case "agent_thought": {
+      index = events.findIndex(item =>
+        item.kind === "agent_thought" && item.messageId === event.messageId);
+      const previous = events[index];
+      if (previous?.kind === "agent_thought") {
+        merged = { ...event, text: previous.text + event.text };
+      }
+      break;
+    }
+    case "tool_call": {
+      index = events.findIndex(item =>
+        item.kind === "tool_call" && item.toolCallId === event.toolCallId);
+      const previous = events[index];
+      if (previous?.kind === "tool_call") merged = { ...previous, ...event };
+      break;
+    }
+    default:
+      return [...events, event];
+  }
+
+  if (index < 0) return [...events, event];
+  return events.map((item, position) => position === index ? merged : item);
+}

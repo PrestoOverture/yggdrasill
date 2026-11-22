@@ -1,0 +1,112 @@
+import { expect, test } from "bun:test";
+import { mkdtemp, mkdir, realpath, rm, symlink } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { basename, join } from "node:path";
+import { projectSchema } from "@ygg/protocol";
+import { createRequestHandler } from "../src/http/handler.js";
+import { openStore } from "../src/store/index.js";
+
+const origin = "http://127.0.0.1:4317";
+const token = "test-token";
+
+test("project REST requests require both a bearer token and an allowed Origin", async () => {
+  const store = openStore(":memory:");
+  try {
+    const handle = createRequestHandler({ store, token, webRoot: "" });
+    const connection = { origin, upgrade: () => false };
+
+    const noToken = await handle(new Request(`${origin}/api/projects`, {
+      headers: { Origin: origin },
+    }), connection);
+    expect(noToken?.status).toBe(401);
+
+    const foreignOrigin = await handle(new Request(`${origin}/api/projects`, {
+      headers: { Authorization: `Bearer ${token}`, Origin: "https://foreign.example" },
+    }), connection);
+    expect(foreignOrigin?.status).toBe(403);
+
+    const valid = await handle(new Request(`${origin}/api/projects`, {
+      headers: { Authorization: `Bearer ${token}`, Origin: origin },
+    }), connection);
+    expect(valid?.status).toBe(200);
+    expect(await valid?.json()).toEqual([]);
+  } finally {
+    store.close();
+  }
+});
+
+test("WebSocket upgrades require the query token and an allowed Origin", async () => {
+  const store = openStore(":memory:");
+  try {
+    const handle = createRequestHandler({ store, token, webRoot: "" });
+    let upgrades = 0;
+    const connection = { origin, upgrade: () => { upgrades++; return true; } };
+    const ws = new URL("/ws", origin);
+    const queryToken = new URL(ws);
+    queryToken.searchParams.set("token", token);
+
+    const noToken = await handle(new Request(ws, {
+      headers: { Origin: origin, Authorization: `Bearer ${token}` },
+    }), connection);
+    expect(noToken?.status).toBe(401);
+
+    const foreignOrigin = await handle(new Request(queryToken, {
+      headers: { Origin: "https://foreign.example" },
+    }), connection);
+    expect(foreignOrigin?.status).toBe(403);
+    expect(upgrades).toBe(0);
+
+    expect(handle(new Request(queryToken, { headers: { Origin: origin } }), connection))
+      .toBeUndefined();
+    expect(upgrades).toBe(1);
+  } finally {
+    store.close();
+  }
+});
+
+test("POST /api/projects accepts only absolute, existing Git roots and stores the real path", async () => {
+  const folder = await mkdtemp(join(tmpdir(), "ygg-projects-"));
+  const store = openStore(":memory:");
+  try {
+    const repository = join(folder, "repository");
+    const child = join(repository, "child");
+    const nonGit = join(folder, "non-git");
+    const alias = join(folder, "alias");
+    await mkdir(child, { recursive: true });
+    await mkdir(nonGit);
+    await symlink(repository, alias);
+    await Bun.$`git -C ${repository} init --quiet`.quiet();
+
+    const handle = createRequestHandler({ store, token, webRoot: "" });
+    const connection = { origin, upgrade: () => false };
+    const headers = { Authorization: `Bearer ${token}`, "Content-Type": "application/json" };
+    function post(path: string) {
+      return handle(new Request(`${origin}/api/projects`, {
+        method: "POST",
+        headers,
+        body: JSON.stringify({ path }),
+      }), connection);
+    }
+
+    for (const path of [".", join(folder, "missing"), nonGit, child]) {
+      expect((await post(path))?.status).toBe(400);
+    }
+    expect(store.listProjects()).toEqual([]);
+
+    const added = await post(alias);
+    expect(added?.status).toBe(201);
+    const project = projectSchema.parse(await added?.json());
+    expect(project.path).toBe(await realpath(repository));
+    expect(project.name).toBe(basename(repository));
+
+    const duplicate = await post(repository);
+    expect(duplicate?.status).toBe(200);
+    expect(await duplicate?.json()).toEqual(project);
+
+    const list = await handle(new Request(`${origin}/api/projects`, { headers }), connection);
+    expect(await list?.json()).toEqual([project]);
+  } finally {
+    store.close();
+    await rm(folder, { recursive: true, force: true });
+  }
+});

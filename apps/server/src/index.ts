@@ -1,0 +1,54 @@
+import { randomBytes } from "node:crypto";
+import { mkdirSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { parseArgs } from "node:util";
+import { createRequestHandler } from "./http/handler.js";
+import { openStore, type Store } from "./store/index.js";
+import { createWebSocketHub } from "./ws/hub.js";
+
+const webRoot = fileURLToPath(new URL("../../web/dist", import.meta.url));
+
+export function startServer(options: { store: Store; port: number; dev?: boolean }) {
+  const token = randomBytes(32).toString("hex");
+  const hub = createWebSocketHub(options.store);
+  const handle = createRequestHandler({ ...options, token, webRoot });
+
+  const server = Bun.serve({
+    hostname: "127.0.0.1",
+    port: options.port,
+    development: false,
+    fetch(request): Response | Promise<Response> | undefined {
+      return handle(request, {
+        origin: server.url.origin,
+        upgrade: wsRequest => server.upgrade(wsRequest),
+      });
+    },
+    websocket: hub.websocket,
+  });
+
+  return { server, token, hub };
+}
+
+if (import.meta.main) {
+  const { values } = parseArgs({
+    args: Bun.argv.slice(2),
+    options: {
+      port: { type: "string" },
+      "data-dir": { type: "string" },
+      dev: { type: "boolean" },
+    },
+  });
+  const port = Number(values.port ?? process.env.YGG_PORT ?? "4317");
+  if (!Number.isInteger(port) || port < 0 || port > 65535) {
+    throw new Error("Port must be an integer between 0 and 65535");
+  }
+  const dataDir = values["data-dir"] ?? process.env.YGG_DATA_DIR ?? join(homedir(), ".yggdrasill");
+  mkdirSync(dataDir, { recursive: true, mode: 0o700 });
+  const store = openStore(join(dataDir, "ygg.db"));
+
+  const { server, token } = startServer({ store, port, dev: values.dev });
+  console.log(`${server.url.origin}/?token=${token}`);
+  if (values.dev) console.log(`Vite: http://127.0.0.1:5173/?token=${token}`);
+}

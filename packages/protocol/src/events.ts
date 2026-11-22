@@ -1,0 +1,77 @@
+import { z } from "zod";
+
+export const sessionStatusSchema = z.enum([
+  "starting", "idle", "running", "awaiting_approval", "error", "closed", "interrupted",
+]);
+
+export const approvalOptionSchema = z.object({
+  optionId: z.string(),
+  name: z.string(),
+  kind: z.enum(["allow_once", "allow_always", "reject_once", "reject_always"]),
+});
+
+export const permissionRequestSchema = z.object({
+  requestId: z.string(),
+  toolCallId: z.string().optional(),
+  title: z.string(),
+  options: z.array(approvalOptionSchema),
+});
+
+export const agentEventSchema = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("user_message"), text: z.string() }),
+  z.object({
+    kind: z.literal("agent_message"),
+    messageId: z.string(),
+    text: z.string(),
+    final: z.boolean(),
+  }),
+  z.object({ kind: z.literal("agent_thought"), messageId: z.string(), text: z.string() }),
+  z.object({
+    kind: z.literal("tool_call"),
+    toolCallId: z.string(),
+    title: z.string(),
+    toolKind: z.string().optional(),
+    status: z.enum(["pending", "in_progress", "completed", "failed"]),
+    locations: z.array(z.string()).optional(),
+    output: z.string().optional(),
+  }),
+  z.object({
+    kind: z.literal("plan"),
+    entries: z.array(z.object({
+      content: z.string(),
+      status: z.enum(["pending", "in_progress", "completed"]),
+      priority: z.enum(["high", "medium", "low"]).optional(),
+    })),
+  }),
+  permissionRequestSchema.extend({ kind: z.literal("approval_request") }),
+  z.object({
+    kind: z.literal("approval_resolved"),
+    requestId: z.string(),
+    optionId: z.string().nullable(),
+  }),
+  z.object({
+    kind: z.literal("turn_end"),
+    stopReason: z.enum(["end_turn", "cancelled", "max_tokens", "refusal", "error"]),
+    usage: z.object({
+      inputTokens: z.number().optional(),
+      outputTokens: z.number().optional(),
+    }).optional(),
+  }),
+  z.object({ kind: z.literal("status"), status: sessionStatusSchema, detail: z.string().optional() }),
+  z.object({ kind: z.literal("error"), message: z.string() }),
+]);
+
+export const eventCursorSchema = z.int().nonnegative();
+
+export const eventEnvelopeSchema = z.object({
+  seq: eventCursorSchema.positive(),
+  sessionId: z.string(),
+  ts: z.string(),
+  event: agentEventSchema,
+});
+
+export type SessionStatus = z.infer<typeof sessionStatusSchema>;
+export type ApprovalOption = z.infer<typeof approvalOptionSchema>;
+export type PermissionRequest = z.infer<typeof permissionRequestSchema>;
+export type AgentEvent = z.infer<typeof agentEventSchema>;
+export type EventEnvelope = z.infer<typeof eventEnvelopeSchema>;

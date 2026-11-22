@@ -1,0 +1,45 @@
+import type { Store } from "../store/index.js";
+import { serveWebAsset } from "./assets.js";
+import { allowsOrigin, hasToken } from "./auth.js";
+import { createRoutes } from "./routes.js";
+
+type Connection = {
+  origin: string;
+  upgrade(request: Request): boolean;
+};
+
+export function createRequestHandler(options: {
+  store: Store;
+  token: string;
+  webRoot: string;
+  dev?: boolean;
+}) {
+  const route = createRoutes(options.store);
+
+  return function fetch(request: Request, connection: Connection): Response | Promise<Response> | undefined {
+    if (!allowsOrigin(request.headers.get("Origin"), connection.origin, options.dev ?? false)) {
+      return Response.json({ error: "Forbidden origin" }, { status: 403 });
+    }
+
+    const url = new URL(request.url);
+    if (url.pathname === "/ws") {
+      if (!hasToken(url.searchParams.get("token"), options.token)) {
+        return Response.json({ error: "Unauthorized" }, { status: 401 });
+      }
+      if (connection.upgrade(request)) return undefined;
+      return Response.json({ error: "Expected WebSocket upgrade" }, { status: 400 });
+    }
+
+    if (url.pathname === "/api" || url.pathname.startsWith("/api/")) {
+      const authorization = request.headers.get("Authorization");
+      const token = authorization?.startsWith("Bearer ") ? authorization.slice(7) : null;
+      if (!hasToken(token, options.token)) {
+        return Response.json({ error: "Unauthorized" }, { status: 401 });
+      }
+      return route(request);
+    }
+
+    if (request.method === "GET") return serveWebAsset(options.webRoot, url.pathname);
+    return new Response("Not found", { status: 404 });
+  };
+}
