@@ -12,7 +12,7 @@ import { createBoardView } from "../board/view.js";
 import { updateBoard } from "../board/write.js";
 import type { SessionManager } from "../sessions/manager.js";
 import type { Store } from "../store/index.js";
-import { ApiError } from "./errors.js";
+import { ApiError, readRequestBody } from "./errors.js";
 
 type Verdict = "confirm" | "delete" | "move";
 type BoardAction = "view" | "run" | "seen" | "draft" | Verdict;
@@ -31,11 +31,10 @@ export async function handleBoard(
 
   try {
     if (action === "draft") {
-      const draft = draftBoardRequestSchema.safeParse(await request.json().catch(() => undefined));
-      if (!draft.success) throw new ApiError(400, "Invalid request body");
+      const draft = await readRequestBody(request, draftBoardRequestSchema);
       if (!sessions) throw new ApiError(503, "Session service is unavailable");
       const session = await sessions.createWithMcp({
-        projectId, profileId: draft.data.profileId, title: "Draft board",
+        projectId, profileId: draft.profileId, title: "Draft board",
       });
       await sessions.prompt(session.id, draftBoardPrompt);
       return Response.json({ sessionId: session.id }, { status: 201 });
@@ -94,7 +93,8 @@ export async function handleBoard(
     if (error instanceof BoardRunConflictError) {
       return Response.json({ runId: error.runId }, { status: 409 });
     }
-    if (error instanceof BoardError || error instanceof ApiError) {
+    if (error instanceof ApiError) return error.toResponse();
+    if (error instanceof BoardError) {
       return Response.json({ error: error.message }, { status: error.status });
     }
     return Response.json({ error: "Unable to process board" }, { status: 500 });

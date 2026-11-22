@@ -8,7 +8,7 @@ import {
 } from "../orchestration/worktrees.js";
 import { getWorkerTask, type RunEngine } from "../orchestration/runs.js";
 import type { Store } from "../store/index.js";
-import { ApiError } from "./errors.js";
+import { ApiError, readRequestBody } from "./errors.js";
 
 function route(
   method: string,
@@ -23,7 +23,8 @@ function route(
         return await handle(request, id);
       } catch (error) {
         if (error instanceof URIError) return Response.json({ error: "Invalid ID" }, { status: 400 });
-        if (error instanceof WorktreeError || error instanceof ApiError) {
+        if (error instanceof ApiError) return error.toResponse();
+        if (error instanceof WorktreeError) {
           return Response.json({ error: error.message }, { status: error.status });
         }
         return Response.json({ error: "Request failed" }, { status: 500 });
@@ -31,8 +32,6 @@ function route(
     },
   };
 }
-
-const invalidBody = () => Response.json({ error: "Invalid request body" }, { status: 400 });
 
 export function orchestrationRoutes(store: Store) {
   function savePreset(input: Preset, status: number): Response {
@@ -48,16 +47,14 @@ export function orchestrationRoutes(store: Store) {
   return [
     route("GET", "/api/presets", () => Response.json(store.listPresets())),
     route("POST", "/api/presets", async request => {
-      const body = createPresetRequestSchema.safeParse(await request.json().catch(() => undefined));
-      if (!body.success) return invalidBody();
-      return savePreset({ ...body.data, id: randomUUID() }, 201);
+      const body = await readRequestBody(request, createPresetRequestSchema);
+      return savePreset({ ...body, id: randomUUID() }, 201);
     }),
     route("PATCH", "/api/presets/:id", async (request, id) => {
-      const patch = updatePresetRequestSchema.safeParse(await request.json().catch(() => undefined));
-      if (!patch.success) return invalidBody();
+      const patch = await readRequestBody(request, updatePresetRequestSchema);
       const existing = store.getPreset(id);
       if (!existing) return presetNotFound();
-      return savePreset({ ...existing, ...patch.data }, 200);
+      return savePreset({ ...existing, ...patch }, 200);
     }),
     route("DELETE", "/api/presets/:id", (_, id) =>
       store.deletePreset(id) ? new Response(null, { status: 204 }) : presetNotFound()),
@@ -81,9 +78,8 @@ export function orchestrationRoutes(store: Store) {
 export function runRoutes(runs: RunEngine) {
   return [
     route("POST", "/api/runs", async request => {
-      const body = createRunRequestSchema.safeParse(await request.json().catch(() => undefined));
-      if (!body.success) return invalidBody();
-      return Response.json(runs.create(body.data), { status: 201 });
+      const body = await readRequestBody(request, createRunRequestSchema);
+      return Response.json(runs.create(body), { status: 201 });
     }),
     route("POST", "/api/runs/:id/cancel", async (_, id) => Response.json(await runs.cancel(id))),
   ];

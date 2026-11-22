@@ -300,7 +300,7 @@ describe("status badge derivation from status events", () => {
       { status: "idle", expectedLabel: "Idle", canCancel: false, canResume: false, canPrompt: true },
       { status: "running", expectedLabel: "Running", canCancel: true, canResume: false, canPrompt: false },
       { status: "awaiting_approval", expectedLabel: "Awaiting approval", canCancel: true, canResume: false, canPrompt: false },
-      { status: "error", detail: "exit code 1", expectedLabel: "Error", canCancel: false, canResume: false, canPrompt: true },
+      { status: "error", detail: "exit code 1", expectedLabel: "Error", canCancel: false, canResume: true, canPrompt: true },
       { status: "interrupted", detail: "server restarted", expectedLabel: "Interrupted", canCancel: false, canResume: true, canPrompt: false },
       { status: "closed", expectedLabel: "Closed", canCancel: false, canResume: false, canPrompt: false },
     ];
