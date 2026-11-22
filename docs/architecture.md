@@ -182,12 +182,12 @@ Sample status (no solid green in the MVP):
 
 | status | when |
 |---|---|
-| `failed` (red) | latest run on HEAD has the test failed |
-| `passed_unfalsified` (dashed green) | latest run is on HEAD, not dirty, test passed, bodyHash still matches |
-| `stale` (yellow) | latest run is older than HEAD and `git diff <runCommit>..HEAD` touches the test file or any feature path, or bodyHash changed, or run was dirty |
-| `untested` (orange) | no `test`, or test not found in the latest run |
+| `failed` (red) | the test failed in the latest run on HEAD, or in an older clean run with no relevant change since |
+| `passed_unfalsified` (dashed green) | the test passed in the latest clean run on HEAD with a matching bodyHash, or in an older clean run with no relevant change since |
+| `stale` (yellow) | the test passed or failed, and `git diff <runCommit>..HEAD` touches the test file or any feature path, the bodyHash changed, or the run was dirty |
+| `untested` (orange) | no `test` binding, no matching result in the latest run, or the test was skipped |
 
-Missing bindings or results are untested. A matching failure on HEAD takes precedence over staleness. The current body hash is compared with the test source at the run's commit and with the binding's hash if supplied. Results that meet none of the other rules are untested, including a clean skipped test on HEAD or a clean older run with no relevant changes.
+A matching failure on HEAD takes precedence over staleness. The current body hash is compared with the test source at the run's commit and with the binding's hash if supplied.
 
 Feature status = worst sample status (red > yellow > orange > dashed green); no samples → `untested`.
 

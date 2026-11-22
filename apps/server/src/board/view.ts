@@ -93,9 +93,12 @@ export async function createBoardView(root: string, board: Board, state: BoardSt
 
       let status: SampleStatus = "untested";
       if (run.commit === head && result.status === "failed") status = "failed";
-      else if (run.dirty || featureChanged || changedFiles.has(file)
-          || await changedBody(root, file, test, run.commit)) status = "stale";
-      else if (run.commit === head && result.status === "passed") status = "passed_unfalsified";
+      else if (result.status !== "skipped") {
+        const stale = run.dirty || featureChanged || changedFiles.has(file)
+          || await changedBody(root, file, test, run.commit);
+        if (stale) status = "stale";
+        else status = result.status === "failed" ? "failed" : "passed_unfalsified";
+      }
 
       return { ...sample, status, result, runCommit: run.commit };
     }));

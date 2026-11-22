@@ -141,6 +141,13 @@ test("board statuses distinguish clean passes, failures, stale test files, stale
     expect(view.features[0].samples[0].status).toBe("failed");
     expect(view.features[1].status).toBe("failed");
 
+    await write(root, "README.md", "Unrelated to the failing probe");
+    const afterFailure = await commit(root, "Change an unrelated file after a failure");
+    view = await api.get();
+    expect(view.head).toBe(afterFailure);
+    expect(view.features[0].samples[0]).toMatchObject({ status: "failed", runCommit: broken });
+    expect(view.features[0].status).toBe("failed");
+
     await write(root, testFile, probe(1));
     await commit(root, "Restore the probe");
     await api.run();
@@ -165,18 +172,27 @@ test("board statuses distinguish clean passes, failures, stale test files, stale
     const dirty = await api.run();
     expect(dirty).toMatchObject({ commit: clean.commit, dirty: true, exitCode: 0 });
     await rm(join(root, "scratch.txt"));
-    expect((await api.get()).features[0].status).toBe("stale");
+    view = await api.get();
+    expect(view.features[0].status).toBe("stale");
+    expect(view.features[1].samples[3].status).toBe("untested");
 
-    await api.run();
-    await write(root, "README.md", "Unrelated");
-    await commit(root, "Change an unrelated file");
-    expect((await api.get()).features[0].status).toBe("untested");
+    const rerun = await api.run();
+    expect(rerun.dirty).toBe(false);
+    await write(root, "README.md", "Unrelated to the passing probe");
+    const afterPass = await commit(root, "Change an unrelated file after a pass");
+    view = await api.get();
+    expect(view.head).toBe(afterPass);
+    expect(view.features[0].samples[0]).toMatchObject({
+      status: "passed_unfalsified", runCommit: rerun.commit,
+    });
+    expect(view.features[0].status).toBe("passed_unfalsified");
+    expect(view.features[1].samples[3].status).toBe("untested");
 
     await write(root, "src/owned.ts", "export const feature = true;");
     await commit(root, "Change a feature path");
     view = await api.get();
     expect(view.features[0].samples[0].status).toBe("stale");
-    expect(view.features[1].samples[1].status).toBe("untested");
+    expect(view.features[1].samples[1].status).toBe("passed_unfalsified");
   });
 });
 
