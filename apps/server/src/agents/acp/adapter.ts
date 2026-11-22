@@ -5,7 +5,7 @@ import {
 } from "@agentclientprotocol/sdk";
 import type { AgentCapabilities, AgentEvent, PermissionRequest, SessionMode } from "@ygg/protocol";
 import type { AgentConnection } from "../connection.js";
-import { createRedactor, createUpdateMapper } from "./updates.js";
+import { createRedactor, createUpdateMapper, mapSubagentUpdate } from "./updates.js";
 
 type Launch = { command: string; args: string[]; cwd: string; env: Record<string, string>; secretValues: string[] };
 
@@ -109,6 +109,8 @@ export function spawnAcp({ command, args, cwd, env, secretValues }: Launch) {
   let eventHandler: (id: string, event: AgentEvent) => void = () => {};
   let permissionHandler: (id: string, request: PermissionRequest) => Promise<string | null> = async () => null;
   let modeHandler: (mode: SessionMode | undefined) => void = () => {};
+  let activityHandler: () => void = () => {};
+  let authDescriptions: string[] = [];
   let mode: SessionMode | undefined;
   let usesConfigMode = false;
   let sessionId = "";
@@ -116,6 +118,18 @@ export function spawnAcp({ command, args, cwd, env, secretValues }: Launch) {
   let stopping = false;
   let disposed: Promise<void> | undefined;
   const updates = createUpdateMapper(event => eventHandler(sessionId, event), redactor);
+  const subagents = new Map<string, ReturnType<typeof createUpdateMapper>>();
+
+  function updatesFor(id: string) {
+    const mapper = id === sessionId && sessionId ? updates : subagents.get(id);
+    if (!mapper) console.warn("Ignoring ACP traffic for an unknown session");
+    return mapper;
+  }
+
+  function flush() {
+    updates.flush();
+    for (const mapper of subagents.values()) mapper.flush();
+  }
 
   function updateMode(next: AcpMode | undefined): void {
     if (next && redactor.redact(next.currentId) === next.currentId) {
@@ -151,24 +165,42 @@ export function spawnAcp({ command, args, cwd, env, secretValues }: Launch) {
 
   const client = new ClientApp()
     .onNotification("session/update", ({ params }) => {
-      if (stopping || (sessionId && sessionId !== params.sessionId)) return;
+      if (stopping) return;
+      const mapper = updatesFor(params.sessionId);
+      if (!mapper) return;
       const { update } = params;
-      if (update.sessionUpdate === "current_mode_update") {
-        if (mode) updateMode({ ...mode, currentId: update.currentModeId });
-      } else if (update.sessionUpdate === "config_option_update") {
-        updateConfigMode(update.configOptions);
+      if (update.sessionUpdate === "subagent_update") {
+        const id = update.sessionId;
+        if (!id || id === sessionId || redactor.redact(id) !== id) return;
+        let childUpdates = subagents.get(id);
+        if (!childUpdates) {
+          childUpdates = createUpdateMapper(event => eventHandler(sessionId, { ...event, subagentId: id }), redactor);
+          subagents.set(id, childUpdates);
+        }
+        if (!loading) {
+          activityHandler();
+          const event = mapSubagentUpdate(update, redactor.redact);
+          if (event.state === "idle") childUpdates.flush();
+          eventHandler(sessionId, event);
+        }
+      } else if (update.sessionUpdate === "current_mode_update" || update.sessionUpdate === "config_option_update") {
+        if (mapper !== updates) return;
+        if (update.sessionUpdate === "config_option_update") updateConfigMode(update.configOptions);
+        else if (mode) updateMode({ ...mode, currentId: update.currentModeId });
       } else if (!loading) {
-        updates.update(update);
+        mapper.update(update, activityHandler);
       }
     })
     .onRequest("session/request_permission", async ({ params }) => {
-      if (stopping || params.sessionId !== sessionId) return { outcome: { outcome: "cancelled" } };
+      const mapper = stopping ? undefined : updatesFor(params.sessionId);
+      if (!mapper) return { outcome: { outcome: "cancelled" } };
       const optionIds = new Map<string, string>();
-      const toolCallId = updates.toolId(params.toolCall.toolCallId);
+      const toolCallId = mapper.toolId(params.toolCall.toolCallId);
       const request: PermissionRequest = {
         requestId: randomUUID(),
+        ...(mapper !== updates && { subagentId: params.sessionId }),
         toolCallId,
-        toolKind: params.toolCall.kind ?? updates.toolKind(toolCallId),
+        toolKind: params.toolCall.kind ?? mapper.toolKind(toolCallId),
         title: redactor.redact(params.toolCall.title ?? "Tool call"),
         options: params.options.map(({ optionId, name, kind }) => {
           const publicId = redactor.redact(optionId) === optionId ? optionId : randomUUID();
@@ -176,7 +208,7 @@ export function spawnAcp({ command, args, cwd, env, secretValues }: Launch) {
           return { optionId: publicId, name: redactor.redact(name), kind };
         }),
       };
-      const selected = await permissionHandler(params.sessionId, request);
+      const selected = await permissionHandler(sessionId, request);
       const optionId = selected === null ? undefined : optionIds.get(selected);
       return { outcome: optionId === undefined ? { outcome: "cancelled" } : { outcome: "selected", optionId } };
     });
@@ -231,7 +263,7 @@ export function spawnAcp({ command, args, cwd, env, secretValues }: Launch) {
     }
     if (stopping) return;
     connection.close();
-    updates.finish();
+    flush();
     const tail = stderrTail(stderrAbort.signal.aborted ? "" : pendingStderr);
     const detail = `Agent process exited (${child.signalCode ?? code})${tail ? `: ${tail}` : ""}`;
     eventHandler(sessionId, { kind: "status", status: "error", detail });
@@ -263,6 +295,7 @@ export function spawnAcp({ command, args, cwd, env, secretValues }: Launch) {
   } = {
     capabilities,
     get mode() { return mode; },
+    get authDescriptions() { return authDescriptions; },
     redact: redactor.redact,
     startupFailure(error) {
       let message = error instanceof Error ? error.message : "";
@@ -295,9 +328,11 @@ export function spawnAcp({ command, args, cwd, env, secretValues }: Launch) {
     async initialize() {
       const init = await request(agent.request("initialize", {
         protocolVersion: PROTOCOL_VERSION,
-        clientCapabilities: {},
+        clientCapabilities: { subagents: {} },
       }, startupOptions()));
       if (init.protocolVersion !== PROTOCOL_VERSION) throw new Error("Unsupported ACP protocol version");
+      authDescriptions = (init.authMethods ?? []).flatMap(({ description }) =>
+        description?.trim() ? [redactor.redact(description.trim())] : []);
       Object.assign(capabilities, {
         // ACP v1 has baseline permissions, cancel, and stdio MCP, with no usage negotiation.
         approvals: true, cancel: true,
@@ -341,16 +376,14 @@ export function spawnAcp({ command, args, cwd, env, secretValues }: Launch) {
       }
     },
     async prompt(id, text) {
-      try {
-        const response = await request(agent.request("session/prompt", {
-          sessionId: id, prompt: [{ type: "text", text }],
-        }));
-        return { stopReason: response.stopReason };
-      } finally {
-        updates.finish();
-      }
+      const response = await request(agent.request("session/prompt", {
+        sessionId: id, prompt: [{ type: "text", text }],
+      }));
+      return { stopReason: response.stopReason };
     },
     cancel: id => agent.notify("session/cancel", { sessionId: id }),
+    flush,
+    onActivity(callback) { activityHandler = callback; },
     onEvent(callback) { eventHandler = callback; },
     onModeChange(callback) { modeHandler = callback; },
     onPermission(callback) { permissionHandler = callback; },

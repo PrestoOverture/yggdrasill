@@ -22,6 +22,29 @@ function planIcon(status: PlanEntry["status"]): string {
   }
 }
 
+function PlanPanel({ entries }: { entries: readonly PlanEntry[] }) {
+  const completed = entries.filter(entry => entry.status === "completed").length;
+  return (
+    <details className="plan-panel" open>
+      <summary className="plan-summary">
+        <span>Plan</span>
+        <span className="plan-progress">{completed}/{entries.length}</span>
+      </summary>
+      <ul className="plan-list">
+        {entries.map((entry, idx) => (
+          <li key={`${idx}-${entry.content}`} className="plan-item" data-plan-status={entry.status}>
+            <span className="plan-icon" aria-hidden="true">{planIcon(entry.status)}</span>
+            <span className="plan-content">{entry.content}</span>
+            {entry.priority && (
+              <span className={`priority-tag priority-${entry.priority}`}>{entry.priority}</span>
+            )}
+          </li>
+        ))}
+      </ul>
+    </details>
+  );
+}
+
 function TimelineEntry({
   item,
   busyApprovalId,
@@ -32,6 +55,24 @@ function TimelineEntry({
   onResolve: (requestId: string, optionId: string | null) => void;
 }) {
   switch (item.kind) {
+    case "subagent":
+      return (
+        <details className="thought-block">
+          <summary className="thought-summary">
+            {item.title || "Subagent"} {item.status && <span className="meta-pill">{item.status}</span>}
+          </summary>
+          <div className="subagent-stream">
+            {item.description && <div className="thought-text">{item.description}</div>}
+            {item.items.map(child => (
+              <TimelineEntry key={child.key} item={child} busyApprovalId={busyApprovalId} onResolve={onResolve} />
+            ))}
+          </div>
+        </details>
+      );
+
+    case "plan":
+      return <PlanPanel entries={item.entries} />;
+
     case "user_message":
       return (
         <div className="msg msg-user">
@@ -183,16 +224,11 @@ export function SessionPane({
     }
   }, [prefill]);
 
-  const lastItem = vm.items[vm.items.length - 1];
-  const scrollSignal = `${vm.items.length}:${
-    lastItem && "text" in lastItem ? lastItem.text.length : ""
-  }`;
-
   useEffect(() => {
     const el = streamRef.current;
     if (!el || !stickToBottomRef.current) return;
     el.scrollTop = el.scrollHeight;
-  }, [scrollSignal]);
+  }, [vm.items]);
 
   function handleStreamScroll() {
     const el = streamRef.current;
@@ -246,7 +282,6 @@ export function SessionPane({
     }
   }
 
-  const completedPlanCount = vm.plan.filter(entry => entry.status === "completed").length;
   const mode = getSessionModeControl(vm.session);
 
   const placeholder = vm.status === "closed"
@@ -345,27 +380,7 @@ export function SessionPane({
         </div>
       </header>
 
-      {vm.plan.length > 0 && (
-        <details className="plan-panel" open>
-          <summary className="plan-summary">
-            <span>Plan</span>
-            <span className="plan-progress">
-              {completedPlanCount}/{vm.plan.length}
-            </span>
-          </summary>
-          <ul className="plan-list">
-            {vm.plan.map((entry, idx) => (
-              <li key={`${idx}-${entry.content}`} className="plan-item" data-plan-status={entry.status}>
-                <span className="plan-icon" aria-hidden="true">{planIcon(entry.status)}</span>
-                <span className="plan-content">{entry.content}</span>
-                {entry.priority && (
-                  <span className={`priority-tag priority-${entry.priority}`}>{entry.priority}</span>
-                )}
-              </li>
-            ))}
-          </ul>
-        </details>
-      )}
+      {vm.plan.length > 0 && <PlanPanel entries={vm.plan} />}
 
       <div ref={streamRef} className="pane-stream" onScroll={handleStreamScroll}>
         {vm.items.length === 0 ? (

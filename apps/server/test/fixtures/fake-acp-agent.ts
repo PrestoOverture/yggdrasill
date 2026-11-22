@@ -9,6 +9,7 @@ import { writeFile } from "node:fs/promises";
 import { Readable, Writable } from "node:stream";
 
 const sessionId = "fake-acp-session";
+const childId = "fake-acp-child";
 const agentArgs = Bun.argv.slice(2);
 if (agentArgs.includes("--fail-on-start")) {
   writeSync(2, `boom ${process.env.FAKE_AGENT_TOKEN} ${process.env.FAKE_REGISTRY_API_KEY}\n`);
@@ -54,12 +55,20 @@ let mcpServer: McpServer | undefined;
 let finishCancellation: (() => void) | undefined;
 const connection = new AgentApp()
   .onRequest("initialize", ({ params }) => {
-    const { fs, terminal } = params.clientCapabilities ?? {};
+    const { fs, terminal, subagents } = params.clientCapabilities ?? {};
     if (fs?.readTextFile || fs?.writeTextFile || terminal) {
       throw new Error("Unexpected client capability");
     }
+    if (agentArgs.includes("--subagents") && JSON.stringify(subagents) !== "{}") {
+      throw new Error("Expected ACP subagent capability");
+    }
     return {
-      protocolVersion: PROTOCOL_VERSION, authMethods: [],
+      protocolVersion: PROTOCOL_VERSION,
+      authMethods: agentArgs.includes("--auth-methods") ? [
+        { id: "browser", name: "Browser", description: "Sign in through your browser." },
+        { id: "cli", name: "CLI", description: `Run the CLI login command for ${process.env.FAKE_AGENT_TOKEN}.` },
+        { id: "no-description", name: "No description" },
+      ] : [],
       agentCapabilities: {
         loadSession: !agentArgs.includes("--no-load"),
         mcpCapabilities: {
@@ -104,11 +113,11 @@ const connection = new AgentApp()
   })
   .onRequest("session/prompt", async ({ params, client }) => {
     if (params.sessionId !== sessionId) throw new Error("Unexpected session ID");
-    function update(event: SessionUpdate) {
-      return client.notify("session/update", { sessionId, update: event });
+    function update(event: SessionUpdate, id = sessionId) {
+      return client.notify("session/update", { sessionId: id, update: event });
     }
-    function message(text: string) {
-      return update({ sessionUpdate: "agent_message_chunk", content: { type: "text", text } });
+    function message(text: string, id = sessionId) {
+      return update({ sessionUpdate: "agent_message_chunk", content: { type: "text", text } }, id);
     }
     const prompt = params.prompt[0];
     if (prompt?.type !== "text") throw new Error("Expected text prompt");
@@ -116,9 +125,9 @@ const connection = new AgentApp()
       await writeFile(process.env.FAKE_PROMPT_FILE, prompt.text, { mode: 0o600 });
     }
 
-    async function permission(kind: "read" | "edit" | "execute" | undefined, reject = true) {
+    async function permission(kind: "read" | "edit" | "execute" | undefined, reject = true, id = sessionId) {
       const { outcome } = await client.request("session/request_permission", {
-        sessionId,
+        sessionId: id,
         toolCall: { toolCallId: kind ?? "tool-approval", title: "Write a file", kind },
         options: [
           { optionId: "allow-current", name: "Allow", kind: "allow_once" },
@@ -126,6 +135,13 @@ const connection = new AgentApp()
         ],
       });
       return outcome.outcome === "selected" ? outcome.optionId : null;
+    }
+
+    function announceChild() {
+      return update({
+        sessionUpdate: "subagent_update", sessionId: childId, title: "Researcher",
+        description: "Look up the answer", state: { state: "running" },
+      });
     }
 
     if (runRole === "lead") {
@@ -196,6 +212,45 @@ const connection = new AgentApp()
       return { stopReason: "end_turn" };
     }
     switch (prompt.text) {
+      case "subagents": {
+        await message("Unannounced reply", "unknown-session");
+        if (await permission(undefined, true, "unknown-session") !== null) throw new Error("Unknown session was approved");
+        await announceChild();
+        const grandchildId = "fake-acp-grandchild";
+        await update({ sessionUpdate: "subagent_update", sessionId: grandchildId, title: "Reader" }, childId);
+        await message("Parent reply");
+        await message("Child reply", childId);
+        await message(" and more", childId);
+        await message("Grandchild reply", grandchildId);
+        await update({ sessionUpdate: "tool_call", toolCallId: "shared-tool-id", title: "Parent tool" });
+        await update({ sessionUpdate: "tool_call", toolCallId: "shared-tool-id", title: "Child tool" }, childId);
+        await update({ sessionUpdate: "tool_call_update", toolCallId: "shared-tool-id", status: "completed" }, childId);
+        await update({ sessionUpdate: "subagent_update", sessionId: childId, state: { state: "idle", stopReason: "end_turn" } });
+        break;
+      }
+      case "approve child in background":
+        await announceChild();
+        await message("Parent reply");
+        setTimeout(async () => {
+          const result = await permission("edit", true, childId);
+          await message(`child selected ${result}`, childId);
+        }, 50);
+        break;
+      case "post-turn message":
+        await message("Foreground answer");
+        setTimeout(() => { void message("Background "); }, 50);
+        setTimeout(() => { void message("answer"); }, 650);
+        break;
+      case "empty turn":
+        break;
+      case "thought only":
+        await update({ sessionUpdate: "agent_thought_chunk", content: { type: "text", text: "Thinking" } });
+        break;
+      case "tool only":
+        await update({ sessionUpdate: "tool_call", toolCallId: "only-tool", title: "Tool result", status: "completed" });
+        break;
+      case "empty refusal":
+        return { stopReason: "refusal" };
       case "approve": {
         const optionId = await permission(undefined);
         await message(optionId === null ? "approval cancelled" : `selected ${optionId}`);

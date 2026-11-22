@@ -751,6 +751,7 @@ export function extractSessionRounds(events: readonly AgentEvent[]): readonly Ro
         break;
 
       case "agent_message":
+        if (event.subagentId) break;
         currentMessages.push({ text: event.text, final: event.final });
         turnOpen = true;
         break;

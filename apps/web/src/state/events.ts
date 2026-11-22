@@ -5,6 +5,7 @@ type ToolCallEvent = Extract<AgentEvent, { kind: "tool_call" }>;
 function mergeToolCall(previous: ToolCallEvent, update: ToolCallEvent): ToolCallEvent {
   const merged: ToolCallEvent = {
     kind: "tool_call",
+    ...(update.subagentId !== undefined && { subagentId: update.subagentId }),
     toolCallId: previous.toolCallId,
     title: update.title || previous.title,
     status: update.status,
@@ -28,7 +29,7 @@ export function foldSessionEvent(
   switch (event.kind) {
     case "agent_message": {
       index = events.findIndex(item =>
-        item.kind === "agent_message" && item.messageId === event.messageId);
+        item.kind === "agent_message" && item.subagentId === event.subagentId && item.messageId === event.messageId);
       const previous = events[index];
       if (previous?.kind === "agent_message") {
         if (previous.final) return events;
@@ -38,7 +39,7 @@ export function foldSessionEvent(
     }
     case "agent_thought": {
       index = events.findIndex(item =>
-        item.kind === "agent_thought" && item.messageId === event.messageId);
+        item.kind === "agent_thought" && item.subagentId === event.subagentId && item.messageId === event.messageId);
       const previous = events[index];
       if (previous?.kind === "agent_thought") {
         merged = { ...event, text: previous.text + event.text };
@@ -47,7 +48,7 @@ export function foldSessionEvent(
     }
     case "tool_call": {
       index = events.findIndex(item =>
-        item.kind === "tool_call" && item.toolCallId === event.toolCallId);
+        item.kind === "tool_call" && item.subagentId === event.subagentId && item.toolCallId === event.toolCallId);
       const previous = events[index];
       if (previous?.kind === "tool_call") {
         merged = mergeToolCall(previous, event);

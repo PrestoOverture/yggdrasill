@@ -42,19 +42,22 @@ type PendingApproval = {
 };
 type Turn = {
   cancelled: boolean;
-  approvals: Map<string, PendingApproval>;
+  hasOutput: boolean;
   messageId?: string;
   finalMessage: string;
   complete: (result: TurnResult) => void;
 };
 type LiveSession = {
   connection: ReturnType<typeof spawnAcp>;
+  approvals: Map<string, PendingApproval>;
   mcpAccess?: ReturnType<McpService["issue"]>;
   turn?: Turn;
+  backgroundTimer?: ReturnType<typeof setTimeout>;
   settingMode?: boolean;
 };
 type TurnEnd = Extract<AgentEvent, { kind: "turn_end" }>;
 const readOnlyKinds = new Set(["read", "search", "think", "fetch"]);
+const BACKGROUND_QUIET_MS = 3_000;
 const credentialKey = /(?:^|_)(?:API_KEY|ACCESS_KEY|TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIALS?|PRIVATE_KEY)(?:_|$)/i;
 
 async function checkedCwd(path: string): Promise<string> {
@@ -93,7 +96,11 @@ export function createSessionManager({
 
   function transition(session: SessionInfo, status: SessionStatus, detail?: string): SessionInfo {
     const next = { ...session, status };
-    const event: AgentEvent = { kind: "status", status, detail };
+    const authDescriptions = detail === "no_output" ? live.get(session.id)?.connection.authDescriptions : undefined;
+    const event: AgentEvent = {
+      kind: "status", status, detail,
+      ...(authDescriptions?.length && { authDescriptions: [...authDescriptions] }),
+    };
     const envelope = store.transaction(() => {
       store.saveSession(next);
       return store.appendEvent(next.id, event);
@@ -121,18 +128,33 @@ export function createSessionManager({
   );
   const interruptedIds = new Set(interrupted.map(session => session.id));
   if (interruptedIds.size) {
-    for (const { sessionId, requestId } of listPendingApprovals()) {
+    for (const { sessionId, requestId, subagentId } of listPendingApprovals()) {
       if (interruptedIds.has(sessionId)) {
-        emit(sessionId, { kind: "approval_resolved", requestId, optionId: null });
+        emit(sessionId, { kind: "approval_resolved", requestId, optionId: null, subagentId });
       }
     }
   }
   for (const session of interrupted) transition(session, "interrupted");
 
-  function settleApproval(id: string, turn: Turn, pending: PendingApproval, optionId: string | null): void {
-    emit(id, { kind: "approval_resolved", requestId: pending.request.requestId, optionId });
-    turn.approvals.delete(pending.request.requestId);
-    pending.resolve(optionId);
+  function settleApproval(id: string, runtime: LiveSession, { request, resolve }: PendingApproval, optionId: string | null): void {
+    emit(id, { kind: "approval_resolved", requestId: request.requestId, optionId, subagentId: request.subagentId });
+    runtime.approvals.delete(request.requestId);
+    resolve(optionId);
+  }
+
+  function noteBackgroundActivity(id: string, runtime: LiveSession): void {
+    if (live.get(id) !== runtime || runtime.turn) return;
+    const session = get(id);
+    if (session.status === "starting") return;
+    const status = runtime.approvals.size ? "awaiting_approval" : "running";
+    if (session.status !== status) transition(session, status, "background");
+    clearTimeout(runtime.backgroundTimer);
+    runtime.backgroundTimer = setTimeout(() => {
+      runtime.backgroundTimer = undefined;
+      if (live.get(id) !== runtime || runtime.turn) return;
+      runtime.connection.flush();
+      if (!runtime.approvals.size) transition(get(id), "idle");
+    }, BACKGROUND_QUIET_MS);
   }
 
   function finishTurn(
@@ -142,8 +164,12 @@ export function createSessionManager({
     error?: string,
   ): void {
     const turn = runtime.turn;
+    for (const pending of runtime.approvals.values()) {
+      if (!pending.request.subagentId || stopReason === "cancelled" || stopReason === "error") {
+        settleApproval(id, runtime, pending, null);
+      }
+    }
     if (!turn) return;
-    for (const pending of turn.approvals.values()) settleApproval(id, turn, pending, null);
     runtime.turn = undefined;
     emit(id, { kind: "turn_end", stopReason });
     turn.complete({ stopReason, finalMessage: turn.finalMessage, ...(error ? { error } : {}) });
@@ -182,21 +208,26 @@ export function createSessionManager({
     let exitDetail: string | undefined;
     try {
       const connection = spawnAcp({ ...config, cwd: session.cwd, secretValues });
-      const owned: LiveSession = { connection, mcpAccess };
+      const owned: LiveSession = { connection, mcpAccess, approvals: new Map() };
       runtime = owned;
       live.set(id, owned);
 
+      connection.onActivity(() => {
+        if (published) noteBackgroundActivity(id, owned);
+      });
       connection.onEvent((_, event) => {
         if (live.get(id) !== owned) return;
         if (event.kind === "status" && event.status === "error") {
           exitDetail = event.detail;
+          clearTimeout(owned.backgroundTimer);
           live.delete(id);
           mcpAccess?.revoke();
           finishTurn(id, owned, "error", event.detail);
           if (published) transition(get(id), "error", event.detail);
         } else if (published) {
           const turn = owned.turn;
-          if (turn && event.kind === "agent_message") {
+          if (turn && (event.kind === "agent_message" || event.kind === "tool_call")) turn.hasOutput = true;
+          if (turn && event.kind === "agent_message" && !event.subagentId) {
             if (turn.messageId !== event.messageId) turn.finalMessage = "";
             turn.messageId = event.messageId;
             turn.finalMessage += event.text;
@@ -206,17 +237,20 @@ export function createSessionManager({
       });
       connection.onPermission(async (_, request) => {
         const turn = owned.turn;
-        if (live.get(id) !== owned || !turn || turn.cancelled) return null;
+        if (live.get(id) !== owned || !published || turn?.cancelled || (!turn && !request.subagentId)) return null;
+        const current = get(id);
+        if (current.status === "starting") return null;
         if (session.access === "ro" && !readOnlyKinds.has(request.toolKind ?? "")) {
           const optionId = request.options.find(option => option.kind === "reject_once")?.optionId
             ?? request.options.find(option => option.kind === "reject_always")?.optionId ?? null;
           emit(id, { kind: "approval_request", ...request });
-          emit(id, { kind: "approval_resolved", requestId: request.requestId, optionId });
+          emit(id, { kind: "approval_resolved", requestId: request.requestId, optionId, subagentId: request.subagentId });
           return optionId;
         }
         return new Promise<string | null>(resolve => {
-          turn.approvals.set(request.requestId, { request, resolve });
-          transition(get(id), "awaiting_approval");
+          owned.approvals.set(request.requestId, { request, resolve });
+          if (turn) transition(current, "awaiting_approval");
+          else noteBackgroundActivity(id, owned);
           emit(id, { kind: "approval_request", ...request });
         });
       });
@@ -268,6 +302,7 @@ export function createSessionManager({
         : createRedactor(secretValues).redact(error instanceof Error ? error.message : "Agent startup failed")
           .trim().slice(-4096)));
       if (!runtime || live.get(id) === runtime) {
+        clearTimeout(runtime?.backgroundTimer);
         live.delete(id);
         if (published) transition(get(id), "error", failure.message);
         await runtime?.connection.close().catch(() => {});
@@ -283,6 +318,7 @@ export function createSessionManager({
 
     async function recordFailure(error: unknown) {
       if (live.get(id) !== runtime || turn.cancelled) return;
+      runtime.connection.flush();
       const reason = await runtime.connection.promptFailure(error, turn.finalMessage);
       failureReason = reason || PROMPT_ERROR_PREFIX;
       emit(id, {
@@ -312,11 +348,18 @@ export function createSessionManager({
       await recordFailure(error);
     }
     if (live.get(id) !== runtime) return;
+    runtime.connection.flush();
     const effectiveStop = turn.cancelled ? "cancelled" : stopReason;
     const isError = !turn.cancelled && stopReason === "error";
     finishTurn(id, runtime, effectiveStop, isError ? failureReason : undefined);
-    const detail = isError && failureReason && isQuotaFailure(failureReason) ? "quota" : undefined;
-    transition(get(id), isError ? "error" : "idle", detail);
+    const noOutput = effectiveStop === "end_turn" && !turn.hasOutput;
+    const detail = noOutput ? "no_output" : isError && failureReason && isQuotaFailure(failureReason) ? "quota" : undefined;
+    if (runtime.approvals.size) {
+      transition(get(id), "awaiting_approval", noOutput ? detail : "background");
+      noteBackgroundActivity(id, runtime);
+    } else {
+      transition(get(id), isError ? "error" : "idle", detail);
+    }
   }
 
   function modelNote(config: ReturnType<typeof launch>): string | undefined {
@@ -349,10 +392,11 @@ export function createSessionManager({
 
   async function resume(id: string): Promise<SessionInfo> {
     const session = get(id);
-    if (session.status === "starting" || session.status === "closed" || live.get(id)?.turn) {
+    const existing = live.get(id);
+    if (session.status === "starting" || session.status === "closed" ||
+        (existing && (session.status === "running" || session.status === "awaiting_approval"))) {
       throw new ApiError(409, "Session cannot be resumed in its current state");
     }
-    const existing = live.get(id);
     if (existing && session.status === "idle") return session;
 
     const config = launch(session.profileId);
@@ -392,7 +436,7 @@ export function createSessionManager({
       throw new ApiError(409, "Session is not ready for a prompt");
     }
     const { promise, resolve } = Promise.withResolvers<TurnResult>();
-    const turn: Turn = { cancelled: false, approvals: new Map(), finalMessage: "", complete: resolve };
+    const turn: Turn = { cancelled: false, hasOutput: false, finalMessage: "", complete: resolve };
     runtime.turn = turn;
     emit(id, { kind: "user_message", text: runtime.connection.redact(text) });
     transition(session, "running");
@@ -418,7 +462,7 @@ export function createSessionManager({
 
       turn.cancelled = true;
       const notification = runtime.connection.cancel(session.agentSessionId);
-      for (const pending of turn.approvals.values()) settleApproval(id, turn, pending, null);
+      for (const pending of runtime.approvals.values()) settleApproval(id, runtime, pending, null);
       if (session.status === "awaiting_approval") transition(session, "running");
       try {
         await notification;
@@ -448,20 +492,23 @@ export function createSessionManager({
     },
     async resolveApproval(id, { requestId, optionId }) {
       const session = get(id);
-      const turn = live.get(id)?.turn;
-      const pending = turn?.approvals.get(requestId);
-      if (!turn || !pending) throw new ApiError(404, "Pending approval not found");
+      const runtime = live.get(id);
+      const pending = runtime?.approvals.get(requestId);
+      if (!runtime || !pending) throw new ApiError(404, "Pending approval not found");
       if (optionId !== null && !pending.request.options.some(option => option.optionId === optionId)) {
         throw new ApiError(400, "Unknown approval option");
       }
-      settleApproval(id, turn, pending, optionId);
-      if (!turn.approvals.size) transition(session, "running");
+      settleApproval(id, runtime, pending, optionId);
+      if (runtime.turn && !runtime.approvals.size) transition(session, "running");
+      if (!runtime.turn) noteBackgroundActivity(id, runtime);
     },
     resume,
     async close(id) {
       const session = get(id);
       if (session.status === "closed") return;
       const runtime = live.get(id);
+      clearTimeout(runtime?.backgroundTimer);
+      runtime?.connection.flush();
       live.delete(id);
       runtime?.mcpAccess?.revoke();
       if (runtime) finishTurn(id, runtime, "cancelled");
