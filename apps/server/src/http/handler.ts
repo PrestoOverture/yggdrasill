@@ -1,4 +1,5 @@
 import type { Store } from "../store/index.js";
+import type { AgentServices } from "./agent-routes.js";
 import { serveWebAsset } from "./assets.js";
 import { allowsOrigin, hasToken } from "./auth.js";
 import { createRoutes } from "./routes.js";
@@ -13,8 +14,9 @@ export function createRequestHandler(options: {
   token: string;
   webRoot: string;
   dev?: boolean;
+  agents?: AgentServices;
 }) {
-  const route = createRoutes(options.store);
+  const route = createRoutes(options.store, options.agents);
 
   return function fetch(request: Request, connection: Connection): Response | Promise<Response> | undefined {
     if (!allowsOrigin(request.headers.get("Origin"), connection.origin, options.dev ?? false)) {

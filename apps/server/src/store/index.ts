@@ -3,9 +3,11 @@ import { basename } from "node:path";
 import { randomUUID } from "node:crypto";
 import {
   agentEventSchema,
+  profileSchema,
   sessionInfoSchema,
   type AgentEvent,
   type EventEnvelope,
+  type Profile,
   type Project,
   type SessionInfo,
 } from "@ygg/protocol";
@@ -25,6 +27,10 @@ export function openStore(filename: string) {
       info TEXT NOT NULL
     );
     CREATE INDEX IF NOT EXISTS sessions_by_project ON sessions(projectId);
+    CREATE TABLE IF NOT EXISTS profiles (
+      id TEXT PRIMARY KEY,
+      info TEXT NOT NULL
+    );
     CREATE TABLE IF NOT EXISTS events (
       seq INTEGER PRIMARY KEY AUTOINCREMENT,
       sessionId TEXT NOT NULL,
@@ -35,8 +41,16 @@ export function openStore(filename: string) {
   `);
 
   return {
+    transaction<T>(action: () => T): T {
+      return db.transaction(action)();
+    },
+
     listProjects(): Project[] {
       return db.query<Project, []>("SELECT * FROM projects ORDER BY rowid").all();
+    },
+
+    getProject(id: string): Project | null {
+      return db.query<Project, [string]>("SELECT * FROM projects WHERE id = ?").get(id);
     },
 
     addProject(path: string): { project: Project; created: boolean } {
@@ -53,11 +67,37 @@ export function openStore(filename: string) {
       return { project: existing, created: false };
     },
 
+    listProfiles(): Profile[] {
+      return db.query<{ info: string }, []>("SELECT info FROM profiles ORDER BY rowid").all()
+        .map(({ info }) => profileSchema.parse(JSON.parse(info)));
+    },
+
+    getProfile(id: string): Profile | undefined {
+      const row = db.query<{ info: string }, [string]>("SELECT info FROM profiles WHERE id = ?").get(id);
+      return row ? profileSchema.parse(JSON.parse(row.info)) : undefined;
+    },
+
+    saveProfile(profile: Profile): void {
+      db.run(`
+        INSERT INTO profiles (id, info) VALUES (?, ?)
+        ON CONFLICT(id) DO UPDATE SET info = excluded.info
+      `, [profile.id, JSON.stringify(profile)]);
+    },
+
+    deleteProfile(id: string): void {
+      db.run("DELETE FROM profiles WHERE id = ?", [id]);
+    },
+
     saveSession(session: SessionInfo): void {
       db.run(`
         INSERT INTO sessions (id, projectId, info) VALUES (?, ?, ?)
         ON CONFLICT(id) DO UPDATE SET projectId = excluded.projectId, info = excluded.info
       `, [session.id, session.projectId, JSON.stringify(session)]);
+    },
+
+    getSession(id: string): SessionInfo | undefined {
+      const row = db.query<{ info: string }, [string]>("SELECT info FROM sessions WHERE id = ?").get(id);
+      return row ? sessionInfoSchema.parse(JSON.parse(row.info)) : undefined;
     },
 
     listSessions(projectId?: string): SessionInfo[] {

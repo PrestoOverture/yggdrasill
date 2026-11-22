@@ -1,0 +1,334 @@
+import { expect, test } from "bun:test";
+import { mkdtemp, readFile, realpath, rm, stat, symlink, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import {
+  eventEnvelopeSchema, publicProfileSchema, sessionInfoSchema, type AgentEvent, type ServerMessage, type SessionInfo,
+} from "@ygg/protocol";
+import { loadAgentRegistry } from "../src/agents/registry.js";
+import { createRequestHandler } from "../src/http/handler.js";
+import { createProfiles } from "../src/profiles/store.js";
+import { createSessionManager } from "../src/sessions/manager.js";
+import { openStore } from "../src/store/index.js";
+import { createWebSocketHub } from "../src/ws/hub.js";
+
+const origin = "http://127.0.0.1:4317";
+const token = "test-token";
+const fixture = fileURLToPath(new URL("./fixtures/fake-acp-agent.ts", import.meta.url));
+const fakeAgent = { id: "fake", name: "Fake ACP", command: process.execPath, args: [fixture] };
+
+async function harness() {
+  const dir = await mkdtemp(join(tmpdir(), "ygg-agents-"));
+  await writeFile(join(dir, "agents.json"), JSON.stringify([
+    { ...fakeAgent, modelArg: "--model" },
+    { ...fakeAgent, id: "no-load", args: [fixture, "--no-load"] },
+  ]));
+  const store = openStore(join(dir, "ygg.db"));
+  const registry = loadAgentRegistry(dir);
+  const profiles = createProfiles(store, registry, dir);
+  const hub = createWebSocketHub(store);
+  const sessions = createSessionManager({ store, registry, profiles, hub });
+  const handle = createRequestHandler({ store, token, webRoot: "", agents: { registry, profiles, sessions } });
+  const { project } = store.addProject(await realpath(dir));
+
+  async function api(method: string, path: string, body?: unknown): Promise<Response> {
+    const response = await handle(new Request(`${origin}/api${path}`, {
+      method,
+      headers: { Authorization: `Bearer ${token}`, Origin: origin, "Content-Type": "application/json" },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    }), { origin, upgrade: () => false });
+    if (!response) throw new Error("Expected HTTP response");
+    return response;
+  }
+
+  return {
+    api, store, hub, sessions, project, dir,
+    async createSession(profileId = "default:fake", cwd?: string): Promise<SessionInfo> {
+      const result = await api("POST", "/sessions", { projectId: project.id, profileId, cwd });
+      if (!result.ok) throw new Error(JSON.stringify(store.replayEvents()));
+      expect(result.status).toBe(201);
+      return sessionInfoSchema.parse(await result.json());
+    },
+    async waitForEvent<K extends AgentEvent["kind"]>(id: string, kind: K) {
+      for (let attempt = 0; attempt < 300; attempt++) {
+        const last = store.replayEvents(0, id).reverse().find(({ event }) => event.kind === kind);
+        if (last) return last.event as Extract<AgentEvent, { kind: K }>;
+        await Bun.sleep(10);
+      }
+      throw new Error(`Timed out waiting for ${kind}`);
+    },
+    async close() {
+      for (const session of sessions.list()) await sessions.close(session.id);
+      store.close();
+      await rm(dir, { recursive: true, force: true });
+    },
+  };
+}
+
+test("fake ACP prompt persists ordered normalized events before WebSocket fan-out", async () => {
+  const h = await harness();
+  try {
+    const link = join(h.dir, "cwd-link");
+    await symlink(h.project.path, link);
+    expect((await h.api("POST", "/sessions", {
+      projectId: h.project.id, profileId: "default:fake", cwd: ".",
+    })).status).toBe(400);
+    const session = await h.createSession("default:fake", link);
+    expect(session.cwd).toBe(h.project.path);
+
+    const live: number[] = [];
+    const persistedAtSend: boolean[] = [];
+    h.hub.websocket.message({
+      send(frame) {
+        const message: ServerMessage = JSON.parse(frame);
+        if (message.type !== "event") return;
+        const { seq, sessionId } = message.envelope;
+        live.push(seq);
+        persistedAtSend.push(h.store.replayEvents(seq - 1, sessionId)[0]?.seq === seq);
+      },
+      close() { throw new Error("Unexpected WebSocket close"); },
+    }, JSON.stringify({ type: "hello", afterSeq: h.store.replayEvents().at(-1)?.seq }));
+
+    expect((await h.api("POST", `/sessions/${session.id}/prompt`, { text: "hello" })).status).toBe(202);
+    await h.waitForEvent(session.id, "turn_end");
+    const result = await h.api("GET", `/sessions/${session.id}/events`);
+    const envelopes = eventEnvelopeSchema.array().parse(await result.json());
+    expect(envelopes).toEqual(h.store.replayEvents(0, session.id));
+    expect(envelopes.every((item, i) => i === 0 || item.seq > envelopes[i - 1].seq)).toBe(true);
+    expect(live).toEqual(envelopes.slice(2).map(item => item.seq));
+    expect(persistedAtSend).toEqual(live.map(() => true));
+
+    const events = envelopes.map(({ event }) => event).filter(event => event.kind !== "status");
+    const firstChunk = events[1];
+    if (firstChunk.kind !== "agent_message") throw new Error("Expected a text chunk");
+    expect(events).toEqual([
+      { kind: "user_message", text: "hello" },
+      { kind: "agent_message", messageId: firstChunk.messageId, text: "Hello ", final: false },
+      { kind: "agent_message", messageId: firstChunk.messageId, text: "world", final: false },
+      { kind: "agent_thought", messageId: expect.any(String), text: "Thinking" },
+      { kind: "tool_call", toolCallId: "tool-1", title: "Read file", toolKind: "read",
+        locations: ["/fake/readme.txt"], status: "pending" },
+      { kind: "tool_call", toolCallId: "tool-1", title: "Read file", toolKind: "read",
+        locations: ["/fake/readme.txt"], status: "completed", output: "file content" },
+      { kind: "plan", entries: [{ content: "Read file", status: "completed", priority: "high" }] },
+      { kind: "agent_message", messageId: firstChunk.messageId, text: "", final: true },
+      { kind: "turn_end", stopReason: "end_turn" },
+    ]);
+
+    const after = envelopes[3].seq;
+    const replay = await h.api("GET", `/sessions/${session.id}/events?after=${after}`);
+    expect(await replay.json()).toEqual(envelopes.slice(4));
+    const filtered = await h.api("GET", `/sessions?projectId=${h.project.id}`);
+    expect(await filtered.json()).toEqual([{ ...session, status: "idle" }]);
+    expect((await h.api("DELETE", `/sessions/${session.id}`)).status).toBe(204);
+    expect(h.store.getSession(session.id)?.status).toBe("closed");
+  } finally {
+    await h.close();
+  }
+});
+
+test("POST approval resolves a persisted permission request and sends the chosen ACP option ID", async () => {
+  const h = await harness();
+  try {
+    const { id } = await h.createSession();
+    expect((await h.api("POST", `/sessions/${id}/prompt`, { text: "approve" })).status).toBe(202);
+    const approval = await h.waitForEvent(id, "approval_request");
+    expect(h.store.getSession(id)?.status).toBe("awaiting_approval");
+    expect(h.sessions.listPendingApprovals()).toEqual([{
+      sessionId: id, requestId: approval.requestId, toolCallId: "tool-approval", title: "Write a file",
+      options: [
+        { optionId: "allow-current", name: "Allow", kind: "allow_once" },
+        { optionId: "reject-current", name: "Reject", kind: "reject_once" },
+      ],
+    }]);
+    const endpoint = `/sessions/${id}/approval`;
+    expect((await h.api("POST", endpoint, { requestId: approval.requestId, optionId: "invalid" })).status).toBe(400);
+    expect((await h.api("POST", endpoint, { requestId: approval.requestId, optionId: "reject-current" })).status).toBe(204);
+    await h.waitForEvent(id, "turn_end");
+    const events = h.store.replayEvents(0, id).map(({ event }) => event);
+    expect(events).toContainEqual({
+      kind: "approval_resolved", requestId: approval.requestId, optionId: "reject-current",
+    });
+    expect(events).toContainEqual({
+      kind: "agent_message", messageId: expect.any(String), text: "selected reject-current", final: false,
+    });
+    expect(h.sessions.listPendingApprovals()).toEqual([]);
+  } finally {
+    await h.close();
+  }
+});
+
+test("cancel sends an ACP notification during the prompt and persists a cancelled turn followed by idle", async () => {
+  const h = await harness();
+  try {
+    const { id } = await h.createSession();
+    expect((await h.api("POST", `/sessions/${id}/prompt`, { text: "cancel" })).status).toBe(202);
+    await h.waitForEvent(id, "agent_message");
+    expect(h.store.getSession(id)?.status).toBe("running");
+    expect((await h.api("POST", `/sessions/${id}/cancel`)).status).toBe(204);
+    expect(await h.waitForEvent(id, "turn_end")).toEqual({ kind: "turn_end", stopReason: "cancelled" });
+    expect(h.store.getSession(id)?.status).toBe("idle");
+  } finally {
+    await h.close();
+  }
+});
+
+test("a new SessionManager recovers active statuses and stale approvals from the same database", async () => {
+  const h = await harness();
+  const db = join(h.dir, "ygg.db");
+  try {
+    const statuses = ["running", "starting", "awaiting_approval", "idle"] as const;
+    for (const status of statuses) {
+      h.store.saveSession({
+        id: status, status, projectId: h.project.id, profileId: "default:fake", agentId: "fake",
+        title: status, cwd: h.project.path, createdAt: new Date().toISOString(),
+      });
+    }
+    h.store.appendEvent("awaiting_approval", {
+      kind: "approval_request", requestId: "stale", title: "Stale approval", options: [],
+    });
+    const restart = openStore(db);
+    try {
+      const registry = loadAgentRegistry(h.dir);
+      const manager = createSessionManager({
+        store: restart, registry, profiles: createProfiles(restart, registry, h.dir),
+      });
+      expect(manager.list().map(({ status }) => status)).toEqual(["interrupted", "interrupted", "interrupted", "idle"]);
+      for (const id of statuses.slice(0, 3)) {
+        expect(restart.replayEvents(0, id).at(-1)?.event).toEqual({ kind: "status", status: "interrupted" });
+      }
+      expect(manager.listPendingApprovals()).toEqual([]);
+      expect(restart.replayEvents(0, "awaiting_approval").map(({ event }) => event)).toContainEqual({
+        kind: "approval_resolved", requestId: "stale", optionId: null,
+      });
+    } finally {
+      restart.close();
+    }
+  } finally {
+    await h.close();
+  }
+});
+
+test("resume loads ACP history when advertised and records when context cannot be restored", async () => {
+  const h = await harness();
+  try {
+    for (const agentId of ["fake", "no-load"]) {
+      const original = await h.createSession(`default:${agentId}`);
+      await h.sessions.close(original.id);
+      h.store.saveSession({ ...original, status: "interrupted" });
+      const response = await h.api("POST", `/sessions/${original.id}/resume`);
+      expect(response.status).toBe(200);
+      expect(sessionInfoSchema.parse(await response.json()).status).toBe("idle");
+      expect(h.store.replayEvents(0, original.id).at(-1)?.event).toEqual(agentId === "fake"
+        ? { kind: "status", status: "idle" }
+        : { kind: "status", status: "idle", detail: "context not restored" });
+      await h.api("POST", `/sessions/${original.id}/prompt`, { text: "resume" });
+      await h.waitForEvent(original.id, "turn_end");
+      const messages = h.store.replayEvents(0, original.id).flatMap(({ event }) =>
+        event.kind === "agent_message" && !event.final ? [event.text] : [],
+      );
+      expect(messages).toEqual([agentId === "fake" ? "restored" : "fresh session"]);
+    }
+  } finally {
+    await h.close();
+  }
+});
+
+test("profile secrets are write-only, survive masked edits, and reach ACP without leaking to clients", async () => {
+  const h = await harness();
+  try {
+    const secret = "fixture-secret-not-returned";
+    const model = "model with spaces; $(not-a-shell)";
+    const create = await h.api("POST", "/profiles", {
+      agentId: "fake", name: "Token profile", model,
+      env: [
+        { key: "FAKE_AGENT_TOKEN", value: secret, secret: true },
+        { key: "FAKE_AGENT_LABEL", value: "custom label", secret: false },
+        { key: "UNSET_TOKEN", secret: true },
+      ],
+    });
+    expect(create.status).toBe(201);
+    const profile = publicProfileSchema.parse(await create.json());
+    expect(profile.env).toEqual([
+      { key: "FAKE_AGENT_TOKEN", value: "••••", secret: true, hasValue: true },
+      { key: "FAKE_AGENT_LABEL", value: "custom label", secret: false },
+      { key: "UNSET_TOKEN", value: "••••", secret: true, hasValue: false },
+    ]);
+    const profilePath = `/profiles/${profile.id}`;
+    const updated = await h.api("PATCH", profilePath, { name: "Edited", env: profile.env });
+    expect(updated.status).toBe(200);
+    expect(publicProfileSchema.parse(await updated.json()).env).toEqual(profile.env);
+    const list = await h.api("GET", "/profiles");
+    expect(list.status).toBe(200);
+    const text = await list.text();
+    expect(text).not.toContain(secret);
+    expect(publicProfileSchema.array().parse(JSON.parse(text))).toContainEqual({
+      id: "default:fake", agentId: "fake", name: "Fake ACP · default", env: [],
+    });
+    expect(publicProfileSchema.parse(await (await h.api("GET", profilePath)).json()).name).toBe("Edited");
+    expect(JSON.stringify(h.store.getProfile(profile.id))).not.toContain(secret);
+    const secretsFile = join(h.dir, "secrets.json");
+    expect((await stat(secretsFile)).mode & 0o777).toBe(0o600);
+    expect(JSON.parse(await readFile(secretsFile, "utf8"))).toEqual({
+      [profile.id]: { FAKE_AGENT_TOKEN: secret },
+    });
+
+    const session = await h.createSession(profile.id);
+    await h.api("POST", `/sessions/${session.id}/prompt`, { text: "inspect" });
+    await h.waitForEvent(session.id, "turn_end");
+    const messages = h.store.replayEvents(0, session.id).flatMap(({ event }) =>
+      event.kind === "agent_message" ? [event.text] : [],
+    ).join("");
+    expect(messages).toBe(`•••• | custom label | ${JSON.stringify(["--model", model])}`);
+
+    await h.api("POST", `/sessions/${session.id}/prompt`, { text: "exit" });
+    for (let attempt = 0; attempt < 300 && h.store.getSession(session.id)?.status !== "error"; attempt++) {
+      await Bun.sleep(10);
+    }
+    expect(h.store.getSession(session.id)?.status).toBe("error");
+    expect(h.store.replayEvents(0, session.id).at(-1)?.event).toEqual({
+      kind: "status", status: "error", detail: "Agent process exited (7): simulated failure: ••••",
+    });
+    expect((await h.api("DELETE", profilePath)).status).toBe(204);
+    expect((await h.api("GET", profilePath)).status).toBe(404);
+    expect(JSON.parse(await readFile(secretsFile, "utf8"))).toEqual({});
+  } finally {
+    await h.close();
+  }
+});
+
+test("agents.json replaces a built-in launch command and reports a missing executable through GET /api/agents", async () => {
+  const h = await harness();
+  try {
+    const missing = join(h.dir, "no-such-executable");
+    expect(loadAgentRegistry(h.dir).get("mimo")).toMatchObject({
+      available: false, reason: expect.stringContaining("does not verify"),
+    });
+    await writeFile(join(h.dir, "agents.json"), JSON.stringify([
+      { id: "codex", command: process.execPath, args: [fixture] },
+      { id: "mimo", command: process.execPath, args: [fixture] },
+      { id: "missing", name: "Missing", command: missing, args: [] },
+    ]));
+    const registry = loadAgentRegistry(h.dir);
+    const profiles = createProfiles(h.store, registry, h.dir);
+    const handle = createRequestHandler({
+      store: h.store, token, webRoot: "", agents: { registry, profiles, sessions: h.sessions },
+    });
+    const result = await handle(new Request(`${origin}/api/agents`, {
+      headers: { Origin: origin, Authorization: `Bearer ${token}` },
+    }), { origin, upgrade: () => false });
+    expect(result?.status).toBe(200);
+    const agents = await result?.json();
+    expect(agents).toContainEqual(expect.objectContaining({
+      id: "codex", command: process.execPath, args: [fixture], available: true,
+    }));
+    expect(agents).toContainEqual(expect.objectContaining({
+      id: "missing", available: false, reason: expect.stringContaining(missing),
+    }));
+    expect(registry.get("mimo")?.available).toBe(true);
+    expect(profiles.list().some(profile => profile.agentId === "missing")).toBe(false);
+  } finally {
+    await h.close();
+  }
+});

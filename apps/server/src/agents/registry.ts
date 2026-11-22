@@ -1,0 +1,105 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { agentDefSchema, type AgentAvailability, type AgentDef } from "@ygg/protocol";
+
+const builtIns: AgentDef[] = [
+  {
+    id: "claude", name: "Claude Code", command: "npx",
+    args: ["-y", "@agentclientprotocol/claude-agent-acp"], modelEnv: "ANTHROPIC_MODEL",
+    docsUrl: "https://github.com/agentclientprotocol/claude-agent-acp",
+  },
+  {
+    id: "codex", name: "Codex", command: "npx",
+    args: ["-y", "@agentclientprotocol/codex-acp"],
+    docsUrl: "https://github.com/agentclientprotocol/codex-acp/",
+  },
+  {
+    id: "antigravity", name: "Antigravity (Gemini)", command: "agy", args: ["acp"],
+    docsUrl: "https://antigravity.google/docs/cli/acp/",
+  },
+  {
+    id: "gemini", name: "Gemini CLI", command: "gemini", args: ["--acp"], modelArg: "--model",
+    docsUrl: "https://geminicli.com/docs/cli/acp-mode/",
+    notes: "Gemini CLI stopped serving individual accounts in June 2026.",
+  },
+  {
+    id: "qwen", name: "Qwen Code", command: "qwen", args: ["--acp"], modelArg: "--model",
+    docsUrl: "https://qwenlm.github.io/qwen-code-docs/en/developers/architecture/",
+  },
+  {
+    id: "kimi", name: "Kimi Code", command: "kimi", args: ["acp"],
+    docsUrl: "https://www.kimi.com/code/docs/en/kimi-code-cli/guides/ides",
+  },
+  {
+    id: "mimo", name: "MiMo Code", command: "mimo", args: ["acp"],
+    docsUrl: "https://mimo.mi.com/docs/en-US/tokenplan/integration/mimo-code",
+  },
+  {
+    id: "deepseek", name: "DeepSeek Harness", command: "dsh", args: ["--profile", "acp"],
+    docsUrl: "https://github.com/deepseek-ai/deepseek-harness/blob/master/packages/bundle/acp-app/README.md",
+  },
+  {
+    id: "minimax", name: "MiniMax Code", command: "mcode", args: ["acp"],
+    docsUrl: "https://github.com/MiniMax-AI/minimax-code/blob/main/docs/tui-capabilities.md",
+  },
+  {
+    id: "opencode", name: "OpenCode", command: "opencode", args: ["acp"],
+    docsUrl: "https://opencode.ai/docs/cli/acp/",
+  },
+  {
+    id: "cursor", name: "Cursor CLI", command: "agent", args: ["acp"],
+    docsUrl: "https://cursor.com/docs/cli/using",
+  },
+  {
+    id: "grok", name: "Grok Build", command: "grok", args: ["agent", "stdio"],
+    docsUrl: "https://docs.x.ai/build/cli/reference",
+  },
+];
+
+const unverifiedLaunches: Readonly<Partial<Record<string, string>>> = {
+  mimo: "Xiaomi's CLI documentation does not verify the MiMo ACP launch command. Set an explicit launch override in agents.json.",
+};
+const overridesSchema = agentDefSchema.partial().required({ id: true }).array();
+
+function readOverrides(dataDir: string) {
+  try {
+    return overridesSchema.parse(JSON.parse(readFileSync(join(dataDir, "agents.json"), "utf8")));
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
+    throw new Error("Invalid agents.json");
+  }
+}
+
+type AgentEntry = AgentDef & AgentAvailability;
+
+export function loadAgentRegistry(dataDir: string) {
+  const definitions = new Map(builtIns.map(agent => [agent.id, agent]));
+  const launchOverrides = new Set<string>();
+  for (const entry of readOverrides(dataDir)) {
+    definitions.set(entry.id, agentDefSchema.parse({ ...definitions.get(entry.id), ...entry }));
+    if (entry.command !== undefined || entry.args !== undefined) launchOverrides.add(entry.id);
+  }
+
+  const entries = new Map<string, AgentEntry>();
+  for (const agent of definitions.values()) {
+    const unverified = launchOverrides.has(agent.id) ? undefined : unverifiedLaunches[agent.id];
+    const resolvedCommand = unverified ? null : Bun.which(agent.command);
+    const notes = agent.command === "npx"
+      ? [agent.notes, "Availability checks npx only. Launch may fetch the ACP package."].filter(Boolean).join(" ")
+      : agent.notes;
+    entries.set(agent.id, {
+      ...agent,
+      notes,
+      available: resolvedCommand !== null,
+      resolvedCommand: resolvedCommand ?? undefined,
+      reason: resolvedCommand ? undefined : unverified ?? `Executable not found on PATH: ${agent.command}`,
+    });
+  }
+
+  return {
+    get: (id: string) => entries.get(id),
+    list: () => [...entries.values()],
+  };
+}
+
+export type AgentRegistry = ReturnType<typeof loadAgentRegistry>;

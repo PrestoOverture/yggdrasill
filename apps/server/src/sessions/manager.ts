@@ -1,8 +1,17 @@
+import { randomUUID } from "node:crypto";
+import { realpath, stat } from "node:fs/promises";
+import { isAbsolute } from "node:path";
 import type {
-  CreateSessionRequest,
-  ResolveApprovalRequest,
-  SessionInfo,
+  AgentEvent, CreateSessionRequest, PermissionRequest, ResolveApprovalRequest, SessionInfo, SessionStatus,
 } from "@ygg/protocol";
+import { spawnAcp } from "../agents/acp/adapter.js";
+import type { AgentRegistry } from "../agents/registry.js";
+import { ApiError } from "../http/errors.js";
+import type { Profiles } from "../profiles/store.js";
+import type { Store } from "../store/index.js";
+import { createWebSocketHub } from "../ws/hub.js";
+
+type InboxItem = PermissionRequest & { sessionId: string };
 
 export interface SessionManager {
   create(request: CreateSessionRequest): Promise<SessionInfo>;
@@ -12,4 +21,294 @@ export interface SessionManager {
   resume(sessionId: string): Promise<SessionInfo>;
   close(sessionId: string): Promise<void>;
   list(projectId?: string): SessionInfo[];
+  listPendingApprovals(): InboxItem[];
+}
+
+type PendingApproval = {
+  request: PermissionRequest;
+  resolve: (optionId: string | null) => void;
+};
+type Turn = { cancelled: boolean; approvals: Map<string, PendingApproval> };
+type LiveSession = {
+  connection: ReturnType<typeof spawnAcp>;
+  turn?: Turn;
+};
+type TurnEnd = Extract<AgentEvent, { kind: "turn_end" }>;
+
+async function checkedCwd(path: string): Promise<string> {
+  if (isAbsolute(path)) {
+    try {
+      const resolved = await realpath(path);
+      if ((await stat(resolved)).isDirectory()) return resolved;
+    } catch {
+      // All invalid paths use the same response.
+    }
+  }
+  throw new ApiError(400, "cwd must be an absolute, existing directory");
+}
+
+export function createSessionManager({
+  store, registry, profiles, hub = createWebSocketHub(store),
+}: {
+  store: Store;
+  registry: AgentRegistry;
+  profiles: Profiles;
+  hub?: ReturnType<typeof createWebSocketHub>;
+}): SessionManager {
+  const live = new Map<string, LiveSession>();
+
+  function get(id: string): SessionInfo {
+    const session = store.getSession(id);
+    if (!session) throw new ApiError(404, "Session not found");
+    return session;
+  }
+
+  function emit(id: string, event: AgentEvent): void {
+    hub.appendEvent(id, event);
+  }
+
+  function transition(session: SessionInfo, status: SessionStatus, detail?: string): SessionInfo {
+    const next = { ...session, status };
+    const event: AgentEvent = { kind: "status", status, detail };
+    const envelope = store.transaction(() => {
+      store.saveSession(next);
+      return store.appendEvent(next.id, event);
+    });
+    hub.publishEvent(envelope);
+    hub.publishSession(next);
+    return next;
+  }
+
+  function listPendingApprovals(): InboxItem[] {
+    const pending = new Map<string, InboxItem>();
+    for (const { sessionId, event } of store.replayEvents()) {
+      if (event.kind === "approval_request") {
+        const { kind: _, ...request } = event;
+        pending.set(event.requestId, { ...request, sessionId });
+      } else if (event.kind === "approval_resolved") {
+        pending.delete(event.requestId);
+      }
+    }
+    return [...pending.values()];
+  }
+
+  const interrupted = store.listSessions().filter(session =>
+    ["starting", "running", "awaiting_approval"].includes(session.status),
+  );
+  const interruptedIds = new Set(interrupted.map(session => session.id));
+  if (interruptedIds.size) {
+    for (const { sessionId, requestId } of listPendingApprovals()) {
+      if (interruptedIds.has(sessionId)) {
+        emit(sessionId, { kind: "approval_resolved", requestId, optionId: null });
+      }
+    }
+  }
+  for (const session of interrupted) transition(session, "interrupted");
+
+  function settleApproval(id: string, turn: Turn, pending: PendingApproval, optionId: string | null): void {
+    emit(id, { kind: "approval_resolved", requestId: pending.request.requestId, optionId });
+    turn.approvals.delete(pending.request.requestId);
+    pending.resolve(optionId);
+  }
+
+  function finishTurn(id: string, runtime: LiveSession, stopReason: TurnEnd["stopReason"]): void {
+    const turn = runtime.turn;
+    if (!turn) return;
+    for (const pending of turn.approvals.values()) settleApproval(id, turn, pending, null);
+    runtime.turn = undefined;
+    emit(id, { kind: "turn_end", stopReason });
+  }
+
+  function launch(profileId: string) {
+    const { profile, env, secretValues } = profiles.launch(profileId);
+    const agent = registry.get(profile.agentId);
+    if (!agent?.available || !agent.resolvedCommand) {
+      throw new ApiError(409, agent?.reason ?? "Agent is unavailable");
+    }
+    const args = [...agent.args];
+    const agentEnv = { ...agent.env, ...env };
+    const ignoredModel = profile.model !== undefined && !agent.modelEnv && !agent.modelArg;
+    if (profile.model !== undefined) {
+      if (agent.modelEnv) agentEnv[agent.modelEnv] = profile.model;
+      if (agent.modelArg) args.push(agent.modelArg, profile.model);
+    }
+    return {
+      agentId: agent.id, profileName: profile.name,
+      command: agent.resolvedCommand, args, env: agentEnv, secretValues, ignoredModel,
+    };
+  }
+
+  async function start(session: SessionInfo, config: ReturnType<typeof launch>, restoring: boolean) {
+    const { id } = session;
+    let runtime: LiveSession | undefined;
+    try {
+      const connection = spawnAcp({ ...config, cwd: session.cwd });
+      const owned: LiveSession = { connection };
+      runtime = owned;
+      live.set(id, owned);
+
+      connection.onEvent((_, event) => {
+        if (live.get(id) !== owned) return;
+        if (event.kind === "status" && event.status === "error") {
+          live.delete(id);
+          finishTurn(id, owned, "error");
+          transition(get(id), "error", event.detail);
+        } else {
+          emit(id, event);
+        }
+      });
+      connection.onPermission(async (_, request) => {
+        const turn = owned.turn;
+        if (live.get(id) !== owned || !turn || turn.cancelled) return null;
+        return new Promise<string | null>(resolve => {
+          turn.approvals.set(request.requestId, { request, resolve });
+          transition(get(id), "awaiting_approval");
+          emit(id, { kind: "approval_request", ...request });
+        });
+      });
+
+      await connection.initialize();
+      let agentSessionId = session.agentSessionId;
+      let restored = false;
+      if (restoring && agentSessionId && connection.capabilities.loadSession && connection.loadSession) {
+        await connection.loadSession(agentSessionId, session.cwd);
+        restored = true;
+      } else {
+        ({ agentSessionId } = await connection.newSession({ cwd: session.cwd, mcpServers: [] }));
+      }
+      if (live.get(id) !== owned) throw new Error("Agent disconnected during startup");
+      return transition({ ...session, agentSessionId }, "idle", restoring && !restored ? "context not restored" : undefined);
+    } catch {
+      if (!runtime || live.get(id) === runtime) {
+        live.delete(id);
+        transition(get(id), "error", "Could not start the agent session");
+        await runtime?.connection.close();
+      }
+      if (get(id).status === "closed") throw new ApiError(409, "Session was closed");
+      throw new ApiError(502, "Could not start the agent session");
+    }
+  }
+
+  async function runTurn(id: string, agentSessionId: string, runtime: LiveSession, turn: Turn, text: string) {
+    let stopReason: TurnEnd["stopReason"] = "error";
+    try {
+      const result = await runtime.connection.prompt(agentSessionId, text);
+      switch (result.stopReason) {
+        case "end_turn":
+        case "cancelled":
+        case "refusal":
+        case "max_tokens":
+          stopReason = result.stopReason;
+          break;
+        case "max_turn_requests":
+          emit(id, { kind: "error", message: "Agent reached its turn request limit" });
+          break;
+      }
+    } catch {
+      if (live.get(id) === runtime && !turn.cancelled) {
+        emit(id, { kind: "error", message: "Agent prompt failed" });
+      }
+    }
+    if (live.get(id) !== runtime) return;
+    finishTurn(id, runtime, turn.cancelled ? "cancelled" : stopReason);
+    transition(get(id), !turn.cancelled && stopReason === "error" ? "error" : "idle");
+  }
+
+  function modelNote(config: ReturnType<typeof launch>): string | undefined {
+    if (config.ignoredModel) return "Profile model ignored: the agent has no model mapping";
+  }
+
+  return {
+    async create(request) {
+      const project = store.getProject(request.projectId);
+      if (!project) throw new ApiError(404, "Project not found");
+      const cwd = await checkedCwd(request.cwd ?? project.path);
+      const config = launch(request.profileId);
+      const session: SessionInfo = {
+        id: randomUUID(),
+        projectId: project.id,
+        profileId: request.profileId,
+        agentId: config.agentId,
+        title: request.title ?? config.profileName,
+        cwd,
+        createdAt: new Date().toISOString(),
+        status: "starting",
+      };
+      return start(transition(session, "starting", modelNote(config)), config, false);
+    },
+    async prompt(id, text) {
+      const session = get(id);
+      const runtime = live.get(id);
+      if (!runtime || !session.agentSessionId || session.status !== "idle") {
+        throw new ApiError(409, "Session is not ready for a prompt");
+      }
+      if (!text.trim()) throw new ApiError(400, "Prompt text is required");
+      const turn: Turn = { cancelled: false, approvals: new Map() };
+      runtime.turn = turn;
+      emit(id, { kind: "user_message", text: runtime.connection.redact(text) });
+      transition(session, "running");
+      void runTurn(id, session.agentSessionId, runtime, turn, text);
+    },
+    async cancel(id) {
+      const session = get(id);
+      const runtime = live.get(id);
+      const turn = runtime?.turn;
+      if (!runtime || !turn || !session.agentSessionId) throw new ApiError(409, "No prompt is running");
+      if (turn.cancelled) return;
+
+      turn.cancelled = true;
+      const notification = runtime.connection.cancel(session.agentSessionId);
+      for (const pending of turn.approvals.values()) settleApproval(id, turn, pending, null);
+      if (session.status === "awaiting_approval") transition(session, "running");
+      try {
+        await notification;
+      } catch {
+        throw new ApiError(502, "Could not cancel the agent prompt");
+      }
+    },
+    async resolveApproval(id, { requestId, optionId }) {
+      const session = get(id);
+      const turn = live.get(id)?.turn;
+      const pending = turn?.approvals.get(requestId);
+      if (!turn || !pending) throw new ApiError(404, "Pending approval not found");
+      if (optionId !== null && !pending.request.options.some(option => option.optionId === optionId)) {
+        throw new ApiError(400, "Unknown approval option");
+      }
+      settleApproval(id, turn, pending, optionId);
+      if (!turn.approvals.size) transition(session, "running");
+    },
+    async resume(id) {
+      const session = get(id);
+      if (session.status === "starting" || session.status === "closed" || live.get(id)?.turn) {
+        throw new ApiError(409, "Session cannot be resumed in its current state");
+      }
+      const existing = live.get(id);
+      if (existing && session.status === "idle") return session;
+
+      const config = launch(session.profileId);
+      if (config.agentId !== session.agentId) throw new ApiError(409, "Profile agent has changed");
+      transition(session, "starting", modelNote(config));
+      live.delete(id);
+      try {
+        await existing?.connection.close();
+        const cwd = await checkedCwd(session.cwd);
+        if (get(id).status !== "starting") throw new ApiError(409, "Session was closed");
+        return start({ ...session, cwd }, config, true);
+      } catch (error) {
+        if (get(id).status === "starting") transition(get(id), "error", "Could not resume the agent session");
+        throw error;
+      }
+    },
+    async close(id) {
+      const session = get(id);
+      if (session.status === "closed") return;
+      const runtime = live.get(id);
+      live.delete(id);
+      if (runtime) finishTurn(id, runtime, "cancelled");
+      transition(session, "closed");
+      await runtime?.connection.close();
+    },
+    list: projectId => store.listSessions(projectId),
+    listPendingApprovals,
+  };
 }

@@ -70,24 +70,24 @@ type AgentCapabilities = { approvals: boolean; cancel: boolean; loadSession: boo
 type AgentAvailability = { id: string; available: boolean; resolvedCommand?: string; version?: string; reason?: string };
 ```
 
-Built-in registry (user `agents.json` can override any field or add entries). Commands must be verified against each project's official docs by the implementer; unknown ones stay in the registry but report `available:false` with a reason.
+Built-in registry. The optional `agents.json` is an array of entries keyed by `id`. An entry for a built-in can replace any field, and a new entry supplies a full `AgentDef`. An unverified built-in reports `available: false` with a reason until the user supplies an explicit command or args override.
 
-| id | name | default launch |
-|---|---|---|
-| claude | Claude Code | `npx -y @agentclientprotocol/claude-agent-acp` |
-| codex | Codex | `npx -y @agentclientprotocol/codex-acp` |
-| antigravity | Antigravity (Gemini) | Antigravity CLI ACP mode (command to verify) |
-| gemini | Gemini CLI | `gemini --acp` (individual accounts no longer served since 2026-06) |
-| qwen | Qwen Code | `qwen --acp` |
-| kimi | Kimi Code | `kimi acp` |
-| mimo | MiMo Code | `mimo acp` |
-| deepseek | DeepSeek Harness | `dsh` ACP mode (verify) |
-| minimax | MiniMax Code | `mcode acp` |
-| opencode | OpenCode | `opencode acp` |
-| cursor | Cursor CLI | `agent acp` |
-| grok | Grok Build | `grok agent stdio` |
+| id | name | default launch | Official source |
+|---|---|---|---|
+| claude | Claude Code | `npx -y @agentclientprotocol/claude-agent-acp` | [Release docs](https://github.com/agentclientprotocol/claude-agent-acp/blob/main/docs/RELEASES.md), [package executable](https://github.com/agentclientprotocol/claude-agent-acp/blob/main/package.json#L12) |
+| codex | Codex | `npx -y @agentclientprotocol/codex-acp` | [Adapter installation](https://github.com/agentclientprotocol/codex-acp/#installation) |
+| antigravity | Antigravity (Gemini) | `agy acp` | [Antigravity CLI ACP](https://antigravity.google/docs/cli/acp/) |
+| gemini | Gemini CLI | `gemini --acp` (individual accounts no longer served since 2026-06) | [ACP mode](https://geminicli.com/docs/cli/acp-mode/), [account transition](https://developers.googleblog.com/an-important-update-transitioning-gemini-cli-to-antigravity-cli/) |
+| qwen | Qwen Code | `qwen --acp` | [Qwen Code architecture](https://qwenlm.github.io/qwen-code-docs/en/developers/architecture/) |
+| kimi | Kimi Code | `kimi acp` | [Kimi Code IDE integrations](https://www.kimi.com/code/docs/en/kimi-code-cli/guides/ides) |
+| mimo | MiMo Code | `mimo acp` (disabled pending vendor documentation) | [Xiaomi's docs](https://mimo.mi.com/docs/en-US/tokenplan/integration/mimo-code), [CLI reference showing the upstream OpenCode example](https://github.com/XiaomiMiMo/MiMo-Code/blob/main/packages/web/src/content/docs/cli.mdx), [MiMo ACP command source](https://github.com/XiaomiMiMo/MiMo-Code/blob/main/packages/cli/src/cli/cmd/acp.ts) |
+| deepseek | DeepSeek Harness | `dsh --profile acp` | [DeepSeek ACP app](https://github.com/deepseek-ai/deepseek-harness/blob/master/packages/bundle/acp-app/README.md) |
+| minimax | MiniMax Code | `mcode acp` | [MiniMax CLI capabilities](https://github.com/MiniMax-AI/minimax-code/blob/main/docs/tui-capabilities.md#launch-scoped-system-prompt-overrides) |
+| opencode | OpenCode | `opencode acp` | [OpenCode ACP](https://opencode.ai/docs/cli/acp/) |
+| cursor | Cursor CLI | `agent acp` | [Cursor CLI](https://cursor.com/docs/cli/using) |
+| grok | Grok Build | `grok agent stdio` | [Grok Build CLI reference](https://docs.x.ai/build/cli/reference) |
 
-Detection: resolve the command on PATH (for `npx` entries, check `npx` exists and mark `available:true` with a note). Never auto-install.
+At startup, detection resolves each command on PATH without spawning it or installing anything. For `npx` entries, availability means `npx` was found. Starting a session can fetch the adapter package if needed.
 
 `AgentAdapter` (one implementation now: ACP):
 
@@ -113,7 +113,7 @@ type Profile = { id: string; name: string; agentId: string; model?: string;
                  env: { key: string; value?: string; secret: boolean; hasValue?: boolean }[] };
 ```
 
-Example: `{ name: "Claude Code · DeepSeek", agentId: "claude", env: [{key:"ANTHROPIC_BASE_URL", value:"https://api.deepseek.com/anthropic"}, {key:"ANTHROPIC_AUTH_TOKEN", secret:true}], model: "deepseek-chat" }`. `model` is passed as the agent-specific env/arg the registry entry declares (`modelEnv` / `modelArg`), else ignored with a note. A default profile per available agent ("<Agent> · default", no env) always exists.
+Example: `{ name: "Claude Code · DeepSeek", agentId: "claude", env: [{key:"ANTHROPIC_BASE_URL", value:"https://api.deepseek.com/anthropic"}, {key:"ANTHROPIC_AUTH_TOKEN", secret:true}], model: "deepseek-chat" }`. `model` is passed as the agent-specific env/arg the registry entry declares (`modelEnv` / `modelArg`), else ignored with a note. Each available agent has a read-only default profile with ID `default:<agentId>`, name "<Agent> · default", and an empty env.
 
 ## Sessions (`apps/server/src/sessions`)
 
@@ -134,12 +134,12 @@ REST (JSON, all need the token):
 
 | Method | Path | Purpose |
 |---|---|---|
-| GET | /api/agents | registry + availability |
+| GET | /api/agents | registry + availability, excluding launch environment values |
 | GET/POST | /api/projects | list / add `{path}` |
 | GET/POST/PATCH/DELETE | /api/profiles[/:id] | profiles (secrets write-only) |
 | GET | /api/sessions?projectId= | list |
 | POST | /api/sessions | create `{projectId, profileId, title?, cwd?}` |
-| POST | /api/sessions/:id/prompt | `{text}` |
+| POST | /api/sessions/:id/prompt | `{text}`, returns 202 when accepted and streams completion over WS |
 | POST | /api/sessions/:id/cancel | |
 | POST | /api/sessions/:id/approval | `{requestId, optionId}` |
 | POST | /api/sessions/:id/resume | |

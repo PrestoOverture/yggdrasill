@@ -4,17 +4,23 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
+import { loadAgentRegistry } from "./agents/registry.js";
 import { createRequestHandler } from "./http/handler.js";
+import { createProfiles } from "./profiles/store.js";
+import { createSessionManager } from "./sessions/manager.js";
 import { openStore, type Store } from "./store/index.js";
 import { createWebSocketHub } from "./ws/hub.js";
 
 const webRoot = fileURLToPath(new URL("../../web/dist", import.meta.url));
 const boardTestRun = new URLPattern({ pathname: "/api/projects/:id/board/test-run" });
 
-export function startServer(options: { store: Store; port: number; dev?: boolean }) {
+export function startServer(options: { store: Store; dataDir: string; port: number; dev?: boolean }) {
   const token = randomBytes(32).toString("hex");
   const hub = createWebSocketHub(options.store);
-  const handle = createRequestHandler({ ...options, token, webRoot });
+  const registry = loadAgentRegistry(options.dataDir);
+  const profiles = createProfiles(options.store, registry, options.dataDir);
+  const sessions = createSessionManager({ store: options.store, registry, profiles, hub });
+  const handle = createRequestHandler({ ...options, token, webRoot, agents: { registry, profiles, sessions } });
 
   const server = Bun.serve({
     hostname: "127.0.0.1",
@@ -53,7 +59,7 @@ if (import.meta.main) {
   mkdirSync(dataDir, { recursive: true, mode: 0o700 });
   const store = openStore(join(dataDir, "ygg.db"));
 
-  const { server, token } = startServer({ store, port, dev: values.dev });
+  const { server, token } = startServer({ store, dataDir, port, dev: values.dev });
   console.log(`${server.url.origin}/?token=${token}`);
   if (values.dev) console.log(`Vite: http://127.0.0.1:5173/?token=${token}`);
 }

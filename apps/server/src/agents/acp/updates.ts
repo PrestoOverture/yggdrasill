@@ -1,0 +1,130 @@
+import { randomUUID } from "node:crypto";
+import type { SessionUpdate, ToolCallUpdate } from "@agentclientprotocol/sdk";
+import type { AgentEvent } from "@ygg/protocol";
+
+type ToolEvent = Extract<AgentEvent, { kind: "tool_call" }>;
+type MessageStream = { id: string; upstreamId?: string | null; pending: string };
+
+export function createRedactor(values: string[]) {
+  const secrets = [...new Set(values.filter(Boolean))].sort((a, b) => b.length - a.length);
+  const pattern = secrets.length
+    ? new RegExp(secrets.map(value => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|"), "gu")
+    : undefined;
+
+  function redact(text: string): string {
+    return pattern ? text.replace(pattern, "••••") : text;
+  }
+
+  function chunk(text: string): { text: string; pending: string } {
+    const cleaned = redact(text);
+    const last = Math.max(0, cleaned.length - (secrets[0]?.length ?? 0) + 1);
+    for (let start = last; start < cleaned.length; start++) {
+      const suffix = cleaned.slice(start);
+      if (secrets.some(secret => secret.startsWith(suffix))) {
+        return { text: cleaned.slice(0, start), pending: suffix };
+      }
+    }
+    return { text: cleaned, pending: "" };
+  }
+
+  return { redact, chunk };
+}
+
+export function createUpdateMapper(
+  emit: (event: AgentEvent) => void,
+  { redact, chunk }: ReturnType<typeof createRedactor>,
+) {
+  const tools = new Map<string, ToolEvent>();
+  const toolIds = new Map<string, string>();
+  let message: MessageStream | undefined;
+  let thought: MessageStream | undefined;
+
+  function toolId(id: string): string {
+    if (redact(id) === id) return id;
+    let alias = toolIds.get(id);
+    if (!alias) {
+      alias = randomUUID();
+      toolIds.set(id, alias);
+    }
+    return alias;
+  }
+
+  function finishMessage(): void {
+    if (!message) return;
+    emit({ kind: "agent_message", messageId: message.id, text: message.pending, final: true });
+    message = undefined;
+  }
+
+  function finishThought(): void {
+    if (thought?.pending) {
+      emit({ kind: "agent_thought", messageId: thought.id, text: thought.pending });
+    }
+    thought = undefined;
+  }
+
+  function updateTool(update: ToolCallUpdate): void {
+    const id = toolId(update.toolCallId);
+    const prior = tools.get(id);
+    const text = update.content?.flatMap(item =>
+      item.type === "content" && item.content.type === "text" ? [item.content.text] : [],
+    ).join("\n");
+    const output = !text && typeof update.rawOutput === "string" ? update.rawOutput : text;
+    const event: ToolEvent = {
+      kind: "tool_call",
+      toolCallId: id,
+      title: update.title == null ? prior?.title ?? "Tool call" : redact(update.title),
+      status: update.status ?? prior?.status ?? "pending",
+      toolKind: update.kind ?? prior?.toolKind,
+      locations: update.locations?.map(({ path }) => redact(path)) ?? prior?.locations,
+      output: output === undefined ? prior?.output : redact(output),
+    };
+    tools.set(id, event);
+    emit(event);
+  }
+
+  return {
+    toolId,
+    update(update: SessionUpdate): void {
+      switch (update.sessionUpdate) {
+        case "agent_message_chunk": {
+          if (update.content.type !== "text") break;
+          const upstreamId = update.messageId ?? undefined;
+          if (message?.upstreamId !== upstreamId) finishMessage();
+          message ??= { id: randomUUID(), upstreamId, pending: "" };
+          const result = chunk(message.pending + update.content.text);
+          message.pending = result.pending;
+          if (result.text) emit({ kind: "agent_message", messageId: message.id, text: result.text, final: false });
+          break;
+        }
+        case "agent_thought_chunk": {
+          if (update.content.type !== "text") break;
+          const upstreamId = update.messageId ?? undefined;
+          if (thought?.upstreamId !== upstreamId) finishThought();
+          thought ??= { id: randomUUID(), upstreamId, pending: "" };
+          const result = chunk(thought.pending + update.content.text);
+          thought.pending = result.pending;
+          if (result.text) emit({ kind: "agent_thought", messageId: thought.id, text: result.text });
+          break;
+        }
+        case "tool_call":
+        case "tool_call_update":
+          updateTool(update);
+          break;
+        case "plan":
+          emit({
+            kind: "plan",
+            entries: update.entries.map(({ content, status, priority }) => ({
+              content: redact(content), status, priority,
+            })),
+          });
+          break;
+      }
+    },
+    finish(): void {
+      finishMessage();
+      finishThought();
+      tools.clear();
+      toolIds.clear();
+    },
+  };
+}
