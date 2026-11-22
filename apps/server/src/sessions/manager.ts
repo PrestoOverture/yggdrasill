@@ -4,7 +4,7 @@ import { isAbsolute } from "node:path";
 import type {
   AgentEvent, CreateSessionRequest, PermissionRequest, ResolveApprovalRequest, SessionInfo, SessionStatus,
 } from "@ygg/protocol";
-import { spawnAcp } from "../agents/acp/adapter.js";
+import { isQuotaFailure, PROMPT_ERROR_PREFIX, spawnAcp } from "../agents/acp/adapter.js";
 import { createRedactor } from "../agents/acp/updates.js";
 import type { AgentRegistry } from "../agents/registry.js";
 import { ApiError } from "../http/errors.js";
@@ -20,7 +20,7 @@ type RunSession = Pick<SessionInfo, "worktreeId" | "access"> & {
   signal: AbortSignal;
   onCreated: (session: SessionInfo) => void;
 };
-type TurnResult = { stopReason: TurnEnd["stopReason"]; finalMessage: string };
+type TurnResult = { stopReason: TurnEnd["stopReason"]; finalMessage: string; error?: string };
 
 export interface SessionManager {
   create(request: CreateSessionRequest, run?: RunSession): Promise<SessionInfo>;
@@ -132,13 +132,18 @@ export function createSessionManager({
     pending.resolve(optionId);
   }
 
-  function finishTurn(id: string, runtime: LiveSession, stopReason: TurnEnd["stopReason"]): void {
+  function finishTurn(
+    id: string,
+    runtime: LiveSession,
+    stopReason: TurnEnd["stopReason"],
+    error?: string,
+  ): void {
     const turn = runtime.turn;
     if (!turn) return;
     for (const pending of turn.approvals.values()) settleApproval(id, turn, pending, null);
     runtime.turn = undefined;
     emit(id, { kind: "turn_end", stopReason });
-    turn.complete({ stopReason, finalMessage: turn.finalMessage });
+    turn.complete({ stopReason, finalMessage: turn.finalMessage, ...(error ? { error } : {}) });
   }
 
   function launch(profileId: string) {
@@ -183,7 +188,7 @@ export function createSessionManager({
           exitDetail = event.detail;
           live.delete(id);
           mcpAccess?.revoke();
-          finishTurn(id, owned, "error");
+          finishTurn(id, owned, "error", event.detail);
           if (published) transition(get(id), "error", event.detail);
         } else if (published) {
           const turn = owned.turn;
@@ -251,6 +256,18 @@ export function createSessionManager({
 
   async function runTurn(id: string, agentSessionId: string, runtime: LiveSession, turn: Turn, text: string) {
     let stopReason: TurnEnd["stopReason"] = "error";
+    let failureReason: string | undefined;
+
+    async function recordFailure(error: unknown) {
+      if (live.get(id) !== runtime || turn.cancelled) return;
+      const reason = await runtime.connection.promptFailure(error, turn.finalMessage);
+      failureReason = reason || PROMPT_ERROR_PREFIX;
+      emit(id, {
+        kind: "error",
+        message: reason ? `${PROMPT_ERROR_PREFIX}: ${reason}` : PROMPT_ERROR_PREFIX,
+      });
+    }
+
     try {
       const result = await runtime.connection.prompt(agentSessionId, text);
       switch (result.stopReason) {
@@ -261,17 +278,22 @@ export function createSessionManager({
           stopReason = result.stopReason;
           break;
         case "max_turn_requests":
-          emit(id, { kind: "error", message: "Agent reached its turn request limit" });
+          failureReason = "Agent reached its turn request limit";
+          emit(id, { kind: "error", message: failureReason });
+          break;
+        default:
+          await recordFailure(undefined);
           break;
       }
-    } catch {
-      if (live.get(id) === runtime && !turn.cancelled) {
-        emit(id, { kind: "error", message: "Agent prompt failed" });
-      }
+    } catch (error) {
+      await recordFailure(error);
     }
     if (live.get(id) !== runtime) return;
-    finishTurn(id, runtime, turn.cancelled ? "cancelled" : stopReason);
-    transition(get(id), !turn.cancelled && stopReason === "error" ? "error" : "idle");
+    const effectiveStop = turn.cancelled ? "cancelled" : stopReason;
+    const isError = !turn.cancelled && stopReason === "error";
+    finishTurn(id, runtime, effectiveStop, isError ? failureReason : undefined);
+    const detail = isError && failureReason && isQuotaFailure(failureReason) ? "quota" : undefined;
+    transition(get(id), isError ? "error" : "idle", detail);
   }
 
   function modelNote(config: ReturnType<typeof launch>): string | undefined {

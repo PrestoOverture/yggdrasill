@@ -329,6 +329,37 @@ describe("status badge derivation from status events", () => {
     });
   });
 
+  test("derives Quota exhausted badge for error status with detail quota", () => {
+    expect(getStatusBadge("error", "quota")).toEqual({
+      status: "error",
+      label: "Quota exhausted",
+      tone: "danger",
+    });
+    expect(getStatusBadge("error")).toEqual({ status: "error", label: "Error", tone: "danger" });
+    expect(getStatusBadge("error", "exit code 1")).toEqual({ status: "error", label: "Error", tone: "danger" });
+    expect(getStatusBadge("idle", "quota")).toEqual({ status: "idle", label: "Idle", tone: "neutral" });
+
+    const session = makeSession({ id: "s-quota", status: "running" });
+    let state = reduceWorkspace(initialWorkspace, {
+      type: "snapshot",
+      projects: [],
+      sessions: [session],
+    });
+    state = sendEvent(state, 1, session.id, { kind: "status", status: "error", detail: "quota" });
+    const quotaVm = deriveSessionViewModel(session, state.timelines.get(session.id) ?? []);
+    expect(quotaVm.status).toBe("error");
+    expect(quotaVm.statusDetail).toBe("quota");
+    expect(quotaVm.statusBadge).toEqual({
+      status: "error",
+      label: "Quota exhausted",
+      tone: "danger",
+    });
+
+    state = sendEvent(state, 2, session.id, { kind: "status", status: "error", detail: "exit code 1" });
+    const genericVm = deriveSessionViewModel(session, state.timelines.get(session.id) ?? []);
+    expect(genericVm.statusBadge).toEqual({ status: "error", label: "Error", tone: "danger" });
+  });
+
   test("derives latest plan checklist and filters sessions by project", () => {
     const s1 = makeSession({ id: "s1", projectId: "p1" });
     const s2 = makeSession({ id: "s2", projectId: "p2" });

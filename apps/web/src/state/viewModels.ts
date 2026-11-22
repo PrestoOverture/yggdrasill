@@ -100,7 +100,10 @@ const STATUS_BADGE_MAP: Record<SessionStatus, StatusBadgeMeta> = {
   interrupted: { status: "interrupted", label: "Interrupted", tone: "warning" },
 };
 
-export function getStatusBadge(status: SessionStatus): StatusBadgeMeta {
+export function getStatusBadge(status: SessionStatus, detail?: string): StatusBadgeMeta {
+  if (status === "error" && detail === "quota") {
+    return { status: "error", label: "Quota exhausted", tone: "danger" };
+  }
   return STATUS_BADGE_MAP[status];
 }
 
@@ -192,7 +195,7 @@ export function deriveSessionViewModel(
   const profileName = lookups?.profileNames?.get(session.profileId);
 
   const { status, detail: statusDetail } = deriveSessionStatus(session.status, events);
-  const statusBadge = getStatusBadge(status);
+  const statusBadge = getStatusBadge(status, statusDetail);
   const plan = deriveLatestPlan(events);
   const resolvedApprovals = collectResolvedApprovals(events);
 

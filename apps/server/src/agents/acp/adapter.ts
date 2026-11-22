@@ -8,6 +8,83 @@ import { createRedactor, createUpdateMapper } from "./updates.js";
 
 type Launch = { command: string; args: string[]; cwd: string; env: Record<string, string>; secretValues: string[] };
 
+export const PROMPT_ERROR_PREFIX = "Agent prompt failed";
+const MAX_PROMPT_ERROR_CHARS = 500;
+const MAX_REASON_CHARS = MAX_PROMPT_ERROR_CHARS - `${PROMPT_ERROR_PREFIX}: `.length;
+const quotaPattern = /usage[\s_-]*limit|rate[\s_-]*limit|quota|\bhttp(?:\/[\d.]+)?\s*429\b|\bstatus(?:\s*code|code)?["']?\s*[:=]?\s*429\b|\b429\s+too\s+many\s+requests\b/i;
+
+export function isQuotaFailure(reason: string): boolean {
+  return quotaPattern.test(reason);
+}
+
+function truncateStart(text: string, max: number): string {
+  if (text.length <= max) return text;
+  return `${text.slice(0, max - 1).trimEnd()}…`;
+}
+
+function truncateEnd(text: string, max: number): string {
+  if (text.length <= max) return text;
+  return `…${text.slice(-(max - 1)).trimStart()}`;
+}
+
+function pickErrorField(record: Record<string, unknown>, keys: readonly string[]): string {
+  for (const key of keys) {
+    const value = record[key];
+    if (typeof value === "string" && value.trim()) return value.trim();
+  }
+  return "";
+}
+
+function extractErrorData(data: unknown): string {
+  if (typeof data === "string") return data.trim();
+  if (!data || typeof data !== "object") return "";
+  const record = data as Record<string, unknown>;
+  const status = record.status ?? record.statusCode;
+  let text = pickErrorField(record, ["details", "message", "detail", "reason"]);
+  if (!text) {
+    if (typeof record.error === "string" && record.error.trim()) {
+      text = record.error.trim();
+    } else if (record.error && typeof record.error === "object") {
+      text = pickErrorField(record.error as Record<string, unknown>, ["message", "details", "detail", "reason"]);
+    }
+  }
+  if (text) {
+    return status === 429 && !text.includes("429") ? `HTTP 429: ${text}` : text;
+  }
+  if (Object.keys(record).length > 0) {
+    try {
+      const serialized = JSON.stringify(record);
+      if (serialized && serialized !== "{}" && serialized !== "[]") return serialized;
+    } catch {
+      // Ignore non-serializable error data.
+    }
+  }
+  return "";
+}
+
+function extractAcpError(error: unknown): { reason: string; fallback: string } {
+  if (error instanceof RequestError) {
+    const message = error.message.trim();
+    const dataText = extractErrorData(error.data);
+    if (message && message !== "Internal error") {
+      if (!dataText) return { reason: message, fallback: message };
+      if (dataText.includes(message)) return { reason: dataText, fallback: message };
+      if (message.includes(dataText)) return { reason: message, fallback: message };
+      return { reason: `${message}: ${dataText}`, fallback: message };
+    }
+    return { reason: dataText, fallback: message };
+  }
+  if (error instanceof Error) {
+    const message = error.message.trim();
+    return { reason: message, fallback: message };
+  }
+  if (typeof error === "string") {
+    const message = error.trim();
+    return { reason: message, fallback: message };
+  }
+  return { reason: "", fallback: "" };
+}
+
 export function spawnAcp({ command, args, cwd, env, secretValues }: Launch) {
   const child = Bun.spawn([command, ...args], {
     cwd, env: { ...process.env, ...env }, stdin: "pipe", stdout: "pipe", stderr: "pipe",
@@ -125,6 +202,7 @@ export function spawnAcp({ command, args, cwd, env, secretValues }: Launch) {
     initialize(): Promise<void>;
     redact(text: string): string;
     startupFailure(error: unknown): string;
+    promptFailure(error: unknown, lastAgentMessage?: string): Promise<string>;
   } = {
     capabilities,
     redact: redactor.redact,
@@ -140,6 +218,21 @@ export function spawnAcp({ command, args, cwd, env, secretValues }: Launch) {
         }
       }
       return redactor.redact(message || stderrTail()).trim().slice(-4096) || "Agent startup failed";
+    },
+    async promptFailure(error, lastAgentMessage = "") {
+      const { reason: acpReason, fallback } = extractAcpError(error);
+      const fromAcp = truncateStart(redactor.redact(acpReason).trim(), MAX_REASON_CHARS);
+      if (fromAcp) return fromAcp;
+      const fromMessage = truncateStart(redactor.redact(lastAgentMessage).trim(), MAX_REASON_CHARS);
+      if (fromMessage) return fromMessage;
+      let tail = redactor.redact(stderr + pendingStderr).trim();
+      if (!tail && child.exitCode === null && child.signalCode === null) {
+        await Bun.sleep(20);
+        tail = redactor.redact(stderr + pendingStderr).trim();
+      }
+      const fromStderr = truncateEnd(tail, MAX_REASON_CHARS);
+      if (fromStderr) return fromStderr;
+      return truncateStart(redactor.redact(fallback).trim(), MAX_REASON_CHARS);
     },
     async initialize() {
       const init = await request(agent.request("initialize", {
