@@ -1,9 +1,20 @@
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
-import type { Profile, PublicProfile } from "@ygg/protocol";
+import type {
+  CreatePresetRequest,
+  CreateProfileRequest,
+  Preset,
+  Profile,
+  PublicProfile,
+  UpdateProfileRequest,
+} from "@ygg/protocol";
 import { createApiClient } from "./api/client.js";
 import { connectSocket, type ConnectionStatus } from "./api/socket.js";
 import { resolveAskAgentSessionId } from "./state/board.js";
 import type { AgentCatalogEntry } from "./state/catalog.js";
+import {
+  deriveProjectRuns,
+  type CreateRunPayload,
+} from "./state/orchestration.js";
 import {
   getProjectMode,
   loadPreferences,
@@ -20,6 +31,9 @@ import { AddProjectDialog } from "./views/AddProjectDialog.js";
 import { ApprovalInbox } from "./views/ApprovalInbox.js";
 import { BoardView } from "./views/BoardView.js";
 import { NewSessionDialog } from "./views/NewSessionDialog.js";
+import { ProfilesDialog } from "./views/ProfilesDialog.js";
+import { RunLauncherDialog } from "./views/RunLauncherDialog.js";
+import { RunsView } from "./views/RunsView.js";
 import { SessionGrid } from "./views/SessionGrid.js";
 import { TopBar } from "./views/TopBar.js";
 
@@ -41,8 +55,22 @@ export function App({ token }: { token: string | null }) {
   const [profilesUnavailable, setProfilesUnavailable] = useState(false);
   const [catalogError, setCatalogError] = useState<string | null>(null);
 
+  const [presets, setPresets] = useState<readonly Preset[]>([]);
+  const [presetsLoading, setPresetsLoading] = useState(false);
+  const [presetsUnavailable, setPresetsUnavailable] = useState(false);
+  const [presetsError, setPresetsError] = useState<string | null>(null);
+
+  const [runsLoading, setRunsLoading] = useState(false);
+  const [runsUnavailable, setRunsUnavailable] = useState(false);
+  const [runsError, setRunsError] = useState<string | null>(null);
+
+  const [chatTab, setChatTab] = useState<"sessions" | "runs">("sessions");
+  const [selectedRunId, setSelectedRunId] = useState<string | null>(null);
+
   const [inboxOpen, setInboxOpen] = useState(false);
   const [newSessionOpen, setNewSessionOpen] = useState(false);
+  const [profilesOpen, setProfilesOpen] = useState(false);
+  const [runLauncherOpen, setRunLauncherOpen] = useState(false);
   const [addProjectOpen, setAddProjectOpen] = useState(false);
   const [focusedSessionId, setFocusedSessionId] = useState<string | null>(null);
   const [promptPrefill, setPromptPrefill] = useState<{
@@ -84,10 +112,36 @@ export function App({ token }: { token: string | null }) {
     setCatalogLoading(false);
   }, [api]);
 
+  const refreshPresets = useCallback(async () => {
+    if (!api) return;
+    setPresetsLoading(true);
+    setPresetsError(null);
+    const result = await api.listPresets();
+    setPresets(result.data);
+    setPresetsUnavailable(result.notImplemented);
+    setPresetsError(result.error ?? null);
+    setPresetsLoading(false);
+  }, [api]);
+
+  const refreshRuns = useCallback(async () => {
+    if (!api) return;
+    setRunsLoading(true);
+    setRunsError(null);
+    const result = await api.listRuns();
+    setRunsUnavailable(result.notImplemented);
+    setRunsError(result.error ?? null);
+    if (!result.notImplemented && !result.error) {
+      dispatch({ type: "runs_loaded", runs: result.data });
+    }
+    setRunsLoading(false);
+  }, [api]);
+
   useEffect(() => {
     if (!api) return;
     void refreshCatalog();
-  }, [api, refreshCatalog]);
+    void refreshPresets();
+    void refreshRuns();
+  }, [api, refreshCatalog, refreshPresets, refreshRuns]);
 
   const selectedProjectId = useMemo(
     () => resolveSelectedProjectId(workspace.projects, preferences.selectedProjectId),
@@ -116,6 +170,21 @@ export function App({ token }: { token: string | null }) {
     [workspace, selectedProjectId, agentNames, profileNames],
   );
 
+  const sessionsById = useMemo(
+    () => new Map(sessionVms.map(vm => [vm.session.id, vm])),
+    [sessionVms],
+  );
+
+  const projectRuns = useMemo(
+    () => deriveProjectRuns(workspace, selectedProjectId),
+    [workspace, selectedProjectId],
+  );
+
+  const runningRunCount = useMemo(
+    () => projectRuns.filter(run => run.status === "running").length,
+    [projectRuns],
+  );
+
   const pendingApprovals = useMemo(
     () => deriveApprovalsInbox(workspace, { agentNames }),
     [workspace, agentNames],
@@ -138,6 +207,91 @@ export function App({ token }: { token: string | null }) {
     void refreshCatalog();
   }
 
+  function handleOpenProfiles() {
+    setProfilesOpen(true);
+    void refreshCatalog();
+  }
+
+  function handleOpenNewRun() {
+    setRunLauncherOpen(true);
+    void refreshCatalog();
+    void refreshPresets();
+  }
+
+  async function handleCreateProfile(payload: CreateProfileRequest) {
+    if (!api) throw new Error("API unavailable");
+    const created = await api.createProfile(payload);
+    setProfiles(prev => [...prev, created]);
+    return created;
+  }
+
+  async function handleUpdateProfile(id: string, payload: UpdateProfileRequest) {
+    if (!api) throw new Error("API unavailable");
+    const updated = await api.updateProfile(id, payload);
+    setProfiles(prev => prev.map(p => (p.id === id ? updated : p)));
+    return updated;
+  }
+
+  async function handleDeleteProfile(id: string) {
+    if (!api) throw new Error("API unavailable");
+    await api.deleteProfile(id);
+    setProfiles(prev => prev.filter(p => p.id !== id));
+  }
+
+  async function handleCreatePreset(payload: CreatePresetRequest) {
+    if (!api) throw new Error("API unavailable");
+    const created = await api.createPreset(payload);
+    setPresets(prev => [...prev, created]);
+    return created;
+  }
+
+  async function handleUpdatePreset(id: string, payload: Partial<CreatePresetRequest>) {
+    if (!api) throw new Error("API unavailable");
+    const updated = await api.updatePreset(id, payload);
+    setPresets(prev => prev.map(p => (p.id === id ? updated : p)));
+    return updated;
+  }
+
+  async function handleDeletePreset(id: string) {
+    if (!api) throw new Error("API unavailable");
+    await api.deletePreset(id);
+    setPresets(prev => prev.filter(p => p.id !== id));
+  }
+
+  async function handleStartRun(payload: CreateRunPayload) {
+    if (!api) throw new Error("API unavailable");
+    const run = await api.createRun(payload);
+    dispatch({ type: "run", run });
+    setSelectedRunId(run.id);
+    setPreferences(prev => setProjectMode(prev, payload.projectId, "chat"));
+    setChatTab("runs");
+    return run;
+  }
+
+  async function handleCancelRun(runId: string) {
+    if (!api) return;
+    const updated = await api.cancelRun(runId);
+    if (updated) {
+      dispatch({ type: "run", run: updated });
+    } else {
+      void refreshRuns();
+    }
+  }
+
+  async function handleMergeWorktree(worktreeId: string) {
+    if (!api) {
+      return { ok: false, conflicts: [], message: "API unavailable" };
+    }
+    return api.mergeWorktree(worktreeId);
+  }
+
+  async function handleDiscardWorktree(worktreeId: string) {
+    if (!api) {
+      return { ok: false, conflicts: [], message: "API unavailable" };
+    }
+    return api.discardWorktree(worktreeId);
+  }
+
   async function handleAddProject(path: string) {
     if (!api) return;
     const project = await api.addProject(path);
@@ -154,6 +308,7 @@ export function App({ token }: { token: string | null }) {
     const session = await api.createSession(input);
     dispatch({ type: "session", session });
     setFocusedSessionId(session.id);
+    setChatTab("sessions");
     if (pendingNewSessionPrefill && pendingNewSessionPrefill.projectId === session.projectId) {
       prefillNonceRef.current += 1;
       setPromptPrefill({
@@ -168,6 +323,7 @@ export function App({ token }: { token: string | null }) {
   function handleAskAgent(promptText: string) {
     if (!selectedProjectId) return;
     setPreferences(prev => setProjectMode(prev, selectedProjectId, "chat"));
+    setChatTab("sessions");
     const targetSessionId = resolveAskAgentSessionId(
       sessionVms.map(vm => ({ id: vm.session.id, status: vm.status })),
       focusedSessionId,
@@ -229,6 +385,8 @@ export function App({ token }: { token: string | null }) {
         columns={preferences.columns}
         onChangeColumns={handleChangeColumns}
         onOpenNewSession={handleOpenNewSession}
+        onOpenNewRun={handleOpenNewRun}
+        onOpenProfiles={handleOpenProfiles}
         pendingApprovalCount={pendingApprovals.length}
         inboxOpen={inboxOpen}
         onToggleInbox={() => setInboxOpen(open => !open)}
@@ -255,26 +413,88 @@ export function App({ token }: { token: string | null }) {
             api={api}
             project={selectedProject}
             lastSeq={workspace.lastSeq}
-            modalOpen={newSessionOpen || addProjectOpen || inboxOpen}
+            modalOpen={
+              newSessionOpen ||
+              addProjectOpen ||
+              inboxOpen ||
+              profilesOpen ||
+              runLauncherOpen
+            }
             onOpenAddProject={() => setAddProjectOpen(true)}
             onAskAgent={handleAskAgent}
           />
         ) : (
-          <SessionGrid
-            sessions={sessionVms}
-            columns={preferences.columns}
-            hasProject={Boolean(selectedProject)}
-            focusedSessionId={focusedSessionId}
-            promptPrefill={promptPrefill}
-            onFocusSession={setFocusedSessionId}
-            onOpenAddProject={() => setAddProjectOpen(true)}
-            onOpenNewSession={handleOpenNewSession}
-            onPrompt={handlePrompt}
-            onCancel={handleCancel}
-            onResume={handleResume}
-            onClose={handleCloseSession}
-            onResolveApproval={handleResolveApproval}
-          />
+          <div className="chat-workspace">
+            <div className="chat-subbar" role="tablist" aria-label="Chat sections">
+              <button
+                type="button"
+                role="tab"
+                aria-selected={chatTab === "sessions"}
+                className={`chat-subtab ${chatTab === "sessions" ? "is-active" : ""}`}
+                onClick={() => setChatTab("sessions")}
+              >
+                <span>Sessions</span>
+                <span className="subtab-count">{sessionVms.length}</span>
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={chatTab === "runs"}
+                className={`chat-subtab ${chatTab === "runs" ? "is-active" : ""}`}
+                onClick={() => {
+                  setChatTab("runs");
+                  void refreshRuns();
+                }}
+              >
+                <span>Runs</span>
+                <span className={`subtab-count ${runningRunCount > 0 ? "is-running" : ""}`}>
+                  {projectRuns.length}
+                </span>
+              </button>
+            </div>
+
+            {chatTab === "runs" ? (
+              <RunsView
+                runs={projectRuns}
+                presets={presets}
+                sessionsById={sessionsById}
+                timelines={workspace.timelines}
+                selectedRunId={selectedRunId}
+                onSelectRun={setSelectedRunId}
+                hasProject={Boolean(selectedProject)}
+                loading={runsLoading}
+                runsUnavailable={runsUnavailable}
+                runsError={runsError}
+                onRefreshRuns={() => void refreshRuns()}
+                onOpenAddProject={() => setAddProjectOpen(true)}
+                onOpenNewRun={handleOpenNewRun}
+                onCancelRun={handleCancelRun}
+                onMergeWorktree={handleMergeWorktree}
+                onDiscardWorktree={handleDiscardWorktree}
+                onPrompt={handlePrompt}
+                onCancelSession={handleCancel}
+                onResumeSession={handleResume}
+                onCloseSession={handleCloseSession}
+                onResolveApproval={handleResolveApproval}
+              />
+            ) : (
+              <SessionGrid
+                sessions={sessionVms}
+                columns={preferences.columns}
+                hasProject={Boolean(selectedProject)}
+                focusedSessionId={focusedSessionId}
+                promptPrefill={promptPrefill}
+                onFocusSession={setFocusedSessionId}
+                onOpenAddProject={() => setAddProjectOpen(true)}
+                onOpenNewSession={handleOpenNewSession}
+                onPrompt={handlePrompt}
+                onCancel={handleCancel}
+                onResume={handleResume}
+                onClose={handleCloseSession}
+                onResolveApproval={handleResolveApproval}
+              />
+            )}
+          </div>
         )}
       </main>
 
@@ -293,6 +513,43 @@ export function App({ token }: { token: string | null }) {
             setNewSessionOpen(false);
             setPendingNewSessionPrefill(null);
           }}
+        />
+      )}
+
+      {profilesOpen && (
+        <ProfilesDialog
+          profiles={profiles}
+          agents={agents}
+          loading={catalogLoading}
+          profilesUnavailable={profilesUnavailable}
+          agentsUnavailable={agentsUnavailable}
+          loadError={catalogError}
+          onRefresh={() => void refreshCatalog()}
+          onCreate={handleCreateProfile}
+          onUpdate={handleUpdateProfile}
+          onDelete={handleDeleteProfile}
+          onClose={() => setProfilesOpen(false)}
+        />
+      )}
+
+      {runLauncherOpen && selectedProject && (
+        <RunLauncherDialog
+          project={selectedProject}
+          presets={presets}
+          profiles={profiles}
+          agents={agents}
+          loadingPresets={presetsLoading}
+          presetsUnavailable={presetsUnavailable}
+          presetsError={presetsError}
+          onRefreshPresets={() => {
+            void refreshCatalog();
+            void refreshPresets();
+          }}
+          onCreatePreset={handleCreatePreset}
+          onUpdatePreset={handleUpdatePreset}
+          onDeletePreset={handleDeletePreset}
+          onStartRun={handleStartRun}
+          onClose={() => setRunLauncherOpen(false)}
         />
       )}
 
