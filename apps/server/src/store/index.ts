@@ -131,6 +131,11 @@ export function openStore(filename: string) {
         .map(({ info }) => runSchema.parse(JSON.parse(info)));
     },
 
+    getRun(id: string): Run | undefined {
+      const row = db.query<{ info: string }, [string]>("SELECT info FROM runs WHERE id = ?").get(id);
+      return row ? runSchema.parse(JSON.parse(row.info)) : undefined;
+    },
+
     saveRun(run: Run): void {
       db.run(`
         INSERT INTO runs (id, info) VALUES (?, ?)

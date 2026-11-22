@@ -13,6 +13,7 @@ export const approvalOptionSchema = z.object({
 export const permissionRequestSchema = z.object({
   requestId: z.string(),
   toolCallId: z.string().optional(),
+  toolKind: z.string().optional(),
   title: z.string(),
   options: z.array(approvalOptionSchema),
 });

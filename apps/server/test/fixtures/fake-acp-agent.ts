@@ -1,12 +1,17 @@
 import {
-  AgentApp, ndJsonStream, PROTOCOL_VERSION, type SessionUpdate,
+  AgentApp, ndJsonStream, PROTOCOL_VERSION, type McpServer, type SessionUpdate,
 } from "@agentclientprotocol/sdk";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
+import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { writeFile } from "node:fs/promises";
 import { Readable, Writable } from "node:stream";
 
 const sessionId = "fake-acp-session";
 const agentArgs = Bun.argv.slice(2);
+const runRole = agentArgs.find(arg => arg.startsWith("--run-role="))?.split("=")[1];
 let loaded = false;
+let mcpServer: McpServer | undefined;
 let finishCancellation: (() => void) | undefined;
 const connection = new AgentApp()
   .onRequest("initialize", ({ params }) => {
@@ -26,6 +31,7 @@ const connection = new AgentApp()
     };
   })
   .onRequest("session/new", async ({ params }) => {
+    mcpServer = params.mcpServers[0];
     if (process.env.FAKE_MCP_CONFIG_FILE) {
       await writeFile(process.env.FAKE_MCP_CONFIG_FILE, JSON.stringify(params.mcpServers), { mode: 0o600 });
     }
@@ -51,17 +57,83 @@ const connection = new AgentApp()
     }
     const prompt = params.prompt[0];
     if (prompt?.type !== "text") throw new Error("Expected text prompt");
+
+    async function permission(kind: "read" | "edit" | "execute" | undefined, reject = true) {
+      const { outcome } = await client.request("session/request_permission", {
+        sessionId,
+        toolCall: { toolCallId: kind ?? "tool-approval", title: "Write a file", kind },
+        options: [
+          { optionId: "allow-current", name: "Allow", kind: "allow_once" },
+          ...(reject ? [{ optionId: "reject-current", name: "Reject", kind: "reject_once" as const }] : []),
+        ],
+      });
+      return outcome.outcome === "selected" ? outcome.optionId : null;
+    }
+
+    if (runRole === "lead") {
+      if (!mcpServer) throw new Error("No MCP server configured");
+      const transport = "command" in mcpServer
+        ? new StdioClientTransport({ command: mcpServer.command, args: mcpServer.args })
+        : new StreamableHTTPClientTransport(new URL(mcpServer.url));
+      const mcp = new Client({ name: "fake-lead", version: "1.0.0" });
+      try {
+        await mcp.connect(transport);
+        async function call(name: string, args: Record<string, unknown> = {}) {
+          const result = await mcp.callTool({ name, arguments: args });
+          if (result.isError || typeof result.structuredContent !== "object" || result.structuredContent === null) {
+            throw new Error(`MCP tool ${name} failed`);
+          }
+          return result.structuredContent;
+        }
+        const tools = (await mcp.listTools()).tools.map(tool => tool.name);
+        const tasks = prompt.text === "cancel run" ? ["cancel first", "cancel second"] : ["first task", "second task"];
+        const first = await call("delegate", { task: tasks[0] });
+        const second = await call("delegate", { task: tasks[1], profileId: "default:other-worker" });
+        if (!("workerId" in first) || !("workerId" in second)) throw new Error("Expected worker IDs");
+        const before = await call("list_workers");
+        await message(JSON.stringify({ tools, first, second, before }) + "\n");
+        if (prompt.text !== "lead ends early") {
+          const waits = await Promise.all([
+            call("wait_worker", { workerId: first.workerId }), call("wait_worker", { workerId: second.workerId }),
+          ]);
+          await message(JSON.stringify({ waits, after: await call("list_workers") }));
+        }
+      } finally {
+        await mcp.close();
+      }
+      return { stopReason: "end_turn" };
+    }
+    if (runRole === "worker") {
+      if (prompt.text !== "second task") {
+        if (await permission("edit") === "allow-current") {
+          await writeFile("tracked.txt", "worker edit\n");
+          await writeFile("new.txt", "worker addition\n");
+        }
+      }
+      await message("Worker reply: ");
+      await message(prompt.text);
+      return { stopReason: "end_turn" };
+    }
+    if (runRole === "alpha" || runRole === "beta") {
+      if (!prompt.text.includes("Round 2:")) {
+        const outcome = runRole === "alpha" ? await permission("edit") : await permission("execute", false);
+        await message(`${runRole} round-one answer (${outcome ?? "cancelled"})`);
+      } else {
+        await message(`${runRole} round-two answer`);
+      }
+      return { stopReason: "end_turn" };
+    }
+    if (runRole === "synthesizer") {
+      await update({ sessionUpdate: "tool_call", toolCallId: "tool-approval", kind: "read", title: "Read a file" });
+      if (await permission(undefined) !== "allow-current") throw new Error("Could not read the snapshot");
+      await message("Combined ");
+      await message("synthesis.");
+      return { stopReason: "end_turn" };
+    }
     switch (prompt.text) {
       case "approve": {
-        const { outcome } = await client.request("session/request_permission", {
-          sessionId,
-          toolCall: { toolCallId: "tool-approval", title: "Write a file" },
-          options: [
-            { optionId: "allow-current", name: "Allow", kind: "allow_once" },
-            { optionId: "reject-current", name: "Reject", kind: "reject_once" },
-          ],
-        });
-        await message(outcome.outcome === "selected" ? `selected ${outcome.optionId}` : "approval cancelled");
+        const optionId = await permission(undefined);
+        await message(optionId === null ? "approval cancelled" : `selected ${optionId}`);
         break;
       }
       case "cancel":

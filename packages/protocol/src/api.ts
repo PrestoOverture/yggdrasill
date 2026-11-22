@@ -37,7 +37,13 @@ export const publicProfileSchema = profileSchema.extend({
 
 export const createPresetRequestSchema = presetSchema.omit({ id: true });
 export const updatePresetRequestSchema = createPresetRequestSchema.partial();
-export const createRunRequestSchema = runSchema.pick({ projectId: true, presetId: true, prompt: true });
+export const createRunRequestSchema = runSchema.pick({ projectId: true, presetId: true, prompt: true }).extend({
+  overrides: z.object({
+    roles: z.array(z.object({ index: z.int().nonnegative(), profileId: z.string().min(1) })).optional(),
+    rounds: z.int().min(1).max(5).optional(),
+    maxConcurrentWorkers: z.int().positive().optional(),
+  }).optional(),
+});
 
 export const clientMessageSchema = z.object({
   type: z.literal("hello"),

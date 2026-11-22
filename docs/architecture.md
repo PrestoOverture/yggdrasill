@@ -119,7 +119,8 @@ Example: `{ name: "Claude Code · DeepSeek", agentId: "claude", env: [{key:"ANTH
 
 ```ts
 type SessionInfo = { id: string; projectId: string; profileId: string; agentId: string; title: string; cwd: string;
-                     status: SessionStatus; createdAt: string; runId?: string; role?: string; agentSessionId?: string };
+                     status: SessionStatus; createdAt: string; runId?: string; role?: string;
+                     worktreeId?: string; access?: 'ro' | 'rw'; agentSessionId?: string };
 ```
 
 SessionManager: `create`, `prompt`, `cancel`, `resolveApproval`, `close`, `list`. Every event is appended to the store **before** fan-out. One agent process per session in the MVP. On server start, sessions left `running/awaiting_approval/starting` become `interrupted`; `resume` re-spawns and calls `loadSession` when the capability exists, else starts a new agent session and records a `status` event with `detail: "context not restored"`. Pending approvals are listed in an inbox derived from unresolved `approval_request` events.
@@ -208,19 +209,21 @@ type Preset = { id: string; name: string; topology: 'solo' | 'lead_workers' | 'r
   roles: { role: 'lead' | 'worker' | 'participant' | 'synthesizer'; profileId: string; access: 'ro' | 'rw'; isolation: 'none' | 'worktree' | 'snapshot' }[];
   rounds?: number; maxConcurrentWorkers?: number };
 type Run = { id: string; projectId: string; presetId: string; topology: Preset['topology']; prompt: string;
-             status: 'running' | 'done' | 'error' | 'cancelled'; sessionIds: string[]; createdAt: string; result?: string };
+             status: 'running' | 'done' | 'error' | 'cancelled'; sessionIds: string[]; createdAt: string;
+             result?: string; error?: string };
 ```
 
 - **Worktrees**: `<git-common-dir>/yggdrasill/worktrees/<id>`, branch `ygg/<id>` from the project HEAD. Merge = `git merge --no-ff` into the project's current branch from the main worktree; on conflict, abort and report files. Discard = remove worktree + branch.
-- **Lead–workers**: the lead session receives the built-in MCP server; tools `delegate({task, profileId?}) → {workerId}`, `wait_worker({workerId}) → {finalMessage, diffStat}`, `list_workers()`. A lead must have `mcpHttp || mcpStdio`. The run engine checks this after ACP initialization and rejects the preset for that profile if neither capability is available.
-- **Roundtable**: every participant runs in a **snapshot** worktree (detached, discarded after the run) and every approval request that is not read-only is auto-rejected. Round 1: the same prompt to all, independently. Round k>1: each sees all others' previous answers. Then the synthesizer gets all final answers and writes the synthesis (`run.result`).
+- **Solo**: each participant gets its own session and receives the original prompt.
+- **Lead–workers**: the lead session receives `delegate({task, profileId?}) → {workerId}`, `wait_worker({workerId}) → {status, finalMessage, diffStat}`, and `list_workers() → {workers}` on the built-in MCP server. A lead must have `mcpHttp || mcpStdio`. The engine checks this after ACP initialization and records the reason in `run.error` if neither capability is available. Delegation returns an ID immediately and queues tasks above the concurrency limit, which defaults to one. The first configured worker profile is used when the lead omits a profile. Each worker gets a separate worktree and receives the delegated task as its prompt. The run finishes after the lead and all delegated work finish.
+- **Roundtable**: participants and the synthesizer use separate detached **snapshot** worktrees at the run's starting commit. The engine automatically rejects approval requests outside `read`, `search`, `think`, and `fetch`. Read-only sessions also lack MCP board write tools. Round 1 sends the original prompt to all participants independently. In each later round, every participant sees the other participants' previous answers. The synthesizer receives all final answers, and its reply becomes `run.result`. The engine closes the snapshot sessions and removes their worktrees before publishing the terminal run state.
 - **Built-in MCP server**: streamable HTTP at `http://127.0.0.1:<port>/mcp/<sessionToken>` (per-session token), plus a stdio bridge (`bun apps/server/src/mcp/bridge.ts <url>`) for agents without HTTP MCP. Board tools: `upsert_feature`, `set_mapping`, `bind_sample`, `no_semantic_change` — zod-validated, each takes `expectedRev`; mismatch returns the current feature; writes are atomic (write temp + rename) and bump `rev`. Agents never get a tool that edits `slot` or facts.
   - The same Origin check applies to MCP. The URL token grants access to the session's project and is revoked when the agent connection ends. ACP v1 treats stdio as baseline support. An agent can explicitly opt out with `agentCapabilities.mcpCapabilities._meta["yggdrasill.dev/mcpStdio"] = false`. HTTP is preferred when advertised.
   - All four tools take `featureId` and the board's `expectedRev`. A successful write returns `{ rev, feature }`. A revision conflict returns the current revision and feature, or `null` for a missing feature.
   - `upsert_feature` takes `title` and optionally `summary`, `behaviours`, and `samples`. Behaviours and samples merge by ID. A new feature starts unconfirmed and takes the first free slot in a four-column, row-major grid.
   - `set_mapping` replaces `paths`. `bind_sample` takes `sampleId` and `test: { file, name }` and derives `bodyHash` when the test block can be located. `no_semantic_change` acknowledges the feature and advances the revision with its contents intact.
 
-API additions (M2) include `GET/POST /api/presets`, `PATCH/DELETE /api/presets/:id`, `POST /api/runs {projectId, presetId, prompt}`, `GET /api/runs`, `POST /api/runs/:id/cancel`, `POST /api/worktrees/:id/merge`, and `POST /api/worktrees/:id/discard`. The WebSocket message is `{type:"run", run}`. Presets and runs are stored in SQLite. Built-in presets are seeded when the presets table is created. Run creation and cancellation return HTTP 501 until the engine lands. Worktree actions resolve the ID against Git worktrees in registered projects. Merge conflicts return HTTP 409 with `{status:"conflict", files}`.
+API additions (M2) include `GET/POST /api/presets`, `PATCH/DELETE /api/presets/:id`, `GET/POST /api/runs`, `POST /api/runs/:id/cancel`, and `POST /api/worktrees/:id/{merge,discard}`. Run creation takes `{projectId, presetId, prompt, overrides?: {roles?: {index, profileId}[], rounds?, maxConcurrentWorkers?}}` and returns the initial run with HTTP 201. Overrides apply to that run, and role indices are zero-based. Cancellation stops the run's sessions and returns the resulting run with HTTP 200. The server persists every run change before broadcasting `{type:"run", run}`. Presets and runs are stored in SQLite. Built-in presets are seeded when the presets table is created. Worktree actions resolve the ID against Git worktrees in registered projects. Merge conflicts return HTTP 409 with `{status:"conflict", files}`.
 
 ## Web (`apps/web`)
 

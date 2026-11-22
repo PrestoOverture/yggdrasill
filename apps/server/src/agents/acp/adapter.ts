@@ -30,9 +30,11 @@ export function spawnAcp({ command, args, cwd, env, secretValues }: Launch) {
     .onRequest("session/request_permission", async ({ params }) => {
       if (stopping || params.sessionId !== sessionId) return { outcome: { outcome: "cancelled" } };
       const optionIds = new Map<string, string>();
+      const toolCallId = updates.toolId(params.toolCall.toolCallId);
       const request: PermissionRequest = {
         requestId: randomUUID(),
-        toolCallId: updates.toolId(params.toolCall.toolCallId),
+        toolCallId,
+        toolKind: params.toolCall.kind ?? updates.toolKind(toolCallId),
         title: redactor.redact(params.toolCall.title ?? "Tool call"),
         options: params.options.map(({ optionId, name, kind }) => {
           const publicId = redactor.redact(optionId) === optionId ? optionId : randomUUID();
