@@ -3,14 +3,19 @@ import { basename } from "node:path";
 import { randomUUID } from "node:crypto";
 import {
   agentEventSchema,
+  presetSchema,
   profileSchema,
+  runSchema,
   sessionInfoSchema,
   type AgentEvent,
   type EventEnvelope,
+  type Preset,
   type Profile,
   type Project,
+  type Run,
   type SessionInfo,
 } from "@ygg/protocol";
+import { builtInPresets } from "../orchestration/presets.js";
 
 export function openStore(filename: string) {
   const db = new Database(filename, { strict: true });
@@ -38,7 +43,24 @@ export function openStore(filename: string) {
       event TEXT NOT NULL
     );
     CREATE INDEX IF NOT EXISTS events_by_session ON events(sessionId, seq);
+    CREATE TABLE IF NOT EXISTS runs (
+      id TEXT PRIMARY KEY,
+      info TEXT NOT NULL
+    );
   `);
+
+  function savePreset(preset: Preset): void {
+    db.run(`
+      INSERT INTO presets (id, info) VALUES (?, ?)
+      ON CONFLICT(id) DO UPDATE SET info = excluded.info
+    `, [preset.id, JSON.stringify(preset)]);
+  }
+
+  db.transaction(() => {
+    if (db.query("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'presets'").get()) return;
+    db.exec("CREATE TABLE presets (id TEXT PRIMARY KEY, info TEXT NOT NULL)");
+    for (const preset of builtInPresets) savePreset(preset);
+  }).immediate();
 
   return {
     transaction<T>(action: () => T): T {
@@ -86,6 +108,34 @@ export function openStore(filename: string) {
 
     deleteProfile(id: string): void {
       db.run("DELETE FROM profiles WHERE id = ?", [id]);
+    },
+
+    listPresets(): Preset[] {
+      return db.query<{ info: string }, []>("SELECT info FROM presets ORDER BY rowid").all()
+        .map(({ info }) => presetSchema.parse(JSON.parse(info)));
+    },
+
+    getPreset(id: string): Preset | undefined {
+      const row = db.query<{ info: string }, [string]>("SELECT info FROM presets WHERE id = ?").get(id);
+      return row ? presetSchema.parse(JSON.parse(row.info)) : undefined;
+    },
+
+    savePreset,
+
+    deletePreset(id: string): boolean {
+      return db.run("DELETE FROM presets WHERE id = ?", [id]).changes > 0;
+    },
+
+    listRuns(): Run[] {
+      return db.query<{ info: string }, []>("SELECT info FROM runs ORDER BY rowid").all()
+        .map(({ info }) => runSchema.parse(JSON.parse(info)));
+    },
+
+    saveRun(run: Run): void {
+      db.run(`
+        INSERT INTO runs (id, info) VALUES (?, ?)
+        ON CONFLICT(id) DO UPDATE SET info = excluded.info
+      `, [run.id, JSON.stringify(run)]);
     },
 
     saveSession(session: SessionInfo): void {
