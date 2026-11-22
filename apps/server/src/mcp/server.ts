@@ -10,21 +10,21 @@ type McpToolContext = { sessionId: string; projectId: string; projectPath: strin
 type ToolProvider = (server: McpServer, context: McpToolContext) => void;
 
 export function createMcpService(options: { store: Store; origin: () => string; bridgePath: string }) {
-  const sessions = new Map<string, Pick<McpToolContext, "sessionId" | "projectId">>();
-  const providers: ToolProvider[] = [registerBoardTools];
+  const sessions = new Map<string, Pick<SessionInfo, "id" | "projectId" | "access">>();
+  const providers: ToolProvider[] = [];
 
   return {
     registerTools(provider: ToolProvider): void {
       providers.push(provider);
     },
-    issue(session: Pick<SessionInfo, "id" | "projectId">) {
+    issue(session: Pick<SessionInfo, "id" | "projectId" | "access">) {
       const token = randomBytes(32).toString("hex");
       return {
         token,
         serversFor({ mcpHttp, mcpStdio }: AgentCapabilities): McpServerSpec[] {
           if (!mcpHttp && !mcpStdio) return [];
           const url = new URL(`/mcp/${token}`, options.origin()).href;
-          sessions.set(token, { sessionId: session.id, projectId: session.projectId });
+          sessions.set(token, session);
           return mcpHttp
             ? [{ type: "http", name: "yggdrasill", url, headers: [] }]
             : [{ name: "yggdrasill", command: process.execPath, args: [options.bridgePath, url], env: [] }];
@@ -46,7 +46,9 @@ export function createMcpService(options: { store: Store; origin: () => string; 
       const transport = new WebStandardStreamableHTTPServerTransport({ enableJsonResponse: true });
       const server = new McpServer({ name: "yggdrasill", version: "1.0.0" });
       try {
-        for (const register of providers) register(server, { ...session, projectPath: project.path });
+        const context = { sessionId: session.id, projectId: project.id, projectPath: project.path };
+        if (session.access !== "ro") registerBoardTools(server, context);
+        for (const register of providers) register(server, context);
         await server.connect(transport);
         return await transport.handleRequest(request);
       } catch {
