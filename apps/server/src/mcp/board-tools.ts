@@ -37,11 +37,27 @@ function toolResult(data: Record<string, unknown>): CallToolResult {
   };
 }
 
-export function registerBoardTools(server: McpServer, { projectPath }: { projectPath: string }): void {
-  function write(target: Parameters<typeof updateBoard>[1], update: Parameters<typeof updateBoard>[2]) {
-    return updateBoard(projectPath, target, update).then(toolResult, error => toolResult({
-      error: error instanceof BoardError ? error.message : "Could not write board",
-    }));
+export function registerBoardTools(
+  server: McpServer,
+  { projectPath, onBoardWrite }: { projectPath: string; onBoardWrite?: (rev: number) => void },
+): void {
+  async function write(
+    { featureId, expectedRev }: { featureId: string; expectedRev: number },
+    update: (feature: Feature | undefined, features: Feature[]) => Feature | Promise<Feature>,
+  ) {
+    try {
+      const { board, conflict } = await updateBoard(projectPath, expectedRev, async ({ features }) => {
+        const index = features.findIndex(feature => feature.id === featureId);
+        features[index < 0 ? features.length : index] = await update(features[index], features);
+      }, onBoardWrite);
+      return toolResult({
+        ...(conflict && { error: "Revision mismatch" }),
+        rev: board.rev,
+        feature: board.features.find(feature => feature.id === featureId) ?? null,
+      });
+    } catch (error) {
+      return toolResult({ error: error instanceof BoardError ? error.message : "Could not write board" });
+    }
   }
 
   server.registerTool("upsert_feature", {

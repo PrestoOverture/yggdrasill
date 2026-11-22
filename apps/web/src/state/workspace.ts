@@ -69,5 +69,7 @@ export function reduceWorkspace(state: WorkspaceState, message: WorkspaceAction)
       return { ...state, runs: message.runs };
     case "run":
       return { ...state, runs: upsertById(state.runs, message.run) };
+    case "board":
+      return state;
   }
 }

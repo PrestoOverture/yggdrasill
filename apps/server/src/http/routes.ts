@@ -7,7 +7,9 @@ import { postProject } from "./projects.js";
 type RouteHandler = (request: Request, params: Record<string, string | undefined>) =>
   Response | Promise<Response>;
 
-export function createRoutes(store: Store, services?: AgentServices) {
+export function createRoutes(
+  store: Store, services?: AgentServices, publishBoard?: (projectId: string, rev: number) => void,
+) {
   const routes: { method: string; pattern: URLPattern; handle: RouteHandler }[] = [
     {
       method: "GET",
@@ -27,12 +29,32 @@ export function createRoutes(store: Store, services?: AgentServices) {
     {
       method: "POST",
       pattern: new URLPattern({ pathname: "/api/projects/:id/board/test-run" }),
-      handle: (request, { id }) => handleBoard(request, store, id, "run"),
+      handle: (request, { id }) => handleBoard(request, store, id, "run", { publishBoard }),
     },
     {
       method: "POST",
       pattern: new URLPattern({ pathname: "/api/projects/:id/board/seen" }),
-      handle: (request, { id }) => handleBoard(request, store, id, "seen"),
+      handle: (request, { id }) => handleBoard(request, store, id, "seen", { publishBoard }),
+    },
+    {
+      method: "POST",
+      pattern: new URLPattern({ pathname: "/api/projects/:id/board/draft" }),
+      handle: (request, { id }) => handleBoard(request, store, id, "draft", { sessions: services?.sessions }),
+    },
+    {
+      method: "POST",
+      pattern: new URLPattern({ pathname: "/api/projects/:id/board/features/:featureId/confirm" }),
+      handle: (request, { id, featureId }) => handleBoard(request, store, id, "confirm", { featureId, publishBoard }),
+    },
+    {
+      method: "DELETE",
+      pattern: new URLPattern({ pathname: "/api/projects/:id/board/features/:featureId" }),
+      handle: (request, { id, featureId }) => handleBoard(request, store, id, "delete", { featureId, publishBoard }),
+    },
+    {
+      method: "POST",
+      pattern: new URLPattern({ pathname: "/api/projects/:id/board/features/:featureId/move" }),
+      handle: (request, { id, featureId }) => handleBoard(request, store, id, "move", { featureId, publishBoard }),
     },
     ...(services ? agentRoutes(store, services) : []),
     ...orchestrationRoutes(store),

@@ -75,5 +75,9 @@ export function createWebSocketHub(store: Store) {
     publishRun(run: Run): void {
       broadcast({ type: "run", run });
     },
+
+    publishBoard(projectId: string, rev: number): void {
+      broadcast({ type: "board", projectId, rev });
+    },
   };
 }

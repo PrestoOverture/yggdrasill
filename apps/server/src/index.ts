@@ -24,9 +24,12 @@ export function startServer(options: { store: Store; dataDir: string; port: numb
     store: options.store,
     origin: () => server.url.origin,
     bridgePath: fileURLToPath(new URL(`./mcp/bridge${extname(import.meta.path)}`, import.meta.url)),
+    publishBoard: hub.publishBoard,
   });
   const sessions = createSessionManager({ store: options.store, registry, profiles, hub, mcp });
-  const handle = createRequestHandler({ ...options, token, webRoot, mcp, agents: { registry, profiles, sessions } });
+  const handle = createRequestHandler({
+    ...options, token, webRoot, mcp, agents: { registry, profiles, sessions }, publishBoard: hub.publishBoard,
+  });
 
   const server = Bun.serve({
     hostname: "127.0.0.1",

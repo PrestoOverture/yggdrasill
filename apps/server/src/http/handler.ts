@@ -17,8 +17,9 @@ export function createRequestHandler(options: {
   dev?: boolean;
   agents?: AgentServices;
   mcp?: McpService;
+  publishBoard?: (projectId: string, rev: number) => void;
 }) {
-  const route = createRoutes(options.store, options.agents);
+  const route = createRoutes(options.store, options.agents, options.publishBoard);
 
   return function fetch(request: Request, connection: Connection): Response | Promise<Response> | undefined {
     if (!allowsOrigin(request.headers.get("Origin"), connection.origin, options.dev ?? false)) {

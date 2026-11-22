@@ -1,6 +1,6 @@
 import { readFile } from "node:fs/promises";
 import type {
-  Board, BoardState, BoardView, Sample, SampleStatus, SampleView, TestResult,
+  Board, BoardState, BoardView, FeatureView, Sample, SampleStatus, SampleView, TestResult,
 } from "@ygg/protocol";
 import { bodyHash } from "./body-hash.js";
 import { boardPath, isMissing, reportFile } from "./files.js";
@@ -72,7 +72,9 @@ async function sinceLastSeen(root: string, head: string, board: Board, lastSeen:
   };
 }
 
-export async function createBoardView(root: string, board: Board, state: BoardState): Promise<BoardView> {
+export async function createBoardView(
+  root: string, board: Board, state: BoardState, activity: ReadonlyMap<string, FeatureView["activeBy"]>,
+): Promise<BoardView> {
   const head = await gitLine(root, "rev-parse", "--verify", "HEAD");
   const run = state.runs.at(-1);
   if (run && !isCommitId(run.commit)) throw new Error("Invalid board run commit");
@@ -106,7 +108,9 @@ export async function createBoardView(root: string, board: Board, state: BoardSt
     const status = samples.length ? samples.reduce((worst, sample) =>
       statusRank[sample.status] > statusRank[worst] ? sample.status : worst, samples[0].status)
       : "untested";
-    return { ...feature, samples, status, changedSinceSeen: changedFeatures.has(feature.id), active: false };
+    const activeBy = activity.get(feature.id);
+    return { ...feature, samples, status, changedSinceSeen: changedFeatures.has(feature.id),
+      active: !!activeBy?.length, ...(activeBy?.length && { activeBy }) };
   }));
 
   return {

@@ -1,5 +1,5 @@
-import { lstat, mkdir } from "node:fs/promises";
-import { join } from "node:path";
+import { lstat, mkdir, realpath } from "node:fs/promises";
+import { basename, join } from "node:path";
 import { git, gitFields, gitLine, openRepository, type Repository } from "../board/git.js";
 
 export class WorktreeError extends Error {
@@ -79,6 +79,20 @@ async function requireManagedWorktree(repo: Repository, worktrees: Worktree[], i
   const entry = await statIfPresent(path);
   if (entry && !entry.isDirectory()) throw new WorktreeError(409, "Invalid worktree directory");
   return worktree;
+}
+
+export async function readManagedWorktrees(repo: Repository, paths: ReadonlySet<string>) {
+  const worktrees = await listWorktrees(repo);
+  const managed = [];
+  for (const { path } of worktrees.slice(1)) {
+    if (!paths.has(path)) continue;
+    const id = basename(path);
+    const expected = await managedPath(repo, id).catch(() => undefined);
+    if (expected !== path || await realpath(path).catch(() => undefined) !== path) continue;
+    const worktree = findManagedWorktree(worktrees, path, id);
+    if (worktree) managed.push(worktree);
+  }
+  return { mainPath: worktrees[0].path, managed };
 }
 
 export async function findWorktreeProject(projectPaths: string[], id: string): Promise<string> {

@@ -16,6 +16,7 @@ type InboxItem = PermissionRequest & { sessionId: string };
 
 export interface SessionManager {
   create(request: CreateSessionRequest): Promise<SessionInfo>;
+  createWithMcp(request: CreateSessionRequest): Promise<SessionInfo>;
   prompt(sessionId: string, text: string): Promise<void>;
   cancel(sessionId: string): Promise<void>;
   resolveApproval(sessionId: string, request: ResolveApprovalRequest): Promise<void>;
@@ -141,10 +142,11 @@ export function createSessionManager({
     };
   }
 
-  async function start(session: SessionInfo, config: ReturnType<typeof launch>, restoring: boolean) {
+  async function start(session: SessionInfo, config: ReturnType<typeof launch>, restoring: boolean, requireMcp = false) {
     const { id } = session;
     const mcpAccess = mcp?.issue(session);
     let runtime: LiveSession | undefined;
+    let published = !requireMcp;
     try {
       const secretValues = mcpAccess ? [...config.secretValues, mcpAccess.token] : config.secretValues;
       const connection = spawnAcp({ ...config, cwd: session.cwd, secretValues });
@@ -153,7 +155,7 @@ export function createSessionManager({
       live.set(id, owned);
 
       connection.onEvent((_, event) => {
-        if (live.get(id) !== owned) return;
+        if (live.get(id) !== owned || !published) return;
         if (event.kind === "status" && event.status === "error") {
           live.delete(id);
           mcpAccess?.revoke();
@@ -176,6 +178,11 @@ export function createSessionManager({
       await connection.initialize();
       if (live.get(id) !== owned) throw new Error("Agent disconnected during startup");
       const mcpServers = mcpAccess?.serversFor(connection.capabilities) ?? [];
+      if (requireMcp) {
+        if (!mcpServers.length) throw new ApiError(409, "Draft agent requires HTTP or stdio MCP support");
+        transition(session, "starting", modelNote(config));
+        published = true;
+      }
       let agentSessionId = session.agentSessionId;
       let restored = false;
       if (restoring && agentSessionId && connection.capabilities.loadSession && connection.loadSession) {
@@ -186,14 +193,16 @@ export function createSessionManager({
       }
       if (live.get(id) !== owned) throw new Error("Agent disconnected during startup");
       return transition({ ...session, agentSessionId }, "idle", restoring && !restored ? "context not restored" : undefined);
-    } catch {
+    } catch (error) {
       mcpAccess?.revoke();
+      const saved = store.getSession(id);
       if (!runtime || live.get(id) === runtime) {
         live.delete(id);
-        transition(get(id), "error", "Could not start the agent session");
+        if (saved) transition(saved, "error", "Could not start the agent session");
         await runtime?.connection.close();
       }
-      if (get(id).status === "closed") throw new ApiError(409, "Session was closed");
+      if (store.getSession(id)?.status === "closed") throw new ApiError(409, "Session was closed");
+      if (error instanceof ApiError) throw error;
       throw new ApiError(502, "Could not start the agent session");
     }
   }
@@ -227,24 +236,28 @@ export function createSessionManager({
     if (config.ignoredModel) return "Profile model ignored: the agent has no model mapping";
   }
 
+  async function create(request: CreateSessionRequest, requireMcp = false) {
+    const project = store.getProject(request.projectId);
+    if (!project) throw new ApiError(404, "Project not found");
+    const cwd = await checkedCwd(request.cwd ?? project.path);
+    const config = launch(request.profileId);
+    const session: SessionInfo = {
+      id: randomUUID(),
+      projectId: project.id,
+      profileId: request.profileId,
+      agentId: config.agentId,
+      title: request.title ?? config.profileName,
+      cwd,
+      createdAt: new Date().toISOString(),
+      status: "starting",
+    };
+    if (!requireMcp) transition(session, "starting", modelNote(config));
+    return start(session, config, false, requireMcp);
+  }
+
   return {
-    async create(request) {
-      const project = store.getProject(request.projectId);
-      if (!project) throw new ApiError(404, "Project not found");
-      const cwd = await checkedCwd(request.cwd ?? project.path);
-      const config = launch(request.profileId);
-      const session: SessionInfo = {
-        id: randomUUID(),
-        projectId: project.id,
-        profileId: request.profileId,
-        agentId: config.agentId,
-        title: request.title ?? config.profileName,
-        cwd,
-        createdAt: new Date().toISOString(),
-        status: "starting",
-      };
-      return start(transition(session, "starting", modelNote(config)), config, false);
-    },
+    create,
+    createWithMcp: request => create(request, true),
     async prompt(id, text) {
       const session = get(id);
       const runtime = live.get(id);
