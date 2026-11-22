@@ -10,7 +10,10 @@ export const approvalOptionSchema = z.object({
   kind: z.enum(["allow_once", "allow_always", "reject_once", "reject_always"]),
 });
 
+const subagentTag = { subagentId: z.string().optional() };
+
 export const permissionRequestSchema = z.object({
+  ...subagentTag,
   requestId: z.string(),
   toolCallId: z.string().optional(),
   toolKind: z.string().optional(),
@@ -22,13 +25,15 @@ export const agentEventSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("user_message"), text: z.string() }),
   z.object({
     kind: z.literal("agent_message"),
+    ...subagentTag,
     messageId: z.string(),
     text: z.string(),
     final: z.boolean(),
   }),
-  z.object({ kind: z.literal("agent_thought"), messageId: z.string(), text: z.string() }),
+  z.object({ kind: z.literal("agent_thought"), ...subagentTag, messageId: z.string(), text: z.string() }),
   z.object({
     kind: z.literal("tool_call"),
+    ...subagentTag,
     toolCallId: z.string(),
     title: z.string(),
     toolKind: z.string().optional(),
@@ -38,6 +43,7 @@ export const agentEventSchema = z.discriminatedUnion("kind", [
   }),
   z.object({
     kind: z.literal("plan"),
+    ...subagentTag,
     entries: z.array(z.object({
       content: z.string(),
       status: z.enum(["pending", "in_progress", "completed"]),
@@ -47,6 +53,7 @@ export const agentEventSchema = z.discriminatedUnion("kind", [
   permissionRequestSchema.extend({ kind: z.literal("approval_request") }),
   z.object({
     kind: z.literal("approval_resolved"),
+    ...subagentTag,
     requestId: z.string(),
     optionId: z.string().nullable(),
   }),
@@ -58,8 +65,18 @@ export const agentEventSchema = z.discriminatedUnion("kind", [
       outputTokens: z.number().optional(),
     }).optional(),
   }),
-  z.object({ kind: z.literal("status"), status: sessionStatusSchema, detail: z.string().optional() }),
+  z.object({
+    kind: z.literal("status"), status: sessionStatusSchema, detail: z.string().optional(),
+    authDescriptions: z.array(z.string()).optional(),
+  }),
   z.object({ kind: z.literal("error"), message: z.string() }),
+  z.object({
+    kind: z.literal("subagent"),
+    subagentId: z.string(),
+    title: z.string().nullable().optional(),
+    description: z.string().nullable().optional(),
+    state: z.string().nullable().optional(),
+  }),
 ]);
 
 export const eventCursorSchema = z.int().nonnegative();

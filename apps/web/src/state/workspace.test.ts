@@ -37,6 +37,53 @@ function sendEvent(
   });
 }
 
+test("groups tagged timeline items by subagent and preserves parent tools with the same ID", () => {
+  const session = makeSession();
+  const tool = { kind: "tool_call", toolCallId: "tool", status: "pending" } as const;
+  const events: AgentEvent[] = [
+    { ...tool, title: "Parent tool" },
+    { kind: "subagent", subagentId: "researcher", title: "Researcher", description: "Find the answer", state: "running" },
+    { ...tool, subagentId: "researcher", title: "Child tool" },
+    { kind: "agent_message", subagentId: "researcher", messageId: "reply", text: "Found it", final: false },
+    { kind: "subagent", subagentId: "reviewer", title: "Reviewer", state: "requires_action" },
+    { kind: "approval_request", subagentId: "reviewer", requestId: "approval", title: "Read file", options: [] },
+    { ...tool, subagentId: "researcher", title: "", status: "completed", output: "result" },
+    { kind: "agent_message", subagentId: "researcher", messageId: "reply", text: ".", final: true },
+    { kind: "subagent", subagentId: "researcher", state: "idle" },
+  ];
+  const state = events.reduce((workspace, event, index) => sendEvent(workspace, index + 1, session.id, event), initialWorkspace);
+  const vm = deriveSessionViewModel(session, state.timelines.get(session.id) ?? []);
+  expect(vm.items).toEqual([
+    expect.objectContaining({ kind: "tool_call", title: "Parent tool", status: "pending" }),
+    expect.objectContaining({
+      kind: "subagent", title: "Researcher", description: "Find the answer", status: "Done",
+      items: [
+        expect.objectContaining({ kind: "tool_call", title: "Child tool", status: "completed", output: "result" }),
+        expect.objectContaining({ kind: "agent_message", text: "Found it.", final: true }),
+      ],
+    }),
+    expect.objectContaining({
+      kind: "subagent", title: "Reviewer", status: "Running",
+      items: [expect.objectContaining({ kind: "approval", requestId: "approval", resolved: false })],
+    }),
+  ]);
+  expect(vm.pendingApprovals).toEqual([expect.objectContaining({ sessionId: session.id, requestId: "approval" })]);
+});
+
+test("shows the no_output login hint with any advertised auth descriptions", () => {
+  const session = makeSession();
+  const status = { kind: "status", status: "idle", detail: "no_output" } as const;
+  const hint = "Agent returned nothing — it may need login";
+  const authDescriptions = ["Use your browser to sign in.", "Run the CLI login command."];
+  expect(deriveSessionViewModel(session, [status]).items).toEqual([
+    expect.objectContaining({ kind: "status_notice", detail: hint }),
+  ]);
+  expect(deriveSessionViewModel(session, [{ ...status, authDescriptions }]).items).toEqual([
+    expect.objectContaining({ kind: "status_notice", detail: [hint, ...authDescriptions].join("\n") }),
+  ]);
+  expect(deriveSessionViewModel(session, [{ kind: "status", status: "idle" }]).items).toEqual([]);
+});
+
 describe("chunk folding by messageId", () => {
   test("folds chunks with one messageId into one final message per session", () => {
     const firstChunk: AgentEvent = {

@@ -32,6 +32,15 @@ export type ToolCallDisplayStatus =
 
 export type TurnEndStopReason = Extract<AgentEvent, { kind: "turn_end" }>["stopReason"];
 
+type SubagentItem = {
+  kind: "subagent";
+  key: string;
+  title?: string | null;
+  description?: string | null;
+  status?: "Running" | "Done";
+  items: TimelineItem[];
+};
+
 export type TimelineItem =
   | { kind: "user_message"; key: string; text: string }
   | { kind: "agent_message"; key: string; messageId: string; text: string; final: boolean }
@@ -64,6 +73,8 @@ export type TimelineItem =
       usage?: { inputTokens?: number; outputTokens?: number };
     }
   | { kind: "status_notice"; key: string; status: SessionStatus; detail: string }
+  | { kind: "plan"; key: string; entries: readonly PlanEntry[] }
+  | SubagentItem
   | { kind: "error"; key: string; message: string };
 
 export type StatusBadgeMeta = {
@@ -136,7 +147,7 @@ export function deriveSessionStatus(
 export function deriveLatestPlan(events: readonly AgentEvent[]): readonly PlanEntry[] {
   for (let i = events.length - 1; i >= 0; i -= 1) {
     const event = events[i];
-    if (event?.kind === "plan") return event.entries;
+    if (event?.kind === "plan" && !event.subagentId) return event.entries;
   }
   return [];
 }
@@ -211,16 +222,36 @@ export function deriveSessionViewModel(
   const resolvedApprovals = collectResolvedApprovals(events);
 
   const items: TimelineItem[] = [];
+  const subagents = new Map<string, SubagentItem>();
   const pendingApprovals: ApprovalItem[] = [];
   const seenPendingRequestIds = new Set<string>();
 
   events.forEach((event, index) => {
+    let timeline = items;
+    if ("subagentId" in event && event.subagentId) {
+      let group = subagents.get(event.subagentId);
+      if (!group) {
+        group = { kind: "subagent", key: `subagent-${event.subagentId}`, items: [] };
+        subagents.set(event.subagentId, group);
+        items.push(group);
+      }
+      if (event.kind === "subagent") {
+        if (event.title !== undefined) group.title = event.title;
+        if (event.description !== undefined) group.description = event.description;
+        if (event.state !== undefined) {
+          group.status = event.state === "idle" ? "Done"
+            : event.state === "running" || event.state === "requires_action" ? "Running" : undefined;
+        }
+        return;
+      }
+      timeline = group.items;
+    }
     switch (event.kind) {
       case "user_message":
-        items.push({ kind: "user_message", key: `u-${index}`, text: event.text });
+        timeline.push({ kind: "user_message", key: `u-${index}`, text: event.text });
         break;
       case "agent_message":
-        items.push({
+        timeline.push({
           kind: "agent_message",
           key: `m-${event.messageId}`,
           messageId: event.messageId,
@@ -229,7 +260,7 @@ export function deriveSessionViewModel(
         });
         break;
       case "agent_thought":
-        items.push({
+        timeline.push({
           kind: "agent_thought",
           key: `th-${event.messageId}`,
           messageId: event.messageId,
@@ -237,7 +268,7 @@ export function deriveSessionViewModel(
         });
         break;
       case "tool_call":
-        items.push({
+        timeline.push({
           kind: "tool_call",
           key: `tc-${event.toolCallId}`,
           toolCallId: event.toolCallId,
@@ -257,7 +288,7 @@ export function deriveSessionViewModel(
             : (event.options.find(opt => opt.optionId === resolvedOptionId)?.name ?? resolvedOptionId)
           : undefined;
 
-        items.push({
+        timeline.push({
           kind: "approval",
           key: `ap-${event.requestId}-${index}`,
           requestId: event.requestId,
@@ -284,7 +315,7 @@ export function deriveSessionViewModel(
         break;
       }
       case "turn_end":
-        items.push({
+        timeline.push({
           kind: "turn_end",
           key: `te-${index}`,
           stopReason: event.stopReason,
@@ -292,19 +323,24 @@ export function deriveSessionViewModel(
         });
         break;
       case "status":
-        if (event.detail) {
-          items.push({
+        if (event.detail && event.detail !== "background") {
+          const detail = event.detail === "no_output"
+            ? ["Agent returned nothing — it may need login", ...(event.authDescriptions ?? [])].join("\n")
+            : event.detail;
+          timeline.push({
             kind: "status_notice",
             key: `st-${index}`,
             status: event.status,
-            detail: event.detail,
+            detail,
           });
         }
         break;
       case "error":
-        items.push({ kind: "error", key: `err-${index}`, message: event.message });
+        timeline.push({ kind: "error", key: `err-${index}`, message: event.message });
         break;
       case "plan":
+        if (event.subagentId) timeline.push({ kind: "plan", key: `plan-${index}`, entries: event.entries });
+        break;
       case "approval_resolved":
         break;
     }
@@ -323,7 +359,8 @@ export function deriveSessionViewModel(
     plan,
     pendingApprovals,
     canPrompt: status === "idle" || status === "error",
-    canCancel: status === "running" || status === "awaiting_approval",
+    canCancel: statusDetail !== "background" && statusDetail !== "no_output"
+      && (status === "running" || status === "awaiting_approval"),
     canResume: status === "interrupted" || status === "error",
     canClose: status !== "closed",
   };

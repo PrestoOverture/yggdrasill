@@ -7,10 +7,13 @@ export interface AgentConnection<McpServerSpec> {
   }>;
   loadSession?(agentSessionId: string, cwd: string, mcpServers?: McpServerSpec[]): Promise<void>;
   readonly mode: SessionMode | undefined;
+  readonly authDescriptions: readonly string[];
   setMode(agentSessionId: string, modeId: string): Promise<void>;
   onModeChange(callback: (mode: SessionMode | undefined) => void): void;
   prompt(agentSessionId: string, text: string): Promise<{ stopReason: string }>;
   cancel(agentSessionId: string): Promise<void>;
+  flush(): void;
+  onActivity(callback: () => void): void;
   onEvent(callback: (agentSessionId: string, event: AgentEvent) => void): void;
   onPermission(
     callback: (agentSessionId: string, request: PermissionRequest) => Promise<string | null>,

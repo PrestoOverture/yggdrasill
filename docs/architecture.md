@@ -44,22 +44,23 @@ type SessionStatus = 'starting' | 'idle' | 'running' | 'awaiting_approval' | 'er
 
 type AgentEvent =
   | { kind: 'user_message'; text: string }
-  | { kind: 'agent_message'; messageId: string; text: string; final: boolean }   // chunks share messageId; final=true closes it
-  | { kind: 'agent_thought'; messageId: string; text: string }
-  | { kind: 'tool_call'; toolCallId: string; title: string; toolKind?: string;
+  | { kind: 'agent_message'; subagentId?: string; messageId: string; text: string; final: boolean }   // chunks share messageId; final=true closes it
+  | { kind: 'agent_thought'; subagentId?: string; messageId: string; text: string }
+  | { kind: 'tool_call'; subagentId?: string; toolCallId: string; title: string; toolKind?: string;
       status: 'pending' | 'in_progress' | 'completed' | 'failed'; locations?: string[]; output?: string }
-  | { kind: 'plan'; entries: { content: string; status: 'pending' | 'in_progress' | 'completed'; priority?: 'high' | 'medium' | 'low' }[] }
-  | { kind: 'approval_request'; requestId: string; toolCallId?: string; title: string;
+  | { kind: 'plan'; subagentId?: string; entries: { content: string; status: 'pending' | 'in_progress' | 'completed'; priority?: 'high' | 'medium' | 'low' }[] }
+  | { kind: 'approval_request'; subagentId?: string; requestId: string; toolCallId?: string; title: string;
       options: { optionId: string; name: string; kind: 'allow_once' | 'allow_always' | 'reject_once' | 'reject_always' }[] }
-  | { kind: 'approval_resolved'; requestId: string; optionId: string | null }   // null = cancelled
+  | { kind: 'approval_resolved'; subagentId?: string; requestId: string; optionId: string | null }   // null = cancelled
+  | { kind: 'subagent'; subagentId: string; title?: string | null; description?: string | null; state?: string | null }
   | { kind: 'turn_end'; stopReason: 'end_turn' | 'cancelled' | 'max_tokens' | 'refusal' | 'error'; usage?: { inputTokens?: number; outputTokens?: number } }
-  | { kind: 'status'; status: SessionStatus; detail?: string }
+  | { kind: 'status'; status: SessionStatus; detail?: string; authDescriptions?: string[] }
   | { kind: 'error'; message: string };
 
 type EventEnvelope = { seq: number; sessionId: string; ts: string; event: AgentEvent };  // seq: global, strictly increasing, persisted
 ```
 
-`tool_call` with an existing `toolCallId` is an update (merge fields). Consumers fold events per session into a view model.
+Child agent messages, thoughts, tool calls, plans, and approval events carry an optional `subagentId` in the parent session's stream. `subagent` patches the child's metadata. An omitted field leaves it unchanged and `null` clears it. `state` carries the ACP work-state name, for example `running` or `idle`. Consumers fold events per session into a view model. `tool_call` with an existing `toolCallId` in the same parent or child stream is an update (merge fields).
 
 ## Agents (`apps/server/src/agents`)
 
@@ -70,7 +71,7 @@ type AgentCapabilities = { approvals: boolean; cancel: boolean; loadSession: boo
 type AgentAvailability = { id: string; available: boolean; resolvedCommand?: string; version?: string; reason?: string };
 ```
 
-Built-in registry. The optional `agents.json` is an array of entries keyed by `id`. An entry for a built-in can replace any field, and a new entry supplies a full `AgentDef`. An unverified built-in reports `available: false` with a reason until the user supplies an explicit command or args override.
+Built-in registry. The optional `agents.json` is an array of entries keyed by `id`. An entry for a built-in can replace any field, and a new entry supplies a full `AgentDef`.
 
 | id | name | default launch | Official source |
 |---|---|---|---|
@@ -80,7 +81,7 @@ Built-in registry. The optional `agents.json` is an array of entries keyed by `i
 | gemini | Gemini CLI | `gemini --acp` (individual accounts no longer served since 2026-06) | [ACP mode](https://geminicli.com/docs/cli/acp-mode/), [account transition](https://developers.googleblog.com/an-important-update-transitioning-gemini-cli-to-antigravity-cli/) |
 | qwen | Qwen Code | `qwen --acp` | [Qwen Code architecture](https://qwenlm.github.io/qwen-code-docs/en/developers/architecture/) |
 | kimi | Kimi Code | `kimi acp` | [Kimi Code IDE integrations](https://www.kimi.com/code/docs/en/kimi-code-cli/guides/ides) |
-| mimo | MiMo Code | `mimo acp` (disabled pending vendor documentation) | [Xiaomi's docs](https://mimo.mi.com/docs/en-US/tokenplan/integration/mimo-code), [CLI reference showing the upstream OpenCode example](https://github.com/XiaomiMiMo/MiMo-Code/blob/main/packages/web/src/content/docs/cli.mdx), [MiMo ACP command source](https://github.com/XiaomiMiMo/MiMo-Code/blob/main/packages/cli/src/cli/cmd/acp.ts) |
+| mimo | MiMo Code | `mimo acp` | [Xiaomi's docs](https://mimo.mi.com/docs/en-US/tokenplan/integration/mimo-code), [MiMo ACP command source](https://github.com/XiaomiMiMo/MiMo-Code/blob/main/packages/cli/src/cli/cmd/acp.ts) |
 | deepseek | DeepSeek Harness | `dsh --profile acp` | [DeepSeek ACP app](https://github.com/deepseek-ai/deepseek-harness/blob/master/packages/bundle/acp-app/README.md) |
 | minimax | MiniMax Code | `mcode acp` | [MiniMax CLI capabilities](https://github.com/MiniMax-AI/minimax-code/blob/main/docs/tui-capabilities.md#launch-scoped-system-prompt-overrides) |
 | opencode | OpenCode | `opencode acp` | [OpenCode ACP](https://opencode.ai/docs/cli/acp/) |
@@ -97,17 +98,20 @@ interface AgentConnection {
   newSession(opts: { cwd: string; mcpServers: McpServerSpec[] }): Promise<{ agentSessionId: string }>;
   loadSession?(agentSessionId: string, cwd: string, mcpServers?: McpServerSpec[]): Promise<void>;
   readonly mode: SessionInfo['mode'];
+  readonly authDescriptions: readonly string[];
   setMode(agentSessionId: string, modeId: string): Promise<void>;
   onModeChange(cb: (mode: SessionInfo['mode']) => void): void;
   prompt(agentSessionId: string, text: string): Promise<{ stopReason: string }>;
   cancel(agentSessionId: string): Promise<void>;
+  flush(): void;
+  onActivity(cb: () => void): void;
   onEvent(cb: (agentSessionId: string, e: AgentEvent) => void): void;
   onPermission(cb: (agentSessionId: string, req: PermissionRequest) => Promise<string | null>): void;  // resolves optionId
   close(): Promise<void>;
 }
 ```
 
-The ACP adapter spawns the process with the profile's env merged over `process.env`, speaks ACP over stdio via `@agentclientprotocol/sdk`, maps `session/update` (`agent_message_chunk`, `agent_thought_chunk`, `tool_call`, `tool_call_update`, `plan`) and `session/request_permission` to `AgentEvent`s, and derives capabilities from `initialize`. The client side of ACP declares **no** fs/terminal capabilities in the MVP (agents use their own tools). Process exit → `status: error` with stderr tail.
+The ACP adapter spawns the process with the profile's env merged over `process.env`, speaks ACP over stdio via `@agentclientprotocol/sdk`, maps `session/update` (`agent_message_chunk`, `agent_thought_chunk`, `tool_call`, `tool_call_update`, `plan`, `subagent_update`) and `session/request_permission` to `AgentEvent`s, and derives capabilities from `initialize`. The client declares `subagents: {}` and leaves fs/terminal capabilities disabled. Updates and permissions for announced children route to the root ACP session and retain their child ID. Unknown session IDs are logged and their messages discarded. Process exit → `status: error` with stderr tail.
 
 ## Profiles (`apps/server/src/profiles`)
 
@@ -132,6 +136,8 @@ type SessionInfo = { id: string; projectId: string; profileId: string; agentId: 
 SessionManager: `create`, `prompt`, `cancel`, `resolveApproval`, `close`, `list`. Every event is appended to the store **before** fan-out. One agent process per session in the MVP. On server start, sessions left `running/awaiting_approval/starting` become `interrupted`; `resume` re-spawns and calls `loadSession` when the capability exists, else starts a new agent session and records a `status` event with `detail: "context not restored"`. Pending approvals are listed in an inbox derived from unresolved `approval_request` events.
 
 An `idle` session without a live agent uses the same resume path when prompted. The server starts the turn after the agent is ready and returns 409 for concurrent prompts during startup.
+
+Transcript updates outside a prompt mark the session `running` with `detail: "background"`. After three seconds without updates, the server finalizes open messages and returns the session to `idle` when no approvals are pending. Child permissions use the parent session's approval endpoint and can remain pending after the parent turn ends. A prompt ending with `end_turn` and no agent message or tool call records `detail: "no_output"`, with any redacted descriptions from ACP `authMethods`.
 
 `SessionInfo.mode` reflects the agent's mode state from `session/new` or `session/load`, preferring a `configOptions` select with ID `mode` when present. Successful mode requests and agent `current_mode_update` or `config_option_update` notifications update persisted session info and broadcast the session over WebSocket. Yggdrasill requests a mode change only for a user's selection or a configured profile default.
 
@@ -248,6 +254,7 @@ API additions (M2) include `GET/POST /api/presets`, `PATCH/DELETE /api/presets/:
 - Top bar: project picker, **Chat ⇄ Board** toggle (per project, remembered locally), approvals inbox badge.
 - Chat mode: grid of session panes (1–4 columns, user-resizable count), each with status badge, streaming messages, collapsible tool calls, plan checklist, inline approval buttons, cancel, prompt box. "New session" dialog: profile picker (unavailable agents disabled with reason).
 - Session panes show the current permission mode and let users choose from the agent's available modes. Editable profiles accept an optional default mode ID.
+- Session panes group tagged events in collapsible blocks by subagent, showing its title and work state. A `no_output` status shows “Agent returned nothing — it may need login” and any advertised authentication descriptions.
 - Board mode: L0 = grid of cards at `slot` (stable; empty slots visible), colour = status, badges for changed-since-seen / active; header counts and "mark as read". L1 = selected card panel (behaviours, samples with layer styling, recent commits for its paths). L2 = selected sample (test file + name, input/output, status, message, run commit, "ask an agent about this" → opens chat with `@feature @sample` prefilled).
 - Layer styling: fact = solid border, inference = dotted, hypothesis = dashed, verdict = highlighted.
 - All folding of events into views lives in `src/state` as pure functions with unit tests.

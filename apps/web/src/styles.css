@@ -793,6 +793,13 @@ pre {
   word-break: break-word;
 }
 
+.subagent-stream {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 6px;
+}
+
 /* Tool Calls */
 .tool-card {
   border: 1px solid var(--border);

@@ -3,7 +3,21 @@ import type { SessionUpdate, ToolCallUpdate } from "@agentclientprotocol/sdk";
 import type { AgentEvent } from "@ygg/protocol";
 
 type ToolEvent = Extract<AgentEvent, { kind: "tool_call" }>;
+type UpdateEvent = Extract<AgentEvent, { kind: "agent_message" | "agent_thought" | "tool_call" | "plan" }>;
 type MessageStream = { id: string; upstreamId?: string | null; pending: string };
+
+export function mapSubagentUpdate(
+  update: Extract<SessionUpdate, { sessionUpdate: "subagent_update" }>,
+  redact: (text: string) => string,
+): Extract<AgentEvent, { kind: "subagent" }> {
+  const { sessionId, title, description, state } = update;
+  return {
+    kind: "subagent", subagentId: sessionId,
+    title: title == null ? title : redact(title),
+    description: description == null ? description : redact(description),
+    state: state == null ? state : redact(state.state),
+  };
+}
 
 export function createRedactor(values: string[]) {
   const secrets = [...new Set(values.filter(Boolean))].sort((a, b) => b.length - a.length);
@@ -31,7 +45,7 @@ export function createRedactor(values: string[]) {
 }
 
 export function createUpdateMapper(
-  emit: (event: AgentEvent) => void,
+  emit: (event: UpdateEvent) => void,
   { redact, chunk }: ReturnType<typeof createRedactor>,
 ) {
   const tools = new Map<string, ToolEvent>();
@@ -87,10 +101,11 @@ export function createUpdateMapper(
     toolKind(id: string): string | undefined {
       return tools.get(id)?.toolKind;
     },
-    update(update: SessionUpdate): void {
+    update(update: SessionUpdate, onActivity: () => void): void {
       switch (update.sessionUpdate) {
         case "agent_message_chunk": {
           if (update.content.type !== "text") break;
+          onActivity();
           const upstreamId = update.messageId ?? undefined;
           if (message?.upstreamId !== upstreamId) finishMessage();
           message ??= { id: randomUUID(), upstreamId, pending: "" };
@@ -101,6 +116,7 @@ export function createUpdateMapper(
         }
         case "agent_thought_chunk": {
           if (update.content.type !== "text") break;
+          onActivity();
           const upstreamId = update.messageId ?? undefined;
           if (thought?.upstreamId !== upstreamId) finishThought();
           thought ??= { id: randomUUID(), upstreamId, pending: "" };
@@ -111,9 +127,11 @@ export function createUpdateMapper(
         }
         case "tool_call":
         case "tool_call_update":
+          onActivity();
           updateTool(update);
           break;
         case "plan":
+          onActivity();
           emit({
             kind: "plan",
             entries: update.entries.map(({ content, status, priority }) => ({
@@ -123,11 +141,9 @@ export function createUpdateMapper(
           break;
       }
     },
-    finish(): void {
+    flush(): void {
       finishMessage();
       finishThought();
-      tools.clear();
-      toolIds.clear();
     },
   };
 }

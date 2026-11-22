@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test";
+import { expect, spyOn, test } from "bun:test";
 import { chmod, mkdtemp, readFile, realpath, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -56,9 +56,12 @@ async function harness(extraAgents: AgentDef[] = []) {
       expect(result.status).toBe(201);
       return sessionInfoSchema.parse(await result.json());
     },
-    async waitForEvent<K extends AgentEvent["kind"]>(id: string, kind: K) {
-      for (let attempt = 0; attempt < 300; attempt++) {
-        const last = store.replayEvents(0, id).reverse().find(({ event }) => event.kind === kind);
+    async waitForEvent<K extends AgentEvent["kind"]>(
+      id: string, kind: K, matches: (event: Extract<AgentEvent, { kind: K }>) => boolean = () => true,
+    ) {
+      for (let attempt = 0; attempt < 450; attempt++) {
+        const last = store.replayEvents(0, id).reverse().find(({ event }) =>
+          event.kind === kind && matches(event as Extract<AgentEvent, { kind: K }>));
         if (last) return last.event as Extract<AgentEvent, { kind: K }>;
         await Bun.sleep(10);
       }
@@ -309,6 +312,131 @@ test("POST approval resolves a persisted permission request and sends the chosen
       kind: "agent_message", messageId: expect.any(String), text: "selected reject-current", final: false,
     });
     expect(h.sessions.listPendingApprovals()).toEqual([]);
+  } finally {
+    await h.close();
+  }
+});
+
+test("announced ACP subagents route nested activity into the parent stream", async () => {
+  const h = await harness([{ ...fakeAgent, id: "with-subagents", args: [fixture, "--subagents"] }]);
+  const warn = spyOn(console, "warn").mockImplementation(() => {});
+  try {
+    const { id } = await h.createSession("default:with-subagents");
+    expect(await h.sessions.promptAndWait(id, "subagents")).toEqual({ stopReason: "end_turn", finalMessage: "Parent reply" });
+    const response = await h.api("GET", `/sessions/${id}/events`);
+    const envelopes = eventEnvelopeSchema.array().parse(await response.json());
+    expect(envelopes).toEqual(h.store.replayEvents());
+    expect(envelopes.every(event => event.sessionId === id)).toBe(true);
+    const events = envelopes.map(({ event }) => event);
+    const childId = "fake-acp-child";
+    const grandchildId = "fake-acp-grandchild";
+    expect(events.filter(event => event.kind === "subagent")).toEqual([
+      { kind: "subagent", subagentId: childId, title: "Researcher", description: "Look up the answer", state: "running" },
+      { kind: "subagent", subagentId: grandchildId, title: "Reader" },
+      { kind: "subagent", subagentId: childId, state: "idle" },
+    ]);
+    expect(events.filter(event => event.kind === "tool_call")).toEqual([
+      expect.objectContaining({ toolCallId: "shared-tool-id", title: "Parent tool" }),
+      expect.objectContaining({ toolCallId: "shared-tool-id", title: "Child tool", subagentId: childId }),
+      expect.objectContaining({ toolCallId: "shared-tool-id", title: "Child tool", subagentId: childId, status: "completed" }),
+    ]);
+    const replies = events.filter(event => event.kind === "agent_message");
+    for (const [subagentId, text] of [[childId, "Child reply and more"], [grandchildId, "Grandchild reply"]]) {
+      const chunks = replies.filter(event => event.subagentId === subagentId);
+      expect(chunks.map(event => event.text).join("")).toBe(text);
+      expect(new Set(chunks.map(event => event.messageId)).size).toBe(1);
+      expect(chunks.at(-1)?.final).toBe(true);
+    }
+    expect(JSON.stringify(events)).not.toContain("Unannounced reply");
+    expect(events.some(event => event.kind === "approval_request")).toBe(false);
+    expect(warn).toHaveBeenCalledTimes(2);
+  } finally {
+    warn.mockRestore();
+    await h.close();
+  }
+});
+
+test("a background child permission request waits for a choice through the parent approval endpoint", async () => {
+  const h = await harness();
+  try {
+    const { id } = await h.createSession();
+    const childId = "fake-acp-child";
+    expect(await h.sessions.promptAndWait(id, "approve child in background")).toMatchObject({ stopReason: "end_turn" });
+    const approval = await h.waitForEvent(id, "approval_request");
+    expect(approval.subagentId).toBe(childId);
+    expect(h.store.getSession(id)?.status).toBe("awaiting_approval");
+    expect(h.sessions.listPendingApprovals()).toEqual([expect.objectContaining({
+      sessionId: id, subagentId: childId, requestId: approval.requestId,
+    })]);
+    const response = await h.api("POST", `/sessions/${id}/approval`, {
+      requestId: approval.requestId, optionId: "allow-current",
+    });
+    expect(response.status).toBe(204);
+    expect(await h.waitForEvent(id, "agent_message", event => event.subagentId === childId)).toMatchObject({
+      text: "child selected allow-current",
+    });
+    expect(await h.waitForEvent(id, "approval_resolved")).toEqual({
+      kind: "approval_resolved", subagentId: childId, requestId: approval.requestId, optionId: "allow-current",
+    });
+    expect(h.sessions.listPendingApprovals()).toEqual([]);
+  } finally {
+    await h.close();
+  }
+});
+
+test("a post-turn message streams in the background and finalizes after three seconds of quiet", async () => {
+  const h = await harness();
+  try {
+    const { id } = await h.createSession();
+    await h.sessions.promptAndWait(id, "post-turn message");
+    const turnEnd = h.store.replayEvents(0, id).find(({ event }) => event.kind === "turn_end");
+    expect(turnEnd).toBeDefined();
+    expect(await h.waitForEvent(id, "status", event => event.detail === "background")).toEqual({
+      kind: "status", status: "running", detail: "background",
+    });
+    const first = await h.waitForEvent(id, "agent_message", event => event.text === "Background ");
+    const second = await h.waitForEvent(id, "agent_message", event => event.text === "answer");
+    expect(first.final).toBe(false);
+    expect(second).toMatchObject({ messageId: first.messageId, final: false });
+    expect(h.store.getSession(id)?.status).toBe("running");
+    await h.waitForEvent(id, "agent_message", event => event.messageId === first.messageId && event.final);
+    expect(h.store.getSession(id)?.status).toBe("idle");
+
+    const afterTurn = h.store.replayEvents(turnEnd!.seq, id);
+    const secondChunk = afterTurn.find(({ event }) => event.kind === "agent_message" && event.text === "answer");
+    const idle = afterTurn.at(-1)!;
+    expect(idle.event).toEqual({ kind: "status", status: "idle" });
+    expect(Date.parse(idle.ts) - Date.parse(secondChunk!.ts)).toBeGreaterThanOrEqual(2_900);
+    expect(afterTurn.slice(-2).map(({ event }) => event)).toEqual([
+      { kind: "agent_message", messageId: first.messageId, text: "", final: true },
+      { kind: "status", status: "idle" },
+    ]);
+  } finally {
+    await h.close();
+  }
+}, 8_000);
+
+test("end_turn without a message or tool call records no_output and redacted authentication descriptions", async () => {
+  const h = await harness([{
+    ...fakeAgent, id: "with-auth", args: [fixture, "--auth-methods"], env: { FAKE_AGENT_TOKEN: "login-secret-56789" },
+  }]);
+  try {
+    const { id } = await h.createSession("default:with-auth");
+    const latest = () => h.store.replayEvents(0, id).at(-1)?.event;
+    for (const prompt of ["empty turn", "thought only"]) {
+      expect(await h.sessions.promptAndWait(id, prompt)).toMatchObject({ stopReason: "end_turn" });
+      expect(latest()).toEqual({
+        kind: "status", status: "idle", detail: "no_output",
+        authDescriptions: ["Sign in through your browser.", "Run the CLI login command for ••••."],
+      });
+    }
+    for (const prompt of ["tool only", "resume", "empty refusal"]) {
+      await h.sessions.promptAndWait(id, prompt);
+      expect(latest()).toEqual({ kind: "status", status: "idle" });
+    }
+    const withoutAuth = await h.createSession();
+    await h.sessions.promptAndWait(withoutAuth.id, "empty turn");
+    expect(h.store.replayEvents(0, withoutAuth.id).at(-1)?.event).toEqual({ kind: "status", status: "idle", detail: "no_output" });
   } finally {
     await h.close();
   }
@@ -597,8 +725,10 @@ test("agents.json replaces a built-in launch command and reports a missing execu
   const h = await harness();
   try {
     const missing = join(h.dir, "no-such-executable");
+    const mimo = Bun.which("mimo");
     expect(loadAgentRegistry(h.dir).get("mimo")).toMatchObject({
-      available: false, reason: expect.stringContaining("does not verify"),
+      command: "mimo", args: ["acp"], available: mimo !== null,
+      reason: mimo ? undefined : "Executable not found on PATH: mimo",
     });
     await writeFile(join(h.dir, "agents.json"), JSON.stringify([
       { id: "codex", command: process.execPath, args: [fixture] },

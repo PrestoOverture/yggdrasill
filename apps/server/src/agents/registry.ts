@@ -56,9 +56,6 @@ const builtIns: AgentDef[] = [
   },
 ];
 
-const unverifiedLaunches: Readonly<Partial<Record<string, string>>> = {
-  mimo: "Xiaomi's CLI documentation does not verify the MiMo ACP launch command. Set an explicit launch override in agents.json.",
-};
 const overridesSchema = agentDefSchema.partial().required({ id: true }).array();
 
 function readOverrides(dataDir: string) {
@@ -74,17 +71,14 @@ type AgentEntry = AgentDef & AgentAvailability;
 
 export function loadAgentRegistry(dataDir: string) {
   const definitions = new Map(builtIns.map(agent => [agent.id, agent]));
-  const launchOverrides = new Set<string>();
   for (const entry of readOverrides(dataDir)) {
     definitions.set(entry.id, agentDefSchema.parse({ ...definitions.get(entry.id), ...entry }));
-    if (entry.command !== undefined || entry.args !== undefined) launchOverrides.add(entry.id);
   }
 
   const entries = new Map<string, AgentEntry>();
   const claudeExecutable = Bun.which("claude", { PATH: process.env.PATH ?? "" });
   for (const agent of definitions.values()) {
-    const unverified = launchOverrides.has(agent.id) ? undefined : unverifiedLaunches[agent.id];
-    const resolvedCommand = unverified ? null : Bun.which(agent.command);
+    const resolvedCommand = Bun.which(agent.command);
     const notes = agent.command === "npx"
       ? [agent.notes, "Availability checks npx only. Launch may fetch the ACP package."].filter(Boolean).join(" ")
       : agent.notes;
@@ -96,7 +90,7 @@ export function loadAgentRegistry(dataDir: string) {
       notes,
       available: resolvedCommand !== null,
       resolvedCommand: resolvedCommand ?? undefined,
-      reason: resolvedCommand ? undefined : unverified ?? `Executable not found on PATH: ${agent.command}`,
+      reason: resolvedCommand ? undefined : `Executable not found on PATH: ${agent.command}`,
     });
   }
 
