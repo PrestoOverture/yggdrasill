@@ -1,11 +1,20 @@
-import { serverMessageSchema, type ClientMessage, type ServerMessage } from "@ygg/protocol";
+import { serverMessageSchema, type ServerMessage } from "@ygg/protocol";
+import {
+  createHelloMessage,
+  initialReconnectState,
+  onSocketClose,
+  onSocketEvent,
+  onSocketSnapshot,
+  type ConnectionStatus,
+  type ReconnectState,
+} from "../state/reconnect.js";
 
-export type ConnectionStatus = "Connecting" | "Connected" | "Reconnecting";
+export type { ConnectionStatus };
 
 export function connectSocket(
   token: string,
   onMessage: (message: ServerMessage) => void,
-  onStatus: (status: ConnectionStatus) => void,
+  onStatus: (status: ConnectionStatus, reconnect: ReconnectState) => void,
 ): () => void {
   const url = new URL("/ws", window.location.href);
   url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
@@ -13,15 +22,14 @@ export function connectSocket(
 
   let socket: WebSocket;
   let retry: number | undefined;
-  let afterSeq = 0;
+  let reconnect = initialReconnectState;
   let stopped = false;
 
   function open() {
     socket = new WebSocket(url);
     socket.onopen = () => {
       if (stopped) return;
-      const hello: ClientMessage = { type: "hello", afterSeq };
-      socket.send(JSON.stringify(hello));
+      socket.send(JSON.stringify(createHelloMessage(reconnect)));
     };
     socket.onmessage = ({ data }) => {
       if (stopped || typeof data !== "string") return;
@@ -36,17 +44,22 @@ export function connectSocket(
 
       const message = result.data;
       onMessage(message);
-      if (message.type === "snapshot") onStatus("Connected");
-      if (message.type === "event") afterSeq = Math.max(afterSeq, message.envelope.seq);
+      if (message.type === "snapshot") {
+        reconnect = onSocketSnapshot(reconnect);
+        onStatus(reconnect.status, reconnect);
+      } else if (message.type === "event") {
+        reconnect = onSocketEvent(reconnect, message.envelope.seq);
+      }
     };
     socket.onclose = () => {
       if (stopped) return;
-      onStatus("Reconnecting");
-      retry = window.setTimeout(open, 1000);
+      reconnect = onSocketClose(reconnect);
+      onStatus(reconnect.status, reconnect);
+      retry = window.setTimeout(open, reconnect.nextDelayMs ?? 1000);
     };
   }
 
-  onStatus("Connecting");
+  onStatus(reconnect.status, reconnect);
   open();
   return () => {
     stopped = true;

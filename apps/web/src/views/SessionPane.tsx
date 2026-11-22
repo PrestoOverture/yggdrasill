@@ -1,0 +1,399 @@
+import { useEffect, useRef, useState, type KeyboardEvent } from "react";
+import type { PlanEntry, SessionViewModel, TimelineItem } from "../state/viewModels.js";
+
+type SessionPaneProps = {
+  vm: SessionViewModel;
+  onPrompt: (sessionId: string, text: string) => Promise<void>;
+  onCancel: (sessionId: string) => Promise<void>;
+  onResume: (sessionId: string) => Promise<void>;
+  onClose: (sessionId: string) => Promise<void>;
+  onResolveApproval: (sessionId: string, requestId: string, optionId: string | null) => Promise<void>;
+};
+
+function planIcon(status: PlanEntry["status"]): string {
+  switch (status) {
+    case "completed": return "✓";
+    case "in_progress": return "◐";
+    case "pending": return "○";
+  }
+}
+
+function TimelineEntry({
+  item,
+  busyApprovalId,
+  onResolve,
+}: {
+  item: TimelineItem;
+  busyApprovalId: string | null;
+  onResolve: (requestId: string, optionId: string | null) => void;
+}) {
+  switch (item.kind) {
+    case "user_message":
+      return (
+        <div className="msg msg-user">
+          <div className="msg-label">You</div>
+          <div className="msg-text">{item.text}</div>
+        </div>
+      );
+
+    case "agent_message":
+      return (
+        <div className={`msg msg-agent ${item.final ? "" : "is-streaming"}`}>
+          <div className="msg-text">
+            {item.text}
+            {!item.final && <span className="stream-caret" aria-label="Streaming" />}
+          </div>
+        </div>
+      );
+
+    case "agent_thought":
+      return (
+        <details className="thought-block">
+          <summary className="thought-summary">Thought</summary>
+          <div className="thought-text">{item.text}</div>
+        </details>
+      );
+
+    case "tool_call":
+      return (
+        <div className="tool-card" data-tool-status={item.status}>
+          <div className="tool-header">
+            <span className="tool-title">{item.title || item.toolCallId}</span>
+            <div className="tool-badges">
+              {item.toolKind && <span className="meta-pill">{item.toolKind}</span>}
+              <span className="tool-status" data-tool-status={item.status}>
+                {item.status.replace("_", " ")}
+              </span>
+            </div>
+          </div>
+          {item.locations && item.locations.length > 0 && (
+            <div className="tool-locations">
+              {item.locations.map((loc, idx) => (
+                <code key={`${loc}-${idx}`} className="loc-chip">{loc}</code>
+              ))}
+            </div>
+          )}
+          {item.output !== undefined && item.output !== "" && (
+            <details className="tool-output">
+              <summary>Output</summary>
+              <pre>{item.output}</pre>
+            </details>
+          )}
+        </div>
+      );
+
+    case "approval":
+      if (item.resolved) {
+        return (
+          <div className="approval-resolved">
+            <span className="approval-resolved-title">{item.title}</span>
+            <span className="meta-pill">{item.resolvedOptionName ?? "Resolved"}</span>
+          </div>
+        );
+      }
+      return (
+        <div className="approval-card" role="region" aria-label="Approval request">
+          <div className="approval-heading">Approval required</div>
+          <div className="approval-title">{item.title}</div>
+          <div className="approval-actions">
+            {item.options.map(option => (
+              <button
+                key={option.optionId}
+                type="button"
+                disabled={busyApprovalId === item.requestId}
+                className={`btn btn-sm approval-btn approval-${option.kind}`}
+                onClick={() => onResolve(item.requestId, option.optionId)}
+              >
+                {option.name}
+              </button>
+            ))}
+          </div>
+        </div>
+      );
+
+    case "turn_end": {
+      const hasUsage = item.usage && (item.usage.inputTokens !== undefined || item.usage.outputTokens !== undefined);
+      if (item.stopReason === "end_turn" && !hasUsage) return null;
+      return (
+        <div className="turn-end">
+          <span>Turn ended: {item.stopReason.replace("_", " ")}</span>
+          {hasUsage && (
+            <span className="turn-usage">
+              {item.usage?.inputTokens !== undefined ? `in ${item.usage.inputTokens}` : ""}
+              {item.usage?.inputTokens !== undefined && item.usage?.outputTokens !== undefined ? " · " : ""}
+              {item.usage?.outputTokens !== undefined ? `out ${item.usage.outputTokens}` : ""}
+            </span>
+          )}
+        </div>
+      );
+    }
+
+    case "status_notice":
+      return (
+        <div className="status-notice" data-status={item.status}>
+          <strong>{item.status.replace("_", " ")}:</strong> {item.detail}
+        </div>
+      );
+
+    case "error":
+      return (
+        <div className="event-error" role="alert">
+          {item.message}
+        </div>
+      );
+  }
+}
+
+export function SessionPane({
+  vm,
+  onPrompt,
+  onCancel,
+  onResume,
+  onClose,
+  onResolveApproval,
+}: SessionPaneProps) {
+  const [draft, setDraft] = useState("");
+  const [sending, setSending] = useState(false);
+  const [busyAction, setBusyAction] = useState<"cancel" | "resume" | "close" | null>(null);
+  const [busyApprovalId, setBusyApprovalId] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  const streamRef = useRef<HTMLDivElement>(null);
+  const stickToBottomRef = useRef(true);
+
+  const lastItem = vm.items[vm.items.length - 1];
+  const scrollSignal = `${vm.items.length}:${
+    lastItem && "text" in lastItem ? lastItem.text.length : ""
+  }`;
+
+  useEffect(() => {
+    const el = streamRef.current;
+    if (!el || !stickToBottomRef.current) return;
+    el.scrollTop = el.scrollHeight;
+  }, [scrollSignal]);
+
+  function handleStreamScroll() {
+    const el = streamRef.current;
+    if (!el) return;
+    stickToBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 48;
+  }
+
+  async function submitPrompt() {
+    const text = draft.trim();
+    if (!text || sending || !vm.canPrompt) return;
+    setSending(true);
+    setError(null);
+    try {
+      await onPrompt(vm.session.id, text);
+      setDraft("");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to send prompt");
+    } finally {
+      setSending(false);
+    }
+  }
+
+  function handleKeyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
+    if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
+      event.preventDefault();
+      void submitPrompt();
+    }
+  }
+
+  async function runAction(kind: "cancel" | "resume" | "close", fn: () => Promise<void>) {
+    setBusyAction(kind);
+    setError(null);
+    try {
+      await fn();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : `Failed to ${kind} session`);
+    } finally {
+      setBusyAction(null);
+    }
+  }
+
+  async function handleApproval(requestId: string, optionId: string | null) {
+    setBusyApprovalId(requestId);
+    setError(null);
+    try {
+      await onResolveApproval(vm.session.id, requestId, optionId);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to resolve approval");
+    } finally {
+      setBusyApprovalId(null);
+    }
+  }
+
+  const completedPlanCount = vm.plan.filter(entry => entry.status === "completed").length;
+
+  const placeholder = vm.status === "closed"
+    ? "Session is closed"
+    : vm.status === "interrupted"
+      ? "Session interrupted — resume to continue"
+      : vm.status === "running"
+        ? "Agent is running…"
+        : vm.status === "awaiting_approval"
+          ? "Waiting for approval…"
+          : vm.status === "starting"
+            ? "Starting session…"
+            : "Message agent… (Enter to send, Shift+Enter for newline)";
+
+  return (
+    <section className="pane" aria-label={vm.title}>
+      <header className="pane-header">
+        <div className="pane-title-group">
+          <h2 className="pane-title" title={vm.title}>{vm.title}</h2>
+          <div className="pane-subtitle">
+            <span className="agent-name">{vm.agentName}</span>
+            {vm.profileName && vm.profileName !== vm.agentName && (
+              <span className="profile-name" title={vm.profileName}>· {vm.profileName}</span>
+            )}
+          </div>
+        </div>
+
+        <div className="pane-controls">
+          <span
+            className="status-badge"
+            data-status={vm.status}
+            data-tone={vm.statusBadge.tone}
+            title={vm.statusDetail}
+          >
+            <span className="status-dot" aria-hidden="true" />
+            {vm.statusBadge.label}
+          </span>
+
+          {vm.canCancel && (
+            <button
+              type="button"
+              className="btn btn-sm btn-danger-subtle"
+              disabled={busyAction !== null}
+              onClick={() => runAction("cancel", () => onCancel(vm.session.id))}
+            >
+              {busyAction === "cancel" ? "Cancelling…" : "Cancel"}
+            </button>
+          )}
+
+          {vm.canResume && (
+            <button
+              type="button"
+              className="btn btn-sm btn-primary"
+              disabled={busyAction !== null}
+              onClick={() => runAction("resume", () => onResume(vm.session.id))}
+            >
+              {busyAction === "resume" ? "Resuming…" : "Resume"}
+            </button>
+          )}
+
+          {vm.canClose && (
+            <button
+              type="button"
+              className="btn-icon"
+              disabled={busyAction !== null}
+              onClick={() => runAction("close", () => onClose(vm.session.id))}
+              title="Close session"
+              aria-label={`Close ${vm.title}`}
+            >
+              ×
+            </button>
+          )}
+        </div>
+      </header>
+
+      {vm.plan.length > 0 && (
+        <details className="plan-panel" open>
+          <summary className="plan-summary">
+            <span>Plan</span>
+            <span className="plan-progress">
+              {completedPlanCount}/{vm.plan.length}
+            </span>
+          </summary>
+          <ul className="plan-list">
+            {vm.plan.map((entry, idx) => (
+              <li key={`${idx}-${entry.content}`} className="plan-item" data-plan-status={entry.status}>
+                <span className="plan-icon" aria-hidden="true">{planIcon(entry.status)}</span>
+                <span className="plan-content">{entry.content}</span>
+                {entry.priority && (
+                  <span className={`priority-tag priority-${entry.priority}`}>{entry.priority}</span>
+                )}
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
+
+      <div ref={streamRef} className="pane-stream" onScroll={handleStreamScroll}>
+        {vm.items.length === 0 ? (
+          <div className="pane-empty">No events yet. Send a prompt to begin.</div>
+        ) : (
+          vm.items.map(item => (
+            <TimelineEntry
+              key={item.key}
+              item={item}
+              busyApprovalId={busyApprovalId}
+              onResolve={handleApproval}
+            />
+          ))
+        )}
+      </div>
+
+      {error && (
+        <div className="inline-error pane-error" role="alert">
+          <span>{error}</span>
+          <button type="button" className="btn-icon" onClick={() => setError(null)} aria-label="Dismiss error">
+            ×
+          </button>
+        </div>
+      )}
+
+      <footer className="pane-footer">
+        {vm.canResume ? (
+          <div className="interrupted-bar">
+            <span>Session was interrupted.</span>
+            <button
+              type="button"
+              className="btn btn-sm btn-primary"
+              disabled={busyAction !== null}
+              onClick={() => runAction("resume", () => onResume(vm.session.id))}
+            >
+              {busyAction === "resume" ? "Resuming…" : "Resume session"}
+            </button>
+          </div>
+        ) : (
+          <div className="prompt-box">
+            <textarea
+              className="prompt-input"
+              rows={2}
+              value={draft}
+              onChange={event => setDraft(event.target.value)}
+              onKeyDown={handleKeyDown}
+              placeholder={placeholder}
+              disabled={vm.status === "closed"}
+              aria-label={`Prompt for ${vm.title}`}
+            />
+            <div className="prompt-actions">
+              {vm.canCancel ? (
+                <button
+                  type="button"
+                  className="btn btn-sm btn-danger-subtle"
+                  disabled={busyAction !== null}
+                  onClick={() => runAction("cancel", () => onCancel(vm.session.id))}
+                >
+                  Cancel
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  className="btn btn-sm btn-primary"
+                  disabled={!vm.canPrompt || sending || !draft.trim()}
+                  onClick={() => void submitPrompt()}
+                >
+                  {sending ? "Sending…" : "Send"}
+                </button>
+              )}
+            </div>
+          </div>
+        )}
+      </footer>
+    </section>
+  );
+}
