@@ -25,6 +25,7 @@ import {
   filterCommitsForFeature,
   findDraftSession,
   formatDurationMs,
+  formatLastRunFailure,
   getLayerStyle,
   getSampleStatusStyle,
   initialBoardNav,
@@ -835,5 +836,45 @@ describe("formatDurationMs", () => {
     expect(formatDurationMs(-1)).toBe("—");
     expect(formatDurationMs(Number.NaN)).toBe("—");
     expect(formatDurationMs(Number.POSITIVE_INFINITY)).toBe("—");
+  });
+});
+
+describe("failed test run visibility", () => {
+  test("formatLastRunFailure formats non-zero exit codes with result counts and returns null otherwise", () => {
+    expect(formatLastRunFailure(undefined)).toBeNull();
+    expect(formatLastRunFailure(null)).toBeNull();
+    expect(formatLastRunFailure({ exitCode: 0, resultCount: 12 })).toBeNull();
+    expect(formatLastRunFailure({ exitCode: 1, resultCount: 6 })).toBe(
+      "Last run failed (exit 1, 6 results) — check the test command or install dependencies",
+    );
+    expect(formatLastRunFailure({ exitCode: 1, resultCount: 1 })).toBe(
+      "Last run failed (exit 1, 1 result) — check the test command or install dependencies",
+    );
+    expect(formatLastRunFailure({ exitCode: 2, resultCount: 0 })).toBe(
+      "Last run failed (exit 2, 0 results) — check the test command or install dependencies",
+    );
+  });
+
+  test("parseBoardViewPayload preserves lastRun exitCode and resultCount", () => {
+    const raw = makeBoard({
+      lastRun: {
+        id: "run-42",
+        commit: "abcdef1234567890",
+        startedAt: "2026-11-22T20:00:00.000Z",
+        exitCode: 1,
+        resultCount: 6,
+      },
+    });
+    const parsed = parseBoardViewPayload(raw);
+    expect(parsed?.lastRun).toEqual({
+      id: "run-42",
+      commit: "abcdef1234567890",
+      startedAt: "2026-11-22T20:00:00.000Z",
+      exitCode: 1,
+      resultCount: 6,
+    });
+    expect(formatLastRunFailure(parsed?.lastRun)).toBe(
+      "Last run failed (exit 1, 6 results) — check the test command or install dependencies",
+    );
   });
 });

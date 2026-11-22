@@ -1421,6 +1421,15 @@ pre {
   gap: 8px;
 }
 
+.board-run-warning {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  border: 1px solid var(--danger);
+  font-weight: 500;
+}
+
 /* Status color + border style tokens (passed_unfalsified is ALWAYS dashed) */
 [data-board-status="failed"] {
   --status-color: var(--board-failed);

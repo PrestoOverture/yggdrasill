@@ -32,6 +32,7 @@ import {
   filterCommitsForFeature,
   findDraftSession,
   formatDurationMs,
+  formatLastRunFailure,
   formatShortSha,
   getLayerStyle,
   getSampleStatusStyle,
@@ -1257,6 +1258,7 @@ export function BoardView({
   const sinceLastSeenCommits = board.sinceLastSeen?.commits ?? [];
   const unlinkedFiles = board.unlinked.files;
   const mutationBusy = actionBusy !== null;
+  const lastRunFailure = formatLastRunFailure(board.lastRun);
 
   return (
     <section className="board-view" aria-label={`Board for ${project.name}`}>
@@ -1328,10 +1330,12 @@ export function BoardView({
               {board.lastRun ? (
                 <span
                   className="board-meta-item"
-                  title={`Run ${board.lastRun.id} at ${board.lastRun.startedAt} (${board.lastRun.commit})`}
+                  title={`Run ${board.lastRun.id} at ${board.lastRun.startedAt} (${board.lastRun.commit}) · exit ${board.lastRun.exitCode} · ${board.lastRun.resultCount} ${board.lastRun.resultCount === 1 ? "result" : "results"}`}
                 >
                   Last run <code>{formatShortSha(board.lastRun.commit)}</code> ·{" "}
-                  {formatTimestamp(board.lastRun.startedAt)}
+                  {formatTimestamp(board.lastRun.startedAt)} · {board.lastRun.resultCount}{" "}
+                  {board.lastRun.resultCount === 1 ? "result" : "results"}
+                  {board.lastRun.exitCode !== 0 ? ` (exit ${board.lastRun.exitCode})` : ""}
                 </span>
               ) : (
                 <span className="board-meta-item">No test run yet</span>
@@ -1398,6 +1402,12 @@ export function BoardView({
             <span className="board-drag-hint">Drag cards to rearrange slots</span>
           )}
         </div>
+
+        {lastRunFailure && (
+          <div className="inline-error board-run-warning" role="alert">
+            <span>{lastRunFailure}</span>
+          </div>
+        )}
 
         {activeDraftSessionId && board.features.length > 0 && (
           <DraftSessionStatusInline

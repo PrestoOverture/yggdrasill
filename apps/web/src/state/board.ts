@@ -484,6 +484,16 @@ export function resolveAskAgentSessionId(
   return openSessions[0]?.id ?? null;
 }
 
+export type LastRunSummary = NonNullable<BoardView["lastRun"]>;
+
+export function formatLastRunFailure(
+  lastRun: Pick<LastRunSummary, "exitCode" | "resultCount"> | null | undefined,
+): string | null {
+  if (!lastRun || lastRun.exitCode === 0) return null;
+  const countLabel = lastRun.resultCount === 1 ? "1 result" : `${lastRun.resultCount} results`;
+  return `Last run failed (exit ${lastRun.exitCode}, ${countLabel}) — check the test command or install dependencies`;
+}
+
 export function formatShortSha(sha: string | undefined): string {
   if (!sha) return "—";
   return sha.slice(0, 7);

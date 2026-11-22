@@ -124,7 +124,7 @@ test("board statuses distinguish clean passes, failures, stale test files, stale
     const passed = await api.run();
     expect(passed).toMatchObject({ commit: initial, dirty: false, exitCode: 0 });
     let view = await api.get();
-    expect(view.lastRun?.id).toBe(passed.id);
+    expect(view.lastRun).toMatchObject({ id: passed.id, commit: initial, exitCode: 0, resultCount: passed.results.length });
     expect(view.features[0].status).toBe("passed_unfalsified");
     expect(view.features[0].samples[0]).toMatchObject({
       status: "passed_unfalsified", runCommit: initial, result: { file: testFile, name: testName, status: "passed" },
@@ -138,6 +138,7 @@ test("board statuses distinguish clean passes, failures, stale test files, stale
     const failed = await api.run();
     expect(failed).toMatchObject({ commit: broken, dirty: false, exitCode: 1 });
     view = await api.get();
+    expect(view.lastRun).toMatchObject({ id: failed.id, commit: broken, exitCode: 1, resultCount: failed.results.length });
     expect(view.features[0].samples[0].status).toBe("failed");
     expect(view.features[1].status).toBe("failed");
 
@@ -326,5 +327,174 @@ test("board test runs time out and refuse to ingest a prior report", async () =>
     await expect(runBoardTests(repo, { ...config, testCommand: "true" }))
       .rejects.toMatchObject({ status: 422 });
     expect(readBoardState(await boardStatePath(repo))).toEqual({ runs: [] });
+  });
+});
+
+test("board testCwd runs tests in subdirectory, preserves absolute YGG_JUNIT_PATH, and resolves cwd-relative JUnit files", async () => {
+  await withRepository(async ({ root, store }) => {
+    const pkgTest = "pkg/test/a.test.ts";
+    const otherTest = "other/test/a.test.ts";
+    await write(root, pkgTest, `import { describe, expect, test } from "bun:test";
+describe("Pkg", () => {
+  test("passes", () => expect(1).toBe(1));
+  test("fails", () => expect(1).toBe(2));
+});\n`);
+    await write(root, otherTest, `import { describe, expect, test } from "bun:test";
+describe("Pkg", () => {
+  test("passes", () => expect(1).toBe(1));
+});\n`);
+    const subBoard: Board = {
+      version: 1,
+      rev: 1,
+      testCwd: "pkg",
+      testCommand: 'case "$YGG_JUNIT_PATH" in /*) ;; *) exit 99;; esac; bun test --reporter=junit --reporter-outfile="$YGG_JUNIT_PATH"',
+      features: [
+        {
+          id: "pkg-feat",
+          title: "Pkg",
+          slot: { row: 0, col: 0 },
+          confirmed: true,
+          paths: ["pkg"],
+          behaviours: [],
+          samples: [
+            { id: "pkg-pass", text: "Pkg passes", layer: "fact", test: { file: pkgTest, name: "Pkg > passes" } },
+            { id: "pkg-fail", text: "Pkg fails", layer: "fact", test: { file: pkgTest, name: "Pkg > fails" } },
+          ],
+        },
+        {
+          id: "other-feat",
+          title: "Other",
+          slot: { row: 0, col: 1 },
+          confirmed: true,
+          paths: ["other"],
+          behaviours: [],
+          samples: [
+            { id: "other-pass", text: "Other passes", layer: "fact", test: { file: otherTest, name: "Pkg > passes" } },
+          ],
+        },
+      ],
+    };
+    await write(root, ".yggdrasill/board.json", JSON.stringify(subBoard));
+    const head = await commit(root, "Add subdirectory package tests");
+    const api = boardApi(store, root);
+
+    const run = await api.run();
+    expect(run.commit).toBe(head);
+    expect(run.dirty).toBe(false);
+    expect(run.exitCode).toBe(1);
+    expect(run.results).toHaveLength(2);
+    expect(run.results.map(r => r.file)).toEqual([pkgTest, pkgTest]);
+    expect(run.results.map(r => r.status)).toEqual(["passed", "failed"]);
+
+    const view = await api.get();
+    expect(view.lastRun).toMatchObject({ id: run.id, commit: head, exitCode: 1, resultCount: 2 });
+    expect(view.features[0].samples.map(s => s.status)).toEqual(["passed_unfalsified", "failed"]);
+    expect(view.features[0].status).toBe("failed");
+    expect(view.features[1].samples[0].status).toBe("untested");
+  });
+});
+
+test("JUnit ingestion falls back to unique suffix match against sample files and leaves ambiguous matches unresolved", async () => {
+  await withRepository(async ({ root, store }) => {
+    const uniqueFile = "mcp/test/unique.test.ts";
+    const foobarFile = "mcp/test/foobar.test.ts";
+    const sharedA = "pkg-a/test/shared.test.ts";
+    const sharedB = "pkg-b/test/shared.test.ts";
+    await write(root, uniqueFile, 'import { test } from "bun:test";\ntest("u1", () => {});\n');
+    await write(root, foobarFile, 'import { test } from "bun:test";\ntest("fb", () => {});\n');
+    await write(root, sharedA, 'import { test } from "bun:test";\ntest("s", () => {});\n');
+    await write(root, sharedB, 'import { test } from "bun:test";\ntest("s", () => {});\n');
+
+    const direct = parseJUnit(`<?xml version="1.0"?>
+      <testsuites>
+        <testsuite name="test/unique.test.ts" file="test/unique.test.ts">
+          <testcase name="u1"/>
+          <testcase name="u2"/>
+        </testsuite>
+        <testsuite name="test/shared.test.ts" file="test/shared.test.ts">
+          <testcase name="s"/>
+        </testsuite>
+        <testsuite name="bar.test.ts" file="bar.test.ts">
+          <testcase name="segment check"/>
+        </testsuite>
+        <testsuite name="escape" file="../mcp/test/unique.test.ts">
+          <testcase name="outside"/>
+        </testsuite>
+      </testsuites>`, root, {
+      sampleFiles: [uniqueFile, uniqueFile, foobarFile, sharedA, sharedB],
+    });
+    expect(direct).toEqual([
+      { file: uniqueFile, name: "u1", status: "passed" },
+      { file: uniqueFile, name: "u2", status: "passed" },
+      { file: "test/shared.test.ts", name: "s", status: "passed" },
+      { file: "bar.test.ts", name: "segment check", status: "passed" },
+    ]);
+
+    const suffixXml = [
+      '<?xml version="1.0"?>',
+      "<testsuites>",
+      '  <testsuite name="test/unique.test.ts" file="test/unique.test.ts"><testcase name="u1"/></testsuite>',
+      '  <testsuite name="test/shared.test.ts" file="test/shared.test.ts"><testcase name="s"/></testsuite>',
+      '  <testsuite name="bar.test.ts" file="bar.test.ts"><testcase name="fb"/></testsuite>',
+      "</testsuites>",
+    ].join("");
+    const suffixBoard: Board = {
+      version: 1,
+      rev: 1,
+      testCommand: `printf '%s' ${JSON.stringify(suffixXml)} > "$YGG_JUNIT_PATH"`,
+      features: [
+        {
+          id: "f-unique",
+          title: "Unique",
+          slot: { row: 0, col: 0 },
+          confirmed: true,
+          paths: ["mcp"],
+          behaviours: [],
+          samples: [
+            { id: "s-u", text: "Unique match", layer: "fact", test: { file: uniqueFile, name: "u1" } },
+            { id: "s-fb", text: "Segment boundary", layer: "fact", test: { file: foobarFile, name: "fb" } },
+          ],
+        },
+        {
+          id: "f-shared",
+          title: "Shared",
+          slot: { row: 0, col: 1 },
+          confirmed: true,
+          paths: ["pkg-a", "pkg-b"],
+          behaviours: [],
+          samples: [
+            { id: "s-a", text: "Shared A", layer: "fact", test: { file: sharedA, name: "s" } },
+            { id: "s-b", text: "Shared B", layer: "fact", test: { file: sharedB, name: "s" } },
+          ],
+        },
+      ],
+    };
+    await write(root, ".yggdrasill/board.json", JSON.stringify(suffixBoard));
+    await commit(root, "Add suffix fallback board");
+    const api = boardApi(store, root);
+    const run = await api.run();
+    expect(run.exitCode).toBe(0);
+    const view = await api.get();
+    expect(view.features[0].samples.map(s => s.status)).toEqual(["passed_unfalsified", "untested"]);
+    expect(view.features[1].samples.map(s => s.status)).toEqual(["untested", "untested"]);
+  });
+});
+
+test("board rejects invalid testCwd values (traversal, nonexistent, file, absolute, outside symlink)", async () => {
+  await withRepository(async ({ root, folder, board, store }) => {
+    const outsideDir = join(folder, "outside-dir");
+    await mkdir(outsideDir);
+    await symlink(outsideDir, join(root, "dir-link"));
+    const api = boardApi(store, root);
+
+    for (const invalidCwd of ["../x", "nonexistent", testFile, join(root, "tests"), "dir-link", "  "]) {
+      await write(root, ".yggdrasill/board.json", JSON.stringify({ ...board, testCwd: invalidCwd }));
+      expect((await api.request()).status).toBe(400);
+      expect((await api.request("/test-run", { method: "POST" })).status).toBe(400);
+    }
+
+    const repo = await openRepository(root);
+    await expect(runBoardTests(repo, { ...board, testCwd: "../x" })).rejects.toMatchObject({ status: 400 });
+    await expect(runBoardTests(repo, { ...board, testCwd: "nonexistent" })).rejects.toMatchObject({ status: 400 });
   });
 });

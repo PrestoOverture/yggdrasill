@@ -35,6 +35,7 @@ export const boardSchema = z.object({
   version: z.literal(1),
   rev: z.number(),
   testCommand: z.string().optional(),
+  testCwd: z.string().optional(),
   junitPath: z.string().optional(),
   features: z.array(featureSchema),
 });
@@ -45,15 +46,19 @@ export const testResultSchema = testIdentitySchema.extend({
   durationMs: z.number().optional(),
 });
 
-const boardRunSummarySchema = z.object({
+const boardRunBaseSchema = z.object({
   id: z.string(),
   commit: z.string(),
   startedAt: z.string(),
+  exitCode: z.number(),
 });
 
-export const boardRunSchema = boardRunSummarySchema.extend({
+const boardRunSummarySchema = boardRunBaseSchema.extend({
+  resultCount: z.number(),
+});
+
+export const boardRunSchema = boardRunBaseSchema.extend({
   dirty: z.boolean(),
-  exitCode: z.number(),
   results: z.array(testResultSchema),
 });
 
