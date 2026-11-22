@@ -22,6 +22,16 @@ export type ApprovalItem = {
   options: readonly ApprovalOption[];
 };
 
+export type ToolCallDisplayStatus =
+  | "pending"
+  | "in_progress"
+  | "completed"
+  | "failed"
+  | "cancelled"
+  | "interrupted";
+
+export type TurnEndStopReason = Extract<AgentEvent, { kind: "turn_end" }>["stopReason"];
+
 export type TimelineItem =
   | { kind: "user_message"; key: string; text: string }
   | { kind: "agent_message"; key: string; messageId: string; text: string; final: boolean }
@@ -32,7 +42,7 @@ export type TimelineItem =
       toolCallId: string;
       title: string;
       toolKind?: string;
-      status: "pending" | "in_progress" | "completed" | "failed";
+      status: ToolCallDisplayStatus;
       locations?: readonly string[];
       output?: string;
     }
@@ -50,7 +60,7 @@ export type TimelineItem =
   | {
       kind: "turn_end";
       key: string;
-      stopReason: "end_turn" | "cancelled" | "max_tokens" | "refusal" | "error";
+      stopReason: TurnEndStopReason;
       usage?: { inputTokens?: number; outputTokens?: number };
     }
   | { kind: "status_notice"; key: string; status: SessionStatus; detail: string }
@@ -125,6 +135,48 @@ function collectResolvedApprovals(events: readonly AgentEvent[]): ReadonlyMap<st
     }
   }
   return resolved;
+}
+
+export function resolveIncompleteToolCallStatus(
+  stopReason: TurnEndStopReason,
+): "cancelled" | "interrupted" {
+  return stopReason === "cancelled" ? "cancelled" : "interrupted";
+}
+
+/**
+ * Derives terminal display statuses for tool calls that were still `pending` or `in_progress`
+ * when their turn ended (`turn_end`), without mutating stored events.
+ */
+export function finalizeEndedTurnToolCalls(
+  items: readonly TimelineItem[],
+): readonly TimelineItem[] {
+  const result = [...items];
+  let openTurnToolIndices: number[] = [];
+
+  for (let i = 0; i < result.length; i += 1) {
+    const item = result[i];
+    if (!item) continue;
+    if (item.kind === "tool_call") {
+      if (item.status === "pending" || item.status === "in_progress") {
+        openTurnToolIndices.push(i);
+      }
+    } else if (item.kind === "turn_end") {
+      if (openTurnToolIndices.length > 0) {
+        const nextStatus = resolveIncompleteToolCallStatus(item.stopReason);
+        for (const idx of openTurnToolIndices) {
+          const toolCall = result[idx];
+          if (toolCall?.kind === "tool_call") {
+            result[idx] = { ...toolCall, status: nextStatus };
+          }
+        }
+        openTurnToolIndices = [];
+      }
+    } else if (item.kind === "user_message") {
+      openTurnToolIndices = [];
+    }
+  }
+
+  return result;
 }
 
 export function deriveSessionViewModel(
@@ -253,7 +305,7 @@ export function deriveSessionViewModel(
     status,
     statusBadge,
     statusDetail,
-    items,
+    items: finalizeEndedTurnToolCalls(items),
     plan,
     pendingApprovals,
     canPrompt: status === "idle" || status === "error",

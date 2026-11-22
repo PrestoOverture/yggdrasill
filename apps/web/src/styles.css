@@ -855,6 +855,12 @@ pre {
   color: var(--danger);
 }
 
+.tool-status[data-tool-status="cancelled"],
+.tool-status[data-tool-status="interrupted"] {
+  background: var(--warning-bg);
+  color: var(--warning);
+}
+
 .tool-locations {
   display: flex;
   flex-wrap: wrap;
