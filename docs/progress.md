@@ -68,3 +68,23 @@ Known gaps / next candidates:
 | 4.4 Async test runs + configurable timeout | Gemini (`gemini/t44`) | running — live: c2c suite takes ~132 s, board test-run is synchronous with a hard 120 s timeout → HTTP 504, no results |
 | 4.4 Async test runs (202/409, `testTimeoutSec`, `runningRun`) | Gemini (`gemini/t44`) | checks re-run (139 tests); removing the concurrent-run guard fails a test; merged `639a3f5`. **Live** on c2c clone: 202, concurrent 409, 134 results ingested, all 72 samples matched (4.3 confirmed) — but all `stale` |
 | 4.5 Per-feature dirty staleness (`dirtyFiles`, `.yggdrasill/` ignored) | Gemini (`gemini/t45`) | checks re-run (144 tests); reverting to run-wide dirt fails 4 tests; merged `5203939`. **Live end-to-end on the c2c clone**: Claude drafts 12 features in 10 tool calls → Run tests (async, 134 results, exit 0) → all 72 samples `passed_unfalsified`, every card dashed green |
+
+## 2026-11-23 (night) — live agent tests + follow-ups via Codex (user asleep; Gemini CLI not to be tested: personal-account ban risk)
+
+Live tests on `scratchpad/ygg-approve` (server :4402, scratch data dir). Claude's default model was out of credits → `Agent prompt failed: … out of usage credits` + `status error detail quota` (4.2 confirmed live); used profiles with `claude-sonnet-5-5` / `claude-haiku-5-5`.
+
+| Check | Result |
+|---|---|
+| Claude approvals (repo `.claude/settings.json` `defaultMode: default`) | PASS: approve → file edited; reject → tool failed, file unchanged; cancel while awaiting → `approval_resolved null`, turn cancelled; server restart while awaiting → session `interrupted`, approval resolved null, no orphan adapter processes; resume → `loadSession` restored context |
+| Codex approvals | `CODEX_CONFIG` approval keys ignored / `untrusted` rejected; `INITIAL_AGENT_MODE=read-only` → approval request → allow_once → command ran. PASS |
+| Claude subagents | background subagents ran; their tool calls appear flat in the parent; after turn_end Claude spoke again (agent_message never final, status idle) → task 5.3 |
+| Idle sessions after restart | prompt → 409, no UI resume → task 5.1 |
+| Other agents (installed tonight: qwen 0.28.4, kimi 2.7.2, mimo 0.1.17, dsh 0.2.2-rc.5, mcode 0.7.9) | ACP initialize OK for all. Need login: Qwen (`qwen` → /auth), Kimi (`kimi` → /login), MiniMax (`mcode login`), OpenCode (`opencode auth login`), MiMo (`mimo` first-run OAuth), DeepSeek (`DEEPSEEK_API_KEY` as a profile secret). OpenCode and MiMo end the turn with 0 tokens and no error when not signed in → task 5.3 flags empty turns. `mimo acp` verified. |
+| Dogfood: Yggdrasill's own board (clone) | Sonnet draft: 5 board tool calls, 12 features; test run 147 results exit 0 → 37 passed_unfalsified, 2 stale (bound before those tests changed — correct), 1 untested: agent bound a misspelled test name and bind_sample accepted it → task 5.4 |
+
+| Task | Worker | Result |
+|---|---|---|
+| 5.1 Idle sessions auto-resume on prompt; Resume for error sessions; 400s list zod issue paths | Codex `b1e58897` (87k) | evidence passed, falsified (4 tests fail on revert); merged `408967e` |
+| 5.2 ACP permission modes (`SessionInfo.mode`, `POST /api/sessions/:id/mode`, `profile.defaultMode`, pane dropdown) | Codex `63ba77ae` (123k) + sync `08a995ec` | evidence passed, falsified; docs conflict with 5.1 resolved; merged `f712d45`. **Live**: Claude lists default/acceptEdits/plan/auto/bypassPermissions, switch to acceptEdits → edit without approval; Codex lists read-only/workspace-write/agent/agent-full-access, switch to read-only → approval requested; unknown mode → 400 |
+| 5.3 Subagent sessions, post-turn activity, empty-turn hint, MiMo registry | Codex `03abe94d` | running |
+| 5.4 bind_sample verifies the test exists (suggests closest names) | Codex `9a586637` | running |
