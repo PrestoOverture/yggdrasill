@@ -17,6 +17,7 @@ import { createWebSocketHub } from "./ws/hub.js";
 const webRoot = fileURLToPath(new URL("../../web/dist", import.meta.url));
 const boardTestRun = new URLPattern({ pathname: "/api/projects/:id/board/test-run" });
 const cancelRun = new URLPattern({ pathname: "/api/runs/:id/cancel" });
+const sessionPrompt = new URLPattern({ pathname: "/api/sessions/:id/prompt" });
 
 export function startServer(options: { store: Store; dataDir: string; port: number; dev?: boolean }) {
   const token = randomBytes(32).toString("hex");
@@ -45,6 +46,9 @@ export function startServer(options: { store: Store; dataDir: string; port: numb
           new URL(request.url).pathname.startsWith("/mcp/"))) {
         // Board tests, worker waits, and run cancellation can outlast the default HTTP timeout.
         server.timeout(request, 0);
+      } else if (request.method === "POST" && sessionPrompt.test(request.url)) {
+        // ACP initialization and session loading can each take up to 30 seconds.
+        server.timeout(request, 75);
       }
       return handle(request, {
         origin: server.url.origin,

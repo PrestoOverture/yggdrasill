@@ -6,17 +6,9 @@ import type { AgentRegistry } from "../agents/registry.js";
 import type { Profiles } from "../profiles/store.js";
 import type { SessionManager } from "../sessions/manager.js";
 import type { Store } from "../store/index.js";
-import { ApiError } from "./errors.js";
+import { ApiError, readRequestBody } from "./errors.js";
 
 export type AgentServices = { registry: AgentRegistry; profiles: Profiles; sessions: SessionManager };
-
-type Parser<T> = { safeParse(input: unknown): { success: true; data: T } | { success: false } };
-
-async function body<T>(request: Request, schema: Parser<T>): Promise<T> {
-  const parsed = schema.safeParse(await request.json().catch(() => undefined));
-  if (!parsed.success) throw new ApiError(400, "Invalid request body");
-  return parsed.data;
-}
 
 export function agentRoutes(store: Store, { registry, profiles, sessions }: AgentServices) {
   function route(
@@ -36,9 +28,7 @@ export function agentRoutes(store: Store, { registry, profiles, sessions }: Agen
         try {
           return await handle(request, id);
         } catch (error) {
-          if (error instanceof ApiError) {
-            return Response.json({ error: error.message }, { status: error.status });
-          }
+          if (error instanceof ApiError) return error.toResponse();
           return Response.json({ error: "Request failed" }, { status: 500 });
         }
       },
@@ -50,9 +40,9 @@ export function agentRoutes(store: Store, { registry, profiles, sessions }: Agen
     route("GET", "/api/profiles", () => Response.json(profiles.list())),
     route("GET", "/api/profiles/:id", (_, id) => Response.json(profiles.get(id))),
     route("POST", "/api/profiles", async request =>
-      Response.json(profiles.create(await body(request, createProfileRequestSchema)), { status: 201 })),
+      Response.json(profiles.create(await readRequestBody(request, createProfileRequestSchema)), { status: 201 })),
     route("PATCH", "/api/profiles/:id", async (request, id) =>
-      Response.json(profiles.update(id, await body(request, updateProfileRequestSchema)))),
+      Response.json(profiles.update(id, await readRequestBody(request, updateProfileRequestSchema)))),
     route("DELETE", "/api/profiles/:id", (_, id) => {
       profiles.delete(id);
       return new Response(null, { status: 204 });
@@ -60,9 +50,9 @@ export function agentRoutes(store: Store, { registry, profiles, sessions }: Agen
     route("GET", "/api/sessions", request =>
       Response.json(sessions.list(new URL(request.url).searchParams.get("projectId") ?? undefined))),
     route("POST", "/api/sessions", async request =>
-      Response.json(await sessions.create(await body(request, createSessionRequestSchema)), { status: 201 })),
+      Response.json(await sessions.create(await readRequestBody(request, createSessionRequestSchema)), { status: 201 })),
     route("POST", "/api/sessions/:id/prompt", async (request, id) => {
-      await sessions.prompt(id, (await body(request, promptRequestSchema)).text);
+      await sessions.prompt(id, (await readRequestBody(request, promptRequestSchema)).text);
       return new Response(null, { status: 202 });
     }),
     route("POST", "/api/sessions/:id/cancel", async (_, id) => {
@@ -70,7 +60,7 @@ export function agentRoutes(store: Store, { registry, profiles, sessions }: Agen
       return new Response(null, { status: 204 });
     }),
     route("POST", "/api/sessions/:id/approval", async (request, id) => {
-      await sessions.resolveApproval(id, await body(request, resolveApprovalRequestSchema));
+      await sessions.resolveApproval(id, await readRequestBody(request, resolveApprovalRequestSchema));
       return new Response(null, { status: 204 });
     }),
     route("POST", "/api/sessions/:id/resume", async (_, id) => Response.json(await sessions.resume(id))),
