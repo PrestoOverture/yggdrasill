@@ -55,3 +55,11 @@ Known gaps / next candidates:
 4. Error events say "Agent prompt failed" while the real reason (e.g. Codex usage limit) only appears as an agent message → surface it in the error event.
 5. Falsification (c2c evidence) not integrated: board never shows solid green by design.
 6. Server bundle 10 MB (TypeScript parser for bodyHash).
+
+## 2026-11-22 (evening) — follow-ups via Gemini (Codex out of quota; user: "Codex额度没了可以用Gemini继续", model Orchestrator Neon)
+
+| Task | Worker | Result |
+|---|---|---|
+| 4.1 Batch board writes (`apply_board_changes`, `set_test_command`), draft prompt uses them | Gemini (`gemini/t41`) | checks re-run (124 tests); disabling batch atomicity fails 2 tests; merged `2dc165a`. **Live**: redraft of a c2c clone = 10 tool calls / rev 2 (was ~490 / rev 68), 12 features, testCommand set |
+| 4.2 Real failure reasons + quota detail | Gemini (`gemini/t42`) | checks re-run (131 tests); disabling quota detection fails 4 tests; merged `0726b32`. **Live**: Codex session → `error: Agent prompt failed: You’ve hit your usage limit … 11:19 PM`, `status error detail quota` |
+| 4.3 `testCwd` + JUnit path resolution + failed-run visibility | Gemini (`gemini/t43`) | running — live redraft showed all 72 samples untested: JUnit paths are relative to `cd mcp`, samples repo-relative; run exit 1 (clone without node_modules) not visible in UI |
