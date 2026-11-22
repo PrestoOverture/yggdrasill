@@ -119,9 +119,9 @@ test("${testName}", () => expect(2 + 2).toBe(4));\n`);
     await request("POST", `${sessionPath}/prompt`, 202, { text: "hello" });
     const streamed = (await throughEvent(isIdle)).map(({ event }) => event);
     const chunks = streamed.filter(event => event.kind === "agent_message");
-    expect(chunks.map(({ text, final }) => [text, final])).toEqual([
-      ["Hello ", false], ["world", false], ["", true],
-    ]);
+    expect(chunks.map(({ text }) => text).join("")).toBe("Hello world");
+    expect(chunks.length).toBeGreaterThan(1);
+    expect(chunks.map(({ final }) => final)).toEqual(chunks.map((_, index) => index === chunks.length - 1));
     expect(new Set(chunks.map(chunk => chunk.messageId)).size).toBe(1);
     expect(streamed).toContainEqual({ kind: "turn_end", stopReason: "end_turn" });
 
@@ -136,9 +136,8 @@ test("${testName}", () => expect(2 + 2).toBe(4));\n`);
     expect(approved.map(({ event }) => event)).toContainEqual({
       kind: "approval_resolved", requestId: approval.requestId, optionId,
     });
-    expect(approved.map(({ event }) => event)).toContainEqual({
-      kind: "agent_message", messageId: expect.any(String), text: "selected allow-current", final: false,
-    });
+    const approvalText = approved.flatMap(({ event }) => event.kind === "agent_message" ? [event.text] : []);
+    expect(approvalText.join("")).toBe("selected allow-current");
     const afterSeq = approved[approved.length - 1].seq;
     connected.socket.close();
     await until("the first WebSocket to close", () => connected.socket.readyState === WebSocket.CLOSED || undefined);
@@ -148,13 +147,15 @@ test("${testName}", () => expect(2 + 2).toBe(4));\n`);
     }
     await request("POST", `${sessionPath}/prompt`, 202, { text: "cancel" });
     await until("the agent to start the cancellable turn", async () => (await missedEvents()).find(({ event }) =>
-      event.kind === "agent_message" && event.text === "Waiting to be cancelled"));
+      event.kind === "agent_message" && event.text.startsWith("Waiting to be ")));
     await request("POST", `${sessionPath}/cancel`, 204);
     const missed = await until("the cancelled turn to finish", async () => {
       const events = await missedEvents();
       const last = events.at(-1);
       if (last && isIdle(last.event)) return events;
     });
+    const cancelledText = missed.flatMap(({ event }) => event.kind === "agent_message" ? [event.text] : []);
+    expect(cancelledText.join("")).toBe("Waiting to be cancelled");
     expect(missed.map(({ event }) => event)).toContainEqual({ kind: "turn_end", stopReason: "cancelled" });
 
     const reconnected = connect(afterSeq);
@@ -172,8 +173,10 @@ test("${testName}", () => expect(2 + 2).toBe(4));\n`);
       commit: head, dirty: false, exitCode: 0,
       results: [{ file: testFile, name: testName, status: "passed" }],
     });
+    expect(await reconnected.next()).toEqual({ type: "board", projectId: project.id, rev: before.boardRev });
     const eventSeq = missed[missed.length - 1].seq;
     await request("POST", `${boardPath}/seen`, 204, { eventSeq, commit: head });
+    expect(await reconnected.next()).toEqual({ type: "board", projectId: project.id, rev: before.boardRev });
     const seen = boardViewSchema.parse(await request("GET", boardPath, 200));
     expect(seen).toMatchObject({
       lastRun: { id: run.id, commit: head }, sinceLastSeen: { commits: [], changedFeatureIds: [] },

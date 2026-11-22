@@ -9,7 +9,10 @@ import { registerBoardTools } from "./board-tools.js";
 type McpToolContext = { sessionId: string; projectId: string; projectPath: string };
 type ToolProvider = (server: McpServer, context: McpToolContext) => void;
 
-export function createMcpService(options: { store: Store; origin: () => string; bridgePath: string }) {
+export function createMcpService(options: {
+  store: Store; origin: () => string; bridgePath: string;
+  publishBoard?: (projectId: string, rev: number) => void;
+}) {
   const sessions = new Map<string, Pick<SessionInfo, "id" | "projectId" | "access">>();
   const providers: ToolProvider[] = [];
 
@@ -47,7 +50,9 @@ export function createMcpService(options: { store: Store; origin: () => string; 
       const server = new McpServer({ name: "yggdrasill", version: "1.0.0" });
       try {
         const context = { sessionId: session.id, projectId: project.id, projectPath: project.path };
-        if (session.access !== "ro") registerBoardTools(server, context);
+        if (session.access !== "ro") {
+          registerBoardTools(server, { ...context, onBoardWrite: rev => options.publishBoard?.(project.id, rev) });
+        }
         for (const register of providers) register(server, context);
         await server.connect(transport);
         return await transport.handleRequest(request);

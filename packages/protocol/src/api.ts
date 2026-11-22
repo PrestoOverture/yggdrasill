@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { boardStateSchema } from "./board.js";
+import { boardStateSchema, featureSchema } from "./board.js";
 import { eventCursorSchema, eventEnvelopeSchema } from "./events.js";
 import { presetSchema, runSchema } from "./orchestration.js";
 import { profileEnvSchema, profileSchema } from "./profiles.js";
@@ -19,6 +19,11 @@ export const resolveApprovalRequestSchema = z.object({
 });
 export const sessionEventsQuerySchema = z.object({ after: eventCursorSchema.optional() });
 export const markBoardSeenRequestSchema = boardStateSchema.shape.lastSeen.unwrap().omit({ ts: true });
+export const draftBoardRequestSchema = z.object({ profileId: z.string().min(1) });
+export const boardVerdictRequestSchema = z.object({ expectedRev: z.int().nonnegative() });
+export const moveBoardFeatureRequestSchema = boardVerdictRequestSchema.extend({
+  slot: featureSchema.shape.slot.extend({ row: z.int().nonnegative(), col: z.int().nonnegative() }),
+});
 
 export const createProfileRequestSchema = profileSchema.omit({ id: true }).extend({
   env: z.array(profileEnvSchema.omit({ hasValue: true })),
@@ -59,6 +64,11 @@ export const serverMessageSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("event"), envelope: eventEnvelopeSchema }),
   z.object({ type: z.literal("session"), session: sessionInfoSchema }),
   z.object({ type: z.literal("run"), run: runSchema }),
+  z.object({
+    type: z.literal("board"),
+    projectId: z.string().refine(id => id.trim().length > 0),
+    rev: z.number(),
+  }),
 ]);
 
 export type ApiError = z.infer<typeof apiErrorSchema>;

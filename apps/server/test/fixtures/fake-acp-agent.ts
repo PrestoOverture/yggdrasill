@@ -65,6 +65,9 @@ const connection = new AgentApp()
     }
     const prompt = params.prompt[0];
     if (prompt?.type !== "text") throw new Error("Expected text prompt");
+    if (process.env.FAKE_PROMPT_FILE) {
+      await writeFile(process.env.FAKE_PROMPT_FILE, prompt.text, { mode: 0o600 });
+    }
 
     async function permission(kind: "read" | "edit" | "execute" | undefined, reject = true) {
       const { outcome } = await client.request("session/request_permission", {
@@ -147,6 +150,15 @@ const connection = new AgentApp()
       case "cancel": {
         const cancelled = new Promise<void>(resolve => { finishCancellation = resolve; });
         await message("Waiting to be cancelled");
+        await cancelled;
+        return { stopReason: "cancelled" };
+      }
+      case "touch feature": {
+        const cancelled = new Promise<void>(resolve => { finishCancellation = resolve; });
+        await update({
+          sessionUpdate: "tool_call", toolCallId: "tool-location", kind: "read", status: "completed",
+          title: "Read feature file", locations: [{ path: "src/a/future.ts" }],
+        });
         await cancelled;
         return { stopReason: "cancelled" };
       }

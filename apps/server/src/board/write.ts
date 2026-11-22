@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { mkdir, rename, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import type { Feature } from "@ygg/protocol";
+import type { Board, Feature } from "@ygg/protocol";
 import { boardFile, boardPath, loadBoard } from "./files.js";
 import { BoardError } from "./git.js";
 
@@ -17,9 +17,10 @@ export function nextFeatureSlot(features: Feature[]): Feature["slot"] {
 
 export async function updateBoard(
   root: string,
-  { featureId, expectedRev }: { featureId: string; expectedRev: number },
-  update: (feature: Feature | undefined, features: Feature[]) => Feature | Promise<Feature>,
-) {
+  expectedRev: number,
+  update: (board: Board) => void | Promise<void>,
+  onWrite?: (rev: number) => void,
+): Promise<{ board: Board; conflict: boolean }> {
   const path = await boardPath(root, boardFile);
   // Serialize the check and rename across sessions targeting the same board file.
   const result = (pendingWrites.get(path) ?? Promise.resolve()).then(async () => {
@@ -29,14 +30,10 @@ export async function updateBoard(
       }
       throw error;
     });
-    const index = board.features.findIndex(feature => feature.id === featureId);
-    const current = board.features[index];
     if (board.rev !== expectedRev) {
-      return { error: "Revision mismatch", rev: board.rev, feature: current ?? null };
+      return { board, conflict: true };
     }
-    const feature = await update(current, board.features);
-    if (index === -1) board.features.push(feature);
-    else board.features[index] = feature;
+    await update(board);
     board.rev++;
 
     const directory = dirname(path);
@@ -45,10 +42,11 @@ export async function updateBoard(
     try {
       await writeFile(temporary, JSON.stringify(board, null, 2) + "\n", { flag: "wx", mode: 0o600 });
       await rename(temporary, path);
+      onWrite?.(board.rev);
     } finally {
       await rm(temporary, { force: true });
     }
-    return { rev: board.rev, feature };
+    return { board, conflict: false };
   });
   const tail = result.then(() => {}, () => {});
   pendingWrites.set(path, tail);
