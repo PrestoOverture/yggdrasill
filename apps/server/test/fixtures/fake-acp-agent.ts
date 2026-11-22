@@ -1,6 +1,7 @@
 import {
   AgentApp, ndJsonStream, PROTOCOL_VERSION, type SessionUpdate,
 } from "@agentclientprotocol/sdk";
+import { writeFile } from "node:fs/promises";
 import { Readable, Writable } from "node:stream";
 
 const sessionId = "fake-acp-session";
@@ -15,10 +16,21 @@ const connection = new AgentApp()
     }
     return {
       protocolVersion: PROTOCOL_VERSION, authMethods: [],
-      agentCapabilities: { loadSession: !agentArgs.includes("--no-load"), mcpCapabilities: { http: true } },
+      agentCapabilities: {
+        loadSession: !agentArgs.includes("--no-load"),
+        mcpCapabilities: {
+          http: !agentArgs.includes("--stdio-mcp") && !agentArgs.includes("--no-mcp"),
+          ...(agentArgs.includes("--no-mcp") && { _meta: { "yggdrasill.dev/mcpStdio": false } }),
+        },
+      },
     };
   })
-  .onRequest("session/new", () => ({ sessionId }))
+  .onRequest("session/new", async ({ params }) => {
+    if (process.env.FAKE_MCP_CONFIG_FILE) {
+      await writeFile(process.env.FAKE_MCP_CONFIG_FILE, JSON.stringify(params.mcpServers), { mode: 0o600 });
+    }
+    return { sessionId };
+  })
   .onRequest("session/load", async ({ params, client }) => {
     if (params.sessionId !== sessionId || agentArgs.includes("--no-load")) {
       throw new Error("Unexpected session/load");

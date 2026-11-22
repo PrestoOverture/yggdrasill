@@ -1,0 +1,61 @@
+import { randomBytes } from "node:crypto";
+import type { McpServer as McpServerSpec } from "@agentclientprotocol/sdk";
+import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
+import type { AgentCapabilities, SessionInfo } from "@ygg/protocol";
+import type { Store } from "../store/index.js";
+import { registerBoardTools } from "./board-tools.js";
+
+type McpToolContext = { sessionId: string; projectId: string; projectPath: string };
+type ToolProvider = (server: McpServer, context: McpToolContext) => void;
+
+export function createMcpService(options: { store: Store; origin: () => string; bridgePath: string }) {
+  const sessions = new Map<string, Pick<McpToolContext, "sessionId" | "projectId">>();
+  const providers: ToolProvider[] = [registerBoardTools];
+
+  return {
+    registerTools(provider: ToolProvider): void {
+      providers.push(provider);
+    },
+    issue(session: Pick<SessionInfo, "id" | "projectId">) {
+      const token = randomBytes(32).toString("hex");
+      return {
+        token,
+        serversFor({ mcpHttp, mcpStdio }: AgentCapabilities): McpServerSpec[] {
+          if (!mcpHttp && !mcpStdio) return [];
+          const url = new URL(`/mcp/${token}`, options.origin()).href;
+          sessions.set(token, { sessionId: session.id, projectId: session.projectId });
+          return mcpHttp
+            ? [{ type: "http", name: "yggdrasill", url, headers: [] }]
+            : [{ name: "yggdrasill", command: process.execPath, args: [options.bridgePath, url], env: [] }];
+        },
+        revoke() {
+          sessions.delete(token);
+        },
+      };
+    },
+    async handle(request: Request, token: string): Promise<Response> {
+      const session = sessions.get(token);
+      if (!session) return Response.json({ error: "Unauthorized" }, { status: 401 });
+      const project = options.store.getProject(session.projectId);
+      if (!project) return Response.json({ error: "Project not found" }, { status: 404 });
+      // The tool server does not send standalone SSE messages.
+      if (request.method === "GET") return new Response(null, { status: 405, headers: { Allow: "POST, DELETE" } });
+
+      // Each HTTP request is independent. The URL credential supplies the agent session context.
+      const transport = new WebStandardStreamableHTTPServerTransport({ enableJsonResponse: true });
+      const server = new McpServer({ name: "yggdrasill", version: "1.0.0" });
+      try {
+        for (const register of providers) register(server, { ...session, projectPath: project.path });
+        await server.connect(transport);
+        return await transport.handleRequest(request);
+      } catch {
+        return Response.json({ error: "MCP request failed" }, { status: 500 });
+      } finally {
+        await server.close();
+      }
+    },
+  };
+}
+
+export type McpService = ReturnType<typeof createMcpService>;

@@ -1,11 +1,12 @@
 import { randomBytes } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { extname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { loadAgentRegistry } from "./agents/registry.js";
 import { createRequestHandler } from "./http/handler.js";
+import { createMcpService } from "./mcp/server.js";
 import { createProfiles } from "./profiles/store.js";
 import { createSessionManager } from "./sessions/manager.js";
 import { openStore, type Store } from "./store/index.js";
@@ -19,8 +20,13 @@ export function startServer(options: { store: Store; dataDir: string; port: numb
   const hub = createWebSocketHub(options.store);
   const registry = loadAgentRegistry(options.dataDir);
   const profiles = createProfiles(options.store, registry, options.dataDir);
-  const sessions = createSessionManager({ store: options.store, registry, profiles, hub });
-  const handle = createRequestHandler({ ...options, token, webRoot, agents: { registry, profiles, sessions } });
+  const mcp = createMcpService({
+    store: options.store,
+    origin: () => server.url.origin,
+    bridgePath: fileURLToPath(new URL(`./mcp/bridge${extname(import.meta.path)}`, import.meta.url)),
+  });
+  const sessions = createSessionManager({ store: options.store, registry, profiles, hub, mcp });
+  const handle = createRequestHandler({ ...options, token, webRoot, mcp, agents: { registry, profiles, sessions } });
 
   const server = Bun.serve({
     hostname: "127.0.0.1",
