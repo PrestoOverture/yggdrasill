@@ -84,6 +84,9 @@ export function createUpdateMapper(
 
   return {
     toolId,
+    toolKind(id: string): string | undefined {
+      return tools.get(id)?.toolKind;
+    },
     update(update: SessionUpdate): void {
       switch (update.sessionUpdate) {
         case "agent_message_chunk": {

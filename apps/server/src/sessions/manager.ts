@@ -5,6 +5,7 @@ import type {
   AgentEvent, CreateSessionRequest, PermissionRequest, ResolveApprovalRequest, SessionInfo, SessionStatus,
 } from "@ygg/protocol";
 import { spawnAcp } from "../agents/acp/adapter.js";
+import { createRedactor } from "../agents/acp/updates.js";
 import type { AgentRegistry } from "../agents/registry.js";
 import { ApiError } from "../http/errors.js";
 import type { McpService } from "../mcp/server.js";
@@ -13,10 +14,18 @@ import type { Store } from "../store/index.js";
 import { createWebSocketHub } from "../ws/hub.js";
 
 type InboxItem = PermissionRequest & { sessionId: string };
+type RunSession = Pick<SessionInfo, "worktreeId" | "access"> & {
+  runId: string;
+  role: string;
+  signal: AbortSignal;
+  onCreated: (session: SessionInfo) => void;
+};
+type TurnResult = { stopReason: TurnEnd["stopReason"]; finalMessage: string };
 
 export interface SessionManager {
-  create(request: CreateSessionRequest): Promise<SessionInfo>;
+  create(request: CreateSessionRequest, run?: RunSession): Promise<SessionInfo>;
   prompt(sessionId: string, text: string): Promise<void>;
+  promptAndWait(sessionId: string, text: string): Promise<TurnResult>;
   cancel(sessionId: string): Promise<void>;
   resolveApproval(sessionId: string, request: ResolveApprovalRequest): Promise<void>;
   resume(sessionId: string): Promise<SessionInfo>;
@@ -29,13 +38,21 @@ type PendingApproval = {
   request: PermissionRequest;
   resolve: (optionId: string | null) => void;
 };
-type Turn = { cancelled: boolean; approvals: Map<string, PendingApproval> };
+type Turn = {
+  cancelled: boolean;
+  approvals: Map<string, PendingApproval>;
+  messageId?: string;
+  finalMessage: string;
+  complete: (result: TurnResult) => void;
+};
 type LiveSession = {
   connection: ReturnType<typeof spawnAcp>;
   mcpAccess?: ReturnType<McpService["issue"]>;
   turn?: Turn;
 };
 type TurnEnd = Extract<AgentEvent, { kind: "turn_end" }>;
+const readOnlyKinds = new Set(["read", "search", "think", "fetch"]);
+const credentialKey = /(?:^|_)(?:API_KEY|ACCESS_KEY|TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIALS?|PRIVATE_KEY)(?:_|$)/i;
 
 async function checkedCwd(path: string): Promise<string> {
   if (isAbsolute(path)) {
@@ -120,6 +137,7 @@ export function createSessionManager({
     for (const pending of turn.approvals.values()) settleApproval(id, turn, pending, null);
     runtime.turn = undefined;
     emit(id, { kind: "turn_end", stopReason });
+    turn.complete({ stopReason, finalMessage: turn.finalMessage });
   }
 
   function launch(profileId: string) {
@@ -135,6 +153,10 @@ export function createSessionManager({
       if (agent.modelEnv) agentEnv[agent.modelEnv] = profile.model;
       if (agent.modelArg) args.push(agent.modelArg, profile.model);
     }
+    // Agents may echo credentials inherited from the server or set in agents.json.
+    for (const [key, value] of Object.entries({ ...process.env, ...agentEnv })) {
+      if (value && credentialKey.test(key)) secretValues.push(value);
+    }
     return {
       agentId: agent.id, profileName: profile.name,
       command: agent.resolvedCommand, args, env: agentEnv, secretValues, ignoredModel,
@@ -144,9 +166,10 @@ export function createSessionManager({
   async function start(session: SessionInfo, config: ReturnType<typeof launch>, restoring: boolean) {
     const { id } = session;
     const mcpAccess = mcp?.issue(session);
+    const secretValues = mcpAccess ? [...config.secretValues, mcpAccess.token] : config.secretValues;
     let runtime: LiveSession | undefined;
+    let exitDetail: string | undefined;
     try {
-      const secretValues = mcpAccess ? [...config.secretValues, mcpAccess.token] : config.secretValues;
       const connection = spawnAcp({ ...config, cwd: session.cwd, secretValues });
       const owned: LiveSession = { connection, mcpAccess };
       runtime = owned;
@@ -155,17 +178,31 @@ export function createSessionManager({
       connection.onEvent((_, event) => {
         if (live.get(id) !== owned) return;
         if (event.kind === "status" && event.status === "error") {
+          exitDetail = event.detail;
           live.delete(id);
           mcpAccess?.revoke();
           finishTurn(id, owned, "error");
           transition(get(id), "error", event.detail);
         } else {
+          const turn = owned.turn;
+          if (turn && event.kind === "agent_message") {
+            if (turn.messageId !== event.messageId) turn.finalMessage = "";
+            turn.messageId = event.messageId;
+            turn.finalMessage += event.text;
+          }
           emit(id, event);
         }
       });
       connection.onPermission(async (_, request) => {
         const turn = owned.turn;
         if (live.get(id) !== owned || !turn || turn.cancelled) return null;
+        if (session.access === "ro" && !readOnlyKinds.has(request.toolKind ?? "")) {
+          const optionId = request.options.find(option => option.kind === "reject_once")?.optionId
+            ?? request.options.find(option => option.kind === "reject_always")?.optionId ?? null;
+          emit(id, { kind: "approval_request", ...request });
+          emit(id, { kind: "approval_resolved", requestId: request.requestId, optionId });
+          return optionId;
+        }
         return new Promise<string | null>(resolve => {
           turn.approvals.set(request.requestId, { request, resolve });
           transition(get(id), "awaiting_approval");
@@ -176,6 +213,9 @@ export function createSessionManager({
       await connection.initialize();
       if (live.get(id) !== owned) throw new Error("Agent disconnected during startup");
       const mcpServers = mcpAccess?.serversFor(connection.capabilities) ?? [];
+      if (session.runId && session.role === "lead" && !mcpServers.length) {
+        throw new ApiError(409, "Lead agent requires HTTP or stdio MCP support");
+      }
       let agentSessionId = session.agentSessionId;
       let restored = false;
       if (restoring && agentSessionId && connection.capabilities.loadSession && connection.loadSession) {
@@ -186,15 +226,19 @@ export function createSessionManager({
       }
       if (live.get(id) !== owned) throw new Error("Agent disconnected during startup");
       return transition({ ...session, agentSessionId }, "idle", restoring && !restored ? "context not restored" : undefined);
-    } catch {
+    } catch (error) {
       mcpAccess?.revoke();
+      const failure = error instanceof ApiError ? error : new ApiError(502, exitDetail ?? (runtime
+        ? runtime.connection.startupFailure(error)
+        : createRedactor(secretValues).redact(error instanceof Error ? error.message : "Agent startup failed")
+          .trim().slice(-4096)));
       if (!runtime || live.get(id) === runtime) {
         live.delete(id);
-        transition(get(id), "error", "Could not start the agent session");
-        await runtime?.connection.close();
+        transition(get(id), "error", failure.message);
+        await runtime?.connection.close().catch(() => {});
       }
       if (get(id).status === "closed") throw new ApiError(409, "Session was closed");
-      throw new ApiError(502, "Could not start the agent session");
+      throw failure;
     }
   }
 
@@ -227,11 +271,28 @@ export function createSessionManager({
     if (config.ignoredModel) return "Profile model ignored: the agent has no model mapping";
   }
 
+  function beginPrompt(id: string, text: string): Promise<TurnResult> {
+    const session = get(id);
+    const runtime = live.get(id);
+    if (!runtime || !session.agentSessionId || session.status !== "idle") {
+      throw new ApiError(409, "Session is not ready for a prompt");
+    }
+    if (!text.trim()) throw new ApiError(400, "Prompt text is required");
+    const { promise, resolve } = Promise.withResolvers<TurnResult>();
+    const turn: Turn = { cancelled: false, approvals: new Map(), finalMessage: "", complete: resolve };
+    runtime.turn = turn;
+    emit(id, { kind: "user_message", text: runtime.connection.redact(text) });
+    transition(session, "running");
+    void runTurn(id, session.agentSessionId, runtime, turn, text);
+    return promise;
+  }
+
   return {
-    async create(request) {
+    async create(request, run) {
       const project = store.getProject(request.projectId);
       if (!project) throw new ApiError(404, "Project not found");
       const cwd = await checkedCwd(request.cwd ?? project.path);
+      run?.signal.throwIfAborted();
       const config = launch(request.profileId);
       const session: SessionInfo = {
         id: randomUUID(),
@@ -242,21 +303,17 @@ export function createSessionManager({
         cwd,
         createdAt: new Date().toISOString(),
         status: "starting",
+        ...(run && { runId: run.runId, role: run.role, worktreeId: run.worktreeId, access: run.access }),
       };
-      return start(transition(session, "starting", modelNote(config)), config, false);
+      transition(session, "starting", modelNote(config));
+      run?.onCreated(session);
+      return start(session, config, false);
     },
     async prompt(id, text) {
-      const session = get(id);
-      const runtime = live.get(id);
-      if (!runtime || !session.agentSessionId || session.status !== "idle") {
-        throw new ApiError(409, "Session is not ready for a prompt");
-      }
-      if (!text.trim()) throw new ApiError(400, "Prompt text is required");
-      const turn: Turn = { cancelled: false, approvals: new Map() };
-      runtime.turn = turn;
-      emit(id, { kind: "user_message", text: runtime.connection.redact(text) });
-      transition(session, "running");
-      void runTurn(id, session.agentSessionId, runtime, turn, text);
+      void beginPrompt(id, text);
+    },
+    async promptAndWait(id, text) {
+      return beginPrompt(id, text);
     },
     async cancel(id) {
       const session = get(id);

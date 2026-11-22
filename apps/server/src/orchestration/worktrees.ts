@@ -12,16 +12,22 @@ type Worktree = { path: string; branch?: string; detached: boolean };
 type ManagedWorktree = { id: string; path: string; branch: string | null };
 export type MergeResult = { status: "merged" } | { status: "conflict"; files: string[] };
 
-const busyRepositories = new Set<string>();
+const busyRepositories = new Map<string, Promise<void>>();
 
-async function mutate<T>(projectPath: string, action: (repo: Repository) => Promise<T>): Promise<T> {
+async function mutate<T>(projectPath: string, action: (repo: Repository) => Promise<T>, wait = false): Promise<T> {
   const repo = await openRepository(projectPath);
-  if (busyRepositories.has(repo.commonDir)) throw new WorktreeError(409, "Repository is busy");
-  busyRepositories.add(repo.commonDir);
+  let busy: Promise<void> | undefined;
+  while ((busy = busyRepositories.get(repo.commonDir))) {
+    if (!wait) throw new WorktreeError(409, "Repository is busy");
+    await busy;
+  }
+  const { promise, resolve } = Promise.withResolvers<void>();
+  busyRepositories.set(repo.commonDir, promise);
   try {
     return await action(repo);
   } finally {
     busyRepositories.delete(repo.commonDir);
+    resolve();
   }
 }
 
@@ -100,22 +106,22 @@ export async function findWorktreeProject(projectPaths: string[], id: string): P
   return project;
 }
 
-async function addWorktree(projectPath: string, id: string, snapshot: boolean): Promise<ManagedWorktree> {
+async function addWorktree(projectPath: string, id: string, snapshot: boolean, commit = "HEAD"): Promise<ManagedWorktree> {
   return mutate(projectPath, async repo => {
     const path = await managedPath(repo, id, true);
     if (await statIfPresent(path)) throw new WorktreeError(409, "Worktree path already exists");
     const branch = snapshot ? null : `ygg/${id}`;
-    await git(repo.root, "worktree", "add", ...(branch ? ["-b", branch] : ["--detach"]), "--", path, "HEAD");
+    await git(repo.root, "worktree", "add", ...(branch ? ["-b", branch] : ["--detach"]), "--", path, commit);
     return { id, path, branch };
-  });
+  }, true);
 }
 
 export function createWorktree(projectPath: string, id: string): Promise<ManagedWorktree> {
   return addWorktree(projectPath, id, false);
 }
 
-export function createSnapshotWorktree(projectPath: string, id: string): Promise<ManagedWorktree> {
-  return addWorktree(projectPath, id, true);
+export function createSnapshotWorktree(projectPath: string, id: string, commit?: string): Promise<ManagedWorktree> {
+  return addWorktree(projectPath, id, true, commit);
 }
 
 export function mergeWorktree(projectPath: string, id: string): Promise<MergeResult> {
@@ -156,10 +162,21 @@ export function mergeWorktree(projectPath: string, id: string): Promise<MergeRes
   });
 }
 
-export function discardWorktree(projectPath: string, id: string): Promise<void> {
+export function discardWorktree(projectPath: string, id: string, wait = false): Promise<void> {
   return mutate(projectPath, async repo => {
     const worktree = await requireManagedWorktree(repo, await listWorktrees(repo), id);
     await git(repo.root, "worktree", "remove", "--force", "--", worktree.path);
     if (worktree.branch) await git(repo.root, "branch", "-D", "--", worktree.branch);
-  });
+  }, wait);
+}
+
+export function discardSnapshotWorktree(projectPath: string, id: string): Promise<void> {
+  return mutate(projectPath, async repo => {
+    const worktree = await requireManagedWorktree(repo, await listWorktrees(repo), id).catch(error => {
+      if (!(error instanceof WorktreeError) || error.status !== 404) throw error;
+    });
+    if (!worktree) return;
+    if (worktree.branch) throw new WorktreeError(409, "Expected a snapshot worktree");
+    await git(repo.root, "worktree", "remove", "--force", "--", worktree.path);
+  }, true);
 }

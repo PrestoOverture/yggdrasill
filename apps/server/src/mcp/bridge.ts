@@ -13,7 +13,9 @@ async function bridge(url: URL) {
     server.setRequestHandler(ListToolsRequestSchema, ({ params }, { signal }) =>
       client.listTools(params, { signal }).catch(() => { throw new Error("Could not list Yggdrasill tools"); }));
     server.setRequestHandler(CallToolRequestSchema, ({ params }, { signal }) =>
-      client.callTool(params, CallToolResultSchema, { signal }).catch(() => {
+      client.callTool(params, CallToolResultSchema, {
+        signal, ...(params.name === "wait_worker" && { timeout: 2_147_483_647 }),
+      }).catch(() => {
         throw new Error("Could not call Yggdrasill tool");
       }));
     const transport = new StdioServerTransport();

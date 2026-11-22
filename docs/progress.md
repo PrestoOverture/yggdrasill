@@ -21,3 +21,12 @@
 | 2.3 Run engine | Codex `15670b22` | running |
 | 1.6 Integration + e2e | Codex `d866f456` | running |
 | 2.4 Orchestration UI | Gemini (`gemini/t24`) | running |
+| 1.6 Integration + e2e | Codex `d866f456` (130k) | evidence passed, falsified; merged `3d3e7ed` |
+| 2.4 Orchestration UI | Gemini (`gemini/t24`) | Claude merged main into branch, re-ran checks (86 tests); secret-omission mutation caught; merged `06e43eb` |
+| 2.3 Run engine | Codex `15670b22` (137k) | evidence passed, falsified; merge conflicted with 1.6 → sync rework `396a18db` |
+
+## Real Tests
+
+| Milestone | Result | Notes |
+|---|---|---|
+| M1 | PASS 2026-11-22 (approval not exercised live) | `bun run start` on :4401, scratch data dir, T3 browser tab. Added this repo via UI; Claude Code and Codex sessions side by side; both streamed (Claude wrote a file via its Write tool, Codex ran `rg` and answered); Codex `sleep 90` cancelled → "Turn ended: cancelled"; page reload replayed all history; Board: Run tests → 2 features passed (dashed green), Web workspace untested (its bound test was renamed by task 1.3 — the board caught the drift); L0 → L1 → L2 test detail works. Approvals not triggered live: Codex config `approval_policy = "never"`, Claude did not ask — approval path covered by the e2e test with the fake agent. Nits: tool call stays "in progress" after cancel; duration shows float noise (6.936999 ms); seeded samples are labelled `fact` though the sample↔test link is an agent inference. |

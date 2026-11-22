@@ -1,36 +1,40 @@
 import { randomUUID } from "node:crypto";
 import {
-  createPresetRequestSchema, updatePresetRequestSchema, validatedPresetSchema,
+  createPresetRequestSchema, createRunRequestSchema, updatePresetRequestSchema, validatedPresetSchema,
   type Preset,
 } from "@ygg/protocol";
 import {
   discardWorktree, findWorktreeProject, mergeWorktree, WorktreeError,
 } from "../orchestration/worktrees.js";
+import type { RunEngine } from "../orchestration/runs.js";
 import type { Store } from "../store/index.js";
+import { ApiError } from "./errors.js";
+
+function route(
+  method: string,
+  pathname: string,
+  handle: (request: Request, id: string) => Response | Promise<Response>,
+) {
+  return {
+    method, pattern: new URLPattern({ pathname }),
+    async handle(request: Request, params: Record<string, string | undefined>): Promise<Response> {
+      try {
+        const id = decodeURIComponent(params.id ?? "");
+        return await handle(request, id);
+      } catch (error) {
+        if (error instanceof URIError) return Response.json({ error: "Invalid ID" }, { status: 400 });
+        if (error instanceof WorktreeError || error instanceof ApiError) {
+          return Response.json({ error: error.message }, { status: error.status });
+        }
+        return Response.json({ error: "Request failed" }, { status: 500 });
+      }
+    },
+  };
+}
+
+const invalidBody = () => Response.json({ error: "Invalid request body" }, { status: 400 });
 
 export function orchestrationRoutes(store: Store) {
-  function route(
-    method: string,
-    pathname: string,
-    handle: (request: Request, id: string) => Response | Promise<Response>,
-  ) {
-    return {
-      method, pattern: new URLPattern({ pathname }),
-      async handle(request: Request, params: Record<string, string | undefined>): Promise<Response> {
-        try {
-          const id = decodeURIComponent(params.id ?? "");
-          return await handle(request, id);
-        } catch (error) {
-          if (error instanceof URIError) return Response.json({ error: "Invalid ID" }, { status: 400 });
-          if (error instanceof WorktreeError) {
-            return Response.json({ error: error.message }, { status: error.status });
-          }
-          return Response.json({ error: "Request failed" }, { status: 500 });
-        }
-      },
-    };
-  }
-
   function savePreset(input: Preset, status: number): Response {
     const preset = validatedPresetSchema.safeParse(input);
     if (!preset.success) return Response.json({ error: preset.error.issues[0].message }, { status: 400 });
@@ -38,9 +42,7 @@ export function orchestrationRoutes(store: Store) {
     return Response.json(preset.data, { status });
   }
 
-  const invalidBody = () => Response.json({ error: "Invalid request body" }, { status: 400 });
   const presetNotFound = () => Response.json({ error: "Preset not found" }, { status: 404 });
-  const engineUnavailable = () => Response.json({ error: "Run engine is not implemented" }, { status: 501 });
   const projectFor = (id: string) => findWorktreeProject(store.listProjects().map(project => project.path), id);
 
   return [
@@ -60,8 +62,6 @@ export function orchestrationRoutes(store: Store) {
     route("DELETE", "/api/presets/:id", (_, id) =>
       store.deletePreset(id) ? new Response(null, { status: 204 }) : presetNotFound()),
     route("GET", "/api/runs", () => Response.json(store.listRuns())),
-    route("POST", "/api/runs", engineUnavailable),
-    route("POST", "/api/runs/:id/cancel", engineUnavailable),
     route("POST", "/api/worktrees/:id/merge", async (_, id) => {
       const result = await mergeWorktree(await projectFor(id), id);
       return Response.json(result, { status: result.status === "conflict" ? 409 : 200 });
@@ -70,5 +70,16 @@ export function orchestrationRoutes(store: Store) {
       await discardWorktree(await projectFor(id), id);
       return new Response(null, { status: 204 });
     }),
+  ];
+}
+
+export function runRoutes(runs: RunEngine) {
+  return [
+    route("POST", "/api/runs", async request => {
+      const body = createRunRequestSchema.safeParse(await request.json().catch(() => undefined));
+      if (!body.success) return invalidBody();
+      return Response.json(runs.create(body.data), { status: 201 });
+    }),
+    route("POST", "/api/runs/:id/cancel", async (_, id) => Response.json(await runs.cancel(id))),
   ];
 }
