@@ -1,4 +1,6 @@
-export const draftBoardPrompt = `First read this repository thoroughly (source files, docs, test files, package/build configuration, and .yggdrasill/board.json if present to note the current rev, or 0 if missing) before writing anything.
+export const draftBoardPrompt = `If a board already exists (.yggdrasill/board.json), call get_board first and use its feature and sample IDs and rev in your board changes. If there is no board yet, start with expectedRev: 0.
+
+Read this repository thoroughly (source files, docs, test files, and package/build configuration) before writing anything.
 
 Draft a board of 5–12 features organized by user-visible behaviour: what users can do and what outcomes they see. Do not use modules, directories, or implementation components as features.
 

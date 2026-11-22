@@ -4,7 +4,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
 import type { AgentCapabilities, SessionInfo } from "@ygg/protocol";
 import type { Store } from "../store/index.js";
-import { registerBoardTools } from "./board-tools.js";
+import { registerBoardReadTool, registerBoardTools } from "./board-tools.js";
 
 type McpToolContext = { sessionId: string; projectId: string; projectPath: string };
 type ToolProvider = (server: McpServer, context: McpToolContext) => void;
@@ -50,6 +50,7 @@ export function createMcpService(options: {
       const server = new McpServer({ name: "yggdrasill", version: "1.0.0" });
       try {
         const context = { sessionId: session.id, projectId: project.id, projectPath: project.path };
+        registerBoardReadTool(server, context.projectPath);
         if (session.access !== "ro") {
           registerBoardTools(server, { ...context, onBoardWrite: rev => options.publishBoard?.(project.id, rev) });
         }
