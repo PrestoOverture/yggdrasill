@@ -8,8 +8,44 @@ import {
   type ConnectionStatus,
   type ReconnectState,
 } from "../state/reconnect.js";
+import type { WebSessionInfo } from "../state/orchestration.js";
 
 export type { ConnectionStatus };
+
+function preserveSessionExtras(raw: unknown, parsed: ServerMessage): ServerMessage {
+  if (typeof raw !== "object" || raw === null) return parsed;
+  const obj = raw as Record<string, unknown>;
+
+  if (parsed.type === "session" && typeof obj.session === "object" && obj.session !== null) {
+    const worktreeId = (obj.session as Record<string, unknown>).worktreeId;
+    if (typeof worktreeId === "string") {
+      const session: WebSessionInfo = { ...parsed.session, worktreeId };
+      return { ...parsed, session };
+    }
+    return parsed;
+  }
+
+  if (parsed.type === "snapshot" && Array.isArray(obj.sessions)) {
+    const rawSessions = obj.sessions;
+    const sessions = parsed.sessions.map((session, index): WebSessionInfo => {
+      const rawItem = rawSessions[index];
+      if (
+        typeof rawItem === "object" &&
+        rawItem !== null &&
+        typeof (rawItem as Record<string, unknown>).worktreeId === "string"
+      ) {
+        return {
+          ...session,
+          worktreeId: (rawItem as Record<string, unknown>).worktreeId as string,
+        };
+      }
+      return session;
+    });
+    return { ...parsed, sessions };
+  }
+
+  return parsed;
+}
 
 export function connectSocket(
   token: string,
@@ -42,7 +78,7 @@ export function connectSocket(
       const result = serverMessageSchema.safeParse(json);
       if (!result.success) return;
 
-      const message = result.data;
+      const message = preserveSessionExtras(json, result.data);
       onMessage(message);
       if (message.type === "snapshot") {
         reconnect = onSocketSnapshot(reconnect);

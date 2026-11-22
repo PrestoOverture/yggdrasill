@@ -2,23 +2,39 @@ import {
   apiErrorSchema,
   boardViewSchema,
   eventEnvelopeSchema,
+  presetSchema,
+  profileSchema,
   projectSchema,
+  publicProfileSchema,
+  runSchema,
   sessionInfoSchema,
   type BoardView,
+  type CreatePresetRequest,
+  type CreateProfileRequest,
   type CreateSessionRequest,
   type EventEnvelope,
   type MarkBoardSeenRequest,
+  type Preset,
   type Profile,
   type Project,
   type PublicProfile,
   type ResolveApprovalRequest,
-  type SessionInfo,
+  type Run,
+  type UpdateProfileRequest,
 } from "@ygg/protocol";
 import {
   normalizeAgentsResponse,
   normalizeProfilesResponse,
   type AgentCatalogEntry,
 } from "../state/catalog.js";
+import {
+  normalizePresetsResponse,
+  normalizeRunsResponse,
+  normalizeWorktreeResult,
+  type CreateRunPayload,
+  type WebSessionInfo,
+  type WorktreeActionResult,
+} from "../state/orchestration.js";
 
 export class ApiClientError extends Error {
   readonly status: number;
@@ -33,6 +49,7 @@ export class ApiClientError extends Error {
 export type ListResult<T> = {
   data: T[];
   notImplemented: boolean;
+  status?: number;
   error?: string;
 };
 
@@ -41,14 +58,43 @@ export type BoardFetchResult =
   | { status: "not_found"; message: string }
   | { status: "error"; message: string };
 
+function parseWebSessionInfo(raw: unknown): WebSessionInfo | null {
+  const parsed = sessionInfoSchema.safeParse(raw);
+  if (!parsed.success) return null;
+  if (
+    typeof raw === "object" &&
+    raw !== null &&
+    typeof (raw as Record<string, unknown>).worktreeId === "string"
+  ) {
+    return {
+      ...parsed.data,
+      worktreeId: (raw as Record<string, unknown>).worktreeId as string,
+    };
+  }
+  return parsed.data;
+}
+
+function parseProfileResponse(raw: unknown): Profile | PublicProfile {
+  const pub = publicProfileSchema.safeParse(raw);
+  if (pub.success) return pub.data;
+  return profileSchema.parse(raw);
+}
+
 async function readErrorMessage(response: Response): Promise<string> {
-  const fallback = response.status === 404
-    ? "Endpoint not available on server yet (404)"
-    : `Request failed (${response.status})`;
+  const fallback = response.status === 501
+    ? "Run engine not available yet (501)"
+    : response.status === 404
+      ? "Endpoint not available on server yet (404)"
+      : `Request failed (${response.status})`;
   try {
     const json: unknown = await response.json();
     const parsed = apiErrorSchema.safeParse(json);
-    if (parsed.success) return parsed.data.error;
+    if (parsed.success) {
+      if (response.status === 501) {
+        return `Engine not available yet (${parsed.data.error})`;
+      }
+      return parsed.data.error;
+    }
   } catch {
     // Response was not JSON.
   }
@@ -81,18 +127,19 @@ export function createApiClient(token: string) {
   ): Promise<ListResult<T>> {
     try {
       const response = await request(path);
-      if (response.status === 404) {
-        return { data: [], notImplemented: true };
+      if (response.status === 404 || response.status === 501) {
+        return { data: [], notImplemented: true, status: response.status };
       }
       if (!response.ok) {
         return {
           data: [],
           notImplemented: false,
+          status: response.status,
           error: await readErrorMessage(response),
         };
       }
       const raw: unknown = await response.json();
-      return { data: parse(raw), notImplemented: false };
+      return { data: parse(raw), notImplemented: false, status: response.status };
     } catch (error) {
       return {
         data: [],
@@ -129,7 +176,122 @@ export function createApiClient(token: string) {
       return requestList("/api/profiles", normalizeProfilesResponse);
     },
 
-    listSessions(projectId?: string): Promise<ListResult<SessionInfo>> {
+    async createProfile(payload: CreateProfileRequest): Promise<Profile | PublicProfile> {
+      const raw = await requestJson("/api/profiles", {
+        method: "POST",
+        body: JSON.stringify(payload),
+      });
+      return parseProfileResponse(raw);
+    },
+
+    async updateProfile(id: string, payload: UpdateProfileRequest): Promise<Profile | PublicProfile> {
+      const raw = await requestJson(`/api/profiles/${encodeURIComponent(id)}`, {
+        method: "PATCH",
+        body: JSON.stringify(payload),
+      });
+      return parseProfileResponse(raw);
+    },
+
+    async deleteProfile(id: string): Promise<void> {
+      await requestJson(`/api/profiles/${encodeURIComponent(id)}`, {
+        method: "DELETE",
+      });
+    },
+
+    listPresets(): Promise<ListResult<Preset>> {
+      return requestList("/api/presets", normalizePresetsResponse);
+    },
+
+    async createPreset(payload: CreatePresetRequest): Promise<Preset> {
+      const raw = await requestJson("/api/presets", {
+        method: "POST",
+        body: JSON.stringify(payload),
+      });
+      return presetSchema.parse(raw);
+    },
+
+    async updatePreset(id: string, payload: Partial<CreatePresetRequest>): Promise<Preset> {
+      const raw = await requestJson(`/api/presets/${encodeURIComponent(id)}`, {
+        method: "PATCH",
+        body: JSON.stringify(payload),
+      });
+      return presetSchema.parse(raw);
+    },
+
+    async deletePreset(id: string): Promise<void> {
+      await requestJson(`/api/presets/${encodeURIComponent(id)}`, {
+        method: "DELETE",
+      });
+    },
+
+    listRuns(projectId?: string): Promise<ListResult<Run>> {
+      const query = projectId ? `?projectId=${encodeURIComponent(projectId)}` : "";
+      return requestList(`/api/runs${query}`, normalizeRunsResponse);
+    },
+
+    async createRun(payload: CreateRunPayload): Promise<Run> {
+      const raw = await requestJson("/api/runs", {
+        method: "POST",
+        body: JSON.stringify(payload),
+      });
+      return runSchema.parse(raw);
+    },
+
+    async cancelRun(runId: string): Promise<Run | undefined> {
+      const raw = await requestJson(`/api/runs/${encodeURIComponent(runId)}/cancel`, {
+        method: "POST",
+      });
+      const parsed = runSchema.safeParse(raw);
+      return parsed.success ? parsed.data : undefined;
+    },
+
+    async mergeWorktree(worktreeId: string): Promise<WorktreeActionResult> {
+      try {
+        const response = await request(
+          `/api/worktrees/${encodeURIComponent(worktreeId)}/merge`,
+          { method: "POST" },
+        );
+        const text = await response.text();
+        let raw: unknown = undefined;
+        try {
+          raw = text ? JSON.parse(text) : undefined;
+        } catch {
+          raw = undefined;
+        }
+        return normalizeWorktreeResult(raw, response.status, "merge");
+      } catch (error) {
+        return {
+          ok: false,
+          conflicts: [],
+          message: error instanceof Error ? error.message : "Network error",
+        };
+      }
+    },
+
+    async discardWorktree(worktreeId: string): Promise<WorktreeActionResult> {
+      try {
+        const response = await request(
+          `/api/worktrees/${encodeURIComponent(worktreeId)}/discard`,
+          { method: "POST" },
+        );
+        const text = await response.text();
+        let raw: unknown = undefined;
+        try {
+          raw = text ? JSON.parse(text) : undefined;
+        } catch {
+          raw = undefined;
+        }
+        return normalizeWorktreeResult(raw, response.status, "discard");
+      } catch (error) {
+        return {
+          ok: false,
+          conflicts: [],
+          message: error instanceof Error ? error.message : "Network error",
+        };
+      }
+    },
+
+    listSessions(projectId?: string): Promise<ListResult<WebSessionInfo>> {
       const query = projectId ? `?projectId=${encodeURIComponent(projectId)}` : "";
       return requestList(`/api/sessions${query}`, raw => {
         const list = Array.isArray(raw)
@@ -138,17 +300,19 @@ export function createApiClient(token: string) {
             ? (raw as { sessions: unknown[] }).sessions
             : [];
         return list.flatMap(item => {
-          const parsed = sessionInfoSchema.safeParse(item);
-          return parsed.success ? [parsed.data] : [];
+          const parsed = parseWebSessionInfo(item);
+          return parsed ? [parsed] : [];
         });
       });
     },
 
-    async createSession(payload: CreateSessionRequest): Promise<SessionInfo> {
+    async createSession(payload: CreateSessionRequest): Promise<WebSessionInfo> {
       const raw = await requestJson("/api/sessions", {
         method: "POST",
         body: JSON.stringify(payload),
       });
+      const parsed = parseWebSessionInfo(raw);
+      if (parsed) return parsed;
       return sessionInfoSchema.parse(raw);
     },
 
@@ -172,12 +336,11 @@ export function createApiClient(token: string) {
       });
     },
 
-    async resumeSession(sessionId: string): Promise<SessionInfo | undefined> {
+    async resumeSession(sessionId: string): Promise<WebSessionInfo | undefined> {
       const raw = await requestJson(`/api/sessions/${encodeURIComponent(sessionId)}/resume`, {
         method: "POST",
       });
-      const parsed = sessionInfoSchema.safeParse(raw);
-      return parsed.success ? parsed.data : undefined;
+      return parseWebSessionInfo(raw) ?? undefined;
     },
 
     async closeSession(sessionId: string): Promise<void> {
