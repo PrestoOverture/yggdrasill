@@ -12,6 +12,7 @@ export const profileSchema = z.object({
   name: z.string(),
   agentId: z.string(),
   model: z.string().optional(),
+  defaultMode: z.string().optional(),
   env: z.array(profileEnvSchema),
 });
 

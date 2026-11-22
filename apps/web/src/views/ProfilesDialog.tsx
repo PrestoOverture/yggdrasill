@@ -399,6 +399,19 @@ export function ProfilesDialog({
             </div>
 
             <div className="field">
+              <label htmlFor="profile-default-mode">Default permission mode (optional)</label>
+              <input
+                id="profile-default-mode"
+                type="text"
+                className="input"
+                value={draft.defaultMode}
+                disabled={isReadOnly}
+                onChange={event => setDraft(prev => ({ ...prev, defaultMode: event.target.value }))}
+                placeholder="Agent mode ID"
+              />
+            </div>
+
+            <div className="field">
               <div className="field-header">
                 <span>Environment variables</span>
                 {!isReadOnly && (

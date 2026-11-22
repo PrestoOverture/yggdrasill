@@ -13,6 +13,7 @@ export const createSessionRequestSchema = sessionInfoSchema.pick({
   projectId: true, profileId: true, title: true, cwd: true,
 }).partial({ title: true, cwd: true });
 export const promptRequestSchema = z.object({ text: z.string() });
+export const setSessionModeRequestSchema = z.object({ modeId: z.string().min(1) });
 export const resolveApprovalRequestSchema = z.object({
   requestId: z.string(),
   optionId: z.string().nullable(),

@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
-  apiErrorSchema, eventEnvelopeSchema, publicProfileSchema, sessionInfoSchema,
+  apiErrorSchema, eventEnvelopeSchema, publicProfileSchema, serverMessageSchema, sessionInfoSchema,
   type AgentDef, type AgentEvent, type ServerMessage, type SessionInfo,
 } from "@ygg/protocol";
 import { loadAgentRegistry } from "../src/agents/registry.js";
@@ -71,6 +71,106 @@ async function harness(extraAgents: AgentDef[] = []) {
     },
   };
 }
+
+test.each([
+  ["--modes", "session/set_mode"],
+  ["--config-modes", "session/set_config_option"],
+])("session modes advertised via %s persist and broadcast through start, switch, update, and load", async (flag, method) => {
+  const h = await harness([{ ...fakeAgent, id: "with-modes", args: [fixture, flag] }]);
+  const modeRequestFile = join(h.dir, "mode-request.json");
+  const modes = [
+    { id: "default", name: "Default" },
+    { id: "plan", name: "Plan", description: "Plan before making edits" },
+    { id: "acceptEdits", name: "Accept edits" },
+    { id: "bypassPermissions", name: "Bypass permissions" },
+  ];
+  try {
+    const response = await h.api("POST", "/profiles", {
+      agentId: "with-modes", name: "Fake with modes",
+      env: [{ key: "FAKE_MODE_REQUEST_FILE", value: modeRequestFile, secret: false }],
+    });
+    expect(response.status).toBe(201);
+    const profile = publicProfileSchema.parse(await response.json());
+    const frames: SessionInfo[] = [];
+    h.hub.websocket.message({
+      send(frame) {
+        const message = serverMessageSchema.parse(JSON.parse(frame));
+        if (message.type === "session") frames.push(message.session);
+      },
+      close() { throw new Error("Unexpected WebSocket close"); },
+    }, JSON.stringify({ type: "hello" }));
+
+    const session = await h.createSession(profile.id);
+    const modePath = `/sessions/${session.id}/mode`;
+    expect(session.mode).toEqual({ currentId: "default", available: modes });
+    expect(frames.at(-1)?.mode).toEqual(session.mode);
+    expect(await Bun.file(modeRequestFile).exists()).toBe(false);
+
+    expect((await h.api("POST", modePath, { modeId: "invalid" })).status).toBe(400);
+    expect(await Bun.file(modeRequestFile).exists()).toBe(false);
+    expect((await h.api("POST", modePath, { modeId: "plan" })).status).toBe(204);
+    expect(await Bun.file(modeRequestFile).json()).toEqual({ method, sessionId: session.agentSessionId, modeId: "plan" });
+    expect(h.store.getSession(session.id)?.mode).toEqual({ currentId: "plan", available: modes });
+    expect(frames.at(-1)?.mode?.currentId).toBe("plan");
+
+    const beforeUpdate = frames.length;
+    await h.sessions.promptAndWait(session.id, "agent changes mode");
+    expect(h.store.getSession(session.id)?.mode).toEqual({ currentId: "default", available: modes });
+    expect(frames.slice(beforeUpdate).map(({ status, mode }) => [status, mode?.currentId])).toEqual([
+      ["running", "plan"], ["running", "default"], ["idle", "default"],
+    ]);
+
+    await h.sessions.promptAndWait(session.id, "exit");
+    const resumed = await h.api("POST", `/sessions/${session.id}/resume`);
+    expect(resumed.status).toBe(200);
+    expect(sessionInfoSchema.parse(await resumed.json()).mode).toEqual({ currentId: "acceptEdits", available: modes });
+    expect(frames.at(-1)?.mode?.currentId).toBe("acceptEdits");
+  } finally {
+    await h.close();
+  }
+});
+
+test("a profile's mode is applied at session start and an unavailable mode is reported", async () => {
+  const h = await harness([{ ...fakeAgent, id: "with-modes", args: [fixture, "--modes"] }]);
+  try {
+    const modeRequestFile = join(h.dir, "default-mode-request.json");
+    const created = await h.api("POST", "/profiles", {
+      agentId: "with-modes", name: "Start in plan", defaultMode: "plan",
+      env: [{ key: "FAKE_MODE_REQUEST_FILE", value: modeRequestFile, secret: false }],
+    });
+    expect(created.status).toBe(201);
+    const profile = publicProfileSchema.parse(await created.json());
+    expect(profile.defaultMode).toBe("plan");
+    const session = await h.createSession(profile.id);
+    expect(session.mode?.currentId).toBe("plan");
+    expect(await Bun.file(modeRequestFile).json()).toEqual({
+      method: "session/set_mode", sessionId: session.agentSessionId, modeId: "plan",
+    });
+
+    await rm(modeRequestFile);
+    await h.sessions.promptAndWait(session.id, "exit");
+    const resumed = await h.sessions.resume(session.id);
+    expect(resumed.mode?.currentId).toBe("acceptEdits");
+    expect(await Bun.file(modeRequestFile).exists()).toBe(false);
+
+    const patched = await h.api("PATCH", `/profiles/${profile.id}`, { defaultMode: "missing" });
+    expect(publicProfileSchema.parse(await patched.json()).defaultMode).toBe("missing");
+    const unsupported = await h.createSession(profile.id);
+    expect(unsupported.mode?.currentId).toBe("default");
+    expect(await h.waitForEvent(unsupported.id, "status")).toEqual({
+      kind: "status", status: "idle", detail: "Profile default mode is unavailable",
+    });
+    expect(await Bun.file(modeRequestFile).exists()).toBe(false);
+
+    const cleared = await h.api("PATCH", `/profiles/${profile.id}`, { defaultMode: "" });
+    expect(publicProfileSchema.parse(await cleared.json()).defaultMode).toBeUndefined();
+    const modeless = await h.createSession();
+    expect(modeless.mode).toBeUndefined();
+    expect((await h.api("POST", `/sessions/${modeless.id}/mode`, { modeId: "plan" })).status).toBe(409);
+  } finally {
+    await h.close();
+  }
+});
 
 test("Claude launch env resolves an executable on PATH and omits the default without one", async () => {
   const dir = await mkdtemp(join(tmpdir(), "ygg-claude-path-"));
@@ -338,6 +438,67 @@ test.each([
     } finally {
       await sessions.close(original.id);
     }
+  } finally {
+    await h.close();
+  }
+});
+
+test("prompt auto-resume applies the profile default before running a fresh ACP session", async () => {
+  const h = await harness([{ ...fakeAgent, id: "fresh-modes", args: [fixture, "--no-load", "--modes"] }]);
+  try {
+    const modeRequestFile = join(h.dir, "auto-resume-mode.json");
+    const profile = await h.api("POST", "/profiles", {
+      agentId: "fresh-modes", name: "Fresh modes",
+      env: [{ key: "FAKE_MODE_REQUEST_FILE", value: modeRequestFile, secret: false }],
+    });
+    expect(profile.status).toBe(201);
+    const { id: profileId } = publicProfileSchema.parse(await profile.json());
+    const original = await h.createSession(profileId);
+    expect(original.mode?.currentId).toBe("default");
+    expect((await h.api("PATCH", `/profiles/${profileId}`, { defaultMode: "plan" })).status).toBe(200);
+    await h.sessions.close(original.id);
+    h.store.saveSession(original);
+
+    const registry = loadAgentRegistry(h.dir);
+    const profiles = createProfiles(h.store, registry, h.dir);
+    const hub = createWebSocketHub(h.store);
+    const sessions = createSessionManager({ store: h.store, registry, profiles, hub });
+    const api = createApi(h.store, { registry, profiles, sessions });
+    const runningModes: (string | undefined)[] = [];
+    hub.websocket.message({
+      send(frame) {
+        const message = serverMessageSchema.parse(JSON.parse(frame));
+        if (message.type === "session" && message.session.status === "running") {
+          runningModes.push(message.session.mode?.currentId);
+        }
+      },
+      close() {},
+    }, JSON.stringify({ type: "hello" }));
+    try {
+      expect((await api("POST", `/sessions/${original.id}/prompt`, { text: "resume" })).status).toBe(202);
+      expect(await h.waitForEvent(original.id, "turn_end")).toEqual({ kind: "turn_end", stopReason: "end_turn" });
+      expect(runningModes).toEqual(["plan"]);
+      expect(await Bun.file(modeRequestFile).json()).toEqual({
+        method: "session/set_mode", sessionId: original.agentSessionId, modeId: "plan",
+      });
+    } finally {
+      await sessions.close(original.id);
+    }
+  } finally {
+    await h.close();
+  }
+});
+
+test("POST /api/sessions/:id/mode reports validation issues for a malformed modeId", async () => {
+  const h = await harness();
+  try {
+    const session = await h.createSession();
+    const response = await h.api("POST", `/sessions/${session.id}/mode`, { modeId: false });
+    expect(response.status).toBe(400);
+    expect(await response.json()).toEqual({
+      error: "Invalid request body",
+      issues: [{ path: "modeId", message: expect.stringContaining("string") }],
+    });
   } finally {
     await h.close();
   }

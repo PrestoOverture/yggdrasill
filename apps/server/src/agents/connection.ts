@@ -1,4 +1,4 @@
-import type { AgentCapabilities, AgentEvent, PermissionRequest } from "@ygg/protocol";
+import type { AgentCapabilities, AgentEvent, PermissionRequest, SessionMode } from "@ygg/protocol";
 
 export interface AgentConnection<McpServerSpec> {
   capabilities: AgentCapabilities;
@@ -6,6 +6,9 @@ export interface AgentConnection<McpServerSpec> {
     agentSessionId: string;
   }>;
   loadSession?(agentSessionId: string, cwd: string, mcpServers?: McpServerSpec[]): Promise<void>;
+  readonly mode: SessionMode | undefined;
+  setMode(agentSessionId: string, modeId: string): Promise<void>;
+  onModeChange(callback: (mode: SessionMode | undefined) => void): void;
   prompt(agentSessionId: string, text: string): Promise<{ stopReason: string }>;
   cancel(agentSessionId: string): Promise<void>;
   onEvent(callback: (agentSessionId: string, event: AgentEvent) => void): void;

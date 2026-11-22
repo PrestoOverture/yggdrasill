@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
-import type { PlanEntry, SessionViewModel, TimelineItem } from "../state/viewModels.js";
+import { getSessionModeControl, type PlanEntry, type SessionViewModel, type TimelineItem } from "../state/viewModels.js";
 
 type SessionPaneProps = {
   vm: SessionViewModel;
@@ -7,6 +7,7 @@ type SessionPaneProps = {
   prefill?: { text: string; nonce: number } | null;
   onFocus?: (sessionId: string) => void;
   onPrompt: (sessionId: string, text: string) => Promise<void>;
+  onSetMode: (sessionId: string, modeId: string) => Promise<void>;
   onCancel: (sessionId: string) => Promise<void>;
   onResume: (sessionId: string) => Promise<void>;
   onClose: (sessionId: string) => Promise<void>;
@@ -153,6 +154,7 @@ export function SessionPane({
   prefill = null,
   onFocus,
   onPrompt,
+  onSetMode,
   onCancel,
   onResume,
   onClose,
@@ -160,7 +162,7 @@ export function SessionPane({
 }: SessionPaneProps) {
   const [draft, setDraft] = useState("");
   const [sending, setSending] = useState(false);
-  const [busyAction, setBusyAction] = useState<"cancel" | "resume" | "close" | null>(null);
+  const [busyAction, setBusyAction] = useState<"cancel" | "resume" | "close" | "mode" | null>(null);
   const [busyApprovalId, setBusyApprovalId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -200,7 +202,7 @@ export function SessionPane({
 
   async function submitPrompt() {
     const text = draft.trim();
-    if (!text || sending || !vm.canPrompt) return;
+    if (!text || sending || !vm.canPrompt || busyAction === "mode") return;
     setSending(true);
     setError(null);
     try {
@@ -220,13 +222,13 @@ export function SessionPane({
     }
   }
 
-  async function runAction(kind: "cancel" | "resume" | "close", fn: () => Promise<void>) {
+  async function runAction(kind: NonNullable<typeof busyAction>, fn: () => Promise<void>) {
     setBusyAction(kind);
     setError(null);
     try {
       await fn();
     } catch (err) {
-      setError(err instanceof Error ? err.message : `Failed to ${kind} session`);
+      setError(err instanceof Error ? err.message : kind === "mode" ? "Failed to change mode" : `Failed to ${kind} session`);
     } finally {
       setBusyAction(null);
     }
@@ -245,6 +247,7 @@ export function SessionPane({
   }
 
   const completedPlanCount = vm.plan.filter(entry => entry.status === "completed").length;
+  const mode = getSessionModeControl(vm.session);
 
   const placeholder = vm.status === "closed"
     ? "Session is closed"
@@ -277,6 +280,24 @@ export function SessionPane({
         </div>
 
         <div className="pane-controls">
+          <select
+            className="input pane-mode"
+            aria-label="Permission mode"
+            title={mode.currentLabel}
+            value={mode.currentId}
+            disabled={mode.disabled || busyAction !== null}
+            onChange={event => {
+              const modeId = event.target.value;
+              void runAction("mode", () => onSetMode(vm.session.id, modeId));
+            }}
+          >
+            {!mode.options.some(option => option.id === mode.currentId) && (
+              <option value={mode.currentId} disabled>{mode.currentLabel}</option>
+            )}
+            {mode.options.map(option => (
+              <option key={option.id} value={option.id} title={option.description}>{option.name}</option>
+            ))}
+          </select>
           <span
             className="status-badge"
             data-status={vm.status}
@@ -410,7 +431,7 @@ export function SessionPane({
                 <button
                   type="button"
                   className="btn btn-sm btn-primary"
-                  disabled={!vm.canPrompt || sending || !draft.trim()}
+                  disabled={!vm.canPrompt || sending || busyAction === "mode" || !draft.trim()}
                   onClick={() => void submitPrompt()}
                 >
                   {sending ? "Sending…" : "Send"}

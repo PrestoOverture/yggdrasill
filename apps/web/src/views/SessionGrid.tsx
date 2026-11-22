@@ -13,6 +13,7 @@ type SessionGridProps = {
   onOpenAddProject: () => void;
   onOpenNewSession: () => void;
   onPrompt: (sessionId: string, text: string) => Promise<void>;
+  onSetMode: (sessionId: string, modeId: string) => Promise<void>;
   onCancel: (sessionId: string) => Promise<void>;
   onResume: (sessionId: string) => Promise<void>;
   onClose: (sessionId: string) => Promise<void>;
@@ -29,6 +30,7 @@ export function SessionGrid({
   onOpenAddProject,
   onOpenNewSession,
   onPrompt,
+  onSetMode,
   onCancel,
   onResume,
   onClose,
@@ -74,6 +76,7 @@ export function SessionGrid({
           }
           onFocus={onFocusSession}
           onPrompt={onPrompt}
+          onSetMode={onSetMode}
           onCancel={onCancel}
           onResume={onResume}
           onClose={onClose}

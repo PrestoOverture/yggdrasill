@@ -96,6 +96,9 @@ interface AgentConnection {
   capabilities: AgentCapabilities;
   newSession(opts: { cwd: string; mcpServers: McpServerSpec[] }): Promise<{ agentSessionId: string }>;
   loadSession?(agentSessionId: string, cwd: string, mcpServers?: McpServerSpec[]): Promise<void>;
+  readonly mode: SessionInfo['mode'];
+  setMode(agentSessionId: string, modeId: string): Promise<void>;
+  onModeChange(cb: (mode: SessionInfo['mode']) => void): void;
   prompt(agentSessionId: string, text: string): Promise<{ stopReason: string }>;
   cancel(agentSessionId: string): Promise<void>;
   onEvent(cb: (agentSessionId: string, e: AgentEvent) => void): void;
@@ -109,23 +112,28 @@ The ACP adapter spawns the process with the profile's env merged over `process.e
 ## Profiles (`apps/server/src/profiles`)
 
 ```ts
-type Profile = { id: string; name: string; agentId: string; model?: string;
+type Profile = { id: string; name: string; agentId: string; model?: string; defaultMode?: string;
                  env: { key: string; value?: string; secret: boolean; hasValue?: boolean }[] };
 ```
 
 Example: `{ name: "Claude Code · DeepSeek", agentId: "claude", env: [{key:"ANTHROPIC_BASE_URL", value:"https://api.deepseek.com/anthropic"}, {key:"ANTHROPIC_AUTH_TOKEN", secret:true}], model: "deepseek-chat" }`. `model` is passed as the agent-specific env/arg the registry entry declares (`modelEnv` / `modelArg`), else ignored with a note. Each available agent has a read-only default profile with ID `default:<agentId>`, name "<Agent> · default", and an empty env.
+
+`defaultMode` is an optional ACP mode ID. The server applies it when creating a fresh agent session, before accepting prompts, and records a status note if the mode is unavailable or the agent rejects it. Loading an existing ACP session preserves the mode reported by the agent. Set `defaultMode` to an empty string in a profile PATCH to clear it.
 
 ## Sessions (`apps/server/src/sessions`)
 
 ```ts
 type SessionInfo = { id: string; projectId: string; profileId: string; agentId: string; title: string; cwd: string;
                      status: SessionStatus; createdAt: string; runId?: string; role?: string;
-                     worktreeId?: string; access?: 'ro' | 'rw'; agentSessionId?: string };
+                     worktreeId?: string; access?: 'ro' | 'rw'; agentSessionId?: string;
+                     mode?: { currentId: string; available: { id: string; name: string; description?: string }[] } };
 ```
 
 SessionManager: `create`, `prompt`, `cancel`, `resolveApproval`, `close`, `list`. Every event is appended to the store **before** fan-out. One agent process per session in the MVP. On server start, sessions left `running/awaiting_approval/starting` become `interrupted`; `resume` re-spawns and calls `loadSession` when the capability exists, else starts a new agent session and records a `status` event with `detail: "context not restored"`. Pending approvals are listed in an inbox derived from unresolved `approval_request` events.
 
 An `idle` session without a live agent uses the same resume path when prompted. The server starts the turn after the agent is ready and returns 409 for concurrent prompts during startup.
+
+`SessionInfo.mode` reflects the agent's mode state from `session/new` or `session/load`, preferring a `configOptions` select with ID `mode` when present. Successful mode requests and agent `current_mode_update` or `config_option_update` notifications update persisted session info and broadcast the session over WebSocket. Yggdrasill requests a mode change only for a user's selection or a configured profile default.
 
 ## Projects
 
@@ -146,6 +154,7 @@ HTTP 400 responses with `error: "Invalid request body"` include an `issues` arra
 | POST | /api/sessions | create `{projectId, profileId, title?, cwd?}` |
 | POST | /api/sessions/:id/prompt | `{text}`, returns 202 when accepted and streams completion over WS |
 | POST | /api/sessions/:id/cancel | |
+| POST | /api/sessions/:id/mode | `{modeId}` uses ACP `session/set_mode` or `session/set_config_option`. Returns 204 on success, 400 for an unknown mode, or 409 when no modes are available or the session cannot accept the change. |
 | POST | /api/sessions/:id/approval | `{requestId, optionId}` |
 | POST | /api/sessions/:id/resume | |
 | DELETE | /api/sessions/:id | close |
@@ -238,6 +247,7 @@ API additions (M2) include `GET/POST /api/presets`, `PATCH/DELETE /api/presets/:
 
 - Top bar: project picker, **Chat ⇄ Board** toggle (per project, remembered locally), approvals inbox badge.
 - Chat mode: grid of session panes (1–4 columns, user-resizable count), each with status badge, streaming messages, collapsible tool calls, plan checklist, inline approval buttons, cancel, prompt box. "New session" dialog: profile picker (unavailable agents disabled with reason).
+- Session panes show the current permission mode and let users choose from the agent's available modes. Editable profiles accept an optional default mode ID.
 - Board mode: L0 = grid of cards at `slot` (stable; empty slots visible), colour = status, badges for changed-since-seen / active; header counts and "mark as read". L1 = selected card panel (behaviours, samples with layer styling, recent commits for its paths). L2 = selected sample (test file + name, input/output, status, message, run commit, "ask an agent about this" → opens chat with `@feature @sample` prefilled).
 - Layer styling: fact = solid border, inference = dotted, hypothesis = dashed, verdict = highlighted.
 - All folding of events into views lives in `src/state` as pure functions with unit tests.

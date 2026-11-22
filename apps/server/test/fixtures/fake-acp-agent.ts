@@ -1,5 +1,5 @@
 import {
-  AgentApp, ndJsonStream, PROTOCOL_VERSION, RequestError, type McpServer, type SessionUpdate,
+  AgentApp, ndJsonStream, PROTOCOL_VERSION, RequestError, type McpServer, type SessionConfigOption, type SessionUpdate,
 } from "@agentclientprotocol/sdk";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
@@ -15,6 +15,40 @@ if (agentArgs.includes("--fail-on-start")) {
   process.exit(1);
 }
 const runRole = agentArgs.find(arg => arg.startsWith("--run-role="))?.split("=")[1];
+const configModes = agentArgs.includes("--config-modes");
+const dedicatedModes = agentArgs.includes("--modes");
+const availableModes = [
+  { id: "default", name: "Default" },
+  { id: "plan", name: "Plan", description: "Plan before making edits" },
+  { id: "acceptEdits", name: "Accept edits" },
+  { id: "bypassPermissions", name: "Bypass permissions" },
+];
+let currentModeId = "default";
+
+function configOptions(): SessionConfigOption[] {
+  return [{
+    id: "mode", name: "Permission mode", type: "select", currentValue: currentModeId,
+    options: [{
+      group: "permissions", name: "Permissions",
+      options: availableModes.map(({ id, ...mode }) => ({ ...mode, value: id })),
+    }],
+  }];
+}
+
+function modeState() {
+  if (configModes) return { configOptions: configOptions() };
+  if (dedicatedModes) return { modes: { currentModeId, availableModes } };
+  return {};
+}
+
+async function setMode(method: string, id: string, modeId: string) {
+  if (id !== sessionId || !availableModes.some(mode => mode.id === modeId)) throw new Error("Unexpected mode");
+  currentModeId = modeId;
+  if (process.env.FAKE_MODE_REQUEST_FILE) {
+    await writeFile(process.env.FAKE_MODE_REQUEST_FILE, JSON.stringify({ method, sessionId: id, modeId }));
+  }
+}
+
 let loaded = false;
 let mcpServer: McpServer | undefined;
 let finishCancellation: (() => void) | undefined;
@@ -43,7 +77,7 @@ const connection = new AgentApp()
     if (process.env.FAKE_MCP_CONFIG_FILE) {
       await writeFile(process.env.FAKE_MCP_CONFIG_FILE, JSON.stringify(params.mcpServers), { mode: 0o600 });
     }
-    return { sessionId };
+    return { sessionId, ...modeState() };
   })
   .onRequest("session/load", async ({ params, client }) => {
     if (params.sessionId !== sessionId || agentArgs.includes("--no-load")) {
@@ -53,7 +87,20 @@ const connection = new AgentApp()
     await client.notify("session/update", {
       sessionId, update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Replay from agent" } },
     });
+    currentModeId = "acceptEdits";
+    return modeState();
+  })
+  .onRequest("session/set_mode", async ({ params }) => {
+    if (!dedicatedModes) throw new Error("Unexpected session/set_mode");
+    await setMode("session/set_mode", params.sessionId, params.modeId);
     return {};
+  })
+  .onRequest("session/set_config_option", async ({ params }) => {
+    if (!configModes || params.configId !== "mode" || typeof params.value !== "string") {
+      throw new Error("Unexpected session/set_config_option");
+    }
+    await setMode("session/set_config_option", params.sessionId, params.value);
+    return { configOptions: configOptions() };
   })
   .onRequest("session/prompt", async ({ params, client }) => {
     if (params.sessionId !== sessionId) throw new Error("Unexpected session ID");
@@ -194,6 +241,12 @@ const connection = new AgentApp()
         throw new RequestError(-32000, `${"x".repeat(470)}${process.env.FAKE_AGENT_TOKEN ?? "secret"}${"y".repeat(100)}`);
       case "resume":
         await message(loaded ? "restored" : "fresh session");
+        break;
+      case "agent changes mode":
+        currentModeId = "default";
+        await update(configModes
+          ? { sessionUpdate: "config_option_update", configOptions: configOptions() }
+          : { sessionUpdate: "current_mode_update", currentModeId });
         break;
       default:
         await message("Hello ");
