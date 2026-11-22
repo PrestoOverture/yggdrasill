@@ -4,7 +4,7 @@ import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { behaviourSchema, layerSchema, sampleSchema, testIdentitySchema, type Board, type Feature } from "@ygg/protocol";
 import { z } from "zod";
 import { bodyHash } from "../board/body-hash.js";
-import { boardPath, isMissing, validatePathspec } from "../board/files.js";
+import { boardDir, boardPath, isMissing, validatePathspec } from "../board/files.js";
 import { BoardError } from "../board/git.js";
 import { nextFeatureSlot, updateBoard } from "../board/write.js";
 
@@ -23,6 +23,10 @@ const junitPath = z.string()
   .min(1, "JUnit path must not be empty")
   .refine(value => value.trim().length > 0 && !/[\r\n\0]/.test(value), "Invalid JUnit path")
   .optional();
+const testCwd = z.string()
+  .min(1, "Test working directory must not be empty")
+  .refine(value => value.trim().length > 0 && !/[\r\n\0]/.test(value), "Invalid test working directory")
+  .optional();
 
 const upsertFeatureFields = {
   featureId: id,
@@ -37,7 +41,7 @@ const bindSampleFields = {
   sampleId: id,
   test: testIdentitySchema.extend({ file: id, name: id }).strict(),
 };
-const setTestCommandFields = { testCommand, junitPath };
+const setTestCommandFields = { testCommand, testCwd, junitPath };
 
 const boardChangeSchema = z.discriminatedUnion("op", [
   z.strictObject({ op: z.literal("upsert_feature"), ...upsertFeatureFields }),
@@ -129,8 +133,11 @@ async function setTestCommand(
   board: Board,
   args: Omit<Extract<BoardChange, { op: "set_test_command" }>, "op">,
 ): Promise<void> {
+  if (args.testCwd !== undefined) await boardDir(projectPath, args.testCwd);
   if (args.junitPath !== undefined) await boardPath(projectPath, args.junitPath);
   board.testCommand = args.testCommand;
+  if (args.testCwd !== undefined) board.testCwd = args.testCwd;
+  else delete board.testCwd;
   if (args.junitPath !== undefined) board.junitPath = args.junitPath;
   else delete board.junitPath;
 }
@@ -201,7 +208,7 @@ export function registerBoardTools(
   }, args => write(args, features => { requireFeature(features.find(feature => feature.id === args.featureId)); }));
 
   server.registerTool("set_test_command", {
-    description: "Store the repository test command and optional repo-relative JUnit report path without running it.",
+    description: "Store the repository test command, optional repo-relative working directory (testCwd), and optional repo-relative JUnit report path without running it.",
     inputSchema: z.strictObject({ expectedRev, ...setTestCommandFields }),
   }, async args => {
     try {
@@ -215,6 +222,7 @@ export function registerBoardTools(
         ...(conflict && { error: "Revision mismatch" }),
         rev: board.rev,
         ...(board.testCommand !== undefined && { testCommand: board.testCommand }),
+        ...(board.testCwd !== undefined && { testCwd: board.testCwd }),
         ...(board.junitPath !== undefined && { junitPath: board.junitPath }),
       });
     } catch (error) {
@@ -241,6 +249,8 @@ export function registerBoardTools(
         if (errors.length > 0) throw new BatchBoardError(errors);
         board.features = draft.features;
         if (draft.testCommand !== undefined) board.testCommand = draft.testCommand;
+        if (draft.testCwd !== undefined) board.testCwd = draft.testCwd;
+        else delete board.testCwd;
         if (draft.junitPath !== undefined) board.junitPath = draft.junitPath;
         else delete board.junitPath;
       }, onBoardWrite);
@@ -259,6 +269,7 @@ export function registerBoardTools(
         features: board.features.filter(feature => touchedIds.has(feature.id)),
         ...(touchedTestCommand && {
           testCommand: board.testCommand,
+          ...(board.testCwd !== undefined && { testCwd: board.testCwd }),
           ...(board.junitPath !== undefined && { junitPath: board.junitPath }),
         }),
       });

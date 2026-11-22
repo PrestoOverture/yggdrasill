@@ -1,8 +1,52 @@
+import { statSync } from "node:fs";
+import { resolve } from "node:path";
 import type { TestResult } from "@ygg/protocol";
 import { SaxesParser } from "saxes";
-import { reportFile } from "./files.js";
+import { reportFile, within } from "./files.js";
 
-export function parseJUnit(xml: string, root: string): TestResult[] {
+export type ParseJUnitOptions = {
+  testCwd?: string;
+  sampleFiles?: readonly string[];
+};
+
+export function parseJUnit(xml: string, root: string, options: ParseJUnitOptions = {}): TestResult[] {
+  const cwd = options.testCwd ? resolve(root, options.testCwd) : root;
+  if (!within(root, cwd)) throw new Error("testCwd must stay inside the repository");
+  const sampleFiles = [...new Set(
+    (options.sampleFiles ?? [])
+      .map(file => reportFile(root, file))
+      .filter((file): file is string => file !== undefined),
+  )];
+  const existenceCache = new Map<string, boolean>();
+  function existsInRepo(repoRelPath: string): boolean {
+    const cached = existenceCache.get(repoRelPath);
+    if (cached !== undefined) return cached;
+    let exists = false;
+    try {
+      exists = statSync(resolve(root, repoRelPath)).isFile();
+    } catch {
+      exists = false;
+    }
+    existenceCache.set(repoRelPath, exists);
+    return exists;
+  }
+
+  function resolveFile(rawFile: string): string | undefined {
+    const candidate = reportFile(root, rawFile, cwd);
+    if (!candidate) return undefined;
+    if (existsInRepo(candidate)) return candidate;
+    if (cwd !== root) {
+      const rootCandidate = reportFile(root, rawFile, root);
+      if (rootCandidate && existsInRepo(rootCandidate)) return rootCandidate;
+    }
+    if (sampleFiles.length > 0) {
+      const suffix = reportFile(root, rawFile, root) ?? candidate;
+      const matches = sampleFiles.filter(sample => sample === suffix || sample.endsWith(`/${suffix}`));
+      if (matches.length === 1) return matches[0];
+    }
+    return candidate;
+  }
+
   const results: TestResult[] = [];
   const suites: { name?: string; file?: string }[] = [];
   const parser = new SaxesParser();
@@ -23,13 +67,13 @@ export function parseJUnit(xml: string, root: string): TestResult[] {
       const classFile = className && /[\\/]|\.[cm]?[jt]sx?$/.test(className) ? className : undefined;
       const suiteFile = suites.at(-1)?.file;
       const rawFile = attributes.file || suiteFile || classFile;
-      const file = rawFile && reportFile(root, rawFile);
+      const file = rawFile && resolveFile(rawFile);
       if (!file || !attributes.name) return;
 
       const parents = suites.flatMap(suite => {
         // Bun wraps each file's tests in a suite named after that file.
-        const suitePath = suite.file ? reportFile(root, suite.file) : file;
-        return suite.name && reportFile(root, suite.name) !== suitePath ? [suite.name] : [];
+        const suitePath = suite.file ? resolveFile(suite.file) : file;
+        return suite.name && resolveFile(suite.name) !== suitePath ? [suite.name] : [];
       });
       if (!parents.length && className && !classFile) parents.push(className);
       const fullName = [...parents, attributes.name].join(" > ");

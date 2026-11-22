@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { mkdir, mkdtemp, readFile, rm, stat } from "node:fs/promises";
 import { dirname, join, relative } from "node:path";
 import type { Board, BoardRun } from "@ygg/protocol";
-import { boardPath, isMissing } from "./files.js";
+import { boardDir, boardPath, isMissing } from "./files.js";
 import { BoardError, git, gitLine, repositoryEnv, type Repository } from "./git.js";
 import { parseJUnit } from "./junit.js";
 import { boardStatePath, updateBoardState } from "./state.js";
@@ -58,6 +58,7 @@ export async function runBoardTests(repo: Repository, board: Board, timeoutMs = 
   running.add(commonDir);
   let temporaryDir: string | undefined;
   try {
+    const cwd = board.testCwd !== undefined ? await boardDir(root, board.testCwd) : root;
     const statePath = await boardStatePath(repo);
     let report: string;
     if (board.junitPath !== undefined) {
@@ -74,7 +75,7 @@ export async function runBoardTests(repo: Repository, board: Board, timeoutMs = 
       git(root, "status", "--porcelain=v1", "-z", "--untracked-files=normal"),
     ]);
     const startedAt = new Date().toISOString();
-    const exitCode = await runCommand(board.testCommand, root, report, timeoutMs);
+    const exitCode = await runCommand(board.testCommand, cwd, report, timeoutMs);
     const dirty = status.length > 0 || commit !== await gitLine(root, "rev-parse", "--verify", "HEAD");
     const safeReport = board.junitPath === undefined
       ? await boardPath(commonDir, relative(commonDir, report))
@@ -84,9 +85,15 @@ export async function runBoardTests(repo: Repository, board: Board, timeoutMs = 
       throw new BoardError(422, "Board test command did not write a new JUnit report");
     }
 
+    const sampleFiles = board.features.flatMap(feature =>
+      feature.samples.flatMap(sample => sample.test ? [sample.test.file] : []),
+    );
     let results: BoardRun["results"];
     try {
-      results = parseJUnit(await readFile(safeReport, "utf8"), root);
+      results = parseJUnit(await readFile(safeReport, "utf8"), root, {
+        testCwd: board.testCwd,
+        sampleFiles,
+      });
     } catch {
       throw new BoardError(422, "Invalid JUnit report");
     }

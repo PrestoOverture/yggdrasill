@@ -245,6 +245,9 @@ test("draft board prompt instructs batching with apply_board_changes and configu
   expect(draftBoardPrompt).toMatch(/1[–-]3/);
   expect(draftBoardPrompt).toContain("set_test_command");
   expect(draftBoardPrompt).toContain("testCommand");
+  expect(draftBoardPrompt).toContain("testCwd");
+  expect(draftBoardPrompt).toMatch(/instead of.*\bcd\b/i);
+  expect(draftBoardPrompt).toMatch(/repository-relative/i);
   expect(draftBoardPrompt).toContain("JUnit");
   expect(draftBoardPrompt).toContain("unset");
 });

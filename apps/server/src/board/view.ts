@@ -118,6 +118,14 @@ export async function createBoardView(
     boardRev: board.rev,
     features,
     ...changes,
-    ...(run && { lastRun: { id: run.id, commit: run.commit, startedAt: run.startedAt } }),
+    ...(run && {
+      lastRun: {
+        id: run.id,
+        commit: run.commit,
+        startedAt: run.startedAt,
+        exitCode: run.exitCode,
+        resultCount: run.results.length,
+      },
+    }),
   };
 }

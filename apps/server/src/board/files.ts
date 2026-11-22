@@ -1,4 +1,4 @@
-import { lstat, readFile, realpath } from "node:fs/promises";
+import { lstat, readFile, realpath, stat } from "node:fs/promises";
 import { dirname, isAbsolute, relative, resolve, sep, win32 } from "node:path";
 import { boardSchema, type Board } from "@ygg/protocol";
 import { BoardError } from "./git.js";
@@ -7,7 +7,7 @@ export function isMissing(error: unknown): boolean {
   return (error as NodeJS.ErrnoException | undefined)?.code === "ENOENT";
 }
 
-function within(root: string, path: string): boolean {
+export function within(root: string, path: string): boolean {
   const rel = relative(root, path);
   return rel !== ".." && !rel.startsWith(".." + sep) && !isAbsolute(rel);
 }
@@ -44,10 +44,38 @@ export async function boardPath(root: string, path: string): Promise<string> {
   return safeRealpath(root, resolve(root, path));
 }
 
-export function reportFile(root: string, file: string): string | undefined {
-  if (win32.isAbsolute(file) && !isAbsolute(file)) return undefined;
-  const path = relative(root, resolve(root, file));
-  if (path && within(root, resolve(root, path))) return path.split(sep).join("/");
+export async function boardDir(root: string, path: string): Promise<string> {
+  if (!path.trim() || /[\r\n\0]/.test(path)) {
+    throw new BoardError(400, "Board testCwd must stay inside the repository");
+  }
+  let resolved: string;
+  try {
+    resolved = await boardPath(root, path);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException | undefined)?.code === "ENOTDIR") {
+      throw new BoardError(400, `Board testCwd is not a directory: ${path}`);
+    }
+    throw error;
+  }
+  const info = await stat(resolved).catch(error => {
+    if (isMissing(error)) throw new BoardError(400, `Board testCwd does not exist: ${path}`);
+    if ((error as NodeJS.ErrnoException | undefined)?.code === "ENOTDIR") {
+      throw new BoardError(400, `Board testCwd is not a directory: ${path}`);
+    }
+    throw error;
+  });
+  if (!info.isDirectory()) {
+    throw new BoardError(400, `Board testCwd is not a directory: ${path}`);
+  }
+  return resolved;
+}
+
+export function reportFile(root: string, file: string, cwd = root): string | undefined {
+  if (!file || (win32.isAbsolute(file) && !isAbsolute(file))) return undefined;
+  const normalized = file.replace(/\\/g, "/");
+  const resolved = resolve(cwd, normalized);
+  const path = relative(root, resolved);
+  if (path && within(root, resolved)) return path.split(sep).join("/");
 }
 
 export async function validatePathspec(root: string, pathspec: string): Promise<void> {
@@ -75,6 +103,7 @@ export async function loadBoard(root: string): Promise<Board> {
   }
 
   if (board.junitPath !== undefined) await boardPath(root, board.junitPath);
+  if (board.testCwd !== undefined) await boardDir(root, board.testCwd);
   for (const feature of board.features) {
     await Promise.all(feature.paths.map(pathspec => validatePathspec(root, pathspec)));
     await Promise.all(feature.samples.map(async ({ test }) => {
