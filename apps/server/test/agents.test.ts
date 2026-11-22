@@ -1,10 +1,11 @@
 import { expect, test } from "bun:test";
-import { mkdtemp, readFile, realpath, rm, stat, symlink, writeFile } from "node:fs/promises";
+import { chmod, mkdtemp, readFile, realpath, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
-  eventEnvelopeSchema, publicProfileSchema, sessionInfoSchema, type AgentEvent, type ServerMessage, type SessionInfo,
+  apiErrorSchema, eventEnvelopeSchema, publicProfileSchema, sessionInfoSchema,
+  type AgentDef, type AgentEvent, type ServerMessage, type SessionInfo,
 } from "@ygg/protocol";
 import { loadAgentRegistry } from "../src/agents/registry.js";
 import { createRequestHandler } from "../src/http/handler.js";
@@ -18,11 +19,12 @@ const token = "test-token";
 const fixture = fileURLToPath(new URL("./fixtures/fake-acp-agent.ts", import.meta.url));
 const fakeAgent = { id: "fake", name: "Fake ACP", command: process.execPath, args: [fixture] };
 
-async function harness() {
+async function harness(extraAgents: AgentDef[] = []) {
   const dir = await mkdtemp(join(tmpdir(), "ygg-agents-"));
   await writeFile(join(dir, "agents.json"), JSON.stringify([
     { ...fakeAgent, modelArg: "--model" },
     { ...fakeAgent, id: "no-load", args: [fixture, "--no-load"] },
+    ...extraAgents,
   ]));
   const store = openStore(join(dir, "ygg.db"));
   const registry = loadAgentRegistry(dir);
@@ -65,6 +67,55 @@ async function harness() {
     },
   };
 }
+
+test("Claude launch env resolves an executable on PATH and omits the default without one", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "ygg-claude-path-"));
+  const previousPath = process.env.PATH;
+  const executable = join(dir, "claude");
+  try {
+    process.env.PATH = dir;
+    expect(loadAgentRegistry(dir).get("claude")?.env?.CLAUDE_CODE_EXECUTABLE).toBeUndefined();
+    await writeFile(executable, "#!/bin/sh\nexit 0\n");
+    expect(loadAgentRegistry(dir).get("claude")?.env?.CLAUDE_CODE_EXECUTABLE).toBeUndefined();
+    await chmod(executable, 0o755);
+    expect(loadAgentRegistry(dir).get("claude")?.env?.CLAUDE_CODE_EXECUTABLE).toBe(executable);
+  } finally {
+    if (previousPath === undefined) delete process.env.PATH;
+    else process.env.PATH = previousPath;
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test.each([
+  ["--fail-on-start", "Agent process exited (1): boom •••• ••••"],
+  ["--reject-session", "session refused ••••"],
+])("start failure %s returns a redacted diagnostic and persists the error status", async (flag, detail) => {
+  const h = await harness([{
+    ...fakeAgent, id: "broken", args: [fixture, flag], env: { FAKE_REGISTRY_API_KEY: "registry-demo-secret" },
+  }]);
+  try {
+    const profileResponse = await h.api("POST", "/profiles", {
+      agentId: "broken", name: "Broken agent",
+      env: [{ key: "FAKE_AGENT_TOKEN", value: "profile-demo-secret", secret: true }],
+    });
+    const profile = publicProfileSchema.parse(await profileResponse.json());
+    const response = await h.api("POST", "/sessions", { projectId: h.project.id, profileId: profile.id });
+    expect(response.status).toBe(502);
+    expect(apiErrorSchema.parse(await response.json()).error).toBe(detail);
+
+    const list = await h.api("GET", `/sessions?projectId=${h.project.id}`);
+    const sessions = sessionInfoSchema.array().parse(await list.json());
+    expect(sessions).toHaveLength(1);
+    expect(sessions[0].status).toBe("error");
+    const events = await h.api("GET", `/sessions/${sessions[0].id}/events`);
+    expect(eventEnvelopeSchema.array().parse(await events.json()).map(({ event }) => event)).toEqual([
+      { kind: "status", status: "starting" },
+      { kind: "status", status: "error", detail },
+    ]);
+  } finally {
+    await h.close();
+  }
+});
 
 test("fake ACP prompt persists ordered normalized events before WebSocket fan-out", async () => {
   const h = await harness();

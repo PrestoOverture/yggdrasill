@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import {
-  ClientApp, ndJsonStream, PROTOCOL_VERSION, type McpServer,
+  ClientApp, ndJsonStream, PROTOCOL_VERSION, RequestError, type McpServer,
 } from "@agentclientprotocol/sdk";
 import type { AgentCapabilities, AgentEvent, PermissionRequest } from "@ygg/protocol";
 import type { AgentConnection } from "../connection.js";
@@ -63,6 +63,10 @@ export function spawnAcp({ command, args, cwd, env, secretValues }: Launch) {
     },
   }), { signal: stderrAbort.signal }).catch(() => {});
 
+  function stderrTail(trailing = ""): string {
+    return (stderr + trailing).slice(-4096).trim();
+  }
+
   function stopProcess(): Promise<void> {
     return disposed ??= (async () => {
       if (child.exitCode === null && child.signalCode === null) child.kill();
@@ -92,7 +96,7 @@ export function spawnAcp({ command, args, cwd, env, secretValues }: Launch) {
     if (stopping) return;
     connection.close();
     updates.finish();
-    const tail = (stderr + pendingStderr).slice(-4096).trim();
+    const tail = stderrTail(stderrAbort.signal.aborted ? "" : pendingStderr);
     const detail = `Agent process exited (${child.signalCode ?? code})${tail ? `: ${tail}` : ""}`;
     eventHandler(sessionId, { kind: "status", status: "error", detail });
   });
@@ -115,9 +119,26 @@ export function spawnAcp({ command, args, cwd, env, secretValues }: Launch) {
     cancellationSignal: AbortSignal.timeout(30_000), stopWaitingOnCancel: true,
   });
 
-  const adapter: AgentConnection<McpServer> & { initialize(): Promise<void>; redact(text: string): string } = {
+  const adapter: AgentConnection<McpServer> & {
+    initialize(): Promise<void>;
+    redact(text: string): string;
+    startupFailure(error: unknown): string;
+  } = {
     capabilities,
     redact: redactor.redact,
+    startupFailure(error) {
+      let message = error instanceof Error ? error.message : "";
+      if (error instanceof RequestError && message === "Internal error") {
+        // The SDK sends a plain Error's message in data.details.
+        const data = error.data;
+        if (data && typeof data === "object" && "details" in data && typeof data.details === "string") {
+          message = data.details;
+        } else {
+          message = stderrTail() || message;
+        }
+      }
+      return redactor.redact(message || stderrTail()).trim().slice(-4096) || "Agent startup failed";
+    },
     async initialize() {
       const init = await request(agent.request("initialize", {
         protocolVersion: PROTOCOL_VERSION,
