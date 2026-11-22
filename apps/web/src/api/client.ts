@@ -1,10 +1,13 @@
 import {
   apiErrorSchema,
+  boardViewSchema,
   eventEnvelopeSchema,
   projectSchema,
   sessionInfoSchema,
+  type BoardView,
   type CreateSessionRequest,
   type EventEnvelope,
+  type MarkBoardSeenRequest,
   type Profile,
   type Project,
   type PublicProfile,
@@ -32,6 +35,11 @@ export type ListResult<T> = {
   notImplemented: boolean;
   error?: string;
 };
+
+export type BoardFetchResult =
+  | { status: "ok"; board: BoardView }
+  | { status: "not_found"; message: string }
+  | { status: "error"; message: string };
 
 async function readErrorMessage(response: Response): Promise<string> {
   const fallback = response.status === 404
@@ -186,6 +194,49 @@ export function createApiClient(token: string) {
         const parsed = eventEnvelopeSchema.safeParse(item);
         return parsed.success ? [parsed.data] : [];
       });
+    },
+
+    async getBoard(projectId: string): Promise<BoardFetchResult> {
+      try {
+        const response = await request(`/api/projects/${encodeURIComponent(projectId)}/board`);
+        if (response.status === 404) {
+          return { status: "not_found", message: await readErrorMessage(response) };
+        }
+        if (!response.ok) {
+          return { status: "error", message: await readErrorMessage(response) };
+        }
+        const raw: unknown = await response.json();
+        const parsed = boardViewSchema.safeParse(raw);
+        if (!parsed.success) {
+          return { status: "error", message: "Invalid board payload returned by server" };
+        }
+        return { status: "ok", board: parsed.data };
+      } catch (error) {
+        return {
+          status: "error",
+          message: error instanceof Error ? error.message : "Network error",
+        };
+      }
+    },
+
+    async runBoardTests(projectId: string): Promise<BoardView | null> {
+      const raw = await requestJson(`/api/projects/${encodeURIComponent(projectId)}/board/test-run`, {
+        method: "POST",
+      });
+      const parsed = boardViewSchema.safeParse(raw);
+      return parsed.success ? parsed.data : null;
+    },
+
+    async markBoardSeen(
+      projectId: string,
+      payload: MarkBoardSeenRequest,
+    ): Promise<BoardView | null> {
+      const raw = await requestJson(`/api/projects/${encodeURIComponent(projectId)}/board/seen`, {
+        method: "POST",
+        body: JSON.stringify(payload),
+      });
+      const parsed = boardViewSchema.safeParse(raw);
+      return parsed.success ? parsed.data : null;
     },
   };
 }

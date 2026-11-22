@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useMemo, useReducer, useState } from "react";
+import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import type { Profile, PublicProfile } from "@ygg/protocol";
 import { createApiClient } from "./api/client.js";
 import { connectSocket, type ConnectionStatus } from "./api/socket.js";
+import { resolveAskAgentSessionId } from "./state/board.js";
 import type { AgentCatalogEntry } from "./state/catalog.js";
 import {
   getProjectMode,
@@ -17,7 +18,7 @@ import { deriveApprovalsInbox, deriveProjectSessions } from "./state/viewModels.
 import { initialWorkspace, reduceWorkspace } from "./state/workspace.js";
 import { AddProjectDialog } from "./views/AddProjectDialog.js";
 import { ApprovalInbox } from "./views/ApprovalInbox.js";
-import { BoardPlaceholder } from "./views/BoardPlaceholder.js";
+import { BoardView } from "./views/BoardView.js";
 import { NewSessionDialog } from "./views/NewSessionDialog.js";
 import { SessionGrid } from "./views/SessionGrid.js";
 import { TopBar } from "./views/TopBar.js";
@@ -43,6 +44,17 @@ export function App({ token }: { token: string | null }) {
   const [inboxOpen, setInboxOpen] = useState(false);
   const [newSessionOpen, setNewSessionOpen] = useState(false);
   const [addProjectOpen, setAddProjectOpen] = useState(false);
+  const [focusedSessionId, setFocusedSessionId] = useState<string | null>(null);
+  const [promptPrefill, setPromptPrefill] = useState<{
+    sessionId: string;
+    text: string;
+    nonce: number;
+  } | null>(null);
+  const [pendingNewSessionPrefill, setPendingNewSessionPrefill] = useState<{
+    projectId: string;
+    text: string;
+  } | null>(null);
+  const prefillNonceRef = useRef(0);
 
   const api = useMemo(() => (token ? createApiClient(token) : null), [token]);
 
@@ -141,6 +153,38 @@ export function App({ token }: { token: string | null }) {
     if (!api) return;
     const session = await api.createSession(input);
     dispatch({ type: "session", session });
+    setFocusedSessionId(session.id);
+    if (pendingNewSessionPrefill && pendingNewSessionPrefill.projectId === session.projectId) {
+      prefillNonceRef.current += 1;
+      setPromptPrefill({
+        sessionId: session.id,
+        text: pendingNewSessionPrefill.text,
+        nonce: prefillNonceRef.current,
+      });
+      setPendingNewSessionPrefill(null);
+    }
+  }
+
+  function handleAskAgent(promptText: string) {
+    if (!selectedProjectId) return;
+    setPreferences(prev => setProjectMode(prev, selectedProjectId, "chat"));
+    const targetSessionId = resolveAskAgentSessionId(
+      sessionVms.map(vm => ({ id: vm.session.id, status: vm.status })),
+      focusedSessionId,
+    );
+    if (targetSessionId) {
+      setFocusedSessionId(targetSessionId);
+      prefillNonceRef.current += 1;
+      setPromptPrefill({
+        sessionId: targetSessionId,
+        text: promptText,
+        nonce: prefillNonceRef.current,
+      });
+      return;
+    }
+
+    setPendingNewSessionPrefill({ projectId: selectedProjectId, text: promptText });
+    handleOpenNewSession();
   }
 
   async function handlePrompt(sessionId: string, text: string) {
@@ -206,13 +250,23 @@ export function App({ token }: { token: string | null }) {
             <h2>Launch token required</h2>
             <p>Open the launch URL printed by the server.</p>
           </div>
-        ) : mode === "board" ? (
-          <BoardPlaceholder projectName={selectedProject?.name} />
+        ) : mode === "board" && api ? (
+          <BoardView
+            api={api}
+            project={selectedProject}
+            lastSeq={workspace.lastSeq}
+            modalOpen={newSessionOpen || addProjectOpen || inboxOpen}
+            onOpenAddProject={() => setAddProjectOpen(true)}
+            onAskAgent={handleAskAgent}
+          />
         ) : (
           <SessionGrid
             sessions={sessionVms}
             columns={preferences.columns}
             hasProject={Boolean(selectedProject)}
+            focusedSessionId={focusedSessionId}
+            promptPrefill={promptPrefill}
+            onFocusSession={setFocusedSessionId}
             onOpenAddProject={() => setAddProjectOpen(true)}
             onOpenNewSession={handleOpenNewSession}
             onPrompt={handlePrompt}
@@ -235,7 +289,10 @@ export function App({ token }: { token: string | null }) {
           loadError={catalogError}
           onRefresh={() => void refreshCatalog()}
           onCreate={handleCreateSession}
-          onClose={() => setNewSessionOpen(false)}
+          onClose={() => {
+            setNewSessionOpen(false);
+            setPendingNewSessionPrefill(null);
+          }}
         />
       )}
 
