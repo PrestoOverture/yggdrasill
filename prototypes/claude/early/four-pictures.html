@@ -1,0 +1,536 @@
+<title>Repo 画法样张</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Space+Grotesk:wght@500;700&display=swap">
+<style>
+/* 布局：顶部是标题和控制条（画法标签、视角高低），下面左边是大画布，右边是状态图例和钉上的方向，最后是四种画法的对比表 */
+:root{
+  --bg:#f2f4f7; --panel:#ffffff; --fg:#1c2330; --muted:#5f6878; --line:#d9dee6; --street:#e6eaf0;
+  --accent:#2f5bd3; --accent-soft:#e5ecfc;
+  --act:#33875a; --act-f:#d3eadb; --idle:#848ea0; --idle-f:#e2e6ec; --done:#5468bd; --done-f:#dce1f5;
+  --warn:#bf7410; --pin:#d6452a; --pin-f:#fff;
+  --trunk:#8a7a66; --ground:#c9cfd8;
+  --f-display:"Space Grotesk","PingFang SC","Noto Sans SC",system-ui,sans-serif;
+  --f-body:Inter,"PingFang SC","Noto Sans SC",system-ui,sans-serif;
+}
+@media (prefers-color-scheme: dark){:root:not([data-theme="light"]){
+  --bg:#0f1319; --panel:#171c24; --fg:#e5e9f0; --muted:#98a1b0; --line:#2a313c; --street:#0b0e13;
+  --accent:#86a3f2; --accent-soft:#1e2944;
+  --act:#62c08a; --act-f:#1b3a28; --idle:#7c8697; --idle-f:#252b35; --done:#8fa0ea; --done-f:#222a48;
+  --warn:#e5a54a; --pin:#ff7a5c; --pin-f:#171c24;
+  --trunk:#a8977f; --ground:#39414d; color-scheme:dark}}
+:root[data-theme="dark"]{
+  --bg:#0f1319; --panel:#171c24; --fg:#e5e9f0; --muted:#98a1b0; --line:#2a313c; --street:#0b0e13;
+  --accent:#86a3f2; --accent-soft:#1e2944;
+  --act:#62c08a; --act-f:#1b3a28; --idle:#7c8697; --idle-f:#252b35; --done:#8fa0ea; --done-f:#222a48;
+  --warn:#e5a54a; --pin:#ff7a5c; --pin-f:#171c24;
+  --trunk:#a8977f; --ground:#39414d; color-scheme:dark}
+body{background:var(--bg);color:var(--fg);font-family:var(--f-body);font-size:15px;line-height:1.55}
+.wrap{max-width:1240px;margin:0 auto;padding-block:28px 56px;padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px))}
+h1{font-family:var(--f-display);font-size:clamp(24px,3.6vw,34px);margin:0 0 6px;letter-spacing:-.01em;text-wrap:balance}
+.sub{margin:0;color:var(--muted);max-width:70ch}
+.src{margin:6px 0 0;font-size:12.5px;color:var(--muted)}
+.controls{display:flex;flex-wrap:wrap;gap:12px 20px;align-items:center;margin:20px 0 10px}
+.seg{display:inline-flex;border:1px solid var(--line);border-radius:10px;overflow:hidden;background:var(--panel)}
+.seg button{font:inherit;font-size:14px;border:0;background:transparent;color:var(--fg);padding:8px 14px;cursor:pointer}
+.seg button+button{border-left:1px solid var(--line)}
+.seg button[aria-pressed="true"]{background:var(--accent-soft);color:var(--accent);font-weight:600}
+.seg-label{font-size:12px;color:var(--muted);margin-right:8px;letter-spacing:.04em}
+.read{margin:0 0 12px;font-size:14px;color:var(--muted);max-width:90ch}
+.read b{color:var(--fg)}
+.layout{display:grid;grid-template-columns:minmax(0,1fr) 290px;gap:16px;align-items:start}
+@media (max-width:900px){.layout{grid-template-columns:minmax(0,1fr)}}
+.stage{position:relative;background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:8px;min-width:0}
+.scroll{overflow-x:auto}
+#pic{display:block;width:100%;min-width:720px;height:auto;user-select:none}
+.side{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:16px;min-width:0}
+.side h3{font-family:var(--f-display);font-size:15px;margin:0 0 8px}
+.side h3+*{margin-top:0}
+.legend{list-style:none;padding:0;margin:0 0 18px;display:grid;gap:6px;font-size:13.5px}
+.sw{display:inline-block;width:14px;height:14px;border-radius:4px;vertical-align:-2px;margin-right:8px;border:2px solid}
+.sw.active{background:var(--act-f);border-color:var(--act)}
+.sw.idle{background:var(--idle-f);border-color:var(--idle)}
+.sw.done{background:var(--done-f);border-color:var(--done)}
+.sw.planned{background:transparent;border:2px dashed var(--act)}
+.sw.warn{background:var(--warn);border-color:var(--warn);border-radius:50%}
+.sw.pin{background:var(--pin);border-color:var(--pin);border-radius:50%}
+#pins{margin:0 0 10px;padding-left:22px;display:grid;gap:10px;font-size:13.5px}
+#pins li::marker{color:var(--pin);font-weight:700}
+.pp{color:var(--muted);font-size:12px}
+.ex{font-size:11px;color:var(--warn);border:1px solid var(--warn);border-radius:999px;padding:0 6px;margin-left:4px}
+.del{font:inherit;font-size:12px;color:var(--muted);background:none;border:0;padding:0;cursor:pointer;text-decoration:underline;margin-left:6px}
+.note{font-size:12.5px;color:var(--muted);margin:0}
+#pop{position:absolute;z-index:5;width:280px;max-width:calc(100% - 16px);background:var(--panel);border:1px solid var(--line);border-radius:12px;box-shadow:0 8px 28px rgba(0,0,0,.18);padding:12px}
+#pop .pp-path{font-weight:600;font-size:14px}
+#pop .pp-meta{font-size:12.5px;color:var(--muted);margin:2px 0 8px}
+#pop textarea{width:100%;box-sizing:border-box;font:inherit;font-size:14px;border:1px solid var(--line);border-radius:8px;padding:8px;background:var(--bg);color:var(--fg);resize:vertical}
+#pop .acts{display:flex;gap:8px;margin-top:8px;justify-content:flex-end}
+.btn{font:inherit;font-size:13.5px;border-radius:8px;padding:6px 12px;cursor:pointer;border:1px solid var(--line);background:var(--panel);color:var(--fg)}
+.btn.primary{background:var(--accent);border-color:var(--accent);color:var(--panel)}
+.cmpwrap{margin-top:22px;background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:16px}
+.cmpwrap h2{font-family:var(--f-display);font-size:17px;margin:0 0 4px}
+.cmpwrap>p{margin:0 0 10px;color:var(--muted);font-size:14px}
+table{border-collapse:collapse;width:100%;font-size:14px;min-width:640px}
+th,td{text-align:left;vertical-align:top;padding:9px 10px;border-bottom:1px solid var(--line)}
+th{font-size:12px;color:var(--muted);letter-spacing:.04em}
+td:first-child{font-weight:600;white-space:nowrap}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+
+/* 画布里的样式 */
+svg text{fill:var(--fg);font-family:var(--f-body)}
+.t-xl{font-family:var(--f-display);font-size:24px;font-weight:700}
+.t-lg{font-family:var(--f-display);font-size:18px;font-weight:700}
+.t-md{font-size:15px;font-weight:600}
+.t-sm{font-size:13px}
+.t-xs{font-size:11.5px}
+.t-xxs{font-size:10.5px}
+.muted{fill:var(--muted)!important}
+.street{fill:var(--street)}
+.hit{cursor:pointer}
+.hit:hover>rect,.hit:hover>circle,.hit:hover>path{filter:brightness(.96)}
+.s-active{fill:var(--act-f);stroke:var(--act)}
+.s-idle{fill:var(--idle-f);stroke:var(--idle)}
+.s-done{fill:var(--done-f);stroke:var(--done)}
+.s-planned{fill:var(--panel);stroke:var(--act);stroke-dasharray:6 5}
+.dist{stroke-width:2}
+.blk{stroke-width:1.5;fill:var(--panel)}
+.blk.s-planned{fill:transparent}
+.lot{stroke-width:1;fill-opacity:1}
+.k-active{stroke:var(--act)} .k-idle{stroke:var(--idle)} .k-done{stroke:var(--done)} .k-planned{stroke:var(--act);stroke-dasharray:7 6}
+.branch,.twig,.stem,.mline{fill:none;stroke-linecap:round}
+.stem{stroke-width:1.2}
+.trunk{fill:var(--trunk)}
+.ground{fill:none;stroke:var(--ground);stroke-width:3}
+.canopy{fill-opacity:.55;stroke-width:1.5}
+.bud{fill:var(--panel);stroke:var(--act);stroke-width:2;stroke-dasharray:3 3}
+.knot{stroke-width:2}
+.station{fill:var(--panel);stroke-width:3.5}
+.station.s-planned{stroke-dasharray:3 3}
+.xfer{fill:none;stroke:var(--muted);stroke-width:4;stroke-dasharray:2 6;stroke-linecap:round}
+.room{stroke-width:1.5}
+.room.empty{fill:transparent;stroke:var(--line);stroke-dasharray:4 4}
+.roof{stroke-width:2}
+.hatch{fill:url(#hatch)}
+.warnb{fill:var(--warn)}
+.warnt{fill:var(--panel)!important;font-size:11px;font-weight:700}
+.pin circle{fill:var(--pin);stroke:var(--pin-f);stroke-width:2.5}
+.pin text{fill:var(--pin-f)!important;font-size:12px;font-weight:700}
+.pin.inside circle.ring{fill:none;stroke:var(--pin);stroke-width:2;stroke-dasharray:3 3}
+.pin{pointer-events:none}
+@media (prefers-reduced-motion:no-preference){.pin circle:first-child{transition:r .15s}}
+</style>
+
+<div class="wrap">
+  <h1>headquarter 的四种画法</h1>
+  <p class="sub">同一个仓库画了四遍。切换视角高低看大方向或细节，点画上任意一块，写一句往哪做。这只是样子，钉上的方向不会发给任何 agent。</p>
+  <p class="src">数据：headquarter 仓库里 hq/src、tracker/src、eval/src、scripts、plugin 的代码行数（2026-11-20，不含测试和生成文件）。状态取自 docs/roadmap.md 和 git 分支。</p>
+
+  <div class="controls">
+    <div><span class="seg-label">画法</span><span class="seg" id="forms">
+      <button type="button" id="f-map" data-f="map" aria-pressed="true">城市地图</button>
+      <button type="button" id="f-tree" data-f="tree" aria-pressed="false">一棵树</button>
+      <button type="button" id="f-metro" data-f="metro" aria-pressed="false">地铁线路</button>
+      <button type="button" id="f-bldg" data-f="bldg" aria-pressed="false">剖面楼</button>
+    </span></div>
+    <div><span class="seg-label">视角</span><span class="seg" id="zooms">
+      <button type="button" id="z0" data-z="0" aria-pressed="false">高：大方向</button>
+      <button type="button" id="z1" data-z="1" aria-pressed="true">中：模块</button>
+      <button type="button" id="z2" data-z="2" aria-pressed="false">低：文件</button>
+    </span></div>
+  </div>
+  <p class="read" id="read"></p>
+
+  <div class="layout">
+    <div class="stage" id="stage">
+      <div class="scroll"><svg id="pic" viewBox="0 0 1000 620" role="img" aria-label="仓库画面"></svg></div>
+      <div id="pop" hidden>
+        <div class="pp-path" id="pop-path"></div>
+        <div class="pp-meta" id="pop-meta"></div>
+        <label for="pop-text" class="note">往哪个方向做？</label>
+        <textarea id="pop-text" rows="3" placeholder="例如：把这块拆成独立插件"></textarea>
+        <div class="acts"><button type="button" class="btn" id="pop-cancel">取消</button><button type="button" class="btn primary" id="pop-ok">钉上</button></div>
+      </div>
+    </div>
+    <aside class="side">
+      <h3>状态</h3>
+      <ul class="legend">
+        <li><span class="sw active"></span>活跃：现在的方向</li>
+        <li><span class="sw idle"></span>休眠：能用，没在改</li>
+        <li><span class="sw done"></span>已完成</li>
+        <li><span class="sw planned"></span>规划中：还没写</li>
+        <li><span class="sw warn"></span>有没合入的分支</li>
+        <li><span class="sw pin"></span>你钉上的方向</li>
+      </ul>
+      <h3>你指的方向</h3>
+      <ol id="pins"></ol>
+      <p class="note">换画法或换视角，钉子都会跟着走。如果视角太高、看不到钉子所在的那一块，它会钉在外面的大块上，用虚圈表示。</p>
+    </aside>
+  </div>
+
+  <section class="cmpwrap">
+    <h2>四种画法比一比</h2>
+    <p>每种画法都只擅长回答一类问题，没有哪一种全能。</p>
+    <div class="scroll">
+    <table>
+      <thead><tr><th>画法</th><th>一眼能看出</th><th>看不出</th><th>项目变大以后</th></tr></thead>
+      <tbody>
+        <tr><td>城市地图</td><td>哪块最大，现在在哪块干活</td><td>先后顺序，谁调用谁</td><td>最稳：面积能一直分下去，位置也不容易乱</td></tr>
+        <tr><td>一棵树</td><td>项目往哪个方向长，哪些还是花苞</td><td>模块之间的关系</td><td>枝一多就挤，得靠视角高低来剪枝</td></tr>
+        <tr><td>地铁线路</td><td>流程顺序，几条线共用的换乘站</td><td>代码量</td><td>站点会变密，适合只画主流程</td></tr>
+        <tr><td>剖面楼</td><td>哪一层是空的，也就是架构缺口</td><td>流程和顺序</td><td>楼层要人先定好，代码不一定这样分层</td></tr>
+      </tbody>
+    </table>
+    </div>
+  </section>
+</div>
+
+<script>
+const AREAS = [
+  {id:'tracker', name:'追踪器 crewmeter', status:'active', note:'现在的方向，T2 进行中', groups:[
+    {id:'read', name:'读日志', layer:'读取', files:[['claude.ts',203],['codex.ts',200],['opencode.ts',125],['plugins.ts',17]]},
+    {id:'infra', name:'基础设施', layer:'地基', files:[['cache.ts',141],['types.ts',91],['collect.ts',74],['diagnostics.ts',71],['files.ts',12]]},
+    {id:'facts', name:'结构事实', layer:'事实', files:[['git.ts',320],['ci.ts',117],['git-cache.ts',83],['episodes.ts',25]]},
+    {id:'judge', name:'判断规则', layer:'判断', files:[['link.ts',396]]},
+    {id:'out', name:'输出', layer:'输出', files:[['report.ts',394],['mcp.ts',267],['cli.ts',126],['server.ts',62]]},
+    {id:'label', name:'模型标注', layer:'判断', planned:true, files:[]},
+    {id:'graph', name:'网状关系', layer:'事实', planned:true, files:[]}
+  ]},
+  {id:'hq', name:'指挥所 hq', status:'idle', note:'11-05 转向后照旧可用，没在改', groups:[
+    {id:'goal', name:'开目标与干活', layer:'动作', files:[['work.ts',150],['env.ts',120],['goal.ts',57],['replay.ts',56]]},
+    {id:'gate', name:'关卡', layer:'判断', files:[['trace.ts',132],['clues.ts',124],['review.ts',105]]},
+    {id:'report', name:'报告与总览', layer:'输出', files:[['cli.ts',340],['report.ts',248],['status.ts',102]]},
+    {id:'merge', name:'合入锁', layer:'动作', files:[['merge.ts',168],['versions.ts',89],['approval.ts',64],['guard.ts',64]]},
+    {id:'ledger', name:'记账', layer:'事实', files:[['stats.ts',239],['escape.ts',94],['cost.ts',68],['ledger.ts',64],['lines.ts',39]]},
+    {id:'base', name:'沙箱与锁', layer:'地基', files:[['lockfile.ts',89],['sandbox.ts',41],['git.ts',37],['settings.ts',28]]}
+  ]},
+  {id:'eval', name:'测评 eval', status:'done', note:'第 0 步：考出题者，已完成', groups:[
+    {id:'write', name:'出题', layer:'动作', files:[['write.ts',234],['tasks.ts',87],['writer_prompt*.md',55]]},
+    {id:'grade', name:'判卷', layer:'判断', files:[['mutants.ts',208],['grade.ts',147],['judge.ts',46]]},
+    {id:'sum', name:'汇总', layer:'输出', files:[['summarize.ts',108],['ab.ts',94],['merge-runs.ts',81]]},
+    {id:'env', name:'运行环境', layer:'地基', files:[['disk.ts',117],['proxy.ts',83],['sh.ts',29]]}
+  ]},
+  {id:'scripts', name:'实验脚本 scripts', status:'done', note:'M0 基线和 M1 对比实验', groups:[
+    {id:'m0', name:'M0 基线', layer:'动作', files:[['answer.ts',64],['review.ts',45],['gates.ts',45],['settings.ts',24]]},
+    {id:'m1', name:'M1 对比', layer:'动作', warn:'goal/m1-batch 分支领先 main 2 个提交，没合入', files:[['common.ts',214],['run-task.ts',207],['grade.ts',158],['exam-check.ts',97],['adapt.ts',91],['writer.ts',73],['其余 7 个',293]]},
+    {id:'sb', name:'沙箱检查', layer:'地基', files:[['codex-check.ts',164],['check.ts',149]]}
+  ]},
+  {id:'plugin', name:'插件 plugin', status:'idle', note:'Claude Code 插件', groups:[
+    {id:'skills', name:'技能', layer:'输出', files:[['goal/SKILL.md',55],['README.md',38],['setup/SKILL.md',17]]}
+  ]}
+];
+const LAYERS=[['输出','你看到的'],['判断','规则'],['动作','流程'],['事实','记下的数'],['读取','读入'],['地基','底层']];
+const STATUS={active:'活跃，现在的方向',idle:'休眠，能用但没在改',done:'已完成',planned:'规划中，还没写'};
+const INFO={};
+for(const a of AREAS){
+  for(const g of a.groups){
+    g.key=a.id+'/'+g.id; g.st=g.planned?'planned':a.status;
+    g.files=g.files.map(([n,l])=>({id:g.key+'/'+n,name:n,lines:l,st:g.st,group:g}));
+  }
+}
+const real=n=>n.lines!=null?n.lines:n.files?n.files.reduce((s,f)=>s+f.lines,0):n.groups.reduce((s,g)=>s+real(g),0);
+const wt=n=>n.planned?180:n.lines!=null?n.lines:n.files?n.files.reduce((s,f)=>s+f.lines,0):n.groups.reduce((s,g)=>s+wt(g),0);
+const fmt=n=>n.toLocaleString('en-US');
+for(const a of AREAS){
+  INFO[a.id]={path:a.name,meta:`${fmt(real(a))} 行 · ${STATUS[a.status]}`};
+  for(const g of a.groups){
+    INFO[g.key]={path:`${a.name} › ${g.name}`,meta:g.planned?'规划中，还没写':`${fmt(real(g))} 行 · ${g.layer}层${g.warn?' · '+g.warn:''}`};
+    for(const f of g.files) INFO[f.id]={path:`${a.name} › ${g.name} › ${f.name}`,meta:`${fmt(f.lines)} 行`};
+  }
+}
+const TOTAL=AREAS.reduce((s,a)=>s+real(a),0);
+const est=(s,fs)=>[...s].reduce((w,c)=>w+(c.charCodeAt(0)>255?fs:fs*.58),0);
+const desc=arr=>[...arr].sort((a,b)=>wt(b)-wt(a));
+const rad=d=>d*Math.PI/180;
+const r1=n=>Math.round(n*10)/10;
+
+function tm(items,x,y,w,h,out){
+  if(!items.length||w<=0||h<=0) return;
+  if(items.length===1){out.push([items[0],x,y,w,h]);return;}
+  const tot=items.reduce((s,i)=>s+wt(i),0);
+  let k=1,acc=wt(items[0]);
+  while(k<items.length-1&&acc+wt(items[k])<=tot/2){acc+=wt(items[k]);k++;}
+  const r=acc/tot,a=items.slice(0,k),b=items.slice(k);
+  if(w>=h){tm(a,x,y,w*r,h,out);tm(b,x+w*r,y,w*(1-r),h,out);}
+  else{tm(a,x,y,w,h*r,out);tm(b,x,y+h*r,w,h*(1-r),out);}
+}
+const warnBadge=(x,y)=>`<circle cx="${r1(x)}" cy="${r1(y)}" r="8" class="warnb"/><text x="${r1(x)}" y="${r1(y+4)}" text-anchor="middle" class="warnt">!</text>`;
+
+/* 1 城市地图 */
+function renderMap(z){
+  let s=`<rect x="0" y="0" width="1000" height="620" class="street"/>`;const pos={};
+  const out=[];tm(desc(AREAS),14,14,972,566,out);
+  for(const [a,x,y,w,h] of out){
+    const g=6,X=x+g,Y=y+g,W=w-2*g,H=h-2*g;
+    s+=`<g class="hit" data-id="${a.id}"><rect x="${r1(X)}" y="${r1(Y)}" width="${r1(W)}" height="${r1(H)}" rx="16" class="dist s-${a.status}"/>`;
+    if(z===0){
+      const cx=X+W/2,cy=Y+H/2;
+      const big=est(a.name,24)<W-20;
+      s+=`<text x="${r1(cx)}" y="${r1(cy-4)}" text-anchor="middle" class="${big?'t-xl':'t-md'}">${a.name}</text>`;
+      if(est(a.note,12)<W-16) s+=`<text x="${r1(cx)}" y="${r1(cy+20)}" text-anchor="middle" class="t-xs muted">${fmt(real(a))} 行 · ${a.note}</text>`;
+      else s+=`<text x="${r1(cx)}" y="${r1(cy+18)}" text-anchor="middle" class="t-xs muted">${fmt(real(a))} 行</text>`;
+    } else {
+      s+=`<text x="${r1(X+12)}" y="${r1(Y+21)}" class="${est(a.name,15)<W-20?'t-md':'t-xs'}">${a.name}</text>`;
+    }
+    s+='</g>';
+    pos[a.id]=[X+W-16,Y+16];
+    if(z>=1){
+      const gout=[];tm(desc(a.groups),X+8,Y+30,W-16,H-38,gout);
+      for(const [gr,gx,gy,gw,gh] of gout){
+        const p=3,GX=gx+p,GY=gy+p,GW=gw-2*p,GH=gh-2*p;
+        s+=`<g class="hit" data-id="${gr.key}"><rect x="${r1(GX)}" y="${r1(GY)}" width="${r1(GW)}" height="${r1(GH)}" rx="8" class="blk s-${gr.st}"/>`;
+        if(est(gr.name,13)<GW-12&&GH>20) s+=`<text x="${r1(GX+8)}" y="${r1(GY+17)}" class="t-sm">${gr.name}</text>`;
+        if(z===1&&GH>40&&!gr.planned) s+=`<text x="${r1(GX+8)}" y="${r1(GY+34)}" class="t-xs muted">${fmt(real(gr))} 行</text>`;
+        if(z===1&&gr.planned&&GH>40) s+=`<text x="${r1(GX+8)}" y="${r1(GY+34)}" class="t-xs muted">规划用地</text>`;
+        if(gr.warn) s+=warnBadge(GX+GW-12,GY+12);
+        s+='</g>';
+        pos[gr.key]=[GX+GW-(gr.warn?30:12),GY+12];
+        if(z===2&&gr.files.length){
+          const fout=[];tm(desc(gr.files),GX+5,GY+24,GW-10,GH-29,fout);
+          for(const [f,fx,fy,fw,fh] of fout){
+            const q=1.5;
+            s+=`<g class="hit" data-id="${f.id}"><rect x="${r1(fx+q)}" y="${r1(fy+q)}" width="${r1(Math.max(0,fw-2*q))}" height="${r1(Math.max(0,fh-2*q))}" rx="4" class="lot s-${f.st}"><title>${f.name} · ${f.lines} 行</title></rect>`;
+            if(est(f.name,10.5)<fw-8&&fh>17) s+=`<text x="${r1(fx+6)}" y="${r1(fy+15)}" class="t-xxs">${f.name}</text>`;
+            if(fh>32&&fw>34) s+=`<text x="${r1(fx+6)}" y="${r1(fy+28)}" class="t-xxs muted">${f.lines}</text>`;
+            s+='</g>';
+            pos[f.id]=[fx+fw/2,fy+fh/2];
+          }
+        }
+      }
+    }
+  }
+  s+=`<text x="18" y="604" class="t-xs muted">面积按代码行数画，共 ${fmt(TOTAL)} 行。规划用地按 180 行留位置。</text>`;
+  s+=`<g transform="translate(962 598)"><path d="M0 -16 L6 2 L0 -2 L-6 2 Z" fill="var(--muted)"/><text x="0" y="14" text-anchor="middle" class="t-xxs muted">北</text></g>`;
+  return {s,pos};
+}
+
+/* 2 一棵树 */
+function renderTree(z){
+  let s='';const pos={};
+  s+=`<path d="M90 604 Q500 588 910 604" class="ground"/>`;
+  s+=`<path d="M484 606 C489 548 493 500 495 440 L505 440 C507 500 511 548 516 606 Z" class="trunk"/>`;
+  s+=`<text x="500" y="600" text-anchor="middle" class="t-xs" style="fill:var(--panel)">main</text>`;
+  const ANG={tracker:0,hq:-40,scripts:40,eval:-76,plugin:76};
+  const sx=500,sy=442;
+  for(const a of AREAS){
+    const A=rad(ANG[a.id]),L=a.id==='tracker'?250:210;
+    const ex=sx+L*Math.sin(A),ey=sy-L*Math.cos(A);
+    const cx=sx+L*.15*Math.sin(A),cy=sy-L*.65*Math.cos(A);
+    const sw=5+Math.sqrt(real(a))/5;
+    s+=`<g class="hit" data-id="${a.id}">`;
+    if(z===0){
+      const cr=38+Math.sqrt(real(a))/3;
+      s+=`<path d="M${sx} ${sy} Q${r1(cx)} ${r1(cy)} ${r1(ex)} ${r1(ey)}" class="branch k-${a.status}" stroke-width="${r1(sw)}"/>`;
+      s+=`<circle cx="${r1(ex)}" cy="${r1(ey)}" r="${r1(cr)}" class="canopy s-${a.status}"/>`;
+      s+=`<text x="${r1(ex)}" y="${r1(ey-2)}" text-anchor="middle" class="t-md">${a.name}</text>`;
+      s+=`<text x="${r1(ex)}" y="${r1(ey+16)}" text-anchor="middle" class="t-xs muted">${fmt(real(a))} 行</text>`;
+      if(a.id==='tracker') s+=`<circle cx="${r1(ex+cr*.7)}" cy="${r1(ey-cr*.7)}" r="9" class="bud"/><text x="${r1(ex+cr*.7+14)}" y="${r1(ey-cr*.7+4)}" class="t-xs muted">2 个花苞</text>`;
+      pos[a.id]=[ex,ey-cr+10];
+    } else {
+      s+=`<path d="M${sx} ${sy} Q${r1(cx)} ${r1(cy)} ${r1(ex)} ${r1(ey)}" class="branch k-${a.status}" stroke-width="${r1(sw)}"/>`;
+      const t=.5,mx=(1-t)*(1-t)*sx+2*(1-t)*t*cx+t*t*ex,my=(1-t)*(1-t)*sy+2*(1-t)*t*cy+t*t*ey;
+      const side=A>=0?1:-1;
+      const lx=mx+side*16*Math.cos(A),ly=my+side*16*Math.sin(A)+4;
+      s+=`<text x="${r1(lx)}" y="${r1(ly)}" text-anchor="${side>0?'start':'end'}" class="t-md">${a.name}</text>`;
+      pos[a.id]=[mx,my];
+    }
+    s+='</g>';
+    if(z>=1){
+      const n=a.groups.length,spread=Math.min(16,120/n);
+      a.groups.forEach((g,i)=>{
+        const GA=A+rad((i-(n-1)/2)*spread),gl=105;
+        const gx=ex+gl*Math.sin(GA),gy=ey-gl*Math.cos(GA);
+        const MA=(A+GA)/2,qx=ex+gl*.5*Math.sin(MA),qy=ey-gl*.5*Math.cos(MA);
+        s+=`<g class="hit" data-id="${g.key}"><path d="M${r1(ex)} ${r1(ey)} Q${r1(qx)} ${r1(qy)} ${r1(gx)} ${r1(gy)}" class="twig k-${g.st}" stroke-width="${r1(g.planned?2:2.5+Math.sqrt(real(g))/7)}"/>`;
+        if(g.planned) s+=`<circle cx="${r1(gx)}" cy="${r1(gy)}" r="9" class="bud"/>`;
+        else s+=`<circle cx="${r1(gx)}" cy="${r1(gy)}" r="4.5" class="knot s-${g.st}"/>`;
+        const d=z===2?50:16,tx=gx+d*Math.sin(GA),ty=gy-d*Math.cos(GA)+4;
+        const sn=Math.sin(GA),anc=sn>.3?'start':sn<-.3?'end':'middle';
+        s+=`<text x="${r1(tx)}" y="${r1(ty)}" text-anchor="${anc}" class="${z===2?'t-xs':'t-sm'}${g.planned?' muted':''}">${g.name}${g.planned?'（花苞）':''}</text>`;
+        if(g.warn) s+=warnBadge(gx+(anc==='end'?-14:14),gy-14);
+        s+='</g>';
+        pos[g.key]=[gx,gy];
+        if(z===2){
+          const k=g.files.length,fs=Math.min(22,130/Math.max(k,1));
+          g.files.forEach((f,j)=>{
+            const FA=GA+rad((j-(k-1)/2)*fs),dd=30;
+            const fx=gx+dd*Math.sin(FA),fy=gy-dd*Math.cos(FA),r=3+Math.sqrt(f.lines)/3.5;
+            s+=`<g class="hit" data-id="${f.id}"><path d="M${r1(gx)} ${r1(gy)} L${r1(fx)} ${r1(fy)}" class="stem k-${f.st}"/><circle cx="${r1(fx)}" cy="${r1(fy)}" r="${r1(r)}" class="lot s-${f.st}"><title>${f.name} · ${f.lines} 行</title></circle></g>`;
+            pos[f.id]=[fx,fy];
+          });
+        }
+      });
+    }
+  }
+  s+=`<text x="18" y="30" class="t-xs muted">枝的粗细按代码行数。${z===2?'叶子是文件，悬停可看名字。':''}</text>`;
+  return {s,pos};
+}
+
+/* 3 地铁线路 */
+function renderMetro(z){
+  let s='';const pos={};
+  const X0=210,X1=968,Y0=84,DY=110;
+  AREAS.forEach((a,i)=>{
+    const y=Y0+i*DY;
+    let st=[];
+    if(z===2){a.groups.forEach(g=>{if(g.planned) st.push({id:g.key,name:g.name,st:'planned',g}); else g.files.forEach(f=>st.push({id:f.id,name:f.name,st:f.st,g}));});}
+    else st=a.groups.map(g=>({id:g.key,name:g.name,st:g.st,g}));
+    const n=st.length,step=(X1-X0)/n;
+    st.forEach((o,j)=>o.x=X0+(j+.5)*step);
+    const solid=st.filter(o=>o.st!=='planned'),lastSolid=solid.length?solid[solid.length-1].x:X0;
+    s+=`<g class="hit" data-id="${a.id}">`;
+    s+=`<text x="16" y="${y-2}" class="t-md">${a.name}</text><text x="16" y="${y+16}" class="t-xs muted">${a.note}</text>`;
+    s+=`<path d="M${X0-14} ${y} L${r1(lastSolid)} ${y}" class="mline k-${a.status}" stroke-width="10"/>`;
+    if(lastSolid<st[n-1].x) s+=`<path d="M${r1(lastSolid)} ${y} L${r1(st[n-1].x)} ${y}" class="mline k-planned" stroke-width="6"/>`;
+    s+='</g>';
+    pos[a.id]=[X0-14,y-18];
+    if(z===0){
+      s+=`<g class="hit" data-id="${a.id}"><circle cx="${X0-14}" cy="${y}" r="9" class="station s-${a.status}"/><circle cx="${r1(st[n-1].x)}" cy="${y}" r="9" class="station s-${st[n-1].st}"/>`;
+      s+=`<text x="${r1((X0+X1)/2)}" y="${y-16}" text-anchor="middle" class="t-sm muted">${a.groups.filter(g=>!g.planned).length} 站 · ${fmt(real(a))} 行${a.groups.some(g=>g.planned)?' · 延长线规划中':''}</text></g>`;
+      return;
+    }
+    st.forEach((o,j)=>{
+      s+=`<g class="hit" data-id="${o.id}"><circle cx="${r1(o.x)}" cy="${y}" r="${z===2?6:8}" class="station s-${o.st}"><title>${o.name}</title></circle>`;
+      if(z===1){
+        s+=`<text x="${r1(o.x)}" y="${y+28}" text-anchor="middle" class="t-sm${o.st==='planned'?' muted':''}">${o.name}</text>`;
+        if(o.g.warn) s+=warnBadge(o.x+13,y-13);
+      } else {
+        s+=`<text transform="translate(${r1(o.x+3)} ${y-12}) rotate(-38)" class="t-xxs">${o.name}</text>`;
+      }
+      s+='</g>';
+      pos[o.id]=[o.x,y];
+    });
+    if(z===2){
+      a.groups.forEach(g=>{
+        const mine=st.filter(o=>o.g===g);if(!mine.length) return;
+        const xa=mine[0].x-8,xb=mine[mine.length-1].x+8;
+        s+=`<g class="hit" data-id="${g.key}"><path d="M${r1(xa)} ${y+14} L${r1(xa)} ${y+19} L${r1(xb)} ${y+19} L${r1(xb)} ${y+14}" fill="none" stroke="var(--muted)" stroke-width="1.2"/>`;
+        s+=`<text x="${r1((xa+xb)/2)}" y="${y+33}" text-anchor="middle" class="t-xs${g.planned?' muted':''}">${g.name}</text>`;
+        if(g.warn) s+=warnBadge(xb+10,y+28);
+        s+='</g>';
+        pos[g.key]=[(xa+xb)/2,y];
+      });
+    }
+  });
+  if(z>=1&&pos['tracker/facts']&&pos['hq/ledger']){
+    const [ax,ay]=pos['tracker/facts'],[bx,by]=pos['hq/ledger'];
+    s+=`<path d="M${r1(ax)} ${ay+(z===2?40:36)} C${r1(ax)} ${ay+70} ${r1(bx)} ${by-70} ${r1(bx)} ${by-(z===2?50:14)}" class="xfer"/>`;
+    s+=`<text x="${r1((ax+bx)/2+8)}" y="${r1((ay+by)/2+8)}" class="t-xxs muted">换乘：可复用 hq 的成本和返工代码</text>`;
+  }
+  return {s,pos};
+}
+
+/* 4 剖面楼 */
+function renderBldg(z){
+  let s=`<defs><pattern id="hatch" width="8" height="8" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><line x1="0" y1="0" x2="0" y2="8" stroke="var(--line)" stroke-width="3"/></pattern></defs>`;
+  const pos={};
+  const XL=150,XR=984,GAP=8,TOP=96,RH=78;
+  const ws=AREAS.map(a=>Math.max(real(a),520)),tw=ws.reduce((p,c)=>p+c,0),avail=XR-XL-GAP*(AREAS.length-1);
+  LAYERS.forEach(([L,sub],li)=>{
+    const y=TOP+li*RH;
+    s+=`<text x="16" y="${y+RH/2-2}" class="t-md">${L}</text><text x="16" y="${y+RH/2+15}" class="t-xs muted">${sub}</text>`;
+  });
+  let x=XL;
+  AREAS.forEach((a,ai)=>{
+    const w=ws[ai]/tw*avail;
+    s+=`<g class="hit" data-id="${a.id}"><path d="M${r1(x)} ${TOP-4} L${r1(x+w/2)} ${TOP-46} L${r1(x+w)} ${TOP-4} Z" class="roof s-${a.status}"/>`;
+    s+=`<text x="${r1(x+w/2)}" y="${TOP-14}" text-anchor="middle" class="${est(a.name,13)<w-30?'t-sm':'t-xxs'}">${a.name}</text></g>`;
+    pos[a.id]=[x+w/2,TOP-52];
+    LAYERS.forEach(([L],li)=>{
+      const y=TOP+li*RH,gs=a.groups.filter(g=>g.layer===L);
+      const lines=gs.reduce((p,g)=>p+(g.planned?0:real(g)),0);
+      const cellId=gs.length===1?gs[0].key:a.id;
+      const st=gs.length&&gs.every(g=>g.planned)?'planned':a.status;
+      if(!gs.length){
+        s+=`<rect x="${r1(x+2)}" y="${y+2}" width="${r1(w-4)}" height="${RH-4}" rx="6" class="room empty"/>`;
+        if(L==='地基') s+=`<rect x="${r1(x+2)}" y="${y+2}" width="${r1(w-4)}" height="${RH-4}" rx="6" class="hatch"/>`;
+        if(z>=1) s+=`<text x="${r1(x+w/2)}" y="${y+RH/2+4}" text-anchor="middle" class="t-xxs muted">空</text>`;
+        return;
+      }
+      const op=st==='planned'?1:(.35+.65*Math.min(1,lines/700)).toFixed(2);
+      s+=`<g class="hit" data-id="${cellId}"><rect x="${r1(x+2)}" y="${y+2}" width="${r1(w-4)}" height="${RH-4}" rx="6" class="room s-${st}" fill-opacity="${op}"/>`;
+      if(L==='地基') s+=`<rect x="${r1(x+2)}" y="${y+2}" width="${r1(w-4)}" height="${RH-4}" rx="6" class="hatch" pointer-events="none"/>`;
+      if(z===0&&lines) s+=`<text x="${r1(x+w/2)}" y="${y+RH/2+4}" text-anchor="middle" class="t-xs muted">${fmt(lines)}</text>`;
+      s+='</g>';
+      if(z===0){gs.forEach(g=>pos[g.key]=[x+w/2,y+RH/2]);return;}
+      // 中、低视角：在房间里写组名或文件名
+      const rows=[];
+      gs.forEach(g=>{rows.push({id:g.key,text:g.name+(g.planned?'（规划）':''),head:true,g}); if(z===2) g.files.forEach(f=>rows.push({id:f.id,text:f.name,head:false,g}));});
+      const cols=z===2&&w>200?2:1,cap=Math.floor((RH-10)/12.5)*cols,colW=(w-12)/cols;
+      const shown=rows.length>cap?rows.slice(0,cap-1):rows;
+      shown.forEach((r,ri)=>{
+        const per=Math.floor((RH-10)/12.5),c=Math.floor(ri/per),k=ri%per;
+        const tx=x+9+c*colW,ty=z===1?y+22+ri*17:y+17+k*12.5;
+        const cls=z===1?'t-sm':(r.head?'t-xxs':'t-xxs muted');
+        s+=`<g class="hit" data-id="${r.id}"><text x="${r1(tx)}" y="${r1(ty)}" class="${cls}"${r.head&&z===2?' font-weight="600"':''}>${r.text}</text></g>`;
+        if(r.head&&r.g.warn) s+=warnBadge(tx+est(r.text,z===1?13:10.5)+10,ty-4);
+        pos[r.id]=[tx+Math.min(est(r.text,z===1?13:10.5),colW-20)+(r.g.warn&&r.head?24:8),ty-4];
+      });
+      if(rows.length>cap) s+=`<text x="${r1(x+w-8)}" y="${y+RH-8}" text-anchor="end" class="t-xxs muted">还有 ${rows.length-cap+1} 个</text>`;
+      rows.forEach(r=>{if(!pos[r.id]) pos[r.id]=[x+w/2,y+RH/2];});
+    });
+    x+=w+GAP;
+  });
+  const gy=TOP+LAYERS.length*RH+6;
+  s+=`<path d="M${XL-10} ${gy} L${XR} ${gy}" class="ground"/><text x="${XL}" y="${gy+22}" class="t-xs muted">楼宽按代码行数（最小也留一栋楼的宽度）。房间越深，这层代码越多；虚线房间是空的。</text>`;
+  return {s,pos};
+}
+
+const RENDER={map:renderMap,tree:renderTree,metro:renderMetro,bldg:renderBldg};
+const READ={
+  map:'<b>读法：</b>面积是代码量，颜色是状态。视角越低，街区里分出的地块越细。<b>好处：</b>一眼看出哪块最大、现在在哪块干活。<b>弱点：</b>看不出谁调用谁、先做什么后做什么。',
+  tree:'<b>读法：</b>粗枝是大块，越粗代码越多。虚线的花苞是规划了、还没长出来的。<b>好处：</b>生长的感觉强，适合看"往哪长"。<b>弱点：</b>枝一多就挤，模块之间的关系看不出。',
+  metro:'<b>读法：</b>每条线是一个子项目，站点大致按流程排，虚线延长段是规划。<b>好处：</b>顺序和换乘（共用的代码）清楚。<b>弱点：</b>看不出代码量，站一多就密。',
+  bldg:'<b>读法：</b>每栋楼是一个子项目，楼层从底下的读入一路到顶上你看到的输出。<b>好处：</b>能看出哪层是空的，比如 hq 没有"读取"层，适合找架构缺口。<b>弱点：</b>楼层要人先定好。'
+};
+let form='map',zoom=1,popId=null;
+let pins=[
+  {id:'tracker/label',text:'先做这块：认出程序发起的探测会话（那 534 个回复 ok 的会话）',ex:true},
+  {id:'hq/merge/merge.ts',text:'低风险改动过了关卡就自动合入',ex:true}
+];
+const svg=document.getElementById('pic');
+
+function parentOf(id){const i=id.lastIndexOf('/');return i<0?null:id.slice(0,i);}
+function draw(){
+  const {s,pos}=RENDER[form](zoom);
+  let p='';const used={};
+  pins.forEach((pin,i)=>{
+    let id=pin.id,exact=true;
+    while(id&&!(id in pos)){id=parentOf(id);exact=false;}
+    if(!id) return;
+    let [x,y]=pos[id];const k=used[id]||0;used[id]=k+1;x+=k*20;
+    p+=`<g class="pin${exact?'':' inside'}">${exact?'':`<circle class="ring" cx="${r1(x)}" cy="${r1(y)}" r="17"/>`}<circle cx="${r1(x)}" cy="${r1(y)}" r="11"/><text x="${r1(x)}" y="${r1(y+4)}" text-anchor="middle">${i+1}</text></g>`;
+  });
+  svg.innerHTML=s+p;
+  document.getElementById('read').innerHTML=READ[form];
+  const ol=document.getElementById('pins');
+  ol.innerHTML=pins.length?pins.map((pin,i)=>`<li><div>${pin.text}${pin.ex?'<span class="ex">示例</span>':''}</div><div class="pp">${INFO[pin.id]?INFO[pin.id].path:pin.id}<button type="button" class="del" data-i="${i}">删除</button></div></li>`).join(''):'<li class="note" style="list-style:none;margin-left:-22px">还没有钉子。点画上任意一块试试。</li>';
+}
+function press(groupId,attr,val){document.querySelectorAll(`#${groupId} button`).forEach(b=>b.setAttribute('aria-pressed',String(b.dataset[attr]===String(val))));}
+document.getElementById('forms').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;form=b.dataset.f;press('forms','f',form);closePop();draw();});
+document.getElementById('zooms').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;zoom=+b.dataset.z;press('zooms','z',zoom);closePop();draw();});
+const pop=document.getElementById('pop'),stage=document.getElementById('stage');
+svg.addEventListener('click',e=>{
+  const t=e.target.closest('[data-id]');if(!t){closePop();return;}
+  popId=t.dataset.id;
+  document.getElementById('pop-path').textContent=INFO[popId]?INFO[popId].path:popId;
+  document.getElementById('pop-meta').textContent=INFO[popId]?INFO[popId].meta:'';
+  document.getElementById('pop-text').value='';
+  const r=stage.getBoundingClientRect();
+  let x=e.clientX-r.left+12,y=e.clientY-r.top+12;
+  pop.hidden=false;
+  const pw=pop.offsetWidth,ph=pop.offsetHeight;
+  if(x+pw>r.width-8) x=Math.max(8,r.width-pw-8);
+  if(y+ph>r.height-8) y=Math.max(8,e.clientY-r.top-ph-12);
+  pop.style.left=x+'px';pop.style.top=y+'px';
+  document.getElementById('pop-text').focus();
+});
+function closePop(){pop.hidden=true;popId=null;}
+document.getElementById('pop-cancel').addEventListener('click',closePop);
+document.getElementById('pop-ok').addEventListener('click',()=>{
+  const v=document.getElementById('pop-text').value.trim();
+  if(!v||!popId){document.getElementById('pop-text').focus();return;}
+  pins.push({id:popId,text:v});closePop();draw();
+});
+document.getElementById('pop-text').addEventListener('keydown',e=>{if(e.key==='Enter'&&(e.metaKey||e.ctrlKey)) document.getElementById('pop-ok').click(); if(e.key==='Escape') closePop();});
+document.getElementById('pins').addEventListener('click',e=>{const b=e.target.closest('.del');if(!b)return;pins.splice(+b.dataset.i,1);draw();});
+draw();
+</script>

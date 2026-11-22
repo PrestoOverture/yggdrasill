@@ -1,0 +1,223 @@
+# Architecture — Yggdrasill
+
+This is the contract between parallel workers. If an implementation needs to deviate, change this file in the same commit and say so in the handoff.
+
+## Repository layout
+
+```
+package.json            bun workspaces: packages/*, apps/*
+tsconfig.base.json
+packages/protocol/      @ygg/protocol — shared types + zod schemas (events, sessions, agents, profiles, presets, board, API)
+apps/server/            @ygg/server — Bun HTTP + WS server
+  src/index.ts          entry: parse args/env, open store, start server, print URL with token
+  src/http/             routing, auth (token + Origin), static web assets
+  src/ws/               WS hub: snapshot, event fan-out, replay from seq
+  src/store/            SQLite store (bun:sqlite)
+  src/agents/           agent registry, detection, AgentAdapter interface, acp/ adapter
+  src/profiles/         profiles (agent × endpoint × model), secrets file
+  src/sessions/         SessionManager
+  src/board/            board.json, local state, test ingestion, view model, since-last-seen
+  src/mcp/              (M2) built-in MCP server + stdio bridge
+  src/orchestration/    (M2) presets, runs, lead–workers, roundtable, worktrees
+  test/fixtures/fake-acp-agent.ts   scripted ACP agent used by tests
+apps/web/               @ygg/web — React + Vite
+  src/state/            pure reducers / view models (unit-tested with bun test)
+  src/api/              WS + REST client
+  src/views/            Grid, SessionPane, ApprovalInbox, NewSession, Board (L0/L1/L2), Toggle, Runs (M2)
+docs/                   prd, architecture, roadmap, tech_stack, progress, board-vision
+.yggdrasill/board.json  this repo's own board (dogfooding)
+```
+
+## Process model and security
+
+- One server process per user: `bun run apps/server/src/index.ts [--port 4317] [--data-dir ~/.yggdrasill]`.
+- Binds **127.0.0.1** only. On start it creates a random **launch token** (32 bytes, hex) and prints `http://127.0.0.1:<port>/?token=<token>`.
+- Every REST call needs header `Authorization: Bearer <token>`; the WS upgrade needs `?token=`. Requests whose `Origin` header is present and is not the server's own origin (or the Vite dev origin `http://127.0.0.1:5173` / `http://localhost:5173` in dev mode) are rejected with 403. This blocks other web pages from driving local agents.
+- Data dir (default `~/.yggdrasill`): `ygg.db` (SQLite), `secrets.json` (mode 0600; profile env values marked secret), `agents.json` (optional user overrides of the agent registry).
+- Secrets are never sent to the web client: API returns `"••••"` plus a `hasValue` flag.
+- Paths received from the client (project paths, cwd) must be absolute, must exist, and are resolved with `realpath`; board file reads stay inside the project root (no `..` escape).
+
+## Normalized event model (`@ygg/protocol`)
+
+```ts
+type SessionStatus = 'starting' | 'idle' | 'running' | 'awaiting_approval' | 'error' | 'closed' | 'interrupted';
+
+type AgentEvent =
+  | { kind: 'user_message'; text: string }
+  | { kind: 'agent_message'; messageId: string; text: string; final: boolean }   // chunks share messageId; final=true closes it
+  | { kind: 'agent_thought'; messageId: string; text: string }
+  | { kind: 'tool_call'; toolCallId: string; title: string; toolKind?: string;
+      status: 'pending' | 'in_progress' | 'completed' | 'failed'; locations?: string[]; output?: string }
+  | { kind: 'plan'; entries: { content: string; status: 'pending' | 'in_progress' | 'completed'; priority?: 'high' | 'medium' | 'low' }[] }
+  | { kind: 'approval_request'; requestId: string; toolCallId?: string; title: string;
+      options: { optionId: string; name: string; kind: 'allow_once' | 'allow_always' | 'reject_once' | 'reject_always' }[] }
+  | { kind: 'approval_resolved'; requestId: string; optionId: string | null }   // null = cancelled
+  | { kind: 'turn_end'; stopReason: 'end_turn' | 'cancelled' | 'max_tokens' | 'refusal' | 'error'; usage?: { inputTokens?: number; outputTokens?: number } }
+  | { kind: 'status'; status: SessionStatus; detail?: string }
+  | { kind: 'error'; message: string };
+
+type EventEnvelope = { seq: number; sessionId: string; ts: string; event: AgentEvent };  // seq: global, strictly increasing, persisted
+```
+
+`tool_call` with an existing `toolCallId` is an update (merge fields). Consumers fold events per session into a view model.
+
+## Agents (`apps/server/src/agents`)
+
+```ts
+type AgentDef = { id: string; name: string; command: string; args: string[]; env?: Record<string,string>;
+                  docsUrl?: string; notes?: string };
+type AgentCapabilities = { approvals: boolean; cancel: boolean; loadSession: boolean; mcpHttp: boolean; mcpStdio: boolean; usage: boolean };
+type AgentAvailability = { id: string; available: boolean; resolvedCommand?: string; version?: string; reason?: string };
+```
+
+Built-in registry (user `agents.json` can override any field or add entries). Commands must be verified against each project's official docs by the implementer; unknown ones stay in the registry but report `available:false` with a reason.
+
+| id | name | default launch |
+|---|---|---|
+| claude | Claude Code | `npx -y @agentclientprotocol/claude-agent-acp` |
+| codex | Codex | `npx -y @agentclientprotocol/codex-acp` |
+| antigravity | Antigravity (Gemini) | Antigravity CLI ACP mode (command to verify) |
+| gemini | Gemini CLI | `gemini --acp` (individual accounts no longer served since 2026-06) |
+| qwen | Qwen Code | `qwen --acp` |
+| kimi | Kimi Code | `kimi acp` |
+| mimo | MiMo Code | `mimo acp` |
+| deepseek | DeepSeek Harness | `dsh` ACP mode (verify) |
+| minimax | MiniMax Code | `mcode acp` |
+| opencode | OpenCode | `opencode acp` |
+| cursor | Cursor CLI | `agent acp` |
+| grok | Grok Build | `grok agent stdio` |
+
+Detection: resolve the command on PATH (for `npx` entries, check `npx` exists and mark `available:true` with a note). Never auto-install.
+
+`AgentAdapter` (one implementation now: ACP):
+
+```ts
+interface AgentConnection {
+  capabilities: AgentCapabilities;
+  newSession(opts: { cwd: string; mcpServers: McpServerSpec[] }): Promise<{ agentSessionId: string }>;
+  loadSession?(agentSessionId: string, cwd: string): Promise<void>;
+  prompt(agentSessionId: string, text: string): Promise<{ stopReason: string }>;
+  cancel(agentSessionId: string): Promise<void>;
+  onEvent(cb: (agentSessionId: string, e: AgentEvent) => void): void;
+  onPermission(cb: (agentSessionId: string, req: PermissionRequest) => Promise<string | null>): void;  // resolves optionId
+  close(): Promise<void>;
+}
+```
+
+The ACP adapter spawns the process with the profile's env merged over `process.env`, speaks ACP over stdio via `@agentclientprotocol/sdk`, maps `session/update` (`agent_message_chunk`, `agent_thought_chunk`, `tool_call`, `tool_call_update`, `plan`) and `session/request_permission` to `AgentEvent`s, and derives capabilities from `initialize`. The client side of ACP declares **no** fs/terminal capabilities in the MVP (agents use their own tools). Process exit → `status: error` with stderr tail.
+
+## Profiles (`apps/server/src/profiles`)
+
+```ts
+type Profile = { id: string; name: string; agentId: string; model?: string;
+                 env: { key: string; value?: string; secret: boolean; hasValue?: boolean }[] };
+```
+
+Example: `{ name: "Claude Code · DeepSeek", agentId: "claude", env: [{key:"ANTHROPIC_BASE_URL", value:"https://api.deepseek.com/anthropic"}, {key:"ANTHROPIC_AUTH_TOKEN", secret:true}], model: "deepseek-chat" }`. `model` is passed as the agent-specific env/arg the registry entry declares (`modelEnv` / `modelArg`), else ignored with a note. A default profile per available agent ("<Agent> · default", no env) always exists.
+
+## Sessions (`apps/server/src/sessions`)
+
+```ts
+type SessionInfo = { id: string; projectId: string; profileId: string; agentId: string; title: string; cwd: string;
+                     status: SessionStatus; createdAt: string; runId?: string; role?: string; agentSessionId?: string };
+```
+
+SessionManager: `create`, `prompt`, `cancel`, `resolveApproval`, `close`, `list`. Every event is appended to the store **before** fan-out. One agent process per session in the MVP. On server start, sessions left `running/awaiting_approval/starting` become `interrupted`; `resume` re-spawns and calls `loadSession` when the capability exists, else starts a new agent session and records a `status` event with `detail: "context not restored"`. Pending approvals are listed in an inbox derived from unresolved `approval_request` events.
+
+## Projects
+
+`Project = { id, name, path (absolute git repo root), addedAt }`. Added explicitly by path.
+
+## API
+
+REST (JSON, all need the token):
+
+| Method | Path | Purpose |
+|---|---|---|
+| GET | /api/agents | registry + availability |
+| GET/POST | /api/projects | list / add `{path}` |
+| GET/POST/PATCH/DELETE | /api/profiles[/:id] | profiles (secrets write-only) |
+| GET | /api/sessions?projectId= | list |
+| POST | /api/sessions | create `{projectId, profileId, title?, cwd?}` |
+| POST | /api/sessions/:id/prompt | `{text}` |
+| POST | /api/sessions/:id/cancel | |
+| POST | /api/sessions/:id/approval | `{requestId, optionId}` |
+| POST | /api/sessions/:id/resume | |
+| DELETE | /api/sessions/:id | close |
+| GET | /api/sessions/:id/events?after=seq | replay |
+| GET | /api/projects/:id/board | board view model (below) |
+| POST | /api/projects/:id/board/test-run | run the board's test command, ingest results |
+| POST | /api/projects/:id/board/seen | `{eventSeq, commit}` mark as read |
+
+WS `/ws?token=`: client sends `{type:"hello", afterSeq?: number}`; server replies `{type:"snapshot", sessions, projects}` then every missed envelope with `seq > afterSeq`, then live `{type:"event", envelope}` and `{type:"session", session}` (info changes). Client keeps the max seq and reconnects with it.
+
+## Board (`apps/server/src/board`)
+
+Two files:
+
+- **Tracked**: `<repo>/.yggdrasill/board.json`
+```ts
+type Board = { version: 1; rev: number; testCommand?: string; junitPath?: string;
+  features: { id: string; title: string; summary?: string; slot: { row: number; col: number }; confirmed: boolean;
+    paths: string[];                       // git pathspecs owned by the feature
+    behaviours: { id: string; text: string; layer: Layer }[];
+    samples: { id: string; text: string; input?: string; output?: string; layer: Layer;
+      test?: { file: string; name: string; bodyHash?: string } }[] }[] };
+type Layer = 'fact' | 'inference' | 'hypothesis' | 'verdict';
+```
+- **Local**: `<git-common-dir>/yggdrasill/state.json` (shared by all worktrees, never committed)
+```ts
+type BoardState = { runs: { id: string; commit: string; dirty: boolean; startedAt: string; exitCode: number;
+                            results: { file: string; name: string; status: 'passed'|'failed'|'skipped'; message?: string; durationMs?: number }[] }[];
+                    lastSeen?: { eventSeq: number; commit: string; ts: string } };
+```
+
+Test identity = `file` (repo-relative) + full `name` (suite path joined with ` > `). Parse JUnit XML (`testsuite`/`testcase`, `classname`/`file` attributes, nested suites). `bun test --reporter=junit --reporter-outfile=<path>` is the reference producer.
+
+`bodyHash`: sha256 (first 12 hex) of the test's source block, located by its last name segment in `file` (JS/TS: the `test(`/`it(` call's balanced parentheses). Unlocatable → no hash.
+
+Sample status (no solid green in the MVP):
+
+| status | when |
+|---|---|
+| `failed` (red) | latest run on HEAD has the test failed |
+| `passed_unfalsified` (dashed green) | latest run is on HEAD, not dirty, test passed, bodyHash still matches |
+| `stale` (yellow) | latest run is older than HEAD and `git diff <runCommit>..HEAD` touches the test file or any feature path, or bodyHash changed, or run was dirty |
+| `untested` (orange) | no `test`, or test not found in the latest run |
+
+Feature status = worst sample status (red > yellow > orange > dashed green); no samples → `untested`.
+
+View model `GET /board`:
+```ts
+type BoardView = { head: string; boardRev: number; features: FeatureView[]; unlinked: { files: string[]; commits: string[] };
+                   sinceLastSeen: { commits: { sha: string; subject: string; files: string[] }[]; changedFeatureIds: string[] } | null;
+                   lastRun?: { id: string; commit: string; startedAt: string } };
+type FeatureView = Board['features'][number] & { status: SampleStatus; changedSinceSeen: boolean; active: boolean;
+                   samples: (Sample & { status: SampleStatus; result?: TestResult; runCommit?: string })[] };
+```
+`unlinked.files` = files changed since `lastSeen.commit` that match no feature's `paths`. `active` (M3) = a running session or worktree touched the feature's paths.
+
+## Orchestration (M2)
+
+```ts
+type Preset = { id: string; name: string; topology: 'solo' | 'lead_workers' | 'roundtable';
+  roles: { role: 'lead' | 'worker' | 'participant' | 'synthesizer'; profileId: string; access: 'ro' | 'rw'; isolation: 'none' | 'worktree' | 'snapshot' }[];
+  rounds?: number; maxConcurrentWorkers?: number };
+type Run = { id: string; projectId: string; presetId: string; topology: Preset['topology']; prompt: string;
+             status: 'running' | 'done' | 'error' | 'cancelled'; sessionIds: string[]; createdAt: string; result?: string };
+```
+
+- **Worktrees**: `<git-common-dir>/yggdrasill/worktrees/<id>`, branch `ygg/<id>` from the project HEAD. Merge = `git merge --no-ff` into the project's current branch from the main worktree; on conflict, abort and report files. Discard = remove worktree + branch.
+- **Lead–workers**: the lead session receives the built-in MCP server; tools `delegate({task, profileId?}) → {workerId}`, `wait_worker({workerId}) → {finalMessage, diffStat}`, `list_workers()`. A lead must have `mcpHttp || mcpStdio`; otherwise the preset is rejected for that profile.
+- **Roundtable**: every participant runs in a **snapshot** worktree (detached, discarded after the run) and every approval request that is not read-only is auto-rejected. Round 1: the same prompt to all, independently. Round k>1: each sees all others' previous answers. Then the synthesizer gets all final answers and writes the synthesis (`run.result`).
+- **Built-in MCP server**: streamable HTTP at `http://127.0.0.1:<port>/mcp/<sessionToken>` (per-session token), plus a stdio bridge (`bun apps/server/src/mcp/bridge.ts <url>`) for agents without HTTP MCP. Board tools: `upsert_feature`, `set_mapping`, `bind_sample`, `no_semantic_change` — zod-validated, each takes `expectedRev`; mismatch returns the current feature; writes are atomic (write temp + rename) and bump `rev`. Agents never get a tool that edits `slot` or facts.
+
+API additions (M2): `GET/POST /api/presets`, `POST /api/runs {projectId, presetId, prompt}`, `GET /api/runs`, `POST /api/runs/:id/cancel`, `POST /api/worktrees/:id/merge`, `POST /api/worktrees/:id/discard`; WS `{type:"run", run}`.
+
+## Web (`apps/web`)
+
+- Top bar: project picker, **Chat ⇄ Board** toggle (per project, remembered locally), approvals inbox badge.
+- Chat mode: grid of session panes (1–4 columns, user-resizable count), each with status badge, streaming messages, collapsible tool calls, plan checklist, inline approval buttons, cancel, prompt box. "New session" dialog: profile picker (unavailable agents disabled with reason).
+- Board mode: L0 = grid of cards at `slot` (stable; empty slots visible), colour = status, badges for changed-since-seen / active; header counts and "mark as read". L1 = selected card panel (behaviours, samples with layer styling, recent commits for its paths). L2 = selected sample (test file + name, input/output, status, message, run commit, "ask an agent about this" → opens chat with `@feature @sample` prefilled).
+- Layer styling: fact = solid border, inference = dotted, hypothesis = dashed, verdict = highlighted.
+- All folding of events into views lives in `src/state` as pure functions with unit tests.

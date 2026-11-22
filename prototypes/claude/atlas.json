@@ -1,0 +1,3040 @@
+{
+  "format": "atlas/0.1",
+  "repo": "headquarter",
+  "how_to_read": [
+    "这份文件同时给人和 agent 用：人看渲染出来的画面，agent 直接读这份 JSON。两边是同一份数据。",
+    "nodes 是画上的每一块：kind=area 是大块，module 是模块，planned 是规划了、还没写的。parent 指向所在的大块。",
+    "intent 是人和 agent 写下的意图：purpose 一句话说它干什么，rules 是改它时必须遵守的规则，lessons 是踩过的坑，open 是还没定、要问人的事。",
+    "facts 由 atlas/refresh.ts 从代码和 git 生成，不要手改：文件、行数、测试文件、最近一次提交。planned 节点没有 facts。",
+    "layout 是画面上的位置 [x, y, 宽, 高]，画布 1000x640。已有节点的位置不改；新节点放在空地上。",
+    "edges 是模块之间的关系，decisions 是定下的决策，timeline 是做过的事，pins 是人在画上指的方向，drift 是意图和事实对不上的地方（refresh.ts 算出来）。",
+    "commands 是怎么跑测试和构建；next_steps 是已经排好的下一步。facts 里的 tests 是按文件名匹配的，空列表不等于没有测试。",
+    "features 是功能层，按用户能感受到的行为分块，是人主要看的画面；nodes 里的模块是功能背后的实现，默认藏起来。每个功能有期望行为（expected）和活样本（samples）：样本写成「进什么、出什么」，并指向一条真实测试；样本的 facts.result 由 refresh.ts 跑测试后填写。没有测试、但已知做得不对的样本标 known_bad。"
+  ],
+  "nodes": [
+    {
+      "id": "tracker",
+      "kind": "area",
+      "title": "追踪器 crewmeter",
+      "status": "active",
+      "intent": {
+        "purpose": "在用户自己的电脑上读 agent 会话记录和 git，按「组合」（谁当主管、谁写代码）统计落地率、14 天返工率、token 和人的注意力。npm 包 crewmeter，命令 collect、serve、mcp。",
+        "rules": [
+          "只读、只在本机，不上传。",
+          "确定性：解析和归因全是代码，不调模型，同样的输入永远出同样的数字。模型只能用在判断层，而且是可选的（见 D-classify）。",
+          "认不出就标「未知」，不猜。",
+          "只记录，不建议用户怎么派活。",
+          "运行时：Node ≥ 22.13 和 Bun 都要能跑（Node 22.5–22.12 的 sqlite 不能只读打开）。"
+        ],
+        "open": []
+      },
+      "paths": [
+        "tracker/src"
+      ],
+      "test_dir": "tracker/test",
+      "facts": {
+        "files": [
+          {
+            "path": "tracker/src/aggregate.js",
+            "lines": 64
+          },
+          {
+            "path": "tracker/src/cache.ts",
+            "lines": 128
+          },
+          {
+            "path": "tracker/src/ci.ts",
+            "lines": 111
+          },
+          {
+            "path": "tracker/src/claude.ts",
+            "lines": 192
+          },
+          {
+            "path": "tracker/src/cli.ts",
+            "lines": 114
+          },
+          {
+            "path": "tracker/src/codex.ts",
+            "lines": 187
+          },
+          {
+            "path": "tracker/src/collect-worker.ts",
+            "lines": 9
+          },
+          {
+            "path": "tracker/src/collect.ts",
+            "lines": 70
+          },
+          {
+            "path": "tracker/src/diagnostics.ts",
+            "lines": 68
+          },
+          {
+            "path": "tracker/src/episodes.ts",
+            "lines": 24
+          },
+          {
+            "path": "tracker/src/files.ts",
+            "lines": 11
+          },
+          {
+            "path": "tracker/src/git-cache.ts",
+            "lines": 79
+          },
+          {
+            "path": "tracker/src/git-refs.ts",
+            "lines": 7
+          },
+          {
+            "path": "tracker/src/git.ts",
+            "lines": 300
+          },
+          {
+            "path": "tracker/src/link.ts",
+            "lines": 372
+          },
+          {
+            "path": "tracker/src/mcp.ts",
+            "lines": 264
+          },
+          {
+            "path": "tracker/src/opencode.ts",
+            "lines": 120
+          },
+          {
+            "path": "tracker/src/plugins.ts",
+            "lines": 14
+          },
+          {
+            "path": "tracker/src/report.ts",
+            "lines": 373
+          },
+          {
+            "path": "tracker/src/server.ts",
+            "lines": 60
+          },
+          {
+            "path": "tracker/src/trend.js",
+            "lines": 55
+          },
+          {
+            "path": "tracker/src/types.ts",
+            "lines": 80
+          }
+        ],
+        "lines": 2702,
+        "tests": [
+          "tracker/test/git-stash.test.ts",
+          "tracker/test/mcp.test.ts",
+          "tracker/test/git-cache.test.ts",
+          "tracker/test/cache.test.ts",
+          "tracker/test/plugins.test.ts",
+          "tracker/test/ci.test.ts",
+          "tracker/test/tracker.test.ts",
+          "tracker/test/opencode.test.ts",
+          "tracker/test/runtime.test.ts",
+          "tracker/test/server.test.ts",
+          "tracker/test/cli.test.ts",
+          "tracker/test/diagnostics.test.ts",
+          "tracker/test/trend.test.ts"
+        ],
+        "tests_note": "该目录下全部测试文件",
+        "last_commit": "2026-11-08 bf4905e crewmeter: skip notes, filter-branch backups and replace refs in git log"
+      }
+    },
+    {
+      "id": "tracker/read",
+      "kind": "module",
+      "parent": "tracker",
+      "title": "读日志插件",
+      "intent": {
+        "purpose": "每个 agent 一个插件，把它的会话记录读成统一的 Session。核心代码只认 Session，不知道有哪些厂商。",
+        "rules": [
+          "新 agent = 新插件文件 + 在 plugins.ts 的 plugins 数组里加一行。",
+          "插件接口 SourcePlugin：name、version、defaultPaths(home)、detect(path)、read(path, readFile?)。",
+          "改了解析就把该插件的 version 加一，让旧缓存失效。",
+          "token 统一成 {input, cacheRead, cacheWrite, output, reasoning}：input 是未命中缓存的输入；output 包含 reasoning；reasoning 只作参考，不能和 output 相加；记录里没有的项填 0。",
+          "costUSD 只在记录自己写了钱时才填，不按价目表换算。",
+          "role 取 root、subagent、review、delegated；父子关系记录里没有证据就留空。",
+          "OpenCode 用只读模式打开 sqlite，只查 session、message、part 三张表（库里有账号表，不碰）。"
+        ],
+        "lessons": [
+          "Claude 的 entrypoint=sdk-cli 是 claude -p；但 eval 发起的 534 个「Reply with: ok」探测会话入口是 claude-desktop，现有规则认不出，被算成 claude solo。"
+        ]
+      },
+      "paths": [
+        "tracker/src/claude.ts",
+        "tracker/src/codex.ts",
+        "tracker/src/opencode.ts",
+        "tracker/src/plugins.ts"
+      ],
+      "facts": {
+        "files": [
+          {
+            "path": "tracker/src/claude.ts",
+            "lines": 192
+          },
+          {
+            "path": "tracker/src/codex.ts",
+            "lines": 187
+          },
+          {
+            "path": "tracker/src/opencode.ts",
+            "lines": 120
+          },
+          {
+            "path": "tracker/src/plugins.ts",
+            "lines": 14
+          }
+        ],
+        "lines": 513,
+        "tests": [
+          "tracker/test/plugins.test.ts",
+          "tracker/test/opencode.test.ts"
+        ],
+        "tests_note": "按文件名匹配的同名测试，可能漏掉跨模块的测试",
+        "last_commit": "2026-11-08 506d29b crewmeter: MCP report, parse-health checks, no code in MCP responses"
+      }
+    },
+    {
+      "id": "tracker/facts",
+      "kind": "module",
+      "parent": "tracker",
+      "title": "结构事实",
+      "intent": {
+        "purpose": "把会话拼成任务（一件活），对上 git 提交，算合入、14 天行级返工和 CI 新失败。",
+        "rules": [
+          "返工按 git blame 算行；只是挪位置、改缩进、只剩括号标点的行不算返工。",
+          "CI 新失败 = 这次提交不过、而它在主线上的父提交是过的；只看提交后 72 小时内跑完的检查，每个检查名取最后一次没取消的结果。",
+          "git log 要排除 stash、notes、filter-branch 备份和 replace refs。"
+        ],
+        "lessons": [
+          "git log --all 会把 stash 也算成提交，已在 822fd98 修掉。",
+          "目录遍历顺序会影响提交归属的平局（Node 的 readdirSync 会排序），现在用 opendir 保持原顺序；以后应改成确定的规则。"
+        ]
+      },
+      "paths": [
+        "tracker/src/git.ts",
+        "tracker/src/git-cache.ts",
+        "tracker/src/ci.ts",
+        "tracker/src/episodes.ts",
+        "tracker/src/git-refs.ts"
+      ],
+      "facts": {
+        "files": [
+          {
+            "path": "tracker/src/git.ts",
+            "lines": 300
+          },
+          {
+            "path": "tracker/src/git-cache.ts",
+            "lines": 79
+          },
+          {
+            "path": "tracker/src/ci.ts",
+            "lines": 111
+          },
+          {
+            "path": "tracker/src/episodes.ts",
+            "lines": 24
+          },
+          {
+            "path": "tracker/src/git-refs.ts",
+            "lines": 7
+          }
+        ],
+        "lines": 521,
+        "tests": [
+          "tracker/test/git-cache.test.ts",
+          "tracker/test/ci.test.ts"
+        ],
+        "tests_note": "按文件名匹配的同名测试，可能漏掉跨模块的测试",
+        "last_commit": "2026-11-08 bf4905e crewmeter: skip notes, filter-branch backups and replace refs in git log"
+      }
+    },
+    {
+      "id": "tracker/judge",
+      "kind": "module",
+      "parent": "tracker",
+      "title": "判断规则",
+      "intent": {
+        "purpose": "需要判断的规则：哪个提交算修复、任务类型（文档、测试、界面、代码）和规模、空任务。这一层的规则本来就脆，是唯一允许将来交给模型的一层。",
+        "rules": [
+          "修复标题：fix 要在开头或「标签:」之后；bug、regression、修复 在任意位置都算；lint、biome、format 类不算。",
+          "测试改动 ≥ 80% 才算测试类任务。"
+        ],
+        "lessons": [
+          "已知盲区：挪位置时顺手改写法认不出（例如签名命令挪进构建脚本被判成返工）。",
+          "「标签:」后不以 fix 开头的真修复（如「Codex-review fixes」）以前会漏，2026-11-06 已修，有测试覆盖。"
+        ]
+      },
+      "paths": [
+        "tracker/src/link.ts"
+      ],
+      "facts": {
+        "files": [
+          {
+            "path": "tracker/src/link.ts",
+            "lines": 372
+          }
+        ],
+        "lines": 372,
+        "tests": [],
+        "tests_note": "按文件名匹配的同名测试，可能漏掉跨模块的测试",
+        "last_commit": "2026-11-08 506d29b crewmeter: MCP report, parse-health checks, no code in MCP responses"
+      }
+    },
+    {
+      "id": "tracker/out",
+      "kind": "module",
+      "parent": "tracker",
+      "title": "输出：报表、看板、MCP",
+      "intent": {
+        "purpose": "把结果交给人和 agent：终端表、离线看板 report.html、本地 serve、MCP 工具（summary、trend、tasks、refresh、dashboard、report、discover）。",
+        "rules": [
+          "MCP 的返回会进入宿主模型，所以只返回汇总数字、仓库名、提交 sha 和标题、文件名和行数、~ 开头的路径；不返回代码和对话内容。每次返回末尾写明带出了什么。",
+          "serve 只绑 127.0.0.1，检查 Host 头；刷新要 POST 加专用头。",
+          "每个数字旁标样本量 n；分母不到 20 标「样本少」。",
+          "最新记录在 30 分钟内的任务算「进行中」，MCP 和看板默认排除。",
+          "MCP 扫描最多等 15 秒，没扫完先返回进度。",
+          "aggregate.js 和 trend.js 故意写成纯 JS：命令行和 HTML 看板嵌同一份源码，终端和页面的数字不会不一致。"
+        ],
+        "claims": [
+          {
+            "type": "branch_unmerged",
+            "branch": "t2-mcp-report",
+            "source": "docs/roadmap.md 2026-11-08：三项在 t2-mcp-report 分支做完，未合入"
+          }
+        ]
+      },
+      "paths": [
+        "tracker/src/report.ts",
+        "tracker/src/mcp.ts",
+        "tracker/src/server.ts",
+        "tracker/src/cli.ts",
+        "tracker/src/aggregate.js",
+        "tracker/src/trend.js"
+      ],
+      "facts": {
+        "files": [
+          {
+            "path": "tracker/src/report.ts",
+            "lines": 373
+          },
+          {
+            "path": "tracker/src/mcp.ts",
+            "lines": 264
+          },
+          {
+            "path": "tracker/src/server.ts",
+            "lines": 60
+          },
+          {
+            "path": "tracker/src/cli.ts",
+            "lines": 114
+          },
+          {
+            "path": "tracker/src/aggregate.js",
+            "lines": 64
+          },
+          {
+            "path": "tracker/src/trend.js",
+            "lines": 55
+          }
+        ],
+        "lines": 930,
+        "tests": [
+          "tracker/test/mcp.test.ts",
+          "tracker/test/server.test.ts",
+          "tracker/test/cli.test.ts",
+          "tracker/test/trend.test.ts"
+        ],
+        "tests_note": "按文件名匹配的同名测试，可能漏掉跨模块的测试",
+        "last_commit": "2026-11-08 506d29b crewmeter: MCP report, parse-health checks, no code in MCP responses"
+      }
+    },
+    {
+      "id": "tracker/infra",
+      "kind": "module",
+      "parent": "tracker",
+      "title": "基础设施：缓存、采集、解析健康",
+      "intent": {
+        "purpose": "增量缓存（~/.cache/crewmeter）、采集调度和解析健康检查。",
+        "rules": [
+          "会话按文件路径、大小、修改时间缓存；OpenCode 连 -wal 一起算指纹；git 的 diff、blame 按 sha 缓存。",
+          "解析健康：每个插件按月算五项比例（解析失败的记录、一条都没认出的会话、有回复但 token 全零、有回复但没模型、工作目录为空）；某月 k≥3 且比之前最多 6 个月的中位数高 5 个百分点以上，标为异常并在 discover、report、collect 里报出来。",
+          "解析和 git 检查是同步的，放在 worker 线程（collect-worker.ts）里跑，不阻塞 MCP 协议的事件循环。"
+        ]
+      },
+      "paths": [
+        "tracker/src/cache.ts",
+        "tracker/src/collect.ts",
+        "tracker/src/diagnostics.ts",
+        "tracker/src/types.ts",
+        "tracker/src/files.ts",
+        "tracker/src/collect-worker.ts"
+      ],
+      "facts": {
+        "files": [
+          {
+            "path": "tracker/src/cache.ts",
+            "lines": 128
+          },
+          {
+            "path": "tracker/src/collect.ts",
+            "lines": 70
+          },
+          {
+            "path": "tracker/src/diagnostics.ts",
+            "lines": 68
+          },
+          {
+            "path": "tracker/src/types.ts",
+            "lines": 80
+          },
+          {
+            "path": "tracker/src/files.ts",
+            "lines": 11
+          },
+          {
+            "path": "tracker/src/collect-worker.ts",
+            "lines": 9
+          }
+        ],
+        "lines": 366,
+        "tests": [
+          "tracker/test/cache.test.ts",
+          "tracker/test/diagnostics.test.ts"
+        ],
+        "tests_note": "按文件名匹配的同名测试，可能漏掉跨模块的测试",
+        "last_commit": "2026-11-08 506d29b crewmeter: MCP report, parse-health checks, no code in MCP responses"
+      }
+    },
+    {
+      "id": "tracker/label",
+      "kind": "planned",
+      "parent": "tracker",
+      "title": "模型标注（规划）",
+      "intent": {
+        "purpose": "可选的模型标注，只用于判断层。第一个用例：认出程序发起的探测会话。",
+        "rules": [
+          "默认关闭；本地模型可以默认开。开启前说清楚会把什么摘要发给哪个模型。",
+          "每个任务只判一次，结果连同模型名、提示词版本冻结进缓存，换模型不改旧标签。",
+          "报表标出每个标签的来源（规则还是哪个模型），并显示规则和模型的一致率。"
+        ],
+        "open": [
+          "用哪个模型？",
+          "本地还是云端？"
+        ]
+      },
+      "watch": [
+        "tracker/src/label"
+      ]
+    },
+    {
+      "id": "tracker/graph",
+      "kind": "planned",
+      "parent": "tracker",
+      "title": "网状关系（规划）",
+      "intent": {
+        "purpose": "把会话的单个 parent 改成关系边，表示多对多的派活关系。",
+        "rules": [
+          "等有真实数据再做。"
+        ],
+        "open": []
+      },
+      "watch": [
+        "tracker/src/graph"
+      ]
+    },
+    {
+      "id": "hq",
+      "kind": "area",
+      "title": "指挥所 hq",
+      "status": "idle",
+      "intent": {
+        "purpose": "指挥所 v1：没有人批准 main 就不动；目标报告、记账、在沙箱里派 claude 干活。2026-11-05 转向后照旧可用，不再开发。",
+        "rules": [
+          "运行的 hq 和被改的 hq 分开：hq install 装到 ~/.hq/versions，改 hq 自己的代码不影响正在跑的 hq。"
+        ],
+        "open": []
+      },
+      "paths": [
+        "hq/src"
+      ],
+      "test_dir": "hq/test",
+      "facts": {
+        "files": [
+          {
+            "path": "hq/src/approval.ts",
+            "lines": 53
+          },
+          {
+            "path": "hq/src/cli.ts",
+            "lines": 330
+          },
+          {
+            "path": "hq/src/clues.ts",
+            "lines": 111
+          },
+          {
+            "path": "hq/src/cost.ts",
+            "lines": 63
+          },
+          {
+            "path": "hq/src/env.ts",
+            "lines": 105
+          },
+          {
+            "path": "hq/src/escape.ts",
+            "lines": 86
+          },
+          {
+            "path": "hq/src/git.ts",
+            "lines": 31
+          },
+          {
+            "path": "hq/src/goal.ts",
+            "lines": 52
+          },
+          {
+            "path": "hq/src/guard.ts",
+            "lines": 56
+          },
+          {
+            "path": "hq/src/ledger.ts",
+            "lines": 56
+          },
+          {
+            "path": "hq/src/lines.ts",
+            "lines": 34
+          },
+          {
+            "path": "hq/src/lockfile.ts",
+            "lines": 81
+          },
+          {
+            "path": "hq/src/merge.ts",
+            "lines": 156
+          },
+          {
+            "path": "hq/src/replay.ts",
+            "lines": 51
+          },
+          {
+            "path": "hq/src/report.ts",
+            "lines": 227
+          },
+          {
+            "path": "hq/src/review.ts",
+            "lines": 92
+          },
+          {
+            "path": "hq/src/sandbox.ts",
+            "lines": 36
+          },
+          {
+            "path": "hq/src/settings.ts",
+            "lines": 25
+          },
+          {
+            "path": "hq/src/stats.ts",
+            "lines": 224
+          },
+          {
+            "path": "hq/src/status.ts",
+            "lines": 93
+          },
+          {
+            "path": "hq/src/trace.ts",
+            "lines": 122
+          },
+          {
+            "path": "hq/src/versions.ts",
+            "lines": 79
+          },
+          {
+            "path": "hq/src/work.ts",
+            "lines": 138
+          }
+        ],
+        "lines": 2301,
+        "tests": [
+          "hq/test/trace.test.ts",
+          "hq/test/versions.test.ts",
+          "hq/test/env.test.ts",
+          "hq/test/status.test.ts",
+          "hq/test/stats-filters.test.ts",
+          "hq/test/lock.test.ts",
+          "hq/test/queue.test.ts",
+          "hq/test/ledger.test.ts",
+          "hq/test/lines.test.ts",
+          "hq/test/goal.test.ts",
+          "hq/test/cost.test.ts",
+          "hq/test/work.test.ts",
+          "hq/test/replay.test.ts",
+          "hq/test/remerge.test.ts",
+          "hq/test/escape.test.ts",
+          "hq/test/clues.test.ts",
+          "hq/test/review.test.ts",
+          "hq/test/report.test.ts"
+        ],
+        "tests_note": "该目录下全部测试文件",
+        "last_commit": "2026-10-26 8cf3ac8 hq work: record task.start once the session is spawned, not after it ends"
+      }
+    },
+    {
+      "id": "hq/goal",
+      "kind": "module",
+      "parent": "hq",
+      "title": "开目标与干活",
+      "intent": {
+        "purpose": "hq goal new 开目标分支和 worktree；hq work 在 worktree 里用单独的 claude -p 会话做一个任务；hq replay 重放任务；hq env 给每个任务分端口和临时目录。",
+        "rules": [
+          "hq work 默认 claude-sonnet-5-5、effort high；提示词取自 goals/<目标>.json 的任务标题、验收标准、scope 和 check 命令。",
+          "每个任务一块 10 个连续端口（20000–29999），所有仓库的分配记在 $HQ_HOME/env/allocations.json，改动在 O_EXCL 锁文件下做。"
+        ]
+      },
+      "paths": [
+        "hq/src/goal.ts",
+        "hq/src/work.ts",
+        "hq/src/replay.ts",
+        "hq/src/env.ts"
+      ],
+      "facts": {
+        "files": [
+          {
+            "path": "hq/src/goal.ts",
+            "lines": 52
+          },
+          {
+            "path": "hq/src/work.ts",
+            "lines": 138
+          },
+          {
+            "path": "hq/src/replay.ts",
+            "lines": 51
+          },
+          {
+            "path": "hq/src/env.ts",
+            "lines": 105
+          }
+        ],
+        "lines": 346,
+        "tests": [
+          "hq/test/env.test.ts",
+          "hq/test/goal.test.ts",
+          "hq/test/work.test.ts",
+          "hq/test/replay.test.ts"
+        ],
+        "tests_note": "按文件名匹配的同名测试，可能漏掉跨模块的测试",
+        "last_commit": "2026-10-26 8cf3ac8 hq work: record task.start once the session is spawned, not after it ends"
+      }
+    },
+    {
+      "id": "hq/gate",
+      "kind": "module",
+      "parent": "hq",
+      "title": "关卡",
+      "intent": {
+        "purpose": "合入前的检查：codex review、验收标准溯源、报告风险栏的线索。",
+        "rules": [
+          "hq review 对任务基线跑 codex review，解析 P0–P3，P0、P1 不过。",
+          "hq trace：每条任务标准必须 traces 到一条目标标准（g1、g2…），没有就非零退出。"
+        ]
+      },
+      "paths": [
+        "hq/src/review.ts",
+        "hq/src/trace.ts",
+        "hq/src/clues.ts"
+      ],
+      "facts": {
+        "files": [
+          {
+            "path": "hq/src/review.ts",
+            "lines": 92
+          },
+          {
+            "path": "hq/src/trace.ts",
+            "lines": 122
+          },
+          {
+            "path": "hq/src/clues.ts",
+            "lines": 111
+          }
+        ],
+        "lines": 325,
+        "tests": [
+          "hq/test/trace.test.ts",
+          "hq/test/clues.test.ts",
+          "hq/test/review.test.ts"
+        ],
+        "tests_note": "按文件名匹配的同名测试，可能漏掉跨模块的测试",
+        "last_commit": "2026-10-26 3cccc43 hq: fix three M0 defects found by the M1.2 cross-check"
+      }
+    },
+    {
+      "id": "hq/report",
+      "kind": "module",
+      "parent": "hq",
+      "title": "报告与总览",
+      "intent": {
+        "purpose": "批准前读的五栏目标报告（hq report）、每个目标在哪一步（hq status）、命令行入口。",
+        "rules": [
+          "hq status 只读。"
+        ]
+      },
+      "paths": [
+        "hq/src/report.ts",
+        "hq/src/status.ts",
+        "hq/src/cli.ts"
+      ],
+      "facts": {
+        "files": [
+          {
+            "path": "hq/src/report.ts",
+            "lines": 227
+          },
+          {
+            "path": "hq/src/status.ts",
+            "lines": 93
+          },
+          {
+            "path": "hq/src/cli.ts",
+            "lines": 330
+          }
+        ],
+        "lines": 650,
+        "tests": [
+          "hq/test/status.test.ts",
+          "hq/test/report.test.ts"
+        ],
+        "tests_note": "按文件名匹配的同名测试，可能漏掉跨模块的测试",
+        "last_commit": "2026-10-26 db5638b hq work: run a goal's task in a separate sandboxed claude -p session"
+      }
+    },
+    {
+      "id": "hq/merge",
+      "kind": "module",
+      "parent": "hq",
+      "title": "合入锁",
+      "intent": {
+        "purpose": "没有人批准，main 不动。",
+        "rules": [
+          "hq approve 只认终端输入：从 /dev/tty 读人敲的目标名；agent 的 Bash 没有终端，批不了。不做成 MCP 工具。",
+          "批准记录在 ~/.hq，执行者沙箱写不了；批准绑定一个 commit，合入后作废。",
+          "git 的 reference-transaction 钩子兜底：main 只能移到已批准目标的合并提交。人手动改 main 时设 HQ_ALLOW_MAIN=1。",
+          "hq merge 先在最新 main 上建合并提交、在沙箱里跑全量测试；同一仓库的合入排队。"
+        ]
+      },
+      "paths": [
+        "hq/src/approval.ts",
+        "hq/src/merge.ts",
+        "hq/src/guard.ts",
+        "hq/src/versions.ts"
+      ],
+      "facts": {
+        "files": [
+          {
+            "path": "hq/src/approval.ts",
+            "lines": 53
+          },
+          {
+            "path": "hq/src/merge.ts",
+            "lines": 156
+          },
+          {
+            "path": "hq/src/guard.ts",
+            "lines": 56
+          },
+          {
+            "path": "hq/src/versions.ts",
+            "lines": 79
+          }
+        ],
+        "lines": 344,
+        "tests": [
+          "hq/test/versions.test.ts"
+        ],
+        "tests_note": "按文件名匹配的同名测试，可能漏掉跨模块的测试",
+        "last_commit": "2026-10-26 fc26030 hq refuses a second approval or merge of an already merged goal commit"
+      }
+    },
+    {
+      "id": "hq/ledger",
+      "kind": "module",
+      "parent": "hq",
+      "title": "记账",
+      "intent": {
+        "purpose": "M0 的指标数据：只追加的事件流 ~/.hq/ledger/<仓库>/events.jsonl，hq stats 折成每任务一行。",
+        "rules": [
+          "只追加，不原地改（ADR-5）。",
+          "任务大小只算文本文件，不算 goals/*.json 和锁文件；超过 200 行要拆。",
+          "逃逸 = 合入后 14 天内被之后某个目标的修复提交再次改到。"
+        ]
+      },
+      "paths": [
+        "hq/src/ledger.ts",
+        "hq/src/stats.ts",
+        "hq/src/cost.ts",
+        "hq/src/lines.ts",
+        "hq/src/escape.ts"
+      ],
+      "facts": {
+        "files": [
+          {
+            "path": "hq/src/ledger.ts",
+            "lines": 56
+          },
+          {
+            "path": "hq/src/stats.ts",
+            "lines": 224
+          },
+          {
+            "path": "hq/src/cost.ts",
+            "lines": 63
+          },
+          {
+            "path": "hq/src/lines.ts",
+            "lines": 34
+          },
+          {
+            "path": "hq/src/escape.ts",
+            "lines": 86
+          }
+        ],
+        "lines": 463,
+        "tests": [
+          "hq/test/ledger.test.ts",
+          "hq/test/lines.test.ts",
+          "hq/test/cost.test.ts",
+          "hq/test/escape.test.ts"
+        ],
+        "tests_note": "按文件名匹配的同名测试，可能漏掉跨模块的测试",
+        "last_commit": "2026-10-26 fc26030 hq refuses a second approval or merge of an already merged goal commit"
+      }
+    },
+    {
+      "id": "hq/base",
+      "kind": "module",
+      "parent": "hq",
+      "title": "沙箱与锁",
+      "intent": {
+        "purpose": "执行者会话的沙箱设置、srt 包命令、锁文件、git 小工具。",
+        "rules": [
+          "执行者沙箱：main 的 ref、packed-refs、git hooks 和 config 禁写；凭据文件对 shell 和 Read 都不可读；除本机端口外无网络。",
+          "srt 里起不了 srt：hq 自己用到沙箱的测试，在合入前的沙箱运行里跳过，改合入锁的任务由新会话逐行读 diff 后在沙箱外补跑（ADR-4）。"
+        ]
+      },
+      "paths": [
+        "hq/src/sandbox.ts",
+        "hq/src/settings.ts",
+        "hq/src/lockfile.ts",
+        "hq/src/git.ts"
+      ],
+      "facts": {
+        "files": [
+          {
+            "path": "hq/src/sandbox.ts",
+            "lines": 36
+          },
+          {
+            "path": "hq/src/settings.ts",
+            "lines": 25
+          },
+          {
+            "path": "hq/src/lockfile.ts",
+            "lines": 81
+          },
+          {
+            "path": "hq/src/git.ts",
+            "lines": 31
+          }
+        ],
+        "lines": 173,
+        "tests": [],
+        "tests_note": "按文件名匹配的同名测试，可能漏掉跨模块的测试",
+        "last_commit": "2026-10-26 db5638b hq work: run a goal's task in a separate sandboxed claude -p session"
+      }
+    },
+    {
+      "id": "eval",
+      "kind": "area",
+      "title": "测评 eval",
+      "status": "done",
+      "intent": {
+        "purpose": "第 0 步：考出题者。从 SWE-bench-Live 挑训练截止日之后的题，只给 issue 让模型写测试，测试在 base 上失败、打上 gold patch 后通过才算抓住；再做变异测试。",
+        "rules": [
+          "抓住不到一半就先修出题者，不往下走。"
+        ],
+        "open": []
+      },
+      "paths": [
+        "eval/src"
+      ],
+      "test_dir": "eval/test",
+      "facts": {
+        "files": [
+          {
+            "path": "eval/src/ab.ts",
+            "lines": 86
+          },
+          {
+            "path": "eval/src/disk.ts",
+            "lines": 101
+          },
+          {
+            "path": "eval/src/grade.ts",
+            "lines": 136
+          },
+          {
+            "path": "eval/src/judge.ts",
+            "lines": 40
+          },
+          {
+            "path": "eval/src/merge-runs.ts",
+            "lines": 71
+          },
+          {
+            "path": "eval/src/mutants.ts",
+            "lines": 188
+          },
+          {
+            "path": "eval/src/proxy.ts",
+            "lines": 74
+          },
+          {
+            "path": "eval/src/sh.ts",
+            "lines": 26
+          },
+          {
+            "path": "eval/src/summarize.ts",
+            "lines": 101
+          },
+          {
+            "path": "eval/src/tasks.ts",
+            "lines": 78
+          },
+          {
+            "path": "eval/src/write.ts",
+            "lines": 215
+          },
+          {
+            "path": "eval/src/writer_prompt.md",
+            "lines": 15
+          },
+          {
+            "path": "eval/src/writer_prompt_v2.md",
+            "lines": 20
+          }
+        ],
+        "lines": 1151,
+        "tests": [
+          "eval/test/write.test.ts",
+          "eval/test/merge-runs.test.ts",
+          "eval/test/mutants.test.ts",
+          "eval/test/step0.test.ts",
+          "eval/test/disk.test.ts",
+          "eval/test/ab.test.ts",
+          "eval/test/ab-ids.test.ts"
+        ],
+        "tests_note": "该目录下全部测试文件",
+        "last_commit": "2026-10-24 26fff62 eval/write: test the writer flow end to end with fake claude and docker"
+      }
+    },
+    {
+      "id": "eval/write",
+      "kind": "module",
+      "parent": "eval",
+      "title": "出题",
+      "intent": {
+        "purpose": "让模型根据 issue 写测试；提示词有 v1、v2 两版（write.ts --prompt v2）。"
+      },
+      "paths": [
+        "eval/src/write.ts",
+        "eval/src/tasks.ts",
+        "eval/src/writer_prompt.md",
+        "eval/src/writer_prompt_v2.md"
+      ],
+      "facts": {
+        "files": [
+          {
+            "path": "eval/src/write.ts",
+            "lines": 215
+          },
+          {
+            "path": "eval/src/tasks.ts",
+            "lines": 78
+          },
+          {
+            "path": "eval/src/writer_prompt.md",
+            "lines": 15
+          },
+          {
+            "path": "eval/src/writer_prompt_v2.md",
+            "lines": 20
+          }
+        ],
+        "lines": 328,
+        "tests": [
+          "eval/test/write.test.ts"
+        ],
+        "tests_note": "按文件名匹配的同名测试，可能漏掉跨模块的测试",
+        "last_commit": "2026-10-24 26fff62 eval/write: test the writer flow end to end with fake claude and docker"
+      }
+    },
+    {
+      "id": "eval/grade",
+      "kind": "module",
+      "parent": "eval",
+      "title": "判卷与变异",
+      "intent": {
+        "purpose": "在 Docker 里判测试抓没抓住；金标准补丁每次去掉一个 hunk 做变异体（至多 8 个）。"
+      },
+      "paths": [
+        "eval/src/grade.ts",
+        "eval/src/judge.ts",
+        "eval/src/mutants.ts"
+      ],
+      "facts": {
+        "files": [
+          {
+            "path": "eval/src/grade.ts",
+            "lines": 136
+          },
+          {
+            "path": "eval/src/judge.ts",
+            "lines": 40
+          },
+          {
+            "path": "eval/src/mutants.ts",
+            "lines": 188
+          }
+        ],
+        "lines": 364,
+        "tests": [
+          "eval/test/mutants.test.ts"
+        ],
+        "tests_note": "按文件名匹配的同名测试，可能漏掉跨模块的测试",
+        "last_commit": "2026-10-24 26450bf step0: disk preflight and excluded_disk verdict"
+      }
+    },
+    {
+      "id": "eval/sum",
+      "kind": "module",
+      "parent": "eval",
+      "title": "汇总与对比",
+      "intent": {
+        "purpose": "汇总抓住率；合并多次运行；两份结果逐题 A/B 对比。"
+      },
+      "paths": [
+        "eval/src/summarize.ts",
+        "eval/src/ab.ts",
+        "eval/src/merge-runs.ts"
+      ],
+      "facts": {
+        "files": [
+          {
+            "path": "eval/src/summarize.ts",
+            "lines": 101
+          },
+          {
+            "path": "eval/src/ab.ts",
+            "lines": 86
+          },
+          {
+            "path": "eval/src/merge-runs.ts",
+            "lines": 71
+          }
+        ],
+        "lines": 258,
+        "tests": [
+          "eval/test/merge-runs.test.ts",
+          "eval/test/ab.test.ts"
+        ],
+        "tests_note": "按文件名匹配的同名测试，可能漏掉跨模块的测试",
+        "last_commit": "2026-10-24 26450bf step0: disk preflight and excluded_disk verdict"
+      }
+    },
+    {
+      "id": "eval/env",
+      "kind": "module",
+      "parent": "eval",
+      "title": "运行环境",
+      "intent": {
+        "purpose": "拉镜像前的磁盘预检、代理、shell 小工具。",
+        "rules": [
+          "放不下的题判 excluded_disk，不进抓住率的分子分母。"
+        ]
+      },
+      "paths": [
+        "eval/src/disk.ts",
+        "eval/src/proxy.ts",
+        "eval/src/sh.ts"
+      ],
+      "facts": {
+        "files": [
+          {
+            "path": "eval/src/disk.ts",
+            "lines": 101
+          },
+          {
+            "path": "eval/src/proxy.ts",
+            "lines": 74
+          },
+          {
+            "path": "eval/src/sh.ts",
+            "lines": 26
+          }
+        ],
+        "lines": 201,
+        "tests": [
+          "eval/test/disk.test.ts"
+        ],
+        "tests_note": "按文件名匹配的同名测试，可能漏掉跨模块的测试",
+        "last_commit": "2026-10-24 09743e0 disk preflight: an image already in Docker's local store is never excluded_disk"
+      }
+    },
+    {
+      "id": "scripts",
+      "kind": "area",
+      "title": "实验脚本 scripts",
+      "status": "done",
+      "intent": {
+        "purpose": "M0 基线和 M1 单变量对比实验用的脚本，加上沙箱前置检查。",
+        "open": []
+      },
+      "paths": [
+        "scripts"
+      ],
+      "facts": {
+        "files": [
+          {
+            "path": "scripts/m0/answer.ts",
+            "lines": 59
+          },
+          {
+            "path": "scripts/m0/gates.ts",
+            "lines": 40
+          },
+          {
+            "path": "scripts/m0/review.ts",
+            "lines": 41
+          },
+          {
+            "path": "scripts/m0/settings.ts",
+            "lines": 21
+          },
+          {
+            "path": "scripts/m1/adapt.ts",
+            "lines": 83
+          },
+          {
+            "path": "scripts/m1/batch.ts",
+            "lines": 47
+          },
+          {
+            "path": "scripts/m1/common.ts",
+            "lines": 194
+          },
+          {
+            "path": "scripts/m1/cross.ts",
+            "lines": 41
+          },
+          {
+            "path": "scripts/m1/exam-check.ts",
+            "lines": 94
+          },
+          {
+            "path": "scripts/m1/falsify.ts",
+            "lines": 37
+          },
+          {
+            "path": "scripts/m1/grade.ts",
+            "lines": 149
+          },
+          {
+            "path": "scripts/m1/interfaces.ts",
+            "lines": 33
+          },
+          {
+            "path": "scripts/m1/review-gates.ts",
+            "lines": 46
+          },
+          {
+            "path": "scripts/m1/run-task.ts",
+            "lines": 196
+          },
+          {
+            "path": "scripts/m1/sessions.ts",
+            "lines": 25
+          },
+          {
+            "path": "scripts/m1/workspace.ts",
+            "lines": 33
+          },
+          {
+            "path": "scripts/m1/writer.ts",
+            "lines": 63
+          },
+          {
+            "path": "scripts/sandbox/check.ts",
+            "lines": 139
+          },
+          {
+            "path": "scripts/sandbox/codex-check.ts",
+            "lines": 152
+          }
+        ],
+        "lines": 1493,
+        "tests": [],
+        "tests_note": "该目录下全部测试文件",
+        "last_commit": "2026-10-26 30d6414 M1.2 adapter: hidden tests adapted to M0's interfaces, glue only, diff kept for review"
+      }
+    },
+    {
+      "id": "scripts/m0",
+      "kind": "module",
+      "parent": "scripts",
+      "title": "M0 基线",
+      "intent": {
+        "purpose": "M0：原生工具加合入锁和目标报告，20 个任务。"
+      },
+      "paths": [
+        "scripts/m0"
+      ],
+      "facts": {
+        "files": [
+          {
+            "path": "scripts/m0/answer.ts",
+            "lines": 59
+          },
+          {
+            "path": "scripts/m0/gates.ts",
+            "lines": 40
+          },
+          {
+            "path": "scripts/m0/review.ts",
+            "lines": 41
+          },
+          {
+            "path": "scripts/m0/settings.ts",
+            "lines": 21
+          }
+        ],
+        "lines": 161,
+        "tests": [],
+        "tests_note": "按文件名匹配的同名测试，可能漏掉跨模块的测试",
+        "last_commit": "2026-10-24 0d6c108 M1.0 review round 4 fixes: escaped test code, more read denies, strict falsify"
+      }
+    },
+    {
+      "id": "scripts/m1",
+      "kind": "module",
+      "parent": "scripts",
+      "title": "M1 对比",
+      "intent": {
+        "purpose": "M1：只加隐藏测试、考场只读、可证伪检查一个变量，同样 20 个任务重跑。结果：主条件不过，走退路（2026-10-26）。",
+        "lessons": [
+          "M1 的接口清单由没看过 M0 代码的会话写，交叉检查第一遍几乎全是接口不同。"
+        ]
+      },
+      "paths": [
+        "scripts/m1"
+      ],
+      "facts": {
+        "files": [
+          {
+            "path": "scripts/m1/adapt.ts",
+            "lines": 83
+          },
+          {
+            "path": "scripts/m1/batch.ts",
+            "lines": 47
+          },
+          {
+            "path": "scripts/m1/common.ts",
+            "lines": 194
+          },
+          {
+            "path": "scripts/m1/cross.ts",
+            "lines": 41
+          },
+          {
+            "path": "scripts/m1/exam-check.ts",
+            "lines": 94
+          },
+          {
+            "path": "scripts/m1/falsify.ts",
+            "lines": 37
+          },
+          {
+            "path": "scripts/m1/grade.ts",
+            "lines": 149
+          },
+          {
+            "path": "scripts/m1/interfaces.ts",
+            "lines": 33
+          },
+          {
+            "path": "scripts/m1/review-gates.ts",
+            "lines": 46
+          },
+          {
+            "path": "scripts/m1/run-task.ts",
+            "lines": 196
+          },
+          {
+            "path": "scripts/m1/sessions.ts",
+            "lines": 25
+          },
+          {
+            "path": "scripts/m1/workspace.ts",
+            "lines": 33
+          },
+          {
+            "path": "scripts/m1/writer.ts",
+            "lines": 63
+          }
+        ],
+        "lines": 1041,
+        "tests": [],
+        "tests_note": "按文件名匹配的同名测试，可能漏掉跨模块的测试",
+        "last_commit": "2026-10-26 30d6414 M1.2 adapter: hidden tests adapted to M0's interfaces, glue only, diff kept for review"
+      }
+    },
+    {
+      "id": "scripts/sandbox",
+      "kind": "module",
+      "parent": "scripts",
+      "title": "沙箱检查",
+      "intent": {
+        "purpose": "M0.0：证明测试能在 Claude Code 沙箱和 srt 里跑（git、起进程、杀进程）。"
+      },
+      "paths": [
+        "scripts/sandbox"
+      ],
+      "facts": {
+        "files": [
+          {
+            "path": "scripts/sandbox/check.ts",
+            "lines": 139
+          },
+          {
+            "path": "scripts/sandbox/codex-check.ts",
+            "lines": 152
+          }
+        ],
+        "lines": 291,
+        "tests": [],
+        "tests_note": "按文件名匹配的同名测试，可能漏掉跨模块的测试",
+        "last_commit": "2026-10-24 12bea58 scripts/sandbox: run Codex with a throwaway CODEX_HOME, deny ~/.codex writes"
+      }
+    },
+    {
+      "id": "plugin",
+      "kind": "area",
+      "title": "插件 plugin",
+      "status": "idle",
+      "intent": {
+        "purpose": "hq 的 Claude Code 插件（本地 marketplace headquarter）：setup 技能装钩子、写 .hq.json；goal 技能写验收标准、跑 hq work 和关卡、交给人批准。",
+        "rules": [
+          "批准和合入始终是人在终端里做。"
+        ],
+        "open": []
+      },
+      "paths": [
+        "plugin"
+      ],
+      "facts": {
+        "files": [
+          {
+            "path": "plugin/.claude-plugin/marketplace.json",
+            "lines": 13
+          },
+          {
+            "path": "plugin/.claude-plugin/plugin.json",
+            "lines": 6
+          },
+          {
+            "path": "plugin/README.md",
+            "lines": 24
+          },
+          {
+            "path": "plugin/skills/goal/SKILL.md",
+            "lines": 33
+          },
+          {
+            "path": "plugin/skills/setup/SKILL.md",
+            "lines": 13
+          }
+        ],
+        "lines": 89,
+        "tests": [],
+        "tests_note": "该目录下全部测试文件",
+        "last_commit": "2026-11-05 85fe9e0 docs: mark v1 docs as superseded by the tracker and add the tracker's roadmap"
+      }
+    },
+    {
+      "id": "plugin/skills",
+      "kind": "module",
+      "parent": "plugin",
+      "title": "技能",
+      "intent": {
+        "purpose": "setup 和 goal 两个技能。"
+      },
+      "paths": [
+        "plugin/skills",
+        "plugin/README.md",
+        "plugin/.claude-plugin"
+      ],
+      "facts": {
+        "files": [
+          {
+            "path": "plugin/skills/goal/SKILL.md",
+            "lines": 33
+          },
+          {
+            "path": "plugin/skills/setup/SKILL.md",
+            "lines": 13
+          },
+          {
+            "path": "plugin/README.md",
+            "lines": 24
+          },
+          {
+            "path": "plugin/.claude-plugin/marketplace.json",
+            "lines": 13
+          },
+          {
+            "path": "plugin/.claude-plugin/plugin.json",
+            "lines": 6
+          }
+        ],
+        "lines": 89,
+        "tests": [],
+        "tests_note": "按文件名匹配的同名测试，可能漏掉跨模块的测试",
+        "last_commit": "2026-11-05 85fe9e0 docs: mark v1 docs as superseded by the tracker and add the tracker's roadmap"
+      }
+    }
+  ],
+  "layout": {
+    "tracker": [
+      20,
+      20,
+      560,
+      370
+    ],
+    "tracker/read": [
+      36,
+      56,
+      172,
+      150
+    ],
+    "tracker/facts": [
+      218,
+      56,
+      172,
+      150
+    ],
+    "tracker/judge": [
+      400,
+      56,
+      164,
+      150
+    ],
+    "tracker/infra": [
+      36,
+      218,
+      172,
+      160
+    ],
+    "tracker/out": [
+      218,
+      218,
+      172,
+      160
+    ],
+    "tracker/label": [
+      400,
+      218,
+      164,
+      76
+    ],
+    "tracker/graph": [
+      400,
+      302,
+      164,
+      76
+    ],
+    "hq": [
+      600,
+      20,
+      380,
+      370
+    ],
+    "hq/goal": [
+      616,
+      56,
+      170,
+      102
+    ],
+    "hq/gate": [
+      796,
+      56,
+      168,
+      102
+    ],
+    "hq/report": [
+      616,
+      166,
+      170,
+      102
+    ],
+    "hq/merge": [
+      796,
+      166,
+      168,
+      102
+    ],
+    "hq/ledger": [
+      616,
+      276,
+      170,
+      102
+    ],
+    "hq/base": [
+      796,
+      276,
+      168,
+      102
+    ],
+    "eval": [
+      20,
+      410,
+      300,
+      210
+    ],
+    "eval/write": [
+      36,
+      446,
+      130,
+      78
+    ],
+    "eval/grade": [
+      176,
+      446,
+      128,
+      78
+    ],
+    "eval/sum": [
+      36,
+      532,
+      130,
+      76
+    ],
+    "eval/env": [
+      176,
+      532,
+      128,
+      76
+    ],
+    "scripts": [
+      340,
+      410,
+      400,
+      210
+    ],
+    "scripts/m0": [
+      356,
+      446,
+      172,
+      78
+    ],
+    "scripts/sandbox": [
+      356,
+      532,
+      172,
+      76
+    ],
+    "scripts/m1": [
+      538,
+      446,
+      186,
+      162
+    ],
+    "plugin": [
+      760,
+      410,
+      220,
+      210
+    ],
+    "plugin/skills": [
+      776,
+      446,
+      188,
+      162
+    ]
+  },
+  "edges": [
+    {
+      "from": "tracker/read",
+      "to": "tracker/facts",
+      "label": "Session[]"
+    },
+    {
+      "from": "tracker/facts",
+      "to": "tracker/judge",
+      "label": "任务和提交"
+    },
+    {
+      "from": "tracker/judge",
+      "to": "tracker/out",
+      "label": "带标签的任务"
+    },
+    {
+      "from": "tracker/infra",
+      "to": "tracker/read",
+      "label": "缓存"
+    },
+    {
+      "from": "tracker/label",
+      "to": "tracker/judge",
+      "label": "可选标签",
+      "planned": true
+    },
+    {
+      "from": "hq/goal",
+      "to": "hq/gate",
+      "label": "任务做完"
+    },
+    {
+      "from": "hq/gate",
+      "to": "hq/report",
+      "label": "关卡结果"
+    },
+    {
+      "from": "hq/report",
+      "to": "hq/merge",
+      "label": "人读报告后批准"
+    },
+    {
+      "from": "hq/merge",
+      "to": "hq/ledger",
+      "label": "自动记账"
+    },
+    {
+      "from": "hq/ledger",
+      "to": "tracker/facts",
+      "label": "可复用的代码：cost、escape、lines（路线图说法，是否已复用没核实）",
+      "soft": true
+    },
+    {
+      "from": "eval/write",
+      "to": "eval/grade",
+      "label": "测试"
+    },
+    {
+      "from": "eval/grade",
+      "to": "eval/sum",
+      "label": "判卷结果"
+    }
+  ],
+  "decisions": [
+    {
+      "id": "ADR-1",
+      "date": "2026-10-22",
+      "at": [
+        "hq",
+        "tracker"
+      ],
+      "text": "实现语言 TypeScript，开发运行时 Bun，发布产物跑 Node（tracker 现在要求 Node ≥ 22.13，见 tracker 的规则）。",
+      "why": "见 tech_stacks.md 选型总览。"
+    },
+    {
+      "id": "ADR-2",
+      "date": "2026-10-23",
+      "at": [
+        "hq/base",
+        "hq/merge"
+      ],
+      "text": "hq 自己跑的命令（合入前的全量测试）用 srt 包起来；执行者的会话用 Claude Code 沙箱。",
+      "why": "两者同一引擎；hq 不经过 Claude 会话，要直接包命令。"
+    },
+    {
+      "id": "ADR-3",
+      "date": "2026-10-23",
+      "at": [
+        "hq/merge"
+      ],
+      "text": "批准只认终端输入，批准记录放在执行者沙箱禁写的 ~/.hq。",
+      "why": "agent 的 Bash 没有终端，也写不了 ~/.hq。"
+    },
+    {
+      "id": "ADR-4",
+      "date": "2026-10-23",
+      "at": [
+        "hq/base"
+      ],
+      "text": "srt 里起不了 srt：用到沙箱的测试在合入前的沙箱运行里跳过，改为读 diff 后在沙箱外补跑。",
+      "why": "嵌套时这些测试会因为沙箱起不来而碰巧通过。"
+    },
+    {
+      "id": "ADR-5",
+      "date": "2026-10-23",
+      "at": [
+        "hq/ledger"
+      ],
+      "text": "记账用只追加的事件流。",
+      "why": "追加不会互相覆盖，也留下谁在什么时候记了什么。"
+    },
+    {
+      "id": "ADR-6",
+      "date": "2026-10-23",
+      "at": [
+        "hq/ledger"
+      ],
+      "text": "主动时间只在批准入口计：hq approve 打出报告到人敲完目标名；途中的决定用 hq escalate --minutes 自报。",
+      "why": "测评不量等人多久；途中的决定在对话里做，hq 看不到。"
+    },
+    {
+      "id": "ADR-7",
+      "date": "2026-11-05",
+      "at": [
+        "tracker",
+        "hq",
+        "plugin"
+      ],
+      "text": "项目转做本地的多 agent 效果追踪器，停掉编排器和插件计划（F1–F5）。",
+      "why": "编排已有 herdr、T3 Code 等开源在做；隐藏测试在 M1 没显出价值；工作流功能会被模型吸收。"
+    },
+    {
+      "id": "D-classify",
+      "date": "2026-11-07",
+      "at": [
+        "tracker/judge",
+        "tracker/label"
+      ],
+      "text": "分类分四层：读格式、结构事实、结果用代码；只有判断层可选交给模型。",
+      "why": "打标签的模型自己会升级，前后不可比，而且往往就是被量的对象；会话里有代码，交给云端模型违背数据不离开本机；同样的数据会出不同的数字。"
+    },
+    {
+      "id": "D-docs",
+      "date": "2026-11-07",
+      "at": [
+        "tracker"
+      ],
+      "text": "docs/ 移出 git，只在本机。",
+      "why": "发布到 GitHub 时不带内部文档。"
+    },
+    {
+      "id": "D-shape",
+      "date": "2026-11-08",
+      "at": [
+        "tracker/out"
+      ],
+      "text": "形态：不常驻后台，任何宿主接上 npx crewmeter mcp，按需扫描、出报告。",
+      "why": "用户不喜欢有个忘了关的后台进程。"
+    }
+  ],
+  "timeline": [
+    {
+      "date": "2026-10-22",
+      "at": [
+        "hq"
+      ],
+      "text": "设计文档落地，开始做指挥所 v1。"
+    },
+    {
+      "date": "2026-10-23",
+      "at": [
+        "eval"
+      ],
+      "text": "第 0 步全量：Sonnet 出题，51 题里抓住 42 题（82%）。"
+    },
+    {
+      "date": "2026-10-23",
+      "at": [
+        "hq/merge",
+        "hq/report",
+        "hq/ledger",
+        "hq/base"
+      ],
+      "text": "M0.0–M0.4：沙箱验证、合入锁、目标报告、记账、版本分开。"
+    },
+    {
+      "date": "2026-10-24",
+      "at": [
+        "scripts/m0",
+        "hq"
+      ],
+      "text": "M0.5：20 个任务做完合入。"
+    },
+    {
+      "date": "2026-10-26",
+      "at": [
+        "scripts/m1"
+      ],
+      "text": "M1 主条件不过（隐藏测试没多拦下 2 个真缺陷），走退路。"
+    },
+    {
+      "date": "2026-11-05",
+      "at": [
+        "tracker",
+        "hq"
+      ],
+      "text": "转向：做多 agent 效果追踪器（ADR-7）。T0 原型：同仓库内 Codex 写的代码返工更多。"
+    },
+    {
+      "date": "2026-11-05",
+      "at": [
+        "tracker/judge",
+        "tracker/facts"
+      ],
+      "text": "T1 返工归因：差距主要来自活的类型（界面类），不是 Codex；修了多种误判。"
+    },
+    {
+      "date": "2026-11-06",
+      "at": [
+        "tracker/read",
+        "tracker/out",
+        "tracker/infra"
+      ],
+      "text": "T2：解析器插件化、接入 OpenCode、看板、Node 兼容、缓存、serve、MCP。"
+    },
+    {
+      "date": "2026-11-07",
+      "at": [
+        "tracker"
+      ],
+      "text": "crewmeter 0.1.0 发布到 npm（MIT）。"
+    },
+    {
+      "date": "2026-11-08",
+      "at": [
+        "tracker/out",
+        "tracker/infra",
+        "tracker/facts"
+      ],
+      "text": "MCP 一步出报告、解析健康检查、MCP 不再带出代码；git log 排除 stash 等引用。"
+    }
+  ],
+  "workflow_lessons": [
+    "同一工作区里的 Codex 合同要一个做完再发下一个：codex MCP 的 depends_on 没有让后一个等前一个，三个合同曾同时改同一个工作区，其中一个还 git stash 了整个工作区。",
+    "代码由 Codex 按合同写，Claude 每次重跑验证；改动较大的分支最后由一个没写代码的新会话读 diff。"
+  ],
+  "pins": [],
+  "facts_meta": {
+    "recent_changes": [
+      {
+        "sha": "bf4905e",
+        "date": "2026-11-08",
+        "subject": "crewmeter: skip notes, filter-branch backups and replace refs in git log",
+        "files": 4,
+        "tests": 1,
+        "modules": [
+          "tracker/facts"
+        ],
+        "features": [
+          "f-task",
+          "f-rework",
+          "f-ci"
+        ]
+      },
+      {
+        "sha": "822fd98",
+        "date": "2026-11-08",
+        "subject": "crewmeter: do not count git stash commits as commits",
+        "files": 3,
+        "tests": 1,
+        "modules": [
+          "tracker/facts"
+        ],
+        "features": [
+          "f-task",
+          "f-rework",
+          "f-ci"
+        ]
+      },
+      {
+        "sha": "506d29b",
+        "date": "2026-11-08",
+        "subject": "crewmeter: MCP report, parse-health checks, no code in MCP responses",
+        "files": 19,
+        "tests": 7,
+        "modules": [
+          "tracker/infra",
+          "tracker/read",
+          "tracker/judge",
+          "tracker/out"
+        ],
+        "features": [
+          "f-read",
+          "f-task",
+          "f-rework",
+          "f-fixsub",
+          "f-dash",
+          "f-mcp",
+          "f-speed",
+          "f-health"
+        ]
+      },
+      {
+        "sha": "8264e91",
+        "date": "2026-11-07",
+        "subject": "crewmeter: MIT license and npm metadata for publishing",
+        "files": 3,
+        "tests": 0,
+        "modules": [],
+        "features": []
+      },
+      {
+        "sha": "9f59d10",
+        "date": "2026-11-06",
+        "subject": "crewmeter 0.1.0: Node support, caches, serve, MCP, packaging",
+        "files": 31,
+        "tests": 10,
+        "modules": [
+          "tracker/infra",
+          "tracker/facts",
+          "tracker/read",
+          "tracker/out"
+        ],
+        "features": [
+          "f-read",
+          "f-task",
+          "f-rework",
+          "f-ci",
+          "f-dash",
+          "f-mcp",
+          "f-speed",
+          "f-health"
+        ]
+      },
+      {
+        "sha": "4534c8b",
+        "date": "2026-11-06",
+        "subject": "Stop tracking docs/",
+        "files": 9,
+        "tests": 0,
+        "modules": [],
+        "features": []
+      },
+      {
+        "sha": "617ad8b",
+        "date": "2026-11-06",
+        "subject": "docs: T2 dashboard in history, roadmap and interface status",
+        "files": 3,
+        "tests": 0,
+        "modules": [],
+        "features": []
+      },
+      {
+        "sha": "4987aae",
+        "date": "2026-11-06",
+        "subject": "Tracker dashboard: filters, cards, median tokens, trends",
+        "files": 5,
+        "tests": 1,
+        "modules": [
+          "tracker/out",
+          "tracker/judge"
+        ],
+        "features": [
+          "f-rework",
+          "f-fixsub",
+          "f-dash",
+          "f-mcp"
+        ]
+      },
+      {
+        "sha": "3e3eb16",
+        "date": "2026-11-06",
+        "subject": "docs: T2 status, input/output/form discussion, next step",
+        "files": 3,
+        "tests": 0,
+        "modules": [],
+        "features": []
+      },
+      {
+        "sha": "9644590",
+        "date": "2026-11-06",
+        "subject": "docs: T2 plugins, OpenCode and base metrics in history and roadmap",
+        "files": 2,
+        "tests": 0,
+        "modules": [],
+        "features": []
+      },
+      {
+        "sha": "f317f9a",
+        "date": "2026-11-06",
+        "subject": "fix(tracker): recognize label-named fixes and clause verbs",
+        "files": 2,
+        "tests": 1,
+        "modules": [
+          "tracker/judge"
+        ],
+        "features": [
+          "f-rework",
+          "f-fixsub"
+        ]
+      },
+      {
+        "sha": "4c5504e",
+        "date": "2026-11-06",
+        "subject": "Report unified per-task tokens and agent groupings",
+        "files": 9,
+        "tests": 2,
+        "modules": [
+          "tracker/out",
+          "tracker/read",
+          "tracker/facts",
+          "tracker/judge",
+          "tracker/infra"
+        ],
+        "features": [
+          "f-read",
+          "f-task",
+          "f-rework",
+          "f-fixsub",
+          "f-ci",
+          "f-dash",
+          "f-mcp",
+          "f-speed",
+          "f-health"
+        ]
+      },
+      {
+        "sha": "c487f7f",
+        "date": "2026-11-06",
+        "subject": "Add read-only OpenCode tracker source plugin",
+        "files": 8,
+        "tests": 2,
+        "modules": [
+          "tracker/read",
+          "tracker/out",
+          "tracker/judge"
+        ],
+        "features": [
+          "f-read",
+          "f-task",
+          "f-rework",
+          "f-fixsub",
+          "f-dash",
+          "f-mcp",
+          "f-health"
+        ]
+      },
+      {
+        "sha": "4de399d",
+        "date": "2026-11-06",
+        "subject": "docs: T2 output tokens include reasoning",
+        "files": 1,
+        "tests": 0,
+        "modules": [],
+        "features": []
+      },
+      {
+        "sha": "b6589a4",
+        "date": "2026-11-06",
+        "subject": "Refactor tracker readers behind source plugins",
+        "files": 11,
+        "tests": 3,
+        "modules": [
+          "tracker/read",
+          "tracker/out",
+          "tracker/facts",
+          "tracker/judge",
+          "tracker/infra"
+        ],
+        "features": [
+          "f-read",
+          "f-task",
+          "f-rework",
+          "f-fixsub",
+          "f-ci",
+          "f-dash",
+          "f-mcp",
+          "f-speed",
+          "f-health"
+        ]
+      }
+    ],
+    "refreshed_at": "2026-11-20T16:09:01.428Z",
+    "commit": "bf4905e 2026-11-08 crewmeter: skip notes, filter-branch backups and replace refs in git log",
+    "unmerged_branches": [
+      {
+        "branch": "goal/m1-batch",
+        "ahead": 2,
+        "last": "2026-10-26 goal m1-batch: M1.1 results for the 20 tasks"
+      }
+    ],
+    "note": "facts 和 drift 由 atlas/refresh.ts 生成；测试只统计文件，没有运行。"
+  },
+  "drift": [
+    {
+      "at": "tracker/out",
+      "kind": "claim_stale",
+      "text": "写着「t2-mcp-report 未合入」（来源：docs/roadmap.md 2026-11-08：三项在 t2-mcp-report 分支做完，未合入），但 git 显示它已经全部在 main 里。"
+    },
+    {
+      "at": "f-mcp",
+      "kind": "sample_fail",
+      "text": "样本「慢了先回进度」的测试没过：expect(received).toBeLessThanOrEqual(expected) Expected: <= 15000 Received: 15066.583499999999"
+    }
+  ],
+  "commands": {
+    "全仓库测试（合入前跑的，来自 .hq.json）": "(cd eval && bun test --timeout 30000) && (cd hq && bun test --timeout 30000) && bun test --timeout 30000 scripts/sandbox && bun test --timeout 30000 scripts/m1 && (cd plugin && bun test --timeout 30000)",
+    "tracker 测试": "cd tracker && bun test --timeout 30000",
+    "tracker 类型检查": "cd tracker && bun run typecheck",
+    "tracker 构建": "cd tracker && bun run build",
+    "刷新图谱的事实": "bun atlas/refresh.ts",
+    "生成图谱页面": "bun atlas/build-view.ts <输出路径>"
+  },
+  "next_steps": [
+    {
+      "at": "tracker/label",
+      "text": "可选的模型标注，第一个用例是探测会话；先等人定模型和本地或云端。"
+    },
+    {
+      "at": "tracker/graph",
+      "text": "网状关系的数据模型，等有真实数据再做。"
+    },
+    {
+      "at": "tracker",
+      "text": "之后再考虑可选的匿名汇总（同行业对比，补网络效应）。"
+    }
+  ],
+  "test_runs": [
+    {
+      "area": "tracker",
+      "cwd": "tracker",
+      "cmd": [
+        "bun",
+        "test",
+        "--timeout",
+        "30000"
+      ]
+    }
+  ],
+  "features": [
+    {
+      "id": "f-read",
+      "title": "读懂各家 agent 的记录",
+      "status": "shipped",
+      "pos": [
+        30,
+        70,
+        220,
+        150
+      ],
+      "implemented_by": [
+        "tracker/read"
+      ],
+      "expected": [
+        "自动找到 Claude Code、Codex、OpenCode 的记录",
+        "只读，不改、不上传",
+        "四家的 token 按同一口径记",
+        "新 agent 只要加一个插件"
+      ],
+      "samples": [
+        {
+          "title": "Codex 的缓存不重复算",
+          "in": "Codex 记的输入里含 40 个缓存 token，输出 20 个里有 7 个推理",
+          "out": "input 60 · cacheRead 40 · output 20 · reasoning 7",
+          "test": {
+            "file": "tracker",
+            "name": "Codex usage separates cached input, preserves reasoning and ignores repeated totals"
+          },
+          "facts": {
+            "result": "pass",
+            "ran_at": "2026-11-20T14:19:55.110Z"
+          }
+        },
+        {
+          "title": "认出是哪家，不用解析内容",
+          "in": "三个目录：Claude、Codex、OpenCode",
+          "out": "只看文件形状就认出各是哪家",
+          "test": {
+            "file": "tracker",
+            "name": "all detectors use file shape without parsing"
+          },
+          "facts": {
+            "result": "pass",
+            "ran_at": "2026-11-20T14:19:55.110Z"
+          }
+        }
+      ],
+      "icon": "file",
+      "flow": [
+        "本机日志目录",
+        "认出是哪家",
+        "插件读成会话",
+        "统一 token 口径"
+      ],
+      "map": [
+        150,
+        105,
+        190,
+        120
+      ],
+      "preview": "terminal"
+    },
+    {
+      "id": "f-task",
+      "title": "把对话拼成一件件活",
+      "status": "shipped",
+      "pos": [
+        280,
+        70,
+        220,
+        150
+      ],
+      "implemented_by": [
+        "tracker/facts",
+        "tracker/read"
+      ],
+      "expected": [
+        "一件活 = 从一句人话到提交后的下一句人话",
+        "子 agent、MCP 委派、审查都并进主任务",
+        "提交优先精确对上，对不上按时间猜"
+      ],
+      "samples": [
+        {
+          "title": "有提交才切开",
+          "in": "一个会话两句人话，中间提交了一次",
+          "out": "拆成 2 件活，提交精确归给第 1 件",
+          "test": {
+            "file": "tracker",
+            "name": "prompts split only after a commit; exact commit belongs to first episode"
+          },
+          "facts": {
+            "result": "pass",
+            "ran_at": "2026-11-20T14:19:55.110Z"
+          }
+        },
+        {
+          "title": "没提交就合并",
+          "in": "两句人话之间没有提交",
+          "out": "合成 1 件活，提交按时间对上",
+          "test": {
+            "file": "tracker",
+            "name": "prompts without an intervening commit merge; time linking works"
+          },
+          "facts": {
+            "result": "pass",
+            "ran_at": "2026-11-20T14:19:55.110Z"
+          }
+        },
+        {
+          "title": "派出去的活算回主任务",
+          "in": "Claude 经 MCP 派给 Codex，又开了子 agent 和一层审查",
+          "out": "都并进主任务，组合记成 claude → codex、claude-sub + codex-review",
+          "test": {
+            "file": "tracker",
+            "name": "children join their parent episode, including MCP delegation and nested reviews"
+          },
+          "facts": {
+            "result": "pass",
+            "ran_at": "2026-11-20T14:19:55.110Z"
+          }
+        },
+        {
+          "title": "程序发起的探测会话",
+          "in": "eval 发的 534 个「Reply with: ok」会话",
+          "out": "被当成人用的 claude solo，压低了 token 中位数",
+          "known_bad": "没有测试；history.md 2026-11-06 记录。准备用模型标注解决。",
+          "facts": {
+            "result": "known_bad"
+          }
+        }
+      ],
+      "icon": "link",
+      "flow": [
+        "一堆会话",
+        "按人话切开",
+        "并进子 agent",
+        "对上提交"
+      ],
+      "map": [
+        340,
+        85,
+        190,
+        120
+      ],
+      "preview": "tasks"
+    },
+    {
+      "id": "f-rework",
+      "title": "判断有没有返工",
+      "status": "shipped",
+      "pos": [
+        530,
+        70,
+        220,
+        150
+      ],
+      "implemented_by": [
+        "tracker/facts",
+        "tracker/judge"
+      ],
+      "expected": [
+        "14 天内被修复提交改掉的行才算返工",
+        "同一件活里自己改自己不算",
+        "挪位置、改缩进、删括号不算",
+        "每件返工留证据：哪个修复、改了哪几行"
+      ],
+      "samples": [
+        {
+          "title": "自己改自己不算",
+          "in": "同一件活里先写 work，再提交 fix A",
+          "out": "自我修正，不算返工",
+          "test": {
+            "file": "tracker",
+            "name": "fixes and reverts in the same episode are self-correction, not rework"
+          },
+          "facts": {
+            "result": "pass",
+            "ran_at": "2026-11-20T14:19:55.110Z"
+          }
+        },
+        {
+          "title": "下一件活才修，算返工",
+          "in": "写完 feature A，下一件活里 fix A",
+          "out": "feature A 记一次返工",
+          "test": {
+            "file": "tracker",
+            "name": "a fix in the next episode of the same session, or unlinked, counts as rework"
+          },
+          "facts": {
+            "result": "pass",
+            "ran_at": "2026-11-20T14:19:55.110Z"
+          }
+        },
+        {
+          "title": "挪位置不算",
+          "in": "一行代码原样挪到别的文件、加了缩进",
+          "out": "不算返工；真改了文字才算，并记下那一行",
+          "test": {
+            "file": "tracker",
+            "name": "rework ignores re-indented moves across files, but records changed old text"
+          },
+          "facts": {
+            "result": "pass",
+            "ran_at": "2026-11-20T14:19:55.110Z"
+          }
+        },
+        {
+          "title": "只删一个 } 不算",
+          "in": "修复提交只删掉一个孤零零的右括号",
+          "out": "不算返工",
+          "test": {
+            "file": "tracker",
+            "name": "deleting only a lone closing brace does not count as rework"
+          },
+          "facts": {
+            "result": "pass",
+            "ran_at": "2026-11-20T14:19:55.110Z"
+          }
+        },
+        {
+          "title": "挪位置顺手改了写法",
+          "in": "签名命令从脚本挪进构建脚本，写法也变了",
+          "out": "被误判成返工",
+          "known_bad": "没有测试；history.md 2026-11-05 T1 记录的盲区。",
+          "facts": {
+            "result": "known_bad"
+          }
+        }
+      ],
+      "icon": "loop",
+      "flow": [
+        "一件活的提交",
+        "14 天内的修复",
+        "逐行比对",
+        "记返工和证据"
+      ],
+      "map": [
+        640,
+        80,
+        200,
+        125
+      ],
+      "preview": "evidence"
+    },
+    {
+      "id": "f-fixsub",
+      "title": "认出哪些提交是修复",
+      "status": "shipped",
+      "pos": [
+        780,
+        70,
+        190,
+        150
+      ],
+      "implemented_by": [
+        "tracker/judge"
+      ],
+      "expected": [
+        "fix 在开头或「标签:」之后才算",
+        "bug、regression、修复、回滚在哪都算",
+        "lint、format 这类不算"
+      ],
+      "samples": [
+        {
+          "title": "标题里碰巧有 fix",
+          "in": "「4.7: validation and fix loop」",
+          "out": "不是修复（是新功能）",
+          "test": {
+            "file": "tracker",
+            "name": "fix subjects distinguish leading fixes, bugs anywhere, and style work"
+          },
+          "facts": {
+            "result": "pass",
+            "ran_at": "2026-11-20T14:19:55.110Z"
+          }
+        },
+        {
+          "title": "标签后的修复",
+          "in": "「v1.0.x delta (A'/B'): Codex-review fixes; …」",
+          "out": "是修复（11-06 以前会漏）",
+          "test": {
+            "file": "tracker",
+            "name": "label and clause fix subject: v1.0.x delta (A'/B'): Codex-review fixes; credential isolation de-escalated → %s"
+          },
+          "facts": {
+            "result": "pass",
+            "ran_at": "2026-11-20T14:19:55.110Z"
+          }
+        }
+      ],
+      "icon": "tag",
+      "flow": [
+        "提交标题",
+        "看 fix 的位置",
+        "排除格式类",
+        "是不是修复"
+      ],
+      "map": [
+        850,
+        120,
+        135,
+        95
+      ],
+      "preview": "commits"
+    },
+    {
+      "id": "f-ci",
+      "title": "CI 有没有被弄坏",
+      "status": "shipped",
+      "pos": [
+        780,
+        250,
+        190,
+        140
+      ],
+      "implemented_by": [
+        "tracker/facts"
+      ],
+      "expected": [
+        "只算这次新弄坏的：父提交过、这次不过",
+        "只看提交后 72 小时内的检查",
+        "需要装 gh，可选"
+      ],
+      "samples": [
+        {
+          "title": "一个月后的失败不算",
+          "in": "提交后 1 小时通过，30 天后同名检查失败",
+          "out": "记为通过",
+          "test": {
+            "file": "tracker",
+            "name": "completed checks outside the 72-hour window are ignored"
+          },
+          "facts": {
+            "result": "pass",
+            "ran_at": "2026-11-20T14:19:55.110Z"
+          }
+        }
+      ],
+      "icon": "check",
+      "flow": [
+        "提交",
+        "72 小时内的检查",
+        "对比父提交",
+        "新弄坏了吗"
+      ],
+      "map": [
+        835,
+        265,
+        145,
+        100
+      ],
+      "preview": "ci"
+    },
+    {
+      "id": "f-dash",
+      "title": "本机看板",
+      "status": "shipped",
+      "pos": [
+        30,
+        270,
+        220,
+        170
+      ],
+      "implemented_by": [
+        "tracker/out"
+      ],
+      "expected": [
+        "按日期、仓库、agent 筛选，按组合、模型分组",
+        "每个数字带样本量 n，不到 20 标「样本少」",
+        "只在本机打开，别的网站访问不了"
+      ],
+      "preview": "dashboard",
+      "samples": [
+        {
+          "title": "样本少要标出来",
+          "in": "一组 19 件活 / 一组 20 件活",
+          "out": "19 件那组标「样本少」，20 件的不标",
+          "test": {
+            "file": "tracker",
+            "name": "sample warnings stop at n=20 and token trend positions use a logarithmic axis"
+          },
+          "facts": {
+            "result": "pass",
+            "ran_at": "2026-11-20T14:19:55.110Z"
+          }
+        },
+        {
+          "title": "挡住外来访问",
+          "in": "请求的 Host 是 evil.test",
+          "out": "403 拒绝；只有 localhost、127.0.0.1 放行",
+          "test": {
+            "file": "tracker",
+            "name": "Host guard requires a loopback hostname with the server port; refresh requires POST and custom header"
+          },
+          "facts": {
+            "result": "pass",
+            "ran_at": "2026-11-20T14:19:55.110Z"
+          }
+        }
+      ],
+      "icon": "chart",
+      "flow": [
+        "你打开看板",
+        "筛选日期仓库",
+        "按组合分组",
+        "带 n 的数字"
+      ],
+      "map": [
+        150,
+        285,
+        200,
+        130
+      ]
+    },
+    {
+      "id": "f-mcp",
+      "title": "在 agent 里问一句就出报告",
+      "status": "shipped",
+      "pos": [
+        280,
+        270,
+        250,
+        170
+      ],
+      "implemented_by": [
+        "tracker/out",
+        "tracker/infra"
+      ],
+      "expected": [
+        "任何支持 MCP 的 agent 接上就能问",
+        "代码和对话不离开本机",
+        "扫描慢时 15 秒内先给进度",
+        "正在进行的活默认不算"
+      ],
+      "preview": "mcp",
+      "samples": [
+        {
+          "title": "代码不出本机",
+          "in": "一件活的返工证据里有 3 行代码",
+          "out": "MCP 只回「这个文件改了几行」，代码只在本机看板上",
+          "test": {
+            "file": "tracker",
+            "name": "MCP tasks returns only per-file rework counts and leaves local dashboard evidence intact"
+          },
+          "facts": {
+            "result": "pass",
+            "ran_at": "2026-11-20T14:19:55.110Z"
+          }
+        },
+        {
+          "title": "家目录不外露",
+          "in": "路径 /Users/<你>/projects/x",
+          "out": "返回 ~/projects/x",
+          "test": {
+            "file": "tracker",
+            "name": "all MCP tool responses abbreviate HOME in text and structured data"
+          },
+          "facts": {
+            "result": "pass",
+            "ran_at": "2026-11-20T14:19:55.110Z"
+          }
+        },
+        {
+          "title": "慢了先回进度",
+          "in": "扫描要 16 秒",
+          "out": "15 秒内先回「扫描中」和进度，重试拿到完整报告",
+          "test": {
+            "file": "tracker",
+            "name": "delayed worker returns non-error scanning within 15 seconds and real report on retry"
+          },
+          "facts": {
+            "result": "fail",
+            "ran_at": "2026-11-20T14:19:55.110Z",
+            "message": "expect(received).toBeLessThanOrEqual(expected) Expected: <= 15000 Received: 15066.583499999999"
+          }
+        },
+        {
+          "title": "进行中的不算",
+          "in": "5 分钟前还在写的会话",
+          "out": "标为进行中，默认不计入",
+          "test": {
+            "file": "tracker",
+            "name": "latest session record five minutes ago is excluded by MCP and dashboard unless include_ongoing"
+          },
+          "facts": {
+            "result": "pass",
+            "ran_at": "2026-11-20T14:19:55.110Z"
+          }
+        }
+      ],
+      "icon": "chat",
+      "flow": [
+        "你在 agent 里问",
+        "扫描本机日志",
+        "15 秒内先回进度",
+        "只带汇总数字"
+      ],
+      "map": [
+        420,
+        205,
+        250,
+        150
+      ]
+    },
+    {
+      "id": "f-speed",
+      "title": "第二次很快",
+      "status": "shipped",
+      "pos": [
+        560,
+        270,
+        190,
+        170
+      ],
+      "implemented_by": [
+        "tracker/infra"
+      ],
+      "expected": [
+        "只重读有变化的日志",
+        "git 结果按提交缓存"
+      ],
+      "metric": "冷启动约 48 秒，再次运行约 7 秒（history.md 2026-11-06，本机实测，不是测试）",
+      "samples": [
+        {
+          "title": "只重读改过的",
+          "in": "改了 1 个日志文件",
+          "out": "只重读这 1 个，其余复用缓存",
+          "test": {
+            "file": "tracker",
+            "name": "path and size changes invalidate only the changed file; empty parses are reused"
+          },
+          "facts": {
+            "result": "pass",
+            "ran_at": "2026-11-20T14:19:55.110Z"
+          }
+        }
+      ],
+      "icon": "bolt",
+      "flow": [
+        "再次采集",
+        "比对大小和时间",
+        "只重读改过的",
+        "约 7 秒出结果"
+      ],
+      "map": [
+        690,
+        375,
+        150,
+        90
+      ],
+      "preview": "terminal2"
+    },
+    {
+      "id": "f-health",
+      "title": "格式变了会报警",
+      "status": "shipped",
+      "pos": [
+        30,
+        470,
+        250,
+        140
+      ],
+      "implemented_by": [
+        "tracker/infra",
+        "tracker/read"
+      ],
+      "expected": [
+        "每家每月算五项解析异常比例",
+        "比过去几个月明显高就报出来，不悄悄算错"
+      ],
+      "samples": [
+        {
+          "title": "Codex exec 的模型找回来了",
+          "in": "Codex exec 会话没有 turn_context",
+          "out": "从 thread_settings 读到模型",
+          "test": {
+            "file": "tracker",
+            "name": "Codex exec uses thread settings only when no turn_context model exists"
+          },
+          "facts": {
+            "result": "pass",
+            "ran_at": "2026-11-20T14:19:55.110Z"
+          }
+        },
+        {
+          "title": "每次采集都提醒",
+          "in": "某个月某家格式异常",
+          "out": "每次采集都报一次",
+          "test": {
+            "file": "tracker",
+            "name": "collection emits one warning per flagged plugin/month on every collection"
+          },
+          "facts": {
+            "result": "pass",
+            "ran_at": "2026-11-20T14:19:55.110Z"
+          }
+        }
+      ],
+      "icon": "pulse",
+      "flow": [
+        "每次采集",
+        "按月算五项比例",
+        "和前几个月比",
+        "异常就报出来"
+      ],
+      "map": [
+        330,
+        385,
+        160,
+        95
+      ],
+      "preview": "health"
+    },
+    {
+      "id": "f-label",
+      "title": "认出程序发起的会话",
+      "status": "planned",
+      "pos": [
+        310,
+        470,
+        200,
+        140
+      ],
+      "implemented_by": [
+        "tracker/label"
+      ],
+      "expected": [
+        "可选，默认关",
+        "标签冻结，换模型不改旧标签",
+        "报表标出标签来自规则还是哪个模型"
+      ],
+      "open": [
+        "用哪个模型？",
+        "本地还是云端？"
+      ],
+      "samples": [],
+      "icon": "spark",
+      "flow": [
+        "探测会话",
+        "模型判一次",
+        "冻结标签",
+        "报表标来源"
+      ],
+      "map": [
+        20,
+        195,
+        120,
+        80
+      ]
+    },
+    {
+      "id": "f-graph",
+      "title": "多对多的派活关系",
+      "status": "planned",
+      "pos": [
+        540,
+        470,
+        200,
+        140
+      ],
+      "implemented_by": [
+        "tracker/graph"
+      ],
+      "expected": [
+        "等有真实数据再做"
+      ],
+      "samples": [],
+      "icon": "nodes",
+      "flow": [
+        "多个派活来源",
+        "关系边",
+        "网状任务"
+      ],
+      "map": [
+        530,
+        400,
+        120,
+        70
+      ]
+    },
+    {
+      "id": "f-share",
+      "title": "匿名跟同行比",
+      "status": "planned",
+      "pos": [
+        770,
+        470,
+        200,
+        140
+      ],
+      "implemented_by": [],
+      "expected": [
+        "可选：匿名贡献汇总，看同行用哪种组合最好"
+      ],
+      "samples": [],
+      "icon": "users",
+      "flow": [
+        "本机汇总",
+        "匿名上传（可选）",
+        "同行对比"
+      ],
+      "map": [
+        880,
+        395,
+        110,
+        70
+      ]
+    }
+  ],
+  "feature_flow": [
+    [
+      "f-read",
+      "f-task"
+    ],
+    [
+      "f-task",
+      "f-rework"
+    ],
+    [
+      "f-rework",
+      "f-fixsub"
+    ],
+    [
+      "f-task",
+      "f-dash"
+    ],
+    [
+      "f-task",
+      "f-mcp"
+    ],
+    [
+      "f-rework",
+      "f-dash"
+    ],
+    [
+      "f-rework",
+      "f-mcp"
+    ],
+    [
+      "f-label",
+      "f-task"
+    ]
+  ],
+  "test_results": {
+    "tracker": {
+      "ran_at": "2026-11-20T14:19:55.110Z",
+      "total": 128,
+      "cases": {
+        "commit reading excludes metadata refs and preserves work refs and replacements": "pass",
+        "commit reading excludes stash commits (untracked: false)": "pass",
+        "commit reading excludes stash commits (untracked: true)": "pass",
+        "stdio initialize, seven schemas, all tools, incremental refresh, and dashboard security": "pass",
+        "MCP tasks returns only per-file rework counts and leaves local dashboard evidence intact": "pass",
+        "initial collect runs in the background, tools wait, and no-cache/since flags reach the worker": "pass",
+        "MCP text rounds display values only, with unquoted Markdown cells and consistent token units": "pass",
+        "delayed worker returns non-error scanning within 15 seconds and real report on retry": "fail",
+        "latest session record five minutes ago is excluded by MCP and dashboard unless include_ongoing": "pass",
+        "all MCP tool responses abbreviate HOME in text and structured data": "pass",
+        "MCP returns validation messages but logs internal exceptions only to stderr": "pass",
+        "home paths match separator boundaries, escape regex characters and preserve sibling prefixes": "pass",
+        "Windows home paths are shortened before Markdown table backslash escaping": "pass",
+        "unknown-only source files appear in discover, report and worker stderr on cached refresh": "pass",
+        "warm collection reuses raw git work; ref changes refresh repo entries and preserve immutable entries": "pass",
+        "HEAD, packed refs, attributes, config and replacement objects invalidate relevant inputs": "pass",
+        "raw stdout is preserved, blame ranges/files are distinct, corrupt entries and failed writes run fresh": "pass",
+        "external diff/textconv configurations bypass caching and --no-cache leaves cache untouched": "pass",
+        "nested untracked attributes and deleted attributes using the index invalidate raw diffs": "pass",
+        "discovery reuse still finds nested repositories and linked worktrees": "pass",
+        "claude: reuse, mtime, parser version and deletion on fixture copies": "pass",
+        "codex: reuse, mtime, parser version and deletion on fixture copies": "pass",
+        "opencode: reuse, mtime, parser version and deletion on fixture copies": "pass",
+        "path and size changes invalidate only the changed file; empty parses are reused": "pass",
+        "JSON preserves nonfinite timestamps, undefined fields, unique arrays and ordering": "pass",
+        "Claude traversal and subagent parents match fresh reads even when only the parent changes": "pass",
+        "compressed Codex files are cached without decompression on reuse": "pass",
+        "corrupt and unreadable entries fall back to parsing; writes leave only atomic JSON entries": "pass",
+        "cache defaults and bypass do not read or create cache files": "pass",
+        "OpenCode cache invalidates on WAL-only mtime and size changes": "pass",
+        "OpenCode WAL appearance and disappearance invalidate an otherwise unchanged source": "pass",
+        "claude plugin reads fixtures with all five token fields": "pass",
+        "codex plugin reads fixtures with all five token fields": "pass",
+        "Claude usage is uncached input, cache read/write and output, once per message id": "pass",
+        "Codex usage separates cached input, preserves reasoning and ignores repeated totals": "pass",
+        "checked commits use nearest checked first-parent baseline and task precedence": "pass",
+        "unknown cache expires after seven days; legacy definite entries never expire": "pass",
+        "fetches are deduplicated and bounded to eight concurrent calls; errors are cached": "pass",
+        "baseline search stops at twenty ancestors": "pass",
+        "aggregate and both reports count only pass and broke in the rate": "pass",
+        "rerun verdicts use highest-id non-cancelled attempt per name with a stub fetcher": "pass",
+        "completed checks outside the 72-hour window are ignored": "pass",
+        "attribution compares failing names to the nearest checked baseline and caches names": "pass",
+        "prompts split only after a commit; exact commit belongs to first episode": "pass",
+        "prompts without an intervening commit merge; time linking works": "pass",
+        "exact candidates must exist and fall within session slack; exact wins over closer time": "pass",
+        "blame marks rewritten/deleted lines, not unrelated lines in the same file": "pass",
+        "Codex old and attributed formats count human prompts once and ignore harness messages": "pass",
+        "Claude parser records usage, human prompts, interrupts and commit output": "pass",
+        "children join their parent episode, including MCP delegation and nested reviews": "pass",
+        "Claude cost, prompts, interrupts and wait are apportioned to episode records": "pass",
+        "Codex cumulative tokens use deltas across episodes, duplicate totals do not double count": "pass",
+        "headless session without human prompts remains one episode": "pass",
+        "fixes and reverts in the same episode are self-correction, not rework": "pass",
+        "Claude episode ends at the last record, including non-message progress records": "pass",
+        "a child continuing an earlier episode does not split a later commit-free episode": "pass",
+        "a fix in the next episode of the same session, or unlinked, counts as rework": "pass",
+        "linked commits before the first prompt and after the last record are kept exactly once": "pass",
+        "a time-linked commit in a record gap stays in the episode before the next prompt": "pass",
+        "rework ignores re-indented moves across files, but records changed old text": "pass",
+        "deleting only a lone closing brace does not count as rework": "pass",
+        "report renders filtered rework details with escaped evidence": "pass",
+        "fix subjects distinguish leading fixes, bugs anywhere, and style work": "pass",
+        "label and clause fix subject: v1.0.x delta (A'/B'): Codex-review fixes; credential isolation de-escalated → %s": "pass",
+        "label and clause fix subject: P8 fix: stand points clear → %s": "pass",
+        "label and clause fix subject: M1.0 review round 6 fixes: feedback trusts only known test names → %s": "pass",
+        "label and clause fix subject: Typo fix → %s": "pass",
+        "label and clause fix subject: Step 26.0.1: TTL contract bulk forward fix (5 issues) → %s": "pass",
+        "label and clause fix subject: commit README, dedup backend_api, fix MQTT compute ref → %s": "pass",
+        "label and clause fix subject: test(ui): wait for measured frame instead of a fixed delay → %s": "pass",
+        "label and clause fix subject: 4.5 fix loop and 4.6 failure path → %s": "pass",
+        "label and clause fix subject: Prompt hardening + native loop mechanism for compile-fix recovery → %s": "pass",
+        "label and clause fix subject: goal hq-m12-fixes: start → %s": "pass",
+        "label and clause fix subject: Merge branch 'fix/turn-recovery' into main → %s": "pass",
+        "label and clause fix subject: Phase B: Task 5 campaign results (fully-fixed system) → %s": "pass",
+        "label and clause fix subject: format fix → %s": "pass",
+        "label and clause fix subject: Replace the fixed 30-min job cap with an idle timeout → %s": "pass",
+        "formatter reflow into three lines does not rework the original line": "pass",
+        "same PR fixes are excluded, but a later mainline fix counts": "pass",
+        "reflow matches a complete subrun of added lines, with extra additions around it": "pass",
+        "reflow cannot concatenate additions from separate hunks": "pass",
+        "classifier uses line shares, ordered path rules, and size boundaries": "pass",
+        "numstat keeps per-file additions plus deletions and excludes lockfiles": "pass",
+        "report kind and size filters and groupings use task classifications": "pass",
+        "aggregate averages each token category over all tasks": "pass",
+        "episode slices preserve all five session token categories": "pass",
+        "task with only a human prompt is empty; normal assistant evidence is not": "pass",
+        "aggregate medians use per-task categories, zeros, and even / odd sample sizes": "pass",
+        "html stays self-contained, including URL strings and hostile recorded text": "pass",
+        "dashboard cards, medians, optional columns, and all filters share one task set": "pass",
+        "SVG trends use vendor buckets, mature n gates, cache-inclusive medians, and model switches": "pass",
+        "dominant root-model switches skip first and empty buckets, minor models, and follow filters": "pass",
+        "sample warnings stop at n=20 and token trend positions use a logarithmic axis": "pass",
+        "OpenCode fixture: usage, parents, genuine prompts, interrupts and bash output": "pass",
+        "OpenCode counts malformed message/part rows and replies without usage": "pass",
+        "all detectors use file shape without parsing": "pass",
+        "OpenCode coerces NULL directories before diagnostics, caching and task collection": "pass",
+        "OpenCode empty database counts as one file yielding zero sessions, including cache hits": "pass",
+        "subprocess output larger than Node's default buffer is preserved": "pass",
+        "compressed Codex logs larger than Node's default buffer keep all records": "pass",
+        "GET dashboard and POST refresh re-read an edited fixture with the incremental cache": "pass",
+        "concurrent refresh requests share one running collect": "pass",
+        "Host guard requires a loopback hostname with the server port; refresh requires POST and custom header": "pass",
+        "a failed refresh retains the previous dashboard and permits a retry": "pass",
+        "help lists commands and their flags without collecting or starting a server": "pass",
+        "collect warns once per flagged plugin/month even when multiple checks flag": "pass",
+        "serve emits flagged file warnings on startup and cached refresh, only on stderr": "pass",
+        "Claude fixture counts one malformed line, unknown records, sidechains and replies without usage": "pass",
+        "assistant without usage triggers tokens-zero and no-model checks before task filtering": "pass",
+        "Codex counts malformed, unknown and handled records and assistant replies independently of usage": "pass",
+        "month flags: flags a jump": "pass",
+        "month flags: ignores k below three": "pass",
+        "month flags: no baseline": "pass",
+        "month flags: ignores small baseline": "pass",
+        "month flags: exactly five percentage points": "pass",
+        "month flags: less than five points": "pass",
+        "month flags: even median, not mean": "pass",
+        "month flags: average middle pair": "pass",
+        "month flags: only last six eligible months": "pass",
+        "month flags: uses all six eligible months": "pass",
+        "month flags: skip ineligible months, no calendar cutoff": "pass",
+        "Codex exec uses thread settings only when no turn_context model exists": "pass",
+        "noModel counts replies with tokens independently of zeroTokens": "pass",
+        "claude: file diagnostics count unknown formats on fresh, reused and uncached reads": "pass",
+        "codex: file diagnostics count unknown formats on fresh, reused and uncached reads": "pass",
+        "empty cwd diagnostics tolerate non-string source values": "pass",
+        "collection emits one warning per flagged plugin/month on every collection": "pass",
+        "extracted trend points and both complete SVGs match the pre-extraction dashboard": "pass"
+      },
+      "messages": {
+        "delayed worker returns non-error scanning within 15 seconds and real report on retry": "expect(received).toBeLessThanOrEqual(expected) Expected: <= 15000 Received: 15066.583499999999"
+      }
+    }
+  },
+  "product": {
+    "name": "crewmeter",
+    "tagline": "看清哪种 agent 用法在你的真实工作里最靠谱",
+    "code": "headquarter/tracker",
+    "package": "npm: crewmeter 0.1.0"
+  },
+  "iteration": {
+    "name": "0.2.0 · 在 agent 里按需出报告",
+    "source": "history.md 2026-11-08 和 git",
+    "items": [
+      {
+        "text": "MCP 一步出完整报告",
+        "done": true,
+        "feature": "f-mcp"
+      },
+      {
+        "text": "解析健康检查",
+        "done": true,
+        "feature": "f-health"
+      },
+      {
+        "text": "MCP 不带出代码和对话",
+        "done": true,
+        "feature": "f-mcp"
+      },
+      {
+        "text": "发布 0.2.0 到 npm（等你定）",
+        "done": false,
+        "feature": "f-mcp"
+      },
+      {
+        "text": "认出程序发起的探测会话",
+        "done": false,
+        "feature": "f-label"
+      }
+    ]
+  }
+}

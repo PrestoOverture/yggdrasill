@@ -1,0 +1,304 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <title>No-Chatbot Visual Vibe Coding — 思想对齐与交互原型 (For Claude & ChatGPT)</title>
+  <!--
+    ================================================================================
+    📌 给 Claude / ChatGPT 的上下文对齐简报 (AGENT ALIGNMENT BRIEF)
+    ================================================================================
+    当你（Claude 或 ChatGPT）读到这份 HTML 文件时，请注意：
+    这份文件本身就是我们讨论出的核心概念 ——「同一份 HTML，渲染给人看是交互图画，源码给 Agent 读是结构化 Spec」的实例。
+
+    【核心主张：颠覆现有的 Vibe Coding 范式（No Chatbot, No Drag-and-Drop Low-Code）】
+    1. 放弃跟 Agent 聊天扯皮 (No Chatbot)：
+       - 人类视觉带宽极高（0.5秒理解空间全局），而文字阅读/打字带宽极低，且许多模型“不说人话”。
+       - 大多数开发者懒得凭空组织精确的语言需求（Recall），但看着现成画面很容易产生直觉反应（Recognition）。
+       - 同样放弃 Dify/n8n 式的拖拽连线（Code Agent 已能写复杂项目，人不需要再当人肉连线工）。
+       - 最佳交互动作：【在画面上随手画个圈 + 甩半句大白话】。圈选解决 100% 空间上下文指代，半句话表达创造方向。
+
+    2. 开发者只对“看见的软件画面”负责，底层全部封死在地下：
+       - 任务拆解、多 Agent 分配（告别 herdr/t3code 式的多终端窗口堆叠）、写代码、跑自动化测试，全部封装在不可见的地下层。
+
+    3. 空间连续性铁律（画面绝不每次推倒重画）：
+       - 现有 Generative UI 的死穴是每次重画导致排版乱跳，打碎人类的空间记忆。
+       - 画面必须锁死旧版图坐标，新功能只从画圈处“原地延伸或局部演进”，项目哪怕长得四扭八歪，反而成为人的视觉记忆路标（Landmarks）。
+
+    4. 自由视角高低（Altitude Zoom）与据实渲染测试画片：
+       - 现有 Vibe Coding 把人逼在万米高空盲猜，一降落就掉进代码 Diff 地狱，中间缺少视觉过渡层。
+       - 视觉画面支持自由调高调低：高空看全貌与红绿灯；拉近看【据实渲染的具象测试连环画】（而不是测试代码），哪里没跑通一目了然。
+
+    5. 用“正面看画 + 背面藏记忆的 HTML Spec”取代 docs/*.md：
+       - 现在的 Spec-driven 方式在代码库里塞一堆 docs/*.md，人根本懒得看也懒得维护。
+       - 改用同一份 HTML 画卷：
+         * 正面（给人眼看，默认 Common Ground）：【真实微缩 UI 脸面】 ➔ 【跑着具象活体样本（如“张三买400元鞋”）的透明加工车间】 ➔ 【落盘账本 + 边缘待生长的迷雾虚影】。
+         * 背面（藏在每个图块 DOM 的 data-* 属性暗格里，给 Agent 读）：绑定的代码文件路径、历史踩坑记录（之前做过什么/为什么这么做）、技术约束红线。
+    ================================================================================
+  -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://www.gstatic.com/antigravity/web/dev/tailwindcss.min.js"></script>
+  <style>
+    :root {
+      --background: #0f172a;
+      --sidebar: #1e293b;
+      --card: #1e293b;
+      --card-border: #334155;
+      --border: #475569;
+      --foreground: #f8fafc;
+      --muted-foreground: #94a3b8;
+      --code-foreground: #38bdf8;
+      --primary: #3b82f6;
+      --primary-foreground: #ffffff;
+      --success: #10b981;
+      --warning: #f59e0b;
+      --error: #ef4444;
+    }
+    body {
+      background-color: var(--background);
+      color: var(--foreground);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    }
+  </style>
+</head>
+<body class="p-4 md:p-6 max-w-5xl mx-auto space-y-5">
+
+  <header class="rounded-xl border border-[var(--card-border)] bg-[var(--card)] p-4 space-y-3">
+    <div class="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--card-border)] pb-2.5">
+      <div>
+        <h1 class="text-base md:text-lg font-bold text-[var(--foreground)]">
+          🎯 No-Chatbot Visual Vibe Coding · 核心思想与交互母版
+        </h1>
+        <p class="text-xs text-[var(--muted-foreground)] mt-0.5">
+          把此 HTML 直接发给 Claude / ChatGPT：它们读源码中的注释与 DOM 即可瞬间对齐全部设计思想，同时可在 Canvas / Artifacts 中直接渲染交互。
+        </p>
+      </div>
+      <span class="px-2.5 py-1 rounded-full bg-[var(--primary)]/20 border border-[var(--primary)] text-[var(--primary)] text-xs font-mono">
+        HTML = 人眼看的画 + Agent 读的 Spec
+      </span>
+    </div>
+
+    <div class="grid grid-cols-1 md:grid-cols-5 gap-2 text-xs">
+      <div class="p-2.5 rounded-lg bg-[var(--background)] border border-[var(--card-border)]">
+        <div class="font-bold text-[var(--primary)]">1. No Chatbot / No 拖拽</div>
+        <div class="text-[var(--muted-foreground)] mt-1">放弃跟多 Agent 窗口打字扯皮，也放弃 Dify/n8n 拖拽连线。直接<strong>在画上画圈 + 甩半句话</strong>。</div>
+      </div>
+      <div class="p-2.5 rounded-lg bg-[var(--background)] border border-[var(--card-border)]">
+        <div class="font-bold text-[var(--success)]">2. 只对看见的软件负责</div>
+        <div class="text-[var(--muted-foreground)] mt-1">拆任务、分派 Agent、写代码、跑测试全部封死在地下。人只对画面负责。</div>
+      </div>
+      <div class="p-2.5 rounded-lg bg-[var(--background)] border border-[var(--card-border)]">
+        <div class="font-bold text-[var(--warning)]">3. 空间连续性铁律</div>
+        <div class="text-[var(--muted-foreground)] mt-1">画面<strong>绝不每次推倒重画</strong>。旧模块坐标锁死，新功能只在画圈处原地延伸，保护空间记忆。</div>
+      </div>
+      <div class="p-2.5 rounded-lg bg-[var(--background)] border border-[var(--card-border)]">
+        <div class="font-bold text-[var(--code-foreground)]">4. 自由视角与真实测试</div>
+        <div class="text-[var(--muted-foreground)] mt-1">消灭 Vibe Coding 视角断崖。高空看版图，拉近看<strong>据实渲染的具象测试画片</strong>。</div>
+      </div>
+      <div class="p-2.5 rounded-lg bg-[var(--background)] border border-[var(--card-border)]">
+        <div class="font-bold text-[var(--error)]">5. 双面画卷取代 docs/</div>
+        <div class="text-[var(--muted-foreground)] mt-1">正面是<strong>微缩界面+具象活例子流过车间</strong>；背面 <code class="text-[var(--code-foreground)]">data-*</code> 暗格存代码路径与踩坑记忆。</div>
+      </div>
+    </div>
+  </header>
+
+  <main class="rounded-xl border border-[var(--card-border)] bg-[var(--card)] p-4 space-y-3">
+    <div class="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-[var(--card-border)] text-xs">
+      <div class="flex items-center gap-1.5">
+        <button id="mode-front" onclick="switchView('front')" class="px-3 py-1.5 rounded-lg bg-[var(--primary)] text-white font-medium">
+          👀 画的正面：默认母版 (微缩界面 + 活体样本车间)
+        </button>
+        <button id="mode-altitude" onclick="switchView('altitude')" class="px-3 py-1.5 rounded-lg bg-[var(--background)] border border-[var(--card-border)] text-[var(--muted-foreground)] hover:text-[var(--foreground)]">
+          🔬 拉近视角：看据实渲染的测试连环画
+        </button>
+        <button id="mode-back" onclick="switchView('back')" class="px-3 py-1.5 rounded-lg bg-[var(--background)] border border-[var(--card-border)] text-[var(--muted-foreground)] hover:text-[var(--foreground)]">
+          🔄 翻到画的背面：看 Agent 读的 Spec 暗格 (替代 docs/*.md)
+        </button>
+      </div>
+      <div class="flex items-center gap-1.5">
+        <span class="text-[var(--muted-foreground)]">活体样本:</span>
+        <button id="btn-s1" onclick="switchSample('ok')" class="px-2 py-1 rounded border border-[var(--success)] bg-[var(--success)]/20 text-xs">🟢 张三买鞋 (¥400)</button>
+        <button id="btn-s2" onclick="switchSample('fail')" class="px-2 py-1 rounded border border-[var(--card-border)] bg-[var(--background)] text-xs">🔴 李四0.1秒连点2次</button>
+      </div>
+    </div>
+
+    <div id="interactive-stage" class="min-h-[300px] flex flex-col justify-between"></div>
+  </main>
+
+  <script>
+    let view = 'front';
+    let sample = 'ok';
+    let bugFixed = false;
+    let refundGrown = false;
+
+    function switchView(v) {
+      view = v;
+      ['front', 'altitude', 'back'].forEach(k => {
+        const btn = document.getElementById('mode-' + k);
+        if (k === v) {
+          btn.className = 'px-3 py-1.5 rounded-lg bg-[var(--primary)] text-white font-medium';
+        } else {
+          btn.className = 'px-3 py-1.5 rounded-lg bg-[var(--background)] border border-[var(--card-border)] text-[var(--muted-foreground)] hover:text-[var(--foreground)]';
+        }
+      });
+      renderAll();
+    }
+
+    function switchSample(s) {
+      sample = s;
+      document.getElementById('btn-s1').className = s === 'ok'
+        ? 'px-2 py-1 rounded border border-[var(--success)] bg-[var(--success)]/20 text-xs'
+        : 'px-2 py-1 rounded border border-[var(--card-border)] bg-[var(--background)] text-xs';
+      document.getElementById('btn-s2').className = s === 'fail'
+        ? 'px-2 py-1 rounded border border-[var(--error)] bg-[var(--error)]/20 text-xs'
+        : 'px-2 py-1 rounded border border-[var(--card-border)] bg-[var(--background)] text-xs';
+      renderAll();
+    }
+
+    function applyCircleFix() { bugFixed = true; renderAll(); }
+    function applyGhostGrow() { refundGrown = true; renderAll(); }
+
+    function renderAll() {
+      const el = document.getElementById('interactive-stage');
+      const isDoubleCharge = sample === 'fail' && !bugFixed;
+
+      if (view === 'front') {
+        el.innerHTML = `
+          <div class="grid grid-cols-1 md:grid-cols-12 gap-3 my-auto">
+            <div class="md:col-span-3 rounded-xl border-2 border-[var(--success)] bg-[var(--background)] p-3 flex flex-col justify-between"
+                 data-files="src/ui/CheckoutCard.tsx" data-history="11-15: 初始结账卡片; 11-18: 接入满减标签">
+              <div class="flex justify-between items-center text-xs">
+                <span class="font-bold">📱 1. 真实微缩界面</span>
+                <span class="px-1.5 py-0.5 rounded bg-[var(--success)] text-white text-[10px]">0.1秒看懂</span>
+              </div>
+              <div class="my-3 p-2.5 rounded-lg bg-[var(--card)] border border-[var(--card-border)] space-y-2 text-xs">
+                <div class="flex justify-between"><span>👟 复古跑鞋 x2</span><span class="font-mono font-bold">¥400</span></div>
+                <div class="text-[11px] text-[var(--success)] bg-[var(--success)]/10 px-1.5 py-0.5 rounded">🏷️ 满 300 减 50</div>
+                <div class="py-1.5 rounded bg-[var(--primary)] text-white text-center font-medium">
+                  ${sample === 'ok' ? '👆 张三点【立即支付】' : '⚡ 李四0.1秒连点2次'}
+                </div>
+              </div>
+              <div class="text-[11px] text-[var(--muted-foreground)]">有界面的地方直接放微缩真画面</div>
+            </div>
+
+            <div class="md:col-span-6 flex flex-col justify-between gap-3">
+              <div class="rounded-xl border-2 border-[var(--success)] bg-[var(--background)] p-3 space-y-2"
+                   data-files="src/core/discount.ts" data-pitfall="严禁用浮点数算金额，必须转成整数分(cents)">
+                <div class="flex justify-between text-xs">
+                  <span class="font-bold">⚙️ 2A. 算钱透明车间 (跑着具象活例子)</span>
+                  <span class="text-[var(--success)] font-mono">✓ 3/3 测试全过</span>
+                </div>
+                <div class="flex items-center justify-between bg-[var(--card)] px-3 py-2 rounded-lg border border-[var(--card-border)] font-mono text-xs">
+                  <span>进: 原价 ¥400</span>
+                  <span class="text-[var(--primary)]">➔ 满300减50 ➔</span>
+                  <span class="text-[var(--success)] font-bold">出: 实付 ¥350</span>
+                </div>
+              </div>
+
+              <div class="rounded-xl border-2 ${bugFixed ? 'border-[var(--success)]' : 'border-[var(--error)]'} bg-[var(--background)] p-3 space-y-2"
+                   data-files="src/pay/charge.ts" data-status="${bugFixed ? 'all-pass' : '1-fail-double-click'}">
+                <div class="flex justify-between items-center text-xs">
+                  <span class="font-bold">💳 2B. 扣款车间 ${bugFixed ? '(已加防重锁)' : '(🔴 1处测试未过)'}</span>
+                  ${bugFixed
+                    ? `<span class="text-[var(--success)] font-mono">✓ 3/3 测试全过</span>`
+                    : `<button onclick="applyCircleFix()" class="px-2.5 py-1 rounded bg-[var(--error)] text-white font-medium hover:opacity-90">🖍️ 模拟在此画圈：“第二次点击直接拦住”</button>`
+                  }
+                </div>
+                <div class="flex items-center justify-between bg-[var(--card)] px-3 py-2 rounded-lg border ${isDoubleCharge ? 'border-[var(--error)]' : 'border-[var(--card-border)]'} font-mono text-xs">
+                  ${isDoubleCharge
+                    ? `<span class="text-[var(--error)]">⚡ 0.1秒进2笔 ¥350 ➔ 没拦住! ➔ 💥 扣了李四 ¥700!</span>`
+                    : `<span>进: 实付 ¥350</span><span class="text-[var(--success)]">➔ 幂等锁放行1次 ➔</span><span class="text-[var(--success)] font-bold">出: 扣款 ¥350</span>`
+                  }
+                </div>
+              </div>
+            </div>
+
+            <div class="md:col-span-3 flex flex-col justify-between gap-3">
+              <div class="rounded-xl border-2 border-[var(--success)] bg-[var(--background)] p-3 space-y-1.5 text-xs">
+                <div class="font-bold">🛢️ 3. 落盘账本结果</div>
+                <div class="p-2 rounded bg-[var(--card)] border border-[var(--card-border)] font-mono text-[11px] space-y-1">
+                  <div>买家: ${sample === 'ok' ? '张三' : '李四'}</div>
+                  <div class="${isDoubleCharge ? 'text-[var(--error)] font-bold' : 'text-[var(--success)]'}">
+                    扣款: ${isDoubleCharge ? '-¥700 (Bug!)' : '-¥350 (准确)'}
+                  </div>
+                </div>
+              </div>
+
+              ${!refundGrown ? `
+                <div onclick="applyGhostGrow()" class="flex-1 rounded-xl border-2 border-dashed border-[var(--primary)] bg-[var(--primary)]/10 hover:bg-[var(--primary)]/20 p-3 flex flex-col items-center justify-center text-center cursor-pointer transition">
+                  <div class="text-xs font-bold text-[var(--primary)]">🌫️ 边缘虚影 (替懒人想好下一步)</div>
+                  <div class="text-[11px] text-[var(--muted-foreground)] mt-1">点一下这团虚影，原地延伸出【7天无理由退款车间】（旧版图坐标锁死不动）</div>
+                </div>
+              ` : `
+                <div class="flex-1 rounded-xl border-2 border-[var(--success)] bg-[var(--background)] p-3 flex flex-col justify-between text-xs">
+                  <div class="flex justify-between"><span class="font-bold">↩️ 4. 原路退款车间</span><span class="text-[var(--success)]">✓ 新长出</span></div>
+                  <div class="p-2 rounded bg-[var(--card)] font-mono text-[11px]">退鞋 ➔ 退回 ¥350 ➔ 全绿</div>
+                </div>
+              `}
+            </div>
+          </div>
+        `;
+      } else if (view === 'altitude') {
+        el.innerHTML = `
+          <div class="space-y-3 my-auto text-xs">
+            <div class="text-[var(--muted-foreground)]">
+              🔬 <strong>拉近视角（低海拔 50m）</strong>：不给开发者看晦涩的测试代码，而是保持相同的空间布局，直接展开每个车间底下<strong>据实渲染的具象测试连环画</strong>：
+            </div>
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+              <div class="p-3 rounded-xl border border-[var(--card-border)] bg-[var(--background)] space-y-2">
+                <div class="font-bold text-sm">⚙️ 2A. 算钱车间 · 真实测试画片 (3/3 通过)</div>
+                <div class="space-y-1.5">
+                  <div class="p-2 rounded bg-[var(--card)] border border-[var(--card-border)] flex justify-between"><span>🟢 买满 ¥400 跑鞋 → 触发满300减50 → 实付 ¥350</span><span>PASS</span></div>
+                  <div class="p-2 rounded bg-[var(--card)] border border-[var(--card-border)] flex justify-between"><span>🟢 只买 ¥199 袜子 → 不触发满减 → 实付 ¥199</span><span>PASS</span></div>
+                  <div class="p-2 rounded bg-[var(--card)] border border-[var(--card-border)] flex justify-between"><span>🟢 叠加 VIP 9折分币四舍五入 → 精确到分无误差</span><span>PASS</span></div>
+                </div>
+              </div>
+              <div class="p-3 rounded-xl border ${bugFixed ? 'border-[var(--success)]' : 'border-[var(--error)]'} bg-[var(--background)] space-y-2">
+                <div class="flex justify-between items-center">
+                  <span class="font-bold text-sm">💳 2B. 扣款车间 · 真实测试画片</span>
+                  ${!bugFixed ? `<button onclick="applyCircleFix()" class="px-2 py-1 rounded bg-[var(--error)] text-white">🖍️ 圈住红卡：“加个幂等防抖锁”</button>` : `<span class="text-[var(--success)]">全部变绿 ✓</span>`}
+                </div>
+                <div class="space-y-1.5">
+                  <div class="p-2 rounded bg-[var(--card)] border border-[var(--card-border)] flex justify-between"><span>🟢 余额 ¥500 付 ¥350 → 扣款成功，剩余 ¥150</span><span>PASS</span></div>
+                  <div class="p-2 rounded bg-[var(--card)] border border-[var(--card-border)] flex justify-between"><span>🟢 余额 ¥100 付 ¥350 → 拦截并提示余额不足</span><span>PASS</span></div>
+                  <div class="p-2 rounded ${bugFixed ? 'bg-[var(--card)] border-[var(--card-border)]' : 'bg-[var(--error)]/15 border-[var(--error)] text-[var(--error)] font-bold'} border flex justify-between">
+                    <span>${bugFixed ? '🟢 0.1秒内连点2次付款 → 第二次请求被幂等锁拦截 (只扣1次)' : '🔴 0.1秒内连点2次付款 → 期望只扣1次 ¥350，实际扣了 ¥700!'}</span>
+                    <span>${bugFixed ? 'PASS' : 'FAIL'}</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        `;
+      } else {
+        el.innerHTML = `
+          <div class="space-y-3 my-auto font-mono text-xs">
+            <div class="text-[var(--primary)]">
+              🤖 <strong>画卷的背面（DOM 属性暗格）</strong>：当 Agent 读取这份 <code class="text-[var(--code-foreground)]">spec.html</code> 时，它读到的是每个图块背后绑定的文件路径与历史踩坑记忆，彻底省去维护 <code class="text-[var(--code-foreground)]">docs/*.md</code>：
+            </div>
+            <div class="grid grid-cols-1 md:grid-cols-3 gap-3">
+              <div class="p-3 rounded-xl border border-[var(--card-border)] bg-[var(--background)] space-y-1.5">
+                <div class="text-[var(--code-foreground)] font-bold">&lt;section id="ui-checkout"&gt;</div>
+                <div><strong>data-files:</strong> "src/ui/CheckoutCard.tsx"</div>
+                <div><strong>data-coords:</strong> "x:0, y:0 (空间坐标锁死)"</div>
+                <div><strong>data-history:</strong> "11-15: 初始结账卡片; 11-18: 接入满减展示"</div>
+              </div>
+              <div class="p-3 rounded-xl border border-[var(--card-border)] bg-[var(--background)] space-y-1.5">
+                <div class="text-[var(--code-foreground)] font-bold">&lt;section id="workshop-discount"&gt;</div>
+                <div><strong>data-files:</strong> "src/core/discount.ts"</div>
+                <div><strong>data-pitfall (踩坑记忆):</strong> "曾因 JS 浮点数导致差1分钱，已强制规定所有金额用整数分(cents)运算，Agent 严禁改回浮点数"</div>
+              </div>
+              <div class="p-3 rounded-xl border border-[var(--primary)] bg-[var(--background)] space-y-1.5">
+                <div class="text-[var(--code-foreground)] font-bold">&lt;section id="workshop-pay"&gt;</div>
+                <div><strong>data-files:</strong> "src/pay/charge.ts"</div>
+                <div><strong>data-latest-intent:</strong> "${bugFixed ? '✓ 用户刚在正面画圈修复了0.1秒连点漏洞，已落盘 Redis 幂等锁' : '⚠️ double-click 测试未通过，等待用户在正面画圈指示'}"</div>
+              </div>
+            </div>
+          </div>
+        `;
+      }
+    }
+
+    renderAll();
+  </script>
+</body>
+</html>
