@@ -1,5 +1,6 @@
 import type { Store } from "../store/index.js";
 import { agentRoutes, type AgentServices } from "./agent-routes.js";
+import { handleBoard } from "./board.js";
 import { postProject } from "./projects.js";
 
 type RouteHandler = (request: Request, params: Record<string, string | undefined>) =>
@@ -16,6 +17,21 @@ export function createRoutes(store: Store, services?: AgentServices) {
       method: "POST",
       pattern: new URLPattern({ pathname: "/api/projects" }),
       handle: request => postProject(request, store),
+    },
+    {
+      method: "GET",
+      pattern: new URLPattern({ pathname: "/api/projects/:id/board" }),
+      handle: (request, { id }) => handleBoard(request, store, id, "view"),
+    },
+    {
+      method: "POST",
+      pattern: new URLPattern({ pathname: "/api/projects/:id/board/test-run" }),
+      handle: (request, { id }) => handleBoard(request, store, id, "run"),
+    },
+    {
+      method: "POST",
+      pattern: new URLPattern({ pathname: "/api/projects/:id/board/seen" }),
+      handle: (request, { id }) => handleBoard(request, store, id, "seen"),
     },
     ...(services ? agentRoutes(store, services) : []),
   ];

@@ -10,3 +10,8 @@
 
 | Task | Worker / job | Result |
 |---|---|---|
+| 1.1 Scaffold | Codex `e6189b53` (92k tok) | evidence passed (6 tests); falsification n/a (empty base); merged `5002765` |
+| 1.3 Web chat mode | Gemini (worktree `gemini/t13`) | Claude re-ran install/test/typecheck/build (19 tests); 2 mutations caught; merged `b16e37f` |
+| 1.4 Board backend | Codex `e41b8f0a` (103k) + rework `a1af2399` (23k) | evidence passed, falsified; review found older-clean-run → untested (should carry over); fixed in rework; merged `c50c94c` |
+| 1.2 Agents/sessions | Codex `2088d905` | running |
+| 1.5 Web board mode | Gemini (worktree `gemini/t15`) | running |

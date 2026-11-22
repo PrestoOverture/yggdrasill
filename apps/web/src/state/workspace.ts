@@ -1,21 +1,36 @@
 import type { AgentEvent, Project, ServerMessage, SessionInfo } from "@ygg/protocol";
 import { foldSessionEvent } from "./events.js";
 
-type WorkspaceState = {
+export type WorkspaceState = {
   projects: readonly Project[];
   sessions: readonly SessionInfo[];
   timelines: ReadonlyMap<string, readonly AgentEvent[]>;
+  approvalSeqs: ReadonlyMap<string, number>;
   lastSeq: number;
 };
+
+export type WorkspaceAction =
+  | ServerMessage
+  | { type: "project_added"; project: Project }
+  | { type: "projects_loaded"; projects: readonly Project[] }
+  | { type: "sessions_loaded"; sessions: readonly SessionInfo[] };
 
 export const initialWorkspace: WorkspaceState = {
   projects: [],
   sessions: [],
   timelines: new Map(),
+  approvalSeqs: new Map(),
   lastSeq: 0,
 };
 
-export function reduceWorkspace(state: WorkspaceState, message: ServerMessage): WorkspaceState {
+function upsertById<T extends { id: string }>(items: readonly T[], next: T): readonly T[] {
+  const index = items.findIndex(item => item.id === next.id);
+  const copy = [...items];
+  copy[index < 0 ? copy.length : index] = next;
+  return copy;
+}
+
+export function reduceWorkspace(state: WorkspaceState, message: WorkspaceAction): WorkspaceState {
   switch (message.type) {
     case "snapshot":
       return { ...state, projects: message.projects, sessions: message.sessions };
@@ -24,15 +39,29 @@ export function reduceWorkspace(state: WorkspaceState, message: ServerMessage): 
       if (seq <= state.lastSeq) return state;
       const timelines = new Map(state.timelines);
       timelines.set(sessionId, foldSessionEvent(timelines.get(sessionId) ?? [], event));
-      return { ...state, lastSeq: seq, timelines };
+      let approvalSeqs = state.approvalSeqs;
+      if (event.kind === "approval_request") {
+        const nextApprovalSeqs = new Map(state.approvalSeqs);
+        nextApprovalSeqs.set(`${sessionId}:${event.requestId}`, seq);
+        approvalSeqs = nextApprovalSeqs;
+      } else if (event.kind === "approval_resolved") {
+        const key = `${sessionId}:${event.requestId}`;
+        if (state.approvalSeqs.has(key)) {
+          const nextApprovalSeqs = new Map(state.approvalSeqs);
+          nextApprovalSeqs.delete(key);
+          approvalSeqs = nextApprovalSeqs;
+        }
+      }
+      return { ...state, lastSeq: seq, timelines, approvalSeqs };
     }
-    case "session": {
-      const session = message.session;
-      const index = state.sessions.findIndex(item => item.id === session.id);
-      const sessions = [...state.sessions];
-      sessions[index < 0 ? sessions.length : index] = session;
-      return { ...state, sessions };
-    }
+    case "session":
+      return { ...state, sessions: upsertById(state.sessions, message.session) };
+    case "project_added":
+      return { ...state, projects: upsertById(state.projects, message.project) };
+    case "projects_loaded":
+      return { ...state, projects: message.projects };
+    case "sessions_loaded":
+      return { ...state, sessions: message.sessions };
     case "run":
       return state;
   }

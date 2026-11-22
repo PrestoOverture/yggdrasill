@@ -1,0 +1,332 @@
+import type {
+  AgentEvent,
+  ApprovalOption,
+  SessionInfo,
+  SessionStatus,
+} from "@ygg/protocol";
+import type { WorkspaceState } from "./workspace.js";
+
+export type PlanEntry = {
+  content: string;
+  status: "pending" | "in_progress" | "completed";
+  priority?: "high" | "medium" | "low";
+};
+
+export type ApprovalItem = {
+  requestId: string;
+  sessionId: string;
+  sessionTitle: string;
+  agentName: string;
+  toolCallId?: string;
+  title: string;
+  options: readonly ApprovalOption[];
+};
+
+export type TimelineItem =
+  | { kind: "user_message"; key: string; text: string }
+  | { kind: "agent_message"; key: string; messageId: string; text: string; final: boolean }
+  | { kind: "agent_thought"; key: string; messageId: string; text: string }
+  | {
+      kind: "tool_call";
+      key: string;
+      toolCallId: string;
+      title: string;
+      toolKind?: string;
+      status: "pending" | "in_progress" | "completed" | "failed";
+      locations?: readonly string[];
+      output?: string;
+    }
+  | {
+      kind: "approval";
+      key: string;
+      requestId: string;
+      toolCallId?: string;
+      title: string;
+      options: readonly ApprovalOption[];
+      resolved: boolean;
+      resolvedOptionId?: string | null;
+      resolvedOptionName?: string;
+    }
+  | {
+      kind: "turn_end";
+      key: string;
+      stopReason: "end_turn" | "cancelled" | "max_tokens" | "refusal" | "error";
+      usage?: { inputTokens?: number; outputTokens?: number };
+    }
+  | { kind: "status_notice"; key: string; status: SessionStatus; detail: string }
+  | { kind: "error"; key: string; message: string };
+
+export type StatusBadgeMeta = {
+  status: SessionStatus;
+  label: string;
+  tone: "neutral" | "active" | "warning" | "danger" | "muted";
+};
+
+export type SessionViewModel = {
+  session: SessionInfo;
+  title: string;
+  agentId: string;
+  agentName: string;
+  profileName?: string;
+  status: SessionStatus;
+  statusBadge: StatusBadgeMeta;
+  statusDetail?: string;
+  items: readonly TimelineItem[];
+  plan: readonly PlanEntry[];
+  pendingApprovals: readonly ApprovalItem[];
+  canPrompt: boolean;
+  canCancel: boolean;
+  canResume: boolean;
+  canClose: boolean;
+};
+
+const STATUS_BADGE_MAP: Record<SessionStatus, StatusBadgeMeta> = {
+  starting: { status: "starting", label: "Starting", tone: "active" },
+  idle: { status: "idle", label: "Idle", tone: "neutral" },
+  running: { status: "running", label: "Running", tone: "active" },
+  awaiting_approval: { status: "awaiting_approval", label: "Awaiting approval", tone: "warning" },
+  error: { status: "error", label: "Error", tone: "danger" },
+  closed: { status: "closed", label: "Closed", tone: "muted" },
+  interrupted: { status: "interrupted", label: "Interrupted", tone: "warning" },
+};
+
+export function getStatusBadge(status: SessionStatus): StatusBadgeMeta {
+  return STATUS_BADGE_MAP[status];
+}
+
+export function deriveSessionStatus(
+  fallbackStatus: SessionStatus,
+  events: readonly AgentEvent[],
+): { status: SessionStatus; detail?: string } {
+  for (let i = events.length - 1; i >= 0; i -= 1) {
+    const event = events[i];
+    if (event?.kind === "status") {
+      return event.detail !== undefined
+        ? { status: event.status, detail: event.detail }
+        : { status: event.status };
+    }
+  }
+  return { status: fallbackStatus };
+}
+
+export function deriveLatestPlan(events: readonly AgentEvent[]): readonly PlanEntry[] {
+  for (let i = events.length - 1; i >= 0; i -= 1) {
+    const event = events[i];
+    if (event?.kind === "plan") return event.entries;
+  }
+  return [];
+}
+
+function collectResolvedApprovals(events: readonly AgentEvent[]): ReadonlyMap<string, string | null> {
+  const resolved = new Map<string, string | null>();
+  for (const event of events) {
+    if (event.kind === "approval_resolved") {
+      resolved.set(event.requestId, event.optionId);
+    }
+  }
+  return resolved;
+}
+
+export function deriveSessionViewModel(
+  session: SessionInfo,
+  events: readonly AgentEvent[],
+  lookups?: {
+    agentNames?: ReadonlyMap<string, string>;
+    profileNames?: ReadonlyMap<string, string>;
+  },
+): SessionViewModel {
+  const title = session.title.trim() || "Untitled session";
+  const agentName = lookups?.agentNames?.get(session.agentId) ?? session.agentId;
+  const profileName = lookups?.profileNames?.get(session.profileId);
+
+  const { status, detail: statusDetail } = deriveSessionStatus(session.status, events);
+  const statusBadge = getStatusBadge(status);
+  const plan = deriveLatestPlan(events);
+  const resolvedApprovals = collectResolvedApprovals(events);
+
+  const items: TimelineItem[] = [];
+  const pendingApprovals: ApprovalItem[] = [];
+  const seenPendingRequestIds = new Set<string>();
+
+  events.forEach((event, index) => {
+    switch (event.kind) {
+      case "user_message":
+        items.push({ kind: "user_message", key: `u-${index}`, text: event.text });
+        break;
+      case "agent_message":
+        items.push({
+          kind: "agent_message",
+          key: `m-${event.messageId}`,
+          messageId: event.messageId,
+          text: event.text,
+          final: event.final,
+        });
+        break;
+      case "agent_thought":
+        items.push({
+          kind: "agent_thought",
+          key: `th-${event.messageId}`,
+          messageId: event.messageId,
+          text: event.text,
+        });
+        break;
+      case "tool_call":
+        items.push({
+          kind: "tool_call",
+          key: `tc-${event.toolCallId}`,
+          toolCallId: event.toolCallId,
+          title: event.title,
+          toolKind: event.toolKind,
+          status: event.status,
+          locations: event.locations,
+          output: event.output,
+        });
+        break;
+      case "approval_request": {
+        const isResolved = resolvedApprovals.has(event.requestId);
+        const resolvedOptionId = isResolved ? resolvedApprovals.get(event.requestId) : undefined;
+        const resolvedOptionName = isResolved
+          ? resolvedOptionId === null
+            ? "Cancelled"
+            : (event.options.find(opt => opt.optionId === resolvedOptionId)?.name ?? resolvedOptionId)
+          : undefined;
+
+        items.push({
+          kind: "approval",
+          key: `ap-${event.requestId}-${index}`,
+          requestId: event.requestId,
+          toolCallId: event.toolCallId,
+          title: event.title,
+          options: event.options,
+          resolved: isResolved,
+          resolvedOptionId,
+          resolvedOptionName,
+        });
+
+        if (!isResolved && !seenPendingRequestIds.has(event.requestId)) {
+          seenPendingRequestIds.add(event.requestId);
+          pendingApprovals.push({
+            requestId: event.requestId,
+            sessionId: session.id,
+            sessionTitle: title,
+            agentName,
+            toolCallId: event.toolCallId,
+            title: event.title,
+            options: event.options,
+          });
+        }
+        break;
+      }
+      case "turn_end":
+        items.push({
+          kind: "turn_end",
+          key: `te-${index}`,
+          stopReason: event.stopReason,
+          usage: event.usage,
+        });
+        break;
+      case "status":
+        if (event.detail) {
+          items.push({
+            kind: "status_notice",
+            key: `st-${index}`,
+            status: event.status,
+            detail: event.detail,
+          });
+        }
+        break;
+      case "error":
+        items.push({ kind: "error", key: `err-${index}`, message: event.message });
+        break;
+      case "plan":
+      case "approval_resolved":
+        break;
+    }
+  });
+
+  return {
+    session,
+    title,
+    agentId: session.agentId,
+    agentName,
+    profileName,
+    status,
+    statusBadge,
+    statusDetail,
+    items,
+    plan,
+    pendingApprovals,
+    canPrompt: status === "idle" || status === "error",
+    canCancel: status === "running" || status === "awaiting_approval",
+    canResume: status === "interrupted",
+    canClose: status !== "closed",
+  };
+}
+
+export function deriveProjectSessions(
+  state: WorkspaceState,
+  projectId: string | null,
+  lookups?: {
+    agentNames?: ReadonlyMap<string, string>;
+    profileNames?: ReadonlyMap<string, string>;
+  },
+): readonly SessionViewModel[] {
+  if (!projectId) return [];
+  return state.sessions
+    .filter(session => session.projectId === projectId)
+    .map(session => deriveSessionViewModel(session, state.timelines.get(session.id) ?? [], lookups));
+}
+
+export function deriveApprovalsInbox(
+  state: WorkspaceState,
+  options?: {
+    projectId?: string | null;
+    agentNames?: ReadonlyMap<string, string>;
+  },
+): readonly ApprovalItem[] {
+  const sessionById = new Map<string, SessionInfo>();
+  for (const session of state.sessions) {
+    sessionById.set(session.id, session);
+  }
+
+  const inbox: ApprovalItem[] = [];
+  const seenKey = new Set<string>();
+
+  for (const [sessionId, events] of state.timelines.entries()) {
+    const session = sessionById.get(sessionId);
+    if (options?.projectId && session && session.projectId !== options.projectId) {
+      continue;
+    }
+    const resolved = collectResolvedApprovals(events);
+    const sessionTitle = session?.title.trim() || sessionId;
+    const agentName = session
+      ? (options?.agentNames?.get(session.agentId) ?? session.agentId)
+      : "Agent";
+
+    for (const event of events) {
+      if (event.kind !== "approval_request") continue;
+      if (resolved.has(event.requestId)) continue;
+      const key = `${sessionId}:${event.requestId}`;
+      if (seenKey.has(key)) continue;
+      seenKey.add(key);
+
+      inbox.push({
+        requestId: event.requestId,
+        sessionId,
+        sessionTitle,
+        agentName,
+        toolCallId: event.toolCallId,
+        title: event.title,
+        options: event.options,
+      });
+    }
+  }
+
+  inbox.sort((a, b) => {
+    const seqA = state.approvalSeqs.get(`${a.sessionId}:${a.requestId}`) ?? Number.MAX_SAFE_INTEGER;
+    const seqB = state.approvalSeqs.get(`${b.sessionId}:${b.requestId}`) ?? Number.MAX_SAFE_INTEGER;
+    return seqA - seqB;
+  });
+
+  return inbox;
+}

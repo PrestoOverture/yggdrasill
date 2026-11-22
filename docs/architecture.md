@@ -174,16 +174,20 @@ type BoardState = { runs: { id: string; commit: string; dirty: boolean; startedA
 
 Test identity = `file` (repo-relative) + full `name` (suite path joined with ` > `). Parse JUnit XML (`testsuite`/`testcase`, `classname`/`file` attributes, nested suites). `bun test --reporter=junit --reporter-outfile=<path>` is the reference producer.
 
+The test command runs in the project root with a 120-second timeout. It receives the output path in `YGG_JUNIT_PATH`. A configured `junitPath` is relative to the project root. The default is a temporary report under the Git common directory. A completed command with a fresh JUnit report records its exit code and results, including when tests fail. A run records the commit and worktree dirtiness at launch and is also dirty if HEAD changes during the command.
+
 `bodyHash`: sha256 (first 12 hex) of the test's source block, located by its last name segment in `file` (JS/TS: the `test(`/`it(` call's balanced parentheses). Unlocatable → no hash.
 
 Sample status (no solid green in the MVP):
 
 | status | when |
 |---|---|
-| `failed` (red) | latest run on HEAD has the test failed |
-| `passed_unfalsified` (dashed green) | latest run is on HEAD, not dirty, test passed, bodyHash still matches |
-| `stale` (yellow) | latest run is older than HEAD and `git diff <runCommit>..HEAD` touches the test file or any feature path, or bodyHash changed, or run was dirty |
-| `untested` (orange) | no `test`, or test not found in the latest run |
+| `failed` (red) | the test failed in the latest run on HEAD, or in an older clean run with no relevant change since |
+| `passed_unfalsified` (dashed green) | the test passed in the latest clean run on HEAD with a matching bodyHash, or in an older clean run with no relevant change since |
+| `stale` (yellow) | the test passed or failed, and `git diff <runCommit>..HEAD` touches the test file or any feature path, the bodyHash changed, or the run was dirty |
+| `untested` (orange) | no `test` binding, no matching result in the latest run, or the test was skipped |
+
+A matching failure on HEAD takes precedence over staleness. The current body hash is compared with the test source at the run's commit and with the binding's hash if supplied.
 
 Feature status = worst sample status (red > yellow > orange > dashed green); no samples → `untested`.
 
@@ -195,7 +199,7 @@ type BoardView = { head: string; boardRev: number; features: FeatureView[]; unli
 type FeatureView = Board['features'][number] & { status: SampleStatus; changedSinceSeen: boolean; active: boolean;
                    samples: (Sample & { status: SampleStatus; result?: TestResult; runCommit?: string })[] };
 ```
-`unlinked.files` = files changed since `lastSeen.commit` that match no feature's `paths`. `active` (M3) = a running session or worktree touched the feature's paths.
+`unlinked.files` = files changed since `lastSeen.commit` that match no feature's `paths`. `unlinked.commits` contains commits with at least one such file. Merge file lists are relative to the first parent. `active` (M3) = a running session or worktree touched the feature's paths.
 
 ## Orchestration (M2)
 

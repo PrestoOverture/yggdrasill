@@ -1,0 +1,83 @@
+{
+  "version": 1,
+  "rev": 1,
+  "testCommand": "bun test --reporter=junit --reporter-outfile=\"$YGG_JUNIT_PATH\"",
+  "features": [
+    {
+      "id": "server-auth",
+      "title": "Server & auth",
+      "slot": { "row": 0, "col": 0 },
+      "confirmed": true,
+      "paths": ["apps/server/src/index.ts", "apps/server/src/http", "apps/server/test/http.test.ts"],
+      "behaviours": [
+        { "id": "protect-rest", "text": "Local REST requests require a bearer token and an allowed Origin.", "layer": "fact" }
+      ],
+      "samples": [
+        {
+          "id": "rest-auth",
+          "text": "Project REST rejects missing credentials and foreign Origins.",
+          "layer": "fact",
+          "test": {
+            "file": "apps/server/test/http.test.ts",
+            "name": "project REST requests require both a bearer token and an allowed Origin",
+            "bodyHash": "8a6e040d8148"
+          }
+        }
+      ]
+    },
+    {
+      "id": "event-replay",
+      "title": "Event store & replay",
+      "slot": { "row": 0, "col": 1 },
+      "confirmed": true,
+      "paths": ["apps/server/src/store", "apps/server/src/ws", "apps/server/test/store.test.ts", "apps/server/test/ws.test.ts"],
+      "behaviours": [
+        { "id": "preserve-events", "text": "The event store preserves sequence order across restarts and supports WebSocket replay.", "layer": "fact" }
+      ],
+      "samples": [
+        {
+          "id": "event-sequence",
+          "text": "A reopened store continues the global event sequence.",
+          "layer": "fact",
+          "test": {
+            "file": "apps/server/test/store.test.ts",
+            "name": "event sequence is global, strictly increasing, and persisted across reopen",
+            "bodyHash": "f4c1bf7007a9"
+          }
+        },
+        {
+          "id": "ws-replay",
+          "text": "A reconnecting client receives missed events in order before live events.",
+          "layer": "fact",
+          "test": {
+            "file": "apps/server/test/ws.test.ts",
+            "name": "hello sends a snapshot, only missed events in sequence, then stored live events",
+            "bodyHash": "4d7570cc1239"
+          }
+        }
+      ]
+    },
+    {
+      "id": "web-workspace",
+      "title": "Web workspace",
+      "slot": { "row": 0, "col": 2 },
+      "confirmed": true,
+      "paths": ["apps/web/src"],
+      "behaviours": [
+        { "id": "fold-stream", "text": "The workspace assembles streamed message chunks by session and message ID.", "layer": "fact" }
+      ],
+      "samples": [
+        {
+          "id": "message-chunks",
+          "text": "Chunks with the same message ID become one final message per session.",
+          "layer": "fact",
+          "test": {
+            "file": "apps/web/src/state/workspace.test.ts",
+            "name": "folds chunks with one messageId into one final message per session",
+            "bodyHash": "3820820a8f88"
+          }
+        }
+      ]
+    }
+  ]
+}

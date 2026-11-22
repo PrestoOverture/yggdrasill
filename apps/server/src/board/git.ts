@@ -1,0 +1,48 @@
+import { execFile } from "node:child_process";
+import { realpath } from "node:fs/promises";
+import { promisify } from "node:util";
+
+const exec = promisify(execFile);
+
+export function repositoryEnv() {
+  // The server may have been started from a different Git worktree.
+  return Object.fromEntries(
+    Object.entries(process.env).filter(([key]) => !key.startsWith("GIT_")),
+  );
+}
+
+export async function git(root: string, ...args: string[]): Promise<string> {
+  const { stdout } = await exec("git", ["-C", root, ...args], {
+    env: repositoryEnv(), maxBuffer: 16 * 1024 * 1024,
+  });
+  return stdout;
+}
+
+export async function gitLine(root: string, ...args: string[]): Promise<string> {
+  return (await git(root, ...args)).replace(/\n$/, "");
+}
+
+export function gitFields(output: string): string[] {
+  return output ? output.slice(0, -1).split("\0") : [];
+}
+
+export function isCommitId(commit: string): boolean {
+  return /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(commit);
+}
+
+export async function openRepository(path: string) {
+  const root = await realpath(path);
+  if (root !== await realpath(await gitLine(root, "rev-parse", "--show-toplevel"))) {
+    throw new BoardError(400, "Project must be a Git repository root");
+  }
+  const commonDir = await realpath(await gitLine(root, "rev-parse", "--path-format=absolute", "--git-common-dir"));
+  return { root, commonDir };
+}
+
+export type Repository = Awaited<ReturnType<typeof openRepository>>;
+
+export class BoardError extends Error {
+  constructor(readonly status: number, message: string) {
+    super(message);
+  }
+}
