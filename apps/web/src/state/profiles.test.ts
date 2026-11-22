@@ -29,6 +29,18 @@ describe("profile form <-> API payload and secret handling", () => {
     ],
   };
 
+  test("profile drafts can set, preserve, and clear a default mode", () => {
+    const empty = createEmptyProfileDraft("claude");
+    expect(buildCreateProfilePayload(empty).defaultMode).toBeUndefined();
+    expect(buildCreateProfilePayload({ ...empty, defaultMode: " plan " }).defaultMode).toBe("plan");
+
+    const profile = { ...savedProfile, defaultMode: "plan" };
+    const draft = profileToDraft(profile);
+    expect(draft.defaultMode).toBe("plan");
+    expect(buildUpdateProfilePayload(draft, profile).defaultMode).toBe("plan");
+    expect(buildUpdateProfilePayload({ ...draft, defaultMode: "" }, profile).defaultMode).toBe("");
+  });
+
   test("profileToDraft never echoes masked secret value and preserves hasStoredValue flag", () => {
     const draft = profileToDraft(savedProfile);
     expect(draft.name).toBe("Claude Code · DeepSeek");
@@ -179,6 +191,7 @@ describe("profile form <-> API payload and secret handling", () => {
       name: "  ",
       agentId: "gemini",
       model: "",
+      defaultMode: "",
       env: [
         createEnvRow("r1", { key: "", value: "x", secret: false }),
         createEnvRow("r2", { key: "BAD=KEY", value: "y", secret: false }),
@@ -198,6 +211,7 @@ describe("profile form <-> API payload and secret handling", () => {
       name: "Valid Claude",
       agentId: "claude",
       model: "claude-sonnet",
+      defaultMode: "",
       env: [createEnvRow("r1", { key: "FOO", value: "bar", secret: false })],
     };
     expect(validateProfileDraft(valid, agents)).toEqual([]);

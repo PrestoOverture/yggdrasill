@@ -28,6 +28,7 @@ export interface SessionManager {
   prompt(sessionId: string, text: string): Promise<void>;
   promptAndWait(sessionId: string, text: string): Promise<TurnResult>;
   cancel(sessionId: string): Promise<void>;
+  setMode(sessionId: string, modeId: string): Promise<void>;
   resolveApproval(sessionId: string, request: ResolveApprovalRequest): Promise<void>;
   resume(sessionId: string): Promise<SessionInfo>;
   close(sessionId: string): Promise<void>;
@@ -50,6 +51,7 @@ type LiveSession = {
   connection: ReturnType<typeof spawnAcp>;
   mcpAccess?: ReturnType<McpService["issue"]>;
   turn?: Turn;
+  settingMode?: boolean;
 };
 type TurnEnd = Extract<AgentEvent, { kind: "turn_end" }>;
 const readOnlyKinds = new Set(["read", "search", "think", "fetch"]);
@@ -166,6 +168,7 @@ export function createSessionManager({
     return {
       agentId: agent.id, profileName: profile.name,
       command: agent.resolvedCommand, args, env: agentEnv, secretValues, ignoredModel,
+      defaultMode: profile.defaultMode,
     };
   }
 
@@ -236,8 +239,27 @@ export function createSessionManager({
       } else {
         ({ agentSessionId } = await connection.newSession({ cwd: session.cwd, mcpServers }));
       }
+      let modeNote: string | undefined;
+      if (!restored && config.defaultMode && live.get(id) === owned) {
+        if (!connection.mode?.available.some(({ id }) => id === config.defaultMode)) {
+          modeNote = "Profile default mode is unavailable";
+        } else if (connection.mode.currentId !== config.defaultMode) {
+          try {
+            await connection.setMode(agentSessionId, config.defaultMode);
+          } catch {
+            modeNote = "Profile default mode could not be applied";
+          }
+        }
+      }
       if (live.get(id) !== owned) throw new Error("Agent disconnected during startup");
-      return transition({ ...session, agentSessionId }, "idle", restoring && !restored ? "context not restored" : undefined);
+      connection.onModeChange(mode => {
+        if (live.get(id) !== owned) return;
+        const next = { ...get(id), mode };
+        store.saveSession(next);
+        hub.publishSession(next);
+      });
+      const detail = [restoring && !restored && "context not restored", modeNote].filter(Boolean).join(". ");
+      return transition({ ...session, agentSessionId, mode: connection.mode }, "idle", detail || undefined);
     } catch (error) {
       mcpAccess?.revoke();
       const failure = error instanceof ApiError ? error : new ApiError(502, exitDetail ?? (runtime
@@ -364,6 +386,26 @@ export function createSessionManager({
         await notification;
       } catch {
         throw new ApiError(502, "Could not cancel the agent prompt");
+      }
+    },
+    async setMode(id, modeId) {
+      const session = get(id);
+      const runtime = live.get(id);
+      if (!runtime || !session.agentSessionId || session.status === "starting") {
+        throw new ApiError(409, "Session is not connected");
+      }
+      const mode = runtime.connection.mode;
+      if (!mode?.available.length) throw new ApiError(409, "Agent has no session modes");
+      if (!mode.available.some(option => option.id === modeId)) throw new ApiError(400, "Unknown session mode");
+      if (runtime.settingMode) throw new ApiError(409, "Session mode change in progress");
+      runtime.settingMode = true;
+      try {
+        await runtime.connection.setMode(session.agentSessionId, modeId);
+        if (live.get(id) !== runtime) throw new Error("Agent disconnected");
+      } catch {
+        throw new ApiError(502, "Could not change the agent session mode");
+      } finally {
+        runtime.settingMode = false;
       }
     },
     async resolveApproval(id, { requestId, optionId }) {

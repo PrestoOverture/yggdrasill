@@ -570,6 +570,13 @@ pre {
   flex-shrink: 0;
 }
 
+.pane-mode.input {
+  width: auto;
+  max-width: 110px;
+  padding: 2px 4px;
+  font-size: 11px;
+}
+
 /* Status Badge */
 .status-badge {
   display: inline-flex;

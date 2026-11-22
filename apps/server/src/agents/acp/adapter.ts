@@ -1,8 +1,9 @@
 import { randomUUID } from "node:crypto";
 import {
   ClientApp, ndJsonStream, PROTOCOL_VERSION, RequestError, type McpServer,
+  type LoadSessionResponse, type SessionConfigOption,
 } from "@agentclientprotocol/sdk";
-import type { AgentCapabilities, AgentEvent, PermissionRequest } from "@ygg/protocol";
+import type { AgentCapabilities, AgentEvent, PermissionRequest, SessionMode } from "@ygg/protocol";
 import type { AgentConnection } from "../connection.js";
 import { createRedactor, createUpdateMapper } from "./updates.js";
 
@@ -15,6 +16,21 @@ const quotaPattern = /usage[\s_-]*limit|rate[\s_-]*limit|quota|\bhttp(?:\/[\d.]+
 
 export function isQuotaFailure(reason: string): boolean {
   return quotaPattern.test(reason);
+}
+
+type AcpMode = {
+  currentId: string;
+  available: { id: string; name: string; description?: string | null }[];
+};
+
+function configMode(options: SessionConfigOption[] | null | undefined): AcpMode | undefined {
+  const option = options?.find(option => option.id === "mode");
+  if (option?.type !== "select") return;
+  return {
+    currentId: option.currentValue,
+    available: option.options.flatMap(option => "group" in option ? option.options : [option])
+      .map(({ value, name, description }) => ({ id: value, name, description })),
+  };
 }
 
 function truncateStart(text: string, max: number): string {
@@ -92,16 +108,57 @@ export function spawnAcp({ command, args, cwd, env, secretValues }: Launch) {
   const redactor = createRedactor(secretValues);
   let eventHandler: (id: string, event: AgentEvent) => void = () => {};
   let permissionHandler: (id: string, request: PermissionRequest) => Promise<string | null> = async () => null;
+  let modeHandler: (mode: SessionMode | undefined) => void = () => {};
+  let mode: SessionMode | undefined;
+  let usesConfigMode = false;
   let sessionId = "";
   let loading = false;
   let stopping = false;
   let disposed: Promise<void> | undefined;
   const updates = createUpdateMapper(event => eventHandler(sessionId, event), redactor);
 
+  function updateMode(next: AcpMode | undefined): void {
+    if (next && redactor.redact(next.currentId) === next.currentId) {
+      mode = {
+        currentId: next.currentId,
+        available: next.available.filter(({ id }) => redactor.redact(id) === id)
+          .map(({ id, name, description }) => ({
+            id, name: redactor.redact(name),
+            description: description == null ? undefined : redactor.redact(description),
+          })),
+      };
+    } else {
+      mode = undefined;
+    }
+    modeHandler(mode);
+  }
+
+  function updateConfigMode(options: SessionConfigOption[] | null | undefined): void {
+    const next = configMode(options);
+    if (next || usesConfigMode) {
+      usesConfigMode = next !== undefined;
+      updateMode(next);
+    }
+  }
+
+  function captureMode(response: LoadSessionResponse | null): void {
+    if (response?.configOptions) updateConfigMode(response.configOptions);
+    if (!usesConfigMode && response?.modes) {
+      const { currentModeId, availableModes } = response.modes;
+      updateMode({ currentId: currentModeId, available: availableModes });
+    }
+  }
+
   const client = new ClientApp()
     .onNotification("session/update", ({ params }) => {
-      if (!loading && !stopping && (!sessionId || sessionId === params.sessionId)) {
-        updates.update(params.update);
+      if (stopping || (sessionId && sessionId !== params.sessionId)) return;
+      const { update } = params;
+      if (update.sessionUpdate === "current_mode_update") {
+        if (mode) updateMode({ ...mode, currentId: update.currentModeId });
+      } else if (update.sessionUpdate === "config_option_update") {
+        updateConfigMode(update.configOptions);
+      } else if (!loading) {
+        updates.update(update);
       }
     })
     .onRequest("session/request_permission", async ({ params }) => {
@@ -205,6 +262,7 @@ export function spawnAcp({ command, args, cwd, env, secretValues }: Launch) {
     promptFailure(error: unknown, lastAgentMessage?: string): Promise<string>;
   } = {
     capabilities,
+    get mode() { return mode; },
     redact: redactor.redact,
     startupFailure(error) {
       let message = error instanceof Error ? error.message : "";
@@ -255,16 +313,31 @@ export function spawnAcp({ command, args, cwd, env, secretValues }: Launch) {
         throw new Error("Invalid ACP session ID");
       }
       sessionId = session.sessionId;
+      captureMode(session);
       return { agentSessionId: sessionId };
     },
     async loadSession(id, cwd, mcpServers = []) {
       // session/load replays history already present in our own event log.
       loading = true;
       try {
-        await request(agent.request("session/load", { sessionId: id, cwd, mcpServers }, startupOptions()));
         sessionId = id;
+        const response = await request(agent.request("session/load", { sessionId: id, cwd, mcpServers }, startupOptions()));
+        captureMode(response);
       } finally {
         loading = false;
+      }
+    },
+    async setMode(id, modeId) {
+      if (usesConfigMode) {
+        const response = await request(agent.request("session/set_config_option", {
+          sessionId: id, configId: "mode", value: modeId,
+        }, startupOptions()));
+        updateConfigMode(response.configOptions);
+      } else {
+        const previous = mode;
+        await request(agent.request("session/set_mode", { sessionId: id, modeId }, startupOptions()));
+        // A mode notification during the request takes precedence over the empty reply.
+        if (previous && mode === previous) updateMode({ ...previous, currentId: modeId });
       }
     },
     async prompt(id, text) {
@@ -279,6 +352,7 @@ export function spawnAcp({ command, args, cwd, env, secretValues }: Launch) {
     },
     cancel: id => agent.notify("session/cancel", { sessionId: id }),
     onEvent(callback) { eventHandler = callback; },
+    onModeChange(callback) { modeHandler = callback; },
     onPermission(callback) { permissionHandler = callback; },
     async close() {
       stopping = true;

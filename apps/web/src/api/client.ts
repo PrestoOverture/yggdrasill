@@ -387,6 +387,13 @@ export function createApiClient(token: string) {
       });
     },
 
+    async setSessionMode(sessionId: string, modeId: string): Promise<void> {
+      await requestJson(`/api/sessions/${encodeURIComponent(sessionId)}/mode`, {
+        method: "POST",
+        body: JSON.stringify({ modeId }),
+      });
+    },
+
     async resolveApproval(sessionId: string, payload: ResolveApprovalRequest): Promise<void> {
       await requestJson(`/api/sessions/${encodeURIComponent(sessionId)}/approval`, {
         method: "POST",

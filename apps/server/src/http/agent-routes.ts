@@ -1,6 +1,7 @@
 import {
   createProfileRequestSchema, createSessionRequestSchema, promptRequestSchema, resolveApprovalRequestSchema,
   sessionEventsQuerySchema, updateProfileRequestSchema,
+  setSessionModeRequestSchema,
 } from "@ygg/protocol";
 import type { AgentRegistry } from "../agents/registry.js";
 import type { Profiles } from "../profiles/store.js";
@@ -67,6 +68,10 @@ export function agentRoutes(store: Store, { registry, profiles, sessions }: Agen
     }),
     route("POST", "/api/sessions/:id/cancel", async (_, id) => {
       await sessions.cancel(id);
+      return new Response(null, { status: 204 });
+    }),
+    route("POST", "/api/sessions/:id/mode", async (request, id) => {
+      await sessions.setMode(id, (await body(request, setSessionModeRequestSchema)).modeId);
       return new Response(null, { status: 204 });
     }),
     route("POST", "/api/sessions/:id/approval", async (request, id) => {

@@ -28,6 +28,7 @@ type RunsViewProps = {
   onMergeWorktree: (worktreeId: string) => Promise<WorktreeActionResult>;
   onDiscardWorktree: (worktreeId: string) => Promise<WorktreeActionResult>;
   onPrompt: (sessionId: string, text: string) => Promise<void>;
+  onSetMode: (sessionId: string, modeId: string) => Promise<void>;
   onCancelSession: (sessionId: string) => Promise<void>;
   onResumeSession: (sessionId: string) => Promise<void>;
   onCloseSession: (sessionId: string) => Promise<void>;
@@ -58,6 +59,7 @@ export function RunsView({
   onMergeWorktree,
   onDiscardWorktree,
   onPrompt,
+  onSetMode,
   onCancelSession,
   onResumeSession,
   onCloseSession,
@@ -281,6 +283,7 @@ export function RunsView({
                       <SessionPane
                         vm={leadWorkersVm.lead}
                         onPrompt={onPrompt}
+                        onSetMode={onSetMode}
                         onCancel={onCancelSession}
                         onResume={onResumeSession}
                         onClose={onCloseSession}
@@ -386,6 +389,7 @@ export function RunsView({
                                 <SessionPane
                                   vm={worker.vm}
                                   onPrompt={onPrompt}
+                                  onSetMode={onSetMode}
                                   onCancel={onCancelSession}
                                   onResume={onResumeSession}
                                   onClose={onCloseSession}
@@ -507,6 +511,7 @@ export function RunsView({
                           <SessionPane
                             vm={vm}
                             onPrompt={onPrompt}
+                            onSetMode={onSetMode}
                             onCancel={onCancelSession}
                             onResume={onResumeSession}
                             onClose={onCloseSession}

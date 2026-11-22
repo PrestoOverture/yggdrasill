@@ -1,6 +1,17 @@
 import { z } from "zod";
 import { sessionStatusSchema } from "./events.js";
 
+export const sessionModeSchema = z.object({
+  currentId: z.string(),
+  available: z.array(z.object({
+    id: z.string(),
+    name: z.string(),
+    description: z.string().optional(),
+  })),
+});
+
+export type SessionMode = z.infer<typeof sessionModeSchema>;
+
 export const sessionInfoSchema = z.object({
   id: z.string(),
   projectId: z.string(),
@@ -15,6 +26,7 @@ export const sessionInfoSchema = z.object({
   worktreeId: z.string().optional(),
   access: z.enum(["ro", "rw"]).optional(),
   agentSessionId: z.string().optional(),
+  mode: sessionModeSchema.optional(),
 });
 
 export type SessionInfo = z.infer<typeof sessionInfoSchema>;

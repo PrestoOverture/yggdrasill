@@ -360,6 +360,11 @@ export function App({ token }: { token: string | null }) {
     await api.cancelSession(sessionId);
   }
 
+  async function handleSetMode(sessionId: string, modeId: string) {
+    if (!api) return;
+    await api.setSessionMode(sessionId, modeId);
+  }
+
   async function handleResume(sessionId: string) {
     if (!api) return;
     const session = await api.resumeSession(sessionId);
@@ -487,6 +492,7 @@ export function App({ token }: { token: string | null }) {
                 onMergeWorktree={handleMergeWorktree}
                 onDiscardWorktree={handleDiscardWorktree}
                 onPrompt={handlePrompt}
+                onSetMode={handleSetMode}
                 onCancelSession={handleCancel}
                 onResumeSession={handleResume}
                 onCloseSession={handleCloseSession}
@@ -503,6 +509,7 @@ export function App({ token }: { token: string | null }) {
                 onOpenAddProject={() => setAddProjectOpen(true)}
                 onOpenNewSession={handleOpenNewSession}
                 onPrompt={handlePrompt}
+                onSetMode={handleSetMode}
                 onCancel={handleCancel}
                 onResume={handleResume}
                 onClose={handleCloseSession}

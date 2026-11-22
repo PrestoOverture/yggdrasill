@@ -109,6 +109,7 @@ export function createProfiles(store: Store, registry: AgentRegistry, dataDir: s
     }
     const profile: Profile = {
       ...input, id,
+      defaultMode: input.defaultMode || undefined,
       env: input.env.map(({ key, value, secret }) => secret ? { key, secret } : { key, value, secret }),
     };
     const secrets = updateSecrets(id, input.env, () => store.saveProfile(profile));

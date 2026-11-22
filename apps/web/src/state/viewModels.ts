@@ -107,6 +107,17 @@ export function getStatusBadge(status: SessionStatus, detail?: string): StatusBa
   return STATUS_BADGE_MAP[status];
 }
 
+export function getSessionModeControl({ mode, status }: Pick<SessionInfo, "mode" | "status">) {
+  const options = mode?.available ?? [];
+  const currentId = mode?.currentId ?? "";
+  return {
+    currentId,
+    currentLabel: options.find(option => option.id === currentId)?.name ?? (currentId || "No modes"),
+    options,
+    disabled: options.length === 0 || ["starting", "interrupted", "closed"].includes(status),
+  };
+}
+
 export function deriveSessionStatus(
   fallbackStatus: SessionStatus,
   events: readonly AgentEvent[],

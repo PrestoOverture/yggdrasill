@@ -67,6 +67,7 @@ export type ProfileFormDraft = {
   name: string;
   agentId: string;
   model: string;
+  defaultMode: string;
   env: readonly ProfileEnvDraft[];
 };
 
@@ -94,6 +95,7 @@ export function createEmptyProfileDraft(defaultAgentId = ""): ProfileFormDraft {
     name: "",
     agentId: defaultAgentId,
     model: "",
+    defaultMode: "",
     env: [],
   };
 }
@@ -104,6 +106,7 @@ export function profileToDraft(profile: Profile | PublicProfile): ProfileFormDra
     name: profile.name,
     agentId: profile.agentId,
     model: profile.model ?? "",
+    defaultMode: profile.defaultMode ?? "",
     env: profile.env.map((entry, index) => {
       if (entry.secret) {
         const hasStored =
@@ -324,10 +327,12 @@ function serializeEnvRows(
 
 export function buildCreateProfilePayload(draft: ProfileFormDraft): CreateProfileRequest {
   const model = draft.model.trim();
+  const defaultMode = draft.defaultMode.trim();
   return {
     name: draft.name.trim(),
     agentId: draft.agentId,
     ...(model ? { model } : {}),
+    ...(defaultMode ? { defaultMode } : {}),
     env: serializeEnvRows(draft.env),
   };
 }
@@ -347,5 +352,7 @@ export function buildUpdateProfilePayload(
   } else if (original?.model) {
     payload.model = "";
   }
+  const defaultMode = draft.defaultMode.trim();
+  if (defaultMode || original?.defaultMode) payload.defaultMode = defaultMode;
   return payload;
 }
