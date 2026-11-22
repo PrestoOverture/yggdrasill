@@ -31,12 +31,19 @@ export const featureSchema = z.object({
   samples: z.array(sampleSchema),
 });
 
+export const DEFAULT_TEST_TIMEOUT_SEC = 900;
+export const MIN_TEST_TIMEOUT_SEC = 10;
+export const MAX_TEST_TIMEOUT_SEC = 3600;
+
+export const testTimeoutSecSchema = z.int().min(MIN_TEST_TIMEOUT_SEC).max(MAX_TEST_TIMEOUT_SEC);
+
 export const boardSchema = z.object({
   version: z.literal(1),
   rev: z.number(),
   testCommand: z.string().optional(),
   testCwd: z.string().optional(),
   junitPath: z.string().optional(),
+  testTimeoutSec: testTimeoutSecSchema.optional(),
   features: z.array(featureSchema),
 });
 
@@ -50,11 +57,19 @@ const boardRunBaseSchema = z.object({
   id: z.string(),
   commit: z.string(),
   startedAt: z.string(),
-  exitCode: z.number(),
+  exitCode: z.number().nullable(),
+  timedOut: z.boolean().optional(),
+  timeoutSec: z.number().optional(),
+  error: z.string().optional(),
 });
 
 const boardRunSummarySchema = boardRunBaseSchema.extend({
   resultCount: z.number(),
+});
+
+export const runningBoardRunSchema = z.object({
+  id: z.string(),
+  startedAt: z.string(),
 });
 
 export const boardRunSchema = boardRunBaseSchema.extend({
@@ -93,6 +108,7 @@ export const boardViewSchema = z.object({
     changedFeatureIds: z.array(z.string()),
   }).nullable(),
   lastRun: boardRunSummarySchema.optional(),
+  runningRun: runningBoardRunSchema.optional(),
 });
 
 export type Layer = z.infer<typeof layerSchema>;
@@ -103,6 +119,7 @@ export type Feature = z.infer<typeof featureSchema>;
 export type Board = z.infer<typeof boardSchema>;
 export type TestResult = z.infer<typeof testResultSchema>;
 export type BoardRun = z.infer<typeof boardRunSchema>;
+export type RunningBoardRun = z.infer<typeof runningBoardRunSchema>;
 export type BoardState = z.infer<typeof boardStateSchema>;
 export type SampleStatus = z.infer<typeof sampleStatusSchema>;
 export type SampleView = z.infer<typeof sampleViewSchema>;

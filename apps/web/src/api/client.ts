@@ -22,6 +22,7 @@ import {
 } from "@ygg/protocol";
 import {
   BOARD_CONFLICT_NOTICE,
+  parseBoardTestRunResponse,
   parseBoardViewPayload,
   parseConflictBoardPayload,
   parseDraftBoardResponse,
@@ -68,6 +69,10 @@ export type BoardMutationResult =
   | { status: "ok"; board: WebBoardView | null }
   | { status: "conflict"; board: WebBoardView | null; message: string }
   | { status: "error"; message: string };
+
+export type BoardTestRunStartResult =
+  | { status: "started"; runId: string }
+  | { status: "already_running"; runId: string };
 
 function parseWebSessionInfo(raw: unknown): WebSessionInfo | null {
   const parsed = sessionInfoSchema.safeParse(raw);
@@ -435,11 +440,38 @@ export function createApiClient(token: string) {
       }
     },
 
-    async runBoardTests(projectId: string): Promise<WebBoardView | null> {
-      const raw = await requestJson(`/api/projects/${encodeURIComponent(projectId)}/board/test-run`, {
+    async runBoardTests(projectId: string): Promise<BoardTestRunStartResult> {
+      const response = await request(`/api/projects/${encodeURIComponent(projectId)}/board/test-run`, {
         method: "POST",
       });
-      return parseBoardViewPayload(raw);
+      const text = await response.text();
+      let raw: unknown = undefined;
+      try {
+        raw = text ? JSON.parse(text) : undefined;
+      } catch {
+        raw = undefined;
+      }
+      if (response.status === 202) {
+        const parsed = parseBoardTestRunResponse(raw);
+        if (!parsed) throw new ApiClientError(response.status, "Invalid test-run response returned by server");
+        return { status: "started", runId: parsed.runId };
+      }
+      if (response.status === 409) {
+        const parsed = parseBoardTestRunResponse(raw);
+        if (parsed) {
+          return { status: "already_running", runId: parsed.runId };
+        }
+      }
+      if (!response.ok) {
+        const parsedError = apiErrorSchema.safeParse(raw);
+        throw new ApiClientError(
+          response.status,
+          parsedError.success ? parsedError.data.error : `Request failed (${response.status})`,
+        );
+      }
+      const parsed = parseBoardTestRunResponse(raw);
+      if (!parsed) throw new ApiClientError(response.status, "Invalid test-run response returned by server");
+      return { status: "started", runId: parsed.runId };
     },
 
     async markBoardSeen(

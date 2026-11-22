@@ -1,6 +1,6 @@
 import { readFile } from "node:fs/promises";
 import type {
-  Board, BoardState, BoardView, FeatureView, Sample, SampleStatus, SampleView, TestResult,
+  Board, BoardState, BoardView, FeatureView, RunningBoardRun, Sample, SampleStatus, SampleView, TestResult,
 } from "@ygg/protocol";
 import { bodyHash } from "./body-hash.js";
 import { boardPath, isMissing, reportFile } from "./files.js";
@@ -74,6 +74,7 @@ async function sinceLastSeen(root: string, head: string, board: Board, lastSeen:
 
 export async function createBoardView(
   root: string, board: Board, state: BoardState, activity: ReadonlyMap<string, FeatureView["activeBy"]>,
+  runningRun?: RunningBoardRun,
 ): Promise<BoardView> {
   const head = await gitLine(root, "rev-parse", "--verify", "HEAD");
   const run = state.runs.at(-1);
@@ -124,8 +125,12 @@ export async function createBoardView(
         commit: run.commit,
         startedAt: run.startedAt,
         exitCode: run.exitCode,
+        ...(run.timedOut !== undefined && { timedOut: run.timedOut }),
+        ...(run.timeoutSec !== undefined && { timeoutSec: run.timeoutSec }),
+        ...(run.error !== undefined && { error: run.error }),
         resultCount: run.results.length,
       },
     }),
+    ...(runningRun && { runningRun }),
   };
 }

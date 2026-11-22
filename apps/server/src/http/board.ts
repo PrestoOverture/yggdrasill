@@ -6,7 +6,7 @@ import { readBoardActivity } from "../board/activity.js";
 import { draftBoardPrompt } from "../board/draft-prompt.js";
 import { loadBoard } from "../board/files.js";
 import { BoardError, gitLine, isCommitId, openRepository } from "../board/git.js";
-import { runBoardTests } from "../board/run.js";
+import { BoardRunConflictError, getRunningBoardRun, startBoardTestRun } from "../board/run.js";
 import { boardStatePath, readBoardState, updateBoardState } from "../board/state.js";
 import { createBoardView } from "../board/view.js";
 import { updateBoard } from "../board/write.js";
@@ -46,7 +46,7 @@ export async function handleBoard(
     async function view(board: Board) {
       const state = readBoardState(await boardStatePath(repo));
       const activity = await readBoardActivity(repo, board.features, store, projectId);
-      return createBoardView(repo.root, board, state, activity);
+      return createBoardView(repo.root, board, state, activity, getRunningBoardRun(repo));
     }
 
     if (action === "confirm" || action === "delete" || action === "move") {
@@ -67,9 +67,15 @@ export async function handleBoard(
     const board = await loadBoard(repo.root);
     if (action === "view") return Response.json(await view(board));
     if (action === "run") {
-      const run = await runBoardTests(repo, board);
-      if (publishBoard) publish((await loadBoard(repo.root)).rev);
-      return Response.json(run);
+      const started = await startBoardTestRun(repo, board, {
+        onFinish: async () => {
+          if (!publishBoard) return;
+          const rev = await loadBoard(repo.root).then(current => current.rev, () => board.rev);
+          publish(rev);
+        },
+      });
+      started.done.catch(() => {});
+      return Response.json({ runId: started.runId }, { status: 202 });
     }
 
     const statePath = await boardStatePath(repo);
@@ -85,6 +91,9 @@ export async function handleBoard(
     return new Response(null, { status: 204 });
   } catch (error) {
     if (error instanceof URIError) return Response.json({ error: "Invalid feature ID" }, { status: 400 });
+    if (error instanceof BoardRunConflictError) {
+      return Response.json({ runId: error.runId }, { status: 409 });
+    }
     if (error instanceof BoardError || error instanceof ApiError) {
       return Response.json({ error: error.message }, { status: error.status });
     }

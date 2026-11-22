@@ -456,14 +456,16 @@ test("set_test_command validates, stores without executing, and works standalone
     await mkdir(join(h.projectPath, subdir), { recursive: true });
     const withCwdAndJunit = await client.callTool({
       name: "set_test_command",
-      arguments: { expectedRev: 8, testCommand: maxLenCmd, testCwd: subdir, junitPath: "reports/junit.xml" },
+      arguments: {
+        expectedRev: 8, testCommand: maxLenCmd, testCwd: subdir, junitPath: "reports/junit.xml", testTimeoutSec: 1200,
+      },
     });
     expect(withCwdAndJunit.isError).toBe(false);
     expect(withCwdAndJunit.structuredContent).toEqual({
-      rev: 9, testCommand: maxLenCmd, testCwd: subdir, junitPath: "reports/junit.xml",
+      rev: 9, testCommand: maxLenCmd, testCwd: subdir, junitPath: "reports/junit.xml", testTimeoutSec: 1200,
     });
     expect(await h.readBoard()).toEqual({
-      ...initialBoard, rev: 9, testCommand: maxLenCmd, testCwd: subdir, junitPath: "reports/junit.xml",
+      ...initialBoard, rev: 9, testCommand: maxLenCmd, testCwd: subdir, junitPath: "reports/junit.xml", testTimeoutSec: 1200,
     });
 
     const clearedCwdAndJunit = await client.callTool({
@@ -474,6 +476,24 @@ test("set_test_command validates, stores without executing, and works standalone
     expect(clearedCwdAndJunit.structuredContent).toEqual({ rev: 10, testCommand: "bun test" });
     const snapshotRev10 = await h.readBoard();
     expect(snapshotRev10).toEqual({ ...initialBoard, rev: 10, testCommand: "bun test" });
+
+    for (const boundaryTimeout of [10, 3600]) {
+      const okBoundary = await client.callTool({
+        name: "set_test_command",
+        arguments: { expectedRev: (await h.readBoard()).rev, testCommand: "bun test", testTimeoutSec: boundaryTimeout },
+      });
+      expect(okBoundary.isError).toBe(false);
+      expect((await h.readBoard()).testTimeoutSec).toBe(boundaryTimeout);
+    }
+    const resetRev = await client.callTool({
+      name: "set_test_command",
+      arguments: { expectedRev: (await h.readBoard()).rev, testCommand: "bun test" },
+    });
+    expect(resetRev.isError).toBe(false);
+    const revAfterTimeoutBoundaries = (await h.readBoard()).rev;
+    expect(revAfterTimeoutBoundaries).toBe(13);
+    const snapshotRev13 = await h.readBoard();
+    expect(snapshotRev13).toEqual({ ...initialBoard, rev: 13, testCommand: "bun test" });
 
     const outside = join(h.dir, "outside-junit");
     await mkdir(outside);
@@ -493,13 +513,18 @@ test("set_test_command validates, stores without executing, and works standalone
       { testCommand: "bun test", testCwd: "not-a-dir.txt" },
       { testCommand: "bun test", testCwd: "/tmp" },
       { testCommand: "bun test", testCwd: "junit-link" },
+      { testCommand: "bun test", testTimeoutSec: 9 },
+      { testCommand: "bun test", testTimeoutSec: 0 },
+      { testCommand: "bun test", testTimeoutSec: -5 },
+      { testCommand: "bun test", testTimeoutSec: 3601 },
+      { testCommand: "bun test", testTimeoutSec: 12.5 },
     ]) {
       const rejected = await client.callTool({
         name: "set_test_command",
-        arguments: { expectedRev: 10, ...invalid },
+        arguments: { expectedRev: revAfterTimeoutBoundaries, ...invalid },
       });
       expect(rejected.isError).toBe(true);
-      expect(await h.readBoard()).toEqual(snapshotRev10);
+      expect(await h.readBoard()).toEqual(snapshotRev13);
     }
 
     const stale = await client.callTool({
@@ -507,13 +532,13 @@ test("set_test_command validates, stores without executing, and works standalone
       arguments: { expectedRev: 9, testCommand: "bun test" },
     });
     expect(stale.isError).toBe(true);
-    expect(stale.structuredContent).toEqual({ error: "Revision mismatch", rev: 10, testCommand: "bun test" });
-    expect(await h.readBoard()).toEqual(snapshotRev10);
+    expect(stale.structuredContent).toEqual({ error: "Revision mismatch", rev: 13, testCommand: "bun test" });
+    expect(await h.readBoard()).toEqual(snapshotRev13);
 
     const batched = await client.callTool({
       name: "apply_board_changes",
       arguments: {
-        expectedRev: 10,
+        expectedRev: 13,
         changes: [
           { op: "upsert_feature", featureId: "runner", title: "Runner" },
           {
@@ -521,22 +546,24 @@ test("set_test_command validates, stores without executing, and works standalone
             testCommand: 'bun test --reporter=junit --reporter-outfile="$YGG_JUNIT_PATH"',
             testCwd: subdir,
             junitPath: "out/junit.xml",
+            testTimeoutSec: 450,
           },
         ],
       },
     });
     expect(batched.isError).toBe(false);
-    const snapshotRev11 = await h.readBoard();
-    expect(snapshotRev11.rev).toBe(11);
-    expect(snapshotRev11.testCommand).toBe('bun test --reporter=junit --reporter-outfile="$YGG_JUNIT_PATH"');
-    expect(snapshotRev11.testCwd).toBe(subdir);
-    expect(snapshotRev11.junitPath).toBe("out/junit.xml");
-    expect(snapshotRev11.features.at(-1)?.id).toBe("runner");
+    const snapshotRev14 = await h.readBoard();
+    expect(snapshotRev14.rev).toBe(14);
+    expect(snapshotRev14.testCommand).toBe('bun test --reporter=junit --reporter-outfile="$YGG_JUNIT_PATH"');
+    expect(snapshotRev14.testCwd).toBe(subdir);
+    expect(snapshotRev14.junitPath).toBe("out/junit.xml");
+    expect(snapshotRev14.testTimeoutSec).toBe(450);
+    expect(snapshotRev14.features.at(-1)?.id).toBe("runner");
 
     const badBatchPath = await client.callTool({
       name: "apply_board_changes",
       arguments: {
-        expectedRev: 11,
+        expectedRev: 14,
         changes: [
           { op: "upsert_feature", featureId: "should-rollback", title: "Rollback" },
           { op: "set_test_command", testCommand: "bun test", junitPath: "../outside.xml" },
@@ -548,12 +575,12 @@ test("set_test_command validates, stores without executing, and works standalone
       error: "Invalid board changes",
       errors: [{ index: 1, op: "set_test_command", error: expect.any(String) }],
     });
-    expect(await h.readBoard()).toEqual(snapshotRev11);
+    expect(await h.readBoard()).toEqual(snapshotRev14);
 
     const badBatchCwd = await client.callTool({
       name: "apply_board_changes",
       arguments: {
-        expectedRev: 11,
+        expectedRev: 14,
         changes: [
           { op: "upsert_feature", featureId: "should-rollback-cwd", title: "Rollback Cwd" },
           { op: "set_test_command", testCommand: "bun test", testCwd: "nonexistent" },
@@ -565,12 +592,27 @@ test("set_test_command validates, stores without executing, and works standalone
       error: "Invalid board changes",
       errors: [{ index: 1, op: "set_test_command", error: expect.stringContaining("does not exist") }],
     });
-    expect(await h.readBoard()).toEqual(snapshotRev11);
+    expect(await h.readBoard()).toEqual(snapshotRev14);
+
+    for (const invalidTimeout of [9, 3601, 10.5]) {
+      const badBatchTimeout = await client.callTool({
+        name: "apply_board_changes",
+        arguments: {
+          expectedRev: 14,
+          changes: [
+            { op: "upsert_feature", featureId: "should-rollback-timeout", title: "Rollback Timeout" },
+            { op: "set_test_command", testCommand: "bun test", testTimeoutSec: invalidTimeout },
+          ],
+        },
+      });
+      expect(badBatchTimeout.isError).toBe(true);
+      expect(await h.readBoard()).toEqual(snapshotRev14);
+    }
 
     const badBatchNewline = await client.callTool({
       name: "apply_board_changes",
       arguments: {
-        expectedRev: 11,
+        expectedRev: 14,
         changes: [
           { op: "upsert_feature", featureId: "should-rollback", title: "Rollback" },
           { op: "set_test_command", testCommand: "bun test\nrm -rf /" },
@@ -578,7 +620,7 @@ test("set_test_command validates, stores without executing, and works standalone
       },
     });
     expect(badBatchNewline.isError).toBe(true);
-    expect(await h.readBoard()).toEqual(snapshotRev11);
+    expect(await h.readBoard()).toEqual(snapshotRev14);
   } finally {
     await h.close();
   }

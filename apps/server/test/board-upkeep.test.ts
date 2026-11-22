@@ -5,7 +5,10 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
-import { boardViewSchema, serverMessageSchema, sessionInfoSchema, type Board, type ServerMessage } from "@ygg/protocol";
+import {
+  boardTestRunResponseSchema, boardViewSchema, serverMessageSchema, sessionInfoSchema,
+  type Board, type ServerMessage,
+} from "@ygg/protocol";
 import { gitLine } from "../src/board/git.js";
 import { startServer } from "../src/index.js";
 import { createWorktree } from "../src/orchestration/worktrees.js";
@@ -20,9 +23,9 @@ const board: Board = {
   })),
 };
 
-async function until(predicate: () => boolean) {
-  const deadline = performance.now() + 2500;
-  while (!predicate()) {
+async function until(predicate: () => boolean | Promise<boolean>, timeoutMs = 2500) {
+  const deadline = performance.now() + timeoutMs;
+  while (!(await predicate())) {
     if (performance.now() >= deadline) throw new Error("Timed out waiting for board fixture");
     await Bun.sleep(10);
   }
@@ -226,9 +229,13 @@ test("WebSocket publishes board revisions after MCP writes, verdicts, test runs 
     expect(written.isError).toBe(false);
     expect((await h.view()).features.at(-1)).toMatchObject({ id: "draft", confirmed: false });
     expect((await h.boardAPI("POST", "/features/draft/confirm", { expectedRev: 8 })).status).toBe(200);
-    expect((await h.boardAPI("POST", "/test-run")).status).toBe(200);
-    expect((await h.boardAPI("POST", "/seen", { eventSeq: 0, commit: h.head })).status).toBe(204);
+    const runResponse = await h.boardAPI("POST", "/test-run");
+    expect(runResponse.status).toBe(202);
+    const { runId } = boardTestRunResponseSchema.parse(await runResponse.json());
     const boardMessages = () => messages.filter(message => message.type === "board");
+    await until(() => boardMessages().length >= 3);
+    expect((await h.view()).lastRun?.id).toBe(runId);
+    expect((await h.boardAPI("POST", "/seen", { eventSeq: 0, commit: h.head })).status).toBe(204);
     await until(() => boardMessages().length >= 4);
     expect(boardMessages()).toEqual([8, 9, 9, 9].map(rev => ({ type: "board", projectId: h.project.id, rev })));
   } finally {
@@ -237,6 +244,160 @@ test("WebSocket publishes board revisions after MCP writes, verdicts, test runs 
     await h.close();
   }
 });
+
+test("POST /board/test-run returns 202 before a slow command finishes, returns 409 while running, then updates BoardView and broadcasts WS board message", async () => {
+  const h = await harness();
+  const { socket, messages } = h.subscribe();
+  try {
+    await until(() => messages.some(message => message.type === "snapshot"));
+    const slowTestFile = "slow.test.ts";
+    await writeFile(join(h.root, slowTestFile), 'import { describe, test } from "bun:test";\ndescribe("Slow", () => { test("passes", () => {}); });\n');
+    const slowBoard: Board = {
+      version: 1,
+      rev: 1,
+      testCommand: `bun -e 'await Bun.sleep(2000)' && printf '%s' '<testsuite file="${slowTestFile}" name="${slowTestFile}"><testsuite name="Slow"><testcase name="passes"/></testsuite></testsuite>' > "$YGG_JUNIT_PATH"`,
+      features: [{
+        id: "slow",
+        title: "Slow",
+        slot: { row: 0, col: 0 },
+        confirmed: true,
+        paths: [slowTestFile],
+        behaviours: [],
+        samples: [{ id: "s1", text: "Slow test passes", layer: "fact", test: { file: slowTestFile, name: "Slow > passes" } }],
+      }],
+    };
+    await writeFile(join(h.root, ".yggdrasill/board.json"), JSON.stringify(slowBoard));
+    await h.commit(h.root, "Configure slow board test command");
+
+    const startedAt = performance.now();
+    const first = await h.boardAPI("POST", "/test-run");
+    const responseElapsed = performance.now() - startedAt;
+    expect(first.status).toBe(202);
+    expect(responseElapsed).toBeLessThan(1500);
+    const { runId } = boardTestRunResponseSchema.parse(await first.json());
+
+    const whileRunning = await h.view();
+    expect(whileRunning.runningRun).toMatchObject({ id: runId, startedAt: expect.any(String) });
+    expect(whileRunning.lastRun).toBeUndefined();
+
+    const concurrent = await h.boardAPI("POST", "/test-run");
+    expect(concurrent.status).toBe(409);
+    expect(boardTestRunResponseSchema.parse(await concurrent.json())).toEqual({ runId });
+
+    const boardMessages = () => messages.filter(message => message.type === "board");
+    await until(() => boardMessages().length >= 1, 10_000);
+    expect(performance.now() - startedAt).toBeGreaterThanOrEqual(1800);
+    expect(boardMessages()).toEqual([{ type: "board", projectId: h.project.id, rev: 1 }]);
+
+    const after = await h.view();
+    expect(after.runningRun).toBeUndefined();
+    expect(after.lastRun).toMatchObject({ id: runId, exitCode: 0, resultCount: 1 });
+    expect(after.features[0].samples[0].status).toBe("passed_unfalsified");
+  } finally {
+    socket.close();
+    await h.close();
+  }
+}, 15_000);
+
+function pidAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ESRCH") return false;
+    throw error;
+  }
+}
+
+test("board testTimeoutSec is honoured, records timedOut with partial JUnit, kills the process group, and broadcasts WS board", async () => {
+  const h = await harness();
+  const { socket, messages } = h.subscribe();
+  let grandchildPid: number | undefined;
+  try {
+    await until(() => messages.some(message => message.type === "snapshot"));
+    const partialTestFile = "partial.test.ts";
+    await writeFile(join(h.root, partialTestFile), [
+      'import { describe, test } from "bun:test";',
+      'describe("Partial", () => {',
+      '  test("passed", () => {});',
+      '  test("hung", () => {});',
+      '});',
+    ].join("\n") + "\n");
+
+    const pidFile = join(h.root, "..", "grandchild.pid");
+    const runnerScript = join(h.root, "..", "partial-runner.mjs");
+    await writeFile(runnerScript, [
+      'import { renameSync, writeFileSync } from "node:fs";',
+      'import { spawn } from "node:child_process";',
+      `writeFileSync(process.env.YGG_JUNIT_PATH, '<testsuite file="${partialTestFile}" name="${partialTestFile}"><testsuite name="Partial"><testcase name="passed"/></testsuite></testsuite>');`,
+      'const child = spawn(process.execPath, ["-e", "await Bun.sleep(60000)"], { stdio: "ignore" });',
+      'writeFileSync(process.argv[2] + ".tmp", String(child.pid));',
+      'renameSync(process.argv[2] + ".tmp", process.argv[2]);',
+      'await Bun.sleep(60000);',
+    ].join("\n"));
+
+    const timeoutBoard: Board = {
+      version: 1,
+      rev: 1,
+      testTimeoutSec: 10,
+      testCommand: `${JSON.stringify(process.execPath)} ${JSON.stringify(runnerScript)} ${JSON.stringify(pidFile)}`,
+      features: [{
+        id: "partial",
+        title: "Partial",
+        slot: { row: 0, col: 0 },
+        confirmed: true,
+        paths: [partialTestFile],
+        behaviours: [],
+        samples: [
+          { id: "p-pass", text: "Passed before hang", layer: "fact", test: { file: partialTestFile, name: "Partial > passed" } },
+          { id: "p-hung", text: "Hung before finish", layer: "fact", test: { file: partialTestFile, name: "Partial > hung" } },
+        ],
+      }],
+    };
+    await writeFile(join(h.root, ".yggdrasill/board.json"), JSON.stringify(timeoutBoard));
+    await h.commit(h.root, "Configure timed-out partial JUnit board");
+
+    const startedAt = performance.now();
+    const res = await h.boardAPI("POST", "/test-run");
+    expect(res.status).toBe(202);
+    expect(performance.now() - startedAt).toBeLessThan(1500);
+    const { runId } = boardTestRunResponseSchema.parse(await res.json());
+
+    await until(() => Bun.file(pidFile).exists(), 5000);
+    grandchildPid = Number((await readFile(pidFile, "utf8")).trim());
+    expect(Number.isInteger(grandchildPid) && grandchildPid > 0).toBe(true);
+    expect(pidAlive(grandchildPid)).toBe(true);
+
+    const boardMessages = () => messages.filter(message => message.type === "board");
+    await until(() => boardMessages().length >= 1, 15_000);
+    expect(performance.now() - startedAt).toBeGreaterThanOrEqual(9500);
+    expect(boardMessages()).toEqual([{ type: "board", projectId: h.project.id, rev: 1 }]);
+
+    const after = await h.view();
+    expect(after.runningRun).toBeUndefined();
+    expect(after.lastRun).toMatchObject({
+      id: runId,
+      exitCode: null,
+      timedOut: true,
+      timeoutSec: 10,
+      resultCount: 1,
+    });
+    expect(after.features[0].samples.map(sample => sample.status)).toEqual(["passed_unfalsified", "untested"]);
+
+    await until(() => !pidAlive(grandchildPid!), 1500);
+    expect(pidAlive(grandchildPid)).toBe(false);
+  } finally {
+    if (grandchildPid && pidAlive(grandchildPid)) {
+      try {
+        process.kill(grandchildPid, "SIGKILL");
+      } catch {
+        // Ignore cleanup errors.
+      }
+    }
+    socket.close();
+    await h.close();
+  }
+}, 25_000);
 
 test("draft board prompt instructs batching with apply_board_changes and configuring the test command", async () => {
   const { draftBoardPrompt } = await import("../src/board/draft-prompt.js");

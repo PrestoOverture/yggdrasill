@@ -19,6 +19,7 @@ import {
   deriveConfirmAllTargets,
   deriveDraftEligibleProfiles,
   deriveDragDropExpansionSlots,
+  deriveRunTestsButtonState,
   deriveSampleCounts,
   deriveUnconfirmedFeatureIds,
   filterCommitsByPaths,
@@ -29,6 +30,7 @@ import {
   getLayerStyle,
   getSampleStatusStyle,
   initialBoardNav,
+  parseBoardTestRunResponse,
   parseBoardViewPayload,
   parseBoardWsMessage,
   parseConflictBoardPayload,
@@ -839,8 +841,8 @@ describe("formatDurationMs", () => {
   });
 });
 
-describe("failed test run visibility", () => {
-  test("formatLastRunFailure formats non-zero exit codes with result counts and returns null otherwise", () => {
+describe("failed test run visibility and async test-run state", () => {
+  test("formatLastRunFailure formats non-zero exit codes, timeouts, and missing-report errors cleanly", () => {
     expect(formatLastRunFailure(undefined)).toBeNull();
     expect(formatLastRunFailure(null)).toBeNull();
     expect(formatLastRunFailure({ exitCode: 0, resultCount: 12 })).toBeNull();
@@ -853,28 +855,95 @@ describe("failed test run visibility", () => {
     expect(formatLastRunFailure({ exitCode: 2, resultCount: 0 })).toBe(
       "Last run failed (exit 2, 0 results) — check the test command or install dependencies",
     );
+    expect(formatLastRunFailure({ exitCode: null, timedOut: true, timeoutSec: 900, resultCount: 0 })).toBe(
+      "Last run timed out after 900 s",
+    );
+    expect(formatLastRunFailure({ exitCode: null, timedOut: true, timeoutSec: 120, resultCount: 5 })).toBe(
+      "Last run timed out after 120 s (5 results recorded)",
+    );
+    expect(formatLastRunFailure({ exitCode: null, timedOut: true, timeoutSec: 30, resultCount: 1 })).toBe(
+      "Last run timed out after 30 s (1 result recorded)",
+    );
+    expect(formatLastRunFailure({ exitCode: null, timedOut: true, resultCount: 0 })).toBe(
+      "Last run timed out",
+    );
+    expect(
+      formatLastRunFailure({ exitCode: 0, resultCount: 0, error: "Board test command did not write a new JUnit report" }),
+    ).toBe("Last run failed (Board test command did not write a new JUnit report)");
+    expect(formatLastRunFailure({ exitCode: null, resultCount: 0 })).toBe(
+      "Last run did not finish (0 results) — check the test command or install dependencies",
+    );
   });
 
-  test("parseBoardViewPayload preserves lastRun exitCode and resultCount", () => {
+  test("deriveRunTestsButtonState shows 'Running tests…' and disables button while runningRun is set", () => {
+    const idleBoard = makeBoard();
+    const runningBoard = makeBoard({
+      runningRun: { id: "run-99", startedAt: "2026-11-22T20:05:00.000Z" },
+    });
+
+    expect(deriveRunTestsButtonState(idleBoard, null)).toEqual({
+      label: "Run tests",
+      disabled: false,
+      running: false,
+    });
+    expect(deriveRunTestsButtonState(runningBoard, null)).toEqual({
+      label: "Running tests…",
+      disabled: true,
+      running: true,
+    });
+    expect(deriveRunTestsButtonState(idleBoard, "test-run")).toEqual({
+      label: "Running tests…",
+      disabled: true,
+      running: true,
+    });
+    expect(deriveRunTestsButtonState(idleBoard, "seen")).toEqual({
+      label: "Run tests",
+      disabled: true,
+      running: false,
+    });
+    expect(deriveRunTestsButtonState(null, null)).toEqual({
+      label: "Run tests",
+      disabled: false,
+      running: false,
+    });
+  });
+
+  test("parseBoardViewPayload preserves runningRun and timed-out lastRun, and parseBoardTestRunResponse parses 202/409 runId", () => {
     const raw = makeBoard({
+      runningRun: {
+        id: "run-active",
+        startedAt: "2026-11-22T20:10:00.000Z",
+      },
       lastRun: {
         id: "run-42",
         commit: "abcdef1234567890",
         startedAt: "2026-11-22T20:00:00.000Z",
-        exitCode: 1,
+        exitCode: null,
+        timedOut: true,
+        timeoutSec: 900,
         resultCount: 6,
       },
     });
     const parsed = parseBoardViewPayload(raw);
+    expect(parsed?.runningRun).toEqual({
+      id: "run-active",
+      startedAt: "2026-11-22T20:10:00.000Z",
+    });
     expect(parsed?.lastRun).toEqual({
       id: "run-42",
       commit: "abcdef1234567890",
       startedAt: "2026-11-22T20:00:00.000Z",
-      exitCode: 1,
+      exitCode: null,
+      timedOut: true,
+      timeoutSec: 900,
       resultCount: 6,
     });
     expect(formatLastRunFailure(parsed?.lastRun)).toBe(
-      "Last run failed (exit 1, 6 results) — check the test command or install dependencies",
+      "Last run timed out after 900 s (6 results recorded)",
     );
+
+    expect(parseBoardTestRunResponse({ runId: "run-active" })).toEqual({ runId: "run-active" });
+    expect(parseBoardTestRunResponse({ runId: "" })).toBeNull();
+    expect(parseBoardTestRunResponse({})).toBeNull();
   });
 });

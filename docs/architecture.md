@@ -147,7 +147,7 @@ REST (JSON, all need the token):
 | DELETE | /api/sessions/:id | close |
 | GET | /api/sessions/:id/events?after=seq | replay |
 | GET | /api/projects/:id/board | board view model (below) |
-| POST | /api/projects/:id/board/test-run | run the board's test command, ingest results |
+| POST | /api/projects/:id/board/test-run | start the board's test command in the background: 202 `{runId}`, or 409 `{runId}` while a run is active |
 | POST | /api/projects/:id/board/seen | `{eventSeq, commit}` mark as read |
 
 WS `/ws?token=`: client sends `{type:"hello", afterSeq?: number}`; server replies `{type:"snapshot", sessions, projects}` then every missed envelope with `seq > afterSeq`, then live `{type:"event", envelope}` and `{type:"session", session}` (info changes). Client keeps the max seq and reconnects with it.
@@ -158,7 +158,7 @@ Two files:
 
 - **Tracked**: `<repo>/.yggdrasill/board.json`
 ```ts
-type Board = { version: 1; rev: number; testCommand?: string; testCwd?: string; junitPath?: string;
+type Board = { version: 1; rev: number; testCommand?: string; testCwd?: string; junitPath?: string; testTimeoutSec?: number;
   features: { id: string; title: string; summary?: string; slot: { row: number; col: number }; confirmed: boolean;
     paths: string[];                       // git pathspecs owned by the feature
     behaviours: { id: string; text: string; layer: Layer }[];
@@ -168,14 +168,15 @@ type Layer = 'fact' | 'inference' | 'hypothesis' | 'verdict';
 ```
 - **Local**: `<git-common-dir>/yggdrasill/state.json` (shared by all worktrees, never committed)
 ```ts
-type BoardState = { runs: { id: string; commit: string; dirty: boolean; startedAt: string; exitCode: number;
+type BoardState = { runs: { id: string; commit: string; dirty: boolean; startedAt: string; exitCode: number | null;
+                            timedOut?: boolean; timeoutSec?: number; error?: string;
                             results: { file: string; name: string; status: 'passed'|'failed'|'skipped'; message?: string; durationMs?: number }[] }[];
                     lastSeen?: { eventSeq: number; commit: string; ts: string } };
 ```
 
 Test identity = `file` (repo-relative) + full `name` (suite path joined with ` > `). Parse JUnit XML (`testsuite`/`testcase`, `classname`/`file` attributes, nested suites). `bun test --reporter=junit --reporter-outfile=<path>` is the reference producer. JUnit ingestion resolves each testcase file relative to `testCwd` (defaulting to the project root) and normalises it to a repository-relative path; if that path does not exist in the repository (and, when `testCwd` is set, does not exist relative to the repository root either), it falls back to a unique path-segment suffix match against the board's bound sample test files (ambiguous suffixes stay unmatched).
 
-The test command runs in `<repo>/<testCwd>` when `testCwd` is set (validated to exist, be a directory, and stay inside the repository) or in the project root otherwise, with a 120-second timeout. It receives the absolute output path in `YGG_JUNIT_PATH`. A configured `junitPath` is relative to the project root. The default is a temporary report under the Git common directory. A completed command with a fresh JUnit report records its exit code and results, including when tests fail. A run records the commit and worktree dirtiness at launch and is also dirty if HEAD changes during the command.
+`POST /api/projects/:id/board/test-run` validates the board config, starts at most one background run per repository (returning **202** `{runId}` immediately, or **409** `{runId}` while a run is already active), and broadcasts WS `{type:"board", projectId, rev}` when the run finishes. The test command runs in `<repo>/<testCwd>` when `testCwd` is set (validated to exist, be a directory, and stay inside the repository) or in the project root otherwise, with a configurable `testTimeoutSec` (integer 10–3600, default 900 seconds). On timeout, the server kills the entire process group (`SIGKILL`) so no orphan processes remain. It receives the absolute output path in `YGG_JUNIT_PATH`. A configured `junitPath` is relative to the project root. The default is a temporary report under the Git common directory. Every finished run is recorded in `state.runs`: a timed-out run records `exitCode: null`, `timedOut: true`, `timeoutSec`, and whatever valid partial JUnit results were written; a completed command with a fresh JUnit report records its exit code and results, including when tests fail; a completed command missing a fresh valid JUnit report records `error` and `results: []` without ingesting any prior report. A run records the commit and worktree dirtiness at launch and is also dirty if HEAD changes during the command.
 
 `bodyHash`: sha256 (first 12 hex) of the test's source block, located by its last name segment in `file` (JS/TS: the `test(`/`it(` call's balanced parentheses). Unlocatable → no hash.
 
@@ -196,7 +197,9 @@ View model `GET /board`:
 ```ts
 type BoardView = { head: string; boardRev: number; features: FeatureView[]; unlinked: { files: string[]; commits: string[] };
                    sinceLastSeen: { commits: { sha: string; subject: string; files: string[] }[]; changedFeatureIds: string[] } | null;
-                   lastRun?: { id: string; commit: string; startedAt: string; exitCode: number; resultCount: number } };
+                   lastRun?: { id: string; commit: string; startedAt: string; exitCode: number | null;
+                               timedOut?: boolean; timeoutSec?: number; error?: string; resultCount: number };
+                   runningRun?: { id: string; startedAt: string } };
 type FeatureView = Board['features'][number] & { status: SampleStatus; changedSinceSeen: boolean; active: boolean;
                    samples: (Sample & { status: SampleStatus; result?: TestResult; runCommit?: string })[] };
 ```
@@ -222,7 +225,7 @@ type Run = { id: string; projectId: string; presetId: string; topology: Preset['
   - The single-feature tools (`upsert_feature`, `set_mapping`, `bind_sample`, `no_semantic_change`) take `featureId` and the board's `expectedRev`, returning `{ rev, feature }` on write or `{ error, rev, feature }` (`null` for a missing feature) on conflict.
   - `upsert_feature` takes `title` and optionally `summary`, `behaviours`, and `samples`. Behaviours and samples merge by ID. A new feature starts unconfirmed and takes the first free slot in a four-column, row-major grid.
   - `set_mapping` replaces `paths`. `bind_sample` takes `sampleId` and `test: { file, name }` and derives `bodyHash` when the test block can be located. `no_semantic_change` acknowledges the feature and advances the revision with its contents intact.
-  - `set_test_command` takes `{ expectedRev, testCommand, testCwd?, junitPath? }` (and `op: "set_test_command"` is also supported inside `apply_board_changes`). `testCommand` must be non-empty/non-whitespace, at most 500 characters, and contain no newlines; optional `testCwd` must be an existing repository-relative directory inside the repository (omitting it clears any previous `testCwd`); optional `junitPath` must stay inside the repository (omitting it clears any previous `junitPath`). It only stores the configuration without executing it; tests run only via the human's "Run tests" action.
+  - `set_test_command` takes `{ expectedRev, testCommand, testCwd?, junitPath?, testTimeoutSec? }` (and `op: "set_test_command"` is also supported inside `apply_board_changes`). `testCommand` must be non-empty/non-whitespace, at most 500 characters, and contain no newlines; optional `testCwd` must be an existing repository-relative directory inside the repository (omitting it clears any previous `testCwd`); optional `junitPath` must stay inside the repository (omitting it clears any previous `junitPath`); optional `testTimeoutSec` must be an integer 10–3600 (default 900; omitting it clears any previous override). It only stores the configuration without executing it; tests run only via the human's "Run tests" action.
   - `apply_board_changes` takes `{ expectedRev, changes }` where `changes` is a non-empty array of discriminated-union operations (`{ op: "upsert_feature", ... }`, `{ op: "set_mapping", ... }`, `{ op: "bind_sample", ... }`, `{ op: "set_test_command", ... }`). Operations are validated against the same rules and applied sequentially in memory against a working copy (so later operations can map or bind features and samples created earlier in the same batch), then committed in one atomic write and one `rev` bump. Any invalid change rejects the entire batch with no write and returns per-change errors (`{ error, errors: [{ index, op, error }] }`); a stale `expectedRev` returns `{ error, rev, features }`.
 
 API additions (M2) include `GET/POST /api/presets`, `PATCH/DELETE /api/presets/:id`, `GET/POST /api/runs`, `POST /api/runs/:id/cancel`, and `POST /api/worktrees/:id/{merge,discard}`. Run creation takes `{projectId, presetId, prompt, overrides?: {roles?: {index, profileId}[], rounds?, maxConcurrentWorkers?}}` and returns the initial run with HTTP 201. Overrides apply to that run, and role indices are zero-based. Cancellation stops the run's sessions and returns the resulting run with HTTP 200. The server persists every run change before broadcasting `{type:"run", run}`. Presets and runs are stored in SQLite. Built-in presets are seeded when the presets table is created. Worktree actions resolve the ID against Git worktrees in registered projects. Merge conflicts return HTTP 409 with `{status:"conflict", files}`; merging a clean worktree with no commits beyond its base returns HTTP 409 with `{status:"nothing_to_merge"}`.
