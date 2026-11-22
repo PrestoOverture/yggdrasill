@@ -7,6 +7,8 @@ import { parseArgs } from "node:util";
 import { loadAgentRegistry } from "./agents/registry.js";
 import { createRequestHandler } from "./http/handler.js";
 import { createMcpService } from "./mcp/server.js";
+import { registerRunTools } from "./mcp/run-tools.js";
+import { createRunEngine } from "./orchestration/runs.js";
 import { createProfiles } from "./profiles/store.js";
 import { createSessionManager } from "./sessions/manager.js";
 import { openStore, type Store } from "./store/index.js";
@@ -14,6 +16,7 @@ import { createWebSocketHub } from "./ws/hub.js";
 
 const webRoot = fileURLToPath(new URL("../../web/dist", import.meta.url));
 const boardTestRun = new URLPattern({ pathname: "/api/projects/:id/board/test-run" });
+const cancelRun = new URLPattern({ pathname: "/api/runs/:id/cancel" });
 
 export function startServer(options: { store: Store; dataDir: string; port: number; dev?: boolean }) {
   const token = randomBytes(32).toString("hex");
@@ -27,8 +30,10 @@ export function startServer(options: { store: Store; dataDir: string; port: numb
     publishBoard: hub.publishBoard,
   });
   const sessions = createSessionManager({ store: options.store, registry, profiles, hub, mcp });
+  const runs = createRunEngine({ store: options.store, sessions, hub });
+  registerRunTools(mcp, runs);
   const handle = createRequestHandler({
-    ...options, token, webRoot, mcp, agents: { registry, profiles, sessions }, publishBoard: hub.publishBoard,
+    ...options, token, webRoot, mcp, runs, agents: { registry, profiles, sessions }, publishBoard: hub.publishBoard,
   });
 
   const server = Bun.serve({
@@ -36,8 +41,9 @@ export function startServer(options: { store: Store; dataDir: string; port: numb
     port: options.port,
     development: false,
     fetch(request): Response | Promise<Response> | undefined {
-      if (request.method === "POST" && boardTestRun.test(request.url)) {
-        // The board runner enforces its own command timeout.
+      if (request.method === "POST" && (boardTestRun.test(request.url) || cancelRun.test(request.url) ||
+          new URL(request.url).pathname.startsWith("/mcp/"))) {
+        // Board tests, worker waits, and run cancellation can outlast the default HTTP timeout.
         server.timeout(request, 0);
       }
       return handle(request, {

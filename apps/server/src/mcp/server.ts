@@ -13,21 +13,21 @@ export function createMcpService(options: {
   store: Store; origin: () => string; bridgePath: string;
   publishBoard?: (projectId: string, rev: number) => void;
 }) {
-  const sessions = new Map<string, Pick<McpToolContext, "sessionId" | "projectId">>();
+  const sessions = new Map<string, Pick<SessionInfo, "id" | "projectId" | "access">>();
   const providers: ToolProvider[] = [];
 
   return {
     registerTools(provider: ToolProvider): void {
       providers.push(provider);
     },
-    issue(session: Pick<SessionInfo, "id" | "projectId">) {
+    issue(session: Pick<SessionInfo, "id" | "projectId" | "access">) {
       const token = randomBytes(32).toString("hex");
       return {
         token,
         serversFor({ mcpHttp, mcpStdio }: AgentCapabilities): McpServerSpec[] {
           if (!mcpHttp && !mcpStdio) return [];
           const url = new URL(`/mcp/${token}`, options.origin()).href;
-          sessions.set(token, { sessionId: session.id, projectId: session.projectId });
+          sessions.set(token, session);
           return mcpHttp
             ? [{ type: "http", name: "yggdrasill", url, headers: [] }]
             : [{ name: "yggdrasill", command: process.execPath, args: [options.bridgePath, url], env: [] }];
@@ -49,10 +49,10 @@ export function createMcpService(options: {
       const transport = new WebStandardStreamableHTTPServerTransport({ enableJsonResponse: true });
       const server = new McpServer({ name: "yggdrasill", version: "1.0.0" });
       try {
-        const context = { ...session, projectPath: project.path };
-        registerBoardTools(server, {
-          ...context, onBoardWrite: rev => options.publishBoard?.(project.id, rev),
-        });
+        const context = { sessionId: session.id, projectId: project.id, projectPath: project.path };
+        if (session.access !== "ro") {
+          registerBoardTools(server, { ...context, onBoardWrite: rev => options.publishBoard?.(project.id, rev) });
+        }
         for (const register of providers) register(server, context);
         await server.connect(transport);
         return await transport.handleRequest(request);

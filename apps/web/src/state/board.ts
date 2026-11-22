@@ -1,11 +1,42 @@
-import type {
-  BoardView,
-  FeatureView,
-  Layer,
-  SampleStatus,
-  SampleView,
-  SessionStatus,
+import {
+  boardViewSchema,
+  type BoardView,
+  type FeatureView,
+  type Layer,
+  type Profile,
+  type PublicProfile,
+  type SampleStatus,
+  type SampleView,
+  type SessionStatus,
 } from "@ygg/protocol";
+import type { AgentCatalogEntry, ProfileChoice } from "./catalog.js";
+
+export type ActiveSessionRef = {
+  sessionId: string;
+  title: string;
+};
+
+export type WebFeatureView = FeatureView & {
+  activeBy?: readonly ActiveSessionRef[];
+};
+
+export type WebBoardView = Omit<BoardView, "features"> & {
+  features: WebFeatureView[];
+};
+
+export type BoardSlot = {
+  row: number;
+  col: number;
+};
+
+export type BoardWsMessage = {
+  type: "board";
+  projectId: string;
+  rev: number;
+};
+
+export const BOARD_REFETCH_DEBOUNCE_MS = 300;
+export const BOARD_CONFLICT_NOTICE = "Board changed, try again.";
 
 export type BorderStyleToken = "solid" | "dashed" | "dotted";
 
@@ -109,20 +140,20 @@ export function getLayerStyle(layer: Layer): LayerStyle {
   return LAYER_STYLES[layer];
 }
 
-export type BoardGridCell =
-  | { kind: "feature"; row: number; col: number; key: string; feature: FeatureView }
+export type BoardGridCell<T extends FeatureView = WebFeatureView> =
+  | { kind: "feature"; row: number; col: number; key: string; feature: T }
   | { kind: "empty"; row: number; col: number; key: string };
 
-export type BoardGridLayout = {
+export type BoardGridLayout<T extends FeatureView = WebFeatureView> = {
   rows: number;
   cols: number;
   minRow: number;
   minCol: number;
-  cells: readonly BoardGridCell[];
-  overflow: readonly FeatureView[];
+  cells: readonly BoardGridCell<T>[];
+  overflow: readonly T[];
 };
 
-export function deriveBoardGrid(features: readonly FeatureView[]): BoardGridLayout {
+export function deriveBoardGrid<T extends FeatureView>(features: readonly T[]): BoardGridLayout<T> {
   if (features.length === 0) {
     return { rows: 0, cols: 0, minRow: 0, minCol: 0, cells: [], overflow: [] };
   }
@@ -132,8 +163,8 @@ export function deriveBoardGrid(features: readonly FeatureView[]): BoardGridLayo
   let maxRow = 0;
   let maxCol = 0;
 
-  const bySlot = new Map<string, FeatureView>();
-  const overflow: FeatureView[] = [];
+  const bySlot = new Map<string, T>();
+  const overflow: T[] = [];
 
   for (const feature of features) {
     const row = Math.trunc(feature.slot.row);
@@ -151,7 +182,7 @@ export function deriveBoardGrid(features: readonly FeatureView[]): BoardGridLayo
     }
   }
 
-  const cells: BoardGridCell[] = [];
+  const cells: BoardGridCell<T>[] = [];
   for (let row = minRow; row <= maxRow; row++) {
     for (let col = minCol; col <= maxCol; col++) {
       const key = `${row}:${col}`;
@@ -367,13 +398,13 @@ export function reduceBoardNav(state: BoardNavState, action: BoardNavAction): Bo
 
 export type BoardSelection = {
   level: BoardNavState["level"];
-  feature: FeatureView | null;
+  feature: WebFeatureView | null;
   sample: SampleView | null;
 };
 
 export function deriveBoardSelection(
   nav: BoardNavState,
-  board: BoardView | null,
+  board: WebBoardView | null,
 ): BoardSelection {
   if (!board || nav.level === "L0") {
     return { level: "L0", feature: null, sample: null };
@@ -456,4 +487,447 @@ export function resolveAskAgentSessionId(
 export function formatShortSha(sha: string | undefined): string {
   if (!sha) return "—";
   return sha.slice(0, 7);
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function parseActiveBy(raw: unknown): readonly ActiveSessionRef[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const seen = new Set<string>();
+  const refs: ActiveSessionRef[] = [];
+  for (const entry of raw) {
+    if (!isRecord(entry)) continue;
+    const sessionId = typeof entry.sessionId === "string" ? entry.sessionId.trim() : "";
+    if (!sessionId || seen.has(sessionId)) continue;
+    seen.add(sessionId);
+    const title = typeof entry.title === "string" && entry.title.trim() ? entry.title.trim() : sessionId;
+    refs.push({ sessionId, title });
+  }
+  return refs;
+}
+
+/**
+ * Defensively parses GET/POST BoardView payloads while preserving optional M3 fields
+ * (such as `FeatureView.activeBy`) that may not yet be present in `@ygg/protocol`.
+ */
+export function parseBoardViewPayload(raw: unknown): WebBoardView | null {
+  const parsed = boardViewSchema.safeParse(raw);
+  if (!parsed.success) return null;
+
+  const rawFeatures = isRecord(raw) && Array.isArray(raw.features) ? raw.features : [];
+  const features: WebFeatureView[] = parsed.data.features.map((feature, index) => {
+    const rawFeature = rawFeatures[index];
+    const activeBy = isRecord(rawFeature) ? parseActiveBy(rawFeature.activeBy) : undefined;
+    return activeBy !== undefined ? { ...feature, activeBy } : { ...feature };
+  });
+
+  return {
+    ...parsed.data,
+    features,
+  };
+}
+
+/**
+ * Parses a 409 Conflict payload that returns the current BoardView directly
+ * (or defensively wrapped under `{ board }`).
+ */
+export function parseConflictBoardPayload(raw: unknown): WebBoardView | null {
+  const direct = parseBoardViewPayload(raw);
+  if (direct) return direct;
+  if (isRecord(raw) && "board" in raw) {
+    return parseBoardViewPayload(raw.board);
+  }
+  return null;
+}
+
+/**
+ * Defensively parses WS `{ type: "board", projectId, rev }` notifications.
+ */
+export function parseBoardWsMessage(raw: unknown): BoardWsMessage | null {
+  if (!isRecord(raw)) return null;
+  if (raw.type !== "board") return null;
+  if (typeof raw.projectId !== "string" || raw.projectId.trim().length === 0) return null;
+  if (typeof raw.rev !== "number" || !Number.isFinite(raw.rev)) return null;
+  return {
+    type: "board",
+    projectId: raw.projectId,
+    rev: raw.rev,
+  };
+}
+
+export function parseDraftBoardResponse(raw: unknown): { sessionId: string } | null {
+  if (!isRecord(raw)) return null;
+  if (typeof raw.sessionId !== "string" || raw.sessionId.trim().length === 0) return null;
+  return { sessionId: raw.sessionId };
+}
+
+/**
+ * Returns ONLY profiles whose backing agent is confirmed available in the registry.
+ * Unavailable or unregistered agents are excluded from board drafting.
+ */
+export function deriveDraftEligibleProfiles(
+  profiles: readonly (Profile | PublicProfile)[],
+  agents: readonly AgentCatalogEntry[],
+): readonly ProfileChoice[] {
+  if (agents.length === 0 || profiles.length === 0) return [];
+  const agentById = new Map(agents.map(agent => [agent.id, agent]));
+
+  const eligible: ProfileChoice[] = [];
+  for (const profile of profiles) {
+    const agent = agentById.get(profile.agentId);
+    if (!agent || !agent.available) continue;
+    eligible.push({
+      profile,
+      agentName: agent.name,
+      available: true,
+    });
+  }
+  return eligible;
+}
+
+export type DraftSessionLike = {
+  session: { id: string; createdAt: string };
+  title: string;
+  status: SessionStatus;
+};
+
+const ACTIVE_SESSION_STATUSES: ReadonlySet<SessionStatus> = new Set([
+  "starting",
+  "running",
+  "awaiting_approval",
+]);
+
+export function findDraftSession<T extends DraftSessionLike>(
+  sessions: readonly T[],
+  trackedSessionId: string | null,
+): T | null {
+  if (trackedSessionId) {
+    const tracked = sessions.find(item => item.session.id === trackedSessionId);
+    if (tracked) return tracked;
+  }
+
+  const candidates = sessions.filter(
+    item =>
+      ACTIVE_SESSION_STATUSES.has(item.status) &&
+      item.title.trim().toLowerCase() === "draft board",
+  );
+  if (candidates.length === 0) return null;
+  return [...candidates].sort((a, b) =>
+    b.session.createdAt.localeCompare(a.session.createdAt),
+  )[0] ?? null;
+}
+
+/**
+ * Returns the exact set of unconfirmed (draft) features targeted by "Confirm all drafts".
+ */
+export function deriveConfirmAllTargets<T extends Pick<FeatureView, "id" | "confirmed">>(
+  features: readonly T[],
+): readonly T[] {
+  return features.filter(feature => !feature.confirmed);
+}
+
+export function deriveUnconfirmedFeatureIds(
+  board: Pick<BoardView, "features">,
+): readonly string[] {
+  return deriveConfirmAllTargets(board.features).map(feature => feature.id);
+}
+
+export type OptimisticMoveResult = {
+  board: WebBoardView;
+  previousBoard: WebBoardView;
+  moved: boolean;
+  swappedWithFeatureId: string | null;
+};
+
+/**
+ * Optimistically moves a feature to `targetSlot`. If another feature already occupies
+ * that slot, the two features swap slots. Positions of all other features stay fixed.
+ */
+export function applyOptimisticFeatureMove(
+  board: WebBoardView,
+  featureId: string,
+  targetSlot: BoardSlot,
+): OptimisticMoveResult {
+  const targetRow = Math.trunc(targetSlot.row);
+  const targetCol = Math.trunc(targetSlot.col);
+  if (targetRow < 0 || targetCol < 0) {
+    return { board, previousBoard: board, moved: false, swappedWithFeatureId: null };
+  }
+
+  const moving = board.features.find(feature => feature.id === featureId);
+  if (!moving) {
+    return { board, previousBoard: board, moved: false, swappedWithFeatureId: null };
+  }
+
+  const fromRow = Math.trunc(moving.slot.row);
+  const fromCol = Math.trunc(moving.slot.col);
+  if (fromRow === targetRow && fromCol === targetCol) {
+    return { board, previousBoard: board, moved: false, swappedWithFeatureId: null };
+  }
+
+  const occupant = board.features.find(
+    feature =>
+      feature.id !== featureId &&
+      Math.trunc(feature.slot.row) === targetRow &&
+      Math.trunc(feature.slot.col) === targetCol,
+  );
+
+  const nextFeatures = board.features.map(feature => {
+    if (feature.id === featureId) {
+      return { ...feature, slot: { row: targetRow, col: targetCol } };
+    }
+    if (occupant && feature.id === occupant.id) {
+      return { ...feature, slot: { row: fromRow, col: fromCol } };
+    }
+    return feature;
+  });
+
+  return {
+    board: { ...board, features: nextFeatures },
+    previousBoard: board,
+    moved: true,
+    swappedWithFeatureId: occupant?.id ?? null,
+  };
+}
+
+export type MoveOutcome =
+  | { status: "ok"; board: WebBoardView | null }
+  | { status: "conflict"; board: WebBoardView | null; message?: string }
+  | { status: "error"; message: string };
+
+export type MoveResolution = {
+  board: WebBoardView;
+  notice: string | null;
+  error: string | null;
+  rolledBack: boolean;
+};
+
+/**
+ * Reconciles an optimistic move against the server's response.
+ * On 409 conflict, rolls back by adopting the server's returned BoardView (or previousBoard
+ * if the server omitted it) and surfaces the conflict notice.
+ */
+export function resolveOptimisticMove(
+  previousBoard: WebBoardView,
+  optimisticBoard: WebBoardView,
+  outcome: MoveOutcome,
+): MoveResolution {
+  if (outcome.status === "ok") {
+    return {
+      board: outcome.board ?? optimisticBoard,
+      notice: null,
+      error: null,
+      rolledBack: false,
+    };
+  }
+
+  if (outcome.status === "conflict") {
+    return {
+      board: outcome.board ?? previousBoard,
+      notice: outcome.message ?? BOARD_CONFLICT_NOTICE,
+      error: null,
+      rolledBack: true,
+    };
+  }
+
+  return {
+    board: previousBoard,
+    notice: null,
+    error: outcome.message,
+    rolledBack: true,
+  };
+}
+
+/**
+ * Computes extra empty drop slots (one row below the current grid) shown only while
+ * dragging so the human can place a card into open space without shifting existing cards.
+ */
+export function deriveDragDropExpansionSlots(
+  layout: Pick<BoardGridLayout, "rows" | "cols" | "minRow" | "minCol">,
+): readonly BoardSlot[] {
+  if (layout.rows === 0 || layout.cols === 0) return [];
+  const nextRow = layout.minRow + layout.rows;
+  const colCount = Math.max(layout.cols, 1);
+  const slots: BoardSlot[] = [];
+  for (let offset = 0; offset < colCount; offset += 1) {
+    slots.push({ row: nextRow, col: layout.minCol + offset });
+  }
+  return slots;
+}
+
+export type ActivePulseInfo = {
+  active: true;
+  sessions: readonly ActiveSessionRef[];
+  primarySession: ActiveSessionRef | null;
+  label: string;
+};
+
+export function deriveActivePulseInfo(
+  feature: Pick<WebFeatureView, "active" | "activeBy">,
+): ActivePulseInfo | null {
+  if (!feature.active) return null;
+  const sessions = (feature.activeBy ?? []).filter(
+    entry => entry.sessionId.trim().length > 0,
+  );
+  const primarySession = sessions[0] ?? null;
+
+  let label = "being changed";
+  if (sessions.length === 1 && primarySession) {
+    label = `being changed by ${primarySession.title}`;
+  } else if (sessions.length > 1 && primarySession) {
+    label = `being changed by ${primarySession.title} (+${sessions.length - 1} more)`;
+  }
+
+  return {
+    active: true,
+    sessions,
+    primarySession,
+    label,
+  };
+}
+
+export type BoardRefetchDecision =
+  | { action: "ignore" }
+  | { action: "schedule"; projectId: string; rev: number; delayMs: number };
+
+export function shouldRefetchBoardOnWsMessage(
+  message: BoardWsMessage,
+  currentProjectId: string | null,
+): boolean {
+  return Boolean(currentProjectId && message.projectId === currentProjectId);
+}
+
+export function decideBoardRefetch(
+  message: BoardWsMessage,
+  currentProjectId: string | null,
+  debounceMs: number = BOARD_REFETCH_DEBOUNCE_MS,
+): BoardRefetchDecision {
+  if (!shouldRefetchBoardOnWsMessage(message, currentProjectId)) {
+    return { action: "ignore" };
+  }
+  return {
+    action: "schedule",
+    projectId: message.projectId,
+    rev: message.rev,
+    delayMs: debounceMs,
+  };
+}
+
+export type DebounceTimers<Handle = ReturnType<typeof setTimeout>> = {
+  schedule: (cb: () => void, ms: number) => Handle;
+  cancel: (handle: Handle) => void;
+};
+
+export function createDebouncedBoardRefetcher<Handle = ReturnType<typeof setTimeout>>(
+  onRefetch: (projectId: string) => void,
+  debounceMs: number = BOARD_REFETCH_DEBOUNCE_MS,
+  timers: DebounceTimers<Handle> = {
+    schedule: (cb, ms) => setTimeout(cb, ms) as unknown as Handle,
+    cancel: handle => clearTimeout(handle as unknown as ReturnType<typeof setTimeout>),
+  },
+) {
+  let pendingHandle: Handle | null = null;
+  let pendingProjectId: string | null = null;
+
+  function cancel() {
+    if (pendingHandle !== null) {
+      timers.cancel(pendingHandle);
+      pendingHandle = null;
+    }
+    pendingProjectId = null;
+  }
+
+  function trigger(projectId: string, delayMs: number = debounceMs) {
+    cancel();
+    pendingProjectId = projectId;
+    pendingHandle = timers.schedule(() => {
+      const target = pendingProjectId;
+      pendingHandle = null;
+      pendingProjectId = null;
+      if (target) onRefetch(target);
+    }, delayMs);
+  }
+
+  function onWsMessage(message: BoardWsMessage, currentProjectId: string | null): boolean {
+    const decision = decideBoardRefetch(message, currentProjectId, debounceMs);
+    if (decision.action === "ignore") return false;
+    trigger(decision.projectId, decision.delayMs);
+    return true;
+  }
+
+  return {
+    onWsMessage,
+    trigger,
+    cancel,
+  };
+}
+
+export type BoardZoomDirection = "in" | "out" | "lateral" | "none";
+
+function navDepth(nav: BoardNavState): number {
+  if (nav.level === "L0") return 0;
+  if (nav.level === "L1") return 1;
+  return 2;
+}
+
+export function deriveBoardZoomDirection(
+  prev: BoardNavState,
+  next: BoardNavState,
+): BoardZoomDirection {
+  const prevDepth = navDepth(prev);
+  const nextDepth = navDepth(next);
+  if (nextDepth > prevDepth) return "in";
+  if (nextDepth < prevDepth) return "out";
+  if (prev.level === "L1" && next.level === "L1" && prev.featureId !== next.featureId) {
+    return "lateral";
+  }
+  if (
+    prev.level === "L2" &&
+    next.level === "L2" &&
+    (prev.featureId !== next.featureId || prev.sampleId !== next.sampleId)
+  ) {
+    return "lateral";
+  }
+  return "none";
+}
+
+export type FeatureAttention = "loud" | "normal" | "quiet";
+
+export function isFeatureLoud(
+  feature: Pick<FeatureView, "id" | "status" | "changedSinceSeen" | "active">,
+  changedFeatureIds?: ReadonlySet<string>,
+): boolean {
+  return (
+    feature.status === "failed" ||
+    feature.active ||
+    feature.changedSinceSeen ||
+    Boolean(changedFeatureIds?.has(feature.id))
+  );
+}
+
+/**
+ * Classifies feature cards for visual attention (board-vision principle 8):
+ * - Changed, failed, or active features are always "loud".
+ * - Stable, unchanged features become "quiet" ONLY when at least one feature is "loud".
+ * - When the whole board is calm, every feature renders "normal".
+ */
+export function classifyBoardAttention(
+  features: readonly Pick<FeatureView, "id" | "status" | "changedSinceSeen" | "active">[],
+  changedFeatureIds?: readonly string[],
+): ReadonlyMap<string, FeatureAttention> {
+  const changedSet = changedFeatureIds ? new Set(changedFeatureIds) : undefined;
+  const loudFlags = features.map(feature => isFeatureLoud(feature, changedSet));
+  const hasAnyLoud = loudFlags.some(Boolean);
+
+  const attention = new Map<string, FeatureAttention>();
+  features.forEach((feature, index) => {
+    if (loudFlags[index]) {
+      attention.set(feature.id, "loud");
+    } else {
+      attention.set(feature.id, hasAnyLoud ? "quiet" : "normal");
+    }
+  });
+  return attention;
 }

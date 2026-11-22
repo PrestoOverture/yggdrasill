@@ -21,3 +21,18 @@
 | 2.3 Run engine | Codex `15670b22` | running |
 | 1.6 Integration + e2e | Codex `d866f456` | running |
 | 2.4 Orchestration UI | Gemini (`gemini/t24`) | running |
+| 1.6 Integration + e2e | Codex `d866f456` (130k) | evidence passed, falsified; merged `3d3e7ed` |
+| 2.4 Orchestration UI | Gemini (`gemini/t24`) | Claude merged main into branch, re-ran checks (86 tests); secret-omission mutation caught; merged `06e43eb` |
+| 2.3 Run engine | Codex `15670b22` (137k) + sync `396a18db` | evidence passed, falsified; conflict with 1.6 resolved; merged `4cb4f6c` |
+
+## Real Tests
+
+| Milestone | Result | Notes |
+|---|---|---|
+| M1 | PASS 2026-11-22 (approval not exercised live) | `bun run start` on :4401, scratch data dir, T3 browser tab. Added this repo via UI; Claude Code and Codex sessions side by side; both streamed (Claude wrote a file via its Write tool, Codex ran `rg` and answered); Codex `sleep 90` cancelled → "Turn ended: cancelled"; page reload replayed all history; Board: Run tests → 2 features passed (dashed green), Web workspace untested (its bound test was renamed by task 1.3 — the board caught the drift); L0 → L1 → L2 test detail works. Approvals not triggered live: Codex config `approval_policy = "never"`, Claude did not ask — approval path covered by the e2e test with the fake agent. Nits: tool call stays "in progress" after cancel; duration shows float noise (6.936999 ms); seeded samples are labelled `fact` though the sample↔test link is an agent inference. |
+| M2 | FAIL→fix 2026-11-22 | Scratch repo `scratchpad/ygg-rt2`. Roundtable (Claude + Codex, 2 rounds, Claude synthesizes): PASS — synthesis named the participants' disagreement (TypeError vs RangeError); snapshot worktrees removed. Lead–workers (Claude lead → Codex worker): Claude found the `yggdrasill` MCP tools, called delegate + wait_worker, worker edited files and ran tests in its worktree — but left changes uncommitted, so UI "Merge" reported merged while main was unchanged. Fix contract `75febabd` (auto-commit worker output, `nothing_to_merge` status). Re-run after fix. |
+
+(Task log continued)
+| 3.2 Board upkeep UI | Gemini (`gemini/t32`) | merged main in, re-ran checks (109 tests), WS-filter mutation caught; merged `368895c` |
+| 3.1 Board upkeep backend | Codex `f470c7f9` | running |
+| 2.5 Worker auto-commit fix | Codex `75febabd` | running |

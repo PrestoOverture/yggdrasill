@@ -12,6 +12,8 @@ export const sessionInfoSchema = z.object({
   createdAt: z.string(),
   runId: z.string().optional(),
   role: z.string().optional(),
+  worktreeId: z.string().optional(),
+  access: z.enum(["ro", "rw"]).optional(),
   agentSessionId: z.string().optional(),
 });
 

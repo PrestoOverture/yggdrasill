@@ -26,6 +26,7 @@ export const runSchema = z.object({
   sessionIds: z.array(z.string()),
   createdAt: z.string(),
   result: z.string().optional(),
+  error: z.string().optional(),
 });
 
 export type Preset = z.infer<typeof presetSchema>;

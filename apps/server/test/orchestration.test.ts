@@ -116,7 +116,7 @@ test("preset CRUD round-trips each topology and seeds default-profile built-ins 
   }
 });
 
-test("run listing reads stored runs and create/cancel return 501; the hub publishes run frames", async () => {
+test("run listing reads stored runs and the hub publishes run frames", async () => {
   const dir = await mkdtemp(join(tmpdir(), "ygg-runs-"));
   const filename = join(dir, "store.db");
   let store = openStore(filename);
@@ -136,10 +136,6 @@ test("run listing reads stored runs and create/cancel return 501; the hub publis
     const result = await api("GET", "/api/runs");
     expect(result.status).toBe(200);
     expect(runSchema.array().parse(await result.json())).toEqual([finished]);
-    expect((await api("POST", "/api/runs", {
-      projectId: run.projectId, presetId: run.presetId, prompt: run.prompt,
-    })).status).toBe(501);
-    expect((await api("POST", `/api/runs/${run.id}/cancel`)).status).toBe(501);
     expect(store.listRuns()).toEqual([finished]);
 
     const frames: unknown[] = [];

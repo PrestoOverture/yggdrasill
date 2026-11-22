@@ -1,5 +1,6 @@
 import type { Store } from "../store/index.js";
 import type { McpService } from "../mcp/server.js";
+import type { RunEngine } from "../orchestration/runs.js";
 import type { AgentServices } from "./agent-routes.js";
 import { serveWebAsset } from "./assets.js";
 import { allowsOrigin, hasToken } from "./auth.js";
@@ -17,9 +18,10 @@ export function createRequestHandler(options: {
   dev?: boolean;
   agents?: AgentServices;
   mcp?: McpService;
+  runs?: RunEngine;
   publishBoard?: (projectId: string, rev: number) => void;
 }) {
-  const route = createRoutes(options.store, options.agents, options.publishBoard);
+  const route = createRoutes(options.store, options.agents, options.runs, options.publishBoard);
 
   return function fetch(request: Request, connection: Connection): Response | Promise<Response> | undefined {
     if (!allowsOrigin(request.headers.get("Origin"), connection.origin, options.dev ?? false)) {

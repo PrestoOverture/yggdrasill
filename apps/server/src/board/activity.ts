@@ -7,7 +7,7 @@ import type { Store } from "../store/index.js";
 import { isMissing, reportFile } from "./files.js";
 import { git, gitLine, repositoryEnv, type Repository } from "./git.js";
 
-type Activity = Map<string, NonNullable<FeatureView["activeBy"]>>;
+type Activity = Map<string, NonNullable<FeatureView["activeBy"]>[number][]>;
 type Features = Board["features"];
 
 function currentLocations(store: Store, session: SessionInfo): string[] {

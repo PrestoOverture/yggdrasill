@@ -1,14 +1,16 @@
 import type { Store } from "../store/index.js";
+import type { RunEngine } from "../orchestration/runs.js";
 import { agentRoutes, type AgentServices } from "./agent-routes.js";
 import { handleBoard } from "./board.js";
-import { orchestrationRoutes } from "./orchestration-routes.js";
+import { orchestrationRoutes, runRoutes } from "./orchestration-routes.js";
 import { postProject } from "./projects.js";
 
 type RouteHandler = (request: Request, params: Record<string, string | undefined>) =>
   Response | Promise<Response>;
 
 export function createRoutes(
-  store: Store, services?: AgentServices, publishBoard?: (projectId: string, rev: number) => void,
+  store: Store, services?: AgentServices, runs?: RunEngine,
+  publishBoard?: (projectId: string, rev: number) => void,
 ) {
   const routes: { method: string; pattern: URLPattern; handle: RouteHandler }[] = [
     {
@@ -58,6 +60,7 @@ export function createRoutes(
     },
     ...(services ? agentRoutes(store, services) : []),
     ...orchestrationRoutes(store),
+    ...(runs ? runRoutes(runs) : []),
   ];
 
   return function route(request: Request): Response | Promise<Response> {

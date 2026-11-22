@@ -74,7 +74,7 @@ export const featureViewSchema = featureSchema.extend({
   status: sampleStatusSchema,
   changedSinceSeen: z.boolean(),
   active: z.boolean(),
-  activeBy: z.array(z.object({ sessionId: z.string(), title: z.string() })).optional(),
+  activeBy: z.array(z.object({ sessionId: z.string(), title: z.string() })).readonly().optional(),
   samples: z.array(sampleViewSchema),
 });
 

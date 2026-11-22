@@ -320,6 +320,13 @@ export function App({ token }: { token: string | null }) {
     }
   }
 
+  function handleJumpToSession(sessionId: string) {
+    if (!selectedProjectId) return;
+    setPreferences(prev => setProjectMode(prev, selectedProjectId, "chat"));
+    setChatTab("sessions");
+    setFocusedSessionId(sessionId);
+  }
+
   function handleAskAgent(promptText: string) {
     if (!selectedProjectId) return;
     setPreferences(prev => setProjectMode(prev, selectedProjectId, "chat"));
@@ -413,6 +420,13 @@ export function App({ token }: { token: string | null }) {
             api={api}
             project={selectedProject}
             lastSeq={workspace.lastSeq}
+            profiles={profiles}
+            agents={agents}
+            catalogLoading={catalogLoading}
+            catalogError={catalogError}
+            onRefreshCatalog={() => void refreshCatalog()}
+            sessions={sessionVms}
+            boardSignal={workspace.boardSignal}
             modalOpen={
               newSessionOpen ||
               addProjectOpen ||
@@ -422,6 +436,7 @@ export function App({ token }: { token: string | null }) {
             }
             onOpenAddProject={() => setAddProjectOpen(true)}
             onAskAgent={handleAskAgent}
+            onJumpToSession={handleJumpToSession}
           />
         ) : (
           <div className="chat-workspace">
