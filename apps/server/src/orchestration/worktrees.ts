@@ -10,7 +10,10 @@ export class WorktreeError extends Error {
 
 type Worktree = { path: string; branch?: string; detached: boolean };
 type ManagedWorktree = { id: string; path: string; branch: string | null };
-export type MergeResult = { status: "merged" } | { status: "conflict"; files: string[] };
+export type MergeResult =
+  | { status: "merged" }
+  | { status: "nothing_to_merge" }
+  | { status: "conflict"; files: string[] };
 
 const busyRepositories = new Map<string, Promise<void>>();
 
@@ -87,6 +90,80 @@ async function requireManagedWorktree(repo: Repository, worktrees: Worktree[], i
   return worktree;
 }
 
+function worktreeStatus(path: string) {
+  return git(path, "--no-optional-locks", "status",
+    "--porcelain=v1", "-z", "--untracked-files=all", "--ignore-submodules=none");
+}
+
+async function gitConfigValue(path: string, key: string): Promise<string | undefined> {
+  try {
+    const value = (await gitLine(path, "config", "--get", key)).trim();
+    return value || undefined;
+  } catch (error) {
+    if (error instanceof Error && "code" in error && error.code === 1) return undefined;
+    throw error;
+  }
+}
+
+function firstTaskLine(task: string | undefined): string {
+  const line = task?.split(/\r?\n/).map(part => part.trim()).find(Boolean);
+  return line || "uncommitted changes";
+}
+
+async function commitPendingChanges(
+  repo: Repository,
+  worktrees: Worktree[],
+  worktree: ManagedWorktree,
+  task: string | undefined,
+): Promise<string> {
+  const { id, path, branch } = worktree;
+  if (!branch || branch !== `ygg/${id}`) {
+    throw new WorktreeError(409, "Snapshot worktrees cannot be committed");
+  }
+  const worker = await openRepository(path);
+  const mainRoot = await realpath(worktrees[0].path);
+  const workerGitDir = await realpath(await gitLine(worker.root, "rev-parse", "--absolute-git-dir"));
+  if (
+    worker.commonDir !== repo.commonDir ||
+    worker.root === mainRoot ||
+    worker.root === repo.root ||
+    workerGitDir === repo.commonDir ||
+    await gitLine(worker.root, "symbolic-ref", "HEAD").catch(() => undefined) !== `refs/heads/${branch}`
+  ) {
+    throw new WorktreeError(409, "Worker worktree has changed");
+  }
+  if (!await worktreeStatus(worker.root)) return branch;
+  if (await git(worker.root, "diff", "--name-only", "--diff-filter=U", "-z")) {
+    throw new WorktreeError(409, "Worker worktree has unresolved conflicts");
+  }
+  await git(worker.root, "add", "--all");
+  if (!await git(worker.root, "diff", "--cached", "--name-only", "-z")) return branch;
+
+  const [userName, userEmail] = await Promise.all([
+    gitConfigValue(worker.root, "user.name"),
+    gitConfigValue(worker.root, "user.email"),
+  ]);
+  const commitArgs = ["-c", "commit.gpgsign=false"];
+  if (!userName) commitArgs.push("-c", "user.name=Yggdrasill");
+  if (!userEmail) commitArgs.push("-c", "user.email=ygg@localhost");
+
+  await git(worker.root, ...commitArgs, "commit", "-m", `ygg worker ${id}: ${firstTaskLine(task)}`);
+  return branch;
+}
+
+async function worktreeBase(repo: Repository, branch: string): Promise<string | undefined> {
+  try {
+    const configured = (await gitLine(repo.root, "config", "--local", "--get", `branch.${branch}.ygg-base`)).trim();
+    if (configured) return configured;
+  } catch (error) {
+    if (!(error instanceof Error && "code" in error && error.code === 1)) throw error;
+  }
+  // Earlier worktrees were created from HEAD without a saved base.
+  const reflog = await gitLine(repo.root, "reflog", "show", "--format=%H%x00%gs", `refs/heads/${branch}`).catch(() => "");
+  const [commit, action] = reflog.split("\n").at(-1)?.split("\0") ?? [];
+  return action === "branch: Created from HEAD" && commit ? commit : undefined;
+}
+
 export async function readManagedWorktrees(repo: Repository, paths: ReadonlySet<string>) {
   const worktrees = await listWorktrees(repo);
   const managed = [];
@@ -125,7 +202,17 @@ async function addWorktree(projectPath: string, id: string, snapshot: boolean, c
     const path = await managedPath(repo, id, true);
     if (await statIfPresent(path)) throw new WorktreeError(409, "Worktree path already exists");
     const branch = snapshot ? null : `ygg/${id}`;
-    await git(repo.root, "worktree", "add", ...(branch ? ["-b", branch] : ["--detach"]), "--", path, commit);
+    const base = branch ? await gitLine(repo.root, "rev-parse", commit) : commit;
+    await git(repo.root, "worktree", "add", ...(branch ? ["-b", branch] : ["--detach"]), "--", path, base);
+    if (branch) {
+      try {
+        await git(repo.root, "config", "--local", `branch.${branch}.ygg-base`, base);
+      } catch (error) {
+        await git(repo.root, "worktree", "remove", "--force", "--", path).catch(() => {});
+        await git(repo.root, "branch", "-D", "--", branch).catch(() => {});
+        throw error;
+      }
+    }
     return { id, path, branch };
   }, true);
 }
@@ -138,7 +225,19 @@ export function createSnapshotWorktree(projectPath: string, id: string, commit?:
   return addWorktree(projectPath, id, true, commit);
 }
 
-export function mergeWorktree(projectPath: string, id: string): Promise<MergeResult> {
+export function finishWorkerWorktree(projectPath: string, id: string, task: string | undefined): Promise<string> {
+  return mutate(projectPath, async repo => {
+    const worktrees = await listWorktrees(repo);
+    const worktree = await requireManagedWorktree(repo, worktrees, id);
+    const branch = await commitPendingChanges(repo, worktrees, worktree, task);
+    const base = await worktreeBase(repo, branch);
+    if (!base) throw new WorktreeError(409, "Worker worktree base is missing");
+    return (await gitLine(worktree.path, "diff", "--shortstat", "--no-ext-diff", "--no-textconv",
+      `${base}..refs/heads/${branch}`, "--")).trim();
+  }, true);
+}
+
+export function mergeWorktree(projectPath: string, id: string, task?: string): Promise<MergeResult> {
   return mutate(projectPath, async repo => {
     const worktrees = await listWorktrees(repo);
     const worktree = await requireManagedWorktree(repo, worktrees, id);
@@ -146,9 +245,7 @@ export function mergeWorktree(projectPath: string, id: string): Promise<MergeRes
 
     const main = await openRepository(worktrees[0].path);
     if (repo.commonDir !== main.commonDir) throw new WorktreeError(409, "Main worktree has changed");
-    const status = await git(main.root, "--no-optional-locks", "status",
-      "--porcelain=v1", "-z", "--untracked-files=all", "--ignore-submodules=none");
-    if (status) {
+    if (await worktreeStatus(main.root)) {
       throw new WorktreeError(409, "Main worktree is dirty");
     }
     if (!await gitLine(main.root, "symbolic-ref", "--quiet", "HEAD").catch(() => undefined)) {
@@ -157,9 +254,16 @@ export function mergeWorktree(projectPath: string, id: string): Promise<MergeRes
     const mergeHead = await gitLine(main.root, "rev-parse", "--path-format=absolute", "--git-path", "MERGE_HEAD");
     if (await statIfPresent(mergeHead)) throw new WorktreeError(409, "A merge is already in progress");
 
+    await commitPendingChanges(repo, worktrees, worktree, task);
+    const branch = `refs/heads/${worktree.branch}`;
+    const base = await worktreeBase(repo, worktree.branch);
+    if (!await gitLine(main.root, "rev-list", "-1", branch, "--not", "HEAD", ...(base ? [base] : []))) {
+      return { status: "nothing_to_merge" };
+    }
+
     try {
       await git(main.root, "-c", "rerere.enabled=false", "merge", "--no-ff", "--no-edit",
-        "--no-autostash", "--no-overwrite-ignore", `refs/heads/${worktree.branch}`);
+        "--no-autostash", "--no-overwrite-ignore", branch);
       return { status: "merged" };
     } catch (error) {
       let files: string[] = [];

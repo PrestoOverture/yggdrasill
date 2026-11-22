@@ -203,6 +203,15 @@ export function normalizeWorktreeResult(
   status: number,
   action: "merge" | "discard",
 ): WorktreeActionResult {
+  if (action === "merge" && isRecord(raw) && raw.status === "nothing_to_merge") {
+    return {
+      ok: false,
+      merged: false,
+      conflicts: [],
+      message: "Nothing to merge",
+    };
+  }
+
   if (status === 501 || status === 404) {
     return {
       ok: false,

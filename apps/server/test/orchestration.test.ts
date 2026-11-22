@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { presetSchema, runSchema, serverMessageSchema, type Preset, type Run } from "@ygg/protocol";
 import { git, gitLine } from "../src/board/git.js";
 import { createRequestHandler } from "../src/http/handler.js";
-import { createSnapshotWorktree, createWorktree } from "../src/orchestration/worktrees.js";
+import { createSnapshotWorktree, createWorktree, finishWorkerWorktree } from "../src/orchestration/worktrees.js";
 import { openStore, type Store } from "../src/store/index.js";
 import { createWebSocketHub } from "../src/ws/hub.js";
 
@@ -238,6 +238,75 @@ test("merge reports conflicting paths, aborts cleanly, and refuses a dirty main 
     expect(await readFile(join(root, "scratch.txt"), "utf8")).toBe("untracked work");
   } finally {
     await close();
+  }
+});
+
+test("merge returns nothing_to_merge for a clean branch with no worker commits", async () => {
+  const { root, base, commit, close, api } = await repository();
+  try {
+    const worktreeBase = await commit(root, "new project base\n");
+    const worktree = await createWorktree(root, "empty");
+    // Reproduce a worktree created before the server saved the base in branch configuration.
+    await git(root, "worktree", "add", "-b", "ygg/legacy-empty", "--", join(worktree.path, "..", "legacy-empty"), "HEAD");
+    const endpoint = "/api/worktrees/empty/merge";
+
+    const empty = await api("POST", endpoint);
+    expect(empty.status).toBe(409);
+    expect(await empty.json()).toEqual({ status: "nothing_to_merge" });
+    expect(await gitLine(root, "rev-parse", "HEAD")).toBe(worktreeBase);
+
+    await git(root, "switch", "-c", "older-target", base);
+    const olderTarget = await api("POST", endpoint);
+    expect(olderTarget.status).toBe(409);
+    expect(await olderTarget.json()).toEqual({ status: "nothing_to_merge" });
+    expect(await gitLine(root, "rev-parse", "HEAD")).toBe(base);
+    expect(await gitLine(worktree.path, "rev-parse", "HEAD")).toBe(worktreeBase);
+
+    const legacy = await api("POST", "/api/worktrees/legacy-empty/merge");
+    expect(legacy.status).toBe(409);
+    expect(await legacy.json()).toEqual({ status: "nothing_to_merge" });
+    expect(await gitLine(root, "rev-parse", "HEAD")).toBe(base);
+  } finally {
+    await close();
+  }
+});
+
+test("finishWorkerWorktree uses Yggdrasill fallback identity for that commit only when git config has none", async () => {
+  const root = await realpath(await mkdtemp(join(tmpdir(), "ygg-worktree-fallback-")));
+  const emptyHome = await realpath(await mkdtemp(join(tmpdir(), "ygg-empty-home-")));
+  const previousHome = process.env.HOME;
+  const previousXdg = process.env.XDG_CONFIG_HOME;
+  try {
+    await git(root, "init", "--initial-branch=main", "--template=");
+    await writeFile(join(root, "greet.js"), "export const greet = () => 'hi';\n");
+    await git(root, "add", "greet.js");
+    await git(root, "-c", "user.name=Init", "-c", "user.email=init@example.test", "-c", "commit.gpgsign=false",
+      "commit", "-m", "initial");
+    const base = await gitLine(root, "rev-parse", "HEAD");
+
+    const worktree = await createWorktree(root, "fallback-worker");
+    await writeFile(join(worktree.path, "greet.js"), "export const greet = (name) => `hi ${name}`;\n");
+
+    process.env.HOME = emptyHome;
+    process.env.XDG_CONFIG_HOME = emptyHome;
+
+    const diffStat = await finishWorkerWorktree(root, "fallback-worker", "Add name parameter\nSecond line ignored");
+    expect(diffStat).toContain("1 file changed");
+    expect(await gitLine(worktree.path, "log", "-1", "--format=%s", "ygg/fallback-worker"))
+      .toBe("ygg worker fallback-worker: Add name parameter");
+    expect(await gitLine(worktree.path, "log", "-1", "--format=%an <%ae> / %cn <%ce>", "ygg/fallback-worker"))
+      .toBe("Yggdrasill <ygg@localhost> / Yggdrasill <ygg@localhost>");
+    await expect(gitLine(worktree.path, "config", "--get", "user.name")).rejects.toThrow();
+    await expect(gitLine(worktree.path, "config", "--get", "user.email")).rejects.toThrow();
+    expect(await gitLine(root, "rev-parse", "HEAD")).toBe(base);
+    expect(await git(root, "status", "--porcelain")).toBe("");
+  } finally {
+    if (previousHome === undefined) delete process.env.HOME;
+    else process.env.HOME = previousHome;
+    if (previousXdg === undefined) delete process.env.XDG_CONFIG_HOME;
+    else process.env.XDG_CONFIG_HOME = previousXdg;
+    await rm(root, { recursive: true, force: true });
+    await rm(emptyHome, { recursive: true, force: true });
   }
 });
 

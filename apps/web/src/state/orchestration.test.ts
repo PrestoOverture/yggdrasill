@@ -509,4 +509,13 @@ describe("lead-workers view model, run overrides, and worktree responses", () =>
       conflicts: [],
     });
   });
+
+  test("normalizeWorktreeResult maps nothing_to_merge (409) to Nothing to merge, never Merged", () => {
+    expect(normalizeWorktreeResult({ status: "nothing_to_merge" }, 409, "merge")).toEqual({
+      ok: false,
+      merged: false,
+      conflicts: [],
+      message: "Nothing to merge",
+    });
+  });
 });
