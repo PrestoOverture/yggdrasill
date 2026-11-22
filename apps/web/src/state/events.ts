@@ -1,5 +1,23 @@
 import type { AgentEvent } from "@ygg/protocol";
 
+type ToolCallEvent = Extract<AgentEvent, { kind: "tool_call" }>;
+
+function mergeToolCall(previous: ToolCallEvent, update: ToolCallEvent): ToolCallEvent {
+  const merged: ToolCallEvent = {
+    kind: "tool_call",
+    toolCallId: previous.toolCallId,
+    title: update.title || previous.title,
+    status: update.status,
+  };
+  const toolKind = update.toolKind ?? previous.toolKind;
+  if (toolKind !== undefined) merged.toolKind = toolKind;
+  const locations = update.locations ?? previous.locations;
+  if (locations !== undefined) merged.locations = locations;
+  const output = update.output ?? previous.output;
+  if (output !== undefined) merged.output = output;
+  return merged;
+}
+
 export function foldSessionEvent(
   events: readonly AgentEvent[],
   event: AgentEvent,
@@ -31,7 +49,9 @@ export function foldSessionEvent(
       index = events.findIndex(item =>
         item.kind === "tool_call" && item.toolCallId === event.toolCallId);
       const previous = events[index];
-      if (previous?.kind === "tool_call") merged = { ...previous, ...event };
+      if (previous?.kind === "tool_call") {
+        merged = mergeToolCall(previous, event);
+      }
       break;
     }
     default:
