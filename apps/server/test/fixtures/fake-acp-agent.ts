@@ -4,11 +4,16 @@ import {
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import { writeSync } from "node:fs";
 import { writeFile } from "node:fs/promises";
 import { Readable, Writable } from "node:stream";
 
 const sessionId = "fake-acp-session";
 const agentArgs = Bun.argv.slice(2);
+if (agentArgs.includes("--fail-on-start")) {
+  writeSync(2, `boom ${process.env.FAKE_AGENT_TOKEN} ${process.env.FAKE_REGISTRY_API_KEY}\n`);
+  process.exit(1);
+}
 const runRole = agentArgs.find(arg => arg.startsWith("--run-role="))?.split("=")[1];
 let loaded = false;
 let mcpServer: McpServer | undefined;
@@ -31,6 +36,9 @@ const connection = new AgentApp()
     };
   })
   .onRequest("session/new", async ({ params }) => {
+    if (agentArgs.includes("--reject-session")) {
+      throw new Error(`session refused ${process.env.FAKE_AGENT_TOKEN}`);
+    }
     mcpServer = params.mcpServers[0];
     if (process.env.FAKE_MCP_CONFIG_FILE) {
       await writeFile(process.env.FAKE_MCP_CONFIG_FILE, JSON.stringify(params.mcpServers), { mode: 0o600 });
@@ -136,10 +144,12 @@ const connection = new AgentApp()
         await message(optionId === null ? "approval cancelled" : `selected ${optionId}`);
         break;
       }
-      case "cancel":
+      case "cancel": {
+        const cancelled = new Promise<void>(resolve => { finishCancellation = resolve; });
         await message("Waiting to be cancelled");
-        await new Promise<void>(resolve => { finishCancellation = resolve; });
+        await cancelled;
         return { stopReason: "cancelled" };
+      }
       case "inspect": {
         const token = process.env.FAKE_AGENT_TOKEN ?? "";
         await message(token.slice(0, 5));

@@ -5,6 +5,7 @@ import type {
   AgentEvent, CreateSessionRequest, PermissionRequest, ResolveApprovalRequest, SessionInfo, SessionStatus,
 } from "@ygg/protocol";
 import { spawnAcp } from "../agents/acp/adapter.js";
+import { createRedactor } from "../agents/acp/updates.js";
 import type { AgentRegistry } from "../agents/registry.js";
 import { ApiError } from "../http/errors.js";
 import type { McpService } from "../mcp/server.js";
@@ -51,6 +52,7 @@ type LiveSession = {
 };
 type TurnEnd = Extract<AgentEvent, { kind: "turn_end" }>;
 const readOnlyKinds = new Set(["read", "search", "think", "fetch"]);
+const credentialKey = /(?:^|_)(?:API_KEY|ACCESS_KEY|TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIALS?|PRIVATE_KEY)(?:_|$)/i;
 
 async function checkedCwd(path: string): Promise<string> {
   if (isAbsolute(path)) {
@@ -151,6 +153,10 @@ export function createSessionManager({
       if (agent.modelEnv) agentEnv[agent.modelEnv] = profile.model;
       if (agent.modelArg) args.push(agent.modelArg, profile.model);
     }
+    // Agents may echo credentials inherited from the server or set in agents.json.
+    for (const [key, value] of Object.entries({ ...process.env, ...agentEnv })) {
+      if (value && credentialKey.test(key)) secretValues.push(value);
+    }
     return {
       agentId: agent.id, profileName: profile.name,
       command: agent.resolvedCommand, args, env: agentEnv, secretValues, ignoredModel,
@@ -160,9 +166,10 @@ export function createSessionManager({
   async function start(session: SessionInfo, config: ReturnType<typeof launch>, restoring: boolean) {
     const { id } = session;
     const mcpAccess = mcp?.issue(session);
+    const secretValues = mcpAccess ? [...config.secretValues, mcpAccess.token] : config.secretValues;
     let runtime: LiveSession | undefined;
+    let exitDetail: string | undefined;
     try {
-      const secretValues = mcpAccess ? [...config.secretValues, mcpAccess.token] : config.secretValues;
       const connection = spawnAcp({ ...config, cwd: session.cwd, secretValues });
       const owned: LiveSession = { connection, mcpAccess };
       runtime = owned;
@@ -171,6 +178,7 @@ export function createSessionManager({
       connection.onEvent((_, event) => {
         if (live.get(id) !== owned) return;
         if (event.kind === "status" && event.status === "error") {
+          exitDetail = event.detail;
           live.delete(id);
           mcpAccess?.revoke();
           finishTurn(id, owned, "error");
@@ -219,12 +227,15 @@ export function createSessionManager({
       if (live.get(id) !== owned) throw new Error("Agent disconnected during startup");
       return transition({ ...session, agentSessionId }, "idle", restoring && !restored ? "context not restored" : undefined);
     } catch (error) {
-      const failure = error instanceof ApiError ? error : new ApiError(502, "Could not start the agent session");
       mcpAccess?.revoke();
+      const failure = error instanceof ApiError ? error : new ApiError(502, exitDetail ?? (runtime
+        ? runtime.connection.startupFailure(error)
+        : createRedactor(secretValues).redact(error instanceof Error ? error.message : "Agent startup failed")
+          .trim().slice(-4096)));
       if (!runtime || live.get(id) === runtime) {
         live.delete(id);
         transition(get(id), "error", failure.message);
-        await runtime?.connection.close();
+        await runtime?.connection.close().catch(() => {});
       }
       if (get(id).status === "closed") throw new ApiError(409, "Session was closed");
       throw failure;

@@ -81,6 +81,7 @@ export function loadAgentRegistry(dataDir: string) {
   }
 
   const entries = new Map<string, AgentEntry>();
+  const claudeExecutable = Bun.which("claude", { PATH: process.env.PATH ?? "" });
   for (const agent of definitions.values()) {
     const unverified = launchOverrides.has(agent.id) ? undefined : unverifiedLaunches[agent.id];
     const resolvedCommand = unverified ? null : Bun.which(agent.command);
@@ -89,6 +90,9 @@ export function loadAgentRegistry(dataDir: string) {
       : agent.notes;
     entries.set(agent.id, {
       ...agent,
+      ...(agent.id === "claude" && claudeExecutable && {
+        env: { CLAUDE_CODE_EXECUTABLE: claudeExecutable, ...agent.env },
+      }),
       notes,
       available: resolvedCommand !== null,
       resolvedCommand: resolvedCommand ?? undefined,

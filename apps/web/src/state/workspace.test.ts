@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import type { AgentEvent, SessionInfo, SessionStatus } from "@ygg/protocol";
+import type { AgentEvent, Run, SessionInfo, SessionStatus } from "@ygg/protocol";
+import { deriveProjectRuns } from "./orchestration.js";
 import {
   deriveApprovalsInbox,
   deriveProjectSessions,
@@ -353,5 +354,75 @@ describe("status badge derivation from status events", () => {
       { content: "Step A", status: "completed", priority: "high" },
       { content: "Step B", status: "pending" },
     ]);
+  });
+});
+
+
+describe("WS run list folding", () => {
+  const run1: Run = {
+    id: "run-1",
+    projectId: "proj-1",
+    presetId: "preset-a",
+    topology: "lead_workers",
+    prompt: "Build feature X",
+    status: "running",
+    sessionIds: ["s-lead"],
+    createdAt: "2026-11-22T10:00:00.000Z",
+  };
+
+  const run2: Run = {
+    id: "run-2",
+    projectId: "proj-1",
+    presetId: "preset-b",
+    topology: "roundtable",
+    prompt: "Review design",
+    status: "running",
+    sessionIds: ["s-p1", "s-p2", "s-synth"],
+    createdAt: "2026-11-22T11:00:00.000Z",
+  };
+
+  const otherProjectRun: Run = {
+    id: "run-other",
+    projectId: "proj-2",
+    presetId: "preset-a",
+    topology: "solo",
+    prompt: "Other project",
+    status: "done",
+    sessionIds: ["s-other"],
+    createdAt: "2026-11-22T12:00:00.000Z",
+  };
+
+  test("upserts WS run messages by id without duplicating existing runs", () => {
+    let state = reduceWorkspace(initialWorkspace, { type: "run", run: run1 });
+    state = reduceWorkspace(state, { type: "run", run: run2 });
+    expect(state.runs.map(r => r.id)).toEqual(["run-1", "run-2"]);
+
+    const updatedRun1: Run = {
+      ...run1,
+      status: "done",
+      sessionIds: ["s-lead", "s-w1"],
+      result: "Completed",
+    };
+    state = reduceWorkspace(state, { type: "run", run: updatedRun1 });
+
+    expect(state.runs).toHaveLength(2);
+    expect(state.runs[0]).toEqual(updatedRun1);
+    expect(state.runs[1]).toEqual(run2);
+  });
+
+  test("replaces runs on runs_loaded and filters/sorts by project newest first", () => {
+    let state = reduceWorkspace(initialWorkspace, {
+      type: "runs_loaded",
+      runs: [run1, otherProjectRun, run2],
+    });
+    const p1Runs = deriveProjectRuns(state, "proj-1");
+    expect(p1Runs.map(r => r.id)).toEqual(["run-2", "run-1"]);
+
+    // Subsequent live WS update updates run-2 in place
+    state = reduceWorkspace(state, {
+      type: "run",
+      run: { ...run2, status: "cancelled" },
+    });
+    expect(deriveProjectRuns(state, "proj-1")[0]?.status).toBe("cancelled");
   });
 });

@@ -13,5 +13,11 @@
 | 1.1 Scaffold | Codex `e6189b53` (92k tok) | evidence passed (6 tests); falsification n/a (empty base); merged `5002765` |
 | 1.3 Web chat mode | Gemini (worktree `gemini/t13`) | Claude re-ran install/test/typecheck/build (19 tests); 2 mutations caught; merged `b16e37f` |
 | 1.4 Board backend | Codex `e41b8f0a` (103k) + rework `a1af2399` (23k) | evidence passed, falsified; review found older-clean-run → untested (should carry over); fixed in rework; merged `c50c94c` |
-| 1.2 Agents/sessions | Codex `2088d905` | running |
-| 1.5 Web board mode | Gemini (worktree `gemini/t15`) | running |
+| 1.2 Agents/sessions | Codex `2088d905` (172k) + sync rework `f43b7ef0` | evidence passed, falsified; merge conflicted with 1.4 (routes, package.json) → resolved via sync_target; merged `fd2acda` |
+| 1.5 Web board mode | Gemini (`gemini/t15`) | Claude re-ran checks (45 tests on merge); merged `a06f015` |
+| live smoke (Claude) | server on :4399, real CLIs | Codex session via codex-acp: PONG streamed, turn_end OK. Claude session failed: claude-agent-acp bundled binary → "spawn Unknown system error -88"; CLAUDE_CODE_EXECUTABLE=<local claude> fixes it → folded into 1.6. Generic start error hid the cause → also 1.6 |
+| 2.2 Presets + worktrees | Codex `f285894e` (81k) | evidence passed, falsified; merged `51e7733` |
+| 2.1 MCP server + board tools | Codex `eefc7d47` (118k) | evidence passed, falsified (fixture extended, expected); merged `6c4c7cd` |
+| 2.3 Run engine | Codex `15670b22` | running |
+| 1.6 Integration + e2e | Codex `d866f456` | running |
+| 2.4 Orchestration UI | Gemini (`gemini/t24`) | running |

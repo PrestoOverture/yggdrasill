@@ -12,6 +12,8 @@ type TopBarProps = {
   columns: ColumnCount;
   onChangeColumns: (columns: ColumnCount) => void;
   onOpenNewSession: () => void;
+  onOpenNewRun: () => void;
+  onOpenProfiles: () => void;
   pendingApprovalCount: number;
   inboxOpen: boolean;
   onToggleInbox: () => void;
@@ -31,6 +33,8 @@ export function TopBar({
   columns,
   onChangeColumns,
   onOpenNewSession,
+  onOpenNewRun,
+  onOpenProfiles,
   pendingApprovalCount,
   inboxOpen,
   onToggleInbox,
@@ -121,6 +125,26 @@ export function TopBar({
             ))}
           </div>
         )}
+
+        <button
+          type="button"
+          className="btn btn-subtle"
+          onClick={onOpenProfiles}
+          disabled={!hasToken}
+          title="Manage agent profiles and secrets"
+        >
+          Profiles
+        </button>
+
+        <button
+          type="button"
+          className="btn btn-subtle"
+          onClick={onOpenNewRun}
+          disabled={!hasToken || !selectedProjectId}
+          title={selectedProjectId ? "Start a new multi-agent run" : "Select or add a project first"}
+        >
+          New run
+        </button>
 
         <button
           type="button"

@@ -1,9 +1,10 @@
-import type { AgentEvent, Project, ServerMessage, SessionInfo } from "@ygg/protocol";
+import type { AgentEvent, Project, Run, ServerMessage, SessionInfo } from "@ygg/protocol";
 import { foldSessionEvent } from "./events.js";
 
 export type WorkspaceState = {
   projects: readonly Project[];
   sessions: readonly SessionInfo[];
+  runs: readonly Run[];
   timelines: ReadonlyMap<string, readonly AgentEvent[]>;
   approvalSeqs: ReadonlyMap<string, number>;
   lastSeq: number;
@@ -13,11 +14,13 @@ export type WorkspaceAction =
   | ServerMessage
   | { type: "project_added"; project: Project }
   | { type: "projects_loaded"; projects: readonly Project[] }
-  | { type: "sessions_loaded"; sessions: readonly SessionInfo[] };
+  | { type: "sessions_loaded"; sessions: readonly SessionInfo[] }
+  | { type: "runs_loaded"; runs: readonly Run[] };
 
 export const initialWorkspace: WorkspaceState = {
   projects: [],
   sessions: [],
+  runs: [],
   timelines: new Map(),
   approvalSeqs: new Map(),
   lastSeq: 0,
@@ -62,7 +65,9 @@ export function reduceWorkspace(state: WorkspaceState, message: WorkspaceAction)
       return { ...state, projects: message.projects };
     case "sessions_loaded":
       return { ...state, sessions: message.sessions };
+    case "runs_loaded":
+      return { ...state, runs: message.runs };
     case "run":
-      return state;
+      return { ...state, runs: upsertById(state.runs, message.run) };
   }
 }
