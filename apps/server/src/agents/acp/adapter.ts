@@ -126,7 +126,9 @@ export function spawnAcp({ command, args, cwd, env, secretValues }: Launch) {
       if (init.protocolVersion !== PROTOCOL_VERSION) throw new Error("Unsupported ACP protocol version");
       Object.assign(capabilities, {
         // ACP v1 has baseline permissions, cancel, and stdio MCP, with no usage negotiation.
-        approvals: true, cancel: true, mcpStdio: true,
+        approvals: true, cancel: true,
+        // Allow agents that cannot spawn an MCP subprocess to opt out explicitly.
+        mcpStdio: init.agentCapabilities?.mcpCapabilities?._meta?.["yggdrasill.dev/mcpStdio"] !== false,
         loadSession: init.agentCapabilities?.loadSession === true,
         mcpHttp: init.agentCapabilities?.mcpCapabilities?.http === true,
       });
@@ -139,11 +141,11 @@ export function spawnAcp({ command, args, cwd, env, secretValues }: Launch) {
       sessionId = session.sessionId;
       return { agentSessionId: sessionId };
     },
-    async loadSession(id, cwd) {
+    async loadSession(id, cwd, mcpServers = []) {
       // session/load replays history already present in our own event log.
       loading = true;
       try {
-        await request(agent.request("session/load", { sessionId: id, cwd, mcpServers: [] }, startupOptions()));
+        await request(agent.request("session/load", { sessionId: id, cwd, mcpServers }, startupOptions()));
         sessionId = id;
       } finally {
         loading = false;

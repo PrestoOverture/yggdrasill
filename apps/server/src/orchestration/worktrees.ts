@@ -1,0 +1,165 @@
+import { lstat, mkdir } from "node:fs/promises";
+import { join } from "node:path";
+import { git, gitFields, gitLine, openRepository, type Repository } from "../board/git.js";
+
+export class WorktreeError extends Error {
+  constructor(readonly status: number, message: string) {
+    super(message);
+  }
+}
+
+type Worktree = { path: string; branch?: string; detached: boolean };
+type ManagedWorktree = { id: string; path: string; branch: string | null };
+export type MergeResult = { status: "merged" } | { status: "conflict"; files: string[] };
+
+const busyRepositories = new Set<string>();
+
+async function mutate<T>(projectPath: string, action: (repo: Repository) => Promise<T>): Promise<T> {
+  const repo = await openRepository(projectPath);
+  if (busyRepositories.has(repo.commonDir)) throw new WorktreeError(409, "Repository is busy");
+  busyRepositories.add(repo.commonDir);
+  try {
+    return await action(repo);
+  } finally {
+    busyRepositories.delete(repo.commonDir);
+  }
+}
+
+function validateId(id: string): void {
+  if (!/^[A-Za-z0-9][A-Za-z0-9_-]*$/.test(id)) throw new WorktreeError(400, "Invalid worktree ID");
+}
+
+async function statIfPresent(path: string) {
+  try {
+    return await lstat(path);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+  }
+}
+
+async function managedPath(repo: Repository, id: string, create = false): Promise<string> {
+  validateId(id);
+  let path = repo.commonDir;
+  for (const part of ["yggdrasill", "worktrees"]) {
+    path = join(path, part);
+    if (create) {
+      await mkdir(path).catch(error => {
+        if (error.code !== "EEXIST") throw error;
+      });
+    }
+    const entry = await statIfPresent(path);
+    if (entry && !entry.isDirectory()) throw new WorktreeError(409, "Invalid worktrees directory");
+  }
+  return join(path, id);
+}
+
+async function listWorktrees(repo: Repository): Promise<Worktree[]> {
+  const output = await git(repo.root, "worktree", "list", "--porcelain", "-z");
+  return output.split("\0\0").filter(Boolean).map(block => {
+    const [path, ...fields] = block.split("\0");
+    return {
+      path: path.slice("worktree ".length),
+      branch: fields.find(field => field.startsWith("branch "))?.slice("branch ".length),
+      detached: fields.includes("detached"),
+    };
+  });
+}
+
+function findManagedWorktree(worktrees: Worktree[], path: string, id: string): ManagedWorktree | undefined {
+  // The first porcelain entry represents the repository's main worktree.
+  const worktree = worktrees.slice(1).find(entry => entry.path === path);
+  if (worktree?.branch === `refs/heads/ygg/${id}`) return { id, path, branch: `ygg/${id}` };
+  if (worktree?.detached) return { id, path, branch: null };
+}
+
+async function requireManagedWorktree(repo: Repository, worktrees: Worktree[], id: string) {
+  const path = await managedPath(repo, id);
+  const worktree = findManagedWorktree(worktrees, path, id);
+  if (!worktree) throw new WorktreeError(404, "Worktree not found");
+  const entry = await statIfPresent(path);
+  if (entry && !entry.isDirectory()) throw new WorktreeError(409, "Invalid worktree directory");
+  return worktree;
+}
+
+export async function findWorktreeProject(projectPaths: string[], id: string): Promise<string> {
+  validateId(id);
+  let project: string | undefined;
+  const visited = new Set<string>();
+  for (const path of projectPaths) {
+    const repo = await openRepository(path).catch(() => undefined);
+    if (!repo || visited.has(repo.commonDir)) continue;
+    visited.add(repo.commonDir);
+
+    const worktreePath = join(repo.commonDir, "yggdrasill", "worktrees", id);
+    if (findManagedWorktree(await listWorktrees(repo), worktreePath, id)) {
+      if (project) throw new WorktreeError(409, "Worktree ID matches more than one repository");
+      project = repo.root;
+    }
+  }
+  if (!project) throw new WorktreeError(404, "Worktree not found");
+  return project;
+}
+
+async function addWorktree(projectPath: string, id: string, snapshot: boolean): Promise<ManagedWorktree> {
+  return mutate(projectPath, async repo => {
+    const path = await managedPath(repo, id, true);
+    if (await statIfPresent(path)) throw new WorktreeError(409, "Worktree path already exists");
+    const branch = snapshot ? null : `ygg/${id}`;
+    await git(repo.root, "worktree", "add", ...(branch ? ["-b", branch] : ["--detach"]), "--", path, "HEAD");
+    return { id, path, branch };
+  });
+}
+
+export function createWorktree(projectPath: string, id: string): Promise<ManagedWorktree> {
+  return addWorktree(projectPath, id, false);
+}
+
+export function createSnapshotWorktree(projectPath: string, id: string): Promise<ManagedWorktree> {
+  return addWorktree(projectPath, id, true);
+}
+
+export function mergeWorktree(projectPath: string, id: string): Promise<MergeResult> {
+  return mutate(projectPath, async repo => {
+    const worktrees = await listWorktrees(repo);
+    const worktree = await requireManagedWorktree(repo, worktrees, id);
+    if (!worktree.branch) throw new WorktreeError(409, "Snapshot worktrees cannot be merged");
+
+    const main = await openRepository(worktrees[0].path);
+    if (repo.commonDir !== main.commonDir) throw new WorktreeError(409, "Main worktree has changed");
+    const status = await git(main.root, "--no-optional-locks", "status",
+      "--porcelain=v1", "-z", "--untracked-files=all", "--ignore-submodules=none");
+    if (status) {
+      throw new WorktreeError(409, "Main worktree is dirty");
+    }
+    if (!await gitLine(main.root, "symbolic-ref", "--quiet", "HEAD").catch(() => undefined)) {
+      throw new WorktreeError(409, "Main worktree must be on a branch");
+    }
+    const mergeHead = await gitLine(main.root, "rev-parse", "--path-format=absolute", "--git-path", "MERGE_HEAD");
+    if (await statIfPresent(mergeHead)) throw new WorktreeError(409, "A merge is already in progress");
+
+    try {
+      await git(main.root, "-c", "rerere.enabled=false", "merge", "--no-ff", "--no-edit",
+        "--no-autostash", "--no-overwrite-ignore", `refs/heads/${worktree.branch}`);
+      return { status: "merged" };
+    } catch (error) {
+      let files: string[] = [];
+      if (await statIfPresent(mergeHead)) {
+        try {
+          files = gitFields(await git(main.root, "diff", "--name-only", "--diff-filter=U", "-z"));
+        } finally {
+          await git(main.root, "merge", "--abort");
+        }
+      }
+      if (files.length) return { status: "conflict", files };
+      throw error;
+    }
+  });
+}
+
+export function discardWorktree(projectPath: string, id: string): Promise<void> {
+  return mutate(projectPath, async repo => {
+    const worktree = await requireManagedWorktree(repo, await listWorktrees(repo), id);
+    await git(repo.root, "worktree", "remove", "--force", "--", worktree.path);
+    if (worktree.branch) await git(repo.root, "branch", "-D", "--", worktree.branch);
+  });
+}

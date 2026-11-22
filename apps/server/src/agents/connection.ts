@@ -5,7 +5,7 @@ export interface AgentConnection<McpServerSpec> {
   newSession(options: { cwd: string; mcpServers: McpServerSpec[] }): Promise<{
     agentSessionId: string;
   }>;
-  loadSession?(agentSessionId: string, cwd: string): Promise<void>;
+  loadSession?(agentSessionId: string, cwd: string, mcpServers?: McpServerSpec[]): Promise<void>;
   prompt(agentSessionId: string, text: string): Promise<{ stopReason: string }>;
   cancel(agentSessionId: string): Promise<void>;
   onEvent(callback: (agentSessionId: string, event: AgentEvent) => void): void;

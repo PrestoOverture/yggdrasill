@@ -2,6 +2,7 @@ import {
   clientMessageSchema,
   type AgentEvent,
   type EventEnvelope,
+  type Run,
   type ServerMessage,
   type SessionInfo,
 } from "@ygg/protocol";
@@ -69,6 +70,10 @@ export function createWebSocketHub(store: Store) {
 
     publishSession(session: SessionInfo): void {
       broadcast({ type: "session", session });
+    },
+
+    publishRun(run: Run): void {
+      broadcast({ type: "run", run });
     },
   };
 }

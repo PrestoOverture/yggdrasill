@@ -4,13 +4,15 @@
   "type": "module",
   "scripts": {
     "typecheck": "tsc -p tsconfig.json",
-    "build": "bun build src/index.ts --target=bun --outdir=dist",
+    "build": "bun build src/index.ts src/mcp/bridge.ts --root src --target=bun --outdir=dist",
     "dev": "bun run src/index.ts --dev"
   },
   "dependencies": {
     "@agentclientprotocol/sdk": "^2.9.1",
+    "@modelcontextprotocol/sdk": "^1.32.2",
     "@ygg/protocol": "workspace:*",
     "saxes": "^6.0.0",
-    "typescript": "~5.9.3"
+    "typescript": "~5.9.3",
+    "zod": "^4.1.12"
   }
 }

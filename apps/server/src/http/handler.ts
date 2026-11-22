@@ -1,4 +1,5 @@
 import type { Store } from "../store/index.js";
+import type { McpService } from "../mcp/server.js";
 import type { AgentServices } from "./agent-routes.js";
 import { serveWebAsset } from "./assets.js";
 import { allowsOrigin, hasToken } from "./auth.js";
@@ -15,6 +16,7 @@ export function createRequestHandler(options: {
   webRoot: string;
   dev?: boolean;
   agents?: AgentServices;
+  mcp?: McpService;
 }) {
   const route = createRoutes(options.store, options.agents);
 
@@ -24,6 +26,9 @@ export function createRequestHandler(options: {
     }
 
     const url = new URL(request.url);
+    if (options.mcp && url.pathname.startsWith("/mcp/")) {
+      return options.mcp.handle(request, url.pathname.slice("/mcp/".length));
+    }
     if (url.pathname === "/ws") {
       if (!hasToken(url.searchParams.get("token"), options.token)) {
         return Response.json({ error: "Unauthorized" }, { status: 401 });
