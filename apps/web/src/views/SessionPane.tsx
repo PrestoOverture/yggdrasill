@@ -3,6 +3,9 @@ import type { PlanEntry, SessionViewModel, TimelineItem } from "../state/viewMod
 
 type SessionPaneProps = {
   vm: SessionViewModel;
+  isFocused?: boolean;
+  prefill?: { text: string; nonce: number } | null;
+  onFocus?: (sessionId: string) => void;
   onPrompt: (sessionId: string, text: string) => Promise<void>;
   onCancel: (sessionId: string) => Promise<void>;
   onResume: (sessionId: string) => Promise<void>;
@@ -146,6 +149,9 @@ function TimelineEntry({
 
 export function SessionPane({
   vm,
+  isFocused = false,
+  prefill = null,
+  onFocus,
   onPrompt,
   onCancel,
   onResume,
@@ -159,7 +165,21 @@ export function SessionPane({
   const [error, setError] = useState<string | null>(null);
 
   const streamRef = useRef<HTMLDivElement>(null);
+  const promptInputRef = useRef<HTMLTextAreaElement>(null);
+  const lastPrefillNonceRef = useRef<number | null>(null);
   const stickToBottomRef = useRef(true);
+
+  useEffect(() => {
+    if (!prefill || prefill.nonce === lastPrefillNonceRef.current) return;
+    lastPrefillNonceRef.current = prefill.nonce;
+    setDraft(prefill.text);
+    const input = promptInputRef.current;
+    if (input) {
+      input.focus();
+      const end = prefill.text.length;
+      input.setSelectionRange(end, end);
+    }
+  }, [prefill]);
 
   const lastItem = vm.items[vm.items.length - 1];
   const scrollSignal = `${vm.items.length}:${
@@ -239,7 +259,12 @@ export function SessionPane({
             : "Message agent… (Enter to send, Shift+Enter for newline)";
 
   return (
-    <section className="pane" aria-label={vm.title}>
+    <section
+      className={`pane ${isFocused ? "is-focused" : ""}`}
+      aria-label={vm.title}
+      onMouseDown={() => onFocus?.(vm.session.id)}
+      onFocusCapture={() => onFocus?.(vm.session.id)}
+    >
       <header className="pane-header">
         <div className="pane-title-group">
           <h2 className="pane-title" title={vm.title}>{vm.title}</h2>
@@ -361,6 +386,7 @@ export function SessionPane({
         ) : (
           <div className="prompt-box">
             <textarea
+              ref={promptInputRef}
               className="prompt-input"
               rows={2}
               value={draft}

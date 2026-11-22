@@ -7,6 +7,9 @@ type SessionGridProps = {
   sessions: readonly SessionViewModel[];
   columns: ColumnCount;
   hasProject: boolean;
+  focusedSessionId?: string | null;
+  promptPrefill?: { sessionId: string; text: string; nonce: number } | null;
+  onFocusSession?: (sessionId: string) => void;
   onOpenAddProject: () => void;
   onOpenNewSession: () => void;
   onPrompt: (sessionId: string, text: string) => Promise<void>;
@@ -20,6 +23,9 @@ export function SessionGrid({
   sessions,
   columns,
   hasProject,
+  focusedSessionId = null,
+  promptPrefill = null,
+  onFocusSession,
   onOpenAddProject,
   onOpenNewSession,
   onPrompt,
@@ -60,6 +66,13 @@ export function SessionGrid({
         <SessionPane
           key={vm.session.id}
           vm={vm}
+          isFocused={focusedSessionId === vm.session.id}
+          prefill={
+            promptPrefill && promptPrefill.sessionId === vm.session.id
+              ? { text: promptPrefill.text, nonce: promptPrefill.nonce }
+              : null
+          }
+          onFocus={onFocusSession}
           onPrompt={onPrompt}
           onCancel={onCancel}
           onResume={onResume}
