@@ -1,11 +1,13 @@
 import { randomUUID } from "node:crypto";
 import { validatedPresetSchema, type CreateRunRequest, type Preset, type Run, type SessionInfo } from "@ygg/protocol";
-import { git, gitFields, gitLine } from "../board/git.js";
+import { gitLine } from "../board/git.js";
 import { ApiError } from "../http/errors.js";
 import type { SessionManager } from "../sessions/manager.js";
 import type { Store } from "../store/index.js";
 import type { createWebSocketHub } from "../ws/hub.js";
-import { createSnapshotWorktree, createWorktree, discardSnapshotWorktree, discardWorktree } from "./worktrees.js";
+import {
+  createSnapshotWorktree, createWorktree, discardSnapshotWorktree, discardWorktree, finishWorkerWorktree,
+} from "./worktrees.js";
 
 type Role = Preset["roles"][number];
 type WorkerResult = { status: "done" | "error" | "cancelled"; finalMessage: string; diffStat: string };
@@ -57,6 +59,12 @@ function discussionPrompt(prompt: string, instruction: string, answers: string[]
     index === ownIndex ? [] : [`Participant ${index + 1}:\n${answer}`],
   );
   return [prompt, instruction, ...context].join("\n\n");
+}
+
+export function getWorkerTask(store: Store, sessionId: string): string | undefined {
+  // Persisted prompts have already been redacted by the session connection.
+  const first = store.replayEvents(0, sessionId).find(({ event }) => event.kind === "user_message")?.event;
+  return first?.kind === "user_message" ? first.text : undefined;
 }
 
 export function createRunEngine({ store, sessions, hub }: {
@@ -160,13 +168,14 @@ export function createRunEngine({ store, sessions, hub }: {
     let finalMessage = "";
     try {
       const session = await startSession(state, worker.role, { worker });
-      const base = await gitLine(session.cwd, "rev-parse", "HEAD");
-      finalMessage = await answer(state, session, worker.task);
-      const tracked = await gitLine(session.cwd, "diff", "--shortstat", "--no-ext-diff", "--no-textconv", base, "--");
-      const untracked = gitFields(await git(session.cwd, "ls-files", "--others", "--exclude-standard", "-z")).length;
       state.stop.signal.throwIfAborted();
-      const untrackedStat = untracked ? `${untracked} untracked ${untracked === 1 ? "file" : "files"}` : "";
-      const diffStat = [tracked.trim(), untrackedStat].filter(Boolean).join(", ");
+      const turn = await sessions.promptAndWait(session.id, worker.task);
+      state.stop.signal.throwIfAborted();
+      const endedEarly = turn.stopReason === "error" || turn.stopReason === "cancelled";
+      if (!endedEarly) finalMessage = turn.finalMessage;
+      const diffStat = await finishWorkerWorktree(state.projectPath, worker.workerId, getWorkerTask(store, session.id));
+      state.stop.signal.throwIfAborted();
+      if (endedEarly) return { status: "error", finalMessage, diffStat };
       return { status: "done", finalMessage, diffStat };
     } catch {
       return { status: state.stop.signal.aborted ? "cancelled" : "error", finalMessage, diffStat: "" };

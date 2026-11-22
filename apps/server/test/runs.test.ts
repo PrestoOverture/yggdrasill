@@ -36,7 +36,10 @@ async function harness(leadArgs: string[] = []) {
   await git(path, "init", "--template=");
   await writeFile(join(path, "tracked.txt"), "original\n");
   await git(path, "add", "tracked.txt");
-  await git(path, "-c", "user.name=Test", "-c", "user.email=test@example.test", "-c", "commit.gpgsign=false", "commit", "-m", "initial");
+  await git(path, "config", "user.name", "Test");
+  await git(path, "config", "user.email", "test@example.test");
+  await git(path, "config", "commit.gpgsign", "false");
+  await git(path, "commit", "-m", "initial");
 
   const agents = [
     ["plain"], ["no-mcp", "--no-mcp"],
@@ -211,7 +214,8 @@ test.each([["HTTP", []], ["stdio", ["--stdio-mcp"]]] as const)(
         { workerId: secondDelegate.workerId, profileId: profile("other-worker"), status: "queued" },
       ]);
       expect(h.store.listSessions().map(session => session.id)).toEqual([lead.id, first.id]);
-      expect(h.events(first.id)).toContainEqual({ kind: "user_message", text: "first task" });
+      const task = "first task\nEdit a tracked file and add a new file.";
+      expect(h.events(first.id)).toContainEqual({ kind: "user_message", text: task });
 
       const approval = h.events(first.id).find(event => event.kind === "approval_request");
       expect((await h.api("POST", `/sessions/${first.id}/approval`, {
@@ -229,16 +233,58 @@ test.each([["HTTP", []], ["stdio", ["--stdio-mcp"]]] as const)(
       expect(await gitLine(first.cwd, "branch", "--show-current")).toBe(`ygg/${first.worktreeId}`);
       expect(await gitLine(second.cwd, "branch", "--show-current")).toBe(`ygg/${second.worktreeId}`);
       expect(await readFile(join(h.project.path, "tracked.txt"), "utf8")).toBe("original\n");
+      const base = await gitLine(h.project.path, "rev-parse", "HEAD");
+      const branch = `ygg/${first.worktreeId}`;
+      expect(await gitLine(first.cwd, "rev-list", "--count", `${base}..${branch}`)).toBe("1");
+      const subject = `ygg worker ${first.worktreeId}: first task`;
+      expect(await gitLine(first.cwd, "log", "-1", "--format=%s", branch)).toBe(subject);
+      expect(await gitLine(first.cwd, "log", "-1", "--format=%an <%ae> / %cn <%ce>", branch))
+        .toBe("Test <test@example.test> / Test <test@example.test>");
+      expect(await git(first.cwd, "show", `${branch}:tracked.txt`)).toBe("worker edit\n");
+      expect(await git(first.cwd, "show", `${branch}:new.txt`)).toBe("worker addition\n");
+      expect(await git(first.cwd, "status", "--porcelain")).toBe("");
+      expect(await gitLine(second.cwd, "rev-parse", "HEAD")).toBe(base);
 
       const reply = h.events(lead.id).find(event => event.kind === "agent_message" && event.text.includes('"waits"'));
       if (reply?.kind !== "agent_message") throw new Error("Expected worker results from the lead");
       const { waits, after } = JSON.parse(reply.text);
       expect(waits).toEqual([
-        { status: "done", finalMessage: "Worker reply: first task", diffStat: expect.stringContaining("1 file changed") },
+        {
+          status: "done",
+          finalMessage: `Worker reply: ${task}`,
+          diffStat: (await gitLine(first.cwd, "diff", "--shortstat", `${base}..${branch}`, "--")).trim(),
+        },
         { status: "done", finalMessage: "Worker reply: second task", diffStat: "" },
       ]);
-      expect(waits[0].diffStat).toContain("1 untracked file");
+      expect(waits[0].diffStat).toContain("2 files changed");
       expect(after.workers.map((worker: { status: string }) => worker.status)).toEqual(["done", "done"]);
+
+      const endpoint = `/worktrees/${first.worktreeId}/merge`;
+      const merge = await h.api("POST", endpoint);
+      expect(merge.status).toBe(200);
+      expect(await merge.json()).toEqual({ status: "merged" });
+      expect(await readFile(join(h.project.path, "tracked.txt"), "utf8")).toBe("worker edit\n");
+      expect(await readFile(join(h.project.path, "new.txt"), "utf8")).toBe("worker addition\n");
+      expect(await git(h.project.path, "show", "HEAD:tracked.txt")).toBe("worker edit\n");
+      expect(await git(h.project.path, "show", "HEAD:new.txt")).toBe("worker addition\n");
+
+      const emptyMerge = await h.api("POST", `/worktrees/${second.worktreeId}/merge`);
+      expect(emptyMerge.status).toBe(409);
+      expect(await emptyMerge.json()).toEqual({ status: "nothing_to_merge" });
+
+      await writeFile(join(first.cwd, "tracked.txt"), "late worker edit\n");
+      await git(first.cwd, "add", "tracked.txt");
+      await writeFile(join(first.cwd, "late.txt"), "late worker addition\n");
+      const lateMerge = await h.api("POST", endpoint);
+      expect(lateMerge.status).toBe(200);
+      expect(await lateMerge.json()).toEqual({ status: "merged" });
+      expect(await gitLine(first.cwd, "log", "-1", "--format=%s", branch)).toBe(subject);
+      expect(await git(h.project.path, "show", "HEAD:tracked.txt")).toBe("late worker edit\n");
+      expect(await git(h.project.path, "show", "HEAD:late.txt")).toBe("late worker addition\n");
+
+      const repeat = await h.api("POST", endpoint);
+      expect(repeat.status).toBe(409);
+      expect(await repeat.json()).toEqual({ status: "nothing_to_merge" });
     } finally {
       await h.close();
     }

@@ -97,7 +97,9 @@ const connection = new AgentApp()
           return result.structuredContent;
         }
         const tools = (await mcp.listTools()).tools.map(tool => tool.name);
-        const tasks = prompt.text === "cancel run" ? ["cancel first", "cancel second"] : ["first task", "second task"];
+        const tasks = prompt.text === "cancel run"
+          ? ["cancel first", "cancel second"]
+          : ["first task\nEdit a tracked file and add a new file.", "second task"];
         const first = await call("delegate", { task: tasks[0] });
         const second = await call("delegate", { task: tasks[1], profileId: "default:other-worker" });
         if (!("workerId" in first) || !("workerId" in second)) throw new Error("Expected worker IDs");

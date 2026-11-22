@@ -6,7 +6,7 @@ import {
 import {
   discardWorktree, findWorktreeProject, mergeWorktree, WorktreeError,
 } from "../orchestration/worktrees.js";
-import type { RunEngine } from "../orchestration/runs.js";
+import { getWorkerTask, type RunEngine } from "../orchestration/runs.js";
 import type { Store } from "../store/index.js";
 import { ApiError } from "./errors.js";
 
@@ -63,8 +63,13 @@ export function orchestrationRoutes(store: Store) {
       store.deletePreset(id) ? new Response(null, { status: 204 }) : presetNotFound()),
     route("GET", "/api/runs", () => Response.json(store.listRuns())),
     route("POST", "/api/worktrees/:id/merge", async (_, id) => {
-      const result = await mergeWorktree(await projectFor(id), id);
-      return Response.json(result, { status: result.status === "conflict" ? 409 : 200 });
+      const projectPath = await projectFor(id);
+      const project = store.listProjects().find(project => project.path === projectPath);
+      const sessions = project ? store.listSessions(project.id) : store.listSessions();
+      const worker = sessions.find(session => session.role === "worker" && session.worktreeId === id)
+        ?? sessions.find(session => session.worktreeId === id);
+      const result = await mergeWorktree(projectPath, id, worker && getWorkerTask(store, worker.id));
+      return Response.json(result, { status: result.status === "merged" ? 200 : 409 });
     }),
     route("POST", "/api/worktrees/:id/discard", async (_, id) => {
       await discardWorktree(await projectFor(id), id);
