@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "rev": 1,
+  "rev": 2,
   "testCommand": "bun test --reporter=junit --reporter-outfile=\"$YGG_JUNIT_PATH\"",
   "features": [
     {
@@ -16,7 +16,7 @@
         {
           "id": "rest-auth",
           "text": "Project REST rejects missing credentials and foreign Origins.",
-          "layer": "fact",
+          "layer": "inference",
           "test": {
             "file": "apps/server/test/http.test.ts",
             "name": "project REST requests require both a bearer token and an allowed Origin",
@@ -38,7 +38,7 @@
         {
           "id": "event-sequence",
           "text": "A reopened store continues the global event sequence.",
-          "layer": "fact",
+          "layer": "inference",
           "test": {
             "file": "apps/server/test/store.test.ts",
             "name": "event sequence is global, strictly increasing, and persisted across reopen",
@@ -48,7 +48,7 @@
         {
           "id": "ws-replay",
           "text": "A reconnecting client receives missed events in order before live events.",
-          "layer": "fact",
+          "layer": "inference",
           "test": {
             "file": "apps/server/test/ws.test.ts",
             "name": "hello sends a snapshot, only missed events in sequence, then stored live events",
@@ -64,17 +64,192 @@
       "confirmed": true,
       "paths": ["apps/web/src"],
       "behaviours": [
-        { "id": "fold-stream", "text": "The workspace assembles streamed message chunks by session and message ID.", "layer": "fact" }
+        { "id": "fold-stream", "text": "The workspace assembles streamed message chunks by session and message ID.", "layer": "fact" },
+        { "id": "cancel-tool-status", "text": "Incomplete tool calls render as cancelled or interrupted once their turn ends.", "layer": "inference" }
       ],
       "samples": [
         {
           "id": "message-chunks",
           "text": "Chunks with the same message ID become one final message per session.",
-          "layer": "fact",
+          "layer": "inference",
           "test": {
             "file": "apps/web/src/state/workspace.test.ts",
-            "name": "folds chunks with one messageId into one final message per session",
-            "bodyHash": "3820820a8f88"
+            "name": "chunk folding by messageId > folds chunks with one messageId into one final message per session",
+            "bodyHash": "86706864ced4"
+          }
+        },
+        {
+          "id": "cancelled-tool-calls",
+          "text": "Pending and in-progress tool calls in a cancelled turn display as cancelled without mutating stored events.",
+          "layer": "inference",
+          "test": {
+            "file": "apps/web/src/state/workspace.test.ts",
+            "name": "tool_call display status on turn_end > renders pending and in_progress tool calls of a cancelled turn as cancelled without mutating stored events",
+            "bodyHash": "f88e1e95c95a"
+          }
+        }
+      ]
+    },
+    {
+      "id": "agent-sessions",
+      "title": "Agent sessions",
+      "summary": "Manage local ACP agent sessions, profiles, approvals, cancellation, and recovery.",
+      "slot": { "row": 0, "col": 3 },
+      "confirmed": true,
+      "paths": ["apps/server/src/agents", "apps/server/src/profiles", "apps/server/src/sessions", "apps/server/test/agents.test.ts"],
+      "behaviours": [
+        { "id": "acp-events", "text": "Sessions stream ordered normalized events from ACP agents and support approvals and cancellation.", "layer": "inference" },
+        { "id": "profile-secrets", "text": "Profile secrets are write-only, stored with 0600 permissions, and redacted from client responses.", "layer": "inference" }
+      ],
+      "samples": [
+        {
+          "id": "acp-prompt-order",
+          "text": "An ACP prompt persists ordered normalized events before WebSocket fan-out.",
+          "layer": "inference",
+          "test": {
+            "file": "apps/server/test/agents.test.ts",
+            "name": "fake ACP prompt persists ordered normalized events before WebSocket fan-out",
+            "bodyHash": "e4a234eb4c46"
+          }
+        },
+        {
+          "id": "approval-resolve",
+          "text": "Resolving an approval sends the chosen ACP option ID and clears the pending inbox item.",
+          "layer": "inference",
+          "test": {
+            "file": "apps/server/test/agents.test.ts",
+            "name": "POST approval resolves a persisted permission request and sends the chosen ACP option ID",
+            "bodyHash": "d6601ff2d2e4"
+          }
+        },
+        {
+          "id": "cancel-turn",
+          "text": "Cancelling a running prompt emits a cancelled turn_end and returns the session to idle.",
+          "layer": "inference",
+          "test": {
+            "file": "apps/server/test/agents.test.ts",
+            "name": "cancel sends an ACP notification during the prompt and persists a cancelled turn followed by idle",
+            "bodyHash": "6590cdc4ebfd"
+          }
+        },
+        {
+          "id": "profile-secrets-write-only",
+          "text": "Profile secrets survive masked edits and reach ACP without leaking to clients.",
+          "layer": "inference",
+          "test": {
+            "file": "apps/server/test/agents.test.ts",
+            "name": "profile secrets are write-only, survive masked edits, and reach ACP without leaking to clients",
+            "bodyHash": "fac54122336e"
+          }
+        }
+      ]
+    },
+    {
+      "id": "orchestration-runs",
+      "title": "Orchestration runs",
+      "summary": "Run presets across solo, lead–workers, and roundtable topologies with Git worktree isolation.",
+      "slot": { "row": 1, "col": 0 },
+      "confirmed": true,
+      "paths": [
+        "apps/server/src/orchestration",
+        "apps/server/src/http/orchestration-routes.ts",
+        "apps/server/src/mcp/run-tools.ts",
+        "apps/server/test/orchestration.test.ts",
+        "apps/server/test/runs.test.ts"
+      ],
+      "behaviours": [
+        { "id": "presets-and-worktrees", "text": "Presets validate topology rules and isolate workers in Git worktrees that merge or discard cleanly.", "layer": "inference" },
+        { "id": "multi-agent-runs", "text": "Solo, lead–workers, and roundtable runs coordinate sessions and publish persisted run updates.", "layer": "inference" }
+      ],
+      "samples": [
+        {
+          "id": "solo-overrides",
+          "text": "Solo runs prompt each participant, apply profile overrides, and publish stored run changes.",
+          "layer": "inference",
+          "test": {
+            "file": "apps/server/test/runs.test.ts",
+            "name": "solo prompts each participant, applies profile overrides, and publishes every stored run change",
+            "bodyHash": "d4954b106f82"
+          }
+        },
+        {
+          "id": "roundtable-synthesis",
+          "text": "Roundtable passes peer answers into later rounds, synthesizes the result, and removes read-only snapshots.",
+          "layer": "inference",
+          "test": {
+            "file": "apps/server/test/runs.test.ts",
+            "name": "roundtable passes the other answer into round two, synthesizes, and removes its read-only snapshots",
+            "bodyHash": "9debe8a2632b"
+          }
+        },
+        {
+          "id": "worktree-merge-discard",
+          "text": "A worker worktree branches from project HEAD, merges with --no-ff, and discards cleanly.",
+          "layer": "inference",
+          "test": {
+            "file": "apps/server/test/orchestration.test.ts",
+            "name": "a worktree starts at project HEAD, merges into the current branch with two parents, and discards",
+            "bodyHash": "713ad2c1eb9b"
+          }
+        }
+      ]
+    },
+    {
+      "id": "board-upkeep",
+      "title": "Board upkeep",
+      "summary": "Track test statuses, human verdicts, live session activity, drafting, and board refresh notifications.",
+      "slot": { "row": 1, "col": 1 },
+      "confirmed": true,
+      "paths": [
+        "apps/server/src/board",
+        "apps/server/src/http/board.ts",
+        "apps/server/src/mcp/board-tools.ts",
+        "apps/server/test/board.test.ts",
+        "apps/server/test/board-upkeep.test.ts"
+      ],
+      "behaviours": [
+        { "id": "board-status-rules", "text": "Board status distinguishes clean passes, failures, stale changes, and untested samples.", "layer": "inference" },
+        { "id": "board-verdicts-activity", "text": "Human verdicts, live path activity, and WebSocket board broadcasts keep the board up to date.", "layer": "inference" }
+      ],
+      "samples": [
+        {
+          "id": "board-statuses",
+          "text": "Board view classifies clean passes, failures, stale test files or bodies, dirty runs, and missing tests.",
+          "layer": "inference",
+          "test": {
+            "file": "apps/server/test/board.test.ts",
+            "name": "board statuses distinguish clean passes, failures, stale test files, stale bodies and missing tests",
+            "bodyHash": "573229caa1f2"
+          }
+        },
+        {
+          "id": "human-verdicts",
+          "text": "Human verdicts confirm, swap occupied slots, delete features, and return 409 on stale revisions.",
+          "layer": "inference",
+          "test": {
+            "file": "apps/server/test/board-upkeep.test.ts",
+            "name": "human verdicts confirm, swap occupied slots, delete, and return the current view on stale revisions",
+            "bodyHash": "2a75792d2c56"
+          }
+        },
+        {
+          "id": "board-activity",
+          "text": "Live board activity tracks current-turn tool locations and clears when the turn ends.",
+          "layer": "inference",
+          "test": {
+            "file": "apps/server/test/board-upkeep.test.ts",
+            "name": "board activity follows current-turn tool locations and clears at turn end",
+            "bodyHash": "a466664e64f2"
+          }
+        },
+        {
+          "id": "board-ws-refresh",
+          "text": "WebSocket broadcasts board revision updates after MCP writes, verdicts, test runs, and seen updates.",
+          "layer": "inference",
+          "test": {
+            "file": "apps/server/test/board-upkeep.test.ts",
+            "name": "WebSocket publishes board revisions after MCP writes, verdicts, test runs and seen updates",
+            "bodyHash": "deaacaf70d7e"
           }
         }
       ]
