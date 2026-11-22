@@ -1,7 +1,7 @@
 import { readFile } from "node:fs/promises";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
-import { behaviourSchema, layerSchema, sampleSchema, testIdentitySchema, type Feature } from "@ygg/protocol";
+import { behaviourSchema, layerSchema, sampleSchema, testIdentitySchema, type Board, type Feature } from "@ygg/protocol";
 import { z } from "zod";
 import { bodyHash } from "../board/body-hash.js";
 import { boardPath, isMissing, validatePathspec } from "../board/files.js";
@@ -9,10 +9,51 @@ import { BoardError } from "../board/git.js";
 import { nextFeatureSlot, updateBoard } from "../board/write.js";
 
 const id = z.string().min(1);
-const target = { featureId: id, expectedRev: z.int().nonnegative() };
+const expectedRev = z.int().nonnegative();
+const target = { featureId: id, expectedRev };
 const draftLayer = layerSchema.exclude(["fact"]);
 const draftBehaviour = behaviourSchema.extend({ id, layer: draftLayer }).strict();
 const draftSample = sampleSchema.omit({ test: true }).extend({ id, layer: draftLayer }).strict();
+const testCommand = z.string()
+  .min(1, "Test command must not be empty")
+  .max(500, "Test command must be at most 500 characters")
+  .refine(value => value.trim().length > 0, "Test command must not be empty")
+  .refine(value => !/[\r\n\0]/.test(value), "Test command must not contain newlines");
+const junitPath = z.string()
+  .min(1, "JUnit path must not be empty")
+  .refine(value => value.trim().length > 0 && !/[\r\n\0]/.test(value), "Invalid JUnit path")
+  .optional();
+
+const upsertFeatureFields = {
+  featureId: id,
+  title: z.string().min(1),
+  summary: z.string().optional(),
+  behaviours: z.array(draftBehaviour).optional(),
+  samples: z.array(draftSample).optional(),
+};
+const setMappingFields = { featureId: id, paths: z.array(z.string().min(1)) };
+const bindSampleFields = {
+  featureId: id,
+  sampleId: id,
+  test: testIdentitySchema.extend({ file: id, name: id }).strict(),
+};
+const setTestCommandFields = { testCommand, junitPath };
+
+const boardChangeSchema = z.discriminatedUnion("op", [
+  z.strictObject({ op: z.literal("upsert_feature"), ...upsertFeatureFields }),
+  z.strictObject({ op: z.literal("set_mapping"), ...setMappingFields }),
+  z.strictObject({ op: z.literal("bind_sample"), ...bindSampleFields }),
+  z.strictObject({ op: z.literal("set_test_command"), ...setTestCommandFields }),
+]);
+
+type BoardChange = z.infer<typeof boardChangeSchema>;
+type BoardChangeError = { index: number; op: BoardChange["op"]; error: string };
+
+class BatchBoardError extends Error {
+  constructor(readonly errors: BoardChangeError[]) {
+    super("Invalid board changes");
+  }
+}
 
 function requireFeature(feature: Feature | undefined): Feature {
   if (!feature) throw new BoardError(404, "Feature not found");
@@ -29,6 +70,88 @@ function mergeDrafts<T extends { id: string; layer: string }>(existing: T[], cha
   return [...entries.values()];
 }
 
+function upsertFeature(
+  features: Feature[],
+  args: Omit<Extract<BoardChange, { op: "upsert_feature" }>, "op">,
+): Feature {
+  const index = features.findIndex(feature => feature.id === args.featureId);
+  const feature = (index < 0 ? undefined : features[index]) ?? {
+    id: args.featureId, slot: nextFeatureSlot(features), confirmed: false,
+    paths: [], behaviours: [], samples: [],
+  };
+  const updated: Feature = {
+    ...feature,
+    title: args.title,
+    ...(args.summary === undefined ? {} : { summary: args.summary }),
+    behaviours: args.behaviours ? mergeDrafts(feature.behaviours, args.behaviours) : feature.behaviours,
+    samples: args.samples ? mergeDrafts(feature.samples, args.samples) : feature.samples,
+  };
+  features[index < 0 ? features.length : index] = updated;
+  return updated;
+}
+
+async function setMapping(
+  projectPath: string,
+  features: Feature[],
+  args: Omit<Extract<BoardChange, { op: "set_mapping" }>, "op">,
+): Promise<Feature> {
+  const index = features.findIndex(feature => feature.id === args.featureId);
+  const feature = requireFeature(index < 0 ? undefined : features[index]);
+  await Promise.all(args.paths.map(path => validatePathspec(projectPath, path)));
+  const updated: Feature = { ...feature, paths: args.paths };
+  features[index] = updated;
+  return updated;
+}
+
+async function bindSample(
+  projectPath: string,
+  features: Feature[],
+  args: Omit<Extract<BoardChange, { op: "bind_sample" }>, "op">,
+): Promise<Feature> {
+  const index = features.findIndex(feature => feature.id === args.featureId);
+  const feature = requireFeature(index < 0 ? undefined : features[index]);
+  const sampleIndex = feature.samples.findIndex(sample => sample.id === args.sampleId);
+  if (sampleIndex === -1) throw new BoardError(404, "Sample not found");
+  const path = await boardPath(projectPath, args.test.file);
+  const source = await readFile(path, "utf8").catch(error => {
+    if (!isMissing(error)) throw error;
+  });
+  const hash = source === undefined ? undefined : bodyHash(args.test.file, source, args.test.name);
+  const samples = [...feature.samples];
+  samples[sampleIndex] = { ...samples[sampleIndex], test: { ...args.test, ...(hash && { bodyHash: hash }) } };
+  const updated: Feature = { ...feature, samples };
+  features[index] = updated;
+  return updated;
+}
+
+async function setTestCommand(
+  projectPath: string,
+  board: Board,
+  args: Omit<Extract<BoardChange, { op: "set_test_command" }>, "op">,
+): Promise<void> {
+  if (args.junitPath !== undefined) await boardPath(projectPath, args.junitPath);
+  board.testCommand = args.testCommand;
+  if (args.junitPath !== undefined) board.junitPath = args.junitPath;
+  else delete board.junitPath;
+}
+
+async function applyBoardChange(projectPath: string, draft: Board, change: BoardChange): Promise<void> {
+  switch (change.op) {
+    case "upsert_feature":
+      upsertFeature(draft.features, change);
+      return;
+    case "set_mapping":
+      await setMapping(projectPath, draft.features, change);
+      return;
+    case "bind_sample":
+      await bindSample(projectPath, draft.features, change);
+      return;
+    case "set_test_command":
+      await setTestCommand(projectPath, draft, change);
+      return;
+  }
+}
+
 function toolResult(data: Record<string, unknown>): CallToolResult {
   return {
     isError: "error" in data,
@@ -42,14 +165,11 @@ export function registerBoardTools(
   { projectPath, onBoardWrite }: { projectPath: string; onBoardWrite?: (rev: number) => void },
 ): void {
   async function write(
-    { featureId, expectedRev }: { featureId: string; expectedRev: number },
-    update: (feature: Feature | undefined, features: Feature[]) => Feature | Promise<Feature>,
+    { featureId, expectedRev: rev }: { featureId: string; expectedRev: number },
+    update: (features: Feature[]) => void | Promise<void>,
   ) {
     try {
-      const { board, conflict } = await updateBoard(projectPath, expectedRev, async ({ features }) => {
-        const index = features.findIndex(feature => feature.id === featureId);
-        features[index < 0 ? features.length : index] = await update(features[index], features);
-      }, onBoardWrite);
+      const { board, conflict } = await updateBoard(projectPath, rev, ({ features }) => update(features), onBoardWrite);
       return toolResult({
         ...(conflict && { error: "Revision mismatch" }),
         rev: board.rev,
@@ -62,54 +182,91 @@ export function registerBoardTools(
 
   server.registerTool("upsert_feature", {
     description: "Create or update a feature draft. Behaviours and samples are merged by ID.",
-    inputSchema: z.strictObject({
-      ...target, title: z.string().min(1), summary: z.string().optional(),
-      behaviours: z.array(draftBehaviour).optional(), samples: z.array(draftSample).optional(),
-    }),
-  }, (args) => write(args, (current, features) => {
-    const feature = current ?? {
-      id: args.featureId, slot: nextFeatureSlot(features), confirmed: false,
-      paths: [], behaviours: [], samples: [],
-    };
-    return {
-      ...feature,
-      title: args.title,
-      ...(args.summary === undefined ? {} : { summary: args.summary }),
-      behaviours: args.behaviours ? mergeDrafts(feature.behaviours, args.behaviours) : feature.behaviours,
-      samples: args.samples ? mergeDrafts(feature.samples, args.samples) : feature.samples,
-    };
-  }));
+    inputSchema: z.strictObject({ expectedRev, ...upsertFeatureFields }),
+  }, args => write(args, features => { upsertFeature(features, args); }));
 
   server.registerTool("set_mapping", {
     description: "Replace a feature's Git pathspecs with repository-relative paths.",
-    inputSchema: z.strictObject({ ...target, paths: z.array(z.string().min(1)) }),
-  }, (args) => write(args, async current => {
-    const feature = requireFeature(current);
-    await Promise.all(args.paths.map(path => validatePathspec(projectPath, path)));
-    return { ...feature, paths: args.paths };
-  }));
+    inputSchema: z.strictObject({ expectedRev, ...setMappingFields }),
+  }, args => write(args, async features => { await setMapping(projectPath, features, args); }));
 
   server.registerTool("bind_sample", {
     description: "Bind an existing sample to a repository-relative test file and full test name.",
-    inputSchema: z.strictObject({
-      ...target, sampleId: id, test: testIdentitySchema.extend({ file: id, name: id }).strict(),
-    }),
-  }, (args) => write(args, async current => {
-    const feature = requireFeature(current);
-    const index = feature.samples.findIndex(sample => sample.id === args.sampleId);
-    if (index === -1) throw new BoardError(404, "Sample not found");
-    const path = await boardPath(projectPath, args.test.file);
-    const source = await readFile(path, "utf8").catch(error => {
-      if (!isMissing(error)) throw error;
-    });
-    const hash = source === undefined ? undefined : bodyHash(args.test.file, source, args.test.name);
-    const samples = [...feature.samples];
-    samples[index] = { ...samples[index], test: { ...args.test, ...(hash && { bodyHash: hash }) } };
-    return { ...feature, samples };
-  }));
+    inputSchema: z.strictObject({ expectedRev, ...bindSampleFields }),
+  }, args => write(args, async features => { await bindSample(projectPath, features, args); }));
 
   server.registerTool("no_semantic_change", {
     description: "Acknowledge a feature at the expected board revision without changing its contents.",
     inputSchema: z.strictObject(target),
-  }, args => write(args, requireFeature));
+  }, args => write(args, features => { requireFeature(features.find(feature => feature.id === args.featureId)); }));
+
+  server.registerTool("set_test_command", {
+    description: "Store the repository test command and optional repo-relative JUnit report path without running it.",
+    inputSchema: z.strictObject({ expectedRev, ...setTestCommandFields }),
+  }, async args => {
+    try {
+      const { board, conflict } = await updateBoard(
+        projectPath,
+        args.expectedRev,
+        board => setTestCommand(projectPath, board, args),
+        onBoardWrite,
+      );
+      return toolResult({
+        ...(conflict && { error: "Revision mismatch" }),
+        rev: board.rev,
+        ...(board.testCommand !== undefined && { testCommand: board.testCommand }),
+        ...(board.junitPath !== undefined && { junitPath: board.junitPath }),
+      });
+    } catch (error) {
+      return toolResult({ error: error instanceof BoardError ? error.message : "Could not write board" });
+    }
+  });
+
+  server.registerTool("apply_board_changes", {
+    description: "Apply multiple board changes (upsert_feature, set_mapping, bind_sample, set_test_command) atomically in one write and revision bump.",
+    inputSchema: z.strictObject({ expectedRev, changes: z.array(boardChangeSchema).min(1) }),
+  }, async args => {
+    try {
+      const { board, conflict } = await updateBoard(projectPath, args.expectedRev, async board => {
+        const draft = structuredClone(board);
+        const errors: BoardChangeError[] = [];
+        for (const [index, change] of args.changes.entries()) {
+          try {
+            await applyBoardChange(projectPath, draft, change);
+          } catch (error) {
+            if (error instanceof BoardError) errors.push({ index, op: change.op, error: error.message });
+            else throw error;
+          }
+        }
+        if (errors.length > 0) throw new BatchBoardError(errors);
+        board.features = draft.features;
+        if (draft.testCommand !== undefined) board.testCommand = draft.testCommand;
+        if (draft.junitPath !== undefined) board.junitPath = draft.junitPath;
+        else delete board.junitPath;
+      }, onBoardWrite);
+      if (conflict) {
+        return toolResult({ error: "Revision mismatch", rev: board.rev, features: board.features });
+      }
+      const touchedIds = new Set<string>();
+      let touchedTestCommand = false;
+      for (const change of args.changes) {
+        if (change.op === "set_test_command") touchedTestCommand = true;
+        else touchedIds.add(change.featureId);
+      }
+      return toolResult({
+        rev: board.rev,
+        applied: args.changes.length,
+        features: board.features.filter(feature => touchedIds.has(feature.id)),
+        ...(touchedTestCommand && {
+          testCommand: board.testCommand,
+          ...(board.junitPath !== undefined && { junitPath: board.junitPath }),
+        }),
+      });
+    } catch (error) {
+      if (error instanceof BatchBoardError) {
+        return toolResult({ error: "Invalid board changes", errors: error.errors });
+      }
+      return toolResult({ error: error instanceof BoardError ? error.message : "Could not write board" });
+    }
+  });
 }
