@@ -133,7 +133,7 @@ test("MCP over HTTP lists tools, commits board changes, and returns the current 
     expect(feature?.samples).toEqual([{
       ...draft.samples[0], test: { ...binding.test, bodyHash: expect.stringMatching(/^[a-f0-9]{12}$/) },
     }]);
-    expect(bind.structuredContent).toEqual({ rev: 9, feature });
+    expect(bind.structuredContent).toEqual({ rev: 9, feature, verified: true });
     expect(bind.isError).toBe(false);
 
     const stale = await client.callTool({
@@ -148,6 +148,107 @@ test("MCP over HTTP lists tools, commits board changes, and returns the current 
     expect((await initialize(url, "https://foreign.example")).status).toBe(403);
     expect(await h.closeSession(session.id)).toBe(204);
     expect((await initialize(url, h.origin)).status).toBe(401);
+  } finally {
+    await h.close();
+  }
+});
+
+test("bind_sample rejects a misspelled title and a missing test file without writing the board", async () => {
+  const h = await harness();
+  try {
+    const client = await h.connect(new StreamableHTTPClientTransport(httpURL((await h.startAgent("http")).servers)));
+    const file = "checks.test.ts";
+    const correctName = "board tools preserve facts and keep project-relative paths inside the selected repository";
+    await writeFile(join(h.projectPath, file), [
+      'test("unrelated", () => {});',
+      'test("preserve facts", () => {});',
+      'it.skip("repository paths", () => {});',
+      `test(${JSON.stringify(correctName)}, () => {});`,
+    ].join("\n"));
+    const prior = structuredClone(initialBoard);
+    const legacy = { ...draft.samples[0], test: { file, name: "old title" } };
+    prior.features[0].samples.push(legacy);
+    await writeFile(join(h.projectPath, ".yggdrasill/board.json"), JSON.stringify(prior));
+    const upsert = await client.callTool({ name: "upsert_feature", arguments: { ...draft, expectedRev: 7 } });
+    expect(upsert.isError).toBe(false);
+    const before = await h.readBoard();
+    expect(before.features[0].samples).toEqual([legacy]);
+    const target = { featureId: draft.featureId, sampleId: "sample", expectedRev: 8 };
+    const typo = await client.callTool({
+      name: "bind_sample", arguments: { ...target, test: { file, name: correctName.replace("selected ", "") } },
+    });
+    expect(typo.isError).toBe(true);
+    const { error } = typo.structuredContent as { error: string };
+    expect(error).toContain(`Closest test names: ${JSON.stringify(correctName)}`);
+    expect(error.split("Closest test names: ")[1]?.split(", ")).toHaveLength(3);
+    expect(await h.readBoard()).toEqual(before);
+
+    const missing = await client.callTool({
+      name: "bind_sample", arguments: { ...target, test: { file: "missing/checks.test.ts", name: correctName } },
+    });
+    expect(missing.isError).toBe(true);
+    expect(missing.structuredContent).toEqual({ error: "Test file does not exist: missing/checks.test.ts" });
+    expect(await h.readBoard()).toEqual(before);
+  } finally {
+    await h.close();
+  }
+});
+
+test("bind_sample verifies full describe paths and test modifiers", async () => {
+  const h = await harness();
+  try {
+    const client = await h.connect(new StreamableHTTPClientTransport(httpURL((await h.startAgent("http")).servers)));
+    await client.callTool({ name: "upsert_feature", arguments: { ...draft, expectedRev: 7 } });
+    const file = "nested.test.ts";
+    await writeFile(join(h.projectPath, file), [
+      'describe("Outer", () => {',
+      '  describe.only("Inner", () => {',
+      '    it.only("focused", () => {});',
+      '    test.skip("skipped", () => {});',
+      '    it.each([1, 2])("parameterized", () => {});',
+      '    test.only.each`value\n${1}`("tagged", () => {});',
+      '  });',
+      '});',
+    ].join("\n"));
+    const target = { featureId: draft.featureId, sampleId: "sample" };
+    const wrongSuite = await client.callTool({
+      name: "bind_sample", arguments: { ...target, expectedRev: 8, test: { file, name: "Outer > focused" } },
+    });
+    expect(wrongSuite.isError).toBe(true);
+    expect(wrongSuite.structuredContent).toEqual({ error: expect.stringContaining("Outer > Inner > focused") });
+
+    for (const [index, title] of ["focused", "skipped", "parameterized", "tagged"].entries()) {
+      const test = { file, name: `Outer > Inner > ${title}` };
+      const result = await client.callTool({ name: "bind_sample", arguments: { ...target, expectedRev: 8 + index, test } });
+      expect(result.isError).toBe(false);
+      expect(result.structuredContent).toMatchObject({ verified: true });
+      expect((await h.readBoard()).features.at(-1)?.samples[0].test).toMatchObject(test);
+    }
+  } finally {
+    await h.close();
+  }
+});
+
+test("bind_sample accepts unparseable files and non-literal titles with verified false", async () => {
+  const h = await harness();
+  try {
+    const client = await h.connect(new StreamableHTTPClientTransport(httpURL((await h.startAgent("http")).servers)));
+    await client.callTool({ name: "upsert_feature", arguments: { ...draft, expectedRev: 7 } });
+    const sources = [
+      ["dynamic.test.ts", 'const title = "computed title"; test.only(title, () => {});'],
+      ["tests.py", "def test_computed_title(): pass"],
+      ["malformed.test.ts", "const = ;"],
+    ];
+    for (const [index, [file, source]] of sources.entries()) {
+      await writeFile(join(h.projectPath, file), source);
+      const test = { file, name: "computed title" };
+      const result = await client.callTool({
+        name: "bind_sample", arguments: { featureId: draft.featureId, sampleId: "sample", expectedRev: 8 + index, test },
+      });
+      expect(result.isError).toBe(false);
+      expect(result.structuredContent).toMatchObject({ verified: false });
+      expect((await h.readBoard()).features.at(-1)?.samples[0].test).toEqual(test);
+    }
   } finally {
     await h.close();
   }
@@ -344,7 +445,50 @@ test("apply_board_changes writes 3 features, mappings, and 6 bound samples atomi
         ],
       });
     }
-    expect(result.structuredContent).toEqual({ rev: 8, applied: 12, features: added });
+    expect(result.structuredContent).toEqual({ rev: 8, applied: 12, features: added, verified: true });
+  } finally {
+    await h.close();
+  }
+});
+
+test("apply_board_changes reports bad binds by index, then accepts unverified binds", async () => {
+  const h = await harness();
+  try {
+    const client = await h.connect(new StreamableHTTPClientTransport(httpURL((await h.startAgent("http")).servers)));
+    const file = "checks.test.ts";
+    await writeFile(join(h.projectPath, file), 'test("it works", () => {});');
+    const binding = { op: "bind_sample", featureId: draft.featureId, sampleId: "sample" };
+    for (const [test, expectedError] of [
+      [{ file, name: "it work" }, 'Closest test names: "it works"'],
+      [{ file: "missing.test.ts", name: "it works" }, "Test file does not exist: missing.test.ts"],
+    ] as const) {
+      const invalid = await client.callTool({
+        name: "apply_board_changes", arguments: {
+          expectedRev: 7, changes: [{ op: "upsert_feature", ...draft }, { ...binding, test }],
+        },
+      });
+      expect(invalid.isError).toBe(true);
+      expect(invalid.structuredContent).toEqual({
+        error: "Invalid board changes",
+        errors: [{ index: 1, op: "bind_sample", error: expect.stringContaining(expectedError) }],
+      });
+      expect(await h.readBoard()).toEqual(initialBoard);
+    }
+
+    const dynamic = { file: "dynamic.test.ts", name: "computed title" };
+    await writeFile(join(h.projectPath, dynamic.file), 'const title = "computed title"; test(title, () => {});');
+    const result = await client.callTool({
+      name: "apply_board_changes", arguments: {
+        expectedRev: 7, changes: [
+          { ...draft, op: "upsert_feature", samples: [...draft.samples, { ...draft.samples[0], id: "static" }] },
+          { ...binding, test: dynamic },
+          { ...binding, sampleId: "static", test: { file, name: "it works" } },
+        ],
+      },
+    });
+    expect(result.isError).toBe(false);
+    expect(result.structuredContent).toMatchObject({ verified: false });
+    expect((await h.readBoard()).features.at(-1)?.samples[0].test).toEqual(dynamic);
   } finally {
     await h.close();
   }
