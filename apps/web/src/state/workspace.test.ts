@@ -6,6 +6,7 @@ import {
   deriveProjectSessions,
   deriveSessionStatus,
   deriveSessionViewModel,
+  finalizeEndedTurnToolCalls,
   getStatusBadge,
 } from "./viewModels.js";
 import { initialWorkspace, reduceWorkspace, type WorkspaceState } from "./workspace.js";
@@ -452,5 +453,100 @@ describe("WS board signal folding", () => {
       rev: 1,
     });
     expect(state.boardSignal).toEqual({ projectId: "proj-2", rev: 1, tick: 3 });
+  });
+});
+
+describe("tool_call display status on turn_end", () => {
+  test("renders pending and in_progress tool calls of a cancelled turn as cancelled without mutating stored events", () => {
+    const session = makeSession({ id: "s1", status: "idle" });
+    let state = reduceWorkspace(initialWorkspace, {
+      type: "snapshot",
+      projects: [],
+      sessions: [session],
+    });
+
+    state = sendEvent(state, 1, "s1", { kind: "user_message", text: "Run checks" });
+    state = sendEvent(state, 2, "s1", {
+      kind: "tool_call",
+      toolCallId: "tc-done",
+      title: "Read package.json",
+      status: "completed",
+    });
+    state = sendEvent(state, 3, "s1", {
+      kind: "tool_call",
+      toolCallId: "tc-failed",
+      title: "Run lint",
+      status: "failed",
+    });
+    state = sendEvent(state, 4, "s1", {
+      kind: "tool_call",
+      toolCallId: "tc-pending",
+      title: "Queued check",
+      status: "pending",
+    });
+    state = sendEvent(state, 5, "s1", {
+      kind: "tool_call",
+      toolCallId: "tc-running",
+      title: "Long test suite",
+      status: "in_progress",
+    });
+    state = sendEvent(state, 6, "s1", { kind: "turn_end", stopReason: "cancelled" });
+
+    // A later active turn keeps its own in_progress tool call active
+    state = sendEvent(state, 7, "s1", { kind: "user_message", text: "Try again" });
+    state = sendEvent(state, 8, "s1", {
+      kind: "tool_call",
+      toolCallId: "tc-active",
+      title: "New check",
+      status: "in_progress",
+    });
+
+    const vm = deriveSessionViewModel(session, state.timelines.get("s1") ?? []);
+    const toolStatuses = vm.items
+      .filter(item => item.kind === "tool_call")
+      .map(item => [item.toolCallId, item.status]);
+
+    expect(toolStatuses).toEqual([
+      ["tc-done", "completed"],
+      ["tc-failed", "failed"],
+      ["tc-pending", "cancelled"],
+      ["tc-running", "cancelled"],
+      ["tc-active", "in_progress"],
+    ]);
+
+    // Stored timeline events are never rewritten
+    const storedToolStatuses = (state.timelines.get("s1") ?? [])
+      .filter(event => event.kind === "tool_call")
+      .map(event => [event.toolCallId, event.status]);
+    expect(storedToolStatuses).toEqual([
+      ["tc-done", "completed"],
+      ["tc-failed", "failed"],
+      ["tc-pending", "pending"],
+      ["tc-running", "in_progress"],
+      ["tc-active", "in_progress"],
+    ]);
+  });
+
+  test("marks incomplete tool calls as interrupted when a turn ends with error or other non-cancel stopReason", () => {
+    const stopReasons = ["error", "end_turn", "max_tokens", "refusal"] as const;
+    for (const stopReason of stopReasons) {
+      const finalized = finalizeEndedTurnToolCalls([
+        { kind: "user_message", key: "u-0", text: "Go" },
+        { kind: "tool_call", key: "tc-1", toolCallId: "tc-1", title: "Pending", status: "pending" },
+        { kind: "tool_call", key: "tc-2", toolCallId: "tc-2", title: "Running", status: "in_progress" },
+        { kind: "tool_call", key: "tc-3", toolCallId: "tc-3", title: "Done", status: "completed" },
+        { kind: "turn_end", key: "te-4", stopReason },
+      ]);
+
+      expect(
+        finalized
+          .filter(item => item.kind === "tool_call")
+          .map(item => [item.toolCallId, item.status]),
+      ).toEqual([
+        ["tc-1", "interrupted"],
+        ["tc-2", "interrupted"],
+        ["tc-3", "completed"],
+      ]);
+    }
   });
 });

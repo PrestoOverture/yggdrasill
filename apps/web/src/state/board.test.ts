@@ -24,6 +24,7 @@ import {
   filterCommitsByPaths,
   filterCommitsForFeature,
   findDraftSession,
+  formatDurationMs,
   getLayerStyle,
   getSampleStatusStyle,
   initialBoardNav,
@@ -814,5 +815,25 @@ describe("defensive M3 payload parsing, construction pulse, and zoom direction",
     expect(deriveBoardZoomDirection(l1a, l0)).toBe("out");
     expect(deriveBoardZoomDirection(l1a, l1b)).toBe("lateral");
     expect(deriveBoardZoomDirection(l1a, l1a)).toBe("none");
+  });
+});
+
+describe("formatDurationMs", () => {
+  test("formats sub-millisecond, millisecond, second, minute, and invalid durations cleanly without float noise", () => {
+    expect(formatDurationMs(6.936999999999999)).toBe("6.9 ms");
+    expect(formatDurationMs(0)).toBe("0 ms");
+    expect(formatDurationMs(0.03)).toBe("< 0.1 ms");
+    expect(formatDurationMs(0.42)).toBe("0.4 ms");
+    expect(formatDurationMs(10)).toBe("10 ms");
+    expect(formatDurationMs(245.67)).toBe("246 ms");
+    expect(formatDurationMs(999.6)).toBe("1 s");
+    expect(formatDurationMs(1234)).toBe("1.2 s");
+    expect(formatDurationMs(1200)).toBe("1.2 s");
+    expect(formatDurationMs(59960)).toBe("1m");
+    expect(formatDurationMs(75000)).toBe("1m 15s");
+    expect(formatDurationMs(120000)).toBe("2m");
+    expect(formatDurationMs(-1)).toBe("—");
+    expect(formatDurationMs(Number.NaN)).toBe("—");
+    expect(formatDurationMs(Number.POSITIVE_INFINITY)).toBe("—");
   });
 });

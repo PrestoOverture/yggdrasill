@@ -489,6 +489,37 @@ export function formatShortSha(sha: string | undefined): string {
   return sha.slice(0, 7);
 }
 
+/**
+ * Formats a test duration in milliseconds for display without floating-point noise
+ * (e.g. `6.936999999999999` -> `6.9 ms`, `1234` -> `1.2 s`, `75000` -> `1m 15s`).
+ */
+export function formatDurationMs(durationMs: number): string {
+  if (!Number.isFinite(durationMs) || durationMs < 0) return "—";
+  if (durationMs === 0) return "0 ms";
+  if (durationMs < 0.1) return "< 0.1 ms";
+
+  if (durationMs < 100) {
+    const rounded = Math.round(durationMs * 10) / 10;
+    return `${rounded} ms`;
+  }
+
+  if (durationMs < 1000) {
+    const rounded = Math.round(durationMs);
+    if (rounded < 1000) return `${rounded} ms`;
+  }
+
+  const seconds = durationMs / 1000;
+  if (seconds < 60) {
+    const rounded = Math.round(seconds * 10) / 10;
+    if (rounded < 60) return `${rounded} s`;
+  }
+
+  const totalSeconds = Math.round(seconds);
+  const minutes = Math.floor(totalSeconds / 60);
+  const remSeconds = totalSeconds % 60;
+  return remSeconds === 0 ? `${minutes}m` : `${minutes}m ${remSeconds}s`;
+}
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }

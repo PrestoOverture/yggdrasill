@@ -31,6 +31,7 @@ import {
   deriveUnconfirmedFeatureIds,
   filterCommitsForFeature,
   findDraftSession,
+  formatDurationMs,
   formatShortSha,
   getLayerStyle,
   getSampleStatusStyle,
@@ -743,7 +744,7 @@ function SampleDetailPanel({
               <div className="board-dl-row">
                 <dt>Duration</dt>
                 <dd>
-                  <code>{sample.result.durationMs} ms</code>
+                  <code>{formatDurationMs(sample.result.durationMs)}</code>
                 </dd>
               </div>
             )}
