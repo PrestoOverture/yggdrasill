@@ -486,12 +486,51 @@ export function resolveAskAgentSessionId(
 
 export type LastRunSummary = NonNullable<BoardView["lastRun"]>;
 
+export type RunTestsButtonState = {
+  label: "Run tests" | "Running tests…";
+  disabled: boolean;
+  running: boolean;
+};
+
+export function deriveRunTestsButtonState(
+  board: Pick<BoardView, "runningRun"> | null | undefined,
+  actionBusy: string | null,
+): RunTestsButtonState {
+  const running = Boolean(board?.runningRun) || actionBusy === "test-run";
+  return {
+    label: running ? "Running tests…" : "Run tests",
+    disabled: running || actionBusy !== null,
+    running,
+  };
+}
+
 export function formatLastRunFailure(
-  lastRun: Pick<LastRunSummary, "exitCode" | "resultCount"> | null | undefined,
+  lastRun: Pick<LastRunSummary, "exitCode" | "resultCount" | "timedOut" | "timeoutSec" | "error"> | null | undefined,
 ): string | null {
-  if (!lastRun || lastRun.exitCode === 0) return null;
+  if (!lastRun) return null;
   const countLabel = lastRun.resultCount === 1 ? "1 result" : `${lastRun.resultCount} results`;
-  return `Last run failed (exit ${lastRun.exitCode}, ${countLabel}) — check the test command or install dependencies`;
+  if (lastRun.timedOut) {
+    const base = typeof lastRun.timeoutSec === "number"
+      ? `Last run timed out after ${lastRun.timeoutSec} s`
+      : "Last run timed out";
+    return lastRun.resultCount > 0 ? `${base} (${countLabel} recorded)` : base;
+  }
+  if (lastRun.exitCode !== null && lastRun.exitCode !== 0) {
+    return `Last run failed (exit ${lastRun.exitCode}, ${countLabel}) — check the test command or install dependencies`;
+  }
+  if (lastRun.error) {
+    return `Last run failed (${lastRun.error})`;
+  }
+  if (lastRun.exitCode === null) {
+    return `Last run did not finish (${countLabel}) — check the test command or install dependencies`;
+  }
+  return null;
+}
+
+export function parseBoardTestRunResponse(raw: unknown): { runId: string } | null {
+  if (!isRecord(raw)) return null;
+  if (typeof raw.runId !== "string" || raw.runId.trim().length === 0) return null;
+  return { runId: raw.runId };
 }
 
 export function formatShortSha(sha: string | undefined): string {

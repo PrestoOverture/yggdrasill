@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
-  boardRunSchema, boardViewSchema, eventEnvelopeSchema, projectSchema, serverMessageSchema, sessionInfoSchema,
+  boardTestRunResponseSchema, boardViewSchema, eventEnvelopeSchema, projectSchema, serverMessageSchema, sessionInfoSchema,
   type AgentEvent, type Board, type EventEnvelope, type ServerMessage,
 } from "@ygg/protocol";
 import { gitLine } from "../src/board/git.js";
@@ -70,7 +70,10 @@ test("${testName}", () => expect(2 + 2).toBe(4));\n`);
         body: body === undefined ? undefined : JSON.stringify(body), signal: AbortSignal.timeout(3000),
       });
       expect(response.status).toBe(status);
-      if (status !== 202 && status !== 204) return response.json();
+      if (status !== 204) {
+        const text = await response.text();
+        return text ? JSON.parse(text) : undefined;
+      }
     }
 
     function connect(afterSeq?: number) {
@@ -168,18 +171,15 @@ test("${testName}", () => expect(2 + 2).toBe(4));\n`);
     const boardPath = `/projects/${project.id}/board`;
     const before = boardViewSchema.parse(await request("GET", boardPath, 200));
     expect(before).toMatchObject({ head, sinceLastSeen: null, features: [{ id: "probe", status: "untested" }] });
-    const run = boardRunSchema.parse(await request("POST", `${boardPath}/test-run`, 200));
-    expect(run).toMatchObject({
-      commit: head, dirty: false, exitCode: 0,
-      results: [{ file: testFile, name: testName, status: "passed" }],
-    });
+    const { runId } = boardTestRunResponseSchema.parse(await request("POST", `${boardPath}/test-run`, 202));
     expect(await reconnected.next()).toEqual({ type: "board", projectId: project.id, rev: before.boardRev });
     const eventSeq = missed[missed.length - 1].seq;
     await request("POST", `${boardPath}/seen`, 204, { eventSeq, commit: head });
     expect(await reconnected.next()).toEqual({ type: "board", projectId: project.id, rev: before.boardRev });
     const seen = boardViewSchema.parse(await request("GET", boardPath, 200));
     expect(seen).toMatchObject({
-      lastRun: { id: run.id, commit: head }, sinceLastSeen: { commits: [], changedFeatureIds: [] },
+      lastRun: { id: runId, commit: head, exitCode: 0, resultCount: 1 },
+      sinceLastSeen: { commits: [], changedFeatureIds: [] },
       features: [{ id: "probe", status: "passed_unfalsified" }],
     });
 

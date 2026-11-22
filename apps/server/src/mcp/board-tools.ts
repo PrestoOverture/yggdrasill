@@ -1,7 +1,10 @@
 import { readFile } from "node:fs/promises";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
-import { behaviourSchema, layerSchema, sampleSchema, testIdentitySchema, type Board, type Feature } from "@ygg/protocol";
+import {
+  behaviourSchema, layerSchema, sampleSchema, testIdentitySchema, testTimeoutSecSchema,
+  type Board, type Feature,
+} from "@ygg/protocol";
 import { z } from "zod";
 import { bodyHash } from "../board/body-hash.js";
 import { boardDir, boardPath, isMissing, validatePathspec } from "../board/files.js";
@@ -27,6 +30,7 @@ const testCwd = z.string()
   .min(1, "Test working directory must not be empty")
   .refine(value => value.trim().length > 0 && !/[\r\n\0]/.test(value), "Invalid test working directory")
   .optional();
+const testTimeoutSec = testTimeoutSecSchema.optional();
 
 const upsertFeatureFields = {
   featureId: id,
@@ -41,7 +45,7 @@ const bindSampleFields = {
   sampleId: id,
   test: testIdentitySchema.extend({ file: id, name: id }).strict(),
 };
-const setTestCommandFields = { testCommand, testCwd, junitPath };
+const setTestCommandFields = { testCommand, testCwd, junitPath, testTimeoutSec };
 
 const boardChangeSchema = z.discriminatedUnion("op", [
   z.strictObject({ op: z.literal("upsert_feature"), ...upsertFeatureFields }),
@@ -140,6 +144,8 @@ async function setTestCommand(
   else delete board.testCwd;
   if (args.junitPath !== undefined) board.junitPath = args.junitPath;
   else delete board.junitPath;
+  if (args.testTimeoutSec !== undefined) board.testTimeoutSec = args.testTimeoutSec;
+  else delete board.testTimeoutSec;
 }
 
 async function applyBoardChange(projectPath: string, draft: Board, change: BoardChange): Promise<void> {
@@ -208,7 +214,7 @@ export function registerBoardTools(
   }, args => write(args, features => { requireFeature(features.find(feature => feature.id === args.featureId)); }));
 
   server.registerTool("set_test_command", {
-    description: "Store the repository test command, optional repo-relative working directory (testCwd), and optional repo-relative JUnit report path without running it.",
+    description: "Store the repository test command, optional repo-relative working directory (testCwd), optional repo-relative JUnit report path, and optional timeout in whole seconds (testTimeoutSec, 10–3600, default 900) without running it.",
     inputSchema: z.strictObject({ expectedRev, ...setTestCommandFields }),
   }, async args => {
     try {
@@ -224,6 +230,7 @@ export function registerBoardTools(
         ...(board.testCommand !== undefined && { testCommand: board.testCommand }),
         ...(board.testCwd !== undefined && { testCwd: board.testCwd }),
         ...(board.junitPath !== undefined && { junitPath: board.junitPath }),
+        ...(board.testTimeoutSec !== undefined && { testTimeoutSec: board.testTimeoutSec }),
       });
     } catch (error) {
       return toolResult({ error: error instanceof BoardError ? error.message : "Could not write board" });
@@ -253,6 +260,8 @@ export function registerBoardTools(
         else delete board.testCwd;
         if (draft.junitPath !== undefined) board.junitPath = draft.junitPath;
         else delete board.junitPath;
+        if (draft.testTimeoutSec !== undefined) board.testTimeoutSec = draft.testTimeoutSec;
+        else delete board.testTimeoutSec;
       }, onBoardWrite);
       if (conflict) {
         return toolResult({ error: "Revision mismatch", rev: board.rev, features: board.features });
@@ -271,6 +280,7 @@ export function registerBoardTools(
           testCommand: board.testCommand,
           ...(board.testCwd !== undefined && { testCwd: board.testCwd }),
           ...(board.junitPath !== undefined && { junitPath: board.junitPath }),
+          ...(board.testTimeoutSec !== undefined && { testTimeoutSec: board.testTimeoutSec }),
         }),
       });
     } catch (error) {

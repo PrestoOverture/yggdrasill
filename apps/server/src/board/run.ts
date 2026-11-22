@@ -2,15 +2,36 @@ import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { mkdir, mkdtemp, readFile, rm, stat } from "node:fs/promises";
 import { dirname, join, relative } from "node:path";
-import type { Board, BoardRun } from "@ygg/protocol";
+import {
+  DEFAULT_TEST_TIMEOUT_SEC, testTimeoutSecSchema, type Board, type BoardRun, type RunningBoardRun,
+} from "@ygg/protocol";
 import { boardDir, boardPath, isMissing } from "./files.js";
 import { BoardError, git, gitLine, repositoryEnv, type Repository } from "./git.js";
 import { parseJUnit } from "./junit.js";
 import { boardStatePath, updateBoardState } from "./state.js";
 
-const running = new Set<string>();
+export class BoardRunConflictError extends BoardError {
+  constructor(readonly runId: string) {
+    super(409, "Board tests are already running");
+  }
+}
 
-function runCommand(command: string, cwd: string, junitPath: string, timeoutMs: number): Promise<number> {
+type ActiveRun = RunningBoardRun & { promise: Promise<BoardRun> };
+
+const activeRuns = new Map<string, ActiveRun>();
+
+export function getRunningBoardRun(repo: Pick<Repository, "commonDir">): RunningBoardRun | undefined {
+  const active = activeRuns.get(repo.commonDir);
+  return active ? { id: active.id, startedAt: active.startedAt } : undefined;
+}
+
+type CommandOutcome = {
+  exitCode: number | null;
+  timedOut: boolean;
+  error?: string;
+};
+
+function runCommand(command: string, cwd: string, junitPath: string, timeoutMs: number): Promise<CommandOutcome> {
   return new Promise((resolve, reject) => {
     const grouped = process.platform !== "win32";
     const child = spawn(command, {
@@ -18,6 +39,13 @@ function runCommand(command: string, cwd: string, junitPath: string, timeoutMs: 
       env: { ...repositoryEnv(), YGG_JUNIT_PATH: junitPath },
     });
     let timedOut = false;
+    let settled = false;
+    const finish = (outcome: CommandOutcome) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve(outcome);
+    };
     const timer = setTimeout(() => {
       timedOut = true;
       try {
@@ -25,18 +53,24 @@ function runCommand(command: string, cwd: string, junitPath: string, timeoutMs: 
         if (grouped && child.pid) process.kill(-child.pid, "SIGKILL");
         else child.kill("SIGKILL");
       } catch (error) {
-        if ((error as NodeJS.ErrnoException).code !== "ESRCH") reject(error);
+        if ((error as NodeJS.ErrnoException).code !== "ESRCH") {
+          settled = true;
+          clearTimeout(timer);
+          reject(error);
+        }
       }
     }, timeoutMs);
     child.once("error", error => {
-      clearTimeout(timer);
-      reject(error);
+      finish({ exitCode: null, timedOut, error: error.message });
     });
     child.once("exit", code => {
-      clearTimeout(timer);
-      if (timedOut) reject(new BoardError(504, "Board test command timed out"));
-      else if (code === null) reject(new BoardError(422, "Board test command was interrupted"));
-      else resolve(code);
+      if (timedOut) {
+        finish({ exitCode: null, timedOut: true });
+      } else if (code === null) {
+        finish({ exitCode: null, timedOut: false, error: "Board test command was interrupted" });
+      } else {
+        finish({ exitCode: code, timedOut: false });
+      }
     });
   });
 }
@@ -51,57 +85,132 @@ async function reportStamp(path: string): Promise<string | undefined> {
   }
 }
 
-export async function runBoardTests(repo: Repository, board: Board, timeoutMs = 120_000): Promise<BoardRun> {
-  const { root, commonDir } = repo;
-  if (!board.testCommand?.trim()) throw new BoardError(400, "Board has no test command");
-  if (running.has(commonDir)) throw new BoardError(409, "Board tests are already running");
-  running.add(commonDir);
-  let temporaryDir: string | undefined;
+function resolveBoardTestTimeout(
+  board: Pick<Board, "testTimeoutSec">,
+  overrideTimeoutMs?: number,
+): { timeoutMs: number; timeoutSec: number } {
+  if (overrideTimeoutMs !== undefined) {
+    return { timeoutMs: overrideTimeoutMs, timeoutSec: overrideTimeoutMs / 1000 };
+  }
+  const timeoutSec = board.testTimeoutSec ?? DEFAULT_TEST_TIMEOUT_SEC;
+  return { timeoutMs: timeoutSec * 1000, timeoutSec };
+}
+
+async function readFreshJUnit(
+  repo: Repository,
+  board: Board,
+  report: string,
+  before: string | undefined,
+  sampleFiles: readonly string[],
+): Promise<{ results: BoardRun["results"]; parseError?: string }> {
   try {
-    const cwd = board.testCwd !== undefined ? await boardDir(root, board.testCwd) : root;
-    const statePath = await boardStatePath(repo);
-    let report: string;
-    if (board.junitPath !== undefined) {
-      report = await boardPath(root, board.junitPath);
-    } else {
-      const directory = dirname(statePath);
-      await mkdir(directory, { recursive: true, mode: 0o700 });
-      temporaryDir = await mkdtemp(join(directory, "junit-"));
-      report = join(temporaryDir, "report.xml");
-    }
-    const before = await reportStamp(report);
-    const [commit, status] = await Promise.all([
-      gitLine(root, "rev-parse", "--verify", "HEAD"),
-      git(root, "status", "--porcelain=v1", "-z", "--untracked-files=normal"),
-    ]);
-    const startedAt = new Date().toISOString();
-    const exitCode = await runCommand(board.testCommand, cwd, report, timeoutMs);
-    const dirty = status.length > 0 || commit !== await gitLine(root, "rev-parse", "--verify", "HEAD");
     const safeReport = board.junitPath === undefined
-      ? await boardPath(commonDir, relative(commonDir, report))
-      : await boardPath(root, board.junitPath);
+      ? await boardPath(repo.commonDir, relative(repo.commonDir, report))
+      : await boardPath(repo.root, board.junitPath);
     const after = await reportStamp(safeReport);
     if (after === undefined || after === before) {
-      throw new BoardError(422, "Board test command did not write a new JUnit report");
+      return { results: [], parseError: "Board test command did not write a new JUnit report" };
     }
-
-    const sampleFiles = board.features.flatMap(feature =>
-      feature.samples.flatMap(sample => sample.test ? [sample.test.file] : []),
-    );
-    let results: BoardRun["results"];
-    try {
-      results = parseJUnit(await readFile(safeReport, "utf8"), root, {
+    const xml = await readFile(safeReport, "utf8");
+    return {
+      results: parseJUnit(xml, repo.root, {
         testCwd: board.testCwd,
         sampleFiles,
-      });
-    } catch {
-      throw new BoardError(422, "Invalid JUnit report");
+      }),
+    };
+  } catch (error) {
+    if (error instanceof BoardError) {
+      return { results: [], parseError: error.message };
     }
-    const run = { id: randomUUID(), commit, dirty, startedAt, exitCode, results };
-    updateBoardState(statePath, state => state.runs.push(run));
-    return run;
-  } finally {
-    running.delete(commonDir);
-    if (temporaryDir) await rm(temporaryDir, { recursive: true, force: true });
+    return { results: [], parseError: "Invalid JUnit report" };
   }
+}
+
+export type StartBoardTestRunOptions = {
+  timeoutMs?: number;
+  onFinish?: (run?: BoardRun) => void | Promise<void>;
+};
+
+export async function startBoardTestRun(
+  repo: Repository,
+  board: Board,
+  options: StartBoardTestRunOptions = {},
+): Promise<{ runId: string; startedAt: string; done: Promise<BoardRun> }> {
+  const { root, commonDir } = repo;
+  const testCommand = board.testCommand?.trim();
+  if (!testCommand) throw new BoardError(400, "Board has no test command");
+  if (board.testTimeoutSec !== undefined && !testTimeoutSecSchema.safeParse(board.testTimeoutSec).success) {
+    throw new BoardError(400, "Board testTimeoutSec must be an integer between 10 and 3600");
+  }
+  const existingBefore = activeRuns.get(commonDir);
+  if (existingBefore) throw new BoardRunConflictError(existingBefore.id);
+
+  const cwd = board.testCwd !== undefined ? await boardDir(root, board.testCwd) : root;
+  const configuredReport = board.junitPath !== undefined ? await boardPath(root, board.junitPath) : undefined;
+  const statePath = await boardStatePath(repo);
+
+  const existing = activeRuns.get(commonDir);
+  if (existing) throw new BoardRunConflictError(existing.id);
+
+  const id = randomUUID();
+  const startedAt = new Date().toISOString();
+  const { timeoutMs, timeoutSec } = resolveBoardTestTimeout(board, options.timeoutMs);
+  const sampleFiles = board.features.flatMap(feature =>
+    feature.samples.flatMap(sample => sample.test ? [sample.test.file] : []),
+  );
+
+  const done = Promise.resolve().then(async (): Promise<BoardRun> => {
+    let temporaryDir: string | undefined;
+    let recordedRun: BoardRun | undefined;
+    try {
+      let report: string;
+      if (configuredReport !== undefined) {
+        report = configuredReport;
+      } else {
+        const directory = dirname(statePath);
+        await mkdir(directory, { recursive: true, mode: 0o700 });
+        temporaryDir = await mkdtemp(join(directory, "junit-"));
+        report = join(temporaryDir, "report.xml");
+      }
+      const before = await reportStamp(report);
+      const [commit, status] = await Promise.all([
+        gitLine(root, "rev-parse", "--verify", "HEAD"),
+        git(root, "status", "--porcelain=v1", "-z", "--untracked-files=normal"),
+      ]);
+      const outcome = await runCommand(testCommand, cwd, report, timeoutMs);
+      const headAfter = await gitLine(root, "rev-parse", "--verify", "HEAD").catch(() => commit);
+      const dirty = status.length > 0 || commit !== headAfter;
+      const { results, parseError } = await readFreshJUnit(repo, board, report, before, sampleFiles);
+      const error = outcome.timedOut ? undefined : outcome.error ?? parseError;
+      const run: BoardRun = {
+        id,
+        commit,
+        dirty,
+        startedAt,
+        exitCode: outcome.exitCode,
+        ...(outcome.timedOut ? { timedOut: true, timeoutSec } : {}),
+        ...(error ? { error } : {}),
+        results,
+      };
+      updateBoardState(statePath, state => state.runs.push(run));
+      recordedRun = run;
+      return run;
+    } finally {
+      if (activeRuns.get(commonDir)?.id === id) activeRuns.delete(commonDir);
+      if (temporaryDir) await rm(temporaryDir, { recursive: true, force: true }).catch(() => {});
+      try {
+        await options.onFinish?.(recordedRun);
+      } catch {
+        // Ignore post-run notification failures.
+      }
+    }
+  });
+
+  activeRuns.set(commonDir, { id, startedAt, promise: done });
+  return { runId: id, startedAt, done };
+}
+
+export async function runBoardTests(repo: Repository, board: Board, timeoutMs?: number): Promise<BoardRun> {
+  const { done } = await startBoardTestRun(repo, board, { timeoutMs });
+  return done;
 }

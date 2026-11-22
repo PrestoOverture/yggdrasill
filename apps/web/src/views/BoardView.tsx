@@ -27,6 +27,7 @@ import {
   deriveBoardSelection,
   deriveBoardZoomDirection,
   deriveDragDropExpansionSlots,
+  deriveRunTestsButtonState,
   deriveSampleCounts,
   deriveUnconfirmedFeatureIds,
   filterCommitsForFeature,
@@ -1097,18 +1098,24 @@ export function BoardView({
   }
 
   async function handleRunTests() {
-    if (!projectId || actionBusy) return;
+    if (!projectId || actionBusy || board?.runningRun) return;
     setActionBusy("test-run");
     setActionError(null);
     setConflictNotice(null);
     try {
-      const updated = await api.runBoardTests(projectId);
-      if (updated) {
-        setLoadState({ kind: "ready", board: updated });
-        dispatchNav({ type: "reconcile", board: updated });
-      } else {
-        await fetchBoard(projectId, false);
-      }
+      const started = await api.runBoardTests(projectId);
+      if (projectIdRef.current !== projectId) return;
+      setLoadState(prev => {
+        if (prev.kind !== "ready" || prev.board.runningRun) return prev;
+        return {
+          kind: "ready",
+          board: {
+            ...prev.board,
+            runningRun: { id: started.runId, startedAt: new Date().toISOString() },
+          },
+        };
+      });
+      await fetchBoard(projectId, false);
     } catch (error) {
       setActionError(error instanceof Error ? error.message : "Failed to run tests");
     } finally {
@@ -1258,6 +1265,7 @@ export function BoardView({
   const sinceLastSeenCommits = board.sinceLastSeen?.commits ?? [];
   const unlinkedFiles = board.unlinked.files;
   const mutationBusy = actionBusy !== null;
+  const runTestsButton = deriveRunTestsButtonState(board, actionBusy);
   const lastRunFailure = formatLastRunFailure(board.lastRun);
 
   return (
@@ -1327,19 +1335,39 @@ export function BoardView({
               <span className="board-meta-item" title={`HEAD ${board.head}`}>
                 HEAD <code>{formatShortSha(board.head)}</code>
               </span>
+              {board.runningRun && (
+                <span
+                  className="board-meta-item"
+                  title={`Run ${board.runningRun.id} started at ${board.runningRun.startedAt}`}
+                >
+                  Running tests…
+                </span>
+              )}
               {board.lastRun ? (
                 <span
                   className="board-meta-item"
-                  title={`Run ${board.lastRun.id} at ${board.lastRun.startedAt} (${board.lastRun.commit}) · exit ${board.lastRun.exitCode} · ${board.lastRun.resultCount} ${board.lastRun.resultCount === 1 ? "result" : "results"}`}
+                  title={`Run ${board.lastRun.id} at ${board.lastRun.startedAt} (${board.lastRun.commit}) · ${
+                    board.lastRun.timedOut
+                      ? `timed out${typeof board.lastRun.timeoutSec === "number" ? ` after ${board.lastRun.timeoutSec} s` : ""}`
+                      : board.lastRun.exitCode === null
+                        ? "interrupted"
+                        : `exit ${board.lastRun.exitCode}`
+                  } · ${board.lastRun.resultCount} ${board.lastRun.resultCount === 1 ? "result" : "results"}`}
                 >
                   Last run <code>{formatShortSha(board.lastRun.commit)}</code> ·{" "}
                   {formatTimestamp(board.lastRun.startedAt)} · {board.lastRun.resultCount}{" "}
                   {board.lastRun.resultCount === 1 ? "result" : "results"}
-                  {board.lastRun.exitCode !== 0 ? ` (exit ${board.lastRun.exitCode})` : ""}
+                  {board.lastRun.timedOut
+                    ? " (timed out)"
+                    : board.lastRun.exitCode === null
+                      ? " (interrupted)"
+                      : board.lastRun.exitCode !== 0
+                        ? ` (exit ${board.lastRun.exitCode})`
+                        : ""}
                 </span>
-              ) : (
+              ) : !board.runningRun ? (
                 <span className="board-meta-item">No test run yet</span>
-              )}
+              ) : null}
             </div>
 
             <div className="board-header-actions">
@@ -1358,10 +1386,10 @@ export function BoardView({
               <button
                 type="button"
                 className="btn btn-primary"
-                disabled={mutationBusy}
+                disabled={runTestsButton.disabled}
                 onClick={() => void handleRunTests()}
               >
-                {actionBusy === "test-run" ? "Running tests…" : "Run tests"}
+                {runTestsButton.label}
               </button>
               <button
                 type="button"

@@ -21,6 +21,7 @@ export const sessionEventsQuerySchema = z.object({ after: eventCursorSchema.opti
 export const markBoardSeenRequestSchema = boardStateSchema.shape.lastSeen.unwrap().omit({ ts: true });
 export const draftBoardRequestSchema = z.object({ profileId: z.string().min(1) });
 export const boardVerdictRequestSchema = z.object({ expectedRev: z.int().nonnegative() });
+export const boardTestRunResponseSchema = z.object({ runId: z.string().min(1) });
 export const moveBoardFeatureRequestSchema = boardVerdictRequestSchema.extend({
   slot: featureSchema.shape.slot.extend({ row: z.int().nonnegative(), col: z.int().nonnegative() }),
 });
@@ -79,6 +80,7 @@ export type PromptRequest = z.infer<typeof promptRequestSchema>;
 export type ResolveApprovalRequest = z.infer<typeof resolveApprovalRequestSchema>;
 export type SessionEventsQuery = z.infer<typeof sessionEventsQuerySchema>;
 export type MarkBoardSeenRequest = z.infer<typeof markBoardSeenRequestSchema>;
+export type BoardTestRunResponse = z.infer<typeof boardTestRunResponseSchema>;
 export type CreateProfileRequest = z.infer<typeof createProfileRequestSchema>;
 export type UpdateProfileRequest = z.infer<typeof updateProfileRequestSchema>;
 export type PublicProfile = z.infer<typeof publicProfileSchema>;

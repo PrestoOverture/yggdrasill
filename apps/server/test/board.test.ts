@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from "node
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import {
-  boardRunSchema, boardStateSchema, boardViewSchema, type Board, type Sample,
+  boardStateSchema, boardTestRunResponseSchema, boardViewSchema, type Board, type Sample,
 } from "@ygg/protocol";
 import { bodyHash } from "../src/board/body-hash.js";
 import { loadBoard } from "../src/board/files.js";
@@ -100,10 +100,24 @@ function boardApi(store: ReturnType<typeof openStore>, root: string) {
       expect(response.status).toBe(200);
       return boardViewSchema.parse(await response.json());
     },
-    async run() {
+    async startRun() {
       const response = await request("/test-run", { method: "POST" });
-      expect(response.status).toBe(200);
-      return boardRunSchema.parse(await response.json());
+      expect(response.status).toBe(202);
+      return boardTestRunResponseSchema.parse(await response.json());
+    },
+    async run() {
+      const { runId } = await this.startRun();
+      const deadline = performance.now() + 10_000;
+      for (;;) {
+        const view = await this.get();
+        if (!view.runningRun && view.lastRun?.id === runId) {
+          const state = readBoardState(await boardStatePath(await openRepository(root)));
+          const recorded = state.runs.find(item => item.id === runId);
+          if (recorded) return recorded;
+        }
+        if (performance.now() >= deadline) throw new Error(`Timed out waiting for board run ${runId}`);
+        await Bun.sleep(15);
+      }
     },
     seen(eventSeq: number, commit: string) {
       return request("/seen", { method: "POST", body: JSON.stringify({ eventSeq, commit }) });
@@ -314,7 +328,7 @@ test("linked Git worktrees read and update the main worktree's state.json", asyn
   });
 });
 
-test("board test runs time out and refuse to ingest a prior report", async () => {
+test("board test runs record timeouts with exitCode null and timedOut, refuse prior reports, and record missing JUnit errors", async () => {
   await withRepository(async ({ root, board }) => {
     await write(root, "report.xml", '<testsuite><testcase file="tests/probe.test.ts" name="old"/></testsuite>');
     await write(root, ".yggdrasill/board.json", JSON.stringify({
@@ -323,10 +337,16 @@ test("board test runs time out and refuse to ingest a prior report", async () =>
     await commit(root, "Add an old report");
     const repo = await openRepository(root);
     const config = await loadBoard(root);
-    await expect(runBoardTests(repo, config, 100)).rejects.toMatchObject({ status: 504 });
-    await expect(runBoardTests(repo, { ...config, testCommand: "true" }))
-      .rejects.toMatchObject({ status: 422 });
-    expect(readBoardState(await boardStatePath(repo))).toEqual({ runs: [] });
+    const timedOut = await runBoardTests(repo, config, 100);
+    expect(timedOut).toMatchObject({ exitCode: null, timedOut: true, results: [] });
+
+    const missingReport = await runBoardTests(repo, { ...config, testCommand: "true" });
+    expect(missingReport).toMatchObject({
+      exitCode: 0,
+      results: [],
+      error: expect.stringContaining("JUnit"),
+    });
+    expect(readBoardState(await boardStatePath(repo)).runs).toEqual([timedOut, missingReport]);
   });
 });
 
@@ -496,5 +516,12 @@ test("board rejects invalid testCwd values (traversal, nonexistent, file, absolu
     const repo = await openRepository(root);
     await expect(runBoardTests(repo, { ...board, testCwd: "../x" })).rejects.toMatchObject({ status: 400 });
     await expect(runBoardTests(repo, { ...board, testCwd: "nonexistent" })).rejects.toMatchObject({ status: 400 });
+
+    for (const invalidTimeout of [9, 3601, 10.5]) {
+      await write(root, ".yggdrasill/board.json", JSON.stringify({ ...board, testTimeoutSec: invalidTimeout }));
+      expect((await api.request()).status).toBe(400);
+      expect((await api.request("/test-run", { method: "POST" })).status).toBe(400);
+      await expect(runBoardTests(repo, { ...board, testTimeoutSec: invalidTimeout })).rejects.toMatchObject({ status: 400 });
+    }
   });
 });
