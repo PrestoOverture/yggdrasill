@@ -9,6 +9,7 @@ import { openStore, type Store } from "./store/index.js";
 import { createWebSocketHub } from "./ws/hub.js";
 
 const webRoot = fileURLToPath(new URL("../../web/dist", import.meta.url));
+const boardTestRun = new URLPattern({ pathname: "/api/projects/:id/board/test-run" });
 
 export function startServer(options: { store: Store; port: number; dev?: boolean }) {
   const token = randomBytes(32).toString("hex");
@@ -20,6 +21,10 @@ export function startServer(options: { store: Store; port: number; dev?: boolean
     port: options.port,
     development: false,
     fetch(request): Response | Promise<Response> | undefined {
+      if (request.method === "POST" && boardTestRun.test(request.url)) {
+        // The board runner enforces its own command timeout.
+        server.timeout(request, 0);
+      }
       return handle(request, {
         origin: server.url.origin,
         upgrade: wsRequest => server.upgrade(wsRequest),

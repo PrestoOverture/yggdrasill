@@ -174,6 +174,8 @@ type BoardState = { runs: { id: string; commit: string; dirty: boolean; startedA
 
 Test identity = `file` (repo-relative) + full `name` (suite path joined with ` > `). Parse JUnit XML (`testsuite`/`testcase`, `classname`/`file` attributes, nested suites). `bun test --reporter=junit --reporter-outfile=<path>` is the reference producer.
 
+The test command runs in the project root with a 120-second timeout. It receives the output path in `YGG_JUNIT_PATH`. A configured `junitPath` is relative to the project root. The default is a temporary report under the Git common directory. A completed command with a fresh JUnit report records its exit code and results, including when tests fail. A run records the commit and worktree dirtiness at launch and is also dirty if HEAD changes during the command.
+
 `bodyHash`: sha256 (first 12 hex) of the test's source block, located by its last name segment in `file` (JS/TS: the `test(`/`it(` call's balanced parentheses). Unlocatable → no hash.
 
 Sample status (no solid green in the MVP):
@@ -185,6 +187,8 @@ Sample status (no solid green in the MVP):
 | `stale` (yellow) | latest run is older than HEAD and `git diff <runCommit>..HEAD` touches the test file or any feature path, or bodyHash changed, or run was dirty |
 | `untested` (orange) | no `test`, or test not found in the latest run |
 
+Missing bindings or results are untested. A matching failure on HEAD takes precedence over staleness. The current body hash is compared with the test source at the run's commit and with the binding's hash if supplied. Results that meet none of the other rules are untested, including a clean skipped test on HEAD or a clean older run with no relevant changes.
+
 Feature status = worst sample status (red > yellow > orange > dashed green); no samples → `untested`.
 
 View model `GET /board`:
@@ -195,7 +199,7 @@ type BoardView = { head: string; boardRev: number; features: FeatureView[]; unli
 type FeatureView = Board['features'][number] & { status: SampleStatus; changedSinceSeen: boolean; active: boolean;
                    samples: (Sample & { status: SampleStatus; result?: TestResult; runCommit?: string })[] };
 ```
-`unlinked.files` = files changed since `lastSeen.commit` that match no feature's `paths`. `active` (M3) = a running session or worktree touched the feature's paths.
+`unlinked.files` = files changed since `lastSeen.commit` that match no feature's `paths`. `unlinked.commits` contains commits with at least one such file. Merge file lists are relative to the first parent. `active` (M3) = a running session or worktree touched the feature's paths.
 
 ## Orchestration (M2)
 

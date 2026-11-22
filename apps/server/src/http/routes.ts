@@ -1,4 +1,5 @@
 import type { Store } from "../store/index.js";
+import { handleBoard } from "./board.js";
 import { postProject } from "./projects.js";
 
 type RouteHandler = (request: Request, params: Record<string, string | undefined>) =>
@@ -15,6 +16,21 @@ export function createRoutes(store: Store) {
       method: "POST",
       pattern: new URLPattern({ pathname: "/api/projects" }),
       handle: request => postProject(request, store),
+    },
+    {
+      method: "GET",
+      pattern: new URLPattern({ pathname: "/api/projects/:id/board" }),
+      handle: (request, { id }) => handleBoard(request, store, id, "view"),
+    },
+    {
+      method: "POST",
+      pattern: new URLPattern({ pathname: "/api/projects/:id/board/test-run" }),
+      handle: (request, { id }) => handleBoard(request, store, id, "run"),
+    },
+    {
+      method: "POST",
+      pattern: new URLPattern({ pathname: "/api/projects/:id/board/seen" }),
+      handle: (request, { id }) => handleBoard(request, store, id, "seen"),
     },
   ];
 
