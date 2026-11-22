@@ -1,10 +1,11 @@
 import type { Store } from "../store/index.js";
+import { agentRoutes, type AgentServices } from "./agent-routes.js";
 import { postProject } from "./projects.js";
 
 type RouteHandler = (request: Request, params: Record<string, string | undefined>) =>
   Response | Promise<Response>;
 
-export function createRoutes(store: Store) {
+export function createRoutes(store: Store, services?: AgentServices) {
   const routes: { method: string; pattern: URLPattern; handle: RouteHandler }[] = [
     {
       method: "GET",
@@ -16,6 +17,7 @@ export function createRoutes(store: Store) {
       pattern: new URLPattern({ pathname: "/api/projects" }),
       handle: request => postProject(request, store),
     },
+    ...(services ? agentRoutes(store, services) : []),
   ];
 
   return function route(request: Request): Response | Promise<Response> {

@@ -63,6 +63,10 @@ export function createWebSocketHub(store: Store) {
       return envelope;
     },
 
+    publishEvent(envelope: EventEnvelope): void {
+      broadcast({ type: "event", envelope });
+    },
+
     publishSession(session: SessionInfo): void {
       broadcast({ type: "session", session });
     },

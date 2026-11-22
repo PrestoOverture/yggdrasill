@@ -1,0 +1,173 @@
+import { randomUUID } from "node:crypto";
+import {
+  ClientApp, ndJsonStream, PROTOCOL_VERSION, type McpServer,
+} from "@agentclientprotocol/sdk";
+import type { AgentCapabilities, AgentEvent, PermissionRequest } from "@ygg/protocol";
+import type { AgentConnection } from "../connection.js";
+import { createRedactor, createUpdateMapper } from "./updates.js";
+
+type Launch = { command: string; args: string[]; cwd: string; env: Record<string, string>; secretValues: string[] };
+
+export function spawnAcp({ command, args, cwd, env, secretValues }: Launch) {
+  const child = Bun.spawn([command, ...args], {
+    cwd, env: { ...process.env, ...env }, stdin: "pipe", stdout: "pipe", stderr: "pipe",
+  });
+  const redactor = createRedactor(secretValues);
+  let eventHandler: (id: string, event: AgentEvent) => void = () => {};
+  let permissionHandler: (id: string, request: PermissionRequest) => Promise<string | null> = async () => null;
+  let sessionId = "";
+  let loading = false;
+  let stopping = false;
+  let disposed: Promise<void> | undefined;
+  const updates = createUpdateMapper(event => eventHandler(sessionId, event), redactor);
+
+  const client = new ClientApp()
+    .onNotification("session/update", ({ params }) => {
+      if (!loading && !stopping && (!sessionId || sessionId === params.sessionId)) {
+        updates.update(params.update);
+      }
+    })
+    .onRequest("session/request_permission", async ({ params }) => {
+      if (stopping || params.sessionId !== sessionId) return { outcome: { outcome: "cancelled" } };
+      const optionIds = new Map<string, string>();
+      const request: PermissionRequest = {
+        requestId: randomUUID(),
+        toolCallId: updates.toolId(params.toolCall.toolCallId),
+        title: redactor.redact(params.toolCall.title ?? "Tool call"),
+        options: params.options.map(({ optionId, name, kind }) => {
+          const publicId = redactor.redact(optionId) === optionId ? optionId : randomUUID();
+          optionIds.set(publicId, optionId);
+          return { optionId: publicId, name: redactor.redact(name), kind };
+        }),
+      };
+      const selected = await permissionHandler(params.sessionId, request);
+      const optionId = selected === null ? undefined : optionIds.get(selected);
+      return { outcome: optionId === undefined ? { outcome: "cancelled" } : { outcome: "selected", optionId } };
+    });
+
+  const connection = client.connect(ndJsonStream(new WritableStream({
+    async write(chunk) {
+      child.stdin.write(chunk);
+      await child.stdin.flush();
+    },
+  }), child.stdout));
+
+  let stderr = "";
+  let pendingStderr = "";
+  const stderrAbort = new AbortController();
+  const stderrRead = child.stderr.pipeThrough(new TextDecoderStream()).pipeTo(new WritableStream({
+    write(text) {
+      const result = redactor.chunk(pendingStderr + text);
+      pendingStderr = result.pending;
+      stderr = (stderr + result.text).slice(-4096);
+    },
+  }), { signal: stderrAbort.signal }).catch(() => {});
+
+  function stopProcess(): Promise<void> {
+    return disposed ??= (async () => {
+      if (child.exitCode === null && child.signalCode === null) child.kill();
+      const timeout = setTimeout(() => child.kill("SIGKILL"), 1000);
+      try {
+        await child.exited;
+      } finally {
+        clearTimeout(timeout);
+      }
+    })();
+  }
+
+  // Broken stdio must also terminate a process that is still alive.
+  void connection.closed.then(() => {
+    if (!stopping) return stopProcess();
+  }).catch(() => {});
+
+  const disconnected = child.exited.then(async code => {
+    if (stopping) return;
+    // Descendants can inherit stderr and keep it open after the agent exits.
+    const drainTimeout = setTimeout(() => stderrAbort.abort(), 250);
+    try {
+      await stderrRead;
+    } finally {
+      clearTimeout(drainTimeout);
+    }
+    if (stopping) return;
+    connection.close();
+    updates.finish();
+    const tail = (stderr + pendingStderr).slice(-4096).trim();
+    const detail = `Agent process exited (${child.signalCode ?? code})${tail ? `: ${tail}` : ""}`;
+    eventHandler(sessionId, { kind: "status", status: "error", detail });
+  });
+  void disconnected.catch(() => {});
+
+  async function request<T>(operation: Promise<T>): Promise<T> {
+    try {
+      return await operation;
+    } catch (error) {
+      if (connection.signal.aborted) await disconnected;
+      throw error;
+    }
+  }
+
+  const capabilities: AgentCapabilities = {
+    approvals: false, cancel: false, loadSession: false, mcpHttp: false, mcpStdio: false, usage: false,
+  };
+  const agent = connection.agent;
+  const startupOptions = () => ({
+    cancellationSignal: AbortSignal.timeout(30_000), stopWaitingOnCancel: true,
+  });
+
+  const adapter: AgentConnection<McpServer> & { initialize(): Promise<void>; redact(text: string): string } = {
+    capabilities,
+    redact: redactor.redact,
+    async initialize() {
+      const init = await request(agent.request("initialize", {
+        protocolVersion: PROTOCOL_VERSION,
+        clientCapabilities: {},
+      }, startupOptions()));
+      if (init.protocolVersion !== PROTOCOL_VERSION) throw new Error("Unsupported ACP protocol version");
+      Object.assign(capabilities, {
+        // ACP v1 has baseline permissions, cancel, and stdio MCP, with no usage negotiation.
+        approvals: true, cancel: true, mcpStdio: true,
+        loadSession: init.agentCapabilities?.loadSession === true,
+        mcpHttp: init.agentCapabilities?.mcpCapabilities?.http === true,
+      });
+    },
+    async newSession(options) {
+      const session = await request(agent.request("session/new", { ...options }, startupOptions()));
+      if (!session.sessionId || redactor.redact(session.sessionId) !== session.sessionId) {
+        throw new Error("Invalid ACP session ID");
+      }
+      sessionId = session.sessionId;
+      return { agentSessionId: sessionId };
+    },
+    async loadSession(id, cwd) {
+      // session/load replays history already present in our own event log.
+      loading = true;
+      try {
+        await request(agent.request("session/load", { sessionId: id, cwd, mcpServers: [] }, startupOptions()));
+        sessionId = id;
+      } finally {
+        loading = false;
+      }
+    },
+    async prompt(id, text) {
+      try {
+        const response = await request(agent.request("session/prompt", {
+          sessionId: id, prompt: [{ type: "text", text }],
+        }));
+        return { stopReason: response.stopReason };
+      } finally {
+        updates.finish();
+      }
+    },
+    cancel: id => agent.notify("session/cancel", { sessionId: id }),
+    onEvent(callback) { eventHandler = callback; },
+    onPermission(callback) { permissionHandler = callback; },
+    async close() {
+      stopping = true;
+      connection.close();
+      stderrAbort.abort();
+      await stopProcess();
+    },
+  };
+  return adapter;
+}

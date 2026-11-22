@@ -8,6 +8,7 @@
     "dev": "bun run src/index.ts --dev"
   },
   "dependencies": {
+    "@agentclientprotocol/sdk": "^2.9.1",
     "@ygg/protocol": "workspace:*"
   }
 }
