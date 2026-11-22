@@ -8,6 +8,8 @@
     "dev": "bun run src/index.ts --dev"
   },
   "dependencies": {
-    "@ygg/protocol": "workspace:*"
+    "@ygg/protocol": "workspace:*",
+    "saxes": "^6.0.0",
+    "typescript": "~5.9.3"
   }
 }
