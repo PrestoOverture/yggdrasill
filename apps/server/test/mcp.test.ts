@@ -7,8 +7,11 @@ import type { McpServer } from "@agentclientprotocol/sdk";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
-import { boardSchema, sessionInfoSchema, type Board } from "@ygg/protocol";
+import { boardSchema, boardViewSchema, sessionInfoSchema, type Board } from "@ygg/protocol";
+import { gitLine, openRepository } from "../src/board/git.js";
+import { boardStatePath, updateBoardState } from "../src/board/state.js";
 import { startServer } from "../src/index.js";
+import { createSnapshotWorktree } from "../src/orchestration/worktrees.js";
 import { openStore } from "../src/store/index.js";
 
 const fixture = fileURLToPath(new URL("./fixtures/fake-acp-agent.ts", import.meta.url));
@@ -50,15 +53,15 @@ async function harness() {
     });
   }
   const clients: Client[] = [];
+  const readMcpConfig = async (): Promise<McpServer[]> => JSON.parse(await readFile(received, "utf8"));
   return {
-    origin: server.url.origin, projectPath, dir, store,
+    origin: server.url.origin, project, projectPath, dir, store, api, readMcpConfig,
     readBoard: async () => boardSchema.parse(JSON.parse(await readFile(boardFile, "utf8"))),
     async startAgent(agentId: "http" | "stdio" | "none", projectId = project.id) {
       const response = await api("POST", "/sessions", { projectId, profileId: `default:${agentId}` });
       expect(response.status).toBe(201);
       const session = sessionInfoSchema.parse(await response.json());
-      const servers: McpServer[] = JSON.parse(await readFile(received, "utf8"));
-      return { id: session.id, servers };
+      return { id: session.id, servers: await readMcpConfig() };
     },
     closeSession: async (id: string) => (await api("DELETE", `/sessions/${id}`)).status,
     async connect(transport: StdioClientTransport | StreamableHTTPClientTransport) {
@@ -105,6 +108,14 @@ function initialize(url: URL, origin: string) {
   });
 }
 
+async function commitBoardFixture(root: string) {
+  await gitLine(root, "init", "--quiet", "--template=");
+  await gitLine(root, "add", "-A");
+  await gitLine(root, "-c", "user.name=MCP fixture", "-c", "user.email=mcp@example.test", "-c", "commit.gpgsign=false",
+    "commit", "--quiet", "-m", "Initial board");
+  return gitLine(root, "rev-parse", "HEAD");
+}
+
 test("MCP over HTTP lists tools, commits board changes, and returns the current feature on conflict", async () => {
   const h = await harness();
   try {
@@ -113,9 +124,11 @@ test("MCP over HTTP lists tools, commits board changes, and returns the current 
     const client = await h.connect(new StreamableHTTPClientTransport(url));
     const { tools } = await client.listTools();
     expect(tools.map(({ name }) => name).sort()).toEqual([
-      "apply_board_changes", "bind_sample", "no_semantic_change", "set_mapping", "set_test_command", "upsert_feature",
+      "apply_board_changes", "bind_sample", "get_board", "no_semantic_change", "set_mapping", "set_test_command", "upsert_feature",
     ]);
-    for (const { inputSchema } of tools) expect(inputSchema.required).toContain("expectedRev");
+    for (const { name, inputSchema } of tools) {
+      if (name !== "get_board") expect(inputSchema.required).toContain("expectedRev");
+    }
 
     const upsert = await client.callTool({ name: "upsert_feature", arguments: { ...draft, expectedRev: 7 } });
     const afterUpsert = await h.readBoard();
@@ -148,6 +161,96 @@ test("MCP over HTTP lists tools, commits board changes, and returns the current 
     expect((await initialize(url, "https://foreign.example")).status).toBe(403);
     expect(await h.closeSession(session.id)).toBe(204);
     expect((await initialize(url, h.origin)).status).toBe(401);
+  } finally {
+    await h.close();
+  }
+});
+
+test("get_board over HTTP returns the current board view and selects a feature by ID", async () => {
+  const h = await harness();
+  try {
+    const marker = join(h.dir, "should-not-run.txt");
+    const board: Board = {
+      ...structuredClone(initialBoard), testCommand: `touch ${JSON.stringify(marker)}`,
+      testCwd: "checks", junitPath: "checks/report.xml", testTimeoutSec: 60,
+    };
+    const binding = { file: "checks/board.test.ts", name: "check board" };
+    const feature = board.features[1];
+    feature.summary = "Board checks";
+    feature.paths = ["checks/**"];
+    feature.samples = [
+      { id: "bound", text: "Stored check", layer: "fact", test: binding, input: "fixture input", output: "fixture output" },
+      { id: "unbound", text: "Unbound sample", layer: "hypothesis" },
+    ];
+    await mkdir(join(h.projectPath, "checks"));
+    await writeFile(join(h.projectPath, binding.file), 'test("check board", () => {});');
+    await writeFile(join(h.projectPath, ".yggdrasill/board.json"), JSON.stringify(board));
+    const commit = await commitBoardFixture(h.projectPath);
+    updateBoardState(await boardStatePath(await openRepository(h.projectPath)), state => {
+      state.runs.push({ id: "latest", commit, dirty: false, startedAt: new Date().toISOString(), exitCode: 1,
+        results: [{ ...binding, status: "failed", message: "Raw result details" }] });
+    });
+
+    const client = await h.connect(new StreamableHTTPClientTransport(httpURL((await h.startAgent("http")).servers)));
+    const write = await client.callTool({ name: "no_semantic_change", arguments: { featureId: feature.id, expectedRev: 7 } });
+    expect(write.isError).toBe(false);
+
+    const response = await h.api("GET", `/projects/${h.project.id}/board`);
+    expect(response.status).toBe(200);
+    const view = boardViewSchema.parse(await response.json());
+    expect(view.boardRev).toBe(8);
+    expect(view.features[1].status).toBe("failed");
+    expect(view.features[1].samples.map(sample => sample.status)).toEqual(["failed", "untested"]);
+    const expected = {
+      rev: view.boardRev, testCommand: board.testCommand, testCwd: board.testCwd,
+      features: view.features.map(({ slot, active, activeBy, changedSinceSeen, samples, ...feature }) => ({
+        ...feature, samples: samples.map(({ input, output, result, runCommit, ...sample }) => sample),
+      })),
+    };
+    const all = await client.callTool({ name: "get_board", arguments: {} });
+    expect(all.isError).toBe(false);
+    expect(all.structuredContent).toEqual(expected);
+
+    const selected = await client.callTool({ name: "get_board", arguments: { featureId: feature.id } });
+    expect(selected.isError).toBe(false);
+    expect(selected.structuredContent).toEqual({ ...expected, features: [expected.features[1]] });
+
+    const unknown = await client.callTool({ name: "get_board", arguments: { featureId: feature.title } });
+    expect(unknown.isError).toBe(true);
+    expect(unknown.structuredContent).toEqual({ error: "Feature not found", status: 404 });
+    expect(await h.readBoard()).toEqual({ ...board, rev: 8 });
+    expect(await Bun.file(marker).exists()).toBe(false);
+  } finally {
+    await h.close();
+  }
+});
+
+test("a read-only snapshot session can list and call get_board over HTTP while writes are unavailable", async () => {
+  const h = await harness();
+  try {
+    await commitBoardFixture(h.projectPath);
+    const snapshot = await createSnapshotWorktree(h.projectPath, "mcp-reader");
+    const id = "snapshot-reader";
+    h.store.saveSession({ id, projectId: h.project.id, profileId: "default:http", agentId: "http",
+      title: "Snapshot reader", cwd: snapshot.path, worktreeId: snapshot.id, status: "interrupted",
+      createdAt: new Date().toISOString(), access: "ro" });
+    const resume = await h.api("POST", `/sessions/${id}/resume`);
+    expect(resume.status).toBe(200);
+    expect(sessionInfoSchema.parse(await resume.json()).access).toBe("ro");
+    const client = await h.connect(new StreamableHTTPClientTransport(httpURL(await h.readMcpConfig())));
+    const { tools } = await client.listTools();
+    expect(tools.map(tool => tool.name)).toEqual(["get_board"]);
+    expect(tools[0]?.annotations?.readOnlyHint).toBe(true);
+    const read = await client.callTool({ name: "get_board" });
+    expect(read.isError).toBe(false);
+    expect(read.structuredContent).toEqual({ rev: 7, features: initialBoard.features.map(({ slot, ...feature }) => ({
+      ...feature, status: "untested",
+    })) });
+
+    const rejected = await client.callTool({ name: "upsert_feature", arguments: { ...draft, expectedRev: 7 } });
+    expect(rejected.isError).toBe(true);
+    expect(rejected.content).toEqual([{ type: "text", text: expect.stringContaining("Tool upsert_feature not found") }]);
+    expect(await h.readBoard()).toEqual(initialBoard);
   } finally {
     await h.close();
   }

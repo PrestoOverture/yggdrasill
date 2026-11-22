@@ -7,8 +7,10 @@ import {
 } from "@ygg/protocol";
 import { z } from "zod";
 import { inspectTestBinding } from "../board/body-hash.js";
-import { boardDir, boardPath, isMissing, validatePathspec } from "../board/files.js";
-import { BoardError } from "../board/git.js";
+import { boardDir, boardPath, isMissing, loadBoard, validatePathspec } from "../board/files.js";
+import { BoardError, openRepository } from "../board/git.js";
+import { boardStatePath, readBoardState } from "../board/state.js";
+import { createBoardView } from "../board/view.js";
 import { nextFeatureSlot, updateBoard } from "../board/write.js";
 
 const id = z.string().min(1);
@@ -186,6 +188,40 @@ function toolResult(data: Record<string, unknown>): CallToolResult {
     content: [{ type: "text", text: JSON.stringify(data) }],
     structuredContent: data,
   };
+}
+
+export function registerBoardReadTool(server: McpServer, projectPath: string): void {
+  server.registerTool("get_board", {
+    description: "Read the current board revision, feature and sample IDs, and test statuses. Pass featureId to read one feature.",
+    inputSchema: z.strictObject({ featureId: z.string().optional() }),
+    annotations: { readOnlyHint: true },
+  }, async ({ featureId }) => {
+    try {
+      const repo = await openRepository(projectPath);
+      const board = await loadBoard(repo.root);
+      if (featureId !== undefined) {
+        const feature = requireFeature(board.features.find(feature => feature.id === featureId));
+        board.features = [feature];
+      }
+      const { runs } = readBoardState(await boardStatePath(repo));
+      const view = await createBoardView(repo.root, board, { runs }, new Map());
+      return toolResult({
+        rev: view.boardRev,
+        ...(board.testCommand !== undefined && { testCommand: board.testCommand }),
+        ...(board.testCwd !== undefined && { testCwd: board.testCwd }),
+        features: view.features.map(({ id, title, summary, confirmed, paths, behaviours, samples, status }) => ({
+          id, title, ...(summary !== undefined && { summary }), confirmed, paths, behaviours, status,
+          samples: samples.map(({ id, text, layer, test, status }) => ({
+            id, text, layer, ...(test !== undefined && { test }), status,
+          })),
+        })),
+      });
+    } catch (error) {
+      return error instanceof BoardError
+        ? toolResult({ error: error.message, status: error.status })
+        : toolResult({ error: "Could not read board" });
+    }
+  });
 }
 
 export function registerBoardTools(

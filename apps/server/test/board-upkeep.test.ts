@@ -399,8 +399,9 @@ test("board testTimeoutSec is honoured, records timedOut with partial JUnit, kil
   }
 }, 25_000);
 
-test("draft board prompt instructs batching with apply_board_changes and configuring the test command", async () => {
+test("draft board prompt instructs using get_board, batching changes, and configuring the test command", async () => {
   const { draftBoardPrompt } = await import("../src/board/draft-prompt.js");
+  expect(draftBoardPrompt).toMatch(/if a board already exists.*call get_board first.*feature and sample IDs and rev/i);
   expect(draftBoardPrompt).toMatch(/read this repository/i);
   expect(draftBoardPrompt).toContain("apply_board_changes");
   expect(draftBoardPrompt).toMatch(/1[–-]3/);
