@@ -1,11 +1,16 @@
 import {
   AgentApp, ndJsonStream, PROTOCOL_VERSION, type SessionUpdate,
 } from "@agentclientprotocol/sdk";
+import { writeSync } from "node:fs";
 import { writeFile } from "node:fs/promises";
 import { Readable, Writable } from "node:stream";
 
 const sessionId = "fake-acp-session";
 const agentArgs = Bun.argv.slice(2);
+if (agentArgs.includes("--fail-on-start")) {
+  writeSync(2, `boom ${process.env.FAKE_AGENT_TOKEN} ${process.env.FAKE_REGISTRY_API_KEY}\n`);
+  process.exit(1);
+}
 let loaded = false;
 let finishCancellation: (() => void) | undefined;
 const connection = new AgentApp()
@@ -26,6 +31,9 @@ const connection = new AgentApp()
     };
   })
   .onRequest("session/new", async ({ params }) => {
+    if (agentArgs.includes("--reject-session")) {
+      throw new Error(`session refused ${process.env.FAKE_AGENT_TOKEN}`);
+    }
     if (process.env.FAKE_MCP_CONFIG_FILE) {
       await writeFile(process.env.FAKE_MCP_CONFIG_FILE, JSON.stringify(params.mcpServers), { mode: 0o600 });
     }
@@ -64,10 +72,12 @@ const connection = new AgentApp()
         await message(outcome.outcome === "selected" ? `selected ${outcome.optionId}` : "approval cancelled");
         break;
       }
-      case "cancel":
+      case "cancel": {
+        const cancelled = new Promise<void>(resolve => { finishCancellation = resolve; });
         await message("Waiting to be cancelled");
-        await new Promise<void>(resolve => { finishCancellation = resolve; });
+        await cancelled;
         return { stopReason: "cancelled" };
+      }
       case "inspect": {
         const token = process.env.FAKE_AGENT_TOKEN ?? "";
         await message(token.slice(0, 5));
