@@ -1,4 +1,4 @@
-import { readFile } from "node:fs/promises";
+import { readFile, stat } from "node:fs/promises";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import {
@@ -6,7 +6,7 @@ import {
   type Board, type Feature,
 } from "@ygg/protocol";
 import { z } from "zod";
-import { bodyHash } from "../board/body-hash.js";
+import { inspectTestBinding } from "../board/body-hash.js";
 import { boardDir, boardPath, isMissing, validatePathspec } from "../board/files.js";
 import { BoardError } from "../board/git.js";
 import { nextFeatureSlot, updateBoard } from "../board/write.js";
@@ -56,6 +56,7 @@ const boardChangeSchema = z.discriminatedUnion("op", [
 
 type BoardChange = z.infer<typeof boardChangeSchema>;
 type BoardChangeError = { index: number; op: BoardChange["op"]; error: string };
+type BindingResult = { verified: boolean };
 
 class BatchBoardError extends Error {
   constructor(readonly errors: BoardChangeError[]) {
@@ -115,21 +116,36 @@ async function bindSample(
   projectPath: string,
   features: Feature[],
   args: Omit<Extract<BoardChange, { op: "bind_sample" }>, "op">,
-): Promise<Feature> {
+): Promise<BindingResult> {
   const index = features.findIndex(feature => feature.id === args.featureId);
   const feature = requireFeature(index < 0 ? undefined : features[index]);
   const sampleIndex = feature.samples.findIndex(sample => sample.id === args.sampleId);
   if (sampleIndex === -1) throw new BoardError(404, "Sample not found");
-  const path = await boardPath(projectPath, args.test.file);
-  const source = await readFile(path, "utf8").catch(error => {
-    if (!isMissing(error)) throw error;
-  });
-  const hash = source === undefined ? undefined : bodyHash(args.test.file, source, args.test.name);
+  const { file, name } = args.test;
+  let source: string;
+  try {
+    const path = await boardPath(projectPath, file);
+    if (!(await stat(path)).isFile()) throw new BoardError(400, `Test path is not a file: ${file}`);
+    source = await readFile(path, "utf8");
+  } catch (error) {
+    if (isMissing(error) || (error as NodeJS.ErrnoException | undefined)?.code === "ENOTDIR") {
+      throw new BoardError(404, `Test file does not exist: ${file}`);
+    }
+    throw error;
+  }
+  const binding = inspectTestBinding(file, source, name);
+  if ("suggestions" in binding) {
+    const suggestions = binding.suggestions.map(title => JSON.stringify(title)).join(", ");
+    throw new BoardError(400, `Test ${JSON.stringify(name)} was not found in ${file}.${
+      suggestions ? ` Closest test names: ${suggestions}` : ""
+    }`);
+  }
   const samples = [...feature.samples];
-  samples[sampleIndex] = { ...samples[sampleIndex], test: { ...args.test, ...(hash && { bodyHash: hash }) } };
-  const updated: Feature = { ...feature, samples };
-  features[index] = updated;
-  return updated;
+  samples[sampleIndex] = {
+    ...samples[sampleIndex], test: { ...args.test, ...(binding.bodyHash && { bodyHash: binding.bodyHash }) },
+  };
+  features[index] = { ...feature, samples };
+  return { verified: binding.verified };
 }
 
 async function setTestCommand(
@@ -148,7 +164,7 @@ async function setTestCommand(
   else delete board.testTimeoutSec;
 }
 
-async function applyBoardChange(projectPath: string, draft: Board, change: BoardChange): Promise<void> {
+async function applyBoardChange(projectPath: string, draft: Board, change: BoardChange): Promise<BindingResult | void> {
   switch (change.op) {
     case "upsert_feature":
       upsertFeature(draft.features, change);
@@ -157,8 +173,7 @@ async function applyBoardChange(projectPath: string, draft: Board, change: Board
       await setMapping(projectPath, draft.features, change);
       return;
     case "bind_sample":
-      await bindSample(projectPath, draft.features, change);
-      return;
+      return bindSample(projectPath, draft.features, change);
     case "set_test_command":
       await setTestCommand(projectPath, draft, change);
       return;
@@ -179,14 +194,18 @@ export function registerBoardTools(
 ): void {
   async function write(
     { featureId, expectedRev: rev }: { featureId: string; expectedRev: number },
-    update: (features: Feature[]) => void | Promise<void>,
+    update: (features: Feature[]) => void | Promise<BindingResult | void>,
   ) {
     try {
-      const { board, conflict } = await updateBoard(projectPath, rev, ({ features }) => update(features), onBoardWrite);
+      const result: Partial<BindingResult> = {};
+      const { board, conflict } = await updateBoard(projectPath, rev, async ({ features }) => {
+        Object.assign(result, await update(features));
+      }, onBoardWrite);
       return toolResult({
         ...(conflict && { error: "Revision mismatch" }),
         rev: board.rev,
         feature: board.features.find(feature => feature.id === featureId) ?? null,
+        ...result,
       });
     } catch (error) {
       return toolResult({ error: error instanceof BoardError ? error.message : "Could not write board" });
@@ -206,7 +225,7 @@ export function registerBoardTools(
   server.registerTool("bind_sample", {
     description: "Bind an existing sample to a repository-relative test file and full test name.",
     inputSchema: z.strictObject({ expectedRev, ...bindSampleFields }),
-  }, args => write(args, async features => { await bindSample(projectPath, features, args); }));
+  }, args => write(args, features => bindSample(projectPath, features, args)));
 
   server.registerTool("no_semantic_change", {
     description: "Acknowledge a feature at the expected board revision without changing its contents.",
@@ -242,12 +261,14 @@ export function registerBoardTools(
     inputSchema: z.strictObject({ expectedRev, changes: z.array(boardChangeSchema).min(1) }),
   }, async args => {
     try {
+      let verified: boolean | undefined;
       const { board, conflict } = await updateBoard(projectPath, args.expectedRev, async board => {
         const draft = structuredClone(board);
         const errors: BoardChangeError[] = [];
         for (const [index, change] of args.changes.entries()) {
           try {
-            await applyBoardChange(projectPath, draft, change);
+            const binding = await applyBoardChange(projectPath, draft, change);
+            if (binding) verified = (verified ?? true) && binding.verified;
           } catch (error) {
             if (error instanceof BoardError) errors.push({ index, op: change.op, error: error.message });
             else throw error;
@@ -276,6 +297,7 @@ export function registerBoardTools(
         rev: board.rev,
         applied: args.changes.length,
         features: board.features.filter(feature => touchedIds.has(feature.id)),
+        ...(verified !== undefined && { verified }),
         ...(touchedTestCommand && {
           testCommand: board.testCommand,
           ...(board.testCwd !== undefined && { testCwd: board.testCwd }),
