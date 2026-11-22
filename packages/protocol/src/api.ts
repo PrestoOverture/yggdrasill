@@ -1,0 +1,71 @@
+import { z } from "zod";
+import { boardStateSchema } from "./board.js";
+import { eventCursorSchema, eventEnvelopeSchema } from "./events.js";
+import { presetSchema, runSchema } from "./orchestration.js";
+import { profileEnvSchema, profileSchema } from "./profiles.js";
+import { projectSchema } from "./projects.js";
+import { sessionInfoSchema } from "./sessions.js";
+
+export const apiErrorSchema = z.object({ error: z.string() });
+export const addProjectRequestSchema = projectSchema.pick({ path: true });
+export const sessionListQuerySchema = sessionInfoSchema.pick({ projectId: true }).partial();
+export const createSessionRequestSchema = sessionInfoSchema.pick({
+  projectId: true, profileId: true, title: true, cwd: true,
+}).partial({ title: true, cwd: true });
+export const promptRequestSchema = z.object({ text: z.string() });
+export const resolveApprovalRequestSchema = z.object({
+  requestId: z.string(),
+  optionId: z.string().nullable(),
+});
+export const sessionEventsQuerySchema = z.object({ after: eventCursorSchema.optional() });
+export const markBoardSeenRequestSchema = boardStateSchema.shape.lastSeen.unwrap().omit({ ts: true });
+
+export const createProfileRequestSchema = profileSchema.omit({ id: true }).extend({
+  env: z.array(profileEnvSchema.omit({ hasValue: true })),
+});
+export const updateProfileRequestSchema = createProfileRequestSchema.partial();
+export const publicProfileSchema = profileSchema.extend({
+  env: z.array(z.discriminatedUnion("secret", [
+    profileEnvSchema.extend({ secret: z.literal(false) }),
+    profileEnvSchema.extend({
+      secret: z.literal(true),
+      value: z.literal("••••"),
+      hasValue: z.boolean(),
+    }),
+  ])),
+});
+
+export const createPresetRequestSchema = presetSchema.omit({ id: true });
+export const createRunRequestSchema = runSchema.pick({ projectId: true, presetId: true, prompt: true });
+
+export const clientMessageSchema = z.object({
+  type: z.literal("hello"),
+  afterSeq: eventCursorSchema.optional(),
+});
+
+export const serverMessageSchema = z.discriminatedUnion("type", [
+  z.object({
+    type: z.literal("snapshot"),
+    sessions: z.array(sessionInfoSchema),
+    projects: z.array(projectSchema),
+  }),
+  z.object({ type: z.literal("event"), envelope: eventEnvelopeSchema }),
+  z.object({ type: z.literal("session"), session: sessionInfoSchema }),
+  z.object({ type: z.literal("run"), run: runSchema }),
+]);
+
+export type ApiError = z.infer<typeof apiErrorSchema>;
+export type AddProjectRequest = z.infer<typeof addProjectRequestSchema>;
+export type SessionListQuery = z.infer<typeof sessionListQuerySchema>;
+export type CreateSessionRequest = z.infer<typeof createSessionRequestSchema>;
+export type PromptRequest = z.infer<typeof promptRequestSchema>;
+export type ResolveApprovalRequest = z.infer<typeof resolveApprovalRequestSchema>;
+export type SessionEventsQuery = z.infer<typeof sessionEventsQuerySchema>;
+export type MarkBoardSeenRequest = z.infer<typeof markBoardSeenRequestSchema>;
+export type CreateProfileRequest = z.infer<typeof createProfileRequestSchema>;
+export type UpdateProfileRequest = z.infer<typeof updateProfileRequestSchema>;
+export type PublicProfile = z.infer<typeof publicProfileSchema>;
+export type CreatePresetRequest = z.infer<typeof createPresetRequestSchema>;
+export type CreateRunRequest = z.infer<typeof createRunRequestSchema>;
+export type ClientMessage = z.infer<typeof clientMessageSchema>;
+export type ServerMessage = z.infer<typeof serverMessageSchema>;

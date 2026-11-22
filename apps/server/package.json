@@ -1,0 +1,13 @@
+{
+  "name": "@ygg/server",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json",
+    "build": "bun build src/index.ts --target=bun --outdir=dist",
+    "dev": "bun run src/index.ts --dev"
+  },
+  "dependencies": {
+    "@ygg/protocol": "workspace:*"
+  }
+}
