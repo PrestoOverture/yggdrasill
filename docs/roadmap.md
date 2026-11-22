@@ -2,7 +2,7 @@
 
 Claude is architect and reviewer; Codex (via c2c contracts, isolated worktrees, evidence-gated merge) and Gemini (via Antigravity, in a worktree Claude creates; Claude re-runs the checks and merges) implement. Parallel tasks touch disjoint directories; shared files (`packages/protocol`, server route table, web `App`) are edited additively.
 
-## M1 — One window, many agents, one real card
+## M1 — One window, many agents, one real card (Complete — Real Test PASS 2026-11-22)
 
 | Task | Who | Depends on | Scope |
 |---|---|---|---|
@@ -17,7 +17,7 @@ Parallel window: 1.2 ∥ 1.3 ∥ 1.4, then 1.5, then 1.6.
 
 **Real Test M1**: start the server, open the printed URL; create a Claude session and a Codex session on this repo side by side, prompt both, see streaming and an approval, cancel one; reload the page and see the history replayed; toggle to Board, run tests, click card → sample → test detail.
 
-## M2 — Orchestration presets
+## M2 — Orchestration presets (Complete — Real Test PASS 2026-11-22, after fix 2.5)
 
 | Task | Who | Depends on | Scope |
 |---|---|---|---|
@@ -30,7 +30,7 @@ Parallel window: 2.1 ∥ 2.2, then 2.3 ∥ 2.4.
 
 **Real Test M2**: roundtable with Claude + Codex on a design question (2 rounds + synthesis); lead–workers with Claude as lead delegating one small change to Codex in a worktree, then merge from the UI.
 
-## M3 — Board fills itself
+## M3 — Board fills itself (Complete — Real Test PASS 2026-11-22)
 
 | Task | Who | Depends on | Scope |
 |---|---|---|---|
