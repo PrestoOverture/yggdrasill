@@ -51,8 +51,8 @@ M1, M2, M3 implemented and Real-Tested (all PASS; M2 after one fix). 120 tests, 
 Known gaps / next candidates:
 1. Board draft is token-heavy (~490 MCP calls for 9 features): add a batch write tool and have the draft set `testCommand`.
 2. ~~Board draft cost~~ fixed by 4.1; real-repo board flow fixed by 4.3–4.5.
-2b. Approval flow untested with real agents (Codex `approval_policy = "never"`, Claude did not ask); covered by fake-agent e2e only.
-3. Agents other than Claude / Codex not live-tested (Antigravity CLI not on PATH, Qwen/Kimi/MiMo/DeepSeek/MiniMax not installed; MiMo launch command unverified).
+2b. ~~Approval flow untested live~~ tested live 2026-11-23 (Claude + Codex).
+3. Agents other than Claude / Codex not live-tested — installed + ACP initialize OK 2026-11-23, waiting on logins; `mimo acp` verified.
 4. ~~Error reason hidden~~ fixed by 4.2.
 5. Falsification (c2c evidence) not integrated: board never shows solid green by design.
 6. Server bundle 10 MB (TypeScript parser for bodyHash).
@@ -91,3 +91,16 @@ Live tests on `scratchpad/ygg-approve` (server :4402, scratch data dir). Claude'
 | 5.5 MCP `get_board` read tool (also for read-only sessions); draft prompt reads first | Codex `f5cd7165` (86k) | found live: agent could not look up feature ids/rev (2 failed binds). Evidence passed, falsified; merged `c52730c`. **Live**: one get_board call → feature id, rev 4, sample statuses |
 
 Open after this session: user logins for Qwen/Kimi/MiniMax/OpenCode/MiMo + DeepSeek API key, then live prompts; MCP tool calls ask for approval even in Claude acceptEdits (expected Claude behaviour); falsification integration (waiting on the user); map UX polish (needs the user).
+
+## Status at end of 2026-11-23 session
+
+`main` at the commit after `327d464`; 167 tests, typecheck and build green. M1–M3 plus follow-ups 4.1–4.5 and 5.1–5.5 done and verified live. Docs (`architecture.md`, `roadmap.md`, `README.md`) updated for modes, resume, subagents, `get_board` and `bind_sample` verification.
+
+Next session, in order:
+1. If the user has signed in: live-prompt Qwen, Kimi, MiniMax, OpenCode, MiMo, DeepSeek (profile with `DEEPSEEK_API_KEY` secret) — scratch data dir, scratch repo, one prompt + one tool call + one approval each. Never Gemini CLI.
+2. Falsification integration design (user said: wait a few days).
+3. Map UX polish with the user.
+4. Step 1b (other window) — user's call.
+
+Environment notes: Claude's default model was out of credits on 2026-11-23 → live tests used `claude-sonnet-5-5` / `claude-haiku-5-5` profiles. Codex user config is `approval_policy="never"`; to see Codex approvals, use mode `read-only` (profile Default mode).
+

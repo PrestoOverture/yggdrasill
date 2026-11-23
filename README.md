@@ -71,6 +71,12 @@ You can use the **Template: Anthropic-compatible endpoint** button to run Claude
 
 Profile environment entries marked **Secret** are stored in `<dataDir>/secrets.json` (mode `0600`) and are never returned to the browser (`"••••"` + `hasValue` only).
 
+### Sessions
+
+- **Permission mode** — each pane shows the agent's current ACP mode and a dropdown of the modes it offers (Claude: `default` / `acceptEdits` / `plan` / `auto` / `bypassPermissions`; Codex: `read-only` / `workspace-write` / `agent` / `agent-full-access`). Profiles can set a **Default mode** applied to every new session.
+- **Resume** — after a server restart, sessions left running become *interrupted*; **Resume** (also offered for errored sessions) re-spawns the agent and restores context with ACP `loadSession` when the agent supports it. Prompting an idle session whose agent is no longer running resumes it automatically.
+- **Subagents** — Claude's native subagents appear as collapsible groups inside the parent pane, with their title and state. Activity after a turn ends (e.g. background subagents finishing) shows as *running · background* until it settles.
+
 ## Orchestration presets
 
 Click **New run** to launch a structured multi-agent run from a preset (or create/edit custom presets with per-run profile, round, or concurrency overrides):
@@ -111,6 +117,6 @@ The board is stored in `<repo>/.yggdrasill/board.json` (tracked in Git) alongsid
 
 ## Known limitations
 
-- **Approvals depend on each agent's own permission configuration**: Yggdrasill surfaces and resolves ACP `session/request_permission` prompts, but whether an agent asks before running a tool is controlled by that agent's CLI configuration.
-- **MiMo Code launch is unverified**: Xiaomi's CLI docs do not verify the MiMo ACP launch command, so `mimo` is disabled by default until you configure an explicit `command`/`args` override in `<dataDir>/agents.json`.
+- **Approvals depend on the agent's permission mode**: Yggdrasill surfaces and resolves ACP `session/request_permission` prompts, but whether an agent asks is up to its mode. Pick a mode in the session pane or set a profile's **Default mode** (e.g. Claude `default`, Codex `read-only`). Claude also honours the repository's `.claude/settings.json` `permissions.defaultMode`; with nothing set, claude-agent-acp starts in `auto`. MCP tool calls (board tools) ask for approval even in Claude's `acceptEdits`.
+- **Agents need their own login**: Qwen (`qwen` → `/auth`), Kimi (`kimi` → `/login`), MiniMax (`mcode login`), OpenCode (`opencode auth login`) and MiMo (first-run OAuth) must be signed in through their own CLI; DeepSeek Harness needs `DEEPSEEK_API_KEY` (store it as a profile secret). An unsigned agent typically ends the turn with no output, shown as “Agent returned nothing — it may need login”.
 - **No falsification yet**: passing samples render as **Passed (unfalsified)** (dashed green); automated falsification / contract evidence is planned beyond the MVP.

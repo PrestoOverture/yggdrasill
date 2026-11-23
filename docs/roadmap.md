@@ -40,6 +40,21 @@ Parallel window: 2.1 ∥ 2.2, then 2.3 ∥ 2.4.
 
 **Real Test M3**: on this repo, "draft board" produces unconfirmed cards; confirm them; make a commit touching one feature; reopen → only that card is marked changed; mark as read clears it.
 
+## Follow-ups after the Real Tests (Complete)
+
+| Batch | Who | Scope |
+|---|---|---|
+| 4.1–4.5 (2026-11-22) | Gemini | batch board writes, real failure reasons + quota detail, `testCwd` + JUnit path resolution, async test runs, per-feature dirty staleness |
+| 5.1–5.5 (2026-11-23) | Codex | auto-resume on prompt, ACP permission modes + profile default, subagent grouping + background phase + `no_output` hint, `bind_sample` verification, MCP `get_board` |
+
+All verified live (see `progress.md`). Approval flow now live-tested on Claude and Codex.
+
+## Next (waiting on the user)
+
+1. **Other agents live**: after the user signs in to Qwen / Kimi / MiniMax / OpenCode / MiMo and adds a DeepSeek key, live-prompt each through Yggdrasill. Gemini CLI is never live-tested on the personal account.
+2. **Falsification integration** (solid green): design with the user, then c2c evidence.
+3. **Map UX polish**: needs the user's eyes on the board.
+
 ## Later
 
 Falsification via c2c, pipeline and best-of-N presets, MCP App packaging, desktop shell, token/usage dashboard, maintenance-cost and Wizard-of-Oz experiments (`board-vision.md`).
