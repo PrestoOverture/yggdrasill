@@ -55,6 +55,16 @@ export type LayoutBoardSceneOptions = {
   scrollbarGutterPx?: number;
 };
 
+export type BoardViewportMeasurement = {
+  containerWidthPx: number;
+  mapClientWidthPx: number;
+};
+
+export type BoardLayoutInput = {
+  containerWidthPx: number;
+  mapClientWidthPx: number;
+};
+
 export type PositionedCard = {
   featureId: string;
   guRect: BoardGuRect;
@@ -512,6 +522,67 @@ export function computeBoardAreas(
     railVisible: true,
     railOverlaysMap: false,
   };
+}
+
+function isPositiveFiniteWidth(value: number): boolean {
+  return Number.isFinite(value) && value > 0;
+}
+
+/**
+ * Reads integer `clientWidth` values from the mounted board body and map pane.
+ * Returns `null` until both containers are mounted with positive widths.
+ */
+export function readBoardViewportMeasurement(
+  body: { clientWidth: number } | null,
+  mapPane: { clientWidth: number } | null,
+): BoardViewportMeasurement | null {
+  if (!body || !mapPane) return null;
+  if (!isPositiveFiniteWidth(body.clientWidth) || !isPositiveFiniteWidth(mapPane.clientWidth)) {
+    return null;
+  }
+  const containerWidthPx = Math.floor(body.clientWidth);
+  const mapClientWidthPx = Math.floor(mapPane.clientWidth);
+  if (containerWidthPx <= 0 || mapClientWidthPx <= 0) return null;
+  return { containerWidthPx, mapClientWidthPx };
+}
+
+/**
+ * Merges a new viewport measurement while preserving referential identity when
+ * dimensions are unchanged so React state updates can bail out cleanly.
+ */
+export function mergeBoardViewportMeasurement(
+  prev: BoardViewportMeasurement | null,
+  next: BoardViewportMeasurement | null,
+): BoardViewportMeasurement | null {
+  if (next === null) return prev;
+  if (
+    prev !== null &&
+    prev.containerWidthPx === next.containerWidthPx &&
+    prev.mapClientWidthPx === next.mapClientWidthPx
+  ) {
+    return prev;
+  }
+  return next;
+}
+
+/**
+ * Resolves layout inputs exclusively from a live DOM measurement.
+ * Never falls back to an assumed width when no valid measurement exists.
+ */
+export function resolveBoardLayoutInput(
+  measurement: BoardViewportMeasurement | null,
+): BoardLayoutInput | null {
+  if (!measurement) return null;
+  if (
+    !isPositiveFiniteWidth(measurement.containerWidthPx) ||
+    !isPositiveFiniteWidth(measurement.mapClientWidthPx)
+  ) {
+    return null;
+  }
+  const containerWidthPx = Math.floor(measurement.containerWidthPx);
+  const mapClientWidthPx = Math.floor(measurement.mapClientWidthPx);
+  if (containerWidthPx <= 0 || mapClientWidthPx <= 0) return null;
+  return { containerWidthPx, mapClientWidthPx };
 }
 
 /**

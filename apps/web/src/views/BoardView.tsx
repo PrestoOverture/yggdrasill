@@ -1,6 +1,7 @@
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useReducer,
   useRef,
@@ -30,12 +31,16 @@ import {
   formatShortSha,
   initialBoardNav,
   layoutBoardScene,
+  mergeBoardViewportMeasurement,
+  readBoardViewportMeasurement,
   reduceBoardNav,
+  resolveBoardLayoutInput,
   type BoardIntentContext,
   type BoardLens,
   type BoardNavAction,
   type BoardNavState,
   type BoardSlot,
+  type BoardViewportMeasurement,
   type CardViewModel,
   type L0RailViewModel,
   type L1RailViewModel,
@@ -1071,8 +1076,7 @@ export function BoardView({
   const [draftSessionByProject, setDraftSessionByProject] = useState<Record<string, string>>({});
   const [draggingFeatureId, setDraggingFeatureId] = useState<string | null>(null);
   const [dragOverTargetKey, setDragOverTargetKey] = useState<string | null>(null);
-  const [containerWidthPx, setContainerWidthPx] = useState(1280);
-  const [mapClientWidthPx, setMapClientWidthPx] = useState<number | undefined>(undefined);
+  const [viewport, setViewport] = useState<BoardViewportMeasurement | null>(null);
 
   const bodyRef = useRef<HTMLDivElement | null>(null);
   const mapPaneRef = useRef<HTMLDivElement | null>(null);
@@ -1082,27 +1086,50 @@ export function BoardView({
   const sceneFetchTokenRef = useRef(0);
   const sampleFetchTokenRef = useRef(0);
 
-  useEffect(() => {
-    const bodyNode = bodyRef.current;
-    if (!bodyNode) return;
-    const measure = () => {
-      if (bodyNode.clientWidth > 0) {
-        setContainerWidthPx(bodyNode.clientWidth);
-      }
-      const mapNode = mapPaneRef.current;
-      if (mapNode && mapNode.clientWidth > 0) {
-        setMapClientWidthPx(mapNode.clientWidth);
-      }
-    };
-    measure();
-    if (typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver(() => measure());
-    observer.observe(bodyNode);
-    if (mapPaneRef.current) {
-      observer.observe(mapPaneRef.current);
+  const scene = sceneState.kind === "ready" ? sceneState.scene : null;
+  const activeSampleScene = sampleState.kind === "ready" ? sampleState.sample : null;
+  const sceneBoundsKey = scene
+    ? `${scene.map.bounds.x}:${scene.map.bounds.y}:${scene.map.bounds.w}:${scene.map.bounds.h}`
+    : "";
+  const sceneCardCount = scene ? scene.map.cards.length : 0;
+  const measuredContainerWidthPx = viewport?.containerWidthPx ?? null;
+
+  const measureViewport = useCallback(() => {
+    const next = readBoardViewportMeasurement(bodyRef.current, mapPaneRef.current);
+    if (!next) return;
+    setViewport(prev => mergeBoardViewportMeasurement(prev, next));
+  }, []);
+
+  useLayoutEffect(() => {
+    if (!projectId || sceneState.kind !== "ready") {
+      setViewport(null);
+      return;
     }
+    measureViewport();
+  }, [
+    projectId,
+    sceneState.kind,
+    sceneBoundsKey,
+    sceneCardCount,
+    measuredContainerWidthPx,
+    measureViewport,
+  ]);
+
+  useEffect(() => {
+    if (!projectId || sceneState.kind !== "ready") return;
+    const bodyNode = bodyRef.current;
+    const mapNode = mapPaneRef.current;
+    if (!bodyNode || !mapNode) return;
+    measureViewport();
+    if (typeof ResizeObserver === "undefined") {
+      window.addEventListener("resize", measureViewport);
+      return () => window.removeEventListener("resize", measureViewport);
+    }
+    const observer = new ResizeObserver(() => measureViewport());
+    observer.observe(bodyNode);
+    observer.observe(mapNode);
     return () => observer.disconnect();
-  }, [sceneState.kind]);
+  }, [projectId, sceneState.kind, measureViewport]);
 
   const fetchScene = useCallback(
     async (id: string, showLoading: boolean) => {
@@ -1246,22 +1273,14 @@ export function BoardView({
     prevDraftProgressRef.current = signature;
   }, [activeDraftSessionId, draftSessionStatus, draftToolCount, projectId]);
 
-  const scene = sceneState.kind === "ready" ? sceneState.scene : null;
-  const activeSampleScene = sampleState.kind === "ready" ? sampleState.sample : null;
-
-  const layout = useMemo(
-    () =>
-      scene
-        ? layoutBoardScene(
-            scene,
-            containerWidthPx,
-            nav.level,
-            lens,
-            mapClientWidthPx !== undefined ? { mapClientWidthPx } : undefined,
-          )
-        : null,
-    [scene, containerWidthPx, nav.level, lens, mapClientWidthPx],
-  );
+  const layout = useMemo(() => {
+    if (!scene) return null;
+    const input = resolveBoardLayoutInput(viewport);
+    if (!input) return null;
+    return layoutBoardScene(scene, input.containerWidthPx, "L0", "all", {
+      mapClientWidthPx: input.mapClientWidthPx,
+    });
+  }, [scene, viewport]);
   const headerVm = useMemo(
     () => (scene ? buildBoardHeaderViewModel(scene, nav, lens, activeSampleScene) : null),
     [scene, nav, lens, activeSampleScene],
@@ -1527,7 +1546,7 @@ export function BoardView({
     );
   }
 
-  if (sceneState.kind === "error" || !scene || !layout || !headerVm || !hudVm || !l0RailVm) {
+  if (sceneState.kind === "error" || !scene || !headerVm || !hudVm || !l0RailVm) {
     return (
       <section className="board-empty" aria-label="Board mode">
         <div className="board-empty-card">
@@ -1746,7 +1765,7 @@ export function BoardView({
                 )}
               </div>
             </div>
-          ) : (
+          ) : layout ? (
             <div
               className={`board-map-canvas ${draggingFeatureId ? "is-dragging-card" : ""}`}
               style={{
@@ -1813,12 +1832,12 @@ export function BoardView({
                 );
               })}
             </div>
-          )}
+          ) : null}
         </div>
 
         <aside
           className="board-rail-pane"
-          style={{ width: `${layout.areas.railArea.width}px` }}
+          style={layout ? { width: `${layout.areas.railArea.width}px` } : undefined}
           aria-label="Board detail rail"
         >
           {nav.level === "L0" && (

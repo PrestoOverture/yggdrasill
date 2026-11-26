@@ -37,10 +37,13 @@ import {
   getStatusVisual,
   initialBoardNav,
   layoutBoardScene,
+  mergeBoardViewportMeasurement,
   parseBoardTestRunResponse,
   parseBoardWsMessage,
+  readBoardViewportMeasurement,
   reduceBoardNav,
   resolveAskAgentSessionId,
+  resolveBoardLayoutInput,
   resolveCardSalience,
   shouldRefetchBoardOnWsMessage,
   type BoardIntentApi,
@@ -518,6 +521,81 @@ describe("BoardScene layout conformance (§3 & §8)", () => {
         expect(card.pxRect.left + card.pxRect.width).toBeLessThanOrEqual(885);
       }
     }
+  });
+
+  test("BoardView derives layout strictly from measured map clientWidth before first paint, never from a fallback", () => {
+    expect(resolveBoardLayoutInput(null)).toBeNull();
+    expect(resolveBoardLayoutInput({ containerWidthPx: 0, mapClientWidthPx: 885 })).toBeNull();
+    expect(resolveBoardLayoutInput({ containerWidthPx: 1280, mapClientWidthPx: 0 })).toBeNull();
+    expect(resolveBoardLayoutInput({ containerWidthPx: -1, mapClientWidthPx: 885 })).toBeNull();
+    expect(
+      resolveBoardLayoutInput({ containerWidthPx: Number.NaN, mapClientWidthPx: 885 }),
+    ).toBeNull();
+
+    expect(readBoardViewportMeasurement(null, { clientWidth: 885 })).toBeNull();
+    expect(readBoardViewportMeasurement({ clientWidth: 1280 }, null)).toBeNull();
+    expect(readBoardViewportMeasurement({ clientWidth: 0 }, { clientWidth: 885 })).toBeNull();
+    expect(readBoardViewportMeasurement({ clientWidth: 1280 }, { clientWidth: 0 })).toBeNull();
+    expect(
+      readBoardViewportMeasurement({ clientWidth: 1280.9 }, { clientWidth: 885.4 }),
+    ).toEqual({
+      containerWidthPx: 1280,
+      mapClientWidthPx: 885,
+    });
+
+    const initial = { containerWidthPx: 1280, mapClientWidthPx: 885 };
+    expect(mergeBoardViewportMeasurement(initial, null)).toBe(initial);
+    expect(
+      mergeBoardViewportMeasurement(initial, { containerWidthPx: 1280, mapClientWidthPx: 885 }),
+    ).toBe(initial);
+    expect(
+      mergeBoardViewportMeasurement(initial, { containerWidthPx: 1440, mapClientWidthPx: 1045 }),
+    ).toEqual({ containerWidthPx: 1440, mapClientWidthPx: 1045 });
+
+    const thirteen = structuredClone(GOLDEN_SCENES.get("twelve")!);
+    const thirteenthCard = structuredClone(thirteen.map.cards[0]!);
+    thirteenthCard.featureId = "feature-13";
+    thirteenthCard.rect = { x: 0, y: 6, w: 3, h: 2 };
+    thirteen.map.cards.push(thirteenthCard);
+    thirteen.map.bounds = { x: 0, y: 0, w: 12, h: 10 };
+
+    const layoutInput = resolveBoardLayoutInput(initial)!;
+    expect(layoutInput).toEqual({ containerWidthPx: 1280, mapClientWidthPx: 885 });
+
+    const baseline = layoutBoardScene(thirteen, layoutInput.containerWidthPx, "L0", "all", {
+      mapClientWidthPx: layoutInput.mapClientWidthPx,
+    });
+    expect(baseline.canvas.widthPx).toBe(885);
+    expect(baseline.cards[0]!.pxRect.width).toBe(203.25);
+
+    const fallbackLayout = layoutBoardScene(thirteen, 1280, "L0", "all");
+    expect(fallbackLayout.cards[0]!.pxRect.width).toBe(207);
+    expect(baseline.cards[0]!.pxRect.width).not.toBe(fallbackLayout.cards[0]!.pxRect.width);
+
+    for (const level of ["L0", "L1", "L2"] as const) {
+      for (const lens of ["all", "attention"] as const) {
+        const next = layoutBoardScene(thirteen, layoutInput.containerWidthPx, level, lens, {
+          mapClientWidthPx: layoutInput.mapClientWidthPx,
+        });
+        expect(next).toEqual(baseline);
+      }
+    }
+
+    const stylesText = readFileSync(resolve(import.meta.dir, "../styles.css"), "utf8");
+    const boardViewText = readFileSync(resolve(import.meta.dir, "../views/BoardView.tsx"), "utf8");
+    const cssRules = parseCssRules(stylesText);
+
+    expect(cssRules.get(".board-rail-pane")?.get("width")).toBe("min(380px, 50%)");
+    expect(boardViewText).toContain("useLayoutEffect");
+    expect(boardViewText).toContain("readBoardViewportMeasurement");
+    expect(boardViewText).toContain("resolveBoardLayoutInput");
+    expect(boardViewText).toContain("ResizeObserver");
+    expect(boardViewText).not.toContain("useState(1280)");
+
+    const layoutMemoMatch = boardViewText.match(
+      /const layout = useMemo\([\s\S]*?\n  \}, \[([^\]]*)\]\);/u,
+    );
+    expect(layoutMemoMatch?.[1]?.trim()).toBe("scene, viewport");
   });
 
   test("L2 header badges lay out status, proposed badge, and boundBy text without overlap", () => {
