@@ -104,3 +104,14 @@ Next session, in order:
 
 Environment notes: Claude's default model was out of credits on 2026-11-23 → live tests used `claude-sonnet-5-5` / `claude-haiku-5-5` profiles. Codex user config is `approval_policy="never"`; to see Codex approvals, use mode `read-only` (profile Default mode).
 
+
+## 2026-11-26 — M4 board format
+
+- User: the board must not be designed as a web page; web and a future app follow one format. Desktop only.
+- Live look at today's board (this repo, 167 results, 6 features): cards nearly empty, table not map, stale without reason, detail panel squeezes the map, thin L2, "Inference" on everything, stale board content.
+- Three-way design: Codex (`gpt-6.2-sol`) and Gemini (Orchestrator Neon) wrote independent proposals; both converged on a server-computed BoardScene. User decisions: fixed right rail (Codex), one map + lenses (Gemini; vision principle 7 changed), add `intent` layer (Gemini). Spec `docs/board-format.md`, roadmap M4, commit `403787b`.
+- Found while reading MCP board tools: agents can write `verdict` layer (only `fact` is excluded) → fixed in 6.1.
+
+| Task | Worker | Result |
+|---|---|---|
+| 6.1 Data for the format | Codex `360479d2` (worktree `yggdrasill-wt/m4-61`, branch `m4/6.1`) | running |
