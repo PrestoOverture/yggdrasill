@@ -1,5 +1,7 @@
 import {
   apiErrorSchema,
+  boardSampleSceneSchema,
+  boardSceneSchema,
   eventEnvelopeSchema,
   presetSchema,
   profileSchema,
@@ -7,6 +9,8 @@ import {
   publicProfileSchema,
   runSchema,
   sessionInfoSchema,
+  type BoardSampleScene,
+  type BoardScene,
   type CreatePresetRequest,
   type CreateProfileRequest,
   type CreateSessionRequest,
@@ -23,11 +27,8 @@ import {
 import {
   BOARD_CONFLICT_NOTICE,
   parseBoardTestRunResponse,
-  parseBoardViewPayload,
-  parseConflictBoardPayload,
   parseDraftBoardResponse,
   type BoardSlot,
-  type WebBoardView,
 } from "../state/board.js";
 import {
   normalizeAgentsResponse,
@@ -60,14 +61,19 @@ export type ListResult<T> = {
   error?: string;
 };
 
-export type BoardFetchResult =
-  | { status: "ok"; board: WebBoardView }
+export type BoardSceneFetchResult =
+  | { status: "ok"; scene: BoardScene }
+  | { status: "not_found"; message: string }
+  | { status: "error"; message: string };
+
+export type BoardSampleSceneFetchResult =
+  | { status: "ok"; sample: BoardSampleScene }
   | { status: "not_found"; message: string }
   | { status: "error"; message: string };
 
 export type BoardMutationResult =
-  | { status: "ok"; board: WebBoardView | null }
-  | { status: "conflict"; board: WebBoardView | null; message: string }
+  | { status: "ok"; boardRev: number | null }
+  | { status: "conflict"; message: string }
   | { status: "error"; message: string };
 
 export type BoardTestRunStartResult =
@@ -94,6 +100,12 @@ function parseProfileResponse(raw: unknown): Profile | PublicProfile {
   const pub = publicProfileSchema.safeParse(raw);
   if (pub.success) return pub.data;
   return profileSchema.parse(raw);
+}
+
+function parseBoardRev(raw: unknown): number | null {
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return null;
+  const rev = (raw as Record<string, unknown>).boardRev;
+  return typeof rev === "number" && Number.isFinite(rev) ? rev : null;
 }
 
 async function readErrorMessage(response: Response): Promise<string> {
@@ -177,10 +189,8 @@ export function createApiClient(token: string) {
       }
 
       if (response.status === 409) {
-        const board = parseConflictBoardPayload(raw);
         return {
           status: "conflict",
-          board,
           message: BOARD_CONFLICT_NOTICE,
         };
       }
@@ -197,7 +207,7 @@ export function createApiClient(token: string) {
 
       return {
         status: "ok",
-        board: parseBoardViewPayload(raw),
+        boardRev: parseBoardRev(raw),
       };
     } catch (error) {
       return {
@@ -424,9 +434,9 @@ export function createApiClient(token: string) {
       });
     },
 
-    async getBoard(projectId: string): Promise<BoardFetchResult> {
+    async getBoardScene(projectId: string): Promise<BoardSceneFetchResult> {
       try {
-        const response = await request(`/api/projects/${encodeURIComponent(projectId)}/board`);
+        const response = await request(`/api/projects/${encodeURIComponent(projectId)}/board/scene`);
         if (response.status === 404) {
           return { status: "not_found", message: await readErrorMessage(response) };
         }
@@ -434,11 +444,40 @@ export function createApiClient(token: string) {
           return { status: "error", message: await readErrorMessage(response) };
         }
         const raw: unknown = await response.json();
-        const board = parseBoardViewPayload(raw);
-        if (!board) {
-          return { status: "error", message: "Invalid board payload returned by server" };
+        const parsed = boardSceneSchema.safeParse(raw);
+        if (!parsed.success) {
+          return { status: "error", message: "Invalid board scene payload returned by server" };
         }
-        return { status: "ok", board };
+        return { status: "ok", scene: parsed.data };
+      } catch (error) {
+        return {
+          status: "error",
+          message: error instanceof Error ? error.message : "Network error",
+        };
+      }
+    },
+
+    async getBoardSampleScene(
+      projectId: string,
+      featureId: string,
+      sampleId: string,
+    ): Promise<BoardSampleSceneFetchResult> {
+      try {
+        const response = await request(
+          `/api/projects/${encodeURIComponent(projectId)}/board/scene/samples/${encodeURIComponent(featureId)}/${encodeURIComponent(sampleId)}`,
+        );
+        if (response.status === 404) {
+          return { status: "not_found", message: await readErrorMessage(response) };
+        }
+        if (!response.ok) {
+          return { status: "error", message: await readErrorMessage(response) };
+        }
+        const raw: unknown = await response.json();
+        const parsed = boardSampleSceneSchema.safeParse(raw);
+        if (!parsed.success) {
+          return { status: "error", message: "Invalid sample scene payload returned by server" };
+        }
+        return { status: "ok", sample: parsed.data };
       } catch (error) {
         return {
           status: "error",
@@ -481,15 +520,11 @@ export function createApiClient(token: string) {
       return { status: "started", runId: parsed.runId };
     },
 
-    async markBoardSeen(
-      projectId: string,
-      payload: MarkBoardSeenRequest,
-    ): Promise<WebBoardView | null> {
-      const raw = await requestJson(`/api/projects/${encodeURIComponent(projectId)}/board/seen`, {
+    async markBoardSeen(projectId: string, payload: MarkBoardSeenRequest): Promise<void> {
+      await requestJson(`/api/projects/${encodeURIComponent(projectId)}/board/seen`, {
         method: "POST",
         body: JSON.stringify(payload),
       });
-      return parseBoardViewPayload(raw);
     },
 
     async draftBoard(projectId: string, profileId: string): Promise<{ sessionId: string }> {
@@ -530,6 +565,36 @@ export function createApiClient(token: string) {
         `/api/projects/${encodeURIComponent(projectId)}/board/features/${encodeURIComponent(featureId)}`,
         {
           method: "DELETE",
+          body: JSON.stringify({ expectedRev }),
+        },
+      );
+    },
+
+    async confirmBoardItem(
+      projectId: string,
+      featureId: string,
+      itemId: string,
+      expectedRev: number,
+    ): Promise<BoardMutationResult> {
+      return mutateBoard(
+        `/api/projects/${encodeURIComponent(projectId)}/board/features/${encodeURIComponent(featureId)}/items/${encodeURIComponent(itemId)}/confirm`,
+        {
+          method: "POST",
+          body: JSON.stringify({ expectedRev }),
+        },
+      );
+    },
+
+    async rejectBoardItem(
+      projectId: string,
+      featureId: string,
+      itemId: string,
+      expectedRev: number,
+    ): Promise<BoardMutationResult> {
+      return mutateBoard(
+        `/api/projects/${encodeURIComponent(projectId)}/board/features/${encodeURIComponent(featureId)}/items/${encodeURIComponent(itemId)}/reject`,
+        {
+          method: "POST",
           body: JSON.stringify({ expectedRev }),
         },
       );

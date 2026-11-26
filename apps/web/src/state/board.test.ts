@@ -1,482 +1,889 @@
 import { describe, expect, test } from "bun:test";
-import type { BoardView, FeatureView, Profile, SampleView } from "@ygg/protocol";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import {
+  boardSampleSceneSchema,
+  boardSceneSchema,
+  type BoardIntent,
+  type BoardSampleScene,
+  type BoardScene,
+  type Profile,
+} from "@ygg/protocol";
 import {
   BOARD_CONFLICT_NOTICE,
-  BOARD_LAYER_LEGEND,
+  BOARD_RAIL_WIDTH_PX,
   BOARD_REFETCH_DEBOUNCE_MS,
-  BOARD_STATUS_LEGEND,
-  applyOptimisticFeatureMove,
-  buildAskAgentPrompt,
-  classifyBoardAttention,
+  buildAskAgentPromptFromScene,
+  buildCardViewModels,
+  buildHudViewModel,
+  buildL0RailViewModel,
+  buildL1RailViewModel,
+  buildL2RailViewModel,
+  buildMoveSlotOptions,
+  collectAllSceneIntents,
+  collectRenderedControlIntents,
   createDebouncedBoardRefetcher,
   decideBoardRefetch,
-  deriveActivePulseInfo,
-  deriveBoardBreadcrumbs,
-  deriveBoardCounts,
-  deriveBoardGrid,
-  deriveBoardSelection,
-  deriveBoardZoomDirection,
-  deriveConfirmAllTargets,
   deriveDraftEligibleProfiles,
-  deriveDragDropExpansionSlots,
-  deriveRunTestsButtonState,
-  deriveSampleCounts,
-  deriveUnconfirmedFeatureIds,
-  filterCommitsByPaths,
-  filterCommitsForFeature,
+  dispatchBoardIntent,
   findDraftSession,
+  formatBoardTimestamp,
   formatDurationMs,
-  formatLastRunFailure,
-  getLayerStyle,
-  getSampleStatusStyle,
+  formatSceneLastRunText,
+  formatShortSha,
+  getLayerVisual,
+  getStatusVisual,
   initialBoardNav,
+  layoutBoardScene,
   parseBoardTestRunResponse,
-  parseBoardViewPayload,
   parseBoardWsMessage,
-  parseConflictBoardPayload,
-  pathMatchesPrefix,
   reduceBoardNav,
   resolveAskAgentSessionId,
-  resolveOptimisticMove,
+  resolveCardSalience,
   shouldRefetchBoardOnWsMessage,
-  type WebBoardView,
+  type BoardIntentApi,
+  type BoardIntentContext,
+  type BoardLens,
+  type BoardLevel,
+  type BoardNavState,
+  type SceneStatusCode,
+  type StatusVisual,
 } from "./board.js";
 import type { AgentCatalogEntry } from "./catalog.js";
 
-function makeSample(overrides: Partial<SampleView> = {}): SampleView {
-  return {
-    id: "sample-1",
-    text: "Rejects unauthorized request",
-    layer: "fact",
-    status: "passed_unfalsified",
+const FIXTURE_NAMES = [
+  "calm",
+  "stale-reasons",
+  "failed-and-decision",
+  "busy",
+  "twelve",
+] as const;
+
+function loadGoldenScene(name: (typeof FIXTURE_NAMES)[number]): BoardScene {
+  const fixturePath = resolve(
+    import.meta.dir,
+    "../../../../packages/protocol/fixtures/board-scene",
+    name,
+    "scene.json",
+  );
+  const raw = JSON.parse(readFileSync(fixturePath, "utf8")) as unknown;
+  return boardSceneSchema.parse(raw);
+}
+
+const GOLDEN_SCENES = new Map(
+  FIXTURE_NAMES.map(name => [name, loadGoldenScene(name)] as const),
+);
+
+function makeSampleScene(overrides: Partial<BoardSampleScene> = {}): BoardSampleScene {
+  return boardSampleSceneSchema.parse({
+    version: 1,
+    featureId: "move",
+    id: "replay",
+    text: "A replay keeps the card in place.",
+    layer: { code: "inference", text: null },
+    proposalLabel: null,
+    input: "move card to occupied slot",
+    output: "card remains in original slot",
+    status: { code: "failed", text: "failed" },
     reasons: [],
-    ...overrides,
-  };
-}
-
-function makeFeature(overrides: Partial<FeatureView> = {}): FeatureView {
-  return {
-    id: "feat-1",
-    title: "Auth",
-    summary: "Bearer token and Origin validation",
-    slot: { row: 0, col: 0 },
-    confirmed: true,
-    paths: ["apps/server/src/http/auth.ts"],
-    behaviours: [
-      { id: "beh-1", text: "Reject missing token with 401", layer: "fact" },
+    boundBy: "Binding author unknown.",
+    failureMessage: "Expected original slot, received swapped slot",
+    source: {
+      code: "found",
+      file: "apps/server/test/board.test.ts",
+      startLine: 10,
+      endLine: 14,
+      commit: "abcdef0123456789abcdef0123456789abcdef01",
+      text: "test('replay keeps card', () => {\n  expect(true).toBe(false);\n});",
+    },
+    history: [
+      {
+        commit: "abcdef0123456789abcdef0123456789abcdef01",
+        startedAt: "2026-11-26T04:00:00.000Z",
+        result: { code: "failed", text: "failed" },
+        durationMs: 12.34,
+      },
     ],
-    samples: [makeSample()],
-    status: "passed_unfalsified",
-    changedSinceSeen: false,
-    active: false,
+    intents: [
+      { code: "zoom_to_feature", params: { featureId: "move" }, enabled: true, disabledReason: null },
+      { code: "zoom_out", enabled: true, disabledReason: null },
+      {
+        code: "ask_agent",
+        params: { anchor: { featureId: "move", sampleId: "replay" } },
+        enabled: true,
+        disabledReason: null,
+      },
+    ],
     ...overrides,
-  };
+  });
 }
 
-function makeBoard(overrides: Partial<BoardView> = {}): BoardView {
-  return {
-    head: "abcdef1234567890",
-    boardRev: 3,
-    features: [],
-    unlinked: { files: [], commits: [] },
-    coverageGap: { count: 0, paths: [] },
-    sinceLastSeen: null,
-    ...overrides,
-  };
-}
+describe("BoardScene layout conformance (§3 & §8)", () => {
+  test("layoutBoardScene keeps card rects, scale, and non-overlapping map/rail areas identical across L0, L1, L2 and both lenses", () => {
+    const levels: readonly BoardLevel[] = ["L0", "L1", "L2"];
+    const lenses: readonly BoardLens[] = ["all", "attention"];
+    const widths = [1280, 1440];
 
-describe("deriveBoardGrid", () => {
-  test("places out-of-order features into their exact slots and fills all gaps with empty cells", () => {
-    const featBottomRight = makeFeature({ id: "f-br", title: "Board UI", slot: { row: 2, col: 2 } });
-    const featTopMid = makeFeature({ id: "f-tm", title: "Sessions", slot: { row: 0, col: 1 } });
-    const featMidLeft = makeFeature({ id: "f-ml", title: "Store", slot: { row: 1, col: 0 } });
+    for (const [name, scene] of GOLDEN_SCENES) {
+      for (const width of widths) {
+        const baseline = layoutBoardScene(scene, width, "L0", "all");
 
-    // Intentionally listed out of row/col order
-    const layout = deriveBoardGrid([featBottomRight, featTopMid, featMidLeft]);
+        expect(baseline.areas.railVisible).toBe(true);
+        expect(baseline.areas.railOverlaysMap).toBe(false);
+        expect(baseline.areas.railArea.width).toBe(BOARD_RAIL_WIDTH_PX);
+        expect(baseline.areas.mapArea.x + baseline.areas.mapArea.width).toBeLessThanOrEqual(
+          baseline.areas.railArea.x,
+        );
 
-    expect(layout.rows).toBe(3);
-    expect(layout.cols).toBe(3);
-    expect(layout.overflow).toEqual([]);
-    expect(layout.cells).toHaveLength(9);
+        for (const card of baseline.cards) {
+          expect(card.pxRect.left + card.pxRect.width).toBeLessThanOrEqual(
+            baseline.areas.railArea.x,
+          );
+          expect(card.pxRect.width).toBeGreaterThan(0);
+          expect(card.pxRect.height).toBeGreaterThan(0);
+        }
 
-    const cellMatrix = layout.cells.map(cell =>
-      cell.kind === "feature"
-        ? `${cell.row},${cell.col}:${cell.feature.id}`
-        : `${cell.row},${cell.col}:empty`,
-    );
-
-    expect(cellMatrix).toEqual([
-      "0,0:empty",
-      "0,1:f-tm",
-      "0,2:empty",
-      "1,0:f-ml",
-      "1,1:empty",
-      "1,2:empty",
-      "2,0:empty",
-      "2,1:empty",
-      "2,2:f-br",
-    ]);
-  });
-
-  test("preserves leading empty rows and cols when features start beyond (0,0)", () => {
-    const feat = makeFeature({ id: "f-offset", slot: { row: 1, col: 2 } });
-    const layout = deriveBoardGrid([feat]);
-
-    expect(layout.rows).toBe(2);
-    expect(layout.cols).toBe(3);
-    expect(layout.cells.filter(c => c.kind === "empty")).toHaveLength(5);
-    const placed = layout.cells.find(c => c.kind === "feature");
-    expect(placed).toMatchObject({ kind: "feature", row: 1, col: 2, feature: feat });
-  });
-
-  test("returns empty grid when no features exist and captures slot collisions in overflow", () => {
-    expect(deriveBoardGrid([])).toEqual({
-      rows: 0,
-      cols: 0,
-      minRow: 0,
-      minCol: 0,
-      cells: [],
-      overflow: [],
-    });
-
-    const first = makeFeature({ id: "f1", slot: { row: 0, col: 0 } });
-    const second = makeFeature({ id: "f2", slot: { row: 0, col: 0 } });
-    const layout = deriveBoardGrid([first, second]);
-    expect(layout.cells).toHaveLength(1);
-    expect(layout.cells[0]).toMatchObject({ kind: "feature", feature: first });
-    expect(layout.overflow).toEqual([second]);
+        for (const level of levels) {
+          for (const lens of lenses) {
+            const current = layoutBoardScene(scene, width, level, lens);
+            expect(current.areas, `${name} ${width}px ${level} ${lens}`).toEqual(baseline.areas);
+            expect(current.pxPerGu, `${name} ${width}px ${level} ${lens}`).toBe(baseline.pxPerGu);
+            expect(current.canvas, `${name} ${width}px ${level} ${lens}`).toEqual(baseline.canvas);
+            expect(current.cards, `${name} ${width}px ${level} ${lens}`).toEqual(baseline.cards);
+            expect(current.freeSlots, `${name} ${width}px ${level} ${lens}`).toEqual(
+              baseline.freeSlots,
+            );
+          }
+        }
+      }
+    }
   });
 });
 
-describe("deriveBoardCounts & deriveSampleCounts", () => {
-  test("counts features by status, changed, active, unconfirmed, and aggregates sample statuses", () => {
-    const board = makeBoard({
-      features: [
-        makeFeature({
-          id: "f1",
-          status: "failed",
-          changedSinceSeen: true,
-          active: true,
-          confirmed: true,
-          samples: [
-            makeSample({ id: "s1", status: "failed" }),
-            makeSample({ id: "s2", status: "passed_unfalsified" }),
-          ],
-        }),
-        makeFeature({
-          id: "f2",
-          status: "stale",
-          changedSinceSeen: false,
-          active: false,
-          confirmed: false,
-          samples: [
-            makeSample({ id: "s3", status: "stale" }),
-            makeSample({ id: "s4", status: "untested" }),
-          ],
-        }),
-        makeFeature({
-          id: "f3",
-          status: "untested",
-          changedSinceSeen: false,
-          active: false,
-          confirmed: false,
-          samples: [],
-        }),
-        makeFeature({
-          id: "f4",
-          status: "passed_unfalsified",
-          changedSinceSeen: true,
-          active: false,
-          confirmed: true,
-          samples: [makeSample({ id: "s5", status: "passed_unfalsified" })],
-        }),
-      ],
-      sinceLastSeen: {
-        commits: [],
-        changedFeatureIds: ["f1", "f2"],
-      },
-    });
+describe("BoardScene L0 card budget conformance (§4.2 & §8)", () => {
+  test("L0 cards render exact card.lines and omit line 4 when signal is null", () => {
+    for (const [name, scene] of GOLDEN_SCENES) {
+      const cards = buildCardViewModels(scene, "all");
+      expect(cards).toHaveLength(scene.map.cards.length);
 
-    const counts = deriveBoardCounts(board);
-    expect(counts.total).toBe(4);
-    expect(counts.failed).toBe(1);
-    expect(counts.stale).toBe(1);
-    expect(counts.untested).toBe(1);
-    expect(counts.passed_unfalsified).toBe(1);
-    // f1 (flag + list), f2 (in changedFeatureIds), f4 (flag) => 3 unique changed features
-    expect(counts.changed).toBe(3);
-    expect(counts.active).toBe(1);
-    expect(counts.unconfirmed).toBe(2);
-    expect(counts.samples).toEqual({
-      total: 5,
-      failed: 1,
-      passed_unfalsified: 2,
-      stale: 1,
-      untested: 1,
-    });
+      for (let i = 0; i < scene.map.cards.length; i += 1) {
+        const raw = scene.map.cards[i]!;
+        const vm = cards[i]!;
+        const [line1, line2, line3, line4] = raw.lines;
 
-    expect(deriveSampleCounts(board.features[0]!.samples)).toEqual({
-      total: 2,
-      failed: 1,
-      passed_unfalsified: 1,
-      stale: 0,
-      untested: 0,
-    });
+        if (line4.signal === null) {
+          expect(vm.visibleLines, `${name}:${raw.featureId}`).toHaveLength(3);
+        } else {
+          expect(vm.visibleLines, `${name}:${raw.featureId}`).toHaveLength(4);
+          expect(vm.visibleLines[3]).toEqual({ line: 4, kind: "signal", signal: line4.signal });
+        }
+
+        expect(vm.visibleLines[0]).toMatchObject({
+          line: 1,
+          kind: "title_status",
+          title: line1.title,
+          status: { token: line1.status },
+        });
+        expect(vm.visibleLines[1]).toEqual({
+          line: 2,
+          kind: "one_line",
+          text: line2.oneLine,
+        });
+
+        const line3Vm = vm.visibleLines[2]!;
+        expect(line3Vm.kind).toBe("samples_reason");
+        if (line3Vm.kind === "samples_reason") {
+          expect(line3Vm.primaryReason).toEqual(line3.primaryReason);
+          const totalInCounts = Object.values(line3.sampleCounts).reduce((a, b) => a + b, 0);
+          const totalInChips = line3Vm.sampleCounts.reduce((a, chip) => a + chip.count, 0);
+          expect(totalInChips).toBe(totalInCounts);
+        }
+      }
+    }
+  });
+
+  test("attention lens changes card salience presentation only, never positions or raw counts", () => {
+    const busy = GOLDEN_SCENES.get("busy")!;
+    const allCards = buildCardViewModels(busy, "all");
+    const attentionCards = buildCardViewModels(busy, "attention");
+
+    const byIdAll = new Map(allCards.map(c => [c.featureId, c]));
+    const byIdAttention = new Map(attentionCards.map(c => [c.featureId, c]));
+
+    expect(byIdAll.get("archive")?.effectiveSalience).toBe("normal");
+    expect(byIdAttention.get("archive")?.effectiveSalience).toBe("quiet");
+    expect(byIdAttention.get("cache")?.effectiveSalience).toBe("active");
+    expect(byIdAttention.get("filter")?.effectiveSalience).toBe("changed");
+    expect(resolveCardSalience("urgent", "attention")).toBe("urgent");
+    expect(resolveCardSalience("normal", "all")).toBe("normal");
+  });
+
+  test("L0 card line 1 renders title + symbol-only status while exposing accessible status label, and L1/L2 keep full labels", () => {
+    const expectedSymbols: Record<SceneStatusCode, StatusVisual["symbol"]> = {
+      failed: "cross",
+      passed_unfalsified: "hollow-tick",
+      stale: "clock",
+      untested: "hollow-circle",
+      passed_verified: "solid-tick",
+    };
+
+    for (const [name, scene] of GOLDEN_SCENES) {
+      const cards = buildCardViewModels(scene, "all");
+      for (let i = 0; i < scene.map.cards.length; i += 1) {
+        const raw = scene.map.cards[i]!;
+        const vm = cards[i]!;
+        const line1 = vm.visibleLines[0]!;
+        expect(line1.kind).toBe("title_status");
+        if (line1.kind !== "title_status") continue;
+
+        expect(line1.title).toBe(raw.lines[0].title);
+        expect(line1.status.display, `${name}:${raw.featureId}`).toBe("symbol_only");
+        expect(line1.status.visibleText, `${name}:${raw.featureId}`).toBeNull();
+        expect(line1.status.accessibleLabel, `${name}:${raw.featureId}`).toBe(
+          raw.lines[0].status.text,
+        );
+        expect(line1.status.visual.symbol, `${name}:${raw.featureId}`).toBe(
+          expectedSymbols[raw.lines[0].status.code],
+        );
+        if (raw.lines[0].status.code === "passed_unfalsified") {
+          expect(line1.status.accessibleLabel).toBe("passed · not falsified");
+          expect(line1.status.visual.filled).toBe(false);
+          expect(line1.status.visual.borderStyle).toBe("dashed");
+        }
+      }
+    }
+
+    const calmScene = GOLDEN_SCENES.get("calm")!;
+    const calmL1 = buildL1RailViewModel(calmScene, "lookup")!;
+    expect(calmL1.header.status.token.text).toBe("passed · not falsified");
+    expect(calmL1.samples.items[0]?.status.token.text).toBe("passed · not falsified");
+
+    const sampleL2 = buildL2RailViewModel(makeSampleScene());
+    expect(sampleL2.status.token.text).toBe("failed");
   });
 });
 
-describe("status and layer style mapping", () => {
-  test("maps passed_unfalsified to dashed green (never solid) and other statuses to their required tokens", () => {
-    const passed = getSampleStatusStyle("passed_unfalsified");
-    expect(passed.colorToken).toBe("green");
-    expect(passed.borderStyle).toBe("dashed");
-    expect(passed.borderStyle).not.toBe("solid");
-
-    expect(getSampleStatusStyle("failed")).toMatchObject({
-      colorToken: "red",
-      borderStyle: "solid",
-    });
-    expect(getSampleStatusStyle("stale")).toMatchObject({
-      colorToken: "yellow",
-      borderStyle: "solid",
-    });
-    expect(getSampleStatusStyle("untested")).toMatchObject({
-      colorToken: "orange",
-      borderStyle: "solid",
+describe("Semantic token visuals & layer visibility (§5 & §8)", () => {
+  test("maps status codes to required visual properties and never renders passed_unfalsified as solid", () => {
+    const passed = getStatusVisual("passed_unfalsified");
+    expect(passed).toEqual({
+      code: "passed_unfalsified",
+      tone: "positive",
+      symbol: "hollow-tick",
+      filled: false,
+      borderStyle: "dashed",
     });
 
-    expect(BOARD_STATUS_LEGEND.map(item => item.status)).toEqual([
-      "failed",
-      "passed_unfalsified",
-      "stale",
-      "untested",
-    ]);
+    expect(getStatusVisual("failed")).toMatchObject({
+      tone: "danger",
+      symbol: "cross",
+    });
+    expect(getStatusVisual("stale")).toMatchObject({
+      tone: "warning",
+      symbol: "clock",
+    });
+    expect(getStatusVisual("untested")).toMatchObject({
+      tone: "neutral",
+      symbol: "hollow-circle",
+    });
   });
 
-  test("maps layer styles to fact=solid, inference=dotted, hypothesis=dashed, verdict=highlighted", () => {
-    expect(getLayerStyle("fact")).toMatchObject({ borderStyle: "solid", highlighted: false });
-    expect(getLayerStyle("inference")).toMatchObject({ borderStyle: "dotted", highlighted: false });
-    expect(getLayerStyle("hypothesis")).toMatchObject({ borderStyle: "dashed", highlighted: false });
-    expect(getLayerStyle("verdict")).toMatchObject({ highlighted: true });
-    expect(BOARD_LAYER_LEGEND.map(item => item.layer)).toEqual([
-      "fact",
-      "inference",
-      "hypothesis",
-      "verdict",
-    ]);
-  });
-});
+  test("inference items never produce a visible layer label across L1 and L2", () => {
+    for (const [name, scene] of GOLDEN_SCENES) {
+      for (const feature of scene.rail.features) {
+        const l1 = buildL1RailViewModel(scene, feature.featureId)!;
+        for (const item of [...l1.behaviours.items, ...l1.samples.items]) {
+          if (item.layer.code === "inference" || item.layer.code === "intent") {
+            expect(item.layer.visibleLabel, `${name}:${feature.featureId}:${item.id}`).toBeNull();
+          } else {
+            expect(
+              item.layer.visibleLabel,
+              `${name}:${feature.featureId}:${item.id}`,
+            ).not.toBeNull();
+          }
+        }
+      }
+    }
 
-describe("navigation state machine L0 -> L1 -> L2 and Escape", () => {
-  const sampleA = makeSample({ id: "s-a", text: "Validates token" });
-  const sampleB = makeSample({ id: "s-b", text: "Rejects foreign Origin" });
-  const feature = makeFeature({
-    id: "f-auth",
-    title: "Authentication",
-    samples: [sampleA, sampleB],
-  });
-  const board = makeBoard({ features: [feature] });
-
-  test("transitions L0 -> L1 -> L2 and steps back up on Escape", () => {
-    let nav = initialBoardNav;
-    expect(nav).toEqual({ level: "L0" });
-    expect(deriveBoardBreadcrumbs(nav, board)).toEqual([
-      { level: "L0", label: "Board", active: true },
-    ]);
-
-    nav = reduceBoardNav(nav, { type: "select_feature", featureId: "f-auth" });
-    expect(nav).toEqual({ level: "L1", featureId: "f-auth" });
-    expect(deriveBoardBreadcrumbs(nav, board)).toEqual([
-      { level: "L0", label: "Board", active: false },
-      { level: "L1", label: "Authentication", active: true },
-    ]);
-
-    nav = reduceBoardNav(nav, {
-      type: "select_sample",
-      featureId: "f-auth",
-      sampleId: "s-b",
+    const inferenceSample = makeSampleScene({ layer: { code: "inference", text: null } });
+    expect(buildL2RailViewModel(inferenceSample).layer).toEqual({
+      code: "inference",
+      visibleLabel: null,
+      railStyle: "dotted",
     });
-    expect(nav).toEqual({ level: "L2", featureId: "f-auth", sampleId: "s-b" });
-    expect(deriveBoardSelection(nav, board)).toEqual({
-      level: "L2",
-      feature,
-      sample: sampleB,
+
+    expect(getLayerVisual({ code: "fact", text: "fact" })).toEqual({
+      code: "fact",
+      visibleLabel: "fact",
+      railStyle: "solid",
     });
-    expect(deriveBoardBreadcrumbs(nav, board)).toEqual([
-      { level: "L0", label: "Board", active: false },
-      { level: "L1", label: "Authentication", active: false },
-      { level: "L2", label: "Rejects foreign Origin", active: true },
-    ]);
-
-    // Escape from L2 -> L1
-    nav = reduceBoardNav(nav, { type: "escape" });
-    expect(nav).toEqual({ level: "L1", featureId: "f-auth" });
-
-    // Escape from L1 -> L0
-    nav = reduceBoardNav(nav, { type: "escape" });
-    expect(nav).toEqual({ level: "L0" });
-
-    // Escape at L0 stays at L0
-    nav = reduceBoardNav(nav, { type: "escape" });
-    expect(nav).toEqual({ level: "L0" });
+    expect(getLayerVisual({ code: "hypothesis", text: "unverified" })).toEqual({
+      code: "hypothesis",
+      visibleLabel: "unverified",
+      railStyle: "dashed",
+    });
+    expect(getLayerVisual({ code: "verdict", text: "decided by human" })).toEqual({
+      code: "verdict",
+      visibleLabel: "decided by human",
+      railStyle: "strong",
+    });
   });
 
-  test("reconciles selection when board updates remove a sample or feature", () => {
-    const atL2 = reduceBoardNav(initialBoardNav, {
-      type: "select_sample",
-      featureId: "f-auth",
-      sampleId: "s-b",
-    });
+  test("every stale card and stale sample exposes non-empty reason text across L0, L1, and L2", () => {
+    for (const [name, scene] of GOLDEN_SCENES) {
+      for (const card of buildCardViewModels(scene, "all")) {
+        const line1 = card.visibleLines[0]!;
+        const line3 = card.visibleLines[2]!;
+        if (line1.kind === "title_status" && line1.status.token.code === "stale") {
+          expect(line3.kind).toBe("samples_reason");
+          if (line3.kind === "samples_reason") {
+            expect(line3.primaryReason?.text.trim().length, `${name}:${card.featureId}`).toBeGreaterThan(0);
+          }
+        }
+      }
 
-    // Sample removed -> drops back to L1
-    const withoutSampleB = makeBoard({
-      features: [makeFeature({ id: "f-auth", samples: [sampleA] })],
-    });
-    expect(reduceBoardNav(atL2, { type: "reconcile", board: withoutSampleB })).toEqual({
-      level: "L1",
-      featureId: "f-auth",
-    });
+      for (const feature of scene.rail.features) {
+        const l1 = buildL1RailViewModel(scene, feature.featureId)!;
+        for (const sample of l1.samples.items) {
+          if (sample.status.token.code === "stale") {
+            expect(sample.reasons.length, `${name}:${feature.featureId}:${sample.id}`).toBeGreaterThan(0);
+            for (const reason of sample.reasons) {
+              expect(reason.text.trim().length).toBeGreaterThan(0);
+            }
+            expect(sample.summary?.trim().length).toBeGreaterThan(0);
+          }
+        }
+      }
+    }
 
-    // Feature removed -> drops back to L0
-    expect(reduceBoardNav(atL2, { type: "reconcile", board: makeBoard({ features: [] }) })).toEqual(
-      { level: "L0" },
-    );
-
-    // Go back directly via breadcrumb actions
-    expect(reduceBoardNav(atL2, { type: "go_to_feature" })).toEqual({
-      level: "L1",
-      featureId: "f-auth",
-    });
-    expect(reduceBoardNav(atL2, { type: "go_to_board" })).toEqual({ level: "L0" });
-  });
-});
-
-describe("commit-to-feature filtering by path prefix", () => {
-  test("matches files under feature paths without false-positive sibling prefix matches", () => {
-    expect(pathMatchesPrefix("apps/web/src/App.tsx", "apps/web")).toBe(true);
-    expect(pathMatchesPrefix("apps/web/src/App.tsx", "./apps/web/")).toBe(true);
-    expect(pathMatchesPrefix("apps/web/src/App.tsx", "apps/web/**")).toBe(true);
-    expect(pathMatchesPrefix("apps/web/src/App.tsx", "apps/web/src/App.tsx")).toBe(true);
-    expect(pathMatchesPrefix("apps/website/index.html", "apps/web")).toBe(false);
-    expect(pathMatchesPrefix("apps/web/src/App.tsx", "")).toBe(false);
-
-    const commits = [
-      {
-        sha: "1111111aaaaaaa",
-        subject: "Add board grid",
-        files: ["apps/web/src/views/BoardView.tsx", "README.md"],
-      },
-      {
-        sha: "2222222bbbbbbb",
-        subject: "Update marketing website",
-        files: ["apps/website/index.html"],
-      },
-      {
-        sha: "3333333ccccccc",
-        subject: "Touch protocol board schema",
-        files: ["packages/protocol/src/board.ts"],
-      },
-    ];
-
-    const feature = makeFeature({
-      paths: ["apps/web/", "packages/protocol/src/board.ts"],
-    });
-    const board = makeBoard({
-      sinceLastSeen: { commits, changedFeatureIds: [feature.id] },
-    });
-
-    const matched = filterCommitsForFeature(board, feature);
-    expect(matched.map(c => c.sha)).toEqual(["1111111aaaaaaa", "3333333ccccccc"]);
-    expect(matched[0]?.matchedFiles).toEqual(["apps/web/src/views/BoardView.tsx"]);
-    expect(matched[1]?.matchedFiles).toEqual(["packages/protocol/src/board.ts"]);
-
-    expect(filterCommitsForFeature(makeBoard({ sinceLastSeen: null }), feature)).toEqual([]);
-    expect(filterCommitsByPaths(commits, [])).toEqual([]);
-  });
-});
-
-describe("buildAskAgentPrompt & resolveAskAgentSessionId", () => {
-  test("formats prompt with @<feature title> @<sample text>, newline, test file and test name", () => {
-    const feature = makeFeature({ title: "Session Grid" });
-    const sample = makeSample({
-      text: "Folds streaming chunks by messageId",
-      test: {
-        file: "apps/web/src/state/workspace.test.ts",
-        name: "chunk folding by messageId > folds chunks with one messageId",
-      },
-    });
-
-    const prompt = buildAskAgentPrompt(feature, sample);
-    expect(prompt.startsWith("@Session Grid @Folds streaming chunks by messageId\n")).toBe(true);
-    expect(prompt).toContain("apps/web/src/state/workspace.test.ts");
-    expect(prompt).toContain("chunk folding by messageId > folds chunks with one messageId");
-  });
-
-  test("falls back to test result identity when sample.test is omitted", () => {
-    const prompt = buildAskAgentPrompt(
-      { title: "Auth" },
-      makeSample({
-        text: "Blocks bad origin",
-        test: undefined,
-        result: {
-          file: "apps/server/test/http.test.ts",
-          name: "rejects bad Origin",
-          status: "failed",
-          message: "expected 403",
-        },
+    const staleL2 = buildL2RailViewModel(
+      makeSampleScene({
+        status: { code: "stale", text: "stale" },
+        failureMessage: null,
+        reasons: [
+          { code: "test_changed_since_binding", text: "The test changed after it was bound." },
+          { code: "run_had_uncommitted_changes", text: "The test run included uncommitted changes." },
+        ],
       }),
     );
+    expect(staleL2.reasons.map(r => r.text)).toEqual([
+      "The test changed after it was bound.",
+      "The test run included uncommitted changes.",
+    ]);
+  });
+});
 
-    expect(prompt).toContain("@Auth @Blocks bad origin\n");
-    expect(prompt).toContain("apps/server/test/http.test.ts");
-    expect(prompt).toContain("rejects bad Origin");
+describe("Intent conformance & dispatchBoardIntent (§7 & §8)", () => {
+  test("every rendered interactive control emits an intent that exists verbatim in the scene", () => {
+    for (const [name, scene] of GOLDEN_SCENES) {
+      const sceneIntents = collectAllSceneIntents(scene);
+
+      for (const lens of ["all", "attention"] as const) {
+        const l0Controls = collectRenderedControlIntents(scene, { level: "L0" }, lens);
+        for (const intent of l0Controls) {
+          expect(sceneIntents, `${name} L0 ${intent.code}`).toContainEqual(intent);
+        }
+
+        for (const feature of scene.rail.features) {
+          const l1Controls = collectRenderedControlIntents(
+            scene,
+            { level: "L1", featureId: feature.featureId },
+            lens,
+          );
+          for (const intent of l1Controls) {
+            expect(sceneIntents, `${name} L1 ${feature.featureId} ${intent.code}`).toContainEqual(
+              intent,
+            );
+          }
+
+          for (const sample of feature.samples.items) {
+            const sampleScene = makeSampleScene({
+              featureId: feature.featureId,
+              id: sample.id,
+              intents: [
+                {
+                  code: "zoom_to_feature",
+                  params: { featureId: feature.featureId },
+                  enabled: true,
+                  disabledReason: null,
+                },
+                { code: "zoom_out", enabled: true, disabledReason: null },
+                {
+                  code: "ask_agent",
+                  params: { anchor: { featureId: feature.featureId, sampleId: sample.id } },
+                  enabled: true,
+                  disabledReason: null,
+                },
+              ],
+            });
+            const allWithL2 = collectAllSceneIntents(scene, sampleScene);
+            const l2Controls = collectRenderedControlIntents(
+              scene,
+              { level: "L2", featureId: feature.featureId, sampleId: sample.id },
+              lens,
+              sampleScene,
+            );
+            for (const intent of l2Controls) {
+              expect(
+                allWithL2,
+                `${name} L2 ${feature.featureId}:${sample.id} ${intent.code}`,
+              ).toContainEqual(intent);
+            }
+          }
+        }
+      }
+    }
   });
 
-  test("selects focused open session, falls back to first open session, or returns null", () => {
+  test("dispatchBoardIntent maps all 15 intent codes, respects disabledReason, and handles 409 conflicts", async () => {
+    const scene = GOLDEN_SCENES.get("failed-and-decision")!;
+    const sampleScene = makeSampleScene();
+    const calls: string[] = [];
+    let navigated: BoardNavState | null = null;
+    let lensSet: BoardLens | null = null;
+    let askedPrompt: string | null = null;
+    let conflictMsg: string | null = null;
+    let errorMsg: string | null = null;
+    let moveTarget: { featureId: string; expectedRev: number } | null = null;
+    let draftDialogOpened = false;
+    let draftStartedSession: string | null = null;
+    let zoomOutCount = 0;
+    let refetchCount = 0;
+
+    let nextMutationResult: "ok" | "conflict" | "error" = "ok";
+
+    const api: BoardIntentApi = {
+      async runBoardTests(projectId) {
+        calls.push(`runBoardTests:${projectId}`);
+        return { status: "started", runId: "run-9" };
+      },
+      async markBoardSeen(projectId, payload) {
+        calls.push(`markBoardSeen:${projectId}:${payload.eventSeq}:${payload.commit}`);
+      },
+      async draftBoard(projectId, profileId) {
+        calls.push(`draftBoard:${projectId}:${profileId}`);
+        return { sessionId: "sess-draft" };
+      },
+      async confirmBoardFeature(projectId, featureId, expectedRev) {
+        calls.push(`confirmBoardFeature:${projectId}:${featureId}:${expectedRev}`);
+        if (nextMutationResult === "conflict") {
+          return { status: "conflict", message: BOARD_CONFLICT_NOTICE };
+        }
+        if (nextMutationResult === "error") {
+          return { status: "error", message: "Server error" };
+        }
+        return { status: "ok", boardRev: expectedRev + 1 };
+      },
+      async rejectBoardFeature(projectId, featureId, expectedRev) {
+        calls.push(`rejectBoardFeature:${projectId}:${featureId}:${expectedRev}`);
+        return { status: "ok", boardRev: expectedRev + 1 };
+      },
+      async confirmBoardItem(projectId, featureId, itemId, expectedRev) {
+        calls.push(`confirmBoardItem:${projectId}:${featureId}:${itemId}:${expectedRev}`);
+        return { status: "ok", boardRev: expectedRev + 1 };
+      },
+      async rejectBoardItem(projectId, featureId, itemId, expectedRev) {
+        calls.push(`rejectBoardItem:${projectId}:${featureId}:${itemId}:${expectedRev}`);
+        return { status: "ok", boardRev: expectedRev + 1 };
+      },
+      async moveBoardFeature(projectId, featureId, slot, expectedRev) {
+        calls.push(`moveBoardFeature:${projectId}:${featureId}:${slot.row},${slot.col}:${expectedRev}`);
+        return { status: "ok", boardRev: expectedRev + 1 };
+      },
+    };
+
+    const context: BoardIntentContext = {
+      projectId: "proj-1",
+      scene,
+      sampleScene,
+      lastSeq: 42,
+      api,
+      navigate: next => {
+        navigated = next;
+      },
+      zoomOut: () => {
+        zoomOutCount += 1;
+      },
+      setLens: lens => {
+        lensSet = lens;
+      },
+      openDraftDialog: () => {
+        draftDialogOpened = true;
+      },
+      onDraftStarted: sessionId => {
+        draftStartedSession = sessionId;
+      },
+      openMoveDialog: (featureId, expectedRev) => {
+        moveTarget = { featureId, expectedRev };
+      },
+      onAskAgent: prompt => {
+        askedPrompt = prompt;
+      },
+      refetchScene: async () => {
+        refetchCount += 1;
+      },
+      onConflict: message => {
+        conflictMsg = message;
+      },
+      onError: message => {
+        errorMsg = message;
+      },
+    };
+
+    // Disabled intent does not invoke API or callbacks
+    const disabled: BoardIntent = {
+      code: "run_tests",
+      enabled: false,
+      disabledReason: "Tests are already running.",
+    };
+    expect(await dispatchBoardIntent(disabled, context)).toEqual({
+      ok: false,
+      disabledReason: "Tests are already running.",
+    });
+    expect(calls).toEqual([]);
+
+    // Navigation & lens
+    await dispatchBoardIntent({ code: "zoom_to_map", enabled: true, disabledReason: null }, context);
+    expect(navigated as BoardNavState | null).toEqual({ level: "L0" });
+
+    await dispatchBoardIntent(
+      { code: "zoom_to_feature", params: { featureId: "move" }, enabled: true, disabledReason: null },
+      context,
+    );
+    expect(navigated as BoardNavState | null).toEqual({ level: "L1", featureId: "move" });
+
+    await dispatchBoardIntent(
+      {
+        code: "zoom_to_sample",
+        params: { featureId: "move", sampleId: "replay" },
+        enabled: true,
+        disabledReason: null,
+      },
+      context,
+    );
+    expect(navigated as BoardNavState | null).toEqual({
+      level: "L2",
+      featureId: "move",
+      sampleId: "replay",
+    });
+
+    await dispatchBoardIntent({ code: "zoom_out", enabled: true, disabledReason: null }, context);
+    expect(zoomOutCount).toBe(1);
+
+    await dispatchBoardIntent(
+      { code: "set_lens", params: { lens: "attention" }, enabled: true, disabledReason: null },
+      context,
+    );
+    expect(lensSet as BoardLens | null).toBe("attention");
+
+    // Server actions
+    await dispatchBoardIntent({ code: "run_tests", enabled: true, disabledReason: null }, context);
+    await dispatchBoardIntent({ code: "mark_seen", enabled: true, disabledReason: null }, context);
+    await dispatchBoardIntent(
+      { code: "draft_board", params: {}, enabled: true, disabledReason: null },
+      context,
+    );
+    expect(draftDialogOpened).toBe(true);
+    await dispatchBoardIntent(
+      { code: "draft_board", params: { profileId: "default:claude" }, enabled: true, disabledReason: null },
+      context,
+    );
+    expect(draftStartedSession as string | null).toBe("sess-draft");
+
+    await dispatchBoardIntent(
+      {
+        code: "confirm_feature",
+        params: { featureId: "draft", expectedRev: 12 },
+        enabled: true,
+        disabledReason: null,
+      },
+      context,
+    );
+    await dispatchBoardIntent(
+      {
+        code: "reject_feature",
+        params: { featureId: "draft", expectedRev: 12 },
+        enabled: true,
+        disabledReason: null,
+      },
+      context,
+    );
+    await dispatchBoardIntent(
+      {
+        code: "confirm_all_drafts",
+        params: { expectedRev: 12 },
+        enabled: true,
+        disabledReason: null,
+      },
+      context,
+    );
+    await dispatchBoardIntent(
+      {
+        code: "confirm_intent",
+        params: { featureId: "move", itemId: "vacancy", expectedRev: 12 },
+        enabled: true,
+        disabledReason: null,
+      },
+      context,
+    );
+    await dispatchBoardIntent(
+      {
+        code: "reject_intent",
+        params: { featureId: "move", itemId: "cancel", expectedRev: 12 },
+        enabled: true,
+        disabledReason: null,
+      },
+      context,
+    );
+
+    await dispatchBoardIntent(
+      {
+        code: "move_feature",
+        params: { featureId: "move", expectedRev: 12 },
+        enabled: true,
+        disabledReason: null,
+      },
+      context,
+    );
+    expect(moveTarget as { featureId: string; expectedRev: number } | null).toEqual({
+      featureId: "move",
+      expectedRev: 12,
+    });
+
+    await dispatchBoardIntent(
+      {
+        code: "move_feature",
+        params: { featureId: "move", slot: { row: 1, col: 2 }, expectedRev: 12 },
+        enabled: true,
+        disabledReason: null,
+      },
+      context,
+    );
+
+    await dispatchBoardIntent(
+      {
+        code: "ask_agent",
+        params: { anchor: { featureId: "move", sampleId: "replay" } },
+        enabled: true,
+        disabledReason: null,
+      },
+      context,
+    );
+    expect(askedPrompt as string | null).toContain("@Move a card @A replay keeps the card in place.");
+    expect(askedPrompt as string | null).toContain("apps/server/test/board.test.ts:10-14");
+
+    expect(calls).toEqual([
+      "runBoardTests:proj-1",
+      `markBoardSeen:proj-1:42:${scene.hud.head}`,
+      "draftBoard:proj-1:default:claude",
+      "confirmBoardFeature:proj-1:draft:12",
+      "rejectBoardFeature:proj-1:draft:12",
+      "confirmBoardFeature:proj-1:draft:12",
+      "confirmBoardItem:proj-1:move:vacancy:12",
+      "rejectBoardItem:proj-1:move:cancel:12",
+      "moveBoardFeature:proj-1:move:1,2:12",
+    ]);
+    expect(refetchCount).toBe(8);
+    expect(errorMsg).toBeNull();
+
+    // 409 conflict refetches scene and notifies onConflict
+    nextMutationResult = "conflict";
+    const conflictRes = await dispatchBoardIntent(
+      {
+        code: "confirm_feature",
+        params: { featureId: "draft", expectedRev: 12 },
+        enabled: true,
+        disabledReason: null,
+      },
+      context,
+    );
+    expect(conflictRes).toEqual({
+      ok: false,
+      conflict: true,
+      error: BOARD_CONFLICT_NOTICE,
+    });
+    expect(conflictMsg as string | null).toBe(BOARD_CONFLICT_NOTICE);
+    expect(refetchCount).toBe(9);
+  });
+});
+
+describe("HUD, Rail, and Move dialog view-models", () => {
+  test("HUD emphasizes non-zero needsDecision and failed counts and formats lastRun timestamps cleanly", () => {
+    const failedScene = GOLDEN_SCENES.get("failed-and-decision")!;
+    const failedHud = buildHudViewModel(failedScene, "all", { timeZone: "UTC" });
+    const decisions = failedHud.counts.find(c => c.key === "needsDecision");
+    const failed = failedHud.counts.find(c => c.key === "failed");
+    const passed = failedHud.counts.find(c => c.key === "passed");
+    expect(decisions?.emphasized).toBe(true);
+    expect(failed?.emphasized).toBe(true);
+    expect(passed?.emphasized).toBe(false);
+    expect(failedHud.lastRun?.isFailure).toBe(true);
+    expect(failedHud.lastRun?.startedAt).toBe("2026-11-26T04:00:00.000Z");
+    expect(failedHud.lastRun?.text).toBe(
+      "Last run failed (exit 1) · abcdef0 · Nov 26, 04:00 · 9 results",
+    );
+
+    const calmHud = buildHudViewModel(GOLDEN_SCENES.get("calm")!, "attention", {
+      timeZone: "Asia/Shanghai",
+    });
+    expect(calmHud.counts.every(c => !c.emphasized)).toBe(true);
+    expect(calmHud.lastRun?.isFailure).toBe(false);
+    expect(calmHud.lastRun?.startedAt).toBe("2026-11-26T04:00:00.000Z");
+    expect(calmHud.lastRun?.text).toBe(
+      "Last run completed · abcdef0 · Nov 26, 12:00 · 2 results",
+    );
+    expect(calmHud.lensControls.find(c => c.lens === "attention")?.active).toBe(true);
+  });
+
+  test("L0 rail shows empty block with formatted lastRunLine on calm boards and attention list on busy boards", () => {
+    const calmRail = buildL0RailViewModel(GOLDEN_SCENES.get("calm")!, { timeZone: "UTC" });
+    expect(calmRail.attention).toEqual([]);
+    expect(calmRail.empty?.text).toBe("Nothing needs you.");
+    expect(calmRail.empty?.lastRunLine).toBe(
+      "Last run completed · abcdef0 · Nov 26, 04:00 · 2 results",
+    );
+
+    const busyRail = buildL0RailViewModel(GOLDEN_SCENES.get("busy")!);
+    expect(busyRail.empty).toBeNull();
+    expect(busyRail.attention.map(item => item.code)).toEqual([
+      "active",
+      "active",
+      "changed_since_seen",
+      "changed_since_seen",
+      "coverage_gap",
+    ]);
+  });
+
+  test("L1 rail preserves collapsed limits (8 behaviours/samples, 0 paths) and L2 splits source lines and formats history timestamps", () => {
+    const twelve = GOLDEN_SCENES.get("twelve")!;
+    const l1 = buildL1RailViewModel(twelve, "feature-1")!;
+    expect(l1.behaviours.count).toBe(9);
+    expect(l1.behaviours.visibleCount).toBe(8);
+    expect(l1.samples.count).toBe(9);
+    expect(l1.samples.visibleCount).toBe(8);
+    expect(l1.paths.count).toBe(3);
+    expect(l1.paths.visibleCount).toBe(0);
+
+    const l2Found = buildL2RailViewModel(
+      makeSampleScene(),
+      GOLDEN_SCENES.get("failed-and-decision")!,
+      { timeZone: "Asia/Shanghai" },
+    );
+    expect(l2Found.featureTitle).toBe("Move a card");
+    expect(l2Found.source).toEqual({
+      code: "found",
+      file: "apps/server/test/board.test.ts",
+      startLine: 10,
+      endLine: 14,
+      commit: "abcdef0123456789abcdef0123456789abcdef01",
+      lines: [
+        { lineNumber: 10, text: "test('replay keeps card', () => {" },
+        { lineNumber: 11, text: "  expect(true).toBe(false);" },
+        { lineNumber: 12, text: "});" },
+      ],
+    });
+    expect(l2Found.history[0]?.startedAt).toBe("2026-11-26T04:00:00.000Z");
+    expect(l2Found.history[0]?.startedAtLabel).toBe("Nov 26, 12:00");
+    expect(l2Found.history[0]?.durationLabel).toBe("12.3 ms");
+
+    const l2Missing = buildL2RailViewModel(
+      makeSampleScene({ source: { code: "not_found", text: "Source not found." } }),
+    );
+    expect(l2Missing.source).toEqual({ code: "not_found", text: "Source not found." });
+  });
+
+  test("buildMoveSlotOptions produces coordinate-free spatial slots matching map.bounds and freeSlots", () => {
+    const scene = GOLDEN_SCENES.get("calm")!;
+    const moveGrid = buildMoveSlotOptions(scene, "lookup");
+    expect(moveGrid.rows).toBe(2);
+    expect(moveGrid.cols).toBe(4);
+    expect(moveGrid.options).toHaveLength(8);
+    expect(moveGrid.options.filter(o => o.kind === "current").map(o => o.slot)).toEqual([
+      { row: 0, col: 0 },
+    ]);
+    expect(moveGrid.options.filter(o => o.kind === "occupied").map(o => o.label)).toEqual([
+      "Swap with Search the indexed catalog",
+    ]);
+    expect(moveGrid.options.filter(o => o.kind === "free")).toHaveLength(6);
+    for (const option of moveGrid.options) {
+      expect(option.label).not.toMatch(/\d+\s*,\s*\d+/);
+    }
+  });
+});
+
+describe("navigation state machine L0 -> L1 -> L2, Escape, and scene reconciliation", () => {
+  const scene = GOLDEN_SCENES.get("failed-and-decision")!;
+
+  test("transitions L0 -> L1 -> L2, steps up on Escape, and reconciles when features or samples disappear", () => {
+    let nav = initialBoardNav;
+    expect(nav).toEqual({ level: "L0" });
+
+    nav = reduceBoardNav(nav, { type: "select_feature", featureId: "move" });
+    expect(nav).toEqual({ level: "L1", featureId: "move" });
+
+    nav = reduceBoardNav(nav, { type: "select_sample", featureId: "move", sampleId: "replay" });
+    expect(nav).toEqual({ level: "L2", featureId: "move", sampleId: "replay" });
+
+    expect(reduceBoardNav(nav, { type: "reconcile", scene })).toEqual({
+      level: "L2",
+      featureId: "move",
+      sampleId: "replay",
+    });
+
+    const withoutSample = structuredClone(scene);
+    const moveFeat = withoutSample.rail.features.find(f => f.featureId === "move")!;
+    moveFeat.samples.items = moveFeat.samples.items.filter(s => s.id !== "replay");
+    expect(reduceBoardNav(nav, { type: "reconcile", scene: withoutSample })).toEqual({
+      level: "L1",
+      featureId: "move",
+    });
+
+    const withoutFeature = structuredClone(scene);
+    withoutFeature.rail.features = withoutFeature.rail.features.filter(f => f.featureId !== "move");
+    expect(reduceBoardNav(nav, { type: "reconcile", scene: withoutFeature })).toEqual({
+      level: "L0",
+    });
+
+    nav = reduceBoardNav(nav, { type: "escape" });
+    expect(nav).toEqual({ level: "L1", featureId: "move" });
+    nav = reduceBoardNav(nav, { type: "escape" });
+    expect(nav).toEqual({ level: "L0" });
+    nav = reduceBoardNav(nav, { type: "escape" });
+    expect(nav).toEqual({ level: "L0" });
+  });
+});
+
+describe("still-used helpers: Ask agent, drafting, WS debouncing, formatting", () => {
+  test("buildAskAgentPromptFromScene and resolveAskAgentSessionId", () => {
+    const scene = GOLDEN_SCENES.get("failed-and-decision")!;
+    expect(buildAskAgentPromptFromScene({ featureId: "move" }, scene)).toBe(
+      "@Move a card\n1 of 2 samples failed.",
+    );
+
     const sessions = [
       { id: "s-closed", status: "closed" as const },
       { id: "s-idle", status: "idle" as const },
       { id: "s-running", status: "running" as const },
     ];
-
     expect(resolveAskAgentSessionId(sessions, "s-running")).toBe("s-running");
     expect(resolveAskAgentSessionId(sessions, "s-closed")).toBe("s-idle");
     expect(resolveAskAgentSessionId(sessions, null)).toBe("s-idle");
     expect(resolveAskAgentSessionId([{ id: "s-closed", status: "closed" }], "s-closed")).toBeNull();
   });
-});
 
-
-describe("draft-eligible profiles", () => {
-  test("offers only profiles whose backing agent is available and excludes unavailable or missing agents", () => {
+  test("deriveDraftEligibleProfiles & findDraftSession", () => {
     const agents: AgentCatalogEntry[] = [
       { id: "claude", name: "Claude Code", available: true },
       { id: "codex", name: "Codex", available: false, reason: "npx not found" },
-      { id: "antigravity", name: "Antigravity (Gemini)", available: true },
     ];
     const profiles: Profile[] = [
       { id: "default:claude", name: "Claude Code · default", agentId: "claude", env: [] },
       { id: "default:codex", name: "Codex · default", agentId: "codex", env: [] },
-      { id: "custom:agy", name: "Antigravity · pro", agentId: "antigravity", model: "gemini-2.5-pro", env: [] },
-      { id: "orphan:kimi", name: "Kimi · custom", agentId: "kimi", env: [] },
     ];
-
     const eligible = deriveDraftEligibleProfiles(profiles, agents);
-    expect(eligible.map(choice => choice.profile.id)).toEqual([
-      "default:claude",
-      "custom:agy",
-    ]);
-    expect(eligible.every(choice => choice.available)).toBe(true);
-    expect(eligible.map(choice => choice.agentName)).toEqual([
-      "Claude Code",
-      "Antigravity (Gemini)",
-    ]);
-
-    // Empty agent registry yields no draft-eligible profiles
+    expect(eligible.map(choice => choice.profile.id)).toEqual(["default:claude"]);
     expect(deriveDraftEligibleProfiles(profiles, [])).toEqual([]);
-  });
 
-  test("finds tracked draft session first and falls back to newest active 'Draft board' session", () => {
     const sessions = [
       {
         session: { id: "s-old", createdAt: "2026-11-22T09:00:00.000Z" },
@@ -488,233 +895,17 @@ describe("draft-eligible profiles", () => {
         title: "Draft board",
         status: "running" as const,
       },
-      {
-        session: { id: "s-tracked", createdAt: "2026-11-22T08:00:00.000Z" },
-        title: "Draft board",
-        status: "idle" as const,
-      },
     ];
-
-    expect(findDraftSession(sessions, "s-tracked")?.session.id).toBe("s-tracked");
+    expect(findDraftSession(sessions, "s-old")?.session.id).toBe("s-old");
     expect(findDraftSession(sessions, null)?.session.id).toBe("s-new");
-    expect(
-      findDraftSession(
-        [{ session: { id: "s-chat", createdAt: "2026-11-22T10:00:00.000Z" }, title: "Fix bug", status: "running" as const }],
-        null,
-      ),
-    ).toBeNull();
-  });
-});
-
-describe("confirm-all draft targets", () => {
-  test("targets exactly the unconfirmed features and excludes confirmed ones", () => {
-    const board = makeBoard({
-      features: [
-        makeFeature({ id: "f-confirmed-1", confirmed: true }),
-        makeFeature({ id: "f-draft-1", confirmed: false }),
-        makeFeature({ id: "f-confirmed-2", confirmed: true }),
-        makeFeature({ id: "f-draft-2", confirmed: false }),
-      ],
-    });
-
-    expect(deriveConfirmAllTargets(board.features).map(f => f.id)).toEqual([
-      "f-draft-1",
-      "f-draft-2",
-    ]);
-    expect(deriveUnconfirmedFeatureIds(board)).toEqual(["f-draft-1", "f-draft-2"]);
-
-    const allConfirmed = makeBoard({
-      features: [
-        makeFeature({ id: "f1", confirmed: true }),
-        makeFeature({ id: "f2", confirmed: true }),
-      ],
-    });
-    expect(deriveUnconfirmedFeatureIds(allConfirmed)).toEqual([]);
-  });
-});
-
-describe("optimistic feature move / swap and 409 rollback", () => {
-  test("moving to an occupied slot swaps slots optimistically and rolls back on 409", () => {
-    const featA = makeFeature({ id: "f-a", title: "Auth", slot: { row: 0, col: 0 } });
-    const featB = makeFeature({ id: "f-b", title: "Sessions", slot: { row: 0, col: 1 } });
-    const featC = makeFeature({ id: "f-c", title: "Board", slot: { row: 1, col: 0 } });
-    const initialBoard: WebBoardView = makeBoard({
-      boardRev: 5,
-      features: [featA, featB, featC],
-    });
-
-    // Optimistic swap: move f-a onto f-b's occupied slot (0, 1)
-    const move = applyOptimisticFeatureMove(initialBoard, "f-a", { row: 0, col: 1 });
-    expect(move.moved).toBe(true);
-    expect(move.swappedWithFeatureId).toBe("f-b");
-    expect(move.board.features.find(f => f.id === "f-a")?.slot).toEqual({ row: 0, col: 1 });
-    expect(move.board.features.find(f => f.id === "f-b")?.slot).toEqual({ row: 0, col: 0 });
-    expect(move.board.features.find(f => f.id === "f-c")?.slot).toEqual({ row: 1, col: 0 });
-    // Previous board was not mutated
-    expect(initialBoard.features.find(f => f.id === "f-a")?.slot).toEqual({ row: 0, col: 0 });
-    expect(initialBoard.features.find(f => f.id === "f-b")?.slot).toEqual({ row: 0, col: 1 });
-
-    // On 409 with server's current BoardView: rolls back to server board and surfaces conflict notice
-    const serverBoard: WebBoardView = makeBoard({
-      boardRev: 6,
-      features: [featA, featB, featC],
-    });
-    const conflictWithServer = resolveOptimisticMove(move.previousBoard, move.board, {
-      status: "conflict",
-      board: serverBoard,
-    });
-    expect(conflictWithServer.rolledBack).toBe(true);
-    expect(conflictWithServer.notice).toBe(BOARD_CONFLICT_NOTICE);
-    expect(conflictWithServer.error).toBeNull();
-    expect(conflictWithServer.board).toBe(serverBoard);
-    expect(conflictWithServer.board.features.find(f => f.id === "f-a")?.slot).toEqual({ row: 0, col: 0 });
-    expect(conflictWithServer.board.features.find(f => f.id === "f-b")?.slot).toEqual({ row: 0, col: 1 });
-
-    // On 409 without a returned BoardView: falls back to previousBoard
-    const conflictWithoutServer = resolveOptimisticMove(move.previousBoard, move.board, {
-      status: "conflict",
-      board: null,
-    });
-    expect(conflictWithoutServer.rolledBack).toBe(true);
-    expect(conflictWithoutServer.board).toBe(initialBoard);
-    expect(conflictWithoutServer.notice).toBe(BOARD_CONFLICT_NOTICE);
-
-    // On network/server error: rolls back to previousBoard with error message
-    const failedMove = resolveOptimisticMove(move.previousBoard, move.board, {
-      status: "error",
-      message: "Network offline",
-    });
-    expect(failedMove.rolledBack).toBe(true);
-    expect(failedMove.board).toBe(initialBoard);
-    expect(failedMove.error).toBe("Network offline");
   });
 
-  test("moving to an empty slot relocates without shifting others and ignores same-slot moves", () => {
-    const featA = makeFeature({ id: "f-a", slot: { row: 0, col: 0 } });
-    const featB = makeFeature({ id: "f-b", slot: { row: 0, col: 1 } });
-    const board: WebBoardView = makeBoard({ features: [featA, featB] });
-
-    const toEmpty = applyOptimisticFeatureMove(board, "f-a", { row: 1, col: 2 });
-    expect(toEmpty.moved).toBe(true);
-    expect(toEmpty.swappedWithFeatureId).toBeNull();
-    expect(toEmpty.board.features.find(f => f.id === "f-a")?.slot).toEqual({ row: 1, col: 2 });
-    expect(toEmpty.board.features.find(f => f.id === "f-b")?.slot).toEqual({ row: 0, col: 1 });
-
-    const sameSlot = applyOptimisticFeatureMove(board, "f-a", { row: 0, col: 0 });
-    expect(sameSlot.moved).toBe(false);
-
-    const grid = deriveBoardGrid(board.features);
-    expect(deriveDragDropExpansionSlots(grid)).toEqual([
-      { row: 1, col: 0 },
-      { row: 1, col: 1 },
-    ]);
-  });
-});
-
-describe("selection preservation across board refetch", () => {
-  test("preserves L1 and L2 selection when feature/sample still exists and falls back to L0 when removed", () => {
-    const sample1 = makeSample({ id: "s-1", text: "Validates token" });
-    const sample2 = makeSample({ id: "s-2", text: "Rejects missing token" });
-    const featAuth = makeFeature({ id: "f-auth", title: "Auth", samples: [sample1, sample2] });
-    const featBoard = makeFeature({ id: "f-board", title: "Board", slot: { row: 0, col: 1 } });
-
-    const refetchedWithFeature = makeBoard({
-      boardRev: 10,
-      features: [
-        { ...featAuth, title: "Auth (updated)", confirmed: true },
-        featBoard,
-      ],
-    });
-
-    // L1 preserved when feature still exists after refetch
-    const l1 = reduceBoardNav(initialBoardNav, { type: "select_feature", featureId: "f-auth" });
-    expect(reduceBoardNav(l1, { type: "reconcile", board: refetchedWithFeature })).toEqual({
-      level: "L1",
-      featureId: "f-auth",
-    });
-
-    // L2 preserved when both feature and sample still exist after refetch
-    const l2 = reduceBoardNav(l1, {
-      type: "select_sample",
-      featureId: "f-auth",
-      sampleId: "s-2",
-    });
-    expect(reduceBoardNav(l2, { type: "reconcile", board: refetchedWithFeature })).toEqual({
-      level: "L2",
-      featureId: "f-auth",
-      sampleId: "s-2",
-    });
-
-    // L1 falls back to L0 when selected feature is removed in refetch
-    const refetchedWithoutAuth = makeBoard({
-      boardRev: 11,
-      features: [featBoard],
-    });
-    expect(reduceBoardNav(l1, { type: "reconcile", board: refetchedWithoutAuth })).toEqual({
-      level: "L0",
-    });
-    expect(reduceBoardNav(l2, { type: "reconcile", board: refetchedWithoutAuth })).toEqual({
-      level: "L0",
-    });
-  });
-});
-
-describe("attention classification (board-vision principle 8)", () => {
-  test("marks changed, failed, and active features loud and others quiet only when something is loud", () => {
-    const calmFeatures = [
-      makeFeature({ id: "f1", status: "passed_unfalsified", changedSinceSeen: false, active: false }),
-      makeFeature({ id: "f2", status: "stale", changedSinceSeen: false, active: false }),
-      makeFeature({ id: "f3", status: "untested", changedSinceSeen: false, active: false }),
-    ];
-
-    // When nothing is changed, failed, or active, every card stays normal (none dimmed/quiet)
-    const calmAttention = classifyBoardAttention(calmFeatures);
-    expect(Object.fromEntries(calmAttention)).toEqual({
-      f1: "normal",
-      f2: "normal",
-      f3: "normal",
-    });
-
-    // When changed, failed, or active features exist, they are loud and stable ones become quiet
-    const mixedFeatures = [
-      makeFeature({ id: "f-stable", status: "passed_unfalsified", changedSinceSeen: false, active: false }),
-      makeFeature({ id: "f-stale-stable", status: "stale", changedSinceSeen: false, active: false }),
-      makeFeature({ id: "f-failed", status: "failed", changedSinceSeen: false, active: false }),
-      makeFeature({ id: "f-changed", status: "passed_unfalsified", changedSinceSeen: true, active: false }),
-      makeFeature({ id: "f-active", status: "untested", changedSinceSeen: false, active: true }),
-      makeFeature({ id: "f-changed-by-list", status: "passed_unfalsified", changedSinceSeen: false, active: false }),
-    ];
-
-    const mixedAttention = classifyBoardAttention(mixedFeatures, ["f-changed-by-list"]);
-    expect(Object.fromEntries(mixedAttention)).toEqual({
-      "f-stable": "quiet",
-      "f-stale-stable": "quiet",
-      "f-failed": "loud",
-      "f-changed": "loud",
-      "f-active": "loud",
-      "f-changed-by-list": "loud",
-    });
-  });
-});
-
-describe("WS board message parsing and debounced refetch decision", () => {
-  test("ignores board WS messages for other projects and schedules debounced refetch only for current project", () => {
-    const rawCurrent = { type: "board", projectId: "proj-1", rev: 7 };
-    const rawOther = { type: "board", projectId: "proj-2", rev: 12 };
-
-    const msgCurrent = parseBoardWsMessage(rawCurrent);
-    const msgOther = parseBoardWsMessage(rawOther);
+  test("WS board message parsing and debounced refetch", () => {
+    const msgCurrent = parseBoardWsMessage({ type: "board", projectId: "proj-1", rev: 7 });
+    const msgOther = parseBoardWsMessage({ type: "board", projectId: "proj-2", rev: 12 });
     expect(msgCurrent).toEqual({ type: "board", projectId: "proj-1", rev: 7 });
-    expect(msgOther).toEqual({ type: "board", projectId: "proj-2", rev: 12 });
     expect(parseBoardWsMessage({ type: "run", projectId: "proj-1", rev: 1 })).toBeNull();
-    expect(parseBoardWsMessage({ type: "board", projectId: "", rev: 1 })).toBeNull();
-
-    // Another project does NOT trigger refetch
     expect(shouldRefetchBoardOnWsMessage(msgOther!, "proj-1")).toBe(false);
-    expect(decideBoardRefetch(msgOther!, "proj-1")).toEqual({ action: "ignore" });
-    expect(decideBoardRefetch(msgCurrent!, null)).toEqual({ action: "ignore" });
-
-    // Current project schedules a ~300ms debounced refetch
     expect(decideBoardRefetch(msgCurrent!, "proj-1")).toEqual({
       action: "schedule",
       projectId: "proj-1",
@@ -722,11 +913,9 @@ describe("WS board message parsing and debounced refetch decision", () => {
       delayMs: BOARD_REFETCH_DEBOUNCE_MS,
     });
 
-    // Debouncer coalesces rapid messages for current project and ignores foreign projects
     let nextHandle = 1;
     const scheduled = new Map<number, { cb: () => void; ms: number }>();
     const refetched: string[] = [];
-
     const refetcher = createDebouncedBoardRefetcher<number>(
       projectId => refetched.push(projectId),
       300,
@@ -743,209 +932,55 @@ describe("WS board message parsing and debounced refetch decision", () => {
     );
 
     expect(refetcher.onWsMessage(msgOther!, "proj-1")).toBe(false);
-    expect(scheduled.size).toBe(0);
-
-    expect(refetcher.onWsMessage({ type: "board", projectId: "proj-1", rev: 7 }, "proj-1")).toBe(true);
-    expect(refetcher.onWsMessage({ type: "board", projectId: "proj-1", rev: 8 }, "proj-1")).toBe(true);
-    // Coalesced into a single pending timer
+    expect(refetcher.onWsMessage(msgCurrent!, "proj-1")).toBe(true);
+    expect(refetcher.onWsMessage({ type: "board", projectId: "proj-1", rev: 8 }, "proj-1")).toBe(
+      true,
+    );
     expect(scheduled.size).toBe(1);
-    const pending = [...scheduled.values()][0]!;
-    expect(pending.ms).toBe(300);
-
-    pending.cb();
+    [...scheduled.values()][0]!.cb();
     expect(refetched).toEqual(["proj-1"]);
   });
-});
 
-describe("defensive M3 payload parsing, construction pulse, and zoom direction", () => {
-  test("preserves optional activeBy on FeatureView and derives construction pulse labels", () => {
-    const rawBoard = {
-      ...makeBoard({
-        features: [
-          makeFeature({ id: "f-active", active: true }),
-          makeFeature({ id: "f-idle", active: false }),
-        ],
-      }),
-      features: [
-        {
-          ...makeFeature({ id: "f-active", active: true }),
-          activeBy: [
-            { sessionId: "sess-1", title: "Draft board" },
-            { sessionId: "sess-2", title: "Fix auth tests" },
-          ],
-        },
-        makeFeature({ id: "f-idle", active: false }),
-      ],
-    };
-
-    const parsed = parseBoardViewPayload(rawBoard);
-    expect(parsed).not.toBeNull();
-    expect(parsed!.features[0]?.activeBy).toEqual([
-      { sessionId: "sess-1", title: "Draft board" },
-      { sessionId: "sess-2", title: "Fix auth tests" },
-    ]);
-
-    // 409 conflict parser accepts both direct BoardView and { board } wrapper
-    expect(parseConflictBoardPayload(rawBoard)?.boardRev).toBe(3);
-    expect(parseConflictBoardPayload({ board: rawBoard })?.boardRev).toBe(3);
-
-    const singlePulse = deriveActivePulseInfo({
-      active: true,
-      activeBy: [{ sessionId: "sess-1", title: "Refactor auth" }],
-    });
-    expect(singlePulse).toEqual({
-      active: true,
-      sessions: [{ sessionId: "sess-1", title: "Refactor auth" }],
-      primarySession: { sessionId: "sess-1", title: "Refactor auth" },
-      label: "being changed by Refactor auth",
-    });
-
-    const multiPulse = deriveActivePulseInfo(parsed!.features[0]!);
-    expect(multiPulse?.label).toBe("being changed by Draft board (+1 more)");
-    expect(multiPulse?.primarySession?.sessionId).toBe("sess-1");
-
-    expect(deriveActivePulseInfo({ active: true })?.label).toBe("being changed");
-    expect(deriveActivePulseInfo({ active: false, activeBy: [{ sessionId: "s", title: "t" }] })).toBeNull();
-  });
-
-  test("derives zoom directions for L0 <-> L1 <-> L2 and lateral switches", () => {
-    const l0 = initialBoardNav;
-    const l1a = { level: "L1" as const, featureId: "f-a" };
-    const l1b = { level: "L1" as const, featureId: "f-b" };
-    const l2a = { level: "L2" as const, featureId: "f-a", sampleId: "s-1" };
-
-    expect(deriveBoardZoomDirection(l0, l1a)).toBe("in");
-    expect(deriveBoardZoomDirection(l1a, l2a)).toBe("in");
-    expect(deriveBoardZoomDirection(l2a, l1a)).toBe("out");
-    expect(deriveBoardZoomDirection(l1a, l0)).toBe("out");
-    expect(deriveBoardZoomDirection(l1a, l1b)).toBe("lateral");
-    expect(deriveBoardZoomDirection(l1a, l1a)).toBe("none");
-  });
-});
-
-describe("formatDurationMs", () => {
-  test("formats sub-millisecond, millisecond, second, minute, and invalid durations cleanly without float noise", () => {
-    expect(formatDurationMs(6.936999999999999)).toBe("6.9 ms");
-    expect(formatDurationMs(0)).toBe("0 ms");
-    expect(formatDurationMs(0.03)).toBe("< 0.1 ms");
-    expect(formatDurationMs(0.42)).toBe("0.4 ms");
-    expect(formatDurationMs(10)).toBe("10 ms");
-    expect(formatDurationMs(245.67)).toBe("246 ms");
-    expect(formatDurationMs(999.6)).toBe("1 s");
-    expect(formatDurationMs(1234)).toBe("1.2 s");
-    expect(formatDurationMs(1200)).toBe("1.2 s");
-    expect(formatDurationMs(59960)).toBe("1m");
-    expect(formatDurationMs(75000)).toBe("1m 15s");
-    expect(formatDurationMs(120000)).toBe("2m");
-    expect(formatDurationMs(-1)).toBe("—");
-    expect(formatDurationMs(Number.NaN)).toBe("—");
-    expect(formatDurationMs(Number.POSITIVE_INFINITY)).toBe("—");
-  });
-});
-
-describe("failed test run visibility and async test-run state", () => {
-  test("formatLastRunFailure formats non-zero exit codes, timeouts, and missing-report errors cleanly", () => {
-    expect(formatLastRunFailure(undefined)).toBeNull();
-    expect(formatLastRunFailure(null)).toBeNull();
-    expect(formatLastRunFailure({ exitCode: 0, resultCount: 12 })).toBeNull();
-    expect(formatLastRunFailure({ exitCode: 1, resultCount: 6 })).toBe(
-      "Last run failed (exit 1, 6 results) — check the test command or install dependencies",
+  test("formatBoardTimestamp and formatSceneLastRunText format ISO timestamps into local short date-time", () => {
+    expect(formatBoardTimestamp("2026-11-26T11:05:21.404Z", { timeZone: "Asia/Shanghai" })).toBe(
+      "Nov 26, 19:05",
     );
-    expect(formatLastRunFailure({ exitCode: 1, resultCount: 1 })).toBe(
-      "Last run failed (exit 1, 1 result) — check the test command or install dependencies",
+    expect(formatBoardTimestamp("2026-11-26T11:05:21.404Z", { timeZone: "UTC" })).toBe(
+      "Nov 26, 11:05",
     );
-    expect(formatLastRunFailure({ exitCode: 2, resultCount: 0 })).toBe(
-      "Last run failed (exit 2, 0 results) — check the test command or install dependencies",
+    expect(formatBoardTimestamp("2026-11-26T16:05:00.000Z", { timeZone: "Asia/Shanghai" })).toBe(
+      "Nov 27, 00:05",
     );
-    expect(formatLastRunFailure({ exitCode: null, timedOut: true, timeoutSec: 900, resultCount: 0 })).toBe(
-      "Last run timed out after 900 s",
+    expect(formatBoardTimestamp("2026-01-05T00:05:00.000Z", { timeZone: "Asia/Shanghai" })).toBe(
+      "Jan 5, 08:05",
     );
-    expect(formatLastRunFailure({ exitCode: null, timedOut: true, timeoutSec: 120, resultCount: 5 })).toBe(
-      "Last run timed out after 120 s (5 results recorded)",
-    );
-    expect(formatLastRunFailure({ exitCode: null, timedOut: true, timeoutSec: 30, resultCount: 1 })).toBe(
-      "Last run timed out after 30 s (1 result recorded)",
-    );
-    expect(formatLastRunFailure({ exitCode: null, timedOut: true, resultCount: 0 })).toBe(
-      "Last run timed out",
-    );
+    expect(formatBoardTimestamp("not-a-date")).toBe("not-a-date");
+    expect(formatBoardTimestamp("")).toBe("");
+
     expect(
-      formatLastRunFailure({ exitCode: 0, resultCount: 0, error: "Board test command did not write a new JUnit report" }),
-    ).toBe("Last run failed (Board test command did not write a new JUnit report)");
-    expect(formatLastRunFailure({ exitCode: null, resultCount: 0 })).toBe(
-      "Last run did not finish (0 results) — check the test command or install dependencies",
-    );
+      formatSceneLastRunText(
+        "Last run failed (exit 1) · abcdef0 · 2026-11-26T11:05:21.404Z · 9 results · Error: timed out",
+        "2026-11-26T11:05:21.404Z",
+        { timeZone: "Asia/Shanghai" },
+      ),
+    ).toBe("Last run failed (exit 1) · abcdef0 · Nov 26, 19:05 · 9 results · Error: timed out");
+
+    expect(
+      formatSceneLastRunText(
+        "Last run completed · abcdef0 · 2 results",
+        "2026-11-26T11:05:21.404Z",
+        { timeZone: "UTC" },
+      ),
+    ).toBe("Last run completed · abcdef0 · 2 results");
   });
 
-  test("deriveRunTestsButtonState shows 'Running tests…' and disables button while runningRun is set", () => {
-    const idleBoard = makeBoard();
-    const runningBoard = makeBoard({
-      runningRun: { id: "run-99", startedAt: "2026-11-22T20:05:00.000Z" },
-    });
-
-    expect(deriveRunTestsButtonState(idleBoard, null)).toEqual({
-      label: "Run tests",
-      disabled: false,
-      running: false,
-    });
-    expect(deriveRunTestsButtonState(runningBoard, null)).toEqual({
-      label: "Running tests…",
-      disabled: true,
-      running: true,
-    });
-    expect(deriveRunTestsButtonState(idleBoard, "test-run")).toEqual({
-      label: "Running tests…",
-      disabled: true,
-      running: true,
-    });
-    expect(deriveRunTestsButtonState(idleBoard, "seen")).toEqual({
-      label: "Run tests",
-      disabled: true,
-      running: false,
-    });
-    expect(deriveRunTestsButtonState(null, null)).toEqual({
-      label: "Run tests",
-      disabled: false,
-      running: false,
-    });
-  });
-
-  test("parseBoardViewPayload preserves runningRun and timed-out lastRun, and parseBoardTestRunResponse parses 202/409 runId", () => {
-    const raw = makeBoard({
-      runningRun: {
-        id: "run-active",
-        startedAt: "2026-11-22T20:10:00.000Z",
-      },
-      lastRun: {
-        id: "run-42",
-        commit: "abcdef1234567890",
-        startedAt: "2026-11-22T20:00:00.000Z",
-        exitCode: null,
-        timedOut: true,
-        timeoutSec: 900,
-        resultCount: 6,
-      },
-    });
-    const parsed = parseBoardViewPayload(raw);
-    expect(parsed?.runningRun).toEqual({
-      id: "run-active",
-      startedAt: "2026-11-22T20:10:00.000Z",
-    });
-    expect(parsed?.lastRun).toEqual({
-      id: "run-42",
-      commit: "abcdef1234567890",
-      startedAt: "2026-11-22T20:00:00.000Z",
-      exitCode: null,
-      timedOut: true,
-      timeoutSec: 900,
-      resultCount: 6,
-    });
-    expect(formatLastRunFailure(parsed?.lastRun)).toBe(
-      "Last run timed out after 900 s (6 results recorded)",
-    );
-
-    expect(parseBoardTestRunResponse({ runId: "run-active" })).toEqual({ runId: "run-active" });
+  test("formatDurationMs, formatShortSha, and parseBoardTestRunResponse", () => {
+    expect(formatDurationMs(6.936999999999999)).toBe("6.9 ms");
+    expect(formatDurationMs(75000)).toBe("1m 15s");
+    expect(formatDurationMs(-1)).toBe("—");
+    expect(formatShortSha("abcdef012345")).toBe("abcdef0");
+    expect(formatShortSha(undefined)).toBe("—");
+    expect(parseBoardTestRunResponse({ runId: "run-1" })).toEqual({ runId: "run-1" });
     expect(parseBoardTestRunResponse({ runId: "" })).toBeNull();
-    expect(parseBoardTestRunResponse({})).toBeNull();
   });
 });

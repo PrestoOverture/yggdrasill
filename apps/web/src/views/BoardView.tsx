@@ -5,54 +5,50 @@ import {
   useReducer,
   useRef,
   useState,
-  type CSSProperties,
   type DragEvent,
   type KeyboardEvent as ReactKeyboardEvent,
 } from "react";
-import type { Profile, Project, PublicProfile, SampleStatus, SampleView } from "@ygg/protocol";
+import type {
+  BoardIntent,
+  BoardSampleScene,
+  BoardScene,
+  Profile,
+  Project,
+  PublicProfile,
+} from "@ygg/protocol";
 import type { ApiClient } from "../api/client.js";
 import {
-  BOARD_CONFLICT_NOTICE,
-  BOARD_LAYER_LEGEND,
   BOARD_REFETCH_DEBOUNCE_MS,
-  BOARD_STATUS_LEGEND,
-  applyOptimisticFeatureMove,
-  buildAskAgentPrompt,
-  classifyBoardAttention,
+  buildCardViewModels,
+  buildHudViewModel,
+  buildL0RailViewModel,
+  buildL1RailViewModel,
+  buildL2RailViewModel,
   createDebouncedBoardRefetcher,
-  deriveActivePulseInfo,
-  deriveBoardBreadcrumbs,
-  deriveBoardCounts,
-  deriveBoardGrid,
-  deriveBoardSelection,
-  deriveBoardZoomDirection,
-  deriveDragDropExpansionSlots,
-  deriveRunTestsButtonState,
-  deriveSampleCounts,
-  deriveUnconfirmedFeatureIds,
-  filterCommitsForFeature,
+  dispatchBoardIntent,
   findDraftSession,
-  formatDurationMs,
-  formatLastRunFailure,
   formatShortSha,
-  getLayerStyle,
-  getSampleStatusStyle,
   initialBoardNav,
+  layoutBoardScene,
   reduceBoardNav,
-  resolveOptimisticMove,
+  type BoardIntentContext,
+  type BoardLens,
   type BoardNavAction,
   type BoardNavState,
   type BoardSlot,
-  type BoardZoomDirection,
-  type FeatureAttention,
-  type MatchedCommit,
-  type WebBoardView,
-  type WebFeatureView,
+  type CardViewModel,
+  type L0RailViewModel,
+  type L1RailViewModel,
+  type L2RailViewModel,
+  type LayerVisual,
+  type PositionedCard,
+  type StatusVisual,
 } from "../state/board.js";
 import type { AgentCatalogEntry } from "../state/catalog.js";
 import type { SessionViewModel } from "../state/viewModels.js";
 import type { BoardSignal } from "../state/workspace.js";
 import { DraftBoardDialog } from "./DraftBoardDialog.js";
+import { MoveFeatureDialog } from "./MoveFeatureDialog.js";
 
 type BoardViewProps = {
   api: ApiClient;
@@ -71,48 +67,19 @@ type BoardViewProps = {
   onJumpToSession: (sessionId: string) => void;
 };
 
-type BoardLoadState =
+type SceneLoadState =
   | { kind: "idle" }
   | { kind: "loading" }
   | { kind: "not_found"; message: string }
   | { kind: "error"; message: string }
-  | { kind: "ready"; board: WebBoardView };
+  | { kind: "ready"; scene: BoardScene; revisionTick: number };
 
-type NavWithZoom = {
-  nav: BoardNavState;
-  zoomDirection: BoardZoomDirection;
-};
-
-const initialNavWithZoom: NavWithZoom = {
-  nav: initialBoardNav,
-  zoomDirection: "none",
-};
-
-function reduceNavWithZoom(state: NavWithZoom, action: BoardNavAction): NavWithZoom {
-  const nextNav = reduceBoardNav(state.nav, action);
-  return {
-    nav: nextNav,
-    zoomDirection: deriveBoardZoomDirection(state.nav, nextNav),
-  };
-}
-
-const SAMPLE_STATUS_ORDER: readonly SampleStatus[] = [
-  "failed",
-  "stale",
-  "untested",
-  "passed_unfalsified",
-];
-
-function formatTimestamp(iso: string): string {
-  const date = new Date(iso);
-  if (Number.isNaN(date.getTime())) return iso;
-  return date.toLocaleString(undefined, {
-    month: "short",
-    day: "numeric",
-    hour: "2-digit",
-    minute: "2-digit",
-  });
-}
+type SampleLoadState =
+  | { kind: "idle" }
+  | { kind: "loading"; featureId: string; sampleId: string }
+  | { kind: "not_found"; featureId: string; sampleId: string; message: string }
+  | { kind: "error"; featureId: string; sampleId: string; message: string }
+  | { kind: "ready"; sample: BoardSampleScene };
 
 function getLatestDraftActivity(session: SessionViewModel | null): string {
   if (!session) return "Starting board draft session…";
@@ -140,16 +107,112 @@ function countCompletedToolCalls(session: SessionViewModel | null): number {
   return count;
 }
 
-function StatusPill({ status, label }: { status: SampleStatus; label?: string }) {
-  const style = getSampleStatusStyle(status);
+function StatusIcon({ visual }: { visual: StatusVisual }) {
+  switch (visual.symbol) {
+    case "cross":
+      return (
+        <svg className="board-status-icon" viewBox="0 0 14 14" aria-hidden="true">
+          <path d="M3.5 3.5L10.5 10.5M10.5 3.5L3.5 10.5" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
+        </svg>
+      );
+    case "hollow-tick":
+      return (
+        <svg className="board-status-icon" viewBox="0 0 16 16" aria-hidden="true">
+          <path
+            d="M2.2 8.6L3.6 7.2L6.3 9.9L12.4 3.8L13.8 5.2L6.3 12.7Z"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.4"
+            strokeLinejoin="round"
+          />
+        </svg>
+      );
+    case "clock":
+      return (
+        <svg className="board-status-icon" viewBox="0 0 14 14" aria-hidden="true">
+          <circle cx="7" cy="7" r="5" fill="none" stroke="currentColor" strokeWidth="1.5" />
+          <path d="M7 4.2V7.2L9.2 8.6" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+        </svg>
+      );
+    case "hollow-circle":
+      return (
+        <svg className="board-status-icon" viewBox="0 0 14 14" aria-hidden="true">
+          <circle cx="7" cy="7" r="4.6" fill="none" stroke="currentColor" strokeWidth="1.6" />
+        </svg>
+      );
+    case "solid-tick":
+      return (
+        <svg className="board-status-icon" viewBox="0 0 16 16" aria-hidden="true">
+          <path
+            d="M2.2 8.6L3.6 7.2L6.3 9.9L12.4 3.8L13.8 5.2L6.3 12.7Z"
+            fill="currentColor"
+          />
+        </svg>
+      );
+  }
+}
+
+function StatusTokenBadge({
+  token,
+  visual,
+  compact,
+  symbolOnly,
+  accessibleLabel,
+}: {
+  token: { code: string; text: string };
+  visual: StatusVisual;
+  compact?: boolean;
+  symbolOnly?: boolean;
+  accessibleLabel?: string;
+}) {
+  const label = accessibleLabel ?? token.text;
   return (
     <span
-      className="board-status-pill"
-      data-board-status={status}
-      data-border-style={style.borderStyle}
-      title={style.description}
+      className={[
+        "board-status-pill",
+        compact ? "is-compact" : "",
+        symbolOnly ? "is-symbol-only" : "",
+      ]
+        .filter(Boolean)
+        .join(" ")}
+      data-board-status={token.code}
+      data-border-style={visual.borderStyle}
+      data-status-tone={visual.tone}
+      data-status-symbol={visual.symbol}
+      role={symbolOnly ? "img" : undefined}
+      aria-label={symbolOnly ? label : undefined}
+      title={symbolOnly ? label : undefined}
     >
-      {label ?? style.shortLabel}
+      <StatusIcon visual={visual} />
+      {!symbolOnly && <span className="board-status-pill-text">{token.text}</span>}
+    </span>
+  );
+}
+
+function LayerTag({
+  layer,
+  proposalLabel,
+}: {
+  layer: LayerVisual;
+  proposalLabel: "proposed" | null;
+}) {
+  if (!layer.visibleLabel && !proposalLabel) {
+    return null;
+  }
+  return (
+    <span className="board-layer-tags">
+      {layer.visibleLabel && (
+        <span
+          className={`board-layer-chip ${layer.code === "verdict" ? "is-highlighted" : ""}`}
+          data-layer={layer.code}
+          data-layer-rail={layer.railStyle}
+        >
+          {layer.visibleLabel}
+        </span>
+      )}
+      {proposalLabel && (
+        <span className="board-badge board-badge-proposed">{proposalLabel}</span>
+      )}
     </span>
   );
 }
@@ -218,347 +281,528 @@ function DraftSessionStatusInline({
   );
 }
 
-function FeatureCard({
-  feature,
+function SceneCard({
+  card,
+  positioned,
   selected,
-  attention,
-  style,
-  draggable,
+  mutationBusy,
   isDragging,
   isDropTarget,
-  mutationBusy,
-  onSelect,
-  onConfirm,
-  onReject,
-  onJumpToSession,
+  onDispatchIntent,
   onDragStart,
   onDragOver,
   onDragLeave,
   onDrop,
   onDragEnd,
 }: {
-  feature: WebFeatureView;
+  card: CardViewModel;
+  positioned: PositionedCard;
   selected: boolean;
-  attention: FeatureAttention;
-  style?: CSSProperties;
-  draggable?: boolean;
-  isDragging?: boolean;
-  isDropTarget?: boolean;
   mutationBusy: boolean;
-  onSelect: (featureId: string) => void;
-  onConfirm: (featureId: string) => void;
-  onReject: (featureId: string) => void;
-  onJumpToSession: (sessionId: string) => void;
-  onDragStart?: (event: DragEvent<HTMLDivElement>) => void;
-  onDragOver?: (event: DragEvent<HTMLDivElement>) => void;
-  onDragLeave?: () => void;
-  onDrop?: (event: DragEvent<HTMLDivElement>) => void;
-  onDragEnd?: () => void;
+  isDragging: boolean;
+  isDropTarget: boolean;
+  onDispatchIntent: (intent: BoardIntent) => void;
+  onDragStart: (event: DragEvent<HTMLDivElement>) => void;
+  onDragOver: (event: DragEvent<HTMLDivElement>) => void;
+  onDragLeave: () => void;
+  onDrop: (event: DragEvent<HTMLDivElement>) => void;
+  onDragEnd: () => void;
 }) {
-  const statusStyle = getSampleStatusStyle(feature.status);
-  const sampleCounts = deriveSampleCounts(feature.samples);
-  const pulse = deriveActivePulseInfo(feature);
+  const line1 = card.visibleLines.find(line => line.line === 1);
+  const line2 = card.visibleLines.find(line => line.line === 2);
+  const line3 = card.visibleLines.find(line => line.line === 3);
+  const line4 = card.visibleLines.find(line => line.line === 4);
 
-  function handleKeyDown(event: ReactKeyboardEvent<HTMLDivElement>) {
-    if (event.target !== event.currentTarget) return;
-    if (event.key === "Enter" || event.key === " ") {
+  const canDrag = Boolean(card.moveIntent?.enabled && !mutationBusy);
+
+  function handlePrimaryKeyDown(event: ReactKeyboardEvent<HTMLButtonElement>) {
+    if (
+      !event.metaKey &&
+      !event.ctrlKey &&
+      !event.altKey &&
+      (event.key === "m" || event.key === "M") &&
+      card.moveIntent &&
+      !mutationBusy
+    ) {
       event.preventDefault();
-      onSelect(feature.id);
+      onDispatchIntent(card.moveIntent);
     }
   }
 
   return (
     <div
-      role="button"
-      tabIndex={0}
-      draggable={draggable}
       className={[
         "board-card",
         selected ? "is-selected" : "",
-        !feature.confirmed ? "is-unconfirmed" : "",
-        feature.active ? "is-active" : "",
         isDragging ? "is-dragging" : "",
         isDropTarget ? "is-drop-target" : "",
       ]
         .filter(Boolean)
         .join(" ")}
-      data-board-status={feature.status}
-      data-border-style={statusStyle.borderStyle}
-      data-attention={attention}
-      style={style}
-      onClick={() => onSelect(feature.id)}
-      onKeyDown={handleKeyDown}
+      data-feature-id={card.featureId}
+      data-lifecycle={card.lifecycle.code}
+      data-frame-style={card.lifecycle.frameStyle}
+      data-salience={card.effectiveSalience}
+      data-board-status={line1?.status.token.code ?? "untested"}
+      data-border-style={line1?.status.visual.borderStyle ?? "solid"}
+      style={{
+        left: `${positioned.pxRect.left}px`,
+        top: `${positioned.pxRect.top}px`,
+        width: `${positioned.pxRect.width}px`,
+        height: `${positioned.pxRect.height}px`,
+      }}
+      draggable={canDrag}
       onDragStart={onDragStart}
       onDragOver={onDragOver}
       onDragLeave={onDragLeave}
       onDrop={onDrop}
       onDragEnd={onDragEnd}
-      aria-pressed={selected}
     >
-      <div className="board-card-top">
-        <span className="board-card-title" title={feature.title}>
-          {feature.title}
-        </span>
-        <StatusPill status={feature.status} />
-      </div>
-
-      {(!feature.confirmed || feature.changedSinceSeen || pulse) && (
-        <div className="board-card-badges">
-          {!feature.confirmed && <span className="board-badge board-badge-draft">draft</span>}
-          {feature.changedSinceSeen && (
-            <span className="board-badge board-badge-changed">changed since last seen</span>
-          )}
-          {pulse &&
-            (pulse.primarySession ? (
-              <button
-                type="button"
-                className="board-pulse-link"
-                draggable={false}
-                onClick={event => {
-                  event.stopPropagation();
-                  onJumpToSession(pulse.primarySession!.sessionId);
-                }}
-                title="Jump to session in Chat mode"
-              >
-                <span className="board-pulse-dot" aria-hidden="true" />
-                <span>{pulse.label}</span>
-              </button>
-            ) : (
-              <span className="board-badge board-badge-active">
-                <span className="board-pulse-dot" aria-hidden="true" />
-                <span>{pulse.label}</span>
-              </span>
-            ))}
-        </div>
+      {card.lifecycle.visibleLabel && (
+        <span className="board-card-draft-tag">{card.lifecycle.visibleLabel}</span>
       )}
 
-      <div className="board-card-footer">
-        <div className="board-card-samples" aria-label="Samples by status">
-          {sampleCounts.total === 0 ? (
-            <span className="board-card-empty-samples">No samples</span>
-          ) : (
-            SAMPLE_STATUS_ORDER.filter(status => sampleCounts[status] > 0).map(status => {
-              const st = getSampleStatusStyle(status);
-              return (
-                <span
-                  key={status}
-                  className="board-sample-count"
-                  data-board-status={status}
-                  data-border-style={st.borderStyle}
-                  title={`${sampleCounts[status]} ${st.label.toLowerCase()}`}
-                >
-                  {sampleCounts[status]} {st.shortLabel.toLowerCase()}
-                </span>
-              );
-            })
-          )}
-        </div>
-
-        {!feature.confirmed && (
-          <div className="board-card-draft-actions" role="group" aria-label="Draft review actions">
-            <button
-              type="button"
-              className="btn btn-sm btn-draft-confirm"
-              draggable={false}
-              disabled={mutationBusy}
-              onClick={event => {
-                event.stopPropagation();
-                onConfirm(feature.id);
-              }}
-            >
-              Confirm
-            </button>
-            <button
-              type="button"
-              className="btn btn-sm btn-danger-subtle"
-              draggable={false}
-              disabled={mutationBusy}
-              onClick={event => {
-                event.stopPropagation();
-                onReject(feature.id);
-              }}
-            >
-              Reject
-            </button>
+      <button
+        type="button"
+        className="board-card-surface"
+        disabled={!card.selectIntent?.enabled}
+        title={card.selectIntent?.disabledReason ?? undefined}
+        aria-pressed={selected}
+        onClick={() => {
+          if (card.selectIntent) onDispatchIntent(card.selectIntent);
+        }}
+        onKeyDown={handlePrimaryKeyDown}
+      >
+        {line1 && (
+          <div className="board-card-line-1">
+            <span className="board-card-title" title={line1.title}>
+              {line1.title}
+            </span>
+            <StatusTokenBadge
+              token={line1.status.token}
+              visual={line1.status.visual}
+              symbolOnly={line1.status.display === "symbol_only"}
+              accessibleLabel={line1.status.accessibleLabel}
+            />
           </div>
+        )}
+
+        {line2 && (
+          <div className="board-card-line-2" title={line2.text || undefined}>
+            {line2.text}
+          </div>
+        )}
+
+        {line3 && (
+          <div className="board-card-line-3">
+            {line3.sampleCounts.length > 0 && (
+              <div className="board-card-samples" aria-label="Sample counts">
+                {line3.sampleCounts.map(chip => (
+                  <span
+                    key={chip.code}
+                    className="board-sample-count"
+                    data-board-status={chip.code}
+                    data-border-style={chip.visual.borderStyle}
+                  >
+                    <StatusIcon visual={chip.visual} />
+                    <span>{chip.count}</span>
+                  </span>
+                ))}
+              </div>
+            )}
+            {line3.primaryReason && (
+              <span className="board-card-primary-reason" title={line3.primaryReason.text}>
+                {line3.primaryReason.text}
+              </span>
+            )}
+          </div>
+        )}
+
+        {line4 && (
+          <div className="board-card-line-4" data-signal={line4.signal.code}>
+            {line4.signal.code === "active" && (
+              <span className="board-pulse-dot" aria-hidden="true" />
+            )}
+            <span className="board-card-signal-text" title={line4.signal.text}>
+              {line4.signal.text}
+            </span>
+          </div>
+        )}
+      </button>
+
+      {card.moveIntent && (
+        <button
+          type="button"
+          className="btn btn-sm btn-subtle board-card-move-btn"
+          draggable={false}
+          disabled={!card.moveIntent.enabled || mutationBusy}
+          title={card.moveIntent.disabledReason ?? "Move card (M)"}
+          aria-label={`Move ${card.title}`}
+          onClick={event => {
+            event.stopPropagation();
+            if (card.moveIntent) onDispatchIntent(card.moveIntent);
+          }}
+        >
+          Move
+        </button>
+      )}
+    </div>
+  );
+}
+
+function L0AttentionRail({
+  rail,
+  onDispatchIntent,
+}: {
+  rail: L0RailViewModel;
+  onDispatchIntent: (intent: BoardIntent) => void;
+}) {
+  return (
+    <div className="board-rail-content" data-rail-level="L0">
+      <div className="board-rail-header">
+        <h2 className="board-rail-title">Needs your attention</h2>
+      </div>
+
+      <div className="board-rail-scroll">
+        {rail.attention.length === 0 && rail.empty ? (
+          <div className="board-rail-empty">
+            <p className="board-rail-empty-title">{rail.empty.text}</p>
+            <p className="board-rail-empty-meta">{rail.empty.lastRunLine}</p>
+          </div>
+        ) : (
+          <ul className="board-attention-list">
+            {rail.attention.map((item, idx) => {
+              if (item.code === "coverage_gap") {
+                return (
+                  <li key={`coverage-gap-${idx}`} className="board-attention-gap">
+                    <div className="board-attention-gap-head">
+                      <span className="board-attention-tag" data-attention-code="coverage_gap">
+                        coverage
+                      </span>
+                      <span className="board-attention-text">{item.text}</span>
+                    </div>
+                    {item.paths.length > 0 && (
+                      <div className="board-path-list">
+                        {item.paths.map(path => (
+                          <code key={path} className="loc-chip">
+                            {path}
+                          </code>
+                        ))}
+                      </div>
+                    )}
+                  </li>
+                );
+              }
+
+              return (
+                <li key={`${item.code}-${idx}`}>
+                  <button
+                    type="button"
+                    className="board-attention-link"
+                    data-attention-code={item.code}
+                    disabled={!item.intent.enabled}
+                    title={item.intent.disabledReason ?? undefined}
+                    onClick={() => onDispatchIntent(item.intent)}
+                  >
+                    <span className="board-attention-tag" data-attention-code={item.code}>
+                      {item.code === "needs_decision"
+                        ? "decision"
+                        : item.code === "failed"
+                          ? "failed"
+                          : item.code === "active"
+                            ? "active"
+                            : "changed"}
+                    </span>
+                    <span className="board-attention-text">{item.text}</span>
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
         )}
       </div>
     </div>
   );
 }
 
-function FeatureDetailPanel({
-  feature,
-  commits,
-  hasBaseline,
-  selectedSampleId,
-  zoomDirection,
+function L1FeatureRail({
+  rail,
   mutationBusy,
-  onSelectSample,
-  onConfirm,
-  onReject,
+  onDispatchIntent,
   onJumpToSession,
-  onClose,
 }: {
-  feature: WebFeatureView;
-  commits: readonly MatchedCommit[];
-  hasBaseline: boolean;
-  selectedSampleId: string | null;
-  zoomDirection: BoardZoomDirection;
+  rail: L1RailViewModel;
   mutationBusy: boolean;
-  onSelectSample: (featureId: string, sampleId: string) => void;
-  onConfirm: (featureId: string) => void;
-  onReject: (featureId: string) => void;
+  onDispatchIntent: (intent: BoardIntent) => void;
   onJumpToSession: (sessionId: string) => void;
-  onClose: () => void;
 }) {
-  const statusStyle = getSampleStatusStyle(feature.status);
-  const pulse = deriveActivePulseInfo(feature);
+  const [showAllBehaviours, setShowAllBehaviours] = useState(false);
+  const [showAllSamples, setShowAllSamples] = useState(false);
+  const [pathsExpanded, setPathsExpanded] = useState(rail.paths.visibleCount > 0);
+
+  const visibleBehaviours = showAllBehaviours
+    ? rail.behaviours.items
+    : rail.behaviours.items.slice(0, rail.behaviours.visibleCount);
+  const hiddenBehaviours = rail.behaviours.count - visibleBehaviours.length;
+
+  const visibleSamples = showAllSamples
+    ? rail.samples.items
+    : rail.samples.items.slice(0, rail.samples.visibleCount);
+  const hiddenSamples = rail.samples.count - visibleSamples.length;
 
   return (
-    <aside
-      className="board-detail-pane"
-      data-zoom-direction={zoomDirection}
-      aria-label={`Feature ${feature.title}`}
-    >
-      <div className="board-detail-header">
-        <div className="board-detail-title-group">
-          <div className="board-detail-title-row">
-            <h2 className="board-detail-title">{feature.title}</h2>
-            <StatusPill status={feature.status} label={statusStyle.label} />
-          </div>
-          <div className="board-card-badges">
-            {!feature.confirmed && <span className="board-badge board-badge-draft">draft</span>}
-            {feature.changedSinceSeen && (
-              <span className="board-badge board-badge-changed">changed since last seen</span>
-            )}
-            {pulse &&
-              (pulse.sessions.length > 0 ? (
-                pulse.sessions.map(sessionRef => (
-                  <button
-                    key={sessionRef.sessionId}
-                    type="button"
-                    className="board-pulse-link"
-                    onClick={() => onJumpToSession(sessionRef.sessionId)}
-                    title="Jump to session in Chat mode"
-                  >
-                    <span className="board-pulse-dot" aria-hidden="true" />
-                    <span>being changed by {sessionRef.title}</span>
-                  </button>
-                ))
-              ) : (
-                <span className="board-badge board-badge-active">
-                  <span className="board-pulse-dot" aria-hidden="true" />
-                  <span>{pulse.label}</span>
-                </span>
-              ))}
-            <span className="meta-pill">
-              slot ({feature.slot.row}, {feature.slot.col})
-            </span>
-          </div>
+    <div className="board-rail-content" data-rail-level="L1">
+      <div className="board-rail-header">
+        <div className="board-rail-nav-row">
+          {rail.header.backIntent && (
+            <button
+              type="button"
+              className="board-back-link"
+              disabled={!rail.header.backIntent.enabled}
+              title={rail.header.backIntent.disabledReason ?? undefined}
+              onClick={() => onDispatchIntent(rail.header.backIntent!)}
+            >
+              ← All features
+            </button>
+          )}
+          {rail.header.zoomOutIntent && (
+            <button
+              type="button"
+              className="btn-icon"
+              disabled={!rail.header.zoomOutIntent.enabled}
+              title={rail.header.zoomOutIntent.disabledReason ?? "Close feature panel (Esc)"}
+              aria-label="Close feature panel"
+              onClick={() => onDispatchIntent(rail.header.zoomOutIntent!)}
+            >
+              ×
+            </button>
+          )}
         </div>
-        <button
-          type="button"
-          className="btn-icon"
-          onClick={onClose}
-          title="Back to Board (Esc)"
-          aria-label="Close feature panel"
-        >
-          ×
-        </button>
+
+        <div className="board-detail-title-row">
+          <h2 className="board-detail-title">{rail.header.title}</h2>
+          <StatusTokenBadge
+            token={rail.header.status.token}
+            visual={rail.header.status.visual}
+          />
+        </div>
+
+        <p className="board-status-sentence">{rail.header.statusSentence}</p>
+
+        {rail.header.actionControls.length > 0 && (
+          <div className="board-rail-actions">
+            {rail.header.actionControls.map((control, idx) => (
+              <button
+                key={`${control.intent.code}-${idx}`}
+                type="button"
+                className={`btn btn-sm ${
+                  control.tone === "primary"
+                    ? "btn-primary"
+                    : control.tone === "confirm"
+                      ? "btn-draft-confirm"
+                      : control.tone === "danger"
+                        ? "btn-danger-subtle"
+                        : "btn-subtle"
+                }`}
+                disabled={!control.intent.enabled || mutationBusy}
+                title={control.intent.disabledReason ?? undefined}
+                onClick={() => onDispatchIntent(control.intent)}
+              >
+                {control.label}
+              </button>
+            ))}
+          </div>
+        )}
       </div>
 
-      {!feature.confirmed && (
-        <div className="board-detail-draft-bar" role="region" aria-label="Draft verdict">
-          <span className="board-detail-draft-label">
-            Proposed draft — confirm to pin it on the board or reject to remove it.
-          </span>
-          <div className="board-detail-draft-actions">
-            <button
-              type="button"
-              className="btn btn-sm btn-draft-confirm"
-              disabled={mutationBusy}
-              onClick={() => onConfirm(feature.id)}
-            >
-              Confirm
-            </button>
-            <button
-              type="button"
-              className="btn btn-sm btn-danger-subtle"
-              disabled={mutationBusy}
-              onClick={() => onReject(feature.id)}
-            >
-              Reject
-            </button>
-          </div>
-        </div>
-      )}
-
-      <div className="board-detail-body">
-        {feature.summary && <p className="board-summary">{feature.summary}</p>}
-
-        <div className="board-layer-legend" aria-label="Layer legend">
-          <span className="board-legend-label">Layers:</span>
-          {BOARD_LAYER_LEGEND.map(layer => (
-            <span
-              key={layer.layer}
-              className={`board-layer-chip ${layer.highlighted ? "is-highlighted" : ""}`}
-              data-layer={layer.layer}
-              data-border-style={layer.borderStyle}
-            >
-              {layer.label}
-            </span>
-          ))}
-        </div>
-
-        <section className="board-section">
-          <h3 className="board-section-title">Behaviours ({feature.behaviours.length})</h3>
-          {feature.behaviours.length === 0 ? (
-            <p className="muted-note">No behaviours recorded yet.</p>
-          ) : (
-            <ul className="board-layer-list">
-              {feature.behaviours.map(behaviour => {
-                const layerStyle = getLayerStyle(behaviour.layer);
-                return (
-                  <li
-                    key={behaviour.id}
-                    className={`board-layer-item ${layerStyle.highlighted ? "is-highlighted" : ""}`}
-                    data-layer={behaviour.layer}
-                    data-border-style={layerStyle.borderStyle}
-                  >
-                    <span className="board-layer-text">{behaviour.text}</span>
-                    <span className="meta-pill board-layer-tag">{layerStyle.label}</span>
-                  </li>
-                );
-              })}
+      <div className="board-rail-scroll">
+        {rail.decisions.length > 0 && (
+          <section className="board-section board-decision-block" aria-label="Decisions">
+            <h3 className="board-section-title">Decisions ({rail.decisions.length})</h3>
+            <ul className="board-decision-list">
+              {rail.decisions.map((decision, idx) => (
+                <li key={idx} className="board-decision-item">
+                  <span className="board-decision-text">{decision.text}</span>
+                  <div className="board-decision-actions">
+                    {decision.actions.map((action, actionIdx) => (
+                      <button
+                        key={`${action.intent.code}-${actionIdx}`}
+                        type="button"
+                        className={`btn btn-sm ${
+                          action.tone === "confirm"
+                            ? "btn-draft-confirm"
+                            : action.tone === "danger"
+                              ? "btn-danger-subtle"
+                              : "btn-subtle"
+                        }`}
+                        disabled={!action.intent.enabled || mutationBusy}
+                        title={action.intent.disabledReason ?? undefined}
+                        onClick={() => onDispatchIntent(action.intent)}
+                      >
+                        {action.label}
+                      </button>
+                    ))}
+                  </div>
+                </li>
+              ))}
             </ul>
+          </section>
+        )}
+
+        {rail.sinceLastSeen && (
+          <section className="board-section" aria-label="Since you last looked">
+            <h3 className="board-section-title">Since you last looked</h3>
+            {rail.sinceLastSeen.commits.length > 0 && (
+              <ul className="board-commit-list">
+                {rail.sinceLastSeen.commits.map(commit => (
+                  <li key={commit.sha} className="board-commit-item">
+                    <div className="board-commit-row">
+                      <code className="board-sha" title={commit.sha}>
+                        {formatShortSha(commit.sha)}
+                      </code>
+                      <span className="board-commit-subject">{commit.subject}</span>
+                    </div>
+                  </li>
+                ))}
+                {rail.sinceLastSeen.remainingCommits > 0 && (
+                  <li className="muted-note">
+                    +{rail.sinceLastSeen.remainingCommits} more{" "}
+                    {rail.sinceLastSeen.remainingCommits === 1 ? "commit" : "commits"}
+                  </li>
+                )}
+              </ul>
+            )}
+
+            {rail.sinceLastSeen.sampleStatusChanges.length > 0 && (
+              <ul className="board-status-changes">
+                {rail.sinceLastSeen.sampleStatusChanges.map(change => (
+                  <li key={change.sampleId}>
+                    <button
+                      type="button"
+                      className="board-status-change-btn"
+                      disabled={!change.intent.enabled}
+                      title={change.intent.disabledReason ?? undefined}
+                      onClick={() => onDispatchIntent(change.intent)}
+                    >
+                      <span className="board-status-change-text">{change.text}</span>
+                      <span className="board-status-change-pair">
+                        <StatusTokenBadge
+                          token={change.before}
+                          visual={change.beforeVisual}
+                          compact
+                        />
+                        <span aria-hidden="true">→</span>
+                        <StatusTokenBadge
+                          token={change.now}
+                          visual={change.nowVisual}
+                          compact
+                        />
+                      </span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
+        )}
+
+        {rail.workingNow.length > 0 && (
+          <section className="board-section" aria-label="Working now">
+            <h3 className="board-section-title">Working now</h3>
+            <div className="board-working-list">
+              {rail.workingNow.map(session => (
+                <button
+                  key={session.sessionId}
+                  type="button"
+                  className="board-pulse-link"
+                  onClick={() => onJumpToSession(session.sessionId)}
+                  title="Jump to session in Chat mode"
+                >
+                  <span className="board-pulse-dot" aria-hidden="true" />
+                  <span>{session.title}</span>
+                </button>
+              ))}
+            </div>
+          </section>
+        )}
+
+        <section className="board-section" aria-label="Expected behaviours">
+          <h3 className="board-section-title">
+            Expected behaviours ({rail.behaviours.count})
+          </h3>
+          {rail.behaviours.count === 0 ? (
+            <p className="muted-note">No expected behaviours recorded.</p>
+          ) : (
+            <>
+              <ul className="board-layer-list">
+                {visibleBehaviours.map(item => (
+                  <li
+                    key={item.id}
+                    className={`board-layer-item ${item.layer.code === "verdict" ? "is-highlighted" : ""}`}
+                    data-layer={item.layer.code}
+                    data-layer-rail={item.layer.railStyle}
+                  >
+                    <span className="board-layer-text">{item.text}</span>
+                    <LayerTag layer={item.layer} proposalLabel={item.proposalLabel} />
+                  </li>
+                ))}
+              </ul>
+              {hiddenBehaviours > 0 && (
+                <button
+                  type="button"
+                  className="btn btn-sm btn-subtle board-collapse-toggle"
+                  onClick={() => setShowAllBehaviours(true)}
+                >
+                  Show {hiddenBehaviours} more
+                </button>
+              )}
+              {showAllBehaviours && rail.behaviours.count > rail.behaviours.visibleCount && (
+                <button
+                  type="button"
+                  className="btn btn-sm btn-subtle board-collapse-toggle"
+                  onClick={() => setShowAllBehaviours(false)}
+                >
+                  Show fewer
+                </button>
+              )}
+            </>
           )}
         </section>
 
-        <section className="board-section">
-          <h3 className="board-section-title">Samples ({feature.samples.length})</h3>
-          {feature.samples.length === 0 ? (
+        <section className="board-section" aria-label="Samples">
+          <h3 className="board-section-title">Samples ({rail.samples.count})</h3>
+          {rail.samples.count === 0 ? (
             <p className="muted-note">No samples attached to this feature.</p>
           ) : (
-            <ul className="board-sample-list">
-              {feature.samples.map(sample => {
-                const layerStyle = getLayerStyle(sample.layer);
-                const sampleStatusStyle = getSampleStatusStyle(sample.status);
-                const isSelected = selectedSampleId === sample.id;
-                return (
+            <>
+              <ul className="board-sample-list">
+                {visibleSamples.map(sample => (
                   <li key={sample.id}>
                     <button
                       type="button"
-                      className={`board-sample-item board-layer-item ${layerStyle.highlighted ? "is-highlighted" : ""} ${isSelected ? "is-selected" : ""}`}
-                      data-layer={sample.layer}
-                      data-border-style={layerStyle.borderStyle}
-                      onClick={() => onSelectSample(feature.id, sample.id)}
+                      className={`board-sample-item board-layer-item ${
+                        sample.layer.code === "verdict" ? "is-highlighted" : ""
+                      }`}
+                      data-layer={sample.layer.code}
+                      data-layer-rail={sample.layer.railStyle}
+                      disabled={!sample.intent?.enabled}
+                      title={sample.intent?.disabledReason ?? undefined}
+                      onClick={() => {
+                        if (sample.intent) onDispatchIntent(sample.intent);
+                      }}
                     >
                       <div className="board-sample-top">
                         <span className="board-sample-text">{sample.text}</span>
                         <div className="board-sample-meta">
-                          <span className="meta-pill board-layer-tag">{layerStyle.label}</span>
-                          <StatusPill status={sample.status} label={sampleStatusStyle.shortLabel} />
+                          <LayerTag
+                            layer={sample.layer}
+                            proposalLabel={sample.proposalLabel}
+                          />
+                          <StatusTokenBadge
+                            token={sample.status.token}
+                            visual={sample.status.visual}
+                            compact
+                          />
                         </div>
                       </div>
                       {(sample.input !== undefined || sample.output !== undefined) && (
@@ -570,197 +814,229 @@ function FeatureDetailPanel({
                           <span className="board-io-out">{sample.output ?? "—"}</span>
                         </div>
                       )}
+                      {sample.summary && (
+                        <div className="board-sample-summary">{sample.summary}</div>
+                      )}
                     </button>
                   </li>
-                );
-              })}
-            </ul>
+                ))}
+              </ul>
+              {hiddenSamples > 0 && (
+                <button
+                  type="button"
+                  className="btn btn-sm btn-subtle board-collapse-toggle"
+                  onClick={() => setShowAllSamples(true)}
+                >
+                  Show {hiddenSamples} more
+                </button>
+              )}
+              {showAllSamples && rail.samples.count > rail.samples.visibleCount && (
+                <button
+                  type="button"
+                  className="btn btn-sm btn-subtle board-collapse-toggle"
+                  onClick={() => setShowAllSamples(false)}
+                >
+                  Show fewer
+                </button>
+              )}
+            </>
           )}
         </section>
 
-        <section className="board-section">
-          <h3 className="board-section-title">Paths ({feature.paths.length})</h3>
-          {feature.paths.length === 0 ? (
-            <p className="muted-note">No paths mapped.</p>
-          ) : (
-            <div className="board-path-list">
-              {feature.paths.map(path => (
-                <code key={path} className="loc-chip">
-                  {path}
-                </code>
-              ))}
-            </div>
-          )}
-        </section>
-
-        <section className="board-section">
-          <h3 className="board-section-title">
-            Commits since last seen ({commits.length})
-            <span className="board-section-note">matched by path prefix</span>
-          </h3>
-          {!hasBaseline ? (
-            <p className="muted-note">
-              No read baseline yet. Click &ldquo;Mark as read&rdquo; to start tracking changes.
-            </p>
-          ) : commits.length === 0 ? (
-            <p className="muted-note">No commits since last seen touch this feature&apos;s paths.</p>
-          ) : (
-            <ul className="board-commit-list">
-              {commits.map(commit => (
-                <li key={commit.sha} className="board-commit-item">
-                  <div className="board-commit-row">
-                    <code className="board-sha" title={commit.sha}>
-                      {formatShortSha(commit.sha)}
-                    </code>
-                    <span className="board-commit-subject">{commit.subject}</span>
-                  </div>
-                  <div className="board-commit-files">
-                    {commit.matchedFiles.map(file => (
-                      <code key={file} className="loc-chip">
-                        {file}
-                      </code>
-                    ))}
-                  </div>
-                </li>
-              ))}
-            </ul>
-          )}
+        <section className="board-section" aria-label="Paths">
+          <button
+            type="button"
+            className="board-paths-toggle"
+            aria-expanded={pathsExpanded}
+            onClick={() => setPathsExpanded(prev => !prev)}
+          >
+            <span className="board-section-title">Paths ({rail.paths.count})</span>
+            <span className="board-paths-chevron" aria-hidden="true">
+              {pathsExpanded ? "▾" : "▸"}
+            </span>
+          </button>
+          {pathsExpanded &&
+            (rail.paths.count === 0 ? (
+              <p className="muted-note">No paths mapped.</p>
+            ) : (
+              <div className="board-path-list">
+                {rail.paths.items.map(path => (
+                  <code key={path} className="loc-chip">
+                    {path}
+                  </code>
+                ))}
+              </div>
+            ))}
         </section>
       </div>
-    </aside>
+    </div>
   );
 }
 
-function SampleDetailPanel({
-  feature,
-  sample,
-  zoomDirection,
-  onBackToFeature,
-  onAskAgent,
+function L2SampleRail({
+  rail,
+  onDispatchIntent,
 }: {
-  feature: WebFeatureView;
-  sample: SampleView;
-  zoomDirection: BoardZoomDirection;
-  onBackToFeature: () => void;
-  onAskAgent: () => void;
+  rail: L2RailViewModel;
+  onDispatchIntent: (intent: BoardIntent) => void;
 }) {
-  const statusStyle = getSampleStatusStyle(sample.status);
-  const layerStyle = getLayerStyle(sample.layer);
-  const testFile = sample.test?.file ?? sample.result?.file;
-  const testName = sample.test?.name ?? sample.result?.name;
-
   return (
-    <aside
-      className="board-detail-pane"
-      data-zoom-direction={zoomDirection}
-      aria-label={`Sample ${sample.text}`}
-    >
-      <div className="board-detail-header">
-        <div className="board-detail-title-group">
-          <button type="button" className="board-back-link" onClick={onBackToFeature}>
-            ← {feature.title}
-          </button>
-          <div className="board-detail-title-row">
-            <h2 className="board-detail-title">{sample.text}</h2>
-          </div>
-          <div className="board-card-badges">
-            <StatusPill status={sample.status} label={statusStyle.label} />
-            <span
-              className={`board-layer-chip ${layerStyle.highlighted ? "is-highlighted" : ""}`}
-              data-layer={sample.layer}
-              data-border-style={layerStyle.borderStyle}
+    <div className="board-rail-content" data-rail-level="L2">
+      <div className="board-rail-header">
+        <div className="board-rail-nav-row">
+          {rail.backIntent && (
+            <button
+              type="button"
+              className="board-back-link"
+              disabled={!rail.backIntent.enabled}
+              title={rail.backIntent.disabledReason ?? undefined}
+              onClick={() => onDispatchIntent(rail.backIntent!)}
             >
-              {layerStyle.label}
-            </span>
-          </div>
+              ← {rail.featureTitle}
+            </button>
+          )}
+          {rail.zoomOutIntent && (
+            <button
+              type="button"
+              className="btn-icon"
+              disabled={!rail.zoomOutIntent.enabled}
+              title={rail.zoomOutIntent.disabledReason ?? "Back to feature (Esc)"}
+              aria-label="Back to feature"
+              onClick={() => onDispatchIntent(rail.zoomOutIntent!)}
+            >
+              ×
+            </button>
+          )}
         </div>
 
-        <button type="button" className="btn btn-primary" onClick={onAskAgent}>
-          Ask an agent
-        </button>
+        <div className="board-detail-title-row">
+          <h2 className="board-detail-title">{rail.text}</h2>
+        </div>
+
+        <div className="board-card-badges">
+          <StatusTokenBadge token={rail.status.token} visual={rail.status.visual} />
+          <LayerTag layer={rail.layer} proposalLabel={rail.proposalLabel} />
+          {rail.boundBy && <span className="board-bound-by">{rail.boundBy}</span>}
+        </div>
+
+        {rail.askAgentIntent && (
+          <div className="board-rail-actions">
+            <button
+              type="button"
+              className="btn btn-sm btn-primary"
+              disabled={!rail.askAgentIntent.enabled}
+              title={rail.askAgentIntent.disabledReason ?? undefined}
+              onClick={() => onDispatchIntent(rail.askAgentIntent!)}
+            >
+              Ask an agent
+            </button>
+          </div>
+        )}
       </div>
 
-      <div className="board-detail-body">
-        {(sample.input !== undefined || sample.output !== undefined) && (
+      <div className="board-rail-scroll">
+        {(rail.input !== undefined || rail.output !== undefined) && (
           <section className="board-section">
             <h3 className="board-section-title">Example</h3>
             <div
-              className={`board-layer-item board-l2-io ${layerStyle.highlighted ? "is-highlighted" : ""}`}
-              data-layer={sample.layer}
-              data-border-style={layerStyle.borderStyle}
+              className={`board-layer-item board-l2-io ${
+                rail.layer.code === "verdict" ? "is-highlighted" : ""
+              }`}
+              data-layer={rail.layer.code}
+              data-layer-rail={rail.layer.railStyle}
             >
               <div>
                 <span className="board-kv-label">Input</span>
-                <div className="board-kv-val">{sample.input ?? "—"}</div>
+                <div className="board-kv-val">{rail.input ?? "—"}</div>
               </div>
               <span className="board-io-arrow" aria-hidden="true">
                 →
               </span>
               <div>
                 <span className="board-kv-label">Output</span>
-                <div className="board-kv-val">{sample.output ?? "—"}</div>
+                <div className="board-kv-val">{rail.output ?? "—"}</div>
               </div>
             </div>
           </section>
         )}
 
-        <section className="board-section">
-          <h3 className="board-section-title">Test detail</h3>
-          <dl className="board-dl">
-            <div className="board-dl-row">
-              <dt>Status</dt>
-              <dd>
-                <StatusPill status={sample.status} label={statusStyle.label} />
-                <span className="board-status-desc">{statusStyle.description}</span>
-              </dd>
-            </div>
-            <div className="board-dl-row">
-              <dt>Test file</dt>
-              <dd>
-                {testFile ? <code>{testFile}</code> : <span className="muted-note">Not linked</span>}
-              </dd>
-            </div>
-            <div className="board-dl-row">
-              <dt>Full test name</dt>
-              <dd>
-                {testName ? (
-                  <code className="board-test-name">{testName}</code>
-                ) : (
-                  <span className="muted-note">Not linked</span>
-                )}
-              </dd>
-            </div>
-            <div className="board-dl-row">
-              <dt>Run commit</dt>
-              <dd>
-                {sample.runCommit ? (
-                  <code className="board-sha" title={sample.runCommit}>
-                    {formatShortSha(sample.runCommit)}
-                  </code>
-                ) : (
-                  <span className="muted-note">No run recorded</span>
-                )}
-              </dd>
-            </div>
-            {sample.result?.durationMs !== undefined && (
-              <div className="board-dl-row">
-                <dt>Duration</dt>
-                <dd>
-                  <code>{formatDurationMs(sample.result.durationMs)}</code>
-                </dd>
+        {rail.reasons.length > 0 && (
+          <section className="board-section" aria-label="Status reasons">
+            <h3 className="board-section-title">Reasons</h3>
+            <ul className="board-reason-list">
+              {rail.reasons.map(reason => (
+                <li key={reason.code} className="board-reason-item">
+                  {reason.text}
+                </li>
+              ))}
+            </ul>
+          </section>
+        )}
+
+        {rail.failureMessage !== null && (
+          <section className="board-section" aria-label="Failure message">
+            <h3 className="board-section-title">Failure message</h3>
+            <pre className="board-failure-box">{rail.failureMessage}</pre>
+          </section>
+        )}
+
+        <section className="board-section" aria-label="Test source">
+          <h3 className="board-section-title">Test source</h3>
+          {rail.source.code === "found" ? (
+            <div className="board-source-card">
+              <div className="board-source-meta">
+                <code className="board-source-file">{rail.source.file}</code>
+                <span className="board-source-range">
+                  L{rail.source.startLine}
+                  {rail.source.endLine !== rail.source.startLine
+                    ? `–${rail.source.endLine}`
+                    : ""}
+                </span>
+                <code className="board-sha" title={rail.source.commit}>
+                  {formatShortSha(rail.source.commit)}
+                </code>
               </div>
-            )}
-          </dl>
+              <div className="board-source-lines" role="region" aria-label="Test source code">
+                {rail.source.lines.map(line => (
+                  <div key={line.lineNumber} className="board-source-line">
+                    <span className="board-source-gutter" aria-hidden="true">
+                      {line.lineNumber}
+                    </span>
+                    <code className="board-source-code">{line.text || " "}</code>
+                  </div>
+                ))}
+              </div>
+            </div>
+          ) : (
+            <p className="muted-note">{rail.source.text}</p>
+          )}
         </section>
 
-        {sample.result?.message && (
-          <section className="board-section">
-            <h3 className="board-section-title">Failure message</h3>
-            <pre className="board-failure-box">{sample.result.message}</pre>
-          </section>
-        )}
+        <section className="board-section" aria-label="Run history">
+          <h3 className="board-section-title">History ({rail.history.length})</h3>
+          {rail.history.length === 0 ? (
+            <p className="muted-note">No run history recorded for this sample.</p>
+          ) : (
+            <ul className="board-history-list">
+              {rail.history.map((entry, idx) => (
+                <li key={`${entry.commit}-${entry.startedAt}-${idx}`} className="board-history-item">
+                  <span className="board-history-result" data-result-code={entry.result.code}>
+                    {entry.result.text}
+                  </span>
+                  <code className="board-sha" title={entry.commit}>
+                    {formatShortSha(entry.commit)}
+                  </code>
+                  <span className="board-history-time" title={entry.startedAt}>
+                    {entry.startedAtLabel}
+                  </span>
+                  <code className="board-history-duration">{entry.durationLabel}</code>
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
       </div>
-    </aside>
+    </div>
   );
 }
 
@@ -780,41 +1056,98 @@ export function BoardView({
   onAskAgent,
   onJumpToSession,
 }: BoardViewProps) {
-  const [loadState, setLoadState] = useState<BoardLoadState>({ kind: "idle" });
-  const [{ nav, zoomDirection }, dispatchNav] = useReducer(reduceNavWithZoom, initialNavWithZoom);
-  const [actionBusy, setActionBusy] = useState<
-    "test-run" | "seen" | "confirm-all" | "feature-action" | null
-  >(null);
+  const [sceneState, setSceneState] = useState<SceneLoadState>({ kind: "idle" });
+  const [sampleState, setSampleState] = useState<SampleLoadState>({ kind: "idle" });
+  const [nav, dispatchNav] = useReducer(reduceBoardNav, initialBoardNav);
+  const [lens, setLens] = useState<BoardLens>("all");
+  const [actionBusy, setActionBusy] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
   const [conflictNotice, setConflictNotice] = useState<string | null>(null);
   const [draftDialogOpen, setDraftDialogOpen] = useState(false);
+  const [moveDialogTarget, setMoveDialogTarget] = useState<{
+    featureId: string;
+    expectedRev: number;
+  } | null>(null);
   const [draftSessionByProject, setDraftSessionByProject] = useState<Record<string, string>>({});
   const [draggingFeatureId, setDraggingFeatureId] = useState<string | null>(null);
-  const [dragOverSlotKey, setDragOverSlotKey] = useState<string | null>(null);
+  const [dragOverTargetKey, setDragOverTargetKey] = useState<string | null>(null);
+  const [containerWidthPx, setContainerWidthPx] = useState(1280);
 
+  const bodyRef = useRef<HTMLDivElement | null>(null);
   const projectId = project?.id ?? null;
   const projectIdRef = useRef<string | null>(projectId);
   projectIdRef.current = projectId;
-  const fetchTokenRef = useRef(0);
+  const sceneFetchTokenRef = useRef(0);
+  const sampleFetchTokenRef = useRef(0);
 
-  const fetchBoard = useCallback(
-    async (id: string, showLoading: boolean) => {
-      const requestToken = ++fetchTokenRef.current;
-      if (showLoading) {
-        setLoadState({ kind: "loading" });
+  useEffect(() => {
+    const node = bodyRef.current;
+    if (!node) return;
+    const measure = () => {
+      if (node.clientWidth > 0) {
+        setContainerWidthPx(node.clientWidth);
       }
-      const result = await api.getBoard(id);
-      if (projectIdRef.current !== id || requestToken !== fetchTokenRef.current) {
+    };
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(() => measure());
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [sceneState.kind]);
+
+  const fetchScene = useCallback(
+    async (id: string, showLoading: boolean) => {
+      const requestToken = ++sceneFetchTokenRef.current;
+      if (showLoading) {
+        setSceneState({ kind: "loading" });
+      }
+      const result = await api.getBoardScene(id);
+      if (projectIdRef.current !== id || requestToken !== sceneFetchTokenRef.current) {
         return;
       }
       if (result.status === "ok") {
-        setLoadState({ kind: "ready", board: result.board });
-        dispatchNav({ type: "reconcile", board: result.board });
+        setSceneState(prev => ({
+          kind: "ready",
+          scene: result.scene,
+          revisionTick: prev.kind === "ready" ? prev.revisionTick + 1 : 1,
+        }));
+        dispatchNav({ type: "reconcile", scene: result.scene });
       } else if (result.status === "not_found") {
-        setLoadState({ kind: "not_found", message: result.message });
+        setSceneState({ kind: "not_found", message: result.message });
         dispatchNav({ type: "go_to_board" });
       } else {
-        setLoadState({ kind: "error", message: result.message });
+        setSceneState({ kind: "error", message: result.message });
+      }
+    },
+    [api],
+  );
+
+  const fetchSampleScene = useCallback(
+    async (id: string, featureId: string, sampleId: string, showLoading: boolean) => {
+      const requestToken = ++sampleFetchTokenRef.current;
+      if (showLoading) {
+        setSampleState({ kind: "loading", featureId, sampleId });
+      }
+      const result = await api.getBoardSampleScene(id, featureId, sampleId);
+      if (projectIdRef.current !== id || requestToken !== sampleFetchTokenRef.current) {
+        return;
+      }
+      if (result.status === "ok") {
+        setSampleState({ kind: "ready", sample: result.sample });
+      } else if (result.status === "not_found") {
+        setSampleState({
+          kind: "not_found",
+          featureId,
+          sampleId,
+          message: result.message,
+        });
+      } else {
+        setSampleState({
+          kind: "error",
+          featureId,
+          sampleId,
+          message: result.message,
+        });
       }
     },
     [api],
@@ -822,34 +1155,54 @@ export function BoardView({
 
   const refetcherRef = useRef(
     createDebouncedBoardRefetcher(targetProjectId => {
-      void fetchBoard(targetProjectId, false);
+      void fetchScene(targetProjectId, false);
     }, BOARD_REFETCH_DEBOUNCE_MS),
   );
 
   useEffect(() => {
     const refetcher = createDebouncedBoardRefetcher(targetProjectId => {
-      void fetchBoard(targetProjectId, false);
+      void fetchScene(targetProjectId, false);
     }, BOARD_REFETCH_DEBOUNCE_MS);
     refetcherRef.current = refetcher;
     return () => refetcher.cancel();
-  }, [fetchBoard]);
+  }, [fetchScene]);
 
   useEffect(() => {
     setActionError(null);
     setConflictNotice(null);
     setDraftDialogOpen(false);
+    setMoveDialogTarget(null);
     setDraggingFeatureId(null);
-    setDragOverSlotKey(null);
+    setDragOverTargetKey(null);
+    setSampleState({ kind: "idle" });
     refetcherRef.current.cancel();
     dispatchNav({ type: "go_to_board" });
 
     if (!projectId) {
-      setLoadState({ kind: "idle" });
+      setSceneState({ kind: "idle" });
       return;
     }
 
-    void fetchBoard(projectId, true);
-  }, [fetchBoard, projectId]);
+    void fetchScene(projectId, true);
+  }, [fetchScene, projectId]);
+
+  const revisionTick = sceneState.kind === "ready" ? sceneState.revisionTick : 0;
+  const navSampleFeatureId = nav.level === "L2" ? nav.featureId : null;
+  const navSampleId = nav.level === "L2" ? nav.sampleId : null;
+
+  useEffect(() => {
+    if (!projectId || !navSampleFeatureId || !navSampleId) {
+      sampleFetchTokenRef.current += 1;
+      setSampleState({ kind: "idle" });
+      return;
+    }
+    const showLoading =
+      sampleState.kind !== "ready" ||
+      sampleState.sample.featureId !== navSampleFeatureId ||
+      sampleState.sample.id !== navSampleId;
+    void fetchSampleScene(projectId, navSampleFeatureId, navSampleId, showLoading);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [fetchSampleScene, navSampleFeatureId, navSampleId, projectId, revisionTick]);
 
   // Live refresh on WS { type: "board", projectId, rev } (debounced ~300ms)
   const lastHandledTickRef = useRef<number>(boardSignal?.tick ?? 0);
@@ -869,7 +1222,6 @@ export function BoardView({
   );
   const activeDraftSessionId = draftSession?.session.id ?? trackedDraftSessionId;
 
-  // Refresh board smoothly as the drafting session completes tool calls or finishes
   const draftToolCount = countCompletedToolCalls(draftSession);
   const draftSessionStatus = draftSession?.status ?? null;
   const prevDraftProgressRef = useRef<string | null>(null);
@@ -885,9 +1237,118 @@ export function BoardView({
     prevDraftProgressRef.current = signature;
   }, [activeDraftSessionId, draftSessionStatus, draftToolCount, projectId]);
 
+  const scene = sceneState.kind === "ready" ? sceneState.scene : null;
+  const activeSampleScene = sampleState.kind === "ready" ? sampleState.sample : null;
+
+  const layout = useMemo(
+    () => (scene ? layoutBoardScene(scene, containerWidthPx, nav.level, lens) : null),
+    [scene, containerWidthPx, nav.level, lens],
+  );
+  const hudVm = useMemo(() => (scene ? buildHudViewModel(scene, lens) : null), [scene, lens]);
+  const cardVms = useMemo(() => (scene ? buildCardViewModels(scene, lens) : []), [scene, lens]);
+  const l0RailVm = useMemo(() => (scene ? buildL0RailViewModel(scene) : null), [scene]);
+  const l1RailVm = useMemo(
+    () => (scene && nav.level !== "L0" ? buildL1RailViewModel(scene, nav.featureId) : null),
+    [scene, nav],
+  );
+  const l2RailVm = useMemo(
+    () =>
+      nav.level === "L2" &&
+      activeSampleScene &&
+      activeSampleScene.featureId === nav.featureId &&
+      activeSampleScene.id === nav.sampleId
+        ? buildL2RailViewModel(activeSampleScene, scene)
+        : null,
+    [activeSampleScene, nav, scene],
+  );
+
+  function navigateTo(next: BoardNavState) {
+    if (next.level === "L0") {
+      dispatchNav({ type: "go_to_board" });
+    } else if (next.level === "L1") {
+      dispatchNav({ type: "select_feature", featureId: next.featureId });
+    } else {
+      dispatchNav({
+        type: "select_sample",
+        featureId: next.featureId,
+        sampleId: next.sampleId,
+      });
+    }
+  }
+
+  const dispatchIntent = useCallback(
+    async (intent: BoardIntent) => {
+      if (!projectId || !scene) return;
+      const isMutation =
+        intent.code === "run_tests" ||
+        intent.code === "mark_seen" ||
+        intent.code === "confirm_feature" ||
+        intent.code === "reject_feature" ||
+        intent.code === "confirm_all_drafts" ||
+        intent.code === "confirm_intent" ||
+        intent.code === "reject_intent" ||
+        intent.code === "move_feature";
+
+      if (isMutation && intent.enabled && actionBusy) return;
+      if (isMutation && intent.enabled) {
+        setActionBusy(true);
+        setActionError(null);
+        setConflictNotice(null);
+      }
+
+      const context: BoardIntentContext = {
+        projectId,
+        scene,
+        sampleScene: activeSampleScene,
+        lastSeq,
+        api,
+        navigate: navigateTo,
+        zoomOut: () => dispatchNav({ type: "escape" }),
+        setLens: nextLens => setLens(nextLens),
+        openDraftDialog: () => {
+          setDraftDialogOpen(true);
+          onRefreshCatalog();
+        },
+        onDraftStarted: sessionId => {
+          setDraftSessionByProject(prev => ({ ...prev, [projectId]: sessionId }));
+          setActionError(null);
+          setConflictNotice(null);
+          refetcherRef.current.trigger(projectId);
+        },
+        openMoveDialog: (featureId, expectedRev) => {
+          setMoveDialogTarget({ featureId, expectedRev });
+        },
+        onAskAgent,
+        refetchScene: () => fetchScene(projectId, false),
+        onConflict: message => setConflictNotice(message),
+        onError: message => setActionError(message),
+      };
+
+      try {
+        await dispatchBoardIntent(intent, context);
+      } finally {
+        if (isMutation && intent.enabled) {
+          setActionBusy(false);
+        }
+      }
+    },
+    [
+      actionBusy,
+      activeSampleScene,
+      api,
+      fetchScene,
+      lastSeq,
+      onAskAgent,
+      onRefreshCatalog,
+      projectId,
+      scene,
+    ],
+  );
+
+  // Esc = zoom_out via scene intent
   useEffect(() => {
     function handleKeyDown(event: KeyboardEvent) {
-      if (event.key !== "Escape" || modalOpen || draftDialogOpen) return;
+      if (event.key !== "Escape" || modalOpen || draftDialogOpen || moveDialogTarget) return;
       const target = event.target as HTMLElement | null;
       if (
         target &&
@@ -898,38 +1359,29 @@ export function BoardView({
       ) {
         return;
       }
-      dispatchNav({ type: "escape" });
+      if (nav.level === "L1" && l1RailVm?.header.zoomOutIntent) {
+        void dispatchIntent(l1RailVm.header.zoomOutIntent);
+      } else if (nav.level === "L2") {
+        const zoomOutIntent = l2RailVm?.zoomOutIntent ?? {
+          code: "zoom_out" as const,
+          enabled: true,
+          disabledReason: null,
+        };
+        void dispatchIntent(zoomOutIntent);
+      }
     }
 
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [modalOpen, draftDialogOpen]);
-
-  const board = loadState.kind === "ready" ? loadState.board : null;
-  const grid = useMemo(() => deriveBoardGrid(board?.features ?? []), [board]);
-  const counts = useMemo(() => (board ? deriveBoardCounts(board) : null), [board]);
-  const selection = useMemo(() => deriveBoardSelection(nav, board), [nav, board]);
-  const breadcrumbs = useMemo(() => deriveBoardBreadcrumbs(nav, board), [nav, board]);
-  const unconfirmedIds = useMemo(
-    () => (board ? deriveUnconfirmedFeatureIds(board) : []),
-    [board],
-  );
-  const attentionById = useMemo(
-    () =>
-      board
-        ? classifyBoardAttention(board.features, board.sinceLastSeen?.changedFeatureIds)
-        : new Map<string, FeatureAttention>(),
-    [board],
-  );
-  const dragExpansionSlots = useMemo(
-    () => (draggingFeatureId ? deriveDragDropExpansionSlots(grid) : []),
-    [draggingFeatureId, grid],
-  );
-
-  const featureCommits = useMemo(() => {
-    if (!board || !selection.feature) return [];
-    return filterCommitsForFeature(board, selection.feature);
-  }, [board, selection.feature]);
+  }, [
+    dispatchIntent,
+    draftDialogOpen,
+    l1RailVm,
+    l2RailVm,
+    modalOpen,
+    moveDialogTarget,
+    nav.level,
+  ]);
 
   function openDraftPicker() {
     setDraftDialogOpen(true);
@@ -955,214 +1407,27 @@ export function BoardView({
     });
   }
 
-  async function handleConfirmFeature(featureId: string) {
-    if (!projectId || !board || actionBusy) return;
-    setActionBusy("feature-action");
-    setActionError(null);
-    setConflictNotice(null);
-    try {
-      const result = await api.confirmBoardFeature(projectId, featureId, board.boardRev);
-      if (result.status === "ok") {
-        if (result.board) {
-          setLoadState({ kind: "ready", board: result.board });
-          dispatchNav({ type: "reconcile", board: result.board });
-        } else {
-          await fetchBoard(projectId, false);
-        }
-      } else if (result.status === "conflict") {
-        if (result.board) {
-          setLoadState({ kind: "ready", board: result.board });
-          dispatchNav({ type: "reconcile", board: result.board });
-        } else {
-          await fetchBoard(projectId, false);
-        }
-        setConflictNotice(result.message || BOARD_CONFLICT_NOTICE);
-      } else {
-        setActionError(result.message);
-      }
-    } finally {
-      setActionBusy(null);
-    }
-  }
-
-  async function handleRejectFeature(featureId: string) {
-    if (!projectId || !board || actionBusy) return;
-    setActionBusy("feature-action");
-    setActionError(null);
-    setConflictNotice(null);
-    try {
-      const result = await api.rejectBoardFeature(projectId, featureId, board.boardRev);
-      if (result.status === "ok") {
-        if (result.board) {
-          setLoadState({ kind: "ready", board: result.board });
-          dispatchNav({ type: "reconcile", board: result.board });
-        } else {
-          await fetchBoard(projectId, false);
-        }
-      } else if (result.status === "conflict") {
-        if (result.board) {
-          setLoadState({ kind: "ready", board: result.board });
-          dispatchNav({ type: "reconcile", board: result.board });
-        } else {
-          await fetchBoard(projectId, false);
-        }
-        setConflictNotice(result.message || BOARD_CONFLICT_NOTICE);
-      } else {
-        setActionError(result.message);
-      }
-    } finally {
-      setActionBusy(null);
-    }
-  }
-
-  async function handleConfirmAllDrafts() {
-    if (!projectId || !board || actionBusy) return;
-    const targets = deriveUnconfirmedFeatureIds(board);
-    if (targets.length === 0) return;
-
-    setActionBusy("confirm-all");
-    setActionError(null);
-    setConflictNotice(null);
-    try {
-      let currentBoard: WebBoardView = board;
-      for (const featureId of targets) {
-        const result = await api.confirmBoardFeature(projectId, featureId, currentBoard.boardRev);
-        if (result.status === "ok") {
-          if (result.board) {
-            currentBoard = result.board;
-            setLoadState({ kind: "ready", board: currentBoard });
-            dispatchNav({ type: "reconcile", board: currentBoard });
-          } else {
-            const refreshed = await api.getBoard(projectId);
-            if (refreshed.status === "ok") {
-              currentBoard = refreshed.board;
-              setLoadState({ kind: "ready", board: currentBoard });
-              dispatchNav({ type: "reconcile", board: currentBoard });
-            }
-          }
-        } else if (result.status === "conflict") {
-          if (result.board) {
-            setLoadState({ kind: "ready", board: result.board });
-            dispatchNav({ type: "reconcile", board: result.board });
-          } else {
-            await fetchBoard(projectId, false);
-          }
-          setConflictNotice(result.message || BOARD_CONFLICT_NOTICE);
-          return;
-        } else {
-          setActionError(result.message);
-          return;
-        }
-      }
-    } finally {
-      setActionBusy(null);
-    }
-  }
-
-  async function handleMoveFeature(featureId: string, targetSlot: BoardSlot) {
-    if (!projectId || !board || actionBusy) return;
-    const optimistic = applyOptimisticFeatureMove(board, featureId, targetSlot);
-    if (!optimistic.moved) return;
-
-    setActionBusy("feature-action");
-    setActionError(null);
-    setConflictNotice(null);
-    setLoadState({ kind: "ready", board: optimistic.board });
-
-    try {
-      const result = await api.moveBoardFeature(
-        projectId,
-        featureId,
-        targetSlot,
-        optimistic.previousBoard.boardRev,
-      );
-      const resolution = resolveOptimisticMove(
-        optimistic.previousBoard,
-        optimistic.board,
-        result,
-      );
-      setLoadState({ kind: "ready", board: resolution.board });
-      dispatchNav({ type: "reconcile", board: resolution.board });
-      if (resolution.notice) {
-        setConflictNotice(resolution.notice);
-        if (result.status === "conflict" && !result.board) {
-          void fetchBoard(projectId, false);
-        }
-      }
-      if (resolution.error) {
-        setActionError(resolution.error);
-      }
-    } finally {
-      setActionBusy(null);
-    }
-  }
-
-  async function handleRunTests() {
-    if (!projectId || actionBusy || board?.runningRun) return;
-    setActionBusy("test-run");
-    setActionError(null);
-    setConflictNotice(null);
-    try {
-      const started = await api.runBoardTests(projectId);
-      if (projectIdRef.current !== projectId) return;
-      setLoadState(prev => {
-        if (prev.kind !== "ready" || prev.board.runningRun) return prev;
-        return {
-          kind: "ready",
-          board: {
-            ...prev.board,
-            runningRun: { id: started.runId, startedAt: new Date().toISOString() },
-          },
-        };
-      });
-      await fetchBoard(projectId, false);
-    } catch (error) {
-      setActionError(error instanceof Error ? error.message : "Failed to run tests");
-    } finally {
-      setActionBusy(null);
-    }
-  }
-
-  async function handleMarkAsRead() {
-    if (!projectId || !board || actionBusy) return;
-    setActionBusy("seen");
-    setActionError(null);
-    setConflictNotice(null);
-    try {
-      const updated = await api.markBoardSeen(projectId, {
-        eventSeq: lastSeq,
-        commit: board.head,
-      });
-      if (updated) {
-        setLoadState({ kind: "ready", board: updated });
-        dispatchNav({ type: "reconcile", board: updated });
-      } else {
-        await fetchBoard(projectId, false);
-      }
-    } catch (error) {
-      setActionError(error instanceof Error ? error.message : "Failed to mark board as read");
-    } finally {
-      setActionBusy(null);
-    }
-  }
-
-  function handleSlotDragOver(slotKey: string, event: DragEvent) {
+  function handleSlotDragOver(targetKey: string, event: DragEvent) {
     if (!draggingFeatureId) return;
     event.preventDefault();
     event.dataTransfer.dropEffect = "move";
-    if (dragOverSlotKey !== slotKey) {
-      setDragOverSlotKey(slotKey);
+    if (dragOverTargetKey !== targetKey) {
+      setDragOverTargetKey(targetKey);
     }
   }
 
-  function handleSlotDrop(slot: BoardSlot, event: DragEvent) {
+  function handleSlotDrop(targetSlot: BoardSlot, event: DragEvent) {
     event.preventDefault();
     const sourceId = draggingFeatureId || event.dataTransfer.getData("text/plain");
     setDraggingFeatureId(null);
-    setDragOverSlotKey(null);
-    if (sourceId) {
-      void handleMoveFeature(sourceId, slot);
-    }
+    setDragOverTargetKey(null);
+    if (!sourceId) return;
+    const sourceCard = cardVms.find(card => card.featureId === sourceId);
+    if (!sourceCard?.moveIntent) return;
+    void dispatchIntent({
+      ...sourceCard.moveIntent,
+      params: { ...sourceCard.moveIntent.params, slot: targetSlot },
+    });
   }
 
   if (!project) {
@@ -1177,18 +1442,18 @@ export function BoardView({
     );
   }
 
-  if (loadState.kind === "loading" || loadState.kind === "idle") {
+  if (sceneState.kind === "loading" || sceneState.kind === "idle") {
     return (
       <section className="board-empty" aria-label="Board mode">
         <div className="board-empty-card">
           <h2>Loading board…</h2>
-          <p>Fetching board state for {project.name}.</p>
+          <p>Fetching board scene for {project.name}.</p>
         </div>
       </section>
     );
   }
 
-  if (loadState.kind === "not_found") {
+  if (sceneState.kind === "not_found") {
     return (
       <section className="board-empty" aria-label="Board mode">
         <div className="board-empty-card">
@@ -1217,7 +1482,7 @@ export function BoardView({
             <button
               type="button"
               className="btn btn-subtle"
-              onClick={() => void fetchBoard(project.id, true)}
+              onClick={() => void fetchScene(project.id, true)}
             >
               Refresh
             </button>
@@ -1240,16 +1505,16 @@ export function BoardView({
     );
   }
 
-  if (loadState.kind === "error" || !board || !counts) {
+  if (sceneState.kind === "error" || !scene || !layout || !hudVm || !l0RailVm) {
     return (
       <section className="board-empty" aria-label="Board mode">
         <div className="board-empty-card">
           <h2>Could not load board</h2>
-          <p>{loadState.kind === "error" ? loadState.message : "Unknown error"}</p>
+          <p>{sceneState.kind === "error" ? sceneState.message : "Unknown error"}</p>
           <button
             type="button"
             className="btn btn-primary"
-            onClick={() => void fetchBoard(project.id, true)}
+            onClick={() => void fetchScene(project.id, true)}
           >
             Retry
           </button>
@@ -1258,15 +1523,9 @@ export function BoardView({
     );
   }
 
-  const gridStyle = {
-    "--board-cols": String(Math.max(1, grid.cols)),
-  } as CSSProperties;
-
-  const sinceLastSeenCommits = board.sinceLastSeen?.commits ?? [];
-  const unlinkedFiles = board.unlinked.files;
-  const mutationBusy = actionBusy !== null;
-  const runTestsButton = deriveRunTestsButtonState(board, actionBusy);
-  const lastRunFailure = formatLastRunFailure(board.lastRun);
+  const cardById = new Map(cardVms.map(card => [card.featureId, card]));
+  const moveCard = moveDialogTarget ? cardById.get(moveDialogTarget.featureId) : undefined;
+  const draftAction = hudVm.actionControls.find(c => c.intent.code === "draft_board");
 
   return (
     <section className="board-view" aria-label={`Board for ${project.name}`}>
@@ -1274,170 +1533,142 @@ export function BoardView({
         <div className="board-header-top">
           <div className="board-header-left">
             <nav className="board-breadcrumbs" aria-label="Board navigation">
-              {breadcrumbs.map((crumb, idx) => (
-                <span key={`${crumb.level}-${idx}`} className="board-crumb-wrap">
-                  {idx > 0 && (
-                    <span className="board-crumb-sep" aria-hidden="true">
-                      ›
-                    </span>
-                  )}
-                  {crumb.active ? (
+              <span className="board-crumb-wrap">
+                {nav.level === "L0" ? (
+                  <span className="board-crumb is-active" aria-current="page">
+                    Board
+                  </span>
+                ) : l1RailVm?.header.backIntent ? (
+                  <button
+                    type="button"
+                    className="board-crumb-btn"
+                    onClick={() => void dispatchIntent(l1RailVm.header.backIntent!)}
+                  >
+                    Board
+                  </button>
+                ) : (
+                  <span className="board-crumb">Board</span>
+                )}
+              </span>
+
+              {nav.level !== "L0" && l1RailVm && (
+                <span className="board-crumb-wrap">
+                  <span className="board-crumb-sep" aria-hidden="true">
+                    ›
+                  </span>
+                  {nav.level === "L1" ? (
                     <span className="board-crumb is-active" aria-current="page">
-                      {crumb.label}
+                      {l1RailVm.header.title}
                     </span>
-                  ) : (
+                  ) : l2RailVm?.backIntent ? (
                     <button
                       type="button"
                       className="board-crumb-btn"
-                      onClick={() =>
-                        dispatchNav(
-                          crumb.level === "L0" ? { type: "go_to_board" } : { type: "go_to_feature" },
-                        )
-                      }
+                      onClick={() => void dispatchIntent(l2RailVm.backIntent!)}
                     >
-                      {crumb.label}
+                      {l1RailVm.header.title}
                     </button>
+                  ) : (
+                    <span className="board-crumb">{l1RailVm.header.title}</span>
                   )}
                 </span>
-              ))}
-              {selection.level !== "L0" && (
-                <span className="board-esc-hint" title="Press Escape to go up one level">
+              )}
+
+              {nav.level === "L2" && l2RailVm && (
+                <span className="board-crumb-wrap">
+                  <span className="board-crumb-sep" aria-hidden="true">
+                    ›
+                  </span>
+                  <span className="board-crumb is-active" aria-current="page">
+                    {l2RailVm.text}
+                  </span>
+                </span>
+              )}
+
+              {nav.level !== "L0" && (
+                <span className="board-esc-hint" title="Press Escape to zoom out">
                   Esc ↑
                 </span>
               )}
             </nav>
 
-            <div className="board-counts" aria-label="Feature status counts">
-              <span className="board-count-pill board-count-changed">
-                Changed <strong>{counts.changed}</strong>
-              </span>
-              <span className="board-count-pill" data-board-status="failed" data-border-style="solid">
-                Failed <strong>{counts.failed}</strong>
-              </span>
-              <span className="board-count-pill" data-board-status="stale" data-border-style="solid">
-                Stale <strong>{counts.stale}</strong>
-              </span>
-              <span className="board-count-pill" data-board-status="untested" data-border-style="solid">
-                Untested <strong>{counts.untested}</strong>
-              </span>
-              <span
-                className="board-count-pill"
-                data-board-status="passed_unfalsified"
-                data-border-style="dashed"
-              >
-                Passed <strong>{counts.passed_unfalsified}</strong>
-              </span>
+            <div className="board-counts" aria-label="Board counts">
+              {hudVm.counts.map(item => (
+                <span
+                  key={item.key}
+                  className={`board-count-pill ${item.emphasized ? "is-emphasized" : ""}`}
+                  data-count-key={item.key}
+                  data-board-status={item.statusCode ?? undefined}
+                >
+                  {item.label} <strong>{item.count}</strong>
+                </span>
+              ))}
+              {hudVm.coverageGap > 0 && (
+                <span className="board-count-pill">
+                  Unmapped <strong>{hudVm.coverageGap}</strong>
+                </span>
+              )}
             </div>
           </div>
 
           <div className="board-header-right">
             <div className="board-run-meta">
-              <span className="board-meta-item" title={`HEAD ${board.head}`}>
-                HEAD <code>{formatShortSha(board.head)}</code>
+              <span className="board-meta-item" title={`HEAD ${hudVm.head}`}>
+                HEAD <code>{formatShortSha(hudVm.head)}</code>
               </span>
-              {board.runningRun && (
+              {hudVm.running && <span className="board-meta-item">Running tests…</span>}
+              {hudVm.lastRun ? (
                 <span
-                  className="board-meta-item"
-                  title={`Run ${board.runningRun.id} started at ${board.runningRun.startedAt}`}
+                  className={`board-meta-item ${hudVm.lastRun.isFailure ? "is-run-failure" : ""}`}
+                  title={hudVm.lastRun.startedAt}
                 >
-                  Running tests…
+                  {hudVm.lastRun.text}
                 </span>
-              )}
-              {board.lastRun ? (
-                <span
-                  className="board-meta-item"
-                  title={`Run ${board.lastRun.id} at ${board.lastRun.startedAt} (${board.lastRun.commit}) · ${
-                    board.lastRun.timedOut
-                      ? `timed out${typeof board.lastRun.timeoutSec === "number" ? ` after ${board.lastRun.timeoutSec} s` : ""}`
-                      : board.lastRun.exitCode === null
-                        ? "interrupted"
-                        : `exit ${board.lastRun.exitCode}`
-                  } · ${board.lastRun.resultCount} ${board.lastRun.resultCount === 1 ? "result" : "results"}`}
-                >
-                  Last run <code>{formatShortSha(board.lastRun.commit)}</code> ·{" "}
-                  {formatTimestamp(board.lastRun.startedAt)} · {board.lastRun.resultCount}{" "}
-                  {board.lastRun.resultCount === 1 ? "result" : "results"}
-                  {board.lastRun.timedOut
-                    ? " (timed out)"
-                    : board.lastRun.exitCode === null
-                      ? " (interrupted)"
-                      : board.lastRun.exitCode !== 0
-                        ? ` (exit ${board.lastRun.exitCode})`
-                        : ""}
-                </span>
-              ) : !board.runningRun ? (
-                <span className="board-meta-item">No test run yet</span>
+              ) : !hudVm.running ? (
+                <span className="board-meta-item">No test runs yet</span>
               ) : null}
             </div>
 
-            <div className="board-header-actions">
-              {unconfirmedIds.length > 0 && (
+            <div className="board-lens-toggle" role="group" aria-label="Map lens">
+              {hudVm.lensControls.map(control => (
                 <button
+                  key={control.lens}
                   type="button"
-                  className="btn btn-draft-confirm"
-                  disabled={mutationBusy}
-                  onClick={() => void handleConfirmAllDrafts()}
+                  className={`board-lens-btn ${control.active ? "is-active" : ""}`}
+                  aria-pressed={control.active}
+                  disabled={!control.intent.enabled}
+                  title={control.intent.disabledReason ?? undefined}
+                  onClick={() => void dispatchIntent(control.intent)}
                 >
-                  {actionBusy === "confirm-all"
-                    ? "Confirming…"
-                    : `Confirm all drafts (${unconfirmedIds.length})`}
+                  {control.label}
                 </button>
-              )}
-              <button
-                type="button"
-                className="btn btn-primary"
-                disabled={runTestsButton.disabled}
-                onClick={() => void handleRunTests()}
-              >
-                {runTestsButton.label}
-              </button>
-              <button
-                type="button"
-                className="btn btn-subtle"
-                disabled={mutationBusy}
-                onClick={() => void handleMarkAsRead()}
-                title={`Mark read at HEAD ${formatShortSha(board.head)} (event seq ${lastSeq})`}
-              >
-                {actionBusy === "seen" ? "Marking…" : "Mark as read"}
-              </button>
-              <button
-                type="button"
-                className="btn btn-subtle"
-                disabled={mutationBusy}
-                onClick={() => void fetchBoard(project.id, false)}
-                title="Refresh board"
-              >
-                Refresh
-              </button>
+              ))}
+            </div>
+
+            <div className="board-header-actions">
+              {hudVm.actionControls.map(control => (
+                <button
+                  key={control.intent.code}
+                  type="button"
+                  className={`btn ${
+                    control.tone === "primary"
+                      ? "btn-primary"
+                      : control.tone === "confirm"
+                        ? "btn-draft-confirm"
+                        : "btn-subtle"
+                  }`}
+                  disabled={!control.intent.enabled || actionBusy}
+                  title={control.intent.disabledReason ?? undefined}
+                  onClick={() => void dispatchIntent(control.intent)}
+                >
+                  {control.label}
+                </button>
+              ))}
             </div>
           </div>
         </div>
 
-        <div className="board-legend" aria-label="Status legend">
-          <span className="board-legend-label">Status:</span>
-          {BOARD_STATUS_LEGEND.map(item => (
-            <span key={item.status} className="board-legend-item" title={item.description}>
-              <span
-                className="board-legend-swatch"
-                data-board-status={item.status}
-                data-border-style={item.borderStyle}
-                aria-hidden="true"
-              />
-              <span>{item.label}</span>
-            </span>
-          ))}
-          {board.features.length > 0 && (
-            <span className="board-drag-hint">Drag cards to rearrange slots</span>
-          )}
-        </div>
-
-        {lastRunFailure && (
-          <div className="inline-error board-run-warning" role="alert">
-            <span>{lastRunFailure}</span>
-          </div>
-        )}
-
-        {activeDraftSessionId && board.features.length > 0 && (
+        {activeDraftSessionId && scene.map.cards.length > 0 && (
           <DraftSessionStatusInline
             session={draftSession}
             sessionId={activeDraftSessionId}
@@ -1476,47 +1707,9 @@ export function BoardView({
         )}
       </header>
 
-      {(sinceLastSeenCommits.length > 0 || unlinkedFiles.length > 0) && (
-        <div className="board-strips">
-          {sinceLastSeenCommits.length > 0 && (
-            <div className="board-strip" aria-label="Commits since last seen">
-              <span className="board-strip-label">
-                Since last seen ({sinceLastSeenCommits.length})
-              </span>
-              <div className="board-strip-items">
-                {sinceLastSeenCommits.map(commit => (
-                  <span key={commit.sha} className="board-commit-chip" title={commit.sha}>
-                    <code className="board-sha">{formatShortSha(commit.sha)}</code>
-                    <span className="board-commit-chip-subject">{commit.subject}</span>
-                  </span>
-                ))}
-              </div>
-            </div>
-          )}
-
-          {unlinkedFiles.length > 0 && (
-            <div className="board-strip board-strip-unlinked" aria-label="Not on the map">
-              <span className="board-strip-label">
-                Not on the map ({unlinkedFiles.length})
-              </span>
-              <div className="board-strip-items">
-                {unlinkedFiles.map(file => (
-                  <code key={file} className="loc-chip">
-                    {file}
-                  </code>
-                ))}
-              </div>
-            </div>
-          )}
-        </div>
-      )}
-
-      <div
-        className={`board-body ${selection.feature ? "has-detail" : ""}`}
-        data-zoom-level={selection.level}
-      >
-        <div className="board-map-pane">
-          {grid.cells.length === 0 ? (
+      <div ref={bodyRef} className="board-body" data-zoom-level={nav.level} data-lens={lens}>
+        <div className="board-map-pane" aria-label="Feature map">
+          {cardVms.length === 0 ? (
             <div className="board-empty-map">
               <div className="board-empty-card">
                 <h2>No features on this board yet</h2>
@@ -1533,169 +1726,188 @@ export function BoardView({
                   />
                 )}
 
-                <div className="board-empty-actions">
-                  <button type="button" className="btn btn-primary" onClick={openDraftPicker}>
-                    Draft the board
-                  </button>
-                </div>
+                {draftAction && (
+                  <div className="board-empty-actions">
+                    <button
+                      type="button"
+                      className="btn btn-primary"
+                      disabled={!draftAction.intent.enabled || actionBusy}
+                      title={draftAction.intent.disabledReason ?? undefined}
+                      onClick={() => void dispatchIntent(draftAction.intent)}
+                    >
+                      Draft the board
+                    </button>
+                  </div>
+                )}
               </div>
             </div>
           ) : (
             <div
-              className={`board-grid ${draggingFeatureId ? "is-dragging-card" : ""}`}
-              style={gridStyle}
-              role="grid"
-              aria-label="Feature map"
+              className={`board-map-canvas ${draggingFeatureId ? "is-dragging-card" : ""}`}
+              style={{
+                width: `${layout.canvas.widthPx}px`,
+                height: `${layout.canvas.heightPx}px`,
+              }}
             >
-              {grid.cells.map(cell => {
-                const cellStyle: CSSProperties = {
-                  gridRow: cell.row - grid.minRow + 1,
-                  gridColumn: cell.col - grid.minCol + 1,
-                };
-                const isDropTarget = dragOverSlotKey === cell.key;
-
-                if (cell.kind === "empty") {
+              {draggingFeatureId &&
+                layout.freeSlots.map((free, idx) => {
+                  const key = `free-${idx}`;
+                  const isDropTarget = dragOverTargetKey === key;
                   return (
                     <div
-                      key={cell.key}
-                      className={`board-slot-empty ${isDropTarget ? "is-drop-target" : ""}`}
-                      style={cellStyle}
-                      onDragOver={event => handleSlotDragOver(cell.key, event)}
-                      onDragLeave={() => {
-                        if (dragOverSlotKey === cell.key) setDragOverSlotKey(null);
+                      key={key}
+                      className={`board-free-slot ${isDropTarget ? "is-drop-target" : ""}`}
+                      style={{
+                        left: `${free.pxRect.left}px`,
+                        top: `${free.pxRect.top}px`,
+                        width: `${free.pxRect.width}px`,
+                        height: `${free.pxRect.height}px`,
                       }}
-                      onDrop={event => handleSlotDrop({ row: cell.row, col: cell.col }, event)}
-                      aria-label={`Empty slot (${cell.row}, ${cell.col})`}
-                    >
-                      <span className="board-slot-coords">
-                        {cell.row},{cell.col}
-                      </span>
-                    </div>
+                      onDragOver={event => handleSlotDragOver(key, event)}
+                      onDragLeave={() => {
+                        if (dragOverTargetKey === key) setDragOverTargetKey(null);
+                      }}
+                      onDrop={event => handleSlotDrop(free.slot, event)}
+                      aria-label="Open drop slot"
+                    />
                   );
-                }
+                })}
 
+              {layout.cards.map(positioned => {
+                const card = cardById.get(positioned.featureId);
+                if (!card) return null;
+                const dropKey = `card-${card.featureId}`;
+                const selected = nav.level !== "L0" && nav.featureId === card.featureId;
                 return (
-                  <FeatureCard
-                    key={cell.feature.id}
-                    feature={cell.feature}
-                    selected={selection.feature?.id === cell.feature.id}
-                    attention={attentionById.get(cell.feature.id) ?? "normal"}
-                    style={cellStyle}
-                    draggable={!mutationBusy}
-                    isDragging={draggingFeatureId === cell.feature.id}
-                    isDropTarget={isDropTarget && draggingFeatureId !== cell.feature.id}
-                    mutationBusy={mutationBusy}
-                    onSelect={featureId => dispatchNav({ type: "select_feature", featureId })}
-                    onConfirm={featureId => void handleConfirmFeature(featureId)}
-                    onReject={featureId => void handleRejectFeature(featureId)}
-                    onJumpToSession={onJumpToSession}
+                  <SceneCard
+                    key={card.featureId}
+                    card={card}
+                    positioned={positioned}
+                    selected={selected}
+                    mutationBusy={actionBusy}
+                    isDragging={draggingFeatureId === card.featureId}
+                    isDropTarget={
+                      dragOverTargetKey === dropKey && draggingFeatureId !== card.featureId
+                    }
+                    onDispatchIntent={intent => void dispatchIntent(intent)}
                     onDragStart={event => {
-                      setDraggingFeatureId(cell.feature.id);
-                      event.dataTransfer.setData("text/plain", cell.feature.id);
+                      setDraggingFeatureId(card.featureId);
+                      event.dataTransfer.setData("text/plain", card.featureId);
                       event.dataTransfer.effectAllowed = "move";
                     }}
-                    onDragOver={event => handleSlotDragOver(cell.key, event)}
+                    onDragOver={event => handleSlotDragOver(dropKey, event)}
                     onDragLeave={() => {
-                      if (dragOverSlotKey === cell.key) setDragOverSlotKey(null);
+                      if (dragOverTargetKey === dropKey) setDragOverTargetKey(null);
                     }}
-                    onDrop={event => handleSlotDrop({ row: cell.row, col: cell.col }, event)}
+                    onDrop={event => handleSlotDrop(positioned.slot, event)}
                     onDragEnd={() => {
                       setDraggingFeatureId(null);
-                      setDragOverSlotKey(null);
+                      setDragOverTargetKey(null);
                     }}
                   />
                 );
               })}
-
-              {dragExpansionSlots.map(slot => {
-                const slotKey = `${slot.row}:${slot.col}`;
-                const cellStyle: CSSProperties = {
-                  gridRow: slot.row - grid.minRow + 1,
-                  gridColumn: slot.col - grid.minCol + 1,
-                };
-                return (
-                  <div
-                    key={`drop-${slotKey}`}
-                    className={`board-slot-empty board-slot-drop-extra ${dragOverSlotKey === slotKey ? "is-drop-target" : ""}`}
-                    style={cellStyle}
-                    onDragOver={event => handleSlotDragOver(slotKey, event)}
-                    onDragLeave={() => {
-                      if (dragOverSlotKey === slotKey) setDragOverSlotKey(null);
-                    }}
-                    onDrop={event => handleSlotDrop(slot, event)}
-                    aria-label={`Drop slot (${slot.row}, ${slot.col})`}
-                  >
-                    <span className="board-slot-coords">
-                      {slot.row},{slot.col}
-                    </span>
-                  </div>
-                );
-              })}
-            </div>
-          )}
-
-          {grid.overflow.length > 0 && (
-            <div className="board-overflow">
-              <div className="board-section-title">Overlapping slots</div>
-              <div className="board-overflow-grid">
-                {grid.overflow.map(feature => (
-                  <FeatureCard
-                    key={feature.id}
-                    feature={feature}
-                    selected={selection.feature?.id === feature.id}
-                    attention={attentionById.get(feature.id) ?? "normal"}
-                    draggable={!mutationBusy}
-                    isDragging={draggingFeatureId === feature.id}
-                    mutationBusy={mutationBusy}
-                    onSelect={featureId => dispatchNav({ type: "select_feature", featureId })}
-                    onConfirm={featureId => void handleConfirmFeature(featureId)}
-                    onReject={featureId => void handleRejectFeature(featureId)}
-                    onJumpToSession={onJumpToSession}
-                    onDragStart={event => {
-                      setDraggingFeatureId(feature.id);
-                      event.dataTransfer.setData("text/plain", feature.id);
-                      event.dataTransfer.effectAllowed = "move";
-                    }}
-                    onDragEnd={() => {
-                      setDraggingFeatureId(null);
-                      setDragOverSlotKey(null);
-                    }}
-                  />
-                ))}
-              </div>
             </div>
           )}
         </div>
 
-        {selection.level === "L1" && selection.feature && (
-          <FeatureDetailPanel
-            key={`L1:${selection.feature.id}`}
-            feature={selection.feature}
-            commits={featureCommits}
-            hasBaseline={board.sinceLastSeen !== null}
-            selectedSampleId={null}
-            zoomDirection={zoomDirection}
-            mutationBusy={mutationBusy}
-            onSelectSample={(featureId, sampleId) =>
-              dispatchNav({ type: "select_sample", featureId, sampleId })
-            }
-            onConfirm={featureId => void handleConfirmFeature(featureId)}
-            onReject={featureId => void handleRejectFeature(featureId)}
-            onJumpToSession={onJumpToSession}
-            onClose={() => dispatchNav({ type: "go_to_board" })}
-          />
-        )}
+        <aside
+          className="board-rail-pane"
+          style={{ width: `${layout.areas.railArea.width}px` }}
+          aria-label="Board detail rail"
+        >
+          {nav.level === "L0" && (
+            <L0AttentionRail
+              rail={l0RailVm}
+              onDispatchIntent={intent => void dispatchIntent(intent)}
+            />
+          )}
 
-        {selection.level === "L2" && selection.feature && selection.sample && (
-          <SampleDetailPanel
-            key={`L2:${selection.feature.id}:${selection.sample.id}`}
-            feature={selection.feature}
-            sample={selection.sample}
-            zoomDirection={zoomDirection}
-            onBackToFeature={() => dispatchNav({ type: "go_to_feature" })}
-            onAskAgent={() => onAskAgent(buildAskAgentPrompt(selection.feature!, selection.sample!))}
-          />
-        )}
+          {nav.level === "L1" && l1RailVm && (
+            <L1FeatureRail
+              key={`L1:${l1RailVm.featureId}`}
+              rail={l1RailVm}
+              mutationBusy={actionBusy}
+              onDispatchIntent={intent => void dispatchIntent(intent)}
+              onJumpToSession={onJumpToSession}
+            />
+          )}
+
+          {nav.level === "L1" && !l1RailVm && (
+            <L0AttentionRail
+              rail={l0RailVm}
+              onDispatchIntent={intent => void dispatchIntent(intent)}
+            />
+          )}
+
+          {nav.level === "L2" && (
+            <>
+              {l2RailVm ? (
+                <L2SampleRail
+                  key={`L2:${l2RailVm.featureId}:${l2RailVm.sampleId}`}
+                  rail={l2RailVm}
+                  onDispatchIntent={intent => void dispatchIntent(intent)}
+                />
+              ) : sampleState.kind === "error" || sampleState.kind === "not_found" ? (
+                <div className="board-rail-content" data-rail-level="L2">
+                  <div className="board-rail-header">
+                    <button
+                      type="button"
+                      className="board-back-link"
+                      onClick={() =>
+                        void dispatchIntent(
+                          cardById.get(nav.featureId)?.selectIntent ?? {
+                            code: "zoom_out",
+                            enabled: true,
+                            disabledReason: null,
+                          },
+                        )
+                      }
+                    >
+                      ← {l1RailVm?.header.title ?? "Back to feature"}
+                    </button>
+                  </div>
+                  <div className="board-rail-empty">
+                    <p className="board-rail-empty-title">Could not load sample</p>
+                    <p className="board-rail-empty-meta">{sampleState.message}</p>
+                    <button
+                      type="button"
+                      className="btn btn-sm btn-primary"
+                      onClick={() =>
+                        void fetchSampleScene(project.id, nav.featureId, nav.sampleId, true)
+                      }
+                    >
+                      Retry
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <div className="board-rail-content" data-rail-level="L2">
+                  <div className="board-rail-header">
+                    <button
+                      type="button"
+                      className="board-back-link"
+                      onClick={() =>
+                        void dispatchIntent(
+                          cardById.get(nav.featureId)?.selectIntent ?? {
+                            code: "zoom_out",
+                            enabled: true,
+                            disabledReason: null,
+                          },
+                        )
+                      }
+                    >
+                      ← {l1RailVm?.header.title ?? "Back to feature"}
+                    </button>
+                  </div>
+                  <div className="board-rail-empty">
+                    <p className="board-rail-empty-title">Loading sample…</p>
+                  </div>
+                </div>
+              )}
+            </>
+          )}
+        </aside>
       </div>
 
       {draftDialogOpen && (
@@ -1708,6 +1920,26 @@ export function BoardView({
           onRefresh={onRefreshCatalog}
           onStartDraft={handleStartDraft}
           onClose={() => setDraftDialogOpen(false)}
+        />
+      )}
+
+      {moveDialogTarget && moveCard?.moveIntent && (
+        <MoveFeatureDialog
+          scene={scene}
+          featureId={moveDialogTarget.featureId}
+          busy={actionBusy}
+          onConfirmMove={async slot => {
+            await dispatchIntent({
+              ...moveCard.moveIntent!,
+              params: {
+                featureId: moveDialogTarget.featureId,
+                expectedRev: moveDialogTarget.expectedRev,
+                slot,
+              },
+            });
+            setMoveDialogTarget(null);
+          }}
+          onClose={() => setMoveDialogTarget(null)}
         />
       )}
     </section>
