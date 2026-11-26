@@ -220,7 +220,7 @@ Stale samples list every applicable reason in this order: `test_changed_since_bi
 
 Feature status = worst sample status (red > yellow > orange > dashed green); no samples → `untested`.
 
-MCP upserts accept `intent`, `inference`, and `hypothesis`. The MCP tools set `proposed: true` on intent items they write and reject edits to existing fact and verdict items. Confirming a draft feature clears its items' proposals. A human can also confirm or reject a single proposed intent through the item endpoints. Confirming clears its proposal and rejecting removes the item. Both endpoints return the current BoardView with HTTP 409 on revision mismatch.
+MCP upserts accept `intent`, `inference`, and `hypothesis`. Upserts set `proposed: true` on new or revised intent proposals and reject edits to confirmed intents, facts, and verdicts. Binding a test preserves the sample's existing proposal flag. Confirming a draft feature clears its items' proposals. A human can also confirm or reject a single proposed intent through the item endpoints. Confirming clears its proposal and rejecting removes the item. Both endpoints return the current BoardView with HTTP 409 on revision mismatch.
 
 View model `GET /board`:
 ```ts

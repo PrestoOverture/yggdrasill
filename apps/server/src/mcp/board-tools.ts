@@ -81,6 +81,9 @@ function mergeDrafts<T extends Behaviour>(existing: T[], changes: T[]): T[] {
   for (const change of changes) {
     const prior = entries.get(change.id);
     requireEditableLayer(prior?.layer);
+    if (prior?.layer === "intent" && prior.proposed !== true) {
+      throw new BoardError(400, "Confirmed intents are owned by the human; propose a new intent item instead");
+    }
     const updated = { ...prior, ...change };
     if (updated.layer === "intent") updated.proposed = true;
     else delete updated.proposed;
@@ -155,7 +158,6 @@ async function bindSample(
   const samples = [...feature.samples];
   samples[sampleIndex] = {
     ...sample,
-    ...(sample.layer === "intent" && { proposed: true }),
     test: { ...args.test, ...(binding.bodyHash && { bodyHash: binding.bodyHash }) },
   };
   features[index] = { ...feature, samples };

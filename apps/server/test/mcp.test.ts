@@ -761,6 +761,99 @@ test("both upsert tools reject protected layers and store intents as proposed", 
   }
 });
 
+const confirmedIntent = { id: "confirmed-intent", layer: "intent", text: "Human-approved wording" } as const;
+const intentItems = [
+  confirmedIntent,
+  { ...confirmedIntent, id: "confirmed-false", proposed: false },
+  { ...confirmedIntent, id: "proposed-intent", proposed: true },
+];
+
+async function withIntentBoard(run: (client: Client, readBoard: () => Promise<Board>) => Promise<void>) {
+  const root = await realpath(await mkdtemp(join(tmpdir(), "ygg-mcp-intent-review-")));
+  const boardFile = join(root, ".yggdrasill", "board.json");
+  const server = new BoardMcpServer({ name: "board", version: "1.0.0" });
+  const client = new Client({ name: "ygg-mcp-test", version: "1.0.0" });
+  try {
+    const board = structuredClone(initialBoard);
+    board.features[0].behaviours.push(...intentItems);
+    board.features[0].samples.push(...intentItems);
+    await mkdir(join(root, ".yggdrasill"));
+    await writeFile(boardFile, JSON.stringify(board));
+    await writeFile(join(root, "probe.test.ts"), 'test("probe", () => {});');
+    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+    registerBoardTools(server, { projectPath: root });
+    await server.connect(serverTransport);
+    await client.connect(clientTransport);
+    await run(client, async () => boardSchema.parse(await Bun.file(boardFile).json()));
+  } finally {
+    await client.close();
+    await server.close();
+    await rm(root, { recursive: true, force: true });
+  }
+}
+
+test.each(["upsert_feature", "apply_board_changes"] as const)(
+  "%s protects confirmed intent text and layers and allows edits to proposals",
+  async name => {
+    await withIntentBoard(async (client, readBoard) => {
+      const before = await readBoard();
+      const { id: featureId, title } = before.features[0];
+      const upsert = (items: object) => {
+        const feature = { featureId, title, ...items };
+        return client.callTool({
+          name,
+          arguments: name === "upsert_feature" ? { expectedRev: before.rev, ...feature } : {
+            expectedRev: before.rev, changes: [{ op: "upsert_feature", ...feature }],
+          },
+        });
+      };
+      const error = "Confirmed intents are owned by the human; propose a new intent item instead";
+      for (const item of [
+        { ...confirmedIntent, text: "Agent edit" },
+        { ...confirmedIntent, layer: "inference" },
+        { ...confirmedIntent, id: "confirmed-false", text: "Agent edit" },
+      ]) {
+        for (const field of ["behaviours", "samples"]) {
+          const result = await upsert({ [field]: [item] });
+          expect(result.isError).toBe(true);
+          expect(result.structuredContent).toEqual(name === "upsert_feature" ? { error } : {
+            error: "Invalid board changes", errors: [{ index: 0, op: "upsert_feature", error }],
+          });
+          expect(await readBoard()).toEqual(before);
+        }
+      }
+      const proposedEdit = { ...confirmedIntent, id: "proposed-intent", text: "Revised proposal" };
+      expect((await upsert({ behaviours: [proposedEdit], samples: [proposedEdit] })).isError).toBe(false);
+      const after = await readBoard();
+      expect(after.rev).toBe(before.rev + 1);
+      expect(after.features[0].behaviours.at(-1)).toEqual({ ...proposedEdit, proposed: true });
+      expect(after.features[0].samples.at(-1)).toEqual({ ...proposedEdit, proposed: true });
+    });
+  },
+);
+
+test.each(["bind_sample", "apply_board_changes"] as const)("%s preserves intent proposal flags when binding", async name => {
+  await withIntentBoard(async (client, readBoard) => {
+    let { rev: expectedRev } = await readBoard();
+    const testBinding = { file: "probe.test.ts", name: "probe" };
+    for (const sample of intentItems) {
+      const bind = { featureId: "card-0", sampleId: sample.id, test: testBinding };
+      const result = await client.callTool({
+        name,
+        arguments: name === "bind_sample" ? { expectedRev, ...bind } : {
+          expectedRev, changes: [{ op: "bind_sample", ...bind }],
+        },
+      });
+      expect(result.isError).toBe(false);
+      const after = await readBoard();
+      expect(after.rev).toBe(++expectedRev);
+      expect(after.features[0].samples.find(item => item.id === sample.id)).toEqual({
+        ...sample, test: { ...testBinding, bodyHash: expect.any(String) },
+      });
+    }
+  });
+});
+
 test("set_test_command validates, stores without executing, and works standalone and in apply_board_changes", async () => {
   const h = await harness();
   try {
