@@ -793,7 +793,7 @@ async function withIntentBoard(run: (client: Client, readBoard: () => Promise<Bo
 }
 
 test.each(["upsert_feature", "apply_board_changes"] as const)(
-  "%s protects confirmed intent text and layers and allows edits to proposals",
+  "%s preserves echoed confirmed intents, rejects edits to them, and allows edits to proposals",
   async name => {
     await withIntentBoard(async (client, readBoard) => {
       const before = await readBoard();
@@ -823,9 +823,15 @@ test.each(["upsert_feature", "apply_board_changes"] as const)(
         }
       }
       const proposedEdit = { ...confirmedIntent, id: "proposed-intent", text: "Revised proposal" };
-      expect((await upsert({ behaviours: [proposedEdit], samples: [proposedEdit] })).isError).toBe(false);
+      const echoes = [confirmedIntent, { ...confirmedIntent, id: "confirmed-false" }];
+      expect((await upsert({
+        behaviours: [...echoes, proposedEdit],
+        samples: [{ ...confirmedIntent, input: "Agent edit to ignored field" }, echoes[1], proposedEdit],
+      })).isError).toBe(false);
       const after = await readBoard();
       expect(after.rev).toBe(before.rev + 1);
+      expect(after.features[0].behaviours.slice(0, -1)).toEqual(before.features[0].behaviours.slice(0, -1));
+      expect(after.features[0].samples.slice(0, -1)).toEqual(before.features[0].samples.slice(0, -1));
       expect(after.features[0].behaviours.at(-1)).toEqual({ ...proposedEdit, proposed: true });
       expect(after.features[0].samples.at(-1)).toEqual({ ...proposedEdit, proposed: true });
     });

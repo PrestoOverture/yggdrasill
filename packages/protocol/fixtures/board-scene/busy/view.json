@@ -1,0 +1,152 @@
+{
+  "head": "abcdef0123456789abcdef0123456789abcdef01",
+  "boardRev": 12,
+  "features": [
+    {
+      "id": "cache",
+      "title": "Cache responses",
+      "slot": {"row":0,"col":0},
+      "confirmed": true,
+      "paths": ["src/cache"],
+      "behaviours": [],
+      "samples": [
+        {
+          "id": "example",
+          "text": "Cache responses accepts a valid request.",
+          "layer": "inference",
+          "status": "passed_unfalsified",
+          "reasons": []
+        }
+      ],
+      "status": "passed_unfalsified",
+      "changedSinceSeen": true,
+      "active": true,
+      "activeBy": [{"sessionId":"agent-1","title":"Board worker"},{"sessionId":"agent-2","title":"QA agent"}]
+    },
+    {
+      "id": "sync",
+      "title": "Synchronize records",
+      "slot": {"row":1,"col":1},
+      "confirmed": true,
+      "paths": [],
+      "behaviours": [],
+      "samples": [
+        {
+          "id": "example",
+          "text": "Synchronize records accepts a valid request.",
+          "layer": "inference",
+          "status": "passed_unfalsified",
+          "reasons": []
+        }
+      ],
+      "status": "passed_unfalsified",
+      "changedSinceSeen": false,
+      "active": true
+    },
+    {
+      "id": "filter",
+      "title": "Apply result filters",
+      "slot": {"row":2,"col":4},
+      "confirmed": true,
+      "paths": ["src/filter"],
+      "behaviours": [],
+      "samples": [
+        {
+          "id": "example",
+          "text": "Apply result filters accepts a valid request.",
+          "layer": "inference",
+          "status": "passed_unfalsified",
+          "reasons": []
+        }
+      ],
+      "status": "passed_unfalsified",
+      "changedSinceSeen": false,
+      "active": false
+    },
+    {
+      "id": "export",
+      "title": "Export a report",
+      "slot": {"row":0,"col":2},
+      "confirmed": true,
+      "paths": [],
+      "behaviours": [],
+      "samples": [
+        {
+          "id": "example",
+          "text": "Export a report accepts a valid request.",
+          "layer": "inference",
+          "status": "passed_unfalsified",
+          "reasons": []
+        }
+      ],
+      "status": "passed_unfalsified",
+      "changedSinceSeen": false,
+      "active": false
+    },
+    {
+      "id": "archive",
+      "title": "Archive a record",
+      "slot": {"row":1,"col":0},
+      "confirmed": true,
+      "paths": [],
+      "behaviours": [],
+      "samples": [
+        {
+          "id": "example",
+          "text": "An archived record can be restored.",
+          "layer": "inference",
+          "status": "untested",
+          "reasons": ["no_test_bound"]
+        }
+      ],
+      "status": "untested",
+      "changedSinceSeen": false,
+      "active": false
+    }
+  ],
+  "unlinked": {"files":[],"commits":[]},
+  "coverageGap": {
+    "count": 7,
+    "paths": [
+      "unowned/note-1.md",
+      "unowned/note-2.md",
+      "unowned/note-3.md",
+      "unowned/note-4.md",
+      "unowned/note-5.md",
+      "unowned/note-6.md",
+      "unowned/note-7.md"
+    ]
+  },
+  "sinceLastSeen": {
+    "commits": [
+      {
+        "sha": "0bcdef0123456789abcdef0123456789abcdef01",
+        "subject": "Update filter 1",
+        "files": ["src/filter/main.ts","src/cache/read.ts"]
+      },
+      {"sha":"1bcdef0123456789abcdef0123456789abcdef01","subject":"Update filter 2","files":["src/filter/query.ts"]},
+      {"sha":"2bcdef0123456789abcdef0123456789abcdef01","subject":"Update filter 3","files":["src/filter/query.ts"]},
+      {"sha":"3bcdef0123456789abcdef0123456789abcdef01","subject":"Update filter 4","files":["src/filter/query.ts"]},
+      {"sha":"4bcdef0123456789abcdef0123456789abcdef01","subject":"Update filter 5","files":["src/filter/query.ts"]},
+      {"sha":"5bcdef0123456789abcdef0123456789abcdef01","subject":"Update filter 6","files":["src/filter/query.ts"]},
+      {
+        "sha": "6bcdef0123456789abcdef0123456789abcdef01",
+        "subject": "Update filter 7",
+        "files": ["src/filtering/unowned.ts"]
+      }
+    ],
+    "changedFeatureIds": ["cache","filter"],
+    "sampleStatusChanges": [{"featureId":"filter","sampleId":"example","before":"stale","now":"passed_unfalsified"}]
+  },
+  "lastRun": {
+    "id": "run-1",
+    "commit": "0123456789abcdef0123456789abcdef01234567",
+    "startedAt": "2026-11-26T04:00:00.000Z",
+    "exitCode": null,
+    "timedOut": true,
+    "timeoutSec": 30,
+    "error": "Runner exceeded its deadline.",
+    "resultCount": 1
+  },
+  "runningRun": {"id":"run-2","startedAt":"2026-11-26T05:00:00.000Z"}
+}

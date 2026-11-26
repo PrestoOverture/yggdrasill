@@ -1,0 +1,82 @@
+import { stat } from "node:fs/promises";
+import { relative } from "node:path";
+import {
+  boardSampleSceneFields, boardSampleSceneSchema, type BoardRun, type BoardSampleScene, type TestIdentity,
+} from "@ygg/protocol";
+import { testSourceBlock } from "./body-hash.js";
+import { boardPath, isMissing, loadBoard, reportFile } from "./files.js";
+import { BoardError, git, type Repository } from "./git.js";
+import { boardStatePath, readBoardState } from "./state.js";
+import { createBoardView } from "./view.js";
+
+async function resolveTestFile(root: string, file: string) {
+  try {
+    await boardPath(root, file);
+    const identity = reportFile(root, file);
+    if (identity === undefined) return;
+    const path = await boardPath(root, identity);
+    const info = await stat(path).catch(error => {
+      if (!isMissing(error)) throw error;
+    });
+    if (info && !info.isFile()) return;
+    return { identity, path, exists: info !== undefined };
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (error instanceof BoardError || code === "ENOTDIR" || code === "ELOOP") return;
+    throw error;
+  }
+}
+
+function sampleHistory(runs: BoardRun[], { file, name }: TestIdentity): BoardSampleScene["history"] {
+  const history: BoardSampleScene["history"] = [];
+  for (let i = runs.length - 1; i >= 0 && history.length < 5; i--) {
+    const { commit, startedAt, results } = runs[i];
+    let result;
+    for (const entry of results) {
+      if (entry.file === file && entry.name === name) result = entry;
+    }
+    if (result) history.push({
+      commit, startedAt, result: { code: result.status, text: result.status }, durationMs: result.durationMs ?? null,
+    });
+  }
+  return history;
+}
+
+export async function createBoardSampleScene(repo: Repository, featureId: string, sampleId: string): Promise<BoardSampleScene> {
+  // The selected binding is validated below so an unsafe file can render as missing source.
+  const board = await loadBoard(repo.root, { checkSamplePaths: false });
+  const feature = board.features.find(feature => feature.id === featureId);
+  if (!feature) throw new BoardError(404, "Feature not found");
+  const sample = feature.samples.find(sample => sample.id === sampleId);
+  if (!sample) throw new BoardError(404, "Sample not found");
+
+  const { runs } = readBoardState(await boardStatePath(repo));
+  const test = sample.test;
+  const file = test ? await resolveTestFile(repo.root, test.file) : undefined;
+  const viewSample = test && !file ? { ...sample, test: { ...test, file: "" } } : sample;
+  const view = await createBoardView(repo.root, { ...board, features: [{ ...feature, samples: [viewSample] }] }, { runs }, new Map());
+  const sampleView = view.features[0].samples[0];
+  let source: BoardSampleScene["source"] = { code: "not_found", text: "Source not found." };
+  if (test && file?.exists) {
+    // The source and line numbers refer to the returned commit, even in a dirty checkout.
+    const text = await git(repo.root, "cat-file", "blob", `${view.head}:${relative(repo.root, file.path)}`).catch(error => {
+      if (error.code !== 128) throw error;
+    });
+    const block = text === undefined ? undefined : testSourceBlock(file.identity, text, test.name);
+    if (block) source = { code: "found", file: file.identity, ...block, commit: view.head };
+  }
+
+  return boardSampleSceneSchema.parse({
+    ...boardSampleSceneFields(sampleView),
+    version: 1, featureId,
+    boundBy: test ? "Binding author unknown." : null,
+    failureMessage: sampleView.status === "failed" ? sampleView.result?.message ?? null : null,
+    source,
+    history: test && file ? sampleHistory(runs, { ...test, file: file.identity }) : [],
+    intents: [
+      { code: "zoom_to_feature", params: { featureId }, enabled: true, disabledReason: null },
+      { code: "zoom_out", enabled: true, disabledReason: null },
+      { code: "ask_agent", params: { anchor: { featureId, sampleId } }, enabled: true, disabledReason: null },
+    ],
+  });
+}

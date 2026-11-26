@@ -1,0 +1,85 @@
+{
+  "head": "abcdef0123456789abcdef0123456789abcdef01",
+  "boardRev": 12,
+  "features": [
+    {
+      "id": "bindings",
+      "title": "Build the search index",
+      "summary": "  ",
+      "slot": {"row":0,"col":1},
+      "confirmed": true,
+      "paths": [],
+      "behaviours": [{"id":"indexes","text":"Index changed records only.","layer":"intent"}],
+      "samples": [
+        {
+          "id": "binding",
+          "text": "Rebuild a stale binding.",
+          "layer": "inference",
+          "status": "stale",
+          "reasons": ["test_changed_since_binding","test_changed_since_run"]
+        },
+        {
+          "id": "implementation",
+          "text": "Skip untouched records.",
+          "layer": "hypothesis",
+          "status": "stale",
+          "reasons": ["feature_code_changed_since_run","run_had_uncommitted_changes"]
+        },
+        {
+          "id": "clean",
+          "text": "The index accepts a new record.",
+          "layer": "inference",
+          "status": "passed_unfalsified",
+          "reasons": []
+        },
+        {
+          "id": "unbound",
+          "text": "An example without a binding.",
+          "layer": "inference",
+          "status": "untested",
+          "reasons": ["no_test_bound"]
+        }
+      ],
+      "status": "stale",
+      "changedSinceSeen": false,
+      "active": false
+    },
+    {
+      "id": "evidence",
+      "title": "Retain test evidence",
+      "slot": {"row":1,"col":0},
+      "confirmed": true,
+      "paths": [],
+      "behaviours": [],
+      "samples": [
+        {
+          "id": "no-run",
+          "text": "Run a bound test for the first time.",
+          "layer": "inference",
+          "status": "untested",
+          "reasons": ["no_run_yet"]
+        },
+        {
+          "id": "omitted",
+          "text": "A bound test was absent.",
+          "layer": "inference",
+          "status": "untested",
+          "reasons": ["not_in_last_run"]
+        },
+        {
+          "id": "skipped",
+          "text": "A disabled test was skipped.",
+          "layer": "inference",
+          "status": "untested",
+          "reasons": ["skipped"]
+        }
+      ],
+      "status": "untested",
+      "changedSinceSeen": false,
+      "active": false
+    }
+  ],
+  "unlinked": {"files":[],"commits":[]},
+  "coverageGap": {"count":0,"paths":[]},
+  "sinceLastSeen": null
+}

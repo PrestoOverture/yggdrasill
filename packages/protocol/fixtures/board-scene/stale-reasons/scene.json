@@ -1,0 +1,276 @@
+{
+  "version": 1,
+  "hud": {
+    "counts": {"needsDecision":0,"failed":0,"stale":1,"untested":1,"passed":0,"changed":0,"active":0},
+    "head": "abcdef0123456789abcdef0123456789abcdef01",
+    "lastRun": null,
+    "running": false,
+    "coverageGap": 0,
+    "intents": [
+      {"code":"run_tests","enabled":true,"disabledReason":null},
+      {"code":"mark_seen","enabled":true,"disabledReason":null},
+      {"code":"draft_board","params":{},"enabled":true,"disabledReason":null},
+      {
+        "code": "confirm_all_drafts",
+        "params": {"expectedRev":12},
+        "enabled": false,
+        "disabledReason": "There are no drafts to confirm."
+      }
+    ]
+  },
+  "map": {
+    "bounds": {"x":0,"y":0,"w":12,"h":6},
+    "freeSlots": [
+      {"slot":{"row":0,"col":0},"rect":{"x":0,"y":0,"w":3,"h":2}},
+      {"slot":{"row":0,"col":2},"rect":{"x":6,"y":0,"w":3,"h":2}},
+      {"slot":{"row":0,"col":3},"rect":{"x":9,"y":0,"w":3,"h":2}},
+      {"slot":{"row":1,"col":1},"rect":{"x":3,"y":2,"w":3,"h":2}},
+      {"slot":{"row":1,"col":2},"rect":{"x":6,"y":2,"w":3,"h":2}},
+      {"slot":{"row":1,"col":3},"rect":{"x":9,"y":2,"w":3,"h":2}},
+      {"slot":{"row":2,"col":0},"rect":{"x":0,"y":4,"w":3,"h":2}},
+      {"slot":{"row":2,"col":1},"rect":{"x":3,"y":4,"w":3,"h":2}},
+      {"slot":{"row":2,"col":2},"rect":{"x":6,"y":4,"w":3,"h":2}},
+      {"slot":{"row":2,"col":3},"rect":{"x":9,"y":4,"w":3,"h":2}}
+    ],
+    "regions": [],
+    "cards": [
+      {
+        "featureId": "bindings",
+        "rect": {"x":3,"y":0,"w":3,"h":2},
+        "lifecycle": {"code":"confirmed","text":null},
+        "salience": "normal",
+        "lines": [
+          {"title":"Build the search index","status":{"code":"stale","text":"stale"}},
+          {"oneLine":"Index changed records only."},
+          {
+            "sampleCounts": {"failed":0,"stale":2,"untested":1,"passed_unfalsified":1},
+            "primaryReason": {"code":"test_changed_since_binding","text":"The test changed after it was bound."}
+          },
+          {"signal":null}
+        ],
+        "intents": [
+          {"code":"zoom_to_feature","params":{"featureId":"bindings"},"enabled":true,"disabledReason":null},
+          {
+            "code": "move_feature",
+            "params": {"featureId":"bindings","expectedRev":12},
+            "enabled": true,
+            "disabledReason": null
+          }
+        ]
+      },
+      {
+        "featureId": "evidence",
+        "rect": {"x":0,"y":2,"w":3,"h":2},
+        "lifecycle": {"code":"confirmed","text":null},
+        "salience": "normal",
+        "lines": [
+          {"title":"Retain test evidence","status":{"code":"untested","text":"untested"}},
+          {"oneLine":""},
+          {"sampleCounts":{"failed":0,"stale":0,"untested":3,"passed_unfalsified":0},"primaryReason":null},
+          {"signal":null}
+        ],
+        "intents": [
+          {"code":"zoom_to_feature","params":{"featureId":"evidence"},"enabled":true,"disabledReason":null},
+          {
+            "code": "move_feature",
+            "params": {"featureId":"evidence","expectedRev":12},
+            "enabled": true,
+            "disabledReason": null
+          }
+        ]
+      }
+    ],
+    "intents": [
+      {"code":"set_lens","params":{"lens":"all"},"enabled":true,"disabledReason":null},
+      {"code":"set_lens","params":{"lens":"attention"},"enabled":true,"disabledReason":null}
+    ]
+  },
+  "rail": {
+    "attention": [],
+    "empty": {"text":"Nothing needs you.","lastRunLine":"No test runs yet."},
+    "features": [
+      {
+        "featureId": "bindings",
+        "title": "Build the search index",
+        "status": {"code":"stale","text":"stale"},
+        "statusSentence": "2 of 4 samples are stale: the test changed after it was bound.",
+        "intents": [
+          {"code":"zoom_out","enabled":true,"disabledReason":null},
+          {"code":"zoom_to_map","enabled":true,"disabledReason":null},
+          {"code":"ask_agent","params":{"anchor":{"featureId":"bindings"}},"enabled":true,"disabledReason":null},
+          {"code":"run_tests","enabled":true,"disabledReason":null}
+        ],
+        "decisions": [],
+        "sinceLastSeen": null,
+        "workingNow": [],
+        "behaviours": {
+          "count": 1,
+          "visibleCount": 1,
+          "items": [
+            {
+              "id": "indexes",
+              "text": "Index changed records only.",
+              "layer": {"code":"intent","text":null},
+              "proposalLabel": null
+            }
+          ]
+        },
+        "samples": {
+          "count": 4,
+          "visibleCount": 4,
+          "items": [
+            {
+              "id": "binding",
+              "text": "Rebuild a stale binding.",
+              "layer": {"code":"inference","text":null},
+              "proposalLabel": null,
+              "status": {"code":"stale","text":"stale"},
+              "reasons": [
+                {"code":"test_changed_since_binding","text":"The test changed after it was bound."},
+                {"code":"test_changed_since_run","text":"The test changed after it ran."}
+              ],
+              "summary": "The test changed after it was bound.",
+              "intents": [
+                {
+                  "code": "zoom_to_sample",
+                  "params": {"featureId":"bindings","sampleId":"binding"},
+                  "enabled": true,
+                  "disabledReason": null
+                }
+              ]
+            },
+            {
+              "id": "implementation",
+              "text": "Skip untouched records.",
+              "layer": {"code":"hypothesis","text":"unverified"},
+              "proposalLabel": null,
+              "status": {"code":"stale","text":"stale"},
+              "reasons": [
+                {"code":"feature_code_changed_since_run","text":"The feature code changed after the test ran."},
+                {"code":"run_had_uncommitted_changes","text":"The test run included uncommitted changes."}
+              ],
+              "summary": "The feature code changed after the test ran.",
+              "intents": [
+                {
+                  "code": "zoom_to_sample",
+                  "params": {"featureId":"bindings","sampleId":"implementation"},
+                  "enabled": true,
+                  "disabledReason": null
+                }
+              ]
+            },
+            {
+              "id": "clean",
+              "text": "The index accepts a new record.",
+              "layer": {"code":"inference","text":null},
+              "proposalLabel": null,
+              "status": {"code":"passed_unfalsified","text":"passed · not falsified"},
+              "reasons": [],
+              "summary": null,
+              "intents": [
+                {
+                  "code": "zoom_to_sample",
+                  "params": {"featureId":"bindings","sampleId":"clean"},
+                  "enabled": true,
+                  "disabledReason": null
+                }
+              ]
+            },
+            {
+              "id": "unbound",
+              "text": "An example without a binding.",
+              "layer": {"code":"inference","text":null},
+              "proposalLabel": null,
+              "status": {"code":"untested","text":"untested"},
+              "reasons": [{"code":"no_test_bound","text":"No test is bound to this sample."}],
+              "summary": "No test is bound to this sample.",
+              "intents": [
+                {
+                  "code": "zoom_to_sample",
+                  "params": {"featureId":"bindings","sampleId":"unbound"},
+                  "enabled": true,
+                  "disabledReason": null
+                }
+              ]
+            }
+          ]
+        },
+        "paths": {"count":0,"visibleCount":0,"items":[]}
+      },
+      {
+        "featureId": "evidence",
+        "title": "Retain test evidence",
+        "status": {"code":"untested","text":"untested"},
+        "statusSentence": "3 of 3 samples are untested: the tests have not run yet.",
+        "intents": [
+          {"code":"zoom_out","enabled":true,"disabledReason":null},
+          {"code":"zoom_to_map","enabled":true,"disabledReason":null},
+          {"code":"ask_agent","params":{"anchor":{"featureId":"evidence"}},"enabled":true,"disabledReason":null},
+          {"code":"run_tests","enabled":true,"disabledReason":null}
+        ],
+        "decisions": [],
+        "sinceLastSeen": null,
+        "workingNow": [],
+        "behaviours": {"count":0,"visibleCount":0,"items":[]},
+        "samples": {
+          "count": 3,
+          "visibleCount": 3,
+          "items": [
+            {
+              "id": "no-run",
+              "text": "Run a bound test for the first time.",
+              "layer": {"code":"inference","text":null},
+              "proposalLabel": null,
+              "status": {"code":"untested","text":"untested"},
+              "reasons": [{"code":"no_run_yet","text":"The tests have not run yet."}],
+              "summary": "The tests have not run yet.",
+              "intents": [
+                {
+                  "code": "zoom_to_sample",
+                  "params": {"featureId":"evidence","sampleId":"no-run"},
+                  "enabled": true,
+                  "disabledReason": null
+                }
+              ]
+            },
+            {
+              "id": "omitted",
+              "text": "A bound test was absent.",
+              "layer": {"code":"inference","text":null},
+              "proposalLabel": null,
+              "status": {"code":"untested","text":"untested"},
+              "reasons": [{"code":"not_in_last_run","text":"The test was absent from the last run."}],
+              "summary": "The test was absent from the last run.",
+              "intents": [
+                {
+                  "code": "zoom_to_sample",
+                  "params": {"featureId":"evidence","sampleId":"omitted"},
+                  "enabled": true,
+                  "disabledReason": null
+                }
+              ]
+            },
+            {
+              "id": "skipped",
+              "text": "A disabled test was skipped.",
+              "layer": {"code":"inference","text":null},
+              "proposalLabel": null,
+              "status": {"code":"untested","text":"untested"},
+              "reasons": [{"code":"skipped","text":"The test was skipped."}],
+              "summary": "The test was skipped.",
+              "intents": [
+                {
+                  "code": "zoom_to_sample",
+                  "params": {"featureId":"evidence","sampleId":"skipped"},
+                  "enabled": true,
+                  "disabledReason": null
+                }
+              ]
+            }
+          ]
+        },
+        "paths": {"count":0,"visibleCount":0,"items":[]}
+      }
+    ]
+  }
+}

@@ -82,6 +82,7 @@ function mergeDrafts<T extends Behaviour>(existing: T[], changes: T[]): T[] {
     const prior = entries.get(change.id);
     requireEditableLayer(prior?.layer);
     if (prior?.layer === "intent" && prior.proposed !== true) {
+      if (change.layer === prior.layer && change.text === prior.text) continue;
       throw new BoardError(400, "Confirmed intents are owned by the human; propose a new intent item instead");
     }
     const updated = { ...prior, ...change };

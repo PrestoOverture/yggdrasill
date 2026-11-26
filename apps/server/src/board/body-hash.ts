@@ -13,8 +13,24 @@ export function bodyHash(file: string, source: string, name: string): string | u
 }
 
 function hashTestBody(tree: ts.SourceFile, name: string): string | undefined {
+  const block = findTestCall(tree, name);
+  if (block) return createHash("sha256").update(tree.text.slice(block.open, block.end)).digest("hex").slice(0, 12);
+}
+
+export function testSourceBlock(file: string, source: string, name: string) {
+  const tree = parseTestSource(file, source);
+  const block = tree && findTestCall(tree, name);
+  if (!tree || !block) return;
+  return {
+    startLine: tree.getLineAndCharacterOfPosition(block.start).line + 1,
+    endLine: tree.getLineAndCharacterOfPosition(block.end - 1).line + 1,
+    text: source.slice(block.start, block.end),
+  };
+}
+
+function findTestCall(tree: ts.SourceFile, name: string) {
   const title = name.split(" > ").at(-1);
-  const hashes: string[] = [];
+  const blocks: { start: number; open: number; end: number }[] = [];
   function visit(node: ts.Node) {
     if (ts.isCallExpression(node) && ts.isIdentifier(node.expression)
         && (node.expression.text === "test" || node.expression.text === "it")) {
@@ -24,8 +40,7 @@ function hashTestBody(tree: ts.SourceFile, name: string): string | undefined {
         const open = children.find(child => child.kind === ts.SyntaxKind.OpenParenToken);
         const close = children.at(-1);
         if (open && close?.kind === ts.SyntaxKind.CloseParenToken && close.getWidth(tree)) {
-          const block = tree.text.slice(open.getStart(tree), close.end);
-          hashes.push(createHash("sha256").update(block).digest("hex").slice(0, 12));
+          blocks.push({ start: node.getStart(tree), open: open.getStart(tree), end: close.end });
         }
       }
     }
@@ -33,7 +48,7 @@ function hashTestBody(tree: ts.SourceFile, name: string): string | undefined {
   }
   visit(tree);
   // The last segment alone cannot distinguish duplicate test names in one file.
-  if (hashes.length === 1) return hashes[0];
+  if (blocks.length === 1) return blocks[0];
 }
 
 function testCallKind(callee: ts.Expression): string | undefined {
