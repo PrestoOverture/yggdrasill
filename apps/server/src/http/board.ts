@@ -1,12 +1,14 @@
 import {
-  boardVerdictRequestSchema, draftBoardRequestSchema, markBoardSeenRequestSchema,
+  boardVerdictRequestSchema, compileBoardScene, draftBoardRequestSchema, markBoardSeenRequestSchema,
   moveBoardFeatureRequestSchema, type Board, type Feature,
 } from "@ygg/protocol";
 import { readBoardActivity } from "../board/activity.js";
 import { draftBoardPrompt } from "../board/draft-prompt.js";
 import { loadBoard } from "../board/files.js";
 import { BoardError, gitLine, isCommitId, openRepository } from "../board/git.js";
+import { matchFeaturesByPaths } from "../board/pathspecs.js";
 import { BoardRunConflictError, getRunningBoardRun, startBoardTestRun } from "../board/run.js";
+import { createBoardSampleScene } from "../board/scene-sample.js";
 import { boardStatePath, readBoardState, updateBoardState } from "../board/state.js";
 import { createBoardView } from "../board/view.js";
 import { updateBoard } from "../board/write.js";
@@ -16,14 +18,14 @@ import { ApiError, readRequestBody } from "./errors.js";
 
 type Verdict = "confirm" | "delete" | "move";
 type ItemVerdict = "confirmItem" | "rejectItem";
-type BoardAction = "view" | "run" | "seen" | "draft" | Verdict | ItemVerdict;
+type BoardAction = "view" | "scene" | "sampleScene" | "run" | "seen" | "draft" | Verdict | ItemVerdict;
 type PublishBoard = (projectId: string, rev: number) => void;
 type VerdictBody = { expectedRev: number; slot?: Feature["slot"] };
 
 export async function handleBoard(
   request: Request, store: Store, id: string | undefined, action: BoardAction,
-  { sessions, publishBoard, featureId, itemId }: {
-    sessions?: SessionManager; publishBoard?: PublishBoard; featureId?: string; itemId?: string;
+  { sessions, publishBoard, featureId, itemId, sampleId }: {
+    sessions?: SessionManager; publishBoard?: PublishBoard; featureId?: string; itemId?: string; sampleId?: string;
   } = {},
 ): Promise<Response> {
   const project = id && store.getProject(id);
@@ -70,8 +72,27 @@ export async function handleBoard(
       return Response.json(await view(board), { status: conflict ? 409 : 200 });
     }
 
+    if (action === "sampleScene") {
+      if (!featureId || !sampleId) throw new ApiError(404, "Sample not found");
+      return Response.json(await createBoardSampleScene(repo, decodeURIComponent(featureId), decodeURIComponent(sampleId)));
+    }
+
     const board = await loadBoard(repo.root);
     if (action === "view") return Response.json(await view(board));
+    if (action === "scene") {
+      const facts = await view(board);
+      const commitShasByFeature = new Map<string, string[]>();
+      const changed = new Set(facts.sinceLastSeen?.changedFeatureIds);
+      const features = facts.features.filter(feature => changed.has(feature.id));
+      for (const { sha, files } of facts.sinceLastSeen?.commits ?? []) {
+        for (const id of await matchFeaturesByPaths(repo.root, files, features, facts.head)) {
+          const shas = commitShasByFeature.get(id) ?? [];
+          shas.push(sha);
+          commitShasByFeature.set(id, shas);
+        }
+      }
+      return Response.json(compileBoardScene(facts, { hasTestCommand: Boolean(board.testCommand?.trim()), commitShasByFeature }));
+    }
     if (action === "run") {
       const started = await startBoardTestRun(repo, board, {
         onFinish: async () => {
@@ -101,6 +122,7 @@ export async function handleBoard(
     return new Response(null, { status: 204 });
   } catch (error) {
     if (error instanceof URIError) {
+      if (action === "sampleScene") return Response.json({ error: "Invalid sample or feature ID" }, { status: 400 });
       return Response.json({ error: itemId === undefined ? "Invalid feature ID" : "Invalid board item or feature ID" }, { status: 400 });
     }
     if (error instanceof BoardRunConflictError) {

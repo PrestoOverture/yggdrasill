@@ -3,7 +3,8 @@ import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from "node
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import {
-  boardStateSchema, boardTestRunResponseSchema, boardViewSchema, type Board, type Sample,
+  boardSampleSceneSchema, boardSceneSchema, boardStateSchema, boardTestRunResponseSchema, boardViewSchema,
+  type Board, type BoardRun, type Sample,
 } from "@ygg/protocol";
 import { bodyHash } from "../src/board/body-hash.js";
 import { loadBoard } from "../src/board/files.js";
@@ -124,6 +125,139 @@ function boardApi(store: ReturnType<typeof openStore>, root: string) {
     },
   };
 }
+
+test("board scene routes require authorization and report unknown features and samples", async () => {
+  await withRepository(async ({ root, board, store }) => {
+    delete board.testCommand;
+    board.features[0].paths = [":(glob)src/**/*.ts", ":(exclude)src/ignore.ts"];
+    await write(root, ".yggdrasill/board.json", JSON.stringify(board));
+    const baseline = await commit(root, "Baseline");
+    await write(root, "src/a.ts", "export {};");
+    const change = await commit(root, "Owned change");
+    await write(root, "src/ignore.ts", "export {};");
+    const head = await commit(root, "Excluded change");
+    updateBoardState(await boardStatePath(await openRepository(root)), state => {
+      state.lastSeen = { commit: baseline, eventSeq: 0, ts: "2026-11-26T12:00:00Z" };
+    });
+    const { request } = boardApi(store, root);
+    for (const path of ["/scene", "/scene/samples/owned/bound"]) {
+      expect((await request(path, { headers: { Origin: origin } })).status).toBe(401);
+      expect((await request(path, {
+        headers: { Authorization: `Bearer ${token}`, Origin: "https://other.example" },
+      })).status).toBe(403);
+    }
+    const overview = await request("/scene");
+    expect(overview.status).toBe(200);
+    const scene = await overview.json();
+    expect(boardSceneSchema.parse(scene)).toEqual(scene);
+    expect(scene.hud).toMatchObject({ head, intents: [
+      { code: "run_tests", enabled: false, disabledReason: "No test command is configured." },
+      { code: "mark_seen" }, { code: "draft_board" }, { code: "confirm_all_drafts" },
+    ] });
+    expect(scene.map.cards[0]).toMatchObject({ featureId: "owned", rect: { x: 0, y: 0, w: 3, h: 2 } });
+    expect(scene.rail.features[0].sinceLastSeen).toEqual({
+      commits: [{ sha: change, subject: "Owned change" }], remainingCommits: 0, sampleStatusChanges: [],
+    });
+    const unknownFeature = await request("/scene/samples/unknown/bound");
+    expect(unknownFeature.status).toBe(404);
+    expect(await unknownFeature.json()).toEqual({ error: "Feature not found" });
+    const unknownSample = await request("/scene/samples/owned/unknown");
+    expect(unknownSample.status).toBe(404);
+    expect(await unknownSample.json()).toEqual({ error: "Sample not found" });
+  });
+});
+
+test("a sample scene shows its AST source, all reasons, newest matching runs, and full failure message", async () => {
+  await withRepository(async ({ root, board, store }) => {
+    board.features[0].samples = [{
+      ...bound, test: { file: testFile, name: testName, bodyHash: bodyHash(testFile, probe(1), testName) },
+    }];
+    await write(root, ".yggdrasill/board.json", JSON.stringify(board));
+    const prior = await commit(root, "Original test");
+    const block = 'test("works", () => {\n    expect(1).toBe(2);\n  })';
+    await write(root, testFile, probe(1).replace('test("works", () => expect(1).toBe(1))', block));
+    await write(root, "src/probe.ts", "export {};");
+    const head = await commit(root, "Test and implementation changes");
+    const statePath = await boardStatePath(await openRepository(root));
+    const failureMessage = "Expected: 2\nReceived: 1\n  at probe";
+    const run = (id: number, commit: string, results: BoardRun["results"]): BoardRun => ({
+      id: `run-${id}`, commit, startedAt: `2026-11-26T12:0${id}:00Z`, exitCode: 0, dirty: false, results,
+    });
+    const matching = Array.from({ length: 6 }, (_, index) => run(index, prior, [{
+      file: testFile, name: testName, status: index === 0 ? "skipped" : "passed", durationMs: index + 0.5,
+    }]));
+    updateBoardState(statePath, state => {
+      state.runs = [...matching.slice(0, 5), run(8, prior, [{ file: testFile, name: "unrelated", status: "passed" }]), {
+        ...matching[5], dirty: true, dirtyFiles: [testFile],
+      }];
+    });
+    const { request } = boardApi(store, root);
+    const sample = async () => {
+      const response = await request("/scene/samples/owned/bound");
+      expect(response.status).toBe(200);
+      return boardSampleSceneSchema.parse(await response.json());
+    };
+    const stale = await sample();
+    expect(stale.source).toEqual({ code: "found", file: testFile, startLine: 3, endLine: 5, commit: head, text: block });
+    expect(stale.status.code).toBe("stale");
+    expect(stale.reasons).toEqual([
+      { code: "test_changed_since_binding", text: "The test changed after it was bound." },
+      { code: "test_changed_since_run", text: "The test changed after it ran." },
+      { code: "feature_code_changed_since_run", text: "The feature code changed after the test ran." },
+      { code: "run_had_uncommitted_changes", text: "The test run included uncommitted changes." },
+    ]);
+    expect(stale.history).toEqual(matching.slice(1).reverse().map(({ commit, startedAt, results }) => ({
+      commit, startedAt, result: { code: "passed", text: "passed" }, durationMs: results[0].durationMs ?? null,
+    })));
+    expect(stale.failureMessage).toBeNull();
+    expect(stale.intents).toContainEqual({
+      code: "ask_agent", params: { anchor: { featureId: "owned", sampleId: "bound" } }, enabled: true, disabledReason: null,
+    });
+
+    updateBoardState(statePath, state => {
+      state.runs.push({ ...run(9, head, [{ file: testFile, name: testName, status: "failed", message: failureMessage }]), exitCode: 1 });
+    });
+    const failed = await sample();
+    expect(failed).toMatchObject({ status: { code: "failed" }, reasons: [], failureMessage });
+    expect(failed.history[0]).toMatchObject({ commit: head, result: { code: "failed" }, durationMs: null });
+    expect(failed.history).toHaveLength(5);
+
+    await write(root, testFile, "// Uncommitted line\n" + probe(1));
+    expect((await sample()).source).toEqual(stale.source);
+    await rm(join(root, testFile));
+    expect((await sample()).source).toEqual({ code: "not_found", text: "Source not found." });
+    expect((await sample()).history).toEqual(failed.history);
+  });
+});
+
+test("the sample scene treats traversal, escaped symlinks and missing sources as not found", async () => {
+  await withRepository(async ({ root, folder, board, store }) => {
+    const outside = join(folder, "outside.test.ts");
+    const secret = "outside-content-must-stay-private";
+    await writeFile(outside, `test("works", () => { /* ${secret} */ });`);
+    await symlink(outside, join(root, "link.test.ts"));
+    board.features[0].samples = Object.entries({
+      traversal: "../outside.test.ts", symlink: "link.test.ts", missing: "tests/missing.test.ts",
+    }).map(([id, file]) => ({ ...bound, id, test: { file, name: testName } }));
+    await write(root, ".yggdrasill/board.json", JSON.stringify(board));
+    const head = await commit(root, "Unsafe and missing test bindings");
+    updateBoardState(await boardStatePath(await openRepository(root)), state => {
+      state.runs.push({
+        id: "stored-run", startedAt: "2026-11-26T12:00:00Z", commit: head, exitCode: 0, dirty: false,
+        results: board.features[0].samples.map(sample => ({ ...sample.test!, status: "passed" })),
+      });
+    });
+    const { request } = boardApi(store, root);
+    for (const sample of board.features[0].samples) {
+      const response = await request(`/scene/samples/owned/${sample.id}`);
+      expect(response.status).toBe(200);
+      const body = await response.text();
+      expect(body).not.toContain(secret);
+      expect(boardSampleSceneSchema.parse(JSON.parse(body)).source).toEqual({ code: "not_found", text: "Source not found." });
+    }
+    expect((await request()).status).toBe(400);
+  });
+});
 
 test("board statuses distinguish clean passes, failures, stale test files, stale bodies and missing tests", async () => {
   await withRepository(async ({ root, board, store }) => {

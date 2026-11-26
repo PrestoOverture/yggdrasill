@@ -89,7 +89,7 @@ export async function validatePathspec(root: string, pathspec: string): Promise<
 
 export const boardFile = ".yggdrasill/board.json";
 
-export async function loadBoard(root: string): Promise<Board> {
+export async function loadBoard(root: string, { checkSamplePaths = true } = {}): Promise<Board> {
   const path = await boardPath(root, boardFile);
   const source = await readFile(path, "utf8").catch(error => {
     if (isMissing(error)) throw new BoardError(404, "Board not found");
@@ -107,7 +107,7 @@ export async function loadBoard(root: string): Promise<Board> {
   await Promise.all((board.coverageIgnore ?? []).map(pathspec => validatePathspec(root, pathspec)));
   for (const feature of board.features) {
     await Promise.all(feature.paths.map(pathspec => validatePathspec(root, pathspec)));
-    await Promise.all(feature.samples.map(async ({ test }) => {
+    if (checkSamplePaths) await Promise.all(feature.samples.map(async ({ test }) => {
       if (test) await boardPath(root, test.file);
     }));
   }

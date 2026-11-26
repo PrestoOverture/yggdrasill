@@ -1,0 +1,167 @@
+{
+  "head": "abcdef0123456789abcdef0123456789abcdef01",
+  "boardRev": 12,
+  "features": [
+    {
+      "id": "move",
+      "title": "Move a card",
+      "slot": {"row":0,"col":0},
+      "confirmed": true,
+      "paths": ["src/board/"],
+      "behaviours": [
+        {
+          "id": "vacancy",
+          "text": "Keep the original slot if the destination is occupied.",
+          "layer": "intent",
+          "proposed": true
+        }
+      ],
+      "samples": [
+        {
+          "id": "replay",
+          "text": "A replay keeps the card in place.",
+          "layer": "inference",
+          "status": "failed",
+          "reasons": [],
+          "result": {
+            "file": "test/board.test.ts",
+            "name": "keeps its slot",
+            "status": "failed",
+            "message": "Expected the original slot.\nReceived a different slot after replay.\n  The diagnostic also includes this explanatory tail."
+          }
+        },
+        {
+          "id": "cancel",
+          "text": "Cancel leaves the card unchanged.",
+          "layer": "intent",
+          "proposed": true,
+          "status": "passed_unfalsified",
+          "reasons": []
+        }
+      ],
+      "status": "failed",
+      "changedSinceSeen": true,
+      "active": true,
+      "activeBy": [{"sessionId":"agent-1","title":"Board worker"},{"sessionId":"agent-2","title":"QA agent"}]
+    },
+    {
+      "id": "save",
+      "title": "Save the board",
+      "slot": {"row":0,"col":1},
+      "confirmed": true,
+      "paths": ["./src/board/save.ts"],
+      "behaviours": [],
+      "samples": [
+        {
+          "id": "write",
+          "text": "The write preserves existing data.",
+          "layer": "inference",
+          "status": "failed",
+          "reasons": [],
+          "result": {
+            "file": "test/board.test.ts",
+            "name": "keeps its slot",
+            "status": "failed",
+            "message": "Expected the original slot.\nReceived a different slot after replay.\n  The diagnostic also includes this explanatory tail."
+          }
+        },
+        {
+          "id": "load",
+          "text": "The saved board can be loaded.",
+          "layer": "inference",
+          "status": "failed",
+          "reasons": [],
+          "result": {
+            "file": "test/board.test.ts",
+            "name": "keeps its slot",
+            "status": "failed",
+            "message": "Expected the original slot.\nReceived a different slot after replay.\n  The diagnostic also includes this explanatory tail."
+          }
+        }
+      ],
+      "status": "failed",
+      "changedSinceSeen": true,
+      "active": true,
+      "activeBy": [{"sessionId":"agent-1","title":"Board worker"}]
+    },
+    {
+      "id": "draft",
+      "title": "Restore the board",
+      "slot": {"row":0,"col":2},
+      "confirmed": false,
+      "paths": [],
+      "behaviours": [{"id":"restore","text":"Restore the most recent board.","layer":"intent","proposed":true}],
+      "samples": [
+        {
+          "id": "unbound",
+          "text": "Open the saved file.",
+          "layer": "intent",
+          "proposed": true,
+          "status": "untested",
+          "reasons": ["no_test_bound"]
+        }
+      ],
+      "status": "untested",
+      "changedSinceSeen": false,
+      "active": false
+    },
+    {
+      "id": "existing",
+      "title": "Open a board",
+      "slot": {"row":1,"col":0},
+      "confirmed": true,
+      "paths": [],
+      "behaviours": [],
+      "samples": [
+        {
+          "id": "example",
+          "text": "Open a board accepts a valid request.",
+          "layer": "inference",
+          "status": "passed_unfalsified",
+          "reasons": []
+        }
+      ],
+      "status": "passed_unfalsified",
+      "changedSinceSeen": false,
+      "active": false
+    },
+    {
+      "id": "known-failure",
+      "title": "Remove a board",
+      "slot": {"row":1,"col":1},
+      "confirmed": true,
+      "paths": [],
+      "behaviours": [],
+      "samples": [
+        {
+          "id": "remove",
+          "text": "Remove an archived board.",
+          "layer": "inference",
+          "status": "failed",
+          "reasons": [],
+          "result": {"file":"test/board.test.ts","name":"keeps its slot","status":"failed"}
+        }
+      ],
+      "status": "failed",
+      "changedSinceSeen": false,
+      "active": false
+    }
+  ],
+  "unlinked": {"files":[],"commits":[]},
+  "coverageGap": {"count":0,"paths":[]},
+  "sinceLastSeen": {
+    "commits": [{"sha":"abcdef0123456789abcdef0123456789abcdef01","subject":"Change board replay","files":["src/board/save.ts"]}],
+    "changedFeatureIds": ["move","save"],
+    "sampleStatusChanges": [
+      {"featureId":"move","sampleId":"replay","before":"passed_unfalsified","now":"failed"},
+      {"featureId":"save","sampleId":"write","before":"passed_unfalsified","now":"failed"}
+    ]
+  },
+  "lastRun": {
+    "id": "run-1",
+    "commit": "abcdef0123456789abcdef0123456789abcdef01",
+    "startedAt": "2026-11-26T04:00:00.000Z",
+    "exitCode": 1,
+    "resultCount": 9
+  }
+}

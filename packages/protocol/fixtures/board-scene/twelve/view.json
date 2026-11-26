@@ -1,0 +1,314 @@
+{
+  "head": "abcdef0123456789abcdef0123456789abcdef01",
+  "boardRev": 12,
+  "features": [
+    {
+      "id": "feature-1",
+      "title": "Initialize settings",
+      "slot": {"row":0,"col":0},
+      "confirmed": true,
+      "paths": ["config/","src/settings.ts","test/settings.test.ts"],
+      "behaviours": [
+        {"id":"rule-1","text":"Load setting 1 from the configured environment.","layer":"intent"},
+        {"id":"rule-2","text":"Load setting 2 from the configured environment.","layer":"intent"},
+        {"id":"rule-3","text":"Load setting 3 from the configured environment.","layer":"intent"},
+        {"id":"rule-4","text":"Load setting 4 from the configured environment.","layer":"intent"},
+        {"id":"rule-5","text":"Load setting 5 from the configured environment.","layer":"intent"},
+        {"id":"rule-6","text":"Load setting 6 from the configured environment.","layer":"intent"},
+        {"id":"rule-7","text":"Load setting 7 from the configured environment.","layer":"intent"},
+        {"id":"rule-8","text":"Load setting 8 from the configured environment.","layer":"intent"},
+        {"id":"rule-9","text":"Load setting 9 from the configured environment.","layer":"intent"}
+      ],
+      "samples": [
+        {
+          "id": "sample-1",
+          "text": "Use default setting 1 if unset.",
+          "layer": "inference",
+          "status": "passed_unfalsified",
+          "reasons": []
+        },
+        {
+          "id": "sample-2",
+          "text": "Use default setting 2 if unset.",
+          "layer": "inference",
+          "status": "passed_unfalsified",
+          "reasons": []
+        },
+        {
+          "id": "sample-3",
+          "text": "Use default setting 3 if unset.",
+          "layer": "inference",
+          "status": "passed_unfalsified",
+          "reasons": []
+        },
+        {
+          "id": "sample-4",
+          "text": "Use default setting 4 if unset.",
+          "layer": "inference",
+          "status": "passed_unfalsified",
+          "reasons": []
+        },
+        {
+          "id": "sample-5",
+          "text": "Use default setting 5 if unset.",
+          "layer": "inference",
+          "status": "passed_unfalsified",
+          "reasons": []
+        },
+        {
+          "id": "sample-6",
+          "text": "Use default setting 6 if unset.",
+          "layer": "inference",
+          "status": "passed_unfalsified",
+          "reasons": []
+        },
+        {
+          "id": "sample-7",
+          "text": "Use default setting 7 if unset.",
+          "layer": "inference",
+          "status": "passed_unfalsified",
+          "reasons": []
+        },
+        {
+          "id": "sample-8",
+          "text": "Use default setting 8 if unset.",
+          "layer": "inference",
+          "status": "passed_unfalsified",
+          "reasons": []
+        },
+        {
+          "id": "sample-9",
+          "text": "Use default setting 9 if unset.",
+          "layer": "inference",
+          "status": "passed_unfalsified",
+          "reasons": []
+        }
+      ],
+      "status": "passed_unfalsified",
+      "changedSinceSeen": false,
+      "active": false
+    },
+    {
+      "id": "feature-2",
+      "title": "Store preferences",
+      "slot": {"row":0,"col":1},
+      "confirmed": true,
+      "paths": [],
+      "behaviours": [],
+      "samples": [
+        {
+          "id": "example",
+          "text": "Store preferences accepts a valid request.",
+          "layer": "inference",
+          "status": "passed_unfalsified",
+          "reasons": []
+        }
+      ],
+      "status": "passed_unfalsified",
+      "changedSinceSeen": false,
+      "active": false
+    },
+    {
+      "id": "feature-3",
+      "title": "Read preferences",
+      "slot": {"row":0,"col":2},
+      "confirmed": true,
+      "paths": [],
+      "behaviours": [],
+      "samples": [
+        {
+          "id": "example",
+          "text": "Read preferences accepts a valid request.",
+          "layer": "inference",
+          "status": "passed_unfalsified",
+          "reasons": []
+        }
+      ],
+      "status": "passed_unfalsified",
+      "changedSinceSeen": false,
+      "active": false
+    },
+    {
+      "id": "feature-4",
+      "title": "Delete preferences",
+      "slot": {"row":0,"col":3},
+      "confirmed": true,
+      "paths": [],
+      "behaviours": [],
+      "samples": [
+        {
+          "id": "example",
+          "text": "Delete preferences accepts a valid request.",
+          "layer": "inference",
+          "status": "passed_unfalsified",
+          "reasons": []
+        }
+      ],
+      "status": "passed_unfalsified",
+      "changedSinceSeen": false,
+      "active": false
+    },
+    {
+      "id": "feature-5",
+      "title": "List workspaces",
+      "slot": {"row":1,"col":0},
+      "confirmed": true,
+      "paths": [],
+      "behaviours": [],
+      "samples": [
+        {
+          "id": "example",
+          "text": "List workspaces accepts a valid request.",
+          "layer": "inference",
+          "status": "passed_unfalsified",
+          "reasons": []
+        }
+      ],
+      "status": "passed_unfalsified",
+      "changedSinceSeen": false,
+      "active": false
+    },
+    {
+      "id": "feature-6",
+      "title": "Open a workspace",
+      "slot": {"row":1,"col":1},
+      "confirmed": true,
+      "paths": [],
+      "behaviours": [],
+      "samples": [
+        {
+          "id": "example",
+          "text": "Open a workspace accepts a valid request.",
+          "layer": "inference",
+          "status": "passed_unfalsified",
+          "reasons": []
+        }
+      ],
+      "status": "passed_unfalsified",
+      "changedSinceSeen": false,
+      "active": false
+    },
+    {
+      "id": "feature-7",
+      "title": "Save a workspace",
+      "slot": {"row":1,"col":2},
+      "confirmed": true,
+      "paths": [],
+      "behaviours": [],
+      "samples": [
+        {
+          "id": "example",
+          "text": "Save a workspace accepts a valid request.",
+          "layer": "inference",
+          "status": "passed_unfalsified",
+          "reasons": []
+        }
+      ],
+      "status": "passed_unfalsified",
+      "changedSinceSeen": false,
+      "active": false
+    },
+    {
+      "id": "feature-8",
+      "title": "Archive a workspace",
+      "slot": {"row":1,"col":3},
+      "confirmed": true,
+      "paths": [],
+      "behaviours": [],
+      "samples": [
+        {
+          "id": "example",
+          "text": "Archive a workspace accepts a valid request.",
+          "layer": "inference",
+          "status": "passed_unfalsified",
+          "reasons": []
+        }
+      ],
+      "status": "passed_unfalsified",
+      "changedSinceSeen": false,
+      "active": false
+    },
+    {
+      "id": "feature-9",
+      "title": "Read an event",
+      "slot": {"row":2,"col":0},
+      "confirmed": true,
+      "paths": [],
+      "behaviours": [],
+      "samples": [
+        {
+          "id": "example",
+          "text": "Read an event accepts a valid request.",
+          "layer": "inference",
+          "status": "passed_unfalsified",
+          "reasons": []
+        }
+      ],
+      "status": "passed_unfalsified",
+      "changedSinceSeen": false,
+      "active": false
+    },
+    {
+      "id": "feature-10",
+      "title": "Record an event",
+      "slot": {"row":2,"col":1},
+      "confirmed": true,
+      "paths": [],
+      "behaviours": [],
+      "samples": [
+        {
+          "id": "example",
+          "text": "Record an event accepts a valid request.",
+          "layer": "inference",
+          "status": "passed_unfalsified",
+          "reasons": []
+        }
+      ],
+      "status": "passed_unfalsified",
+      "changedSinceSeen": false,
+      "active": false
+    },
+    {
+      "id": "feature-11",
+      "title": "Filter events",
+      "slot": {"row":2,"col":2},
+      "confirmed": true,
+      "paths": [],
+      "behaviours": [],
+      "samples": [
+        {
+          "id": "example",
+          "text": "Filter events accepts a valid request.",
+          "layer": "inference",
+          "status": "passed_unfalsified",
+          "reasons": []
+        }
+      ],
+      "status": "passed_unfalsified",
+      "changedSinceSeen": false,
+      "active": false
+    },
+    {
+      "id": "feature-12",
+      "title": "Export events",
+      "slot": {"row":2,"col":3},
+      "confirmed": true,
+      "paths": [],
+      "behaviours": [],
+      "samples": [],
+      "status": "untested",
+      "changedSinceSeen": false,
+      "active": false
+    }
+  ],
+  "unlinked": {"files":[],"commits":[]},
+  "coverageGap": {"count":0,"paths":[]},
+  "sinceLastSeen": null,
+  "lastRun": {
+    "id": "run-1",
+    "commit": "abcdef0123456789abcdef0123456789abcdef01",
+    "startedAt": "2026-11-26T04:00:00.000Z",
+    "exitCode": null,
+    "resultCount": 0
+  }
+}

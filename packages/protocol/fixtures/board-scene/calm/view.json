@@ -1,0 +1,65 @@
+{
+  "head": "abcdef0123456789abcdef0123456789abcdef01",
+  "boardRev": 12,
+  "features": [
+    {
+      "id": "lookup",
+      "title": "Look up a record",
+      "summary": "Find a record by its key.\n\tReturn the record as stored.",
+      "slot": {"row":0,"col":0},
+      "confirmed": true,
+      "paths": [],
+      "behaviours": [{"id":"lookup","text":"Return the entire record on an exact match.","layer":"intent"}],
+      "samples": [
+        {
+          "id": "existing",
+          "text": "An existing key returns the record.",
+          "layer": "fact",
+          "input": "k1",
+          "output": "{ key: k1 }",
+          "status": "passed_unfalsified",
+          "reasons": []
+        }
+      ],
+      "status": "passed_unfalsified",
+      "changedSinceSeen": false,
+      "active": false
+    },
+    {
+      "id": "search",
+      "title": "Search the indexed catalog",
+      "slot": {"row":0,"col":2},
+      "confirmed": true,
+      "paths": [],
+      "behaviours": [
+        {
+          "id": "rank",
+          "text": "Return exact matches before prefix matches, keeping ties in deterministic index order so repeated queries yield the same sequence.",
+          "layer": "inference"
+        }
+      ],
+      "samples": [
+        {
+          "id": "ranked",
+          "text": "Exact matches take precedence.",
+          "layer": "verdict",
+          "status": "passed_unfalsified",
+          "reasons": []
+        }
+      ],
+      "status": "passed_unfalsified",
+      "changedSinceSeen": false,
+      "active": false
+    }
+  ],
+  "unlinked": {"files":[],"commits":[]},
+  "coverageGap": {"count":0,"paths":[]},
+  "sinceLastSeen": null,
+  "lastRun": {
+    "id": "run-1",
+    "commit": "abcdef0123456789abcdef0123456789abcdef01",
+    "startedAt": "2026-11-26T04:00:00.000Z",
+    "exitCode": 0,
+    "resultCount": 2
+  }
+}
