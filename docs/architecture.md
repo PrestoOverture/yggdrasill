@@ -173,6 +173,8 @@ WS `/ws?token=`: client sends `{type:"hello", afterSeq?: number}`; server replie
 
 ## Board (`apps/server/src/board`)
 
+How the board is drawn (scene, layout, tokens, intents, conformance) is specified in `docs/board-format.md`; this section covers data and facts.
+
 Two files:
 
 - **Tracked**: `<repo>/.yggdrasill/board.json`
@@ -256,7 +258,7 @@ API additions (M2) include `GET/POST /api/presets`, `PATCH/DELETE /api/presets/:
 - Chat mode: grid of session panes (1–4 columns, user-resizable count), each with status badge, streaming messages, collapsible tool calls, plan checklist, inline approval buttons, cancel, prompt box. "New session" dialog: profile picker (unavailable agents disabled with reason).
 - Session panes show the current permission mode and let users choose from the agent's available modes. Editable profiles accept an optional default mode ID.
 - Session panes group tagged events in collapsible blocks by subagent, showing its title and work state. A `no_output` status shows “Agent returned nothing — it may need login” and any advertised authentication descriptions.
-- Board mode: L0 = grid of cards at `slot` (stable; empty slots visible), colour = status, badges for changed-since-seen / active; header counts and "mark as read". L1 = selected card panel (behaviours, samples with layer styling, recent commits for its paths). L2 = selected sample (test file + name, input/output, status, message, run commit, "ask an agent about this" → opens chat with `@feature @sample` prefilled).
+- Board mode: **superseded by `docs/board-format.md` (BoardScene v1, M4)** — the web board becomes a renderer of the scene. Until M4 lands: L0 = grid of cards at `slot`, L1 = selected card panel, L2 = selected sample, "ask an agent" → chat with `@feature @sample` prefilled.
 - Layer styling: fact = solid border, inference = dotted, hypothesis = dashed, verdict = highlighted.
 - All folding of events into views lives in `src/state` as pure functions with unit tests.
 

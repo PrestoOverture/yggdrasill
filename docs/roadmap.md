@@ -40,6 +40,19 @@ Parallel window: 2.1 ∥ 2.2, then 2.3 ∥ 2.4.
 
 **Real Test M3**: on this repo, "draft board" produces unconfirmed cards; confirm them; make a commit touching one feature; reopen → only that card is marked changed; mark as read clears it.
 
+## M4 — Board format (BoardScene v1) (In progress, started 2026-11-26)
+
+Decided 2026-11-26 after independent proposals from Codex and Gemini: one platform-neutral board format (`docs/board-format.md`) that every desktop renderer draws; fixed right rail; one map (other views are lenses); new `intent` layer.
+
+| Task | Who | Depends on | Scope |
+|---|---|---|---|
+| 6.1 Data for the format: `intent` layer + `proposed`, agent layer limits (no fact/verdict), stale/untested reasons, coverage gap, seen snapshot, confirm/reject intent endpoints, draft prompt | Codex | — | protocol `board.ts`, `apps/server/src/{board,mcp,http}` |
+| 6.2 BoardScene schema + pure `compileBoardScene` + golden fixtures + scene / L2 endpoints | Codex | 6.1 | `packages/protocol/src/board-scene.ts`, fixtures, server routes |
+| 6.3 Web board as a scene renderer: fixed map + rail, four-line cards, tokens, intents, conformance tests | Gemini | 6.2 | `apps/web` |
+| 6.4 Redraft this repo's board with an agent; Real Test | Claude | 6.3 | `.yggdrasill/board.json` |
+
+**Real Test M4**: on this repo after a fresh draft: L0 cards each show four lines with a one-line purpose; opening L1 and L2 leaves every card rect unchanged; a stale sample names its reason; a proposed intent shows in the rail as a decision and confirming it clears it; L2 shows the test source and run history; the coverage gap count matches unmapped files.
+
 ## Follow-ups after the Real Tests (Complete)
 
 | Batch | Who | Scope |
@@ -53,7 +66,7 @@ All verified live (see `progress.md`). Approval flow now live-tested on Claude a
 
 1. **Other agents live**: after the user signs in to Qwen / Kimi / MiniMax / OpenCode / MiMo and adds a DeepSeek key, live-prompt each through Yggdrasill. Gemini CLI is never live-tested on the personal account.
 2. **Falsification integration** (solid green): design with the user, then c2c evidence.
-3. **Map UX polish**: needs the user's eyes on the board.
+3. ~~Map UX polish~~ → M4 (board format).
 
 ## Later
 
