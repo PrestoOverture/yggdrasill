@@ -116,4 +116,5 @@ Environment notes: Claude's default model was out of credits on 2026-11-23 → l
 |---|---|---|
 | 6.1 Data for the format | Codex `360479d2` (120k) + rework `6e1cea9d` (148k) | evidence passed (181 tests); review found agents could overwrite / re-layer a human-confirmed intent (and a reject then deleted it) and bind_sample un-confirmed intent samples → rework; the 4 new tests fail on the pre-fix code; merged `7c7f137` |
 | 6.2 BoardScene + compiler + fixtures + endpoints | Codex `7151a3b1` (130k) | evidence passed (194 tests); breaking the quiet-salience rule fails 2 goldens + 1 unit test; L2 source read via HEAD blob after root check; merged `18792fa` |
-| 6.3 Web board as a scene renderer | Gemini | running |
+| 6.3 Web board as a scene renderer | Gemini (`m4/6.3`) + rework | Claude re-ran checks (185 → 187 tests); making the rail width depend on level fails the layout conformance test; live at 1280px: card rects identical across L0/L1/L2, L2 shows source + history. First pass truncated L0 titles to 3 letters (full status label beside them), Move button always visible, raw ISO times → rework (L0 status as symbol with aria label, Move on hover/focus, local times, wrapped source); merged `d0fc409` |
+| 6.4 Redraft + Real Test M4 | Claude | running |
