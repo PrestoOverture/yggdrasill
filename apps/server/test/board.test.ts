@@ -226,6 +226,187 @@ test("board statuses distinguish clean passes, failures, stale test files, stale
   });
 });
 
+test.each([
+  "test_changed_since_binding",
+  "test_changed_since_run",
+  "feature_code_changed_since_run",
+  "run_had_uncommitted_changes",
+] as const)("a Git fixture isolates the stale reason %s", async reason => {
+  await withRepository(async ({ root, board, store }) => {
+    if (reason === "test_changed_since_binding") {
+      board.features[0].samples = [{
+        ...bound, test: { file: testFile, name: testName, bodyHash: bodyHash(testFile, probe(2), testName) },
+      }];
+    }
+    await write(root, ".yggdrasill/board.json", JSON.stringify(board));
+    const initial = await commit(root, "Record bound probe");
+    const dirty = reason === "run_had_uncommitted_changes";
+    updateBoardState(await boardStatePath(await openRepository(root)), state => {
+      state.runs.push({
+        id: "run", commit: initial, dirty, dirtyFiles: dirty ? [testFile] : [],
+        startedAt: new Date().toISOString(), exitCode: 0,
+        results: [{ file: testFile, name: testName, status: "passed" }],
+      });
+    });
+    if (reason === "test_changed_since_run") {
+      await write(root, testFile, probe(2));
+      await commit(root, "Change the probe body after the run");
+    }
+    if (reason === "feature_code_changed_since_run") {
+      await write(root, "src/owned.ts", "export const feature = true;");
+      await commit(root, "Change the feature after the run");
+    }
+    expect((await boardApi(store, root).get()).features[0].samples[0]).toMatchObject({
+      status: "stale", reasons: [reason],
+    });
+  });
+});
+
+test("untested samples distinguish no binding, no run, absent results, and skipped results", async () => {
+  await withRepository(async ({ root, board, store }) => {
+    await write(root, ".yggdrasill/board.json", JSON.stringify(board));
+    const initial = await commit(root, "Record samples before the first run");
+    const api = boardApi(store, root);
+    expect((await api.get()).features[0].samples[0]).toMatchObject({ status: "untested", reasons: ["no_run_yet"] });
+    expect((await api.get()).features[1].samples[0]).toMatchObject({ status: "untested", reasons: ["no_test_bound"] });
+
+    await api.run();
+    const samples = (await api.get()).features[1].samples;
+    expect(samples.map(({ status, reasons }) => [status, reasons])).toEqual([
+      ["untested", ["no_test_bound"]],
+      ["passed_unfalsified", []],
+      ["untested", ["not_in_last_run"]],
+      ["untested", ["skipped"]],
+    ]);
+  });
+});
+
+test("coverage gap counts only unmapped tracked files and returns the first twenty paths", async () => {
+  await withRepository(async ({ root, board, store }) => {
+    board.coverageIgnore = [":(glob)generated/**/*.txt"];
+    board.features[0].paths = ["tests", "src", ":(exclude)src/unowned.ts"];
+    board.features[1].paths = ["src/unowned.ts"];
+    await write(root, ".yggdrasill/board.json", JSON.stringify(board));
+    for (const file of ["generated/nested/data.txt", "src/unowned.ts", "nested/bun.lockb", "package-lock.json", "bun.lock"]) {
+      await write(root, file, "fixture");
+    }
+    await write(root, "README.md", "Unmapped");
+    await commit(root, "Track coverage fixture");
+    await write(root, "untracked.txt", "Outside the index");
+    const api = boardApi(store, root);
+    expect((await api.get()).coverageGap).toEqual({ count: 1, paths: ["README.md"] });
+
+    for (let index = 0; index <= 20; index++) {
+      await write(root, `unmapped/file-${String(index).padStart(2, "0")}.txt`, "Unmapped");
+    }
+    await gitLine(root, "add", "unmapped");
+    const gap = (await api.get()).coverageGap;
+    expect(gap.count).toBe(22);
+    expect(gap.paths).toEqual([
+      "README.md",
+      ...Array.from({ length: 19 }, (_, index) => `unmapped/file-${String(index).padStart(2, "0")}.txt`),
+    ]);
+  });
+});
+
+test("marking seen records sample statuses and reports changes even at the same commit", async () => {
+  await withRepository(async ({ root, board, store }) => {
+    board.features[1].samples = [{ ...bound, test: { file: testFile, name: "absent" } }];
+    await write(root, ".yggdrasill/board.json", JSON.stringify(board));
+    const initial = await commit(root, "Track samples with the same ID on two features");
+    const api = boardApi(store, root);
+    const statePath = await boardStatePath(await openRepository(root));
+    const run = await api.run();
+    updateBoardState(statePath, state => {
+      state.lastSeen = { eventSeq: 1, commit: initial, ts: new Date().toISOString() };
+    });
+    expect((await api.get()).sinceLastSeen?.sampleStatusChanges).toBeUndefined();
+    expect((await api.seen(2, initial)).status).toBe(204);
+    expect(readBoardState(statePath).lastSeen?.sampleStatuses).toEqual([
+      { featureId: "owned", sampleId: "bound", status: "passed_unfalsified" },
+      { featureId: "mixed", sampleId: "bound", status: "untested" },
+    ]);
+
+    updateBoardState(statePath, state => {
+      state.runs.push({
+        ...run, id: "failed", exitCode: 1,
+        results: [{ file: testFile, name: testName, status: "failed" }],
+      });
+    });
+    expect((await api.get()).sinceLastSeen).toEqual({
+      commits: [],
+      changedFeatureIds: [],
+      sampleStatusChanges: [{ featureId: "owned", sampleId: "bound", before: "passed_unfalsified", now: "failed" }],
+    });
+    expect((await api.seen(3, initial)).status).toBe(204);
+    expect((await api.get()).sinceLastSeen?.sampleStatusChanges).toBeUndefined();
+  });
+});
+
+test("confirm and reject item endpoints require the current revision and affect only proposed intents", async () => {
+  await withRepository(async ({ root, board, store }) => {
+    const proposed = { layer: "intent", proposed: true, text: "Expected outcome" } as const;
+    const feature = board.features[0];
+    feature.id = "feature/one";
+    feature.behaviours = [{ ...proposed, id: "behaviour/one" }, { ...proposed, id: "next" }];
+    feature.samples.push({ ...proposed, id: "sample/one" }, { ...proposed, id: "remove" });
+    await write(root, ".yggdrasill/board.json", JSON.stringify(board));
+    await commit(root, "Track a confirmed feature with proposals");
+    const api = boardApi(store, root);
+    const verdict = (id: string, action: string, expectedRev: number) =>
+      api.request(`/features/${encodeURIComponent(feature.id)}/items/${encodeURIComponent(id)}/${action}`, {
+        method: "POST", body: JSON.stringify({ expectedRev }),
+      });
+    for (const [id, action] of [["behaviour/one", "confirm"], ["sample/one", "reject"]]) {
+      const stale = await verdict(id, action, 0);
+      expect(stale.status).toBe(409);
+      expect(await stale.json()).toEqual(await api.get());
+    }
+
+    const confirm = await verdict("behaviour/one", "confirm", 1);
+    expect(confirm.status).toBe(200);
+    const confirmed = boardViewSchema.parse(await confirm.json());
+    expect(confirmed.boardRev).toBe(2);
+    expect(confirmed.features[0].behaviours[0]).toEqual({ id: "behaviour/one", text: proposed.text, layer: "intent" });
+    expect((await verdict("behaviour/one", "reject", 2)).status).toBe(404);
+    expect((await verdict("bound", "reject", 2)).status).toBe(404);
+
+    const reject = await verdict("sample/one", "reject", 2);
+    expect(reject.status).toBe(200);
+    expect(boardViewSchema.parse(await reject.json()).features[0].samples.map(sample => sample.id)).toEqual(["bound", "remove"]);
+    expect((await api.get()).boardRev).toBe(3);
+    expect((await verdict("remove", "confirm", 3)).status).toBe(200);
+    expect((await verdict("next", "reject", 4)).status).toBe(200);
+    const saved = (await api.get()).features[0];
+    expect(saved.samples[1].proposed).toBeUndefined();
+    expect(saved.behaviours.map(item => item.id)).toEqual(["behaviour/one"]);
+  });
+});
+
+test("confirming a draft clears proposals on behaviours and samples", async () => {
+  await withRepository(async ({ root, board, store }) => {
+    const proposed = { id: "intent", text: "Expected outcome", layer: "intent", proposed: true } as const;
+    const draft = board.features[0];
+    draft.confirmed = false;
+    draft.behaviours = [proposed];
+    draft.samples.push(proposed);
+    board.features[1].behaviours = [proposed];
+    await write(root, ".yggdrasill/board.json", JSON.stringify(board));
+    await commit(root, "Track proposed items on a draft and a confirmed feature");
+    const api = boardApi(store, root);
+    const confirm = (id: string, expectedRev: number) => api.request(`/features/${id}/confirm`, {
+      method: "POST", body: JSON.stringify({ expectedRev }),
+    });
+    expect((await confirm("owned", 1)).status).toBe(200);
+    expect((await confirm("mixed", 2)).status).toBe(200);
+    const { features: [confirmed, alreadyConfirmed] } = await api.get();
+    expect(confirmed.confirmed).toBe(true);
+    expect(confirmed.behaviours[0]).toEqual({ id: proposed.id, text: proposed.text, layer: "intent" });
+    expect(confirmed.samples[1].proposed).toBeUndefined();
+    expect(alreadyConfirmed.behaviours).toEqual([proposed]);
+  });
+});
+
 test("JUnit parses nested suites, inherited and overriding file attributes, and classname fallback", () => {
   const root = "/fixture";
   const results = parseJUnit(`<?xml version="1.0"?>

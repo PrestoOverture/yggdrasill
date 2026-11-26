@@ -26,7 +26,7 @@ export function gitFields(output: string): string[] {
   return output ? output.slice(0, -1).split("\0") : [];
 }
 
-function isBoardMetadataPath(path: string): boolean {
+export function isBoardMetadataPath(path: string): boolean {
   return path === ".yggdrasill" || path.startsWith(".yggdrasill/");
 }
 

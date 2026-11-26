@@ -1,10 +1,11 @@
 import { readFile } from "node:fs/promises";
+import { posix } from "node:path";
 import type {
   Board, BoardState, BoardView, FeatureView, RunningBoardRun, Sample, SampleStatus, SampleView, TestResult,
 } from "@ygg/protocol";
 import { bodyHash } from "./body-hash.js";
 import { boardPath, isMissing, reportFile } from "./files.js";
-import { git, gitFields, gitLine, isCommitId } from "./git.js";
+import { git, gitFields, gitLine, isBoardMetadataPath, isCommitId } from "./git.js";
 import { matchFeaturesByPaths } from "./pathspecs.js";
 
 const statusRank: Record<SampleStatus, number> = {
@@ -22,20 +23,54 @@ function diffPaths(root: string, range: string, paths: string[] = []): Promise<s
   return git(root, "diff", "--name-only", "-z", "--no-renames", range, "--", ...paths).then(gitFields);
 }
 
-async function changedBody(root: string, file: string, test: NonNullable<Sample["test"]>, commit: string) {
+async function bodyChanges(root: string, file: string, test: NonNullable<Sample["test"]>, commit: string) {
   const source = await readFile(await boardPath(root, file), "utf8").catch(error => {
-    if (!isMissing(error)) throw error;
+    if (!isMissing(error) && error.code !== "EISDIR") throw error;
     return undefined;
   });
   const current = source === undefined ? undefined : bodyHash(file, source, test.name);
-  if (test.bodyHash !== undefined && test.bodyHash !== current) return true;
-
   const previous = await git(root, "cat-file", "blob", `${commit}:${file}`).catch(error => {
     if (error.code !== 128) throw error;
     return undefined;
   });
   const previousHash = previous === undefined ? undefined : bodyHash(file, previous, test.name);
-  return current !== previousHash;
+  return {
+    changedSinceBinding: test.bodyHash !== undefined && test.bodyHash !== current,
+    changedSinceRun: current !== previousHash,
+  };
+}
+
+const lockfileNames = new Set([
+  "bun.lockb", "go.sum", "npm-shrinkwrap.json", "package-lock.json", "packages.lock.json",
+  "Package.resolved", "pnpm-lock.yaml",
+]);
+
+async function coverageGap(root: string, { features, coverageIgnore }: Board): Promise<BoardView["coverageGap"]> {
+  const list = (...pathspecs: string[]) =>
+    git(root, "ls-files", "-z", "--deduplicate", "--", ...pathspecs).then(gitFields);
+  // Match each feature separately so its exclusions do not affect other features.
+  const groups = features.map(feature => feature.paths);
+  if (coverageIgnore) groups.push(coverageIgnore);
+  const [tracked, ...covered] = await Promise.all([
+    list(),
+    ...groups.filter(paths => paths.length > 0).map(paths => list(...paths)),
+  ]);
+  const excluded = new Set(covered.flat());
+  const uncovered = tracked.filter(path => {
+    const name = posix.basename(path);
+    return !excluded.has(path) && !isBoardMetadataPath(path) && !name.endsWith(".lock") && !lockfileNames.has(name);
+  });
+  return { count: uncovered.length, paths: uncovered.slice(0, 20) };
+}
+
+function sampleStatusChanges(features: FeatureView[], lastSeen: NonNullable<BoardState["lastSeen"]>) {
+  const baselines = new Map(lastSeen.sampleStatuses?.map(({ featureId, sampleId, status }) =>
+    [JSON.stringify([featureId, sampleId]), status]));
+  return features.flatMap(feature => feature.samples.flatMap(sample => {
+    const before = baselines.get(JSON.stringify([feature.id, sample.id]));
+    if (before === undefined || before === sample.status) return [];
+    return [{ featureId: feature.id, sampleId: sample.id, before, now: sample.status }];
+  }));
 }
 
 async function sinceLastSeen(root: string, head: string, board: Board, lastSeen: BoardState["lastSeen"]) {
@@ -90,7 +125,10 @@ export async function createBoardView(
       ? await matchFeaturesByPaths(root, dirtyFiles, board.features, head)
       : [],
   );
-  const changes = await sinceLastSeen(root, head, board, state.lastSeen);
+  const [changes, coverage] = await Promise.all([
+    sinceLastSeen(root, head, board, state.lastSeen),
+    coverageGap(root, board),
+  ]);
   const changedFeatures = new Set(changes.sinceLastSeen?.changedFeatureIds);
   const results = new Map(run?.results.map(result => [testKey(result), result]));
 
@@ -102,18 +140,24 @@ export async function createBoardView(
       const test = sample.test;
       const file = test && reportFile(root, test.file);
       const result = file && test && results.get(testKey({ file, name: test.name }));
-      if (!result || !run || !test || !file) return { ...sample, status: "untested" };
+      if (!test) return { ...sample, status: "untested", reasons: ["no_test_bound"] };
+      if (!run) return { ...sample, status: "untested", reasons: ["no_run_yet"] };
+      if (!result || !file) return { ...sample, status: "untested", reasons: ["not_in_last_run"] };
 
-      let status: SampleStatus = "untested";
-      if (run.commit === head && result.status === "failed") status = "failed";
-      else if (result.status !== "skipped") {
-        const stale = featureDirty || dirtyFileSet.has(file) || featureChanged || changedFiles.has(file)
-          || await changedBody(root, file, test, run.commit);
-        if (stale) status = "stale";
-        else status = result.status === "failed" ? "failed" : "passed_unfalsified";
+      const evidence = { ...sample, result, runCommit: run.commit };
+      if (result.status === "skipped") return { ...evidence, status: "untested", reasons: ["skipped"] };
+      if (run.commit === head && result.status === "failed") {
+        return { ...evidence, status: "failed", reasons: [] };
       }
 
-      return { ...sample, status, result, runCommit: run.commit };
+      const { changedSinceBinding, changedSinceRun } = await bodyChanges(root, file, test, run.commit);
+      const reasons: string[] = [];
+      if (changedSinceBinding) reasons.push("test_changed_since_binding");
+      if (changedSinceRun || changedFiles.has(file)) reasons.push("test_changed_since_run");
+      if (featureChanged) reasons.push("feature_code_changed_since_run");
+      if (featureDirty || dirtyFileSet.has(file)) reasons.push("run_had_uncommitted_changes");
+      const status = reasons.length ? "stale" : result.status === "failed" ? "failed" : "passed_unfalsified";
+      return { ...evidence, status, reasons };
     }));
 
     const status = samples.length ? samples.reduce((worst, sample) =>
@@ -124,11 +168,17 @@ export async function createBoardView(
       active: !!activeBy?.length, ...(activeBy?.length && { activeBy }) };
   }));
 
+  const statusChanges = state.lastSeen ? sampleStatusChanges(features, state.lastSeen) : [];
   return {
     head,
     boardRev: board.rev,
     features,
-    ...changes,
+    unlinked: changes.unlinked,
+    coverageGap: coverage,
+    sinceLastSeen: changes.sinceLastSeen ? {
+      ...changes.sinceLastSeen,
+      ...(statusChanges.length > 0 && { sampleStatusChanges: statusChanges }),
+    } : null,
     ...(run && {
       lastRun: {
         id: run.id,

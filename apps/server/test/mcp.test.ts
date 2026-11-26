@@ -7,10 +7,13 @@ import type { McpServer } from "@agentclientprotocol/sdk";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import { McpServer as BoardMcpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { boardSchema, boardViewSchema, sessionInfoSchema, type Board } from "@ygg/protocol";
 import { gitLine, openRepository } from "../src/board/git.js";
 import { boardStatePath, updateBoardState } from "../src/board/state.js";
 import { startServer } from "../src/index.js";
+import { registerBoardTools } from "../src/mcp/board-tools.js";
 import { createSnapshotWorktree } from "../src/orchestration/worktrees.js";
 import { openStore } from "../src/store/index.js";
 
@@ -679,6 +682,82 @@ test("apply_board_changes rejects invalid batches atomically with per-change err
     expect(await h.readBoard()).toEqual(initialBoard);
   } finally {
     await h.close();
+  }
+});
+
+test("both upsert tools reject protected layers and store intents as proposed", async () => {
+  const root = await realpath(await mkdtemp(join(tmpdir(), "ygg-mcp-intents-")));
+  const boardFile = join(root, ".yggdrasill", "board.json");
+  const server = new BoardMcpServer({ name: "board", version: "1.0.0" });
+  const client = new Client({ name: "ygg-mcp-test", version: "1.0.0" });
+  const readBoard = async () => boardSchema.parse(await Bun.file(boardFile).json());
+  try {
+    const board = structuredClone(initialBoard);
+    board.features[0].samples.push(
+      { id: "verdict", text: "Human decision", layer: "verdict" },
+      { id: "fact", text: "Verified fact", layer: "fact" },
+    );
+    await mkdir(join(root, ".yggdrasill"));
+    await writeFile(boardFile, JSON.stringify(board));
+    await writeFile(join(root, "probe.test.ts"), 'test("probe", () => {});');
+    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+    registerBoardTools(server, { projectPath: root });
+    await server.connect(serverTransport);
+    await client.connect(clientTransport);
+    const intent = { id: "intent", layer: "intent", text: "Expected outcome" };
+    let expectedRev = 7;
+    for (const name of ["apply_board_changes", "upsert_feature"]) {
+      const upsert = (fields: object) => {
+        const feature = { ...draft, featureId: "card-0", ...fields };
+        return client.callTool({
+          name,
+          arguments: name === "upsert_feature" ? { expectedRev, ...feature } : {
+            expectedRev, changes: [{ op: "upsert_feature", ...feature }],
+          },
+        });
+      };
+      const before = await readBoard();
+      for (const item of [
+        { ...intent, layer: "verdict" },
+        { ...intent, layer: "fact" },
+        { ...intent, proposed: false },
+      ]) {
+        for (const field of ["behaviours", "samples"]) {
+          expect((await upsert({ [field]: [item] })).isError).toBe(true);
+        }
+      }
+      expect(await readBoard()).toEqual(before);
+
+      expect((await upsert({ behaviours: [intent], samples: [{ ...intent, id: "sample" }] })).isError).toBe(false);
+      const saved = await readBoard();
+      expect(saved.rev).toBe(++expectedRev);
+      expect(saved.features[0]).toMatchObject({
+        confirmed: true,
+        behaviours: [initialBoard.features[0].behaviours[0], { ...intent, proposed: true }],
+        samples: [...board.features[0].samples, { ...intent, id: "sample", proposed: true }],
+      });
+    }
+
+    const testBinding = { file: "probe.test.ts", name: "probe" };
+    const before = await readBoard();
+    for (const sampleId of ["verdict", "fact"]) {
+      const bind = { featureId: "card-0", sampleId, test: testBinding };
+      expect((await client.callTool({
+        name: "bind_sample", arguments: { ...bind, expectedRev },
+      })).isError).toBe(true);
+      expect((await client.callTool({
+        name: "apply_board_changes", arguments: { expectedRev, changes: [{ ...bind, op: "bind_sample" }] },
+      })).isError).toBe(true);
+    }
+    expect(await readBoard()).toEqual(before);
+    expect((await client.callTool({
+      name: "bind_sample", arguments: { featureId: "card-0", sampleId: "sample", test: testBinding, expectedRev },
+    })).isError).toBe(false);
+    expect((await readBoard()).features[0].samples[2]).toMatchObject({ test: testBinding, proposed: true });
+  } finally {
+    await client.close();
+    await server.close();
+    await rm(root, { recursive: true, force: true });
   }
 });
 

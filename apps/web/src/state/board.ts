@@ -103,6 +103,12 @@ export function getSampleStatusStyle(status: SampleStatus): SampleStatusStyle {
 }
 
 const LAYER_STYLES: Readonly<Record<Layer, LayerStyle>> = {
+  intent: {
+    layer: "intent",
+    label: "Intent",
+    borderStyle: "solid",
+    highlighted: false,
+  },
   fact: {
     layer: "fact",
     label: "Fact",

@@ -19,7 +19,7 @@ export const resolveApprovalRequestSchema = z.object({
   optionId: z.string().nullable(),
 });
 export const sessionEventsQuerySchema = z.object({ after: eventCursorSchema.optional() });
-export const markBoardSeenRequestSchema = boardStateSchema.shape.lastSeen.unwrap().omit({ ts: true });
+export const markBoardSeenRequestSchema = boardStateSchema.shape.lastSeen.unwrap().pick({ eventSeq: true, commit: true });
 export const draftBoardRequestSchema = z.object({ profileId: z.string().min(1) });
 export const boardVerdictRequestSchema = z.object({ expectedRev: z.int().nonnegative() });
 export const boardTestRunResponseSchema = z.object({ runId: z.string().min(1) });
