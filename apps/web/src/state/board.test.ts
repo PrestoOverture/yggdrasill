@@ -27,7 +27,9 @@ import {
   deriveDraftEligibleProfiles,
   dispatchBoardIntent,
   findDraftSession,
+  formatBoardTimestamp,
   formatDurationMs,
+  formatSceneLastRunText,
   formatShortSha,
   getLayerVisual,
   getStatusVisual,
@@ -44,6 +46,8 @@ import {
   type BoardLens,
   type BoardLevel,
   type BoardNavState,
+  type SceneStatusCode,
+  type StatusVisual,
 } from "./board.js";
 import type { AgentCatalogEntry } from "./catalog.js";
 
@@ -212,6 +216,50 @@ describe("BoardScene L0 card budget conformance (§4.2 & §8)", () => {
     expect(byIdAttention.get("filter")?.effectiveSalience).toBe("changed");
     expect(resolveCardSalience("urgent", "attention")).toBe("urgent");
     expect(resolveCardSalience("normal", "all")).toBe("normal");
+  });
+
+  test("L0 card line 1 renders title + symbol-only status while exposing accessible status label, and L1/L2 keep full labels", () => {
+    const expectedSymbols: Record<SceneStatusCode, StatusVisual["symbol"]> = {
+      failed: "cross",
+      passed_unfalsified: "hollow-tick",
+      stale: "clock",
+      untested: "hollow-circle",
+      passed_verified: "solid-tick",
+    };
+
+    for (const [name, scene] of GOLDEN_SCENES) {
+      const cards = buildCardViewModels(scene, "all");
+      for (let i = 0; i < scene.map.cards.length; i += 1) {
+        const raw = scene.map.cards[i]!;
+        const vm = cards[i]!;
+        const line1 = vm.visibleLines[0]!;
+        expect(line1.kind).toBe("title_status");
+        if (line1.kind !== "title_status") continue;
+
+        expect(line1.title).toBe(raw.lines[0].title);
+        expect(line1.status.display, `${name}:${raw.featureId}`).toBe("symbol_only");
+        expect(line1.status.visibleText, `${name}:${raw.featureId}`).toBeNull();
+        expect(line1.status.accessibleLabel, `${name}:${raw.featureId}`).toBe(
+          raw.lines[0].status.text,
+        );
+        expect(line1.status.visual.symbol, `${name}:${raw.featureId}`).toBe(
+          expectedSymbols[raw.lines[0].status.code],
+        );
+        if (raw.lines[0].status.code === "passed_unfalsified") {
+          expect(line1.status.accessibleLabel).toBe("passed · not falsified");
+          expect(line1.status.visual.filled).toBe(false);
+          expect(line1.status.visual.borderStyle).toBe("dashed");
+        }
+      }
+    }
+
+    const calmScene = GOLDEN_SCENES.get("calm")!;
+    const calmL1 = buildL1RailViewModel(calmScene, "lookup")!;
+    expect(calmL1.header.status.token.text).toBe("passed · not falsified");
+    expect(calmL1.samples.items[0]?.status.token.text).toBe("passed · not falsified");
+
+    const sampleL2 = buildL2RailViewModel(makeSampleScene());
+    expect(sampleL2.status.token.text).toBe("failed");
   });
 });
 
@@ -660,9 +708,9 @@ describe("Intent conformance & dispatchBoardIntent (§7 & §8)", () => {
 });
 
 describe("HUD, Rail, and Move dialog view-models", () => {
-  test("HUD emphasizes non-zero needsDecision and failed counts and preserves scene lastRun text", () => {
+  test("HUD emphasizes non-zero needsDecision and failed counts and formats lastRun timestamps cleanly", () => {
     const failedScene = GOLDEN_SCENES.get("failed-and-decision")!;
-    const failedHud = buildHudViewModel(failedScene, "all");
+    const failedHud = buildHudViewModel(failedScene, "all", { timeZone: "UTC" });
     const decisions = failedHud.counts.find(c => c.key === "needsDecision");
     const failed = failedHud.counts.find(c => c.key === "failed");
     const passed = failedHud.counts.find(c => c.key === "passed");
@@ -670,18 +718,30 @@ describe("HUD, Rail, and Move dialog view-models", () => {
     expect(failed?.emphasized).toBe(true);
     expect(passed?.emphasized).toBe(false);
     expect(failedHud.lastRun?.isFailure).toBe(true);
-    expect(failedHud.lastRun?.text).toBe(failedScene.hud.lastRun?.text);
+    expect(failedHud.lastRun?.startedAt).toBe("2026-11-26T04:00:00.000Z");
+    expect(failedHud.lastRun?.text).toBe(
+      "Last run failed (exit 1) · abcdef0 · Nov 26, 04:00 · 9 results",
+    );
 
-    const calmHud = buildHudViewModel(GOLDEN_SCENES.get("calm")!, "attention");
+    const calmHud = buildHudViewModel(GOLDEN_SCENES.get("calm")!, "attention", {
+      timeZone: "Asia/Shanghai",
+    });
     expect(calmHud.counts.every(c => !c.emphasized)).toBe(true);
     expect(calmHud.lastRun?.isFailure).toBe(false);
+    expect(calmHud.lastRun?.startedAt).toBe("2026-11-26T04:00:00.000Z");
+    expect(calmHud.lastRun?.text).toBe(
+      "Last run completed · abcdef0 · Nov 26, 12:00 · 2 results",
+    );
     expect(calmHud.lensControls.find(c => c.lens === "attention")?.active).toBe(true);
   });
 
-  test("L0 rail shows empty block on calm boards and attention list on busy boards", () => {
-    const calmRail = buildL0RailViewModel(GOLDEN_SCENES.get("calm")!);
+  test("L0 rail shows empty block with formatted lastRunLine on calm boards and attention list on busy boards", () => {
+    const calmRail = buildL0RailViewModel(GOLDEN_SCENES.get("calm")!, { timeZone: "UTC" });
     expect(calmRail.attention).toEqual([]);
     expect(calmRail.empty?.text).toBe("Nothing needs you.");
+    expect(calmRail.empty?.lastRunLine).toBe(
+      "Last run completed · abcdef0 · Nov 26, 04:00 · 2 results",
+    );
 
     const busyRail = buildL0RailViewModel(GOLDEN_SCENES.get("busy")!);
     expect(busyRail.empty).toBeNull();
@@ -694,7 +754,7 @@ describe("HUD, Rail, and Move dialog view-models", () => {
     ]);
   });
 
-  test("L1 rail preserves collapsed limits (8 behaviours/samples, 0 paths) and L2 splits source lines with line numbers", () => {
+  test("L1 rail preserves collapsed limits (8 behaviours/samples, 0 paths) and L2 splits source lines and formats history timestamps", () => {
     const twelve = GOLDEN_SCENES.get("twelve")!;
     const l1 = buildL1RailViewModel(twelve, "feature-1")!;
     expect(l1.behaviours.count).toBe(9);
@@ -704,7 +764,11 @@ describe("HUD, Rail, and Move dialog view-models", () => {
     expect(l1.paths.count).toBe(3);
     expect(l1.paths.visibleCount).toBe(0);
 
-    const l2Found = buildL2RailViewModel(makeSampleScene(), GOLDEN_SCENES.get("failed-and-decision")!);
+    const l2Found = buildL2RailViewModel(
+      makeSampleScene(),
+      GOLDEN_SCENES.get("failed-and-decision")!,
+      { timeZone: "Asia/Shanghai" },
+    );
     expect(l2Found.featureTitle).toBe("Move a card");
     expect(l2Found.source).toEqual({
       code: "found",
@@ -718,6 +782,8 @@ describe("HUD, Rail, and Move dialog view-models", () => {
         { lineNumber: 12, text: "});" },
       ],
     });
+    expect(l2Found.history[0]?.startedAt).toBe("2026-11-26T04:00:00.000Z");
+    expect(l2Found.history[0]?.startedAtLabel).toBe("Nov 26, 12:00");
     expect(l2Found.history[0]?.durationLabel).toBe("12.3 ms");
 
     const l2Missing = buildL2RailViewModel(
@@ -873,6 +939,39 @@ describe("still-used helpers: Ask agent, drafting, WS debouncing, formatting", (
     expect(scheduled.size).toBe(1);
     [...scheduled.values()][0]!.cb();
     expect(refetched).toEqual(["proj-1"]);
+  });
+
+  test("formatBoardTimestamp and formatSceneLastRunText format ISO timestamps into local short date-time", () => {
+    expect(formatBoardTimestamp("2026-11-26T11:05:21.404Z", { timeZone: "Asia/Shanghai" })).toBe(
+      "Nov 26, 19:05",
+    );
+    expect(formatBoardTimestamp("2026-11-26T11:05:21.404Z", { timeZone: "UTC" })).toBe(
+      "Nov 26, 11:05",
+    );
+    expect(formatBoardTimestamp("2026-11-26T16:05:00.000Z", { timeZone: "Asia/Shanghai" })).toBe(
+      "Nov 27, 00:05",
+    );
+    expect(formatBoardTimestamp("2026-01-05T00:05:00.000Z", { timeZone: "Asia/Shanghai" })).toBe(
+      "Jan 5, 08:05",
+    );
+    expect(formatBoardTimestamp("not-a-date")).toBe("not-a-date");
+    expect(formatBoardTimestamp("")).toBe("");
+
+    expect(
+      formatSceneLastRunText(
+        "Last run failed (exit 1) · abcdef0 · 2026-11-26T11:05:21.404Z · 9 results · Error: timed out",
+        "2026-11-26T11:05:21.404Z",
+        { timeZone: "Asia/Shanghai" },
+      ),
+    ).toBe("Last run failed (exit 1) · abcdef0 · Nov 26, 19:05 · 9 results · Error: timed out");
+
+    expect(
+      formatSceneLastRunText(
+        "Last run completed · abcdef0 · 2 results",
+        "2026-11-26T11:05:21.404Z",
+        { timeZone: "UTC" },
+      ),
+    ).toBe("Last run completed · abcdef0 · 2 results");
   });
 
   test("formatDurationMs, formatShortSha, and parseBoardTestRunResponse", () => {

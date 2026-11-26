@@ -81,17 +81,6 @@ type SampleLoadState =
   | { kind: "error"; featureId: string; sampleId: string; message: string }
   | { kind: "ready"; sample: BoardSampleScene };
 
-function formatTimestamp(iso: string): string {
-  const date = new Date(iso);
-  if (Number.isNaN(date.getTime())) return iso;
-  return date.toLocaleString(undefined, {
-    month: "short",
-    day: "numeric",
-    hour: "2-digit",
-    minute: "2-digit",
-  });
-}
-
 function getLatestDraftActivity(session: SessionViewModel | null): string {
   if (!session) return "Starting board draft session…";
   for (let i = session.items.length - 1; i >= 0; i -= 1) {
@@ -167,21 +156,35 @@ function StatusTokenBadge({
   token,
   visual,
   compact,
+  symbolOnly,
+  accessibleLabel,
 }: {
   token: { code: string; text: string };
   visual: StatusVisual;
   compact?: boolean;
+  symbolOnly?: boolean;
+  accessibleLabel?: string;
 }) {
+  const label = accessibleLabel ?? token.text;
   return (
     <span
-      className={`board-status-pill ${compact ? "is-compact" : ""}`}
+      className={[
+        "board-status-pill",
+        compact ? "is-compact" : "",
+        symbolOnly ? "is-symbol-only" : "",
+      ]
+        .filter(Boolean)
+        .join(" ")}
       data-board-status={token.code}
       data-border-style={visual.borderStyle}
       data-status-tone={visual.tone}
       data-status-symbol={visual.symbol}
+      role={symbolOnly ? "img" : undefined}
+      aria-label={symbolOnly ? label : undefined}
+      title={symbolOnly ? label : undefined}
     >
       <StatusIcon visual={visual} />
-      <span className="board-status-pill-text">{token.text}</span>
+      {!symbolOnly && <span className="board-status-pill-text">{token.text}</span>}
     </span>
   );
 }
@@ -313,7 +316,14 @@ function SceneCard({
   const canDrag = Boolean(card.moveIntent?.enabled && !mutationBusy);
 
   function handlePrimaryKeyDown(event: ReactKeyboardEvent<HTMLButtonElement>) {
-    if ((event.key === "m" || event.key === "M") && card.moveIntent && !mutationBusy) {
+    if (
+      !event.metaKey &&
+      !event.ctrlKey &&
+      !event.altKey &&
+      (event.key === "m" || event.key === "M") &&
+      card.moveIntent &&
+      !mutationBusy
+    ) {
       event.preventDefault();
       onDispatchIntent(card.moveIntent);
     }
@@ -371,7 +381,8 @@ function SceneCard({
             <StatusTokenBadge
               token={line1.status.token}
               visual={line1.status.visual}
-              compact
+              symbolOnly={line1.status.display === "symbol_only"}
+              accessibleLabel={line1.status.accessibleLabel}
             />
           </div>
         )}
@@ -1016,7 +1027,7 @@ function L2SampleRail({
                     {formatShortSha(entry.commit)}
                   </code>
                   <span className="board-history-time" title={entry.startedAt}>
-                    {formatTimestamp(entry.startedAt)}
+                    {entry.startedAtLabel}
                   </span>
                   <code className="board-history-duration">{entry.durationLabel}</code>
                 </li>
@@ -1609,6 +1620,7 @@ export function BoardView({
               {hudVm.lastRun ? (
                 <span
                   className={`board-meta-item ${hudVm.lastRun.isFailure ? "is-run-failure" : ""}`}
+                  title={hudVm.lastRun.startedAt}
                 >
                   {hudVm.lastRun.text}
                 </span>

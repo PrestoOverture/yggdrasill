@@ -1628,6 +1628,7 @@ pre {
 }
 
 .board-card-title {
+  flex: 1 1 auto;
   font-weight: 700;
   font-size: 13px;
   line-height: 1.25;
@@ -1654,6 +1655,14 @@ pre {
 .board-status-pill.is-compact {
   padding: 1px 6px;
   font-size: 10px;
+}
+
+.board-status-pill.is-symbol-only {
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  justify-content: center;
+  border-radius: 999px;
 }
 
 .board-status-pill-text {
@@ -1733,21 +1742,37 @@ pre {
   white-space: nowrap;
 }
 
-.board-card-move-btn {
+.board-card .board-card-move-btn {
   position: absolute;
   right: 6px;
   bottom: 6px;
+  background: var(--surface);
   opacity: 0;
+  visibility: hidden;
   pointer-events: none;
   z-index: 4;
   transition: opacity 0.12s ease;
 }
 
+.board-card .board-card-move-btn:disabled {
+  opacity: 0;
+}
+
 .board-card:hover .board-card-move-btn,
-.board-card:focus-within .board-card-move-btn,
-.board-card.is-selected .board-card-move-btn {
+.board-card:focus-within .board-card-move-btn {
   opacity: 1;
+  visibility: visible;
   pointer-events: auto;
+}
+
+.board-card:hover .board-card-move-btn:disabled,
+.board-card:focus-within .board-card-move-btn:disabled {
+  opacity: 0.48;
+}
+
+.board-card .board-card-move-btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
 }
 
 /* Rail (always visible, constant width across L0/L1/L2) */
@@ -2281,7 +2306,8 @@ pre {
 
 .board-source-lines {
   max-height: 280px;
-  overflow: auto;
+  overflow-y: auto;
+  overflow-x: hidden;
   padding: 6px 0;
   background: var(--bg);
 }
@@ -2289,6 +2315,7 @@ pre {
 .board-source-line {
   display: grid;
   grid-template-columns: 42px minmax(0, 1fr);
+  align-items: start;
   gap: 8px;
   padding: 0 9px;
   font-family: var(--font-mono);
@@ -2300,10 +2327,14 @@ pre {
   text-align: right;
   color: var(--text-subtle);
   user-select: none;
+  font-variant-numeric: tabular-nums;
 }
 
 .board-source-code {
-  white-space: pre;
+  min-width: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 
 .board-history-item {

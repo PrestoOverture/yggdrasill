@@ -106,12 +106,17 @@ export type HudLensControl = {
   intent: Extract<BoardIntent, { code: "set_lens" }>;
 };
 
+export type FormatBoardTimestampOptions = {
+  locale?: string;
+  timeZone?: string;
+};
+
 export type HudViewModel = {
   counts: readonly HudCountItem[];
   head: string;
   running: boolean;
   coverageGap: number;
-  lastRun: { text: string; isFailure: boolean } | null;
+  lastRun: { text: string; startedAt: string; isFailure: boolean } | null;
   lensControls: readonly HudLensControl[];
   actionControls: readonly HudActionControl[];
 };
@@ -127,7 +132,13 @@ export type CardVisibleLine =
       line: 1;
       kind: "title_status";
       title: string;
-      status: { token: { code: SceneStatusCode; text: string }; visual: StatusVisual };
+      status: {
+        token: { code: SceneStatusCode; text: string };
+        visual: StatusVisual;
+        display: "symbol_only";
+        visibleText: null;
+        accessibleLabel: string;
+      };
     }
   | { line: 2; kind: "one_line"; text: string }
   | {
@@ -274,6 +285,7 @@ export type L2SourceViewModel =
 export type L2HistoryEntryViewModel = {
   commit: string;
   startedAt: string;
+  startedAtLabel: string;
   result: { code: "passed" | "failed" | "skipped"; text: string };
   durationLabel: string;
 };
@@ -370,6 +382,45 @@ const SAMPLE_COUNT_ORDER: readonly CardSampleCountChip["code"][] = [
   "untested",
   "passed_unfalsified",
 ];
+
+export function formatBoardTimestamp(
+  iso: string,
+  options: FormatBoardTimestampOptions = {},
+): string {
+  const trimmed = iso.trim();
+  if (!trimmed) return iso;
+  const date = new Date(trimmed);
+  if (Number.isNaN(date.getTime())) return iso;
+
+  const formatter = new Intl.DateTimeFormat(options.locale ?? "en-US", {
+    month: "short",
+    day: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23",
+    ...(options.timeZone !== undefined ? { timeZone: options.timeZone } : {}),
+  });
+
+  const parts = formatter.formatToParts(date);
+  const month = parts.find(part => part.type === "month")?.value;
+  const day = parts.find(part => part.type === "day")?.value;
+  const hour = parts.find(part => part.type === "hour")?.value;
+  const minute = parts.find(part => part.type === "minute")?.value;
+
+  if (month && day && hour && minute) {
+    return `${month} ${day}, ${hour}:${minute}`;
+  }
+  return formatter.format(date);
+}
+
+export function formatSceneLastRunText(
+  sceneText: string,
+  startedAt: string,
+  options?: FormatBoardTimestampOptions,
+): string {
+  if (!startedAt || !sceneText.includes(startedAt)) return sceneText;
+  return sceneText.replaceAll(startedAt, formatBoardTimestamp(startedAt, options));
+}
 
 function formatDuration(durationMs: number): string {
   if (!Number.isFinite(durationMs) || durationMs < 0) return "—";
@@ -511,7 +562,11 @@ function formatHudActionLabel(intent: BoardIntent, running: boolean): {
   }
 }
 
-export function buildHudViewModel(scene: BoardScene, lens: BoardLens): HudViewModel {
+export function buildHudViewModel(
+  scene: BoardScene,
+  lens: BoardLens,
+  timestampOptions?: FormatBoardTimestampOptions,
+): HudViewModel {
   const rawCounts = scene.hud.counts;
   const counts: HudCountItem[] = [
     {
@@ -583,7 +638,12 @@ export function buildHudViewModel(scene: BoardScene, lens: BoardLens): HudViewMo
 
   const lastRun = scene.hud.lastRun
     ? {
-        text: scene.hud.lastRun.text,
+        text: formatSceneLastRunText(
+          scene.hud.lastRun.text,
+          scene.hud.lastRun.startedAt,
+          timestampOptions,
+        ),
+        startedAt: scene.hud.lastRun.startedAt,
         isFailure: Boolean(
           scene.hud.lastRun.timedOut ||
             scene.hud.lastRun.error ||
@@ -619,7 +679,13 @@ export function buildCardViewModels(scene: BoardScene, lens: BoardLens): readonl
         line: 1,
         kind: "title_status",
         title: line1.title,
-        status: { token: line1.status, visual: getStatusVisual(line1.status.code) },
+        status: {
+          token: line1.status,
+          visual: getStatusVisual(line1.status.code),
+          display: "symbol_only",
+          visibleText: null,
+          accessibleLabel: line1.status.text,
+        },
       },
       { line: 2, kind: "one_line", text: line2.oneLine },
       {
@@ -663,7 +729,10 @@ export function buildCardViewModels(scene: BoardScene, lens: BoardLens): readonl
   });
 }
 
-export function buildL0RailViewModel(scene: BoardScene): L0RailViewModel {
+export function buildL0RailViewModel(
+  scene: BoardScene,
+  timestampOptions?: FormatBoardTimestampOptions,
+): L0RailViewModel {
   const attention: L0AttentionEntry[] = scene.rail.attention.map(item => {
     if (item.code === "coverage_gap") {
       return {
@@ -700,7 +769,18 @@ export function buildL0RailViewModel(scene: BoardScene): L0RailViewModel {
   return {
     level: "L0",
     attention,
-    empty: scene.rail.empty,
+    empty: scene.rail.empty
+      ? {
+          text: scene.rail.empty.text,
+          lastRunLine: scene.hud.lastRun
+            ? formatSceneLastRunText(
+                scene.rail.empty.lastRunLine,
+                scene.hud.lastRun.startedAt,
+                timestampOptions,
+              )
+            : scene.rail.empty.lastRunLine,
+        }
+      : null,
   };
 }
 
@@ -806,6 +886,7 @@ export function buildL1RailViewModel(
 export function buildL2RailViewModel(
   sample: BoardSampleScene,
   scene: BoardScene | null = null,
+  timestampOptions?: FormatBoardTimestampOptions,
 ): L2RailViewModel {
   const featureTitle =
     scene?.rail.features.find(feature => feature.featureId === sample.featureId)?.title ??
@@ -851,6 +932,7 @@ export function buildL2RailViewModel(
     history: sample.history.map(entry => ({
       commit: entry.commit,
       startedAt: entry.startedAt,
+      startedAtLabel: formatBoardTimestamp(entry.startedAt, timestampOptions),
       result: entry.result,
       durationLabel: entry.durationMs === null ? "—" : formatDuration(entry.durationMs),
     })),
@@ -864,19 +946,20 @@ export function buildRailViewModel(
   scene: BoardScene,
   nav: BoardSceneNavState,
   sampleScene: BoardSampleScene | null = null,
+  timestampOptions?: FormatBoardTimestampOptions,
 ): RailViewModel | null {
   if (nav.level === "L0") {
-    return buildL0RailViewModel(scene);
+    return buildL0RailViewModel(scene, timestampOptions);
   }
   if (nav.level === "L1") {
-    return buildL1RailViewModel(scene, nav.featureId) ?? buildL0RailViewModel(scene);
+    return buildL1RailViewModel(scene, nav.featureId) ?? buildL0RailViewModel(scene, timestampOptions);
   }
   if (
     sampleScene &&
     sampleScene.featureId === nav.featureId &&
     sampleScene.id === nav.sampleId
   ) {
-    return buildL2RailViewModel(sampleScene, scene);
+    return buildL2RailViewModel(sampleScene, scene, timestampOptions);
   }
   return null;
 }
