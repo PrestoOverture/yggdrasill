@@ -18,6 +18,18 @@ export const BOARD_MAX_PX_PER_GU = 110;
 export const BOARD_CARD_W_GU = 3;
 export const BOARD_CARD_H_GU = 2;
 
+export const BOARD_HEADER_NAV_ROW_HEIGHT_PX = 30;
+export const BOARD_HEADER_HUD_ROW_HEIGHT_PX = 26;
+export const BOARD_HEADER_ROW_GAP_PX = 6;
+export const BOARD_HEADER_PADDING_Y_PX = 8;
+export const BOARD_HEADER_BORDER_BOTTOM_PX = 1;
+export const BOARD_HEADER_HEIGHT_PX =
+  BOARD_HEADER_PADDING_Y_PX * 2 +
+  BOARD_HEADER_NAV_ROW_HEIGHT_PX +
+  BOARD_HEADER_ROW_GAP_PX +
+  BOARD_HEADER_HUD_ROW_HEIGHT_PX +
+  BOARD_HEADER_BORDER_BOTTOM_PX;
+
 export const BOARD_SCENE_CONFLICT_NOTICE = "Board changed, try again.";
 
 export type BoardSceneNavState =
@@ -28,13 +40,29 @@ export type BoardSceneNavState =
 export type BoardGuRect = BoardScene["map"]["bounds"];
 export type BoardPxRect = { left: number; top: number; width: number; height: number };
 
-export type BoardAreaRect = { x: number; width: number };
+export type BoardAreaRect = { x: number; y: number; width: number };
 
 export type BoardAreasLayout = {
-  mapArea: BoardAreaRect;
+  headerArea: { x: number; y: number; width: number; height: number };
+  mapArea: BoardAreaRect & { clientWidth: number };
   railArea: BoardAreaRect;
   railVisible: true;
   railOverlaysMap: false;
+};
+
+export type LayoutBoardSceneOptions = {
+  mapClientWidthPx?: number;
+  scrollbarGutterPx?: number;
+};
+
+export type BoardViewportMeasurement = {
+  containerWidthPx: number;
+  mapClientWidthPx: number;
+};
+
+export type BoardLayoutInput = {
+  containerWidthPx: number;
+  mapClientWidthPx: number;
 };
 
 export type PositionedCard = {
@@ -119,6 +147,27 @@ export type HudViewModel = {
   lastRun: { text: string; startedAt: string; isFailure: boolean } | null;
   lensControls: readonly HudLensControl[];
   actionControls: readonly HudActionControl[];
+};
+
+export type BoardBreadcrumbRole = "root" | "middle" | "current";
+
+export type BoardBreadcrumbSegment = {
+  kind: "root" | "feature" | "sample";
+  role: BoardBreadcrumbRole;
+  text: string;
+  title: string;
+  ellipsize: boolean;
+  isCurrent: boolean;
+  intent: BoardIntent | null;
+};
+
+export type BoardHeaderViewModel = {
+  breadcrumbLineCount: 1;
+  rowCount: 2;
+  heightPx: number;
+  breadcrumbs: readonly BoardBreadcrumbSegment[];
+  showEscHint: boolean;
+  hud: HudViewModel;
 };
 
 export type CardSampleCountChip = {
@@ -451,35 +500,112 @@ export function rectToBoardSlot(rect: Pick<BoardGuRect, "x" | "y">): BoardSlot {
 
 /**
  * Computes the fixed two-area split (§3.1): map on the left, rail on the right.
- * The rail is always present and keeps a constant width across L0, L1, and L2.
+ * Both header height and rail width stay constant across L0, L1, and L2.
  */
-export function computeBoardAreas(containerWidthPx: number, _level: BoardLevel): BoardAreasLayout {
+export function computeBoardAreas(
+  containerWidthPx: number,
+  _level: BoardLevel,
+  options: LayoutBoardSceneOptions = {},
+): BoardAreasLayout {
   const safeWidth = Math.max(0, Math.floor(containerWidthPx));
   const railWidth = Math.min(BOARD_RAIL_WIDTH_PX, Math.floor(safeWidth / 2));
   const mapWidth = Math.max(0, safeWidth - railWidth);
+  const gutterPx = Math.max(0, Math.floor(options.scrollbarGutterPx ?? 0));
+  const clientWidth =
+    options.mapClientWidthPx !== undefined
+      ? Math.min(mapWidth, Math.max(0, Math.floor(options.mapClientWidthPx)))
+      : Math.max(0, mapWidth - gutterPx);
   return {
-    mapArea: { x: 0, width: mapWidth },
-    railArea: { x: mapWidth, width: railWidth },
+    headerArea: { x: 0, y: 0, width: safeWidth, height: BOARD_HEADER_HEIGHT_PX },
+    mapArea: { x: 0, y: BOARD_HEADER_HEIGHT_PX, width: mapWidth, clientWidth },
+    railArea: { x: mapWidth, y: BOARD_HEADER_HEIGHT_PX, width: railWidth },
     railVisible: true,
     railOverlaysMap: false,
   };
 }
 
+function isPositiveFiniteWidth(value: number): boolean {
+  return Number.isFinite(value) && value > 0;
+}
+
+/**
+ * Reads integer `clientWidth` values from the mounted board body and map pane.
+ * Returns `null` until both containers are mounted with positive widths.
+ */
+export function readBoardViewportMeasurement(
+  body: { clientWidth: number } | null,
+  mapPane: { clientWidth: number } | null,
+): BoardViewportMeasurement | null {
+  if (!body || !mapPane) return null;
+  if (!isPositiveFiniteWidth(body.clientWidth) || !isPositiveFiniteWidth(mapPane.clientWidth)) {
+    return null;
+  }
+  const containerWidthPx = Math.floor(body.clientWidth);
+  const mapClientWidthPx = Math.floor(mapPane.clientWidth);
+  if (containerWidthPx <= 0 || mapClientWidthPx <= 0) return null;
+  return { containerWidthPx, mapClientWidthPx };
+}
+
+/**
+ * Merges a new viewport measurement while preserving referential identity when
+ * dimensions are unchanged so React state updates can bail out cleanly.
+ */
+export function mergeBoardViewportMeasurement(
+  prev: BoardViewportMeasurement | null,
+  next: BoardViewportMeasurement | null,
+): BoardViewportMeasurement | null {
+  if (next === null) return prev;
+  if (
+    prev !== null &&
+    prev.containerWidthPx === next.containerWidthPx &&
+    prev.mapClientWidthPx === next.mapClientWidthPx
+  ) {
+    return prev;
+  }
+  return next;
+}
+
+/**
+ * Resolves layout inputs exclusively from a live DOM measurement.
+ * Never falls back to an assumed width when no valid measurement exists.
+ */
+export function resolveBoardLayoutInput(
+  measurement: BoardViewportMeasurement | null,
+): BoardLayoutInput | null {
+  if (!measurement) return null;
+  if (
+    !isPositiveFiniteWidth(measurement.containerWidthPx) ||
+    !isPositiveFiniteWidth(measurement.mapClientWidthPx)
+  ) {
+    return null;
+  }
+  const containerWidthPx = Math.floor(measurement.containerWidthPx);
+  const mapClientWidthPx = Math.floor(measurement.mapClientWidthPx);
+  if (containerWidthPx <= 0 || mapClientWidthPx <= 0) return null;
+  return { containerWidthPx, mapClientWidthPx };
+}
+
 /**
  * Projects a BoardScene's gu map coordinates into pixel rectangles.
- * Scale and positions depend solely on `containerWidthPx` and `scene.map.bounds`,
- * never on `level` (L0/L1/L2) or `lens` (all/attention).
+ * Scale and positions depend solely on `containerWidthPx`, `options.mapClientWidthPx`,
+ * and `scene.map.bounds`, never on `level` (L0/L1/L2) or `lens` (all/attention).
  */
 export function layoutBoardScene(
   scene: BoardScene,
   containerWidthPx: number,
   level: BoardLevel,
   _lens: BoardLens = "all",
+  options: LayoutBoardSceneOptions = {},
 ): BoardSceneLayout {
-  const areas = computeBoardAreas(containerWidthPx, level);
-  const innerWidth = Math.max(1, areas.mapArea.width - BOARD_MAP_PADDING_PX * 2);
+  const areas = computeBoardAreas(containerWidthPx, level, options);
+  const innerWidth = Math.max(1, areas.mapArea.clientWidth - BOARD_MAP_PADDING_PX * 2);
   const boundsW = Math.max(1, scene.map.bounds.w);
   const pxPerGu = Math.min(BOARD_MAX_PX_PER_GU, Math.max(1, innerWidth / boundsW));
+  const rawCanvasWidth = BOARD_MAP_PADDING_PX * 2 + scene.map.bounds.w * pxPerGu;
+  const canvasWidthPx =
+    areas.mapArea.clientWidth > 0 && innerWidth >= boundsW
+      ? Math.min(areas.mapArea.clientWidth, Math.floor(rawCanvasWidth))
+      : Math.ceil(rawCanvasWidth);
 
   const toPxRect = (rect: BoardGuRect): BoardPxRect => ({
     left: BOARD_MAP_PADDING_PX + (rect.x - scene.map.bounds.x) * pxPerGu + BOARD_CARD_GUTTER_PX / 2,
@@ -492,8 +618,8 @@ export function layoutBoardScene(
     areas,
     pxPerGu,
     canvas: {
-      widthPx: BOARD_MAP_PADDING_PX * 2 + scene.map.bounds.w * pxPerGu,
-      heightPx: BOARD_MAP_PADDING_PX * 2 + scene.map.bounds.h * pxPerGu,
+      widthPx: canvasWidthPx,
+      heightPx: Math.ceil(BOARD_MAP_PADDING_PX * 2 + scene.map.bounds.h * pxPerGu),
     },
     cards: scene.map.cards.map(card => ({
       featureId: card.featureId,
@@ -660,6 +786,131 @@ export function buildHudViewModel(
     lastRun,
     lensControls,
     actionControls,
+  };
+}
+
+/**
+ * Builds the fixed-height header view-model (§3.1): a single-line breadcrumb row
+ * (middle segments ellipsized, full text in `title`) plus a fixed single-line HUD row.
+ */
+export function buildBoardHeaderViewModel(
+  scene: BoardScene,
+  nav: BoardSceneNavState,
+  lens: BoardLens,
+  sampleScene: BoardSampleScene | null = null,
+  timestampOptions?: FormatBoardTimestampOptions,
+): BoardHeaderViewModel {
+  const hud = buildHudViewModel(scene, lens, timestampOptions);
+  const feature =
+    nav.level === "L0"
+      ? null
+      : (scene.rail.features.find(entry => entry.featureId === nav.featureId) ?? null);
+  const card =
+    nav.level === "L0"
+      ? null
+      : (scene.map.cards.find(entry => entry.featureId === nav.featureId) ?? null);
+  const zoomToMapIntent =
+    feature?.intents.find(intent => intent.code === "zoom_to_map") ?? null;
+
+  if (nav.level === "L0" || !feature) {
+    return {
+      breadcrumbLineCount: 1,
+      rowCount: 2,
+      heightPx: BOARD_HEADER_HEIGHT_PX,
+      breadcrumbs: [
+        {
+          kind: "root",
+          role: "root",
+          text: "Board",
+          title: "Board",
+          ellipsize: false,
+          isCurrent: true,
+          intent: null,
+        },
+      ],
+      showEscHint: false,
+      hud,
+    };
+  }
+
+  if (nav.level === "L1") {
+    return {
+      breadcrumbLineCount: 1,
+      rowCount: 2,
+      heightPx: BOARD_HEADER_HEIGHT_PX,
+      breadcrumbs: [
+        {
+          kind: "root",
+          role: "root",
+          text: "Board",
+          title: "Board",
+          ellipsize: false,
+          isCurrent: false,
+          intent: zoomToMapIntent,
+        },
+        {
+          kind: "feature",
+          role: "current",
+          text: feature.title,
+          title: feature.title,
+          ellipsize: true,
+          isCurrent: true,
+          intent: null,
+        },
+      ],
+      showEscHint: true,
+      hud,
+    };
+  }
+
+  const matchedSampleScene =
+    sampleScene &&
+    sampleScene.featureId === nav.featureId &&
+    sampleScene.id === nav.sampleId
+      ? sampleScene
+      : null;
+  const railSample = feature.samples.items.find(item => item.id === nav.sampleId) ?? null;
+  const sampleText = matchedSampleScene?.text ?? railSample?.text ?? nav.sampleId;
+  const zoomToFeatureIntent =
+    matchedSampleScene?.intents.find(intent => intent.code === "zoom_to_feature") ??
+    card?.intents.find(intent => intent.code === "zoom_to_feature") ??
+    null;
+
+  return {
+    breadcrumbLineCount: 1,
+    rowCount: 2,
+    heightPx: BOARD_HEADER_HEIGHT_PX,
+    breadcrumbs: [
+      {
+        kind: "root",
+        role: "root",
+        text: "Board",
+        title: "Board",
+        ellipsize: false,
+        isCurrent: false,
+        intent: zoomToMapIntent,
+      },
+      {
+        kind: "feature",
+        role: "middle",
+        text: feature.title,
+        title: feature.title,
+        ellipsize: true,
+        isCurrent: false,
+        intent: zoomToFeatureIntent,
+      },
+      {
+        kind: "sample",
+        role: "current",
+        text: sampleText,
+        title: sampleText,
+        ellipsize: true,
+        isCurrent: true,
+        intent: null,
+      },
+    ],
+    showEscHint: true,
+    hud,
   };
 }
 
@@ -1401,11 +1652,13 @@ export function collectRenderedControlIntents(
   lens: BoardLens,
   sampleScene?: BoardSampleScene | null,
 ): readonly BoardIntent[] {
-  const hud = buildHudViewModel(scene, lens);
+  const header = buildBoardHeaderViewModel(scene, nav, lens, sampleScene);
+  const hud = header.hud;
   const cards = buildCardViewModels(scene, lens);
   const rail = buildRailViewModel(scene, nav, sampleScene);
 
   const intents: BoardIntent[] = [
+    ...header.breadcrumbs.flatMap(crumb => (crumb.intent ? [crumb.intent] : [])),
     ...hud.lensControls.map(control => control.intent),
     ...hud.actionControls.map(control => control.intent),
   ];

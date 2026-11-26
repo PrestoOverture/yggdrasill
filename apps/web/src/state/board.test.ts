@@ -11,9 +11,11 @@ import {
 } from "@ygg/protocol";
 import {
   BOARD_CONFLICT_NOTICE,
+  BOARD_HEADER_HEIGHT_PX,
   BOARD_RAIL_WIDTH_PX,
   BOARD_REFETCH_DEBOUNCE_MS,
   buildAskAgentPromptFromScene,
+  buildBoardHeaderViewModel,
   buildCardViewModels,
   buildHudViewModel,
   buildL0RailViewModel,
@@ -35,10 +37,13 @@ import {
   getStatusVisual,
   initialBoardNav,
   layoutBoardScene,
+  mergeBoardViewportMeasurement,
   parseBoardTestRunResponse,
   parseBoardWsMessage,
+  readBoardViewportMeasurement,
   reduceBoardNav,
   resolveAskAgentSessionId,
+  resolveBoardLayoutInput,
   resolveCardSalience,
   shouldRefetchBoardOnWsMessage,
   type BoardIntentApi,
@@ -73,6 +78,141 @@ function loadGoldenScene(name: (typeof FIXTURE_NAMES)[number]): BoardScene {
 const GOLDEN_SCENES = new Map(
   FIXTURE_NAMES.map(name => [name, loadGoldenScene(name)] as const),
 );
+
+function parseCssRules(cssText: string): Map<string, Map<string, string>> {
+  const withoutComments = cssText.replace(/\/\*[\s\S]*?\*\//gu, "");
+  const rules = new Map<string, Map<string, string>>();
+
+  const addDeclarations = (selectorGroup: string, body: string) => {
+    const declarations = new Map<string, string>();
+    for (const part of body.split(";")) {
+      const colonIdx = part.indexOf(":");
+      if (colonIdx === -1) continue;
+      const prop = part.slice(0, colonIdx).trim().toLowerCase();
+      const val = part.slice(colonIdx + 1).trim();
+      if (prop && val) {
+        declarations.set(prop, val);
+      }
+    }
+    for (const rawSelector of selectorGroup.split(",")) {
+      const selector = rawSelector.trim();
+      if (!selector) continue;
+      const existing = rules.get(selector) ?? new Map<string, string>();
+      for (const [prop, val] of declarations) {
+        existing.set(prop, val);
+      }
+      rules.set(selector, existing);
+    }
+  };
+
+  let i = 0;
+  while (i < withoutComments.length) {
+    const openBrace = withoutComments.indexOf("{", i);
+    if (openBrace === -1) break;
+    const header = withoutComments.slice(i, openBrace).trim();
+    let depth = 1;
+    let j = openBrace + 1;
+    while (j < withoutComments.length && depth > 0) {
+      if (withoutComments[j] === "{") depth += 1;
+      else if (withoutComments[j] === "}") depth -= 1;
+      j += 1;
+    }
+    const body = withoutComments.slice(openBrace + 1, j - 1);
+    if (header.startsWith("@")) {
+      if (header.startsWith("@media")) {
+        for (const [sel, decls] of parseCssRules(body)) {
+          const existing = rules.get(sel) ?? new Map<string, string>();
+          for (const [prop, val] of decls) {
+            existing.set(prop, val);
+          }
+          rules.set(sel, existing);
+        }
+      }
+    } else if (header) {
+      addDeclarations(header, body);
+    }
+    i = j;
+  }
+
+  return rules;
+}
+
+function parsePxValue(raw: string | undefined, fallback = 0): number {
+  if (!raw) return fallback;
+  const match = raw.match(/(-?\d+(?:\.\d+)?)px/iu);
+  return match ? Number(match[1]) : fallback;
+}
+
+function parsePaddingY(raw: string | undefined): number {
+  if (!raw) return 0;
+  const parts = raw.trim().split(/\s+/u).map(part => parsePxValue(part, 0));
+  if (parts.length === 1) return parts[0]! * 2;
+  if (parts.length >= 2) return parts[0]! + (parts[2] ?? parts[0]!);
+  return 0;
+}
+
+function computeRenderedHeaderHeightPx(
+  cssRules: ReadonlyMap<string, ReadonlyMap<string, string>>,
+  boardViewSrc: string,
+  viewportWidthPx: number,
+  level: BoardLevel,
+  featureTitle: string,
+  sampleText: string,
+): number {
+  const headerRule = cssRules.get(".board-header");
+  const paddingY = parsePaddingY(headerRule?.get("padding"));
+  const gapPx = parsePxValue(headerRule?.get("gap"), 8);
+  const borderPx = headerRule?.get("border-bottom") ? 1 : 0;
+
+  const hasFixedRows =
+    boardViewSrc.includes("board-header-nav-row") &&
+    boardViewSrc.includes("board-header-hud-row");
+  const headerRowWraps = cssRules.get(".board-header-row")?.get("flex-wrap") !== "nowrap";
+  const crumbsWrap = cssRules.get(".board-breadcrumbs")?.get("flex-wrap") !== "nowrap";
+  const countsWrap = cssRules.get(".board-counts")?.get("flex-wrap") !== "nowrap";
+  const actionsWrap = cssRules.get(".board-header-actions")?.get("flex-wrap") !== "nowrap";
+  const crumbBtnEllipsizes =
+    cssRules.get(".board-crumb-btn")?.get("white-space") === "nowrap" &&
+    cssRules.get(".board-crumb-btn")?.get("text-overflow") === "ellipsis" &&
+    cssRules.get(".board-crumb-btn")?.get("overflow") === "hidden";
+
+  const navHeight = parsePxValue(cssRules.get(".board-header-nav-row")?.get("height"), 0);
+  const hudHeight = parsePxValue(cssRules.get(".board-header-hud-row")?.get("height"), 0);
+
+  if (
+    hasFixedRows &&
+    !headerRowWraps &&
+    !crumbsWrap &&
+    !countsWrap &&
+    !actionsWrap &&
+    crumbBtnEllipsizes &&
+    navHeight > 0 &&
+    hudHeight > 0
+  ) {
+    return paddingY + navHeight + gapPx + hudHeight + borderPx;
+  }
+
+  // Legacy wrapping header model: L2 adds an unwrapped middle breadcrumb segment that pushes counts onto a 3rd row.
+  const innerWidthPx = viewportWidthPx - 24;
+  const countsWidthPx = 640;
+  const rightSectionWidthPx = 590;
+  const charPx = 7.5;
+  const crumbWidthPx =
+    level === "L0"
+      ? 45
+      : level === "L1"
+        ? 60 + Math.min(300, featureTitle.length * charPx) + 50
+        : 60 +
+          (crumbBtnEllipsizes ? Math.min(220, featureTitle.length * charPx) : featureTitle.length * charPx) +
+          24 +
+          Math.min(300, sampleText.length * charPx) +
+          50;
+  const leftWidthPx = crumbWidthPx + 10 + countsWidthPx;
+  const leftRows = crumbsWrap && leftWidthPx > innerWidthPx ? 2 : 1;
+  const topRows = leftWidthPx + 12 + rightSectionWidthPx > innerWidthPx ? leftRows + 1 : leftRows;
+  const rowHeightPx = 33;
+  return paddingY + topRows * rowHeightPx - 1;
+}
 
 function makeSampleScene(overrides: Partial<BoardSampleScene> = {}): BoardSampleScene {
   return boardSampleSceneSchema.parse({
@@ -157,6 +297,337 @@ describe("BoardScene layout conformance (§3 & §8)", () => {
         }
       }
     }
+  });
+
+  test("board header keeps map area top offset identical across L0, L1, and L2 with long titles from the twelve golden scene", () => {
+    const longFeatureTitle = "Trust each sample's pass, fail, stale or untested status";
+    const longSampleText =
+      "A request with no token or from another site's Origin gets 401/403 and never touches any project.";
+    const longTwelve = structuredClone(GOLDEN_SCENES.get("twelve")!);
+    longTwelve.map.cards[0]!.lines[0].title = longFeatureTitle;
+    longTwelve.rail.features[0]!.title = longFeatureTitle;
+    longTwelve.rail.features[0]!.samples.items[0]!.text = longSampleText;
+
+    const stylesText = readFileSync(resolve(import.meta.dir, "../styles.css"), "utf8");
+    const boardViewText = readFileSync(resolve(import.meta.dir, "../views/BoardView.tsx"), "utf8");
+    const cssRules = parseCssRules(stylesText);
+
+    const topL0 = computeRenderedHeaderHeightPx(
+      cssRules,
+      boardViewText,
+      1280,
+      "L0",
+      longFeatureTitle,
+      longSampleText,
+    );
+    const topL1 = computeRenderedHeaderHeightPx(
+      cssRules,
+      boardViewText,
+      1280,
+      "L1",
+      longFeatureTitle,
+      longSampleText,
+    );
+    const topL2 = computeRenderedHeaderHeightPx(
+      cssRules,
+      boardViewText,
+      1280,
+      "L2",
+      longFeatureTitle,
+      longSampleText,
+    );
+
+    expect(topL1).toBe(topL0);
+    expect(topL2).toBe(topL0);
+
+    expect(cssRules.get(".board-breadcrumbs")?.get("flex-wrap")).toBe("nowrap");
+    expect(cssRules.get(".board-breadcrumbs")?.get("overflow")).toBe("hidden");
+    expect(cssRules.get(".board-crumb-btn")?.get("overflow")).toBe("hidden");
+    expect(cssRules.get(".board-crumb-btn")?.get("text-overflow")).toBe("ellipsis");
+    expect(cssRules.get(".board-crumb-btn")?.get("white-space")).toBe("nowrap");
+    expect(cssRules.get(".board-counts")?.get("flex-wrap")).toBe("nowrap");
+    expect(cssRules.get(".board-header-actions")?.get("flex-wrap")).toBe("nowrap");
+    expect(boardViewText).toContain("title={crumb.title}");
+
+    for (const level of ["L0", "L1", "L2"] as const) {
+      const layout = layoutBoardScene(longTwelve, 1280, level, "all");
+      expect((layout.areas.mapArea as { y?: number }).y, `${level} mapArea.y`).toBe(topL0);
+    }
+  });
+
+  test("buildBoardHeaderViewModel keeps a fixed single-line breadcrumb with ellipsized middle segments, full title tooltips, and level-invariant HUD controls", () => {
+    const longFeatureTitle = "Trust each sample's pass, fail, stale or untested status";
+    const longSampleText =
+      "A request with no token or from another site's Origin gets 401/403 and never touches any project.";
+    const longTwelve = structuredClone(GOLDEN_SCENES.get("twelve")!);
+    longTwelve.map.cards[0]!.lines[0].title = longFeatureTitle;
+    longTwelve.rail.features[0]!.title = longFeatureTitle;
+    longTwelve.rail.features[0]!.samples.items[0]!.text = longSampleText;
+
+    const sampleScene = makeSampleScene({
+      featureId: "feature-1",
+      id: "sample-1",
+      text: longSampleText,
+      intents: [
+        { code: "zoom_to_feature", params: { featureId: "feature-1" }, enabled: true, disabledReason: null },
+        { code: "zoom_out", enabled: true, disabledReason: null },
+        { code: "ask_agent", params: { anchor: { featureId: "feature-1", sampleId: "sample-1" } }, enabled: true, disabledReason: null },
+      ],
+    });
+
+    const l0 = buildBoardHeaderViewModel(longTwelve, { level: "L0" }, "all");
+    const l1 = buildBoardHeaderViewModel(longTwelve, { level: "L1", featureId: "feature-1" }, "all");
+    const l2 = buildBoardHeaderViewModel(
+      longTwelve,
+      { level: "L2", featureId: "feature-1", sampleId: "sample-1" },
+      "all",
+      sampleScene,
+    );
+
+    for (const vm of [l0, l1, l2]) {
+      expect(vm.breadcrumbLineCount).toBe(1);
+      expect(vm.rowCount).toBe(2);
+      expect(vm.heightPx).toBe(BOARD_HEADER_HEIGHT_PX);
+    }
+
+    expect(l1.hud).toEqual(l0.hud);
+    expect(l2.hud).toEqual(l0.hud);
+
+    expect(l0.breadcrumbs).toEqual([
+      {
+        kind: "root",
+        role: "root",
+        text: "Board",
+        title: "Board",
+        ellipsize: false,
+        isCurrent: true,
+        intent: null,
+      },
+    ]);
+
+    expect(l1.breadcrumbs.map(c => ({ role: c.role, title: c.title, ellipsize: c.ellipsize }))).toEqual([
+      { role: "root", title: "Board", ellipsize: false },
+      { role: "current", title: longFeatureTitle, ellipsize: true },
+    ]);
+
+    expect(
+      l2.breadcrumbs.map(c => ({
+        kind: c.kind,
+        role: c.role,
+        text: c.text,
+        title: c.title,
+        ellipsize: c.ellipsize,
+        isCurrent: c.isCurrent,
+      })),
+    ).toEqual([
+      { kind: "root", role: "root", text: "Board", title: "Board", ellipsize: false, isCurrent: false },
+      {
+        kind: "feature",
+        role: "middle",
+        text: longFeatureTitle,
+        title: longFeatureTitle,
+        ellipsize: true,
+        isCurrent: false,
+      },
+      {
+        kind: "sample",
+        role: "current",
+        text: longSampleText,
+        title: longSampleText,
+        ellipsize: true,
+        isCurrent: true,
+      },
+    ]);
+
+    for (const [name, scene] of GOLDEN_SCENES) {
+      const feature = scene.rail.features[0];
+      const base = buildBoardHeaderViewModel(scene, { level: "L0" }, "all");
+      if (!feature) continue;
+      const featHeader = buildBoardHeaderViewModel(
+        scene,
+        { level: "L1", featureId: feature.featureId },
+        "all",
+      );
+      expect(featHeader.heightPx, `${name} L1`).toBe(base.heightPx);
+      expect(featHeader.hud, `${name} L1 hud`).toEqual(base.hud);
+      const sample = feature.samples.items[0];
+      if (!sample) continue;
+      const sampleHeader = buildBoardHeaderViewModel(
+        scene,
+        { level: "L2", featureId: feature.featureId, sampleId: sample.id },
+        "all",
+      );
+      expect(sampleHeader.heightPx, `${name} L2`).toBe(base.heightPx);
+      expect(sampleHeader.hud, `${name} L2 hud`).toEqual(base.hud);
+    }
+  });
+
+  test("L0 card titles wrap up to 2 lines with ellipsis while one-line purpose stays single-line", () => {
+    const stylesText = readFileSync(resolve(import.meta.dir, "../styles.css"), "utf8");
+    const cssRules = parseCssRules(stylesText);
+
+    const titleRule = cssRules.get(".board-card-title");
+    expect(titleRule?.get("display")).toBe("-webkit-box");
+    expect(titleRule?.get("-webkit-line-clamp")).toBe("2");
+    expect(titleRule?.get("-webkit-box-orient")).toBe("vertical");
+    expect(titleRule?.get("overflow")).toBe("hidden");
+    expect(titleRule?.get("text-overflow")).toBe("ellipsis");
+    expect(titleRule?.get("white-space")).not.toBe("nowrap");
+
+    const line2Rule = cssRules.get(".board-card-line-2");
+    expect(line2Rule?.get("white-space")).toBe("nowrap");
+    expect(line2Rule?.get("text-overflow")).toBe("ellipsis");
+    expect(line2Rule?.get("overflow")).toBe("hidden");
+
+    const scene = structuredClone(GOLDEN_SCENES.get("calm")!);
+    scene.map.cards[0]!.lines[0].title = "Only my browser can drive local agents";
+    const cards = buildCardViewModels(scene, "all");
+    expect(cards[0]!.visibleLines.map(l => l.line)).toEqual([1, 2, 3]);
+    expect(cards[0]!.visibleLines[0]).toMatchObject({
+      line: 1,
+      kind: "title_status",
+      title: "Only my browser can drive local agents",
+    });
+  });
+
+  test("layoutBoardScene fits map canvas inside map clientWidth with vertical scrollbar gutter at 1280px with 13 cards", () => {
+    const stylesText = readFileSync(resolve(import.meta.dir, "../styles.css"), "utf8");
+    const boardViewText = readFileSync(resolve(import.meta.dir, "../views/BoardView.tsx"), "utf8");
+    const cssRules = parseCssRules(stylesText);
+
+    expect(cssRules.get(".board-map-pane")?.get("scrollbar-gutter")).toBe("stable");
+    expect(boardViewText).toContain("mapClientWidthPx");
+
+    const thirteen = structuredClone(GOLDEN_SCENES.get("twelve")!);
+    const thirteenthCard = structuredClone(thirteen.map.cards[0]!);
+    thirteenthCard.featureId = "feature-13";
+    thirteenthCard.rect = { x: 0, y: 6, w: 3, h: 2 };
+    thirteen.map.cards.push(thirteenthCard);
+    thirteen.map.bounds = { x: 0, y: 0, w: 12, h: 10 };
+
+    for (const level of ["L0", "L1", "L2"] as const) {
+      const withClientWidth = layoutBoardScene(thirteen, 1280, level, "all", {
+        mapClientWidthPx: 885,
+      });
+      const withGutter = layoutBoardScene(thirteen, 1280, level, "all", {
+        scrollbarGutterPx: 15,
+      });
+
+      expect(withClientWidth).toEqual(withGutter);
+      expect(withClientWidth.areas.mapArea.clientWidth).toBe(885);
+      expect(withClientWidth.canvas.widthPx).toBeLessThanOrEqual(885);
+      expect(withClientWidth.canvas.heightPx).toBeGreaterThan(670);
+      for (const card of withClientWidth.cards) {
+        expect(card.pxRect.left + card.pxRect.width).toBeLessThanOrEqual(885);
+      }
+    }
+  });
+
+  test("BoardView derives layout strictly from measured map clientWidth before first paint, never from a fallback", () => {
+    expect(resolveBoardLayoutInput(null)).toBeNull();
+    expect(resolveBoardLayoutInput({ containerWidthPx: 0, mapClientWidthPx: 885 })).toBeNull();
+    expect(resolveBoardLayoutInput({ containerWidthPx: 1280, mapClientWidthPx: 0 })).toBeNull();
+    expect(resolveBoardLayoutInput({ containerWidthPx: -1, mapClientWidthPx: 885 })).toBeNull();
+    expect(
+      resolveBoardLayoutInput({ containerWidthPx: Number.NaN, mapClientWidthPx: 885 }),
+    ).toBeNull();
+
+    expect(readBoardViewportMeasurement(null, { clientWidth: 885 })).toBeNull();
+    expect(readBoardViewportMeasurement({ clientWidth: 1280 }, null)).toBeNull();
+    expect(readBoardViewportMeasurement({ clientWidth: 0 }, { clientWidth: 885 })).toBeNull();
+    expect(readBoardViewportMeasurement({ clientWidth: 1280 }, { clientWidth: 0 })).toBeNull();
+    expect(
+      readBoardViewportMeasurement({ clientWidth: 1280.9 }, { clientWidth: 885.4 }),
+    ).toEqual({
+      containerWidthPx: 1280,
+      mapClientWidthPx: 885,
+    });
+
+    const initial = { containerWidthPx: 1280, mapClientWidthPx: 885 };
+    expect(mergeBoardViewportMeasurement(initial, null)).toBe(initial);
+    expect(
+      mergeBoardViewportMeasurement(initial, { containerWidthPx: 1280, mapClientWidthPx: 885 }),
+    ).toBe(initial);
+    expect(
+      mergeBoardViewportMeasurement(initial, { containerWidthPx: 1440, mapClientWidthPx: 1045 }),
+    ).toEqual({ containerWidthPx: 1440, mapClientWidthPx: 1045 });
+
+    const thirteen = structuredClone(GOLDEN_SCENES.get("twelve")!);
+    const thirteenthCard = structuredClone(thirteen.map.cards[0]!);
+    thirteenthCard.featureId = "feature-13";
+    thirteenthCard.rect = { x: 0, y: 6, w: 3, h: 2 };
+    thirteen.map.cards.push(thirteenthCard);
+    thirteen.map.bounds = { x: 0, y: 0, w: 12, h: 10 };
+
+    const layoutInput = resolveBoardLayoutInput(initial)!;
+    expect(layoutInput).toEqual({ containerWidthPx: 1280, mapClientWidthPx: 885 });
+
+    const baseline = layoutBoardScene(thirteen, layoutInput.containerWidthPx, "L0", "all", {
+      mapClientWidthPx: layoutInput.mapClientWidthPx,
+    });
+    expect(baseline.canvas.widthPx).toBe(885);
+    expect(baseline.cards[0]!.pxRect.width).toBe(203.25);
+
+    const fallbackLayout = layoutBoardScene(thirteen, 1280, "L0", "all");
+    expect(fallbackLayout.cards[0]!.pxRect.width).toBe(207);
+    expect(baseline.cards[0]!.pxRect.width).not.toBe(fallbackLayout.cards[0]!.pxRect.width);
+
+    for (const level of ["L0", "L1", "L2"] as const) {
+      for (const lens of ["all", "attention"] as const) {
+        const next = layoutBoardScene(thirteen, layoutInput.containerWidthPx, level, lens, {
+          mapClientWidthPx: layoutInput.mapClientWidthPx,
+        });
+        expect(next).toEqual(baseline);
+      }
+    }
+
+    const stylesText = readFileSync(resolve(import.meta.dir, "../styles.css"), "utf8");
+    const boardViewText = readFileSync(resolve(import.meta.dir, "../views/BoardView.tsx"), "utf8");
+    const cssRules = parseCssRules(stylesText);
+
+    expect(cssRules.get(".board-rail-pane")?.get("width")).toBe("min(380px, 50%)");
+    expect(boardViewText).toContain("useLayoutEffect");
+    expect(boardViewText).toContain("readBoardViewportMeasurement");
+    expect(boardViewText).toContain("resolveBoardLayoutInput");
+    expect(boardViewText).toContain("ResizeObserver");
+    expect(boardViewText).not.toContain("useState(1280)");
+
+    const layoutMemoMatch = boardViewText.match(
+      /const layout = useMemo\([\s\S]*?\n  \}, \[([^\]]*)\]\);/u,
+    );
+    expect(layoutMemoMatch?.[1]?.trim()).toBe("scene, viewport");
+  });
+
+  test("L2 header badges lay out status, proposed badge, and boundBy text without overlap", () => {
+    const stylesText = readFileSync(resolve(import.meta.dir, "../styles.css"), "utf8");
+    const cssRules = parseCssRules(stylesText);
+
+    const badgesRule = cssRules.get(".board-card-badges");
+    expect(badgesRule?.get("display")).toBe("flex");
+    expect(badgesRule?.get("flex-wrap")).toBe("wrap");
+    expect(badgesRule?.get("gap")).toBeDefined();
+
+    const badgeRule = cssRules.get(".board-badge");
+    expect(badgeRule?.get("display")).toBe("inline-flex");
+    expect(badgeRule?.get("padding")).toBeDefined();
+
+    const boundByRule = cssRules.get(".board-bound-by");
+    expect(boundByRule?.get("min-width")).toBe("0");
+
+    const l2Vm = buildL2RailViewModel(
+      makeSampleScene({
+        status: { code: "stale", text: "stale" },
+        layer: { code: "intent", text: null },
+        proposalLabel: "proposed",
+        boundBy: "Binding author unknown.",
+        reasons: [{ code: "test_changed_since_run", text: "The test changed after it ran." }],
+        failureMessage: null,
+      }),
+    );
+
+    expect(l2Vm.status.token.text).toBe("stale");
+    expect(l2Vm.proposalLabel).toBe("proposed");
+    expect(l2Vm.boundBy).toBe("Binding author unknown.");
   });
 });
 
