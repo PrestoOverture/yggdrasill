@@ -1,12 +1,13 @@
 import { z } from "zod";
 import { eventCursorSchema } from "./events.js";
 
-export const layerSchema = z.enum(["fact", "inference", "hypothesis", "verdict"]);
+export const layerSchema = z.enum(["fact", "inference", "hypothesis", "verdict", "intent"]);
 
 export const behaviourSchema = z.object({
   id: z.string(),
   text: z.string(),
   layer: layerSchema,
+  proposed: z.boolean().optional(),
 });
 
 export const testIdentitySchema = z.object({
@@ -44,6 +45,7 @@ export const boardSchema = z.object({
   testCwd: z.string().optional(),
   junitPath: z.string().optional(),
   testTimeoutSec: testTimeoutSecSchema.optional(),
+  coverageIgnore: z.array(z.string()).optional(),
   features: z.array(featureSchema),
 });
 
@@ -78,15 +80,27 @@ export const boardRunSchema = boardRunBaseSchema.extend({
   results: z.array(testResultSchema),
 });
 
-export const boardStateSchema = z.object({
-  runs: z.array(boardRunSchema),
-  lastSeen: z.object({ eventSeq: eventCursorSchema, commit: z.string(), ts: z.string() }).optional(),
+export const sampleStatusSchema = z.enum(["failed", "passed_unfalsified", "stale", "untested"]);
+
+const sampleStatusSnapshotSchema = z.object({
+  featureId: z.string(),
+  sampleId: z.string(),
+  status: sampleStatusSchema,
 });
 
-export const sampleStatusSchema = z.enum(["failed", "passed_unfalsified", "stale", "untested"]);
+export const boardStateSchema = z.object({
+  runs: z.array(boardRunSchema),
+  lastSeen: z.object({
+    eventSeq: eventCursorSchema,
+    commit: z.string(),
+    ts: z.string(),
+    sampleStatuses: z.array(sampleStatusSnapshotSchema).optional(),
+  }).optional(),
+});
 
 export const sampleViewSchema = sampleSchema.extend({
   status: sampleStatusSchema,
+  reasons: z.array(z.string()),
   result: testResultSchema.optional(),
   runCommit: z.string().optional(),
 });
@@ -104,9 +118,14 @@ export const boardViewSchema = z.object({
   boardRev: z.number(),
   features: z.array(featureViewSchema),
   unlinked: z.object({ files: z.array(z.string()), commits: z.array(z.string()) }),
+  coverageGap: z.object({ count: z.number(), paths: z.array(z.string()) }),
   sinceLastSeen: z.object({
     commits: z.array(z.object({ sha: z.string(), subject: z.string(), files: z.array(z.string()) })),
     changedFeatureIds: z.array(z.string()),
+    sampleStatusChanges: z.array(sampleStatusSnapshotSchema.omit({ status: true }).extend({
+      before: sampleStatusSchema,
+      now: sampleStatusSchema,
+    })).optional(),
   }).nullable(),
   lastRun: boardRunSummarySchema.optional(),
   runningRun: runningBoardRunSchema.optional(),

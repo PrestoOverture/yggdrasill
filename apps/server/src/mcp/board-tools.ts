@@ -3,7 +3,7 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import {
   behaviourSchema, layerSchema, sampleSchema, testIdentitySchema, testTimeoutSecSchema,
-  type Board, type Feature,
+  type Behaviour, type Board, type Feature, type Layer,
 } from "@ygg/protocol";
 import { z } from "zod";
 import { inspectTestBinding } from "../board/body-hash.js";
@@ -16,9 +16,9 @@ import { nextFeatureSlot, updateBoard } from "../board/write.js";
 const id = z.string().min(1);
 const expectedRev = z.int().nonnegative();
 const target = { featureId: id, expectedRev };
-const draftLayer = layerSchema.exclude(["fact"]);
-const draftBehaviour = behaviourSchema.extend({ id, layer: draftLayer }).strict();
-const draftSample = sampleSchema.omit({ test: true }).extend({ id, layer: draftLayer }).strict();
+const draftLayer = layerSchema.extract(["intent", "inference", "hypothesis"]);
+const draftBehaviour = behaviourSchema.omit({ proposed: true }).extend({ id, layer: draftLayer }).strict();
+const draftSample = sampleSchema.omit({ test: true, proposed: true }).extend({ id, layer: draftLayer }).strict();
 const testCommand = z.string()
   .min(1, "Test command must not be empty")
   .max(500, "Test command must be at most 500 characters")
@@ -71,12 +71,23 @@ function requireFeature(feature: Feature | undefined): Feature {
   return feature;
 }
 
-function mergeDrafts<T extends { id: string; layer: string }>(existing: T[], changes: T[]): T[] {
+function requireEditableLayer(layer: Layer | undefined): void {
+  if (layer === "fact") throw new BoardError(400, "Fact entries cannot be edited");
+  if (layer === "verdict") throw new BoardError(400, "Verdict entries cannot be edited");
+}
+
+function mergeDrafts<T extends Behaviour>(existing: T[], changes: T[]): T[] {
   const entries = new Map(existing.map(entry => [entry.id, entry]));
   for (const change of changes) {
     const prior = entries.get(change.id);
-    if (prior?.layer === "fact") throw new BoardError(400, "Fact entries cannot be edited");
-    entries.set(change.id, { ...prior, ...change });
+    requireEditableLayer(prior?.layer);
+    if (prior?.layer === "intent" && prior.proposed !== true) {
+      throw new BoardError(400, "Confirmed intents are owned by the human; propose a new intent item instead");
+    }
+    const updated = { ...prior, ...change };
+    if (updated.layer === "intent") updated.proposed = true;
+    else delete updated.proposed;
+    entries.set(change.id, updated);
   }
   return [...entries.values()];
 }
@@ -123,6 +134,8 @@ async function bindSample(
   const feature = requireFeature(index < 0 ? undefined : features[index]);
   const sampleIndex = feature.samples.findIndex(sample => sample.id === args.sampleId);
   if (sampleIndex === -1) throw new BoardError(404, "Sample not found");
+  const sample = feature.samples[sampleIndex];
+  requireEditableLayer(sample.layer);
   const { file, name } = args.test;
   let source: string;
   try {
@@ -144,7 +157,8 @@ async function bindSample(
   }
   const samples = [...feature.samples];
   samples[sampleIndex] = {
-    ...samples[sampleIndex], test: { ...args.test, ...(binding.bodyHash && { bodyHash: binding.bodyHash }) },
+    ...sample,
+    test: { ...args.test, ...(binding.bodyHash && { bodyHash: binding.bodyHash }) },
   };
   features[index] = { ...feature, samples };
   return { verified: binding.verified };
@@ -211,8 +225,8 @@ export function registerBoardReadTool(server: McpServer, projectPath: string): v
         ...(board.testCwd !== undefined && { testCwd: board.testCwd }),
         features: view.features.map(({ id, title, summary, confirmed, paths, behaviours, samples, status }) => ({
           id, title, ...(summary !== undefined && { summary }), confirmed, paths, behaviours, status,
-          samples: samples.map(({ id, text, layer, test, status }) => ({
-            id, text, layer, ...(test !== undefined && { test }), status,
+          samples: samples.map(({ id, text, layer, proposed, test, status, reasons }) => ({
+            id, text, layer, ...(proposed !== undefined && { proposed }), ...(test !== undefined && { test }), status, reasons,
           })),
         })),
       });
@@ -249,7 +263,7 @@ export function registerBoardTools(
   }
 
   server.registerTool("upsert_feature", {
-    description: "Create or update a feature draft. Behaviours and samples are merged by ID.",
+    description: "Create or update a feature draft. Behaviours and samples are merged by ID. Intent items are stored as proposals.",
     inputSchema: z.strictObject({ expectedRev, ...upsertFeatureFields }),
   }, args => write(args, features => { upsertFeature(features, args); }));
 

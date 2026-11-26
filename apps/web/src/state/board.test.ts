@@ -49,6 +49,7 @@ function makeSample(overrides: Partial<SampleView> = {}): SampleView {
     text: "Rejects unauthorized request",
     layer: "fact",
     status: "passed_unfalsified",
+    reasons: [],
     ...overrides,
   };
 }
@@ -78,6 +79,7 @@ function makeBoard(overrides: Partial<BoardView> = {}): BoardView {
     boardRev: 3,
     features: [],
     unlinked: { files: [], commits: [] },
+    coverageGap: { count: 0, paths: [] },
     sinceLastSeen: null,
     ...overrides,
   };

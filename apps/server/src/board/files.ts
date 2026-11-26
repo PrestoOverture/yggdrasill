@@ -104,6 +104,7 @@ export async function loadBoard(root: string): Promise<Board> {
 
   if (board.junitPath !== undefined) await boardPath(root, board.junitPath);
   if (board.testCwd !== undefined) await boardDir(root, board.testCwd);
+  await Promise.all((board.coverageIgnore ?? []).map(pathspec => validatePathspec(root, pathspec)));
   for (const feature of board.features) {
     await Promise.all(feature.paths.map(pathspec => validatePathspec(root, pathspec)));
     await Promise.all(feature.samples.map(async ({ test }) => {
