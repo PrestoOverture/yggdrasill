@@ -40,7 +40,7 @@ Parallel window: 2.1 ∥ 2.2, then 2.3 ∥ 2.4.
 
 **Real Test M3**: on this repo, "draft board" produces unconfirmed cards; confirm them; make a commit touching one feature; reopen → only that card is marked changed; mark as read clears it.
 
-## M4 — Board format (BoardScene v1) (In progress, started 2026-11-26)
+## M4 — Board format (BoardScene v1) (Complete — Real Test PASS 2026-11-26 after 6.5)
 
 Decided 2026-11-26 after independent proposals from Codex and Gemini: one platform-neutral board format (`docs/board-format.md`) that every desktop renderer draws; fixed right rail; one map (other views are lenses); new `intent` layer.
 
@@ -50,6 +50,8 @@ Decided 2026-11-26 after independent proposals from Codex and Gemini: one platfo
 | 6.2 BoardScene schema + pure `compileBoardScene` + golden fixtures + scene / L2 endpoints | Codex | 6.1 | `packages/protocol/src/board-scene.ts`, fixtures, server routes |
 | 6.3 Web board as a scene renderer: fixed map + rail, four-line cards, tokens, intents, conformance tests | Gemini | 6.2 | `apps/web` |
 | 6.4 Redraft this repo's board with an agent; Real Test | Claude | 6.3 | `.yggdrasill/board.json` |
+| 6.5 Renderer fixes from the Real Test (constant header, 2-line titles, first-paint width) | Gemini | 6.4 | `apps/web` |
+| 6.6 (proposed) Decisions grouped per feature, confirm-all per feature, human removal of non-fact items | Codex + Gemini | 6.5 | protocol scene, server, web |
 
 **Real Test M4**: on this repo after a fresh draft: L0 cards each show four lines with a one-line purpose; opening L1 and L2 leaves every card rect unchanged; a stale sample names its reason; a proposed intent shows in the rail as a decision and confirming it clears it; L2 shows the test source and run history; the coverage gap count matches unmapped files.
 
