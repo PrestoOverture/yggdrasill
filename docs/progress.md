@@ -114,4 +114,5 @@ Environment notes: Claude's default model was out of credits on 2026-11-23 → l
 
 | Task | Worker | Result |
 |---|---|---|
-| 6.1 Data for the format | Codex `360479d2` (worktree `yggdrasill-wt/m4-61`, branch `m4/6.1`) | running |
+| 6.1 Data for the format | Codex `360479d2` (120k) + rework `6e1cea9d` (148k) | evidence passed (181 tests); review found agents could overwrite / re-layer a human-confirmed intent (and a reject then deleted it) and bind_sample un-confirmed intent samples → rework; the 4 new tests fail on the pre-fix code; merged `7c7f137` |
+| 6.2 BoardScene + compiler + fixtures + endpoints | Codex | running |
