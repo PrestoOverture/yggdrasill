@@ -19,8 +19,8 @@ import type {
 import type { ApiClient } from "../api/client.js";
 import {
   BOARD_REFETCH_DEBOUNCE_MS,
+  buildBoardHeaderViewModel,
   buildCardViewModels,
-  buildHudViewModel,
   buildL0RailViewModel,
   buildL1RailViewModel,
   buildL2RailViewModel,
@@ -1072,8 +1072,10 @@ export function BoardView({
   const [draggingFeatureId, setDraggingFeatureId] = useState<string | null>(null);
   const [dragOverTargetKey, setDragOverTargetKey] = useState<string | null>(null);
   const [containerWidthPx, setContainerWidthPx] = useState(1280);
+  const [mapClientWidthPx, setMapClientWidthPx] = useState<number | undefined>(undefined);
 
   const bodyRef = useRef<HTMLDivElement | null>(null);
+  const mapPaneRef = useRef<HTMLDivElement | null>(null);
   const projectId = project?.id ?? null;
   const projectIdRef = useRef<string | null>(projectId);
   projectIdRef.current = projectId;
@@ -1081,17 +1083,24 @@ export function BoardView({
   const sampleFetchTokenRef = useRef(0);
 
   useEffect(() => {
-    const node = bodyRef.current;
-    if (!node) return;
+    const bodyNode = bodyRef.current;
+    if (!bodyNode) return;
     const measure = () => {
-      if (node.clientWidth > 0) {
-        setContainerWidthPx(node.clientWidth);
+      if (bodyNode.clientWidth > 0) {
+        setContainerWidthPx(bodyNode.clientWidth);
+      }
+      const mapNode = mapPaneRef.current;
+      if (mapNode && mapNode.clientWidth > 0) {
+        setMapClientWidthPx(mapNode.clientWidth);
       }
     };
     measure();
     if (typeof ResizeObserver === "undefined") return;
     const observer = new ResizeObserver(() => measure());
-    observer.observe(node);
+    observer.observe(bodyNode);
+    if (mapPaneRef.current) {
+      observer.observe(mapPaneRef.current);
+    }
     return () => observer.disconnect();
   }, [sceneState.kind]);
 
@@ -1241,10 +1250,23 @@ export function BoardView({
   const activeSampleScene = sampleState.kind === "ready" ? sampleState.sample : null;
 
   const layout = useMemo(
-    () => (scene ? layoutBoardScene(scene, containerWidthPx, nav.level, lens) : null),
-    [scene, containerWidthPx, nav.level, lens],
+    () =>
+      scene
+        ? layoutBoardScene(
+            scene,
+            containerWidthPx,
+            nav.level,
+            lens,
+            mapClientWidthPx !== undefined ? { mapClientWidthPx } : undefined,
+          )
+        : null,
+    [scene, containerWidthPx, nav.level, lens, mapClientWidthPx],
   );
-  const hudVm = useMemo(() => (scene ? buildHudViewModel(scene, lens) : null), [scene, lens]);
+  const headerVm = useMemo(
+    () => (scene ? buildBoardHeaderViewModel(scene, nav, lens, activeSampleScene) : null),
+    [scene, nav, lens, activeSampleScene],
+  );
+  const hudVm = headerVm?.hud ?? null;
   const cardVms = useMemo(() => (scene ? buildCardViewModels(scene, lens) : []), [scene, lens]);
   const l0RailVm = useMemo(() => (scene ? buildL0RailViewModel(scene) : null), [scene]);
   const l1RailVm = useMemo(
@@ -1505,7 +1527,7 @@ export function BoardView({
     );
   }
 
-  if (sceneState.kind === "error" || !scene || !layout || !hudVm || !l0RailVm) {
+  if (sceneState.kind === "error" || !scene || !layout || !headerVm || !hudVm || !l0RailVm) {
     return (
       <section className="board-empty" aria-label="Board mode">
         <div className="board-empty-card">
@@ -1530,105 +1552,49 @@ export function BoardView({
   return (
     <section className="board-view" aria-label={`Board for ${project.name}`}>
       <header className="board-header">
-        <div className="board-header-top">
-          <div className="board-header-left">
-            <nav className="board-breadcrumbs" aria-label="Board navigation">
-              <span className="board-crumb-wrap">
-                {nav.level === "L0" ? (
-                  <span className="board-crumb is-active" aria-current="page">
-                    Board
+        <div className="board-header-row board-header-nav-row">
+          <nav className="board-breadcrumbs" aria-label="Board navigation">
+            {headerVm.breadcrumbs.map((crumb, idx) => (
+              <span
+                key={`${crumb.kind}-${idx}`}
+                className={`board-crumb-wrap is-${crumb.role}`}
+                data-crumb-role={crumb.role}
+              >
+                {idx > 0 && (
+                  <span className="board-crumb-sep" aria-hidden="true">
+                    ›
                   </span>
-                ) : l1RailVm?.header.backIntent ? (
+                )}
+                {crumb.intent ? (
                   <button
                     type="button"
                     className="board-crumb-btn"
-                    onClick={() => void dispatchIntent(l1RailVm.header.backIntent!)}
+                    disabled={!crumb.intent.enabled}
+                    title={crumb.intent.disabledReason ?? crumb.title}
+                    onClick={() => void dispatchIntent(crumb.intent!)}
                   >
-                    Board
+                    {crumb.text}
                   </button>
                 ) : (
-                  <span className="board-crumb">Board</span>
+                  <span
+                    className={`board-crumb ${crumb.isCurrent ? "is-active" : ""}`}
+                    aria-current={crumb.isCurrent ? "page" : undefined}
+                    title={crumb.title}
+                  >
+                    {crumb.text}
+                  </span>
                 )}
               </span>
+            ))}
 
-              {nav.level !== "L0" && l1RailVm && (
-                <span className="board-crumb-wrap">
-                  <span className="board-crumb-sep" aria-hidden="true">
-                    ›
-                  </span>
-                  {nav.level === "L1" ? (
-                    <span className="board-crumb is-active" aria-current="page">
-                      {l1RailVm.header.title}
-                    </span>
-                  ) : l2RailVm?.backIntent ? (
-                    <button
-                      type="button"
-                      className="board-crumb-btn"
-                      onClick={() => void dispatchIntent(l2RailVm.backIntent!)}
-                    >
-                      {l1RailVm.header.title}
-                    </button>
-                  ) : (
-                    <span className="board-crumb">{l1RailVm.header.title}</span>
-                  )}
-                </span>
-              )}
-
-              {nav.level === "L2" && l2RailVm && (
-                <span className="board-crumb-wrap">
-                  <span className="board-crumb-sep" aria-hidden="true">
-                    ›
-                  </span>
-                  <span className="board-crumb is-active" aria-current="page">
-                    {l2RailVm.text}
-                  </span>
-                </span>
-              )}
-
-              {nav.level !== "L0" && (
-                <span className="board-esc-hint" title="Press Escape to zoom out">
-                  Esc ↑
-                </span>
-              )}
-            </nav>
-
-            <div className="board-counts" aria-label="Board counts">
-              {hudVm.counts.map(item => (
-                <span
-                  key={item.key}
-                  className={`board-count-pill ${item.emphasized ? "is-emphasized" : ""}`}
-                  data-count-key={item.key}
-                  data-board-status={item.statusCode ?? undefined}
-                >
-                  {item.label} <strong>{item.count}</strong>
-                </span>
-              ))}
-              {hudVm.coverageGap > 0 && (
-                <span className="board-count-pill">
-                  Unmapped <strong>{hudVm.coverageGap}</strong>
-                </span>
-              )}
-            </div>
-          </div>
-
-          <div className="board-header-right">
-            <div className="board-run-meta">
-              <span className="board-meta-item" title={`HEAD ${hudVm.head}`}>
-                HEAD <code>{formatShortSha(hudVm.head)}</code>
+            {headerVm.showEscHint && (
+              <span className="board-esc-hint" title="Press Escape to zoom out">
+                Esc ↑
               </span>
-              {hudVm.running && <span className="board-meta-item">Running tests…</span>}
-              {hudVm.lastRun ? (
-                <span
-                  className={`board-meta-item ${hudVm.lastRun.isFailure ? "is-run-failure" : ""}`}
-                  title={hudVm.lastRun.startedAt}
-                >
-                  {hudVm.lastRun.text}
-                </span>
-              ) : !hudVm.running ? (
-                <span className="board-meta-item">No test runs yet</span>
-              ) : null}
-            </div>
+            )}
+          </nav>
 
+          <div className="board-header-controls">
             <div className="board-lens-toggle" role="group" aria-label="Map lens">
               {hudVm.lensControls.map(control => (
                 <button
@@ -1650,7 +1616,7 @@ export function BoardView({
                 <button
                   key={control.intent.code}
                   type="button"
-                  className={`btn ${
+                  className={`btn btn-sm ${
                     control.tone === "primary"
                       ? "btn-primary"
                       : control.tone === "confirm"
@@ -1665,6 +1631,45 @@ export function BoardView({
                 </button>
               ))}
             </div>
+          </div>
+        </div>
+
+        <div className="board-header-row board-header-hud-row">
+          <div className="board-counts" aria-label="Board counts">
+            {hudVm.counts.map(item => (
+              <span
+                key={item.key}
+                className={`board-count-pill ${item.emphasized ? "is-emphasized" : ""}`}
+                data-count-key={item.key}
+                data-board-status={item.statusCode ?? undefined}
+              >
+                {item.label} <strong>{item.count}</strong>
+              </span>
+            ))}
+            {hudVm.coverageGap > 0 && (
+              <span className="board-count-pill">
+                Unmapped <strong>{hudVm.coverageGap}</strong>
+              </span>
+            )}
+          </div>
+
+          <div className="board-run-meta">
+            <span className="board-meta-item" title={`HEAD ${hudVm.head}`}>
+              HEAD <code>{formatShortSha(hudVm.head)}</code>
+            </span>
+            {hudVm.running && <span className="board-meta-item">Running tests…</span>}
+            {hudVm.lastRun ? (
+              <span
+                className={`board-meta-item is-last-run ${
+                  hudVm.lastRun.isFailure ? "is-run-failure" : ""
+                }`}
+                title={`${hudVm.lastRun.text} (${hudVm.lastRun.startedAt})`}
+              >
+                {hudVm.lastRun.text}
+              </span>
+            ) : !hudVm.running ? (
+              <span className="board-meta-item">No test runs yet</span>
+            ) : null}
           </div>
         </div>
 
@@ -1708,7 +1713,7 @@ export function BoardView({
       </header>
 
       <div ref={bodyRef} className="board-body" data-zoom-level={nav.level} data-lens={lens}>
-        <div className="board-map-pane" aria-label="Feature map">
+        <div ref={mapPaneRef} className="board-map-pane" aria-label="Feature map">
           {cardVms.length === 0 ? (
             <div className="board-empty-map">
               <div className="board-empty-card">
