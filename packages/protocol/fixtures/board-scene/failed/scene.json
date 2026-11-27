@@ -1,7 +1,7 @@
 {
   "version": 1,
   "hud": {
-    "counts": {"needsDecision":3,"failed":3,"stale":0,"untested":1,"passed":1,"changed":2,"active":2},
+    "counts": {"failed":3,"stale":0,"untested":1,"passed":1,"changed":2,"active":2},
     "head": "abcdef0123456789abcdef0123456789abcdef01",
     "lastRun": {
       "id": "run-1",
@@ -16,8 +16,7 @@
     "intents": [
       {"code":"run_tests","enabled":true,"disabledReason":null},
       {"code":"mark_seen","enabled":true,"disabledReason":null},
-      {"code":"draft_board","params":{},"enabled":true,"disabledReason":null},
-      {"code":"confirm_all_drafts","params":{"expectedRev":12},"enabled":true,"disabledReason":null}
+      {"code":"draft_board","params":{},"enabled":true,"disabledReason":null}
     ]
   },
   "map": {
@@ -36,13 +35,12 @@
       {
         "featureId": "move",
         "rect": {"x":0,"y":0,"w":3,"h":2},
-        "lifecycle": {"code":"confirmed","text":null},
         "salience": "urgent",
         "lines": [
           {"title":"Move a card","status":{"code":"failed","text":"failed"}},
           {"oneLine":"Keep the original slot if the destination is occupied."},
           {"sampleCounts":{"failed":1,"stale":0,"untested":0,"passed_unfalsified":1},"primaryReason":null},
-          {"signal":{"code":"needs_decision","text":"Needs your decision"}}
+          {"signal":{"code":"failed_since_seen","text":"Failed since you last looked"}}
         ],
         "intents": [
           {"code":"zoom_to_feature","params":{"featureId":"move"},"enabled":true,"disabledReason":null},
@@ -52,7 +50,6 @@
       {
         "featureId": "save",
         "rect": {"x":3,"y":0,"w":3,"h":2},
-        "lifecycle": {"code":"confirmed","text":null},
         "salience": "urgent",
         "lines": [
           {"title":"Save the board","status":{"code":"failed","text":"failed"}},
@@ -68,13 +65,12 @@
       {
         "featureId": "draft",
         "rect": {"x":6,"y":0,"w":3,"h":2},
-        "lifecycle": {"code":"draft","text":"draft"},
-        "salience": "urgent",
+        "salience": "normal",
         "lines": [
           {"title":"Restore the board","status":{"code":"untested","text":"untested"}},
           {"oneLine":"Restore the most recent board."},
           {"sampleCounts":{"failed":0,"stale":0,"untested":1,"passed_unfalsified":0},"primaryReason":null},
-          {"signal":{"code":"needs_decision","text":"Needs your decision"}}
+          {"signal":null}
         ],
         "intents": [
           {"code":"zoom_to_feature","params":{"featureId":"draft"},"enabled":true,"disabledReason":null},
@@ -84,7 +80,6 @@
       {
         "featureId": "existing",
         "rect": {"x":0,"y":2,"w":3,"h":2},
-        "lifecycle": {"code":"confirmed","text":null},
         "salience": "quiet",
         "lines": [
           {"title":"Open a board","status":{"code":"passed_unfalsified","text":"passed · not falsified"}},
@@ -94,18 +89,12 @@
         ],
         "intents": [
           {"code":"zoom_to_feature","params":{"featureId":"existing"},"enabled":true,"disabledReason":null},
-          {
-            "code": "move_feature",
-            "params": {"featureId":"existing","expectedRev":12},
-            "enabled": true,
-            "disabledReason": null
-          }
+          {"code":"move_feature","params":{"featureId":"existing","expectedRev":12},"enabled":true,"disabledReason":null}
         ]
       },
       {
         "featureId": "known-failure",
         "rect": {"x":3,"y":2,"w":3,"h":2},
-        "lifecycle": {"code":"confirmed","text":null},
         "salience": "urgent",
         "lines": [
           {"title":"Remove a board","status":{"code":"failed","text":"failed"}},
@@ -115,12 +104,7 @@
         ],
         "intents": [
           {"code":"zoom_to_feature","params":{"featureId":"known-failure"},"enabled":true,"disabledReason":null},
-          {
-            "code": "move_feature",
-            "params": {"featureId":"known-failure","expectedRev":12},
-            "enabled": true,
-            "disabledReason": null
-          }
+          {"code":"move_feature","params":{"featureId":"known-failure","expectedRev":12},"enabled":true,"disabledReason":null}
         ]
       }
     ],
@@ -131,21 +115,6 @@
   },
   "rail": {
     "attention": [
-      {
-        "code": "needs_decision",
-        "text": "Move a card · Keep the original slot if the destination is occupied.",
-        "intent": {"code":"zoom_to_feature","params":{"featureId":"move"},"enabled":true,"disabledReason":null}
-      },
-      {
-        "code": "needs_decision",
-        "text": "Move a card · Cancel leaves the card unchanged.",
-        "intent": {"code":"zoom_to_feature","params":{"featureId":"move"},"enabled":true,"disabledReason":null}
-      },
-      {
-        "code": "needs_decision",
-        "text": "Restore the board · Confirm this draft.",
-        "intent": {"code":"zoom_to_feature","params":{"featureId":"draft"},"enabled":true,"disabledReason":null}
-      },
       {
         "code": "failed",
         "text": "Move a card · A replay keeps the card in place.",
@@ -164,12 +133,7 @@
       {
         "code": "failed",
         "text": "Remove a board · Remove an archived board.",
-        "intent": {
-          "code": "zoom_to_sample",
-          "params": {"featureId":"known-failure","sampleId":"remove"},
-          "enabled": true,
-          "disabledReason": null
-        }
+        "intent": {"code":"zoom_to_sample","params":{"featureId":"known-failure","sampleId":"remove"},"enabled":true,"disabledReason":null}
       },
       {
         "code": "active",
@@ -209,42 +173,6 @@
           {"code":"ask_agent","params":{"anchor":{"featureId":"move"}},"enabled":true,"disabledReason":null},
           {"code":"run_tests","enabled":true,"disabledReason":null}
         ],
-        "decisions": [
-          {
-            "text": "Keep the original slot if the destination is occupied.",
-            "intents": [
-              {
-                "code": "confirm_intent",
-                "params": {"featureId":"move","expectedRev":12,"itemId":"vacancy"},
-                "enabled": true,
-                "disabledReason": null
-              },
-              {
-                "code": "reject_intent",
-                "params": {"featureId":"move","expectedRev":12,"itemId":"vacancy"},
-                "enabled": true,
-                "disabledReason": null
-              }
-            ]
-          },
-          {
-            "text": "Cancel leaves the card unchanged.",
-            "intents": [
-              {
-                "code": "confirm_intent",
-                "params": {"featureId":"move","expectedRev":12,"itemId":"cancel"},
-                "enabled": true,
-                "disabledReason": null
-              },
-              {
-                "code": "reject_intent",
-                "params": {"featureId":"move","expectedRev":12,"itemId":"cancel"},
-                "enabled": true,
-                "disabledReason": null
-              }
-            ]
-          }
-        ],
         "sinceLastSeen": {
           "commits": [{"sha":"abcdef0123456789abcdef0123456789abcdef01","subject":"Change board replay"}],
           "remainingCommits": 0,
@@ -252,14 +180,15 @@
             {
               "sampleId": "replay",
               "text": "A replay keeps the card in place.",
-              "before": {"code":"passed_unfalsified","text":"passed · not falsified"},
-              "now": {"code":"failed","text":"failed"},
-              "intent": {
-                "code": "zoom_to_sample",
-                "params": {"featureId":"move","sampleId":"replay"},
-                "enabled": true,
-                "disabledReason": null
-              }
+              "before": {
+                "code": "passed_unfalsified",
+                "text": "passed · not falsified"
+              },
+              "now": {
+                "code": "failed",
+                "text": "failed"
+              },
+              "intent": {"code":"zoom_to_sample","params":{"featureId":"move","sampleId":"replay"},"enabled":true,"disabledReason":null}
             }
           ]
         },
@@ -271,8 +200,7 @@
             {
               "id": "vacancy",
               "text": "Keep the original slot if the destination is occupied.",
-              "layer": {"code":"intent","text":null},
-              "proposalLabel": "proposed"
+              "layer": {"code":"intent","text":null}
             }
           ]
         },
@@ -284,7 +212,6 @@
               "id": "replay",
               "text": "A replay keeps the card in place.",
               "layer": {"code":"inference","text":null},
-              "proposalLabel": null,
               "status": {"code":"failed","text":"failed"},
               "reasons": [],
               "summary": "Expected the original slot. Received a different slot after replay. The diagnos…",
@@ -301,7 +228,6 @@
               "id": "cancel",
               "text": "Cancel leaves the card unchanged.",
               "layer": {"code":"intent","text":null},
-              "proposalLabel": "proposed",
               "status": {"code":"passed_unfalsified","text":"passed · not falsified"},
               "reasons": [],
               "summary": null,
@@ -329,7 +255,6 @@
           {"code":"ask_agent","params":{"anchor":{"featureId":"save"}},"enabled":true,"disabledReason":null},
           {"code":"run_tests","enabled":true,"disabledReason":null}
         ],
-        "decisions": [],
         "sinceLastSeen": {
           "commits": [{"sha":"abcdef0123456789abcdef0123456789abcdef01","subject":"Change board replay"}],
           "remainingCommits": 0,
@@ -337,14 +262,15 @@
             {
               "sampleId": "write",
               "text": "The write preserves existing data.",
-              "before": {"code":"passed_unfalsified","text":"passed · not falsified"},
-              "now": {"code":"failed","text":"failed"},
-              "intent": {
-                "code": "zoom_to_sample",
-                "params": {"featureId":"save","sampleId":"write"},
-                "enabled": true,
-                "disabledReason": null
-              }
+              "before": {
+                "code": "passed_unfalsified",
+                "text": "passed · not falsified"
+              },
+              "now": {
+                "code": "failed",
+                "text": "failed"
+              },
+              "intent": {"code":"zoom_to_sample","params":{"featureId":"save","sampleId":"write"},"enabled":true,"disabledReason":null}
             }
           ]
         },
@@ -358,7 +284,6 @@
               "id": "write",
               "text": "The write preserves existing data.",
               "layer": {"code":"inference","text":null},
-              "proposalLabel": null,
               "status": {"code":"failed","text":"failed"},
               "reasons": [],
               "summary": "Expected the original slot. Received a different slot after replay. The diagnos…",
@@ -375,7 +300,6 @@
               "id": "load",
               "text": "The saved board can be loaded.",
               "layer": {"code":"inference","text":null},
-              "proposalLabel": null,
               "status": {"code":"failed","text":"failed"},
               "reasons": [],
               "summary": "Expected the original slot. Received a different slot after replay. The diagnos…",
@@ -401,33 +325,7 @@
           {"code":"zoom_out","enabled":true,"disabledReason":null},
           {"code":"zoom_to_map","enabled":true,"disabledReason":null},
           {"code":"ask_agent","params":{"anchor":{"featureId":"draft"}},"enabled":true,"disabledReason":null},
-          {"code":"run_tests","enabled":true,"disabledReason":null},
-          {
-            "code": "confirm_feature",
-            "params": {"featureId":"draft","expectedRev":12},
-            "enabled": true,
-            "disabledReason": null
-          },
-          {"code":"reject_feature","params":{"featureId":"draft","expectedRev":12},"enabled":true,"disabledReason":null}
-        ],
-        "decisions": [
-          {
-            "text": "Confirm this draft.",
-            "intents": [
-              {
-                "code": "confirm_feature",
-                "params": {"featureId":"draft","expectedRev":12},
-                "enabled": true,
-                "disabledReason": null
-              },
-              {
-                "code": "reject_feature",
-                "params": {"featureId":"draft","expectedRev":12},
-                "enabled": true,
-                "disabledReason": null
-              }
-            ]
-          }
+          {"code":"run_tests","enabled":true,"disabledReason":null}
         ],
         "sinceLastSeen": null,
         "workingNow": [],
@@ -438,8 +336,7 @@
             {
               "id": "restore",
               "text": "Restore the most recent board.",
-              "layer": {"code":"intent","text":null},
-              "proposalLabel": "proposed"
+              "layer": {"code":"intent","text":null}
             }
           ]
         },
@@ -451,9 +348,10 @@
               "id": "unbound",
               "text": "Open the saved file.",
               "layer": {"code":"intent","text":null},
-              "proposalLabel": "proposed",
               "status": {"code":"untested","text":"untested"},
-              "reasons": [{"code":"no_test_bound","text":"No test is bound to this sample."}],
+              "reasons": [
+                {"code":"no_test_bound","text":"No test is bound to this sample."}
+              ],
               "summary": "No test is bound to this sample.",
               "intents": [
                 {
@@ -479,7 +377,6 @@
           {"code":"ask_agent","params":{"anchor":{"featureId":"existing"}},"enabled":true,"disabledReason":null},
           {"code":"run_tests","enabled":true,"disabledReason":null}
         ],
-        "decisions": [],
         "sinceLastSeen": null,
         "workingNow": [],
         "behaviours": {"count":0,"visibleCount":0,"items":[]},
@@ -491,7 +388,6 @@
               "id": "example",
               "text": "Open a board accepts a valid request.",
               "layer": {"code":"inference","text":null},
-              "proposalLabel": null,
               "status": {"code":"passed_unfalsified","text":"passed · not falsified"},
               "reasons": [],
               "summary": null,
@@ -519,7 +415,6 @@
           {"code":"ask_agent","params":{"anchor":{"featureId":"known-failure"}},"enabled":true,"disabledReason":null},
           {"code":"run_tests","enabled":true,"disabledReason":null}
         ],
-        "decisions": [],
         "sinceLastSeen": null,
         "workingNow": [],
         "behaviours": {"count":0,"visibleCount":0,"items":[]},
@@ -531,7 +426,6 @@
               "id": "remove",
               "text": "Remove an archived board.",
               "layer": {"code":"inference","text":null},
-              "proposalLabel": null,
               "status": {"code":"failed","text":"failed"},
               "reasons": [],
               "summary": "The test failed.",

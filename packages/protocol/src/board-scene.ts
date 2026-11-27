@@ -12,15 +12,10 @@ const statusTokenSchema = z.object({
 });
 const layerTokenSchema = z.object({ code: layerSchema, text: z.string().nullable() });
 const reasonTokenSchema = z.object({ code: z.string(), text: z.string() });
-const lifecycleSchema = z.object({
-  code: z.enum(["draft", "confirmed", "retired"]),
-  text: z.string().nullable(),
-});
 const salienceSchema = z.enum(["urgent", "active", "changed", "normal", "quiet"]);
 const sessionSchema = z.object({ sessionId: z.string(), title: z.string() });
 const lastRunSchema = boardViewSchema.shape.lastRun.unwrap().extend({ text: z.string() });
 const commitSchema = z.object({ sha: z.string(), subject: z.string() });
-const coverageSchema = z.object({ count: z.number(), paths: z.array(z.string()).max(5) });
 
 const intentAvailability = z.union([
   z.object({ enabled: z.literal(true), disabledReason: z.null() }),
@@ -29,7 +24,6 @@ const intentAvailability = z.union([
 const featureParams = z.object({ featureId: z.string() });
 const sampleParams = featureParams.extend({ sampleId: z.string() });
 const featureWriteParams = featureParams.extend({ expectedRev: z.number() });
-const itemWriteParams = featureWriteParams.extend({ itemId: z.string() });
 
 export const boardIntentSchema = z.discriminatedUnion("code", [
   z.object({ code: z.enum(["zoom_to_map", "zoom_out", "run_tests", "mark_seen"]) }),
@@ -37,9 +31,6 @@ export const boardIntentSchema = z.discriminatedUnion("code", [
   z.object({ code: z.literal("zoom_to_sample"), params: sampleParams }),
   z.object({ code: z.literal("set_lens"), params: z.object({ lens: z.enum(["all", "attention"]) }) }),
   z.object({ code: z.literal("draft_board"), params: z.object({ profileId: z.string().optional() }) }),
-  z.object({ code: z.literal("confirm_all_drafts"), params: z.object({ expectedRev: z.number() }) }),
-  z.object({ code: z.enum(["confirm_feature", "reject_feature"]), params: featureWriteParams }),
-  z.object({ code: z.enum(["confirm_intent", "reject_intent"]), params: itemWriteParams }),
   z.object({ code: z.literal("move_feature"), params: featureWriteParams.extend({ slot: slotSchema.optional() }) }),
   z.object({ code: z.literal("ask_agent"), params: z.object({ anchor: sampleParams.partial({ sampleId: true }) }) }),
 ]).and(intentAvailability);
@@ -47,13 +38,12 @@ export const boardIntentSchema = z.discriminatedUnion("code", [
 const intentsSchema = z.array(boardIntentSchema);
 const intentLinkSchema = z.object({ text: z.string(), intent: boardIntentSchema });
 const attentionItemSchema = z.discriminatedUnion("code", [
-  intentLinkSchema.extend({ code: z.enum(["needs_decision", "failed"]) }),
+  intentLinkSchema.extend({ code: z.literal("failed") }),
   intentLinkSchema.extend({ code: z.literal("active"), sessions: z.array(sessionSchema) }),
   intentLinkSchema.extend({ code: z.literal("changed_since_seen"), commitCount: z.number() }),
-  coverageSchema.extend({ code: z.literal("coverage_gap"), text: z.string() }),
 ]);
 const signalSchema = z.discriminatedUnion("code", [
-  z.object({ code: z.enum(["needs_decision", "failed_since_seen"]), text: z.string() }),
+  z.object({ code: z.literal("failed_since_seen"), text: z.string() }),
   z.object({ code: z.literal("active"), text: z.string(), sessions: z.array(sessionSchema) }),
   z.object({ code: z.literal("changed_since_seen"), text: z.string(), commitCount: z.number() }),
 ]);
@@ -61,7 +51,7 @@ const sampleCountsSchema = z.object({
   failed: z.number(), stale: z.number(), untested: z.number(), passed_unfalsified: z.number(),
 });
 const itemSchema = z.object({
-  id: z.string(), text: z.string(), layer: layerTokenSchema, proposalLabel: z.literal("proposed").nullable(),
+  id: z.string(), text: z.string(), layer: layerTokenSchema,
 });
 const sampleSceneFields = itemSchema.extend({
   input: z.string().optional(), output: z.string().optional(), status: statusTokenSchema,
@@ -73,7 +63,6 @@ const countAndItems = <T extends z.ZodType>(item: T) => z.object({
 });
 const featureDetailSchema = z.object({
   featureId: z.string(), title: z.string(), status: statusTokenSchema, statusSentence: z.string(), intents: intentsSchema,
-  decisions: z.array(z.object({ text: z.string(), intents: intentsSchema })),
   sinceLastSeen: z.object({
     commits: z.array(commitSchema).max(5), remainingCommits: z.number(),
     sampleStatusChanges: z.array(z.object({
@@ -91,7 +80,7 @@ export const boardSceneSchema = z.object({
   version: z.literal(1),
   hud: z.object({
     counts: z.object({
-      needsDecision: z.number(), failed: z.number(), stale: z.number(), untested: z.number(),
+      failed: z.number(), stale: z.number(), untested: z.number(),
       passed: z.number(), changed: z.number(), active: z.number(),
     }),
     head: z.string(), lastRun: lastRunSchema.nullable(), running: z.boolean(),
@@ -102,7 +91,7 @@ export const boardSceneSchema = z.object({
     freeSlots: z.array(z.object({ slot: slotSchema, rect: rectSchema })),
     regions: z.tuple([]),
     cards: z.array(z.object({
-      featureId: z.string(), rect: rectSchema, lifecycle: lifecycleSchema, salience: salienceSchema,
+      featureId: z.string(), rect: rectSchema, salience: salienceSchema,
       lines: z.tuple([
         z.object({ title: z.string(), status: statusTokenSchema }),
         z.object({ oneLine: z.string().max(80) }),
@@ -182,7 +171,6 @@ function reasons(sample: SampleView) {
 function itemFields(item: Behaviour) {
   return {
     id: item.id, text: item.text, layer: { code: item.layer, text: LAYER_TEXT[item.layer] },
-    proposalLabel: item.layer === "intent" && item.proposed ? "proposed" as const : null,
   };
 }
 
@@ -277,7 +265,7 @@ function collapse<T>(items: T[], limit: number) {
 }
 
 export function compileBoardScene(view: BoardView, opts: BoardSceneOptions = {}): BoardScene {
-  const counts = { needsDecision: 0, failed: 0, stale: 0, untested: 0, passed: 0, changed: 0, active: 0 };
+  const counts = { failed: 0, stale: 0, untested: 0, passed: 0, changed: 0, active: 0 };
   const lastRun = view.lastRun ? lastRunSchema.parse({ ...view.lastRun, text: lastRunText(view.lastRun) }) : null;
   const running = Boolean(view.runningRun);
   const runTests = {
@@ -294,24 +282,11 @@ export function compileBoardScene(view: BoardView, opts: BoardSceneOptions = {})
 
   const cards: BoardScene["map"]["cards"] = [];
   const features: FeatureDetail[] = [];
-  const decisions: AttentionItem[] = [], failures: AttentionItem[] = [], active: AttentionItem[] = [], changed: AttentionItem[] = [];
+  const failures: AttentionItem[] = [], active: AttentionItem[] = [], changed: AttentionItem[] = [];
   for (const feature of view.features) {
-    const { id: featureId, title, status, confirmed } = feature;
+    const { id: featureId, title, status } = feature;
     const zoom = zoomToFeature(featureId);
     const params = { featureId, expectedRev: view.boardRev };
-    const draftIntents: BoardIntent[] = confirmed ? [] : [
-      { code: "confirm_feature", params, ...available },
-      { code: "reject_feature", params, ...available },
-    ];
-    const featureDecisions: FeatureDetail["decisions"] = confirmed ? [...feature.behaviours, ...feature.samples]
-      .filter(item => item.layer === "intent" && item.proposed)
-      .map(({ id: itemId, text }) => ({
-        text,
-        intents: [
-          { code: "confirm_intent", params: { ...params, itemId }, ...available },
-          { code: "reject_intent", params: { ...params, itemId }, ...available },
-        ],
-      })) : [{ text: "Confirm this draft.", intents: draftIntents }];
     const sampleCounts = { failed: 0, stale: 0, untested: 0, passed_unfalsified: 0 };
     let primaryReason: z.infer<typeof reasonTokenSchema> | null = null;
     const samples = feature.samples.map(sample => {
@@ -337,13 +312,6 @@ export function compileBoardScene(view: BoardView, opts: BoardSceneOptions = {})
     const workingText = sessions.length ? `Working now · ${sessions.map(session => session.title).join(", ")}` : "Working now";
     const changedSinceSeen = feature.changedSinceSeen || changedIds.has(featureId);
     const changedText = commits.length ? `+${commits.length} ${commits.length === 1 ? "commit" : "commits"}` : "Changed since you last looked";
-    const needsDecision = featureDecisions.length > 0;
-    if (needsDecision) {
-      counts.needsDecision += featureDecisions.length;
-      for (const decision of featureDecisions) {
-        decisions.push({ code: "needs_decision", text: `${title} · ${decision.text}`, intent: zoom });
-      }
-    }
     if (feature.active) {
       counts.active++;
       active.push({ code: "active", text: `${title} · ${workingText}`, sessions, intent: zoom });
@@ -354,15 +322,14 @@ export function compileBoardScene(view: BoardView, opts: BoardSceneOptions = {})
     }
     counts[status === "passed_unfalsified" ? "passed" : status]++;
 
-    const signal: Signal | null = needsDecision ? { code: "needs_decision", text: "Needs your decision" }
-      : statusChanges.some(({ now }) => now.code === "failed") ? { code: "failed_since_seen", text: "Failed since you last looked" }
-        : feature.active ? { code: "active", text: workingText, sessions }
-          : changedSinceSeen ? { code: "changed_since_seen", text: changedText, commitCount: commits.length } : null;
+    const signal: Signal | null = statusChanges.some(({ now }) => now.code === "failed")
+      ? { code: "failed_since_seen", text: "Failed since you last looked" }
+      : feature.active ? { code: "active", text: workingText, sessions }
+        : changedSinceSeen ? { code: "changed_since_seen", text: changedText, commitCount: commits.length } : null;
 
     cards.push({
       featureId, rect: slotRect(feature.slot),
-      lifecycle: confirmed ? { code: "confirmed", text: null } : { code: "draft", text: "draft" },
-      salience: needsDecision || status === "failed" ? "urgent" : feature.active ? "active" : changedSinceSeen ? "changed" : "normal",
+      salience: status === "failed" ? "urgent" : feature.active ? "active" : changedSinceSeen ? "changed" : "normal",
       lines: [
         { title, status: statusToken(status) },
         { oneLine: oneLine(feature.summary?.trim() || feature.behaviours[0]?.text || "") },
@@ -375,9 +342,8 @@ export function compileBoardScene(view: BoardView, opts: BoardSceneOptions = {})
       featureId, title, status: statusToken(status), statusSentence: statusSentence(feature, sampleCounts),
       intents: [
         { code: "zoom_out", ...available }, { code: "zoom_to_map", ...available },
-        { code: "ask_agent", params: { anchor: { featureId } }, ...available }, runTests, ...draftIntents,
+        { code: "ask_agent", params: { anchor: { featureId } }, ...available }, runTests,
       ],
-      decisions: featureDecisions,
       sinceLastSeen: commits.length || statusChanges.length ? {
         commits: commits.slice(0, 5), remainingCommits: Math.max(0, commits.length - 5), sampleStatusChanges: statusChanges,
       } : null,
@@ -394,14 +360,7 @@ export function compileBoardScene(view: BoardView, opts: BoardSceneOptions = {})
     }
   }
 
-  const attention = [...decisions, ...failures, ...active, ...changed];
-  if (view.coverageGap.count) {
-    const { count, paths } = view.coverageGap;
-    attention.push({
-      code: "coverage_gap", text: `${count} tracked ${count === 1 ? "file" : "files"} outside the board`,
-      count, paths: paths.slice(0, 5),
-    });
-  }
+  const attention = [...failures, ...active, ...changed];
   return {
     version: 1,
     hud: {
@@ -410,8 +369,6 @@ export function compileBoardScene(view: BoardView, opts: BoardSceneOptions = {})
         runTests,
         { code: "mark_seen", ...availability(view.head ? undefined : "There is no project commit to mark.") },
         { code: "draft_board", params: {}, ...available },
-        { code: "confirm_all_drafts", params: { expectedRev: view.boardRev },
-          ...availability(view.features.some(feature => !feature.confirmed) ? undefined : "There are no drafts to confirm.") },
       ],
     },
     map: {

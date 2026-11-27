@@ -102,14 +102,7 @@ export type LayerVisual = {
   railStyle: "none" | "solid" | "dotted" | "dashed" | "strong";
 };
 
-export type LifecycleCode = BoardScene["map"]["cards"][number]["lifecycle"]["code"];
 export type SalienceCode = BoardScene["map"]["cards"][number]["salience"];
-
-export type LifecycleVisual = {
-  code: LifecycleCode;
-  frameStyle: "bracketed" | "standard" | "muted";
-  visibleLabel: string | null;
-};
 
 export type HudCountKey = keyof BoardScene["hud"]["counts"];
 
@@ -123,7 +116,7 @@ export type HudCountItem = {
 
 export type HudActionControl = {
   label: string;
-  tone: "primary" | "confirm" | "subtle";
+  tone: "primary" | "subtle";
   intent: BoardIntent;
 };
 
@@ -210,7 +203,6 @@ export type CardControl = {
 export type CardViewModel = {
   featureId: string;
   title: string;
-  lifecycle: LifecycleVisual;
   rawSalience: SalienceCode;
   effectiveSalience: SalienceCode;
   visibleLines: readonly CardVisibleLine[];
@@ -219,44 +211,22 @@ export type CardViewModel = {
   controls: readonly CardControl[];
 };
 
-export type L0AttentionEntry =
-  | {
-      code: "coverage_gap";
-      text: string;
-      count: number;
-      paths: readonly string[];
-      intent: null;
-    }
-  | {
-      code: "needs_decision" | "failed" | "active" | "changed_since_seen";
-      text: string;
-      intent: BoardIntent;
-      sessions?: readonly { sessionId: string; title: string }[];
-      commitCount?: number;
-    };
-
 export type L0RailViewModel = {
   level: "L0";
-  attention: readonly L0AttentionEntry[];
+  attention: Readonly<BoardScene["rail"]["attention"]>;
   empty: { text: string; lastRunLine: string } | null;
 };
 
 export type L1ActionControl = {
   label: string;
-  tone: "primary" | "confirm" | "danger" | "subtle";
+  tone: "primary" | "subtle";
   intent: BoardIntent;
-};
-
-export type L1DecisionViewModel = {
-  text: string;
-  actions: readonly L1ActionControl[];
 };
 
 export type L1BehaviourViewModel = {
   id: string;
   text: string;
   layer: LayerVisual;
-  proposalLabel: "proposed" | null;
 };
 
 export type L1SampleViewModel = {
@@ -265,7 +235,6 @@ export type L1SampleViewModel = {
   input?: string;
   output?: string;
   layer: LayerVisual;
-  proposalLabel: "proposed" | null;
   status: { token: { code: SceneStatusCode; text: string }; visual: StatusVisual };
   reasons: readonly { code: string; text: string }[];
   summary: string | null;
@@ -293,7 +262,6 @@ export type L1RailViewModel = {
     zoomOutIntent: BoardIntent | null;
     actionControls: readonly L1ActionControl[];
   };
-  decisions: readonly L1DecisionViewModel[];
   sinceLastSeen: {
     commits: readonly { sha: string; subject: string }[];
     remainingCommits: number;
@@ -348,7 +316,6 @@ export type L2RailViewModel = {
   input?: string;
   output?: string;
   layer: LayerVisual;
-  proposalLabel: "proposed" | null;
   boundBy: string | null;
   status: { token: { code: SceneStatusCode; text: string }; visual: StatusVisual };
   reasons: readonly { code: string; text: string }[];
@@ -647,22 +614,6 @@ export function getLayerVisual(layer: { code: Layer; text: string | null }): Lay
   };
 }
 
-export function getLifecycleVisual(lifecycle: {
-  code: LifecycleCode;
-  text: string | null;
-}): LifecycleVisual {
-  return {
-    code: lifecycle.code,
-    frameStyle:
-      lifecycle.code === "draft"
-        ? "bracketed"
-        : lifecycle.code === "retired"
-          ? "muted"
-          : "standard",
-    visibleLabel: lifecycle.text,
-  };
-}
-
 export function resolveCardSalience(salience: SalienceCode, lens: BoardLens): SalienceCode {
   if (lens === "all") return salience;
   return salience === "urgent" || salience === "active" || salience === "changed"
@@ -681,8 +632,6 @@ function formatHudActionLabel(intent: BoardIntent, running: boolean): {
       return { label: "Mark as read", tone: "subtle" };
     case "draft_board":
       return { label: "Draft board", tone: "subtle" };
-    case "confirm_all_drafts":
-      return { label: "Confirm all drafts", tone: "confirm" };
     default:
       return { label: intent.code, tone: "subtle" };
   }
@@ -695,13 +644,6 @@ export function buildHudViewModel(
 ): HudViewModel {
   const rawCounts = scene.hud.counts;
   const counts: HudCountItem[] = [
-    {
-      key: "needsDecision",
-      label: "Decisions",
-      count: rawCounts.needsDecision,
-      emphasized: rawCounts.needsDecision > 0,
-      statusCode: null,
-    },
     {
       key: "failed",
       label: "Failed",
@@ -968,7 +910,6 @@ export function buildCardViewModels(scene: BoardScene, lens: BoardLens): readonl
     return {
       featureId: card.featureId,
       title: line1.title,
-      lifecycle: getLifecycleVisual(card.lifecycle),
       rawSalience: card.salience,
       effectiveSalience: resolveCardSalience(card.salience, lens),
       visibleLines,
@@ -984,42 +925,9 @@ export function buildL0RailViewModel(
   scene: BoardScene,
   timestampOptions?: FormatBoardTimestampOptions,
 ): L0RailViewModel {
-  const attention: L0AttentionEntry[] = scene.rail.attention.map(item => {
-    if (item.code === "coverage_gap") {
-      return {
-        code: "coverage_gap",
-        text: item.text,
-        count: item.count,
-        paths: item.paths,
-        intent: null,
-      };
-    }
-    if (item.code === "active") {
-      return {
-        code: "active",
-        text: item.text,
-        intent: item.intent,
-        sessions: item.sessions,
-      };
-    }
-    if (item.code === "changed_since_seen") {
-      return {
-        code: "changed_since_seen",
-        text: item.text,
-        intent: item.intent,
-        commitCount: item.commitCount,
-      };
-    }
-    return {
-      code: item.code,
-      text: item.text,
-      intent: item.intent,
-    };
-  });
-
   return {
     level: "L0",
-    attention,
+    attention: scene.rail.attention,
     empty: scene.rail.empty
       ? {
           text: scene.rail.empty.text,
@@ -1041,12 +949,6 @@ function formatL1Action(intent: BoardIntent, running: boolean): L1ActionControl 
       return { label: "Ask an agent", tone: "primary", intent };
     case "run_tests":
       return { label: running ? "Running tests…" : "Run tests", tone: "subtle", intent };
-    case "confirm_feature":
-    case "confirm_intent":
-      return { label: "Confirm", tone: "confirm", intent };
-    case "reject_feature":
-    case "reject_intent":
-      return { label: "Reject", tone: "danger", intent };
     default:
       return { label: intent.code, tone: "subtle", intent };
   }
@@ -1064,11 +966,6 @@ export function buildL1RailViewModel(
   const actionControls = feature.intents
     .filter(intent => intent.code !== "zoom_out" && intent.code !== "zoom_to_map")
     .map(intent => formatL1Action(intent, scene.hud.running));
-
-  const decisions: L1DecisionViewModel[] = feature.decisions.map(decision => ({
-    text: decision.text,
-    actions: decision.intents.map(intent => formatL1Action(intent, scene.hud.running)),
-  }));
 
   const sinceLastSeen = feature.sinceLastSeen
     ? {
@@ -1097,7 +994,6 @@ export function buildL1RailViewModel(
       zoomOutIntent,
       actionControls,
     },
-    decisions,
     sinceLastSeen,
     workingNow: feature.workingNow,
     behaviours: {
@@ -1107,7 +1003,6 @@ export function buildL1RailViewModel(
         id: item.id,
         text: item.text,
         layer: getLayerVisual(item.layer),
-        proposalLabel: item.proposalLabel,
       })),
     },
     samples: {
@@ -1119,7 +1014,6 @@ export function buildL1RailViewModel(
         ...(sample.input !== undefined && { input: sample.input }),
         ...(sample.output !== undefined && { output: sample.output }),
         layer: getLayerVisual(sample.layer),
-        proposalLabel: sample.proposalLabel,
         status: { token: sample.status, visual: getStatusVisual(sample.status.code) },
         reasons: sample.reasons,
         summary: sample.summary ?? sample.reasons[0]?.text ?? null,
@@ -1174,7 +1068,6 @@ export function buildL2RailViewModel(
     ...(sample.input !== undefined && { input: sample.input }),
     ...(sample.output !== undefined && { output: sample.output }),
     layer: getLayerVisual(sample.layer),
-    proposalLabel: sample.proposalLabel,
     boundBy: sample.boundBy,
     status: { token: sample.status, visual: getStatusVisual(sample.status.code) },
     reasons: sample.reasons,
@@ -1361,28 +1254,6 @@ export type BoardIntentApi = {
   runBoardTests(projectId: string): Promise<{ status: "started" | "already_running"; runId: string }>;
   markBoardSeen(projectId: string, payload: MarkBoardSeenRequest): Promise<void>;
   draftBoard(projectId: string, profileId: string): Promise<{ sessionId: string }>;
-  confirmBoardFeature(
-    projectId: string,
-    featureId: string,
-    expectedRev: number,
-  ): Promise<BoardIntentMutationResult>;
-  rejectBoardFeature(
-    projectId: string,
-    featureId: string,
-    expectedRev: number,
-  ): Promise<BoardIntentMutationResult>;
-  confirmBoardItem(
-    projectId: string,
-    featureId: string,
-    itemId: string,
-    expectedRev: number,
-  ): Promise<BoardIntentMutationResult>;
-  rejectBoardItem(
-    projectId: string,
-    featureId: string,
-    itemId: string,
-    expectedRev: number,
-  ): Promise<BoardIntentMutationResult>;
   moveBoardFeature(
     projectId: string,
     featureId: string,
@@ -1512,76 +1383,6 @@ export async function dispatchBoardIntent(
       context.openDraftDialog();
       return { ok: true };
 
-    case "confirm_feature":
-      return finishMutation(
-        await context.api.confirmBoardFeature(
-          context.projectId,
-          intent.params.featureId,
-          intent.params.expectedRev,
-        ),
-        context,
-      );
-
-    case "reject_feature":
-      return finishMutation(
-        await context.api.rejectBoardFeature(
-          context.projectId,
-          intent.params.featureId,
-          intent.params.expectedRev,
-        ),
-        context,
-      );
-
-    case "confirm_all_drafts": {
-      const draftIds = context.scene.map.cards
-        .filter(card => card.lifecycle.code === "draft")
-        .map(card => card.featureId);
-      let currentRev = intent.params.expectedRev;
-      for (const featureId of draftIds) {
-        const result = await context.api.confirmBoardFeature(
-          context.projectId,
-          featureId,
-          currentRev,
-        );
-        if (result.status === "ok") {
-          currentRev = result.boardRev ?? currentRev + 1;
-        } else if (result.status === "conflict") {
-          await context.refetchScene();
-          const message = result.message || BOARD_SCENE_CONFLICT_NOTICE;
-          context.onConflict(message);
-          return { ok: false, conflict: true, error: message };
-        } else {
-          await context.refetchScene();
-          context.onError(result.message);
-          return { ok: false, error: result.message };
-        }
-      }
-      await context.refetchScene();
-      return { ok: true };
-    }
-
-    case "confirm_intent":
-      return finishMutation(
-        await context.api.confirmBoardItem(
-          context.projectId,
-          intent.params.featureId,
-          intent.params.itemId,
-          intent.params.expectedRev,
-        ),
-        context,
-      );
-
-    case "reject_intent":
-      return finishMutation(
-        await context.api.rejectBoardItem(
-          context.projectId,
-          intent.params.featureId,
-          intent.params.itemId,
-          intent.params.expectedRev,
-        ),
-        context,
-      );
-
     case "move_feature":
       if (intent.params.slot) {
         return finishMutation(
@@ -1622,15 +1423,10 @@ export function collectAllSceneIntents(
     intents.push(...card.intents);
   }
   for (const item of scene.rail.attention) {
-    if ("intent" in item) {
-      intents.push(item.intent);
-    }
+    intents.push(item.intent);
   }
   for (const feature of scene.rail.features) {
     intents.push(...feature.intents);
-    for (const decision of feature.decisions) {
-      intents.push(...decision.intents);
-    }
     if (feature.sinceLastSeen) {
       for (const change of feature.sinceLastSeen.sampleStatusChanges) {
         intents.push(change.intent);
@@ -1671,18 +1467,13 @@ export function collectRenderedControlIntents(
 
   if (rail?.level === "L0") {
     for (const item of rail.attention) {
-      if (item.intent) intents.push(item.intent);
+      intents.push(item.intent);
     }
   } else if (rail?.level === "L1") {
     if (rail.header.backIntent) intents.push(rail.header.backIntent);
     if (rail.header.zoomOutIntent) intents.push(rail.header.zoomOutIntent);
     for (const action of rail.header.actionControls) {
       intents.push(action.intent);
-    }
-    for (const decision of rail.decisions) {
-      for (const action of decision.actions) {
-        intents.push(action.intent);
-      }
     }
     if (rail.sinceLastSeen) {
       for (const change of rail.sinceLastSeen.sampleStatusChanges) {

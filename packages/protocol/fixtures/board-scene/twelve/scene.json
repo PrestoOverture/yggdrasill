@@ -1,7 +1,7 @@
 {
   "version": 1,
   "hud": {
-    "counts": {"needsDecision":0,"failed":0,"stale":0,"untested":1,"passed":11,"changed":0,"active":0},
+    "counts": {"failed":0,"stale":0,"untested":1,"passed":11,"changed":0,"active":0},
     "head": "abcdef0123456789abcdef0123456789abcdef01",
     "lastRun": {
       "id": "run-1",
@@ -16,13 +16,7 @@
     "intents": [
       {"code":"run_tests","enabled":true,"disabledReason":null},
       {"code":"mark_seen","enabled":true,"disabledReason":null},
-      {"code":"draft_board","params":{},"enabled":true,"disabledReason":null},
-      {
-        "code": "confirm_all_drafts",
-        "params": {"expectedRev":12},
-        "enabled": false,
-        "disabledReason": "There are no drafts to confirm."
-      }
+      {"code":"draft_board","params":{},"enabled":true,"disabledReason":null}
     ]
   },
   "map": {
@@ -38,7 +32,6 @@
       {
         "featureId": "feature-1",
         "rect": {"x":0,"y":0,"w":3,"h":2},
-        "lifecycle": {"code":"confirmed","text":null},
         "salience": "normal",
         "lines": [
           {"title":"Initialize settings","status":{"code":"passed_unfalsified","text":"passed · not falsified"}},
@@ -48,18 +41,12 @@
         ],
         "intents": [
           {"code":"zoom_to_feature","params":{"featureId":"feature-1"},"enabled":true,"disabledReason":null},
-          {
-            "code": "move_feature",
-            "params": {"featureId":"feature-1","expectedRev":12},
-            "enabled": true,
-            "disabledReason": null
-          }
+          {"code":"move_feature","params":{"featureId":"feature-1","expectedRev":12},"enabled":true,"disabledReason":null}
         ]
       },
       {
         "featureId": "feature-2",
         "rect": {"x":3,"y":0,"w":3,"h":2},
-        "lifecycle": {"code":"confirmed","text":null},
         "salience": "normal",
         "lines": [
           {"title":"Store preferences","status":{"code":"passed_unfalsified","text":"passed · not falsified"}},
@@ -69,18 +56,12 @@
         ],
         "intents": [
           {"code":"zoom_to_feature","params":{"featureId":"feature-2"},"enabled":true,"disabledReason":null},
-          {
-            "code": "move_feature",
-            "params": {"featureId":"feature-2","expectedRev":12},
-            "enabled": true,
-            "disabledReason": null
-          }
+          {"code":"move_feature","params":{"featureId":"feature-2","expectedRev":12},"enabled":true,"disabledReason":null}
         ]
       },
       {
         "featureId": "feature-3",
         "rect": {"x":6,"y":0,"w":3,"h":2},
-        "lifecycle": {"code":"confirmed","text":null},
         "salience": "normal",
         "lines": [
           {"title":"Read preferences","status":{"code":"passed_unfalsified","text":"passed · not falsified"}},
@@ -90,18 +71,12 @@
         ],
         "intents": [
           {"code":"zoom_to_feature","params":{"featureId":"feature-3"},"enabled":true,"disabledReason":null},
-          {
-            "code": "move_feature",
-            "params": {"featureId":"feature-3","expectedRev":12},
-            "enabled": true,
-            "disabledReason": null
-          }
+          {"code":"move_feature","params":{"featureId":"feature-3","expectedRev":12},"enabled":true,"disabledReason":null}
         ]
       },
       {
         "featureId": "feature-4",
         "rect": {"x":9,"y":0,"w":3,"h":2},
-        "lifecycle": {"code":"confirmed","text":null},
         "salience": "normal",
         "lines": [
           {"title":"Delete preferences","status":{"code":"passed_unfalsified","text":"passed · not falsified"}},
@@ -111,18 +86,12 @@
         ],
         "intents": [
           {"code":"zoom_to_feature","params":{"featureId":"feature-4"},"enabled":true,"disabledReason":null},
-          {
-            "code": "move_feature",
-            "params": {"featureId":"feature-4","expectedRev":12},
-            "enabled": true,
-            "disabledReason": null
-          }
+          {"code":"move_feature","params":{"featureId":"feature-4","expectedRev":12},"enabled":true,"disabledReason":null}
         ]
       },
       {
         "featureId": "feature-5",
         "rect": {"x":0,"y":2,"w":3,"h":2},
-        "lifecycle": {"code":"confirmed","text":null},
         "salience": "normal",
         "lines": [
           {"title":"List workspaces","status":{"code":"passed_unfalsified","text":"passed · not falsified"}},
@@ -132,18 +101,12 @@
         ],
         "intents": [
           {"code":"zoom_to_feature","params":{"featureId":"feature-5"},"enabled":true,"disabledReason":null},
-          {
-            "code": "move_feature",
-            "params": {"featureId":"feature-5","expectedRev":12},
-            "enabled": true,
-            "disabledReason": null
-          }
+          {"code":"move_feature","params":{"featureId":"feature-5","expectedRev":12},"enabled":true,"disabledReason":null}
         ]
       },
       {
         "featureId": "feature-6",
         "rect": {"x":3,"y":2,"w":3,"h":2},
-        "lifecycle": {"code":"confirmed","text":null},
         "salience": "normal",
         "lines": [
           {"title":"Open a workspace","status":{"code":"passed_unfalsified","text":"passed · not falsified"}},
@@ -153,18 +116,12 @@
         ],
         "intents": [
           {"code":"zoom_to_feature","params":{"featureId":"feature-6"},"enabled":true,"disabledReason":null},
-          {
-            "code": "move_feature",
-            "params": {"featureId":"feature-6","expectedRev":12},
-            "enabled": true,
-            "disabledReason": null
-          }
+          {"code":"move_feature","params":{"featureId":"feature-6","expectedRev":12},"enabled":true,"disabledReason":null}
         ]
       },
       {
         "featureId": "feature-7",
         "rect": {"x":6,"y":2,"w":3,"h":2},
-        "lifecycle": {"code":"confirmed","text":null},
         "salience": "normal",
         "lines": [
           {"title":"Save a workspace","status":{"code":"passed_unfalsified","text":"passed · not falsified"}},
@@ -174,18 +131,12 @@
         ],
         "intents": [
           {"code":"zoom_to_feature","params":{"featureId":"feature-7"},"enabled":true,"disabledReason":null},
-          {
-            "code": "move_feature",
-            "params": {"featureId":"feature-7","expectedRev":12},
-            "enabled": true,
-            "disabledReason": null
-          }
+          {"code":"move_feature","params":{"featureId":"feature-7","expectedRev":12},"enabled":true,"disabledReason":null}
         ]
       },
       {
         "featureId": "feature-8",
         "rect": {"x":9,"y":2,"w":3,"h":2},
-        "lifecycle": {"code":"confirmed","text":null},
         "salience": "normal",
         "lines": [
           {"title":"Archive a workspace","status":{"code":"passed_unfalsified","text":"passed · not falsified"}},
@@ -195,18 +146,12 @@
         ],
         "intents": [
           {"code":"zoom_to_feature","params":{"featureId":"feature-8"},"enabled":true,"disabledReason":null},
-          {
-            "code": "move_feature",
-            "params": {"featureId":"feature-8","expectedRev":12},
-            "enabled": true,
-            "disabledReason": null
-          }
+          {"code":"move_feature","params":{"featureId":"feature-8","expectedRev":12},"enabled":true,"disabledReason":null}
         ]
       },
       {
         "featureId": "feature-9",
         "rect": {"x":0,"y":4,"w":3,"h":2},
-        "lifecycle": {"code":"confirmed","text":null},
         "salience": "normal",
         "lines": [
           {"title":"Read an event","status":{"code":"passed_unfalsified","text":"passed · not falsified"}},
@@ -216,18 +161,12 @@
         ],
         "intents": [
           {"code":"zoom_to_feature","params":{"featureId":"feature-9"},"enabled":true,"disabledReason":null},
-          {
-            "code": "move_feature",
-            "params": {"featureId":"feature-9","expectedRev":12},
-            "enabled": true,
-            "disabledReason": null
-          }
+          {"code":"move_feature","params":{"featureId":"feature-9","expectedRev":12},"enabled":true,"disabledReason":null}
         ]
       },
       {
         "featureId": "feature-10",
         "rect": {"x":3,"y":4,"w":3,"h":2},
-        "lifecycle": {"code":"confirmed","text":null},
         "salience": "normal",
         "lines": [
           {"title":"Record an event","status":{"code":"passed_unfalsified","text":"passed · not falsified"}},
@@ -237,18 +176,12 @@
         ],
         "intents": [
           {"code":"zoom_to_feature","params":{"featureId":"feature-10"},"enabled":true,"disabledReason":null},
-          {
-            "code": "move_feature",
-            "params": {"featureId":"feature-10","expectedRev":12},
-            "enabled": true,
-            "disabledReason": null
-          }
+          {"code":"move_feature","params":{"featureId":"feature-10","expectedRev":12},"enabled":true,"disabledReason":null}
         ]
       },
       {
         "featureId": "feature-11",
         "rect": {"x":6,"y":4,"w":3,"h":2},
-        "lifecycle": {"code":"confirmed","text":null},
         "salience": "normal",
         "lines": [
           {"title":"Filter events","status":{"code":"passed_unfalsified","text":"passed · not falsified"}},
@@ -258,18 +191,12 @@
         ],
         "intents": [
           {"code":"zoom_to_feature","params":{"featureId":"feature-11"},"enabled":true,"disabledReason":null},
-          {
-            "code": "move_feature",
-            "params": {"featureId":"feature-11","expectedRev":12},
-            "enabled": true,
-            "disabledReason": null
-          }
+          {"code":"move_feature","params":{"featureId":"feature-11","expectedRev":12},"enabled":true,"disabledReason":null}
         ]
       },
       {
         "featureId": "feature-12",
         "rect": {"x":9,"y":4,"w":3,"h":2},
-        "lifecycle": {"code":"confirmed","text":null},
         "salience": "normal",
         "lines": [
           {"title":"Export events","status":{"code":"untested","text":"untested"}},
@@ -279,12 +206,7 @@
         ],
         "intents": [
           {"code":"zoom_to_feature","params":{"featureId":"feature-12"},"enabled":true,"disabledReason":null},
-          {
-            "code": "move_feature",
-            "params": {"featureId":"feature-12","expectedRev":12},
-            "enabled": true,
-            "disabledReason": null
-          }
+          {"code":"move_feature","params":{"featureId":"feature-12","expectedRev":12},"enabled":true,"disabledReason":null}
         ]
       }
     ],
@@ -295,10 +217,7 @@
   },
   "rail": {
     "attention": [],
-    "empty": {
-      "text": "Nothing needs you.",
-      "lastRunLine": "Last run did not finish · abcdef0 · 2026-11-26T04:00:00.000Z · 0 results"
-    },
+    "empty": {"text":"Nothing needs you.","lastRunLine":"Last run did not finish · abcdef0 · 2026-11-26T04:00:00.000Z · 0 results"},
     "features": [
       {
         "featureId": "feature-1",
@@ -311,7 +230,6 @@
           {"code":"ask_agent","params":{"anchor":{"featureId":"feature-1"}},"enabled":true,"disabledReason":null},
           {"code":"run_tests","enabled":true,"disabledReason":null}
         ],
-        "decisions": [],
         "sinceLastSeen": null,
         "workingNow": [],
         "behaviours": {
@@ -321,56 +239,47 @@
             {
               "id": "rule-1",
               "text": "Load setting 1 from the configured environment.",
-              "layer": {"code":"intent","text":null},
-              "proposalLabel": null
+              "layer": {"code":"intent","text":null}
             },
             {
               "id": "rule-2",
               "text": "Load setting 2 from the configured environment.",
-              "layer": {"code":"intent","text":null},
-              "proposalLabel": null
+              "layer": {"code":"intent","text":null}
             },
             {
               "id": "rule-3",
               "text": "Load setting 3 from the configured environment.",
-              "layer": {"code":"intent","text":null},
-              "proposalLabel": null
+              "layer": {"code":"intent","text":null}
             },
             {
               "id": "rule-4",
               "text": "Load setting 4 from the configured environment.",
-              "layer": {"code":"intent","text":null},
-              "proposalLabel": null
+              "layer": {"code":"intent","text":null}
             },
             {
               "id": "rule-5",
               "text": "Load setting 5 from the configured environment.",
-              "layer": {"code":"intent","text":null},
-              "proposalLabel": null
+              "layer": {"code":"intent","text":null}
             },
             {
               "id": "rule-6",
               "text": "Load setting 6 from the configured environment.",
-              "layer": {"code":"intent","text":null},
-              "proposalLabel": null
+              "layer": {"code":"intent","text":null}
             },
             {
               "id": "rule-7",
               "text": "Load setting 7 from the configured environment.",
-              "layer": {"code":"intent","text":null},
-              "proposalLabel": null
+              "layer": {"code":"intent","text":null}
             },
             {
               "id": "rule-8",
               "text": "Load setting 8 from the configured environment.",
-              "layer": {"code":"intent","text":null},
-              "proposalLabel": null
+              "layer": {"code":"intent","text":null}
             },
             {
               "id": "rule-9",
               "text": "Load setting 9 from the configured environment.",
-              "layer": {"code":"intent","text":null},
-              "proposalLabel": null
+              "layer": {"code":"intent","text":null}
             }
           ]
         },
@@ -382,7 +291,6 @@
               "id": "sample-1",
               "text": "Use default setting 1 if unset.",
               "layer": {"code":"inference","text":null},
-              "proposalLabel": null,
               "status": {"code":"passed_unfalsified","text":"passed · not falsified"},
               "reasons": [],
               "summary": null,
@@ -399,7 +307,6 @@
               "id": "sample-2",
               "text": "Use default setting 2 if unset.",
               "layer": {"code":"inference","text":null},
-              "proposalLabel": null,
               "status": {"code":"passed_unfalsified","text":"passed · not falsified"},
               "reasons": [],
               "summary": null,
@@ -416,7 +323,6 @@
               "id": "sample-3",
               "text": "Use default setting 3 if unset.",
               "layer": {"code":"inference","text":null},
-              "proposalLabel": null,
               "status": {"code":"passed_unfalsified","text":"passed · not falsified"},
               "reasons": [],
               "summary": null,
@@ -433,7 +339,6 @@
               "id": "sample-4",
               "text": "Use default setting 4 if unset.",
               "layer": {"code":"inference","text":null},
-              "proposalLabel": null,
               "status": {"code":"passed_unfalsified","text":"passed · not falsified"},
               "reasons": [],
               "summary": null,
@@ -450,7 +355,6 @@
               "id": "sample-5",
               "text": "Use default setting 5 if unset.",
               "layer": {"code":"inference","text":null},
-              "proposalLabel": null,
               "status": {"code":"passed_unfalsified","text":"passed · not falsified"},
               "reasons": [],
               "summary": null,
@@ -467,7 +371,6 @@
               "id": "sample-6",
               "text": "Use default setting 6 if unset.",
               "layer": {"code":"inference","text":null},
-              "proposalLabel": null,
               "status": {"code":"passed_unfalsified","text":"passed · not falsified"},
               "reasons": [],
               "summary": null,
@@ -484,7 +387,6 @@
               "id": "sample-7",
               "text": "Use default setting 7 if unset.",
               "layer": {"code":"inference","text":null},
-              "proposalLabel": null,
               "status": {"code":"passed_unfalsified","text":"passed · not falsified"},
               "reasons": [],
               "summary": null,
@@ -501,7 +403,6 @@
               "id": "sample-8",
               "text": "Use default setting 8 if unset.",
               "layer": {"code":"inference","text":null},
-              "proposalLabel": null,
               "status": {"code":"passed_unfalsified","text":"passed · not falsified"},
               "reasons": [],
               "summary": null,
@@ -518,7 +419,6 @@
               "id": "sample-9",
               "text": "Use default setting 9 if unset.",
               "layer": {"code":"inference","text":null},
-              "proposalLabel": null,
               "status": {"code":"passed_unfalsified","text":"passed · not falsified"},
               "reasons": [],
               "summary": null,
@@ -546,7 +446,6 @@
           {"code":"ask_agent","params":{"anchor":{"featureId":"feature-2"}},"enabled":true,"disabledReason":null},
           {"code":"run_tests","enabled":true,"disabledReason":null}
         ],
-        "decisions": [],
         "sinceLastSeen": null,
         "workingNow": [],
         "behaviours": {"count":0,"visibleCount":0,"items":[]},
@@ -558,7 +457,6 @@
               "id": "example",
               "text": "Store preferences accepts a valid request.",
               "layer": {"code":"inference","text":null},
-              "proposalLabel": null,
               "status": {"code":"passed_unfalsified","text":"passed · not falsified"},
               "reasons": [],
               "summary": null,
@@ -586,7 +484,6 @@
           {"code":"ask_agent","params":{"anchor":{"featureId":"feature-3"}},"enabled":true,"disabledReason":null},
           {"code":"run_tests","enabled":true,"disabledReason":null}
         ],
-        "decisions": [],
         "sinceLastSeen": null,
         "workingNow": [],
         "behaviours": {"count":0,"visibleCount":0,"items":[]},
@@ -598,7 +495,6 @@
               "id": "example",
               "text": "Read preferences accepts a valid request.",
               "layer": {"code":"inference","text":null},
-              "proposalLabel": null,
               "status": {"code":"passed_unfalsified","text":"passed · not falsified"},
               "reasons": [],
               "summary": null,
@@ -626,7 +522,6 @@
           {"code":"ask_agent","params":{"anchor":{"featureId":"feature-4"}},"enabled":true,"disabledReason":null},
           {"code":"run_tests","enabled":true,"disabledReason":null}
         ],
-        "decisions": [],
         "sinceLastSeen": null,
         "workingNow": [],
         "behaviours": {"count":0,"visibleCount":0,"items":[]},
@@ -638,7 +533,6 @@
               "id": "example",
               "text": "Delete preferences accepts a valid request.",
               "layer": {"code":"inference","text":null},
-              "proposalLabel": null,
               "status": {"code":"passed_unfalsified","text":"passed · not falsified"},
               "reasons": [],
               "summary": null,
@@ -666,7 +560,6 @@
           {"code":"ask_agent","params":{"anchor":{"featureId":"feature-5"}},"enabled":true,"disabledReason":null},
           {"code":"run_tests","enabled":true,"disabledReason":null}
         ],
-        "decisions": [],
         "sinceLastSeen": null,
         "workingNow": [],
         "behaviours": {"count":0,"visibleCount":0,"items":[]},
@@ -678,7 +571,6 @@
               "id": "example",
               "text": "List workspaces accepts a valid request.",
               "layer": {"code":"inference","text":null},
-              "proposalLabel": null,
               "status": {"code":"passed_unfalsified","text":"passed · not falsified"},
               "reasons": [],
               "summary": null,
@@ -706,7 +598,6 @@
           {"code":"ask_agent","params":{"anchor":{"featureId":"feature-6"}},"enabled":true,"disabledReason":null},
           {"code":"run_tests","enabled":true,"disabledReason":null}
         ],
-        "decisions": [],
         "sinceLastSeen": null,
         "workingNow": [],
         "behaviours": {"count":0,"visibleCount":0,"items":[]},
@@ -718,7 +609,6 @@
               "id": "example",
               "text": "Open a workspace accepts a valid request.",
               "layer": {"code":"inference","text":null},
-              "proposalLabel": null,
               "status": {"code":"passed_unfalsified","text":"passed · not falsified"},
               "reasons": [],
               "summary": null,
@@ -746,7 +636,6 @@
           {"code":"ask_agent","params":{"anchor":{"featureId":"feature-7"}},"enabled":true,"disabledReason":null},
           {"code":"run_tests","enabled":true,"disabledReason":null}
         ],
-        "decisions": [],
         "sinceLastSeen": null,
         "workingNow": [],
         "behaviours": {"count":0,"visibleCount":0,"items":[]},
@@ -758,7 +647,6 @@
               "id": "example",
               "text": "Save a workspace accepts a valid request.",
               "layer": {"code":"inference","text":null},
-              "proposalLabel": null,
               "status": {"code":"passed_unfalsified","text":"passed · not falsified"},
               "reasons": [],
               "summary": null,
@@ -786,7 +674,6 @@
           {"code":"ask_agent","params":{"anchor":{"featureId":"feature-8"}},"enabled":true,"disabledReason":null},
           {"code":"run_tests","enabled":true,"disabledReason":null}
         ],
-        "decisions": [],
         "sinceLastSeen": null,
         "workingNow": [],
         "behaviours": {"count":0,"visibleCount":0,"items":[]},
@@ -798,7 +685,6 @@
               "id": "example",
               "text": "Archive a workspace accepts a valid request.",
               "layer": {"code":"inference","text":null},
-              "proposalLabel": null,
               "status": {"code":"passed_unfalsified","text":"passed · not falsified"},
               "reasons": [],
               "summary": null,
@@ -826,7 +712,6 @@
           {"code":"ask_agent","params":{"anchor":{"featureId":"feature-9"}},"enabled":true,"disabledReason":null},
           {"code":"run_tests","enabled":true,"disabledReason":null}
         ],
-        "decisions": [],
         "sinceLastSeen": null,
         "workingNow": [],
         "behaviours": {"count":0,"visibleCount":0,"items":[]},
@@ -838,7 +723,6 @@
               "id": "example",
               "text": "Read an event accepts a valid request.",
               "layer": {"code":"inference","text":null},
-              "proposalLabel": null,
               "status": {"code":"passed_unfalsified","text":"passed · not falsified"},
               "reasons": [],
               "summary": null,
@@ -866,7 +750,6 @@
           {"code":"ask_agent","params":{"anchor":{"featureId":"feature-10"}},"enabled":true,"disabledReason":null},
           {"code":"run_tests","enabled":true,"disabledReason":null}
         ],
-        "decisions": [],
         "sinceLastSeen": null,
         "workingNow": [],
         "behaviours": {"count":0,"visibleCount":0,"items":[]},
@@ -878,7 +761,6 @@
               "id": "example",
               "text": "Record an event accepts a valid request.",
               "layer": {"code":"inference","text":null},
-              "proposalLabel": null,
               "status": {"code":"passed_unfalsified","text":"passed · not falsified"},
               "reasons": [],
               "summary": null,
@@ -906,7 +788,6 @@
           {"code":"ask_agent","params":{"anchor":{"featureId":"feature-11"}},"enabled":true,"disabledReason":null},
           {"code":"run_tests","enabled":true,"disabledReason":null}
         ],
-        "decisions": [],
         "sinceLastSeen": null,
         "workingNow": [],
         "behaviours": {"count":0,"visibleCount":0,"items":[]},
@@ -918,7 +799,6 @@
               "id": "example",
               "text": "Filter events accepts a valid request.",
               "layer": {"code":"inference","text":null},
-              "proposalLabel": null,
               "status": {"code":"passed_unfalsified","text":"passed · not falsified"},
               "reasons": [],
               "summary": null,
@@ -946,11 +826,14 @@
           {"code":"ask_agent","params":{"anchor":{"featureId":"feature-12"}},"enabled":true,"disabledReason":null},
           {"code":"run_tests","enabled":true,"disabledReason":null}
         ],
-        "decisions": [],
         "sinceLastSeen": null,
         "workingNow": [],
         "behaviours": {"count":0,"visibleCount":0,"items":[]},
-        "samples": {"count":0,"visibleCount":0,"items":[]},
+        "samples": {
+          "count": 0,
+          "visibleCount": 0,
+          "items": []
+        },
         "paths": {"count":0,"visibleCount":0,"items":[]}
       }
     ]

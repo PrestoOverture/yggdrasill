@@ -59,7 +59,7 @@ import type { AgentCatalogEntry } from "./catalog.js";
 const FIXTURE_NAMES = [
   "calm",
   "stale-reasons",
-  "failed-and-decision",
+  "failed",
   "busy",
   "twelve",
 ] as const;
@@ -221,7 +221,6 @@ function makeSampleScene(overrides: Partial<BoardSampleScene> = {}): BoardSample
     id: "replay",
     text: "A replay keeps the card in place.",
     layer: { code: "inference", text: null },
-    proposalLabel: null,
     input: "move card to occupied slot",
     output: "card remains in original slot",
     status: { code: "failed", text: "failed" },
@@ -598,7 +597,7 @@ describe("BoardScene layout conformance (§3 & §8)", () => {
     expect(layoutMemoMatch?.[1]?.trim()).toBe("scene, viewport");
   });
 
-  test("L2 header badges lay out status, proposed badge, and boundBy text without overlap", () => {
+  test("L2 header badges lay out status and boundBy text without overlap", () => {
     const stylesText = readFileSync(resolve(import.meta.dir, "../styles.css"), "utf8");
     const cssRules = parseCssRules(stylesText);
 
@@ -607,10 +606,6 @@ describe("BoardScene layout conformance (§3 & §8)", () => {
     expect(badgesRule?.get("flex-wrap")).toBe("wrap");
     expect(badgesRule?.get("gap")).toBeDefined();
 
-    const badgeRule = cssRules.get(".board-badge");
-    expect(badgeRule?.get("display")).toBe("inline-flex");
-    expect(badgeRule?.get("padding")).toBeDefined();
-
     const boundByRule = cssRules.get(".board-bound-by");
     expect(boundByRule?.get("min-width")).toBe("0");
 
@@ -618,7 +613,6 @@ describe("BoardScene layout conformance (§3 & §8)", () => {
       makeSampleScene({
         status: { code: "stale", text: "stale" },
         layer: { code: "intent", text: null },
-        proposalLabel: "proposed",
         boundBy: "Binding author unknown.",
         reasons: [{ code: "test_changed_since_run", text: "The test changed after it ran." }],
         failureMessage: null,
@@ -626,7 +620,6 @@ describe("BoardScene layout conformance (§3 & §8)", () => {
     );
 
     expect(l2Vm.status.token.text).toBe("stale");
-    expect(l2Vm.proposalLabel).toBe("proposed");
     expect(l2Vm.boundBy).toBe("Binding author unknown.");
   });
 });
@@ -906,8 +899,8 @@ describe("Intent conformance & dispatchBoardIntent (§7 & §8)", () => {
     }
   });
 
-  test("dispatchBoardIntent maps all 15 intent codes, respects disabledReason, and handles 409 conflicts", async () => {
-    const scene = GOLDEN_SCENES.get("failed-and-decision")!;
+  test("dispatchBoardIntent maps all 10 intent codes, respects disabledReason, and handles 409 conflicts", async () => {
+    const scene = GOLDEN_SCENES.get("failed")!;
     const sampleScene = makeSampleScene();
     const calls: string[] = [];
     let navigated: BoardNavState | null = null;
@@ -935,30 +928,14 @@ describe("Intent conformance & dispatchBoardIntent (§7 & §8)", () => {
         calls.push(`draftBoard:${projectId}:${profileId}`);
         return { sessionId: "sess-draft" };
       },
-      async confirmBoardFeature(projectId, featureId, expectedRev) {
-        calls.push(`confirmBoardFeature:${projectId}:${featureId}:${expectedRev}`);
+      async moveBoardFeature(projectId, featureId, slot, expectedRev) {
+        calls.push(`moveBoardFeature:${projectId}:${featureId}:${slot.row},${slot.col}:${expectedRev}`);
         if (nextMutationResult === "conflict") {
           return { status: "conflict", message: BOARD_CONFLICT_NOTICE };
         }
         if (nextMutationResult === "error") {
           return { status: "error", message: "Server error" };
         }
-        return { status: "ok", boardRev: expectedRev + 1 };
-      },
-      async rejectBoardFeature(projectId, featureId, expectedRev) {
-        calls.push(`rejectBoardFeature:${projectId}:${featureId}:${expectedRev}`);
-        return { status: "ok", boardRev: expectedRev + 1 };
-      },
-      async confirmBoardItem(projectId, featureId, itemId, expectedRev) {
-        calls.push(`confirmBoardItem:${projectId}:${featureId}:${itemId}:${expectedRev}`);
-        return { status: "ok", boardRev: expectedRev + 1 };
-      },
-      async rejectBoardItem(projectId, featureId, itemId, expectedRev) {
-        calls.push(`rejectBoardItem:${projectId}:${featureId}:${itemId}:${expectedRev}`);
-        return { status: "ok", boardRev: expectedRev + 1 };
-      },
-      async moveBoardFeature(projectId, featureId, slot, expectedRev) {
-        calls.push(`moveBoardFeature:${projectId}:${featureId}:${slot.row},${slot.col}:${expectedRev}`);
         return { status: "ok", boardRev: expectedRev + 1 };
       },
     };
@@ -1063,52 +1040,6 @@ describe("Intent conformance & dispatchBoardIntent (§7 & §8)", () => {
 
     await dispatchBoardIntent(
       {
-        code: "confirm_feature",
-        params: { featureId: "draft", expectedRev: 12 },
-        enabled: true,
-        disabledReason: null,
-      },
-      context,
-    );
-    await dispatchBoardIntent(
-      {
-        code: "reject_feature",
-        params: { featureId: "draft", expectedRev: 12 },
-        enabled: true,
-        disabledReason: null,
-      },
-      context,
-    );
-    await dispatchBoardIntent(
-      {
-        code: "confirm_all_drafts",
-        params: { expectedRev: 12 },
-        enabled: true,
-        disabledReason: null,
-      },
-      context,
-    );
-    await dispatchBoardIntent(
-      {
-        code: "confirm_intent",
-        params: { featureId: "move", itemId: "vacancy", expectedRev: 12 },
-        enabled: true,
-        disabledReason: null,
-      },
-      context,
-    );
-    await dispatchBoardIntent(
-      {
-        code: "reject_intent",
-        params: { featureId: "move", itemId: "cancel", expectedRev: 12 },
-        enabled: true,
-        disabledReason: null,
-      },
-      context,
-    );
-
-    await dispatchBoardIntent(
-      {
         code: "move_feature",
         params: { featureId: "move", expectedRev: 12 },
         enabled: true,
@@ -1147,22 +1078,17 @@ describe("Intent conformance & dispatchBoardIntent (§7 & §8)", () => {
       "runBoardTests:proj-1",
       `markBoardSeen:proj-1:42:${scene.hud.head}`,
       "draftBoard:proj-1:default:claude",
-      "confirmBoardFeature:proj-1:draft:12",
-      "rejectBoardFeature:proj-1:draft:12",
-      "confirmBoardFeature:proj-1:draft:12",
-      "confirmBoardItem:proj-1:move:vacancy:12",
-      "rejectBoardItem:proj-1:move:cancel:12",
       "moveBoardFeature:proj-1:move:1,2:12",
     ]);
-    expect(refetchCount).toBe(8);
+    expect(refetchCount).toBe(3);
     expect(errorMsg).toBeNull();
 
     // 409 conflict refetches scene and notifies onConflict
     nextMutationResult = "conflict";
     const conflictRes = await dispatchBoardIntent(
       {
-        code: "confirm_feature",
-        params: { featureId: "draft", expectedRev: 12 },
+        code: "move_feature",
+        params: { featureId: "move", slot: { row: 1, col: 2 }, expectedRev: 12 },
         enabled: true,
         disabledReason: null,
       },
@@ -1174,18 +1100,16 @@ describe("Intent conformance & dispatchBoardIntent (§7 & §8)", () => {
       error: BOARD_CONFLICT_NOTICE,
     });
     expect(conflictMsg as string | null).toBe(BOARD_CONFLICT_NOTICE);
-    expect(refetchCount).toBe(9);
+    expect(refetchCount).toBe(4);
   });
 });
 
 describe("HUD, Rail, and Move dialog view-models", () => {
-  test("HUD emphasizes non-zero needsDecision and failed counts and formats lastRun timestamps cleanly", () => {
-    const failedScene = GOLDEN_SCENES.get("failed-and-decision")!;
+  test("HUD emphasizes non-zero failed counts and formats lastRun timestamps cleanly", () => {
+    const failedScene = GOLDEN_SCENES.get("failed")!;
     const failedHud = buildHudViewModel(failedScene, "all", { timeZone: "UTC" });
-    const decisions = failedHud.counts.find(c => c.key === "needsDecision");
     const failed = failedHud.counts.find(c => c.key === "failed");
     const passed = failedHud.counts.find(c => c.key === "passed");
-    expect(decisions?.emphasized).toBe(true);
     expect(failed?.emphasized).toBe(true);
     expect(passed?.emphasized).toBe(false);
     expect(failedHud.lastRun?.isFailure).toBe(true);
@@ -1221,7 +1145,6 @@ describe("HUD, Rail, and Move dialog view-models", () => {
       "active",
       "changed_since_seen",
       "changed_since_seen",
-      "coverage_gap",
     ]);
   });
 
@@ -1237,7 +1160,7 @@ describe("HUD, Rail, and Move dialog view-models", () => {
 
     const l2Found = buildL2RailViewModel(
       makeSampleScene(),
-      GOLDEN_SCENES.get("failed-and-decision")!,
+      GOLDEN_SCENES.get("failed")!,
       { timeZone: "Asia/Shanghai" },
     );
     expect(l2Found.featureTitle).toBe("Move a card");
@@ -1283,7 +1206,7 @@ describe("HUD, Rail, and Move dialog view-models", () => {
 });
 
 describe("navigation state machine L0 -> L1 -> L2, Escape, and scene reconciliation", () => {
-  const scene = GOLDEN_SCENES.get("failed-and-decision")!;
+  const scene = GOLDEN_SCENES.get("failed")!;
 
   test("transitions L0 -> L1 -> L2, steps up on Escape, and reconciles when features or samples disappear", () => {
     let nav = initialBoardNav;
@@ -1326,7 +1249,7 @@ describe("navigation state machine L0 -> L1 -> L2, Escape, and scene reconciliat
 
 describe("still-used helpers: Ask agent, drafting, WS debouncing, formatting", () => {
   test("buildAskAgentPromptFromScene and resolveAskAgentSessionId", () => {
-    const scene = GOLDEN_SCENES.get("failed-and-decision")!;
+    const scene = GOLDEN_SCENES.get("failed")!;
     expect(buildAskAgentPromptFromScene({ featureId: "move" }, scene)).toBe(
       "@Move a card\n1 of 2 samples failed.",
     );

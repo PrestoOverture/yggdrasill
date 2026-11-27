@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import {
-  boardTestRunResponseSchema, boardViewSchema, serverMessageSchema, sessionInfoSchema,
+  boardSceneSchema, boardTestRunResponseSchema, boardViewSchema, serverMessageSchema, sessionInfoSchema,
   type Board, type ServerMessage,
 } from "@ygg/protocol";
 import { gitLine } from "../src/board/git.js";
@@ -18,7 +18,7 @@ const fixture = fileURLToPath(new URL("./fixtures/fake-acp-agent.ts", import.met
 const board: Board = {
   version: 1, rev: 7, testCommand: `printf '%s' '<testsuite name="example"/>' > "$YGG_JUNIT_PATH"`,
   features: ["a", "b"].map((id, col) => ({
-    id, title: id.toUpperCase(), slot: { row: 0, col }, confirmed: false,
+    id, title: id.toUpperCase(), slot: { row: 0, col },
     paths: id === "a" ? [":(glob)src/a/*.ts"] : ["src/b"], behaviours: [], samples: [],
   })),
 };
@@ -105,26 +105,22 @@ async function harness() {
   };
 }
 
-test("human verdicts confirm, swap occupied slots, delete, and return the current view on stale revisions", async () => {
+test("moving a feature swaps occupied slots and returns the current view on stale revisions", async () => {
   const h = await harness();
   try {
-    expect((await h.view()).features[0].confirmed).toBe(false);
-    expect((await h.boardAPI("POST", "/features/a/confirm", { expectedRev: 7 })).status).toBe(200);
-    expect(await h.view()).toMatchObject({ boardRev: 8, features: [{ id: "a", confirmed: true }, { id: "b" }] });
-    const stale = await h.boardAPI("DELETE", "/features/b", { expectedRev: 7 });
+    const moveFeature = (expectedRev: number) =>
+      h.boardAPI("POST", "/features/a/move", { expectedRev, slot: { row: 0, col: 1 } });
+    const stale = await moveFeature(6);
     expect(stale.status).toBe(409);
     expect(boardViewSchema.parse(await stale.json())).toEqual(await h.view());
 
-    const move = await h.boardAPI("POST", "/features/a/move", { expectedRev: 8, slot: { row: 0, col: 1 } });
+    const move = await moveFeature(7);
     expect(move.status).toBe(200);
     const movedView = boardViewSchema.parse(await move.json());
-    expect(movedView).toMatchObject({ boardRev: 9, features: [
+    expect(movedView).toMatchObject({ boardRev: 8, features: [
       { id: "a", slot: { row: 0, col: 1 } }, { id: "b", slot: { row: 0, col: 0 } },
     ] });
     expect(await h.view()).toEqual(movedView);
-
-    expect((await h.boardAPI("DELETE", "/features/b", { expectedRev: 9 })).status).toBe(200);
-    expect(await h.view()).toMatchObject({ boardRev: 10, features: [{ id: "a" }] });
   } finally {
     await h.close();
   }
@@ -207,14 +203,34 @@ test("draft launches a titled session and sends the draft prompt only with MCP s
       const events = h.store.replayEvents(0, sessionId).map(({ event }) => event);
       expect(events.filter(event => event.kind === "user_message")).toEqual([{ kind: "user_message", text: draftBoardPrompt }]);
       expect(await readFile(h.promptFile, "utf8")).toBe(draftBoardPrompt);
-      expect(JSON.parse(await readFile(h.configFile, "utf8"))).toHaveLength(1);
+      const mcp = JSON.parse(await readFile(h.configFile, "utf8"));
+      expect(mcp).toHaveLength(1);
+      if (agent === "fake") {
+        const client = new Client({ name: "board-draft-test", version: "1.0.0" });
+        try {
+          await client.connect(new StreamableHTTPClientTransport(new URL(mcp[0].url)));
+          const written = await client.callTool({
+            name: "upsert_feature",
+            arguments: { featureId: "drafted", title: "Drafted feature", expectedRev: 7 },
+          });
+          expect(written.isError).toBe(false);
+          const overview = await h.boardAPI("GET", "/scene");
+          expect(overview.status).toBe(200);
+          const scene = boardSceneSchema.parse(await overview.json());
+          const card = scene.map.cards.find(card => card.featureId === "drafted");
+          expect(card?.lines[3].signal).toBeNull();
+          expect(scene.rail.attention).toEqual([]);
+        } finally {
+          await client.close();
+        }
+      }
     }
   } finally {
     await h.close();
   }
 });
 
-test("WebSocket publishes board revisions after MCP writes, verdicts, test runs and seen updates", async () => {
+test("WebSocket publishes board revisions after MCP writes, moves, test runs and seen updates", async () => {
   const h = await harness();
   const { socket, messages } = h.subscribe();
   const client = new Client({ name: "board-upkeep-test", version: "1.0.0" });
@@ -227,8 +243,8 @@ test("WebSocket publishes board revisions after MCP writes, verdicts, test runs 
       name: "upsert_feature", arguments: { featureId: "draft", title: "Draft", expectedRev: 7 },
     });
     expect(written.isError).toBe(false);
-    expect((await h.view()).features.at(-1)).toMatchObject({ id: "draft", confirmed: false });
-    expect((await h.boardAPI("POST", "/features/draft/confirm", { expectedRev: 8 })).status).toBe(200);
+    expect((await h.view()).features.at(-1)).toMatchObject({ id: "draft" });
+    expect((await h.boardAPI("POST", "/features/draft/move", { expectedRev: 8, slot: { row: 0, col: 3 } })).status).toBe(200);
     const runResponse = await h.boardAPI("POST", "/test-run");
     expect(runResponse.status).toBe(202);
     const { runId } = boardTestRunResponseSchema.parse(await runResponse.json());
@@ -260,7 +276,6 @@ test("POST /board/test-run returns 202 before a slow command finishes, returns 4
         id: "slow",
         title: "Slow",
         slot: { row: 0, col: 0 },
-        confirmed: true,
         paths: [slowTestFile],
         behaviours: [],
         samples: [{ id: "s1", text: "Slow test passes", layer: "fact", test: { file: slowTestFile, name: "Slow > passes" } }],
@@ -345,7 +360,6 @@ test("board testTimeoutSec is honoured, records timedOut with partial JUnit, kil
         id: "partial",
         title: "Partial",
         slot: { row: 0, col: 0 },
-        confirmed: true,
         paths: [partialTestFile],
         behaviours: [],
         samples: [

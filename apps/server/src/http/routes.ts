@@ -55,30 +55,8 @@ export function createRoutes(
     },
     {
       method: "POST",
-      pattern: new URLPattern({ pathname: "/api/projects/:id/board/features/:featureId/confirm" }),
-      handle: (request, { id, featureId }) => handleBoard(request, store, id, "confirm", { featureId, publishBoard }),
-    },
-    {
-      method: "DELETE",
-      pattern: new URLPattern({ pathname: "/api/projects/:id/board/features/:featureId" }),
-      handle: (request, { id, featureId }) => handleBoard(request, store, id, "delete", { featureId, publishBoard }),
-    },
-    {
-      method: "POST",
       pattern: new URLPattern({ pathname: "/api/projects/:id/board/features/:featureId/move" }),
       handle: (request, { id, featureId }) => handleBoard(request, store, id, "move", { featureId, publishBoard }),
-    },
-    {
-      method: "POST",
-      pattern: new URLPattern({ pathname: "/api/projects/:id/board/features/:featureId/items/:itemId/confirm" }),
-      handle: (request, { id, featureId, itemId }) =>
-        handleBoard(request, store, id, "confirmItem", { featureId, itemId, publishBoard }),
-    },
-    {
-      method: "POST",
-      pattern: new URLPattern({ pathname: "/api/projects/:id/board/features/:featureId/items/:itemId/reject" }),
-      handle: (request, { id, featureId, itemId }) =>
-        handleBoard(request, store, id, "rejectItem", { featureId, itemId, publishBoard }),
     },
     ...(services ? agentRoutes(store, services) : []),
     ...orchestrationRoutes(store),

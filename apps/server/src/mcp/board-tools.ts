@@ -16,9 +16,9 @@ import { nextFeatureSlot, updateBoard } from "../board/write.js";
 const id = z.string().min(1);
 const expectedRev = z.int().nonnegative();
 const target = { featureId: id, expectedRev };
-const draftLayer = layerSchema.extract(["intent", "inference", "hypothesis"]);
-const draftBehaviour = behaviourSchema.omit({ proposed: true }).extend({ id, layer: draftLayer }).strict();
-const draftSample = sampleSchema.omit({ test: true, proposed: true }).extend({ id, layer: draftLayer }).strict();
+const editableLayer = layerSchema.extract(["intent", "inference", "hypothesis"]);
+const editableBehaviour = behaviourSchema.extend({ id, layer: editableLayer }).strict();
+const editableSample = sampleSchema.omit({ test: true }).extend({ id, layer: editableLayer }).strict();
 const testCommand = z.string()
   .min(1, "Test command must not be empty")
   .max(500, "Test command must be at most 500 characters")
@@ -38,9 +38,11 @@ const upsertFeatureFields = {
   featureId: id,
   title: z.string().min(1),
   summary: z.string().optional(),
-  behaviours: z.array(draftBehaviour).optional(),
-  samples: z.array(draftSample).optional(),
+  behaviours: z.array(editableBehaviour).optional(),
+  samples: z.array(editableSample).optional(),
 };
+const removeFeatureFields = { featureId: id };
+const removeItemFields = { ...removeFeatureFields, itemId: id };
 const setMappingFields = { featureId: id, paths: z.array(z.string().min(1)) };
 const bindSampleFields = {
   featureId: id,
@@ -51,13 +53,15 @@ const setTestCommandFields = { testCommand, testCwd, junitPath, testTimeoutSec }
 
 const boardChangeSchema = z.discriminatedUnion("op", [
   z.strictObject({ op: z.literal("upsert_feature"), ...upsertFeatureFields }),
+  z.strictObject({ op: z.literal("remove_feature"), ...removeFeatureFields }),
+  z.strictObject({ op: z.literal("remove_item"), ...removeItemFields }),
   z.strictObject({ op: z.literal("set_mapping"), ...setMappingFields }),
   z.strictObject({ op: z.literal("bind_sample"), ...bindSampleFields }),
   z.strictObject({ op: z.literal("set_test_command"), ...setTestCommandFields }),
 ]);
 
 type BoardChange = z.infer<typeof boardChangeSchema>;
-type BoardChangeError = { index: number; op: BoardChange["op"]; error: string };
+type BoardChangeError = { index: number; op: BoardChange["op"]; error: string; status?: number };
 type BindingResult = { verified: boolean };
 
 class BatchBoardError extends Error {
@@ -71,26 +75,26 @@ function requireFeature(feature: Feature | undefined): Feature {
   return feature;
 }
 
-function requireEditableLayer(layer: Layer | undefined): void {
+function requireEditableLayer(layer: Layer): void {
   if (layer === "fact") throw new BoardError(400, "Fact entries cannot be edited");
   if (layer === "verdict") throw new BoardError(400, "Verdict entries cannot be edited");
 }
 
-function mergeDrafts<T extends Behaviour>(existing: T[], changes: T[]): T[] {
-  const entries = new Map(existing.map(entry => [entry.id, entry]));
+function mergeItems<T extends Behaviour>(existing: T[], changes: T[]): T[] {
+  const entries = [...existing];
   for (const change of changes) {
-    const prior = entries.get(change.id);
-    requireEditableLayer(prior?.layer);
-    if (prior?.layer === "intent" && prior.proposed !== true) {
-      if (change.layer === prior.layer && change.text === prior.text) continue;
-      throw new BoardError(400, "Confirmed intents are owned by the human; propose a new intent item instead");
+    const index = entries.findIndex(entry => entry.id === change.id);
+    if (index === -1) entries.push(change);
+    else {
+      const prior = entries[index];
+      requireEditableLayer(prior.layer);
+      if (entries.some((entry, position) => position > index && entry.id === change.id)) {
+        throw new BoardError(400, "Ambiguous board item ID");
+      }
+      entries[index] = { ...prior, ...change };
     }
-    const updated = { ...prior, ...change };
-    if (updated.layer === "intent") updated.proposed = true;
-    else delete updated.proposed;
-    entries.set(change.id, updated);
   }
-  return [...entries.values()];
+  return entries;
 }
 
 function upsertFeature(
@@ -99,18 +103,36 @@ function upsertFeature(
 ): Feature {
   const index = features.findIndex(feature => feature.id === args.featureId);
   const feature = (index < 0 ? undefined : features[index]) ?? {
-    id: args.featureId, slot: nextFeatureSlot(features), confirmed: false,
+    id: args.featureId, slot: nextFeatureSlot(features),
     paths: [], behaviours: [], samples: [],
   };
   const updated: Feature = {
     ...feature,
     title: args.title,
     ...(args.summary === undefined ? {} : { summary: args.summary }),
-    behaviours: args.behaviours ? mergeDrafts(feature.behaviours, args.behaviours) : feature.behaviours,
-    samples: args.samples ? mergeDrafts(feature.samples, args.samples) : feature.samples,
+    behaviours: args.behaviours ? mergeItems(feature.behaviours, args.behaviours) : feature.behaviours,
+    samples: args.samples ? mergeItems(feature.samples, args.samples) : feature.samples,
   };
   features[index < 0 ? features.length : index] = updated;
   return updated;
+}
+
+function removeItem(features: Feature[], { featureId, itemId }: { featureId: string; itemId: string }): void {
+  const feature = requireFeature(features.find(feature => feature.id === featureId));
+  const matches = [feature.behaviours, feature.samples].flatMap(items =>
+    items.flatMap((item, index) => item.id === itemId ? [{ items, item, index }] : []));
+  if (!matches.length) throw new BoardError(404, "Board item not found");
+  if (matches.length > 1) throw new BoardError(400, "Ambiguous board item ID");
+  const [{ items, item, index }] = matches;
+  requireEditableLayer(item.layer);
+  items.splice(index, 1);
+}
+
+function removeFeature(features: Feature[], { featureId }: { featureId: string }): void {
+  const index = features.findIndex(feature => feature.id === featureId);
+  const feature = requireFeature(index < 0 ? undefined : features[index]);
+  for (const item of [...feature.behaviours, ...feature.samples]) requireEditableLayer(item.layer);
+  features.splice(index, 1);
 }
 
 async function setMapping(
@@ -186,6 +208,12 @@ async function applyBoardChange(projectPath: string, draft: Board, change: Board
     case "upsert_feature":
       upsertFeature(draft.features, change);
       return;
+    case "remove_item":
+      removeItem(draft.features, change);
+      return;
+    case "remove_feature":
+      removeFeature(draft.features, change);
+      return;
     case "set_mapping":
       await setMapping(projectPath, draft.features, change);
       return;
@@ -207,27 +235,26 @@ function toolResult(data: Record<string, unknown>): CallToolResult {
 
 export function registerBoardReadTool(server: McpServer, projectPath: string): void {
   server.registerTool("get_board", {
-    description: "Read the current board revision, feature and sample IDs, and test statuses. Pass featureId to read one feature.",
+    description: "Read the current board revision, feature and sample IDs, test statuses, and board-wide coverage gap. Pass featureId to read one feature.",
     inputSchema: z.strictObject({ featureId: z.string().optional() }),
     annotations: { readOnlyHint: true },
   }, async ({ featureId }) => {
     try {
       const repo = await openRepository(projectPath);
       const board = await loadBoard(repo.root);
-      if (featureId !== undefined) {
-        const feature = requireFeature(board.features.find(feature => feature.id === featureId));
-        board.features = [feature];
-      }
+      if (featureId !== undefined) requireFeature(board.features.find(feature => feature.id === featureId));
       const { runs } = readBoardState(await boardStatePath(repo));
       const view = await createBoardView(repo.root, board, { runs }, new Map());
+      const features = view.features.filter(feature => featureId === undefined || feature.id === featureId);
       return toolResult({
         rev: view.boardRev,
         ...(board.testCommand !== undefined && { testCommand: board.testCommand }),
         ...(board.testCwd !== undefined && { testCwd: board.testCwd }),
-        features: view.features.map(({ id, title, summary, confirmed, paths, behaviours, samples, status }) => ({
-          id, title, ...(summary !== undefined && { summary }), confirmed, paths, behaviours, status,
-          samples: samples.map(({ id, text, layer, proposed, test, status, reasons }) => ({
-            id, text, layer, ...(proposed !== undefined && { proposed }), ...(test !== undefined && { test }), status, reasons,
+        coverageGap: view.coverageGap,
+        features: features.map(({ id, title, summary, paths, behaviours, samples, status }) => ({
+          id, title, ...(summary !== undefined && { summary }), paths, behaviours, status,
+          samples: samples.map(({ id, text, layer, test, status, reasons }) => ({
+            id, text, layer, ...(test !== undefined && { test }), status, reasons,
           })),
         })),
       });
@@ -246,6 +273,7 @@ export function registerBoardTools(
   async function write(
     { featureId, expectedRev: rev }: { featureId: string; expectedRev: number },
     update: (features: Feature[]) => void | Promise<BindingResult | void>,
+    includeErrorStatus = false,
   ) {
     try {
       const result: Partial<BindingResult> = {};
@@ -259,14 +287,26 @@ export function registerBoardTools(
         ...result,
       });
     } catch (error) {
-      return toolResult({ error: error instanceof BoardError ? error.message : "Could not write board" });
+      return error instanceof BoardError
+        ? toolResult({ error: error.message, ...(includeErrorStatus && { status: error.status }) })
+        : toolResult({ error: "Could not write board" });
     }
   }
 
   server.registerTool("upsert_feature", {
-    description: "Create or update a feature draft. Behaviours and samples are merged by ID. Intent items are stored as proposals.",
+    description: "Create or update a feature immediately. Behaviours and samples are merged by ID.",
     inputSchema: z.strictObject({ expectedRev, ...upsertFeatureFields }),
   }, args => write(args, features => { upsertFeature(features, args); }));
+
+  server.registerTool("remove_item", {
+    description: "Remove a behaviour or sample by ID. Fact and verdict items are protected.",
+    inputSchema: z.strictObject({ expectedRev, ...removeItemFields }),
+  }, args => write(args, features => removeItem(features, args), true));
+
+  server.registerTool("remove_feature", {
+    description: "Remove a feature and free its slot. Features containing fact or verdict items are protected.",
+    inputSchema: z.strictObject({ expectedRev, ...removeFeatureFields }),
+  }, args => write(args, features => removeFeature(features, args), true));
 
   server.registerTool("set_mapping", {
     description: "Replace a feature's Git pathspecs with repository-relative paths.",
@@ -308,7 +348,7 @@ export function registerBoardTools(
   });
 
   server.registerTool("apply_board_changes", {
-    description: "Apply multiple board changes (upsert_feature, set_mapping, bind_sample, set_test_command) atomically in one write and revision bump.",
+    description: "Apply multiple board changes (upsert_feature, remove_item, remove_feature, set_mapping, bind_sample, set_test_command) atomically in one write and revision bump.",
     inputSchema: z.strictObject({ expectedRev, changes: z.array(boardChangeSchema).min(1) }),
   }, async args => {
     try {
@@ -321,8 +361,11 @@ export function registerBoardTools(
             const binding = await applyBoardChange(projectPath, draft, change);
             if (binding) verified = (verified ?? true) && binding.verified;
           } catch (error) {
-            if (error instanceof BoardError) errors.push({ index, op: change.op, error: error.message });
-            else throw error;
+            if (!(error instanceof BoardError)) throw error;
+            errors.push({
+              index, op: change.op, error: error.message,
+              ...((change.op === "remove_item" || change.op === "remove_feature") && { status: error.status }),
+            });
           }
         }
         if (errors.length > 0) throw new BatchBoardError(errors);

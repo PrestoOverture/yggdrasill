@@ -542,64 +542,6 @@ export function createApiClient(token: string) {
       return parsed;
     },
 
-    async confirmBoardFeature(
-      projectId: string,
-      featureId: string,
-      expectedRev: number,
-    ): Promise<BoardMutationResult> {
-      return mutateBoard(
-        `/api/projects/${encodeURIComponent(projectId)}/board/features/${encodeURIComponent(featureId)}/confirm`,
-        {
-          method: "POST",
-          body: JSON.stringify({ expectedRev }),
-        },
-      );
-    },
-
-    async rejectBoardFeature(
-      projectId: string,
-      featureId: string,
-      expectedRev: number,
-    ): Promise<BoardMutationResult> {
-      return mutateBoard(
-        `/api/projects/${encodeURIComponent(projectId)}/board/features/${encodeURIComponent(featureId)}`,
-        {
-          method: "DELETE",
-          body: JSON.stringify({ expectedRev }),
-        },
-      );
-    },
-
-    async confirmBoardItem(
-      projectId: string,
-      featureId: string,
-      itemId: string,
-      expectedRev: number,
-    ): Promise<BoardMutationResult> {
-      return mutateBoard(
-        `/api/projects/${encodeURIComponent(projectId)}/board/features/${encodeURIComponent(featureId)}/items/${encodeURIComponent(itemId)}/confirm`,
-        {
-          method: "POST",
-          body: JSON.stringify({ expectedRev }),
-        },
-      );
-    },
-
-    async rejectBoardItem(
-      projectId: string,
-      featureId: string,
-      itemId: string,
-      expectedRev: number,
-    ): Promise<BoardMutationResult> {
-      return mutateBoard(
-        `/api/projects/${encodeURIComponent(projectId)}/board/features/${encodeURIComponent(featureId)}/items/${encodeURIComponent(itemId)}/reject`,
-        {
-          method: "POST",
-          body: JSON.stringify({ expectedRev }),
-        },
-      );
-    },
-
     async moveBoardFeature(
       projectId: string,
       featureId: string,

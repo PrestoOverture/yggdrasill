@@ -1,5 +1,5 @@
 import {
-  boardVerdictRequestSchema, compileBoardScene, draftBoardRequestSchema, markBoardSeenRequestSchema,
+  compileBoardScene, draftBoardRequestSchema, markBoardSeenRequestSchema,
   moveBoardFeatureRequestSchema, type Board, type Feature,
 } from "@ygg/protocol";
 import { readBoardActivity } from "../board/activity.js";
@@ -16,16 +16,13 @@ import type { SessionManager } from "../sessions/manager.js";
 import type { Store } from "../store/index.js";
 import { ApiError, readRequestBody } from "./errors.js";
 
-type Verdict = "confirm" | "delete" | "move";
-type ItemVerdict = "confirmItem" | "rejectItem";
-type BoardAction = "view" | "scene" | "sampleScene" | "run" | "seen" | "draft" | Verdict | ItemVerdict;
+type BoardAction = "view" | "scene" | "sampleScene" | "run" | "seen" | "draft" | "move";
 type PublishBoard = (projectId: string, rev: number) => void;
-type VerdictBody = { expectedRev: number; slot?: Feature["slot"] };
 
 export async function handleBoard(
   request: Request, store: Store, id: string | undefined, action: BoardAction,
-  { sessions, publishBoard, featureId, itemId, sampleId }: {
-    sessions?: SessionManager; publishBoard?: PublishBoard; featureId?: string; itemId?: string; sampleId?: string;
+  { sessions, publishBoard, featureId, sampleId }: {
+    sessions?: SessionManager; publishBoard?: PublishBoard; featureId?: string; sampleId?: string;
   } = {},
 ): Promise<Response> {
   const project = id && store.getProject(id);
@@ -51,23 +48,13 @@ export async function handleBoard(
       return createBoardView(repo.root, board, state, activity, getRunningBoardRun(repo));
     }
 
-    if (action === "confirm" || action === "delete" || action === "move"
-        || action === "confirmItem" || action === "rejectItem") {
-      const input = await request.json().catch(() => undefined);
-      const schema = action === "move" ? moveBoardFeatureRequestSchema : boardVerdictRequestSchema;
-      const change = schema.safeParse(input);
-      if (!change.success || !featureId) throw new ApiError(400, "Invalid board verdict");
+    if (action === "move") {
+      const change = moveBoardFeatureRequestSchema.safeParse(await request.json().catch(() => undefined));
+      if (!change.success || !featureId) throw new ApiError(400, "Invalid feature move");
       const target = decodeURIComponent(featureId);
-      const item = itemId === undefined ? undefined : decodeURIComponent(itemId);
-      const { expectedRev, slot }: VerdictBody = change.data;
+      const { expectedRev, slot } = change.data;
       const { board, conflict } = await updateBoard(repo.root, expectedRev, ({ features }) => {
-        const index = features.findIndex(feature => feature.id === target);
-        if (index < 0) throw new BoardError(404, "Feature not found");
-        if (action === "confirmItem" || action === "rejectItem") {
-          applyItemVerdict(features[index], item, action);
-        } else {
-          applyVerdict(features, index, action, slot);
-        }
+        moveFeature(features, target, slot);
       }, publish);
       return Response.json(await view(board), { status: conflict ? 409 : 200 });
     }
@@ -123,7 +110,7 @@ export async function handleBoard(
   } catch (error) {
     if (error instanceof URIError) {
       if (action === "sampleScene") return Response.json({ error: "Invalid sample or feature ID" }, { status: 400 });
-      return Response.json({ error: itemId === undefined ? "Invalid feature ID" : "Invalid board item or feature ID" }, { status: 400 });
+      return Response.json({ error: "Invalid feature ID" }, { status: 400 });
     }
     if (error instanceof BoardRunConflictError) {
       return Response.json({ runId: error.runId }, { status: 409 });
@@ -136,27 +123,10 @@ export async function handleBoard(
   }
 }
 
-function applyVerdict(features: Feature[], index: number, action: Verdict, slot?: Feature["slot"]): void {
-  const feature = features[index];
-  if (action === "confirm" && !feature.confirmed) {
-    feature.confirmed = true;
-    for (const item of [...feature.behaviours, ...feature.samples]) delete item.proposed;
-  }
-  if (action === "delete") features.splice(index, 1);
-  if (slot) {
-    const occupant = features.find(other => other.slot.row === slot.row && other.slot.col === slot.col);
-    if (occupant) occupant.slot = feature.slot;
-    feature.slot = slot;
-  }
-}
-
-function applyItemVerdict(feature: Feature, itemId: string | undefined, action: ItemVerdict): void {
-  const matches = [feature.behaviours, feature.samples].flatMap(items =>
-    items.flatMap((item, index) =>
-      item.id === itemId && item.layer === "intent" && item.proposed === true ? [{ items, item, index }] : []));
-  if (!matches.length) throw new BoardError(404, "Proposed intent not found");
-  if (matches.length > 1) throw new BoardError(400, "Ambiguous proposed intent ID");
-  const [{ items, item, index }] = matches;
-  if (action === "confirmItem") delete item.proposed;
-  else items.splice(index, 1);
+function moveFeature(features: Feature[], featureId: string, slot: Feature["slot"]): void {
+  const feature = features.find(entry => entry.id === featureId);
+  if (!feature) throw new BoardError(404, "Feature not found");
+  const occupant = features.find(other => other.slot.row === slot.row && other.slot.col === slot.col);
+  if (occupant) occupant.slot = feature.slot;
+  feature.slot = slot;
 }
