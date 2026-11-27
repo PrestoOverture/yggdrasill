@@ -51,7 +51,7 @@ Decided 2026-11-26 after independent proposals from Codex and Gemini: one platfo
 | 6.3 Web board as a scene renderer: fixed map + rail, four-line cards, tokens, intents, conformance tests | Gemini | 6.2 | `apps/web` |
 | 6.4 Redraft this repo's board with an agent; Real Test | Claude | 6.3 | `.yggdrasill/board.json` |
 | 6.5 Renderer fixes from the Real Test (constant header, 2-line titles, first-paint width) | Gemini | 6.4 | `apps/web` |
-| 6.6 (proposed) Decisions grouped per feature, confirm-all per feature, human removal of non-fact items | Codex + Gemini | 6.5 | protocol scene, server, web |
+| 6.6 Trust the agent: remove the approval layer (no proposed/draft/needs_decision, no confirm/reject); agents may remove non-fact items and features; coverage gap → HUD + get_board | Codex | 6.5 | docs, protocol scene, server, web |
 
 **Real Test M4**: on this repo after a fresh draft: L0 cards each show four lines with a one-line purpose; opening L1 and L2 leaves every card rect unchanged; a stale sample names its reason; a proposed intent shows in the rail as a decision and confirming it clears it; L2 shows the test source and run history; the coverage gap count matches unmapped files.
 
