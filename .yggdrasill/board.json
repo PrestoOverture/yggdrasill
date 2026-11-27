@@ -1,6 +1,7 @@
 {
   "version": 1,
   "rev": 7,
+  "language": "zh-CN",
   "testCommand": "bun test --reporter=junit --reporter-outfile=\"$YGG_JUNIT_PATH\"",
   "testTimeoutSec": 900,
   "features": [
