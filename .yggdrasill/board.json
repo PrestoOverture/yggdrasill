@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "rev": 10,
+  "rev": 12,
   "testCommand": "bun test --reporter=junit --reporter-outfile=\"$YGG_JUNIT_PATH\"",
   "testTimeoutSec": 900,
   "coverageIgnore": [

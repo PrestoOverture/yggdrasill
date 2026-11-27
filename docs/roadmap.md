@@ -55,7 +55,7 @@ Decided 2026-11-26 after independent proposals from Codex and Gemini: one platfo
 
 **Real Test M4**: on this repo after a fresh draft: L0 cards each show four lines with a one-line purpose; opening L1 and L2 leaves every card rect unchanged; a stale sample names its reason; a proposed intent shows in the rail as a decision and confirming it clears it; L2 shows the test source and run history; the coverage gap count matches unmapped files.
 
-## M5 — Tree map (In progress, started 2026-11-27)
+## M5 — Tree map (Complete — Real Test PASS 2026-11-27)
 
 The user, after 6.6: cards one by one give no sense of the whole; each must be read to know what it is about. Decision: layout "A" — a tree that grows to the right: trunk (one sentence), branches (short names), leaves (features with short names, status, one signal). Board content in the user's language. Spec: `docs/board-format.md` v2.
 
