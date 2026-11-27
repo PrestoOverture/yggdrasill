@@ -1,33 +1,64 @@
 {
   "version": 1,
-  "rev": 7,
-  "language": "zh-CN",
+  "rev": 10,
   "testCommand": "bun test --reporter=junit --reporter-outfile=\"$YGG_JUNIT_PATH\"",
   "testTimeoutSec": 900,
+  "coverageIgnore": [
+    "docs",
+    "prototypes",
+    "README.md",
+    "CLAUDE.md",
+    "AGENTS.md",
+    "package.json",
+    "bun.lock",
+    "tsconfig.base.json",
+    ".gitignore",
+    ".yggdrasill",
+    "apps/server/package.json",
+    "apps/server/tsconfig.json",
+    "apps/web/package.json",
+    "apps/web/tsconfig.json",
+    "apps/web/vite.config.ts",
+    "packages/protocol/package.json",
+    "packages/protocol/tsconfig.json",
+    "packages/protocol/src/index.ts"
+  ],
+  "trunk": "Yggdrasill 是一个本地 Web 应用：在一个窗口里通过 ACP 运行多个编码智能体，并用一张持久的特性树状地图追踪每个 Git 仓库的变化与测试证据。",
+  "language": "zh-CN",
+  "branches": [
+    {
+      "id": "launch",
+      "name": "启动与配置",
+      "summary": "在本机安全启动，只有我的浏览器能连接，并配置可用的智能体、端点与模型。"
+    },
+    {
+      "id": "chat",
+      "name": "多智能体对话",
+      "summary": "在一个窗口里与多个智能体对话、实时阅读输出、审批操作，断线也不丢事件。"
+    },
+    {
+      "id": "runs",
+      "name": "编排运行",
+      "summary": "用预设启动多智能体运行，并合并或丢弃工作者在工作树里的改动。"
+    },
+    {
+      "id": "board",
+      "name": "项目地图",
+      "summary": "以位置稳定的树状地图浏览项目特性，并让智能体起草和维护它。"
+    },
+    {
+      "id": "evidence",
+      "name": "测试与变化",
+      "summary": "运行测试得到可信的样例状态，并看到上次查看以来发生的变化。"
+    }
+  ],
   "features": [
     {
       "id": "server-auth",
-      "title": "Launch locally; only my browser can drive agents",
-      "summary": "One command serves the web app and API on 127.0.0.1 behind a per-launch token; foreign Origins are refused and only real Git repositories can be added as projects.",
-      "slot": {
-        "row": 0,
-        "col": 0
-      },
+      "title": "本地启动，只有我的浏览器能驱动智能体",
+      "summary": "服务只绑定 127.0.0.1，每次启动生成新令牌，拒绝外来 Origin。",
+      "shortName": "本地安全",
       "paths": [
-        "package.json",
-        "bun.lock",
-        "tsconfig.base.json",
-        ".gitignore",
-        "README.md",
-        "CLAUDE.md",
-        "AGENTS.md",
-        "docs/prd.md",
-        "docs/architecture.md",
-        "docs/tech_stack.md",
-        "docs/roadmap.md",
-        "docs/progress.md",
-        "apps/server/package.json",
-        "apps/server/tsconfig.json",
         "apps/server/src/index.ts",
         "apps/server/src/http/auth.ts",
         "apps/server/src/http/handler.ts",
@@ -35,15 +66,9 @@
         "apps/server/src/http/projects.ts",
         "apps/server/src/http/errors.ts",
         "apps/server/src/http/assets.ts",
-        "apps/web/package.json",
-        "apps/web/tsconfig.json",
-        "apps/web/vite.config.ts",
         "apps/web/index.html",
         "apps/web/src/main.tsx",
         "apps/web/src/views/AddProjectDialog.tsx",
-        "packages/protocol/package.json",
-        "packages/protocol/tsconfig.json",
-        "packages/protocol/src/index.ts",
         "packages/protocol/src/api.ts",
         "packages/protocol/src/projects.ts",
         "apps/server/test/http.test.ts"
@@ -56,29 +81,29 @@
         },
         {
           "id": "token-and-origin",
-          "text": "REST calls without the bearer token, or from a foreign Origin, are rejected before any project or agent is touched.",
+          "text": "没有 Bearer 令牌或来自外部 Origin 的 REST 请求，在触及任何项目或智能体之前就被拒绝。",
           "layer": "intent"
         },
         {
           "id": "ws-token-origin",
-          "text": "The live event stream only opens with the launch token and an allowed Origin.",
+          "text": "实时事件流只有携带启动令牌且 Origin 被允许时才能打开。",
           "layer": "intent"
         },
         {
           "id": "add-project-git-root",
-          "text": "Adding a project accepts only an absolute path to an existing Git root and stores its real path.",
+          "text": "添加项目只接受指向已存在 Git 根目录的绝对路径，并保存其真实路径。",
           "layer": "intent"
         },
         {
           "id": "launch",
-          "text": "Starting Yggdrasill serves the built web app and API from one server bound to 127.0.0.1 and prints a URL carrying a fresh per-launch token.",
+          "text": "启动 Yggdrasill 时由一个绑定 127.0.0.1 的服务同时提供构建好的网页和 API，并打印带有本次启动新令牌的 URL。",
           "layer": "intent"
         }
       ],
       "samples": [
         {
           "id": "rest-auth",
-          "text": "A request with no token or from another site's Origin gets 401/403.",
+          "text": "不带令牌或来自其他站点 Origin 的请求得到 401/403。",
           "layer": "intent",
           "test": {
             "file": "apps/server/test/http.test.ts",
@@ -88,7 +113,7 @@
         },
         {
           "id": "ws-auth",
-          "text": "A WebSocket upgrade without ?token= or with a foreign Origin is refused.",
+          "text": "缺少 ?token= 或 Origin 不被允许的 WebSocket 升级被拒绝。",
           "layer": "intent",
           "test": {
             "file": "apps/server/test/http.test.ts",
@@ -98,7 +123,7 @@
         },
         {
           "id": "project-path",
-          "text": "Adding a relative path, a missing directory, or a non-Git folder is rejected; a symlinked repo is stored by its real path.",
+          "text": "相对路径、不存在的目录或非 Git 文件夹被拒绝；符号链接的仓库按真实路径保存。",
           "layer": "intent",
           "test": {
             "file": "apps/server/test/http.test.ts",
@@ -106,16 +131,15 @@
             "bodyHash": "5a30edb2308d"
           }
         }
-      ]
+      ],
+      "branchId": "launch",
+      "place": 0
     },
     {
       "id": "event-replay",
-      "title": "Reconnect without losing anything",
-      "summary": "After a dropped connection or a server restart the window catches up on every missed event, in order, without duplicates.",
-      "slot": {
-        "row": 0,
-        "col": 1
-      },
+      "title": "断线重连不丢任何事件",
+      "summary": "事件全局编号并持久化，重连后先补齐漏掉的事件再接实时流。",
+      "shortName": "断线重连",
       "paths": [
         "apps/server/src/store",
         "apps/server/src/ws",
@@ -134,24 +158,24 @@
         },
         {
           "id": "ordered-history",
-          "text": "Every agent event gets a global sequence number that keeps increasing across server restarts.",
+          "text": "每个智能体事件都有全局序号，服务重启后继续递增。",
           "layer": "intent"
         },
         {
           "id": "catch-up",
-          "text": "A reconnecting window receives a snapshot, then only the events it missed, then live events.",
+          "text": "重连的窗口先收到快照，再只收到漏掉的事件，然后是实时事件。",
           "layer": "intent"
         },
         {
           "id": "backoff",
-          "text": "The window retries the connection with capped exponential backoff and never shows a replayed event twice.",
+          "text": "窗口以有上限的指数退避重试连接，且重放的事件从不重复显示。",
           "layer": "intent"
         }
       ],
       "samples": [
         {
           "id": "event-sequence",
-          "text": "A reopened store continues the global event sequence.",
+          "text": "重新打开的存储延续全局事件序号。",
           "layer": "intent",
           "test": {
             "file": "apps/server/test/store.test.ts",
@@ -161,7 +185,7 @@
         },
         {
           "id": "ws-replay",
-          "text": "A reconnecting client receives missed events in order before live events.",
+          "text": "重连的客户端先按顺序收到漏掉的事件，再收到实时事件。",
           "layer": "intent",
           "test": {
             "file": "apps/server/test/ws.test.ts",
@@ -171,7 +195,7 @@
         },
         {
           "id": "reconnect-hello",
-          "text": "After reconnect, hello carries the highest seq seen so far.",
+          "text": "重连后 hello 携带目前见过的最大序号。",
           "layer": "intent",
           "test": {
             "file": "apps/web/src/state/reconnect.test.ts",
@@ -181,7 +205,7 @@
         },
         {
           "id": "reconnect-backoff",
-          "text": "Retry delay grows exponentially, stops at the cap, and resets on snapshot.",
+          "text": "重试延迟指数增长，到上限停止，收到快照后重置。",
           "layer": "intent",
           "test": {
             "file": "apps/web/src/state/reconnect.test.ts",
@@ -191,7 +215,7 @@
         },
         {
           "id": "replay-dedupe",
-          "text": "Overlapping replayed events do not duplicate messages in the pane.",
+          "text": "重叠的重放事件不会在面板里产生重复消息。",
           "layer": "intent",
           "test": {
             "file": "apps/web/src/state/workspace.test.ts",
@@ -199,16 +223,15 @@
             "bodyHash": "afbf44f16fa2"
           }
         }
-      ]
+      ],
+      "branchId": "chat",
+      "place": 0
     },
     {
       "id": "web-workspace",
-      "title": "Read agent output as it streams",
-      "summary": "Each pane folds streamed chunks into finished messages, thoughts, tool calls, plans and subagent groups, and explains turns that end early or empty.",
-      "slot": {
-        "row": 0,
-        "col": 2
-      },
+      "title": "实时阅读智能体的流式输出",
+      "summary": "消息、思考、工具调用和计划边流边折叠成最终内容。",
+      "shortName": "流式输出",
       "paths": [
         "apps/server/src/agents/acp/updates.ts",
         "apps/web/src/state/workspace.ts",
@@ -225,29 +248,29 @@
         },
         {
           "id": "live-stream",
-          "text": "Each pane shows the agent's messages, thoughts, tool calls and plan as they stream, folded into final messages.",
+          "text": "每个面板实时显示智能体的消息、思考、工具调用和计划，并折叠成最终消息。",
           "layer": "intent"
         },
         {
           "id": "tool-end-status",
-          "text": "Tool calls still unfinished when a turn ends show as cancelled if the user cancelled, otherwise as interrupted, without changing stored events.",
+          "text": "回合结束时仍未完成的工具调用：用户取消则显示已取消，否则显示已中断，且不修改已存事件。",
           "layer": "intent"
         },
         {
           "id": "subagents",
-          "text": "Native subagents appear as collapsible groups inside their parent pane, and late background output finishes as 'running · background'.",
+          "text": "原生子智能体以可折叠分组显示在父面板内，回合结束后的后台输出显示为“运行中 · 后台”直到结束。",
           "layer": "intent"
         },
         {
           "id": "empty-turn-hint",
-          "text": "A turn that returns nothing shows a login hint with the agent's advertised auth descriptions.",
+          "text": "没有任何输出的回合会显示登录提示，并附上智能体声明的认证说明。",
           "layer": "intent"
         }
       ],
       "samples": [
         {
           "id": "message-chunks",
-          "text": "Chunks with the same message ID become one final message per session.",
+          "text": "同一消息 ID 的分块在每个会话里合成一条最终消息。",
           "layer": "intent",
           "test": {
             "file": "apps/web/src/state/workspace.test.ts",
@@ -257,7 +280,7 @@
         },
         {
           "id": "cancelled-tool-calls",
-          "text": "Pending and in-progress tool calls in a cancelled turn display as cancelled without mutating stored events.",
+          "text": "已取消回合中待处理和进行中的工具调用显示为已取消，且不修改已存事件。",
           "layer": "intent",
           "test": {
             "file": "apps/web/src/state/workspace.test.ts",
@@ -267,7 +290,7 @@
         },
         {
           "id": "thought-chunks",
-          "text": "Thought chunks sharing a message ID fold into one thought.",
+          "text": "同一消息 ID 的思考分块合成一条思考。",
           "layer": "intent",
           "test": {
             "file": "apps/web/src/state/workspace.test.ts",
@@ -277,7 +300,7 @@
         },
         {
           "id": "tool-call-merge",
-          "text": "Tool call updates merge into the existing call without losing earlier fields.",
+          "text": "工具调用更新合并进已有调用，不丢失之前的字段。",
           "layer": "intent",
           "test": {
             "file": "apps/web/src/state/workspace.test.ts",
@@ -287,7 +310,7 @@
         },
         {
           "id": "plan-checklist",
-          "text": "The pane shows the latest plan checklist, and sessions filter by project.",
+          "text": "面板显示最新的计划清单，会话按项目过滤。",
           "layer": "intent",
           "test": {
             "file": "apps/web/src/state/workspace.test.ts",
@@ -297,7 +320,7 @@
         },
         {
           "id": "interrupted-tool-calls",
-          "text": "Unfinished tool calls in a turn that ended with an error display as interrupted.",
+          "text": "以错误结束的回合中未完成的工具调用显示为已中断。",
           "layer": "intent",
           "test": {
             "file": "apps/web/src/state/workspace.test.ts",
@@ -307,7 +330,7 @@
         },
         {
           "id": "subagent-routing",
-          "text": "Subagent activity is routed into the parent stream under its subagent ID.",
+          "text": "子智能体的活动以其子智能体 ID 路由进父事件流。",
           "layer": "intent",
           "test": {
             "file": "apps/server/test/agents.test.ts",
@@ -317,7 +340,7 @@
         },
         {
           "id": "subagent-grouping",
-          "text": "The pane groups subagent items while keeping parent tools with the same ID separate.",
+          "text": "面板按子智能体分组条目，同时让同 ID 的父级工具保持独立。",
           "layer": "intent",
           "test": {
             "file": "apps/web/src/state/workspace.test.ts",
@@ -327,7 +350,7 @@
         },
         {
           "id": "background-finalize",
-          "text": "A message after turn end streams in the background and finalizes after 3 s of quiet.",
+          "text": "回合结束后的消息在后台继续流式显示，安静 3 秒后定稿。",
           "layer": "intent",
           "test": {
             "file": "apps/server/test/agents.test.ts",
@@ -337,7 +360,7 @@
         },
         {
           "id": "no-output-hint",
-          "text": "An empty turn records no_output with redacted auth descriptions.",
+          "text": "空回合记录 no_output 和脱敏后的认证说明。",
           "layer": "intent",
           "test": {
             "file": "apps/server/test/agents.test.ts",
@@ -347,7 +370,7 @@
         },
         {
           "id": "no-output-ui",
-          "text": "The pane shows the no_output login hint with the agent's auth descriptions.",
+          "text": "面板显示 no_output 登录提示和智能体的认证说明。",
           "layer": "intent",
           "test": {
             "file": "apps/web/src/state/workspace.test.ts",
@@ -355,16 +378,15 @@
             "bodyHash": "9376e6ffb352"
           }
         }
-      ]
+      ],
+      "branchId": "chat",
+      "place": 2
     },
     {
       "id": "agent-sessions",
-      "title": "Chat with many agents in one window",
-      "summary": "Start sessions with Claude, Codex and other ACP agents side by side, see each session's live status, cancel turns, and pick up after restarts or failures.",
-      "slot": {
-        "row": 0,
-        "col": 3
-      },
+      "title": "在一个窗口与多个智能体对话",
+      "summary": "每个会话有实时状态，可取消、重启后恢复，失败原因已脱敏。",
+      "shortName": "多会话",
       "paths": [
         "apps/server/src/agents",
         "apps/server/src/sessions",
@@ -384,29 +406,29 @@
       "behaviours": [
         {
           "id": "status-badges",
-          "text": "Each session shows a live status badge (running, awaiting approval, idle, error, quota exhausted, interrupted) with matching actions.",
+          "text": "每个会话显示实时状态徽章（运行中、等待审批、空闲、错误、额度用尽、已中断）及对应操作。",
           "layer": "intent"
         },
         {
           "id": "cancel",
-          "text": "Cancelling a running turn stops it, marks unfinished tool calls cancelled, and returns the session to idle.",
+          "text": "取消正在运行的回合会停止它，把未完成的工具调用标为已取消，并让会话回到空闲。",
           "layer": "intent"
         },
         {
           "id": "resume",
-          "text": "Sessions interrupted by a restart can be resumed, restoring agent context when the agent supports it; prompting an idle session after a restart resumes it automatically with the profile's defaults.",
+          "text": "因重启而中断的会话可以恢复，智能体支持时会还原上下文；重启后向空闲会话发消息会按配置默认值自动恢复。",
           "layer": "intent"
         },
         {
           "id": "failures-redacted",
-          "text": "A session that fails to start or to prompt shows a redacted reason, and quota failures show as Quota exhausted.",
+          "text": "启动或发送失败的会话显示脱敏后的原因，额度失败显示为“额度用尽”。",
           "layer": "intent"
         }
       ],
       "samples": [
         {
           "id": "acp-prompt-order",
-          "text": "An ACP prompt persists ordered normalized events before WebSocket fan-out.",
+          "text": "ACP 提示会先按顺序持久化规范化事件，再通过 WebSocket 推送。",
           "layer": "intent",
           "test": {
             "file": "apps/server/test/agents.test.ts",
@@ -416,7 +438,7 @@
         },
         {
           "id": "cancel-turn",
-          "text": "Cancelling a running prompt emits a cancelled turn_end and returns the session to idle.",
+          "text": "取消运行中的提示会产生已取消的 turn_end，并让会话回到空闲。",
           "layer": "intent",
           "test": {
             "file": "apps/server/test/agents.test.ts",
@@ -426,7 +448,7 @@
         },
         {
           "id": "status-badge",
-          "text": "Status events produce the right badge, detail, and actions for every transition.",
+          "text": "每种状态转换都得到正确的徽章、详情和可用操作。",
           "layer": "intent",
           "test": {
             "file": "apps/web/src/state/workspace.test.ts",
@@ -436,7 +458,7 @@
         },
         {
           "id": "quota-badge",
-          "text": "An error with quota detail shows 'Quota exhausted'.",
+          "text": "带额度详情的错误显示为“额度用尽”。",
           "layer": "intent",
           "test": {
             "file": "apps/web/src/state/workspace.test.ts",
@@ -446,7 +468,7 @@
         },
         {
           "id": "recover-after-restart",
-          "text": "A restarted server marks running sessions interrupted and clears stale approvals.",
+          "text": "服务重启后，运行中的会话被标为已中断，过期的审批被清除。",
           "layer": "intent",
           "test": {
             "file": "apps/server/test/agents.test.ts",
@@ -456,7 +478,7 @@
         },
         {
           "id": "resume-load",
-          "text": "Resume restores ACP history when advertised and says so when it cannot.",
+          "text": "恢复时若智能体声明支持则还原 ACP 历史，无法还原时会明确说明。",
           "layer": "intent",
           "test": {
             "file": "apps/server/test/agents.test.ts",
@@ -466,7 +488,7 @@
         },
         {
           "id": "redacted-failure",
-          "text": "A prompt failure message has secrets redacted before being truncated to 500 characters.",
+          "text": "提示失败消息先脱敏密钥，再截断到 500 字符。",
           "layer": "intent",
           "test": {
             "file": "apps/server/test/agents.test.ts",
@@ -476,7 +498,7 @@
         },
         {
           "id": "e2e-chat",
-          "text": "A web client can chat, approve, cancel, replay and use the board against the real server.",
+          "text": "网页客户端可以对真实服务进行对话、审批、取消、重放并使用看板。",
           "layer": "intent",
           "test": {
             "file": "apps/server/test/e2e.test.ts",
@@ -486,14 +508,19 @@
         },
         {
           "id": "auto-resume-fresh",
-          "text": "An agent that cannot load history starts fresh on the next prompt and says context was not restored.",
+          "text": "重启后向空闲会话发消息会自动启动智能体并运行该回合；无法加载历史的智能体会全新开始并说明上下文未还原。",
           "layer": "intent",
           "input": "agent no-load",
-          "output": "'fresh session', detail 'context not restored'"
+          "output": "'fresh session', detail 'context not restored'",
+          "test": {
+            "file": "apps/server/test/agents.test.ts",
+            "name": "prompting an idle session after restart automatically starts %s and runs the turn",
+            "bodyHash": "f29a48c7964e"
+          }
         },
         {
           "id": "auto-resume-default",
-          "text": "Auto-resume applies the profile's default mode before running the fresh session.",
+          "text": "自动恢复会先应用配置的默认模式，再运行新会话。",
           "layer": "intent",
           "test": {
             "file": "apps/server/test/agents.test.ts",
@@ -503,28 +530,37 @@
         },
         {
           "id": "start-fail-exit",
-          "text": "An agent that exits on start returns a redacted diagnostic and the session is stored as error.",
+          "text": "启动即退出或拒绝建会话的智能体返回脱敏诊断，会话以错误状态保存。",
           "layer": "intent",
           "input": "--fail-on-start",
-          "output": "Agent process exited (1): boom •••• ••••"
+          "output": "Agent process exited (1): boom •••• ••••",
+          "test": {
+            "file": "apps/server/test/agents.test.ts",
+            "name": "start failure %s returns a redacted diagnostic and persists the error status",
+            "bodyHash": "ae76652c4661"
+          }
         },
         {
           "id": "quota-429",
-          "text": "A 429 on the agent's stderr is reported as a quota failure.",
+          "text": "智能体 stderr 中的 429 等额度错误报告为脱敏原因和额度状态详情。",
           "layer": "intent",
           "input": "fail-stderr-429",
-          "output": "status error, detail quota"
+          "output": "status error, detail quota",
+          "test": {
+            "file": "apps/server/test/agents.test.ts",
+            "name": "prompt failure %s surfaces redacted reason and quota status detail",
+            "bodyHash": "d1927e795d9e"
+          }
         }
-      ]
+      ],
+      "branchId": "chat",
+      "place": 1
     },
     {
       "id": "orchestration-runs",
-      "title": "Launch multi-agent runs from presets",
-      "summary": "Start solo, lead–workers or roundtable runs from saved presets, see their topology, follow each participant, and cancel the whole run.",
-      "slot": {
-        "row": 1,
-        "col": 0
-      },
+      "title": "用预设启动多智能体运行",
+      "summary": "单人、主管–工作者、圆桌三种拓扑，可编辑预设并在运行视图中查看结果。",
+      "shortName": "编排预设",
       "paths": [
         "apps/server/src/orchestration/presets.ts",
         "apps/server/src/orchestration/runs.ts",
@@ -544,34 +580,34 @@
       "behaviours": [
         {
           "id": "preset-rules",
-          "text": "Presets enforce their topology in the editor and on the server: solo ≥1 participant; lead–workers exactly one lead and ≥1 worker; roundtable ≥2 participants, one synthesizer, 1–5 whole rounds.",
+          "text": "预设在编辑器和服务端都强制拓扑规则：单人至少 1 名参与者；主管–工作者恰好 1 名主管且至少 1 名工作者；圆桌至少 2 名参与者、1 名综合者、1–5 个整数轮次。",
           "layer": "intent"
         },
         {
           "id": "topology-diagram",
-          "text": "The preset editor draws the topology: a row for solo, lead above workers, a circle with a highlighted synthesizer.",
+          "text": "预设编辑器画出拓扑：单人为一行，主管在工作者上方，圆桌为一圈并高亮综合者。",
           "layer": "intent"
         },
         {
           "id": "lead-delegates",
-          "text": "A lead delegates to workers through built-in tools and sees each worker's final message or failure reason.",
+          "text": "主管通过内置工具把任务委派给工作者，并看到每名工作者的最终消息或失败原因。",
           "layer": "intent"
         },
         {
           "id": "roundtable-rounds",
-          "text": "Roundtable participants see each other's previous answers each round and the synthesizer's reply becomes the result.",
+          "text": "圆桌参与者每轮都能看到其他人上一轮的回答，综合者的回复成为运行结果。",
           "layer": "intent"
         },
         {
           "id": "cancel-run",
-          "text": "Cancelling a run ends every session in it and cleans up its snapshots.",
+          "text": "取消运行会结束其中所有会话并清理快照。",
           "layer": "intent"
         }
       ],
       "samples": [
         {
           "id": "solo-overrides",
-          "text": "Solo prompts each participant, applies profile overrides, and publishes stored run changes.",
+          "text": "单人运行向每名参与者发送提示，应用配置覆盖，并发布每次存储的运行变化。",
           "layer": "intent",
           "test": {
             "file": "apps/server/test/runs.test.ts",
@@ -581,7 +617,7 @@
         },
         {
           "id": "roundtable-synthesis",
-          "text": "Roundtable passes peer answers into round two, synthesizes, and removes read-only snapshots.",
+          "text": "圆桌把对方回答带入第二轮，完成综合，并删除只读快照。",
           "layer": "intent",
           "test": {
             "file": "apps/server/test/runs.test.ts",
@@ -591,7 +627,7 @@
         },
         {
           "id": "lead-running",
-          "text": "The run stays running after the lead finishes until its workers finish.",
+          "text": "主管结束后，运行保持运行中直到工作者全部完成。",
           "layer": "intent",
           "test": {
             "file": "apps/server/test/runs.test.ts",
@@ -601,7 +637,7 @@
         },
         {
           "id": "lead-no-mcp",
-          "text": "A lead agent without MCP support fails the run with a reason.",
+          "text": "不支持 MCP 的主管智能体会让运行失败并给出原因。",
           "layer": "intent",
           "test": {
             "file": "apps/server/test/runs.test.ts",
@@ -611,7 +647,7 @@
         },
         {
           "id": "cancel-lead-run",
-          "text": "Cancelling a run ends the lead and all worker sessions.",
+          "text": "取消运行会结束主管和所有工作者会话。",
           "layer": "intent",
           "test": {
             "file": "apps/server/test/runs.test.ts",
@@ -621,7 +657,7 @@
         },
         {
           "id": "cancel-roundtable",
-          "text": "Cancelling a stored roundtable closes interrupted sessions and discards snapshots.",
+          "text": "取消已存储的圆桌会关闭已中断的会话并丢弃快照。",
           "layer": "intent",
           "test": {
             "file": "apps/server/test/runs.test.ts",
@@ -631,7 +667,7 @@
         },
         {
           "id": "worker-failure",
-          "text": "wait_worker reports a failed worker's reason and marks quota failures.",
+          "text": "wait_worker 报告失败工作者的原因，并标记额度失败。",
           "layer": "intent",
           "test": {
             "file": "apps/server/test/runs.test.ts",
@@ -641,7 +677,7 @@
         },
         {
           "id": "preset-crud",
-          "text": "Presets of every topology round-trip, and built-in presets are seeded.",
+          "text": "每种拓扑的预设都能往返存取，内置预设会被预置。",
           "layer": "intent",
           "test": {
             "file": "apps/server/test/orchestration.test.ts",
@@ -651,7 +687,7 @@
         },
         {
           "id": "run-listing",
-          "text": "Stored runs are listed and run updates are pushed to the window.",
+          "text": "已存储的运行可以列出，运行更新会推送到窗口。",
           "layer": "intent",
           "test": {
             "file": "apps/server/test/orchestration.test.ts",
@@ -661,7 +697,7 @@
         },
         {
           "id": "solo-rules",
-          "text": "Solo requires at least one participant and no other roles.",
+          "text": "单人至少需要 1 名参与者，且不允许其他角色。",
           "layer": "intent",
           "test": {
             "file": "apps/web/src/state/orchestration.test.ts",
@@ -671,7 +707,7 @@
         },
         {
           "id": "lead-rules",
-          "text": "Lead–workers requires one lead, ≥1 worker, and a valid max concurrency.",
+          "text": "主管–工作者需要 1 名主管、至少 1 名工作者，以及有效的最大并发数。",
           "layer": "intent",
           "test": {
             "file": "apps/web/src/state/orchestration.test.ts",
@@ -681,7 +717,7 @@
         },
         {
           "id": "roundtable-rules",
-          "text": "Roundtable requires ≥2 participants, one synthesizer, rounds 1–5.",
+          "text": "圆桌需要至少 2 名参与者、1 名综合者、1–5 轮。",
           "layer": "intent",
           "test": {
             "file": "apps/web/src/state/orchestration.test.ts",
@@ -691,7 +727,7 @@
         },
         {
           "id": "diagram-solo",
-          "text": "Solo diagram: boxes side by side, no edges.",
+          "text": "单人拓扑图：方框并排一行，没有连线。",
           "layer": "intent",
           "test": {
             "file": "apps/web/src/state/orchestration.test.ts",
@@ -701,7 +737,7 @@
         },
         {
           "id": "diagram-lead",
-          "text": "Lead–workers diagram: lead above N workers with edges.",
+          "text": "主管–工作者拓扑图：主管在 N 名工作者上方，并有连线。",
           "layer": "intent",
           "test": {
             "file": "apps/web/src/state/orchestration.test.ts",
@@ -711,7 +747,7 @@
         },
         {
           "id": "diagram-roundtable",
-          "text": "Roundtable diagram: participants on a circle, synthesizer highlighted.",
+          "text": "圆桌拓扑图：参与者排成一圈，综合者高亮。",
           "layer": "intent",
           "test": {
             "file": "apps/web/src/state/orchestration.test.ts",
@@ -721,7 +757,7 @@
         },
         {
           "id": "round-grouping",
-          "text": "Each participant's messages are grouped into rounds by turn.",
+          "text": "每名参与者的消息按回合分组为轮次。",
           "layer": "intent",
           "test": {
             "file": "apps/web/src/state/orchestration.test.ts",
@@ -731,7 +767,7 @@
         },
         {
           "id": "round-separators",
-          "text": "Rounds split cleanly on user_message or turn_end alone.",
+          "text": "仅以 user_message 或仅以 turn_end 分隔时，轮次也能干净拆分。",
           "layer": "intent",
           "test": {
             "file": "apps/web/src/state/orchestration.test.ts",
@@ -741,7 +777,7 @@
         },
         {
           "id": "roundtable-view",
-          "text": "The roundtable view shows participant columns and highlights the synthesis.",
+          "text": "圆桌视图按参与者分列，并高亮综合结果。",
           "layer": "intent",
           "test": {
             "file": "apps/web/src/state/orchestration.test.ts",
@@ -751,7 +787,7 @@
         },
         {
           "id": "lead-view",
-          "text": "The lead–workers view separates lead and workers and finds each worktree.",
+          "text": "主管–工作者视图区分主管与工作者，并找到各自的工作树。",
           "layer": "intent",
           "test": {
             "file": "apps/web/src/state/orchestration.test.ts",
@@ -761,7 +797,7 @@
         },
         {
           "id": "run-overrides",
-          "text": "Run overrides are sent only when the user changed something.",
+          "text": "只有用户改动过时才发送运行覆盖项。",
           "layer": "intent",
           "test": {
             "file": "apps/web/src/state/orchestration.test.ts",
@@ -771,7 +807,7 @@
         },
         {
           "id": "ws-runs",
-          "text": "Run updates upsert by ID and run lists sort newest first per project.",
+          "text": "运行更新按 ID 合并，不产生重复运行。",
           "layer": "intent",
           "test": {
             "file": "apps/web/src/state/workspace.test.ts",
@@ -781,7 +817,7 @@
         },
         {
           "id": "ws-runs-loaded",
-          "text": "runs_loaded replaces the list, filtered by project, newest first.",
+          "text": "runs_loaded 替换列表，按项目过滤并按最新在前排序。",
           "layer": "intent",
           "test": {
             "file": "apps/web/src/state/workspace.test.ts",
@@ -791,26 +827,35 @@
         },
         {
           "id": "lead-delegates-http",
-          "text": "A lead delegates over HTTP or stdio MCP, extra workers queue beyond the concurrency override, and the lead waits for their results.",
-          "layer": "intent"
+          "text": "主管通过 HTTP 或 stdio MCP 委派，超出并发覆盖的工作者排队，主管等待它们的结果。",
+          "layer": "intent",
+          "test": {
+            "file": "apps/server/test/runs.test.ts",
+            "name": "lead delegates over %s MCP, queues beyond the override, and waits for worker results",
+            "bodyHash": "77a4e7bbfe3b"
+          }
         },
         {
           "id": "preset-six-rounds",
-          "text": "Saving a roundtable preset with six rounds is rejected.",
+          "text": "违反拓扑规则的预设（如六轮圆桌、两名主管、没有综合者）创建时被拒绝。",
           "layer": "intent",
-          "input": "rounds: 6",
-          "output": "400"
+          "input": "roundtable with six rounds",
+          "output": "400",
+          "test": {
+            "file": "apps/server/test/orchestration.test.ts",
+            "name": "preset creation rejects %s",
+            "bodyHash": "2e92f1e2cc0b"
+          }
         }
-      ]
+      ],
+      "branchId": "runs",
+      "place": 0
     },
     {
       "id": "approvals-modes",
-      "title": "Approve agent actions and pick permission modes",
-      "summary": "Agent permission requests land in one inbox across sessions; each pane lets the user switch the agent's permission mode.",
-      "slot": {
-        "row": 1,
-        "col": 2
-      },
+      "title": "审批智能体操作并选择权限模式",
+      "summary": "审批收件箱汇总所有待决请求；每个面板可切换智能体的权限模式。",
+      "shortName": "审批与模式",
       "paths": [
         "apps/web/src/views/ApprovalInbox.tsx",
         "apps/web/src/state/viewModels.ts",
@@ -821,24 +866,24 @@
       "behaviours": [
         {
           "id": "inbox",
-          "text": "The approvals inbox lists exactly the unresolved requests across all sessions, including those from background subagents.",
+          "text": "审批收件箱精确列出所有会话（包括后台子智能体）中尚未处理的请求。",
           "layer": "intent"
         },
         {
           "id": "resolve",
-          "text": "Choosing an option sends it to the agent and removes the request from the inbox.",
+          "text": "选择一个选项会把它发给智能体，并从收件箱移除该请求。",
           "layer": "intent"
         },
         {
           "id": "modes",
-          "text": "Each pane shows the agent's current mode and offers its available modes; a profile's default mode applies at session start.",
+          "text": "每个面板显示智能体当前模式并提供可用模式；配置的默认模式在会话启动时生效。",
           "layer": "intent"
         }
       ],
       "samples": [
         {
           "id": "approval-resolve",
-          "text": "Resolving an approval sends the chosen ACP option ID and clears the pending item.",
+          "text": "处理审批会发送所选的 ACP 选项 ID 并清除待决项。",
           "layer": "intent",
           "test": {
             "file": "apps/server/test/agents.test.ts",
@@ -848,7 +893,7 @@
         },
         {
           "id": "child-approval",
-          "text": "A background subagent's permission request waits for a choice made through the parent's approval endpoint.",
+          "text": "后台子智能体的权限请求会等待通过父会话审批接口做出的选择。",
           "layer": "intent",
           "test": {
             "file": "apps/server/test/agents.test.ts",
@@ -858,7 +903,7 @@
         },
         {
           "id": "inbox-derivation",
-          "text": "The inbox shows only unresolved requests and drops resolved or cancelled ones.",
+          "text": "收件箱只显示未处理请求，已处理或已取消的会被移除。",
           "layer": "intent",
           "test": {
             "file": "apps/web/src/state/workspace.test.ts",
@@ -868,7 +913,7 @@
         },
         {
           "id": "mode-at-start",
-          "text": "A profile's default mode is applied at session start; an unavailable mode is reported.",
+          "text": "配置的默认模式在会话启动时应用；不可用的模式会被报告。",
           "layer": "intent",
           "test": {
             "file": "apps/server/test/agents.test.ts",
@@ -878,7 +923,7 @@
         },
         {
           "id": "mode-malformed",
-          "text": "Setting a malformed mode ID returns validation issues.",
+          "text": "设置格式错误的模式 ID 返回校验问题。",
           "layer": "intent",
           "test": {
             "file": "apps/server/test/agents.test.ts",
@@ -888,7 +933,7 @@
         },
         {
           "id": "mode-control",
-          "text": "The mode control shows the current label and the agent's options.",
+          "text": "模式控件显示当前标签和智能体提供的选项。",
           "layer": "intent",
           "test": {
             "file": "apps/web/src/state/viewModels.test.ts",
@@ -898,24 +943,33 @@
         },
         {
           "id": "mode-control-disabled",
-          "text": "The mode control is disabled when the agent offers no modes.",
+          "text": "智能体不提供模式时模式控件被禁用。",
           "layer": "intent",
           "test": {
             "file": "apps/web/src/state/viewModels.test.ts",
             "name": "the permission mode control is disabled when the agent has no modes",
             "bodyHash": "62f89228748d"
           }
+        },
+        {
+          "id": "mode-broadcast",
+          "text": "智能体声明的会话模式在启动、切换、更新和加载时都会持久化并广播。",
+          "layer": "intent",
+          "test": {
+            "file": "apps/server/test/agents.test.ts",
+            "name": "session modes advertised via %s persist and broadcast through start, switch, update, and load",
+            "bodyHash": "bbc2f77c7436"
+          }
         }
-      ]
+      ],
+      "branchId": "chat",
+      "place": 3
     },
     {
       "id": "agent-profiles",
-      "title": "Choose agent × endpoint × model profiles",
-      "summary": "Pick from detected agents, add custom agents, and save profiles with models, env and write-only secrets (e.g. Claude Code on an Anthropic-compatible endpoint).",
-      "slot": {
-        "row": 1,
-        "col": 3
-      },
+      "title": "选择 智能体 × 端点 × 模型 配置",
+      "summary": "检测可用智能体，创建带只写密钥的配置，可接入 Anthropic 兼容端点。",
+      "shortName": "智能体配置",
       "paths": [
         "apps/server/src/profiles",
         "apps/server/src/agents/registry.ts",
@@ -930,29 +984,29 @@
       "behaviours": [
         {
           "id": "detect-agents",
-          "text": "Agents are listed as available or unavailable (with a reason) without being launched; agents.json can override or add agents.",
+          "text": "智能体被列为可用或不可用（附原因），检测时不会启动它们；agents.json 可以覆盖或新增智能体。",
           "layer": "intent"
         },
         {
           "id": "write-only-secrets",
-          "text": "Secret env values are never shown again after saving; editing a profile keeps a stored secret unless the user retypes it.",
+          "text": "密钥类环境变量保存后不再显示；编辑配置时除非重新输入，否则保留已存的密钥。",
           "layer": "intent"
         },
         {
           "id": "template",
-          "text": "The Anthropic-compatible template pre-fills Claude with base URL and token rows, with no hard-coded token.",
+          "text": "“Anthropic 兼容端点”模板为 Claude 预填 base URL 和令牌行，不硬编码任何令牌。",
           "layer": "intent"
         },
         {
           "id": "profile-validation",
-          "text": "Invalid profiles are rejected with field paths but without echoing the submitted values.",
+          "text": "无效配置被拒绝并指出字段路径，但不回显提交的值。",
           "layer": "intent"
         }
       ],
       "samples": [
         {
           "id": "profile-secrets-write-only",
-          "text": "Profile secrets survive masked edits and reach the agent without leaking to clients.",
+          "text": "配置密钥在掩码编辑后仍保留，能传给智能体，但不会泄露给客户端。",
           "layer": "intent",
           "test": {
             "file": "apps/server/test/agents.test.ts",
@@ -962,7 +1016,7 @@
         },
         {
           "id": "agents-json-override",
-          "text": "agents.json replaces a built-in command and a missing executable is reported as unavailable.",
+          "text": "agents.json 替换内置启动命令；找不到可执行文件时报告为不可用。",
           "layer": "intent",
           "test": {
             "file": "apps/server/test/agents.test.ts",
@@ -972,7 +1026,7 @@
         },
         {
           "id": "claude-path",
-          "text": "Claude's launch env points at the claude executable on PATH, or omits it if none.",
+          "text": "Claude 的启动环境指向 PATH 上的 claude 可执行文件，没有则省略。",
           "layer": "intent",
           "test": {
             "file": "apps/server/test/agents.test.ts",
@@ -982,7 +1036,7 @@
         },
         {
           "id": "invalid-profile",
-          "text": "POST /api/profiles names invalid fields without echoing values.",
+          "text": "POST /api/profiles 指出无效字段，但不回显其值。",
           "layer": "intent",
           "test": {
             "file": "apps/server/test/agents.test.ts",
@@ -992,7 +1046,7 @@
         },
         {
           "id": "catalog-normalize",
-          "text": "The agent list handles every GET /api/agents payload shape.",
+          "text": "智能体列表能处理 GET /api/agents 的各种返回形态。",
           "layer": "intent",
           "test": {
             "file": "apps/web/src/state/catalog.test.ts",
@@ -1002,7 +1056,7 @@
         },
         {
           "id": "catalog-disabled",
-          "text": "Profiles of unavailable agents are disabled with a reason.",
+          "text": "不可用智能体的配置被禁用并显示原因。",
           "layer": "intent",
           "test": {
             "file": "apps/web/src/state/catalog.test.ts",
@@ -1012,7 +1066,7 @@
         },
         {
           "id": "draft-default-mode",
-          "text": "A profile draft can set, keep, and clear a default mode.",
+          "text": "配置草稿可以设置、保留和清除默认模式。",
           "layer": "intent",
           "test": {
             "file": "apps/web/src/state/profiles.test.ts",
@@ -1022,7 +1076,7 @@
         },
         {
           "id": "no-mask-echo",
-          "text": "Editing a profile never echoes the masked secret.",
+          "text": "编辑配置时从不回显被掩码的密钥。",
           "layer": "intent",
           "test": {
             "file": "apps/web/src/state/profiles.test.ts",
@@ -1032,7 +1086,7 @@
         },
         {
           "id": "keep-secret",
-          "text": "Saving without retyping a secret leaves the stored secret in place.",
+          "text": "不重新输入密钥就保存时，已存的密钥保持不变。",
           "layer": "intent",
           "test": {
             "file": "apps/web/src/state/profiles.test.ts",
@@ -1042,7 +1096,7 @@
         },
         {
           "id": "retype-secret",
-          "text": "Retyping a secret sends only the typed value, never the mask.",
+          "text": "重新输入密钥时只发送输入的值，从不发送掩码。",
           "layer": "intent",
           "test": {
             "file": "apps/web/src/state/profiles.test.ts",
@@ -1052,7 +1106,7 @@
         },
         {
           "id": "create-no-secret",
-          "text": "Creating a profile never sends a secret the user did not type.",
+          "text": "创建配置时从不发送用户未输入的密钥。",
           "layer": "intent",
           "test": {
             "file": "apps/web/src/state/profiles.test.ts",
@@ -1062,7 +1116,7 @@
         },
         {
           "id": "anthropic-template",
-          "text": "The Anthropic-compatible template pre-fills Claude env rows with no token.",
+          "text": "Anthropic 兼容模板预填 Claude 环境变量行，且不含令牌。",
           "layer": "intent",
           "test": {
             "file": "apps/web/src/state/profiles.test.ts",
@@ -1072,7 +1126,7 @@
         },
         {
           "id": "readonly-defaults",
-          "text": "Drafts are validated and built-in default profiles are read-only.",
+          "text": "草稿会被校验，内置默认配置是只读的。",
           "layer": "intent",
           "test": {
             "file": "apps/web/src/state/profiles.test.ts",
@@ -1080,16 +1134,15 @@
             "bodyHash": "a836059a3d14"
           }
         }
-      ]
+      ],
+      "branchId": "launch",
+      "place": 1
     },
     {
       "id": "worker-worktrees",
-      "title": "Merge or discard a worker's changes",
-      "summary": "Each worker edits in its own Git worktree; the user merges it into the current branch or throws it away, and sees conflicts clearly.",
-      "slot": {
-        "row": 2,
-        "col": 0
-      },
+      "title": "合并或丢弃工作者的改动",
+      "summary": "每名工作者在独立工作树里工作，结果可一键合并或丢弃，冲突时干净中止。",
+      "shortName": "合并工作树",
       "paths": [
         "apps/server/src/orchestration/worktrees.ts",
         "apps/server/test/orchestration.test.ts"
@@ -1097,24 +1150,24 @@
       "behaviours": [
         {
           "id": "isolated",
-          "text": "A worker's worktree starts at project HEAD on its own branch; roundtable snapshots are detached and read-only.",
+          "text": "工作者的工作树从项目 HEAD 开出独立分支；圆桌快照是分离的只读工作树。",
           "layer": "intent"
         },
         {
           "id": "merge",
-          "text": "Merge creates a two-parent merge commit on the current branch; conflicts list the paths and abort cleanly; a dirty main tree is refused.",
+          "text": "合并会在当前分支创建双亲合并提交；冲突时列出路径并干净中止；主工作区有未提交改动时拒绝合并。",
           "layer": "intent"
         },
         {
           "id": "nothing-to-merge",
-          "text": "A worker with no commits shows 'Nothing to merge', never 'Merged'.",
+          "text": "没有提交的工作者显示“无可合并”，从不显示“已合并”。",
           "layer": "intent"
         }
       ],
       "samples": [
         {
           "id": "worktree-merge-discard",
-          "text": "A worktree branches from HEAD, merges with two parents, and discards cleanly.",
+          "text": "工作树从 HEAD 分出，以双亲提交合并，并能干净丢弃。",
           "layer": "intent",
           "test": {
             "file": "apps/server/test/orchestration.test.ts",
@@ -1124,7 +1177,7 @@
         },
         {
           "id": "merge-conflict",
-          "text": "A conflicting merge reports paths and aborts; a dirty main tree is refused.",
+          "text": "冲突合并报告路径并中止；主工作区不干净时拒绝。",
           "layer": "intent",
           "test": {
             "file": "apps/server/test/orchestration.test.ts",
@@ -1134,7 +1187,7 @@
         },
         {
           "id": "merge-nothing",
-          "text": "A clean branch with no worker commits returns nothing_to_merge.",
+          "text": "没有工作者提交的干净分支返回 nothing_to_merge。",
           "layer": "intent",
           "test": {
             "file": "apps/server/test/orchestration.test.ts",
@@ -1144,7 +1197,7 @@
         },
         {
           "id": "fallback-identity",
-          "text": "Worker commits use a fallback identity only when git config has none.",
+          "text": "仅当 git config 没有身份时，工作者提交才使用备用身份。",
           "layer": "intent",
           "test": {
             "file": "apps/server/test/orchestration.test.ts",
@@ -1154,7 +1207,7 @@
         },
         {
           "id": "snapshot-detached",
-          "text": "Snapshot worktrees are detached at HEAD and removed on discard.",
+          "text": "快照工作树分离在 HEAD，丢弃时被删除。",
           "layer": "intent",
           "test": {
             "file": "apps/server/test/orchestration.test.ts",
@@ -1164,7 +1217,7 @@
         },
         {
           "id": "merge-ui-result",
-          "text": "The UI shows merge success, the conflict list, or 'engine unavailable'.",
+          "text": "界面显示合并成功、冲突列表或“引擎不可用”。",
           "layer": "intent",
           "test": {
             "file": "apps/web/src/state/orchestration.test.ts",
@@ -1174,7 +1227,7 @@
         },
         {
           "id": "merge-ui-nothing",
-          "text": "409 nothing_to_merge shows 'Nothing to merge'.",
+          "text": "409 nothing_to_merge 显示为“无可合并”。",
           "layer": "intent",
           "test": {
             "file": "apps/web/src/state/orchestration.test.ts",
@@ -1182,20 +1235,16 @@
             "bodyHash": "9f3ec5e5bc65"
           }
         }
-      ]
+      ],
+      "branchId": "runs",
+      "place": 1
     },
     {
       "id": "board-map",
-      "title": "Browse the project as a stable feature map",
-      "summary": "Toggle Chat ⇄ Board to see features as cards in fixed positions, zoom L0 map → L1 feature → L2 test in a fixed right rail, move cards, and ask an agent about a card.",
-      "slot": {
-        "row": 2,
-        "col": 1
-      },
+      "title": "以位置稳定的树状地图浏览项目",
+      "summary": "树干、分支、叶子位置固定；从地图逐级缩放到分支、特性和单个测试。",
+      "shortName": "树状地图",
       "paths": [
-        "docs/board-format.md",
-        "docs/board-vision.md",
-        "prototypes",
         "packages/protocol/src/board-scene.ts",
         "packages/protocol/fixtures/board-scene",
         "apps/server/src/board/scene-sample.ts",
@@ -1214,89 +1263,94 @@
       "behaviours": [
         {
           "id": "fixed-positions",
-          "text": "Cards keep the same position and size at L0, L1 and L2; only the rail content changes, and cards move only when the user moves them.",
+          "text": "树干、分支和叶子在 L0、分支层、L1、L2 保持同一位置和尺寸；只有侧栏内容变化，叶子只在用户移动时才移动。",
           "layer": "intent"
         },
         {
           "id": "four-line-cards",
-          "text": "Each L0 card shows title and status symbol, a one-line summary, counts, and at most one highest-priority signal.",
+          "text": "每片 L0 叶子最多两行：名称（优先短名）和状态符号，以及至多一个最高优先级信号，从不显示整句摘要。",
           "layer": "intent"
         },
         {
           "id": "zoom",
-          "text": "Clicking a card opens L1 (behaviours, samples, paths), clicking a sample opens L2 (test source, run history, failure), and Escape steps back up.",
+          "text": "点击分支进入分支层，点击叶子打开 L1（行为、样例、路径），点击样例打开 L2（测试源码、运行历史、失败信息）；Esc 逐级返回。",
           "layer": "intent"
         },
         {
           "id": "passed-dashed",
-          "text": "A passing sample is never drawn solid green, and every stale card or sample says why.",
+          "text": "通过的样例从不画成实心绿色，每个过期的特性或样例都说明原因。",
           "layer": "intent"
         },
         {
           "id": "lenses",
-          "text": "Lenses change emphasis only, never positions or counts.",
+          "text": "视角只改变强调程度，从不改变位置或计数。",
           "layer": "intent"
         },
         {
           "id": "ask-agent",
-          "text": "Ask an agent switches to Chat with the feature and sample prefilled.",
+          "text": "“问智能体”切换到对话，并预填该特性和样例。",
           "layer": "intent"
         },
         {
           "id": "remember-mode",
-          "text": "Chat/Board mode and column count are remembered per project.",
+          "text": "对话/看板模式和列数按项目记住。",
           "layer": "intent"
         },
         {
           "id": "steady-header",
-          "text": "The header keeps one height at L0, L1 and L2, card titles wrap to at most two lines, and the map never scrolls sideways.",
+          "text": "页头在 L0、分支层、L1、L2 保持同一高度，名称按内容预算省略，地图从不横向滚动。",
+          "layer": "intent"
+        },
+        {
+          "id": "tree-trunk",
+          "text": "地图顶部是一句话的树干，特性按分支分组，分支侧栏按位置顺序列出其叶子。",
           "layer": "intent"
         }
       ],
       "samples": [
         {
           "id": "slot-rects",
-          "text": "Card rects use grid units, at least four columns wide with a free row below.",
+          "text": "树状矩形使用固定 gu 宽度，并在分支下方保留一行叶子空间。",
           "layer": "intent",
           "test": {
             "file": "packages/protocol/test/board-scene.test.ts",
-            "name": "slot rectangles use gu, with four columns minimum and a free row below the cards",
-            "bodyHash": "a221184bd49d"
+            "name": "tree rectangles use fixed gu width and retain one leaf line below the branches",
+            "bodyHash": "6efca11dd97d"
           }
         },
         {
           "id": "one-line",
-          "text": "The one-line summary prefers the summary, falls back to the first behaviour, and truncates within 80 chars.",
+          "text": "地图名称优先使用短名，标题或分支名超出内容预算时省略。",
           "layer": "intent",
           "test": {
             "file": "packages/protocol/test/board-scene.test.ts",
-            "name": "oneLine prefers summary, falls back to the first behaviour, and uses an ellipsis within 80 characters",
-            "bodyHash": "c768554780eb"
+            "name": "map names prefer short names and ellipsize the title or branch name at the content budget",
+            "bodyHash": "48797f3b36ca"
           }
         },
         {
           "id": "four-lines",
-          "text": "Each card has four lines and only its highest-priority signal.",
+          "text": "每片叶子提供名称和状态，外加至多一个最高优先级信号。",
           "layer": "intent",
           "test": {
             "file": "packages/protocol/test/board-scene.test.ts",
-            "name": "each card supplies four lines and selects only its highest-priority signal",
-            "bodyHash": "e784f01bf013"
+            "name": "each leaf supplies name and status plus at most its highest-priority signal",
+            "bodyHash": "5d52717a4d5b"
           }
         },
         {
           "id": "quiet-cards",
-          "text": "Only unchanged passing cards beside an urgent, active, or changed card become quiet.",
+          "text": "只有未变化且通过的叶子会变安静，且只在紧急、活跃或已变化的叶子旁边。",
           "layer": "intent",
           "test": {
             "file": "packages/protocol/test/board-scene.test.ts",
-            "name": "only unchanged passing cards can be quiet, and only beside an urgent, active, or changed card",
-            "bodyHash": "52637795895e"
+            "name": "only unchanged passing leaves can be quiet, and only beside an urgent, active, or changed leaf",
+            "bodyHash": "823651cf1144"
           }
         },
         {
           "id": "inference-label-protocol",
-          "text": "Inference samples carry no visible layer label.",
+          "text": "推断类样例不带可见的层级标签。",
           "layer": "intent",
           "test": {
             "file": "packages/protocol/test/board-scene.test.ts",
@@ -1306,47 +1360,47 @@
         },
         {
           "id": "layout-stable",
-          "text": "Card rects and scale are identical across L0, L1, L2 and both lenses.",
+          "text": "分支和叶子的矩形与缩放在 L0、分支层、L1、L2 及两种视角下完全一致，地图区与侧栏不重叠。",
           "layer": "intent",
           "test": {
             "file": "apps/web/src/state/board.test.ts",
-            "name": "BoardScene layout conformance (§3 & §8) > layoutBoardScene keeps card rects, scale, and non-overlapping map/rail areas identical across L0, L1, L2 and both lenses",
-            "bodyHash": "c4df4a83cd25"
+            "name": "BoardScene layout conformance (§3 & §8) > layoutBoardScene keeps branch and leaf rects, scale, and non-overlapping map/rail areas identical across L0, branch, L1, L2 and both lenses",
+            "bodyHash": "9295ac1fa303"
           }
         },
         {
           "id": "card-lines",
-          "text": "L0 cards render exactly their lines and omit line 4 without a signal.",
+          "text": "L0 叶子最多两行，从不显示整句摘要，没有信号时省略第二行。",
           "layer": "intent",
           "test": {
             "file": "apps/web/src/state/board.test.ts",
-            "name": "BoardScene L0 card budget conformance (§4.2 & §8) > L0 cards render exact card.lines and omit line 4 when signal is null",
-            "bodyHash": "adfd47d54490"
+            "name": "BoardScene L0 card budget conformance (§4.2 & §8) > L0 leaves render at most two lines, never a sentence summary, and omit line 2 when signal is null",
+            "bodyHash": "bc96a8b30d46"
           }
         },
         {
           "id": "lens-salience",
-          "text": "The attention lens never changes positions or raw counts.",
+          "text": "注意力视角只改变叶子和分支的显著程度，从不改变位置或原始计数。",
           "layer": "intent",
           "test": {
             "file": "apps/web/src/state/board.test.ts",
-            "name": "BoardScene L0 card budget conformance (§4.2 & §8) > attention lens changes card salience presentation only, never positions or raw counts",
-            "bodyHash": "b54d7ec1b3da"
+            "name": "BoardScene L0 card budget conformance (§4.2 & §8) > attention lens changes card and branch salience presentation only, never positions or raw counts",
+            "bodyHash": "ffb79a514596"
           }
         },
         {
           "id": "status-symbol",
-          "text": "L0 shows a status symbol with an accessible label; L1/L2 show full labels.",
+          "text": "L0 显示带无障碍标签的状态符号；L1/L2 显示完整标签。",
           "layer": "intent",
           "test": {
             "file": "apps/web/src/state/board.test.ts",
             "name": "BoardScene L0 card budget conformance (§4.2 & §8) > L0 card line 1 renders title + symbol-only status while exposing accessible status label, and L1/L2 keep full labels",
-            "bodyHash": "096463f0058e"
+            "bodyHash": "69119a7099db"
           }
         },
         {
           "id": "never-solid",
-          "text": "Status codes map to visuals and passed_unfalsified is never solid.",
+          "text": "状态码映射到对应视觉，passed_unfalsified 从不是实心。",
           "layer": "intent",
           "test": {
             "file": "apps/web/src/state/board.test.ts",
@@ -1356,7 +1410,7 @@
         },
         {
           "id": "no-inference-label",
-          "text": "Inference items show no layer label in L1 and L2.",
+          "text": "推断条目在 L1 和 L2 都不显示层级标签。",
           "layer": "intent",
           "test": {
             "file": "apps/web/src/state/board.test.ts",
@@ -1366,37 +1420,37 @@
         },
         {
           "id": "stale-reasons",
-          "text": "Every stale card and sample shows reason text at every level.",
+          "text": "每个过期的特性和样例都在侧栏显示原因文字。",
           "layer": "intent",
           "test": {
             "file": "apps/web/src/state/board.test.ts",
-            "name": "Semantic token visuals & layer visibility (§5 & §8) > every stale card and stale sample exposes non-empty reason text across L0, L1, and L2",
-            "bodyHash": "b93f5af0b290"
+            "name": "Semantic token visuals & layer visibility (§5 & §8) > every stale feature and sample exposes reason text in the rails",
+            "bodyHash": "ccbf34a586f6"
           }
         },
         {
           "id": "intents-exist",
-          "text": "Every control emits an intent that exists in the scene.",
+          "text": "每个可交互控件发出的意图都原样存在于场景中。",
           "layer": "intent",
           "test": {
             "file": "apps/web/src/state/board.test.ts",
             "name": "Intent conformance & dispatchBoardIntent (§7 & §8) > every rendered interactive control emits an intent that exists verbatim in the scene",
-            "bodyHash": "1f41c7c6cf16"
+            "bodyHash": "880576dedbdc"
           }
         },
         {
           "id": "dispatch-intents",
-          "text": "All 10 intents dispatch, honour disabledReason, and handle 409 conflicts.",
+          "text": "看板渲染器的意图码都能分发，遵守 disabledReason，并处理 409 冲突。",
           "layer": "intent",
           "test": {
             "file": "apps/web/src/state/board.test.ts",
-            "name": "Intent conformance & dispatchBoardIntent (§7 & §8) > dispatchBoardIntent maps all 10 intent codes, respects disabledReason, and handles 409 conflicts",
-            "bodyHash": "502fbdcdd12d"
+            "name": "Intent conformance & dispatchBoardIntent (§7 & §8) > dispatchBoardIntent maps board renderer intent codes, respects disabledReason, and handles 409 conflicts",
+            "bodyHash": "5778aabf1935"
           }
         },
         {
           "id": "hud",
-          "text": "The HUD emphasizes failures and formats last-run times.",
+          "text": "HUD 突出失败数并格式化上次运行时间。",
           "layer": "intent",
           "test": {
             "file": "apps/web/src/state/board.test.ts",
@@ -1406,7 +1460,7 @@
         },
         {
           "id": "rail-l0",
-          "text": "The L0 rail is calm with a last-run line or lists what needs attention.",
+          "text": "L0 侧栏在平静时显示上次运行行，忙碌时列出需要关注的项。",
           "layer": "intent",
           "test": {
             "file": "apps/web/src/state/board.test.ts",
@@ -1416,7 +1470,7 @@
         },
         {
           "id": "rail-l1-l2",
-          "text": "L1 rail limits lists; L2 shows source lines and history timestamps.",
+          "text": "L1 侧栏限制列表长度；L2 分行显示源码并格式化历史时间。",
           "layer": "intent",
           "test": {
             "file": "apps/web/src/state/board.test.ts",
@@ -1426,27 +1480,27 @@
         },
         {
           "id": "move-slots",
-          "text": "The Move dialog offers spatial slots without coordinates.",
+          "text": "“移动”对话框按分支分组提供不含坐标的位置选项。",
           "layer": "intent",
           "test": {
             "file": "apps/web/src/state/board.test.ts",
-            "name": "HUD, Rail, and Move dialog view-models > buildMoveSlotOptions produces coordinate-free spatial slots matching map.bounds and freeSlots",
-            "bodyHash": "4df1ebfb6cb9"
+            "name": "HUD, Rail, and Move dialog view-models > buildMoveSlotOptions produces coordinate-free choices grouped by branch for tree places",
+            "bodyHash": "6ee691bcad5f"
           }
         },
         {
           "id": "navigation",
-          "text": "L0 → L1 → L2, Escape steps up, and vanished features are reconciled.",
+          "text": "L0 → 分支 → L1 → L2，缩小按 L2 → L1 → 分支 → 地图返回，并处理消失的分支、特性和样例。",
           "layer": "intent",
           "test": {
             "file": "apps/web/src/state/board.test.ts",
-            "name": "navigation state machine L0 -> L1 -> L2, Escape, and scene reconciliation > transitions L0 -> L1 -> L2, steps up on Escape, and reconciles when features or samples disappear",
-            "bodyHash": "866436277196"
+            "name": "navigation state machine L0 -> branch -> L1 -> L2, zoom_out order, and scene reconciliation > transitions L0 -> branch -> L1 -> L2, zoom_out follows L2 -> L1 -> branch -> map, and reconciles missing branches/features/samples",
+            "bodyHash": "f348c5297ed1"
           }
         },
         {
           "id": "ask-agent-prompt",
-          "text": "Ask an agent builds the prompt and picks the session.",
+          "text": "“问智能体”构建提示并选择会话。",
           "layer": "intent",
           "test": {
             "file": "apps/web/src/state/board.test.ts",
@@ -1456,7 +1510,7 @@
         },
         {
           "id": "timestamps",
-          "text": "Timestamps show as local short date-times.",
+          "text": "时间戳显示为本地短日期时间。",
           "layer": "intent",
           "test": {
             "file": "apps/web/src/state/board.test.ts",
@@ -1466,7 +1520,7 @@
         },
         {
           "id": "durations",
-          "text": "Durations and SHAs are formatted and test-run responses parsed.",
+          "text": "耗时和 SHA 被格式化，测试运行响应被解析。",
           "layer": "intent",
           "test": {
             "file": "apps/web/src/state/board.test.ts",
@@ -1476,17 +1530,17 @@
         },
         {
           "id": "scene-routes",
-          "text": "Scene routes require auth and report unknown features and samples.",
+          "text": "场景路由需要认证，并报告未知的特性和样例。",
           "layer": "intent",
           "test": {
             "file": "apps/server/test/board.test.ts",
             "name": "board scene routes require authorization and report unknown features and samples",
-            "bodyHash": "3e3e31a000b0"
+            "bodyHash": "e7cfc474bb18"
           }
         },
         {
           "id": "sample-scene",
-          "text": "L2 shows the test source, every reason, newest runs, and the full failure.",
+          "text": "L2 显示测试源码、全部原因、最新的运行和完整失败信息。",
           "layer": "intent",
           "test": {
             "file": "apps/server/test/board.test.ts",
@@ -1496,7 +1550,7 @@
         },
         {
           "id": "sample-scene-traversal",
-          "text": "L2 treats traversal, escaping symlinks, and missing files as not found.",
+          "text": "L2 把路径穿越、逃逸的符号链接和缺失文件视为未找到。",
           "layer": "intent",
           "test": {
             "file": "apps/server/test/board.test.ts",
@@ -1506,7 +1560,7 @@
         },
         {
           "id": "columns",
-          "text": "Column count is clamped to 1–4.",
+          "text": "列数限制在 1–4。",
           "layer": "intent",
           "test": {
             "file": "apps/web/src/state/preferences.test.ts",
@@ -1516,7 +1570,7 @@
         },
         {
           "id": "mode-per-project",
-          "text": "Chat/Board mode is remembered per project.",
+          "text": "对话/看板模式按项目记住。",
           "layer": "intent",
           "test": {
             "file": "apps/web/src/state/preferences.test.ts",
@@ -1526,7 +1580,7 @@
         },
         {
           "id": "selected-project",
-          "text": "The selected project resolves safely when the project list changes.",
+          "text": "项目列表变化时能安全地解析选中的项目。",
           "layer": "intent",
           "test": {
             "file": "apps/web/src/state/preferences.test.ts",
@@ -1536,7 +1590,7 @@
         },
         {
           "id": "golden-calm",
-          "text": "A calm board compiles to its golden scene.",
+          "text": "平静的看板编译成其黄金场景。",
           "layer": "intent",
           "input": "fixtures/board-scene/calm",
           "test": {
@@ -1546,7 +1600,7 @@
         },
         {
           "id": "golden-failed",
-          "text": "A board with a failing sample compiles to its golden scene.",
+          "text": "含失败样例的看板编译成其黄金场景。",
           "layer": "intent",
           "input": "fixtures/board-scene/failed",
           "test": {
@@ -1556,7 +1610,7 @@
         },
         {
           "id": "golden-twelve",
-          "text": "A twelve-card board compiles to its golden scene.",
+          "text": "十二个特性的看板编译成其黄金场景。",
           "layer": "intent",
           "input": "fixtures/board-scene/twelve",
           "test": {
@@ -1566,75 +1620,122 @@
         },
         {
           "id": "header-steady",
-          "text": "The map's top offset is identical across L0, L1 and L2 even with long titles.",
+          "text": "即使标题很长，地图区顶部偏移在 L0、分支层、L1、L2 也完全一致。",
           "layer": "intent",
           "test": {
             "file": "apps/web/src/state/board.test.ts",
-            "name": "BoardScene layout conformance (§3 & §8) > board header keeps map area top offset identical across L0, L1, and L2 with long titles from the twelve golden scene",
-            "bodyHash": "9a626bcb37ed"
+            "name": "BoardScene layout conformance (§3 & §8) > board header keeps map area top offset identical across L0, branch, L1, and L2 with long titles from the twelve golden scene",
+            "bodyHash": "88fcd2406457"
           }
         },
         {
           "id": "breadcrumb",
-          "text": "The breadcrumb stays on one line, ellipsizes middle segments, and keeps full titles in tooltips.",
+          "text": "面包屑保持单行并包含分支层，中间段省略，完整标题放在提示中。",
           "layer": "intent",
           "test": {
             "file": "apps/web/src/state/board.test.ts",
-            "name": "BoardScene layout conformance (§3 & §8) > buildBoardHeaderViewModel keeps a fixed single-line breadcrumb with ellipsized middle segments, full title tooltips, and level-invariant HUD controls",
-            "bodyHash": "1371840c33b8"
+            "name": "BoardScene layout conformance (§3 & §8) > buildBoardHeaderViewModel keeps a fixed single-line breadcrumb with branch level, ellipsized middle segments, full title tooltips, and level-invariant HUD controls",
+            "bodyHash": "d184663957c8"
           }
         },
         {
           "id": "title-wrap",
-          "text": "L0 titles wrap up to two lines with an ellipsis while the purpose line stays single-line.",
+          "text": "L0 名称取自场景，并沿用已有的省略方式。",
           "layer": "intent",
           "test": {
             "file": "apps/web/src/state/board.test.ts",
-            "name": "BoardScene layout conformance (§3 & §8) > L0 card titles wrap up to 2 lines with ellipsis while one-line purpose stays single-line",
-            "bodyHash": "d860d85e3a01"
+            "name": "BoardScene layout conformance (§3 & §8) > L0 keeps the existing name ellipsis and takes its name from the scene",
+            "bodyHash": "aa4f09a26b8a"
           }
         },
         {
           "id": "measured-width",
-          "text": "Layout uses the measured map width before first paint, never a fallback width.",
+          "text": "布局在首次绘制前使用测量到的地图宽度，从不使用备用宽度。",
           "layer": "intent",
           "test": {
             "file": "apps/web/src/state/board.test.ts",
             "name": "BoardScene layout conformance (§3 & §8) > BoardView derives layout strictly from measured map clientWidth before first paint, never from a fallback",
-            "bodyHash": "f31c3682ca17"
+            "bodyHash": "f5a1d8e0510a"
           }
         },
         {
           "id": "no-h-scroll",
-          "text": "At 1280px with 13 cards the map canvas fits inside the map pane with a vertical scrollbar gutter.",
+          "text": "1280px 宽、13 张卡片时，地图画布带纵向滚动条间距仍放得下。",
           "layer": "intent",
           "input": "1280px, 13 cards",
           "test": {
             "file": "apps/web/src/state/board.test.ts",
             "name": "BoardScene layout conformance (§3 & §8) > layoutBoardScene fits map canvas inside map clientWidth with vertical scrollbar gutter at 1280px with 13 cards",
-            "bodyHash": "0d172830f9b0"
+            "bodyHash": "82438bb22d0f"
           }
         },
         {
           "id": "l2-badges",
-          "text": "L2 header badges show status and bound-by text without overlap.",
+          "text": "L2 页头的状态与绑定徽章互不重叠。",
           "layer": "intent",
           "test": {
             "file": "apps/web/src/state/board.test.ts",
             "name": "BoardScene layout conformance (§3 & §8) > L2 header badges lay out status and boundBy text without overlap",
             "bodyHash": "0c311be0ea64"
           }
+        },
+        {
+          "id": "golden-busy",
+          "text": "忙碌的看板编译成其黄金场景。",
+          "layer": "intent",
+          "test": {
+            "file": "packages/protocol/test/board-scene.test.ts",
+            "name": "BoardScene golden matches busy"
+          }
+        },
+        {
+          "id": "golden-stale",
+          "text": "含各种过期原因的看板编译成其黄金场景。",
+          "layer": "intent",
+          "test": {
+            "file": "packages/protocol/test/board-scene.test.ts",
+            "name": "BoardScene golden matches stale-reasons"
+          }
+        },
+        {
+          "id": "golden-tree",
+          "text": "树状黄金场景覆盖换行、移除叶子留下的空位、未分类分支和中文文本。",
+          "layer": "intent",
+          "test": {
+            "file": "packages/protocol/test/board-scene.test.ts",
+            "name": "v2 tree golden covers wrapping, a removed leaf's gap, Unsorted and Chinese text",
+            "bodyHash": "a180a885eb73"
+          }
+        },
+        {
+          "id": "branch-rail",
+          "text": "树干、分支节点、按位置排序的分支侧栏和 L1 分支链接在全部六个黄金场景中一致。",
+          "layer": "intent",
+          "test": {
+            "file": "apps/web/src/state/board.test.ts",
+            "name": "BoardScene L0 card budget conformance (§4.2 & §8) > trunk, branch nodes, branch rail (in place order), and L1 branch link conform across all six goldens",
+            "bodyHash": "40b71c7e2376"
+          }
+        },
+        {
+          "id": "rail-no-overlay",
+          "text": "在分支层，侧栏从不覆盖或压缩地图区。",
+          "layer": "intent",
+          "test": {
+            "file": "apps/web/src/state/board.test.ts",
+            "name": "BoardScene layout conformance (§3 & §8) > rail never overlays or shrinks the map area at the branch level",
+            "bodyHash": "8804741462d9"
+          }
         }
-      ]
+      ],
+      "branchId": "board",
+      "place": 0
     },
     {
       "id": "run-tests",
-      "title": "Run tests and trust each sample's status",
-      "summary": "Run tests runs the board's test command in the background and maps JUnit results onto samples; each sample then shows passed, failed, stale (with a reason) or untested, tied to the commit it ran on.",
-      "slot": {
-        "row": 2,
-        "col": 2
-      },
+      "title": "运行测试并信任每个样例的状态",
+      "summary": "一键运行测试，JUnit 结果按测试名映射到样例；状态只来自干净的运行。",
+      "shortName": "运行测试",
       "paths": [
         "apps/server/src/board/run.ts",
         "apps/server/src/board/junit.ts",
@@ -1649,49 +1750,49 @@
       "behaviours": [
         {
           "id": "async-run",
-          "text": "Run tests returns immediately, refuses a second run while one is running, and refreshes the board when it finishes.",
+          "text": "“运行测试”立即返回，运行中拒绝第二次运行，完成后刷新看板。",
           "layer": "intent"
         },
         {
           "id": "timeout",
-          "text": "A run that exceeds its timeout is killed, marked timed out, and keeps partial results.",
+          "text": "超过超时的运行会被终止、标为超时，并保留部分结果。",
           "layer": "intent"
         },
         {
           "id": "junit-mapping",
-          "text": "JUnit results map onto samples by file and full test name, including from a subdirectory testCwd.",
+          "text": "JUnit 结果按文件和完整测试名映射到样例，testCwd 在子目录时同样适用。",
           "layer": "intent"
         },
         {
           "id": "safe-cwd",
-          "text": "testCwd must stay inside the repository.",
+          "text": "testCwd 必须位于仓库内。",
           "layer": "intent"
         },
         {
           "id": "status-from-runs",
-          "text": "A sample passes or fails only from a clean run on HEAD (or an older clean run with no relevant change since) with a matching test body.",
+          "text": "样例只有在 HEAD 上的干净运行（或之后没有相关变化的更早干净运行）且测试体哈希一致时，才算通过或失败。",
           "layer": "intent"
         },
         {
           "id": "stale-scope",
-          "text": "Edits or commits touching a feature's paths or a sample's test stale only that feature or sample, not the whole board.",
+          "text": "触及某特性路径或某样例测试的编辑或提交，只让该特性或样例过期，而不是整个看板。",
           "layer": "intent"
         },
         {
           "id": "stale-reasons",
-          "text": "Each stale sample names one of four reasons: test changed since binding, test changed since run, feature code changed since run, or the run had uncommitted changes.",
+          "text": "每个过期样例给出四种原因之一：绑定后测试变了、运行后测试变了、运行后特性代码变了、运行时有未提交改动。",
           "layer": "intent"
         },
         {
           "id": "untested-reasons",
-          "text": "Untested says why: no bound test, no run, not in results, or skipped.",
+          "text": "未测试会说明原因：没有绑定测试、没有运行、结果中没有、或被跳过。",
           "layer": "intent"
         }
       ],
       "samples": [
         {
           "id": "async-202",
-          "text": "POST test-run returns 202, returns 409 while running, then updates the board.",
+          "text": "POST test-run 返回 202，运行中返回 409，完成后更新看板。",
           "layer": "intent",
           "test": {
             "file": "apps/server/test/board-upkeep.test.ts",
@@ -1701,7 +1802,7 @@
         },
         {
           "id": "timeout-kill",
-          "text": "testTimeoutSec kills the process group and records timedOut with partial JUnit.",
+          "text": "testTimeoutSec 终止进程组，记录 timedOut 并保留部分 JUnit。",
           "layer": "intent",
           "test": {
             "file": "apps/server/test/board-upkeep.test.ts",
@@ -1711,7 +1812,7 @@
         },
         {
           "id": "timeout-record",
-          "text": "Timeouts record exitCode null; stale reports are not reused; a missing JUnit is an error.",
+          "text": "超时记录 exitCode 为 null；不复用旧报告；缺少 JUnit 记为错误。",
           "layer": "intent",
           "test": {
             "file": "apps/server/test/board.test.ts",
@@ -1721,7 +1822,7 @@
         },
         {
           "id": "test-cwd",
-          "text": "testCwd runs in a subdirectory and resolves cwd-relative JUnit files.",
+          "text": "testCwd 在子目录运行，并解析相对于 cwd 的 JUnit 文件。",
           "layer": "intent",
           "test": {
             "file": "apps/server/test/board.test.ts",
@@ -1731,7 +1832,7 @@
         },
         {
           "id": "invalid-cwd",
-          "text": "Traversal, missing, file, absolute and escaping testCwd values are rejected.",
+          "text": "路径穿越、不存在、是文件、绝对路径和逃逸的 testCwd 都被拒绝。",
           "layer": "intent",
           "test": {
             "file": "apps/server/test/board.test.ts",
@@ -1741,7 +1842,7 @@
         },
         {
           "id": "junit-parse",
-          "text": "JUnit parsing handles nested suites, file attributes and classname fallback.",
+          "text": "JUnit 解析处理嵌套套件、file 属性和 classname 回退。",
           "layer": "intent",
           "test": {
             "file": "apps/server/test/board.test.ts",
@@ -1751,7 +1852,7 @@
         },
         {
           "id": "junit-suffix",
-          "text": "JUnit paths fall back to a unique suffix match; ambiguous matches stay unresolved.",
+          "text": "JUnit 路径回退到唯一后缀匹配；有歧义时保持未解析。",
           "layer": "intent",
           "test": {
             "file": "apps/server/test/board.test.ts",
@@ -1761,7 +1862,7 @@
         },
         {
           "id": "board-statuses",
-          "text": "Statuses distinguish clean passes, failures, stale test files or bodies, and missing tests.",
+          "text": "状态区分干净通过、失败、测试文件或测试体过期，以及测试缺失。",
           "layer": "intent",
           "test": {
             "file": "apps/server/test/board.test.ts",
@@ -1771,7 +1872,7 @@
         },
         {
           "id": "untested-kinds",
-          "text": "Untested distinguishes no binding, no run, absent results, and skipped results.",
+          "text": "未测试区分无绑定、无运行、结果缺失和被跳过。",
           "layer": "intent",
           "test": {
             "file": "apps/server/test/board.test.ts",
@@ -1781,7 +1882,7 @@
         },
         {
           "id": "body-hash",
-          "text": "Test body hashes survive comments and delimiters inside literals.",
+          "text": "测试体哈希不受注释和字面量中分隔符的影响。",
           "layer": "intent",
           "test": {
             "file": "apps/server/test/board.test.ts",
@@ -1791,7 +1892,7 @@
         },
         {
           "id": "porcelain",
-          "text": "Dirty files are parsed repo-relative, handling renames and spaces, excluding .yggdrasill/.",
+          "text": "未提交文件按仓库相对路径解析，处理重命名和空格，并排除 .yggdrasill/。",
           "layer": "intent",
           "test": {
             "file": "apps/server/test/board.test.ts",
@@ -1801,7 +1902,7 @@
         },
         {
           "id": "untracked-board",
-          "text": "An untracked board.json alone does not stale passing samples.",
+          "text": "仅有未跟踪的 board.json 不会让通过的样例过期。",
           "layer": "intent",
           "test": {
             "file": "apps/server/test/board.test.ts",
@@ -1811,7 +1912,7 @@
         },
         {
           "id": "dirty-scope",
-          "text": "Dirty files stale only the features they touch.",
+          "text": "未提交文件只让它们触及的特性过期。",
           "layer": "intent",
           "test": {
             "file": "apps/server/test/board.test.ts",
@@ -1821,7 +1922,7 @@
         },
         {
           "id": "test-file-edit",
-          "text": "Editing one sample's test file stales only that sample.",
+          "text": "编辑某个样例的测试文件只让该样例过期。",
           "layer": "intent",
           "test": {
             "file": "apps/server/test/board.test.ts",
@@ -1831,7 +1932,7 @@
         },
         {
           "id": "legacy-dirty",
-          "text": "Legacy dirty runs stale everything; HEAD moving mid-run stales everything.",
+          "text": "旧的脏运行让全部过期；运行中 HEAD 移动也让全部过期。",
           "layer": "intent",
           "test": {
             "file": "apps/server/test/board.test.ts",
@@ -1841,7 +1942,7 @@
         },
         {
           "id": "worktree-state",
-          "text": "Linked worktrees share the main worktree's state.",
+          "text": "链接的工作树与主工作树共享状态。",
           "layer": "intent",
           "test": {
             "file": "apps/server/test/board.test.ts",
@@ -1851,21 +1952,25 @@
         },
         {
           "id": "stale-reason-isolated",
-          "text": "A Git fixture produces exactly one stale reason per scenario.",
+          "text": "Git 夹具对每种场景只产生恰好一种过期原因。",
           "layer": "intent",
-          "input": "test_changed_since_binding | test_changed_since_run | feature_code_changed_since_run | run_had_uncommitted_changes",
-          "output": "that single reason"
+          "input": "feature_code_changed_since_run",
+          "output": "只有该原因",
+          "test": {
+            "file": "apps/server/test/board.test.ts",
+            "name": "a Git fixture isolates the stale reason %s",
+            "bodyHash": "f8435e9b4081"
+          }
         }
-      ]
+      ],
+      "branchId": "evidence",
+      "place": 0
     },
     {
       "id": "agent-drafted-board",
-      "title": "Let an agent draft and maintain the board",
-      "summary": "Draft with agent starts a session that reads the board and writes features, mappings, test bindings and removals through validated MCP tools; changes take effect immediately, with no approval step.",
-      "slot": {
-        "row": 2,
-        "col": 3
-      },
+      "title": "让智能体起草并维护看板",
+      "summary": "智能体通过经校验的 MCP 工具写看板，立即生效；事实和人工裁决受保护。",
+      "shortName": "智能体起草",
       "paths": [
         "apps/server/src/mcp/board-tools.ts",
         "apps/server/src/mcp/server.ts",
@@ -1882,49 +1987,54 @@
       "behaviours": [
         {
           "id": "draft-session",
-          "text": "Draft with agent starts a titled session only for MCP-capable agents, with a prompt that reads the board first and batches changes.",
+          "text": "“让智能体起草”只为支持 MCP 的智能体启动带标题的会话，提示要求先读看板并批量提交改动。",
           "layer": "intent"
         },
         {
           "id": "validated-tools",
-          "text": "Board tools reject protected layers, misspelled or missing tests, paths outside the repo, and stale revisions, writing nothing on error.",
+          "text": "看板工具拒绝受保护层级、拼错或不存在的测试、仓库外路径和过期修订号，出错时什么都不写。",
           "layer": "intent"
         },
         {
           "id": "human-verdicts",
-          "text": "The human corrects the board by telling the agent or by moving cards; a move checks the revision and returns the current board on conflict.",
+          "text": "人通过告诉智能体或移动叶子来纠正看板；移动会检查修订号，冲突时返回当前看板。",
           "layer": "intent"
         },
         {
           "id": "read-only-sessions",
-          "text": "Read-only sessions can read the board but cannot write it.",
+          "text": "只读会话可以读看板但不能写。",
           "layer": "intent"
         },
         {
           "id": "immediate",
-          "text": "Agent-written features and intents take effect at once with no approval step; legacy proposed or draft flags are ignored and stripped on the next write.",
+          "text": "智能体写入的特性和意图立即生效，没有审批步骤；旧的 proposed/draft 标记被忽略，并在下次写入时清除。",
           "layer": "intent"
         },
         {
           "id": "agent-removes",
-          "text": "Agents can remove stale behaviours, samples and features, but never facts or human verdicts.",
+          "text": "智能体可以删除过时的行为、样例、特性和空分支，但不能删除事实或人工裁决。",
+          "layer": "intent"
+        },
+        {
+          "id": "places-append",
+          "text": "新特性追加到所属分支末尾；换分支时追加到新分支末尾，其他叶子都不移动。",
           "layer": "intent"
         }
       ],
       "samples": [
         {
           "id": "draft-launch",
-          "text": "Draft launches a titled session and prompts only agents with MCP support.",
+          "text": "起草只为支持 MCP 的智能体启动带标题的会话并发送提示。",
           "layer": "intent",
           "test": {
             "file": "apps/server/test/board-upkeep.test.ts",
             "name": "draft launches a titled session and sends the draft prompt only with MCP support",
-            "bodyHash": "e770c5cbc6d3"
+            "bodyHash": "87d0b754c2d5"
           }
         },
         {
           "id": "draft-prompt",
-          "text": "The draft prompt asks for get_board, batched changes, and a test command.",
+          "text": "起草提示要求先 get_board、批量提交改动并配置测试命令。",
           "layer": "intent",
           "test": {
             "file": "apps/server/test/board-upkeep.test.ts",
@@ -1934,37 +2044,37 @@
         },
         {
           "id": "mcp-http",
-          "text": "MCP lists tools, commits changes, and returns the current feature on conflict.",
+          "text": "MCP 列出工具、提交改动，冲突时返回当前特性。",
           "layer": "intent",
           "test": {
             "file": "apps/server/test/mcp.test.ts",
             "name": "MCP over HTTP lists tools, commits board changes, and returns the current feature on conflict",
-            "bodyHash": "e5c0ce38fc41"
+            "bodyHash": "066ff7e527b9"
           }
         },
         {
           "id": "get-board",
-          "text": "get_board returns the board view and a single feature by ID.",
+          "text": "get_board 返回看板视图，也能按 ID 返回单个特性。",
           "layer": "intent",
           "test": {
             "file": "apps/server/test/mcp.test.ts",
             "name": "get_board over HTTP returns the current board view and selects a feature by ID",
-            "bodyHash": "222b6f92ee8e"
+            "bodyHash": "36f9b45449ce"
           }
         },
         {
           "id": "read-only-get",
-          "text": "A read-only session can call get_board but not write tools.",
+          "text": "只读会话能调用 get_board，但没有写工具。",
           "layer": "intent",
           "test": {
             "file": "apps/server/test/mcp.test.ts",
             "name": "a read-only snapshot session can list and call get_board over HTTP while writes are unavailable",
-            "bodyHash": "5a904c0f34d1"
+            "bodyHash": "3ad6f685b534"
           }
         },
         {
           "id": "bind-misspelled",
-          "text": "bind_sample rejects a misspelled title or missing file without writing.",
+          "text": "bind_sample 拒绝拼错的标题或不存在的文件，且不写入。",
           "layer": "intent",
           "test": {
             "file": "apps/server/test/mcp.test.ts",
@@ -1974,7 +2084,7 @@
         },
         {
           "id": "bind-describe",
-          "text": "bind_sample verifies full describe paths and test modifiers.",
+          "text": "bind_sample 校验完整的 describe 路径和测试修饰符。",
           "layer": "intent",
           "test": {
             "file": "apps/server/test/mcp.test.ts",
@@ -1984,7 +2094,7 @@
         },
         {
           "id": "bind-unparseable",
-          "text": "Unparseable files bind with verified false.",
+          "text": "无法解析的文件以 verified false 绑定。",
           "layer": "intent",
           "test": {
             "file": "apps/server/test/mcp.test.ts",
@@ -1994,17 +2104,17 @@
         },
         {
           "id": "free-slot",
-          "text": "New features take the first free slot; protected fields are rejected; writes serialize.",
+          "text": "看板工具追加位置、拒绝受保护字段，并串行化竞争写入。",
           "layer": "intent",
           "test": {
             "file": "apps/server/test/mcp.test.ts",
-            "name": "board tools allocate the first free slot, reject protected fields, and serialize competing writes",
-            "bodyHash": "767af7548dc5"
+            "name": "board tools append places, reject protected fields, and serialize competing writes",
+            "bodyHash": "02591ae39e13"
           }
         },
         {
           "id": "preserve-facts",
-          "text": "Facts are preserved and paths stay inside the repository.",
+          "text": "事实被保留，路径限定在所选仓库内。",
           "layer": "intent",
           "test": {
             "file": "apps/server/test/mcp.test.ts",
@@ -2014,7 +2124,7 @@
         },
         {
           "id": "stdio-bridge",
-          "text": "The stdio bridge forwards tool calls to the HTTP server.",
+          "text": "stdio 桥把工具调用转发到 HTTP 服务。",
           "layer": "intent",
           "test": {
             "file": "apps/server/test/mcp.test.ts",
@@ -2024,7 +2134,7 @@
         },
         {
           "id": "mcp-capabilities",
-          "text": "New sessions get HTTP, stdio, or no board server according to agent capabilities.",
+          "text": "新会话按智能体能力获得 HTTP、stdio 或不提供看板服务。",
           "layer": "intent",
           "test": {
             "file": "apps/server/test/mcp.test.ts",
@@ -2034,17 +2144,17 @@
         },
         {
           "id": "batch-atomic",
-          "text": "One apply_board_changes writes features, mappings and binds in one revision.",
+          "text": "一次 apply_board_changes 在一个修订号里写入特性、映射和绑定。",
           "layer": "intent",
           "test": {
             "file": "apps/server/test/mcp.test.ts",
             "name": "apply_board_changes writes 3 features, mappings, and 6 bound samples atomically in one rev bump",
-            "bodyHash": "a89a1411538f"
+            "bodyHash": "b9a26f606253"
           }
         },
         {
           "id": "batch-bad-binds",
-          "text": "Bad binds are reported by index.",
+          "text": "错误的绑定按序号报告。",
           "layer": "intent",
           "test": {
             "file": "apps/server/test/mcp.test.ts",
@@ -2054,17 +2164,17 @@
         },
         {
           "id": "batch-reject",
-          "text": "Invalid batches are rejected whole with per-change errors.",
+          "text": "无效批次整体被拒绝，并给出每条改动的错误。",
           "layer": "intent",
           "test": {
             "file": "apps/server/test/mcp.test.ts",
             "name": "apply_board_changes rejects invalid batches atomically with per-change errors and rejects stale revisions",
-            "bodyHash": "e85f2e7cf8f7"
+            "bodyHash": "079435504ce0"
           }
         },
         {
           "id": "protected-layers",
-          "text": "Both upsert tools reject protected layers and write intents directly.",
+          "text": "两种 upsert 工具都拒绝受保护层级，并直接写入意图。",
           "layer": "intent",
           "test": {
             "file": "apps/server/test/mcp.test.ts",
@@ -2074,17 +2184,17 @@
         },
         {
           "id": "set-test-command",
-          "text": "set_test_command validates and stores the command without running it.",
+          "text": "set_test_command 校验并保存命令，但不执行。",
           "layer": "intent",
           "test": {
             "file": "apps/server/test/mcp.test.ts",
             "name": "set_test_command validates, stores without executing, and works standalone and in apply_board_changes",
-            "bodyHash": "5dd3d71b80cf"
+            "bodyHash": "e6f2a277bda9"
           }
         },
         {
           "id": "path-safety",
-          "text": "The board rejects traversal, absolute paths and escaping test symlinks.",
+          "text": "看板拒绝路径穿越、绝对路径和指向仓库外的测试符号链接。",
           "layer": "intent",
           "test": {
             "file": "apps/server/test/board.test.ts",
@@ -2094,17 +2204,17 @@
         },
         {
           "id": "human-verdicts",
-          "text": "Moving a card into an occupied slot swaps the two cards; a stale revision returns the current board.",
+          "text": "把叶子移到已占用的位置会跨分支交换两者；过期修订号返回 409。",
           "layer": "intent",
           "test": {
             "file": "apps/server/test/board-upkeep.test.ts",
-            "name": "moving a feature swaps occupied slots and returns the current view on stale revisions",
-            "bodyHash": "b14efa6d5c7a"
+            "name": "v2 move swaps occupied places across branches and returns 409 on stale revisions",
+            "bodyHash": "246ddd09283a"
           }
         },
         {
           "id": "draft-profiles",
-          "text": "Only draft-capable profiles are offered and an existing draft session is found.",
+          "text": "只提供可起草的配置，并能找到已有的起草会话。",
           "layer": "intent",
           "test": {
             "file": "apps/web/src/state/board.test.ts",
@@ -2114,44 +2224,93 @@
         },
         {
           "id": "trust-immediate",
-          "text": "An agent upsert publishes intent behaviours immediately and leaves the attention list quiet.",
+          "text": "智能体 upsert 立即发布意图行为，注意力列表保持安静。",
           "layer": "intent",
           "test": {
             "file": "apps/server/test/mcp.test.ts",
             "name": "trust board: an agent upsert publishes intent behaviours immediately with a quiet attention list",
-            "bodyHash": "db3ddb0738bd"
+            "bodyHash": "49322ca93473"
           }
         },
         {
           "id": "trust-legacy",
-          "text": "Legacy proposed/draft flags are ignored in the scene and stripped on the next board write.",
+          "text": "旧的 proposed/draft 标记在场景中被忽略，并在下次写入时清除。",
           "layer": "intent",
           "test": {
             "file": "apps/server/test/mcp.test.ts",
             "name": "trust board: legacy flags are ignored in the scene and stripped on the next board write",
-            "bodyHash": "12eecb63d335"
+            "bodyHash": "1bdae02a9fdd"
           }
         },
         {
           "id": "trust-removals",
-          "text": "Standalone and batched removals refuse facts and verdicts and free only the removed slot.",
+          "text": "单独和批量删除都保护事实与裁决，只释放被删除的位置。",
           "layer": "intent",
           "test": {
             "file": "apps/server/test/mcp.test.ts",
-            "name": "trust board: standalone and batched removals protect facts and verdicts and free only the removed slot",
-            "bodyHash": "eeba8294a86e"
+            "name": "trust board: standalone and batched removals protect facts and verdicts and free only the removed place",
+            "bodyHash": "0c8e1290e561"
+          }
+        },
+        {
+          "id": "append-rebranch",
+          "text": "智能体 upsert 追加到末尾、换分支时追加到新分支末尾，其他叶子都不移动。",
+          "layer": "intent",
+          "test": {
+            "file": "apps/server/test/mcp.test.ts",
+            "name": "v2 agent upserts append and rebranch at the end without moving any other leaf",
+            "bodyHash": "56df660ff7c0"
+          }
+        },
+        {
+          "id": "legacy-migrate",
+          "text": "旧的网格槽位按行优先顺序迁移为位置，并在 MCP 写入时清除。",
+          "layer": "intent",
+          "test": {
+            "file": "apps/server/test/mcp.test.ts",
+            "name": "v2 legacy slots migrate in row-major order with ID ties and are stripped by MCP writes",
+            "bodyHash": "205f81ae5df8"
+          }
+        },
+        {
+          "id": "remove-branch",
+          "text": "remove_branch 原子地拒绝非空分支，并删除空分支。",
+          "layer": "intent",
+          "test": {
+            "file": "apps/server/test/mcp.test.ts",
+            "name": "v2 remove_branch rejects non-empty branches atomically and removes empty ones",
+            "bodyHash": "f06d102c3cab"
+          }
+        },
+        {
+          "id": "remove-item-kind",
+          "text": "ID 同时属于行为和样例时，remove_item 指出两种类型，并只删除指定类型。",
+          "layer": "intent",
+          "test": {
+            "file": "apps/server/test/mcp.test.ts",
+            "name": "v2 remove_item names both kinds for a shared ID and removes only the selected kind",
+            "bodyHash": "0588452f7819"
+          }
+        },
+        {
+          "id": "test-each-bind",
+          "text": "test.each 绑定模板名，并在其所属套件内汇总展开后的 JUnit 用例。",
+          "layer": "intent",
+          "test": {
+            "file": "apps/server/test/mcp.test.ts",
+            "name": "v2 test.each binds a template and aggregates expanded JUnit cases within its exact suite",
+            "bodyHash": "6d02c48e388a"
           }
         }
-      ]
+      ],
+      "branchId": "board",
+      "place": 1
     },
     {
       "id": "since-last-seen",
-      "title": "See what changed since I last looked",
-      "summary": "Mark as read records where you left off; the board then shows new commits, changed statuses, uncovered files, and which features agents are touching right now.",
-      "slot": {
-        "row": 3,
-        "col": 0
-      },
+      "title": "看到上次查看以来的变化",
+      "summary": "标记已读后，新提交、状态变化和实时活动都会在对应叶子上显示。",
+      "shortName": "上次以来",
       "paths": [
         "apps/server/src/board/activity.ts",
         "apps/server/src/board/state.ts",
@@ -2164,29 +2323,29 @@
       "behaviours": [
         {
           "id": "mark-seen",
-          "text": "Mark as read records the commit and sample statuses; later commits and status changes show as changed since last seen.",
+          "text": "“标记已读”记录当前提交和样例状态；之后的提交和状态变化显示为上次以来有变化。",
           "layer": "intent"
         },
         {
           "id": "live-activity",
-          "text": "Cards pulse while a session's current turn or an unmerged worktree touches their paths, and stop when the turn ends.",
+          "text": "当会话的当前回合或未合并的工作树触及某叶子的路径时，叶子会闪动，回合结束即停止。",
           "layer": "intent"
         },
         {
           "id": "live-refresh",
-          "text": "The board refreshes on its own after agent writes, card moves, test runs and mark-as-read.",
+          "text": "智能体写入、移动叶子、测试运行和标记已读之后，看板自动刷新。",
           "layer": "intent"
         },
         {
           "id": "coverage-gap",
-          "text": "The board header and get_board count tracked files no feature covers and list the first twenty.",
+          "text": "页头和 get_board 统计没有被任何特性覆盖、也未被忽略的跟踪文件，并列出前二十个。",
           "layer": "intent"
         }
       ],
       "samples": [
         {
           "id": "mark-seen-statuses",
-          "text": "Marking seen records statuses and reports changes even at the same commit.",
+          "text": "标记已读记录状态，即使在同一提交上也能报告变化。",
           "layer": "intent",
           "test": {
             "file": "apps/server/test/board.test.ts",
@@ -2196,7 +2355,7 @@
         },
         {
           "id": "since-commits",
-          "text": "Since last seen lists later commits mapped to features, and unlinked files.",
+          "text": "“上次以来”列出映射到特性的新提交以及未关联的文件。",
           "layer": "intent",
           "test": {
             "file": "apps/server/test/board.test.ts",
@@ -2206,7 +2365,7 @@
         },
         {
           "id": "coverage-gap-count",
-          "text": "Coverage gap counts only unmapped tracked files, first twenty paths.",
+          "text": "覆盖缺口只统计未映射的跟踪文件，返回前二十个路径。",
           "layer": "intent",
           "test": {
             "file": "apps/server/test/board.test.ts",
@@ -2216,7 +2375,7 @@
         },
         {
           "id": "board-activity",
-          "text": "Activity follows current-turn tool locations and clears at turn end.",
+          "text": "活动跟随当前回合的工具位置，回合结束时清除。",
           "layer": "intent",
           "test": {
             "file": "apps/server/test/board-upkeep.test.ts",
@@ -2226,7 +2385,7 @@
         },
         {
           "id": "worktree-activity",
-          "text": "Activity includes changes in an unmerged run worktree.",
+          "text": "活动包括未合并运行工作树中的改动。",
           "layer": "intent",
           "test": {
             "file": "apps/server/test/board-upkeep.test.ts",
@@ -2236,17 +2395,17 @@
         },
         {
           "id": "board-ws-refresh",
-          "text": "The board revision is broadcast after MCP writes, moves, test runs and mark-as-read.",
+          "text": "MCP 写入、移动、测试运行和标记已读后广播看板修订号。",
           "layer": "intent",
           "test": {
             "file": "apps/server/test/board-upkeep.test.ts",
             "name": "WebSocket publishes board revisions after MCP writes, moves, test runs and seen updates",
-            "bodyHash": "62ba54b53874"
+            "bodyHash": "a7b72ca0629d"
           }
         },
         {
           "id": "ws-board-tick",
-          "text": "Board signals record rev and always tick, even when rev repeats.",
+          "text": "看板信号记录修订号，即使修订号重复也总会递增 tick。",
           "layer": "intent",
           "test": {
             "file": "apps/web/src/state/workspace.test.ts",
@@ -2256,7 +2415,7 @@
         },
         {
           "id": "debounced-refetch",
-          "text": "Board messages trigger a debounced refetch.",
+          "text": "看板消息触发防抖后的重新获取。",
           "layer": "intent",
           "test": {
             "file": "apps/web/src/state/board.test.ts",
@@ -2266,15 +2425,27 @@
         },
         {
           "id": "coverage-gap-hud",
-          "text": "Coverage gaps appear in the HUD and in get_board, including focused single-feature reads.",
+          "text": "覆盖缺口显示在 HUD 和 get_board 中，包括只读取单个特性时。",
           "layer": "intent",
           "test": {
             "file": "apps/server/test/mcp.test.ts",
             "name": "trust board: coverage gaps stay in the HUD and get_board, including focused reads",
             "bodyHash": "cae6035dfec5"
           }
+        },
+        {
+          "id": "coverage-ignore",
+          "text": "set_board_meta 的 coverageIgnore 路径不计入覆盖缺口，逃出仓库的路径被拒绝。",
+          "layer": "intent",
+          "test": {
+            "file": "apps/server/test/mcp.test.ts",
+            "name": "v2 set_board_meta excludes coverageIgnore pathspecs and rejects repository escapes",
+            "bodyHash": "860a8faad6dc"
+          }
         }
-      ]
+      ],
+      "branchId": "evidence",
+      "place": 1
     }
   ]
 }

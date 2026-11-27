@@ -163,3 +163,7 @@ Board rev 5 → 7 via 2 `apply_board_changes` batches (MCP only). 12 features (w
 | Task | Worker | Result |
 |---|---|---|
 | 7.1 Tree data, MCP, scene | Codex `18273023` (216k) | Claude re-ran checks (198 tests, typecheck, build); the 8 required tests fail on `2af4dd0` (Codex ran them against an archived baseline); Claude's mutation `LEAVES_PER_LINE 6 → 5` fails 7 protocol tests. Template matching for `test.each` uses literal-part matching, no regex built from input. Accepted deviation: removing the last leaf of a wrapped line lets lower branches move up. Merged `3e74bd5` |
+
+## 2026-11-27 — board redraft in zh-CN (agent session, after 7.2)
+
+Board rev 7 → 10 via 3 `apply_board_changes` batches (MCP only). Trunk set; 5 branches (启动与配置 / 多智能体对话 / 编排运行 / 项目地图 / 测试与变化) holding the same 12 features, each with a short name; all intent text rewritten in zh-CN (3 protected English facts left as is). Docs, prototypes, root/package config, `.yggdrasill` and `packages/protocol/src/index.ts` moved out of `server-auth`/`board-map` into `coverageIgnore`; coverage gap 0. 17 bindings broken by the v2 renames rebound, 15 bindings with changed test bodies refreshed, 12 new samples added and bound (v2 MCP/tree tests, goldens busy/stale-reasons/tree, coverageIgnore), plus the 6 previously unbound samples now bound to `test.each` templates (7 template bindings in all). Every bound name was checked against a local `bun test` JUnit report (200 pass). Test command unchanged (`bun test --reporter=junit --reporter-outfile="$YGG_JUNIT_PATH"`).
