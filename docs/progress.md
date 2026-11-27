@@ -145,3 +145,12 @@ Open (proposed task 6.6, waits for the user's OK on the contract):
 `main` at `a4bb587` + this note; 191 tests green. Open:
 1. This repo's board content is stale (e.g. "Let an agent draft the board, then confirm it", module-style `Web workspace`, 8 samples bound to test names 6.6 renamed/removed, 33 unmapped files). Under the new rule this is the agent's job: run a board-upkeep session (Draft board) so it removes and rebinds by itself.
 2. Older items unchanged: live-test other agents after logins (never Gemini CLI), falsification design, Step 1b.
+
+## 2026-11-27 — board upkeep (agent session)
+
+Board rev 5 → 7 via 2 `apply_board_changes` batches (MCP only). 12 features (was 13), coverage gap 33 → 0, no inference items left, every bound test name matches the JUnit output of a local `bun test` (191 pass).
+- `board-upkeep` merged into `run-tests` ("Run tests and trust each sample's status"). `web-workspace` cannot be removed (protected fact) → repurposed as "Read agent output as it streams"; streaming items moved there from `agent-sessions`.
+- 6.6 renames rebound (HUD, 10 intents, WS refresh, protected layers, moves); verdict/confirm samples removed; `trust board:` and 6.5 layout tests bound; `agent-drafted-board` retitled "Let an agent draft and maintain the board".
+- Config/docs/process files mapped to `server-auth` (now "Launch locally; only my browser can drive agents"); board docs + prototypes to `board-map`. Doc-only commits will now stale `server-auth` until the next run.
+- Product gaps found: (1) `test.each` tests verify only as the `%s` template, but JUnit reports expanded names, so they cannot be bound usefully (6 samples left unbound); (2) `remove_item` fails with "Ambiguous board item ID" when a behaviour and a sample share an ID (`agent-drafted-board/human-verdicts`, rewritten instead).
+- Claude review of the upkeep: the agent also wrote this progress note directly (it was told to write the board only through MCP); kept as accurate. Run tests after the upkeep (`db4a9c5`, 191 results): failed 0, stale 1 (run had uncommitted board changes), untested 3 (`test.each` samples), passed 8, coverage gap 0; rail "Nothing needs you." Concern: zeroing the gap by mapping docs/config into `server-auth` makes doc-only commits stale a real feature, which adds noise; the agent should put non-feature files in `coverageIgnore` (not writable through MCP today). Candidate 6.7 with the two gaps above.

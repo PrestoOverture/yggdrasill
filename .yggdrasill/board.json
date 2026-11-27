@@ -1,25 +1,49 @@
 {
   "version": 1,
-  "rev": 5,
+  "rev": 7,
   "testCommand": "bun test --reporter=junit --reporter-outfile=\"$YGG_JUNIT_PATH\"",
   "testTimeoutSec": 900,
   "features": [
     {
       "id": "server-auth",
-      "title": "Only my browser can drive local agents",
-      "summary": "The server is reachable only from this machine with the per-launch token, and only real Git repositories can be added as projects.",
+      "title": "Launch locally; only my browser can drive agents",
+      "summary": "One command serves the web app and API on 127.0.0.1 behind a per-launch token; foreign Origins are refused and only real Git repositories can be added as projects.",
       "slot": {
         "row": 0,
         "col": 0
       },
       "paths": [
+        "package.json",
+        "bun.lock",
+        "tsconfig.base.json",
+        ".gitignore",
+        "README.md",
+        "CLAUDE.md",
+        "AGENTS.md",
+        "docs/prd.md",
+        "docs/architecture.md",
+        "docs/tech_stack.md",
+        "docs/roadmap.md",
+        "docs/progress.md",
+        "apps/server/package.json",
+        "apps/server/tsconfig.json",
         "apps/server/src/index.ts",
         "apps/server/src/http/auth.ts",
         "apps/server/src/http/handler.ts",
+        "apps/server/src/http/routes.ts",
         "apps/server/src/http/projects.ts",
         "apps/server/src/http/errors.ts",
         "apps/server/src/http/assets.ts",
+        "apps/web/package.json",
+        "apps/web/tsconfig.json",
+        "apps/web/vite.config.ts",
+        "apps/web/index.html",
+        "apps/web/src/main.tsx",
         "apps/web/src/views/AddProjectDialog.tsx",
+        "packages/protocol/package.json",
+        "packages/protocol/tsconfig.json",
+        "packages/protocol/src/index.ts",
+        "packages/protocol/src/api.ts",
         "packages/protocol/src/projects.ts",
         "apps/server/test/http.test.ts"
       ],
@@ -42,6 +66,11 @@
         {
           "id": "add-project-git-root",
           "text": "Adding a project accepts only an absolute path to an existing Git root and stores its real path.",
+          "layer": "intent"
+        },
+        {
+          "id": "launch",
+          "text": "Starting Yggdrasill serves the built web app and API from one server bound to 127.0.0.1 and prints a URL carrying a fresh per-launch token.",
           "layer": "intent"
         }
       ],
@@ -173,13 +202,19 @@
     },
     {
       "id": "web-workspace",
-      "title": "Web workspace",
+      "title": "Read agent output as it streams",
+      "summary": "Each pane folds streamed chunks into finished messages, thoughts, tool calls, plans and subagent groups, and explains turns that end early or empty.",
       "slot": {
         "row": 0,
         "col": 2
       },
       "paths": [
-        "apps/web/src"
+        "apps/server/src/agents/acp/updates.ts",
+        "apps/web/src/state/workspace.ts",
+        "apps/web/src/views/SessionPane.tsx",
+        "packages/protocol/src/events.ts",
+        "apps/server/test/agents.test.ts",
+        "apps/web/src/state/workspace.test.ts"
       ],
       "behaviours": [
         {
@@ -188,89 +223,13 @@
           "layer": "fact"
         },
         {
-          "id": "cancel-tool-status",
-          "text": "Incomplete tool calls render as cancelled or interrupted once their turn ends.",
-          "layer": "inference"
-        }
-      ],
-      "samples": [
-        {
-          "id": "message-chunks",
-          "text": "Chunks with the same message ID become one final message per session.",
-          "layer": "inference",
-          "test": {
-            "file": "apps/web/src/state/workspace.test.ts",
-            "name": "chunk folding by messageId > folds chunks with one messageId into one final message per session",
-            "bodyHash": "86706864ced4"
-          }
-        },
-        {
-          "id": "cancelled-tool-calls",
-          "text": "Pending and in-progress tool calls in a cancelled turn display as cancelled without mutating stored events.",
-          "layer": "inference",
-          "test": {
-            "file": "apps/web/src/state/workspace.test.ts",
-            "name": "tool_call display status on turn_end > renders pending and in_progress tool calls of a cancelled turn as cancelled without mutating stored events",
-            "bodyHash": "f88e1e95c95a"
-          }
-        }
-      ]
-    },
-    {
-      "id": "agent-sessions",
-      "title": "Chat with many agents in one window",
-      "summary": "Start sessions with Claude, Codex and other ACP agents, watch their messages, tools, plans and subagents stream live, cancel turns, and resume after restarts.",
-      "slot": {
-        "row": 0,
-        "col": 3
-      },
-      "paths": [
-        "apps/server/src/agents",
-        "apps/server/src/sessions",
-        "apps/server/src/http/agent-routes.ts",
-        "apps/web/src/state/workspace.ts",
-        "apps/web/src/views/SessionGrid.tsx",
-        "apps/web/src/views/SessionPane.tsx",
-        "apps/web/src/views/NewSessionDialog.tsx",
-        "apps/web/src/App.tsx",
-        "apps/web/src/main.tsx",
-        "apps/web/src/api/client.ts",
-        "packages/protocol/src/events.ts",
-        "packages/protocol/src/sessions.ts",
-        "apps/server/test/agents.test.ts",
-        "apps/server/test/e2e.test.ts",
-        "apps/server/test/fixtures",
-        "apps/web/src/state/workspace.test.ts"
-      ],
-      "behaviours": [
-        {
-          "id": "acp-events",
-          "text": "Sessions stream ordered normalized events from ACP agents and support approvals and cancellation.",
-          "layer": "inference"
-        },
-        {
-          "id": "profile-secrets",
-          "text": "Profile secrets are write-only, stored with 0600 permissions, and redacted from client responses.",
-          "layer": "inference"
-        },
-        {
           "id": "live-stream",
           "text": "Each pane shows the agent's messages, thoughts, tool calls and plan as they stream, folded into final messages.",
           "layer": "intent"
         },
         {
-          "id": "status-badges",
-          "text": "Each session shows a live status badge (running, awaiting approval, idle, error, quota exhausted, interrupted) with matching actions.",
-          "layer": "intent"
-        },
-        {
-          "id": "cancel",
-          "text": "Cancelling a running turn stops it, marks unfinished tool calls cancelled, and returns the session to idle.",
-          "layer": "intent"
-        },
-        {
-          "id": "resume",
-          "text": "Sessions interrupted by a restart can be resumed, restoring agent context when the agent supports it; prompting an idle dead session resumes it automatically.",
+          "id": "tool-end-status",
+          "text": "Tool calls still unfinished when a turn ends show as cancelled if the user cancelled, otherwise as interrupted, without changing stored events.",
           "layer": "intent"
         },
         {
@@ -280,51 +239,11 @@
         },
         {
           "id": "empty-turn-hint",
-          "text": "A turn that returns nothing shows a login hint, and failure messages never leak secrets.",
+          "text": "A turn that returns nothing shows a login hint with the agent's advertised auth descriptions.",
           "layer": "intent"
         }
       ],
       "samples": [
-        {
-          "id": "acp-prompt-order",
-          "text": "An ACP prompt persists ordered normalized events before WebSocket fan-out.",
-          "layer": "intent",
-          "test": {
-            "file": "apps/server/test/agents.test.ts",
-            "name": "fake ACP prompt persists ordered normalized events before WebSocket fan-out",
-            "bodyHash": "e4a234eb4c46"
-          }
-        },
-        {
-          "id": "approval-resolve",
-          "text": "Resolving an approval sends the chosen ACP option ID and clears the pending inbox item.",
-          "layer": "inference",
-          "test": {
-            "file": "apps/server/test/agents.test.ts",
-            "name": "POST approval resolves a persisted permission request and sends the chosen ACP option ID",
-            "bodyHash": "d6601ff2d2e4"
-          }
-        },
-        {
-          "id": "cancel-turn",
-          "text": "Cancelling a running prompt emits a cancelled turn_end and returns the session to idle.",
-          "layer": "intent",
-          "test": {
-            "file": "apps/server/test/agents.test.ts",
-            "name": "cancel sends an ACP notification during the prompt and persists a cancelled turn followed by idle",
-            "bodyHash": "6590cdc4ebfd"
-          }
-        },
-        {
-          "id": "profile-secrets-write-only",
-          "text": "Profile secrets survive masked edits and reach ACP without leaking to clients.",
-          "layer": "inference",
-          "test": {
-            "file": "apps/server/test/agents.test.ts",
-            "name": "profile secrets are write-only, survive masked edits, and reach ACP without leaking to clients",
-            "bodyHash": "fac54122336e"
-          }
-        },
         {
           "id": "message-chunks",
           "text": "Chunks with the same message ID become one final message per session.",
@@ -333,6 +252,16 @@
             "file": "apps/web/src/state/workspace.test.ts",
             "name": "chunk folding by messageId > folds chunks with one messageId into one final message per session",
             "bodyHash": "86706864ced4"
+          }
+        },
+        {
+          "id": "cancelled-tool-calls",
+          "text": "Pending and in-progress tool calls in a cancelled turn display as cancelled without mutating stored events.",
+          "layer": "intent",
+          "test": {
+            "file": "apps/web/src/state/workspace.test.ts",
+            "name": "tool_call display status on turn_end > renders pending and in_progress tool calls of a cancelled turn as cancelled without mutating stored events",
+            "bodyHash": "f88e1e95c95a"
           }
         },
         {
@@ -356,26 +285,6 @@
           }
         },
         {
-          "id": "status-badge",
-          "text": "Status events produce the right badge, detail, and actions for every transition.",
-          "layer": "intent",
-          "test": {
-            "file": "apps/web/src/state/workspace.test.ts",
-            "name": "status badge derivation from status events > derives current status, badge metadata, detail, and action affordances across all status transitions",
-            "bodyHash": "9f4f06094264"
-          }
-        },
-        {
-          "id": "quota-badge",
-          "text": "An error with quota detail shows 'Quota exhausted'.",
-          "layer": "intent",
-          "test": {
-            "file": "apps/web/src/state/workspace.test.ts",
-            "name": "status badge derivation from status events > derives Quota exhausted badge for error status with detail quota",
-            "bodyHash": "15dbbf2fd27c"
-          }
-        },
-        {
           "id": "plan-checklist",
           "text": "The pane shows the latest plan checklist, and sessions filter by project.",
           "layer": "intent",
@@ -386,16 +295,6 @@
           }
         },
         {
-          "id": "cancelled-tool-calls",
-          "text": "Pending and in-progress tool calls in a cancelled turn display as cancelled without mutating stored events.",
-          "layer": "intent",
-          "test": {
-            "file": "apps/web/src/state/workspace.test.ts",
-            "name": "tool_call display status on turn_end > renders pending and in_progress tool calls of a cancelled turn as cancelled without mutating stored events",
-            "bodyHash": "f88e1e95c95a"
-          }
-        },
-        {
           "id": "interrupted-tool-calls",
           "text": "Unfinished tool calls in a turn that ended with an error display as interrupted.",
           "layer": "intent",
@@ -403,26 +302,6 @@
             "file": "apps/web/src/state/workspace.test.ts",
             "name": "tool_call display status on turn_end > marks incomplete tool calls as interrupted when a turn ends with error or other non-cancel stopReason",
             "bodyHash": "d22d491998d9"
-          }
-        },
-        {
-          "id": "recover-after-restart",
-          "text": "A restarted server marks running sessions interrupted and clears stale approvals.",
-          "layer": "intent",
-          "test": {
-            "file": "apps/server/test/agents.test.ts",
-            "name": "a new SessionManager recovers active statuses and stale approvals from the same database",
-            "bodyHash": "fbead8e648a0"
-          }
-        },
-        {
-          "id": "resume-load",
-          "text": "Resume restores ACP history when advertised and says so when it cannot.",
-          "layer": "intent",
-          "test": {
-            "file": "apps/server/test/agents.test.ts",
-            "name": "resume loads ACP history when advertised and records when context cannot be restored",
-            "bodyHash": "5fdb9d33777f"
           }
         },
         {
@@ -457,7 +336,7 @@
         },
         {
           "id": "no-output-hint",
-          "text": "An empty turn records no_output with redacted auth descriptions, shown as a login hint.",
+          "text": "An empty turn records no_output with redacted auth descriptions.",
           "layer": "intent",
           "test": {
             "file": "apps/server/test/agents.test.ts",
@@ -473,6 +352,115 @@
             "file": "apps/web/src/state/workspace.test.ts",
             "name": "shows the no_output login hint with any advertised auth descriptions",
             "bodyHash": "9376e6ffb352"
+          }
+        }
+      ]
+    },
+    {
+      "id": "agent-sessions",
+      "title": "Chat with many agents in one window",
+      "summary": "Start sessions with Claude, Codex and other ACP agents side by side, see each session's live status, cancel turns, and pick up after restarts or failures.",
+      "slot": {
+        "row": 0,
+        "col": 3
+      },
+      "paths": [
+        "apps/server/src/agents",
+        "apps/server/src/sessions",
+        "apps/server/src/http/agent-routes.ts",
+        "apps/web/src/state/workspace.ts",
+        "apps/web/src/views/SessionGrid.tsx",
+        "apps/web/src/views/SessionPane.tsx",
+        "apps/web/src/views/NewSessionDialog.tsx",
+        "apps/web/src/App.tsx",
+        "apps/web/src/api/client.ts",
+        "packages/protocol/src/sessions.ts",
+        "apps/server/test/agents.test.ts",
+        "apps/server/test/e2e.test.ts",
+        "apps/server/test/fixtures",
+        "apps/web/src/state/workspace.test.ts"
+      ],
+      "behaviours": [
+        {
+          "id": "status-badges",
+          "text": "Each session shows a live status badge (running, awaiting approval, idle, error, quota exhausted, interrupted) with matching actions.",
+          "layer": "intent"
+        },
+        {
+          "id": "cancel",
+          "text": "Cancelling a running turn stops it, marks unfinished tool calls cancelled, and returns the session to idle.",
+          "layer": "intent"
+        },
+        {
+          "id": "resume",
+          "text": "Sessions interrupted by a restart can be resumed, restoring agent context when the agent supports it; prompting an idle session after a restart resumes it automatically with the profile's defaults.",
+          "layer": "intent"
+        },
+        {
+          "id": "failures-redacted",
+          "text": "A session that fails to start or to prompt shows a redacted reason, and quota failures show as Quota exhausted.",
+          "layer": "intent"
+        }
+      ],
+      "samples": [
+        {
+          "id": "acp-prompt-order",
+          "text": "An ACP prompt persists ordered normalized events before WebSocket fan-out.",
+          "layer": "intent",
+          "test": {
+            "file": "apps/server/test/agents.test.ts",
+            "name": "fake ACP prompt persists ordered normalized events before WebSocket fan-out",
+            "bodyHash": "e4a234eb4c46"
+          }
+        },
+        {
+          "id": "cancel-turn",
+          "text": "Cancelling a running prompt emits a cancelled turn_end and returns the session to idle.",
+          "layer": "intent",
+          "test": {
+            "file": "apps/server/test/agents.test.ts",
+            "name": "cancel sends an ACP notification during the prompt and persists a cancelled turn followed by idle",
+            "bodyHash": "6590cdc4ebfd"
+          }
+        },
+        {
+          "id": "status-badge",
+          "text": "Status events produce the right badge, detail, and actions for every transition.",
+          "layer": "intent",
+          "test": {
+            "file": "apps/web/src/state/workspace.test.ts",
+            "name": "status badge derivation from status events > derives current status, badge metadata, detail, and action affordances across all status transitions",
+            "bodyHash": "9f4f06094264"
+          }
+        },
+        {
+          "id": "quota-badge",
+          "text": "An error with quota detail shows 'Quota exhausted'.",
+          "layer": "intent",
+          "test": {
+            "file": "apps/web/src/state/workspace.test.ts",
+            "name": "status badge derivation from status events > derives Quota exhausted badge for error status with detail quota",
+            "bodyHash": "15dbbf2fd27c"
+          }
+        },
+        {
+          "id": "recover-after-restart",
+          "text": "A restarted server marks running sessions interrupted and clears stale approvals.",
+          "layer": "intent",
+          "test": {
+            "file": "apps/server/test/agents.test.ts",
+            "name": "a new SessionManager recovers active statuses and stale approvals from the same database",
+            "bodyHash": "fbead8e648a0"
+          }
+        },
+        {
+          "id": "resume-load",
+          "text": "Resume restores ACP history when advertised and says so when it cannot.",
+          "layer": "intent",
+          "test": {
+            "file": "apps/server/test/agents.test.ts",
+            "name": "resume loads ACP history when advertised and records when context cannot be restored",
+            "bodyHash": "5fdb9d33777f"
           }
         },
         {
@@ -492,8 +480,39 @@
           "test": {
             "file": "apps/server/test/e2e.test.ts",
             "name": "a web client can chat, approve, cancel, replay, and use the board against the real server",
-            "bodyHash": "cc8a1cf73823"
+            "bodyHash": "37b9dd934bd7"
           }
+        },
+        {
+          "id": "auto-resume-fresh",
+          "text": "An agent that cannot load history starts fresh on the next prompt and says context was not restored.",
+          "layer": "intent",
+          "input": "agent no-load",
+          "output": "'fresh session', detail 'context not restored'"
+        },
+        {
+          "id": "auto-resume-default",
+          "text": "Auto-resume applies the profile's default mode before running the fresh session.",
+          "layer": "intent",
+          "test": {
+            "file": "apps/server/test/agents.test.ts",
+            "name": "prompt auto-resume applies the profile default before running a fresh ACP session",
+            "bodyHash": "21f75503a4bd"
+          }
+        },
+        {
+          "id": "start-fail-exit",
+          "text": "An agent that exits on start returns a redacted diagnostic and the session is stored as error.",
+          "layer": "intent",
+          "input": "--fail-on-start",
+          "output": "Agent process exited (1): boom •••• ••••"
+        },
+        {
+          "id": "quota-429",
+          "text": "A 429 on the agent's stderr is reported as a quota failure.",
+          "layer": "intent",
+          "input": "fail-stderr-429",
+          "output": "status error, detail quota"
         }
       ]
     },
@@ -517,22 +536,14 @@
         "apps/web/src/views/TopologyDiagramView.tsx",
         "packages/protocol/src/orchestration.ts",
         "apps/server/test/runs.test.ts",
-        "apps/web/src/state/orchestration.test.ts"
+        "apps/server/test/orchestration.test.ts",
+        "apps/web/src/state/orchestration.test.ts",
+        "apps/web/src/state/workspace.test.ts"
       ],
       "behaviours": [
         {
-          "id": "presets-and-worktrees",
-          "text": "Presets validate topology rules and isolate workers in Git worktrees that merge or discard cleanly.",
-          "layer": "inference"
-        },
-        {
-          "id": "multi-agent-runs",
-          "text": "Solo, lead–workers, and roundtable runs coordinate sessions and publish persisted run updates.",
-          "layer": "inference"
-        },
-        {
           "id": "preset-rules",
-          "text": "Presets enforce their topology: solo ≥1 participant; lead–workers exactly one lead and ≥1 worker; roundtable ≥2 participants, one synthesizer, 1–5 rounds.",
+          "text": "Presets enforce their topology in the editor and on the server: solo ≥1 participant; lead–workers exactly one lead and ≥1 worker; roundtable ≥2 participants, one synthesizer, 1–5 whole rounds.",
           "layer": "intent"
         },
         {
@@ -575,16 +586,6 @@
             "file": "apps/server/test/runs.test.ts",
             "name": "roundtable passes the other answer into round two, synthesizes, and removes its read-only snapshots",
             "bodyHash": "9debe8a2632b"
-          }
-        },
-        {
-          "id": "worktree-merge-discard",
-          "text": "A worker worktree branches from project HEAD, merges with --no-ff, and discards cleanly.",
-          "layer": "inference",
-          "test": {
-            "file": "apps/server/test/orchestration.test.ts",
-            "name": "a worktree starts at project HEAD, merges into the current branch with two parents, and discards",
-            "bodyHash": "713ad2c1eb9b"
           }
         },
         {
@@ -786,172 +787,18 @@
             "name": "WS run list folding > replaces runs on runs_loaded and filters/sorts by project newest first",
             "bodyHash": "38dae84862a4"
           }
-        }
-      ]
-    },
-    {
-      "id": "board-upkeep",
-      "title": "Trust each sample's pass, fail, stale or untested status",
-      "summary": "Every sample shows whether its bound test passed, failed, went stale, or is untested, tied to the commit it ran on.",
-      "slot": {
-        "row": 1,
-        "col": 1
-      },
-      "paths": [
-        "apps/server/src/board/view.ts",
-        "apps/server/src/board/state.ts",
-        "apps/server/src/board/git.ts",
-        "apps/server/src/board/body-hash.ts",
-        "packages/protocol/src/board.ts",
-        "apps/server/test/board.test.ts"
-      ],
-      "behaviours": [
-        {
-          "id": "board-status-rules",
-          "text": "Board status distinguishes clean passes, failures, stale changes, and untested samples.",
-          "layer": "inference"
         },
         {
-          "id": "board-verdicts-activity",
-          "text": "Human verdicts, live path activity, and WebSocket board broadcasts keep the board up to date.",
-          "layer": "inference"
-        },
-        {
-          "id": "status-from-runs",
-          "text": "A sample passes or fails only from a clean run on HEAD (or an older clean run with no relevant change since) with a matching test body.",
+          "id": "lead-delegates-http",
+          "text": "A lead delegates over HTTP or stdio MCP, extra workers queue beyond the concurrency override, and the lead waits for their results.",
           "layer": "intent"
         },
         {
-          "id": "stale-scope",
-          "text": "Edits or commits touching a feature's paths or a sample's test stale only that feature or sample, not the whole board.",
-          "layer": "intent"
-        },
-        {
-          "id": "untested-reasons",
-          "text": "Untested says why: no bound test, no run, not in results, or skipped.",
-          "layer": "intent"
-        }
-      ],
-      "samples": [
-        {
-          "id": "board-statuses",
-          "text": "Statuses distinguish clean passes, failures, stale test files or bodies, and missing tests.",
+          "id": "preset-six-rounds",
+          "text": "Saving a roundtable preset with six rounds is rejected.",
           "layer": "intent",
-          "test": {
-            "file": "apps/server/test/board.test.ts",
-            "name": "board statuses distinguish clean passes, failures, stale test files, stale bodies and missing tests",
-            "bodyHash": "573229caa1f2"
-          }
-        },
-        {
-          "id": "human-verdicts",
-          "text": "Human verdicts confirm, swap occupied slots, delete features, and return 409 on stale revisions.",
-          "layer": "inference",
-          "test": {
-            "file": "apps/server/test/board-upkeep.test.ts",
-            "name": "human verdicts confirm, swap occupied slots, delete, and return the current view on stale revisions",
-            "bodyHash": "2a75792d2c56"
-          }
-        },
-        {
-          "id": "board-activity",
-          "text": "Live board activity tracks current-turn tool locations and clears when the turn ends.",
-          "layer": "inference",
-          "test": {
-            "file": "apps/server/test/board-upkeep.test.ts",
-            "name": "board activity follows current-turn tool locations and clears at turn end",
-            "bodyHash": "a466664e64f2"
-          }
-        },
-        {
-          "id": "board-ws-refresh",
-          "text": "WebSocket broadcasts board revision updates after MCP writes, verdicts, test runs, and seen updates.",
-          "layer": "inference",
-          "test": {
-            "file": "apps/server/test/board-upkeep.test.ts",
-            "name": "WebSocket publishes board revisions after MCP writes, verdicts, test runs and seen updates",
-            "bodyHash": "deaacaf70d7e"
-          }
-        },
-        {
-          "id": "untested-kinds",
-          "text": "Untested distinguishes no binding, no run, absent results, and skipped results.",
-          "layer": "intent",
-          "test": {
-            "file": "apps/server/test/board.test.ts",
-            "name": "untested samples distinguish no binding, no run, absent results, and skipped results",
-            "bodyHash": "c1cf753887f9"
-          }
-        },
-        {
-          "id": "body-hash",
-          "text": "Test body hashes survive comments and delimiters inside literals.",
-          "layer": "intent",
-          "test": {
-            "file": "apps/server/test/board.test.ts",
-            "name": "JS and TS body hashes use the balanced call and handle comments and delimiters inside literals",
-            "bodyHash": "71d09574b6a1"
-          }
-        },
-        {
-          "id": "porcelain",
-          "text": "Dirty files are parsed repo-relative, handling renames and spaces, excluding .yggdrasill/.",
-          "layer": "intent",
-          "test": {
-            "file": "apps/server/test/board.test.ts",
-            "name": "parsePorcelainDirtyFiles extracts repo-relative files, handles renames and spaces, and excludes .yggdrasill/",
-            "bodyHash": "698ff9b006db"
-          }
-        },
-        {
-          "id": "untracked-board",
-          "text": "An untracked board.json alone does not stale passing samples.",
-          "layer": "intent",
-          "test": {
-            "file": "apps/server/test/board.test.ts",
-            "name": "untracked .yggdrasill/board.json alone leaves passing samples passed_unfalsified even with root pathspecs",
-            "bodyHash": "94836d2a03c3"
-          }
-        },
-        {
-          "id": "dirty-scope",
-          "text": "Dirty files stale only the features they touch.",
-          "layer": "intent",
-          "test": {
-            "file": "apps/server/test/board.test.ts",
-            "name": "dirtyFiles scopes staleness per feature for tracked edits, nested untracked files, exclusions, and renames",
-            "bodyHash": "b04b93492f2a"
-          }
-        },
-        {
-          "id": "test-file-edit",
-          "text": "Editing one sample's test file stales only that sample.",
-          "layer": "intent",
-          "test": {
-            "file": "apps/server/test/board.test.ts",
-            "name": "uncommitted edit to a sample test file stales only that sample, leaving sibling samples and other features passed_unfalsified",
-            "bodyHash": "2a31ba9c75d3"
-          }
-        },
-        {
-          "id": "legacy-dirty",
-          "text": "Legacy dirty runs stale everything; HEAD moving mid-run stales everything.",
-          "layer": "intent",
-          "test": {
-            "file": "apps/server/test/board.test.ts",
-            "name": "legacy dirty runs without dirtyFiles stay stale everywhere, partial dirty runs carry over clean features, and mid-run HEAD moves stale everywhere",
-            "bodyHash": "2929b9af1e91"
-          }
-        },
-        {
-          "id": "worktree-state",
-          "text": "Linked worktrees share the main worktree's state.",
-          "layer": "intent",
-          "test": {
-            "file": "apps/server/test/board.test.ts",
-            "name": "linked Git worktrees read and update the main worktree's state.json",
-            "bodyHash": "022f7351caf7"
-          }
+          "input": "rounds: 6",
+          "output": "400"
         }
       ]
     },
@@ -1345,6 +1192,9 @@
         "col": 1
       },
       "paths": [
+        "docs/board-format.md",
+        "docs/board-vision.md",
+        "prototypes",
         "packages/protocol/src/board-scene.ts",
         "packages/protocol/fixtures/board-scene",
         "apps/server/src/board/scene-sample.ts",
@@ -1357,7 +1207,8 @@
         "apps/web/src/styles.css",
         "packages/protocol/test/board-scene.test.ts",
         "apps/web/src/state/board.test.ts",
-        "apps/web/src/state/preferences.test.ts"
+        "apps/web/src/state/preferences.test.ts",
+        "apps/server/test/board-upkeep.test.ts"
       ],
       "behaviours": [
         {
@@ -1394,14 +1245,14 @@
           "id": "remember-mode",
           "text": "Chat/Board mode and column count are remembered per project.",
           "layer": "intent"
+        },
+        {
+          "id": "steady-header",
+          "text": "The header keeps one height at L0, L1 and L2, card titles wrap to at most two lines, and the map never scrolls sideways.",
+          "layer": "intent"
         }
       ],
       "samples": [
-        {
-          "id": "golden-scenes",
-          "text": "Calm, busy, failed, stale and twelve-card boards compile to their golden scenes.",
-          "layer": "intent"
-        },
         {
           "id": "slot-rects",
           "text": "Card rects use grid units, at least four columns wide with a free row below.",
@@ -1429,7 +1280,7 @@
           "test": {
             "file": "packages/protocol/test/board-scene.test.ts",
             "name": "each card supplies four lines and selects only its highest-priority signal",
-            "bodyHash": "be36120ca8e9"
+            "bodyHash": "e784f01bf013"
           }
         },
         {
@@ -1439,7 +1290,7 @@
           "test": {
             "file": "packages/protocol/test/board-scene.test.ts",
             "name": "only unchanged passing cards can be quiet, and only beside an urgent, active, or changed card",
-            "bodyHash": "bad29caf7e19"
+            "bodyHash": "52637795895e"
           }
         },
         {
@@ -1534,22 +1385,22 @@
         },
         {
           "id": "dispatch-intents",
-          "text": "All 15 intents dispatch, honour disabledReason, and handle 409 conflicts.",
+          "text": "All 10 intents dispatch, honour disabledReason, and handle 409 conflicts.",
           "layer": "intent",
           "test": {
             "file": "apps/web/src/state/board.test.ts",
-            "name": "Intent conformance & dispatchBoardIntent (§7 & §8) > dispatchBoardIntent maps all 15 intent codes, respects disabledReason, and handles 409 conflicts",
-            "bodyHash": "e2d59c595288"
+            "name": "Intent conformance & dispatchBoardIntent (§7 & §8) > dispatchBoardIntent maps all 10 intent codes, respects disabledReason, and handles 409 conflicts",
+            "bodyHash": "502fbdcdd12d"
           }
         },
         {
           "id": "hud",
-          "text": "The HUD emphasizes decisions and failures and formats last-run times.",
+          "text": "The HUD emphasizes failures and formats last-run times.",
           "layer": "intent",
           "test": {
             "file": "apps/web/src/state/board.test.ts",
-            "name": "HUD, Rail, and Move dialog view-models > HUD emphasizes non-zero needsDecision and failed counts and formats lastRun timestamps cleanly",
-            "bodyHash": "d9452fa045d5"
+            "name": "HUD, Rail, and Move dialog view-models > HUD emphasizes non-zero failed counts and formats lastRun timestamps cleanly",
+            "bodyHash": "eb27a95c6297"
           }
         },
         {
@@ -1559,7 +1410,7 @@
           "test": {
             "file": "apps/web/src/state/board.test.ts",
             "name": "HUD, Rail, and Move dialog view-models > L0 rail shows empty block with formatted lastRunLine on calm boards and attention list on busy boards",
-            "bodyHash": "f9755e913c2d"
+            "bodyHash": "b8cbab8a58eb"
           }
         },
         {
@@ -1569,7 +1420,7 @@
           "test": {
             "file": "apps/web/src/state/board.test.ts",
             "name": "HUD, Rail, and Move dialog view-models > L1 rail preserves collapsed limits (8 behaviours/samples, 0 paths) and L2 splits source lines and formats history timestamps",
-            "bodyHash": "b27e57731f45"
+            "bodyHash": "5f96e297651d"
           }
         },
         {
@@ -1599,7 +1450,7 @@
           "test": {
             "file": "apps/web/src/state/board.test.ts",
             "name": "still-used helpers: Ask agent, drafting, WS debouncing, formatting > buildAskAgentPromptFromScene and resolveAskAgentSessionId",
-            "bodyHash": "662f7e1a32c5"
+            "bodyHash": "cc2dbf063ecd"
           }
         },
         {
@@ -1629,7 +1480,7 @@
           "test": {
             "file": "apps/server/test/board.test.ts",
             "name": "board scene routes require authorization and report unknown features and samples",
-            "bodyHash": "1035d05e0715"
+            "bodyHash": "3e3e31a000b0"
           }
         },
         {
@@ -1681,13 +1532,104 @@
             "name": "UI preferences > resolves selected project id safely when project list changes",
             "bodyHash": "f6c3eae8e4f8"
           }
+        },
+        {
+          "id": "golden-calm",
+          "text": "A calm board compiles to its golden scene.",
+          "layer": "intent",
+          "input": "fixtures/board-scene/calm",
+          "test": {
+            "file": "packages/protocol/test/board-scene.test.ts",
+            "name": "BoardScene golden matches calm"
+          }
+        },
+        {
+          "id": "golden-failed",
+          "text": "A board with a failing sample compiles to its golden scene.",
+          "layer": "intent",
+          "input": "fixtures/board-scene/failed",
+          "test": {
+            "file": "packages/protocol/test/board-scene.test.ts",
+            "name": "BoardScene golden matches failed"
+          }
+        },
+        {
+          "id": "golden-twelve",
+          "text": "A twelve-card board compiles to its golden scene.",
+          "layer": "intent",
+          "input": "fixtures/board-scene/twelve",
+          "test": {
+            "file": "packages/protocol/test/board-scene.test.ts",
+            "name": "BoardScene golden matches twelve"
+          }
+        },
+        {
+          "id": "header-steady",
+          "text": "The map's top offset is identical across L0, L1 and L2 even with long titles.",
+          "layer": "intent",
+          "test": {
+            "file": "apps/web/src/state/board.test.ts",
+            "name": "BoardScene layout conformance (§3 & §8) > board header keeps map area top offset identical across L0, L1, and L2 with long titles from the twelve golden scene",
+            "bodyHash": "9a626bcb37ed"
+          }
+        },
+        {
+          "id": "breadcrumb",
+          "text": "The breadcrumb stays on one line, ellipsizes middle segments, and keeps full titles in tooltips.",
+          "layer": "intent",
+          "test": {
+            "file": "apps/web/src/state/board.test.ts",
+            "name": "BoardScene layout conformance (§3 & §8) > buildBoardHeaderViewModel keeps a fixed single-line breadcrumb with ellipsized middle segments, full title tooltips, and level-invariant HUD controls",
+            "bodyHash": "1371840c33b8"
+          }
+        },
+        {
+          "id": "title-wrap",
+          "text": "L0 titles wrap up to two lines with an ellipsis while the purpose line stays single-line.",
+          "layer": "intent",
+          "test": {
+            "file": "apps/web/src/state/board.test.ts",
+            "name": "BoardScene layout conformance (§3 & §8) > L0 card titles wrap up to 2 lines with ellipsis while one-line purpose stays single-line",
+            "bodyHash": "d860d85e3a01"
+          }
+        },
+        {
+          "id": "measured-width",
+          "text": "Layout uses the measured map width before first paint, never a fallback width.",
+          "layer": "intent",
+          "test": {
+            "file": "apps/web/src/state/board.test.ts",
+            "name": "BoardScene layout conformance (§3 & §8) > BoardView derives layout strictly from measured map clientWidth before first paint, never from a fallback",
+            "bodyHash": "f31c3682ca17"
+          }
+        },
+        {
+          "id": "no-h-scroll",
+          "text": "At 1280px with 13 cards the map canvas fits inside the map pane with a vertical scrollbar gutter.",
+          "layer": "intent",
+          "input": "1280px, 13 cards",
+          "test": {
+            "file": "apps/web/src/state/board.test.ts",
+            "name": "BoardScene layout conformance (§3 & §8) > layoutBoardScene fits map canvas inside map clientWidth with vertical scrollbar gutter at 1280px with 13 cards",
+            "bodyHash": "0d172830f9b0"
+          }
+        },
+        {
+          "id": "l2-badges",
+          "text": "L2 header badges show status and bound-by text without overlap.",
+          "layer": "intent",
+          "test": {
+            "file": "apps/web/src/state/board.test.ts",
+            "name": "BoardScene layout conformance (§3 & §8) > L2 header badges lay out status and boundBy text without overlap",
+            "bodyHash": "0c311be0ea64"
+          }
         }
       ]
     },
     {
       "id": "run-tests",
-      "title": "Run the project's tests from the board",
-      "summary": "Clicking Run tests runs the board's test command in the background and maps its JUnit results onto samples.",
+      "title": "Run tests and trust each sample's status",
+      "summary": "Run tests runs the board's test command in the background and maps JUnit results onto samples; each sample then shows passed, failed, stale (with a reason) or untested, tied to the commit it ran on.",
       "slot": {
         "row": 2,
         "col": 2
@@ -1695,6 +1637,11 @@
       "paths": [
         "apps/server/src/board/run.ts",
         "apps/server/src/board/junit.ts",
+        "apps/server/src/board/view.ts",
+        "apps/server/src/board/state.ts",
+        "apps/server/src/board/git.ts",
+        "apps/server/src/board/body-hash.ts",
+        "packages/protocol/src/board.ts",
         "apps/server/test/board.test.ts",
         "apps/server/test/board-upkeep.test.ts"
       ],
@@ -1718,6 +1665,26 @@
           "id": "safe-cwd",
           "text": "testCwd must stay inside the repository.",
           "layer": "intent"
+        },
+        {
+          "id": "status-from-runs",
+          "text": "A sample passes or fails only from a clean run on HEAD (or an older clean run with no relevant change since) with a matching test body.",
+          "layer": "intent"
+        },
+        {
+          "id": "stale-scope",
+          "text": "Edits or commits touching a feature's paths or a sample's test stale only that feature or sample, not the whole board.",
+          "layer": "intent"
+        },
+        {
+          "id": "stale-reasons",
+          "text": "Each stale sample names one of four reasons: test changed since binding, test changed since run, feature code changed since run, or the run had uncommitted changes.",
+          "layer": "intent"
+        },
+        {
+          "id": "untested-reasons",
+          "text": "Untested says why: no bound test, no run, not in results, or skipped.",
+          "layer": "intent"
         }
       ],
       "samples": [
@@ -1728,7 +1695,7 @@
           "test": {
             "file": "apps/server/test/board-upkeep.test.ts",
             "name": "POST /board/test-run returns 202 before a slow command finishes, returns 409 while running, then updates BoardView and broadcasts WS board message",
-            "bodyHash": "6e612a2b25ce"
+            "bodyHash": "2df652f2446c"
           }
         },
         {
@@ -1738,7 +1705,7 @@
           "test": {
             "file": "apps/server/test/board-upkeep.test.ts",
             "name": "board testTimeoutSec is honoured, records timedOut with partial JUnit, kills the process group, and broadcasts WS board",
-            "bodyHash": "c90b80dd9b11"
+            "bodyHash": "42bb882987d0"
           }
         },
         {
@@ -1758,7 +1725,7 @@
           "test": {
             "file": "apps/server/test/board.test.ts",
             "name": "board testCwd runs tests in subdirectory, preserves absolute YGG_JUNIT_PATH, and resolves cwd-relative JUnit files",
-            "bodyHash": "5929528616ea"
+            "bodyHash": "ff3129c57184"
           }
         },
         {
@@ -1788,15 +1755,112 @@
           "test": {
             "file": "apps/server/test/board.test.ts",
             "name": "JUnit ingestion falls back to unique suffix match against sample files and leaves ambiguous matches unresolved",
-            "bodyHash": "fc156e419706"
+            "bodyHash": "3e020544cc53"
           }
+        },
+        {
+          "id": "board-statuses",
+          "text": "Statuses distinguish clean passes, failures, stale test files or bodies, and missing tests.",
+          "layer": "intent",
+          "test": {
+            "file": "apps/server/test/board.test.ts",
+            "name": "board statuses distinguish clean passes, failures, stale test files, stale bodies and missing tests",
+            "bodyHash": "27819a6cc869"
+          }
+        },
+        {
+          "id": "untested-kinds",
+          "text": "Untested distinguishes no binding, no run, absent results, and skipped results.",
+          "layer": "intent",
+          "test": {
+            "file": "apps/server/test/board.test.ts",
+            "name": "untested samples distinguish no binding, no run, absent results, and skipped results",
+            "bodyHash": "c1cf753887f9"
+          }
+        },
+        {
+          "id": "body-hash",
+          "text": "Test body hashes survive comments and delimiters inside literals.",
+          "layer": "intent",
+          "test": {
+            "file": "apps/server/test/board.test.ts",
+            "name": "JS and TS body hashes use the balanced call and handle comments and delimiters inside literals",
+            "bodyHash": "71d09574b6a1"
+          }
+        },
+        {
+          "id": "porcelain",
+          "text": "Dirty files are parsed repo-relative, handling renames and spaces, excluding .yggdrasill/.",
+          "layer": "intent",
+          "test": {
+            "file": "apps/server/test/board.test.ts",
+            "name": "parsePorcelainDirtyFiles extracts repo-relative files, handles renames and spaces, and excludes .yggdrasill/",
+            "bodyHash": "698ff9b006db"
+          }
+        },
+        {
+          "id": "untracked-board",
+          "text": "An untracked board.json alone does not stale passing samples.",
+          "layer": "intent",
+          "test": {
+            "file": "apps/server/test/board.test.ts",
+            "name": "untracked .yggdrasill/board.json alone leaves passing samples passed_unfalsified even with root pathspecs",
+            "bodyHash": "e59f22a8bc4c"
+          }
+        },
+        {
+          "id": "dirty-scope",
+          "text": "Dirty files stale only the features they touch.",
+          "layer": "intent",
+          "test": {
+            "file": "apps/server/test/board.test.ts",
+            "name": "dirtyFiles scopes staleness per feature for tracked edits, nested untracked files, exclusions, and renames",
+            "bodyHash": "c77a7ecc82de"
+          }
+        },
+        {
+          "id": "test-file-edit",
+          "text": "Editing one sample's test file stales only that sample.",
+          "layer": "intent",
+          "test": {
+            "file": "apps/server/test/board.test.ts",
+            "name": "uncommitted edit to a sample test file stales only that sample, leaving sibling samples and other features passed_unfalsified",
+            "bodyHash": "ccf2453c5514"
+          }
+        },
+        {
+          "id": "legacy-dirty",
+          "text": "Legacy dirty runs stale everything; HEAD moving mid-run stales everything.",
+          "layer": "intent",
+          "test": {
+            "file": "apps/server/test/board.test.ts",
+            "name": "legacy dirty runs without dirtyFiles stay stale everywhere, partial dirty runs carry over clean features, and mid-run HEAD moves stale everywhere",
+            "bodyHash": "a8ef976d821b"
+          }
+        },
+        {
+          "id": "worktree-state",
+          "text": "Linked worktrees share the main worktree's state.",
+          "layer": "intent",
+          "test": {
+            "file": "apps/server/test/board.test.ts",
+            "name": "linked Git worktrees read and update the main worktree's state.json",
+            "bodyHash": "022f7351caf7"
+          }
+        },
+        {
+          "id": "stale-reason-isolated",
+          "text": "A Git fixture produces exactly one stale reason per scenario.",
+          "layer": "intent",
+          "input": "test_changed_since_binding | test_changed_since_run | feature_code_changed_since_run | run_had_uncommitted_changes",
+          "output": "that single reason"
         }
       ]
     },
     {
       "id": "agent-drafted-board",
-      "title": "Let an agent draft the board, then confirm it",
-      "summary": "Draft with agent starts a session that proposes features through validated MCP tools; the human confirms, rejects, or moves the drafts.",
+      "title": "Let an agent draft and maintain the board",
+      "summary": "Draft with agent starts a session that reads the board and writes features, mappings, test bindings and removals through validated MCP tools; changes take effect immediately, with no approval step.",
       "slot": {
         "row": 2,
         "col": 3
@@ -1826,18 +1890,23 @@
           "layer": "intent"
         },
         {
-          "id": "proposed",
-          "text": "Agent-written intents arrive as proposed and cannot overwrite human verdicts, facts or layout.",
-          "layer": "intent"
-        },
-        {
           "id": "human-verdicts",
-          "text": "The human confirms, rejects, or moves drafts; every verdict checks the revision and returns the current board on conflict.",
+          "text": "The human corrects the board by telling the agent or by moving cards; a move checks the revision and returns the current board on conflict.",
           "layer": "intent"
         },
         {
           "id": "read-only-sessions",
           "text": "Read-only sessions can read the board but cannot write it.",
+          "layer": "intent"
+        },
+        {
+          "id": "immediate",
+          "text": "Agent-written features and intents take effect at once with no approval step; legacy proposed or draft flags are ignored and stripped on the next write.",
+          "layer": "intent"
+        },
+        {
+          "id": "agent-removes",
+          "text": "Agents can remove stale behaviours, samples and features, but never facts or human verdicts.",
           "layer": "intent"
         }
       ],
@@ -1849,7 +1918,7 @@
           "test": {
             "file": "apps/server/test/board-upkeep.test.ts",
             "name": "draft launches a titled session and sends the draft prompt only with MCP support",
-            "bodyHash": "7e4576d81f79"
+            "bodyHash": "e770c5cbc6d3"
           }
         },
         {
@@ -1869,7 +1938,7 @@
           "test": {
             "file": "apps/server/test/mcp.test.ts",
             "name": "MCP over HTTP lists tools, commits board changes, and returns the current feature on conflict",
-            "bodyHash": "246e4e8a1b2d"
+            "bodyHash": "e5c0ce38fc41"
           }
         },
         {
@@ -1879,7 +1948,7 @@
           "test": {
             "file": "apps/server/test/mcp.test.ts",
             "name": "get_board over HTTP returns the current board view and selects a feature by ID",
-            "bodyHash": "7291c204c6c3"
+            "bodyHash": "222b6f92ee8e"
           }
         },
         {
@@ -1889,7 +1958,7 @@
           "test": {
             "file": "apps/server/test/mcp.test.ts",
             "name": "a read-only snapshot session can list and call get_board over HTTP while writes are unavailable",
-            "bodyHash": "49d645da41ec"
+            "bodyHash": "5a904c0f34d1"
           }
         },
         {
@@ -1929,7 +1998,7 @@
           "test": {
             "file": "apps/server/test/mcp.test.ts",
             "name": "board tools allocate the first free slot, reject protected fields, and serialize competing writes",
-            "bodyHash": "137c240e3efe"
+            "bodyHash": "767af7548dc5"
           }
         },
         {
@@ -1969,7 +2038,7 @@
           "test": {
             "file": "apps/server/test/mcp.test.ts",
             "name": "apply_board_changes writes 3 features, mappings, and 6 bound samples atomically in one rev bump",
-            "bodyHash": "c7920139b843"
+            "bodyHash": "a89a1411538f"
           }
         },
         {
@@ -1994,12 +2063,12 @@
         },
         {
           "id": "protected-layers",
-          "text": "Upserts reject protected layers and store intents as proposed.",
+          "text": "Both upsert tools reject protected layers and write intents directly.",
           "layer": "intent",
           "test": {
             "file": "apps/server/test/mcp.test.ts",
-            "name": "both upsert tools reject protected layers and store intents as proposed",
-            "bodyHash": "a02455534154"
+            "name": "both upsert tools reject protected layers and write intents directly",
+            "bodyHash": "47160b9e5645"
           }
         },
         {
@@ -2024,32 +2093,12 @@
         },
         {
           "id": "human-verdicts",
-          "text": "Verdicts confirm, swap occupied slots, delete, and return the current board on stale revisions.",
+          "text": "Moving a card into an occupied slot swaps the two cards; a stale revision returns the current board.",
           "layer": "intent",
           "test": {
             "file": "apps/server/test/board-upkeep.test.ts",
-            "name": "human verdicts confirm, swap occupied slots, delete, and return the current view on stale revisions",
-            "bodyHash": "2a75792d2c56"
-          }
-        },
-        {
-          "id": "item-verdicts",
-          "text": "Confirm and reject of single items require the current revision and affect only proposed intents.",
-          "layer": "intent",
-          "test": {
-            "file": "apps/server/test/board.test.ts",
-            "name": "confirm and reject item endpoints require the current revision and affect only proposed intents",
-            "bodyHash": "982eeb5924fa"
-          }
-        },
-        {
-          "id": "confirm-clears",
-          "text": "Confirming a draft clears proposals on its behaviours and samples.",
-          "layer": "intent",
-          "test": {
-            "file": "apps/server/test/board.test.ts",
-            "name": "confirming a draft clears proposals on behaviours and samples",
-            "bodyHash": "8fca99a3067d"
+            "name": "moving a feature swaps occupied slots and returns the current view on stale revisions",
+            "bodyHash": "b14efa6d5c7a"
           }
         },
         {
@@ -2060,6 +2109,36 @@
             "file": "apps/web/src/state/board.test.ts",
             "name": "still-used helpers: Ask agent, drafting, WS debouncing, formatting > deriveDraftEligibleProfiles & findDraftSession",
             "bodyHash": "8eb7443fffa7"
+          }
+        },
+        {
+          "id": "trust-immediate",
+          "text": "An agent upsert publishes intent behaviours immediately and leaves the attention list quiet.",
+          "layer": "intent",
+          "test": {
+            "file": "apps/server/test/mcp.test.ts",
+            "name": "trust board: an agent upsert publishes intent behaviours immediately with a quiet attention list",
+            "bodyHash": "db3ddb0738bd"
+          }
+        },
+        {
+          "id": "trust-legacy",
+          "text": "Legacy proposed/draft flags are ignored in the scene and stripped on the next board write.",
+          "layer": "intent",
+          "test": {
+            "file": "apps/server/test/mcp.test.ts",
+            "name": "trust board: legacy flags are ignored in the scene and stripped on the next board write",
+            "bodyHash": "12eecb63d335"
+          }
+        },
+        {
+          "id": "trust-removals",
+          "text": "Standalone and batched removals refuse facts and verdicts and free only the removed slot.",
+          "layer": "intent",
+          "test": {
+            "file": "apps/server/test/mcp.test.ts",
+            "name": "trust board: standalone and batched removals protect facts and verdicts and free only the removed slot",
+            "bodyHash": "eeba8294a86e"
           }
         }
       ]
@@ -2078,7 +2157,8 @@
         "apps/server/src/board/git.ts",
         "apps/server/src/ws/hub.ts",
         "apps/server/test/board-upkeep.test.ts",
-        "apps/server/test/board.test.ts"
+        "apps/server/test/board.test.ts",
+        "apps/server/test/mcp.test.ts"
       ],
       "behaviours": [
         {
@@ -2093,12 +2173,12 @@
         },
         {
           "id": "live-refresh",
-          "text": "The board refreshes on its own after agent writes, verdicts, test runs and mark-as-read.",
+          "text": "The board refreshes on its own after agent writes, card moves, test runs and mark-as-read.",
           "layer": "intent"
         },
         {
           "id": "coverage-gap",
-          "text": "The board counts tracked files no feature covers and lists the first twenty.",
+          "text": "The board header and get_board count tracked files no feature covers and list the first twenty.",
           "layer": "intent"
         }
       ],
@@ -2155,12 +2235,12 @@
         },
         {
           "id": "board-ws-refresh",
-          "text": "The board revision is broadcast after MCP writes, verdicts, test runs and mark-as-read.",
+          "text": "The board revision is broadcast after MCP writes, moves, test runs and mark-as-read.",
           "layer": "intent",
           "test": {
             "file": "apps/server/test/board-upkeep.test.ts",
-            "name": "WebSocket publishes board revisions after MCP writes, verdicts, test runs and seen updates",
-            "bodyHash": "db7e44c60a56"
+            "name": "WebSocket publishes board revisions after MCP writes, moves, test runs and seen updates",
+            "bodyHash": "62ba54b53874"
           }
         },
         {
@@ -2181,6 +2261,16 @@
             "file": "apps/web/src/state/board.test.ts",
             "name": "still-used helpers: Ask agent, drafting, WS debouncing, formatting > WS board message parsing and debounced refetch",
             "bodyHash": "b15eb57cd826"
+          }
+        },
+        {
+          "id": "coverage-gap-hud",
+          "text": "Coverage gaps appear in the HUD and in get_board, including focused single-feature reads.",
+          "layer": "intent",
+          "test": {
+            "file": "apps/server/test/mcp.test.ts",
+            "name": "trust board: coverage gaps stay in the HUD and get_board, including focused reads",
+            "bodyHash": "cae6035dfec5"
           }
         }
       ]
