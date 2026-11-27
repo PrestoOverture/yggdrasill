@@ -89,41 +89,53 @@ export function MoveFeatureDialog({
         </div>
 
         <div className="modal-body">
-          <div
-            className="board-move-grid"
-            style={{ "--move-cols": String(grid.cols) } as CSSProperties}
-            role="grid"
-            aria-label="Destination map slots"
-          >
-            {grid.options.map((option, index) => (
-              <button
-                key={`${option.gridRow}-${option.gridCol}`}
-                ref={el => {
-                  cellRefs.current[index] = el;
-                }}
-                type="button"
-                className={`board-move-cell is-${option.kind}`}
-                style={{
-                  gridRow: option.gridRow,
-                  gridColumn: option.gridCol,
-                }}
-                disabled={option.disabled || busy}
-                tabIndex={index === focusedIndex ? 0 : -1}
-                onKeyDown={event => handleCellKeyDown(index, event)}
-                onClick={() => void onConfirmMove(option.slot)}
-              >
-                <span className="board-move-cell-kind">
-                  {option.kind === "current"
-                    ? "Current"
-                    : option.kind === "occupied"
-                      ? "Swap"
-                      : option.kind === "free"
-                        ? "Open"
-                        : "Blocked"}
-                </span>
-                <span className="board-move-cell-label">{option.label}</span>
-              </button>
-            ))}
+          <div className="board-move-branches">
+            {grid.branches.map(branch => {
+              const branchOptions = grid.options.slice(
+                branch.startIndex,
+                branch.startIndex + branch.count,
+              );
+              return (
+                <section key={branch.branchId} className="board-move-branch-group">
+                  <div className="board-move-branch-name">{branch.branchName}</div>
+                  <div
+                    className="board-move-grid"
+                    style={{ "--move-cols": String(grid.cols) } as CSSProperties}
+                    role="grid"
+                    aria-label={`${branch.branchName} places`}
+                  >
+                    {branchOptions.map((option, localIdx) => {
+                      const index = branch.startIndex + localIdx;
+                      return (
+                        <button
+                          key={`${option.slot.branchId}-${option.slot.place}`}
+                          ref={el => {
+                            cellRefs.current[index] = el;
+                          }}
+                          type="button"
+                          className={`board-move-cell is-${option.kind}`}
+                          disabled={option.disabled || busy}
+                          tabIndex={index === focusedIndex ? 0 : -1}
+                          onKeyDown={event => handleCellKeyDown(index, event)}
+                          onClick={() => void onConfirmMove(option.slot)}
+                        >
+                          <span className="board-move-cell-kind">
+                            {option.kind === "current"
+                              ? "Current"
+                              : option.kind === "occupied"
+                                ? "Swap"
+                                : option.kind === "free"
+                                  ? "Open"
+                                  : "Blocked"}
+                          </span>
+                          <span className="board-move-cell-label">{option.label}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </section>
+              );
+            })}
           </div>
         </div>
 

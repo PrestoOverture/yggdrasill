@@ -7,6 +7,7 @@ import type {
 import {
   BOARD_SCENE_CONFLICT_NOTICE,
   reconcileBoardNavWithScene,
+  stepOutBoardNav,
   type BoardSceneNavState,
 } from "./board-scene.js";
 import type { AgentCatalogEntry, ProfileChoice } from "./catalog.js";
@@ -25,17 +26,21 @@ export const BOARD_CONFLICT_NOTICE = BOARD_SCENE_CONFLICT_NOTICE;
 export type BoardNavState = BoardSceneNavState;
 
 export type BoardNavAction =
+  | { type: "select_branch"; branchId: string }
   | { type: "select_feature"; featureId: string }
   | { type: "select_sample"; featureId: string; sampleId: string }
   | { type: "go_to_board" }
   | { type: "go_to_feature"; featureId?: string }
-  | { type: "escape" }
+  | { type: "escape"; scene?: BoardScene | null }
   | { type: "reconcile"; scene: BoardScene | null };
 
 export const initialBoardNav: BoardNavState = { level: "L0" };
 
 export function reduceBoardNav(state: BoardNavState, action: BoardNavAction): BoardNavState {
   switch (action.type) {
+    case "select_branch":
+      return { level: "branch", branchId: action.branchId };
+
     case "select_feature":
       return { level: "L1", featureId: action.featureId };
 
@@ -46,18 +51,14 @@ export function reduceBoardNav(state: BoardNavState, action: BoardNavAction): Bo
       return initialBoardNav;
 
     case "go_to_feature": {
-      const featureId = action.featureId ?? (state.level === "L0" ? undefined : state.featureId);
+      const featureId =
+        action.featureId ??
+        (state.level === "L1" || state.level === "L2" ? state.featureId : undefined);
       return featureId ? { level: "L1", featureId } : initialBoardNav;
     }
 
     case "escape":
-      if (state.level === "L2") {
-        return { level: "L1", featureId: state.featureId };
-      }
-      if (state.level === "L1") {
-        return initialBoardNav;
-      }
-      return state;
+      return stepOutBoardNav(state, action.scene ?? null);
 
     case "reconcile":
       return reconcileBoardNavWithScene(state, action.scene);

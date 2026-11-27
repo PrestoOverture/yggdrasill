@@ -21,10 +21,13 @@ import type { ApiClient } from "../api/client.js";
 import {
   BOARD_REFETCH_DEBOUNCE_MS,
   buildBoardHeaderViewModel,
+  buildBranchNodeViewModels,
+  buildBranchRailViewModel,
   buildCardViewModels,
   buildL0RailViewModel,
   buildL1RailViewModel,
   buildL2RailViewModel,
+  buildTrunkViewModel,
   createDebouncedBoardRefetcher,
   dispatchBoardIntent,
   findDraftSession,
@@ -41,11 +44,14 @@ import {
   type BoardNavState,
   type BoardSlot,
   type BoardViewportMeasurement,
+  type BranchNodeViewModel,
+  type BranchRailViewModel,
   type CardViewModel,
   type L0RailViewModel,
   type L1RailViewModel,
   type L2RailViewModel,
   type LayerVisual,
+  type PositionedBranch,
   type PositionedCard,
   type StatusVisual,
 } from "../state/board.js";
@@ -273,6 +279,80 @@ function DraftSessionStatusInline({
   );
 }
 
+function BranchNode({
+  branch,
+  positioned,
+  selected,
+  onDispatchIntent,
+}: {
+  branch: BranchNodeViewModel;
+  positioned: PositionedBranch;
+  selected: boolean;
+  onDispatchIntent: (intent: BoardIntent) => void;
+}) {
+  return (
+    <button
+      type="button"
+      className={["board-branch-node", selected ? "is-selected" : ""].filter(Boolean).join(" ")}
+      data-branch-id={branch.branchId}
+      data-salience={branch.effectiveSalience}
+      data-board-status={branch.status.token.code}
+      disabled={!branch.selectIntent?.enabled}
+      title={branch.selectIntent?.disabledReason ?? `${branch.fullName} · ${branch.statusLine}`}
+      aria-pressed={selected}
+      style={{
+        left: `${positioned.pxRect.left}px`,
+        top: `${positioned.pxRect.top}px`,
+        width: `${positioned.pxRect.width}px`,
+        height: `${positioned.pxRect.height}px`,
+      }}
+      onClick={() => {
+        if (branch.selectIntent) onDispatchIntent(branch.selectIntent);
+      }}
+    >
+      <span className="board-branch-name" title={branch.fullName}>
+        {branch.name}
+      </span>
+      <span className="board-branch-status" title={branch.statusLine}>
+        {branch.statusLine}
+      </span>
+    </button>
+  );
+}
+
+function BranchConnector({ connector }: { connector: PositionedBranch["connector"] }) {
+  const midX = connector.width / 2;
+  const ys = connector.rowCenterOffsets;
+  const firstY = ys[0] ?? connector.height / 2;
+  const lastY = ys[ys.length - 1] ?? firstY;
+  const centerY = connector.height / 2;
+  return (
+    <svg
+      className="board-branch-connector"
+      aria-hidden="true"
+      viewBox={`0 0 ${connector.width} ${connector.height}`}
+      style={{
+        left: `${connector.left}px`,
+        top: `${connector.top}px`,
+        width: `${connector.width}px`,
+        height: `${connector.height}px`,
+      }}
+    >
+      {ys.length <= 1 ? (
+        <line x1={0} y1={firstY} x2={connector.width} y2={firstY} />
+      ) : (
+        <>
+          <line x1={0} y1={centerY} x2={midX} y2={centerY} />
+          <line x1={midX} y1={firstY} x2={midX} y2={lastY} />
+          {ys.map((y, idx) => (
+            <line key={idx} x1={midX} y1={y} x2={connector.width} y2={y} />
+          ))}
+        </>
+      )}
+    </svg>
+  );
+}
+
 function SceneCard({
   card,
   positioned,
@@ -323,6 +403,7 @@ function SceneCard({
     <div
       className={[
         "board-card",
+        line2 ? "has-signal" : "",
         selected ? "is-selected" : "",
         isDragging ? "is-dragging" : "",
         isDropTarget ? "is-drop-target" : "",
@@ -359,15 +440,15 @@ function SceneCard({
       >
         {line1 && (
           <div className="board-card-line-1">
-            <span className="board-card-title" title={line1.title}>
-              {line1.title}
-            </span>
             <StatusTokenBadge
               token={line1.status.token}
               visual={line1.status.visual}
               symbolOnly={line1.status.display === "symbol_only"}
               accessibleLabel={line1.status.accessibleLabel}
             />
+            <span className="board-card-title" title={line1.title}>
+              {line1.title}
+            </span>
           </div>
         )}
 
@@ -413,7 +494,7 @@ function L0AttentionRail({
   return (
     <div className="board-rail-content" data-rail-level="L0">
       <div className="board-rail-header">
-        <h2 className="board-rail-title">Needs your attention</h2>
+        <h2 className="board-rail-title">{rail.title}</h2>
       </div>
 
       <div className="board-rail-scroll">
@@ -450,6 +531,84 @@ function L0AttentionRail({
   );
 }
 
+function BranchRail({
+  rail,
+  onDispatchIntent,
+}: {
+  rail: BranchRailViewModel;
+  onDispatchIntent: (intent: BoardIntent) => void;
+}) {
+  return (
+    <div className="board-rail-content" data-rail-level="branch">
+      <div className="board-rail-header">
+        <div className="board-rail-nav-row">
+          {rail.backIntent && (
+            <button
+              type="button"
+              className="board-back-link"
+              disabled={!rail.backIntent.enabled}
+              title={rail.backIntent.disabledReason ?? undefined}
+              onClick={() => onDispatchIntent(rail.backIntent!)}
+            >
+              ← Board
+            </button>
+          )}
+          {rail.zoomOutIntent && (
+            <button
+              type="button"
+              className="btn-icon"
+              disabled={!rail.zoomOutIntent.enabled}
+              title={rail.zoomOutIntent.disabledReason ?? "Close branch panel (Esc)"}
+              aria-label="Close branch panel"
+              onClick={() => onDispatchIntent(rail.zoomOutIntent!)}
+            >
+              ×
+            </button>
+          )}
+        </div>
+
+        <div className="board-detail-title-row">
+          <h2 className="board-detail-title">{rail.name}</h2>
+          <StatusTokenBadge token={rail.status.token} visual={rail.status.visual} />
+        </div>
+
+        {rail.summary && <p className="board-rail-summary">{rail.summary}</p>}
+        <p className="board-status-sentence">{rail.statusLine}</p>
+      </div>
+
+      <div className="board-rail-scroll">
+        {rail.leaves.length === 0 ? (
+          <p className="muted-note">No features on this branch.</p>
+        ) : (
+          <ul className="board-branch-leaf-list">
+            {rail.leaves.map(leaf => (
+              <li key={leaf.featureId}>
+                <button
+                  type="button"
+                  className="board-branch-leaf-item"
+                  disabled={!leaf.intent.enabled}
+                  title={leaf.intent.disabledReason ?? undefined}
+                  onClick={() => onDispatchIntent(leaf.intent)}
+                >
+                  <div className="board-branch-leaf-top">
+                    <span className="board-branch-leaf-name">{leaf.name}</span>
+                    <StatusTokenBadge
+                      token={leaf.status.token}
+                      visual={leaf.status.visual}
+                      compact
+                    />
+                  </div>
+                  {leaf.line && <div className="board-branch-leaf-line">{leaf.line}</div>}
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+    </div>
+  );
+}
+
 function L1FeatureRail({
   rail,
   mutationBusy,
@@ -479,24 +638,22 @@ function L1FeatureRail({
     <div className="board-rail-content" data-rail-level="L1">
       <div className="board-rail-header">
         <div className="board-rail-nav-row">
-          {rail.header.backIntent && (
-            <button
-              type="button"
-              className="board-back-link"
-              disabled={!rail.header.backIntent.enabled}
-              title={rail.header.backIntent.disabledReason ?? undefined}
-              onClick={() => onDispatchIntent(rail.header.backIntent!)}
-            >
-              ← All features
-            </button>
-          )}
+          <button
+            type="button"
+            className="board-back-link"
+            disabled={!rail.header.branch.intent.enabled}
+            title={rail.header.branch.intent.disabledReason ?? undefined}
+            onClick={() => onDispatchIntent(rail.header.branch.intent)}
+          >
+            ← {rail.header.branch.text}
+          </button>
           {rail.header.zoomOutIntent && (
             <button
               type="button"
               className="btn-icon"
               disabled={!rail.header.zoomOutIntent.enabled}
-              title={rail.header.zoomOutIntent.disabledReason ?? "Close feature panel (Esc)"}
-              aria-label="Close feature panel"
+              title={rail.header.zoomOutIntent.disabledReason ?? "Back to branch (Esc)"}
+              aria-label="Back to branch"
               onClick={() => onDispatchIntent(rail.header.zoomOutIntent!)}
             >
               ×
@@ -511,6 +668,30 @@ function L1FeatureRail({
             visual={rail.header.status.visual}
           />
         </div>
+
+        {rail.header.summary && <p className="board-rail-summary">{rail.header.summary}</p>}
+
+        {(rail.header.sampleCounts.length > 0 || rail.header.primaryReason) && (
+          <div className="board-l1-samples-row">
+            {rail.header.sampleCounts.length > 0 && (
+              <div className="board-card-samples" aria-label="Sample counts">
+                {rail.header.sampleCounts.map(item => (
+                  <span
+                    key={item.code}
+                    className="board-sample-count"
+                    data-board-status={item.code}
+                  >
+                    <StatusIcon visual={item.visual} />
+                    {item.count}
+                  </span>
+                ))}
+              </div>
+            )}
+            {rail.header.primaryReason && (
+              <span className="board-l1-primary-reason">{rail.header.primaryReason.text}</span>
+            )}
+          </div>
+        )}
 
         <p className="board-status-sentence">{rail.header.statusSentence}</p>
 
@@ -536,8 +717,8 @@ function L1FeatureRail({
 
       <div className="board-rail-scroll">
         {rail.sinceLastSeen && (
-          <section className="board-section" aria-label="Since you last looked">
-            <h3 className="board-section-title">Since you last looked</h3>
+          <section className="board-section" aria-label={rail.titles.sinceLastSeen}>
+            <h3 className="board-section-title">{rail.titles.sinceLastSeen}</h3>
             {rail.sinceLastSeen.commits.length > 0 && (
               <ul className="board-commit-list">
                 {rail.sinceLastSeen.commits.map(commit => (
@@ -593,8 +774,8 @@ function L1FeatureRail({
         )}
 
         {rail.workingNow.length > 0 && (
-          <section className="board-section" aria-label="Working now">
-            <h3 className="board-section-title">Working now</h3>
+          <section className="board-section" aria-label={rail.titles.workingNow}>
+            <h3 className="board-section-title">{rail.titles.workingNow}</h3>
             <div className="board-working-list">
               {rail.workingNow.map(session => (
                 <button
@@ -612,9 +793,9 @@ function L1FeatureRail({
           </section>
         )}
 
-        <section className="board-section" aria-label="Expected behaviours">
+        <section className="board-section" aria-label={rail.titles.behaviours}>
           <h3 className="board-section-title">
-            Expected behaviours ({rail.behaviours.count})
+            {rail.titles.behaviours} ({rail.behaviours.count})
           </h3>
           {rail.behaviours.count === 0 ? (
             <p className="muted-note">No expected behaviours recorded.</p>
@@ -655,8 +836,10 @@ function L1FeatureRail({
           )}
         </section>
 
-        <section className="board-section" aria-label="Samples">
-          <h3 className="board-section-title">Samples ({rail.samples.count})</h3>
+        <section className="board-section" aria-label={rail.titles.samples}>
+          <h3 className="board-section-title">
+            {rail.titles.samples} ({rail.samples.count})
+          </h3>
           {rail.samples.count === 0 ? (
             <p className="muted-note">No samples attached to this feature.</p>
           ) : (
@@ -726,14 +909,16 @@ function L1FeatureRail({
           )}
         </section>
 
-        <section className="board-section" aria-label="Paths">
+        <section className="board-section" aria-label={rail.titles.paths}>
           <button
             type="button"
             className="board-paths-toggle"
             aria-expanded={pathsExpanded}
             onClick={() => setPathsExpanded(prev => !prev)}
           >
-            <span className="board-section-title">Paths ({rail.paths.count})</span>
+            <span className="board-section-title">
+              {rail.titles.paths} ({rail.paths.count})
+            </span>
             <span className="board-paths-chevron" aria-hidden="true">
               {pathsExpanded ? "▾" : "▸"}
             </span>
@@ -969,7 +1154,7 @@ export function BoardView({
   const sceneBoundsKey = scene
     ? `${scene.map.bounds.x}:${scene.map.bounds.y}:${scene.map.bounds.w}:${scene.map.bounds.h}`
     : "";
-  const sceneCardCount = scene ? scene.map.leaves.length : 0;
+  const sceneCardCount = scene ? scene.map.branches.length + scene.map.leaves.length : 0;
   const measuredContainerWidthPx = viewport?.containerWidthPx ?? null;
 
   const measureViewport = useCallback(() => {
@@ -1164,10 +1349,25 @@ export function BoardView({
     [scene, nav, lens, activeSampleScene],
   );
   const hudVm = headerVm?.hud ?? null;
+  const trunkVm = useMemo(
+    () => (scene ? buildTrunkViewModel(scene, project?.name) : null),
+    [scene, project?.name],
+  );
+  const branchNodeVms = useMemo(
+    () => (scene ? buildBranchNodeViewModels(scene, lens) : []),
+    [scene, lens],
+  );
   const cardVms = useMemo(() => (scene ? buildCardViewModels(scene, lens) : []), [scene, lens]);
   const l0RailVm = useMemo(() => (scene ? buildL0RailViewModel(scene) : null), [scene]);
+  const branchRailVm = useMemo(
+    () => (scene && nav.level === "branch" ? buildBranchRailViewModel(scene, nav.branchId) : null),
+    [scene, nav],
+  );
   const l1RailVm = useMemo(
-    () => (scene && nav.level !== "L0" ? buildL1RailViewModel(scene, nav.featureId) : null),
+    () =>
+      scene && (nav.level === "L1" || nav.level === "L2")
+        ? buildL1RailViewModel(scene, nav.featureId)
+        : null,
     [scene, nav],
   );
   const l2RailVm = useMemo(
@@ -1184,6 +1384,8 @@ export function BoardView({
   function navigateTo(next: BoardNavState) {
     if (next.level === "L0") {
       dispatchNav({ type: "go_to_board" });
+    } else if (next.level === "branch") {
+      dispatchNav({ type: "select_branch", branchId: next.branchId });
     } else if (next.level === "L1") {
       dispatchNav({ type: "select_feature", featureId: next.featureId });
     } else {
@@ -1217,7 +1419,7 @@ export function BoardView({
         lastSeq,
         api,
         navigate: navigateTo,
-        zoomOut: () => dispatchNav({ type: "escape" }),
+        zoomOut: () => dispatchNav({ type: "escape", scene }),
         setLens: nextLens => setLens(nextLens),
         openDraftDialog: () => {
           setDraftDialogOpen(true);
@@ -1273,7 +1475,9 @@ export function BoardView({
       ) {
         return;
       }
-      if (nav.level === "L1" && l1RailVm?.header.zoomOutIntent) {
+      if (nav.level === "branch" && branchRailVm?.zoomOutIntent) {
+        void dispatchIntent(branchRailVm.zoomOutIntent);
+      } else if (nav.level === "L1" && l1RailVm?.header.zoomOutIntent) {
         void dispatchIntent(l1RailVm.header.zoomOutIntent);
       } else if (nav.level === "L2") {
         const zoomOutIntent = l2RailVm?.zoomOutIntent ?? {
@@ -1288,6 +1492,7 @@ export function BoardView({
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, [
+    branchRailVm,
     dispatchIntent,
     draftDialogOpen,
     l1RailVm,
@@ -1439,9 +1644,11 @@ export function BoardView({
     );
   }
 
+  const branchById = new Map(branchNodeVms.map(branch => [branch.branchId, branch]));
   const cardById = new Map(cardVms.map(card => [card.featureId, card]));
   const moveCard = moveDialogTarget ? cardById.get(moveDialogTarget.featureId) : undefined;
   const draftAction = hudVm.actionControls.find(c => c.intent.code === "draft_board");
+  const isMapEmpty = branchNodeVms.length === 0 && cardVms.length === 0;
 
   return (
     <section className="board-view" aria-label={`Board for ${project.name}`}>
@@ -1563,7 +1770,7 @@ export function BoardView({
           </div>
         </div>
 
-        {activeDraftSessionId && scene.map.leaves.length > 0 && (
+        {activeDraftSessionId && !isMapEmpty && (
           <DraftSessionStatusInline
             session={draftSession}
             sessionId={activeDraftSessionId}
@@ -1604,7 +1811,7 @@ export function BoardView({
 
       <div ref={bodyRef} className="board-body" data-zoom-level={nav.level} data-lens={lens}>
         <div ref={mapPaneRef} className="board-map-pane" aria-label="Feature map">
-          {cardVms.length === 0 ? (
+          {isMapEmpty ? (
             <div className="board-empty-map">
               <div className="board-empty-card">
                 <h2>No features on this board yet</h2>
@@ -1636,74 +1843,132 @@ export function BoardView({
                 )}
               </div>
             </div>
-          ) : layout ? (
-            <div
-              className={`board-map-canvas ${draggingFeatureId ? "is-dragging-card" : ""}`}
-              style={{
-                width: `${layout.canvas.widthPx}px`,
-                height: `${layout.canvas.heightPx}px`,
-              }}
-            >
-              {draggingFeatureId &&
-                layout.freeSlots.map((free, idx) => {
-                  const key = `free-${idx}`;
-                  const isDropTarget = dragOverTargetKey === key;
-                  return (
-                    <div
-                      key={key}
-                      className={`board-free-slot ${isDropTarget ? "is-drop-target" : ""}`}
-                      style={{
-                        left: `${free.pxRect.left}px`,
-                        top: `${free.pxRect.top}px`,
-                        width: `${free.pxRect.width}px`,
-                        height: `${free.pxRect.height}px`,
-                      }}
-                      onDragOver={event => handleSlotDragOver(key, event)}
-                      onDragLeave={() => {
-                        if (dragOverTargetKey === key) setDragOverTargetKey(null);
-                      }}
-                      onDrop={event => handleSlotDrop(free.slot, event)}
-                      aria-label="Open drop slot"
-                    />
-                  );
-                })}
+          ) : (
+            <>
+              {trunkVm && (
+                <div className="board-trunk-line">
+                  {trunkVm.projectName && (
+                    <strong className="board-trunk-project">{trunkVm.projectName}</strong>
+                  )}
+                  <span className="board-trunk-sentence">{trunkVm.sentence}</span>
+                </div>
+              )}
 
-              {layout.cards.map(positioned => {
-                const card = cardById.get(positioned.featureId);
-                if (!card) return null;
-                const dropKey = `card-${card.featureId}`;
-                const selected = nav.level !== "L0" && nav.featureId === card.featureId;
-                return (
-                  <SceneCard
-                    key={card.featureId}
-                    card={card}
-                    positioned={positioned}
-                    selected={selected}
-                    mutationBusy={actionBusy}
-                    isDragging={draggingFeatureId === card.featureId}
-                    isDropTarget={
-                      dragOverTargetKey === dropKey && draggingFeatureId !== card.featureId
-                    }
-                    onDispatchIntent={intent => void dispatchIntent(intent)}
-                    onDragStart={event => {
-                      setDraggingFeatureId(card.featureId);
-                      event.dataTransfer.setData("text/plain", card.featureId);
-                      event.dataTransfer.effectAllowed = "move";
-                    }}
-                    onDragOver={event => handleSlotDragOver(dropKey, event)}
-                    onDragLeave={() => {
-                      if (dragOverTargetKey === dropKey) setDragOverTargetKey(null);
-                    }}
-                    onDrop={event => handleSlotDrop(positioned.slot, event)}
-                    onDragEnd={() => {
-                      setDraggingFeatureId(null);
-                      setDragOverTargetKey(null);
-                    }}
-                  />
-                );
-              })}
-            </div>
-          ) : null}
+              {layout && (
+                <div
+                  className={`board-map-canvas ${draggingFeatureId ? "is-dragging-card" : ""}`}
+                  style={{
+                    width: `${layout.canvas.widthPx}px`,
+                    height: `${layout.canvas.heightPx}px`,
+                  }}
+                >
+                  {layout.trunkBar && (
+                    <div
+                      className="board-trunk-bar"
+                      aria-hidden="true"
+                      style={{
+                        left: `${layout.trunkBar.left}px`,
+                        top: `${layout.trunkBar.top}px`,
+                        width: `${layout.trunkBar.width}px`,
+                        height: `${layout.trunkBar.height}px`,
+                      }}
+                    />
+                  )}
+
+                  {layout.dividers.map(divider => (
+                    <div
+                      key={`divider-${divider.branchId}`}
+                      className="board-branch-divider"
+                      aria-hidden="true"
+                      style={{
+                        left: `${divider.left}px`,
+                        top: `${divider.top}px`,
+                        width: `${divider.width}px`,
+                      }}
+                    />
+                  ))}
+
+                  {layout.branches.map(positioned => {
+                    const branch = branchById.get(positioned.branchId);
+                    if (!branch) return null;
+                    const selected = nav.level === "branch" && nav.branchId === branch.branchId;
+                    return (
+                      <div key={branch.branchId}>
+                        <BranchNode
+                          branch={branch}
+                          positioned={positioned}
+                          selected={selected}
+                          onDispatchIntent={intent => void dispatchIntent(intent)}
+                        />
+                        <BranchConnector connector={positioned.connector} />
+                      </div>
+                    );
+                  })}
+
+                  {draggingFeatureId &&
+                    layout.freePlaces.map((free, idx) => {
+                      const key = `free-${idx}`;
+                      const isDropTarget = dragOverTargetKey === key;
+                      return (
+                        <div
+                          key={key}
+                          className={`board-free-slot ${isDropTarget ? "is-drop-target" : ""}`}
+                          style={{
+                            left: `${free.pxRect.left}px`,
+                            top: `${free.pxRect.top}px`,
+                            width: `${free.pxRect.width}px`,
+                            height: `${free.pxRect.height}px`,
+                          }}
+                          onDragOver={event => handleSlotDragOver(key, event)}
+                          onDragLeave={() => {
+                            if (dragOverTargetKey === key) setDragOverTargetKey(null);
+                          }}
+                          onDrop={event => handleSlotDrop(free.slot, event)}
+                          aria-label="Open drop slot"
+                        />
+                      );
+                    })}
+
+                  {layout.leaves.map(positioned => {
+                    const card = cardById.get(positioned.featureId);
+                    if (!card) return null;
+                    const dropKey = `card-${card.featureId}`;
+                    const selected =
+                      (nav.level === "L1" || nav.level === "L2") &&
+                      nav.featureId === card.featureId;
+                    return (
+                      <SceneCard
+                        key={card.featureId}
+                        card={card}
+                        positioned={positioned}
+                        selected={selected}
+                        mutationBusy={actionBusy}
+                        isDragging={draggingFeatureId === card.featureId}
+                        isDropTarget={
+                          dragOverTargetKey === dropKey && draggingFeatureId !== card.featureId
+                        }
+                        onDispatchIntent={intent => void dispatchIntent(intent)}
+                        onDragStart={event => {
+                          setDraggingFeatureId(card.featureId);
+                          event.dataTransfer.setData("text/plain", card.featureId);
+                          event.dataTransfer.effectAllowed = "move";
+                        }}
+                        onDragOver={event => handleSlotDragOver(dropKey, event)}
+                        onDragLeave={() => {
+                          if (dragOverTargetKey === dropKey) setDragOverTargetKey(null);
+                        }}
+                        onDrop={event => handleSlotDrop(positioned.slot, event)}
+                        onDragEnd={() => {
+                          setDraggingFeatureId(null);
+                          setDragOverTargetKey(null);
+                        }}
+                      />
+                    );
+                  })}
+                </div>
+              )}
+            </>
+          )}
         </div>
 
         <aside
@@ -1712,6 +1977,21 @@ export function BoardView({
           aria-label="Board detail rail"
         >
           {nav.level === "L0" && (
+            <L0AttentionRail
+              rail={l0RailVm}
+              onDispatchIntent={intent => void dispatchIntent(intent)}
+            />
+          )}
+
+          {nav.level === "branch" && branchRailVm && (
+            <BranchRail
+              key={`branch:${branchRailVm.branchId}`}
+              rail={branchRailVm}
+              onDispatchIntent={intent => void dispatchIntent(intent)}
+            />
+          )}
+
+          {nav.level === "branch" && !branchRailVm && (
             <L0AttentionRail
               rail={l0RailVm}
               onDispatchIntent={intent => void dispatchIntent(intent)}
