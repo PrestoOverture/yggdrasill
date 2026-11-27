@@ -105,11 +105,16 @@ async function harness() {
   };
 }
 
-test("moving a feature swaps occupied slots and returns the current view on stale revisions", async () => {
+test("v2 move swaps occupied places across branches and returns 409 on stale revisions", async () => {
   const h = await harness();
   try {
+    const tree = {
+      ...board, branches: [{ id: "first", name: "First" }, { id: "second", name: "Second" }],
+      features: board.features.map(({ slot, ...feature }, i) => ({ ...feature, branchId: i ? "second" : "first", place: i })),
+    };
+    await writeFile(join(h.root, ".yggdrasill/board.json"), JSON.stringify(tree));
     const moveFeature = (expectedRev: number) =>
-      h.boardAPI("POST", "/features/a/move", { expectedRev, slot: { row: 0, col: 1 } });
+      h.boardAPI("POST", "/features/a/move", { expectedRev, branchId: "second", place: 1 });
     const stale = await moveFeature(6);
     expect(stale.status).toBe(409);
     expect(boardViewSchema.parse(await stale.json())).toEqual(await h.view());
@@ -118,7 +123,7 @@ test("moving a feature swaps occupied slots and returns the current view on stal
     expect(move.status).toBe(200);
     const movedView = boardViewSchema.parse(await move.json());
     expect(movedView).toMatchObject({ boardRev: 8, features: [
-      { id: "a", slot: { row: 0, col: 1 } }, { id: "b", slot: { row: 0, col: 0 } },
+      { id: "a", branchId: "second", place: 1 }, { id: "b", branchId: "first", place: 0 },
     ] });
     expect(await h.view()).toEqual(movedView);
   } finally {
@@ -217,8 +222,8 @@ test("draft launches a titled session and sends the draft prompt only with MCP s
           const overview = await h.boardAPI("GET", "/scene");
           expect(overview.status).toBe(200);
           const scene = boardSceneSchema.parse(await overview.json());
-          const card = scene.map.cards.find(card => card.featureId === "drafted");
-          expect(card?.lines[3].signal).toBeNull();
+          const card = scene.map.leaves.find(card => card.featureId === "drafted");
+          expect(card?.signal).toBeNull();
           expect(scene.rail.attention).toEqual([]);
         } finally {
           await client.close();
@@ -244,7 +249,7 @@ test("WebSocket publishes board revisions after MCP writes, moves, test runs and
     });
     expect(written.isError).toBe(false);
     expect((await h.view()).features.at(-1)).toMatchObject({ id: "draft" });
-    expect((await h.boardAPI("POST", "/features/draft/move", { expectedRev: 8, slot: { row: 0, col: 3 } })).status).toBe(200);
+    expect((await h.boardAPI("POST", "/features/draft/move", { expectedRev: 8, branchId: "_unsorted", place: 3 })).status).toBe(200);
     const runResponse = await h.boardAPI("POST", "/test-run");
     expect(runResponse.status).toBe(202);
     const { runId } = boardTestRunResponseSchema.parse(await runResponse.json());

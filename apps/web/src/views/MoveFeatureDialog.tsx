@@ -51,23 +51,14 @@ export function MoveFeatureDialog({
   function handleCellKeyDown(index: number, event: ReactKeyboardEvent<HTMLButtonElement>) {
     const cols = grid.cols;
     const total = grid.options.length;
-    let nextIndex: number | null = null;
-
-    if (event.key === "ArrowRight") {
-      nextIndex = (index + 1) % total;
-    } else if (event.key === "ArrowLeft") {
-      nextIndex = (index - 1 + total) % total;
-    } else if (event.key === "ArrowDown") {
-      nextIndex = index + cols < total ? index + cols : index % cols;
-    } else if (event.key === "ArrowUp") {
-      nextIndex = (index - cols + total) % total;
-    }
-
-    if (nextIndex !== null) {
-      event.preventDefault();
-      if (nextIndex >= 0 && nextIndex < total) {
-        setFocusedIndex(nextIndex);
-      }
+    const steps = new Map([["ArrowRight", 1], ["ArrowLeft", -1], ["ArrowDown", cols], ["ArrowUp", -cols]]);
+    const step = steps.get(event.key);
+    if (step === undefined) return;
+    event.preventDefault();
+    let next = (index + step + total) % total;
+    while (next !== index && grid.options[next].disabled) next = (next + step + total) % total;
+    if (next !== index) {
+      setFocusedIndex(next);
     }
   }
 

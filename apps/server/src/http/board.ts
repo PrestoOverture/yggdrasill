@@ -1,6 +1,6 @@
 import {
   compileBoardScene, draftBoardRequestSchema, markBoardSeenRequestSchema,
-  moveBoardFeatureRequestSchema, type Board, type Feature,
+  moveBoardFeatureRequestSchema, type Board, type BoardPosition,
 } from "@ygg/protocol";
 import { readBoardActivity } from "../board/activity.js";
 import { draftBoardPrompt } from "../board/draft-prompt.js";
@@ -11,7 +11,7 @@ import { BoardRunConflictError, getRunningBoardRun, startBoardTestRun } from "..
 import { createBoardSampleScene } from "../board/scene-sample.js";
 import { boardStatePath, readBoardState, updateBoardState } from "../board/state.js";
 import { createBoardView } from "../board/view.js";
-import { updateBoard } from "../board/write.js";
+import { requireBoardBranch, updateBoard } from "../board/write.js";
 import type { SessionManager } from "../sessions/manager.js";
 import type { Store } from "../store/index.js";
 import { ApiError, readRequestBody } from "./errors.js";
@@ -52,9 +52,9 @@ export async function handleBoard(
       const change = moveBoardFeatureRequestSchema.safeParse(await request.json().catch(() => undefined));
       if (!change.success || !featureId) throw new ApiError(400, "Invalid feature move");
       const target = decodeURIComponent(featureId);
-      const { expectedRev, slot } = change.data;
-      const { board, conflict } = await updateBoard(repo.root, expectedRev, ({ features }) => {
-        moveFeature(features, target, slot);
+      const { expectedRev, ...position } = change.data;
+      const { board, conflict } = await updateBoard(repo.root, expectedRev, board => {
+        moveFeature(board, target, position);
       }, publish);
       return Response.json(await view(board), { status: conflict ? 409 : 200 });
     }
@@ -123,10 +123,11 @@ export async function handleBoard(
   }
 }
 
-function moveFeature(features: Feature[], featureId: string, slot: Feature["slot"]): void {
-  const feature = features.find(entry => entry.id === featureId);
+function moveFeature(board: Board, featureId: string, position: BoardPosition): void {
+  const feature = board.features.find(entry => entry.id === featureId);
   if (!feature) throw new BoardError(404, "Feature not found");
-  const occupant = features.find(other => other.slot.row === slot.row && other.slot.col === slot.col);
-  if (occupant) occupant.slot = feature.slot;
-  feature.slot = slot;
+  requireBoardBranch(board, position.branchId);
+  const occupant = board.features.find(other => other.branchId === position.branchId && other.place === position.place);
+  if (occupant) Object.assign(occupant, { branchId: feature.branchId, place: feature.place });
+  Object.assign(feature, position);
 }

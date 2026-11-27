@@ -2,7 +2,7 @@ import { readFile, stat } from "node:fs/promises";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import {
-  behaviourSchema, layerSchema, sampleSchema, testIdentitySchema, testTimeoutSecSchema,
+  behaviourSchema, layerSchema, sampleSchema, testIdentitySchema, testTimeoutSecSchema, UNSORTED_BRANCH_ID,
   type Behaviour, type Board, type Feature, type Layer,
 } from "@ygg/protocol";
 import { z } from "zod";
@@ -11,7 +11,7 @@ import { boardDir, boardPath, isMissing, loadBoard, validatePathspec } from "../
 import { BoardError, openRepository } from "../board/git.js";
 import { boardStatePath, readBoardState } from "../board/state.js";
 import { createBoardView } from "../board/view.js";
-import { nextFeatureSlot, updateBoard } from "../board/write.js";
+import { requireBoardBranch, updateBoard } from "../board/write.js";
 
 const id = z.string().min(1);
 const expectedRev = z.int().nonnegative();
@@ -38,11 +38,16 @@ const upsertFeatureFields = {
   featureId: id,
   title: z.string().min(1),
   summary: z.string().optional(),
+  branchId: id.optional(),
+  shortName: z.string().optional(),
   behaviours: z.array(editableBehaviour).optional(),
   samples: z.array(editableSample).optional(),
 };
 const removeFeatureFields = { featureId: id };
-const removeItemFields = { ...removeFeatureFields, itemId: id };
+const removeItemFields = { ...removeFeatureFields, itemId: id, kind: z.enum(["behaviour", "sample"]).optional() };
+const setBoardMetaFields = { trunk: z.string().optional(), language: id.optional(), coverageIgnore: z.array(id).optional() };
+const removeBranchFields = { branchId: id };
+const upsertBranchFields = { ...removeBranchFields, name: id, summary: z.string().optional() };
 const setMappingFields = { featureId: id, paths: z.array(z.string().min(1)) };
 const bindSampleFields = {
   featureId: id,
@@ -58,6 +63,9 @@ const boardChangeSchema = z.discriminatedUnion("op", [
   z.strictObject({ op: z.literal("set_mapping"), ...setMappingFields }),
   z.strictObject({ op: z.literal("bind_sample"), ...bindSampleFields }),
   z.strictObject({ op: z.literal("set_test_command"), ...setTestCommandFields }),
+  z.strictObject({ op: z.literal("set_board_meta"), ...setBoardMetaFields }),
+  z.strictObject({ op: z.literal("upsert_branch"), ...upsertBranchFields }),
+  z.strictObject({ op: z.literal("remove_branch"), ...removeBranchFields }),
 ]);
 
 type BoardChange = z.infer<typeof boardChangeSchema>;
@@ -98,18 +106,28 @@ function mergeItems<T extends Behaviour>(existing: T[], changes: T[]): T[] {
 }
 
 function upsertFeature(
-  features: Feature[],
+  board: Board,
   args: Omit<Extract<BoardChange, { op: "upsert_feature" }>, "op">,
 ): Feature {
+  const { features } = board;
+  if (args.branchId !== undefined) requireBoardBranch(board, args.branchId);
   const index = features.findIndex(feature => feature.id === args.featureId);
-  const feature = (index < 0 ? undefined : features[index]) ?? {
-    id: args.featureId, slot: nextFeatureSlot(features),
+  const previous = features[index];
+  const branchId = args.branchId ?? previous?.branchId ?? UNSORTED_BRANCH_ID;
+  const place = previous?.branchId === branchId && previous.place !== undefined
+    ? previous.place
+    : features.reduce((end, feature) => feature.branchId === branchId
+      ? Math.max(end, (feature.place ?? -1) + 1) : end, 0);
+  const feature = previous ?? {
+    id: args.featureId,
     paths: [], behaviours: [], samples: [],
   };
   const updated: Feature = {
     ...feature,
+    branchId, place,
     title: args.title,
     ...(args.summary === undefined ? {} : { summary: args.summary }),
+    ...(args.shortName === undefined ? {} : { shortName: args.shortName }),
     behaviours: args.behaviours ? mergeItems(feature.behaviours, args.behaviours) : feature.behaviours,
     samples: args.samples ? mergeItems(feature.samples, args.samples) : feature.samples,
   };
@@ -117,15 +135,58 @@ function upsertFeature(
   return updated;
 }
 
-function removeItem(features: Feature[], { featureId, itemId }: { featureId: string; itemId: string }): void {
+function removeItem(features: Feature[], { featureId, itemId, kind }:
+  Omit<Extract<BoardChange, { op: "remove_item" }>, "op">): void {
   const feature = requireFeature(features.find(feature => feature.id === featureId));
-  const matches = [feature.behaviours, feature.samples].flatMap(items =>
-    items.flatMap((item, index) => item.id === itemId ? [{ items, item, index }] : []));
+  const groups = { behaviour: feature.behaviours, sample: feature.samples };
+  const matches = (kind ? [kind] : (["behaviour", "sample"] as const)).flatMap(group => {
+    const items = groups[group];
+    return items.flatMap((item, index) => item.id === itemId ? [{ group, items, item, index }] : []);
+  });
   if (!matches.length) throw new BoardError(404, "Board item not found");
-  if (matches.length > 1) throw new BoardError(400, "Ambiguous board item ID");
+  if (matches.length > 1) {
+    const kinds = [...new Set(matches.map(match => match.group))].join(" and ");
+    throw new BoardError(400, `Ambiguous board item ID "${itemId}" matches ${kinds}`);
+  }
   const [{ items, item, index }] = matches;
   requireEditableLayer(item.layer);
   items.splice(index, 1);
+}
+
+async function setBoardMeta(
+  projectPath: string, board: Board,
+  { trunk, language, coverageIgnore }: Omit<Extract<BoardChange, { op: "set_board_meta" }>, "op">,
+): Promise<void> {
+  if (coverageIgnore !== undefined) {
+    await Promise.all(coverageIgnore.map(path => validatePathspec(projectPath, path)));
+    board.coverageIgnore = coverageIgnore;
+  }
+  if (trunk !== undefined) board.trunk = trunk;
+  if (language !== undefined) board.language = language;
+}
+
+function upsertBranch(board: Board, { branchId, name, summary }:
+  Omit<Extract<BoardChange, { op: "upsert_branch" }>, "op">): void {
+  if (branchId === UNSORTED_BRANCH_ID) throw new BoardError(400, "The Unsorted branch is reserved");
+  const branches = board.branches ??= [];
+  const index = branches.findIndex(branch => branch.id === branchId);
+  branches[index < 0 ? branches.length : index] = {
+    ...branches[index], id: branchId, name, ...(summary !== undefined && { summary }),
+  };
+}
+
+function removeBranch(board: Board, branchId: string): void {
+  if (board.features.some(feature => feature.branchId === branchId)) {
+    throw new BoardError(400, `Branch "${branchId}" is not empty`);
+  }
+  const branches = board.branches ?? [];
+  const index = branches.findIndex(branch => branch.id === branchId);
+  if (index < 0) throw new BoardError(404, `Branch "${branchId}" not found`);
+  branches.splice(index, 1);
+}
+
+function boardMeta(board: Board) {
+  return { trunk: board.trunk ?? "", language: board.language ?? "en", coverageIgnore: board.coverageIgnore ?? [] };
 }
 
 function removeFeature(features: Feature[], { featureId }: { featureId: string }): void {
@@ -206,7 +267,7 @@ async function setTestCommand(
 async function applyBoardChange(projectPath: string, draft: Board, change: BoardChange): Promise<BindingResult | void> {
   switch (change.op) {
     case "upsert_feature":
-      upsertFeature(draft.features, change);
+      upsertFeature(draft, change);
       return;
     case "remove_item":
       removeItem(draft.features, change);
@@ -221,6 +282,15 @@ async function applyBoardChange(projectPath: string, draft: Board, change: Board
       return bindSample(projectPath, draft.features, change);
     case "set_test_command":
       await setTestCommand(projectPath, draft, change);
+      return;
+    case "set_board_meta":
+      await setBoardMeta(projectPath, draft, change);
+      return;
+    case "upsert_branch":
+      upsertBranch(draft, change);
+      return;
+    case "remove_branch":
+      removeBranch(draft, change.branchId);
       return;
   }
 }
@@ -250,9 +320,12 @@ export function registerBoardReadTool(server: McpServer, projectPath: string): v
         rev: view.boardRev,
         ...(board.testCommand !== undefined && { testCommand: board.testCommand }),
         ...(board.testCwd !== undefined && { testCwd: board.testCwd }),
+        ...boardMeta(board),
+        branches: board.branches ?? [],
         coverageGap: view.coverageGap,
-        features: features.map(({ id, title, summary, paths, behaviours, samples, status }) => ({
-          id, title, ...(summary !== undefined && { summary }), paths, behaviours, status,
+        features: features.map(({ id, title, summary, branchId, shortName, place, paths, behaviours, samples, status }) => ({
+          id, title, ...(summary !== undefined && { summary }), branchId,
+          ...(shortName !== undefined && { shortName }), place, paths, behaviours, status,
           samples: samples.map(({ id, text, layer, test, status, reasons }) => ({
             id, text, layer, ...(test !== undefined && { test }), status, reasons,
           })),
@@ -272,13 +345,13 @@ export function registerBoardTools(
 ): void {
   async function write(
     { featureId, expectedRev: rev }: { featureId: string; expectedRev: number },
-    update: (features: Feature[]) => void | Promise<BindingResult | void>,
+    update: (board: Board) => void | Promise<BindingResult | void>,
     includeErrorStatus = false,
   ) {
     try {
       const result: Partial<BindingResult> = {};
-      const { board, conflict } = await updateBoard(projectPath, rev, async ({ features }) => {
-        Object.assign(result, await update(features));
+      const { board, conflict } = await updateBoard(projectPath, rev, async board => {
+        Object.assign(result, await update(board));
       }, onBoardWrite);
       return toolResult({
         ...(conflict && { error: "Revision mismatch" }),
@@ -293,35 +366,63 @@ export function registerBoardTools(
     }
   }
 
+  async function writeTree(
+    rev: number, update: (board: Board) => void | Promise<void>, result: (board: Board) => object,
+  ) {
+    try {
+      const { board, conflict } = await updateBoard(projectPath, rev, update, onBoardWrite);
+      return toolResult({ ...(conflict && { error: "Revision mismatch" }), rev: board.rev, ...result(board) });
+    } catch (error) {
+      return error instanceof BoardError ? toolResult({ error: error.message, status: error.status })
+        : toolResult({ error: "Could not write board" });
+    }
+  }
+
+  server.registerTool("set_board_meta", {
+    description: "Set the trunk sentence, board language (BCP 47), and coverage-ignore Git pathspecs.",
+    inputSchema: z.strictObject({ expectedRev, ...setBoardMetaFields }),
+  }, args => writeTree(args.expectedRev, board => setBoardMeta(projectPath, board, args), boardMeta));
+
+  server.registerTool("upsert_branch", {
+    description: "Update a branch's name and summary, or append a new branch.",
+    inputSchema: z.strictObject({ expectedRev, ...upsertBranchFields }),
+  }, args => writeTree(args.expectedRev, board => upsertBranch(board, args), board => ({ branches: board.branches })));
+
+  server.registerTool("remove_branch", {
+    description: "Remove an empty branch by ID.",
+    inputSchema: z.strictObject({ expectedRev, ...removeBranchFields }),
+  }, args => writeTree(args.expectedRev, board => removeBranch(board, args.branchId),
+    board => ({ branches: board.branches })));
+
   server.registerTool("upsert_feature", {
-    description: "Create or update a feature immediately. Behaviours and samples are merged by ID.",
+    description: "Create or update a feature immediately. A feature added to a branch is placed at its end. Behaviours and samples are merged by ID.",
     inputSchema: z.strictObject({ expectedRev, ...upsertFeatureFields }),
-  }, args => write(args, features => { upsertFeature(features, args); }));
+  }, args => write(args, board => { upsertFeature(board, args); }, args.branchId !== undefined));
 
   server.registerTool("remove_item", {
-    description: "Remove a behaviour or sample by ID. Fact and verdict items are protected.",
+    description: "Remove a behaviour or sample by ID. Supply kind when the ID is shared. Fact and verdict items are protected.",
     inputSchema: z.strictObject({ expectedRev, ...removeItemFields }),
-  }, args => write(args, features => removeItem(features, args), true));
+  }, args => write(args, ({ features }) => removeItem(features, args), true));
 
   server.registerTool("remove_feature", {
-    description: "Remove a feature and free its slot. Features containing fact or verdict items are protected.",
+    description: "Remove a feature, leaving its place vacant. Features containing fact or verdict items are protected.",
     inputSchema: z.strictObject({ expectedRev, ...removeFeatureFields }),
-  }, args => write(args, features => removeFeature(features, args), true));
+  }, args => write(args, ({ features }) => removeFeature(features, args), true));
 
   server.registerTool("set_mapping", {
     description: "Replace a feature's Git pathspecs with repository-relative paths.",
     inputSchema: z.strictObject({ expectedRev, ...setMappingFields }),
-  }, args => write(args, async features => { await setMapping(projectPath, features, args); }));
+  }, args => write(args, async ({ features }) => { await setMapping(projectPath, features, args); }));
 
   server.registerTool("bind_sample", {
     description: "Bind an existing sample to a repository-relative test file and full test name.",
     inputSchema: z.strictObject({ expectedRev, ...bindSampleFields }),
-  }, args => write(args, features => bindSample(projectPath, features, args)));
+  }, args => write(args, ({ features }) => bindSample(projectPath, features, args)));
 
   server.registerTool("no_semantic_change", {
     description: "Acknowledge a feature at the expected board revision without changing its contents.",
     inputSchema: z.strictObject(target),
-  }, args => write(args, features => { requireFeature(features.find(feature => feature.id === args.featureId)); }));
+  }, args => write(args, ({ features }) => { requireFeature(features.find(feature => feature.id === args.featureId)); }));
 
   server.registerTool("set_test_command", {
     description: "Store the repository test command, optional repo-relative working directory (testCwd), optional repo-relative JUnit report path, and optional timeout in whole seconds (testTimeoutSec, 10–3600, default 900) without running it.",
@@ -348,7 +449,7 @@ export function registerBoardTools(
   });
 
   server.registerTool("apply_board_changes", {
-    description: "Apply multiple board changes (upsert_feature, remove_item, remove_feature, set_mapping, bind_sample, set_test_command) atomically in one write and revision bump.",
+    description: "Apply feature, item, mapping, test command, binding, board metadata, and branch changes atomically in one write and revision bump.",
     inputSchema: z.strictObject({ expectedRev, changes: z.array(boardChangeSchema).min(1) }),
   }, async args => {
     try {
@@ -364,32 +465,34 @@ export function registerBoardTools(
             if (!(error instanceof BoardError)) throw error;
             errors.push({
               index, op: change.op, error: error.message,
-              ...((change.op === "remove_item" || change.op === "remove_feature") && { status: error.status }),
+              ...((change.op === "remove_item" || change.op === "remove_feature" || change.op === "remove_branch"
+                || change.op === "upsert_branch" || change.op === "set_board_meta"
+                || (change.op === "upsert_feature" && change.branchId !== undefined)) && { status: error.status }),
             });
           }
         }
         if (errors.length > 0) throw new BatchBoardError(errors);
-        board.features = draft.features;
-        if (draft.testCommand !== undefined) board.testCommand = draft.testCommand;
-        if (draft.testCwd !== undefined) board.testCwd = draft.testCwd;
-        else delete board.testCwd;
-        if (draft.junitPath !== undefined) board.junitPath = draft.junitPath;
-        else delete board.junitPath;
-        if (draft.testTimeoutSec !== undefined) board.testTimeoutSec = draft.testTimeoutSec;
-        else delete board.testTimeoutSec;
+        Object.assign(board, draft);
+        if (draft.testCwd === undefined) delete board.testCwd;
+        if (draft.junitPath === undefined) delete board.junitPath;
+        if (draft.testTimeoutSec === undefined) delete board.testTimeoutSec;
       }, onBoardWrite);
+      const touchedMeta = args.changes.some(change => change.op === "set_board_meta");
+      const touchedBranches = args.changes.some(change => change.op === "upsert_branch" || change.op === "remove_branch");
+      const tree = { ...(touchedMeta && boardMeta(board)), ...(touchedBranches && { branches: board.branches }) };
       if (conflict) {
-        return toolResult({ error: "Revision mismatch", rev: board.rev, features: board.features });
+        return toolResult({ error: "Revision mismatch", rev: board.rev, features: board.features, ...tree });
       }
       const touchedIds = new Set<string>();
       let touchedTestCommand = false;
       for (const change of args.changes) {
         if (change.op === "set_test_command") touchedTestCommand = true;
-        else touchedIds.add(change.featureId);
+        else if ("featureId" in change) touchedIds.add(change.featureId);
       }
       return toolResult({
         rev: board.rev,
         applied: args.changes.length,
+        ...tree,
         features: board.features.filter(feature => touchedIds.has(feature.id)),
         ...(verified !== undefined && { verified }),
         ...(touchedTestCommand && {

@@ -1,11 +1,13 @@
 import { stat } from "node:fs/promises";
 import { relative } from "node:path";
 import {
-  boardSampleSceneFields, boardSampleSceneSchema, type BoardRun, type BoardSampleScene, type TestIdentity,
+  boardSampleSceneFields, boardSampleSceneSchema, boardSampleSceneText,
+  type BoardRun, type BoardSampleScene, type TestIdentity, type TestResult,
 } from "@ygg/protocol";
 import { testSourceBlock } from "./body-hash.js";
-import { boardPath, isMissing, loadBoard, reportFile } from "./files.js";
+import { boardPath, isMissing, loadBoard, readTestSource, reportFile } from "./files.js";
 import { BoardError, git, type Repository } from "./git.js";
+import { boundTestMatcher, boundTestResult } from "./junit.js";
 import { boardStatePath, readBoardState } from "./state.js";
 import { createBoardView } from "./view.js";
 
@@ -27,16 +29,16 @@ async function resolveTestFile(root: string, file: string) {
   }
 }
 
-function sampleHistory(runs: BoardRun[], { file, name }: TestIdentity): BoardSampleScene["history"] {
+function sampleHistory(
+  runs: BoardRun[], test: TestIdentity, matches: ((result: TestResult) => boolean) | undefined,
+  labels: ReturnType<typeof boardSampleSceneText>["result"],
+): BoardSampleScene["history"] {
   const history: BoardSampleScene["history"] = [];
   for (let i = runs.length - 1; i >= 0 && history.length < 5; i--) {
     const { commit, startedAt, results } = runs[i];
-    let result;
-    for (const entry of results) {
-      if (entry.file === file && entry.name === name) result = entry;
-    }
+    const result = boundTestResult(results, test, matches);
     if (result) history.push({
-      commit, startedAt, result: { code: result.status, text: result.status }, durationMs: result.durationMs ?? null,
+      commit, startedAt, result: { code: result.status, text: labels[result.status] }, durationMs: result.durationMs ?? null,
     });
   }
   return history;
@@ -56,7 +58,8 @@ export async function createBoardSampleScene(repo: Repository, featureId: string
   const viewSample = test && !file ? { ...sample, test: { ...test, file: "" } } : sample;
   const view = await createBoardView(repo.root, { ...board, features: [{ ...feature, samples: [viewSample] }] }, { runs }, new Map());
   const sampleView = view.features[0].samples[0];
-  let source: BoardSampleScene["source"] = { code: "not_found", text: "Source not found." };
+  const text = boardSampleSceneText(board.language);
+  let source: BoardSampleScene["source"] = { code: "not_found", text: text.sourceMissing };
   if (test && file?.exists) {
     // The source and line numbers refer to the returned commit, even in a dirty checkout.
     const text = await git(repo.root, "cat-file", "blob", `${view.head}:${relative(repo.root, file.path)}`).catch(error => {
@@ -66,13 +69,15 @@ export async function createBoardSampleScene(repo: Repository, featureId: string
     if (block) source = { code: "found", file: file.identity, ...block, commit: view.head };
   }
 
+  const history = test && file ? sampleHistory(runs, { ...test, file: file.identity },
+    await boundTestMatcher(test, () => readTestSource(repo.root, file.identity)), text.result) : [];
   return boardSampleSceneSchema.parse({
-    ...boardSampleSceneFields(sampleView),
+    ...boardSampleSceneFields(sampleView, board.language),
     version: 1, featureId,
-    boundBy: test ? "Binding author unknown." : null,
+    boundBy: test ? text.bindingAuthor : null,
     failureMessage: sampleView.status === "failed" ? sampleView.result?.message ?? null : null,
     source,
-    history: test && file ? sampleHistory(runs, { ...test, file: file.identity }) : [],
+    history,
     intents: [
       { code: "zoom_to_feature", params: { featureId }, enabled: true, disabledReason: null },
       { code: "zoom_out", enabled: true, disabledReason: null },

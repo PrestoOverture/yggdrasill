@@ -22,9 +22,13 @@ export const sessionEventsQuerySchema = z.object({ after: eventCursorSchema.opti
 export const markBoardSeenRequestSchema = boardStateSchema.shape.lastSeen.unwrap().pick({ eventSeq: true, commit: true });
 export const draftBoardRequestSchema = z.object({ profileId: z.string().min(1) });
 export const boardTestRunResponseSchema = z.object({ runId: z.string().min(1) });
-export const moveBoardFeatureRequestSchema = z.object({
+export const boardPositionSchema = z.object({
+  branchId: z.string().min(1),
+  place: featureSchema.shape.place.unwrap(),
+});
+export type BoardPosition = z.infer<typeof boardPositionSchema>;
+export const moveBoardFeatureRequestSchema = boardPositionSchema.extend({
   expectedRev: z.int().nonnegative(),
-  slot: featureSchema.shape.slot.extend({ row: z.int().nonnegative(), col: z.int().nonnegative() }),
 });
 
 export const createProfileRequestSchema = profileSchema.omit({ id: true }).extend({

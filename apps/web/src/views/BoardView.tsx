@@ -302,8 +302,6 @@ function SceneCard({
 }) {
   const line1 = card.visibleLines.find(line => line.line === 1);
   const line2 = card.visibleLines.find(line => line.line === 2);
-  const line3 = card.visibleLines.find(line => line.line === 3);
-  const line4 = card.visibleLines.find(line => line.line === 4);
 
   const canDrag = Boolean(card.moveIntent?.enabled && !mutationBusy);
 
@@ -374,43 +372,12 @@ function SceneCard({
         )}
 
         {line2 && (
-          <div className="board-card-line-2" title={line2.text || undefined}>
-            {line2.text}
-          </div>
-        )}
-
-        {line3 && (
-          <div className="board-card-line-3">
-            {line3.sampleCounts.length > 0 && (
-              <div className="board-card-samples" aria-label="Sample counts">
-                {line3.sampleCounts.map(chip => (
-                  <span
-                    key={chip.code}
-                    className="board-sample-count"
-                    data-board-status={chip.code}
-                    data-border-style={chip.visual.borderStyle}
-                  >
-                    <StatusIcon visual={chip.visual} />
-                    <span>{chip.count}</span>
-                  </span>
-                ))}
-              </div>
-            )}
-            {line3.primaryReason && (
-              <span className="board-card-primary-reason" title={line3.primaryReason.text}>
-                {line3.primaryReason.text}
-              </span>
-            )}
-          </div>
-        )}
-
-        {line4 && (
-          <div className="board-card-line-4" data-signal={line4.signal.code}>
-            {line4.signal.code === "active" && (
+          <div className="board-card-line-4" data-signal={line2.signal.code}>
+            {line2.signal.code === "active" && (
               <span className="board-pulse-dot" aria-hidden="true" />
             )}
-            <span className="board-card-signal-text" title={line4.signal.text}>
-              {line4.signal.text}
+            <span className="board-card-signal-text" title={line2.signal.text}>
+              {line2.signal.text}
             </span>
           </div>
         )}
@@ -1002,7 +969,7 @@ export function BoardView({
   const sceneBoundsKey = scene
     ? `${scene.map.bounds.x}:${scene.map.bounds.y}:${scene.map.bounds.w}:${scene.map.bounds.h}`
     : "";
-  const sceneCardCount = scene ? scene.map.cards.length : 0;
+  const sceneCardCount = scene ? scene.map.leaves.length : 0;
   const measuredContainerWidthPx = viewport?.containerWidthPx ?? null;
 
   const measureViewport = useCallback(() => {
@@ -1371,9 +1338,11 @@ export function BoardView({
     if (!sourceId) return;
     const sourceCard = cardVms.find(card => card.featureId === sourceId);
     if (!sourceCard?.moveIntent) return;
+    const { branchId, place } = sourceCard.moveIntent.params;
+    if (branchId === targetSlot.branchId && place === targetSlot.place) return;
     void dispatchIntent({
       ...sourceCard.moveIntent,
-      params: { ...sourceCard.moveIntent.params, slot: targetSlot },
+      params: { ...sourceCard.moveIntent.params, ...targetSlot },
     });
   }
 
@@ -1594,7 +1563,7 @@ export function BoardView({
           </div>
         </div>
 
-        {activeDraftSessionId && scene.map.cards.length > 0 && (
+        {activeDraftSessionId && scene.map.leaves.length > 0 && (
           <DraftSessionStatusInline
             session={draftSession}
             sessionId={activeDraftSessionId}
@@ -1860,7 +1829,7 @@ export function BoardView({
               params: {
                 featureId: moveDialogTarget.featureId,
                 expectedRev: moveDialogTarget.expectedRev,
-                slot,
+                ...slot,
               },
             });
             setMoveDialogTarget(null);

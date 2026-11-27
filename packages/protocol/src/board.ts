@@ -25,11 +25,22 @@ export const featureSchema = z.object({
   id: z.string(),
   title: z.string(),
   summary: z.string().optional(),
-  slot: z.object({ row: z.number(), col: z.number() }),
+  slot: z.object({ row: z.number(), col: z.number() }).optional(),
+  branchId: z.string().optional(),
+  shortName: z.string().optional(),
+  place: z.int().nonnegative().optional(),
   paths: z.array(z.string()),
   behaviours: z.array(behaviourSchema),
   samples: z.array(sampleSchema),
 });
+
+export const UNSORTED_BRANCH_ID = "_unsorted";
+export const branchSchema = z.object({ id: z.string(), name: z.string(), summary: z.string().optional() });
+const treeFields = {
+  trunk: z.string().optional(),
+  language: z.string().optional(),
+  branches: z.array(branchSchema).optional(),
+};
 
 export const DEFAULT_TEST_TIMEOUT_SEC = 900;
 export const MIN_TEST_TIMEOUT_SEC = 10;
@@ -45,10 +56,13 @@ export const boardSchema = z.object({
   junitPath: z.string().optional(),
   testTimeoutSec: testTimeoutSecSchema.optional(),
   coverageIgnore: z.array(z.string()).optional(),
+  ...treeFields,
+  branches: treeFields.branches.unwrap().default([]),
   features: z.array(featureSchema),
 });
 
 export const testResultSchema = testIdentitySchema.extend({
+  caseName: z.string().optional(),
   status: z.enum(["passed", "failed", "skipped"]),
   message: z.string().optional(),
   durationMs: z.number().optional(),
@@ -115,6 +129,7 @@ export const featureViewSchema = featureSchema.extend({
 export const boardViewSchema = z.object({
   head: z.string(),
   boardRev: z.number(),
+  ...treeFields,
   features: z.array(featureViewSchema),
   unlinked: z.object({ files: z.array(z.string()), commits: z.array(z.string()) }),
   coverageGap: z.object({ count: z.number(), paths: z.array(z.string()) }),
@@ -135,7 +150,8 @@ export type Behaviour = z.infer<typeof behaviourSchema>;
 export type TestIdentity = z.infer<typeof testIdentitySchema>;
 export type Sample = z.infer<typeof sampleSchema>;
 export type Feature = z.infer<typeof featureSchema>;
-export type Board = z.infer<typeof boardSchema>;
+export type Branch = z.infer<typeof branchSchema>;
+export type Board = z.input<typeof boardSchema>;
 export type TestResult = z.infer<typeof testResultSchema>;
 export type BoardRun = z.infer<typeof boardRunSchema>;
 export type RunningBoardRun = z.infer<typeof runningBoardRunSchema>;
@@ -144,3 +160,34 @@ export type SampleStatus = z.infer<typeof sampleStatusSchema>;
 export type SampleView = z.infer<typeof sampleViewSchema>;
 export type FeatureView = z.infer<typeof featureViewSchema>;
 export type BoardView = z.infer<typeof boardViewSchema>;
+
+/** Resolve legacy and incomplete positions without mutating or reordering the source features. */
+export function placeBoardFeatures<T extends Feature>(
+  features: readonly T[], branches: readonly Branch[] = [],
+): (Omit<T, "slot" | "branchId" | "place"> & { branchId: string; place: number })[] {
+  const knownBranches = new Set(branches.map(branch => branch.id));
+  const placesByBranch = new Map<string, Set<number>>();
+  const positioned = features.map(({ slot, branchId, place, ...feature }) => {
+    const branch = branchId && knownBranches.has(branchId) ? branchId : UNSORTED_BRANCH_ID;
+    const used = placesByBranch.get(branch) ?? new Set<number>();
+    placesByBranch.set(branch, used);
+    if (place !== undefined && !used.has(place)) used.add(place);
+    else place = undefined;
+    return { feature, slot, branchId: branch, place, used };
+  });
+  const unplaced = positioned.filter(entry => entry.place === undefined).sort((a, b) => {
+    if (branches.length === 0 && (a.slot || b.slot)) {
+      if (!a.slot || !b.slot) return a.slot ? -1 : 1;
+      const order = a.slot.row - b.slot.row || a.slot.col - b.slot.col;
+      if (order) return order;
+    }
+    return a.feature.id < b.feature.id ? -1 : a.feature.id > b.feature.id ? 1 : 0;
+  });
+  const next = new Map([...placesByBranch].map(([id, used]) =>
+    [id, [...used].reduce((end, place) => Math.max(end, place + 1), 0)]));
+  for (const entry of unplaced) {
+    entry.place = next.get(entry.branchId)!;
+    next.set(entry.branchId, entry.place + 1);
+  }
+  return positioned.map(({ feature, branchId, place }) => ({ ...feature, branchId, place: place! }));
+}

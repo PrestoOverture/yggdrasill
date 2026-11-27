@@ -1,6 +1,6 @@
 import { lstat, readFile, realpath, stat } from "node:fs/promises";
 import { dirname, isAbsolute, relative, resolve, sep, win32 } from "node:path";
-import { boardSchema, type Board } from "@ygg/protocol";
+import { boardSchema, placeBoardFeatures, type Board } from "@ygg/protocol";
 import { BoardError } from "./git.js";
 
 export function isMissing(error: unknown): boolean {
@@ -42,6 +42,13 @@ async function safeRealpath(root: string, path: string): Promise<string> {
 export async function boardPath(root: string, path: string): Promise<string> {
   validateRelative(path);
   return safeRealpath(root, resolve(root, path));
+}
+
+export async function readTestSource(root: string, file: string) {
+  return readFile(await boardPath(root, file), "utf8").catch(error => {
+    if (!isMissing(error) && error.code !== "EISDIR") throw error;
+    return undefined;
+  });
 }
 
 export async function boardDir(root: string, path: string): Promise<string> {
@@ -98,6 +105,8 @@ export async function loadBoard(root: string, { checkSamplePaths = true } = {}):
   let board: Board;
   try {
     board = boardSchema.parse(JSON.parse(source));
+    board.branches ??= [];
+    board.features = placeBoardFeatures(board.features, board.branches);
   } catch {
     throw new BoardError(400, "Invalid board.json");
   }

@@ -5,7 +5,9 @@
     {
       "id": "feature-1",
       "title": "Initialize settings",
-      "slot": {"row":0,"col":0},
+      "branchId": "settings",
+      "place": 0,
+      "shortName": "Initialize settings",
       "confirmed": true,
       "paths": ["config/","src/settings.ts","test/settings.test.ts"],
       "behaviours": [
@@ -91,7 +93,9 @@
     {
       "id": "feature-2",
       "title": "Store preferences",
-      "slot": {"row":0,"col":1},
+      "branchId": "settings",
+      "place": 1,
+      "shortName": "Store preferences",
       "confirmed": true,
       "paths": [],
       "behaviours": [],
@@ -111,7 +115,9 @@
     {
       "id": "feature-3",
       "title": "Read preferences",
-      "slot": {"row":0,"col":2},
+      "branchId": "settings",
+      "place": 2,
+      "shortName": "Read preferences",
       "confirmed": true,
       "paths": [],
       "behaviours": [],
@@ -131,7 +137,9 @@
     {
       "id": "feature-4",
       "title": "Delete preferences",
-      "slot": {"row":0,"col":3},
+      "branchId": "settings",
+      "place": 3,
+      "shortName": "Delete preferences",
       "confirmed": true,
       "paths": [],
       "behaviours": [],
@@ -151,7 +159,9 @@
     {
       "id": "feature-5",
       "title": "List workspaces",
-      "slot": {"row":1,"col":0},
+      "branchId": "workspaces",
+      "place": 0,
+      "shortName": "List workspaces",
       "confirmed": true,
       "paths": [],
       "behaviours": [],
@@ -171,7 +181,9 @@
     {
       "id": "feature-6",
       "title": "Open a workspace",
-      "slot": {"row":1,"col":1},
+      "branchId": "workspaces",
+      "place": 1,
+      "shortName": "Open workspace",
       "confirmed": true,
       "paths": [],
       "behaviours": [],
@@ -191,7 +203,9 @@
     {
       "id": "feature-7",
       "title": "Save a workspace",
-      "slot": {"row":1,"col":2},
+      "branchId": "workspaces",
+      "place": 2,
+      "shortName": "Save workspace",
       "confirmed": true,
       "paths": [],
       "behaviours": [],
@@ -211,7 +225,9 @@
     {
       "id": "feature-8",
       "title": "Archive a workspace",
-      "slot": {"row":1,"col":3},
+      "branchId": "workspaces",
+      "place": 3,
+      "shortName": "Archive workspace",
       "confirmed": true,
       "paths": [],
       "behaviours": [],
@@ -231,7 +247,9 @@
     {
       "id": "feature-9",
       "title": "Read an event",
-      "slot": {"row":2,"col":0},
+      "branchId": "events",
+      "place": 0,
+      "shortName": "Read event",
       "confirmed": true,
       "paths": [],
       "behaviours": [],
@@ -251,7 +269,9 @@
     {
       "id": "feature-10",
       "title": "Record an event",
-      "slot": {"row":2,"col":1},
+      "branchId": "events",
+      "place": 1,
+      "shortName": "Record event",
       "confirmed": true,
       "paths": [],
       "behaviours": [],
@@ -271,7 +291,9 @@
     {
       "id": "feature-11",
       "title": "Filter events",
-      "slot": {"row":2,"col":2},
+      "branchId": "reports",
+      "place": 0,
+      "shortName": "Filter events",
       "confirmed": true,
       "paths": [],
       "behaviours": [],
@@ -291,7 +313,9 @@
     {
       "id": "feature-12",
       "title": "Export events",
-      "slot": {"row":2,"col":3},
+      "branchId": "reports",
+      "place": 1,
+      "shortName": "Export events",
       "confirmed": true,
       "paths": [],
       "behaviours": [],
@@ -310,5 +334,13 @@
     "startedAt": "2026-11-26T04:00:00.000Z",
     "exitCode": null,
     "resultCount": 0
-  }
+  },
+  "trunk": "Manage preferences and workspaces, and review their events.",
+  "language": "en",
+  "branches": [
+    {"id": "settings", "name": "Settings"},
+    {"id": "workspaces", "name": "Workspaces"},
+    {"id": "events", "name": "Event log"},
+    {"id": "reports", "name": "Event reports"}
+  ]
 }

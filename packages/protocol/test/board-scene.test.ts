@@ -18,59 +18,92 @@ for (const name of fixtures) {
   });
 }
 
+test("v2 tree golden covers wrapping, a removed leaf's gap, Unsorted and Chinese text", async () => {
+  const file = (name: string) => Bun.file(new URL(`../fixtures/board-scene/tree/${name}.json`, import.meta.url));
+  const view = boardViewSchema.parse(await file("view").json());
+  const scene = compileBoardScene(view);
+  expect(scene).toEqual(await file("scene").json());
+  expect(boardSceneSchema.parse(scene)).toEqual(scene);
+  expect(JSON.stringify(compileBoardScene(view))).toBe(JSON.stringify(scene));
+  expect(scene.map.trunk).toBe("这个项目管理共享记录并生成报告。");
+  expect(scene.map.bounds).toEqual({ x: 0, y: 0, w: 29, h: 10 });
+  expect(scene.map.branches).toMatchObject([
+    {
+      branchId: "records", name: "共享记录查阅和…", statusLine: "6 项 · 1 项失败 · 1 项已过期 · 1 项没测",
+      status: { code: "failed" }, salience: "urgent", rect: { x: 0, y: 0, w: 5, h: 4 },
+      intents: [{ code: "zoom_to_branch", params: { branchId: "records" } }],
+    },
+    { branchId: "reports", rect: { x: 0, y: 4, w: 5, h: 2 } },
+    { branchId: "_unsorted", name: "未分类", rect: { x: 0, y: 6, w: 5, h: 2 } },
+  ]);
+  expect(scene.map.leaves.find(leaf => leaf.featureId === "restore")).toMatchObject({
+    name: "恢复已删除…", place: 6, rect: { x: 5, y: 2, w: 4, h: 2 },
+  });
+  expect(scene.map.leaves.find(leaf => leaf.featureId === "import")).toMatchObject({ branchId: "_unsorted", place: 0 });
+  expect(scene.map.leaves.find(leaf => leaf.featureId === "edit")?.place).toBe(3);
+  expect(scene.map.freePlaces.filter(place => place.branchId === "records")).toEqual([
+    { branchId: "records", place: 2, rect: { x: 13, y: 0, w: 4, h: 2 } },
+    { branchId: "records", place: 7, rect: { x: 9, y: 2, w: 4, h: 2 } },
+  ]);
+  expect(scene.rail.branches[0]).toMatchObject({
+    summary: "查找、编辑和归档共享记录。",
+    leaves: [
+      { featureId: "search", line: "功能代码在测试运行后发生了变化。", intent: { code: "zoom_to_feature" } },
+      { featureId: "lookup", line: "此样例尚未绑定测试。" },
+      { featureId: "edit", line: null }, { featureId: "add" }, { featureId: "archive" }, { featureId: "restore" },
+    ],
+  });
+  expect(scene.rail.features.find(feature => feature.featureId === "search")).toMatchObject({
+    branch: { text: "共享记录查阅和管理", intent: { code: "zoom_to_branch", params: { branchId: "records" } } },
+    summary: "输入关键字即可找到对应的记录。",
+    sampleCounts: { failed: 0, stale: 1, untested: 0, passed_unfalsified: 0 },
+    primaryReason: { code: "feature_code_changed_since_run", text: "功能代码在测试运行后发生了变化。" },
+  });
+});
+
 function view(features: FeatureView[] = []): BoardView {
   return {
-    head: "a".repeat(40), boardRev: 1, features, unlinked: { files: [], commits: [] },
+    head: "a".repeat(40), boardRev: 1, features: features.map((feature, place) => ({ place, ...feature })), unlinked: { files: [], commits: [] },
     coverageGap: { count: 0, paths: [] }, sinceLastSeen: null,
   };
 }
 
 function feature(id: string, fields: Partial<FeatureView> = {}): FeatureView {
   return {
-    id, title: id, slot: { row: 0, col: 0 }, paths: [], behaviours: [],
+    id, title: id, paths: [], behaviours: [],
     samples: [{ id: "sample", text: "An example", layer: "inference", status: "passed_unfalsified", reasons: [] }],
     active: false, changedSinceSeen: false, status: "passed_unfalsified", ...fields,
   };
 }
 
-test("slot rectangles use gu, with four columns minimum and a free row below the cards", () => {
+test("tree rectangles use fixed gu width and retain one leaf line below the branches", () => {
   const empty = compileBoardScene(view()).map;
-  expect(empty.bounds).toEqual({ x: 0, y: 0, w: 12, h: 2 });
-  expect(empty.freeSlots).toHaveLength(4);
-  const facts = view([feature("first", { slot: { row: 1, col: 2 } }), feature("last", { slot: { row: 3, col: 4 } })]);
-  const { cards, bounds, freeSlots, regions } = compileBoardScene(facts).map;
-  expect(cards.map(({ rect }) => rect)).toEqual([{ x: 6, y: 2, w: 3, h: 2 }, { x: 12, y: 6, w: 3, h: 2 }]);
-  expect(bounds).toEqual({ x: 0, y: 0, w: 15, h: 10 });
-  expect(regions).toEqual([]);
-  expect(freeSlots).toHaveLength(23);
-  expect(freeSlots.map(({ rect }) => rect)).not.toContainEqual(cards[0].rect);
-  expect(freeSlots.map(({ rect }) => rect)).not.toContainEqual(cards[1].rect);
-  expect(freeSlots.slice(-5).map(({ slot }) => slot)).toEqual(
-    Array.from({ length: 5 }, (_, col) => ({ row: 4, col })),
-  );
-  expect(freeSlots.at(-1)).toEqual({ slot: { row: 4, col: 4 }, rect: { x: 12, y: 8, w: 3, h: 2 } });
-});
-
-test("oneLine prefers summary, falls back to the first behaviour, and uses an ellipsis within 80 characters", () => {
-  const behaviours = [
-    { id: "first", layer: "inference", text: "first\n  behaviour" },
-    { id: "second", layer: "intent", text: "second behaviour" },
-  ] as const;
-  const lines = compileBoardScene(view([
-    feature("summary", { summary: "  a\t summary\n across lines ", behaviours: [...behaviours] }),
-    feature("fallback", { summary: " \t", behaviours: [...behaviours] }),
-    feature("no-summary", { behaviours: [{ ...behaviours[0], text: "a".repeat(81) }] }),
-    feature("exact", { summary: "b".repeat(80) }),
-    feature("unicode", { summary: "c".repeat(78) + "😀 end" }),
-    feature("empty"),
-  ])).map.cards.map(card => card.lines[1].oneLine);
-  expect(lines).toEqual([
-    "a summary across lines", "first behaviour", "a".repeat(79) + "…", "b".repeat(80), "c".repeat(78) + "…", "",
+  expect(empty.bounds).toEqual({ x: 0, y: 0, w: 29, h: 2 });
+  expect(empty.freePlaces).toEqual([]);
+  const facts = view([feature("first", { branchId: "work", place: 0 }), feature("last", { branchId: "work", place: 6 })]);
+  facts.branches = [{ id: "empty", name: "Empty" }, { id: "work", name: "Work" }];
+  const { branches, leaves, bounds, freePlaces } = compileBoardScene(facts).map;
+  expect(branches.map(({ rect }) => rect)).toEqual([{ x: 0, y: 0, w: 5, h: 2 }, { x: 0, y: 2, w: 5, h: 4 }]);
+  expect(leaves.map(({ rect }) => rect)).toEqual([{ x: 5, y: 2, w: 4, h: 2 }, { x: 5, y: 4, w: 4, h: 2 }]);
+  expect(bounds).toEqual({ x: 0, y: 0, w: 29, h: 8 });
+  expect(freePlaces.map(({ branchId, place }) => [branchId, place])).toEqual([
+    ["empty", 0], ["work", 1], ["work", 2], ["work", 3], ["work", 4], ["work", 5], ["work", 7],
   ]);
-  expect(lines.every(text => text.length <= 80)).toBe(true);
 });
 
-test("each card supplies four lines and selects only its highest-priority signal", () => {
+test("map names prefer short names and ellipsize the title or branch name at the content budget", () => {
+  const facts = view([
+    feature("short", { branchId: "work", shortName: "  a\t short\n name " }),
+    feature("fallback", { branchId: "work", title: "a".repeat(18) + "😀 end" }),
+    feature("exact", { branchId: "work", title: "b".repeat(20) }),
+  ]);
+  facts.branches = [{ id: "work", name: "c".repeat(25) }];
+  const map = compileBoardScene(facts).map;
+  expect(map.leaves.map(leaf => leaf.name)).toEqual(["a short name", "a".repeat(18) + "😀…", "b".repeat(20)]);
+  expect(map.branches[0].name).toBe("c".repeat(23) + "…");
+});
+
+test("each leaf supplies name and status plus at most its highest-priority signal", () => {
   const failed = {
     status: "failed",
     samples: [{ id: "sample", text: "Fails", layer: "fact", status: "failed", reasons: [] }],
@@ -88,21 +121,20 @@ test("each card supplies four lines and selects only its highest-priority signal
       { featureId: "failure", sampleId: "sample", before: "passed_unfalsified", now: "failed" },
     ],
   };
-  const { cards } = compileBoardScene(facts).map;
-  expect(cards.every(card => card.lines.length === 4)).toBe(true);
-  expect(cards.map(card => card.lines[3].signal?.code ?? null)).toEqual([
+  const { leaves } = compileBoardScene(facts).map;
+  expect(leaves.map(leaf => leaf.signal?.code ?? null)).toEqual([
     "failed_since_seen", "active", "changed_since_seen", null,
   ]);
-  expect(cards[1].lines[3].signal?.text).toContain("Agent session");
+  expect(leaves[1].signal).toMatchObject({ text: "Working now", sessions: [{ title: "Agent session" }] });
 });
 
-test("only unchanged passing cards can be quiet, and only beside an urgent, active, or changed card", () => {
+test("only unchanged passing leaves can be quiet, and only beside an urgent, active, or changed leaf", () => {
   const base = [
     feature("stable"),
     feature("stale", { status: "stale" }),
     feature("untested", { status: "untested" }),
   ];
-  const salience = (features: FeatureView[]) => compileBoardScene(view(features)).map.cards.map(card => card.salience);
+  const salience = (features: FeatureView[]) => compileBoardScene(view(features)).map.leaves.map(leaf => leaf.salience);
   expect(salience(base)).toEqual(["normal", "normal", "normal"]);
   for (const [fields, expected] of [
     [{ status: "failed" }, "urgent"],

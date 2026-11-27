@@ -5,7 +5,9 @@
     {
       "id": "move",
       "title": "Move a card",
-      "slot": {"row":0,"col":0},
+      "branchId": "failed",
+      "place": 0,
+      "shortName": "Move",
       "confirmed": true,
       "paths": ["src/board/"],
       "behaviours": [
@@ -47,7 +49,9 @@
     {
       "id": "save",
       "title": "Save the board",
-      "slot": {"row":0,"col":1},
+      "branchId": "failed",
+      "place": 1,
+      "shortName": "Save",
       "confirmed": true,
       "paths": ["./src/board/save.ts"],
       "behaviours": [],
@@ -87,7 +91,9 @@
     {
       "id": "draft",
       "title": "Restore the board",
-      "slot": {"row":0,"col":2},
+      "branchId": "failed",
+      "place": 2,
+      "shortName": "Restore",
       "confirmed": false,
       "paths": [],
       "behaviours": [{"id":"restore","text":"Restore the most recent board.","layer":"intent","proposed":true}],
@@ -108,7 +114,9 @@
     {
       "id": "existing",
       "title": "Open a board",
-      "slot": {"row":1,"col":0},
+      "branchId": "failed",
+      "place": 3,
+      "shortName": "Open",
       "confirmed": true,
       "paths": [],
       "behaviours": [],
@@ -128,7 +136,9 @@
     {
       "id": "known-failure",
       "title": "Remove a board",
-      "slot": {"row":1,"col":1},
+      "branchId": "failed",
+      "place": 4,
+      "shortName": "Remove",
       "confirmed": true,
       "paths": [],
       "behaviours": [],
@@ -163,5 +173,10 @@
     "startedAt": "2026-11-26T04:00:00.000Z",
     "exitCode": 1,
     "resultCount": 9
-  }
+  },
+  "trunk": "Keep a shared project board up to date.",
+  "language": "en",
+  "branches": [
+    {"id": "failed", "name": "Board editing"}
+  ]
 }

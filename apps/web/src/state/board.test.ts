@@ -303,7 +303,7 @@ describe("BoardScene layout conformance (§3 & §8)", () => {
     const longSampleText =
       "A request with no token or from another site's Origin gets 401/403 and never touches any project.";
     const longTwelve = structuredClone(GOLDEN_SCENES.get("twelve")!);
-    longTwelve.map.cards[0]!.lines[0].title = longFeatureTitle;
+    longTwelve.map.leaves[0]!.name = longFeatureTitle;
     longTwelve.rail.features[0]!.title = longFeatureTitle;
     longTwelve.rail.features[0]!.samples.items[0]!.text = longSampleText;
 
@@ -359,7 +359,7 @@ describe("BoardScene layout conformance (§3 & §8)", () => {
     const longSampleText =
       "A request with no token or from another site's Origin gets 401/403 and never touches any project.";
     const longTwelve = structuredClone(GOLDEN_SCENES.get("twelve")!);
-    longTwelve.map.cards[0]!.lines[0].title = longFeatureTitle;
+    longTwelve.map.leaves[0]!.name = longFeatureTitle;
     longTwelve.rail.features[0]!.title = longFeatureTitle;
     longTwelve.rail.features[0]!.samples.items[0]!.text = longSampleText;
 
@@ -461,7 +461,7 @@ describe("BoardScene layout conformance (§3 & §8)", () => {
     }
   });
 
-  test("L0 card titles wrap up to 2 lines with ellipsis while one-line purpose stays single-line", () => {
+  test("L0 keeps the existing name ellipsis and takes its name from the scene", () => {
     const stylesText = readFileSync(resolve(import.meta.dir, "../styles.css"), "utf8");
     const cssRules = parseCssRules(stylesText);
 
@@ -473,15 +473,10 @@ describe("BoardScene layout conformance (§3 & §8)", () => {
     expect(titleRule?.get("text-overflow")).toBe("ellipsis");
     expect(titleRule?.get("white-space")).not.toBe("nowrap");
 
-    const line2Rule = cssRules.get(".board-card-line-2");
-    expect(line2Rule?.get("white-space")).toBe("nowrap");
-    expect(line2Rule?.get("text-overflow")).toBe("ellipsis");
-    expect(line2Rule?.get("overflow")).toBe("hidden");
-
     const scene = structuredClone(GOLDEN_SCENES.get("calm")!);
-    scene.map.cards[0]!.lines[0].title = "Only my browser can drive local agents";
+    scene.map.leaves[0]!.name = "Only my browser can drive local agents";
     const cards = buildCardViewModels(scene, "all");
-    expect(cards[0]!.visibleLines.map(l => l.line)).toEqual([1, 2, 3]);
+    expect(cards[0]!.visibleLines.map(l => l.line)).toEqual([1]);
     expect(cards[0]!.visibleLines[0]).toMatchObject({
       line: 1,
       kind: "title_status",
@@ -498,11 +493,14 @@ describe("BoardScene layout conformance (§3 & §8)", () => {
     expect(boardViewText).toContain("mapClientWidthPx");
 
     const thirteen = structuredClone(GOLDEN_SCENES.get("twelve")!);
-    const thirteenthCard = structuredClone(thirteen.map.cards[0]!);
+    const thirteenthCard = structuredClone(thirteen.map.leaves[0]!);
     thirteenthCard.featureId = "feature-13";
-    thirteenthCard.rect = { x: 0, y: 6, w: 3, h: 2 };
-    thirteen.map.cards.push(thirteenthCard);
-    thirteen.map.bounds = { x: 0, y: 0, w: 12, h: 10 };
+    thirteenthCard.branchId = "reports";
+    thirteenthCard.place = 42;
+    thirteenthCard.rect = { x: 5, y: 20, w: 4, h: 2 };
+    thirteen.map.leaves.push(thirteenthCard);
+    thirteen.map.branches.at(-1)!.rect.h = 16;
+    thirteen.map.bounds.h = 24;
 
     for (const level of ["L0", "L1", "L2"] as const) {
       const withClientWidth = layoutBoardScene(thirteen, 1280, level, "all", {
@@ -552,11 +550,14 @@ describe("BoardScene layout conformance (§3 & §8)", () => {
     ).toEqual({ containerWidthPx: 1440, mapClientWidthPx: 1045 });
 
     const thirteen = structuredClone(GOLDEN_SCENES.get("twelve")!);
-    const thirteenthCard = structuredClone(thirteen.map.cards[0]!);
+    const thirteenthCard = structuredClone(thirteen.map.leaves[0]!);
     thirteenthCard.featureId = "feature-13";
-    thirteenthCard.rect = { x: 0, y: 6, w: 3, h: 2 };
-    thirteen.map.cards.push(thirteenthCard);
-    thirteen.map.bounds = { x: 0, y: 0, w: 12, h: 10 };
+    thirteenthCard.branchId = "reports";
+    thirteenthCard.place = 42;
+    thirteenthCard.rect = { x: 5, y: 20, w: 4, h: 2 };
+    thirteen.map.leaves.push(thirteenthCard);
+    thirteen.map.branches.at(-1)!.rect.h = 16;
+    thirteen.map.bounds.h = 24;
 
     const layoutInput = resolveBoardLayoutInput(initial)!;
     expect(layoutInput).toEqual({ containerWidthPx: 1280, mapClientWidthPx: 885 });
@@ -565,10 +566,10 @@ describe("BoardScene layout conformance (§3 & §8)", () => {
       mapClientWidthPx: layoutInput.mapClientWidthPx,
     });
     expect(baseline.canvas.widthPx).toBe(885);
-    expect(baseline.cards[0]!.pxRect.width).toBe(203.25);
+    expect(baseline.cards[0]!.pxRect.width).toBeCloseTo((885 - 32) * 4 / 29 - 10);
 
     const fallbackLayout = layoutBoardScene(thirteen, 1280, "L0", "all");
-    expect(fallbackLayout.cards[0]!.pxRect.width).toBe(207);
+    expect(fallbackLayout.cards[0]!.pxRect.width).toBeCloseTo((900 - 32) * 4 / 29 - 10);
     expect(baseline.cards[0]!.pxRect.width).not.toBe(fallbackLayout.cards[0]!.pxRect.width);
 
     for (const level of ["L0", "L1", "L2"] as const) {
@@ -625,43 +626,19 @@ describe("BoardScene layout conformance (§3 & §8)", () => {
 });
 
 describe("BoardScene L0 card budget conformance (§4.2 & §8)", () => {
-  test("L0 cards render exact card.lines and omit line 4 when signal is null", () => {
+  test("L0 leaves render their name and status and omit the second line when signal is null", () => {
     for (const [name, scene] of GOLDEN_SCENES) {
       const cards = buildCardViewModels(scene, "all");
-      expect(cards).toHaveLength(scene.map.cards.length);
+      expect(cards).toHaveLength(scene.map.leaves.length);
 
-      for (let i = 0; i < scene.map.cards.length; i += 1) {
-        const raw = scene.map.cards[i]!;
+      for (let i = 0; i < scene.map.leaves.length; i += 1) {
+        const raw = scene.map.leaves[i]!;
         const vm = cards[i]!;
-        const [line1, line2, line3, line4] = raw.lines;
-
-        if (line4.signal === null) {
-          expect(vm.visibleLines, `${name}:${raw.featureId}`).toHaveLength(3);
-        } else {
-          expect(vm.visibleLines, `${name}:${raw.featureId}`).toHaveLength(4);
-          expect(vm.visibleLines[3]).toEqual({ line: 4, kind: "signal", signal: line4.signal });
-        }
-
+        expect(vm.visibleLines, `${name}:${raw.featureId}`).toHaveLength(raw.signal ? 2 : 1);
         expect(vm.visibleLines[0]).toMatchObject({
-          line: 1,
-          kind: "title_status",
-          title: line1.title,
-          status: { token: line1.status },
+          line: 1, kind: "title_status", title: raw.name, status: { token: raw.status },
         });
-        expect(vm.visibleLines[1]).toEqual({
-          line: 2,
-          kind: "one_line",
-          text: line2.oneLine,
-        });
-
-        const line3Vm = vm.visibleLines[2]!;
-        expect(line3Vm.kind).toBe("samples_reason");
-        if (line3Vm.kind === "samples_reason") {
-          expect(line3Vm.primaryReason).toEqual(line3.primaryReason);
-          const totalInCounts = Object.values(line3.sampleCounts).reduce((a, b) => a + b, 0);
-          const totalInChips = line3Vm.sampleCounts.reduce((a, chip) => a + chip.count, 0);
-          expect(totalInChips).toBe(totalInCounts);
-        }
+        if (raw.signal) expect(vm.visibleLines[1]).toEqual({ line: 2, kind: "signal", signal: raw.signal });
       }
     }
   });
@@ -693,23 +670,23 @@ describe("BoardScene L0 card budget conformance (§4.2 & §8)", () => {
 
     for (const [name, scene] of GOLDEN_SCENES) {
       const cards = buildCardViewModels(scene, "all");
-      for (let i = 0; i < scene.map.cards.length; i += 1) {
-        const raw = scene.map.cards[i]!;
+      for (let i = 0; i < scene.map.leaves.length; i += 1) {
+        const raw = scene.map.leaves[i]!;
         const vm = cards[i]!;
         const line1 = vm.visibleLines[0]!;
         expect(line1.kind).toBe("title_status");
         if (line1.kind !== "title_status") continue;
 
-        expect(line1.title).toBe(raw.lines[0].title);
+        expect(line1.title).toBe(raw.name);
         expect(line1.status.display, `${name}:${raw.featureId}`).toBe("symbol_only");
         expect(line1.status.visibleText, `${name}:${raw.featureId}`).toBeNull();
         expect(line1.status.accessibleLabel, `${name}:${raw.featureId}`).toBe(
-          raw.lines[0].status.text,
+          raw.status.text,
         );
         expect(line1.status.visual.symbol, `${name}:${raw.featureId}`).toBe(
-          expectedSymbols[raw.lines[0].status.code],
+          expectedSymbols[raw.status.code],
         );
-        if (raw.lines[0].status.code === "passed_unfalsified") {
+        if (raw.status.code === "passed_unfalsified") {
           expect(line1.status.accessibleLabel).toBe("passed · not falsified");
           expect(line1.status.visual.filled).toBe(false);
           expect(line1.status.visual.borderStyle).toBe("dashed");
@@ -793,16 +770,11 @@ describe("Semantic token visuals & layer visibility (§5 & §8)", () => {
     });
   });
 
-  test("every stale card and stale sample exposes non-empty reason text across L0, L1, and L2", () => {
+  test("every stale feature and sample exposes reason text in the rails", () => {
     for (const [name, scene] of GOLDEN_SCENES) {
-      for (const card of buildCardViewModels(scene, "all")) {
-        const line1 = card.visibleLines[0]!;
-        const line3 = card.visibleLines[2]!;
-        if (line1.kind === "title_status" && line1.status.token.code === "stale") {
-          expect(line3.kind).toBe("samples_reason");
-          if (line3.kind === "samples_reason") {
-            expect(line3.primaryReason?.text.trim().length, `${name}:${card.featureId}`).toBeGreaterThan(0);
-          }
+      for (const branch of scene.rail.branches) {
+        for (const leaf of branch.leaves) {
+          if (leaf.status.code === "stale") expect(leaf.line?.trim().length, `${name}:${leaf.featureId}`).toBeGreaterThan(0);
         }
       }
 
@@ -899,7 +871,7 @@ describe("Intent conformance & dispatchBoardIntent (§7 & §8)", () => {
     }
   });
 
-  test("dispatchBoardIntent maps all 10 intent codes, respects disabledReason, and handles 409 conflicts", async () => {
+  test("dispatchBoardIntent maps board renderer intent codes, respects disabledReason, and handles 409 conflicts", async () => {
     const scene = GOLDEN_SCENES.get("failed")!;
     const sampleScene = makeSampleScene();
     const calls: string[] = [];
@@ -929,7 +901,7 @@ describe("Intent conformance & dispatchBoardIntent (§7 & §8)", () => {
         return { sessionId: "sess-draft" };
       },
       async moveBoardFeature(projectId, featureId, slot, expectedRev) {
-        calls.push(`moveBoardFeature:${projectId}:${featureId}:${slot.row},${slot.col}:${expectedRev}`);
+        calls.push(`moveBoardFeature:${projectId}:${featureId}:${slot.branchId},${slot.place}:${expectedRev}`);
         if (nextMutationResult === "conflict") {
           return { status: "conflict", message: BOARD_CONFLICT_NOTICE };
         }
@@ -1041,7 +1013,7 @@ describe("Intent conformance & dispatchBoardIntent (§7 & §8)", () => {
     await dispatchBoardIntent(
       {
         code: "move_feature",
-        params: { featureId: "move", expectedRev: 12 },
+        params: { featureId: "move", branchId: "failed", place: 0, expectedRev: 12 },
         enabled: true,
         disabledReason: null,
       },
@@ -1055,7 +1027,7 @@ describe("Intent conformance & dispatchBoardIntent (§7 & §8)", () => {
     await dispatchBoardIntent(
       {
         code: "move_feature",
-        params: { featureId: "move", slot: { row: 1, col: 2 }, expectedRev: 12 },
+        params: { featureId: "move", branchId: "failed", place: 2, expectedRev: 12 },
         enabled: true,
         disabledReason: null,
       },
@@ -1078,7 +1050,7 @@ describe("Intent conformance & dispatchBoardIntent (§7 & §8)", () => {
       "runBoardTests:proj-1",
       `markBoardSeen:proj-1:42:${scene.hud.head}`,
       "draftBoard:proj-1:default:claude",
-      "moveBoardFeature:proj-1:move:1,2:12",
+      "moveBoardFeature:proj-1:move:failed,2:12",
     ]);
     expect(refetchCount).toBe(3);
     expect(errorMsg).toBeNull();
@@ -1088,7 +1060,7 @@ describe("Intent conformance & dispatchBoardIntent (§7 & §8)", () => {
     const conflictRes = await dispatchBoardIntent(
       {
         code: "move_feature",
-        params: { featureId: "move", slot: { row: 1, col: 2 }, expectedRev: 12 },
+        params: { featureId: "move", branchId: "failed", place: 2, expectedRev: 12 },
         enabled: true,
         disabledReason: null,
       },
@@ -1186,19 +1158,19 @@ describe("HUD, Rail, and Move dialog view-models", () => {
     expect(l2Missing.source).toEqual({ code: "not_found", text: "Source not found." });
   });
 
-  test("buildMoveSlotOptions produces coordinate-free spatial slots matching map.bounds and freeSlots", () => {
+  test("buildMoveSlotOptions produces coordinate-free choices for tree places", () => {
     const scene = GOLDEN_SCENES.get("calm")!;
     const moveGrid = buildMoveSlotOptions(scene, "lookup");
-    expect(moveGrid.rows).toBe(2);
-    expect(moveGrid.cols).toBe(4);
-    expect(moveGrid.options).toHaveLength(8);
+    expect(moveGrid.rows).toBe(1);
+    expect(moveGrid.cols).toBe(6);
+    expect(moveGrid.options).toHaveLength(6);
     expect(moveGrid.options.filter(o => o.kind === "current").map(o => o.slot)).toEqual([
-      { row: 0, col: 0 },
+      { branchId: "calm", place: 0 },
     ]);
     expect(moveGrid.options.filter(o => o.kind === "occupied").map(o => o.label)).toEqual([
-      "Swap with Search the indexed catalog",
+      "Swap with Catalog search",
     ]);
-    expect(moveGrid.options.filter(o => o.kind === "free")).toHaveLength(6);
+    expect(moveGrid.options.filter(o => o.kind === "free")).toHaveLength(2);
     for (const option of moveGrid.options) {
       expect(option.label).not.toMatch(/\d+\s*,\s*\d+/);
     }
