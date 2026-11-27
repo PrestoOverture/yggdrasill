@@ -76,8 +76,8 @@ export function DraftBoardDialog({
           <div>
             <h2 id="draft-board-title">Draft the board</h2>
             <p className="modal-subtitle">
-              {project.name} · An agent will inspect the repository and propose 5–12 user-visible
-              features as unconfirmed drafts.
+              {project.name} · An agent will inspect the repository and add 5–12 user-visible features
+              to the board.
             </p>
           </div>
           <button type="button" className="btn-icon" onClick={onClose} aria-label="Close dialog">

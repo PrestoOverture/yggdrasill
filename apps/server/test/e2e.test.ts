@@ -46,7 +46,7 @@ test("a web client can chat, approve, cancel, replay, and use the board against 
       version: 1, rev: 1,
       testCommand: 'bun test --reporter=junit --reporter-outfile="$YGG_JUNIT_PATH"',
       features: [{
-        id: "probe", title: "Probe", slot: { row: 0, col: 0 }, confirmed: true,
+        id: "probe", title: "Probe", slot: { row: 0, col: 0 },
         paths: [testFile], behaviours: [],
         samples: [{ id: "passes", text: "Runs the probe", layer: "fact", test: { file: testFile, name: testName } }],
       }],

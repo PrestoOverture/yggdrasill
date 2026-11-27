@@ -49,11 +49,11 @@ function boardFixture(): Board {
   return {
     version: 1, rev: 1, testCommand, features: [
       {
-        id: "owned", title: "Owned", slot: { row: 0, col: 0 }, confirmed: true,
+        id: "owned", title: "Owned", slot: { row: 0, col: 0 },
         paths: ["src"], behaviours: [], samples: [bound],
       },
       {
-        id: "mixed", title: "Mixed", slot: { row: 0, col: 1 }, confirmed: true,
+        id: "mixed", title: "Mixed", slot: { row: 0, col: 1 },
         paths: [], behaviours: [], samples: [
           unbound,
           bound,
@@ -152,7 +152,7 @@ test("board scene routes require authorization and report unknown features and s
     expect(boardSceneSchema.parse(scene)).toEqual(scene);
     expect(scene.hud).toMatchObject({ head, intents: [
       { code: "run_tests", enabled: false, disabledReason: "No test command is configured." },
-      { code: "mark_seen" }, { code: "draft_board" }, { code: "confirm_all_drafts" },
+      { code: "mark_seen" }, { code: "draft_board" },
     ] });
     expect(scene.map.cards[0]).toMatchObject({ featureId: "owned", rect: { x: 0, y: 0, w: 3, h: 2 } });
     expect(scene.rail.features[0].sinceLastSeen).toEqual({
@@ -477,70 +477,6 @@ test("marking seen records sample statuses and reports changes even at the same 
   });
 });
 
-test("confirm and reject item endpoints require the current revision and affect only proposed intents", async () => {
-  await withRepository(async ({ root, board, store }) => {
-    const proposed = { layer: "intent", proposed: true, text: "Expected outcome" } as const;
-    const feature = board.features[0];
-    feature.id = "feature/one";
-    feature.behaviours = [{ ...proposed, id: "behaviour/one" }, { ...proposed, id: "next" }];
-    feature.samples.push({ ...proposed, id: "sample/one" }, { ...proposed, id: "remove" });
-    await write(root, ".yggdrasill/board.json", JSON.stringify(board));
-    await commit(root, "Track a confirmed feature with proposals");
-    const api = boardApi(store, root);
-    const verdict = (id: string, action: string, expectedRev: number) =>
-      api.request(`/features/${encodeURIComponent(feature.id)}/items/${encodeURIComponent(id)}/${action}`, {
-        method: "POST", body: JSON.stringify({ expectedRev }),
-      });
-    for (const [id, action] of [["behaviour/one", "confirm"], ["sample/one", "reject"]]) {
-      const stale = await verdict(id, action, 0);
-      expect(stale.status).toBe(409);
-      expect(await stale.json()).toEqual(await api.get());
-    }
-
-    const confirm = await verdict("behaviour/one", "confirm", 1);
-    expect(confirm.status).toBe(200);
-    const confirmed = boardViewSchema.parse(await confirm.json());
-    expect(confirmed.boardRev).toBe(2);
-    expect(confirmed.features[0].behaviours[0]).toEqual({ id: "behaviour/one", text: proposed.text, layer: "intent" });
-    expect((await verdict("behaviour/one", "reject", 2)).status).toBe(404);
-    expect((await verdict("bound", "reject", 2)).status).toBe(404);
-
-    const reject = await verdict("sample/one", "reject", 2);
-    expect(reject.status).toBe(200);
-    expect(boardViewSchema.parse(await reject.json()).features[0].samples.map(sample => sample.id)).toEqual(["bound", "remove"]);
-    expect((await api.get()).boardRev).toBe(3);
-    expect((await verdict("remove", "confirm", 3)).status).toBe(200);
-    expect((await verdict("next", "reject", 4)).status).toBe(200);
-    const saved = (await api.get()).features[0];
-    expect(saved.samples[1].proposed).toBeUndefined();
-    expect(saved.behaviours.map(item => item.id)).toEqual(["behaviour/one"]);
-  });
-});
-
-test("confirming a draft clears proposals on behaviours and samples", async () => {
-  await withRepository(async ({ root, board, store }) => {
-    const proposed = { id: "intent", text: "Expected outcome", layer: "intent", proposed: true } as const;
-    const draft = board.features[0];
-    draft.confirmed = false;
-    draft.behaviours = [proposed];
-    draft.samples.push(proposed);
-    board.features[1].behaviours = [proposed];
-    await write(root, ".yggdrasill/board.json", JSON.stringify(board));
-    await commit(root, "Track proposed items on a draft and a confirmed feature");
-    const api = boardApi(store, root);
-    const confirm = (id: string, expectedRev: number) => api.request(`/features/${id}/confirm`, {
-      method: "POST", body: JSON.stringify({ expectedRev }),
-    });
-    expect((await confirm("owned", 1)).status).toBe(200);
-    expect((await confirm("mixed", 2)).status).toBe(200);
-    const { features: [confirmed, alreadyConfirmed] } = await api.get();
-    expect(confirmed.confirmed).toBe(true);
-    expect(confirmed.behaviours[0]).toEqual({ id: proposed.id, text: proposed.text, layer: "intent" });
-    expect(confirmed.samples[1].proposed).toBeUndefined();
-    expect(alreadyConfirmed.behaviours).toEqual([proposed]);
-  });
-});
-
 test("JUnit parses nested suites, inherited and overriding file attributes, and classname fallback", () => {
   const root = "/fixture";
   const results = parseJUnit(`<?xml version="1.0"?>
@@ -703,7 +639,6 @@ describe("Pkg", () => {
           id: "pkg-feat",
           title: "Pkg",
           slot: { row: 0, col: 0 },
-          confirmed: true,
           paths: ["pkg"],
           behaviours: [],
           samples: [
@@ -715,7 +650,6 @@ describe("Pkg", () => {
           id: "other-feat",
           title: "Other",
           slot: { row: 0, col: 1 },
-          confirmed: true,
           paths: ["other"],
           behaviours: [],
           samples: [
@@ -797,7 +731,6 @@ test("JUnit ingestion falls back to unique suffix match against sample files and
           id: "f-unique",
           title: "Unique",
           slot: { row: 0, col: 0 },
-          confirmed: true,
           paths: ["mcp"],
           behaviours: [],
           samples: [
@@ -809,7 +742,6 @@ test("JUnit ingestion falls back to unique suffix match against sample files and
           id: "f-shared",
           title: "Shared",
           slot: { row: 0, col: 1 },
-          confirmed: true,
           paths: ["pkg-a", "pkg-b"],
           behaviours: [],
           samples: [
@@ -916,7 +848,6 @@ test("untracked .yggdrasill/board.json alone leaves passing samples passed_unfal
           id: "a",
           title: "Feature A",
           slot: { row: 0, col: 0 },
-          confirmed: false,
           paths: ["src/a"],
           behaviours: [],
           samples: [{ id: "sa", text: "A passes", layer: "fact", test: { file: "tests/a.test.ts", name: "A > passes" } }],
@@ -925,7 +856,6 @@ test("untracked .yggdrasill/board.json alone leaves passing samples passed_unfal
           id: "b",
           title: "Feature B",
           slot: { row: 0, col: 1 },
-          confirmed: false,
           paths: ["src/b"],
           behaviours: [],
           samples: [{ id: "sb", text: "B passes", layer: "fact", test: { file: "tests/b.test.ts", name: "B > passes" } }],
@@ -934,7 +864,6 @@ test("untracked .yggdrasill/board.json alone leaves passing samples passed_unfal
           id: "root-feat",
           title: "Repo Root",
           slot: { row: 0, col: 2 },
-          confirmed: false,
           paths: ["."],
           behaviours: [],
           samples: [{ id: "sr", text: "Root passes", layer: "fact", test: { file: "tests/root.test.ts", name: "Root > passes" } }],
@@ -974,7 +903,6 @@ test("dirtyFiles scopes staleness per feature for tracked edits, nested untracke
           id: "a",
           title: "Feature A",
           slot: { row: 0, col: 0 },
-          confirmed: true,
           paths: [":(glob)src/a/**/*.ts", ":(exclude)src/a/ignored.ts"],
           behaviours: [],
           samples: [{ id: "sa", text: "A passes", layer: "fact", test: { file: "tests/a.test.ts", name: "A > passes" } }],
@@ -983,7 +911,6 @@ test("dirtyFiles scopes staleness per feature for tracked edits, nested untracke
           id: "b",
           title: "Feature B",
           slot: { row: 0, col: 1 },
-          confirmed: true,
           paths: ["src/b"],
           behaviours: [],
           samples: [{ id: "sb", text: "B passes", layer: "fact", test: { file: "tests/b.test.ts", name: "B > passes" } }],
@@ -1040,7 +967,6 @@ test("uncommitted edit to a sample test file stales only that sample, leaving si
           id: "a",
           title: "Feature A",
           slot: { row: 0, col: 0 },
-          confirmed: true,
           paths: ["src/a"],
           behaviours: [],
           samples: [
@@ -1052,7 +978,6 @@ test("uncommitted edit to a sample test file stales only that sample, leaving si
           id: "b",
           title: "Feature B",
           slot: { row: 0, col: 1 },
-          confirmed: true,
           paths: ["src/b"],
           behaviours: [],
           samples: [
@@ -1095,7 +1020,6 @@ test("legacy dirty runs without dirtyFiles stay stale everywhere, partial dirty 
           id: "a",
           title: "Feature A",
           slot: { row: 0, col: 0 },
-          confirmed: true,
           paths: ["src/a"],
           behaviours: [],
           samples: [{ id: "sa", text: "A passes", layer: "fact", test: { file: "tests/a.test.ts", name: "A > passes" } }],
@@ -1104,7 +1028,6 @@ test("legacy dirty runs without dirtyFiles stay stale everywhere, partial dirty 
           id: "b",
           title: "Feature B",
           slot: { row: 0, col: 1 },
-          confirmed: true,
           paths: ["src/b"],
           behaviours: [],
           samples: [{ id: "sb", text: "B passes", layer: "fact", test: { file: "tests/b.test.ts", name: "B > passes" } }],

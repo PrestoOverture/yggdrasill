@@ -3,11 +3,11 @@ import { eventCursorSchema } from "./events.js";
 
 export const layerSchema = z.enum(["fact", "inference", "hypothesis", "verdict", "intent"]);
 
+// These object schemas strip legacy approval flags when parsing stored boards.
 export const behaviourSchema = z.object({
   id: z.string(),
   text: z.string(),
   layer: layerSchema,
-  proposed: z.boolean().optional(),
 });
 
 export const testIdentitySchema = z.object({
@@ -26,7 +26,6 @@ export const featureSchema = z.object({
   title: z.string(),
   summary: z.string().optional(),
   slot: z.object({ row: z.number(), col: z.number() }),
-  confirmed: z.boolean(),
   paths: z.array(z.string()),
   behaviours: z.array(behaviourSchema),
   samples: z.array(sampleSchema),

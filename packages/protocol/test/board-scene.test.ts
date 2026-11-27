@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { boardSceneSchema, boardViewSchema, compileBoardScene, type BoardView, type FeatureView } from "../src/index.js";
 
-const fixtures = ["calm", "stale-reasons", "failed-and-decision", "busy", "twelve"];
+const fixtures = ["calm", "stale-reasons", "failed", "busy", "twelve"];
 
 for (const name of fixtures) {
   test(`BoardScene golden matches ${name}`, async () => {
@@ -27,7 +27,7 @@ function view(features: FeatureView[] = []): BoardView {
 
 function feature(id: string, fields: Partial<FeatureView> = {}): FeatureView {
   return {
-    id, title: id, slot: { row: 0, col: 0 }, confirmed: true, paths: [], behaviours: [],
+    id, title: id, slot: { row: 0, col: 0 }, paths: [], behaviours: [],
     samples: [{ id: "sample", text: "An example", layer: "inference", status: "passed_unfalsified", reasons: [] }],
     active: false, changedSinceSeen: false, status: "passed_unfalsified", ...fields,
   };
@@ -77,7 +77,6 @@ test("each card supplies four lines and selects only its highest-priority signal
     active: true, changedSinceSeen: true,
   } satisfies Partial<FeatureView>;
   const facts = view([
-    feature("decision", { ...failed, confirmed: false }),
     feature("failure", failed),
     feature("active", { ...failed, activeBy: [{ sessionId: "session", title: "Agent session" }] }),
     feature("changed", { changedSinceSeen: true }),
@@ -85,16 +84,16 @@ test("each card supplies four lines and selects only its highest-priority signal
   ]);
   facts.sinceLastSeen = {
     commits: [], changedFeatureIds: [],
-    sampleStatusChanges: ["decision", "failure"].map(featureId => ({
-      featureId, sampleId: "sample", before: "passed_unfalsified", now: "failed",
-    })),
+    sampleStatusChanges: [
+      { featureId: "failure", sampleId: "sample", before: "passed_unfalsified", now: "failed" },
+    ],
   };
   const { cards } = compileBoardScene(facts).map;
   expect(cards.every(card => card.lines.length === 4)).toBe(true);
   expect(cards.map(card => card.lines[3].signal?.code ?? null)).toEqual([
-    "needs_decision", "failed_since_seen", "active", "changed_since_seen", null,
+    "failed_since_seen", "active", "changed_since_seen", null,
   ]);
-  expect(cards[2].lines[3].signal?.text).toContain("Agent session");
+  expect(cards[1].lines[3].signal?.text).toContain("Agent session");
 });
 
 test("only unchanged passing cards can be quiet, and only beside an urgent, active, or changed card", () => {
@@ -106,7 +105,6 @@ test("only unchanged passing cards can be quiet, and only beside an urgent, acti
   const salience = (features: FeatureView[]) => compileBoardScene(view(features)).map.cards.map(card => card.salience);
   expect(salience(base)).toEqual(["normal", "normal", "normal"]);
   for (const [fields, expected] of [
-    [{ confirmed: false }, "urgent"],
     [{ status: "failed" }, "urgent"],
     [{ active: true }, "active"],
     [{ changedSinceSeen: true }, "changed"],

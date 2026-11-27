@@ -1642,28 +1642,6 @@ pre {
   border-style: dashed;
 }
 
-.board-card[data-lifecycle="draft"] {
-  border-style: dashed;
-  outline: 2px dashed var(--border-strong);
-  outline-offset: 2px;
-}
-
-.board-card-draft-tag {
-  position: absolute;
-  top: -8px;
-  left: 8px;
-  padding: 0 5px;
-  border-radius: 3px;
-  border: 1px dashed var(--border-strong);
-  background: var(--surface-2);
-  color: var(--text-muted);
-  font-size: 10px;
-  font-weight: 700;
-  line-height: 1.4;
-  text-transform: lowercase;
-  pointer-events: none;
-}
-
 .board-card-surface {
   flex: 1;
   min-height: 0;
@@ -1812,10 +1790,6 @@ pre {
   color: var(--board-failed);
 }
 
-.board-card-line-4[data-signal="needs_decision"] {
-  color: var(--warning);
-}
-
 .board-card-signal-text {
   min-width: 0;
   overflow: hidden;
@@ -1939,7 +1913,6 @@ pre {
 }
 
 .board-attention-list,
-.board-decision-list,
 .board-status-changes,
 .board-reason-list,
 .board-history-list {
@@ -1984,12 +1957,6 @@ pre {
   background: var(--surface);
 }
 
-.board-attention-tag[data-attention-code="needs_decision"] {
-  border-color: var(--warning);
-  background: var(--warning-bg);
-  color: var(--warning);
-}
-
 .board-attention-tag[data-attention-code="failed"] {
   border-color: var(--board-failed);
   background: var(--board-failed-bg);
@@ -2005,23 +1972,6 @@ pre {
 
 .board-attention-text {
   word-break: break-word;
-}
-
-.board-attention-gap {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  padding: 8px 10px;
-  border-radius: var(--radius-sm);
-  border: 1px dashed var(--border-strong);
-  background: var(--surface-2);
-}
-
-.board-attention-gap-head {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  font-size: 12px;
 }
 
 .board-detail-title-row {
@@ -2082,28 +2032,6 @@ pre {
   flex-wrap: wrap;
 }
 
-.board-decision-item {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  padding: 8px 10px;
-  border-radius: var(--radius-sm);
-  border: 1px solid var(--warning);
-  background: var(--warning-bg);
-}
-
-.board-decision-text {
-  font-size: 12px;
-  font-weight: 500;
-  word-break: break-word;
-}
-
-.board-decision-actions {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-
 .board-status-change-btn {
   width: 100%;
   display: flex;
@@ -2151,23 +2079,6 @@ pre {
   flex-wrap: wrap;
   gap: 4px;
   flex-shrink: 0;
-}
-
-.board-badge {
-  display: inline-flex;
-  align-items: center;
-  padding: 1px 6px;
-  border-radius: 3px;
-  font-size: 10.5px;
-  font-weight: 600;
-  line-height: 1.25;
-  white-space: nowrap;
-}
-
-.board-badge-proposed {
-  border: 1px dashed var(--warning);
-  background: var(--warning-bg);
-  color: var(--warning);
 }
 
 /* Layer rail & tags (§5.3) */
@@ -3579,18 +3490,6 @@ pre {
   color: var(--warning);
   font-size: 12px;
   font-weight: 500;
-}
-
-.btn-draft-confirm {
-  background: var(--success-bg);
-  border-color: var(--success);
-  color: var(--success);
-}
-
-.btn-draft-confirm:hover:not(:disabled) {
-  background: var(--success);
-  border-color: var(--success);
-  color: var(--accent-text);
 }
 
 /* Drag-and-drop move / swap affordances */

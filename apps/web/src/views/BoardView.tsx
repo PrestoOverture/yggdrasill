@@ -95,7 +95,7 @@ function getLatestDraftActivity(session: SessionViewModel | null): string {
     }
   }
   if (session.statusDetail) return session.statusDetail;
-  if (session.status === "idle") return "Draft turn finished — review the proposed features.";
+  if (session.status === "idle") return "Board update finished.";
   if (session.status === "error") return "Draft session reported an error.";
   if (session.status === "awaiting_approval") return "Waiting for approval in Chat mode.";
   return "Inspecting repository and drafting features…";
@@ -194,30 +194,17 @@ function StatusTokenBadge({
   );
 }
 
-function LayerTag({
-  layer,
-  proposalLabel,
-}: {
-  layer: LayerVisual;
-  proposalLabel: "proposed" | null;
-}) {
-  if (!layer.visibleLabel && !proposalLabel) {
-    return null;
-  }
+function LayerTag({ layer }: { layer: LayerVisual }) {
+  if (!layer.visibleLabel) return null;
   return (
     <span className="board-layer-tags">
-      {layer.visibleLabel && (
-        <span
-          className={`board-layer-chip ${layer.code === "verdict" ? "is-highlighted" : ""}`}
-          data-layer={layer.code}
-          data-layer-rail={layer.railStyle}
-        >
-          {layer.visibleLabel}
-        </span>
-      )}
-      {proposalLabel && (
-        <span className="board-badge board-badge-proposed">{proposalLabel}</span>
-      )}
+      <span
+        className={`board-layer-chip ${layer.code === "verdict" ? "is-highlighted" : ""}`}
+        data-layer={layer.code}
+        data-layer-rail={layer.railStyle}
+      >
+        {layer.visibleLabel}
+      </span>
     </span>
   );
 }
@@ -345,8 +332,6 @@ function SceneCard({
         .filter(Boolean)
         .join(" ")}
       data-feature-id={card.featureId}
-      data-lifecycle={card.lifecycle.code}
-      data-frame-style={card.lifecycle.frameStyle}
       data-salience={card.effectiveSalience}
       data-board-status={line1?.status.token.code ?? "untested"}
       data-border-style={line1?.status.visual.borderStyle ?? "solid"}
@@ -363,10 +348,6 @@ function SceneCard({
       onDrop={onDrop}
       onDragEnd={onDragEnd}
     >
-      {card.lifecycle.visibleLabel && (
-        <span className="board-card-draft-tag">{card.lifecycle.visibleLabel}</span>
-      )}
-
       <button
         type="button"
         className="board-card-surface"
@@ -477,28 +458,6 @@ function L0AttentionRail({
         ) : (
           <ul className="board-attention-list">
             {rail.attention.map((item, idx) => {
-              if (item.code === "coverage_gap") {
-                return (
-                  <li key={`coverage-gap-${idx}`} className="board-attention-gap">
-                    <div className="board-attention-gap-head">
-                      <span className="board-attention-tag" data-attention-code="coverage_gap">
-                        coverage
-                      </span>
-                      <span className="board-attention-text">{item.text}</span>
-                    </div>
-                    {item.paths.length > 0 && (
-                      <div className="board-path-list">
-                        {item.paths.map(path => (
-                          <code key={path} className="loc-chip">
-                            {path}
-                          </code>
-                        ))}
-                      </div>
-                    )}
-                  </li>
-                );
-              }
-
               return (
                 <li key={`${item.code}-${idx}`}>
                   <button
@@ -510,13 +469,7 @@ function L0AttentionRail({
                     onClick={() => onDispatchIntent(item.intent)}
                   >
                     <span className="board-attention-tag" data-attention-code={item.code}>
-                      {item.code === "needs_decision"
-                        ? "decision"
-                        : item.code === "failed"
-                          ? "failed"
-                          : item.code === "active"
-                            ? "active"
-                            : "changed"}
+                      {item.code === "changed_since_seen" ? "changed" : item.code}
                     </span>
                     <span className="board-attention-text">{item.text}</span>
                   </button>
@@ -601,13 +554,7 @@ function L1FeatureRail({
                 key={`${control.intent.code}-${idx}`}
                 type="button"
                 className={`btn btn-sm ${
-                  control.tone === "primary"
-                    ? "btn-primary"
-                    : control.tone === "confirm"
-                      ? "btn-draft-confirm"
-                      : control.tone === "danger"
-                        ? "btn-danger-subtle"
-                        : "btn-subtle"
+                  control.tone === "primary" ? "btn-primary" : "btn-subtle"
                 }`}
                 disabled={!control.intent.enabled || mutationBusy}
                 title={control.intent.disabledReason ?? undefined}
@@ -621,39 +568,6 @@ function L1FeatureRail({
       </div>
 
       <div className="board-rail-scroll">
-        {rail.decisions.length > 0 && (
-          <section className="board-section board-decision-block" aria-label="Decisions">
-            <h3 className="board-section-title">Decisions ({rail.decisions.length})</h3>
-            <ul className="board-decision-list">
-              {rail.decisions.map((decision, idx) => (
-                <li key={idx} className="board-decision-item">
-                  <span className="board-decision-text">{decision.text}</span>
-                  <div className="board-decision-actions">
-                    {decision.actions.map((action, actionIdx) => (
-                      <button
-                        key={`${action.intent.code}-${actionIdx}`}
-                        type="button"
-                        className={`btn btn-sm ${
-                          action.tone === "confirm"
-                            ? "btn-draft-confirm"
-                            : action.tone === "danger"
-                              ? "btn-danger-subtle"
-                              : "btn-subtle"
-                        }`}
-                        disabled={!action.intent.enabled || mutationBusy}
-                        title={action.intent.disabledReason ?? undefined}
-                        onClick={() => onDispatchIntent(action.intent)}
-                      >
-                        {action.label}
-                      </button>
-                    ))}
-                  </div>
-                </li>
-              ))}
-            </ul>
-          </section>
-        )}
-
         {rail.sinceLastSeen && (
           <section className="board-section" aria-label="Since you last looked">
             <h3 className="board-section-title">Since you last looked</h3>
@@ -748,7 +662,7 @@ function L1FeatureRail({
                     data-layer-rail={item.layer.railStyle}
                   >
                     <span className="board-layer-text">{item.text}</span>
-                    <LayerTag layer={item.layer} proposalLabel={item.proposalLabel} />
+                    <LayerTag layer={item.layer} />
                   </li>
                 ))}
               </ul>
@@ -799,10 +713,7 @@ function L1FeatureRail({
                       <div className="board-sample-top">
                         <span className="board-sample-text">{sample.text}</span>
                         <div className="board-sample-meta">
-                          <LayerTag
-                            layer={sample.layer}
-                            proposalLabel={sample.proposalLabel}
-                          />
+                          <LayerTag layer={sample.layer} />
                           <StatusTokenBadge
                             token={sample.status.token}
                             visual={sample.status.visual}
@@ -920,7 +831,7 @@ function L2SampleRail({
 
         <div className="board-card-badges">
           <StatusTokenBadge token={rail.status.token} visual={rail.status.visual} />
-          <LayerTag layer={rail.layer} proposalLabel={rail.proposalLabel} />
+          <LayerTag layer={rail.layer} />
           {rail.boundBy && <span className="board-bound-by">{rail.boundBy}</span>}
         </div>
 
@@ -1323,11 +1234,6 @@ export function BoardView({
       const isMutation =
         intent.code === "run_tests" ||
         intent.code === "mark_seen" ||
-        intent.code === "confirm_feature" ||
-        intent.code === "reject_feature" ||
-        intent.code === "confirm_all_drafts" ||
-        intent.code === "confirm_intent" ||
-        intent.code === "reject_intent" ||
         intent.code === "move_feature";
 
       if (isMutation && intent.enabled && actionBusy) return;
@@ -1636,11 +1542,7 @@ export function BoardView({
                   key={control.intent.code}
                   type="button"
                   className={`btn btn-sm ${
-                    control.tone === "primary"
-                      ? "btn-primary"
-                      : control.tone === "confirm"
-                        ? "btn-draft-confirm"
-                        : "btn-subtle"
+                    control.tone === "primary" ? "btn-primary" : "btn-subtle"
                   }`}
                   disabled={!control.intent.enabled || actionBusy}
                   title={control.intent.disabledReason ?? undefined}
