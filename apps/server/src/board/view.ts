@@ -1,11 +1,11 @@
-import { readFile } from "node:fs/promises";
 import { posix } from "node:path";
 import type {
   Board, BoardState, BoardView, FeatureView, RunningBoardRun, Sample, SampleStatus, SampleView, TestResult,
 } from "@ygg/protocol";
 import { bodyHash } from "./body-hash.js";
-import { boardPath, isMissing, reportFile } from "./files.js";
+import { readTestSource, reportFile } from "./files.js";
 import { git, gitFields, gitLine, isBoardMetadataPath, isCommitId } from "./git.js";
+import { boundTestMatcher, boundTestResult } from "./junit.js";
 import { matchFeaturesByPaths } from "./pathspecs.js";
 
 const statusRank: Record<SampleStatus, number> = {
@@ -15,19 +15,12 @@ const statusRank: Record<SampleStatus, number> = {
   failed: 3,
 };
 
-function testKey({ file, name }: Pick<TestResult, "file" | "name">): string {
-  return JSON.stringify([file, name]);
-}
-
 function diffPaths(root: string, range: string, paths: string[] = []): Promise<string[]> {
   return git(root, "diff", "--name-only", "-z", "--no-renames", range, "--", ...paths).then(gitFields);
 }
 
 async function bodyChanges(root: string, file: string, test: NonNullable<Sample["test"]>, commit: string) {
-  const source = await readFile(await boardPath(root, file), "utf8").catch(error => {
-    if (!isMissing(error) && error.code !== "EISDIR") throw error;
-    return undefined;
-  });
+  const source = await readTestSource(root, file);
   const current = source === undefined ? undefined : bodyHash(file, source, test.name);
   const previous = await git(root, "cat-file", "blob", `${commit}:${file}`).catch(error => {
     if (error.code !== 128) throw error;
@@ -130,7 +123,12 @@ export async function createBoardView(
     coverageGap(root, board),
   ]);
   const changedFeatures = new Set(changes.sinceLastSeen?.changedFeatureIds);
-  const results = new Map(run?.results.map(result => [testKey(result), result]));
+  const resultsByFile = new Map<string, TestResult[]>();
+  for (const result of run?.results ?? []) {
+    const results = resultsByFile.get(result.file) ?? [];
+    results.push(result);
+    resultsByFile.set(result.file, results);
+  }
 
   const features = await Promise.all(board.features.map(async feature => {
     const featureDirty = dirtyEverywhere || dirtyFeatures.has(feature.id);
@@ -139,9 +137,11 @@ export async function createBoardView(
     const samples: SampleView[] = await Promise.all(feature.samples.map(async sample => {
       const test = sample.test;
       const file = test && reportFile(root, test.file);
-      const result = file && test && results.get(testKey({ file, name: test.name }));
       if (!test) return { ...sample, status: "untested", reasons: ["no_test_bound"] };
       if (!run) return { ...sample, status: "untested", reasons: ["no_run_yet"] };
+      const results = file ? resultsByFile.get(file) : undefined;
+      const result = file && results && boundTestResult(results, { file, name: test.name },
+        await boundTestMatcher(test, () => readTestSource(root, file)));
       if (!result || !file) return { ...sample, status: "untested", reasons: ["not_in_last_run"] };
 
       const evidence = { ...sample, result, runCommit: run.commit };
@@ -172,6 +172,9 @@ export async function createBoardView(
   return {
     head,
     boardRev: board.rev,
+    trunk: board.trunk ?? "",
+    language: board.language ?? "en",
+    branches: board.branches ?? [],
     features,
     unlinked: changes.unlinked,
     coverageGap: coverage,

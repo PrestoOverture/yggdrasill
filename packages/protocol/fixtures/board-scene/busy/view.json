@@ -5,7 +5,9 @@
     {
       "id": "cache",
       "title": "Cache responses",
-      "slot": {"row":0,"col":0},
+      "branchId": "busy",
+      "place": 0,
+      "shortName": "Cache",
       "confirmed": true,
       "paths": ["src/cache"],
       "behaviours": [],
@@ -26,7 +28,9 @@
     {
       "id": "sync",
       "title": "Synchronize records",
-      "slot": {"row":1,"col":1},
+      "branchId": "busy",
+      "place": 1,
+      "shortName": "Sync",
       "confirmed": true,
       "paths": [],
       "behaviours": [],
@@ -46,7 +50,9 @@
     {
       "id": "filter",
       "title": "Apply result filters",
-      "slot": {"row":2,"col":4},
+      "branchId": "busy",
+      "place": 2,
+      "shortName": "Filter",
       "confirmed": true,
       "paths": ["src/filter"],
       "behaviours": [],
@@ -66,7 +72,9 @@
     {
       "id": "export",
       "title": "Export a report",
-      "slot": {"row":0,"col":2},
+      "branchId": "busy",
+      "place": 3,
+      "shortName": "Export",
       "confirmed": true,
       "paths": [],
       "behaviours": [],
@@ -86,7 +94,9 @@
     {
       "id": "archive",
       "title": "Archive a record",
-      "slot": {"row":1,"col":0},
+      "branchId": "busy",
+      "place": 4,
+      "shortName": "Archive",
       "confirmed": true,
       "paths": [],
       "behaviours": [],
@@ -148,5 +158,10 @@
     "error": "Runner exceeded its deadline.",
     "resultCount": 1
   },
-  "runningRun": {"id":"run-2","startedAt":"2026-11-26T05:00:00.000Z"}
+  "runningRun": {"id":"run-2","startedAt":"2026-11-26T05:00:00.000Z"},
+  "trunk": "Keep shared records current and turn them into reports.",
+  "language": "en",
+  "branches": [
+    {"id": "busy", "name": "Records"}
+  ]
 }

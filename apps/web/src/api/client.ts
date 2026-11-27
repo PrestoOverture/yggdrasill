@@ -552,7 +552,7 @@ export function createApiClient(token: string) {
         `/api/projects/${encodeURIComponent(projectId)}/board/features/${encodeURIComponent(featureId)}/move`,
         {
           method: "POST",
-          body: JSON.stringify({ slot, expectedRev }),
+          body: JSON.stringify({ ...slot, expectedRev }),
         },
       );
     },

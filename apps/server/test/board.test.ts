@@ -154,7 +154,7 @@ test("board scene routes require authorization and report unknown features and s
       { code: "run_tests", enabled: false, disabledReason: "No test command is configured." },
       { code: "mark_seen" }, { code: "draft_board" },
     ] });
-    expect(scene.map.cards[0]).toMatchObject({ featureId: "owned", rect: { x: 0, y: 0, w: 3, h: 2 } });
+    expect(scene.map.leaves[0]).toMatchObject({ featureId: "owned", rect: { x: 5, y: 0, w: 4, h: 2 } });
     expect(scene.rail.features[0].sinceLastSeen).toEqual({
       commits: [{ sha: change, subject: "Owned change" }], remainingCommits: 0, sampleStatusChanges: [],
     });

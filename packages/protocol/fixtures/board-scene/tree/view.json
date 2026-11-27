@@ -1,0 +1,203 @@
+{
+  "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "boardRev": 4,
+  "trunk": "这个项目管理共享记录并生成报告。",
+  "language": "zh-CN",
+  "branches": [
+    {
+      "id": "records",
+      "name": "共享记录查阅和管理",
+      "summary": "查找、编辑和归档共享记录。"
+    },
+    {
+      "id": "reports",
+      "name": "报告"
+    }
+  ],
+  "features": [
+    {
+      "id": "search",
+      "title": "在目录中搜索记录",
+      "shortName": "目录搜索",
+      "branchId": "records",
+      "place": 0,
+      "paths": [],
+      "behaviours": [],
+      "samples": [
+        {
+          "id": "sample",
+          "text": "在目录中搜索记录",
+          "layer": "intent",
+          "status": "stale",
+          "reasons": [
+            "feature_code_changed_since_run"
+          ]
+        }
+      ],
+      "status": "stale",
+      "changedSinceSeen": false,
+      "active": false,
+      "summary": "输入关键字即可找到对应的记录。"
+    },
+    {
+      "id": "lookup",
+      "title": "按编号查找单条记录",
+      "shortName": "编号查询",
+      "branchId": "records",
+      "place": 1,
+      "paths": [],
+      "behaviours": [],
+      "samples": [
+        {
+          "id": "sample",
+          "text": "按编号查找单条记录",
+          "layer": "intent",
+          "status": "untested",
+          "reasons": [
+            "no_test_bound"
+          ]
+        }
+      ],
+      "status": "untested",
+      "changedSinceSeen": false,
+      "active": false
+    },
+    {
+      "id": "edit",
+      "title": "更改一条记录的内容",
+      "shortName": "编辑记录",
+      "branchId": "records",
+      "place": 3,
+      "paths": [],
+      "behaviours": [],
+      "samples": [
+        {
+          "id": "sample",
+          "text": "更改一条记录的内容",
+          "layer": "intent",
+          "status": "passed_unfalsified",
+          "reasons": []
+        }
+      ],
+      "status": "passed_unfalsified",
+      "changedSinceSeen": false,
+      "active": false
+    },
+    {
+      "id": "add",
+      "title": "向目录添加记录",
+      "shortName": "新增记录",
+      "branchId": "records",
+      "place": 4,
+      "paths": [],
+      "behaviours": [],
+      "samples": [
+        {
+          "id": "sample",
+          "text": "向目录添加记录",
+          "layer": "intent",
+          "status": "failed",
+          "reasons": []
+        }
+      ],
+      "status": "failed",
+      "changedSinceSeen": false,
+      "active": false
+    },
+    {
+      "id": "archive",
+      "title": "将不用的记录移入归档",
+      "shortName": "归档记录",
+      "branchId": "records",
+      "place": 5,
+      "paths": [],
+      "behaviours": [],
+      "samples": [
+        {
+          "id": "sample",
+          "text": "将不用的记录移入归档",
+          "layer": "intent",
+          "status": "passed_unfalsified",
+          "reasons": []
+        }
+      ],
+      "status": "passed_unfalsified",
+      "changedSinceSeen": false,
+      "active": false
+    },
+    {
+      "id": "restore",
+      "title": "从归档中恢复已删除的记录",
+      "shortName": "恢复已删除记录",
+      "branchId": "records",
+      "place": 6,
+      "paths": [],
+      "behaviours": [],
+      "samples": [
+        {
+          "id": "sample",
+          "text": "从归档中恢复已删除的记录",
+          "layer": "intent",
+          "status": "passed_unfalsified",
+          "reasons": []
+        }
+      ],
+      "status": "passed_unfalsified",
+      "changedSinceSeen": false,
+      "active": false
+    },
+    {
+      "id": "report",
+      "title": "生成和下载目录报告",
+      "shortName": "生成报告",
+      "branchId": "reports",
+      "place": 0,
+      "paths": [],
+      "behaviours": [],
+      "samples": [
+        {
+          "id": "sample",
+          "text": "生成和下载目录报告",
+          "layer": "intent",
+          "status": "passed_unfalsified",
+          "reasons": []
+        }
+      ],
+      "status": "passed_unfalsified",
+      "changedSinceSeen": false,
+      "active": false
+    },
+    {
+      "id": "import",
+      "title": "从外部文件导入目录",
+      "shortName": "导入目录",
+      "branchId": "missing-branch",
+      "place": 0,
+      "paths": [],
+      "behaviours": [],
+      "samples": [
+        {
+          "id": "sample",
+          "text": "从外部文件导入目录",
+          "layer": "intent",
+          "status": "untested",
+          "reasons": [
+            "no_run_yet"
+          ]
+        }
+      ],
+      "status": "untested",
+      "changedSinceSeen": false,
+      "active": false
+    }
+  ],
+  "unlinked": {
+    "files": [],
+    "commits": []
+  },
+  "coverageGap": {
+    "count": 0,
+    "paths": []
+  },
+  "sinceLastSeen": null
+}

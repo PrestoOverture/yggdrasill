@@ -1,0 +1,1544 @@
+{
+  "version": 2,
+  "hud": {
+    "counts": {
+      "failed": 1,
+      "stale": 1,
+      "untested": 2,
+      "passed": 4,
+      "changed": 0,
+      "active": 0
+    },
+    "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "lastRun": null,
+    "running": false,
+    "coverageGap": 0,
+    "intents": [
+      {
+        "code": "run_tests",
+        "enabled": true,
+        "disabledReason": null
+      },
+      {
+        "code": "mark_seen",
+        "enabled": true,
+        "disabledReason": null
+      },
+      {
+        "code": "draft_board",
+        "params": {},
+        "enabled": true,
+        "disabledReason": null
+      }
+    ]
+  },
+  "map": {
+    "trunk": "这个项目管理共享记录并生成报告。",
+    "bounds": {
+      "x": 0,
+      "y": 0,
+      "w": 29,
+      "h": 10
+    },
+    "branches": [
+      {
+        "branchId": "records",
+        "name": "共享记录查阅和…",
+        "statusLine": "6 项 · 1 项失败 · 1 项已过期 · 1 项没测",
+        "status": {
+          "code": "failed",
+          "text": "失败"
+        },
+        "rect": {
+          "x": 0,
+          "y": 0,
+          "w": 5,
+          "h": 4
+        },
+        "salience": "urgent",
+        "intents": [
+          {
+            "code": "zoom_to_branch",
+            "params": {
+              "branchId": "records"
+            },
+            "enabled": true,
+            "disabledReason": null
+          }
+        ]
+      },
+      {
+        "branchId": "reports",
+        "name": "报告",
+        "statusLine": "1 项",
+        "status": {
+          "code": "passed_unfalsified",
+          "text": "通过 · 未证伪"
+        },
+        "rect": {
+          "x": 0,
+          "y": 4,
+          "w": 5,
+          "h": 2
+        },
+        "salience": "quiet",
+        "intents": [
+          {
+            "code": "zoom_to_branch",
+            "params": {
+              "branchId": "reports"
+            },
+            "enabled": true,
+            "disabledReason": null
+          }
+        ]
+      },
+      {
+        "branchId": "_unsorted",
+        "name": "未分类",
+        "statusLine": "1 项 · 1 项没测",
+        "status": {
+          "code": "untested",
+          "text": "没测"
+        },
+        "rect": {
+          "x": 0,
+          "y": 6,
+          "w": 5,
+          "h": 2
+        },
+        "salience": "normal",
+        "intents": [
+          {
+            "code": "zoom_to_branch",
+            "params": {
+              "branchId": "_unsorted"
+            },
+            "enabled": true,
+            "disabledReason": null
+          }
+        ]
+      }
+    ],
+    "leaves": [
+      {
+        "featureId": "search",
+        "branchId": "records",
+        "place": 0,
+        "name": "目录搜索",
+        "status": {
+          "code": "stale",
+          "text": "已过期"
+        },
+        "signal": null,
+        "salience": "normal",
+        "intents": [
+          {
+            "code": "zoom_to_feature",
+            "params": {
+              "featureId": "search"
+            },
+            "enabled": true,
+            "disabledReason": null
+          },
+          {
+            "code": "move_feature",
+            "params": {
+              "featureId": "search",
+              "branchId": "records",
+              "place": 0,
+              "expectedRev": 4
+            },
+            "enabled": true,
+            "disabledReason": null
+          }
+        ],
+        "rect": {
+          "x": 5,
+          "y": 0,
+          "w": 4,
+          "h": 2
+        }
+      },
+      {
+        "featureId": "lookup",
+        "branchId": "records",
+        "place": 1,
+        "name": "编号查询",
+        "status": {
+          "code": "untested",
+          "text": "没测"
+        },
+        "signal": null,
+        "salience": "normal",
+        "intents": [
+          {
+            "code": "zoom_to_feature",
+            "params": {
+              "featureId": "lookup"
+            },
+            "enabled": true,
+            "disabledReason": null
+          },
+          {
+            "code": "move_feature",
+            "params": {
+              "featureId": "lookup",
+              "branchId": "records",
+              "place": 1,
+              "expectedRev": 4
+            },
+            "enabled": true,
+            "disabledReason": null
+          }
+        ],
+        "rect": {
+          "x": 9,
+          "y": 0,
+          "w": 4,
+          "h": 2
+        }
+      },
+      {
+        "featureId": "edit",
+        "branchId": "records",
+        "place": 3,
+        "name": "编辑记录",
+        "status": {
+          "code": "passed_unfalsified",
+          "text": "通过 · 未证伪"
+        },
+        "signal": null,
+        "salience": "quiet",
+        "intents": [
+          {
+            "code": "zoom_to_feature",
+            "params": {
+              "featureId": "edit"
+            },
+            "enabled": true,
+            "disabledReason": null
+          },
+          {
+            "code": "move_feature",
+            "params": {
+              "featureId": "edit",
+              "branchId": "records",
+              "place": 3,
+              "expectedRev": 4
+            },
+            "enabled": true,
+            "disabledReason": null
+          }
+        ],
+        "rect": {
+          "x": 17,
+          "y": 0,
+          "w": 4,
+          "h": 2
+        }
+      },
+      {
+        "featureId": "add",
+        "branchId": "records",
+        "place": 4,
+        "name": "新增记录",
+        "status": {
+          "code": "failed",
+          "text": "失败"
+        },
+        "signal": null,
+        "salience": "urgent",
+        "intents": [
+          {
+            "code": "zoom_to_feature",
+            "params": {
+              "featureId": "add"
+            },
+            "enabled": true,
+            "disabledReason": null
+          },
+          {
+            "code": "move_feature",
+            "params": {
+              "featureId": "add",
+              "branchId": "records",
+              "place": 4,
+              "expectedRev": 4
+            },
+            "enabled": true,
+            "disabledReason": null
+          }
+        ],
+        "rect": {
+          "x": 21,
+          "y": 0,
+          "w": 4,
+          "h": 2
+        }
+      },
+      {
+        "featureId": "archive",
+        "branchId": "records",
+        "place": 5,
+        "name": "归档记录",
+        "status": {
+          "code": "passed_unfalsified",
+          "text": "通过 · 未证伪"
+        },
+        "signal": null,
+        "salience": "quiet",
+        "intents": [
+          {
+            "code": "zoom_to_feature",
+            "params": {
+              "featureId": "archive"
+            },
+            "enabled": true,
+            "disabledReason": null
+          },
+          {
+            "code": "move_feature",
+            "params": {
+              "featureId": "archive",
+              "branchId": "records",
+              "place": 5,
+              "expectedRev": 4
+            },
+            "enabled": true,
+            "disabledReason": null
+          }
+        ],
+        "rect": {
+          "x": 25,
+          "y": 0,
+          "w": 4,
+          "h": 2
+        }
+      },
+      {
+        "featureId": "restore",
+        "branchId": "records",
+        "place": 6,
+        "name": "恢复已删除…",
+        "status": {
+          "code": "passed_unfalsified",
+          "text": "通过 · 未证伪"
+        },
+        "signal": null,
+        "salience": "quiet",
+        "intents": [
+          {
+            "code": "zoom_to_feature",
+            "params": {
+              "featureId": "restore"
+            },
+            "enabled": true,
+            "disabledReason": null
+          },
+          {
+            "code": "move_feature",
+            "params": {
+              "featureId": "restore",
+              "branchId": "records",
+              "place": 6,
+              "expectedRev": 4
+            },
+            "enabled": true,
+            "disabledReason": null
+          }
+        ],
+        "rect": {
+          "x": 5,
+          "y": 2,
+          "w": 4,
+          "h": 2
+        }
+      },
+      {
+        "featureId": "report",
+        "branchId": "reports",
+        "place": 0,
+        "name": "生成报告",
+        "status": {
+          "code": "passed_unfalsified",
+          "text": "通过 · 未证伪"
+        },
+        "signal": null,
+        "salience": "quiet",
+        "intents": [
+          {
+            "code": "zoom_to_feature",
+            "params": {
+              "featureId": "report"
+            },
+            "enabled": true,
+            "disabledReason": null
+          },
+          {
+            "code": "move_feature",
+            "params": {
+              "featureId": "report",
+              "branchId": "reports",
+              "place": 0,
+              "expectedRev": 4
+            },
+            "enabled": true,
+            "disabledReason": null
+          }
+        ],
+        "rect": {
+          "x": 5,
+          "y": 4,
+          "w": 4,
+          "h": 2
+        }
+      },
+      {
+        "featureId": "import",
+        "branchId": "_unsorted",
+        "place": 0,
+        "name": "导入目录",
+        "status": {
+          "code": "untested",
+          "text": "没测"
+        },
+        "signal": null,
+        "salience": "normal",
+        "intents": [
+          {
+            "code": "zoom_to_feature",
+            "params": {
+              "featureId": "import"
+            },
+            "enabled": true,
+            "disabledReason": null
+          },
+          {
+            "code": "move_feature",
+            "params": {
+              "featureId": "import",
+              "branchId": "_unsorted",
+              "place": 0,
+              "expectedRev": 4
+            },
+            "enabled": true,
+            "disabledReason": null
+          }
+        ],
+        "rect": {
+          "x": 5,
+          "y": 6,
+          "w": 4,
+          "h": 2
+        }
+      }
+    ],
+    "freePlaces": [
+      {
+        "branchId": "records",
+        "place": 2,
+        "rect": {
+          "x": 13,
+          "y": 0,
+          "w": 4,
+          "h": 2
+        }
+      },
+      {
+        "branchId": "records",
+        "place": 7,
+        "rect": {
+          "x": 9,
+          "y": 2,
+          "w": 4,
+          "h": 2
+        }
+      },
+      {
+        "branchId": "reports",
+        "place": 1,
+        "rect": {
+          "x": 9,
+          "y": 4,
+          "w": 4,
+          "h": 2
+        }
+      },
+      {
+        "branchId": "_unsorted",
+        "place": 1,
+        "rect": {
+          "x": 9,
+          "y": 6,
+          "w": 4,
+          "h": 2
+        }
+      }
+    ],
+    "intents": [
+      {
+        "code": "set_lens",
+        "params": {
+          "lens": "all"
+        },
+        "enabled": true,
+        "disabledReason": null
+      },
+      {
+        "code": "set_lens",
+        "params": {
+          "lens": "attention"
+        },
+        "enabled": true,
+        "disabledReason": null
+      }
+    ]
+  },
+  "rail": {
+    "attention": [
+      {
+        "code": "failed",
+        "text": "向目录添加记录 · 向目录添加记录",
+        "intent": {
+          "code": "zoom_to_sample",
+          "params": {
+            "featureId": "add",
+            "sampleId": "sample"
+          },
+          "enabled": true,
+          "disabledReason": null
+        }
+      }
+    ],
+    "empty": null,
+    "branches": [
+      {
+        "branchId": "records",
+        "name": "共享记录查阅和管理",
+        "statusLine": "6 项 · 1 项失败 · 1 项已过期 · 1 项没测",
+        "status": {
+          "code": "failed",
+          "text": "失败"
+        },
+        "summary": "查找、编辑和归档共享记录。",
+        "leaves": [
+          {
+            "featureId": "search",
+            "name": "目录搜索",
+            "status": {
+              "code": "stale",
+              "text": "已过期"
+            },
+            "line": "功能代码在测试运行后发生了变化。",
+            "intent": {
+              "code": "zoom_to_feature",
+              "params": {
+                "featureId": "search"
+              },
+              "enabled": true,
+              "disabledReason": null
+            }
+          },
+          {
+            "featureId": "lookup",
+            "name": "编号查询",
+            "status": {
+              "code": "untested",
+              "text": "没测"
+            },
+            "line": "此样例尚未绑定测试。",
+            "intent": {
+              "code": "zoom_to_feature",
+              "params": {
+                "featureId": "lookup"
+              },
+              "enabled": true,
+              "disabledReason": null
+            }
+          },
+          {
+            "featureId": "edit",
+            "name": "编辑记录",
+            "status": {
+              "code": "passed_unfalsified",
+              "text": "通过 · 未证伪"
+            },
+            "line": null,
+            "intent": {
+              "code": "zoom_to_feature",
+              "params": {
+                "featureId": "edit"
+              },
+              "enabled": true,
+              "disabledReason": null
+            }
+          },
+          {
+            "featureId": "add",
+            "name": "新增记录",
+            "status": {
+              "code": "failed",
+              "text": "失败"
+            },
+            "line": null,
+            "intent": {
+              "code": "zoom_to_feature",
+              "params": {
+                "featureId": "add"
+              },
+              "enabled": true,
+              "disabledReason": null
+            }
+          },
+          {
+            "featureId": "archive",
+            "name": "归档记录",
+            "status": {
+              "code": "passed_unfalsified",
+              "text": "通过 · 未证伪"
+            },
+            "line": null,
+            "intent": {
+              "code": "zoom_to_feature",
+              "params": {
+                "featureId": "archive"
+              },
+              "enabled": true,
+              "disabledReason": null
+            }
+          },
+          {
+            "featureId": "restore",
+            "name": "恢复已删除…",
+            "status": {
+              "code": "passed_unfalsified",
+              "text": "通过 · 未证伪"
+            },
+            "line": null,
+            "intent": {
+              "code": "zoom_to_feature",
+              "params": {
+                "featureId": "restore"
+              },
+              "enabled": true,
+              "disabledReason": null
+            }
+          }
+        ],
+        "intents": [
+          {
+            "code": "zoom_out",
+            "enabled": true,
+            "disabledReason": null
+          },
+          {
+            "code": "zoom_to_map",
+            "enabled": true,
+            "disabledReason": null
+          }
+        ]
+      },
+      {
+        "branchId": "reports",
+        "name": "报告",
+        "statusLine": "1 项",
+        "status": {
+          "code": "passed_unfalsified",
+          "text": "通过 · 未证伪"
+        },
+        "summary": null,
+        "leaves": [
+          {
+            "featureId": "report",
+            "name": "生成报告",
+            "status": {
+              "code": "passed_unfalsified",
+              "text": "通过 · 未证伪"
+            },
+            "line": null,
+            "intent": {
+              "code": "zoom_to_feature",
+              "params": {
+                "featureId": "report"
+              },
+              "enabled": true,
+              "disabledReason": null
+            }
+          }
+        ],
+        "intents": [
+          {
+            "code": "zoom_out",
+            "enabled": true,
+            "disabledReason": null
+          },
+          {
+            "code": "zoom_to_map",
+            "enabled": true,
+            "disabledReason": null
+          }
+        ]
+      },
+      {
+        "branchId": "_unsorted",
+        "name": "未分类",
+        "statusLine": "1 项 · 1 项没测",
+        "status": {
+          "code": "untested",
+          "text": "没测"
+        },
+        "summary": null,
+        "leaves": [
+          {
+            "featureId": "import",
+            "name": "导入目录",
+            "status": {
+              "code": "untested",
+              "text": "没测"
+            },
+            "line": "尚未运行测试。",
+            "intent": {
+              "code": "zoom_to_feature",
+              "params": {
+                "featureId": "import"
+              },
+              "enabled": true,
+              "disabledReason": null
+            }
+          }
+        ],
+        "intents": [
+          {
+            "code": "zoom_out",
+            "enabled": true,
+            "disabledReason": null
+          },
+          {
+            "code": "zoom_to_map",
+            "enabled": true,
+            "disabledReason": null
+          }
+        ]
+      }
+    ],
+    "titles": {
+      "attention": "需要关注",
+      "sinceLastSeen": "自上次查看以来",
+      "workingNow": "正在处理",
+      "behaviours": "预期行为",
+      "samples": "样例",
+      "paths": "路径"
+    },
+    "features": [
+      {
+        "featureId": "search",
+        "title": "在目录中搜索记录",
+        "status": {
+          "code": "stale",
+          "text": "已过期"
+        },
+        "statusSentence": "1 个样例中有 1 个已过期：功能代码在测试运行后发生了变化。",
+        "branch": {
+          "text": "共享记录查阅和管理",
+          "intent": {
+            "code": "zoom_to_branch",
+            "params": {
+              "branchId": "records"
+            },
+            "enabled": true,
+            "disabledReason": null
+          }
+        },
+        "summary": "输入关键字即可找到对应的记录。",
+        "sampleCounts": {
+          "failed": 0,
+          "stale": 1,
+          "untested": 0,
+          "passed_unfalsified": 0
+        },
+        "primaryReason": {
+          "code": "feature_code_changed_since_run",
+          "text": "功能代码在测试运行后发生了变化。"
+        },
+        "intents": [
+          {
+            "code": "zoom_out",
+            "enabled": true,
+            "disabledReason": null
+          },
+          {
+            "code": "zoom_to_map",
+            "enabled": true,
+            "disabledReason": null
+          },
+          {
+            "code": "ask_agent",
+            "params": {
+              "anchor": {
+                "featureId": "search"
+              }
+            },
+            "enabled": true,
+            "disabledReason": null
+          },
+          {
+            "code": "run_tests",
+            "enabled": true,
+            "disabledReason": null
+          }
+        ],
+        "sinceLastSeen": null,
+        "workingNow": [],
+        "behaviours": {
+          "count": 0,
+          "visibleCount": 0,
+          "items": []
+        },
+        "samples": {
+          "count": 1,
+          "visibleCount": 1,
+          "items": [
+            {
+              "id": "sample",
+              "text": "在目录中搜索记录",
+              "layer": {
+                "code": "intent",
+                "text": null
+              },
+              "status": {
+                "code": "stale",
+                "text": "已过期"
+              },
+              "reasons": [
+                {
+                  "code": "feature_code_changed_since_run",
+                  "text": "功能代码在测试运行后发生了变化。"
+                }
+              ],
+              "summary": "功能代码在测试运行后发生了变化。",
+              "intents": [
+                {
+                  "code": "zoom_to_sample",
+                  "params": {
+                    "featureId": "search",
+                    "sampleId": "sample"
+                  },
+                  "enabled": true,
+                  "disabledReason": null
+                }
+              ]
+            }
+          ]
+        },
+        "paths": {
+          "count": 0,
+          "visibleCount": 0,
+          "items": []
+        }
+      },
+      {
+        "featureId": "lookup",
+        "title": "按编号查找单条记录",
+        "status": {
+          "code": "untested",
+          "text": "没测"
+        },
+        "statusSentence": "1 个样例中有 1 个没测：此样例尚未绑定测试。",
+        "branch": {
+          "text": "共享记录查阅和管理",
+          "intent": {
+            "code": "zoom_to_branch",
+            "params": {
+              "branchId": "records"
+            },
+            "enabled": true,
+            "disabledReason": null
+          }
+        },
+        "summary": null,
+        "sampleCounts": {
+          "failed": 0,
+          "stale": 0,
+          "untested": 1,
+          "passed_unfalsified": 0
+        },
+        "primaryReason": {
+          "code": "no_test_bound",
+          "text": "此样例尚未绑定测试。"
+        },
+        "intents": [
+          {
+            "code": "zoom_out",
+            "enabled": true,
+            "disabledReason": null
+          },
+          {
+            "code": "zoom_to_map",
+            "enabled": true,
+            "disabledReason": null
+          },
+          {
+            "code": "ask_agent",
+            "params": {
+              "anchor": {
+                "featureId": "lookup"
+              }
+            },
+            "enabled": true,
+            "disabledReason": null
+          },
+          {
+            "code": "run_tests",
+            "enabled": true,
+            "disabledReason": null
+          }
+        ],
+        "sinceLastSeen": null,
+        "workingNow": [],
+        "behaviours": {
+          "count": 0,
+          "visibleCount": 0,
+          "items": []
+        },
+        "samples": {
+          "count": 1,
+          "visibleCount": 1,
+          "items": [
+            {
+              "id": "sample",
+              "text": "按编号查找单条记录",
+              "layer": {
+                "code": "intent",
+                "text": null
+              },
+              "status": {
+                "code": "untested",
+                "text": "没测"
+              },
+              "reasons": [
+                {
+                  "code": "no_test_bound",
+                  "text": "此样例尚未绑定测试。"
+                }
+              ],
+              "summary": "此样例尚未绑定测试。",
+              "intents": [
+                {
+                  "code": "zoom_to_sample",
+                  "params": {
+                    "featureId": "lookup",
+                    "sampleId": "sample"
+                  },
+                  "enabled": true,
+                  "disabledReason": null
+                }
+              ]
+            }
+          ]
+        },
+        "paths": {
+          "count": 0,
+          "visibleCount": 0,
+          "items": []
+        }
+      },
+      {
+        "featureId": "edit",
+        "title": "更改一条记录的内容",
+        "status": {
+          "code": "passed_unfalsified",
+          "text": "通过 · 未证伪"
+        },
+        "statusSentence": "1 个样例中有 1 个通过且未证伪。",
+        "branch": {
+          "text": "共享记录查阅和管理",
+          "intent": {
+            "code": "zoom_to_branch",
+            "params": {
+              "branchId": "records"
+            },
+            "enabled": true,
+            "disabledReason": null
+          }
+        },
+        "summary": null,
+        "sampleCounts": {
+          "failed": 0,
+          "stale": 0,
+          "untested": 0,
+          "passed_unfalsified": 1
+        },
+        "primaryReason": null,
+        "intents": [
+          {
+            "code": "zoom_out",
+            "enabled": true,
+            "disabledReason": null
+          },
+          {
+            "code": "zoom_to_map",
+            "enabled": true,
+            "disabledReason": null
+          },
+          {
+            "code": "ask_agent",
+            "params": {
+              "anchor": {
+                "featureId": "edit"
+              }
+            },
+            "enabled": true,
+            "disabledReason": null
+          },
+          {
+            "code": "run_tests",
+            "enabled": true,
+            "disabledReason": null
+          }
+        ],
+        "sinceLastSeen": null,
+        "workingNow": [],
+        "behaviours": {
+          "count": 0,
+          "visibleCount": 0,
+          "items": []
+        },
+        "samples": {
+          "count": 1,
+          "visibleCount": 1,
+          "items": [
+            {
+              "id": "sample",
+              "text": "更改一条记录的内容",
+              "layer": {
+                "code": "intent",
+                "text": null
+              },
+              "status": {
+                "code": "passed_unfalsified",
+                "text": "通过 · 未证伪"
+              },
+              "reasons": [],
+              "summary": null,
+              "intents": [
+                {
+                  "code": "zoom_to_sample",
+                  "params": {
+                    "featureId": "edit",
+                    "sampleId": "sample"
+                  },
+                  "enabled": true,
+                  "disabledReason": null
+                }
+              ]
+            }
+          ]
+        },
+        "paths": {
+          "count": 0,
+          "visibleCount": 0,
+          "items": []
+        }
+      },
+      {
+        "featureId": "add",
+        "title": "向目录添加记录",
+        "status": {
+          "code": "failed",
+          "text": "失败"
+        },
+        "statusSentence": "1 个样例中有 1 个失败。",
+        "branch": {
+          "text": "共享记录查阅和管理",
+          "intent": {
+            "code": "zoom_to_branch",
+            "params": {
+              "branchId": "records"
+            },
+            "enabled": true,
+            "disabledReason": null
+          }
+        },
+        "summary": null,
+        "sampleCounts": {
+          "failed": 1,
+          "stale": 0,
+          "untested": 0,
+          "passed_unfalsified": 0
+        },
+        "primaryReason": null,
+        "intents": [
+          {
+            "code": "zoom_out",
+            "enabled": true,
+            "disabledReason": null
+          },
+          {
+            "code": "zoom_to_map",
+            "enabled": true,
+            "disabledReason": null
+          },
+          {
+            "code": "ask_agent",
+            "params": {
+              "anchor": {
+                "featureId": "add"
+              }
+            },
+            "enabled": true,
+            "disabledReason": null
+          },
+          {
+            "code": "run_tests",
+            "enabled": true,
+            "disabledReason": null
+          }
+        ],
+        "sinceLastSeen": null,
+        "workingNow": [],
+        "behaviours": {
+          "count": 0,
+          "visibleCount": 0,
+          "items": []
+        },
+        "samples": {
+          "count": 1,
+          "visibleCount": 1,
+          "items": [
+            {
+              "id": "sample",
+              "text": "向目录添加记录",
+              "layer": {
+                "code": "intent",
+                "text": null
+              },
+              "status": {
+                "code": "failed",
+                "text": "失败"
+              },
+              "reasons": [],
+              "summary": "测试失败。",
+              "intents": [
+                {
+                  "code": "zoom_to_sample",
+                  "params": {
+                    "featureId": "add",
+                    "sampleId": "sample"
+                  },
+                  "enabled": true,
+                  "disabledReason": null
+                }
+              ]
+            }
+          ]
+        },
+        "paths": {
+          "count": 0,
+          "visibleCount": 0,
+          "items": []
+        }
+      },
+      {
+        "featureId": "archive",
+        "title": "将不用的记录移入归档",
+        "status": {
+          "code": "passed_unfalsified",
+          "text": "通过 · 未证伪"
+        },
+        "statusSentence": "1 个样例中有 1 个通过且未证伪。",
+        "branch": {
+          "text": "共享记录查阅和管理",
+          "intent": {
+            "code": "zoom_to_branch",
+            "params": {
+              "branchId": "records"
+            },
+            "enabled": true,
+            "disabledReason": null
+          }
+        },
+        "summary": null,
+        "sampleCounts": {
+          "failed": 0,
+          "stale": 0,
+          "untested": 0,
+          "passed_unfalsified": 1
+        },
+        "primaryReason": null,
+        "intents": [
+          {
+            "code": "zoom_out",
+            "enabled": true,
+            "disabledReason": null
+          },
+          {
+            "code": "zoom_to_map",
+            "enabled": true,
+            "disabledReason": null
+          },
+          {
+            "code": "ask_agent",
+            "params": {
+              "anchor": {
+                "featureId": "archive"
+              }
+            },
+            "enabled": true,
+            "disabledReason": null
+          },
+          {
+            "code": "run_tests",
+            "enabled": true,
+            "disabledReason": null
+          }
+        ],
+        "sinceLastSeen": null,
+        "workingNow": [],
+        "behaviours": {
+          "count": 0,
+          "visibleCount": 0,
+          "items": []
+        },
+        "samples": {
+          "count": 1,
+          "visibleCount": 1,
+          "items": [
+            {
+              "id": "sample",
+              "text": "将不用的记录移入归档",
+              "layer": {
+                "code": "intent",
+                "text": null
+              },
+              "status": {
+                "code": "passed_unfalsified",
+                "text": "通过 · 未证伪"
+              },
+              "reasons": [],
+              "summary": null,
+              "intents": [
+                {
+                  "code": "zoom_to_sample",
+                  "params": {
+                    "featureId": "archive",
+                    "sampleId": "sample"
+                  },
+                  "enabled": true,
+                  "disabledReason": null
+                }
+              ]
+            }
+          ]
+        },
+        "paths": {
+          "count": 0,
+          "visibleCount": 0,
+          "items": []
+        }
+      },
+      {
+        "featureId": "restore",
+        "title": "从归档中恢复已删除的记录",
+        "status": {
+          "code": "passed_unfalsified",
+          "text": "通过 · 未证伪"
+        },
+        "statusSentence": "1 个样例中有 1 个通过且未证伪。",
+        "branch": {
+          "text": "共享记录查阅和管理",
+          "intent": {
+            "code": "zoom_to_branch",
+            "params": {
+              "branchId": "records"
+            },
+            "enabled": true,
+            "disabledReason": null
+          }
+        },
+        "summary": null,
+        "sampleCounts": {
+          "failed": 0,
+          "stale": 0,
+          "untested": 0,
+          "passed_unfalsified": 1
+        },
+        "primaryReason": null,
+        "intents": [
+          {
+            "code": "zoom_out",
+            "enabled": true,
+            "disabledReason": null
+          },
+          {
+            "code": "zoom_to_map",
+            "enabled": true,
+            "disabledReason": null
+          },
+          {
+            "code": "ask_agent",
+            "params": {
+              "anchor": {
+                "featureId": "restore"
+              }
+            },
+            "enabled": true,
+            "disabledReason": null
+          },
+          {
+            "code": "run_tests",
+            "enabled": true,
+            "disabledReason": null
+          }
+        ],
+        "sinceLastSeen": null,
+        "workingNow": [],
+        "behaviours": {
+          "count": 0,
+          "visibleCount": 0,
+          "items": []
+        },
+        "samples": {
+          "count": 1,
+          "visibleCount": 1,
+          "items": [
+            {
+              "id": "sample",
+              "text": "从归档中恢复已删除的记录",
+              "layer": {
+                "code": "intent",
+                "text": null
+              },
+              "status": {
+                "code": "passed_unfalsified",
+                "text": "通过 · 未证伪"
+              },
+              "reasons": [],
+              "summary": null,
+              "intents": [
+                {
+                  "code": "zoom_to_sample",
+                  "params": {
+                    "featureId": "restore",
+                    "sampleId": "sample"
+                  },
+                  "enabled": true,
+                  "disabledReason": null
+                }
+              ]
+            }
+          ]
+        },
+        "paths": {
+          "count": 0,
+          "visibleCount": 0,
+          "items": []
+        }
+      },
+      {
+        "featureId": "report",
+        "title": "生成和下载目录报告",
+        "status": {
+          "code": "passed_unfalsified",
+          "text": "通过 · 未证伪"
+        },
+        "statusSentence": "1 个样例中有 1 个通过且未证伪。",
+        "branch": {
+          "text": "报告",
+          "intent": {
+            "code": "zoom_to_branch",
+            "params": {
+              "branchId": "reports"
+            },
+            "enabled": true,
+            "disabledReason": null
+          }
+        },
+        "summary": null,
+        "sampleCounts": {
+          "failed": 0,
+          "stale": 0,
+          "untested": 0,
+          "passed_unfalsified": 1
+        },
+        "primaryReason": null,
+        "intents": [
+          {
+            "code": "zoom_out",
+            "enabled": true,
+            "disabledReason": null
+          },
+          {
+            "code": "zoom_to_map",
+            "enabled": true,
+            "disabledReason": null
+          },
+          {
+            "code": "ask_agent",
+            "params": {
+              "anchor": {
+                "featureId": "report"
+              }
+            },
+            "enabled": true,
+            "disabledReason": null
+          },
+          {
+            "code": "run_tests",
+            "enabled": true,
+            "disabledReason": null
+          }
+        ],
+        "sinceLastSeen": null,
+        "workingNow": [],
+        "behaviours": {
+          "count": 0,
+          "visibleCount": 0,
+          "items": []
+        },
+        "samples": {
+          "count": 1,
+          "visibleCount": 1,
+          "items": [
+            {
+              "id": "sample",
+              "text": "生成和下载目录报告",
+              "layer": {
+                "code": "intent",
+                "text": null
+              },
+              "status": {
+                "code": "passed_unfalsified",
+                "text": "通过 · 未证伪"
+              },
+              "reasons": [],
+              "summary": null,
+              "intents": [
+                {
+                  "code": "zoom_to_sample",
+                  "params": {
+                    "featureId": "report",
+                    "sampleId": "sample"
+                  },
+                  "enabled": true,
+                  "disabledReason": null
+                }
+              ]
+            }
+          ]
+        },
+        "paths": {
+          "count": 0,
+          "visibleCount": 0,
+          "items": []
+        }
+      },
+      {
+        "featureId": "import",
+        "title": "从外部文件导入目录",
+        "status": {
+          "code": "untested",
+          "text": "没测"
+        },
+        "statusSentence": "1 个样例中有 1 个没测：尚未运行测试。",
+        "branch": {
+          "text": "未分类",
+          "intent": {
+            "code": "zoom_to_branch",
+            "params": {
+              "branchId": "_unsorted"
+            },
+            "enabled": true,
+            "disabledReason": null
+          }
+        },
+        "summary": null,
+        "sampleCounts": {
+          "failed": 0,
+          "stale": 0,
+          "untested": 1,
+          "passed_unfalsified": 0
+        },
+        "primaryReason": {
+          "code": "no_run_yet",
+          "text": "尚未运行测试。"
+        },
+        "intents": [
+          {
+            "code": "zoom_out",
+            "enabled": true,
+            "disabledReason": null
+          },
+          {
+            "code": "zoom_to_map",
+            "enabled": true,
+            "disabledReason": null
+          },
+          {
+            "code": "ask_agent",
+            "params": {
+              "anchor": {
+                "featureId": "import"
+              }
+            },
+            "enabled": true,
+            "disabledReason": null
+          },
+          {
+            "code": "run_tests",
+            "enabled": true,
+            "disabledReason": null
+          }
+        ],
+        "sinceLastSeen": null,
+        "workingNow": [],
+        "behaviours": {
+          "count": 0,
+          "visibleCount": 0,
+          "items": []
+        },
+        "samples": {
+          "count": 1,
+          "visibleCount": 1,
+          "items": [
+            {
+              "id": "sample",
+              "text": "从外部文件导入目录",
+              "layer": {
+                "code": "intent",
+                "text": null
+              },
+              "status": {
+                "code": "untested",
+                "text": "没测"
+              },
+              "reasons": [
+                {
+                  "code": "no_run_yet",
+                  "text": "尚未运行测试。"
+                }
+              ],
+              "summary": "尚未运行测试。",
+              "intents": [
+                {
+                  "code": "zoom_to_sample",
+                  "params": {
+                    "featureId": "import",
+                    "sampleId": "sample"
+                  },
+                  "enabled": true,
+                  "disabledReason": null
+                }
+              ]
+            }
+          ]
+        },
+        "paths": {
+          "count": 0,
+          "visibleCount": 0,
+          "items": []
+        }
+      }
+    ]
+  }
+}

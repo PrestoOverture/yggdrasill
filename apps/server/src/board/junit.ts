@@ -1,7 +1,8 @@
 import { statSync } from "node:fs";
 import { resolve } from "node:path";
-import type { TestResult } from "@ygg/protocol";
+import type { TestIdentity, TestResult } from "@ygg/protocol";
 import { SaxesParser } from "saxes";
+import { testDeclaration } from "./body-hash.js";
 import { reportFile, within } from "./files.js";
 
 export type ParseJUnitOptions = {
@@ -79,6 +80,8 @@ export function parseJUnit(xml: string, root: string, options: ParseJUnitOptions
       const fullName = [...parents, attributes.name].join(" > ");
       const duration = Number(attributes.time);
       current = { file, name: fullName, status: "passed" };
+      // Preserve the boundary when an expanded case contains the suite separator.
+      if (attributes.name.includes(" > ")) current.caseName = attributes.name;
       if (Number.isFinite(duration) && duration >= 0) current.durationMs = duration * 1000;
     } else if (current && (name === "failure" || name === "error")) {
       current.status = "failed";
@@ -107,4 +110,69 @@ export function parseJUnit(xml: string, root: string, options: ParseJUnitOptions
   });
   parser.write(xml).close();
   return results;
+}
+
+const SUITE_SEPARATOR = " > ";
+const PLACEHOLDER = /%%|%[sdifjop#]|\$[\p{ID_Start}_][\p{ID_Continue}]*(?:\.[\p{ID_Start}_][\p{ID_Continue}]*)*/gu;
+
+function splitTestName(name: string, caseName?: string) {
+  const separator = name.lastIndexOf(SUITE_SEPARATOR);
+  const title = caseName ?? (separator < 0 ? name : name.slice(separator + SUITE_SEPARATOR.length));
+  return { suite: name.slice(0, name.length - title.length), title };
+}
+
+export function testTemplateMatcher(name: string, caseName?: string): ((result: TestResult) => boolean) | undefined {
+  const { suite, title } = splitTestName(name, caseName);
+  const parts = [""];
+  let start = 0;
+  for (const match of title.matchAll(PLACEHOLDER)) {
+    parts[parts.length - 1] += title.slice(start, match.index);
+    if (match[0] === "%%") parts[parts.length - 1] += "%";
+    else parts.push("");
+    start = match.index + match[0].length;
+  }
+  if (parts.length === 1) return;
+  parts[parts.length - 1] += title.slice(start);
+  const first = parts[0], last = parts[parts.length - 1];
+  return result => {
+    const expanded = splitTestName(result.name, result.caseName);
+    const end = expanded.title.length - last.length;
+    if (expanded.suite !== suite || !expanded.title.startsWith(first) || !expanded.title.endsWith(last)) return false;
+    let cursor = first.length;
+    for (const part of parts.slice(1, -1)) {
+      const index = expanded.title.indexOf(part, cursor);
+      if (index < 0) return false;
+      cursor = index + part.length;
+    }
+    return cursor <= end;
+  };
+}
+
+export async function boundTestMatcher(test: TestIdentity, readSource: () => Promise<string | undefined>) {
+  if (!testTemplateMatcher(test.name, test.name)) return;
+  const source = await readSource();
+  const declaration = source === undefined ? undefined : testDeclaration(test.file, source, test.name);
+  if (declaration && !declaration.parameterized) return;
+  return testTemplateMatcher(test.name, declaration?.title);
+}
+
+export function boundTestResult(
+  results: readonly TestResult[], test: TestIdentity, matches?: (result: TestResult) => boolean,
+): TestResult | undefined {
+  if (!matches) {
+    for (let i = results.length - 1; i >= 0; i--) {
+      if (results[i].file === test.file && results[i].name === test.name) return results[i];
+    }
+    return;
+  }
+  const cases = results.filter(result => result.file === test.file && matches(result));
+  const representative = cases.find(result => result.status === "failed")
+    ?? cases.find(result => result.status === "passed") ?? cases[0];
+  if (!representative) return;
+  const durations = cases.flatMap(result => result.durationMs === undefined ? [] : [result.durationMs]);
+  return {
+    ...test, status: representative.status,
+    ...(representative.message !== undefined && { message: representative.message }),
+    ...(durations.length > 0 && { durationMs: durations.reduce((total, ms) => total + ms, 0) }),
+  };
 }

@@ -29,39 +29,68 @@ export function testSourceBlock(file: string, source: string, name: string) {
 }
 
 function findTestCall(tree: ts.SourceFile, name: string) {
-  const title = name.split(" > ").at(-1);
-  const blocks: { start: number; open: number; end: number }[] = [];
-  function visit(node: ts.Node) {
-    if (ts.isCallExpression(node) && ts.isIdentifier(node.expression)
-        && (node.expression.text === "test" || node.expression.text === "it")) {
-      const [label] = node.arguments;
-      if (label && ts.isStringLiteralLike(label) && label.text === title) {
-        const children = node.getChildren(tree);
-        const open = children.find(child => child.kind === ts.SyntaxKind.OpenParenToken);
-        const close = children.at(-1);
-        if (open && close?.kind === ts.SyntaxKind.CloseParenToken && close.getWidth(tree)) {
-          blocks.push({ start: node.getStart(tree), open: open.getStart(tree), end: close.end });
-        }
-      }
-    }
-    ts.forEachChild(node, visit);
+  const { declarations } = testDeclarations(tree);
+  const exact = declarations.filter(test => test.name === name);
+  const matches = exact.length ? exact : declarations.filter(test =>
+    !test.parameterized && test.title === name.split(" > ").at(-1));
+  if (matches.length !== 1) return;
+  const { node, parameterized } = matches[0];
+  const children = node.getChildren(tree);
+  const open = children.find(child => child.kind === ts.SyntaxKind.OpenParenToken);
+  const close = children.at(-1);
+  const start = node.getStart(tree);
+  if (open && close?.kind === ts.SyntaxKind.CloseParenToken && close.getWidth(tree)) {
+    return { start, open: parameterized ? start : open.getStart(tree), end: close.end };
   }
-  visit(tree);
-  // The last segment alone cannot distinguish duplicate test names in one file.
-  if (blocks.length === 1) return blocks[0];
 }
 
-function testCallKind(callee: ts.Expression): string | undefined {
-  // Parameterized declarations call the function returned by `.each(table)` or `.each` tagged with a table.
+function testCallKind(callee: ts.Expression) {
+  let parameterized = false;
+  // .each takes either a table argument or a tagged template table.
   if (ts.isCallExpression(callee) || ts.isTaggedTemplateExpression(callee)) {
     const each = ts.isCallExpression(callee) ? callee.expression : callee.tag;
-    if (!ts.isPropertyAccessExpression(each) || each.name.text !== "each") return undefined;
+    if (!ts.isPropertyAccessExpression(each) || each.name.text !== "each") return;
     callee = each.expression;
+    parameterized = true;
   }
   if (ts.isPropertyAccessExpression(callee) && (callee.name.text === "only" || callee.name.text === "skip")) {
     callee = callee.expression;
   }
-  if (ts.isIdentifier(callee)) return callee.text;
+  if (ts.isIdentifier(callee)) return { kind: callee.text, parameterized };
+}
+
+function testDeclarations(tree: ts.SourceFile) {
+  const declarations: { title: string; name?: string; node: ts.CallExpression; parameterized: boolean }[] = [];
+  let complete = true;
+  function visit(node: ts.Node, suites: string[] | undefined) {
+    if (node.flags & ts.NodeFlags.ThisNodeHasError) complete = false;
+    if (ts.isCallExpression(node)) {
+      const call = testCallKind(node.expression);
+      const [label, callback] = node.arguments;
+      const title = label && ts.isStringLiteralLike(label) ? label.text : undefined;
+      if (call?.kind === "describe" && callback) {
+        const nested = suites && title !== undefined ? [...suites, title] : undefined;
+        ts.forEachChild(node, child => visit(child, child === callback ? nested : suites));
+        return;
+      }
+      if (call?.kind === "it" || call?.kind === "test") {
+        if (!suites || title === undefined) complete = false;
+        if (title !== undefined) declarations.push({
+          title, name: suites && [...suites, title].join(" > "), node, parameterized: call.parameterized,
+        });
+      }
+    }
+    ts.forEachChild(node, child => visit(child, suites));
+  }
+  visit(tree, []);
+  return { declarations, complete };
+}
+
+export function testDeclaration(file: string, source: string, name: string) {
+  const tree = parseTestSource(file, source);
+  if (!tree) return;
+  const matches = testDeclarations(tree).declarations.filter(test => test.name === name);
+  return matches.find(test => test.parameterized) ?? matches[0];
 }
 
 function editDistance(requested: string, candidate: string): number {
@@ -81,28 +110,8 @@ export function inspectTestBinding(file: string, source: string, name: string):
   const tree = parseTestSource(file, source);
   if (!tree) return { verified: false };
 
-  const names = new Set<string>();
-  let complete = true;
-  function visit(node: ts.Node, suites: string[] | undefined) {
-    // TypeScript can return a recovered tree even when the source has syntax errors.
-    if (node.flags & ts.NodeFlags.ThisNodeHasError) complete = false;
-    if (ts.isCallExpression(node)) {
-      const kind = testCallKind(node.expression);
-      const [label, callback] = node.arguments;
-      const title = label && ts.isStringLiteralLike(label) ? label.text : undefined;
-      if (kind === "describe" && callback) {
-        const nested = suites && title !== undefined ? [...suites, title] : undefined;
-        ts.forEachChild(node, child => visit(child, child === callback ? nested : suites));
-        return;
-      }
-      if (kind === "it" || kind === "test") {
-        if (suites && title !== undefined) names.add([...suites, title].join(" > "));
-        else complete = false;
-      }
-    }
-    ts.forEachChild(node, child => visit(child, suites));
-  }
-  visit(tree, []);
+  const { declarations, complete } = testDeclarations(tree);
+  const names = new Set(declarations.flatMap(test => test.name === undefined ? [] : [test.name]));
 
   if (names.has(name)) return { verified: complete, bodyHash: hashTestBody(tree, name) };
   if (!complete) return { verified: false };

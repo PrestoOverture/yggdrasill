@@ -1,11 +1,11 @@
 import { z } from "zod";
+import { boardPositionSchema } from "./api.js";
 import {
-  boardViewSchema, featureSchema, layerSchema, sampleStatusSchema, testResultSchema,
+  boardViewSchema, layerSchema, placeBoardFeatures, sampleStatusSchema, testResultSchema, UNSORTED_BRANCH_ID,
   type Behaviour, type BoardView, type FeatureView, type SampleStatus, type SampleView,
 } from "./board.js";
 
 const rectSchema = z.object({ x: z.number(), y: z.number(), w: z.number(), h: z.number() });
-const slotSchema = featureSchema.shape.slot;
 const statusTokenSchema = z.object({
   code: z.enum([...sampleStatusSchema.options, "passed_verified"]),
   text: z.string(),
@@ -22,16 +22,18 @@ const intentAvailability = z.union([
   z.object({ enabled: z.literal(false), disabledReason: z.string() }),
 ]);
 const featureParams = z.object({ featureId: z.string() });
+const branchParams = boardPositionSchema.pick({ branchId: true });
 const sampleParams = featureParams.extend({ sampleId: z.string() });
 const featureWriteParams = featureParams.extend({ expectedRev: z.number() });
 
 export const boardIntentSchema = z.discriminatedUnion("code", [
   z.object({ code: z.enum(["zoom_to_map", "zoom_out", "run_tests", "mark_seen"]) }),
+  z.object({ code: z.literal("zoom_to_branch"), params: branchParams }),
   z.object({ code: z.literal("zoom_to_feature"), params: featureParams }),
   z.object({ code: z.literal("zoom_to_sample"), params: sampleParams }),
   z.object({ code: z.literal("set_lens"), params: z.object({ lens: z.enum(["all", "attention"]) }) }),
   z.object({ code: z.literal("draft_board"), params: z.object({ profileId: z.string().optional() }) }),
-  z.object({ code: z.literal("move_feature"), params: featureWriteParams.extend({ slot: slotSchema.optional() }) }),
+  z.object({ code: z.literal("move_feature"), params: featureWriteParams.extend(boardPositionSchema.shape) }),
   z.object({ code: z.literal("ask_agent"), params: z.object({ anchor: sampleParams.partial({ sampleId: true }) }) }),
 ]).and(intentAvailability);
 
@@ -63,6 +65,10 @@ const countAndItems = <T extends z.ZodType>(item: T) => z.object({
 });
 const featureDetailSchema = z.object({
   featureId: z.string(), title: z.string(), status: statusTokenSchema, statusSentence: z.string(), intents: intentsSchema,
+  branch: intentLinkSchema,
+  summary: z.string().nullable(),
+  sampleCounts: sampleCountsSchema,
+  primaryReason: reasonTokenSchema.nullable(),
   sinceLastSeen: z.object({
     commits: z.array(commitSchema).max(5), remainingCommits: z.number(),
     sampleStatusChanges: z.array(z.object({
@@ -76,8 +82,11 @@ const featureDetailSchema = z.object({
   paths: countAndItems(z.string()),
 });
 
+const branchContentSchema = branchParams.extend({ name: z.string(), statusLine: z.string(), status: statusTokenSchema });
+const leafContentSchema = featureParams.extend({ name: z.string(), status: statusTokenSchema });
+
 export const boardSceneSchema = z.object({
-  version: z.literal(1),
+  version: z.literal(2),
   hud: z.object({
     counts: z.object({
       failed: z.number(), stale: z.number(), untested: z.number(),
@@ -87,24 +96,28 @@ export const boardSceneSchema = z.object({
     coverageGap: z.number(), intents: intentsSchema,
   }),
   map: z.object({
+    trunk: z.string(),
     bounds: rectSchema,
-    freeSlots: z.array(z.object({ slot: slotSchema, rect: rectSchema })),
-    regions: z.tuple([]),
-    cards: z.array(z.object({
-      featureId: z.string(), rect: rectSchema, salience: salienceSchema,
-      lines: z.tuple([
-        z.object({ title: z.string(), status: statusTokenSchema }),
-        z.object({ oneLine: z.string().max(80) }),
-        z.object({ sampleCounts: sampleCountsSchema, primaryReason: reasonTokenSchema.nullable() }),
-        z.object({ signal: signalSchema.nullable() }),
-      ]),
-      intents: intentsSchema,
+    freePlaces: z.array(boardPositionSchema.extend({ rect: rectSchema })),
+    branches: z.array(branchContentSchema.extend({ rect: rectSchema, salience: salienceSchema, intents: intentsSchema })),
+    leaves: z.array(leafContentSchema.extend({
+      ...boardPositionSchema.shape, rect: rectSchema, salience: salienceSchema,
+      signal: signalSchema.nullable(), intents: intentsSchema,
     })),
     intents: intentsSchema,
   }),
   rail: z.object({
     attention: z.array(attentionItemSchema),
     empty: z.object({ text: z.string(), lastRunLine: z.string() }).nullable(),
+    branches: z.array(branchContentSchema.extend({
+      summary: z.string().nullable(),
+      leaves: z.array(leafContentSchema.extend({ line: z.string().nullable(), intent: boardIntentSchema })),
+      intents: intentsSchema,
+    })),
+    titles: z.object({
+      attention: z.string(), sinceLastSeen: z.string(), workingNow: z.string(),
+      behaviours: z.string(), samples: z.string(), paths: z.string(),
+    }),
     features: z.array(featureDetailSchema),
   }),
 });
@@ -119,7 +132,7 @@ export const boardSampleSceneSchema = sampleSceneFields.extend({
       code: z.literal("found"), file: z.string(), startLine: z.int().positive(), endLine: z.int().positive(),
       commit: z.string(), text: z.string(),
     }),
-    z.object({ code: z.literal("not_found"), text: z.literal("Source not found.") }),
+    z.object({ code: z.literal("not_found"), text: z.string() }),
   ]),
   history: z.array(z.object({
     commit: z.string(), startedAt: z.string(),
@@ -143,43 +156,137 @@ export type BoardSceneOptions = {
   commitShasByFeature?: ReadonlyMap<string, readonly string[]>;
 };
 
-const STATUS_TEXT: Record<SampleStatus, string> = {
-  failed: "failed", stale: "stale", untested: "untested", passed_unfalsified: "passed · not falsified",
+const TEXT = {
+  en: {
+    status: { failed: "failed", stale: "stale", untested: "untested", passed_unfalsified: "passed · not falsified" },
+    layer: { intent: null, fact: "fact", inference: null, hypothesis: "unverified", verdict: "decided by human" },
+    reasons: {
+      test_changed_since_binding: "The test changed after it was bound.",
+      test_changed_since_run: "The test changed after it ran.",
+      feature_code_changed_since_run: "The feature code changed after the test ran.",
+      run_had_uncommitted_changes: "The test run included uncommitted changes.",
+      no_test_bound: "No test is bound to this sample.",
+      not_in_last_run: "The test was absent from the last run.",
+      skipped: "The test was skipped.",
+      no_run_yet: "The tests have not run yet.",
+    },
+    titles: {
+      attention: "Needs your attention", sinceLastSeen: "Since you last looked", workingNow: "Working now",
+      behaviours: "Expected behaviours", samples: "Samples", paths: "Paths",
+    },
+    sampleScene: {
+      sourceMissing: "Source not found.", bindingAuthor: "Binding author unknown.",
+      result: { passed: "passed", failed: "failed", skipped: "skipped" },
+    },
+    reasonUnavailable: "The reason is unavailable.",
+    unsorted: "Unsorted",
+    featureCount: (count: number) => `${count} ${count === 1 ? "feature" : "features"}`,
+    statusCount: (count: number, status: SampleStatus) => `${count} ${status}`,
+    noSamples: "No samples yet.",
+    statusSentence: (count: number, total: number, status: SampleStatus, explanation?: string) => {
+      const phrase = status === "passed_unfalsified" ? `passed and ${count === 1 ? "remains" : "remain"} unfalsified`
+        : status === "failed" ? "failed" : `${count === 1 ? "is" : "are"} ${status}`;
+      const subject = `${count} of ${total} ${total === 1 ? "sample" : "samples"} ${phrase}`;
+      return explanation ? `${subject}: ${explanation[0].toLowerCase()}${explanation.slice(1)}` : `${subject}.`;
+    },
+    lastRun: (run: NonNullable<BoardView["lastRun"]>) => {
+      const results = `${run.resultCount} ${run.resultCount === 1 ? "result" : "results"}`;
+      const outcome = run.timedOut
+        ? `timed out${run.timeoutSec === undefined ? "" : ` after ${run.timeoutSec} s`}`
+        : run.exitCode ? `failed (exit ${run.exitCode})`
+          : run.error ? "failed" : run.exitCode === null ? "did not finish" : "completed";
+      return `Last run ${outcome} · ${run.commit.slice(0, 7)} · ${run.startedAt} · ${results}`;
+    },
+    commits: (count: number) => `+${count} ${count === 1 ? "commit" : "commits"}`,
+    changed: "Changed since you last looked",
+    failedSinceSeen: "Failed since you last looked",
+    testFailed: "The test failed.",
+    testsRunning: "Tests are already running.",
+    noTestCommand: "No test command is configured.",
+    noCommit: "There is no project commit to mark.",
+    nothingNeedsYou: "Nothing needs you.",
+    noRuns: "No test runs yet.",
+  },
+  zh: {
+    status: { failed: "失败", stale: "已过期", untested: "没测", passed_unfalsified: "通过 · 未证伪" },
+    layer: { intent: null, fact: "事实", inference: null, hypothesis: "待验证", verdict: "由人裁决" },
+    reasons: {
+      test_changed_since_binding: "测试在绑定后发生了变化。",
+      test_changed_since_run: "测试在运行后发生了变化。",
+      feature_code_changed_since_run: "功能代码在测试运行后发生了变化。",
+      run_had_uncommitted_changes: "测试运行时有未提交的更改。",
+      no_test_bound: "此样例尚未绑定测试。",
+      not_in_last_run: "上次运行未包含此测试。",
+      skipped: "此测试被跳过了。",
+      no_run_yet: "尚未运行测试。",
+    },
+    titles: {
+      attention: "需要关注", sinceLastSeen: "自上次查看以来", workingNow: "正在处理",
+      behaviours: "预期行为", samples: "样例", paths: "路径",
+    },
+    sampleScene: {
+      sourceMissing: "未找到测试源码。", bindingAuthor: "绑定者未知。",
+      result: { passed: "通过", failed: "失败", skipped: "跳过" },
+    },
+    reasonUnavailable: "原因未知。",
+    unsorted: "未分类",
+    featureCount: (count: number) => `${count} 项`,
+    statusCount: (count: number, status: SampleStatus) =>
+      `${count} 项${({ failed: "失败", stale: "已过期", untested: "没测", passed_unfalsified: "通过" })[status]}`,
+    noSamples: "暂无样例。",
+    statusSentence: (count: number, total: number, status: SampleStatus, explanation?: string) => {
+      const outcome = ({ failed: "失败", stale: "已过期", untested: "没测", passed_unfalsified: "通过且未证伪" })[status];
+      return `${total} 个样例中有 ${count} 个${outcome}${explanation ? `：${explanation}` : "。"}`;
+    },
+    lastRun: (run: NonNullable<BoardView["lastRun"]>) => {
+      const outcome = run.timedOut
+        ? run.timeoutSec === undefined ? "超时" : `在 ${run.timeoutSec} 秒后超时`
+        : run.exitCode ? `失败（退出码 ${run.exitCode}）`
+          : run.error ? "失败" : run.exitCode === null ? "未完成" : "已完成";
+      return `上次运行${outcome} · ${run.commit.slice(0, 7)} · ${run.startedAt} · ${run.resultCount} 条结果`;
+    },
+    commits: (count: number) => `+${count} 次提交`,
+    changed: "上次查看后有更改",
+    failedSinceSeen: "上次查看后失败",
+    testFailed: "测试失败。",
+    testsRunning: "测试正在运行。",
+    noTestCommand: "未配置测试命令。",
+    noCommit: "项目暂无可标记的提交。",
+    nothingNeedsYou: "暂无需要关注的事项。",
+    noRuns: "尚无测试运行记录。",
+  },
 };
-const LAYER_TEXT: Record<Behaviour["layer"], string | null> = {
-  intent: null, fact: "fact", inference: null, hypothesis: "unverified", verdict: "decided by human",
-};
-const REASON_TEXT = new Map([
-  ["test_changed_since_binding", "The test changed after it was bound."],
-  ["test_changed_since_run", "The test changed after it ran."],
-  ["feature_code_changed_since_run", "The feature code changed after the test ran."],
-  ["run_had_uncommitted_changes", "The test run included uncommitted changes."],
-  ["no_test_bound", "No test is bound to this sample."],
-  ["not_in_last_run", "The test was absent from the last run."],
-  ["skipped", "The test was skipped."],
-  ["no_run_yet", "The tests have not run yet."],
-]);
 
-function statusToken(code: SampleStatus) {
-  return { code, text: STATUS_TEXT[code] };
+type SceneText = typeof TEXT.en;
+
+function sceneText(language?: string): SceneText {
+  return /^zh(?:-|$)/i.test(language ?? "") ? TEXT.zh : TEXT.en;
 }
 
-function reasons(sample: SampleView) {
-  return sample.reasons.map(code => ({ code, text: REASON_TEXT.get(code) ?? "The reason is unavailable." }));
+export function boardSampleSceneText(language?: string) {
+  return sceneText(language).sampleScene;
 }
 
-function itemFields(item: Behaviour) {
+function statusToken(code: SampleStatus, text: SceneText) {
+  return { code, text: text.status[code] };
+}
+
+function reasons(sample: SampleView, text: SceneText) {
+  const table: Readonly<Record<string, string>> = text.reasons;
+  return sample.reasons.map(code => ({ code, text: Object.hasOwn(table, code) ? table[code] : text.reasonUnavailable }));
+}
+
+function itemFields(item: Behaviour, text: SceneText) {
+  return { id: item.id, text: item.text, layer: { code: item.layer, text: text.layer[item.layer] } };
+}
+
+export function boardSampleSceneFields(sample: SampleView, language?: string): z.infer<typeof sampleSceneFields> {
+  const text = sceneText(language);
   return {
-    id: item.id, text: item.text, layer: { code: item.layer, text: LAYER_TEXT[item.layer] },
-  };
-}
-
-export function boardSampleSceneFields(sample: SampleView): z.infer<typeof sampleSceneFields> {
-  return {
-    ...itemFields(sample),
+    ...itemFields(sample, text),
     ...(sample.input !== undefined && { input: sample.input }),
     ...(sample.output !== undefined && { output: sample.output }),
-    status: statusToken(sample.status), reasons: reasons(sample),
+    status: statusToken(sample.status, text), reasons: reasons(sample, text),
   };
 }
 
@@ -214,50 +321,82 @@ function commitsFor(feature: FeatureView, view: BoardView, opts: BoardSceneOptio
     .map(({ sha, subject }) => ({ sha, subject }));
 }
 
-function slotRect({ row, col }: FeatureView["slot"]) {
-  return { x: col * 3, y: row * 2, w: 3, h: 2 };
+const BRANCH_W = 5;
+const LEAF_W = 4;
+const LEAF_H = 2;
+const LEAVES_PER_LINE = 6;
+const STATUS_WORST_FIRST = ["failed", "stale", "untested", "passed_unfalsified"] as const;
+const SALIENCE_RANK: readonly BoardScene["map"]["leaves"][number]["salience"][] =
+  ["quiet", "normal", "changed", "active", "urgent"];
+
+function leafRect(top: number, place: number) {
+  return { x: BRANCH_W + (place % LEAVES_PER_LINE) * LEAF_W,
+    y: top + Math.floor(place / LEAVES_PER_LINE) * LEAF_H, w: LEAF_W, h: LEAF_H };
 }
 
-function mapLayout(features: readonly FeatureView[]): Pick<BoardScene["map"], "bounds" | "freeSlots"> {
-  let left = 0, top = 0, right = 4, bottom = 1;
-  const occupied = new Set<string>();
-  for (const { slot: { row, col } } of features) {
-    left = Math.min(left, Math.floor(col));
-    top = Math.min(top, Math.floor(row));
-    right = Math.max(right, Math.ceil(col + 1));
-    bottom = Math.max(bottom, Math.ceil(row + 2));
-    occupied.add(`${row},${col}`);
-  }
-  const freeSlots: BoardScene["map"]["freeSlots"] = [];
-  for (let row = top; row < bottom; row++) {
-    for (let col = left; col < right; col++) {
-      if (occupied.has(`${row},${col}`)) continue;
-      const slot = { row, col };
-      freeSlots.push({ slot, rect: slotRect(slot) });
+function zoomToBranch(branchId: string) {
+  return { code: "zoom_to_branch" as const, params: { branchId }, ...available };
+}
+
+function nodeName(name: string, cjkLimit: number, latinLimit: number): string {
+  const line = name.trim().replace(/\s+/gu, " ");
+  const limit = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u.test(line)
+    ? cjkLimit : latinLimit;
+  const chars = Array.from(line);
+  return chars.length > limit ? chars.slice(0, limit - 1).join("").trimEnd() + "…" : line;
+}
+
+type Leaf = BoardScene["map"]["leaves"][number];
+
+function mapTree(view: BoardView, byBranch: Map<string, Omit<Leaf, "rect">[]>, features: FeatureDetail[], text: SceneText) {
+  let top = 0;
+  const branches: BoardScene["map"]["branches"] = [];
+  const railBranches: BoardScene["rail"]["branches"] = [];
+  const leaves: Leaf[] = [];
+  const freePlaces: BoardScene["map"]["freePlaces"] = [];
+  const details = new Map(features.map(feature => [feature.featureId, feature]));
+  const configured = (view.branches ?? []).filter(branch => branch.id !== UNSORTED_BRANCH_ID);
+  const unsorted = byBranch.has(UNSORTED_BRANCH_ID)
+    ? [{ id: UNSORTED_BRANCH_ID, name: text.unsorted, summary: undefined }] : [];
+  for (const { id: branchId, name, summary } of [...configured, ...unsorted]) {
+    const branchLeaves = (byBranch.get(branchId) ?? []).sort((a, b) => a.place - b.place);
+    const end = (branchLeaves.at(-1)?.place ?? -1) + 1;
+    const height = LEAF_H * Math.max(1, Math.ceil(end / LEAVES_PER_LINE));
+    const occupied = new Set<number>();
+    const counts = { failed: 0, stale: 0, untested: 0, passed_unfalsified: 0, passed_verified: 0 };
+    let salience: Leaf["salience"] = branchLeaves.length ? "quiet" : "normal";
+    for (const leaf of branchLeaves) {
+      occupied.add(leaf.place);
+      counts[leaf.status.code]++;
+      if (SALIENCE_RANK.indexOf(leaf.salience) > SALIENCE_RANK.indexOf(salience)) salience = leaf.salience;
+      leaves.push({ ...leaf, rect: leafRect(top, leaf.place) });
     }
+    for (let place = 0; place <= end; place++) {
+      if (!occupied.has(place)) freePlaces.push({ branchId, place, rect: leafRect(top, place) });
+    }
+    const worst = STATUS_WORST_FIRST.find(status => counts[status] > 0) ?? "untested";
+    const statusLine = [
+      text.featureCount(branchLeaves.length),
+      ...(["failed", "stale", "untested"] as const).flatMap(status =>
+        counts[status] ? [text.statusCount(counts[status], status)] : []),
+    ].join(" · ");
+    const content = { branchId, name, statusLine, status: statusToken(worst, text) };
+    branches.push({ ...content, name: nodeName(name, 8, 24),
+      rect: { x: 0, y: top, w: BRANCH_W, h: height }, salience, intents: [zoomToBranch(branchId)] });
+    railBranches.push({ ...content, summary: summary ?? null,
+      leaves: branchLeaves.map(({ featureId, name, status, signal }) => ({
+        featureId, name, status,
+        line: signal?.text ?? details.get(featureId)?.primaryReason?.text ?? null,
+        intent: zoomToFeature(featureId),
+      })),
+      intents: [{ code: "zoom_out", ...available }, { code: "zoom_to_map", ...available }],
+    });
+    top += height;
   }
-  return { bounds: { x: left * 3, y: top * 2, w: (right - left) * 3, h: (bottom - top) * 2 }, freeSlots };
-}
-
-function lastRunText(run: NonNullable<BoardView["lastRun"]>): string {
-  const results = `${run.resultCount} ${run.resultCount === 1 ? "result" : "results"}`;
-  const outcome = run.timedOut
-    ? `timed out${run.timeoutSec === undefined ? "" : ` after ${run.timeoutSec} s`}`
-    : run.exitCode ? `failed (exit ${run.exitCode})`
-      : run.error ? "failed" : run.exitCode === null ? "did not finish" : "completed";
-  return `Last run ${outcome} · ${run.commit.slice(0, 7)} · ${run.startedAt} · ${results}${run.error ? ` · ${oneLine(run.error)}` : ""}`;
-}
-
-function statusSentence(feature: FeatureView, sampleCounts: z.infer<typeof sampleCountsSchema>): string {
-  const total = feature.samples.length;
-  if (!total) return "No samples yet.";
-  const firstReason = feature.samples.find(sample => sample.status === feature.status && sample.reasons.length);
-  const count = sampleCounts[feature.status];
-  const phrase = feature.status === "passed_unfalsified" ? `passed and ${count === 1 ? "remains" : "remain"} unfalsified`
-    : feature.status === "failed" ? "failed" : `${count === 1 ? "is" : "are"} ${feature.status}`;
-  const subject = `${count} of ${total} ${total === 1 ? "sample" : "samples"} ${phrase}`;
-  const explanation = firstReason && reasons(firstReason)[0].text;
-  return explanation ? `${subject}: ${explanation[0].toLowerCase()}${explanation.slice(1)}` : `${subject}.`;
+  return {
+    bounds: { x: 0, y: 0, w: BRANCH_W + LEAVES_PER_LINE * LEAF_W, h: top + LEAF_H },
+    branches, leaves, freePlaces, railBranches,
+  };
 }
 
 function collapse<T>(items: T[], limit: number) {
@@ -265,12 +404,16 @@ function collapse<T>(items: T[], limit: number) {
 }
 
 export function compileBoardScene(view: BoardView, opts: BoardSceneOptions = {}): BoardScene {
+  const text = sceneText(view.language);
   const counts = { failed: 0, stale: 0, untested: 0, passed: 0, changed: 0, active: 0 };
-  const lastRun = view.lastRun ? lastRunSchema.parse({ ...view.lastRun, text: lastRunText(view.lastRun) }) : null;
+  const lastRun = view.lastRun ? lastRunSchema.parse({
+    ...view.lastRun,
+    text: text.lastRun(view.lastRun) + (view.lastRun.error ? ` · ${oneLine(view.lastRun.error)}` : ""),
+  }) : null;
   const running = Boolean(view.runningRun);
   const runTests = {
     code: "run_tests" as const,
-    ...availability(running ? "Tests are already running." : opts.hasTestCommand === false ? "No test command is configured." : undefined),
+    ...availability(running ? text.testsRunning : opts.hasTestCommand === false ? text.noTestCommand : undefined),
   };
   const changedIds = new Set(view.sinceLastSeen?.changedFeatureIds);
   const changesByFeature = new Map<string, NonNullable<NonNullable<BoardView["sinceLastSeen"]>["sampleStatusChanges"]>>();
@@ -280,38 +423,40 @@ export function compileBoardScene(view: BoardView, opts: BoardSceneOptions = {})
     changesByFeature.set(change.featureId, changes);
   }
 
-  const cards: BoardScene["map"]["cards"] = [];
+  const byBranch = new Map<string, Omit<Leaf, "rect">[]>();
+  const branchNames = new Map(view.branches?.map(branch => [branch.id, branch.name]));
+  branchNames.set(UNSORTED_BRANCH_ID, text.unsorted);
   const features: FeatureDetail[] = [];
   const failures: AttentionItem[] = [], active: AttentionItem[] = [], changed: AttentionItem[] = [];
-  for (const feature of view.features) {
-    const { id: featureId, title, status } = feature;
+  for (const feature of placeBoardFeatures(view.features, view.branches)) {
+    const { id: featureId, title, status, branchId, place } = feature;
     const zoom = zoomToFeature(featureId);
-    const params = { featureId, expectedRev: view.boardRev };
+    const params = { featureId, branchId, place, expectedRev: view.boardRev };
     const sampleCounts = { failed: 0, stale: 0, untested: 0, passed_unfalsified: 0 };
-    let primaryReason: z.infer<typeof reasonTokenSchema> | null = null;
     const samples = feature.samples.map(sample => {
       sampleCounts[sample.status]++;
-      const fields = boardSampleSceneFields(sample);
+      const fields = boardSampleSceneFields(sample, view.language);
       const sampleZoom = zoomToSample(featureId, sample.id);
-      if (sample.status === "stale") primaryReason ??= fields.reasons[0] ?? null;
       if (sample.status === "failed") {
         failures.push({ code: "failed", text: `${title} · ${sample.text}`, intent: sampleZoom });
       }
-      const summary = sample.status === "failed" ? sample.result?.message?.trim() || "The test failed." : fields.reasons[0]?.text;
+      const summary = sample.status === "failed" ? sample.result?.message?.trim() || text.testFailed : fields.reasons[0]?.text;
       return { ...fields, summary: summary ? oneLine(summary) : null, intents: [sampleZoom] };
     });
+    const primaryReason = samples.find(sample => sample.status.code === status && sample.reasons.length)?.reasons[0] ?? null;
     const samplesById = new Map(samples.map(sample => [sample.id, sample]));
     const statusChanges = (changesByFeature.get(featureId) ?? []).flatMap(({ sampleId, before, now }) => {
       const sample = samplesById.get(sampleId);
-      return sample ? [{ sampleId, text: sample.text, before: statusToken(before), now: statusToken(now),
+      return sample ? [{ sampleId, text: sample.text, before: statusToken(before, text), now: statusToken(now, text),
         intent: zoomToSample(featureId, sampleId) }] : [];
     });
 
     const commits = commitsFor(feature, view, opts);
     const sessions = feature.active ? (feature.activeBy ?? []).map(({ sessionId, title }) => ({ sessionId, title })) : [];
-    const workingText = sessions.length ? `Working now · ${sessions.map(session => session.title).join(", ")}` : "Working now";
+    const workingText = sessions.length
+      ? `${text.titles.workingNow} · ${sessions.map(session => session.title).join(", ")}` : text.titles.workingNow;
     const changedSinceSeen = feature.changedSinceSeen || changedIds.has(featureId);
-    const changedText = commits.length ? `+${commits.length} ${commits.length === 1 ? "commit" : "commits"}` : "Changed since you last looked";
+    const changedText = commits.length ? text.commits(commits.length) : text.changed;
     if (feature.active) {
       counts.active++;
       active.push({ code: "active", text: `${title} · ${workingText}`, sessions, intent: zoom });
@@ -323,23 +468,24 @@ export function compileBoardScene(view: BoardView, opts: BoardSceneOptions = {})
     counts[status === "passed_unfalsified" ? "passed" : status]++;
 
     const signal: Signal | null = statusChanges.some(({ now }) => now.code === "failed")
-      ? { code: "failed_since_seen", text: "Failed since you last looked" }
-      : feature.active ? { code: "active", text: workingText, sessions }
+      ? { code: "failed_since_seen", text: text.failedSinceSeen }
+      : feature.active ? { code: "active", text: text.titles.workingNow, sessions }
         : changedSinceSeen ? { code: "changed_since_seen", text: changedText, commitCount: commits.length } : null;
 
-    cards.push({
-      featureId, rect: slotRect(feature.slot),
+    const token = statusToken(status, text);
+    const leaves = byBranch.get(branchId) ?? [];
+    leaves.push({
+      featureId, branchId, place, name: nodeName(feature.shortName?.trim() || title, 6, 20), status: token, signal,
       salience: status === "failed" ? "urgent" : feature.active ? "active" : changedSinceSeen ? "changed" : "normal",
-      lines: [
-        { title, status: statusToken(status) },
-        { oneLine: oneLine(feature.summary?.trim() || feature.behaviours[0]?.text || "") },
-        { sampleCounts, primaryReason },
-        { signal },
-      ],
       intents: [zoom, { code: "move_feature", params, ...available }],
     });
+    byBranch.set(branchId, leaves);
     features.push({
-      featureId, title, status: statusToken(status), statusSentence: statusSentence(feature, sampleCounts),
+      featureId, title, status: token,
+      statusSentence: samples.length
+        ? text.statusSentence(sampleCounts[status], samples.length, status, primaryReason?.text) : text.noSamples,
+      branch: { text: branchNames.get(branchId)!, intent: zoomToBranch(branchId) },
+      summary: feature.summary ?? null, sampleCounts, primaryReason,
       intents: [
         { code: "zoom_out", ...available }, { code: "zoom_to_map", ...available },
         { code: "ask_agent", params: { anchor: { featureId } }, ...available }, runTests,
@@ -348,38 +494,41 @@ export function compileBoardScene(view: BoardView, opts: BoardSceneOptions = {})
         commits: commits.slice(0, 5), remainingCommits: Math.max(0, commits.length - 5), sampleStatusChanges: statusChanges,
       } : null,
       workingNow: sessions,
-      behaviours: collapse(feature.behaviours.filter(item => item.layer === "intent").map(itemFields), 8),
+      behaviours: collapse(feature.behaviours.filter(item => item.layer === "intent").map(item => itemFields(item, text)), 8),
       samples: collapse(samples, 8),
       paths: collapse([...feature.paths], 0),
     });
   }
 
-  if (cards.some(card => card.salience !== "normal")) {
-    for (const card of cards) {
-      if (card.salience === "normal" && card.lines[0].status.code === "passed_unfalsified") card.salience = "quiet";
+  if (counts.failed || counts.active || counts.changed) {
+    for (const leaves of byBranch.values()) {
+      for (const leaf of leaves) {
+        if (leaf.salience === "normal" && leaf.status.code === "passed_unfalsified") leaf.salience = "quiet";
+      }
     }
   }
 
   const attention = [...failures, ...active, ...changed];
+  const { railBranches, ...map } = mapTree(view, byBranch, features, text);
   return {
-    version: 1,
+    version: 2,
     hud: {
       counts, head: view.head, lastRun, running, coverageGap: view.coverageGap.count,
       intents: [
         runTests,
-        { code: "mark_seen", ...availability(view.head ? undefined : "There is no project commit to mark.") },
+        { code: "mark_seen", ...availability(view.head ? undefined : text.noCommit) },
         { code: "draft_board", params: {}, ...available },
       ],
     },
     map: {
-      ...mapLayout(view.features), regions: [], cards,
+      trunk: view.trunk ?? "", ...map,
       intents: [
         { code: "set_lens", params: { lens: "all" }, ...available },
         { code: "set_lens", params: { lens: "attention" }, ...available },
       ],
     },
     rail: { attention, empty: attention.length ? null : {
-      text: "Nothing needs you.", lastRunLine: lastRun?.text ?? "No test runs yet.",
-    }, features },
+      text: text.nothingNeedsYou, lastRunLine: lastRun?.text ?? text.noRuns,
+    }, branches: railBranches, titles: { ...text.titles }, features },
   };
 }

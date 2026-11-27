@@ -1,7 +1,14 @@
 {
-  "version": 1,
+  "version": 2,
   "hud": {
-    "counts": {"failed":0,"stale":0,"untested":0,"passed":2,"changed":0,"active":0},
+    "counts": {
+      "failed": 0,
+      "stale": 0,
+      "untested": 0,
+      "passed": 2,
+      "changed": 0,
+      "active": 0
+    },
     "head": "abcdef0123456789abcdef0123456789abcdef01",
     "lastRun": {
       "id": "run-1",
@@ -14,73 +21,309 @@
     "running": false,
     "coverageGap": 0,
     "intents": [
-      {"code":"run_tests","enabled":true,"disabledReason":null},
-      {"code":"mark_seen","enabled":true,"disabledReason":null},
-      {"code":"draft_board","params":{},"enabled":true,"disabledReason":null}
+      {
+        "code": "run_tests",
+        "enabled": true,
+        "disabledReason": null
+      },
+      {
+        "code": "mark_seen",
+        "enabled": true,
+        "disabledReason": null
+      },
+      {
+        "code": "draft_board",
+        "params": {},
+        "enabled": true,
+        "disabledReason": null
+      }
     ]
   },
   "map": {
-    "bounds": {"x":0,"y":0,"w":12,"h":4},
-    "freeSlots": [
-      {"slot":{"row":0,"col":1},"rect":{"x":3,"y":0,"w":3,"h":2}},
-      {"slot":{"row":0,"col":3},"rect":{"x":9,"y":0,"w":3,"h":2}},
-      {"slot":{"row":1,"col":0},"rect":{"x":0,"y":2,"w":3,"h":2}},
-      {"slot":{"row":1,"col":1},"rect":{"x":3,"y":2,"w":3,"h":2}},
-      {"slot":{"row":1,"col":2},"rect":{"x":6,"y":2,"w":3,"h":2}},
-      {"slot":{"row":1,"col":3},"rect":{"x":9,"y":2,"w":3,"h":2}}
-    ],
-    "regions": [],
-    "cards": [
+    "trunk": "Find records in an indexed catalog.",
+    "bounds": {
+      "x": 0,
+      "y": 0,
+      "w": 29,
+      "h": 4
+    },
+    "branches": [
       {
-        "featureId": "lookup",
-        "rect": {"x":0,"y":0,"w":3,"h":2},
+        "branchId": "calm",
+        "name": "Catalog",
+        "statusLine": "2 features",
+        "status": {
+          "code": "passed_unfalsified",
+          "text": "passed · not falsified"
+        },
+        "rect": {
+          "x": 0,
+          "y": 0,
+          "w": 5,
+          "h": 2
+        },
         "salience": "normal",
-        "lines": [
-          {"title":"Look up a record","status":{"code":"passed_unfalsified","text":"passed · not falsified"}},
-          {"oneLine":"Find a record by its key. Return the record as stored."},
-          {"sampleCounts":{"failed":0,"stale":0,"untested":0,"passed_unfalsified":1},"primaryReason":null},
-          {"signal":null}
-        ],
         "intents": [
-          {"code":"zoom_to_feature","params":{"featureId":"lookup"},"enabled":true,"disabledReason":null},
-          {"code":"move_feature","params":{"featureId":"lookup","expectedRev":12},"enabled":true,"disabledReason":null}
-        ]
-      },
-      {
-        "featureId": "search",
-        "rect": {"x":6,"y":0,"w":3,"h":2},
-        "salience": "normal",
-        "lines": [
-          {"title":"Search the indexed catalog","status":{"code":"passed_unfalsified","text":"passed · not falsified"}},
-          {"oneLine":"Return exact matches before prefix matches, keeping ties in deterministic index…"},
-          {"sampleCounts":{"failed":0,"stale":0,"untested":0,"passed_unfalsified":1},"primaryReason":null},
-          {"signal":null}
-        ],
-        "intents": [
-          {"code":"zoom_to_feature","params":{"featureId":"search"},"enabled":true,"disabledReason":null},
-          {"code":"move_feature","params":{"featureId":"search","expectedRev":12},"enabled":true,"disabledReason":null}
+          {
+            "code": "zoom_to_branch",
+            "params": {
+              "branchId": "calm"
+            },
+            "enabled": true,
+            "disabledReason": null
+          }
         ]
       }
     ],
+    "leaves": [
+      {
+        "featureId": "lookup",
+        "branchId": "calm",
+        "place": 0,
+        "name": "Record lookup",
+        "status": {
+          "code": "passed_unfalsified",
+          "text": "passed · not falsified"
+        },
+        "signal": null,
+        "salience": "normal",
+        "intents": [
+          {
+            "code": "zoom_to_feature",
+            "params": {
+              "featureId": "lookup"
+            },
+            "enabled": true,
+            "disabledReason": null
+          },
+          {
+            "code": "move_feature",
+            "params": {
+              "featureId": "lookup",
+              "branchId": "calm",
+              "place": 0,
+              "expectedRev": 12
+            },
+            "enabled": true,
+            "disabledReason": null
+          }
+        ],
+        "rect": {
+          "x": 5,
+          "y": 0,
+          "w": 4,
+          "h": 2
+        }
+      },
+      {
+        "featureId": "search",
+        "branchId": "calm",
+        "place": 2,
+        "name": "Catalog search",
+        "status": {
+          "code": "passed_unfalsified",
+          "text": "passed · not falsified"
+        },
+        "signal": null,
+        "salience": "normal",
+        "intents": [
+          {
+            "code": "zoom_to_feature",
+            "params": {
+              "featureId": "search"
+            },
+            "enabled": true,
+            "disabledReason": null
+          },
+          {
+            "code": "move_feature",
+            "params": {
+              "featureId": "search",
+              "branchId": "calm",
+              "place": 2,
+              "expectedRev": 12
+            },
+            "enabled": true,
+            "disabledReason": null
+          }
+        ],
+        "rect": {
+          "x": 13,
+          "y": 0,
+          "w": 4,
+          "h": 2
+        }
+      }
+    ],
+    "freePlaces": [
+      {
+        "branchId": "calm",
+        "place": 1,
+        "rect": {
+          "x": 9,
+          "y": 0,
+          "w": 4,
+          "h": 2
+        }
+      },
+      {
+        "branchId": "calm",
+        "place": 3,
+        "rect": {
+          "x": 17,
+          "y": 0,
+          "w": 4,
+          "h": 2
+        }
+      }
+    ],
     "intents": [
-      {"code":"set_lens","params":{"lens":"all"},"enabled":true,"disabledReason":null},
-      {"code":"set_lens","params":{"lens":"attention"},"enabled":true,"disabledReason":null}
+      {
+        "code": "set_lens",
+        "params": {
+          "lens": "all"
+        },
+        "enabled": true,
+        "disabledReason": null
+      },
+      {
+        "code": "set_lens",
+        "params": {
+          "lens": "attention"
+        },
+        "enabled": true,
+        "disabledReason": null
+      }
     ]
   },
   "rail": {
     "attention": [],
-    "empty": {"text":"Nothing needs you.","lastRunLine":"Last run completed · abcdef0 · 2026-11-26T04:00:00.000Z · 2 results"},
+    "empty": {
+      "text": "Nothing needs you.",
+      "lastRunLine": "Last run completed · abcdef0 · 2026-11-26T04:00:00.000Z · 2 results"
+    },
+    "branches": [
+      {
+        "branchId": "calm",
+        "name": "Catalog",
+        "statusLine": "2 features",
+        "status": {
+          "code": "passed_unfalsified",
+          "text": "passed · not falsified"
+        },
+        "summary": null,
+        "leaves": [
+          {
+            "featureId": "lookup",
+            "name": "Record lookup",
+            "status": {
+              "code": "passed_unfalsified",
+              "text": "passed · not falsified"
+            },
+            "line": null,
+            "intent": {
+              "code": "zoom_to_feature",
+              "params": {
+                "featureId": "lookup"
+              },
+              "enabled": true,
+              "disabledReason": null
+            }
+          },
+          {
+            "featureId": "search",
+            "name": "Catalog search",
+            "status": {
+              "code": "passed_unfalsified",
+              "text": "passed · not falsified"
+            },
+            "line": null,
+            "intent": {
+              "code": "zoom_to_feature",
+              "params": {
+                "featureId": "search"
+              },
+              "enabled": true,
+              "disabledReason": null
+            }
+          }
+        ],
+        "intents": [
+          {
+            "code": "zoom_out",
+            "enabled": true,
+            "disabledReason": null
+          },
+          {
+            "code": "zoom_to_map",
+            "enabled": true,
+            "disabledReason": null
+          }
+        ]
+      }
+    ],
+    "titles": {
+      "attention": "Needs your attention",
+      "sinceLastSeen": "Since you last looked",
+      "workingNow": "Working now",
+      "behaviours": "Expected behaviours",
+      "samples": "Samples",
+      "paths": "Paths"
+    },
     "features": [
       {
         "featureId": "lookup",
         "title": "Look up a record",
-        "status": {"code":"passed_unfalsified","text":"passed · not falsified"},
+        "status": {
+          "code": "passed_unfalsified",
+          "text": "passed · not falsified"
+        },
         "statusSentence": "1 of 1 sample passed and remains unfalsified.",
+        "branch": {
+          "text": "Catalog",
+          "intent": {
+            "code": "zoom_to_branch",
+            "params": {
+              "branchId": "calm"
+            },
+            "enabled": true,
+            "disabledReason": null
+          }
+        },
+        "summary": "Find a record by its key.\n\tReturn the record as stored.",
+        "sampleCounts": {
+          "failed": 0,
+          "stale": 0,
+          "untested": 0,
+          "passed_unfalsified": 1
+        },
+        "primaryReason": null,
         "intents": [
-          {"code":"zoom_out","enabled":true,"disabledReason":null},
-          {"code":"zoom_to_map","enabled":true,"disabledReason":null},
-          {"code":"ask_agent","params":{"anchor":{"featureId":"lookup"}},"enabled":true,"disabledReason":null},
-          {"code":"run_tests","enabled":true,"disabledReason":null}
+          {
+            "code": "zoom_out",
+            "enabled": true,
+            "disabledReason": null
+          },
+          {
+            "code": "zoom_to_map",
+            "enabled": true,
+            "disabledReason": null
+          },
+          {
+            "code": "ask_agent",
+            "params": {
+              "anchor": {
+                "featureId": "lookup"
+              }
+            },
+            "enabled": true,
+            "disabledReason": null
+          },
+          {
+            "code": "run_tests",
+            "enabled": true,
+            "disabledReason": null
+          }
         ],
         "sinceLastSeen": null,
         "workingNow": [],
@@ -91,7 +334,10 @@
             {
               "id": "lookup",
               "text": "Return the entire record on an exact match.",
-              "layer": {"code":"intent","text":null}
+              "layer": {
+                "code": "intent",
+                "text": null
+              }
             }
           ]
         },
@@ -102,16 +348,25 @@
             {
               "id": "existing",
               "text": "An existing key returns the record.",
-              "layer": {"code":"fact","text":"fact"},
+              "layer": {
+                "code": "fact",
+                "text": "fact"
+              },
               "input": "k1",
               "output": "{ key: k1 }",
-              "status": {"code":"passed_unfalsified","text":"passed · not falsified"},
+              "status": {
+                "code": "passed_unfalsified",
+                "text": "passed · not falsified"
+              },
               "reasons": [],
               "summary": null,
               "intents": [
                 {
                   "code": "zoom_to_sample",
-                  "params": {"featureId":"lookup","sampleId":"existing"},
+                  "params": {
+                    "featureId": "lookup",
+                    "sampleId": "existing"
+                  },
                   "enabled": true,
                   "disabledReason": null
                 }
@@ -119,22 +374,73 @@
             }
           ]
         },
-        "paths": {"count":0,"visibleCount":0,"items":[]}
+        "paths": {
+          "count": 0,
+          "visibleCount": 0,
+          "items": []
+        }
       },
       {
         "featureId": "search",
         "title": "Search the indexed catalog",
-        "status": {"code":"passed_unfalsified","text":"passed · not falsified"},
+        "status": {
+          "code": "passed_unfalsified",
+          "text": "passed · not falsified"
+        },
         "statusSentence": "1 of 1 sample passed and remains unfalsified.",
+        "branch": {
+          "text": "Catalog",
+          "intent": {
+            "code": "zoom_to_branch",
+            "params": {
+              "branchId": "calm"
+            },
+            "enabled": true,
+            "disabledReason": null
+          }
+        },
+        "summary": null,
+        "sampleCounts": {
+          "failed": 0,
+          "stale": 0,
+          "untested": 0,
+          "passed_unfalsified": 1
+        },
+        "primaryReason": null,
         "intents": [
-          {"code":"zoom_out","enabled":true,"disabledReason":null},
-          {"code":"zoom_to_map","enabled":true,"disabledReason":null},
-          {"code":"ask_agent","params":{"anchor":{"featureId":"search"}},"enabled":true,"disabledReason":null},
-          {"code":"run_tests","enabled":true,"disabledReason":null}
+          {
+            "code": "zoom_out",
+            "enabled": true,
+            "disabledReason": null
+          },
+          {
+            "code": "zoom_to_map",
+            "enabled": true,
+            "disabledReason": null
+          },
+          {
+            "code": "ask_agent",
+            "params": {
+              "anchor": {
+                "featureId": "search"
+              }
+            },
+            "enabled": true,
+            "disabledReason": null
+          },
+          {
+            "code": "run_tests",
+            "enabled": true,
+            "disabledReason": null
+          }
         ],
         "sinceLastSeen": null,
         "workingNow": [],
-        "behaviours": {"count":0,"visibleCount":0,"items":[]},
+        "behaviours": {
+          "count": 0,
+          "visibleCount": 0,
+          "items": []
+        },
         "samples": {
           "count": 1,
           "visibleCount": 1,
@@ -142,14 +448,23 @@
             {
               "id": "ranked",
               "text": "Exact matches take precedence.",
-              "layer": {"code":"verdict","text":"decided by human"},
-              "status": {"code":"passed_unfalsified","text":"passed · not falsified"},
+              "layer": {
+                "code": "verdict",
+                "text": "decided by human"
+              },
+              "status": {
+                "code": "passed_unfalsified",
+                "text": "passed · not falsified"
+              },
               "reasons": [],
               "summary": null,
               "intents": [
                 {
                   "code": "zoom_to_sample",
-                  "params": {"featureId":"search","sampleId":"ranked"},
+                  "params": {
+                    "featureId": "search",
+                    "sampleId": "ranked"
+                  },
                   "enabled": true,
                   "disabledReason": null
                 }
@@ -157,7 +472,11 @@
             }
           ]
         },
-        "paths": {"count":0,"visibleCount":0,"items":[]}
+        "paths": {
+          "count": 0,
+          "visibleCount": 0,
+          "items": []
+        }
       }
     ]
   }

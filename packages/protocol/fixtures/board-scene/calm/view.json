@@ -6,7 +6,9 @@
       "id": "lookup",
       "title": "Look up a record",
       "summary": "Find a record by its key.\n\tReturn the record as stored.",
-      "slot": {"row":0,"col":0},
+      "branchId": "calm",
+      "place": 0,
+      "shortName": "Record lookup",
       "confirmed": true,
       "paths": [],
       "behaviours": [{"id":"lookup","text":"Return the entire record on an exact match.","layer":"intent"}],
@@ -28,7 +30,9 @@
     {
       "id": "search",
       "title": "Search the indexed catalog",
-      "slot": {"row":0,"col":2},
+      "branchId": "calm",
+      "place": 2,
+      "shortName": "Catalog search",
       "confirmed": true,
       "paths": [],
       "behaviours": [
@@ -61,5 +65,10 @@
     "startedAt": "2026-11-26T04:00:00.000Z",
     "exitCode": 0,
     "resultCount": 2
-  }
+  },
+  "trunk": "Find records in an indexed catalog.",
+  "language": "en",
+  "branches": [
+    {"id": "calm", "name": "Catalog"}
+  ]
 }

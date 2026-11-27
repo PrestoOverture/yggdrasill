@@ -1,5 +1,6 @@
 import type {
   BoardIntent,
+  BoardPosition,
   BoardSampleScene,
   BoardScene,
   Layer,
@@ -9,14 +10,12 @@ import type {
 
 export type BoardLevel = "L0" | "L1" | "L2";
 export type BoardLens = "all" | "attention";
-export type BoardSlot = { row: number; col: number };
+export type BoardSlot = BoardPosition;
 
 export const BOARD_RAIL_WIDTH_PX = 380;
 export const BOARD_MAP_PADDING_PX = 16;
 export const BOARD_CARD_GUTTER_PX = 10;
 export const BOARD_MAX_PX_PER_GU = 110;
-export const BOARD_CARD_W_GU = 3;
-export const BOARD_CARD_H_GU = 2;
 
 export const BOARD_HEADER_NAV_ROW_HEIGHT_PX = 30;
 export const BOARD_HEADER_HUD_ROW_HEIGHT_PX = 26;
@@ -102,7 +101,7 @@ export type LayerVisual = {
   railStyle: "none" | "solid" | "dotted" | "dashed" | "strong";
 };
 
-export type SalienceCode = BoardScene["map"]["cards"][number]["salience"];
+export type SalienceCode = BoardScene["map"]["leaves"][number]["salience"];
 
 export type HudCountKey = keyof BoardScene["hud"]["counts"];
 
@@ -163,12 +162,6 @@ export type BoardHeaderViewModel = {
   hud: HudViewModel;
 };
 
-export type CardSampleCountChip = {
-  code: keyof BoardScene["map"]["cards"][number]["lines"][2]["sampleCounts"];
-  count: number;
-  visual: StatusVisual;
-};
-
 export type CardVisibleLine =
   | {
       line: 1;
@@ -182,18 +175,7 @@ export type CardVisibleLine =
         accessibleLabel: string;
       };
     }
-  | { line: 2; kind: "one_line"; text: string }
-  | {
-      line: 3;
-      kind: "samples_reason";
-      sampleCounts: readonly CardSampleCountChip[];
-      primaryReason: { code: string; text: string } | null;
-    }
-  | {
-      line: 4;
-      kind: "signal";
-      signal: NonNullable<BoardScene["map"]["cards"][number]["lines"][3]["signal"]>;
-    };
+  | { line: 2; kind: "signal"; signal: NonNullable<BoardScene["map"]["leaves"][number]["signal"]> };
 
 export type CardControl = {
   role: "select" | "move";
@@ -392,13 +374,6 @@ const LAYER_RAIL_STYLE: Readonly<Record<Layer, LayerVisual["railStyle"]>> = {
   verdict: "strong",
 };
 
-const SAMPLE_COUNT_ORDER: readonly CardSampleCountChip["code"][] = [
-  "failed",
-  "stale",
-  "untested",
-  "passed_unfalsified",
-];
-
 export function formatBoardTimestamp(
   iso: string,
   options: FormatBoardTimestampOptions = {},
@@ -456,13 +431,6 @@ function formatDuration(durationMs: number): string {
   const minutes = Math.floor(totalSeconds / 60);
   const remSeconds = totalSeconds % 60;
   return remSeconds === 0 ? `${minutes}m` : `${minutes}m ${remSeconds}s`;
-}
-
-export function rectToBoardSlot(rect: Pick<BoardGuRect, "x" | "y">): BoardSlot {
-  return {
-    row: Math.round(rect.y / BOARD_CARD_H_GU),
-    col: Math.round(rect.x / BOARD_CARD_W_GU),
-  };
 }
 
 /**
@@ -588,14 +556,14 @@ export function layoutBoardScene(
       widthPx: canvasWidthPx,
       heightPx: Math.ceil(BOARD_MAP_PADDING_PX * 2 + scene.map.bounds.h * pxPerGu),
     },
-    cards: scene.map.cards.map(card => ({
+    cards: scene.map.leaves.map(card => ({
       featureId: card.featureId,
       guRect: card.rect,
       pxRect: toPxRect(card.rect),
-      slot: rectToBoardSlot(card.rect),
+      slot: { branchId: card.branchId, place: card.place },
     })),
-    freeSlots: scene.map.freeSlots.map(entry => ({
-      slot: entry.slot,
+    freeSlots: scene.map.freePlaces.map(entry => ({
+      slot: { branchId: entry.branchId, place: entry.place },
       guRect: entry.rect,
       pxRect: toPxRect(entry.rect),
     })),
@@ -750,7 +718,7 @@ export function buildBoardHeaderViewModel(
   const card =
     nav.level === "L0"
       ? null
-      : (scene.map.cards.find(entry => entry.featureId === nav.featureId) ?? null);
+      : (scene.map.leaves.find(entry => entry.featureId === nav.featureId) ?? null);
   const zoomToMapIntent =
     feature?.intents.find(intent => intent.code === "zoom_to_map") ?? null;
 
@@ -857,40 +825,20 @@ export function buildBoardHeaderViewModel(
 }
 
 export function buildCardViewModels(scene: BoardScene, lens: BoardLens): readonly CardViewModel[] {
-  return scene.map.cards.map(card => {
-    const [line1, line2, line3, line4] = card.lines;
-    const sampleCounts: CardSampleCountChip[] = SAMPLE_COUNT_ORDER
-      .filter(code => line3.sampleCounts[code] > 0)
-      .map(code => ({
-        code,
-        count: line3.sampleCounts[code],
-        visual: getStatusVisual(code),
-      }));
-
-    const visibleLines: CardVisibleLine[] = [
-      {
-        line: 1,
-        kind: "title_status",
-        title: line1.title,
-        status: {
-          token: line1.status,
-          visual: getStatusVisual(line1.status.code),
-          display: "symbol_only",
-          visibleText: null,
-          accessibleLabel: line1.status.text,
-        },
+  return scene.map.leaves.map(card => {
+    const visibleLines: CardVisibleLine[] = [{
+      line: 1,
+      kind: "title_status",
+      title: card.name,
+      status: {
+        token: card.status,
+        visual: getStatusVisual(card.status.code),
+        display: "symbol_only",
+        visibleText: null,
+        accessibleLabel: card.status.text,
       },
-      { line: 2, kind: "one_line", text: line2.oneLine },
-      {
-        line: 3,
-        kind: "samples_reason",
-        sampleCounts,
-        primaryReason: line3.primaryReason,
-      },
-    ];
-    if (line4.signal !== null) {
-      visibleLines.push({ line: 4, kind: "signal", signal: line4.signal });
-    }
+    }];
+    if (card.signal) visibleLines.push({ line: 2, kind: "signal", signal: card.signal });
 
     const selectIntent =
       card.intents.find(
@@ -909,7 +857,7 @@ export function buildCardViewModels(scene: BoardScene, lens: BoardLens): readonl
 
     return {
       featureId: card.featureId,
-      title: line1.title,
+      title: card.name,
       rawSalience: card.salience,
       effectiveSalience: resolveCardSalience(card.salience, lens),
       visibleLines,
@@ -1108,83 +1056,31 @@ export function buildRailViewModel(
   return null;
 }
 
-/**
- * Builds a spatial, coordinate-free selection grid for the keyboard Move dialog
- * using `scene.map.bounds`, `scene.map.cards`, and `scene.map.freeSlots`.
- */
+/** Builds a keyboard grid from the tree positions offered by the scene. */
 export function buildMoveSlotOptions(scene: BoardScene, featureId: string): MoveSlotGrid {
-  const minRow = Math.round(scene.map.bounds.y / BOARD_CARD_H_GU);
-  const minCol = Math.round(scene.map.bounds.x / BOARD_CARD_W_GU);
-  const rows = Math.max(1, Math.round(scene.map.bounds.h / BOARD_CARD_H_GU));
-  const cols = Math.max(1, Math.round(scene.map.bounds.w / BOARD_CARD_W_GU));
-
-  const cardByKey = new Map<string, { featureId: string; title: string }>();
-  for (const card of scene.map.cards) {
-    const slot = rectToBoardSlot(card.rect);
-    cardByKey.set(`${slot.row}:${slot.col}`, {
-      featureId: card.featureId,
-      title: card.lines[0].title,
-    });
-  }
-
-  const freeKeys = new Set(
-    scene.map.freeSlots.map(entry => `${entry.slot.row}:${entry.slot.col}`),
-  );
-
-  const movingCard = scene.map.cards.find(card => card.featureId === featureId);
-  const featureTitle = movingCard?.lines[0].title ?? featureId;
-
+  const cols = 6;
   const options: MoveSlotOption[] = [];
-  for (let rowOffset = 0; rowOffset < rows; rowOffset += 1) {
-    const row = minRow + rowOffset;
-    for (let colOffset = 0; colOffset < cols; colOffset += 1) {
-      const col = minCol + colOffset;
-      const key = `${row}:${col}`;
-      const occupant = cardByKey.get(key);
-      if (occupant?.featureId === featureId) {
-        options.push({
-          slot: { row, col },
-          gridRow: rowOffset + 1,
-          gridCol: colOffset + 1,
-          kind: "current",
-          featureId: occupant.featureId,
-          label: `Current · ${occupant.title}`,
-          disabled: true,
-        });
-      } else if (occupant) {
-        options.push({
-          slot: { row, col },
-          gridRow: rowOffset + 1,
-          gridCol: colOffset + 1,
-          kind: "occupied",
-          featureId: occupant.featureId,
-          label: `Swap with ${occupant.title}`,
-          disabled: false,
-        });
-      } else if (freeKeys.has(key)) {
-        options.push({
-          slot: { row, col },
-          gridRow: rowOffset + 1,
-          gridCol: colOffset + 1,
-          kind: "free",
-          featureId: null,
-          label: "Empty space",
-          disabled: false,
-        });
-      } else {
-        options.push({
-          slot: { row, col },
-          gridRow: rowOffset + 1,
-          gridCol: colOffset + 1,
-          kind: "unavailable",
-          featureId: null,
-          label: "Unavailable space",
-          disabled: true,
-        });
-      }
+  let rows = 0;
+  for (const { branchId } of scene.map.branches) {
+    const leaves = scene.map.leaves.filter(leaf => leaf.branchId === branchId);
+    const free = scene.map.freePlaces.filter(place => place.branchId === branchId);
+    const end = free.at(-1)?.place ?? -1;
+    const branchRows = Math.max(1, Math.ceil((end + 1) / cols));
+    const occupants = new Map(leaves.map(leaf => [leaf.place, leaf]));
+    for (let place = 0; place < branchRows * cols; place++) {
+      const occupant = occupants.get(place);
+      const current = occupant?.featureId === featureId;
+      const kind = current ? "current" : occupant ? "occupied" : place <= end ? "free" : "unavailable";
+      const label = current ? `Current · ${occupant?.name}` : occupant ? `Swap with ${occupant.name}`
+        : kind === "free" ? "Empty space" : "Unavailable space";
+      options.push({
+        slot: { branchId, place }, gridRow: rows + Math.floor(place / cols) + 1, gridCol: place % cols + 1,
+        kind, featureId: occupant?.featureId ?? null, label, disabled: current || kind === "unavailable",
+      });
     }
+    rows += branchRows;
   }
-
+  const featureTitle = scene.map.leaves.find(leaf => leaf.featureId === featureId)?.name ?? featureId;
   return { rows, cols, featureTitle, options };
 }
 
@@ -1317,6 +1213,7 @@ export async function dispatchBoardIntent(
 
   switch (intent.code) {
     case "zoom_to_map":
+    case "zoom_to_branch":
       context.navigate({ level: "L0" });
       return { ok: true };
 
@@ -1383,20 +1280,18 @@ export async function dispatchBoardIntent(
       context.openDraftDialog();
       return { ok: true };
 
-    case "move_feature":
-      if (intent.params.slot) {
-        return finishMutation(
-          await context.api.moveBoardFeature(
-            context.projectId,
-            intent.params.featureId,
-            intent.params.slot,
-            intent.params.expectedRev,
-          ),
-          context,
-        );
+    case "move_feature": {
+      const { featureId, branchId, place, expectedRev } = intent.params;
+      const leaf = context.scene.map.leaves.find(item => item.featureId === featureId);
+      if (leaf?.branchId === branchId && leaf.place === place) {
+        context.openMoveDialog(featureId, expectedRev);
+        return { ok: true };
       }
-      context.openMoveDialog(intent.params.featureId, intent.params.expectedRev);
-      return { ok: true };
+      return finishMutation(
+        await context.api.moveBoardFeature(context.projectId, featureId, { branchId, place }, expectedRev),
+        context,
+      );
+    }
 
     case "ask_agent":
       context.onAskAgent(
@@ -1419,14 +1314,18 @@ export function collectAllSceneIntents(
     ...scene.hud.intents,
     ...scene.map.intents,
   ];
-  for (const card of scene.map.cards) {
+  for (const branch of scene.map.branches) intents.push(...branch.intents);
+  for (const card of scene.map.leaves) {
     intents.push(...card.intents);
   }
   for (const item of scene.rail.attention) {
     intents.push(item.intent);
   }
+  for (const branch of scene.rail.branches) {
+    intents.push(...branch.intents, ...branch.leaves.map(leaf => leaf.intent));
+  }
   for (const feature of scene.rail.features) {
-    intents.push(...feature.intents);
+    intents.push(feature.branch.intent, ...feature.intents);
     if (feature.sinceLastSeen) {
       for (const change of feature.sinceLastSeen.sampleStatusChanges) {
         intents.push(change.intent);
