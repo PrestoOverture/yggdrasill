@@ -55,6 +55,18 @@ Decided 2026-11-26 after independent proposals from Codex and Gemini: one platfo
 
 **Real Test M4**: on this repo after a fresh draft: L0 cards each show four lines with a one-line purpose; opening L1 and L2 leaves every card rect unchanged; a stale sample names its reason; a proposed intent shows in the rail as a decision and confirming it clears it; L2 shows the test source and run history; the coverage gap count matches unmapped files.
 
+## M5 — Tree map (In progress, started 2026-11-27)
+
+The user, after 6.6: cards one by one give no sense of the whole; each must be read to know what it is about. Decision: layout "A" — a tree that grows to the right: trunk (one sentence), branches (short names), leaves (features with short names, status, one signal). Board content in the user's language. Spec: `docs/board-format.md` v2.
+
+| Task | Who | Depends on | Scope |
+|---|---|---|---|
+| 7.1 Tree data + scene: trunk/branches/shortName/place/language, MCP `set_board_meta`/`upsert_branch`/`remove_branch`, tree layout + branch rail, zh/en compiler text, legacy → Unsorted, goldens incl. `tree`; fixes: `coverageIgnore` via MCP, `test.each` binding, `remove_item` kind | Codex | 6.6 | protocol, server |
+| 7.2 Web renderer for the tree: trunk line, branch nodes + connectors, two-line leaves, branch rail, move by branch/place, rect stability | Gemini | 7.1 | `apps/web` |
+| 7.3 Redraw this repo's board in Chinese with an agent; Real Test | Claude | 7.2 | `.yggdrasill/board.json` |
+
+**Real Test M5**: on this repo after the agent redraw: at 1280×800 the trunk and every branch are visible without scrolling; every leaf name is ≤ 6 CJK chars; leaf rects are identical across map / branch / L1 / L2; after an agent adds a feature it appears at the end of its branch and no other leaf moves; the branch view opens and lists its leaves.
+
 ## Follow-ups after the Real Tests (Complete)
 
 | Batch | Who | Scope |
