@@ -178,3 +178,11 @@ Minor follow-ups seen (not blocking): the trunk line repeats the project name (r
 ## Status at end of 2026-11-27 (M5)
 
 `main` = this commit; 200 tests green. M5 done: tree map spec v2, data/MCP/scene (7.1), web renderer (7.2), Chinese tree board for this repo (7.3), Real Test PASS. Open: the minor follow-ups above; older items (other agents live after logins — never Gemini CLI, falsification design, Step 1b).
+
+## 2026-11-28 — session end
+
+User reviewed the M5 tree board in the T3 preview: "好多了" (much better). No changes requested; session closed. Board format v2 stands as is.
+
+Next session, pick up from:
+1. Minor follow-ups (only when the user asks): trunk line repeats the project name and wraps; renderer chrome still English beside zh-CN content; "AI-flavoured" UI polish.
+2. Older items: live-test other agents after logins (never Gemini CLI on the personal account), falsification design, Step 1b.
