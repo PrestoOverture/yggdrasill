@@ -67,7 +67,7 @@ The user, after 6.6: cards one by one give no sense of the whole; each must be r
 
 **Real Test M5**: on this repo after the agent redraw: at 1280×800 the trunk and every branch are visible without scrolling; every leaf name is ≤ 6 CJK chars; leaf rects are identical across map / branch / L1 / L2; after an agent adds a feature it appears at the end of its branch and no other leaf moves; the branch view opens and lists its leaves.
 
-## M6 — Real tree (in progress)
+## M6 — Real tree (Complete — Real Test PASS 2026-11-29)
 
 The user (2026-11-29): M5 is a kanban, not a tree; "one map only" is dropped (vision principle 7). Build the real tree first; the relation Graph is a later milestone. Spec: `docs/board-format.md` v3 (roundtable; O1 = wrap at 48, O2 = centred, user 2026-11-29).
 
@@ -78,7 +78,7 @@ The user (2026-11-29): M5 is a kanban, not a tree; "one map only" is dropped (vi
 | 8.3 Web renderer for the real tree | Gemini | 8.2 | `apps/web` |
 | 8.4 Real Test | Claude | 8.3 | — |
 
-**Real Test M6** (draft): this repo at 1280×800: all 5 branches, 12 features and every sample glyph drawn, no scrolling; with a failing test its dot is visible at L0 without hovering; adding a sample adds one dot and moves nothing else; adding a feature moves no feature in its branch or above; rects and scroll identical across lenses and L0 / branch / L1 / L2; statuses distinguishable in grayscale; every sample reachable by keyboard.
+**Real Test M6**: this repo at 1280×800: all 5 branches, 12 features and every sample glyph drawn, no scrolling; with a failing test its dot is visible at L0 without hovering; adding a sample adds one dot and moves nothing else; adding a feature moves no feature in its branch or above; rects and scroll identical across lenses and L0 / branch / L1 / L2; statuses distinguishable in grayscale; every sample reachable by keyboard.
 
 ## Follow-ups after the Real Tests (Complete)
 
@@ -91,6 +91,7 @@ All verified live (see `progress.md`). Approval flow now live-tested on Claude a
 
 ## Next (waiting on the user)
 
+- **Relation Graph** (auxiliary view, its own milestone): the user wants it after using the tree for a few days.
 1. **Falsification integration** (solid green): design with the user, then c2c evidence.
 2. **Other agents live** (last, user 2026-11-29): after the user signs in to Qwen / Kimi / MiniMax / OpenCode / MiMo and adds a DeepSeek key, live-prompt each through Yggdrasill. Gemini CLI is never live-tested on the personal account.
 
