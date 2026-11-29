@@ -1,11 +1,14 @@
 import { z } from "zod";
 import { boardPositionSchema } from "./api.js";
 import {
-  boardViewSchema, layerSchema, placeBoardFeatures, sampleStatusSchema, testResultSchema, UNSORTED_BRANCH_ID,
+  boardViewSchema, layerSchema, placeBoardFeatures, placeBoardSamples, resolveBoardRowSpans, SAMPLES_PER_ROW,
+  sampleStatusSchema, testResultSchema, UNSORTED_BRANCH_ID,
   type Behaviour, type BoardView, type FeatureView, type SampleStatus, type SampleView,
 } from "./board.js";
 
 const rectSchema = z.object({ x: z.number(), y: z.number(), w: z.number(), h: z.number() });
+const pointSchema = z.object({ x: z.number(), y: z.number() });
+const segmentSchema = z.object({ from: pointSchema, to: pointSchema });
 const statusTokenSchema = z.object({
   code: z.enum([...sampleStatusSchema.options, "passed_verified"]),
   text: z.string(),
@@ -84,9 +87,21 @@ const featureDetailSchema = z.object({
 
 const branchContentSchema = branchParams.extend({ name: z.string(), statusLine: z.string(), status: statusTokenSchema });
 const leafContentSchema = featureParams.extend({ name: z.string(), status: statusTokenSchema });
+const nodeSchema = z.object({ rect: rectSchema, status: statusTokenSchema, salience: salienceSchema, intents: intentsSchema });
+const mapSampleSchema = z.object({
+  sampleId: z.string(), place: z.int().nonnegative(), point: pointSchema,
+  status: statusTokenSchema, salience: salienceSchema, intents: intentsSchema,
+});
+const mapEdgeSchema = z.discriminatedUnion("kind", [
+  branchParams.extend({ kind: z.literal("trunk_branch") }),
+  branchParams.extend({ kind: z.literal("branch_feature"), featureId: z.string() }),
+]).and(segmentSchema.extend({
+  weightClass: z.union([z.literal(1), z.literal(2), z.literal(3), z.literal(4)]),
+  status: statusTokenSchema, salience: salienceSchema,
+}));
 
 export const boardSceneSchema = z.object({
-  version: z.literal(2),
+  version: z.literal(3),
   hud: z.object({
     counts: z.object({
       failed: z.number(), stale: z.number(), untested: z.number(),
@@ -97,13 +112,15 @@ export const boardSceneSchema = z.object({
   }),
   map: z.object({
     trunk: z.string(),
+    trunkNode: nodeSchema,
     bounds: rectSchema,
     freePlaces: z.array(boardPositionSchema.extend({ rect: rectSchema })),
-    branches: z.array(branchContentSchema.extend({ rect: rectSchema, salience: salienceSchema, intents: intentsSchema })),
-    leaves: z.array(leafContentSchema.extend({
-      ...boardPositionSchema.shape, rect: rectSchema, salience: salienceSchema,
-      signal: signalSchema.nullable(), intents: intentsSchema,
+    branches: z.array(branchContentSchema.extend({ ...nodeSchema.shape, sampleCount: z.int().nonnegative() })),
+    features: z.array(leafContentSchema.extend({
+      ...boardPositionSchema.shape, ...nodeSchema.shape, signal: signalSchema.nullable(),
+      sampleCount: z.int().nonnegative(), twigs: z.array(segmentSchema), samples: z.array(mapSampleSchema),
     })),
+    edges: z.array(mapEdgeSchema),
     intents: intentsSchema,
   }),
   rail: z.object({
@@ -321,17 +338,33 @@ function commitsFor(feature: FeatureView, view: BoardView, opts: BoardSceneOptio
     .map(({ sha, subject }) => ({ sha, subject }));
 }
 
-const BRANCH_W = 5;
-const LEAF_W = 4;
-const LEAF_H = 2;
-const LEAVES_PER_LINE = 6;
-const STATUS_WORST_FIRST = ["failed", "stale", "untested", "passed_unfalsified"] as const;
-const SALIENCE_RANK: readonly BoardScene["map"]["leaves"][number]["salience"][] =
-  ["quiet", "normal", "changed", "active", "urgent"];
+export const MAP_W = 30;
+export const ROW_H = 1.5;
+export const BRANCH_GAP = 0.5;
+export const NODE_H = 1.5;
+export const TRUNK_X = 0;
+export const TRUNK_W = 2.6;
+export const BRANCH_X = 4.6;
+export const BRANCH_W = 4.8;
+export const FEATURE_X = 11.4;
+export const FEATURE_W = 5.6;
+export const SAMPLE_X = 17.75;
+export const SAMPLE_PITCH = 0.5;
+export const SAMPLE_Y_OFFSET = 0.3;
+export const TWIG_X = 17.25;
 
-function leafRect(top: number, place: number) {
-  return { x: BRANCH_W + (place % LEAVES_PER_LINE) * LEAF_W,
-    y: top + Math.floor(place / LEAVES_PER_LINE) * LEAF_H, w: LEAF_W, h: LEAF_H };
+const STATUS_WORST_FIRST = ["failed", "stale", "untested", "passed_unfalsified"] as const;
+type Salience = z.infer<typeof salienceSchema>;
+const SALIENCE_RANK: readonly Salience[] = ["quiet", "normal", "changed", "active", "urgent"];
+
+function maxSalience(nodes: readonly { salience: Salience }[]): Salience {
+  return nodes.reduce<Salience>((max, { salience }) =>
+    SALIENCE_RANK.indexOf(salience) > SALIENCE_RANK.indexOf(max) ? salience : max,
+  nodes.length ? "quiet" : "normal");
+}
+
+function nodeRect(x: number, y: number, w: number) {
+  return { x, y, w, h: NODE_H };
 }
 
 function zoomToBranch(branchId: string) {
@@ -346,56 +379,114 @@ function nodeName(name: string, cjkLimit: number, latinLimit: number): string {
   return chars.length > limit ? chars.slice(0, limit - 1).join("").trimEnd() + "…" : line;
 }
 
-type Leaf = BoardScene["map"]["leaves"][number];
+type MapFeature = BoardScene["map"]["features"][number];
+type MapSampleDraft = Omit<MapFeature["samples"][number], "point">;
+type MapFeatureDraft = Omit<MapFeature, "rect" | "twigs" | "samples"> & { samples: MapSampleDraft[] };
+type Edge = BoardScene["map"]["edges"][number];
 
-function mapTree(view: BoardView, byBranch: Map<string, Omit<Leaf, "rect">[]>, features: FeatureDetail[], text: SceneText) {
+function positionMapFeature(feature: MapFeatureDraft, top: number): MapFeature {
+  const lastColumnByRow = new Map<number, number>();
+  const samples = [...feature.samples].sort((a, b) => a.place - b.place).map(sample => {
+    const row = Math.floor(sample.place / SAMPLES_PER_ROW);
+    const i = sample.place % SAMPLES_PER_ROW;
+    const x = SAMPLE_X + SAMPLE_PITCH * Math.floor(i / 2);
+    const centre = top + ROW_H * row + ROW_H / 2;
+    lastColumnByRow.set(row, x);
+    return { ...sample, point: { x, y: centre + (i % 2 ? SAMPLE_Y_OFFSET : -SAMPLE_Y_OFFSET) } };
+  });
+  const twigs = [...lastColumnByRow].map(([row, x]) => {
+    const y = top + ROW_H * row + ROW_H / 2;
+    return { from: { x: TWIG_X, y }, to: { x, y } };
+  });
+  const lastTwig = twigs.at(-1);
+  const firstRowCentre = top + ROW_H / 2;
+  if (lastTwig && lastTwig.to.y > firstRowCentre) {
+    twigs.push({ from: { x: TWIG_X, y: firstRowCentre }, to: lastTwig.from });
+  }
+  return { ...feature, rect: nodeRect(FEATURE_X, top, FEATURE_W), twigs, samples };
+}
+
+function edgeBetween(parent: MapFeature["rect"], child: Pick<MapFeature, "rect" | "status" | "salience" | "sampleCount">) {
+  const { rect, status, salience, sampleCount } = child;
+  const weightClass = sampleCount >= 40 ? 4 : sampleCount >= 20 ? 3 : sampleCount >= 8 ? 2 : 1;
+  return {
+    from: { x: Number((parent.x + parent.w).toFixed(2)), y: parent.y + parent.h / 2 },
+    to: { x: rect.x, y: rect.y + rect.h / 2 }, weightClass, status, salience,
+  } satisfies Omit<Edge, "kind" | "branchId">;
+}
+
+function mapTree(view: BoardView, rowSpans: Record<string, number[]>, byBranch: Map<string, MapFeatureDraft[]>,
+  details: FeatureDetail[], text: SceneText) {
   let top = 0;
   const branches: BoardScene["map"]["branches"] = [];
   const railBranches: BoardScene["rail"]["branches"] = [];
-  const leaves: Leaf[] = [];
+  const features: MapFeature[] = [];
   const freePlaces: BoardScene["map"]["freePlaces"] = [];
-  const details = new Map(features.map(feature => [feature.featureId, feature]));
+  const detailsById = new Map(details.map(feature => [feature.featureId, feature]));
   const configured = (view.branches ?? []).filter(branch => branch.id !== UNSORTED_BRANCH_ID);
-  const unsorted = byBranch.has(UNSORTED_BRANCH_ID)
+  const unsorted = rowSpans[UNSORTED_BRANCH_ID].length
     ? [{ id: UNSORTED_BRANCH_ID, name: text.unsorted, summary: undefined }] : [];
   for (const { id: branchId, name, summary } of [...configured, ...unsorted]) {
-    const branchLeaves = (byBranch.get(branchId) ?? []).sort((a, b) => a.place - b.place);
-    const end = (branchLeaves.at(-1)?.place ?? -1) + 1;
-    const height = LEAF_H * Math.max(1, Math.ceil(end / LEAVES_PER_LINE));
-    const occupied = new Set<number>();
+    const branchFeatures = new Map((byBranch.get(branchId) ?? []).map(feature => [feature.place, feature]));
+    const spans = rowSpans[branchId];
     const counts = { failed: 0, stale: 0, untested: 0, passed_unfalsified: 0, passed_verified: 0 };
-    let salience: Leaf["salience"] = branchLeaves.length ? "quiet" : "normal";
-    for (const leaf of branchLeaves) {
-      occupied.add(leaf.place);
-      counts[leaf.status.code]++;
-      if (SALIENCE_RANK.indexOf(leaf.salience) > SALIENCE_RANK.indexOf(salience)) salience = leaf.salience;
-      leaves.push({ ...leaf, rect: leafRect(top, leaf.place) });
+    const ordered: MapFeature[] = [];
+    let rows = 0;
+    let sampleCount = 0;
+    for (let place = 0; place <= spans.length; place++) {
+      const rowTop = top + ROW_H * rows;
+      const feature = branchFeatures.get(place);
+      if (feature) {
+        counts[feature.status.code]++;
+        sampleCount += feature.sampleCount;
+        ordered.push(positionMapFeature(feature, rowTop));
+      } else {
+        freePlaces.push({ branchId, place, rect: nodeRect(FEATURE_X, rowTop, FEATURE_W) });
+      }
+      rows += spans[place] ?? 0;
     }
-    for (let place = 0; place <= end; place++) {
-      if (!occupied.has(place)) freePlaces.push({ branchId, place, rect: leafRect(top, place) });
-    }
+    features.push(...ordered);
+    const height = ROW_H * Math.max(1, rows);
     const worst = STATUS_WORST_FIRST.find(status => counts[status] > 0) ?? "untested";
     const statusLine = [
-      text.featureCount(branchLeaves.length),
+      text.featureCount(ordered.length),
       ...(["failed", "stale", "untested"] as const).flatMap(status =>
         counts[status] ? [text.statusCount(counts[status], status)] : []),
     ].join(" · ");
     const content = { branchId, name, statusLine, status: statusToken(worst, text) };
     branches.push({ ...content, name: nodeName(name, 8, 24),
-      rect: { x: 0, y: top, w: BRANCH_W, h: height }, salience, intents: [zoomToBranch(branchId)] });
+      rect: nodeRect(BRANCH_X, top + (height - NODE_H) / 2, BRANCH_W),
+      salience: maxSalience(ordered), sampleCount, intents: [zoomToBranch(branchId)] });
     railBranches.push({ ...content, summary: summary ?? null,
-      leaves: branchLeaves.map(({ featureId, name, status, signal }) => ({
+      leaves: ordered.map(({ featureId, name, status, signal }) => ({
         featureId, name, status,
-        line: signal?.text ?? details.get(featureId)?.primaryReason?.text ?? null,
+        line: signal?.text ?? detailsById.get(featureId)?.primaryReason?.text ?? null,
         intent: zoomToFeature(featureId),
       })),
       intents: [{ code: "zoom_out", ...available }, { code: "zoom_to_map", ...available }],
     });
-    top += height;
+    top += height + BRANCH_GAP;
   }
+  const height = Math.max(NODE_H, top - BRANCH_GAP);
+  const worst = STATUS_WORST_FIRST.find(status => features.some(feature => feature.status.code === status)) ?? "untested";
+  const trunkNode = {
+    rect: nodeRect(TRUNK_X, (height - NODE_H) / 2, TRUNK_W),
+    status: statusToken(worst, text), salience: maxSalience(features),
+    intents: [{ code: "zoom_to_map" as const, ...available }],
+  };
+  const branchesById = new Map(branches.map(branch => [branch.branchId, branch]));
+  const edges: Edge[] = [
+    ...branches.map(branch => ({
+      kind: "trunk_branch" as const, branchId: branch.branchId, ...edgeBetween(trunkNode.rect, branch),
+    })),
+    ...features.map(feature => ({
+      kind: "branch_feature" as const, branchId: feature.branchId, featureId: feature.featureId,
+      ...edgeBetween(branchesById.get(feature.branchId)!.rect, feature),
+    })),
+  ];
   return {
-    bounds: { x: 0, y: 0, w: BRANCH_W + LEAVES_PER_LINE * LEAF_W, h: top + LEAF_H },
-    branches, leaves, freePlaces, railBranches,
+    bounds: { x: 0, y: 0, w: MAP_W, h: height },
+    trunkNode, branches, features, edges, freePlaces, railBranches,
   };
 }
 
@@ -423,12 +514,16 @@ export function compileBoardScene(view: BoardView, opts: BoardSceneOptions = {})
     changesByFeature.set(change.featureId, changes);
   }
 
-  const byBranch = new Map<string, Omit<Leaf, "rect">[]>();
+  const byBranch = new Map<string, MapFeatureDraft[]>();
   const branchNames = new Map(view.branches?.map(branch => [branch.id, branch.name]));
   branchNames.set(UNSORTED_BRANCH_ID, text.unsorted);
   const features: FeatureDetail[] = [];
   const failures: AttentionItem[] = [], active: AttentionItem[] = [], changed: AttentionItem[] = [];
-  for (const feature of placeBoardFeatures(view.features, view.branches)) {
+  const positioned = placeBoardFeatures(view.features, view.branches).map(feature => ({
+    ...feature, samples: placeBoardSamples(feature.samples),
+  }));
+  const rowSpans = resolveBoardRowSpans({ ...view, features: positioned });
+  for (const feature of positioned) {
     const { id: featureId, title, status, branchId, place } = feature;
     const zoom = zoomToFeature(featureId);
     const params = { featureId, branchId, place, expectedRev: view.boardRev };
@@ -473,13 +568,22 @@ export function compileBoardScene(view: BoardView, opts: BoardSceneOptions = {})
         : changedSinceSeen ? { code: "changed_since_seen", text: changedText, commitCount: commits.length } : null;
 
     const token = statusToken(status, text);
-    const leaves = byBranch.get(branchId) ?? [];
-    leaves.push({
+    const changedSampleIds = new Set(statusChanges.filter(({ before, now }) => before.code !== now.code)
+      .map(({ sampleId }) => sampleId));
+    const mapSamples: MapSampleDraft[] = feature.samples.map(({ id: sampleId, place, status }, index) => ({
+      sampleId, place, status: samples[index].status,
+      salience: status === "failed" ? "urgent" : changedSampleIds.has(sampleId) ? "changed" : "normal",
+      intents: samples[index].intents,
+    }));
+    const branchFeatures = byBranch.get(branchId) ?? [];
+    branchFeatures.push({
       featureId, branchId, place, name: nodeName(feature.shortName?.trim() || title, 6, 20), status: token, signal,
-      salience: status === "failed" ? "urgent" : feature.active ? "active" : changedSinceSeen ? "changed" : "normal",
+      salience: status === "failed" ? "urgent" : feature.active ? "active"
+        : changedSinceSeen || changedSampleIds.size ? "changed" : "normal",
+      sampleCount: samples.length, samples: mapSamples,
       intents: [zoom, { code: "move_feature", params, ...available }],
     });
-    byBranch.set(branchId, leaves);
+    byBranch.set(branchId, branchFeatures);
     features.push({
       featureId, title, status: token,
       statusSentence: samples.length
@@ -500,18 +604,19 @@ export function compileBoardScene(view: BoardView, opts: BoardSceneOptions = {})
     });
   }
 
-  if (counts.failed || counts.active || counts.changed) {
-    for (const leaves of byBranch.values()) {
-      for (const leaf of leaves) {
-        if (leaf.salience === "normal" && leaf.status.code === "passed_unfalsified") leaf.salience = "quiet";
+  const mapFeatures = [...byBranch.values()].flat();
+  if (mapFeatures.some(({ salience }) => salience === "urgent" || salience === "active" || salience === "changed")) {
+    for (const feature of mapFeatures) {
+      for (const node of [feature, ...feature.samples]) {
+        if (node.salience === "normal" && node.status.code === "passed_unfalsified") node.salience = "quiet";
       }
     }
   }
 
   const attention = [...failures, ...active, ...changed];
-  const { railBranches, ...map } = mapTree(view, byBranch, features, text);
+  const { railBranches, ...map } = mapTree(view, rowSpans, byBranch, features, text);
   return {
-    version: 2,
+    version: 3,
     hud: {
       counts, head: view.head, lastRun, running, coverageGap: view.coverageGap.count,
       intents: [

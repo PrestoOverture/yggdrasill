@@ -1,6 +1,6 @@
 import { lstat, readFile, realpath, stat } from "node:fs/promises";
 import { dirname, isAbsolute, relative, resolve, sep, win32 } from "node:path";
-import { boardSchema, placeBoardFeatures, placeBoardSamples, type Board } from "@ygg/protocol";
+import { boardSchema, placeBoardFeatures, placeBoardSamples, resolveBoardRowSpans, type Board } from "@ygg/protocol";
 import { BoardError } from "./git.js";
 
 export function isMissing(error: unknown): boolean {
@@ -109,6 +109,7 @@ export async function loadBoard(root: string, { checkSamplePaths = true } = {}):
     board.features = placeBoardFeatures(board.features, board.branches).map(feature => ({
       ...feature, samples: placeBoardSamples(feature.samples),
     }));
+    board.rowSpans = resolveBoardRowSpans(board);
   } catch {
     throw new BoardError(400, "Invalid board.json");
   }

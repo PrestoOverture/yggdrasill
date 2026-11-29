@@ -1,5 +1,5 @@
 {
-  "version": 2,
+  "version": 3,
   "hud": {
     "counts": {
       "failed": 0,
@@ -37,8 +37,28 @@
     "bounds": {
       "x": 0,
       "y": 0,
-      "w": 29,
-      "h": 4
+      "w": 30,
+      "h": 3
+    },
+    "trunkNode": {
+      "rect": {
+        "x": 0,
+        "y": 0.75,
+        "w": 2.6,
+        "h": 1.5
+      },
+      "status": {
+        "code": "stale",
+        "text": "stale"
+      },
+      "salience": "normal",
+      "intents": [
+        {
+          "code": "zoom_to_map",
+          "enabled": true,
+          "disabledReason": null
+        }
+      ]
     },
     "branches": [
       {
@@ -50,12 +70,13 @@
           "text": "stale"
         },
         "rect": {
-          "x": 0,
-          "y": 0,
-          "w": 5,
-          "h": 2
+          "x": 4.6,
+          "y": 0.75,
+          "w": 4.8,
+          "h": 1.5
         },
         "salience": "normal",
+        "sampleCount": 7,
         "intents": [
           {
             "code": "zoom_to_branch",
@@ -68,7 +89,7 @@
         ]
       }
     ],
-    "leaves": [
+    "features": [
       {
         "featureId": "bindings",
         "branchId": "_unsorted",
@@ -80,6 +101,105 @@
         },
         "signal": null,
         "salience": "normal",
+        "sampleCount": 4,
+        "samples": [
+          {
+            "sampleId": "binding",
+            "place": 0,
+            "status": {
+              "code": "stale",
+              "text": "stale"
+            },
+            "salience": "normal",
+            "intents": [
+              {
+                "code": "zoom_to_sample",
+                "params": {
+                  "featureId": "bindings",
+                  "sampleId": "binding"
+                },
+                "enabled": true,
+                "disabledReason": null
+              }
+            ],
+            "point": {
+              "x": 17.75,
+              "y": 0.45
+            }
+          },
+          {
+            "sampleId": "implementation",
+            "place": 1,
+            "status": {
+              "code": "stale",
+              "text": "stale"
+            },
+            "salience": "normal",
+            "intents": [
+              {
+                "code": "zoom_to_sample",
+                "params": {
+                  "featureId": "bindings",
+                  "sampleId": "implementation"
+                },
+                "enabled": true,
+                "disabledReason": null
+              }
+            ],
+            "point": {
+              "x": 17.75,
+              "y": 1.05
+            }
+          },
+          {
+            "sampleId": "clean",
+            "place": 2,
+            "status": {
+              "code": "passed_unfalsified",
+              "text": "passed · not falsified"
+            },
+            "salience": "normal",
+            "intents": [
+              {
+                "code": "zoom_to_sample",
+                "params": {
+                  "featureId": "bindings",
+                  "sampleId": "clean"
+                },
+                "enabled": true,
+                "disabledReason": null
+              }
+            ],
+            "point": {
+              "x": 18.25,
+              "y": 0.45
+            }
+          },
+          {
+            "sampleId": "unbound",
+            "place": 3,
+            "status": {
+              "code": "untested",
+              "text": "untested"
+            },
+            "salience": "normal",
+            "intents": [
+              {
+                "code": "zoom_to_sample",
+                "params": {
+                  "featureId": "bindings",
+                  "sampleId": "unbound"
+                },
+                "enabled": true,
+                "disabledReason": null
+              }
+            ],
+            "point": {
+              "x": 18.25,
+              "y": 1.05
+            }
+          }
+        ],
         "intents": [
           {
             "code": "zoom_to_feature",
@@ -102,11 +222,23 @@
           }
         ],
         "rect": {
-          "x": 5,
+          "x": 11.4,
           "y": 0,
-          "w": 4,
-          "h": 2
-        }
+          "w": 5.6,
+          "h": 1.5
+        },
+        "twigs": [
+          {
+            "from": {
+              "x": 17.25,
+              "y": 0.75
+            },
+            "to": {
+              "x": 18.25,
+              "y": 0.75
+            }
+          }
+        ]
       },
       {
         "featureId": "evidence",
@@ -119,6 +251,81 @@
         },
         "signal": null,
         "salience": "normal",
+        "sampleCount": 3,
+        "samples": [
+          {
+            "sampleId": "no-run",
+            "place": 0,
+            "status": {
+              "code": "untested",
+              "text": "untested"
+            },
+            "salience": "normal",
+            "intents": [
+              {
+                "code": "zoom_to_sample",
+                "params": {
+                  "featureId": "evidence",
+                  "sampleId": "no-run"
+                },
+                "enabled": true,
+                "disabledReason": null
+              }
+            ],
+            "point": {
+              "x": 17.75,
+              "y": 1.95
+            }
+          },
+          {
+            "sampleId": "omitted",
+            "place": 1,
+            "status": {
+              "code": "untested",
+              "text": "untested"
+            },
+            "salience": "normal",
+            "intents": [
+              {
+                "code": "zoom_to_sample",
+                "params": {
+                  "featureId": "evidence",
+                  "sampleId": "omitted"
+                },
+                "enabled": true,
+                "disabledReason": null
+              }
+            ],
+            "point": {
+              "x": 17.75,
+              "y": 2.55
+            }
+          },
+          {
+            "sampleId": "skipped",
+            "place": 2,
+            "status": {
+              "code": "untested",
+              "text": "untested"
+            },
+            "salience": "normal",
+            "intents": [
+              {
+                "code": "zoom_to_sample",
+                "params": {
+                  "featureId": "evidence",
+                  "sampleId": "skipped"
+                },
+                "enabled": true,
+                "disabledReason": null
+              }
+            ],
+            "point": {
+              "x": 18.25,
+              "y": 1.95
+            }
+          }
+        ],
         "intents": [
           {
             "code": "zoom_to_feature",
@@ -141,11 +348,81 @@
           }
         ],
         "rect": {
-          "x": 9,
-          "y": 0,
-          "w": 4,
-          "h": 2
-        }
+          "x": 11.4,
+          "y": 1.5,
+          "w": 5.6,
+          "h": 1.5
+        },
+        "twigs": [
+          {
+            "from": {
+              "x": 17.25,
+              "y": 2.25
+            },
+            "to": {
+              "x": 18.25,
+              "y": 2.25
+            }
+          }
+        ]
+      }
+    ],
+    "edges": [
+      {
+        "kind": "trunk_branch",
+        "branchId": "_unsorted",
+        "from": {
+          "x": 2.6,
+          "y": 1.5
+        },
+        "to": {
+          "x": 4.6,
+          "y": 1.5
+        },
+        "weightClass": 1,
+        "status": {
+          "code": "stale",
+          "text": "stale"
+        },
+        "salience": "normal"
+      },
+      {
+        "kind": "branch_feature",
+        "branchId": "_unsorted",
+        "featureId": "bindings",
+        "from": {
+          "x": 9.4,
+          "y": 1.5
+        },
+        "to": {
+          "x": 11.4,
+          "y": 0.75
+        },
+        "weightClass": 1,
+        "status": {
+          "code": "stale",
+          "text": "stale"
+        },
+        "salience": "normal"
+      },
+      {
+        "kind": "branch_feature",
+        "branchId": "_unsorted",
+        "featureId": "evidence",
+        "from": {
+          "x": 9.4,
+          "y": 1.5
+        },
+        "to": {
+          "x": 11.4,
+          "y": 2.25
+        },
+        "weightClass": 1,
+        "status": {
+          "code": "untested",
+          "text": "untested"
+        },
+        "salience": "normal"
       }
     ],
     "freePlaces": [
@@ -153,10 +430,10 @@
         "branchId": "_unsorted",
         "place": 2,
         "rect": {
-          "x": 13,
-          "y": 0,
-          "w": 4,
-          "h": 2
+          "x": 11.4,
+          "y": 3,
+          "w": 5.6,
+          "h": 1.5
         }
       }
     ],

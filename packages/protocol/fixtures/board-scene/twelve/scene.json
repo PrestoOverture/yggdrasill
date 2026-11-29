@@ -1,5 +1,5 @@
 {
-  "version": 2,
+  "version": 3,
   "hud": {
     "counts": {
       "failed": 0,
@@ -44,8 +44,28 @@
     "bounds": {
       "x": 0,
       "y": 0,
-      "w": 29,
-      "h": 10
+      "w": 30,
+      "h": 19.5
+    },
+    "trunkNode": {
+      "rect": {
+        "x": 0,
+        "y": 9,
+        "w": 2.6,
+        "h": 1.5
+      },
+      "status": {
+        "code": "untested",
+        "text": "untested"
+      },
+      "salience": "normal",
+      "intents": [
+        {
+          "code": "zoom_to_map",
+          "enabled": true,
+          "disabledReason": null
+        }
+      ]
     },
     "branches": [
       {
@@ -57,12 +77,13 @@
           "text": "passed · not falsified"
         },
         "rect": {
-          "x": 0,
-          "y": 0,
-          "w": 5,
-          "h": 2
+          "x": 4.6,
+          "y": 2.25,
+          "w": 4.8,
+          "h": 1.5
         },
         "salience": "normal",
+        "sampleCount": 12,
         "intents": [
           {
             "code": "zoom_to_branch",
@@ -83,12 +104,13 @@
           "text": "passed · not falsified"
         },
         "rect": {
-          "x": 0,
-          "y": 2,
-          "w": 5,
-          "h": 2
+          "x": 4.6,
+          "y": 8.75,
+          "w": 4.8,
+          "h": 1.5
         },
         "salience": "normal",
+        "sampleCount": 4,
         "intents": [
           {
             "code": "zoom_to_branch",
@@ -109,12 +131,13 @@
           "text": "passed · not falsified"
         },
         "rect": {
-          "x": 0,
-          "y": 4,
-          "w": 5,
-          "h": 2
+          "x": 4.6,
+          "y": 13.75,
+          "w": 4.8,
+          "h": 1.5
         },
         "salience": "normal",
+        "sampleCount": 2,
         "intents": [
           {
             "code": "zoom_to_branch",
@@ -135,12 +158,13 @@
           "text": "untested"
         },
         "rect": {
-          "x": 0,
-          "y": 6,
-          "w": 5,
-          "h": 2
+          "x": 4.6,
+          "y": 17.25,
+          "w": 4.8,
+          "h": 1.5
         },
         "salience": "normal",
+        "sampleCount": 1,
         "intents": [
           {
             "code": "zoom_to_branch",
@@ -153,7 +177,7 @@
         ]
       }
     ],
-    "leaves": [
+    "features": [
       {
         "featureId": "feature-1",
         "branchId": "settings",
@@ -165,6 +189,225 @@
         },
         "signal": null,
         "salience": "normal",
+        "sampleCount": 9,
+        "samples": [
+          {
+            "sampleId": "sample-1",
+            "place": 0,
+            "status": {
+              "code": "passed_unfalsified",
+              "text": "passed · not falsified"
+            },
+            "salience": "normal",
+            "intents": [
+              {
+                "code": "zoom_to_sample",
+                "params": {
+                  "featureId": "feature-1",
+                  "sampleId": "sample-1"
+                },
+                "enabled": true,
+                "disabledReason": null
+              }
+            ],
+            "point": {
+              "x": 17.75,
+              "y": 0.45
+            }
+          },
+          {
+            "sampleId": "sample-2",
+            "place": 1,
+            "status": {
+              "code": "passed_unfalsified",
+              "text": "passed · not falsified"
+            },
+            "salience": "normal",
+            "intents": [
+              {
+                "code": "zoom_to_sample",
+                "params": {
+                  "featureId": "feature-1",
+                  "sampleId": "sample-2"
+                },
+                "enabled": true,
+                "disabledReason": null
+              }
+            ],
+            "point": {
+              "x": 17.75,
+              "y": 1.05
+            }
+          },
+          {
+            "sampleId": "sample-3",
+            "place": 2,
+            "status": {
+              "code": "passed_unfalsified",
+              "text": "passed · not falsified"
+            },
+            "salience": "normal",
+            "intents": [
+              {
+                "code": "zoom_to_sample",
+                "params": {
+                  "featureId": "feature-1",
+                  "sampleId": "sample-3"
+                },
+                "enabled": true,
+                "disabledReason": null
+              }
+            ],
+            "point": {
+              "x": 18.25,
+              "y": 0.45
+            }
+          },
+          {
+            "sampleId": "sample-4",
+            "place": 3,
+            "status": {
+              "code": "passed_unfalsified",
+              "text": "passed · not falsified"
+            },
+            "salience": "normal",
+            "intents": [
+              {
+                "code": "zoom_to_sample",
+                "params": {
+                  "featureId": "feature-1",
+                  "sampleId": "sample-4"
+                },
+                "enabled": true,
+                "disabledReason": null
+              }
+            ],
+            "point": {
+              "x": 18.25,
+              "y": 1.05
+            }
+          },
+          {
+            "sampleId": "sample-5",
+            "place": 4,
+            "status": {
+              "code": "passed_unfalsified",
+              "text": "passed · not falsified"
+            },
+            "salience": "normal",
+            "intents": [
+              {
+                "code": "zoom_to_sample",
+                "params": {
+                  "featureId": "feature-1",
+                  "sampleId": "sample-5"
+                },
+                "enabled": true,
+                "disabledReason": null
+              }
+            ],
+            "point": {
+              "x": 18.75,
+              "y": 0.45
+            }
+          },
+          {
+            "sampleId": "sample-6",
+            "place": 5,
+            "status": {
+              "code": "passed_unfalsified",
+              "text": "passed · not falsified"
+            },
+            "salience": "normal",
+            "intents": [
+              {
+                "code": "zoom_to_sample",
+                "params": {
+                  "featureId": "feature-1",
+                  "sampleId": "sample-6"
+                },
+                "enabled": true,
+                "disabledReason": null
+              }
+            ],
+            "point": {
+              "x": 18.75,
+              "y": 1.05
+            }
+          },
+          {
+            "sampleId": "sample-7",
+            "place": 6,
+            "status": {
+              "code": "passed_unfalsified",
+              "text": "passed · not falsified"
+            },
+            "salience": "normal",
+            "intents": [
+              {
+                "code": "zoom_to_sample",
+                "params": {
+                  "featureId": "feature-1",
+                  "sampleId": "sample-7"
+                },
+                "enabled": true,
+                "disabledReason": null
+              }
+            ],
+            "point": {
+              "x": 19.25,
+              "y": 0.45
+            }
+          },
+          {
+            "sampleId": "sample-8",
+            "place": 7,
+            "status": {
+              "code": "passed_unfalsified",
+              "text": "passed · not falsified"
+            },
+            "salience": "normal",
+            "intents": [
+              {
+                "code": "zoom_to_sample",
+                "params": {
+                  "featureId": "feature-1",
+                  "sampleId": "sample-8"
+                },
+                "enabled": true,
+                "disabledReason": null
+              }
+            ],
+            "point": {
+              "x": 19.25,
+              "y": 1.05
+            }
+          },
+          {
+            "sampleId": "sample-9",
+            "place": 8,
+            "status": {
+              "code": "passed_unfalsified",
+              "text": "passed · not falsified"
+            },
+            "salience": "normal",
+            "intents": [
+              {
+                "code": "zoom_to_sample",
+                "params": {
+                  "featureId": "feature-1",
+                  "sampleId": "sample-9"
+                },
+                "enabled": true,
+                "disabledReason": null
+              }
+            ],
+            "point": {
+              "x": 19.75,
+              "y": 0.45
+            }
+          }
+        ],
         "intents": [
           {
             "code": "zoom_to_feature",
@@ -187,11 +430,23 @@
           }
         ],
         "rect": {
-          "x": 5,
+          "x": 11.4,
           "y": 0,
-          "w": 4,
-          "h": 2
-        }
+          "w": 5.6,
+          "h": 1.5
+        },
+        "twigs": [
+          {
+            "from": {
+              "x": 17.25,
+              "y": 0.75
+            },
+            "to": {
+              "x": 19.75,
+              "y": 0.75
+            }
+          }
+        ]
       },
       {
         "featureId": "feature-2",
@@ -204,6 +459,33 @@
         },
         "signal": null,
         "salience": "normal",
+        "sampleCount": 1,
+        "samples": [
+          {
+            "sampleId": "example",
+            "place": 0,
+            "status": {
+              "code": "passed_unfalsified",
+              "text": "passed · not falsified"
+            },
+            "salience": "normal",
+            "intents": [
+              {
+                "code": "zoom_to_sample",
+                "params": {
+                  "featureId": "feature-2",
+                  "sampleId": "example"
+                },
+                "enabled": true,
+                "disabledReason": null
+              }
+            ],
+            "point": {
+              "x": 17.75,
+              "y": 1.95
+            }
+          }
+        ],
         "intents": [
           {
             "code": "zoom_to_feature",
@@ -226,11 +508,23 @@
           }
         ],
         "rect": {
-          "x": 9,
-          "y": 0,
-          "w": 4,
-          "h": 2
-        }
+          "x": 11.4,
+          "y": 1.5,
+          "w": 5.6,
+          "h": 1.5
+        },
+        "twigs": [
+          {
+            "from": {
+              "x": 17.25,
+              "y": 2.25
+            },
+            "to": {
+              "x": 17.75,
+              "y": 2.25
+            }
+          }
+        ]
       },
       {
         "featureId": "feature-3",
@@ -243,6 +537,33 @@
         },
         "signal": null,
         "salience": "normal",
+        "sampleCount": 1,
+        "samples": [
+          {
+            "sampleId": "example",
+            "place": 0,
+            "status": {
+              "code": "passed_unfalsified",
+              "text": "passed · not falsified"
+            },
+            "salience": "normal",
+            "intents": [
+              {
+                "code": "zoom_to_sample",
+                "params": {
+                  "featureId": "feature-3",
+                  "sampleId": "example"
+                },
+                "enabled": true,
+                "disabledReason": null
+              }
+            ],
+            "point": {
+              "x": 17.75,
+              "y": 3.45
+            }
+          }
+        ],
         "intents": [
           {
             "code": "zoom_to_feature",
@@ -265,11 +586,23 @@
           }
         ],
         "rect": {
-          "x": 13,
-          "y": 0,
-          "w": 4,
-          "h": 2
-        }
+          "x": 11.4,
+          "y": 3,
+          "w": 5.6,
+          "h": 1.5
+        },
+        "twigs": [
+          {
+            "from": {
+              "x": 17.25,
+              "y": 3.75
+            },
+            "to": {
+              "x": 17.75,
+              "y": 3.75
+            }
+          }
+        ]
       },
       {
         "featureId": "feature-4",
@@ -282,6 +615,33 @@
         },
         "signal": null,
         "salience": "normal",
+        "sampleCount": 1,
+        "samples": [
+          {
+            "sampleId": "example",
+            "place": 0,
+            "status": {
+              "code": "passed_unfalsified",
+              "text": "passed · not falsified"
+            },
+            "salience": "normal",
+            "intents": [
+              {
+                "code": "zoom_to_sample",
+                "params": {
+                  "featureId": "feature-4",
+                  "sampleId": "example"
+                },
+                "enabled": true,
+                "disabledReason": null
+              }
+            ],
+            "point": {
+              "x": 17.75,
+              "y": 4.95
+            }
+          }
+        ],
         "intents": [
           {
             "code": "zoom_to_feature",
@@ -304,11 +664,23 @@
           }
         ],
         "rect": {
-          "x": 17,
-          "y": 0,
-          "w": 4,
-          "h": 2
-        }
+          "x": 11.4,
+          "y": 4.5,
+          "w": 5.6,
+          "h": 1.5
+        },
+        "twigs": [
+          {
+            "from": {
+              "x": 17.25,
+              "y": 5.25
+            },
+            "to": {
+              "x": 17.75,
+              "y": 5.25
+            }
+          }
+        ]
       },
       {
         "featureId": "feature-5",
@@ -321,6 +693,33 @@
         },
         "signal": null,
         "salience": "normal",
+        "sampleCount": 1,
+        "samples": [
+          {
+            "sampleId": "example",
+            "place": 0,
+            "status": {
+              "code": "passed_unfalsified",
+              "text": "passed · not falsified"
+            },
+            "salience": "normal",
+            "intents": [
+              {
+                "code": "zoom_to_sample",
+                "params": {
+                  "featureId": "feature-5",
+                  "sampleId": "example"
+                },
+                "enabled": true,
+                "disabledReason": null
+              }
+            ],
+            "point": {
+              "x": 17.75,
+              "y": 6.95
+            }
+          }
+        ],
         "intents": [
           {
             "code": "zoom_to_feature",
@@ -343,11 +742,23 @@
           }
         ],
         "rect": {
-          "x": 5,
-          "y": 2,
-          "w": 4,
-          "h": 2
-        }
+          "x": 11.4,
+          "y": 6.5,
+          "w": 5.6,
+          "h": 1.5
+        },
+        "twigs": [
+          {
+            "from": {
+              "x": 17.25,
+              "y": 7.25
+            },
+            "to": {
+              "x": 17.75,
+              "y": 7.25
+            }
+          }
+        ]
       },
       {
         "featureId": "feature-6",
@@ -360,6 +771,33 @@
         },
         "signal": null,
         "salience": "normal",
+        "sampleCount": 1,
+        "samples": [
+          {
+            "sampleId": "example",
+            "place": 0,
+            "status": {
+              "code": "passed_unfalsified",
+              "text": "passed · not falsified"
+            },
+            "salience": "normal",
+            "intents": [
+              {
+                "code": "zoom_to_sample",
+                "params": {
+                  "featureId": "feature-6",
+                  "sampleId": "example"
+                },
+                "enabled": true,
+                "disabledReason": null
+              }
+            ],
+            "point": {
+              "x": 17.75,
+              "y": 8.45
+            }
+          }
+        ],
         "intents": [
           {
             "code": "zoom_to_feature",
@@ -382,11 +820,23 @@
           }
         ],
         "rect": {
-          "x": 9,
-          "y": 2,
-          "w": 4,
-          "h": 2
-        }
+          "x": 11.4,
+          "y": 8,
+          "w": 5.6,
+          "h": 1.5
+        },
+        "twigs": [
+          {
+            "from": {
+              "x": 17.25,
+              "y": 8.75
+            },
+            "to": {
+              "x": 17.75,
+              "y": 8.75
+            }
+          }
+        ]
       },
       {
         "featureId": "feature-7",
@@ -399,6 +849,33 @@
         },
         "signal": null,
         "salience": "normal",
+        "sampleCount": 1,
+        "samples": [
+          {
+            "sampleId": "example",
+            "place": 0,
+            "status": {
+              "code": "passed_unfalsified",
+              "text": "passed · not falsified"
+            },
+            "salience": "normal",
+            "intents": [
+              {
+                "code": "zoom_to_sample",
+                "params": {
+                  "featureId": "feature-7",
+                  "sampleId": "example"
+                },
+                "enabled": true,
+                "disabledReason": null
+              }
+            ],
+            "point": {
+              "x": 17.75,
+              "y": 9.95
+            }
+          }
+        ],
         "intents": [
           {
             "code": "zoom_to_feature",
@@ -421,11 +898,23 @@
           }
         ],
         "rect": {
-          "x": 13,
-          "y": 2,
-          "w": 4,
-          "h": 2
-        }
+          "x": 11.4,
+          "y": 9.5,
+          "w": 5.6,
+          "h": 1.5
+        },
+        "twigs": [
+          {
+            "from": {
+              "x": 17.25,
+              "y": 10.25
+            },
+            "to": {
+              "x": 17.75,
+              "y": 10.25
+            }
+          }
+        ]
       },
       {
         "featureId": "feature-8",
@@ -438,6 +927,33 @@
         },
         "signal": null,
         "salience": "normal",
+        "sampleCount": 1,
+        "samples": [
+          {
+            "sampleId": "example",
+            "place": 0,
+            "status": {
+              "code": "passed_unfalsified",
+              "text": "passed · not falsified"
+            },
+            "salience": "normal",
+            "intents": [
+              {
+                "code": "zoom_to_sample",
+                "params": {
+                  "featureId": "feature-8",
+                  "sampleId": "example"
+                },
+                "enabled": true,
+                "disabledReason": null
+              }
+            ],
+            "point": {
+              "x": 17.75,
+              "y": 11.45
+            }
+          }
+        ],
         "intents": [
           {
             "code": "zoom_to_feature",
@@ -460,11 +976,23 @@
           }
         ],
         "rect": {
-          "x": 17,
-          "y": 2,
-          "w": 4,
-          "h": 2
-        }
+          "x": 11.4,
+          "y": 11,
+          "w": 5.6,
+          "h": 1.5
+        },
+        "twigs": [
+          {
+            "from": {
+              "x": 17.25,
+              "y": 11.75
+            },
+            "to": {
+              "x": 17.75,
+              "y": 11.75
+            }
+          }
+        ]
       },
       {
         "featureId": "feature-9",
@@ -477,6 +1005,33 @@
         },
         "signal": null,
         "salience": "normal",
+        "sampleCount": 1,
+        "samples": [
+          {
+            "sampleId": "example",
+            "place": 0,
+            "status": {
+              "code": "passed_unfalsified",
+              "text": "passed · not falsified"
+            },
+            "salience": "normal",
+            "intents": [
+              {
+                "code": "zoom_to_sample",
+                "params": {
+                  "featureId": "feature-9",
+                  "sampleId": "example"
+                },
+                "enabled": true,
+                "disabledReason": null
+              }
+            ],
+            "point": {
+              "x": 17.75,
+              "y": 13.45
+            }
+          }
+        ],
         "intents": [
           {
             "code": "zoom_to_feature",
@@ -499,11 +1054,23 @@
           }
         ],
         "rect": {
-          "x": 5,
-          "y": 4,
-          "w": 4,
-          "h": 2
-        }
+          "x": 11.4,
+          "y": 13,
+          "w": 5.6,
+          "h": 1.5
+        },
+        "twigs": [
+          {
+            "from": {
+              "x": 17.25,
+              "y": 13.75
+            },
+            "to": {
+              "x": 17.75,
+              "y": 13.75
+            }
+          }
+        ]
       },
       {
         "featureId": "feature-10",
@@ -516,6 +1083,33 @@
         },
         "signal": null,
         "salience": "normal",
+        "sampleCount": 1,
+        "samples": [
+          {
+            "sampleId": "example",
+            "place": 0,
+            "status": {
+              "code": "passed_unfalsified",
+              "text": "passed · not falsified"
+            },
+            "salience": "normal",
+            "intents": [
+              {
+                "code": "zoom_to_sample",
+                "params": {
+                  "featureId": "feature-10",
+                  "sampleId": "example"
+                },
+                "enabled": true,
+                "disabledReason": null
+              }
+            ],
+            "point": {
+              "x": 17.75,
+              "y": 14.95
+            }
+          }
+        ],
         "intents": [
           {
             "code": "zoom_to_feature",
@@ -538,11 +1132,23 @@
           }
         ],
         "rect": {
-          "x": 9,
-          "y": 4,
-          "w": 4,
-          "h": 2
-        }
+          "x": 11.4,
+          "y": 14.5,
+          "w": 5.6,
+          "h": 1.5
+        },
+        "twigs": [
+          {
+            "from": {
+              "x": 17.25,
+              "y": 15.25
+            },
+            "to": {
+              "x": 17.75,
+              "y": 15.25
+            }
+          }
+        ]
       },
       {
         "featureId": "feature-11",
@@ -555,6 +1161,33 @@
         },
         "signal": null,
         "salience": "normal",
+        "sampleCount": 1,
+        "samples": [
+          {
+            "sampleId": "example",
+            "place": 0,
+            "status": {
+              "code": "passed_unfalsified",
+              "text": "passed · not falsified"
+            },
+            "salience": "normal",
+            "intents": [
+              {
+                "code": "zoom_to_sample",
+                "params": {
+                  "featureId": "feature-11",
+                  "sampleId": "example"
+                },
+                "enabled": true,
+                "disabledReason": null
+              }
+            ],
+            "point": {
+              "x": 17.75,
+              "y": 16.95
+            }
+          }
+        ],
         "intents": [
           {
             "code": "zoom_to_feature",
@@ -577,11 +1210,23 @@
           }
         ],
         "rect": {
-          "x": 5,
-          "y": 6,
-          "w": 4,
-          "h": 2
-        }
+          "x": 11.4,
+          "y": 16.5,
+          "w": 5.6,
+          "h": 1.5
+        },
+        "twigs": [
+          {
+            "from": {
+              "x": 17.25,
+              "y": 17.25
+            },
+            "to": {
+              "x": 17.75,
+              "y": 17.25
+            }
+          }
+        ]
       },
       {
         "featureId": "feature-12",
@@ -594,6 +1239,8 @@
         },
         "signal": null,
         "salience": "normal",
+        "sampleCount": 0,
+        "samples": [],
         "intents": [
           {
             "code": "zoom_to_feature",
@@ -616,11 +1263,314 @@
           }
         ],
         "rect": {
-          "x": 9,
-          "y": 6,
-          "w": 4,
-          "h": 2
-        }
+          "x": 11.4,
+          "y": 18,
+          "w": 5.6,
+          "h": 1.5
+        },
+        "twigs": []
+      }
+    ],
+    "edges": [
+      {
+        "kind": "trunk_branch",
+        "branchId": "settings",
+        "from": {
+          "x": 2.6,
+          "y": 9.75
+        },
+        "to": {
+          "x": 4.6,
+          "y": 3
+        },
+        "weightClass": 2,
+        "status": {
+          "code": "passed_unfalsified",
+          "text": "passed · not falsified"
+        },
+        "salience": "normal"
+      },
+      {
+        "kind": "trunk_branch",
+        "branchId": "workspaces",
+        "from": {
+          "x": 2.6,
+          "y": 9.75
+        },
+        "to": {
+          "x": 4.6,
+          "y": 9.5
+        },
+        "weightClass": 1,
+        "status": {
+          "code": "passed_unfalsified",
+          "text": "passed · not falsified"
+        },
+        "salience": "normal"
+      },
+      {
+        "kind": "trunk_branch",
+        "branchId": "events",
+        "from": {
+          "x": 2.6,
+          "y": 9.75
+        },
+        "to": {
+          "x": 4.6,
+          "y": 14.5
+        },
+        "weightClass": 1,
+        "status": {
+          "code": "passed_unfalsified",
+          "text": "passed · not falsified"
+        },
+        "salience": "normal"
+      },
+      {
+        "kind": "trunk_branch",
+        "branchId": "reports",
+        "from": {
+          "x": 2.6,
+          "y": 9.75
+        },
+        "to": {
+          "x": 4.6,
+          "y": 18
+        },
+        "weightClass": 1,
+        "status": {
+          "code": "untested",
+          "text": "untested"
+        },
+        "salience": "normal"
+      },
+      {
+        "kind": "branch_feature",
+        "branchId": "settings",
+        "featureId": "feature-1",
+        "from": {
+          "x": 9.4,
+          "y": 3
+        },
+        "to": {
+          "x": 11.4,
+          "y": 0.75
+        },
+        "weightClass": 2,
+        "status": {
+          "code": "passed_unfalsified",
+          "text": "passed · not falsified"
+        },
+        "salience": "normal"
+      },
+      {
+        "kind": "branch_feature",
+        "branchId": "settings",
+        "featureId": "feature-2",
+        "from": {
+          "x": 9.4,
+          "y": 3
+        },
+        "to": {
+          "x": 11.4,
+          "y": 2.25
+        },
+        "weightClass": 1,
+        "status": {
+          "code": "passed_unfalsified",
+          "text": "passed · not falsified"
+        },
+        "salience": "normal"
+      },
+      {
+        "kind": "branch_feature",
+        "branchId": "settings",
+        "featureId": "feature-3",
+        "from": {
+          "x": 9.4,
+          "y": 3
+        },
+        "to": {
+          "x": 11.4,
+          "y": 3.75
+        },
+        "weightClass": 1,
+        "status": {
+          "code": "passed_unfalsified",
+          "text": "passed · not falsified"
+        },
+        "salience": "normal"
+      },
+      {
+        "kind": "branch_feature",
+        "branchId": "settings",
+        "featureId": "feature-4",
+        "from": {
+          "x": 9.4,
+          "y": 3
+        },
+        "to": {
+          "x": 11.4,
+          "y": 5.25
+        },
+        "weightClass": 1,
+        "status": {
+          "code": "passed_unfalsified",
+          "text": "passed · not falsified"
+        },
+        "salience": "normal"
+      },
+      {
+        "kind": "branch_feature",
+        "branchId": "workspaces",
+        "featureId": "feature-5",
+        "from": {
+          "x": 9.4,
+          "y": 9.5
+        },
+        "to": {
+          "x": 11.4,
+          "y": 7.25
+        },
+        "weightClass": 1,
+        "status": {
+          "code": "passed_unfalsified",
+          "text": "passed · not falsified"
+        },
+        "salience": "normal"
+      },
+      {
+        "kind": "branch_feature",
+        "branchId": "workspaces",
+        "featureId": "feature-6",
+        "from": {
+          "x": 9.4,
+          "y": 9.5
+        },
+        "to": {
+          "x": 11.4,
+          "y": 8.75
+        },
+        "weightClass": 1,
+        "status": {
+          "code": "passed_unfalsified",
+          "text": "passed · not falsified"
+        },
+        "salience": "normal"
+      },
+      {
+        "kind": "branch_feature",
+        "branchId": "workspaces",
+        "featureId": "feature-7",
+        "from": {
+          "x": 9.4,
+          "y": 9.5
+        },
+        "to": {
+          "x": 11.4,
+          "y": 10.25
+        },
+        "weightClass": 1,
+        "status": {
+          "code": "passed_unfalsified",
+          "text": "passed · not falsified"
+        },
+        "salience": "normal"
+      },
+      {
+        "kind": "branch_feature",
+        "branchId": "workspaces",
+        "featureId": "feature-8",
+        "from": {
+          "x": 9.4,
+          "y": 9.5
+        },
+        "to": {
+          "x": 11.4,
+          "y": 11.75
+        },
+        "weightClass": 1,
+        "status": {
+          "code": "passed_unfalsified",
+          "text": "passed · not falsified"
+        },
+        "salience": "normal"
+      },
+      {
+        "kind": "branch_feature",
+        "branchId": "events",
+        "featureId": "feature-9",
+        "from": {
+          "x": 9.4,
+          "y": 14.5
+        },
+        "to": {
+          "x": 11.4,
+          "y": 13.75
+        },
+        "weightClass": 1,
+        "status": {
+          "code": "passed_unfalsified",
+          "text": "passed · not falsified"
+        },
+        "salience": "normal"
+      },
+      {
+        "kind": "branch_feature",
+        "branchId": "events",
+        "featureId": "feature-10",
+        "from": {
+          "x": 9.4,
+          "y": 14.5
+        },
+        "to": {
+          "x": 11.4,
+          "y": 15.25
+        },
+        "weightClass": 1,
+        "status": {
+          "code": "passed_unfalsified",
+          "text": "passed · not falsified"
+        },
+        "salience": "normal"
+      },
+      {
+        "kind": "branch_feature",
+        "branchId": "reports",
+        "featureId": "feature-11",
+        "from": {
+          "x": 9.4,
+          "y": 18
+        },
+        "to": {
+          "x": 11.4,
+          "y": 17.25
+        },
+        "weightClass": 1,
+        "status": {
+          "code": "passed_unfalsified",
+          "text": "passed · not falsified"
+        },
+        "salience": "normal"
+      },
+      {
+        "kind": "branch_feature",
+        "branchId": "reports",
+        "featureId": "feature-12",
+        "from": {
+          "x": 9.4,
+          "y": 18
+        },
+        "to": {
+          "x": 11.4,
+          "y": 18.75
+        },
+        "weightClass": 1,
+        "status": {
+          "code": "untested",
+          "text": "untested"
+        },
+        "salience": "normal"
       }
     ],
     "freePlaces": [
@@ -628,40 +1578,40 @@
         "branchId": "settings",
         "place": 4,
         "rect": {
-          "x": 21,
-          "y": 0,
-          "w": 4,
-          "h": 2
+          "x": 11.4,
+          "y": 6,
+          "w": 5.6,
+          "h": 1.5
         }
       },
       {
         "branchId": "workspaces",
         "place": 4,
         "rect": {
-          "x": 21,
-          "y": 2,
-          "w": 4,
-          "h": 2
+          "x": 11.4,
+          "y": 12.5,
+          "w": 5.6,
+          "h": 1.5
         }
       },
       {
         "branchId": "events",
         "place": 2,
         "rect": {
-          "x": 13,
-          "y": 4,
-          "w": 4,
-          "h": 2
+          "x": 11.4,
+          "y": 16,
+          "w": 5.6,
+          "h": 1.5
         }
       },
       {
         "branchId": "reports",
         "place": 2,
         "rect": {
-          "x": 13,
-          "y": 6,
-          "w": 4,
-          "h": 2
+          "x": 11.4,
+          "y": 19.5,
+          "w": 5.6,
+          "h": 1.5
         }
       }
     ],

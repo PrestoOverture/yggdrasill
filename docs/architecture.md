@@ -186,14 +186,15 @@ Two files:
 type Board = { version: 1; rev: number; testCommand?: string; testCwd?: string; junitPath?: string; testTimeoutSec?: number;
   coverageIgnore?: string[];              // git pathspecs excluded from coverage
   trunk?: string; language?: string; branches: { id: string; name: string; summary?: string }[];
+  rowSpans?: Record<string, number[]>;   // server-owned row allocation per branch and feature place
   features: { id: string; title: string; summary?: string; branchId?: string; shortName?: string; place?: number;
     paths: string[];                       // git pathspecs owned by the feature
     behaviours: { id: string; text: string; layer: Layer }[];
-    samples: { id: string; text: string; input?: string; output?: string; layer: Layer;
+    samples: { id: string; text: string; input?: string; output?: string; layer: Layer; place?: number;
       test?: { file: string; name: string; bodyHash?: string } }[] }[] };
 type Layer = 'fact' | 'inference' | 'hypothesis' | 'verdict' | 'intent';
 ```
-Legacy boards parse with no branches and migrate their feature slots in row-major order to the implicit Unsorted branch. Successful writes omit legacy slots and approval flags. The board language defaults to `en`. The version of the compiled map scene is 2.
+Legacy boards parse with no branches and migrate their feature slots in row-major order to the implicit Unsorted branch. Reads derive missing sample places and row spans, and the next successful write persists them alongside the edit. Successful writes omit legacy slots and approval flags. The board language defaults to `en`. The compiled map scene uses version 3.
 - **Local**: `<git-common-dir>/yggdrasill/state.json` (shared by all worktrees, never committed)
 ```ts
 type BoardState = { runs: { id: string; commit: string; dirty: boolean; dirtyFiles?: string[]; startedAt: string; exitCode: number | null;
@@ -228,7 +229,8 @@ MCP upserts for features and the `intent`, `inference`, and `hypothesis` layers 
 
 View model `GET /board`:
 ```ts
-type BoardView = { head: string; boardRev: number; trunk: string; language: string; branches: Board["branches"]; features: FeatureView[]; unlinked: { files: string[]; commits: string[] };
+type BoardView = { head: string; boardRev: number; trunk: string; language: string; branches: Board["branches"]; rowSpans: Record<string, number[]>;
+                   features: FeatureView[]; unlinked: { files: string[]; commits: string[] };
                    coverageGap: { count: number; paths: string[] };
                    sinceLastSeen: { commits: { sha: string; subject: string; files: string[] }[]; changedFeatureIds: string[];
                                     sampleStatusChanges?: { featureId: string; sampleId: string; before: SampleStatus; now: SampleStatus }[] } | null;
@@ -259,7 +261,7 @@ type Run = { id: string; projectId: string; presetId: string; topology: Preset['
 - **Roundtable**: participants and the synthesizer use separate detached **snapshot** worktrees at the run's starting commit. The engine automatically rejects approval requests outside `read`, `search`, `think`, and `fetch`. Read-only sessions also lack MCP board write tools. Round 1 sends the original prompt to all participants independently. In each later round, every participant sees the other participants' previous answers. The synthesizer receives all final answers, and its reply becomes `run.result`. The engine closes the snapshot sessions and removes their worktrees before publishing the terminal run state.
 - **Built-in MCP server**: streamable HTTP at `http://127.0.0.1:<port>/mcp/<sessionToken>` (per-session token), plus a stdio bridge (`bun apps/server/src/mcp/bridge.ts <url>`) for agents without HTTP MCP. The board write tools are `apply_board_changes`, `set_test_command`, `set_board_meta`, `upsert_branch`, `remove_branch`, `upsert_feature`, `remove_item`, `remove_feature`, `set_mapping`, `bind_sample`, and `no_semantic_change`. Each is validated with Zod, takes `expectedRev`, and returns the current state on mismatch. Writes use atomic rename and bump `rev`. Within a branch, only the human move action changes an existing feature’s place.
   - The same Origin check applies to MCP. The URL token grants access to the session's project and is revoked when the agent connection ends. ACP v1 treats stdio as baseline support. An agent can explicitly opt out with `agentCapabilities.mcpCapabilities._meta["yggdrasill.dev/mcpStdio"] = false`. HTTP is preferred when advertised.
-  - `get_board({ featureId? })` is available to writable and read-only sessions, including roundtable snapshots. It returns the registered project's board as `{ rev, testCommand?, testCwd?, trunk, language, branches, coverageIgnore, coverageGap: { count, paths }, features: [{ id, title, summary?, branchId, shortName?, place, paths, behaviours, samples: [{ id, text, layer, test?, status, reasons }], status }] }`. Feature and sample statuses come from the HTTP board view and use stored test results. The optional `featureId` selects one feature, while coverage stays board-wide and lists up to 20 paths. An unknown ID returns an MCP tool error with `{ error: "Feature not found", status: 404 }`.
+  - `get_board({ featureId? })` is available to writable and read-only sessions, including roundtable snapshots. It returns the registered project's board as `{ rev, testCommand?, testCwd?, trunk, language, branches, coverageIgnore, coverageGap: { count, paths }, features: [{ id, title, summary?, branchId, shortName?, place, paths, behaviours, samples: [{ id, text, layer, place, test?, status, reasons }], status }] }`. Feature and sample statuses come from the HTTP board view and use stored test results. The optional `featureId` selects one feature, while coverage stays board-wide and lists up to 20 paths. An unknown ID returns an MCP tool error with `{ error: "Feature not found", status: 404 }`.
   - The single-feature tools (`upsert_feature`, `remove_item`, `remove_feature`, `set_mapping`, `bind_sample`, `no_semantic_change`) take `featureId` and the board's `expectedRev`. They return `{ rev, feature }` on write or `{ error, rev, feature }` on conflict. `feature` is `null` if absent, including after removal.
   - `set_board_meta` updates the trunk, board language and coverage-ignore pathspecs. `upsert_branch` updates a branch or appends it, and `remove_branch` requires the branch to be empty.
   - `upsert_feature` takes `title` and optionally `summary`, `branchId`, `shortName`, `behaviours`, and `samples`. Behaviours and samples merge by ID. The server appends new and reassigned features at the end of their destination branch.
@@ -276,13 +278,13 @@ API additions (M2) include `GET/POST /api/presets`, `PATCH/DELETE /api/presets/:
 - Chat mode: grid of session panes (1–4 columns, user-resizable count), each with status badge, streaming messages, collapsible tool calls, plan checklist, inline approval buttons, cancel, prompt box. "New session" dialog: profile picker (unavailable agents disabled with reason).
 - Session panes show the current permission mode and let users choose from the agent's available modes. Editable profiles accept an optional default mode ID.
 - Session panes group tagged events in collapsible blocks by subagent, showing its title and work state. A `no_output` status shows “Agent returned nothing — it may need login” and any advertised authentication descriptions.
-- Board mode renders the scene described in `docs/board-format.md`. The v2 scene provides the tree map and branch, feature and sample navigation. "Ask an agent" opens chat with `@feature @sample` prefilled.
+- Board mode renders the scene described in `docs/board-format.md`. The v3 scene provides the tree map and branch, feature and sample navigation. "Ask an agent" opens chat with `@feature @sample` prefilled.
 - Layer styling: fact = solid border, inference = dotted, hypothesis = dashed, verdict = highlighted.
 - All folding of events into views lives in `src/state` as pure functions with unit tests.
 
 ## Board upkeep (M3)
 
 - **Draft**. `POST /api/projects/:id/board/draft {profileId}` starts a session titled "Draft board" and returns `{sessionId}`, or returns 409 if the profile's agent has no MCP capability. The first prompt asks the agent to read the board when present, use the returned IDs, revision, and coverage gap, and remove stale items and features where permitted. It describes 5–12 features in 3–6 user-visible branches, uses the board’s language for content, writes expected behaviours as `intent`, and binds samples to existing tests with repository-relative paths and full names copied from source. It configures a JUnit reporter when supported, with `testCommand` and optional `testCwd`, and leaves the command unset with an explanation otherwise. The agent submits 1–3 `apply_board_changes` calls, each taking effect immediately.
-- **Move**. `POST /api/projects/:id/board/features/:featureId/move {branchId, place, expectedRev}` moves the feature. If the destination is occupied, the two features swap branches and places. A revision mismatch returns 409 with the current BoardView.
+- **Move**. `POST /api/projects/:id/board/features/:featureId/move {branchId, place, expectedRev}` moves the feature into an allocated or next place. If the destination is occupied, the two features swap branches and places. A revision mismatch returns 409 with the current BoardView.
 - **Active**: `FeatureView.active` is true when a session of this project is `running`/`awaiting_approval` and a `tool_call` in its current turn has a location under the feature's paths, or an un-merged run worktree has changed files (vs its base) under those paths. `FeatureView.activeBy?: {sessionId: string; title: string}[]` lists them.
 - **Live refresh**. The server broadcasts WS `{type:"board", projectId, rev}` after an MCP write, feature move, test run, or seen update. Clients refetch the board scene.

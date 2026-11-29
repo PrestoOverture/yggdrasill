@@ -105,15 +105,17 @@ async function harness() {
   };
 }
 
-test("v2 move swaps occupied feature places, preserves sample places, and returns 409 on stale revisions", async () => {
+test("HTTP move swaps occupied places, keeps the larger spans, and rejects stale revisions", async () => {
   const h = await harness();
   try {
-    const first = { id: "first-sample", text: "First", layer: "intent", place: 4 } as const;
+    const first = { id: "first-sample", text: "First", layer: "intent", place: 96 } as const;
     const second = { id: "second-sample", text: "Second", layer: "intent" } as const;
+    const short = { ...first, place: 4 };
     const tree = {
       ...board, branches: [{ id: "first", name: "First" }, { id: "second", name: "Second" }],
+      rowSpans: { second: [1, 2] },
       features: board.features.map(({ slot, ...feature }, i) => ({
-        ...feature, branchId: i ? "second" : "first", place: i, samples: i ? [first] : [first, second],
+        ...feature, branchId: i ? "second" : "first", place: i, samples: i ? [short] : [first, second],
       })),
     };
     const boardFile = join(h.root, ".yggdrasill/board.json");
@@ -121,16 +123,24 @@ test("v2 move swaps occupied feature places, preserves sample places, and return
     const moveFeature = (expectedRev: number) =>
       h.boardAPI("POST", "/features/a/move", {
         expectedRev, branchId: "second", place: 1, samples: [{ ...first, place: 99 }],
+        rowSpans: { first: [99], second: [99, 99] },
       });
     const stale = await moveFeature(6);
     expect(stale.status).toBe(409);
     expect(boardViewSchema.parse(await stale.json())).toEqual(await h.view());
+    expect((await h.view()).rowSpans).toEqual({ first: [3], second: [1, 2], _unsorted: [] });
+    const invalid = await h.boardAPI("POST", "/features/a/move", {
+      expectedRev: 7, branchId: "second", place: Number.MAX_SAFE_INTEGER,
+    });
+    expect(invalid.status).toBe(400);
+    expect(await Bun.file(boardFile).json()).toEqual(tree);
 
     const move = await moveFeature(7);
     expect(move.status).toBe(200);
-    const expectedSamples = [[first, { ...second, place: 5 }], [first]];
+    const expectedSamples = [[first, { ...second, place: 97 }], [short]];
     const stored: Board = await Bun.file(boardFile).json();
     expect(stored.features.map(feature => feature.samples)).toEqual(expectedSamples);
+    expect(stored.rowSpans).toEqual({ first: [3], second: [1, 3], _unsorted: [] });
     const movedView = boardViewSchema.parse(await move.json());
     expect(movedView).toMatchObject({ boardRev: 8, features: [
       { id: "a", branchId: "second", place: 1, samples: expectedSamples[0] },
@@ -233,7 +243,7 @@ test("draft launches a titled session and sends the draft prompt only with MCP s
           const overview = await h.boardAPI("GET", "/scene");
           expect(overview.status).toBe(200);
           const scene = boardSceneSchema.parse(await overview.json());
-          const card = scene.map.leaves.find(card => card.featureId === "drafted");
+          const card = scene.map.features.find(card => card.featureId === "drafted");
           expect(card?.signal).toBeNull();
           expect(scene.rail.attention).toEqual([]);
         } finally {

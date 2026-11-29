@@ -1,5 +1,5 @@
 {
-  "version": 2,
+  "version": 3,
   "hud": {
     "counts": {
       "failed": 0,
@@ -44,8 +44,28 @@
     "bounds": {
       "x": 0,
       "y": 0,
-      "w": 29,
-      "h": 4
+      "w": 30,
+      "h": 4.5
+    },
+    "trunkNode": {
+      "rect": {
+        "x": 0,
+        "y": 1.5,
+        "w": 2.6,
+        "h": 1.5
+      },
+      "status": {
+        "code": "passed_unfalsified",
+        "text": "passed · not falsified"
+      },
+      "salience": "normal",
+      "intents": [
+        {
+          "code": "zoom_to_map",
+          "enabled": true,
+          "disabledReason": null
+        }
+      ]
     },
     "branches": [
       {
@@ -57,12 +77,13 @@
           "text": "passed · not falsified"
         },
         "rect": {
-          "x": 0,
-          "y": 0,
-          "w": 5,
-          "h": 2
+          "x": 4.6,
+          "y": 1.5,
+          "w": 4.8,
+          "h": 1.5
         },
         "salience": "normal",
+        "sampleCount": 2,
         "intents": [
           {
             "code": "zoom_to_branch",
@@ -75,7 +96,7 @@
         ]
       }
     ],
-    "leaves": [
+    "features": [
       {
         "featureId": "lookup",
         "branchId": "calm",
@@ -87,6 +108,33 @@
         },
         "signal": null,
         "salience": "normal",
+        "sampleCount": 1,
+        "samples": [
+          {
+            "sampleId": "existing",
+            "place": 0,
+            "status": {
+              "code": "passed_unfalsified",
+              "text": "passed · not falsified"
+            },
+            "salience": "normal",
+            "intents": [
+              {
+                "code": "zoom_to_sample",
+                "params": {
+                  "featureId": "lookup",
+                  "sampleId": "existing"
+                },
+                "enabled": true,
+                "disabledReason": null
+              }
+            ],
+            "point": {
+              "x": 17.75,
+              "y": 0.45
+            }
+          }
+        ],
         "intents": [
           {
             "code": "zoom_to_feature",
@@ -109,11 +157,23 @@
           }
         ],
         "rect": {
-          "x": 5,
+          "x": 11.4,
           "y": 0,
-          "w": 4,
-          "h": 2
-        }
+          "w": 5.6,
+          "h": 1.5
+        },
+        "twigs": [
+          {
+            "from": {
+              "x": 17.25,
+              "y": 0.75
+            },
+            "to": {
+              "x": 17.75,
+              "y": 0.75
+            }
+          }
+        ]
       },
       {
         "featureId": "search",
@@ -126,6 +186,33 @@
         },
         "signal": null,
         "salience": "normal",
+        "sampleCount": 1,
+        "samples": [
+          {
+            "sampleId": "ranked",
+            "place": 0,
+            "status": {
+              "code": "passed_unfalsified",
+              "text": "passed · not falsified"
+            },
+            "salience": "normal",
+            "intents": [
+              {
+                "code": "zoom_to_sample",
+                "params": {
+                  "featureId": "search",
+                  "sampleId": "ranked"
+                },
+                "enabled": true,
+                "disabledReason": null
+              }
+            ],
+            "point": {
+              "x": 17.75,
+              "y": 3.45
+            }
+          }
+        ],
         "intents": [
           {
             "code": "zoom_to_feature",
@@ -148,11 +235,81 @@
           }
         ],
         "rect": {
-          "x": 13,
-          "y": 0,
-          "w": 4,
-          "h": 2
-        }
+          "x": 11.4,
+          "y": 3,
+          "w": 5.6,
+          "h": 1.5
+        },
+        "twigs": [
+          {
+            "from": {
+              "x": 17.25,
+              "y": 3.75
+            },
+            "to": {
+              "x": 17.75,
+              "y": 3.75
+            }
+          }
+        ]
+      }
+    ],
+    "edges": [
+      {
+        "kind": "trunk_branch",
+        "branchId": "calm",
+        "from": {
+          "x": 2.6,
+          "y": 2.25
+        },
+        "to": {
+          "x": 4.6,
+          "y": 2.25
+        },
+        "weightClass": 1,
+        "status": {
+          "code": "passed_unfalsified",
+          "text": "passed · not falsified"
+        },
+        "salience": "normal"
+      },
+      {
+        "kind": "branch_feature",
+        "branchId": "calm",
+        "featureId": "lookup",
+        "from": {
+          "x": 9.4,
+          "y": 2.25
+        },
+        "to": {
+          "x": 11.4,
+          "y": 0.75
+        },
+        "weightClass": 1,
+        "status": {
+          "code": "passed_unfalsified",
+          "text": "passed · not falsified"
+        },
+        "salience": "normal"
+      },
+      {
+        "kind": "branch_feature",
+        "branchId": "calm",
+        "featureId": "search",
+        "from": {
+          "x": 9.4,
+          "y": 2.25
+        },
+        "to": {
+          "x": 11.4,
+          "y": 3.75
+        },
+        "weightClass": 1,
+        "status": {
+          "code": "passed_unfalsified",
+          "text": "passed · not falsified"
+        },
+        "salience": "normal"
       }
     ],
     "freePlaces": [
@@ -160,20 +317,20 @@
         "branchId": "calm",
         "place": 1,
         "rect": {
-          "x": 9,
-          "y": 0,
-          "w": 4,
-          "h": 2
+          "x": 11.4,
+          "y": 1.5,
+          "w": 5.6,
+          "h": 1.5
         }
       },
       {
         "branchId": "calm",
         "place": 3,
         "rect": {
-          "x": 17,
-          "y": 0,
-          "w": 4,
-          "h": 2
+          "x": 11.4,
+          "y": 4.5,
+          "w": 5.6,
+          "h": 1.5
         }
       }
     ],

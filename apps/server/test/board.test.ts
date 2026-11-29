@@ -130,6 +130,7 @@ test("board scene routes require authorization and report unknown features and s
   await withRepository(async ({ root, board, store }) => {
     delete board.testCommand;
     board.features[0].paths = [":(glob)src/**/*.ts", ":(exclude)src/ignore.ts"];
+    board.features[0].samples[0] = { ...bound, place: 49 };
     await write(root, ".yggdrasill/board.json", JSON.stringify(board));
     const baseline = await commit(root, "Baseline");
     await write(root, "src/a.ts", "export {};");
@@ -138,6 +139,10 @@ test("board scene routes require authorization and report unknown features and s
     const head = await commit(root, "Excluded change");
     updateBoardState(await boardStatePath(await openRepository(root)), state => {
       state.lastSeen = { commit: baseline, eventSeq: 0, ts: "2026-11-26T12:00:00Z" };
+      state.runs.push({
+        id: "run", commit: head, dirty: false, startedAt: "2026-11-26T12:01:00Z", exitCode: 1,
+        results: [{ file: testFile, name: testName, status: "failed" }],
+      });
     });
     const { request } = boardApi(store, root);
     for (const path of ["/scene", "/scene/samples/owned/bound"]) {
@@ -154,7 +159,13 @@ test("board scene routes require authorization and report unknown features and s
       { code: "run_tests", enabled: false, disabledReason: "No test command is configured." },
       { code: "mark_seen" }, { code: "draft_board" },
     ] });
-    expect(scene.map.leaves[0]).toMatchObject({ featureId: "owned", rect: { x: 5, y: 0, w: 4, h: 2 } });
+    expect(scene.version).toBe(3);
+    expect(scene.map.features[0]).toMatchObject({
+      featureId: "owned", rect: { x: 11.4, y: 0, w: 5.6, h: 1.5 },
+      samples: [{ sampleId: "bound", place: 49, point: { x: 17.75, y: 2.55 },
+        status: { code: "failed" }, salience: "urgent" }],
+    });
+    expect(scene.map.features[1].rect.y).toBe(3);
     expect(scene.rail.features[0].sinceLastSeen).toEqual({
       commits: [{ sha: change, subject: "Owned change" }], remainingCommits: 0, sampleStatusChanges: [],
     });

@@ -184,6 +184,7 @@ function removeBranch(board: Board, branchId: string): void {
   const index = branches.findIndex(branch => branch.id === branchId);
   if (index < 0) throw new BoardError(404, `Branch "${branchId}" not found`);
   branches.splice(index, 1);
+  if (board.rowSpans) delete board.rowSpans[branchId];
 }
 
 function boardMeta(board: Board) {
