@@ -80,6 +80,19 @@ The user (2026-11-29): M5 is a kanban, not a tree; "one map only" is dropped (vi
 
 **Real Test M6**: this repo at 1280×800: all 5 branches, 12 features and every sample glyph drawn, no scrolling; with a failing test its dot is visible at L0 without hovering; adding a sample adds one dot and moves nothing else; adding a feature moves no feature in its branch or above; rects and scroll identical across lenses and L0 / branch / L1 / L2; statuses distinguishable in grayscale; every sample reachable by keyboard.
 
+## M7 — Relation Graph (in progress, user 2026-11-30)
+
+The second view. It answers "if this feature changes or fails, what else should I check, and why?" Spec so far: `docs/board-format.md` 6.10; roundtable in `progress.md`.
+
+| Task | Who | Depends on | Scope |
+|---|---|---|---|
+| 9.1 Relation data: schema, evidence check, MCP, BoardView | Codex | — | `packages/protocol`, `apps/server` |
+| 9.2 Graph positions and compiler, goldens, endpoint | Codex | 9.1, user decisions | protocol, server |
+| 9.3 Web renders the Graph | Gemini | 9.2 | `apps/web` |
+| 9.4 Agent writes this repo's relations; Real Test | Claude | 9.3 | `.yggdrasill/board.json` |
+
+**Real Test M7**: to be fixed with 9.2 (geometry, stability, keyboard, grayscale, a broken quote on a disposable clone; the user looks last).
+
 ## Follow-ups after the Real Tests (Complete)
 
 | Batch | Who | Scope |
@@ -91,7 +104,6 @@ All verified live (see `progress.md`). Approval flow now live-tested on Claude a
 
 ## Next (waiting on the user)
 
-- **Relation Graph** (auxiliary view, its own milestone): the user wants it after using the tree for a few days.
 1. **Falsification integration** (solid green): design with the user, then c2c evidence.
 2. **Other agents live** (last, user 2026-11-29): after the user signs in to Qwen / Kimi / MiniMax / OpenCode / MiMo and adds a DeepSeek key, live-prompt each through Yggdrasill. Gemini CLI is never live-tested on the personal account.
 

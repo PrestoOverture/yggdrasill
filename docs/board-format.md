@@ -1,6 +1,6 @@
 # Board Format v3 (BoardScene)
 
-Status: v1 decided 2026-11-26 (Claude, after independent proposals from Codex and Gemini; the user decided the three open questions). v1.1 2026-11-27: no approval layer (6.6). **v2 2026-11-27: tree map (M5)** — the user chose layout "A, a tree growing to the right" so the trunk and branches are readable at a glance. **v3 2026-11-29: real tree (M6)** — one row per feature, samples drawn as leaves on the map, trunk and branches centred (roundtable Claude/Codex/Gemini; the user decided O1 = wrap, O2 = centred). This file is the contract between the scene compiler and every renderer. A renderer that needs something the scene does not say must change this file first.
+Status (M7 in progress: 6.10 relation data; the Graph view itself is not specified yet): v1 decided 2026-11-26 (Claude, after independent proposals from Codex and Gemini; the user decided the three open questions). v1.1 2026-11-27: no approval layer (6.6). **v2 2026-11-27: tree map (M5)** — the user chose layout "A, a tree growing to the right" so the trunk and branches are readable at a glance. **v3 2026-11-29: real tree (M6)** — one row per feature, samples drawn as leaves on the map, trunk and branches centred (roundtable Claude/Codex/Gemini; the user decided O1 = wrap, O2 = centred). This file is the contract between the scene compiler and every renderer. A renderer that needs something the scene does not say must change this file first.
 
 ## 1. Purpose and scope
 
@@ -193,6 +193,16 @@ A sample may bind a parameterised test (`test.each` / `it.each`) by its **templa
 
 ### 6.9 Sample place
 `sample.place?: int ≥ 0` in `board.json`, per feature, assigned by the server, never by an agent or client. Reading a board where samples lack a valid place (missing, or a duplicate within the feature) derives places: valid unique places are kept, the rest are assigned in array order after the highest place; a feature without any gets the array index. The next board write persists them, before applying its edits. A new sample takes `max(live place) + 1` (0 if none). Updating, re-layering, binding a sample, or moving its feature keeps the place; removing a sample leaves a gap and moves nothing else.
+
+### 6.10 Relations (M7, roundtable 2026-11-30)
+`board.relations?: Relation[]` in `board.json`: `{featureId, reliesOn, text, evidence}`. It means "`featureId` relies on `reliesOn`: if `reliesOn` changes or fails, check `featureId`". One kind. At most one relation per ordered pair; both directions may exist; a feature never relies on itself. The stored fields say nothing about how an arrow is drawn.
+
+- Written by agents; the layer is always `inference`. It takes effect immediately (principle 8). Never derived from imports or co-change.
+- `text`: one sentence in the board language naming the behaviour at stake (1–120 characters after trimming, single line).
+- `evidence`: 1–3 `{path, quote}`. `path` is a repo-relative tracked regular file (no symlink, no escape, at most 1 MiB). `quote` is copied verbatim from it: at most 200 characters, single line, at least 8 non-whitespace characters. On write every quote must occur in the working-tree file, otherwise 400 naming the path.
+- **Freshness** is computed by `createBoardView`, never stored: each evidence item is `found: boolean` (the quote still occurs verbatim in that tracked working-tree file); a relation is `verified` only when all are found. A missing or unreadable file is `found: false`, never an error for the whole board. An unverified relation is a hypothesis (5.3) until an agent writes it again.
+- `remove_feature` removes every relation with that endpoint in the same write. Branch moves, renames and path changes leave relations alone. On read, a relation whose endpoint does not exist, a self-relation, and a duplicate pair after the first are ignored and dropped on the next write.
+- MCP: `upsert_relation {featureId, reliesOn, text, evidence}` (replaces that ordered pair) and `remove_relation {featureId, reliesOn}`, as standalone tools and `apply_board_changes` ops, with the same `expectedRev` and conflict rules. `get_board` returns `relations` with `verified` and each item's `found`; a feature-filtered `get_board` returns the relations incident to those features.
 
 ## 7. Intents
 
