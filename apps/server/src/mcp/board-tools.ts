@@ -2,7 +2,7 @@ import { readFile, stat } from "node:fs/promises";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import {
-  behaviourSchema, layerSchema, placeBoardSamples, sampleSchema, testIdentitySchema, testTimeoutSecSchema,
+  behaviourSchema, layerSchema, placeBoardSamples, relationEvidenceSchema, sampleSchema, testIdentitySchema, testTimeoutSecSchema,
   UNSORTED_BRANCH_ID,
   type Behaviour, type Board, type Feature, type Layer,
 } from "@ygg/protocol";
@@ -10,6 +10,7 @@ import { z } from "zod";
 import { inspectTestBinding } from "../board/body-hash.js";
 import { boardDir, boardPath, isMissing, loadBoard, validatePathspec } from "../board/files.js";
 import { BoardError, openRepository } from "../board/git.js";
+import { relationIndex, removeRelation, upsertRelation } from "../board/relations.js";
 import { boardStatePath, readBoardState } from "../board/state.js";
 import { createBoardView } from "../board/view.js";
 import { requireBoardBranch, updateBoard } from "../board/write.js";
@@ -49,6 +50,9 @@ const removeItemFields = { ...removeFeatureFields, itemId: id, kind: z.enum(["be
 const setBoardMetaFields = { trunk: z.string().optional(), language: id.optional(), coverageIgnore: z.array(id).optional() };
 const removeBranchFields = { branchId: id };
 const upsertBranchFields = { ...removeBranchFields, name: id, summary: z.string().optional() };
+const removeRelationFields = { featureId: id, reliesOn: id };
+const upsertRelationFields = { ...removeRelationFields, text: z.string(), evidence: z.array(relationEvidenceSchema.strict()) };
+const relationEvidenceRule = "Write one sentence in the board language naming the behaviour (1–120 characters, single line). Give 1–3 verbatim single-line quotes (8 non-whitespace characters minimum, 200 characters maximum) from repo-relative tracked regular files of at most 1 MiB, with no symlinks.";
 const setMappingFields = { featureId: id, paths: z.array(z.string().min(1)) };
 const bindSampleFields = {
   featureId: id,
@@ -67,6 +71,8 @@ const boardChangeSchema = z.discriminatedUnion("op", [
   z.strictObject({ op: z.literal("set_board_meta"), ...setBoardMetaFields }),
   z.strictObject({ op: z.literal("upsert_branch"), ...upsertBranchFields }),
   z.strictObject({ op: z.literal("remove_branch"), ...removeBranchFields }),
+  z.strictObject({ op: z.literal("upsert_relation"), ...upsertRelationFields }),
+  z.strictObject({ op: z.literal("remove_relation"), ...removeRelationFields }),
 ]);
 
 type BoardChange = z.infer<typeof boardChangeSchema>;
@@ -191,11 +197,15 @@ function boardMeta(board: Board) {
   return { trunk: board.trunk ?? "", language: board.language ?? "en", coverageIgnore: board.coverageIgnore ?? [] };
 }
 
-function removeFeature(features: Feature[], { featureId }: { featureId: string }): void {
+function removeFeature(board: Board, { featureId }: { featureId: string }): void {
+  const { features } = board;
   const index = features.findIndex(feature => feature.id === featureId);
   const feature = requireFeature(index < 0 ? undefined : features[index]);
   for (const item of [...feature.behaviours, ...feature.samples]) requireEditableLayer(item.layer);
   features.splice(index, 1);
+  if (board.relations) {
+    board.relations = board.relations.filter(relation => relation.featureId !== featureId && relation.reliesOn !== featureId);
+  }
 }
 
 async function setMapping(
@@ -275,7 +285,7 @@ async function applyBoardChange(projectPath: string, draft: Board, change: Board
       removeItem(draft.features, change);
       return;
     case "remove_feature":
-      removeFeature(draft.features, change);
+      removeFeature(draft, change);
       return;
     case "set_mapping":
       await setMapping(projectPath, draft.features, change);
@@ -294,6 +304,12 @@ async function applyBoardChange(projectPath: string, draft: Board, change: Board
     case "remove_branch":
       removeBranch(draft, change.branchId);
       return;
+    case "upsert_relation":
+      await upsertRelation(projectPath, draft, change);
+      return;
+    case "remove_relation":
+      removeRelation(draft, change);
+      return;
   }
 }
 
@@ -307,7 +323,7 @@ function toolResult(data: Record<string, unknown>): CallToolResult {
 
 export function registerBoardReadTool(server: McpServer, projectPath: string): void {
   server.registerTool("get_board", {
-    description: "Read the current board revision, feature and sample IDs, test statuses, and board-wide coverage gap. Pass featureId to read one feature.",
+    description: "Read the current board revision, feature and sample IDs, test statuses, relation freshness, and board-wide coverage gap. Pass featureId to read one feature and its incoming and outgoing relations.",
     inputSchema: z.strictObject({ featureId: z.string().optional() }),
     annotations: { readOnlyHint: true },
   }, async ({ featureId }) => {
@@ -325,6 +341,8 @@ export function registerBoardReadTool(server: McpServer, projectPath: string): v
         ...boardMeta(board),
         branches: board.branches ?? [],
         coverageGap: view.coverageGap,
+        relations: (view.relations ?? []).filter(relation =>
+          featureId === undefined || relation.featureId === featureId || relation.reliesOn === featureId),
         features: features.map(({ id, title, summary, branchId, shortName, place, paths, behaviours, samples, status }) => ({
           id, title, ...(summary !== undefined && { summary }), branchId,
           ...(shortName !== undefined && { shortName }), place, paths, behaviours, status,
@@ -368,7 +386,7 @@ export function registerBoardTools(
     }
   }
 
-  async function writeTree(
+  async function writeBoardFields(
     rev: number, update: (board: Board) => void | Promise<void>, result: (board: Board) => object,
   ) {
     try {
@@ -383,18 +401,30 @@ export function registerBoardTools(
   server.registerTool("set_board_meta", {
     description: "Set the trunk sentence, board language (BCP 47), and coverage-ignore Git pathspecs.",
     inputSchema: z.strictObject({ expectedRev, ...setBoardMetaFields }),
-  }, args => writeTree(args.expectedRev, board => setBoardMeta(projectPath, board, args), boardMeta));
+  }, args => writeBoardFields(args.expectedRev, board => setBoardMeta(projectPath, board, args), boardMeta));
 
   server.registerTool("upsert_branch", {
     description: "Update a branch's name and summary, or append a new branch.",
     inputSchema: z.strictObject({ expectedRev, ...upsertBranchFields }),
-  }, args => writeTree(args.expectedRev, board => upsertBranch(board, args), board => ({ branches: board.branches })));
+  }, args => writeBoardFields(args.expectedRev, board => upsertBranch(board, args), board => ({ branches: board.branches })));
 
   server.registerTool("remove_branch", {
     description: "Remove an empty branch by ID.",
     inputSchema: z.strictObject({ expectedRev, ...removeBranchFields }),
-  }, args => writeTree(args.expectedRev, board => removeBranch(board, args.branchId),
+  }, args => writeBoardFields(args.expectedRev, board => removeBranch(board, args.branchId),
     board => ({ branches: board.branches })));
+
+  server.registerTool("upsert_relation", {
+    description: `Create or replace the ordered relation "featureId relies on reliesOn". ${relationEvidenceRule}`,
+    inputSchema: z.strictObject({ expectedRev, ...upsertRelationFields }),
+  }, args => writeBoardFields(args.expectedRev, board => upsertRelation(projectPath, board, args),
+    board => ({ relation: board.relations?.[relationIndex(board, args)] ?? null })));
+
+  server.registerTool("remove_relation", {
+    description: 'Remove the ordered relation "featureId relies on reliesOn". To replace it, use upsert_relation with a sentence naming the behaviour and 1–3 verbatim quotes from tracked files.',
+    inputSchema: z.strictObject({ expectedRev, ...removeRelationFields }),
+  }, args => writeBoardFields(args.expectedRev, board => removeRelation(board, args),
+    board => ({ relation: board.relations?.[relationIndex(board, args)] ?? null })));
 
   server.registerTool("upsert_feature", {
     description: "Create or update a feature immediately. A feature added to a branch is placed at its end. Behaviours and samples are merged by ID.",
@@ -407,9 +437,9 @@ export function registerBoardTools(
   }, args => write(args, ({ features }) => removeItem(features, args), true));
 
   server.registerTool("remove_feature", {
-    description: "Remove a feature, leaving its place vacant. Features containing fact or verdict items are protected.",
+    description: "Remove a feature and all its incoming and outgoing relations, leaving its place vacant. Features containing fact or verdict items are protected.",
     inputSchema: z.strictObject({ expectedRev, ...removeFeatureFields }),
-  }, args => write(args, ({ features }) => removeFeature(features, args), true));
+  }, args => write(args, board => removeFeature(board, args), true));
 
   server.registerTool("set_mapping", {
     description: "Replace a feature's Git pathspecs with repository-relative paths.",
@@ -451,7 +481,7 @@ export function registerBoardTools(
   });
 
   server.registerTool("apply_board_changes", {
-    description: "Apply feature, item, mapping, test command, binding, board metadata, and branch changes atomically in one write and revision bump.",
+    description: `Apply feature, item, mapping, test command, binding, board metadata, branch, and relation changes atomically in one write and revision bump. A relation means "featureId relies on reliesOn". Use upsert_relation to write it. ${relationEvidenceRule}`,
     inputSchema: z.strictObject({ expectedRev, changes: z.array(boardChangeSchema).min(1) }),
   }, async args => {
     try {
@@ -469,6 +499,7 @@ export function registerBoardTools(
               index, op: change.op, error: error.message,
               ...((change.op === "remove_item" || change.op === "remove_feature" || change.op === "remove_branch"
                 || change.op === "upsert_branch" || change.op === "set_board_meta"
+                || change.op === "upsert_relation" || change.op === "remove_relation"
                 || (change.op === "upsert_feature" && change.branchId !== undefined)) && { status: error.status }),
             });
           }
@@ -481,9 +512,14 @@ export function registerBoardTools(
       }, onBoardWrite);
       const touchedMeta = args.changes.some(change => change.op === "set_board_meta");
       const touchedBranches = args.changes.some(change => change.op === "upsert_branch" || change.op === "remove_branch");
-      const tree = { ...(touchedMeta && boardMeta(board)), ...(touchedBranches && { branches: board.branches }) };
+      const touchedRelations = args.changes.some(change => change.op === "upsert_relation" || change.op === "remove_relation");
+      const fields = {
+        ...(touchedMeta && boardMeta(board)),
+        ...(touchedBranches && { branches: board.branches }),
+        ...(touchedRelations && { relations: board.relations ?? [] }),
+      };
       if (conflict) {
-        return toolResult({ error: "Revision mismatch", rev: board.rev, features: board.features, ...tree });
+        return toolResult({ error: "Revision mismatch", rev: board.rev, features: board.features, ...fields });
       }
       const touchedIds = new Set<string>();
       let touchedTestCommand = false;
@@ -494,7 +530,7 @@ export function registerBoardTools(
       return toolResult({
         rev: board.rev,
         applied: args.changes.length,
-        ...tree,
+        ...fields,
         features: board.features.filter(feature => touchedIds.has(feature.id)),
         ...(verified !== undefined && { verified }),
         ...(touchedTestCommand && {

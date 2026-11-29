@@ -39,6 +39,17 @@ export const UNSORTED_BRANCH_ID = "_unsorted";
 export const SAMPLE_COLS = 24;
 export const SAMPLES_PER_ROW = 2 * SAMPLE_COLS;
 export const branchSchema = z.object({ id: z.string(), name: z.string(), summary: z.string().optional() });
+export const relationEvidenceSchema = z.object({ path: z.string(), quote: z.string() });
+export const relationSchema = z.object({
+  featureId: z.string(),
+  reliesOn: z.string(),
+  text: z.string(),
+  evidence: z.array(relationEvidenceSchema),
+});
+export const relationViewSchema = relationSchema.extend({
+  evidence: z.array(relationEvidenceSchema.extend({ found: z.boolean() })),
+  verified: z.boolean(),
+});
 const storedSpanListSchema = z.array(z.int().positive().catch(0)).catch([]);
 const rowSpansSchema = z.preprocess(
   (stored: Record<string, number[]> | undefined) => stored && typeof stored === "object" && !Array.isArray(stored)
@@ -69,6 +80,7 @@ export const boardSchema = z.object({
   ...treeFields,
   branches: treeFields.branches.unwrap().default([]),
   features: z.array(featureSchema),
+  relations: z.array(relationSchema).optional(),
 });
 
 export const testResultSchema = testIdentitySchema.extend({
@@ -141,6 +153,7 @@ export const boardViewSchema = z.object({
   boardRev: z.number(),
   ...treeFields,
   features: z.array(featureViewSchema),
+  relations: z.array(relationViewSchema).optional(),
   unlinked: z.object({ files: z.array(z.string()), commits: z.array(z.string()) }),
   coverageGap: z.object({ count: z.number(), paths: z.array(z.string()) }),
   sinceLastSeen: z.object({
@@ -161,6 +174,8 @@ export type TestIdentity = z.infer<typeof testIdentitySchema>;
 export type Sample = z.infer<typeof sampleSchema>;
 export type Feature = z.infer<typeof featureSchema>;
 export type Branch = z.infer<typeof branchSchema>;
+export type Relation = z.infer<typeof relationSchema>;
+export type RelationView = z.infer<typeof relationViewSchema>;
 export type Board = z.input<typeof boardSchema>;
 export type TestResult = z.infer<typeof testResultSchema>;
 export type BoardRun = z.infer<typeof boardRunSchema>;
