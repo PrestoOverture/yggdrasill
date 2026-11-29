@@ -212,3 +212,26 @@ Colours, fonts, sizes in px, radii, shadows, animation timing, CSS class names, 
 ## 10. Deferred
 
 Relation lines between leaves, branch reordering UI, more than two tree levels, other leaf sizes, retired tombstones, semantic change summaries beyond sample status ("before → changed → now → open"), falsification (`passed_verified`), UI previews, three-option choices ("上中下三策") for unresolved agent questions, and translated renderer chrome.
+
+## 11. v3 — real tree (M6, in progress)
+
+Sections 1–10 describe v2, which is what the code does until M6 lands. Decided in the 2026-11-29 roundtable (Claude, Codex, Gemini); it replaces section 3.2 and the leaf parts of 4.2 and 5 when implemented.
+
+Agreed:
+
+- One row per feature; left to right: trunk, branch, feature, sample twig. Samples are the leaves and are drawn on the map (column-major, two per column, above and below the twig).
+- **Sample `place`** (11.1). Feature rects and sample points obey strict stability; selection, lens, zoom level and status never change a coordinate.
+- Connectors: the compiler emits edges with `from`/`to` anchors and a `weightClass`; the curve formula and control points are fixed in this document, so two renderers draw the same curve.
+- Thickness = sample count in 4 compiler-emitted classes. Connectors are neutral, never branch-coloured. Dots carry status only, by colour and shape: failed = cross, stale = triangle, untested = small hollow ring, passed_unfalsified = hollow ring with tick, never solid.
+- A branch keeps its allocated rows: removing or moving out its last feature does not pull lower branches up. The allocated span is persisted.
+- Scene: keep `scene.map`; `leaves` → `features`, each with `samples[] {sampleId, place, point, status, salience, intents}`; text and reasons stay in the rail, resolved by id pair; `map.edges[]`. No `views[]` registry until a second view exists; selection is keyed by entity ids, independent of layout. No dual v2/v3 runtime.
+- Scale: baseline width 30 gu, row 1.5 gu, branch gap 0.5 gu, dot pitch 0.5 gu; constants are checked against the Real Test.
+- Interaction: one Tab stop, arrows move parent/child/sibling, Enter selects, Esc steps back; move by drag or picker.
+
+Open, waiting for the user (no consensus; nothing below may be implemented yet):
+
+- **O1** a feature with more than 48 samples: wrap to a second row (Claude, Gemini) or a longer twig with horizontal scroll (Codex). Codex blocks wrapping, Gemini blocks horizontal growth.
+- **O2** node alignment: trunk and branches centred on their rows, re-centring when a row count changes (Claude, Gemini; blocking for Gemini), or pinned to the first row (Codex).
+
+### 11.1 Sample place
+`sample.place?: int ≥ 0` in `board.json`, per feature, assigned by the server, never by an agent or client. Reading a board where samples lack a valid place (missing, or a duplicate within the feature) derives places: valid unique places are kept, the rest are assigned in array order after the highest place; a feature without any gets the array index. The next board write persists them, before applying its edits. A new sample takes `max(live place) + 1` (0 if none). Updating, re-layering, binding a sample, or moving its feature keeps the place; removing a sample leaves a gap and moves nothing else.

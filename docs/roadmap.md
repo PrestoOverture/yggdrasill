@@ -67,6 +67,19 @@ The user, after 6.6: cards one by one give no sense of the whole; each must be r
 
 **Real Test M5**: on this repo after the agent redraw: at 1280×800 the trunk and every branch are visible without scrolling; every leaf name is ≤ 6 CJK chars; leaf rects are identical across map / branch / L1 / L2; after an agent adds a feature it appears at the end of its branch and no other leaf moves; the branch view opens and lists its leaves.
 
+## M6 — Real tree (in progress)
+
+The user (2026-11-29): M5 is a kanban, not a tree; "one map only" is dropped (vision principle 7). Build the real tree first; the relation Graph is a later milestone. Spec: `docs/board-format.md` section 11 (roundtable).
+
+| Task | Who | Depends on | Scope |
+|---|---|---|---|
+| 8.1 Sample `place`: schema, derivation on read, writers | Codex | — | `packages/protocol`, `apps/server` |
+| 8.2 Scene v3 compiler, goldens, server | Codex | 8.1, O1, O2 (user) | protocol, server |
+| 8.3 Web renderer for the real tree | Gemini | 8.2 | `apps/web` |
+| 8.4 Real Test | Claude | 8.3 | — |
+
+**Real Test M6** (draft): this repo at 1280×800: all 5 branches, 12 features and every sample glyph drawn, no scrolling; with a failing test its dot is visible at L0 without hovering; adding a sample adds one dot and moves nothing else; adding a feature moves no feature in its branch or above; rects and scroll identical across lenses and L0 / branch / L1 / L2; statuses distinguishable in grayscale; every sample reachable by keyboard.
+
 ## Follow-ups after the Real Tests (Complete)
 
 | Batch | Who | Scope |
@@ -78,9 +91,8 @@ All verified live (see `progress.md`). Approval flow now live-tested on Claude a
 
 ## Next (waiting on the user)
 
-1. **More board views** (user question, 2026-11-29; not decided): the M5 map reads as a kanban, not a tree. Claude's proposal: redraw the main map as a real tree down to the samples, and add one relation Graph that shows one feature's links at a time. Touches vision principle 7 ("one map, other views are lenses"), so it needs the user's decision before a spec.
-2. **Falsification integration** (solid green): design with the user, then c2c evidence.
-3. **Other agents live** (last, user 2026-11-29): after the user signs in to Qwen / Kimi / MiniMax / OpenCode / MiMo and adds a DeepSeek key, live-prompt each through Yggdrasill. Gemini CLI is never live-tested on the personal account.
+1. **Falsification integration** (solid green): design with the user, then c2c evidence.
+2. **Other agents live** (last, user 2026-11-29): after the user signs in to Qwen / Kimi / MiniMax / OpenCode / MiMo and adds a DeepSeek key, live-prompt each through Yggdrasill. Gemini CLI is never live-tested on the personal account.
 
 **Step 1b** (runs outside this repo, nothing to do here): research in another project into which automated tests must always be added and which are left to the lead agent's judgement.
 

@@ -197,3 +197,9 @@ Next session, pick up from:
 ## 2026-11-29 — workflow moved from c2c to T3 Code
 
 `CLAUDE.md` and `AGENTS.md` rewritten. Claude plans and reviews only. Codex (`gpt-6.2-sol`) owns the backend (`apps/server`, `packages/protocol`); Gemini (`gemini-4-neon`, or Orchestrator Neon for large tasks) owns the frontend (`apps/web`). Small tasks: orchestrator mode (Claude routes Goal Contracts via `delegate_task` in worktrees). Decisions: roundtable with three equal seats (blind round 1, one reply round, user breaks ties).
+
+## 2026-11-29 — M6 real tree: roundtable
+
+- User decisions: drop "only one map" (vision principle 7 rewritten: one primary map plus auxiliary views); build the real tree first, the Graph later as its own milestone. The user left and told Claude to start.
+- Mode: roundtable (starts a milestone, non-additive `packages/protocol` change). Round 1 blind: Claude wrote its position first; Codex and Gemini got the same brief read-only.
+- Round 2: consensus on 8 of 10 points (recorded in `board-format.md` section 11). Concessions: Claude dropped its objection to a persisted branch span; Codex accepted edges as anchors if the formula is fixed and the nested sample shape; Gemini dropped the `+N` pill and the `views[]` registry. Dissent that stays open for the user: O1 (more than 48 samples: wrap vs horizontal growth) and O2 (centred vs pinned nodes). 8.1 (sample place) does not depend on them and started; 8.2 waits.
