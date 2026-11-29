@@ -1566,7 +1566,7 @@ pre {
   color: var(--status-color);
 }
 
-[data-board-status="passed_unfalsified"],
+.board-count-pill[data-board-status="passed_unfalsified"],
 [data-border-style="dashed"] {
   border-style: dashed;
 }
@@ -1683,16 +1683,50 @@ pre {
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  width: 12px;
+  height: 12px;
+  border: 0;
+  padding: 0;
+  margin-right: 4px;
   color: var(--status-color);
   flex-shrink: 0;
+}
+
+.board-tree-trunk .board-tree-status-mark {
+  margin-right: 3px;
+}
+
+.board-tree-status-svg {
+  display: block;
+  width: 12px;
+  height: 12px;
+  overflow: visible;
+}
+
+.board-tree-leader {
+  flex: 1 1 0;
+  min-width: 0;
+  height: 1.5px;
+  background: var(--border-strong);
+  border-radius: 1px;
+  transition: background 0.12s ease, opacity 0.14s ease;
+}
+
+.board-tree-leader[data-salience="quiet"] {
+  opacity: 0.42;
+}
+
+.board-tree-leader.is-path-highlighted {
+  background: var(--accent);
+  opacity: 1;
 }
 
 .board-tree-trunk {
   position: absolute;
   display: flex;
   align-items: center;
-  gap: 6px;
-  padding: 2px 6px;
+  gap: 0;
+  padding: 2px 0;
   border: 0;
   border-radius: var(--radius-sm);
   background: transparent;
@@ -1702,12 +1736,16 @@ pre {
   cursor: pointer;
   overflow: hidden;
   z-index: 2;
-  transition: background 0.12s ease, opacity 0.14s ease;
+  transition: opacity 0.14s ease;
 }
 
 .board-tree-trunk-name {
-  font-size: 13px;
-  font-weight: 700;
+  flex: 0 1 auto;
+  min-width: 0;
+  margin-right: 2px;
+  font-size: 11.5px;
+  font-weight: 600;
+  letter-spacing: -0.015em;
   line-height: 1.2;
   white-space: nowrap;
   overflow: hidden;
@@ -1717,10 +1755,8 @@ pre {
 .board-tree-branch {
   position: absolute;
   display: flex;
-  flex-direction: column;
-  justify-content: center;
-  gap: 2px;
-  padding: 2px 6px;
+  align-items: center;
+  padding: 2px 0 2px 4px;
   border: 0;
   border-radius: var(--radius-sm);
   background: transparent;
@@ -1730,27 +1766,35 @@ pre {
   cursor: pointer;
   overflow: hidden;
   z-index: 2;
-  transition: background 0.12s ease, opacity 0.14s ease;
+  transition: opacity 0.14s ease;
 }
 
 .board-tree-branch-line-1 {
   display: flex;
   align-items: center;
-  gap: 5px;
+  gap: 0;
+  width: 100%;
   min-width: 0;
 }
 
 .board-tree-branch-name {
-  font-size: 13px;
+  flex: 0 1 auto;
+  min-width: 0;
+  margin-right: 6px;
+  font-size: 12.5px;
   font-weight: 600;
-  line-height: 1.25;
+  line-height: 1.2;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
 .board-tree-branch-status {
-  font-size: 10.5px;
+  position: absolute;
+  left: 20px;
+  right: 4px;
+  top: calc(50% + 8px);
+  font-size: 10px;
   line-height: 1.2;
   color: var(--text-muted);
   white-space: nowrap;
@@ -1784,21 +1828,20 @@ pre {
   color: var(--text);
   overflow: visible;
   z-index: 2;
-  transition: background 0.12s ease, opacity 0.14s ease;
+  transition: opacity 0.14s ease;
 }
 
 .board-tree-feature-btn {
+  position: relative;
   flex: 1;
   min-height: 0;
   width: 100%;
   border: 0;
   border-radius: var(--radius-sm);
   background: transparent;
-  padding: 2px 6px;
+  padding: 2px 0 2px 4px;
   display: flex;
-  flex-direction: column;
-  justify-content: center;
-  gap: 1px;
+  align-items: center;
   text-align: left;
   color: inherit;
   font: inherit;
@@ -1812,7 +1855,7 @@ pre {
 .board-tree-branch:focus-visible,
 .board-tree-feature:hover,
 .board-tree-feature-btn:focus-visible {
-  background: var(--surface-2);
+  background: transparent;
   opacity: 1;
 }
 
@@ -1820,7 +1863,7 @@ pre {
 .board-tree-branch:focus-visible,
 .board-tree-feature-btn:focus-visible {
   outline: 2px solid var(--accent);
-  outline-offset: -1px;
+  outline-offset: 1px;
 }
 
 .board-tree-trunk.is-selected,
@@ -1828,7 +1871,7 @@ pre {
 .board-tree-feature.is-selected {
   outline: 1.5px solid var(--accent);
   outline-offset: -1px;
-  background: var(--accent-bg);
+  background: transparent;
   opacity: 1;
   z-index: 3;
 }
@@ -1836,7 +1879,7 @@ pre {
 .board-tree-trunk.is-path-highlighted:not(.is-selected),
 .board-tree-branch.is-path-highlighted:not(.is-selected),
 .board-tree-feature.is-path-highlighted:not(.is-selected) {
-  background: color-mix(in srgb, var(--accent) 8%, transparent);
+  background: transparent;
   opacity: 1;
 }
 
@@ -1844,13 +1887,15 @@ pre {
   display: flex;
   align-items: center;
   justify-content: flex-start;
-  gap: 5px;
+  gap: 0;
+  width: 100%;
   min-width: 0;
   flex-shrink: 0;
 }
 
 .board-tree-feature-name {
-  flex: 1 1 auto;
+  flex: 0 1 auto;
+  margin-right: 6px;
   font-weight: 500;
   font-size: 12px;
   line-height: 1.25;
@@ -1870,16 +1915,18 @@ pre {
 }
 
 .board-tree-feature-signal {
+  position: absolute;
+  left: 20px;
+  right: 4px;
+  top: calc(50% + 8px);
   display: flex;
   align-items: center;
   gap: 4px;
   min-width: 0;
-  padding-left: 18px;
-  font-size: 10.5px;
-  line-height: 1.25;
+  font-size: 10px;
+  line-height: 1.2;
   font-weight: 600;
   color: var(--accent);
-  flex-shrink: 0;
 }
 
 .board-tree-feature-signal[data-signal="failed_since_seen"] {

@@ -14,6 +14,7 @@ import {
   computeCubicEdgeGeometry,
   getEdgeKey,
   getEdgeStrokeWidthPx,
+  getSampleDotVisual,
   getStatusVisual,
   resolveSampleMetadata,
   type BoardPoint,
@@ -117,6 +118,7 @@ export type PositionedFeature = {
   slot: BoardSlot;
   guRect: BoardGuRect;
   pxRect: BoardPxRect;
+  twigBridge: PositionedTwig | null;
   twigs: readonly PositionedTwig[];
   samples: readonly PositionedSample[];
 };
@@ -229,7 +231,9 @@ export type TrunkNodeViewModel = {
   status: {
     token: { code: SceneStatusCode; text: string };
     visual: StatusVisual;
+    dotVisual: SampleDotVisual;
   };
+  hasOutgoingEdges: boolean;
   rawSalience: SalienceCode;
   effectiveSalience: SalienceCode;
   selectIntent: BoardIntentOf<"zoom_to_map"> | null;
@@ -248,9 +252,11 @@ export type BranchNodeViewModel = {
   fullName: string;
   statusLine: string;
   sampleCount: number;
+  hasOutgoingEdges: boolean;
   status: {
     token: { code: SceneStatusCode; text: string };
     visual: StatusVisual;
+    dotVisual: SampleDotVisual;
   };
   rawSalience: SalienceCode;
   effectiveSalience: SalienceCode;
@@ -267,6 +273,7 @@ export type FeatureVisibleLine =
       status: {
         token: { code: SceneStatusCode; text: string };
         visual: StatusVisual;
+        dotVisual: SampleDotVisual;
         display: "symbol_only";
         visibleText: null;
         accessibleLabel: string;
@@ -314,6 +321,7 @@ export type FeatureNodeViewModel = {
   name: string;
   fullTitle: string;
   sampleCount: number;
+  hasOutgoingTwig: boolean;
   rawSalience: SalienceCode;
   effectiveSalience: SalienceCode;
   visibleLines: readonly FeatureVisibleLine[];
@@ -722,34 +730,49 @@ export function layoutBoardScene(
     pxRect: toPxRect(branch.rect),
   }));
 
-  const features: PositionedFeature[] = scene.map.features.map(feature => ({
-    featureId: feature.featureId,
-    branchId: feature.branchId,
-    place: feature.place,
-    slot: { branchId: feature.branchId, place: feature.place },
-    guRect: feature.rect,
-    pxRect: toPxRect(feature.rect),
-    twigs: feature.twigs.map(twig => ({
-      guFrom: twig.from,
-      guTo: twig.to,
-      pxFrom: toPxPoint(twig.from),
-      pxTo: toPxPoint(twig.to),
-    })),
-    samples: feature.samples.map(sample => {
-      const pxPoint = toPxPoint(sample.point);
-      return {
-        featureId: feature.featureId,
-        sampleId: sample.sampleId,
-        place: sample.place,
-        guPoint: sample.point,
-        pxPoint,
-        alignedPoint: {
-          x: Math.round(pxPoint.x),
-          y: Math.round(pxPoint.y),
-        },
-      };
-    }),
-  }));
+  const features: PositionedFeature[] = scene.map.features.map(feature => {
+    const firstTwig = feature.twigs[0];
+    const centerYGu = feature.rect.y + feature.rect.h / 2;
+    const bridgeFromGu: BoardPoint = { x: feature.rect.x + feature.rect.w, y: centerYGu };
+    const twigBridge: PositionedTwig | null = firstTwig
+      ? {
+          guFrom: bridgeFromGu,
+          guTo: { x: firstTwig.from.x, y: centerYGu },
+          pxFrom: toPxPoint(bridgeFromGu),
+          pxTo: toPxPoint({ x: firstTwig.from.x, y: centerYGu }),
+        }
+      : null;
+
+    return {
+      featureId: feature.featureId,
+      branchId: feature.branchId,
+      place: feature.place,
+      slot: { branchId: feature.branchId, place: feature.place },
+      guRect: feature.rect,
+      pxRect: toPxRect(feature.rect),
+      twigBridge,
+      twigs: feature.twigs.map(twig => ({
+        guFrom: twig.from,
+        guTo: twig.to,
+        pxFrom: toPxPoint(twig.from),
+        pxTo: toPxPoint(twig.to),
+      })),
+      samples: feature.samples.map(sample => {
+        const pxPoint = toPxPoint(sample.point);
+        return {
+          featureId: feature.featureId,
+          sampleId: sample.sampleId,
+          place: sample.place,
+          guPoint: sample.point,
+          pxPoint,
+          alignedPoint: {
+            x: Math.round(pxPoint.x),
+            y: Math.round(pxPoint.y),
+          },
+        };
+      }),
+    };
+  });
 
   const edges: PositionedEdge[] = scene.map.edges.map(edge => ({
     key: getEdgeKey(edge),
@@ -1095,7 +1118,9 @@ export function buildTrunkNodeViewModel(
     status: {
       token: node.status,
       visual: getStatusVisual(node.status.code),
+      dotVisual: getSampleDotVisual(node.status.code),
     },
+    hasOutgoingEdges: scene.map.edges.some(edge => edge.kind === "trunk_branch"),
     rawSalience: node.salience,
     effectiveSalience: resolveSalience(node.salience, lens),
     selectIntent,
@@ -1109,6 +1134,11 @@ export function buildBranchNodeViewModels(
   lens: BoardLens,
 ): readonly BranchNodeViewModel[] {
   const railNames = new Map(scene.rail.branches.map(branch => [branch.branchId, branch.name]));
+  const branchesWithEdges = new Set(
+    scene.map.edges
+      .filter(edge => edge.kind === "branch_feature")
+      .map(edge => edge.branchId),
+  );
   return scene.map.branches.map(branch => {
     const fullName = railNames.get(branch.branchId) ?? branch.name;
     const selectIntent =
@@ -1124,9 +1154,11 @@ export function buildBranchNodeViewModels(
       fullName,
       statusLine: branch.statusLine,
       sampleCount: branch.sampleCount,
+      hasOutgoingEdges: branchesWithEdges.has(branch.branchId),
       status: {
         token: branch.status,
         visual: getStatusVisual(branch.status.code),
+        dotVisual: getSampleDotVisual(branch.status.code),
       },
       rawSalience: branch.salience,
       effectiveSalience: resolveSalience(branch.salience, lens),
@@ -1151,6 +1183,7 @@ export function buildFeatureNodeViewModels(
         status: {
           token: feature.status,
           visual: getStatusVisual(feature.status.code),
+          dotVisual: getSampleDotVisual(feature.status.code),
           display: "symbol_only",
           visibleText: null,
           accessibleLabel: feature.status.text,
@@ -1220,6 +1253,7 @@ export function buildFeatureNodeViewModels(
       name: feature.name,
       fullTitle,
       sampleCount: feature.sampleCount,
+      hasOutgoingTwig: feature.twigs.length > 0,
       rawSalience: feature.salience,
       effectiveSalience: resolveSalience(feature.salience, lens),
       visibleLines,

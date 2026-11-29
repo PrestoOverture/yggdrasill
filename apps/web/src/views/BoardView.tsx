@@ -21,6 +21,7 @@ import type {
 import type { ApiClient } from "../api/client.js";
 import {
   BOARD_REFETCH_DEBOUNCE_MS,
+  BOARD_TREE_STATUS_MARK_BOX_PX,
   BOARD_TWIG_STROKE_WIDTH_PX,
   buildBoardHeaderViewModel,
   buildBranchNodeViewModels,
@@ -33,12 +34,14 @@ import {
   buildTrunkNodeViewModel,
   buildTrunkSentence,
   computeHighlightedPath,
+  computeSampleRowBandPx,
   computeSampleTooltipPosition,
   computeTreeTabIndices,
   createDebouncedBoardRefetcher,
   dispatchBoardIntent,
   findDraftSession,
   formatShortSha,
+  getSelectedTreeNode,
   getTreeNodeActivationIntent,
   initialBoardNav,
   layoutBoardScene,
@@ -49,6 +52,7 @@ import {
   reduceBoardNav,
   resolveBoardLayoutInput,
   resolveSampleMetadata,
+  resolveTooltipSampleTarget,
   sameTreeNode,
   sampleNodeKey,
   treeNodeKey,
@@ -252,6 +256,20 @@ function SampleDotGlyph({ visual }: { visual: SampleDotVisual }) {
   }
 }
 
+function TreeStatusGlyph({ visual }: { visual: SampleDotVisual }) {
+  return (
+    <svg
+      className="board-tree-status-svg"
+      width={BOARD_TREE_STATUS_MARK_BOX_PX}
+      height={BOARD_TREE_STATUS_MARK_BOX_PX}
+      viewBox="-6.5 -6.5 13 13"
+      aria-hidden="true"
+    >
+      <SampleDotGlyph visual={visual} />
+    </svg>
+  );
+}
+
 function StatusTokenBadge({
   token,
   visual,
@@ -373,6 +391,7 @@ function TrunkNode({
   positioned,
   selected,
   highlighted,
+  leaderHighlighted,
   tabIndex,
   setNodeRef,
   onDispatchIntent,
@@ -385,6 +404,7 @@ function TrunkNode({
   positioned: PositionedTrunkNode;
   selected: boolean;
   highlighted: boolean;
+  leaderHighlighted: boolean;
   tabIndex: 0 | -1;
   setNodeRef: (el: HTMLElement | null) => void;
   onDispatchIntent: (intent: BoardIntent) => void;
@@ -411,7 +431,7 @@ function TrunkNode({
       data-board-status={trunkNode.status.token.code}
       data-salience={trunkNode.effectiveSalience}
       disabled={!trunkNode.selectIntent?.enabled}
-      title={trunkNode.selectIntent?.disabledReason ?? trunkNode.ariaLabel}
+      title={trunkNode.selectIntent?.disabledReason ?? trunkNode.label}
       style={{
         left: `${positioned.pxRect.left}px`,
         top: `${positioned.pxRect.top}px`,
@@ -427,9 +447,18 @@ function TrunkNode({
       onFocus={onFocus}
     >
       <span className="board-tree-status-mark" data-board-status={trunkNode.status.token.code}>
-        <StatusIcon visual={trunkNode.status.visual} />
+        <TreeStatusGlyph visual={trunkNode.status.dotVisual} />
       </span>
-      <span className="board-tree-trunk-name">{trunkNode.label}</span>
+      <span className="board-tree-trunk-name" title={trunkNode.label}>
+        {trunkNode.label}
+      </span>
+      {trunkNode.hasOutgoingEdges && (
+        <span
+          className={`board-tree-leader ${leaderHighlighted ? "is-path-highlighted" : ""}`}
+          data-salience={trunkNode.effectiveSalience}
+          aria-hidden="true"
+        />
+      )}
     </button>
   );
 }
@@ -439,6 +468,7 @@ function BranchNode({
   positioned,
   selected,
   highlighted,
+  leaderHighlighted,
   tabIndex,
   setNodeRef,
   onDispatchIntent,
@@ -451,6 +481,7 @@ function BranchNode({
   positioned: PositionedBranch;
   selected: boolean;
   highlighted: boolean;
+  leaderHighlighted: boolean;
   tabIndex: 0 | -1;
   setNodeRef: (el: HTMLElement | null) => void;
   onDispatchIntent: (intent: BoardIntent) => void;
@@ -495,11 +526,18 @@ function BranchNode({
     >
       <div className="board-tree-branch-line-1">
         <span className="board-tree-status-mark" data-board-status={branch.status.token.code}>
-          <StatusIcon visual={branch.status.visual} />
+          <TreeStatusGlyph visual={branch.status.dotVisual} />
         </span>
         <span className="board-tree-branch-name" title={branch.fullName}>
           {branch.name}
         </span>
+        {branch.hasOutgoingEdges && (
+          <span
+            className={`board-tree-leader ${leaderHighlighted ? "is-path-highlighted" : ""}`}
+            data-salience={branch.effectiveSalience}
+            aria-hidden="true"
+          />
+        )}
       </div>
       <span className="board-tree-branch-status" title={branch.statusLine}>
         {branch.statusLine}
@@ -513,6 +551,7 @@ function FeatureNode({
   positioned,
   selected,
   highlighted,
+  leaderHighlighted,
   tabIndex,
   mutationBusy,
   isDragging,
@@ -533,6 +572,7 @@ function FeatureNode({
   positioned: PositionedFeature;
   selected: boolean;
   highlighted: boolean;
+  leaderHighlighted: boolean;
   tabIndex: 0 | -1;
   mutationBusy: boolean;
   isDragging: boolean;
@@ -608,11 +648,18 @@ function FeatureNode({
               aria-label={line1.status.accessibleLabel}
               title={line1.status.accessibleLabel}
             >
-              <StatusIcon visual={line1.status.visual} />
+              <TreeStatusGlyph visual={line1.status.dotVisual} />
             </span>
             <span className="board-tree-feature-name" title={feature.fullTitle}>
               {line1.title}
             </span>
+            {feature.hasOutgoingTwig && (
+              <span
+                className={`board-tree-leader ${leaderHighlighted ? "is-path-highlighted" : ""}`}
+                data-salience={feature.effectiveSalience}
+                aria-hidden="true"
+              />
+            )}
           </div>
         )}
 
@@ -1561,10 +1608,12 @@ export function BoardView({
     () => reconcileTreeFocus(rovingNode, scene),
     [rovingNode, scene],
   );
+  const selectedTreeNode = useMemo(() => getSelectedTreeNode(nav), [nav]);
   const activeTreeNode = hoveredNode ?? (treeHasFocus ? effectiveRovingNode : null);
+  const pathHighlightNode = activeTreeNode ?? selectedTreeNode;
   const highlightPath = useMemo(
-    () => (scene ? computeHighlightedPath(scene, activeTreeNode) : null),
-    [scene, activeTreeNode],
+    () => (scene ? computeHighlightedPath(scene, pathHighlightNode) : null),
+    [scene, pathHighlightNode],
   );
   const tabIndices = useMemo(
     () => (scene ? computeTreeTabIndices(scene, effectiveRovingNode) : new Map<string, 0 | -1>()),
@@ -1572,17 +1621,20 @@ export function BoardView({
   );
 
   const activeSampleTooltip = useMemo(() => {
-    if (!scene || !layout || activeTreeNode?.kind !== "sample") return null;
-    const meta = resolveSampleMetadata(scene, activeTreeNode.featureId, activeTreeNode.sampleId);
+    if (!scene || !layout) return null;
+    const target = resolveTooltipSampleTarget(activeTreeNode, nav);
+    if (!target) return null;
+    const meta = resolveSampleMetadata(scene, target.featureId, target.sampleId);
     if (!meta) return null;
-    const posFeature = layout.features.find(f => f.featureId === activeTreeNode.featureId);
-    const posSample = posFeature?.samples.find(s => s.sampleId === activeTreeNode.sampleId);
-    if (!posSample) return null;
+    const posFeature = layout.features.find(f => f.featureId === target.featureId);
+    const posSample = posFeature?.samples.find(s => s.sampleId === target.sampleId);
+    if (!posFeature || !posSample) return null;
+    const rowBand = computeSampleRowBandPx(posFeature.pxRect, posSample.place);
     return {
       meta,
-      position: computeSampleTooltipPosition(posSample.pxPoint, layout.canvas),
+      position: computeSampleTooltipPosition(posSample.pxPoint, layout.canvas, rowBand),
     };
-  }, [activeTreeNode, layout, scene]);
+  }, [activeTreeNode, layout, nav, scene]);
 
   function navigateTo(next: BoardNavState) {
     if (next.level === "L0") {
@@ -2161,18 +2213,33 @@ export function BoardView({
                         const featureVm = featureById.get(posFeature.featureId);
                         const highlighted =
                           highlightPath?.twigFeatureIds.has(posFeature.featureId) ?? false;
-                        return posFeature.twigs.map((twig, idx) => (
-                          <line
-                            key={`twig-${posFeature.featureId}-${idx}`}
-                            className={`board-tree-twig ${highlighted ? "is-path-highlighted" : ""}`}
-                            x1={twig.pxFrom.x}
-                            y1={twig.pxFrom.y}
-                            x2={twig.pxTo.x}
-                            y2={twig.pxTo.y}
-                            strokeWidth={BOARD_TWIG_STROKE_WIDTH_PX}
-                            data-salience={featureVm?.effectiveSalience ?? "normal"}
-                          />
-                        ));
+                        return (
+                          <g key={`twigs-${posFeature.featureId}`}>
+                            {posFeature.twigBridge && (
+                              <line
+                                className={`board-tree-twig board-tree-twig-bridge ${highlighted ? "is-path-highlighted" : ""}`}
+                                x1={posFeature.twigBridge.pxFrom.x}
+                                y1={posFeature.twigBridge.pxFrom.y}
+                                x2={posFeature.twigBridge.pxTo.x}
+                                y2={posFeature.twigBridge.pxTo.y}
+                                strokeWidth={BOARD_TWIG_STROKE_WIDTH_PX}
+                                data-salience={featureVm?.effectiveSalience ?? "normal"}
+                              />
+                            )}
+                            {posFeature.twigs.map((twig, idx) => (
+                              <line
+                                key={`twig-${posFeature.featureId}-${idx}`}
+                                className={`board-tree-twig ${highlighted ? "is-path-highlighted" : ""}`}
+                                x1={twig.pxFrom.x}
+                                y1={twig.pxFrom.y}
+                                x2={twig.pxTo.x}
+                                y2={twig.pxTo.y}
+                                strokeWidth={BOARD_TWIG_STROKE_WIDTH_PX}
+                                data-salience={featureVm?.effectiveSalience ?? "normal"}
+                              />
+                            ))}
+                          </g>
+                        );
                       })}
                     </g>
 
@@ -2196,10 +2263,7 @@ export function BoardView({
                             posSample.featureId,
                             posSample.sampleId,
                           );
-                          const selected =
-                            nav.level === "L2" &&
-                            nav.featureId === posSample.featureId &&
-                            nav.sampleId === posSample.sampleId;
+                          const selected = sameTreeNode(selectedTreeNode, sampleNode);
                           const highlighted = highlightPath?.sampleKeys.has(sampleKey) ?? false;
                           const isFocused =
                             treeHasFocus && sameTreeNode(effectiveRovingNode, sampleNode);
@@ -2268,8 +2332,11 @@ export function BoardView({
                   <TrunkNode
                     trunkNode={trunkNodeVm}
                     positioned={layout.trunkNode}
-                    selected={nav.level === "L0"}
+                    selected={sameTreeNode(selectedTreeNode, { kind: "trunk" })}
                     highlighted={highlightPath?.trunk ?? false}
+                    leaderHighlighted={Boolean(
+                      highlightPath && highlightPath.branchIds.size > 0,
+                    )}
                     tabIndex={tabIndices.get("trunk") ?? 0}
                     setNodeRef={registerTreeRef("trunk")}
                     onDispatchIntent={intent => void dispatchIntent(intent)}
@@ -2291,8 +2358,10 @@ export function BoardView({
                     if (!branch) return null;
                     const branchNode: TreeNodeId = { kind: "branch", branchId: branch.branchId };
                     const nodeKey = treeNodeKey(branchNode);
-                    const selected = nav.level === "branch" && nav.branchId === branch.branchId;
+                    const selected = sameTreeNode(selectedTreeNode, branchNode);
                     const highlighted = highlightPath?.branchIds.has(branch.branchId) ?? false;
+                    const leaderHighlighted =
+                      highlighted && Boolean(highlightPath && highlightPath.featureIds.size > 0);
                     return (
                       <BranchNode
                         key={branch.branchId}
@@ -2300,6 +2369,7 @@ export function BoardView({
                         positioned={positioned}
                         selected={selected}
                         highlighted={highlighted}
+                        leaderHighlighted={leaderHighlighted}
                         tabIndex={tabIndices.get(nodeKey) ?? -1}
                         setNodeRef={registerTreeRef(nodeKey)}
                         onDispatchIntent={intent => void dispatchIntent(intent)}
@@ -2351,10 +2421,10 @@ export function BoardView({
                     };
                     const nodeKey = treeNodeKey(featureNode);
                     const dropKey = `feature-${feature.featureId}`;
-                    const selected =
-                      (nav.level === "L1" || nav.level === "L2") &&
-                      nav.featureId === feature.featureId;
+                    const selected = sameTreeNode(selectedTreeNode, featureNode);
                     const highlighted = highlightPath?.featureIds.has(feature.featureId) ?? false;
+                    const leaderHighlighted =
+                      highlightPath?.twigFeatureIds.has(feature.featureId) ?? false;
                     return (
                       <FeatureNode
                         key={feature.featureId}
@@ -2362,6 +2432,7 @@ export function BoardView({
                         positioned={positioned}
                         selected={selected}
                         highlighted={highlighted}
+                        leaderHighlighted={leaderHighlighted}
                         tabIndex={tabIndices.get(nodeKey) ?? -1}
                         mutationBusy={actionBusy}
                         isDragging={draggingFeatureId === feature.featureId}
@@ -2408,6 +2479,7 @@ export function BoardView({
                       style={{
                         left: `${activeSampleTooltip.position.leftPx}px`,
                         top: `${activeSampleTooltip.position.topPx}px`,
+                        maxWidth: `${activeSampleTooltip.position.maxWidthPx}px`,
                       }}
                     >
                       <div className="board-sample-tooltip-top">
