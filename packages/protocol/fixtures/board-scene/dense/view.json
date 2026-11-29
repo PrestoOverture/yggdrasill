@@ -1,0 +1,470 @@
+{
+  "head": "cccccccccccccccccccccccccccccccccccccccc",
+  "boardRev": 12,
+  "trunk": "Check records and generate reports.",
+  "branches": [
+    {
+      "id": "work",
+      "name": "Checks"
+    },
+    {
+      "id": "review",
+      "name": "Review"
+    }
+  ],
+  "rowSpans": {
+    "work": [
+      2,
+      2
+    ],
+    "review": [
+      1
+    ],
+    "_unsorted": []
+  },
+  "features": [
+    {
+      "id": "checks",
+      "title": "Validate records",
+      "branchId": "work",
+      "place": 0,
+      "paths": [],
+      "behaviours": [],
+      "samples": [
+        {
+          "id": "check-0",
+          "text": "Checks check-0",
+          "layer": "intent",
+          "place": 0,
+          "status": "passed_unfalsified",
+          "reasons": []
+        },
+        {
+          "id": "check-1",
+          "text": "Checks check-1",
+          "layer": "intent",
+          "place": 1,
+          "status": "passed_unfalsified",
+          "reasons": []
+        },
+        {
+          "id": "check-2",
+          "text": "Checks check-2",
+          "layer": "intent",
+          "place": 2,
+          "status": "passed_unfalsified",
+          "reasons": []
+        },
+        {
+          "id": "check-3",
+          "text": "Checks check-3",
+          "layer": "intent",
+          "place": 3,
+          "status": "passed_unfalsified",
+          "reasons": []
+        },
+        {
+          "id": "check-4",
+          "text": "Checks check-4",
+          "layer": "intent",
+          "place": 4,
+          "status": "passed_unfalsified",
+          "reasons": []
+        },
+        {
+          "id": "check-5",
+          "text": "Checks check-5",
+          "layer": "intent",
+          "place": 5,
+          "status": "passed_unfalsified",
+          "reasons": []
+        },
+        {
+          "id": "check-6",
+          "text": "Checks check-6",
+          "layer": "intent",
+          "place": 6,
+          "status": "passed_unfalsified",
+          "reasons": []
+        },
+        {
+          "id": "check-7",
+          "text": "Checks check-7",
+          "layer": "intent",
+          "place": 7,
+          "status": "passed_unfalsified",
+          "reasons": []
+        },
+        {
+          "id": "check-8",
+          "text": "Checks check-8",
+          "layer": "intent",
+          "place": 8,
+          "status": "passed_unfalsified",
+          "reasons": []
+        },
+        {
+          "id": "check-9",
+          "text": "Checks check-9",
+          "layer": "intent",
+          "place": 9,
+          "status": "passed_unfalsified",
+          "reasons": []
+        },
+        {
+          "id": "check-10",
+          "text": "Checks check-10",
+          "layer": "intent",
+          "place": 10,
+          "status": "passed_unfalsified",
+          "reasons": []
+        },
+        {
+          "id": "check-11",
+          "text": "Checks check-11",
+          "layer": "intent",
+          "place": 11,
+          "status": "passed_unfalsified",
+          "reasons": []
+        },
+        {
+          "id": "check-12",
+          "text": "Checks check-12",
+          "layer": "intent",
+          "place": 12,
+          "status": "passed_unfalsified",
+          "reasons": []
+        },
+        {
+          "id": "check-13",
+          "text": "Checks check-13",
+          "layer": "intent",
+          "place": 13,
+          "status": "passed_unfalsified",
+          "reasons": []
+        },
+        {
+          "id": "check-14",
+          "text": "Checks check-14",
+          "layer": "intent",
+          "place": 14,
+          "status": "passed_unfalsified",
+          "reasons": []
+        },
+        {
+          "id": "check-15",
+          "text": "Checks check-15",
+          "layer": "intent",
+          "place": 15,
+          "status": "passed_unfalsified",
+          "reasons": []
+        },
+        {
+          "id": "check-16",
+          "text": "Checks check-16",
+          "layer": "intent",
+          "place": 16,
+          "status": "passed_unfalsified",
+          "reasons": []
+        },
+        {
+          "id": "check-17",
+          "text": "Checks check-17",
+          "layer": "intent",
+          "place": 17,
+          "status": "passed_unfalsified",
+          "reasons": []
+        },
+        {
+          "id": "check-18",
+          "text": "Checks check-18",
+          "layer": "intent",
+          "place": 18,
+          "status": "passed_unfalsified",
+          "reasons": []
+        },
+        {
+          "id": "check-19",
+          "text": "Checks check-19",
+          "layer": "intent",
+          "place": 19,
+          "status": "passed_unfalsified",
+          "reasons": []
+        },
+        {
+          "id": "check-20",
+          "text": "Checks check-20",
+          "layer": "intent",
+          "place": 20,
+          "status": "passed_unfalsified",
+          "reasons": []
+        },
+        {
+          "id": "check-21",
+          "text": "Checks check-21",
+          "layer": "intent",
+          "place": 21,
+          "status": "passed_unfalsified",
+          "reasons": []
+        },
+        {
+          "id": "check-22",
+          "text": "Checks check-22",
+          "layer": "intent",
+          "place": 22,
+          "status": "passed_unfalsified",
+          "reasons": []
+        },
+        {
+          "id": "check-23",
+          "text": "Checks check-23",
+          "layer": "intent",
+          "place": 23,
+          "status": "passed_unfalsified",
+          "reasons": []
+        },
+        {
+          "id": "check-24",
+          "text": "Checks check-24",
+          "layer": "intent",
+          "place": 24,
+          "status": "passed_unfalsified",
+          "reasons": []
+        },
+        {
+          "id": "check-25",
+          "text": "Checks check-25",
+          "layer": "intent",
+          "place": 25,
+          "status": "passed_unfalsified",
+          "reasons": []
+        },
+        {
+          "id": "check-26",
+          "text": "Checks check-26",
+          "layer": "intent",
+          "place": 26,
+          "status": "passed_unfalsified",
+          "reasons": []
+        },
+        {
+          "id": "check-27",
+          "text": "Checks check-27",
+          "layer": "intent",
+          "place": 27,
+          "status": "passed_unfalsified",
+          "reasons": []
+        },
+        {
+          "id": "check-28",
+          "text": "Checks check-28",
+          "layer": "intent",
+          "place": 28,
+          "status": "passed_unfalsified",
+          "reasons": []
+        },
+        {
+          "id": "check-29",
+          "text": "Checks check-29",
+          "layer": "intent",
+          "place": 29,
+          "status": "passed_unfalsified",
+          "reasons": []
+        },
+        {
+          "id": "check-30",
+          "text": "Checks check-30",
+          "layer": "intent",
+          "place": 30,
+          "status": "passed_unfalsified",
+          "reasons": []
+        },
+        {
+          "id": "check-31",
+          "text": "Checks check-31",
+          "layer": "intent",
+          "place": 31,
+          "status": "passed_unfalsified",
+          "reasons": []
+        },
+        {
+          "id": "check-32",
+          "text": "Checks check-32",
+          "layer": "intent",
+          "place": 32,
+          "status": "passed_unfalsified",
+          "reasons": []
+        },
+        {
+          "id": "check-33",
+          "text": "Checks check-33",
+          "layer": "intent",
+          "place": 33,
+          "status": "passed_unfalsified",
+          "reasons": []
+        },
+        {
+          "id": "check-34",
+          "text": "Checks check-34",
+          "layer": "intent",
+          "place": 34,
+          "status": "passed_unfalsified",
+          "reasons": []
+        },
+        {
+          "id": "check-35",
+          "text": "Checks check-35",
+          "layer": "intent",
+          "place": 35,
+          "status": "passed_unfalsified",
+          "reasons": []
+        },
+        {
+          "id": "check-36",
+          "text": "Checks check-36",
+          "layer": "intent",
+          "place": 36,
+          "status": "passed_unfalsified",
+          "reasons": []
+        },
+        {
+          "id": "check-37",
+          "text": "Checks check-37",
+          "layer": "intent",
+          "place": 37,
+          "status": "passed_unfalsified",
+          "reasons": []
+        },
+        {
+          "id": "check-38",
+          "text": "Checks check-38",
+          "layer": "intent",
+          "place": 38,
+          "status": "passed_unfalsified",
+          "reasons": []
+        },
+        {
+          "id": "check-39",
+          "text": "Checks check-39",
+          "layer": "intent",
+          "place": 39,
+          "status": "passed_unfalsified",
+          "reasons": []
+        },
+        {
+          "id": "check-40",
+          "text": "Checks check-40",
+          "layer": "intent",
+          "place": 40,
+          "status": "passed_unfalsified",
+          "reasons": []
+        },
+        {
+          "id": "check-41",
+          "text": "Checks check-41",
+          "layer": "intent",
+          "place": 41,
+          "status": "passed_unfalsified",
+          "reasons": []
+        },
+        {
+          "id": "check-42",
+          "text": "Checks check-42",
+          "layer": "intent",
+          "place": 42,
+          "status": "passed_unfalsified",
+          "reasons": []
+        },
+        {
+          "id": "check-43",
+          "text": "Checks check-43",
+          "layer": "intent",
+          "place": 43,
+          "status": "passed_unfalsified",
+          "reasons": []
+        },
+        {
+          "id": "check-44",
+          "text": "Checks check-44",
+          "layer": "intent",
+          "place": 44,
+          "status": "passed_unfalsified",
+          "reasons": []
+        },
+        {
+          "id": "check-45",
+          "text": "Checks check-45",
+          "layer": "intent",
+          "place": 45,
+          "status": "passed_unfalsified",
+          "reasons": []
+        },
+        {
+          "id": "check-46",
+          "text": "Checks check-46",
+          "layer": "intent",
+          "place": 46,
+          "status": "passed_unfalsified",
+          "reasons": []
+        },
+        {
+          "id": "check-47",
+          "text": "Checks check-47",
+          "layer": "intent",
+          "place": 47,
+          "status": "passed_unfalsified",
+          "reasons": []
+        },
+        {
+          "id": "check-48",
+          "text": "Checks check-48",
+          "layer": "intent",
+          "place": 48,
+          "status": "passed_unfalsified",
+          "reasons": []
+        },
+        {
+          "id": "check-49",
+          "text": "Checks check-49",
+          "layer": "intent",
+          "place": 49,
+          "status": "failed",
+          "reasons": []
+        }
+      ],
+      "status": "failed",
+      "changedSinceSeen": false,
+      "active": false
+    },
+    {
+      "id": "reports",
+      "title": "Generate reports",
+      "branchId": "review",
+      "place": 0,
+      "paths": [],
+      "behaviours": [],
+      "samples": [
+        {
+          "id": "report",
+          "text": "Checks report",
+          "layer": "intent",
+          "place": 0,
+          "status": "passed_unfalsified",
+          "reasons": []
+        }
+      ],
+      "status": "passed_unfalsified",
+      "changedSinceSeen": false,
+      "active": false
+    }
+  ],
+  "unlinked": {
+    "files": [],
+    "commits": []
+  },
+  "coverageGap": {
+    "count": 0,
+    "paths": []
+  },
+  "sinceLastSeen": null
+}

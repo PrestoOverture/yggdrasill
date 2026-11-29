@@ -1,0 +1,3133 @@
+{
+  "version": 3,
+  "hud": {
+    "counts": {
+      "failed": 1,
+      "stale": 0,
+      "untested": 0,
+      "passed": 1,
+      "changed": 0,
+      "active": 0
+    },
+    "head": "cccccccccccccccccccccccccccccccccccccccc",
+    "lastRun": null,
+    "running": false,
+    "coverageGap": 0,
+    "intents": [
+      {
+        "code": "run_tests",
+        "enabled": true,
+        "disabledReason": null
+      },
+      {
+        "code": "mark_seen",
+        "enabled": true,
+        "disabledReason": null
+      },
+      {
+        "code": "draft_board",
+        "params": {},
+        "enabled": true,
+        "disabledReason": null
+      }
+    ]
+  },
+  "map": {
+    "trunk": "Check records and generate reports.",
+    "bounds": {
+      "x": 0,
+      "y": 0,
+      "w": 30,
+      "h": 8
+    },
+    "trunkNode": {
+      "rect": {
+        "x": 0,
+        "y": 3.25,
+        "w": 2.6,
+        "h": 1.5
+      },
+      "status": {
+        "code": "failed",
+        "text": "failed"
+      },
+      "salience": "urgent",
+      "intents": [
+        {
+          "code": "zoom_to_map",
+          "enabled": true,
+          "disabledReason": null
+        }
+      ]
+    },
+    "branches": [
+      {
+        "branchId": "work",
+        "name": "Checks",
+        "statusLine": "1 feature · 1 failed",
+        "status": {
+          "code": "failed",
+          "text": "failed"
+        },
+        "rect": {
+          "x": 4.6,
+          "y": 2.25,
+          "w": 4.8,
+          "h": 1.5
+        },
+        "salience": "urgent",
+        "sampleCount": 50,
+        "intents": [
+          {
+            "code": "zoom_to_branch",
+            "params": {
+              "branchId": "work"
+            },
+            "enabled": true,
+            "disabledReason": null
+          }
+        ]
+      },
+      {
+        "branchId": "review",
+        "name": "Review",
+        "statusLine": "1 feature",
+        "status": {
+          "code": "passed_unfalsified",
+          "text": "passed · not falsified"
+        },
+        "rect": {
+          "x": 4.6,
+          "y": 6.5,
+          "w": 4.8,
+          "h": 1.5
+        },
+        "salience": "quiet",
+        "sampleCount": 1,
+        "intents": [
+          {
+            "code": "zoom_to_branch",
+            "params": {
+              "branchId": "review"
+            },
+            "enabled": true,
+            "disabledReason": null
+          }
+        ]
+      }
+    ],
+    "features": [
+      {
+        "featureId": "checks",
+        "branchId": "work",
+        "place": 0,
+        "name": "Validate records",
+        "status": {
+          "code": "failed",
+          "text": "failed"
+        },
+        "signal": null,
+        "salience": "urgent",
+        "sampleCount": 50,
+        "samples": [
+          {
+            "sampleId": "check-0",
+            "place": 0,
+            "status": {
+              "code": "passed_unfalsified",
+              "text": "passed · not falsified"
+            },
+            "salience": "quiet",
+            "intents": [
+              {
+                "code": "zoom_to_sample",
+                "params": {
+                  "featureId": "checks",
+                  "sampleId": "check-0"
+                },
+                "enabled": true,
+                "disabledReason": null
+              }
+            ],
+            "point": {
+              "x": 17.75,
+              "y": 0.45
+            }
+          },
+          {
+            "sampleId": "check-1",
+            "place": 1,
+            "status": {
+              "code": "passed_unfalsified",
+              "text": "passed · not falsified"
+            },
+            "salience": "quiet",
+            "intents": [
+              {
+                "code": "zoom_to_sample",
+                "params": {
+                  "featureId": "checks",
+                  "sampleId": "check-1"
+                },
+                "enabled": true,
+                "disabledReason": null
+              }
+            ],
+            "point": {
+              "x": 17.75,
+              "y": 1.05
+            }
+          },
+          {
+            "sampleId": "check-2",
+            "place": 2,
+            "status": {
+              "code": "passed_unfalsified",
+              "text": "passed · not falsified"
+            },
+            "salience": "quiet",
+            "intents": [
+              {
+                "code": "zoom_to_sample",
+                "params": {
+                  "featureId": "checks",
+                  "sampleId": "check-2"
+                },
+                "enabled": true,
+                "disabledReason": null
+              }
+            ],
+            "point": {
+              "x": 18.25,
+              "y": 0.45
+            }
+          },
+          {
+            "sampleId": "check-3",
+            "place": 3,
+            "status": {
+              "code": "passed_unfalsified",
+              "text": "passed · not falsified"
+            },
+            "salience": "quiet",
+            "intents": [
+              {
+                "code": "zoom_to_sample",
+                "params": {
+                  "featureId": "checks",
+                  "sampleId": "check-3"
+                },
+                "enabled": true,
+                "disabledReason": null
+              }
+            ],
+            "point": {
+              "x": 18.25,
+              "y": 1.05
+            }
+          },
+          {
+            "sampleId": "check-4",
+            "place": 4,
+            "status": {
+              "code": "passed_unfalsified",
+              "text": "passed · not falsified"
+            },
+            "salience": "quiet",
+            "intents": [
+              {
+                "code": "zoom_to_sample",
+                "params": {
+                  "featureId": "checks",
+                  "sampleId": "check-4"
+                },
+                "enabled": true,
+                "disabledReason": null
+              }
+            ],
+            "point": {
+              "x": 18.75,
+              "y": 0.45
+            }
+          },
+          {
+            "sampleId": "check-5",
+            "place": 5,
+            "status": {
+              "code": "passed_unfalsified",
+              "text": "passed · not falsified"
+            },
+            "salience": "quiet",
+            "intents": [
+              {
+                "code": "zoom_to_sample",
+                "params": {
+                  "featureId": "checks",
+                  "sampleId": "check-5"
+                },
+                "enabled": true,
+                "disabledReason": null
+              }
+            ],
+            "point": {
+              "x": 18.75,
+              "y": 1.05
+            }
+          },
+          {
+            "sampleId": "check-6",
+            "place": 6,
+            "status": {
+              "code": "passed_unfalsified",
+              "text": "passed · not falsified"
+            },
+            "salience": "quiet",
+            "intents": [
+              {
+                "code": "zoom_to_sample",
+                "params": {
+                  "featureId": "checks",
+                  "sampleId": "check-6"
+                },
+                "enabled": true,
+                "disabledReason": null
+              }
+            ],
+            "point": {
+              "x": 19.25,
+              "y": 0.45
+            }
+          },
+          {
+            "sampleId": "check-7",
+            "place": 7,
+            "status": {
+              "code": "passed_unfalsified",
+              "text": "passed · not falsified"
+            },
+            "salience": "quiet",
+            "intents": [
+              {
+                "code": "zoom_to_sample",
+                "params": {
+                  "featureId": "checks",
+                  "sampleId": "check-7"
+                },
+                "enabled": true,
+                "disabledReason": null
+              }
+            ],
+            "point": {
+              "x": 19.25,
+              "y": 1.05
+            }
+          },
+          {
+            "sampleId": "check-8",
+            "place": 8,
+            "status": {
+              "code": "passed_unfalsified",
+              "text": "passed · not falsified"
+            },
+            "salience": "quiet",
+            "intents": [
+              {
+                "code": "zoom_to_sample",
+                "params": {
+                  "featureId": "checks",
+                  "sampleId": "check-8"
+                },
+                "enabled": true,
+                "disabledReason": null
+              }
+            ],
+            "point": {
+              "x": 19.75,
+              "y": 0.45
+            }
+          },
+          {
+            "sampleId": "check-9",
+            "place": 9,
+            "status": {
+              "code": "passed_unfalsified",
+              "text": "passed · not falsified"
+            },
+            "salience": "quiet",
+            "intents": [
+              {
+                "code": "zoom_to_sample",
+                "params": {
+                  "featureId": "checks",
+                  "sampleId": "check-9"
+                },
+                "enabled": true,
+                "disabledReason": null
+              }
+            ],
+            "point": {
+              "x": 19.75,
+              "y": 1.05
+            }
+          },
+          {
+            "sampleId": "check-10",
+            "place": 10,
+            "status": {
+              "code": "passed_unfalsified",
+              "text": "passed · not falsified"
+            },
+            "salience": "quiet",
+            "intents": [
+              {
+                "code": "zoom_to_sample",
+                "params": {
+                  "featureId": "checks",
+                  "sampleId": "check-10"
+                },
+                "enabled": true,
+                "disabledReason": null
+              }
+            ],
+            "point": {
+              "x": 20.25,
+              "y": 0.45
+            }
+          },
+          {
+            "sampleId": "check-11",
+            "place": 11,
+            "status": {
+              "code": "passed_unfalsified",
+              "text": "passed · not falsified"
+            },
+            "salience": "quiet",
+            "intents": [
+              {
+                "code": "zoom_to_sample",
+                "params": {
+                  "featureId": "checks",
+                  "sampleId": "check-11"
+                },
+                "enabled": true,
+                "disabledReason": null
+              }
+            ],
+            "point": {
+              "x": 20.25,
+              "y": 1.05
+            }
+          },
+          {
+            "sampleId": "check-12",
+            "place": 12,
+            "status": {
+              "code": "passed_unfalsified",
+              "text": "passed · not falsified"
+            },
+            "salience": "quiet",
+            "intents": [
+              {
+                "code": "zoom_to_sample",
+                "params": {
+                  "featureId": "checks",
+                  "sampleId": "check-12"
+                },
+                "enabled": true,
+                "disabledReason": null
+              }
+            ],
+            "point": {
+              "x": 20.75,
+              "y": 0.45
+            }
+          },
+          {
+            "sampleId": "check-13",
+            "place": 13,
+            "status": {
+              "code": "passed_unfalsified",
+              "text": "passed · not falsified"
+            },
+            "salience": "quiet",
+            "intents": [
+              {
+                "code": "zoom_to_sample",
+                "params": {
+                  "featureId": "checks",
+                  "sampleId": "check-13"
+                },
+                "enabled": true,
+                "disabledReason": null
+              }
+            ],
+            "point": {
+              "x": 20.75,
+              "y": 1.05
+            }
+          },
+          {
+            "sampleId": "check-14",
+            "place": 14,
+            "status": {
+              "code": "passed_unfalsified",
+              "text": "passed · not falsified"
+            },
+            "salience": "quiet",
+            "intents": [
+              {
+                "code": "zoom_to_sample",
+                "params": {
+                  "featureId": "checks",
+                  "sampleId": "check-14"
+                },
+                "enabled": true,
+                "disabledReason": null
+              }
+            ],
+            "point": {
+              "x": 21.25,
+              "y": 0.45
+            }
+          },
+          {
+            "sampleId": "check-15",
+            "place": 15,
+            "status": {
+              "code": "passed_unfalsified",
+              "text": "passed · not falsified"
+            },
+            "salience": "quiet",
+            "intents": [
+              {
+                "code": "zoom_to_sample",
+                "params": {
+                  "featureId": "checks",
+                  "sampleId": "check-15"
+                },
+                "enabled": true,
+                "disabledReason": null
+              }
+            ],
+            "point": {
+              "x": 21.25,
+              "y": 1.05
+            }
+          },
+          {
+            "sampleId": "check-16",
+            "place": 16,
+            "status": {
+              "code": "passed_unfalsified",
+              "text": "passed · not falsified"
+            },
+            "salience": "quiet",
+            "intents": [
+              {
+                "code": "zoom_to_sample",
+                "params": {
+                  "featureId": "checks",
+                  "sampleId": "check-16"
+                },
+                "enabled": true,
+                "disabledReason": null
+              }
+            ],
+            "point": {
+              "x": 21.75,
+              "y": 0.45
+            }
+          },
+          {
+            "sampleId": "check-17",
+            "place": 17,
+            "status": {
+              "code": "passed_unfalsified",
+              "text": "passed · not falsified"
+            },
+            "salience": "quiet",
+            "intents": [
+              {
+                "code": "zoom_to_sample",
+                "params": {
+                  "featureId": "checks",
+                  "sampleId": "check-17"
+                },
+                "enabled": true,
+                "disabledReason": null
+              }
+            ],
+            "point": {
+              "x": 21.75,
+              "y": 1.05
+            }
+          },
+          {
+            "sampleId": "check-18",
+            "place": 18,
+            "status": {
+              "code": "passed_unfalsified",
+              "text": "passed · not falsified"
+            },
+            "salience": "quiet",
+            "intents": [
+              {
+                "code": "zoom_to_sample",
+                "params": {
+                  "featureId": "checks",
+                  "sampleId": "check-18"
+                },
+                "enabled": true,
+                "disabledReason": null
+              }
+            ],
+            "point": {
+              "x": 22.25,
+              "y": 0.45
+            }
+          },
+          {
+            "sampleId": "check-19",
+            "place": 19,
+            "status": {
+              "code": "passed_unfalsified",
+              "text": "passed · not falsified"
+            },
+            "salience": "quiet",
+            "intents": [
+              {
+                "code": "zoom_to_sample",
+                "params": {
+                  "featureId": "checks",
+                  "sampleId": "check-19"
+                },
+                "enabled": true,
+                "disabledReason": null
+              }
+            ],
+            "point": {
+              "x": 22.25,
+              "y": 1.05
+            }
+          },
+          {
+            "sampleId": "check-20",
+            "place": 20,
+            "status": {
+              "code": "passed_unfalsified",
+              "text": "passed · not falsified"
+            },
+            "salience": "quiet",
+            "intents": [
+              {
+                "code": "zoom_to_sample",
+                "params": {
+                  "featureId": "checks",
+                  "sampleId": "check-20"
+                },
+                "enabled": true,
+                "disabledReason": null
+              }
+            ],
+            "point": {
+              "x": 22.75,
+              "y": 0.45
+            }
+          },
+          {
+            "sampleId": "check-21",
+            "place": 21,
+            "status": {
+              "code": "passed_unfalsified",
+              "text": "passed · not falsified"
+            },
+            "salience": "quiet",
+            "intents": [
+              {
+                "code": "zoom_to_sample",
+                "params": {
+                  "featureId": "checks",
+                  "sampleId": "check-21"
+                },
+                "enabled": true,
+                "disabledReason": null
+              }
+            ],
+            "point": {
+              "x": 22.75,
+              "y": 1.05
+            }
+          },
+          {
+            "sampleId": "check-22",
+            "place": 22,
+            "status": {
+              "code": "passed_unfalsified",
+              "text": "passed · not falsified"
+            },
+            "salience": "quiet",
+            "intents": [
+              {
+                "code": "zoom_to_sample",
+                "params": {
+                  "featureId": "checks",
+                  "sampleId": "check-22"
+                },
+                "enabled": true,
+                "disabledReason": null
+              }
+            ],
+            "point": {
+              "x": 23.25,
+              "y": 0.45
+            }
+          },
+          {
+            "sampleId": "check-23",
+            "place": 23,
+            "status": {
+              "code": "passed_unfalsified",
+              "text": "passed · not falsified"
+            },
+            "salience": "quiet",
+            "intents": [
+              {
+                "code": "zoom_to_sample",
+                "params": {
+                  "featureId": "checks",
+                  "sampleId": "check-23"
+                },
+                "enabled": true,
+                "disabledReason": null
+              }
+            ],
+            "point": {
+              "x": 23.25,
+              "y": 1.05
+            }
+          },
+          {
+            "sampleId": "check-24",
+            "place": 24,
+            "status": {
+              "code": "passed_unfalsified",
+              "text": "passed · not falsified"
+            },
+            "salience": "quiet",
+            "intents": [
+              {
+                "code": "zoom_to_sample",
+                "params": {
+                  "featureId": "checks",
+                  "sampleId": "check-24"
+                },
+                "enabled": true,
+                "disabledReason": null
+              }
+            ],
+            "point": {
+              "x": 23.75,
+              "y": 0.45
+            }
+          },
+          {
+            "sampleId": "check-25",
+            "place": 25,
+            "status": {
+              "code": "passed_unfalsified",
+              "text": "passed · not falsified"
+            },
+            "salience": "quiet",
+            "intents": [
+              {
+                "code": "zoom_to_sample",
+                "params": {
+                  "featureId": "checks",
+                  "sampleId": "check-25"
+                },
+                "enabled": true,
+                "disabledReason": null
+              }
+            ],
+            "point": {
+              "x": 23.75,
+              "y": 1.05
+            }
+          },
+          {
+            "sampleId": "check-26",
+            "place": 26,
+            "status": {
+              "code": "passed_unfalsified",
+              "text": "passed · not falsified"
+            },
+            "salience": "quiet",
+            "intents": [
+              {
+                "code": "zoom_to_sample",
+                "params": {
+                  "featureId": "checks",
+                  "sampleId": "check-26"
+                },
+                "enabled": true,
+                "disabledReason": null
+              }
+            ],
+            "point": {
+              "x": 24.25,
+              "y": 0.45
+            }
+          },
+          {
+            "sampleId": "check-27",
+            "place": 27,
+            "status": {
+              "code": "passed_unfalsified",
+              "text": "passed · not falsified"
+            },
+            "salience": "quiet",
+            "intents": [
+              {
+                "code": "zoom_to_sample",
+                "params": {
+                  "featureId": "checks",
+                  "sampleId": "check-27"
+                },
+                "enabled": true,
+                "disabledReason": null
+              }
+            ],
+            "point": {
+              "x": 24.25,
+              "y": 1.05
+            }
+          },
+          {
+            "sampleId": "check-28",
+            "place": 28,
+            "status": {
+              "code": "passed_unfalsified",
+              "text": "passed · not falsified"
+            },
+            "salience": "quiet",
+            "intents": [
+              {
+                "code": "zoom_to_sample",
+                "params": {
+                  "featureId": "checks",
+                  "sampleId": "check-28"
+                },
+                "enabled": true,
+                "disabledReason": null
+              }
+            ],
+            "point": {
+              "x": 24.75,
+              "y": 0.45
+            }
+          },
+          {
+            "sampleId": "check-29",
+            "place": 29,
+            "status": {
+              "code": "passed_unfalsified",
+              "text": "passed · not falsified"
+            },
+            "salience": "quiet",
+            "intents": [
+              {
+                "code": "zoom_to_sample",
+                "params": {
+                  "featureId": "checks",
+                  "sampleId": "check-29"
+                },
+                "enabled": true,
+                "disabledReason": null
+              }
+            ],
+            "point": {
+              "x": 24.75,
+              "y": 1.05
+            }
+          },
+          {
+            "sampleId": "check-30",
+            "place": 30,
+            "status": {
+              "code": "passed_unfalsified",
+              "text": "passed · not falsified"
+            },
+            "salience": "quiet",
+            "intents": [
+              {
+                "code": "zoom_to_sample",
+                "params": {
+                  "featureId": "checks",
+                  "sampleId": "check-30"
+                },
+                "enabled": true,
+                "disabledReason": null
+              }
+            ],
+            "point": {
+              "x": 25.25,
+              "y": 0.45
+            }
+          },
+          {
+            "sampleId": "check-31",
+            "place": 31,
+            "status": {
+              "code": "passed_unfalsified",
+              "text": "passed · not falsified"
+            },
+            "salience": "quiet",
+            "intents": [
+              {
+                "code": "zoom_to_sample",
+                "params": {
+                  "featureId": "checks",
+                  "sampleId": "check-31"
+                },
+                "enabled": true,
+                "disabledReason": null
+              }
+            ],
+            "point": {
+              "x": 25.25,
+              "y": 1.05
+            }
+          },
+          {
+            "sampleId": "check-32",
+            "place": 32,
+            "status": {
+              "code": "passed_unfalsified",
+              "text": "passed · not falsified"
+            },
+            "salience": "quiet",
+            "intents": [
+              {
+                "code": "zoom_to_sample",
+                "params": {
+                  "featureId": "checks",
+                  "sampleId": "check-32"
+                },
+                "enabled": true,
+                "disabledReason": null
+              }
+            ],
+            "point": {
+              "x": 25.75,
+              "y": 0.45
+            }
+          },
+          {
+            "sampleId": "check-33",
+            "place": 33,
+            "status": {
+              "code": "passed_unfalsified",
+              "text": "passed · not falsified"
+            },
+            "salience": "quiet",
+            "intents": [
+              {
+                "code": "zoom_to_sample",
+                "params": {
+                  "featureId": "checks",
+                  "sampleId": "check-33"
+                },
+                "enabled": true,
+                "disabledReason": null
+              }
+            ],
+            "point": {
+              "x": 25.75,
+              "y": 1.05
+            }
+          },
+          {
+            "sampleId": "check-34",
+            "place": 34,
+            "status": {
+              "code": "passed_unfalsified",
+              "text": "passed · not falsified"
+            },
+            "salience": "quiet",
+            "intents": [
+              {
+                "code": "zoom_to_sample",
+                "params": {
+                  "featureId": "checks",
+                  "sampleId": "check-34"
+                },
+                "enabled": true,
+                "disabledReason": null
+              }
+            ],
+            "point": {
+              "x": 26.25,
+              "y": 0.45
+            }
+          },
+          {
+            "sampleId": "check-35",
+            "place": 35,
+            "status": {
+              "code": "passed_unfalsified",
+              "text": "passed · not falsified"
+            },
+            "salience": "quiet",
+            "intents": [
+              {
+                "code": "zoom_to_sample",
+                "params": {
+                  "featureId": "checks",
+                  "sampleId": "check-35"
+                },
+                "enabled": true,
+                "disabledReason": null
+              }
+            ],
+            "point": {
+              "x": 26.25,
+              "y": 1.05
+            }
+          },
+          {
+            "sampleId": "check-36",
+            "place": 36,
+            "status": {
+              "code": "passed_unfalsified",
+              "text": "passed · not falsified"
+            },
+            "salience": "quiet",
+            "intents": [
+              {
+                "code": "zoom_to_sample",
+                "params": {
+                  "featureId": "checks",
+                  "sampleId": "check-36"
+                },
+                "enabled": true,
+                "disabledReason": null
+              }
+            ],
+            "point": {
+              "x": 26.75,
+              "y": 0.45
+            }
+          },
+          {
+            "sampleId": "check-37",
+            "place": 37,
+            "status": {
+              "code": "passed_unfalsified",
+              "text": "passed · not falsified"
+            },
+            "salience": "quiet",
+            "intents": [
+              {
+                "code": "zoom_to_sample",
+                "params": {
+                  "featureId": "checks",
+                  "sampleId": "check-37"
+                },
+                "enabled": true,
+                "disabledReason": null
+              }
+            ],
+            "point": {
+              "x": 26.75,
+              "y": 1.05
+            }
+          },
+          {
+            "sampleId": "check-38",
+            "place": 38,
+            "status": {
+              "code": "passed_unfalsified",
+              "text": "passed · not falsified"
+            },
+            "salience": "quiet",
+            "intents": [
+              {
+                "code": "zoom_to_sample",
+                "params": {
+                  "featureId": "checks",
+                  "sampleId": "check-38"
+                },
+                "enabled": true,
+                "disabledReason": null
+              }
+            ],
+            "point": {
+              "x": 27.25,
+              "y": 0.45
+            }
+          },
+          {
+            "sampleId": "check-39",
+            "place": 39,
+            "status": {
+              "code": "passed_unfalsified",
+              "text": "passed · not falsified"
+            },
+            "salience": "quiet",
+            "intents": [
+              {
+                "code": "zoom_to_sample",
+                "params": {
+                  "featureId": "checks",
+                  "sampleId": "check-39"
+                },
+                "enabled": true,
+                "disabledReason": null
+              }
+            ],
+            "point": {
+              "x": 27.25,
+              "y": 1.05
+            }
+          },
+          {
+            "sampleId": "check-40",
+            "place": 40,
+            "status": {
+              "code": "passed_unfalsified",
+              "text": "passed · not falsified"
+            },
+            "salience": "quiet",
+            "intents": [
+              {
+                "code": "zoom_to_sample",
+                "params": {
+                  "featureId": "checks",
+                  "sampleId": "check-40"
+                },
+                "enabled": true,
+                "disabledReason": null
+              }
+            ],
+            "point": {
+              "x": 27.75,
+              "y": 0.45
+            }
+          },
+          {
+            "sampleId": "check-41",
+            "place": 41,
+            "status": {
+              "code": "passed_unfalsified",
+              "text": "passed · not falsified"
+            },
+            "salience": "quiet",
+            "intents": [
+              {
+                "code": "zoom_to_sample",
+                "params": {
+                  "featureId": "checks",
+                  "sampleId": "check-41"
+                },
+                "enabled": true,
+                "disabledReason": null
+              }
+            ],
+            "point": {
+              "x": 27.75,
+              "y": 1.05
+            }
+          },
+          {
+            "sampleId": "check-42",
+            "place": 42,
+            "status": {
+              "code": "passed_unfalsified",
+              "text": "passed · not falsified"
+            },
+            "salience": "quiet",
+            "intents": [
+              {
+                "code": "zoom_to_sample",
+                "params": {
+                  "featureId": "checks",
+                  "sampleId": "check-42"
+                },
+                "enabled": true,
+                "disabledReason": null
+              }
+            ],
+            "point": {
+              "x": 28.25,
+              "y": 0.45
+            }
+          },
+          {
+            "sampleId": "check-43",
+            "place": 43,
+            "status": {
+              "code": "passed_unfalsified",
+              "text": "passed · not falsified"
+            },
+            "salience": "quiet",
+            "intents": [
+              {
+                "code": "zoom_to_sample",
+                "params": {
+                  "featureId": "checks",
+                  "sampleId": "check-43"
+                },
+                "enabled": true,
+                "disabledReason": null
+              }
+            ],
+            "point": {
+              "x": 28.25,
+              "y": 1.05
+            }
+          },
+          {
+            "sampleId": "check-44",
+            "place": 44,
+            "status": {
+              "code": "passed_unfalsified",
+              "text": "passed · not falsified"
+            },
+            "salience": "quiet",
+            "intents": [
+              {
+                "code": "zoom_to_sample",
+                "params": {
+                  "featureId": "checks",
+                  "sampleId": "check-44"
+                },
+                "enabled": true,
+                "disabledReason": null
+              }
+            ],
+            "point": {
+              "x": 28.75,
+              "y": 0.45
+            }
+          },
+          {
+            "sampleId": "check-45",
+            "place": 45,
+            "status": {
+              "code": "passed_unfalsified",
+              "text": "passed · not falsified"
+            },
+            "salience": "quiet",
+            "intents": [
+              {
+                "code": "zoom_to_sample",
+                "params": {
+                  "featureId": "checks",
+                  "sampleId": "check-45"
+                },
+                "enabled": true,
+                "disabledReason": null
+              }
+            ],
+            "point": {
+              "x": 28.75,
+              "y": 1.05
+            }
+          },
+          {
+            "sampleId": "check-46",
+            "place": 46,
+            "status": {
+              "code": "passed_unfalsified",
+              "text": "passed · not falsified"
+            },
+            "salience": "quiet",
+            "intents": [
+              {
+                "code": "zoom_to_sample",
+                "params": {
+                  "featureId": "checks",
+                  "sampleId": "check-46"
+                },
+                "enabled": true,
+                "disabledReason": null
+              }
+            ],
+            "point": {
+              "x": 29.25,
+              "y": 0.45
+            }
+          },
+          {
+            "sampleId": "check-47",
+            "place": 47,
+            "status": {
+              "code": "passed_unfalsified",
+              "text": "passed · not falsified"
+            },
+            "salience": "quiet",
+            "intents": [
+              {
+                "code": "zoom_to_sample",
+                "params": {
+                  "featureId": "checks",
+                  "sampleId": "check-47"
+                },
+                "enabled": true,
+                "disabledReason": null
+              }
+            ],
+            "point": {
+              "x": 29.25,
+              "y": 1.05
+            }
+          },
+          {
+            "sampleId": "check-48",
+            "place": 48,
+            "status": {
+              "code": "passed_unfalsified",
+              "text": "passed · not falsified"
+            },
+            "salience": "quiet",
+            "intents": [
+              {
+                "code": "zoom_to_sample",
+                "params": {
+                  "featureId": "checks",
+                  "sampleId": "check-48"
+                },
+                "enabled": true,
+                "disabledReason": null
+              }
+            ],
+            "point": {
+              "x": 17.75,
+              "y": 1.95
+            }
+          },
+          {
+            "sampleId": "check-49",
+            "place": 49,
+            "status": {
+              "code": "failed",
+              "text": "failed"
+            },
+            "salience": "urgent",
+            "intents": [
+              {
+                "code": "zoom_to_sample",
+                "params": {
+                  "featureId": "checks",
+                  "sampleId": "check-49"
+                },
+                "enabled": true,
+                "disabledReason": null
+              }
+            ],
+            "point": {
+              "x": 17.75,
+              "y": 2.55
+            }
+          }
+        ],
+        "intents": [
+          {
+            "code": "zoom_to_feature",
+            "params": {
+              "featureId": "checks"
+            },
+            "enabled": true,
+            "disabledReason": null
+          },
+          {
+            "code": "move_feature",
+            "params": {
+              "featureId": "checks",
+              "branchId": "work",
+              "place": 0,
+              "expectedRev": 12
+            },
+            "enabled": true,
+            "disabledReason": null
+          }
+        ],
+        "rect": {
+          "x": 11.4,
+          "y": 0,
+          "w": 5.6,
+          "h": 1.5
+        },
+        "twigs": [
+          {
+            "from": {
+              "x": 17.25,
+              "y": 0.75
+            },
+            "to": {
+              "x": 29.25,
+              "y": 0.75
+            }
+          },
+          {
+            "from": {
+              "x": 17.25,
+              "y": 2.25
+            },
+            "to": {
+              "x": 17.75,
+              "y": 2.25
+            }
+          },
+          {
+            "from": {
+              "x": 17.25,
+              "y": 0.75
+            },
+            "to": {
+              "x": 17.25,
+              "y": 2.25
+            }
+          }
+        ]
+      },
+      {
+        "featureId": "reports",
+        "branchId": "review",
+        "place": 0,
+        "name": "Generate reports",
+        "status": {
+          "code": "passed_unfalsified",
+          "text": "passed · not falsified"
+        },
+        "signal": null,
+        "salience": "quiet",
+        "sampleCount": 1,
+        "samples": [
+          {
+            "sampleId": "report",
+            "place": 0,
+            "status": {
+              "code": "passed_unfalsified",
+              "text": "passed · not falsified"
+            },
+            "salience": "quiet",
+            "intents": [
+              {
+                "code": "zoom_to_sample",
+                "params": {
+                  "featureId": "reports",
+                  "sampleId": "report"
+                },
+                "enabled": true,
+                "disabledReason": null
+              }
+            ],
+            "point": {
+              "x": 17.75,
+              "y": 6.95
+            }
+          }
+        ],
+        "intents": [
+          {
+            "code": "zoom_to_feature",
+            "params": {
+              "featureId": "reports"
+            },
+            "enabled": true,
+            "disabledReason": null
+          },
+          {
+            "code": "move_feature",
+            "params": {
+              "featureId": "reports",
+              "branchId": "review",
+              "place": 0,
+              "expectedRev": 12
+            },
+            "enabled": true,
+            "disabledReason": null
+          }
+        ],
+        "rect": {
+          "x": 11.4,
+          "y": 6.5,
+          "w": 5.6,
+          "h": 1.5
+        },
+        "twigs": [
+          {
+            "from": {
+              "x": 17.25,
+              "y": 7.25
+            },
+            "to": {
+              "x": 17.75,
+              "y": 7.25
+            }
+          }
+        ]
+      }
+    ],
+    "edges": [
+      {
+        "kind": "trunk_branch",
+        "branchId": "work",
+        "from": {
+          "x": 2.6,
+          "y": 4
+        },
+        "to": {
+          "x": 4.6,
+          "y": 3
+        },
+        "weightClass": 4,
+        "status": {
+          "code": "failed",
+          "text": "failed"
+        },
+        "salience": "urgent"
+      },
+      {
+        "kind": "trunk_branch",
+        "branchId": "review",
+        "from": {
+          "x": 2.6,
+          "y": 4
+        },
+        "to": {
+          "x": 4.6,
+          "y": 7.25
+        },
+        "weightClass": 1,
+        "status": {
+          "code": "passed_unfalsified",
+          "text": "passed · not falsified"
+        },
+        "salience": "quiet"
+      },
+      {
+        "kind": "branch_feature",
+        "branchId": "work",
+        "featureId": "checks",
+        "from": {
+          "x": 9.4,
+          "y": 3
+        },
+        "to": {
+          "x": 11.4,
+          "y": 0.75
+        },
+        "weightClass": 4,
+        "status": {
+          "code": "failed",
+          "text": "failed"
+        },
+        "salience": "urgent"
+      },
+      {
+        "kind": "branch_feature",
+        "branchId": "review",
+        "featureId": "reports",
+        "from": {
+          "x": 9.4,
+          "y": 7.25
+        },
+        "to": {
+          "x": 11.4,
+          "y": 7.25
+        },
+        "weightClass": 1,
+        "status": {
+          "code": "passed_unfalsified",
+          "text": "passed · not falsified"
+        },
+        "salience": "quiet"
+      }
+    ],
+    "freePlaces": [
+      {
+        "branchId": "work",
+        "place": 1,
+        "rect": {
+          "x": 11.4,
+          "y": 3,
+          "w": 5.6,
+          "h": 1.5
+        }
+      },
+      {
+        "branchId": "work",
+        "place": 2,
+        "rect": {
+          "x": 11.4,
+          "y": 6,
+          "w": 5.6,
+          "h": 1.5
+        }
+      },
+      {
+        "branchId": "review",
+        "place": 1,
+        "rect": {
+          "x": 11.4,
+          "y": 8,
+          "w": 5.6,
+          "h": 1.5
+        }
+      }
+    ],
+    "intents": [
+      {
+        "code": "set_lens",
+        "params": {
+          "lens": "all"
+        },
+        "enabled": true,
+        "disabledReason": null
+      },
+      {
+        "code": "set_lens",
+        "params": {
+          "lens": "attention"
+        },
+        "enabled": true,
+        "disabledReason": null
+      }
+    ]
+  },
+  "rail": {
+    "attention": [
+      {
+        "code": "failed",
+        "text": "Validate records · Checks check-49",
+        "intent": {
+          "code": "zoom_to_sample",
+          "params": {
+            "featureId": "checks",
+            "sampleId": "check-49"
+          },
+          "enabled": true,
+          "disabledReason": null
+        }
+      }
+    ],
+    "empty": null,
+    "branches": [
+      {
+        "branchId": "work",
+        "name": "Checks",
+        "statusLine": "1 feature · 1 failed",
+        "status": {
+          "code": "failed",
+          "text": "failed"
+        },
+        "summary": null,
+        "leaves": [
+          {
+            "featureId": "checks",
+            "name": "Validate records",
+            "status": {
+              "code": "failed",
+              "text": "failed"
+            },
+            "line": null,
+            "intent": {
+              "code": "zoom_to_feature",
+              "params": {
+                "featureId": "checks"
+              },
+              "enabled": true,
+              "disabledReason": null
+            }
+          }
+        ],
+        "intents": [
+          {
+            "code": "zoom_out",
+            "enabled": true,
+            "disabledReason": null
+          },
+          {
+            "code": "zoom_to_map",
+            "enabled": true,
+            "disabledReason": null
+          }
+        ]
+      },
+      {
+        "branchId": "review",
+        "name": "Review",
+        "statusLine": "1 feature",
+        "status": {
+          "code": "passed_unfalsified",
+          "text": "passed · not falsified"
+        },
+        "summary": null,
+        "leaves": [
+          {
+            "featureId": "reports",
+            "name": "Generate reports",
+            "status": {
+              "code": "passed_unfalsified",
+              "text": "passed · not falsified"
+            },
+            "line": null,
+            "intent": {
+              "code": "zoom_to_feature",
+              "params": {
+                "featureId": "reports"
+              },
+              "enabled": true,
+              "disabledReason": null
+            }
+          }
+        ],
+        "intents": [
+          {
+            "code": "zoom_out",
+            "enabled": true,
+            "disabledReason": null
+          },
+          {
+            "code": "zoom_to_map",
+            "enabled": true,
+            "disabledReason": null
+          }
+        ]
+      }
+    ],
+    "titles": {
+      "attention": "Needs your attention",
+      "sinceLastSeen": "Since you last looked",
+      "workingNow": "Working now",
+      "behaviours": "Expected behaviours",
+      "samples": "Samples",
+      "paths": "Paths"
+    },
+    "features": [
+      {
+        "featureId": "checks",
+        "title": "Validate records",
+        "status": {
+          "code": "failed",
+          "text": "failed"
+        },
+        "statusSentence": "1 of 50 samples failed.",
+        "branch": {
+          "text": "Checks",
+          "intent": {
+            "code": "zoom_to_branch",
+            "params": {
+              "branchId": "work"
+            },
+            "enabled": true,
+            "disabledReason": null
+          }
+        },
+        "summary": null,
+        "sampleCounts": {
+          "failed": 1,
+          "stale": 0,
+          "untested": 0,
+          "passed_unfalsified": 49
+        },
+        "primaryReason": null,
+        "intents": [
+          {
+            "code": "zoom_out",
+            "enabled": true,
+            "disabledReason": null
+          },
+          {
+            "code": "zoom_to_map",
+            "enabled": true,
+            "disabledReason": null
+          },
+          {
+            "code": "ask_agent",
+            "params": {
+              "anchor": {
+                "featureId": "checks"
+              }
+            },
+            "enabled": true,
+            "disabledReason": null
+          },
+          {
+            "code": "run_tests",
+            "enabled": true,
+            "disabledReason": null
+          }
+        ],
+        "sinceLastSeen": null,
+        "workingNow": [],
+        "behaviours": {
+          "count": 0,
+          "visibleCount": 0,
+          "items": []
+        },
+        "samples": {
+          "count": 50,
+          "visibleCount": 8,
+          "items": [
+            {
+              "id": "check-0",
+              "text": "Checks check-0",
+              "layer": {
+                "code": "intent",
+                "text": null
+              },
+              "status": {
+                "code": "passed_unfalsified",
+                "text": "passed · not falsified"
+              },
+              "reasons": [],
+              "summary": null,
+              "intents": [
+                {
+                  "code": "zoom_to_sample",
+                  "params": {
+                    "featureId": "checks",
+                    "sampleId": "check-0"
+                  },
+                  "enabled": true,
+                  "disabledReason": null
+                }
+              ]
+            },
+            {
+              "id": "check-1",
+              "text": "Checks check-1",
+              "layer": {
+                "code": "intent",
+                "text": null
+              },
+              "status": {
+                "code": "passed_unfalsified",
+                "text": "passed · not falsified"
+              },
+              "reasons": [],
+              "summary": null,
+              "intents": [
+                {
+                  "code": "zoom_to_sample",
+                  "params": {
+                    "featureId": "checks",
+                    "sampleId": "check-1"
+                  },
+                  "enabled": true,
+                  "disabledReason": null
+                }
+              ]
+            },
+            {
+              "id": "check-2",
+              "text": "Checks check-2",
+              "layer": {
+                "code": "intent",
+                "text": null
+              },
+              "status": {
+                "code": "passed_unfalsified",
+                "text": "passed · not falsified"
+              },
+              "reasons": [],
+              "summary": null,
+              "intents": [
+                {
+                  "code": "zoom_to_sample",
+                  "params": {
+                    "featureId": "checks",
+                    "sampleId": "check-2"
+                  },
+                  "enabled": true,
+                  "disabledReason": null
+                }
+              ]
+            },
+            {
+              "id": "check-3",
+              "text": "Checks check-3",
+              "layer": {
+                "code": "intent",
+                "text": null
+              },
+              "status": {
+                "code": "passed_unfalsified",
+                "text": "passed · not falsified"
+              },
+              "reasons": [],
+              "summary": null,
+              "intents": [
+                {
+                  "code": "zoom_to_sample",
+                  "params": {
+                    "featureId": "checks",
+                    "sampleId": "check-3"
+                  },
+                  "enabled": true,
+                  "disabledReason": null
+                }
+              ]
+            },
+            {
+              "id": "check-4",
+              "text": "Checks check-4",
+              "layer": {
+                "code": "intent",
+                "text": null
+              },
+              "status": {
+                "code": "passed_unfalsified",
+                "text": "passed · not falsified"
+              },
+              "reasons": [],
+              "summary": null,
+              "intents": [
+                {
+                  "code": "zoom_to_sample",
+                  "params": {
+                    "featureId": "checks",
+                    "sampleId": "check-4"
+                  },
+                  "enabled": true,
+                  "disabledReason": null
+                }
+              ]
+            },
+            {
+              "id": "check-5",
+              "text": "Checks check-5",
+              "layer": {
+                "code": "intent",
+                "text": null
+              },
+              "status": {
+                "code": "passed_unfalsified",
+                "text": "passed · not falsified"
+              },
+              "reasons": [],
+              "summary": null,
+              "intents": [
+                {
+                  "code": "zoom_to_sample",
+                  "params": {
+                    "featureId": "checks",
+                    "sampleId": "check-5"
+                  },
+                  "enabled": true,
+                  "disabledReason": null
+                }
+              ]
+            },
+            {
+              "id": "check-6",
+              "text": "Checks check-6",
+              "layer": {
+                "code": "intent",
+                "text": null
+              },
+              "status": {
+                "code": "passed_unfalsified",
+                "text": "passed · not falsified"
+              },
+              "reasons": [],
+              "summary": null,
+              "intents": [
+                {
+                  "code": "zoom_to_sample",
+                  "params": {
+                    "featureId": "checks",
+                    "sampleId": "check-6"
+                  },
+                  "enabled": true,
+                  "disabledReason": null
+                }
+              ]
+            },
+            {
+              "id": "check-7",
+              "text": "Checks check-7",
+              "layer": {
+                "code": "intent",
+                "text": null
+              },
+              "status": {
+                "code": "passed_unfalsified",
+                "text": "passed · not falsified"
+              },
+              "reasons": [],
+              "summary": null,
+              "intents": [
+                {
+                  "code": "zoom_to_sample",
+                  "params": {
+                    "featureId": "checks",
+                    "sampleId": "check-7"
+                  },
+                  "enabled": true,
+                  "disabledReason": null
+                }
+              ]
+            },
+            {
+              "id": "check-8",
+              "text": "Checks check-8",
+              "layer": {
+                "code": "intent",
+                "text": null
+              },
+              "status": {
+                "code": "passed_unfalsified",
+                "text": "passed · not falsified"
+              },
+              "reasons": [],
+              "summary": null,
+              "intents": [
+                {
+                  "code": "zoom_to_sample",
+                  "params": {
+                    "featureId": "checks",
+                    "sampleId": "check-8"
+                  },
+                  "enabled": true,
+                  "disabledReason": null
+                }
+              ]
+            },
+            {
+              "id": "check-9",
+              "text": "Checks check-9",
+              "layer": {
+                "code": "intent",
+                "text": null
+              },
+              "status": {
+                "code": "passed_unfalsified",
+                "text": "passed · not falsified"
+              },
+              "reasons": [],
+              "summary": null,
+              "intents": [
+                {
+                  "code": "zoom_to_sample",
+                  "params": {
+                    "featureId": "checks",
+                    "sampleId": "check-9"
+                  },
+                  "enabled": true,
+                  "disabledReason": null
+                }
+              ]
+            },
+            {
+              "id": "check-10",
+              "text": "Checks check-10",
+              "layer": {
+                "code": "intent",
+                "text": null
+              },
+              "status": {
+                "code": "passed_unfalsified",
+                "text": "passed · not falsified"
+              },
+              "reasons": [],
+              "summary": null,
+              "intents": [
+                {
+                  "code": "zoom_to_sample",
+                  "params": {
+                    "featureId": "checks",
+                    "sampleId": "check-10"
+                  },
+                  "enabled": true,
+                  "disabledReason": null
+                }
+              ]
+            },
+            {
+              "id": "check-11",
+              "text": "Checks check-11",
+              "layer": {
+                "code": "intent",
+                "text": null
+              },
+              "status": {
+                "code": "passed_unfalsified",
+                "text": "passed · not falsified"
+              },
+              "reasons": [],
+              "summary": null,
+              "intents": [
+                {
+                  "code": "zoom_to_sample",
+                  "params": {
+                    "featureId": "checks",
+                    "sampleId": "check-11"
+                  },
+                  "enabled": true,
+                  "disabledReason": null
+                }
+              ]
+            },
+            {
+              "id": "check-12",
+              "text": "Checks check-12",
+              "layer": {
+                "code": "intent",
+                "text": null
+              },
+              "status": {
+                "code": "passed_unfalsified",
+                "text": "passed · not falsified"
+              },
+              "reasons": [],
+              "summary": null,
+              "intents": [
+                {
+                  "code": "zoom_to_sample",
+                  "params": {
+                    "featureId": "checks",
+                    "sampleId": "check-12"
+                  },
+                  "enabled": true,
+                  "disabledReason": null
+                }
+              ]
+            },
+            {
+              "id": "check-13",
+              "text": "Checks check-13",
+              "layer": {
+                "code": "intent",
+                "text": null
+              },
+              "status": {
+                "code": "passed_unfalsified",
+                "text": "passed · not falsified"
+              },
+              "reasons": [],
+              "summary": null,
+              "intents": [
+                {
+                  "code": "zoom_to_sample",
+                  "params": {
+                    "featureId": "checks",
+                    "sampleId": "check-13"
+                  },
+                  "enabled": true,
+                  "disabledReason": null
+                }
+              ]
+            },
+            {
+              "id": "check-14",
+              "text": "Checks check-14",
+              "layer": {
+                "code": "intent",
+                "text": null
+              },
+              "status": {
+                "code": "passed_unfalsified",
+                "text": "passed · not falsified"
+              },
+              "reasons": [],
+              "summary": null,
+              "intents": [
+                {
+                  "code": "zoom_to_sample",
+                  "params": {
+                    "featureId": "checks",
+                    "sampleId": "check-14"
+                  },
+                  "enabled": true,
+                  "disabledReason": null
+                }
+              ]
+            },
+            {
+              "id": "check-15",
+              "text": "Checks check-15",
+              "layer": {
+                "code": "intent",
+                "text": null
+              },
+              "status": {
+                "code": "passed_unfalsified",
+                "text": "passed · not falsified"
+              },
+              "reasons": [],
+              "summary": null,
+              "intents": [
+                {
+                  "code": "zoom_to_sample",
+                  "params": {
+                    "featureId": "checks",
+                    "sampleId": "check-15"
+                  },
+                  "enabled": true,
+                  "disabledReason": null
+                }
+              ]
+            },
+            {
+              "id": "check-16",
+              "text": "Checks check-16",
+              "layer": {
+                "code": "intent",
+                "text": null
+              },
+              "status": {
+                "code": "passed_unfalsified",
+                "text": "passed · not falsified"
+              },
+              "reasons": [],
+              "summary": null,
+              "intents": [
+                {
+                  "code": "zoom_to_sample",
+                  "params": {
+                    "featureId": "checks",
+                    "sampleId": "check-16"
+                  },
+                  "enabled": true,
+                  "disabledReason": null
+                }
+              ]
+            },
+            {
+              "id": "check-17",
+              "text": "Checks check-17",
+              "layer": {
+                "code": "intent",
+                "text": null
+              },
+              "status": {
+                "code": "passed_unfalsified",
+                "text": "passed · not falsified"
+              },
+              "reasons": [],
+              "summary": null,
+              "intents": [
+                {
+                  "code": "zoom_to_sample",
+                  "params": {
+                    "featureId": "checks",
+                    "sampleId": "check-17"
+                  },
+                  "enabled": true,
+                  "disabledReason": null
+                }
+              ]
+            },
+            {
+              "id": "check-18",
+              "text": "Checks check-18",
+              "layer": {
+                "code": "intent",
+                "text": null
+              },
+              "status": {
+                "code": "passed_unfalsified",
+                "text": "passed · not falsified"
+              },
+              "reasons": [],
+              "summary": null,
+              "intents": [
+                {
+                  "code": "zoom_to_sample",
+                  "params": {
+                    "featureId": "checks",
+                    "sampleId": "check-18"
+                  },
+                  "enabled": true,
+                  "disabledReason": null
+                }
+              ]
+            },
+            {
+              "id": "check-19",
+              "text": "Checks check-19",
+              "layer": {
+                "code": "intent",
+                "text": null
+              },
+              "status": {
+                "code": "passed_unfalsified",
+                "text": "passed · not falsified"
+              },
+              "reasons": [],
+              "summary": null,
+              "intents": [
+                {
+                  "code": "zoom_to_sample",
+                  "params": {
+                    "featureId": "checks",
+                    "sampleId": "check-19"
+                  },
+                  "enabled": true,
+                  "disabledReason": null
+                }
+              ]
+            },
+            {
+              "id": "check-20",
+              "text": "Checks check-20",
+              "layer": {
+                "code": "intent",
+                "text": null
+              },
+              "status": {
+                "code": "passed_unfalsified",
+                "text": "passed · not falsified"
+              },
+              "reasons": [],
+              "summary": null,
+              "intents": [
+                {
+                  "code": "zoom_to_sample",
+                  "params": {
+                    "featureId": "checks",
+                    "sampleId": "check-20"
+                  },
+                  "enabled": true,
+                  "disabledReason": null
+                }
+              ]
+            },
+            {
+              "id": "check-21",
+              "text": "Checks check-21",
+              "layer": {
+                "code": "intent",
+                "text": null
+              },
+              "status": {
+                "code": "passed_unfalsified",
+                "text": "passed · not falsified"
+              },
+              "reasons": [],
+              "summary": null,
+              "intents": [
+                {
+                  "code": "zoom_to_sample",
+                  "params": {
+                    "featureId": "checks",
+                    "sampleId": "check-21"
+                  },
+                  "enabled": true,
+                  "disabledReason": null
+                }
+              ]
+            },
+            {
+              "id": "check-22",
+              "text": "Checks check-22",
+              "layer": {
+                "code": "intent",
+                "text": null
+              },
+              "status": {
+                "code": "passed_unfalsified",
+                "text": "passed · not falsified"
+              },
+              "reasons": [],
+              "summary": null,
+              "intents": [
+                {
+                  "code": "zoom_to_sample",
+                  "params": {
+                    "featureId": "checks",
+                    "sampleId": "check-22"
+                  },
+                  "enabled": true,
+                  "disabledReason": null
+                }
+              ]
+            },
+            {
+              "id": "check-23",
+              "text": "Checks check-23",
+              "layer": {
+                "code": "intent",
+                "text": null
+              },
+              "status": {
+                "code": "passed_unfalsified",
+                "text": "passed · not falsified"
+              },
+              "reasons": [],
+              "summary": null,
+              "intents": [
+                {
+                  "code": "zoom_to_sample",
+                  "params": {
+                    "featureId": "checks",
+                    "sampleId": "check-23"
+                  },
+                  "enabled": true,
+                  "disabledReason": null
+                }
+              ]
+            },
+            {
+              "id": "check-24",
+              "text": "Checks check-24",
+              "layer": {
+                "code": "intent",
+                "text": null
+              },
+              "status": {
+                "code": "passed_unfalsified",
+                "text": "passed · not falsified"
+              },
+              "reasons": [],
+              "summary": null,
+              "intents": [
+                {
+                  "code": "zoom_to_sample",
+                  "params": {
+                    "featureId": "checks",
+                    "sampleId": "check-24"
+                  },
+                  "enabled": true,
+                  "disabledReason": null
+                }
+              ]
+            },
+            {
+              "id": "check-25",
+              "text": "Checks check-25",
+              "layer": {
+                "code": "intent",
+                "text": null
+              },
+              "status": {
+                "code": "passed_unfalsified",
+                "text": "passed · not falsified"
+              },
+              "reasons": [],
+              "summary": null,
+              "intents": [
+                {
+                  "code": "zoom_to_sample",
+                  "params": {
+                    "featureId": "checks",
+                    "sampleId": "check-25"
+                  },
+                  "enabled": true,
+                  "disabledReason": null
+                }
+              ]
+            },
+            {
+              "id": "check-26",
+              "text": "Checks check-26",
+              "layer": {
+                "code": "intent",
+                "text": null
+              },
+              "status": {
+                "code": "passed_unfalsified",
+                "text": "passed · not falsified"
+              },
+              "reasons": [],
+              "summary": null,
+              "intents": [
+                {
+                  "code": "zoom_to_sample",
+                  "params": {
+                    "featureId": "checks",
+                    "sampleId": "check-26"
+                  },
+                  "enabled": true,
+                  "disabledReason": null
+                }
+              ]
+            },
+            {
+              "id": "check-27",
+              "text": "Checks check-27",
+              "layer": {
+                "code": "intent",
+                "text": null
+              },
+              "status": {
+                "code": "passed_unfalsified",
+                "text": "passed · not falsified"
+              },
+              "reasons": [],
+              "summary": null,
+              "intents": [
+                {
+                  "code": "zoom_to_sample",
+                  "params": {
+                    "featureId": "checks",
+                    "sampleId": "check-27"
+                  },
+                  "enabled": true,
+                  "disabledReason": null
+                }
+              ]
+            },
+            {
+              "id": "check-28",
+              "text": "Checks check-28",
+              "layer": {
+                "code": "intent",
+                "text": null
+              },
+              "status": {
+                "code": "passed_unfalsified",
+                "text": "passed · not falsified"
+              },
+              "reasons": [],
+              "summary": null,
+              "intents": [
+                {
+                  "code": "zoom_to_sample",
+                  "params": {
+                    "featureId": "checks",
+                    "sampleId": "check-28"
+                  },
+                  "enabled": true,
+                  "disabledReason": null
+                }
+              ]
+            },
+            {
+              "id": "check-29",
+              "text": "Checks check-29",
+              "layer": {
+                "code": "intent",
+                "text": null
+              },
+              "status": {
+                "code": "passed_unfalsified",
+                "text": "passed · not falsified"
+              },
+              "reasons": [],
+              "summary": null,
+              "intents": [
+                {
+                  "code": "zoom_to_sample",
+                  "params": {
+                    "featureId": "checks",
+                    "sampleId": "check-29"
+                  },
+                  "enabled": true,
+                  "disabledReason": null
+                }
+              ]
+            },
+            {
+              "id": "check-30",
+              "text": "Checks check-30",
+              "layer": {
+                "code": "intent",
+                "text": null
+              },
+              "status": {
+                "code": "passed_unfalsified",
+                "text": "passed · not falsified"
+              },
+              "reasons": [],
+              "summary": null,
+              "intents": [
+                {
+                  "code": "zoom_to_sample",
+                  "params": {
+                    "featureId": "checks",
+                    "sampleId": "check-30"
+                  },
+                  "enabled": true,
+                  "disabledReason": null
+                }
+              ]
+            },
+            {
+              "id": "check-31",
+              "text": "Checks check-31",
+              "layer": {
+                "code": "intent",
+                "text": null
+              },
+              "status": {
+                "code": "passed_unfalsified",
+                "text": "passed · not falsified"
+              },
+              "reasons": [],
+              "summary": null,
+              "intents": [
+                {
+                  "code": "zoom_to_sample",
+                  "params": {
+                    "featureId": "checks",
+                    "sampleId": "check-31"
+                  },
+                  "enabled": true,
+                  "disabledReason": null
+                }
+              ]
+            },
+            {
+              "id": "check-32",
+              "text": "Checks check-32",
+              "layer": {
+                "code": "intent",
+                "text": null
+              },
+              "status": {
+                "code": "passed_unfalsified",
+                "text": "passed · not falsified"
+              },
+              "reasons": [],
+              "summary": null,
+              "intents": [
+                {
+                  "code": "zoom_to_sample",
+                  "params": {
+                    "featureId": "checks",
+                    "sampleId": "check-32"
+                  },
+                  "enabled": true,
+                  "disabledReason": null
+                }
+              ]
+            },
+            {
+              "id": "check-33",
+              "text": "Checks check-33",
+              "layer": {
+                "code": "intent",
+                "text": null
+              },
+              "status": {
+                "code": "passed_unfalsified",
+                "text": "passed · not falsified"
+              },
+              "reasons": [],
+              "summary": null,
+              "intents": [
+                {
+                  "code": "zoom_to_sample",
+                  "params": {
+                    "featureId": "checks",
+                    "sampleId": "check-33"
+                  },
+                  "enabled": true,
+                  "disabledReason": null
+                }
+              ]
+            },
+            {
+              "id": "check-34",
+              "text": "Checks check-34",
+              "layer": {
+                "code": "intent",
+                "text": null
+              },
+              "status": {
+                "code": "passed_unfalsified",
+                "text": "passed · not falsified"
+              },
+              "reasons": [],
+              "summary": null,
+              "intents": [
+                {
+                  "code": "zoom_to_sample",
+                  "params": {
+                    "featureId": "checks",
+                    "sampleId": "check-34"
+                  },
+                  "enabled": true,
+                  "disabledReason": null
+                }
+              ]
+            },
+            {
+              "id": "check-35",
+              "text": "Checks check-35",
+              "layer": {
+                "code": "intent",
+                "text": null
+              },
+              "status": {
+                "code": "passed_unfalsified",
+                "text": "passed · not falsified"
+              },
+              "reasons": [],
+              "summary": null,
+              "intents": [
+                {
+                  "code": "zoom_to_sample",
+                  "params": {
+                    "featureId": "checks",
+                    "sampleId": "check-35"
+                  },
+                  "enabled": true,
+                  "disabledReason": null
+                }
+              ]
+            },
+            {
+              "id": "check-36",
+              "text": "Checks check-36",
+              "layer": {
+                "code": "intent",
+                "text": null
+              },
+              "status": {
+                "code": "passed_unfalsified",
+                "text": "passed · not falsified"
+              },
+              "reasons": [],
+              "summary": null,
+              "intents": [
+                {
+                  "code": "zoom_to_sample",
+                  "params": {
+                    "featureId": "checks",
+                    "sampleId": "check-36"
+                  },
+                  "enabled": true,
+                  "disabledReason": null
+                }
+              ]
+            },
+            {
+              "id": "check-37",
+              "text": "Checks check-37",
+              "layer": {
+                "code": "intent",
+                "text": null
+              },
+              "status": {
+                "code": "passed_unfalsified",
+                "text": "passed · not falsified"
+              },
+              "reasons": [],
+              "summary": null,
+              "intents": [
+                {
+                  "code": "zoom_to_sample",
+                  "params": {
+                    "featureId": "checks",
+                    "sampleId": "check-37"
+                  },
+                  "enabled": true,
+                  "disabledReason": null
+                }
+              ]
+            },
+            {
+              "id": "check-38",
+              "text": "Checks check-38",
+              "layer": {
+                "code": "intent",
+                "text": null
+              },
+              "status": {
+                "code": "passed_unfalsified",
+                "text": "passed · not falsified"
+              },
+              "reasons": [],
+              "summary": null,
+              "intents": [
+                {
+                  "code": "zoom_to_sample",
+                  "params": {
+                    "featureId": "checks",
+                    "sampleId": "check-38"
+                  },
+                  "enabled": true,
+                  "disabledReason": null
+                }
+              ]
+            },
+            {
+              "id": "check-39",
+              "text": "Checks check-39",
+              "layer": {
+                "code": "intent",
+                "text": null
+              },
+              "status": {
+                "code": "passed_unfalsified",
+                "text": "passed · not falsified"
+              },
+              "reasons": [],
+              "summary": null,
+              "intents": [
+                {
+                  "code": "zoom_to_sample",
+                  "params": {
+                    "featureId": "checks",
+                    "sampleId": "check-39"
+                  },
+                  "enabled": true,
+                  "disabledReason": null
+                }
+              ]
+            },
+            {
+              "id": "check-40",
+              "text": "Checks check-40",
+              "layer": {
+                "code": "intent",
+                "text": null
+              },
+              "status": {
+                "code": "passed_unfalsified",
+                "text": "passed · not falsified"
+              },
+              "reasons": [],
+              "summary": null,
+              "intents": [
+                {
+                  "code": "zoom_to_sample",
+                  "params": {
+                    "featureId": "checks",
+                    "sampleId": "check-40"
+                  },
+                  "enabled": true,
+                  "disabledReason": null
+                }
+              ]
+            },
+            {
+              "id": "check-41",
+              "text": "Checks check-41",
+              "layer": {
+                "code": "intent",
+                "text": null
+              },
+              "status": {
+                "code": "passed_unfalsified",
+                "text": "passed · not falsified"
+              },
+              "reasons": [],
+              "summary": null,
+              "intents": [
+                {
+                  "code": "zoom_to_sample",
+                  "params": {
+                    "featureId": "checks",
+                    "sampleId": "check-41"
+                  },
+                  "enabled": true,
+                  "disabledReason": null
+                }
+              ]
+            },
+            {
+              "id": "check-42",
+              "text": "Checks check-42",
+              "layer": {
+                "code": "intent",
+                "text": null
+              },
+              "status": {
+                "code": "passed_unfalsified",
+                "text": "passed · not falsified"
+              },
+              "reasons": [],
+              "summary": null,
+              "intents": [
+                {
+                  "code": "zoom_to_sample",
+                  "params": {
+                    "featureId": "checks",
+                    "sampleId": "check-42"
+                  },
+                  "enabled": true,
+                  "disabledReason": null
+                }
+              ]
+            },
+            {
+              "id": "check-43",
+              "text": "Checks check-43",
+              "layer": {
+                "code": "intent",
+                "text": null
+              },
+              "status": {
+                "code": "passed_unfalsified",
+                "text": "passed · not falsified"
+              },
+              "reasons": [],
+              "summary": null,
+              "intents": [
+                {
+                  "code": "zoom_to_sample",
+                  "params": {
+                    "featureId": "checks",
+                    "sampleId": "check-43"
+                  },
+                  "enabled": true,
+                  "disabledReason": null
+                }
+              ]
+            },
+            {
+              "id": "check-44",
+              "text": "Checks check-44",
+              "layer": {
+                "code": "intent",
+                "text": null
+              },
+              "status": {
+                "code": "passed_unfalsified",
+                "text": "passed · not falsified"
+              },
+              "reasons": [],
+              "summary": null,
+              "intents": [
+                {
+                  "code": "zoom_to_sample",
+                  "params": {
+                    "featureId": "checks",
+                    "sampleId": "check-44"
+                  },
+                  "enabled": true,
+                  "disabledReason": null
+                }
+              ]
+            },
+            {
+              "id": "check-45",
+              "text": "Checks check-45",
+              "layer": {
+                "code": "intent",
+                "text": null
+              },
+              "status": {
+                "code": "passed_unfalsified",
+                "text": "passed · not falsified"
+              },
+              "reasons": [],
+              "summary": null,
+              "intents": [
+                {
+                  "code": "zoom_to_sample",
+                  "params": {
+                    "featureId": "checks",
+                    "sampleId": "check-45"
+                  },
+                  "enabled": true,
+                  "disabledReason": null
+                }
+              ]
+            },
+            {
+              "id": "check-46",
+              "text": "Checks check-46",
+              "layer": {
+                "code": "intent",
+                "text": null
+              },
+              "status": {
+                "code": "passed_unfalsified",
+                "text": "passed · not falsified"
+              },
+              "reasons": [],
+              "summary": null,
+              "intents": [
+                {
+                  "code": "zoom_to_sample",
+                  "params": {
+                    "featureId": "checks",
+                    "sampleId": "check-46"
+                  },
+                  "enabled": true,
+                  "disabledReason": null
+                }
+              ]
+            },
+            {
+              "id": "check-47",
+              "text": "Checks check-47",
+              "layer": {
+                "code": "intent",
+                "text": null
+              },
+              "status": {
+                "code": "passed_unfalsified",
+                "text": "passed · not falsified"
+              },
+              "reasons": [],
+              "summary": null,
+              "intents": [
+                {
+                  "code": "zoom_to_sample",
+                  "params": {
+                    "featureId": "checks",
+                    "sampleId": "check-47"
+                  },
+                  "enabled": true,
+                  "disabledReason": null
+                }
+              ]
+            },
+            {
+              "id": "check-48",
+              "text": "Checks check-48",
+              "layer": {
+                "code": "intent",
+                "text": null
+              },
+              "status": {
+                "code": "passed_unfalsified",
+                "text": "passed · not falsified"
+              },
+              "reasons": [],
+              "summary": null,
+              "intents": [
+                {
+                  "code": "zoom_to_sample",
+                  "params": {
+                    "featureId": "checks",
+                    "sampleId": "check-48"
+                  },
+                  "enabled": true,
+                  "disabledReason": null
+                }
+              ]
+            },
+            {
+              "id": "check-49",
+              "text": "Checks check-49",
+              "layer": {
+                "code": "intent",
+                "text": null
+              },
+              "status": {
+                "code": "failed",
+                "text": "failed"
+              },
+              "reasons": [],
+              "summary": "The test failed.",
+              "intents": [
+                {
+                  "code": "zoom_to_sample",
+                  "params": {
+                    "featureId": "checks",
+                    "sampleId": "check-49"
+                  },
+                  "enabled": true,
+                  "disabledReason": null
+                }
+              ]
+            }
+          ]
+        },
+        "paths": {
+          "count": 0,
+          "visibleCount": 0,
+          "items": []
+        }
+      },
+      {
+        "featureId": "reports",
+        "title": "Generate reports",
+        "status": {
+          "code": "passed_unfalsified",
+          "text": "passed · not falsified"
+        },
+        "statusSentence": "1 of 1 sample passed and remains unfalsified.",
+        "branch": {
+          "text": "Review",
+          "intent": {
+            "code": "zoom_to_branch",
+            "params": {
+              "branchId": "review"
+            },
+            "enabled": true,
+            "disabledReason": null
+          }
+        },
+        "summary": null,
+        "sampleCounts": {
+          "failed": 0,
+          "stale": 0,
+          "untested": 0,
+          "passed_unfalsified": 1
+        },
+        "primaryReason": null,
+        "intents": [
+          {
+            "code": "zoom_out",
+            "enabled": true,
+            "disabledReason": null
+          },
+          {
+            "code": "zoom_to_map",
+            "enabled": true,
+            "disabledReason": null
+          },
+          {
+            "code": "ask_agent",
+            "params": {
+              "anchor": {
+                "featureId": "reports"
+              }
+            },
+            "enabled": true,
+            "disabledReason": null
+          },
+          {
+            "code": "run_tests",
+            "enabled": true,
+            "disabledReason": null
+          }
+        ],
+        "sinceLastSeen": null,
+        "workingNow": [],
+        "behaviours": {
+          "count": 0,
+          "visibleCount": 0,
+          "items": []
+        },
+        "samples": {
+          "count": 1,
+          "visibleCount": 1,
+          "items": [
+            {
+              "id": "report",
+              "text": "Checks report",
+              "layer": {
+                "code": "intent",
+                "text": null
+              },
+              "status": {
+                "code": "passed_unfalsified",
+                "text": "passed · not falsified"
+              },
+              "reasons": [],
+              "summary": null,
+              "intents": [
+                {
+                  "code": "zoom_to_sample",
+                  "params": {
+                    "featureId": "reports",
+                    "sampleId": "report"
+                  },
+                  "enabled": true,
+                  "disabledReason": null
+                }
+              ]
+            }
+          ]
+        },
+        "paths": {
+          "count": 0,
+          "visibleCount": 0,
+          "items": []
+        }
+      }
+    ]
+  }
+}

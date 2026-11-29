@@ -1,32 +1,40 @@
-import type {
-  BoardIntent,
-  BoardPosition,
-  BoardSampleScene,
-  BoardScene,
-  Layer,
-  MarkBoardSeenRequest,
-  SampleStatus,
+import {
+  compileBoardScene,
+  type BoardIntent,
+  type BoardPosition,
+  type BoardSampleScene,
+  type BoardScene,
+  type BoardView,
+  type Layer,
+  type MarkBoardSeenRequest,
+  type SampleStatus,
 } from "@ygg/protocol";
+import {
+  BOARD_MAX_PX_PER_GU,
+  computeCubicEdgeGeometry,
+  getEdgeKey,
+  getEdgeStrokeWidthPx,
+  getSampleDotVisual,
+  getStatusVisual,
+  resolveSampleMetadata,
+  type BoardPoint,
+  type CubicEdgeGeometry,
+  type SampleDotVisual,
+  type SceneStatusCode,
+  type StatusVisual,
+} from "./board-tree.js";
+
+export * from "./board-tree.js";
 
 export type BoardLevel = "L0" | "branch" | "L1" | "L2";
 export type BoardLens = "all" | "attention";
 export type BoardSlot = BoardPosition;
 
-export const BOARD_RAIL_WIDTH_PX = 380;
-export const BOARD_MAP_PADDING_PX = 16;
-export const BOARD_TRUNK_BAR_WIDTH_PX = 14;
-export const BOARD_TRUNK_BAR_GAP_PX = 10;
-export const BOARD_BRANCH_CONNECTOR_WIDTH_PX = 16;
-export const BOARD_BRANCH_INSET_Y_PX = 4;
-export const BOARD_LEAF_GUTTER_X_PX = 6;
-export const BOARD_LEAF_GUTTER_Y_PX = 8;
-export const BOARD_CARD_GUTTER_PX = BOARD_LEAF_GUTTER_X_PX;
-export const BOARD_MAX_PX_PER_GU = 48;
-export const BOARD_MAP_CHROME_X_PX =
-  BOARD_MAP_PADDING_PX * 2 +
-  BOARD_TRUNK_BAR_WIDTH_PX +
-  BOARD_TRUNK_BAR_GAP_PX +
-  BOARD_BRANCH_CONNECTOR_WIDTH_PX;
+export const BOARD_RAIL_WIDTH_PX = 340;
+export const BOARD_MAP_PADDING_X_PX = 12;
+export const BOARD_MAP_PADDING_Y_PX = 10;
+export const BOARD_TRUNK_LINE_HEIGHT_PX = 28;
+export const BOARD_TOPBAR_HEIGHT_PX = 44;
 
 export const BOARD_HEADER_NAV_ROW_HEIGHT_PX = 30;
 export const BOARD_HEADER_HUD_ROW_HEIGHT_PX = 26;
@@ -76,38 +84,54 @@ export type BoardLayoutInput = {
   mapClientWidthPx: number;
 };
 
+export type PositionedTrunkNode = {
+  guRect: BoardGuRect;
+  pxRect: BoardPxRect;
+};
+
 export type PositionedBranch = {
   branchId: string;
   guRect: BoardGuRect;
   pxRect: BoardPxRect;
-  connector: {
-    left: number;
-    top: number;
-    width: number;
-    height: number;
-    rowCenterOffsets: readonly number[];
-  };
 };
 
-export type BoardTrunkBar = {
-  left: number;
-  top: number;
-  width: number;
-  height: number;
+export type PositionedTwig = {
+  guFrom: BoardPoint;
+  guTo: BoardPoint;
+  pxFrom: BoardPoint;
+  pxTo: BoardPoint;
 };
 
-export type BoardRowDivider = {
-  branchId: string;
-  left: number;
-  top: number;
-  width: number;
-};
-
-export type PositionedCard = {
+export type PositionedSample = {
   featureId: string;
+  sampleId: string;
+  place: number;
+  guPoint: BoardPoint;
+  pxPoint: BoardPoint;
+  alignedPoint: BoardPoint;
+};
+
+export type PositionedFeature = {
+  featureId: string;
+  branchId: string;
+  place: number;
+  slot: BoardSlot;
   guRect: BoardGuRect;
   pxRect: BoardPxRect;
-  slot: BoardSlot;
+  twigBridge: PositionedTwig | null;
+  twigs: readonly PositionedTwig[];
+  samples: readonly PositionedSample[];
+};
+
+export type PositionedEdge = {
+  key: string;
+  kind: BoardScene["map"]["edges"][number]["kind"];
+  branchId: string;
+  featureId?: string;
+  weightClass: 1 | 2 | 3 | 4;
+  strokeWidthPx: number;
+  gu: CubicEdgeGeometry;
+  px: CubicEdgeGeometry;
 };
 
 export type PositionedFreeSlot = {
@@ -119,24 +143,13 @@ export type PositionedFreeSlot = {
 export type BoardSceneLayout = {
   areas: BoardAreasLayout;
   pxPerGu: number;
+  origin: BoardPoint;
   canvas: { widthPx: number; heightPx: number };
-  trunkBar: BoardTrunkBar | null;
-  dividers: readonly BoardRowDivider[];
+  trunkNode: PositionedTrunkNode;
   branches: readonly PositionedBranch[];
-  cards: readonly PositionedCard[];
-  leaves: readonly PositionedCard[];
-  freeSlots: readonly PositionedFreeSlot[];
+  features: readonly PositionedFeature[];
+  edges: readonly PositionedEdge[];
   freePlaces: readonly PositionedFreeSlot[];
-};
-
-export type SceneStatusCode = SampleStatus | "passed_verified";
-
-export type StatusVisual = {
-  code: SceneStatusCode;
-  tone: "danger" | "positive" | "warning" | "neutral";
-  symbol: "cross" | "hollow-tick" | "clock" | "hollow-circle" | "solid-tick";
-  filled: boolean;
-  borderStyle: "solid" | "dashed";
 };
 
 export type LayerVisual = {
@@ -145,7 +158,7 @@ export type LayerVisual = {
   railStyle: "none" | "solid" | "dotted" | "dashed" | "strong";
 };
 
-export type SalienceCode = BoardScene["map"]["leaves"][number]["salience"];
+export type SalienceCode = BoardScene["map"]["features"][number]["salience"];
 
 export type HudCountKey = keyof BoardScene["hud"]["counts"];
 
@@ -206,9 +219,26 @@ export type BoardHeaderViewModel = {
   hud: HudViewModel;
 };
 
-export type TrunkViewModel = {
-  projectName: string | null;
-  sentence: string;
+export type BoardIntentOf<C extends BoardIntent["code"]> = BoardIntent & { code: C };
+
+export type TrunkNodeControl = {
+  role: "select";
+  intent: BoardIntentOf<"zoom_to_map">;
+};
+
+export type TrunkNodeViewModel = {
+  label: string;
+  status: {
+    token: { code: SceneStatusCode; text: string };
+    visual: StatusVisual;
+    dotVisual: SampleDotVisual;
+  };
+  hasOutgoingEdges: boolean;
+  rawSalience: SalienceCode;
+  effectiveSalience: SalienceCode;
+  selectIntent: BoardIntentOf<"zoom_to_map"> | null;
+  controls: readonly TrunkNodeControl[];
+  ariaLabel: string;
 };
 
 export type BranchNodeControl = {
@@ -221,17 +251,21 @@ export type BranchNodeViewModel = {
   name: string;
   fullName: string;
   statusLine: string;
+  sampleCount: number;
+  hasOutgoingEdges: boolean;
   status: {
     token: { code: SceneStatusCode; text: string };
     visual: StatusVisual;
+    dotVisual: SampleDotVisual;
   };
   rawSalience: SalienceCode;
   effectiveSalience: SalienceCode;
   selectIntent: Extract<BoardIntent, { code: "zoom_to_branch" }> | null;
   controls: readonly BranchNodeControl[];
+  ariaLabel: string;
 };
 
-export type CardVisibleLine =
+export type FeatureVisibleLine =
   | {
       line: 1;
       kind: "title_status";
@@ -239,27 +273,79 @@ export type CardVisibleLine =
       status: {
         token: { code: SceneStatusCode; text: string };
         visual: StatusVisual;
+        dotVisual: SampleDotVisual;
         display: "symbol_only";
         visibleText: null;
         accessibleLabel: string;
       };
     }
-  | { line: 2; kind: "signal"; signal: NonNullable<BoardScene["map"]["leaves"][number]["signal"]> };
+  | {
+      line: 2;
+      kind: "signal";
+      signal: NonNullable<BoardScene["map"]["features"][number]["signal"]>;
+    };
 
-export type CardControl = {
+export type SampleNodeControl = {
+  role: "select";
+  intent: Extract<BoardIntent, { code: "zoom_to_sample" }>;
+};
+
+export type SampleNodeViewModel = {
+  featureId: string;
+  sampleId: string;
+  place: number;
+  text: string;
+  primaryReason: string | null;
+  detailLine: string | null;
+  status: {
+    token: { code: SceneStatusCode; text: string };
+    visual: StatusVisual;
+  };
+  dotVisual: SampleDotVisual;
+  rawSalience: SalienceCode;
+  effectiveSalience: SalienceCode;
+  selectIntent: Extract<BoardIntent, { code: "zoom_to_sample" }> | null;
+  controls: readonly SampleNodeControl[];
+  ariaLabel: string;
+};
+
+export type FeatureNodeControl = {
   role: "select" | "move";
   intent: BoardIntent;
 };
 
-export type CardViewModel = {
+export type FeatureNodeViewModel = {
   featureId: string;
-  title: string;
+  branchId: string;
+  place: number;
+  name: string;
+  fullTitle: string;
+  sampleCount: number;
+  hasOutgoingTwig: boolean;
   rawSalience: SalienceCode;
   effectiveSalience: SalienceCode;
-  visibleLines: readonly CardVisibleLine[];
+  visibleLines: readonly FeatureVisibleLine[];
+  signal: BoardScene["map"]["features"][number]["signal"];
+  samples: readonly SampleNodeViewModel[];
   selectIntent: Extract<BoardIntent, { code: "zoom_to_feature" }> | null;
   moveIntent: Extract<BoardIntent, { code: "move_feature" }> | null;
-  controls: readonly CardControl[];
+  controls: readonly FeatureNodeControl[];
+  ariaLabel: string;
+};
+
+export type EdgeViewModel = {
+  key: string;
+  kind: BoardScene["map"]["edges"][number]["kind"];
+  branchId: string;
+  featureId?: string;
+  weightClass: 1 | 2 | 3 | 4;
+  strokeWidthPx: number;
+  status: {
+    token: { code: SceneStatusCode; text: string };
+    visual: StatusVisual;
+  };
+  rawSalience: SalienceCode;
+  effectiveSalience: SalienceCode;
 };
 
 export type L0RailViewModel = {
@@ -414,68 +500,30 @@ export type L2RailViewModel = {
 
 export type RailViewModel = L0RailViewModel | BranchRailViewModel | L1RailViewModel | L2RailViewModel;
 
-export type MoveSlotOption = {
+export type MovePlaceKind = "current" | "occupied" | "gap" | "next";
+
+export type MovePlaceOption = {
   slot: BoardSlot;
+  branchId: string;
   branchName: string;
-  gridRow: number;
-  gridCol: number;
-  kind: "current" | "occupied" | "free" | "unavailable";
+  colIndex: number;
+  rowIndex: number;
+  kind: MovePlaceKind;
   featureId: string | null;
   label: string;
   disabled: boolean;
 };
 
-export type MoveSlotBranchGroup = {
+export type MoveBranchColumn = {
   branchId: string;
   branchName: string;
-  startIndex: number;
-  count: number;
+  options: readonly MovePlaceOption[];
 };
 
 export type MoveSlotGrid = {
-  rows: number;
-  cols: number;
   featureTitle: string;
-  branches: readonly MoveSlotBranchGroup[];
-  options: readonly MoveSlotOption[];
-};
-
-const STATUS_VISUALS: Readonly<Record<SceneStatusCode, StatusVisual>> = {
-  failed: {
-    code: "failed",
-    tone: "danger",
-    symbol: "cross",
-    filled: false,
-    borderStyle: "solid",
-  },
-  passed_unfalsified: {
-    code: "passed_unfalsified",
-    tone: "positive",
-    symbol: "hollow-tick",
-    filled: false,
-    borderStyle: "dashed",
-  },
-  stale: {
-    code: "stale",
-    tone: "warning",
-    symbol: "clock",
-    filled: false,
-    borderStyle: "solid",
-  },
-  untested: {
-    code: "untested",
-    tone: "neutral",
-    symbol: "hollow-circle",
-    filled: false,
-    borderStyle: "solid",
-  },
-  passed_verified: {
-    code: "passed_verified",
-    tone: "positive",
-    symbol: "solid-tick",
-    filled: true,
-    borderStyle: "solid",
-  },
+  columns: readonly MoveBranchColumn[];
+  options: readonly MovePlaceOption[];
 };
 
 const LAYER_RAIL_STYLE: Readonly<Record<Layer, LayerVisual["railStyle"]>> = {
@@ -547,7 +595,7 @@ function formatDuration(durationMs: number): string {
 
 /**
  * Computes the fixed two-area split (§3.1): map on the left, rail on the right.
- * Both header height and rail width stay constant across L0, L1, and L2.
+ * Both header height and rail width stay constant across L0, branch, L1, and L2.
  */
 export function computeBoardAreas(
   containerWidthPx: number,
@@ -633,7 +681,7 @@ export function resolveBoardLayoutInput(
 }
 
 /**
- * Projects a BoardScene's gu map coordinates into pixel rectangles.
+ * Projects a BoardScene v3's gu tree coordinates into pixel coordinates.
  * Scale and positions depend solely on `containerWidthPx`, `options.mapClientWidthPx`,
  * and `scene.map.bounds`, never on `level` (L0/branch/L1/L2) or `lens` (all/attention).
  */
@@ -645,117 +693,118 @@ export function layoutBoardScene(
   options: LayoutBoardSceneOptions = {},
 ): BoardSceneLayout {
   const areas = computeBoardAreas(containerWidthPx, level, options);
-  const innerWidth = Math.max(1, areas.mapArea.clientWidth - BOARD_MAP_CHROME_X_PX);
+  const innerWidth = Math.max(1, areas.mapArea.clientWidth - BOARD_MAP_PADDING_X_PX * 2);
   const boundsW = Math.max(1, scene.map.bounds.w);
   const pxPerGu = Math.min(BOARD_MAX_PX_PER_GU, Math.max(1, innerWidth / boundsW));
-  const rawCanvasWidth = BOARD_MAP_CHROME_X_PX + scene.map.bounds.w * pxPerGu;
+  const rawCanvasWidth = BOARD_MAP_PADDING_X_PX * 2 + scene.map.bounds.w * pxPerGu;
   const canvasWidthPx =
     areas.mapArea.clientWidth > 0 && innerWidth >= boundsW
       ? Math.min(areas.mapArea.clientWidth, Math.floor(rawCanvasWidth))
       : Math.ceil(rawCanvasWidth);
+  const canvasHeightPx = Math.ceil(BOARD_MAP_PADDING_Y_PX * 2 + scene.map.bounds.h * pxPerGu);
 
-  const treeOriginX =
-    BOARD_MAP_PADDING_PX + BOARD_TRUNK_BAR_WIDTH_PX + BOARD_TRUNK_BAR_GAP_PX;
+  const boundsX = scene.map.bounds.x;
+  const boundsY = scene.map.bounds.y;
+  const origin: BoardPoint = { x: BOARD_MAP_PADDING_X_PX, y: BOARD_MAP_PADDING_Y_PX };
 
-  const toBranchPxRect = (rect: BoardGuRect): BoardPxRect => ({
-    left: treeOriginX + (rect.x - scene.map.bounds.x) * pxPerGu,
-    top:
-      BOARD_MAP_PADDING_PX +
-      (rect.y - scene.map.bounds.y) * pxPerGu +
-      BOARD_BRANCH_INSET_Y_PX,
+  const toPxPoint = (point: BoardPoint): BoardPoint => ({
+    x: origin.x + (point.x - boundsX) * pxPerGu,
+    y: origin.y + (point.y - boundsY) * pxPerGu,
+  });
+
+  const toPxRect = (rect: BoardGuRect): BoardPxRect => ({
+    left: origin.x + (rect.x - boundsX) * pxPerGu,
+    top: origin.y + (rect.y - boundsY) * pxPerGu,
     width: Math.max(0, rect.w * pxPerGu),
-    height: Math.max(0, rect.h * pxPerGu - BOARD_BRANCH_INSET_Y_PX * 2),
+    height: Math.max(0, rect.h * pxPerGu),
   });
 
-  const toLeafPxRect = (rect: BoardGuRect): BoardPxRect => ({
-    left:
-      treeOriginX +
-      (rect.x - scene.map.bounds.x) * pxPerGu +
-      BOARD_BRANCH_CONNECTOR_WIDTH_PX +
-      BOARD_LEAF_GUTTER_X_PX / 2,
-    top:
-      BOARD_MAP_PADDING_PX +
-      (rect.y - scene.map.bounds.y) * pxPerGu +
-      BOARD_LEAF_GUTTER_Y_PX / 2,
-    width: Math.max(0, rect.w * pxPerGu - BOARD_LEAF_GUTTER_X_PX),
-    height: Math.max(0, rect.h * pxPerGu - BOARD_LEAF_GUTTER_Y_PX),
-  });
+  const trunkNode: PositionedTrunkNode = {
+    guRect: scene.map.trunkNode.rect,
+    pxRect: toPxRect(scene.map.trunkNode.rect),
+  };
 
-  const branches: PositionedBranch[] = scene.map.branches.map(branch => {
-    const pxRect = toBranchPxRect(branch.rect);
-    const rowCount = Math.max(1, Math.round(branch.rect.h / 2));
-    const rowCenterOffsets = Array.from(
-      { length: rowCount },
-      (_, row) => (row + 0.5) * 2 * pxPerGu,
-    );
-    return {
-      branchId: branch.branchId,
-      guRect: branch.rect,
-      pxRect,
-      connector: {
-        left: pxRect.left + pxRect.width,
-        top: BOARD_MAP_PADDING_PX + (branch.rect.y - scene.map.bounds.y) * pxPerGu,
-        width: BOARD_BRANCH_CONNECTOR_WIDTH_PX + BOARD_LEAF_GUTTER_X_PX / 2,
-        height: Math.max(0, branch.rect.h * pxPerGu),
-        rowCenterOffsets,
-      },
-    };
-  });
+  const branches: PositionedBranch[] = scene.map.branches.map(branch => ({
+    branchId: branch.branchId,
+    guRect: branch.rect,
+    pxRect: toPxRect(branch.rect),
+  }));
 
-  const firstBranch = branches[0];
-  const lastBranch = branches.at(-1);
-  const trunkBar: BoardTrunkBar | null =
-    firstBranch && lastBranch
+  const features: PositionedFeature[] = scene.map.features.map(feature => {
+    const firstTwig = feature.twigs[0];
+    const centerYGu = feature.rect.y + feature.rect.h / 2;
+    const bridgeFromGu: BoardPoint = { x: feature.rect.x + feature.rect.w, y: centerYGu };
+    const twigBridge: PositionedTwig | null = firstTwig
       ? {
-          left: BOARD_MAP_PADDING_PX,
-          top: firstBranch.pxRect.top,
-          width: BOARD_TRUNK_BAR_WIDTH_PX,
-          height: Math.max(
-            0,
-            lastBranch.pxRect.top + lastBranch.pxRect.height - firstBranch.pxRect.top,
-          ),
+          guFrom: bridgeFromGu,
+          guTo: { x: firstTwig.from.x, y: centerYGu },
+          pxFrom: toPxPoint(bridgeFromGu),
+          pxTo: toPxPoint({ x: firstTwig.from.x, y: centerYGu }),
         }
       : null;
 
-  const dividers: BoardRowDivider[] = scene.map.branches.slice(1).map(branch => ({
-    branchId: branch.branchId,
-    left: treeOriginX,
-    top: BOARD_MAP_PADDING_PX + (branch.rect.y - scene.map.bounds.y) * pxPerGu,
-    width: Math.max(0, canvasWidthPx - BOARD_MAP_PADDING_PX - treeOriginX),
-  }));
+    return {
+      featureId: feature.featureId,
+      branchId: feature.branchId,
+      place: feature.place,
+      slot: { branchId: feature.branchId, place: feature.place },
+      guRect: feature.rect,
+      pxRect: toPxRect(feature.rect),
+      twigBridge,
+      twigs: feature.twigs.map(twig => ({
+        guFrom: twig.from,
+        guTo: twig.to,
+        pxFrom: toPxPoint(twig.from),
+        pxTo: toPxPoint(twig.to),
+      })),
+      samples: feature.samples.map(sample => {
+        const pxPoint = toPxPoint(sample.point);
+        return {
+          featureId: feature.featureId,
+          sampleId: sample.sampleId,
+          place: sample.place,
+          guPoint: sample.point,
+          pxPoint,
+          alignedPoint: {
+            x: Math.round(pxPoint.x),
+            y: Math.round(pxPoint.y),
+          },
+        };
+      }),
+    };
+  });
 
-  const leaves: PositionedCard[] = scene.map.leaves.map(card => ({
-    featureId: card.featureId,
-    guRect: card.rect,
-    pxRect: toLeafPxRect(card.rect),
-    slot: { branchId: card.branchId, place: card.place },
+  const edges: PositionedEdge[] = scene.map.edges.map(edge => ({
+    key: getEdgeKey(edge),
+    kind: edge.kind,
+    branchId: edge.branchId,
+    ...(edge.kind === "branch_feature" ? { featureId: edge.featureId } : {}),
+    weightClass: edge.weightClass,
+    strokeWidthPx: getEdgeStrokeWidthPx(edge.weightClass),
+    gu: computeCubicEdgeGeometry(edge.from, edge.to),
+    px: computeCubicEdgeGeometry(toPxPoint(edge.from), toPxPoint(edge.to)),
   }));
 
   const freePlaces: PositionedFreeSlot[] = scene.map.freePlaces.map(entry => ({
     slot: { branchId: entry.branchId, place: entry.place },
     guRect: entry.rect,
-    pxRect: toLeafPxRect(entry.rect),
+    pxRect: toPxRect(entry.rect),
   }));
 
   return {
     areas,
     pxPerGu,
+    origin,
     canvas: {
       widthPx: canvasWidthPx,
-      heightPx: Math.ceil(BOARD_MAP_PADDING_PX * 2 + scene.map.bounds.h * pxPerGu),
+      heightPx: canvasHeightPx,
     },
-    trunkBar,
-    dividers,
+    trunkNode,
     branches,
-    cards: leaves,
-    leaves,
-    freeSlots: freePlaces,
+    features,
+    edges,
     freePlaces,
   };
-}
-
-export function getStatusVisual(code: SceneStatusCode): StatusVisual {
-  return STATUS_VISUALS[code];
 }
 
 export function getLayerVisual(layer: { code: Layer; text: string | null }): LayerVisual {
@@ -766,7 +815,7 @@ export function getLayerVisual(layer: { code: Layer; text: string | null }): Lay
   };
 }
 
-export function resolveCardSalience(salience: SalienceCode, lens: BoardLens): SalienceCode {
+export function resolveSalience(salience: SalienceCode, lens: BoardLens): SalienceCode {
   if (lens === "all") return salience;
   return salience === "urgent" || salience === "active" || salience === "changed"
     ? salience
@@ -944,10 +993,10 @@ export function buildBoardHeaderViewModel(
     nav.level === "L0"
       ? null
       : (scene.rail.features.find(entry => entry.featureId === nav.featureId) ?? null);
-  const card =
+  const mapFeature =
     nav.level === "L0"
       ? null
-      : (scene.map.leaves.find(entry => entry.featureId === nav.featureId) ?? null);
+      : (scene.map.features.find(entry => entry.featureId === nav.featureId) ?? null);
   const zoomToMapIntent =
     feature?.intents.find(intent => intent.code === "zoom_to_map") ?? null;
 
@@ -1003,7 +1052,7 @@ export function buildBoardHeaderViewModel(
   const sampleText = matchedSampleScene?.text ?? railSample?.text ?? nav.sampleId;
   const zoomToFeatureIntent =
     matchedSampleScene?.intents.find(intent => intent.code === "zoom_to_feature") ??
-    card?.intents.find(intent => intent.code === "zoom_to_feature") ??
+    mapFeature?.intents.find(intent => intent.code === "zoom_to_feature") ??
     null;
 
   return {
@@ -1045,16 +1094,38 @@ export function buildBoardHeaderViewModel(
   };
 }
 
-export function buildTrunkViewModel(
-  scene: BoardScene,
-  projectName?: string | null,
-): TrunkViewModel | null {
+export function buildTrunkSentence(scene: BoardScene): string | null {
   const sentence = scene.map.trunk.trim();
-  if (!sentence) return null;
-  const trimmedName = projectName?.trim() || null;
+  return sentence ? sentence : null;
+}
+
+export function buildTrunkNodeViewModel(
+  scene: BoardScene,
+  lens: BoardLens,
+  projectName?: string | null,
+): TrunkNodeViewModel {
+  const label = projectName?.trim() || "Board";
+  const node = scene.map.trunkNode;
+  const selectIntent =
+    node.intents.find(
+      (intent): intent is BoardIntentOf<"zoom_to_map"> => intent.code === "zoom_to_map",
+    ) ?? null;
+  const controls: TrunkNodeControl[] = [];
+  if (selectIntent) controls.push({ role: "select", intent: selectIntent });
+
   return {
-    projectName: trimmedName,
-    sentence,
+    label,
+    status: {
+      token: node.status,
+      visual: getStatusVisual(node.status.code),
+      dotVisual: getSampleDotVisual(node.status.code),
+    },
+    hasOutgoingEdges: scene.map.edges.some(edge => edge.kind === "trunk_branch"),
+    rawSalience: node.salience,
+    effectiveSalience: resolveSalience(node.salience, lens),
+    selectIntent,
+    controls,
+    ariaLabel: `${label} — ${node.status.text}`,
   };
 }
 
@@ -1063,7 +1134,13 @@ export function buildBranchNodeViewModels(
   lens: BoardLens,
 ): readonly BranchNodeViewModel[] {
   const railNames = new Map(scene.rail.branches.map(branch => [branch.branchId, branch.name]));
+  const branchesWithEdges = new Set(
+    scene.map.edges
+      .filter(edge => edge.kind === "branch_feature")
+      .map(edge => edge.branchId),
+  );
   return scene.map.branches.map(branch => {
+    const fullName = railNames.get(branch.branchId) ?? branch.name;
     const selectIntent =
       branch.intents.find(
         (intent): intent is Extract<BoardIntent, { code: "zoom_to_branch" }> =>
@@ -1074,63 +1151,141 @@ export function buildBranchNodeViewModels(
     return {
       branchId: branch.branchId,
       name: branch.name,
-      fullName: railNames.get(branch.branchId) ?? branch.name,
+      fullName,
       statusLine: branch.statusLine,
+      sampleCount: branch.sampleCount,
+      hasOutgoingEdges: branchesWithEdges.has(branch.branchId),
       status: {
         token: branch.status,
         visual: getStatusVisual(branch.status.code),
+        dotVisual: getSampleDotVisual(branch.status.code),
       },
       rawSalience: branch.salience,
-      effectiveSalience: resolveCardSalience(branch.salience, lens),
+      effectiveSalience: resolveSalience(branch.salience, lens),
       selectIntent,
       controls,
+      ariaLabel: `${fullName} — ${branch.statusLine} (${branch.status.text})`,
     };
   });
 }
 
-export function buildCardViewModels(scene: BoardScene, lens: BoardLens): readonly CardViewModel[] {
-  return scene.map.leaves.map(card => {
-    const visibleLines: CardVisibleLine[] = [{
-      line: 1,
-      kind: "title_status",
-      title: card.name,
-      status: {
-        token: card.status,
-        visual: getStatusVisual(card.status.code),
-        display: "symbol_only",
-        visibleText: null,
-        accessibleLabel: card.status.text,
+export function buildFeatureNodeViewModels(
+  scene: BoardScene,
+  lens: BoardLens,
+): readonly FeatureNodeViewModel[] {
+  const railTitles = new Map(scene.rail.features.map(feature => [feature.featureId, feature.title]));
+  return scene.map.features.map(feature => {
+    const visibleLines: FeatureVisibleLine[] = [
+      {
+        line: 1,
+        kind: "title_status",
+        title: feature.name,
+        status: {
+          token: feature.status,
+          visual: getStatusVisual(feature.status.code),
+          dotVisual: getSampleDotVisual(feature.status.code),
+          display: "symbol_only",
+          visibleText: null,
+          accessibleLabel: feature.status.text,
+        },
       },
-    }];
-    if (card.signal) visibleLines.push({ line: 2, kind: "signal", signal: card.signal });
+    ];
+    if (feature.signal) {
+      visibleLines.push({ line: 2, kind: "signal", signal: feature.signal });
+    }
 
     const selectIntent =
-      card.intents.find(
+      feature.intents.find(
         (intent): intent is Extract<BoardIntent, { code: "zoom_to_feature" }> =>
           intent.code === "zoom_to_feature",
       ) ?? null;
     const moveIntent =
-      card.intents.find(
+      feature.intents.find(
         (intent): intent is Extract<BoardIntent, { code: "move_feature" }> =>
           intent.code === "move_feature",
       ) ?? null;
 
-    const controls: CardControl[] = [];
+    const controls: FeatureNodeControl[] = [];
     if (selectIntent) controls.push({ role: "select", intent: selectIntent });
     if (moveIntent) controls.push({ role: "move", intent: moveIntent });
 
+    const samples: SampleNodeViewModel[] = feature.samples.map(sample => {
+      const meta = resolveSampleMetadata(scene, feature.featureId, sample.sampleId);
+      const sampleSelectIntent =
+        sample.intents.find(
+          (intent): intent is Extract<BoardIntent, { code: "zoom_to_sample" }> =>
+            intent.code === "zoom_to_sample",
+        ) ?? null;
+      const sampleControls: SampleNodeControl[] = [];
+      if (sampleSelectIntent) sampleControls.push({ role: "select", intent: sampleSelectIntent });
+      const text = meta?.text ?? sample.sampleId;
+      const primaryReason = meta?.primaryReason ?? null;
+      const detailLine = meta?.detailLine ?? null;
+      return {
+        featureId: feature.featureId,
+        sampleId: sample.sampleId,
+        place: sample.place,
+        text,
+        primaryReason,
+        detailLine,
+        status: {
+          token: sample.status,
+          visual: getStatusVisual(sample.status.code),
+        },
+        dotVisual: meta!.status.dotVisual,
+        rawSalience: sample.salience,
+        effectiveSalience: resolveSalience(sample.salience, lens),
+        selectIntent: sampleSelectIntent,
+        controls: sampleControls,
+        ariaLabel: meta?.ariaLabel ?? `${text} — ${sample.status.text}`,
+      };
+    });
+
+    const fullTitle = railTitles.get(feature.featureId) ?? feature.name;
+    const ariaLabel = feature.signal
+      ? `${fullTitle} — ${feature.status.text} — ${feature.signal.text}`
+      : `${fullTitle} — ${feature.status.text}`;
+
     return {
-      featureId: card.featureId,
-      title: card.name,
-      rawSalience: card.salience,
-      effectiveSalience: resolveCardSalience(card.salience, lens),
+      featureId: feature.featureId,
+      branchId: feature.branchId,
+      place: feature.place,
+      name: feature.name,
+      fullTitle,
+      sampleCount: feature.sampleCount,
+      hasOutgoingTwig: feature.twigs.length > 0,
+      rawSalience: feature.salience,
+      effectiveSalience: resolveSalience(feature.salience, lens),
       visibleLines,
+      signal: feature.signal,
+      samples,
       selectIntent,
       moveIntent,
       controls,
-      // No layer labels, coordinates, paths, or test names on L0.
+      ariaLabel,
+      // No layer labels, coordinates, paths, or test names on the map.
     };
   });
+}
+
+export function buildEdgeViewModels(
+  scene: BoardScene,
+  lens: BoardLens,
+): readonly EdgeViewModel[] {
+  return scene.map.edges.map(edge => ({
+    key: getEdgeKey(edge),
+    kind: edge.kind,
+    branchId: edge.branchId,
+    ...(edge.kind === "branch_feature" ? { featureId: edge.featureId } : {}),
+    weightClass: edge.weightClass,
+    strokeWidthPx: getEdgeStrokeWidthPx(edge.weightClass),
+    status: {
+      token: edge.status,
+      visual: getStatusVisual(edge.status.code),
+    },
+    rawSalience: edge.salience,
+    effectiveSalience: resolveSalience(edge.salience, lens),
+  }));
 }
 
 export function buildL0RailViewModel(
@@ -1167,7 +1322,7 @@ export function buildBranchRailViewModel(
     ? branch.summary.trim().replace(/\s+/gu, " ")
     : null;
   const placeByFeature = new Map(
-    scene.map.leaves.map(leaf => [leaf.featureId, leaf.place] as const),
+    scene.map.features.map(feature => [feature.featureId, feature.place] as const),
   );
   const leaves: BranchRailLeafViewModel[] = branch.leaves
     .map((leaf, index) => ({
@@ -1389,51 +1544,123 @@ export function buildRailViewModel(
   return null;
 }
 
-/** Builds a keyboard grid from the tree positions offered by the scene. */
+/**
+ * Builds one column per branch listing occupied places, retained gaps, and the next place (§3.2 & §7).
+ */
 export function buildMoveSlotOptions(scene: BoardScene, featureId: string): MoveSlotGrid {
-  const cols = 6;
-  const options: MoveSlotOption[] = [];
-  const branches: MoveSlotBranchGroup[] = [];
   const branchNames = new Map(scene.rail.branches.map(branch => [branch.branchId, branch.name]));
-  let rows = 0;
-  for (const { branchId, name } of scene.map.branches) {
+  const columns: MoveBranchColumn[] = [];
+  const options: MovePlaceOption[] = [];
+
+  scene.map.branches.forEach(({ branchId, name }, colIndex) => {
     const branchName = branchNames.get(branchId) ?? name;
-    const leaves = scene.map.leaves.filter(leaf => leaf.branchId === branchId);
+    const features = scene.map.features.filter(feature => feature.branchId === branchId);
     const free = scene.map.freePlaces.filter(place => place.branchId === branchId);
-    const end = Math.max(
-      leaves.reduce((max, leaf) => Math.max(max, leaf.place), -1),
-      free.reduce((max, place) => Math.max(max, place.place), -1),
-    );
-    const branchRows = Math.max(1, Math.ceil((end + 1) / cols));
-    const occupants = new Map(leaves.map(leaf => [leaf.place, leaf]));
-    const startIndex = options.length;
-    for (let place = 0; place < branchRows * cols; place++) {
+    const maxFreePlace = free.reduce((max, place) => Math.max(max, place.place), -1);
+    const maxFeaturePlace = features.reduce((max, feature) => Math.max(max, feature.place), -1);
+    const end = Math.max(maxFeaturePlace, maxFreePlace);
+    const occupants = new Map(features.map(feature => [feature.place, feature]));
+    const freeSet = new Set(free.map(place => place.place));
+
+    const columnOptions: MovePlaceOption[] = [];
+    for (let place = 0; place <= end; place += 1) {
       const occupant = occupants.get(place);
-      const current = occupant?.featureId === featureId;
-      const kind = current ? "current" : occupant ? "occupied" : place <= end ? "free" : "unavailable";
-      const label = current ? `Current · ${occupant?.name}` : occupant ? `Swap with ${occupant.name}`
-        : kind === "free" ? "Empty space" : "Unavailable space";
-      options.push({
+      if (!occupant && !freeSet.has(place)) continue;
+
+      const isCurrent = occupant?.featureId === featureId;
+      const kind: MovePlaceKind = isCurrent
+        ? "current"
+        : occupant
+          ? "occupied"
+          : place === maxFreePlace
+            ? "next"
+            : "gap";
+
+      const label = isCurrent
+        ? `Current · ${occupant!.name}`
+        : occupant
+          ? `Swap with ${occupant.name}`
+          : kind === "next"
+            ? "Next place"
+            : "Empty space";
+
+      const option: MovePlaceOption = {
         slot: { branchId, place },
+        branchId,
         branchName,
-        gridRow: rows + Math.floor(place / cols) + 1,
-        gridCol: (place % cols) + 1,
+        colIndex,
+        rowIndex: columnOptions.length,
         kind,
         featureId: occupant?.featureId ?? null,
         label,
-        disabled: current || kind === "unavailable",
-      });
+        disabled: isCurrent,
+      };
+      columnOptions.push(option);
+      options.push(option);
     }
-    branches.push({
+
+    columns.push({
       branchId,
       branchName,
-      startIndex,
-      count: branchRows * cols,
+      options: columnOptions,
     });
-    rows += branchRows;
+  });
+
+  const featureTitle =
+    scene.map.features.find(feature => feature.featureId === featureId)?.name ?? featureId;
+
+  return {
+    featureTitle,
+    columns,
+    options,
+  };
+}
+
+export function moveDialogFocus(
+  grid: MoveSlotGrid,
+  current: BoardSlot,
+  key: "ArrowUp" | "ArrowDown" | "ArrowLeft" | "ArrowRight",
+): BoardSlot {
+  const colIndex = grid.columns.findIndex(col => col.branchId === current.branchId);
+  if (colIndex < 0) return current;
+  const column = grid.columns[colIndex]!;
+  const rowIndex = column.options.findIndex(opt => opt.slot.place === current.place);
+  if (rowIndex < 0) return current;
+
+  if (key === "ArrowUp" || key === "ArrowDown") {
+    const step = key === "ArrowDown" ? 1 : -1;
+    let nextRow = rowIndex + step;
+    while (nextRow >= 0 && nextRow < column.options.length) {
+      const candidate = column.options[nextRow]!;
+      if (!candidate.disabled) return candidate.slot;
+      nextRow += step;
+    }
+    return current;
   }
-  const featureTitle = scene.map.leaves.find(leaf => leaf.featureId === featureId)?.name ?? featureId;
-  return { rows, cols, featureTitle, branches, options };
+
+  const colStep = key === "ArrowRight" ? 1 : -1;
+  let nextCol = colIndex + colStep;
+  while (nextCol >= 0 && nextCol < grid.columns.length) {
+    const targetColumn = grid.columns[nextCol]!;
+    const enabled = targetColumn.options.filter(opt => !opt.disabled);
+    if (enabled.length > 0) {
+      const targetRow = Math.min(rowIndex, targetColumn.options.length - 1);
+      const direct = targetColumn.options[targetRow];
+      if (direct && !direct.disabled) return direct.slot;
+      let best = enabled[0]!;
+      let bestDist = Math.abs(best.rowIndex - targetRow);
+      for (const candidate of enabled.slice(1)) {
+        const dist = Math.abs(candidate.rowIndex - targetRow);
+        if (dist < bestDist) {
+          best = candidate;
+          bestDist = dist;
+        }
+      }
+      return best.slot;
+    }
+    nextCol += colStep;
+  }
+  return current;
 }
 
 export function findFeatureBranchId(
@@ -1441,8 +1668,8 @@ export function findFeatureBranchId(
   featureId: string,
 ): string | null {
   if (!scene) return null;
-  const leaf = scene.map.leaves.find(entry => entry.featureId === featureId);
-  if (leaf) return leaf.branchId;
+  const mapFeature = scene.map.features.find(entry => entry.featureId === featureId);
+  if (mapFeature) return mapFeature.branchId;
   const feature = scene.rail.features.find(entry => entry.featureId === featureId);
   if (feature?.branch.intent.code === "zoom_to_branch") {
     return feature.branch.intent.params.branchId;
@@ -1531,8 +1758,8 @@ export function buildAskAgentPromptFromScene(
 }
 
 export type BoardIntentMutationResult =
-  | { status: "ok"; boardRev: number | null }
-  | { status: "conflict"; message: string }
+  | { status: "ok"; boardRev: number | null; boardView?: BoardView }
+  | { status: "conflict"; message: string; boardView?: BoardView }
   | { status: "error"; message: string };
 
 export type BoardIntentApi = {
@@ -1560,6 +1787,7 @@ export type BoardIntentContext = {
   onDraftStarted: (sessionId: string) => void;
   openMoveDialog: (featureId: string, expectedRev: number) => void;
   onAskAgent: (promptText: string) => void;
+  onSceneUpdate?: (scene: BoardScene) => void;
   refetchScene: () => Promise<void>;
   onConflict: (message: string) => void;
   onError: (message: string) => void;
@@ -1568,7 +1796,7 @@ export type BoardIntentContext = {
 export type BoardIntentDispatchResult =
   | { ok: true }
   | { ok: false; disabledReason: string }
-  | { ok: false; conflict?: boolean; error: string };
+  | { ok: false; conflict?: boolean; error: string; returnedScene?: BoardScene };
 
 async function finishMutation(
   result: BoardIntentMutationResult,
@@ -1579,10 +1807,19 @@ async function finishMutation(
     return { ok: true };
   }
   if (result.status === "conflict") {
-    await context.refetchScene();
+    const returnedScene = result.boardView ? compileBoardScene(result.boardView) : undefined;
+    if (returnedScene) {
+      context.onSceneUpdate?.(returnedScene);
+    }
     const message = result.message || BOARD_SCENE_CONFLICT_NOTICE;
     context.onConflict(message);
-    return { ok: false, conflict: true, error: message };
+    await context.refetchScene();
+    return {
+      ok: false,
+      conflict: true,
+      error: message,
+      ...(returnedScene ? { returnedScene } : {}),
+    };
   }
   context.onError(result.message);
   return { ok: false, error: result.message };
@@ -1674,8 +1911,8 @@ export async function dispatchBoardIntent(
 
     case "move_feature": {
       const { featureId, branchId, place, expectedRev } = intent.params;
-      const leaf = context.scene.map.leaves.find(item => item.featureId === featureId);
-      if (leaf?.branchId === branchId && leaf.place === place) {
+      const feature = context.scene.map.features.find(item => item.featureId === featureId);
+      if (feature?.branchId === branchId && feature.place === place) {
         context.openMoveDialog(featureId, expectedRev);
         return { ok: true };
       }
@@ -1705,10 +1942,14 @@ export function collectAllSceneIntents(
   const intents: BoardIntent[] = [
     ...scene.hud.intents,
     ...scene.map.intents,
+    ...scene.map.trunkNode.intents,
   ];
   for (const branch of scene.map.branches) intents.push(...branch.intents);
-  for (const card of scene.map.leaves) {
-    intents.push(...card.intents);
+  for (const feature of scene.map.features) {
+    intents.push(...feature.intents);
+    for (const sample of feature.samples) {
+      intents.push(...sample.intents);
+    }
   }
   for (const item of scene.rail.attention) {
     intents.push(item.intent);
@@ -1738,17 +1979,20 @@ export function collectRenderedControlIntents(
   nav: BoardSceneNavState,
   lens: BoardLens,
   sampleScene?: BoardSampleScene | null,
+  projectName?: string | null,
 ): readonly BoardIntent[] {
   const header = buildBoardHeaderViewModel(scene, nav, lens, sampleScene);
   const hud = header.hud;
+  const trunkNode = buildTrunkNodeViewModel(scene, lens, projectName);
   const branches = buildBranchNodeViewModels(scene, lens);
-  const cards = buildCardViewModels(scene, lens);
+  const features = buildFeatureNodeViewModels(scene, lens);
   const rail = buildRailViewModel(scene, nav, sampleScene);
 
   const intents: BoardIntent[] = [
     ...header.breadcrumbs.flatMap(crumb => (crumb.intent ? [crumb.intent] : [])),
     ...hud.lensControls.map(control => control.intent),
     ...hud.actionControls.map(control => control.intent),
+    ...trunkNode.controls.map(control => control.intent),
   ];
 
   for (const branch of branches) {
@@ -1757,9 +2001,14 @@ export function collectRenderedControlIntents(
     }
   }
 
-  for (const card of cards) {
-    for (const control of card.controls) {
+  for (const feature of features) {
+    for (const control of feature.controls) {
       intents.push(control.intent);
+    }
+    for (const sample of feature.samples) {
+      for (const control of sample.controls) {
+        intents.push(control.intent);
+      }
     }
   }
 

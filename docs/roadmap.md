@@ -69,12 +69,12 @@ The user, after 6.6: cards one by one give no sense of the whole; each must be r
 
 ## M6 — Real tree (in progress)
 
-The user (2026-11-29): M5 is a kanban, not a tree; "one map only" is dropped (vision principle 7). Build the real tree first; the relation Graph is a later milestone. Spec: `docs/board-format.md` section 11 (roundtable).
+The user (2026-11-29): M5 is a kanban, not a tree; "one map only" is dropped (vision principle 7). Build the real tree first; the relation Graph is a later milestone. Spec: `docs/board-format.md` v3 (roundtable; O1 = wrap at 48, O2 = centred, user 2026-11-29).
 
 | Task | Who | Depends on | Scope |
 |---|---|---|---|
-| 8.1 Sample `place`: schema, derivation on read, writers | Codex | — | `packages/protocol`, `apps/server` |
-| 8.2 Scene v3 compiler, goldens, server | Codex | 8.1, O1, O2 (user) | protocol, server |
+| 8.1 Sample `place`: schema, derivation on read, writers (done) | Codex | — | `packages/protocol`, `apps/server` |
+| 8.2 Row spans, scene v3 compiler, goldens, server | Codex | 8.1 | protocol, server |
 | 8.3 Web renderer for the real tree | Gemini | 8.2 | `apps/web` |
 | 8.4 Real Test | Claude | 8.3 | — |
 

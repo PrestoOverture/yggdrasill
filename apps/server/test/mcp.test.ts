@@ -177,6 +177,102 @@ async function storedSamplePlaces(boardFile: string, featureId = legacyCard.id) 
   return stored.features.find(feature => feature.id === featureId)?.samples.map(({ id, place }) => [id, place]);
 }
 
+test("row spans derive before the first write and survive removal of a legacy tail", async () => {
+  const samples = Array.from({ length: 49 }, (_, index) => sampleDraft(String(index)));
+  await withTrustBoard([legacyCard, { ...legacyCard, id: "tail", slot: { row: 0, col: 1 }, samples }],
+    async ({ client, root, boardFile, scene }) => {
+      expect((await loadBoard(root)).rowSpans).toEqual({ _unsorted: [1, 2] });
+      expect(await Bun.file(boardFile).json()).not.toHaveProperty("rowSpans");
+      await commitBoardFixture(root);
+      const result = await client.callTool({
+        name: "remove_feature", arguments: { expectedRev: 7, featureId: "tail" },
+      });
+      expect(result.isError).toBe(false);
+      expect(await Bun.file(boardFile).json()).toMatchObject({ rev: 8, rowSpans: { _unsorted: [1, 2] } });
+      // Unsorted keeps its retained tail while it has a feature, and disappears once it is empty.
+      expect((await scene()).map.branches).toMatchObject([{ branchId: "_unsorted" }]);
+      const empty = await client.callTool({
+        name: "remove_feature", arguments: { expectedRev: 8, featureId: legacyCard.id },
+      });
+      expect(empty.isError).toBe(false);
+      expect((await scene()).map).toMatchObject({ branches: [], features: [], freePlaces: [] });
+      expect(await Bun.file(boardFile).json()).toMatchObject({ rev: 9, rowSpans: { _unsorted: [] } });
+    });
+});
+
+test("upsert_feature expands a wrapped place and remove_item keeps its allocation", async () => {
+  const samples = Array.from({ length: 48 }, (_, index) => sampleDraft(String(index)));
+  const neighbour = { ...legacyCard, id: "next", slot: { row: 0, col: 1 }, samples: [sampleDraft("next")] };
+  await withTrustBoard([{ ...legacyCard, samples }, neighbour], async ({ client, root, boardFile, scene }) => {
+    await commitBoardFixture(root);
+    const before = await scene();
+    expect(before.map.features[1].rect.y).toBe(1.5);
+    const wrap = await client.callTool({
+      name: "upsert_feature", arguments: {
+        expectedRev: 7, featureId: legacyCard.id, title: legacyCard.title, samples: [sampleDraft("last")],
+      },
+    });
+    expect(wrap.isError).toBe(false);
+    expect(await Bun.file(boardFile).json()).toMatchObject({ rowSpans: { _unsorted: [2, 1] } });
+    const wrapped = await scene();
+    expect(wrapped.map.features[1].rect.y).toBe(3);
+    expect(wrapped.map.features[0].samples.at(-1)).toMatchObject({ place: 48, point: { x: 17.75, y: 1.95 } });
+    const remove = await client.callTool({
+      name: "remove_item", arguments: { expectedRev: 8, featureId: legacyCard.id, itemId: "last", kind: "sample" },
+    });
+    expect(remove.isError).toBe(false);
+    expect(await Bun.file(boardFile).json()).toMatchObject({ rev: 9, rowSpans: { _unsorted: [2, 1] } });
+    const after = await scene();
+    expect(after.map.bounds).toEqual(wrapped.map.bounds);
+    expect(after.map.features[0].samples).toEqual(before.map.features[0].samples);
+    expect(after.map.features[1].samples).toEqual(wrapped.map.features[1].samples);
+  });
+});
+
+test("apply_board_changes repairs invalid stored row spans, preserves valid spans and persists an append", async () => {
+  await withTrustBoard([], async ({ client, root, boardFile }) => {
+    const stored = {
+      version: 1, rev: 7,
+      branches: ["work", "empty", "__proto__"].map(id => ({ id, name: id })),
+      rowSpans: Object.fromEntries([
+        ["work", [0, -3, 1.5, "bad", 3, null]], ["empty", false], ["__proto__", [2]], ["unknown", [5]],
+      ]),
+      features: [{ ...legacyCard, branchId: "work", place: 1, samples: [{ ...sampleDraft("wrapped"), place: 50 }] }],
+    };
+    await Bun.write(boardFile, JSON.stringify(stored));
+    const expected = JSON.parse('{"work":[1,2,1,1,3],"empty":[],"__proto__":[2],"_unsorted":[]}');
+    expect((await loadBoard(root)).rowSpans).toEqual(expected);
+    expect(await Bun.file(boardFile).text()).toBe(JSON.stringify(stored));
+    const changes = ["two", "three", "four", "five"].map(featureId => ({
+      op: "upsert_feature", featureId, title: featureId, branchId: "work",
+    }));
+    const write = await client.callTool({ name: "apply_board_changes", arguments: { expectedRev: 7, changes } });
+    expect(write.isError).toBe(false);
+    expect(write.structuredContent).toMatchObject({ rev: 8, applied: 4, features: [{ place: 2 }, { place: 3 }, { place: 4 }, { place: 5 }] });
+    expected.work.push(1);
+    expect((await Bun.file(boardFile).json()).rowSpans).toEqual(expected);
+    expect((await loadBoard(root)).rowSpans).toEqual(expected);
+  });
+});
+
+test("MCP writers reject injected row spans without changing the board", async () => {
+  await withTrustBoard([legacyCard], async ({ client, boardFile }) => {
+    const before = await Bun.file(boardFile).text();
+    const fields = { featureId: legacyCard.id, title: legacyCard.title };
+    const rowSpans = { _unsorted: [50] };
+    const change = { op: "upsert_feature", ...fields };
+    for (const [name, args] of [
+      ["upsert_feature", { ...fields, rowSpans }],
+      ["apply_board_changes", { changes: [change], rowSpans }],
+      ["apply_board_changes", { changes: [{ ...change, rowSpans }] }],
+    ] as const) {
+      const result = await client.callTool({ name, arguments: { expectedRev: 7, ...args } });
+      expect(result.isError).toBe(true);
+    }
+    expect(await Bun.file(boardFile).text()).toBe(before);
+  });
+});
+
 test("sample places are derived on read and persisted by an unrelated feature edit", async () => {
   const samples = [sampleDraft("z"), sampleDraft("a")];
   const other = { ...legacyCard, id: "other" };
@@ -303,7 +399,7 @@ test("v2 legacy slots migrate in row-major order with ID ties and are stripped b
     await commitBoardFixture(root);
     const before = await scene();
     expect(before.map.branches).toMatchObject([{ branchId: "_unsorted", name: "Unsorted" }]);
-    expect(before.map.leaves.map(({ featureId, place }) => [featureId, place])).toEqual([
+    expect(before.map.features.map(({ featureId, place }) => [featureId, place])).toEqual([
       ["first", 0], ["alpha", 1], ["beta", 2], ["last", 3],
     ]);
     const write = await client.callTool({
@@ -314,24 +410,24 @@ test("v2 legacy slots migrate in row-major order with ID ties and are stripped b
     expect(stored.features).toMatchObject([3, 2, 0, 1].map(place => ({ branchId: "_unsorted", place })));
     for (const feature of stored.features) expect(feature).not.toHaveProperty("slot");
     const after = await scene();
-    expect(after.map.leaves.map(({ featureId, rect }) => ({ featureId, rect })))
-      .toEqual(before.map.leaves.map(({ featureId, rect }) => ({ featureId, rect })));
+    expect(after.map.features.map(({ featureId, rect }) => ({ featureId, rect })))
+      .toEqual(before.map.features.map(({ featureId, rect }) => ({ featureId, rect })));
   });
 });
 
-test("v2 agent upserts append and rebranch at the end without moving any other leaf", async () => {
+test("agent upserts reuse a retained tail and rebranch without moving any other feature", async () => {
   await withTrustBoard([], async ({ client, root, boardFile, scene }) => {
     const branches = [{ id: "work", name: "Work" }, { id: "review", name: "Review" }];
     const feature = (id: string, branchId: string, place: number) => ({
       id, title: id, branchId, place, paths: [], behaviours: [], samples: [],
     });
     await Bun.write(boardFile, JSON.stringify({
-      version: 1, rev: 7, branches, features: [
+      version: 1, rev: 7, branches, rowSpans: { work: [1, 1, 1, 1] }, features: [
         feature("start", "work", 0), feature("finish", "work", 2), feature("keep", "review", 1),
       ],
     }));
     await commitBoardFixture(root);
-    const rects = (compiled: Awaited<ReturnType<typeof scene>>) => compiled.map.leaves
+    const rects = (compiled: Awaited<ReturnType<typeof scene>>) => compiled.map.features
       .filter(leaf => leaf.featureId !== "new").map(({ featureId, rect }) => ({ featureId, rect }));
     const before = rects(await scene());
     const args = { featureId: "new", title: "New feature", shortName: "New" };
@@ -354,16 +450,19 @@ test("v2 agent upserts append and rebranch at the end without moving any other l
     expect(move.isError).toBe(false);
     expect(move.structuredContent).toMatchObject({ rev: 9, features: [{ branchId: "review", place: 2 }] });
     expect(rects(await scene())).toEqual(before);
+    expect(await Bun.file(boardFile).json()).toMatchObject({
+      rowSpans: { work: [1, 1, 1, 1], review: [1, 1, 1], _unsorted: [] },
+    });
     const read = await client.callTool({ name: "get_board", arguments: { featureId: "new" } });
     expect(read.structuredContent).toMatchObject({ branches, features: [{ branchId: "review", shortName: "New", place: 2 }] });
   });
 });
 
-test("v2 remove_branch rejects non-empty branches atomically and removes empty ones", async () => {
+test("remove_branch rejects non-empty branches atomically and drops the spans of removed branches", async () => {
   await withTrustBoard([], async ({ client, root, boardFile }) => {
     const branches = [{ id: "work", name: "Work" }, { id: "empty", name: "Empty" }];
     const document = {
-      version: 1, rev: 7, branches,
+      version: 1, rev: 7, branches, rowSpans: { empty: [3, 1] },
       features: [{ id: "one", title: "One", branchId: "work", place: 0, paths: [], behaviours: [], samples: [] }],
     };
     const before = JSON.stringify(document);
@@ -392,9 +491,12 @@ test("v2 remove_branch rejects non-empty branches atomically and removes empty o
       ] },
     });
     expect(append.structuredContent).toMatchObject({ rev: 9, branches: [work, { id: "extra", name: "Extra" }] });
+    expect((await Bun.file(boardFile).json()).rowSpans).toEqual({ work: [1], extra: [], _unsorted: [] });
     const remove = await client.callTool({ name: "remove_branch", arguments: { expectedRev: 9, branchId: "extra" } });
     expect(remove.structuredContent).toMatchObject({ rev: 10, branches: [work] });
-    expect(await Bun.file(boardFile).json()).toEqual({ ...document, rev: 10, branches: [work] });
+    expect(await Bun.file(boardFile).json()).toEqual({
+      ...document, rev: 10, branches: [work], rowSpans: { work: [1], _unsorted: [] },
+    });
   });
 });
 
@@ -534,8 +636,8 @@ test("trust board: an agent upsert publishes intent behaviours immediately with 
     expect(result.isError).toBe(false);
     const compiled = await scene();
     expect(compiled.rail.attention).toEqual([]);
-    expect(compiled.map.leaves[0].signal).toBeNull();
-    expect(compiled.map.leaves[0]).not.toHaveProperty("lifecycle");
+    expect(compiled.map.features[0].signal).toBeNull();
+    expect(compiled.map.features[0]).not.toHaveProperty("lifecycle");
     expect(compiled.rail.features[0].behaviours.items).toEqual([
       { id: "intent", text: "Expected outcome", layer: { code: "intent", text: null } },
     ]);
@@ -549,8 +651,8 @@ test("trust board: legacy flags are ignored in the scene and stripped on the nex
     await commitBoardFixture(root);
     const before = await scene();
     expect(before.rail.attention).toEqual([]);
-    expect(before.map.leaves[0].signal).toBeNull();
-    expect(before.map.leaves[0]).not.toHaveProperty("lifecycle");
+    expect(before.map.features[0].signal).toBeNull();
+    expect(before.map.features[0]).not.toHaveProperty("lifecycle");
     expect(before.rail.features[0]).not.toHaveProperty("decisions");
     expect(JSON.stringify(before)).not.toContain("proposed");
 
@@ -564,7 +666,7 @@ test("trust board: legacy flags are ignored in the scene and stripped on the nex
     expect(written.isError).toBe(false);
     const { confirmed: _confirmed, slot, ...feature } = legacyCard;
     expect(await Bun.file(boardFile).json()).toEqual({
-      version: 1, rev: 8, branches: [],
+      version: 1, rev: 8, branches: [], rowSpans: { _unsorted: [1] },
       features: [{
         ...feature, branchId: "_unsorted", place: 0, behaviours: [expectedOutcome], samples: [{ ...expectedOutcome, place: 0 }],
       }],
@@ -629,9 +731,9 @@ test("trust board: standalone and batched removals protect facts and verdicts an
       expect(removedFeature.isError).toBe(false);
       expect(removedFeature.structuredContent).toMatchObject({ rev: 9 });
       const after = await scene();
-      expect(after.map.freePlaces).toContainEqual({ branchId: "_unsorted", place: 1, rect: { x: 9, y: 0, w: 4, h: 2 } });
-      const rects = (cards: typeof after.map.leaves) => cards.map(({ featureId, rect }) => ({ featureId, rect }));
-      expect(rects(after.map.leaves)).toEqual(rects(before.map.leaves.filter(card => card.featureId !== "removable")));
+      expect(after.map.freePlaces).toContainEqual({ branchId: "_unsorted", place: 1, rect: { x: 11.4, y: 1.5, w: 5.6, h: 1.5 } });
+      const rects = (cards: typeof after.map.features) => cards.map(({ featureId, rect }) => ({ featureId, rect }));
+      expect(rects(after.map.features)).toEqual(rects(before.map.features.filter(card => card.featureId !== "removable")));
     });
   }
 });
@@ -757,7 +859,7 @@ test("get_board over HTTP returns the current board view and selects a feature b
     const unknown = await client.callTool({ name: "get_board", arguments: { featureId: feature.title } });
     expect(unknown.isError).toBe(true);
     expect(unknown.structuredContent).toEqual({ error: "Feature not found", status: 404 });
-    expect(await h.readBoard()).toEqual({ ...board, rev: 8, features: migratedInitialFeatures(board.features) });
+    expect(await h.readBoard()).toEqual({ ...board, rev: 8, rowSpans: { _unsorted: [1, 1, 1] }, features: migratedInitialFeatures(board.features) });
     expect(await Bun.file(marker).exists()).toBe(false);
   } finally {
     await h.close();
@@ -1315,7 +1417,7 @@ test("set_test_command validates, stores without executing, and works standalone
     });
     expect(stored.isError).toBe(false);
     expect(stored.structuredContent).toEqual({ rev: 8, testCommand: cmd });
-    expect(await h.readBoard()).toEqual({ ...initialBoard, rev: 8, features: migratedInitialFeatures(), testCommand: cmd });
+    expect(await h.readBoard()).toEqual({ ...initialBoard, rev: 8, rowSpans: { _unsorted: [1, 1, 1] }, features: migratedInitialFeatures(), testCommand: cmd });
     expect(await Bun.file(marker).exists()).toBe(false);
 
     const maxLenCmd = "x".repeat(500);
@@ -1332,7 +1434,7 @@ test("set_test_command validates, stores without executing, and works standalone
       rev: 9, testCommand: maxLenCmd, testCwd: subdir, junitPath: "reports/junit.xml", testTimeoutSec: 1200,
     });
     expect(await h.readBoard()).toEqual({
-      ...initialBoard, rev: 9, features: migratedInitialFeatures(), testCommand: maxLenCmd, testCwd: subdir, junitPath: "reports/junit.xml", testTimeoutSec: 1200,
+      ...initialBoard, rev: 9, rowSpans: { _unsorted: [1, 1, 1] }, features: migratedInitialFeatures(), testCommand: maxLenCmd, testCwd: subdir, junitPath: "reports/junit.xml", testTimeoutSec: 1200,
     });
 
     const clearedCwdAndJunit = await client.callTool({
@@ -1342,7 +1444,7 @@ test("set_test_command validates, stores without executing, and works standalone
     expect(clearedCwdAndJunit.isError).toBe(false);
     expect(clearedCwdAndJunit.structuredContent).toEqual({ rev: 10, testCommand: "bun test" });
     const snapshotRev10 = await h.readBoard();
-    expect(snapshotRev10).toEqual({ ...initialBoard, rev: 10, features: migratedInitialFeatures(), testCommand: "bun test" });
+    expect(snapshotRev10).toEqual({ ...initialBoard, rev: 10, rowSpans: { _unsorted: [1, 1, 1] }, features: migratedInitialFeatures(), testCommand: "bun test" });
 
     for (const boundaryTimeout of [10, 3600]) {
       const okBoundary = await client.callTool({
@@ -1360,7 +1462,7 @@ test("set_test_command validates, stores without executing, and works standalone
     const revAfterTimeoutBoundaries = (await h.readBoard()).rev;
     expect(revAfterTimeoutBoundaries).toBe(13);
     const snapshotRev13 = await h.readBoard();
-    expect(snapshotRev13).toEqual({ ...initialBoard, rev: 13, features: migratedInitialFeatures(), testCommand: "bun test" });
+    expect(snapshotRev13).toEqual({ ...initialBoard, rev: 13, rowSpans: { _unsorted: [1, 1, 1] }, features: migratedInitialFeatures(), testCommand: "bun test" });
 
     const outside = join(h.dir, "outside-junit");
     await mkdir(outside);

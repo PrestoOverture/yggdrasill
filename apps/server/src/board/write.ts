@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { mkdir, rename, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import { UNSORTED_BRANCH_ID, type Board } from "@ygg/protocol";
+import { resolveBoardRowSpans, UNSORTED_BRANCH_ID, type Board } from "@ygg/protocol";
 import { boardFile, boardPath, loadBoard } from "./files.js";
 import { BoardError } from "./git.js";
 
@@ -31,6 +31,7 @@ export async function updateBoard(
       return { board, conflict: true };
     }
     await update(board);
+    board.rowSpans = resolveBoardRowSpans(board);
     board.rev++;
 
     const directory = dirname(path);

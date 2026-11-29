@@ -1,60 +1,47 @@
 import { expect, test } from "bun:test";
-import { boardSceneSchema, boardViewSchema, compileBoardScene, type BoardView, type FeatureView } from "../src/index.js";
+import {
+  boardSceneSchema, boardViewSchema, compileBoardScene, MAP_W, ROW_H, BRANCH_GAP, NODE_H, SAMPLE_COLS, SAMPLES_PER_ROW,
+  type BoardScene, type BoardView, type FeatureView, type SampleView,
+} from "../src/index.js";
 
-const fixtures = ["calm", "stale-reasons", "failed", "busy", "twelve"];
+const fixtures = ["calm", "stale-reasons", "failed", "busy", "twelve", "tree", "dense"];
 
-test.each([...fixtures, "tree"])("v2 golden %s is byte-identical with persisted sample places", async name => {
-  const file = (filename: string) => Bun.file(new URL(`../fixtures/board-scene/${name}/${filename}.json`, import.meta.url));
-  const view = boardViewSchema.parse(await file("view").json());
-  for (const feature of view.features) {
-    for (const [index, sample] of feature.samples.entries()) {
-      sample.place = 2 * (feature.samples.length - index);
-    }
-  }
-  expect(JSON.stringify(compileBoardScene(view), null, 2) + "\n").toBe(await file("scene").text());
-});
-
-for (const name of fixtures) {
-  test(`BoardScene golden matches ${name}`, async () => {
-    const file = (filename: string) => Bun.file(new URL(`../fixtures/board-scene/${name}/${filename}.json`, import.meta.url));
-    const view = boardViewSchema.parse(await file("view").json());
-    const expected = await file("scene").json();
-    const scene = compileBoardScene(view);
-    expect(scene).toEqual(expected);
-    expect(boardSceneSchema.parse(scene)).toEqual(scene);
-    if (view.lastRun) {
-      view.lastRun = Object.fromEntries(Object.entries(view.lastRun).reverse()) as typeof view.lastRun;
-    }
-    expect(JSON.stringify(compileBoardScene(view))).toBe(JSON.stringify(scene));
-  });
+function fixtureFile(name: string, filename: string) {
+  return Bun.file(new URL(`../fixtures/board-scene/${name}/${filename}.json`, import.meta.url));
 }
 
-test("v2 tree golden covers wrapping, a removed leaf's gap, Unsorted and Chinese text", async () => {
-  const file = (name: string) => Bun.file(new URL(`../fixtures/board-scene/tree/${name}.json`, import.meta.url));
-  const view = boardViewSchema.parse(await file("view").json());
+test.each(fixtures)("v3 golden %s is byte-identical and schema-valid", async name => {
+  const view = boardViewSchema.parse(await fixtureFile(name, "view").json());
   const scene = compileBoardScene(view);
-  expect(scene).toEqual(await file("scene").json());
+  expect(JSON.stringify(scene, null, 2) + "\n").toBe(await fixtureFile(name, "scene").text());
   expect(boardSceneSchema.parse(scene)).toEqual(scene);
+  if (view.lastRun) {
+    view.lastRun = Object.fromEntries(Object.entries(view.lastRun).reverse()) as typeof view.lastRun;
+  }
   expect(JSON.stringify(compileBoardScene(view))).toBe(JSON.stringify(scene));
+});
+
+test("tree golden preserves a middle gap, the Unsorted band and Chinese rail text", async () => {
+  const scene = await fixtureFile("tree", "scene").json() as BoardScene;
   expect(scene.map.trunk).toBe("这个项目管理共享记录并生成报告。");
-  expect(scene.map.bounds).toEqual({ x: 0, y: 0, w: 29, h: 10 });
+  expect(scene.map.bounds).toEqual({ x: 0, y: 0, w: 30, h: 14.5 });
   expect(scene.map.branches).toMatchObject([
     {
       branchId: "records", name: "共享记录查阅和…", statusLine: "6 项 · 1 项失败 · 1 项已过期 · 1 项没测",
-      status: { code: "failed" }, salience: "urgent", rect: { x: 0, y: 0, w: 5, h: 4 },
+      status: { code: "failed" }, salience: "urgent", rect: { x: 4.6, y: 4.5, w: 4.8, h: 1.5 },
       intents: [{ code: "zoom_to_branch", params: { branchId: "records" } }],
     },
-    { branchId: "reports", rect: { x: 0, y: 4, w: 5, h: 2 } },
-    { branchId: "_unsorted", name: "未分类", rect: { x: 0, y: 6, w: 5, h: 2 } },
+    { branchId: "reports", rect: { x: 4.6, y: 11, w: 4.8, h: 1.5 } },
+    { branchId: "_unsorted", name: "未分类", rect: { x: 4.6, y: 13, w: 4.8, h: 1.5 } },
   ]);
-  expect(scene.map.leaves.find(leaf => leaf.featureId === "restore")).toMatchObject({
-    name: "恢复已删除…", place: 6, rect: { x: 5, y: 2, w: 4, h: 2 },
+  expect(scene.map.features.find(leaf => leaf.featureId === "restore")).toMatchObject({
+    name: "恢复已删除…", place: 6, rect: { x: 11.4, y: 9, w: 5.6, h: 1.5 },
   });
-  expect(scene.map.leaves.find(leaf => leaf.featureId === "import")).toMatchObject({ branchId: "_unsorted", place: 0 });
-  expect(scene.map.leaves.find(leaf => leaf.featureId === "edit")?.place).toBe(3);
+  expect(scene.map.features.find(leaf => leaf.featureId === "import")).toMatchObject({ branchId: "_unsorted", place: 0 });
+  expect(scene.map.features.find(leaf => leaf.featureId === "edit")?.place).toBe(3);
   expect(scene.map.freePlaces.filter(place => place.branchId === "records")).toEqual([
-    { branchId: "records", place: 2, rect: { x: 13, y: 0, w: 4, h: 2 } },
-    { branchId: "records", place: 7, rect: { x: 9, y: 2, w: 4, h: 2 } },
+    { branchId: "records", place: 2, rect: { x: 11.4, y: 3, w: 5.6, h: 1.5 } },
+    { branchId: "records", place: 7, rect: { x: 11.4, y: 10.5, w: 5.6, h: 1.5 } },
   ]);
   expect(scene.rail.branches[0]).toMatchObject({
     summary: "查找、编辑和归档共享记录。",
@@ -72,6 +59,21 @@ test("v2 tree golden covers wrapping, a removed leaf's gap, Unsorted and Chinese
   });
 });
 
+test("dense golden keeps the removed tail allocated and the last failure visible", async () => {
+  const scene = await fixtureFile("dense", "scene").json() as BoardScene;
+  const map = scene.map;
+  expect(map.bounds.h).toBe(8);
+  expect(map.features.map(({ featureId, rect }) => [featureId, rect.y])).toEqual([["checks", 0], ["reports", 6.5]]);
+  expect(map.freePlaces.find(({ branchId, place }) => branchId === "work" && place === 1)?.rect.y).toBe(3);
+  expect(map.features[0].samples).toHaveLength(50);
+  expect(map.features[0].samples.at(-1)).toMatchObject({
+    sampleId: "check-49", place: 49, point: { x: 17.75, y: 2.55 }, status: { code: "failed" }, salience: "urgent",
+  });
+  expect(scene.rail.attention).toMatchObject([
+    { code: "failed", intent: { params: { featureId: "checks", sampleId: "check-49" } } },
+  ]);
+});
+
 function view(features: FeatureView[] = []): BoardView {
   return {
     head: "a".repeat(40), boardRev: 1, features: features.map((feature, place) => ({ place, ...feature })), unlinked: { files: [], commits: [] },
@@ -87,18 +89,216 @@ function feature(id: string, fields: Partial<FeatureView> = {}): FeatureView {
   };
 }
 
-test("tree rectangles use fixed gu width and retain one leaf line below the branches", () => {
+test("v3 centres the trunk and branches over wrapped and retained rows", () => {
+  const facts = view([
+    feature("dense", { branchId: "work", samples: [0, 1, 2, 47, 48, 49].map(place => ({
+      id: String(place), text: String(place), place, layer: "intent", reasons: [],
+      status: place === 49 ? "failed" : "passed_unfalsified",
+    })), status: "failed" }),
+    feature("sparse", { branchId: "work", place: 2 }),
+    feature("next", { branchId: "review", place: 0 }),
+  ]);
+  facts.branches = [{ id: "work", name: "Work" }, { id: "review", name: "Review" }];
+  facts.rowSpans = { work: [1, 2, 1, 2] };
+  expect([MAP_W, ROW_H, BRANCH_GAP, NODE_H, SAMPLE_COLS, SAMPLES_PER_ROW]).toEqual([30, 1.5, 0.5, 1.5, 24, 48]);
+  expect(compileBoardScene(facts)).toMatchObject({
+    version: 3,
+    map: {
+      bounds: { x: 0, y: 0, w: 30, h: 12.5 },
+      trunkNode: { rect: { x: 0, y: 5.5, w: 2.6, h: 1.5 }, status: { code: "failed" }, salience: "urgent" },
+      branches: [
+        { rect: { x: 4.6, y: 4.5, w: 4.8, h: 1.5 }, sampleCount: 7 },
+        { rect: { x: 4.6, y: 11, w: 4.8, h: 1.5 }, sampleCount: 1 },
+      ],
+      features: [
+        { rect: { x: 11.4, y: 0, w: 5.6, h: 1.5 }, sampleCount: 6, twigs: [
+          { from: { x: 17.25, y: 0.75 }, to: { x: 29.25, y: 0.75 } },
+          { from: { x: 17.25, y: 2.25 }, to: { x: 17.75, y: 2.25 } },
+          { from: { x: 17.25, y: 0.75 }, to: { x: 17.25, y: 2.25 } },
+        ], samples: [
+          { place: 0, point: { x: 17.75, y: 0.45 }, salience: "quiet" },
+          { place: 1, point: { x: 17.75, y: 1.05 } },
+          { place: 2, point: { x: 18.25, y: 0.45 } },
+          { place: 47, point: { x: 29.25, y: 1.05 } },
+          { place: 48, point: { x: 17.75, y: 1.95 } },
+          { place: 49, point: { x: 17.75, y: 2.55 }, status: { code: "failed" }, salience: "urgent",
+            intents: [{ code: "zoom_to_sample", params: { featureId: "dense", sampleId: "49" } }] },
+        ] },
+        { rect: { x: 11.4, y: 6, w: 5.6, h: 1.5 } },
+        { rect: { x: 11.4, y: 11, w: 5.6, h: 1.5 } },
+      ],
+      freePlaces: [
+        { branchId: "work", place: 1, rect: { x: 11.4, y: 3, w: 5.6, h: 1.5 } },
+        { branchId: "work", place: 3, rect: { x: 11.4, y: 7.5, w: 5.6, h: 1.5 } },
+        { branchId: "work", place: 4, rect: { x: 11.4, y: 10.5, w: 5.6, h: 1.5 } },
+        { branchId: "review", place: 1, rect: { x: 11.4, y: 12.5, w: 5.6, h: 1.5 } },
+      ],
+      edges: [
+        { kind: "trunk_branch", branchId: "work", from: { x: 2.6, y: 6.25 }, to: { x: 4.6, y: 5.25 },
+          weightClass: 1, status: { code: "failed" }, salience: "urgent" },
+        { kind: "trunk_branch", branchId: "review", from: { x: 2.6, y: 6.25 }, to: { x: 4.6, y: 11.75 } },
+        { kind: "branch_feature", branchId: "work", featureId: "dense",
+          from: { x: 9.4, y: 5.25 }, to: { x: 11.4, y: 0.75 }, status: { code: "failed" }, salience: "urgent" },
+        { kind: "branch_feature", branchId: "work", featureId: "sparse",
+          from: { x: 9.4, y: 5.25 }, to: { x: 11.4, y: 6.75 } },
+        { kind: "branch_feature", branchId: "review", featureId: "next",
+          from: { x: 9.4, y: 11.75 }, to: { x: 11.4, y: 11.75 } },
+      ],
+    },
+  });
+});
+
+function sample(place: number, status: SampleView["status"] = "passed_unfalsified"): SampleView {
+  return { id: String(place), text: String(place), layer: "intent", reasons: [], status, place };
+}
+
+test.each([[7, 1], [8, 2], [19, 2], [20, 3], [39, 3], [40, 4]] as const)(
+  "%i live samples produce edge weight class %i for their feature and branch", (count, weightClass) => {
+    const facts = view([feature("a", { samples: Array.from({ length: count }, (_, index) => sample(2 * index)) })]);
+    const { branches, features, edges } = compileBoardScene(facts).map;
+    expect([branches[0].sampleCount, features[0].sampleCount]).toEqual([count, count]);
+    expect(edges.map(edge => edge.weightClass)).toEqual([weightClass, weightClass]);
+  },
+);
+
+test("branch edges weigh all live descendants and twigs connect across empty wrapped rows", () => {
+  const facts = view([
+    feature("first", { samples: [sample(0), sample(96), sample(97), sample(98)] }),
+    feature("second", { samples: [sample(0), sample(1), sample(2), sample(3)] }),
+  ]);
+  const map = compileBoardScene(facts).map;
+  expect(map.edges.map(({ weightClass }) => weightClass)).toEqual([2, 1, 1]);
+  expect(map.features[0].twigs).toEqual([
+    { from: { x: 17.25, y: 0.75 }, to: { x: 17.75, y: 0.75 } },
+    { from: { x: 17.25, y: 3.75 }, to: { x: 18.25, y: 3.75 } },
+    { from: { x: 17.25, y: 0.75 }, to: { x: 17.25, y: 3.75 } },
+  ]);
+  facts.features[0].samples.shift();
+  expect(compileBoardScene(facts).map.features[0].twigs).toEqual(map.features[0].twigs.slice(1));
+});
+
+test("sample salience follows status changes and board-wide attention independently of its feature signal", () => {
+  const facts = view([
+    feature("steady", { samples: [sample(0), sample(1, "stale"), sample(2, "untested")], status: "stale" }),
+    feature("changed", { samples: [sample(0), sample(1, "untested")], status: "untested" }),
+  ]);
+  const saliences = () => compileBoardScene(facts).map.features.map(feature =>
+    feature.samples.map(sample => [sample.status.code, sample.salience]));
+  expect(saliences()).toEqual([
+    [["passed_unfalsified", "normal"], ["stale", "normal"], ["untested", "normal"]],
+    [["passed_unfalsified", "normal"], ["untested", "normal"]],
+  ]);
+  facts.sinceLastSeen = { commits: [], changedFeatureIds: [], sampleStatusChanges: [
+    { featureId: "changed", sampleId: "0", before: "stale", now: "passed_unfalsified" },
+    { featureId: "changed", sampleId: "1", before: "stale", now: "untested" },
+  ] };
+  expect(saliences()).toEqual([
+    [["passed_unfalsified", "quiet"], ["stale", "normal"], ["untested", "normal"]],
+    [["passed_unfalsified", "changed"], ["untested", "changed"]],
+  ]);
+  const { trunkNode, branches, features } = compileBoardScene(facts).map;
+  expect([trunkNode.salience, branches[0].salience, features[1].signal]).toEqual(["changed", "changed", null]);
+});
+
+test.each([0, 1, 2, 3])("scene positions survive board mutations with retained spans (case %i)", extraRows => {
+  const facts = view(["top", "work", "bottom"].flatMap(branchId =>
+    [0, 1, 2].map(place => feature(`${branchId}-${place}`, {
+      branchId, place, samples: [sample(0), sample(5 + extraRows)],
+    }))));
+  facts.branches = ["top", "work", "bottom"].map(id => ({ id, name: id }));
+  const id = "work-1";
+  const dense = facts.features.find(feature => feature.id === id)!;
+  dense.samples.push(sample(46));
+  facts.rowSpans = { top: [1 + extraRows, 1, 1], work: [1, 1, 1], bottom: [1, 1, 1, 2] };
+  const map = () => compileBoardScene(facts).map;
+  const centreRects = (scene: ReturnType<typeof map>) => [
+    scene.trunkNode.rect, ...scene.branches.map(({ rect }) => rect),
+  ];
+  const anchors = (scene: ReturnType<typeof map>) => scene.edges.map(({ from, to }) => ({ from, to }));
+  function expectExistingPositions(before: ReturnType<typeof map>, after: ReturnType<typeof map>,
+    shift: (feature: BoardScene["map"]["features"][number]) => number = () => 0, skipFeature?: string) {
+    for (const feature of before.features) {
+      if (feature.featureId === skipFeature) continue;
+      const current = after.features.find(candidate => candidate.featureId === feature.featureId);
+      const dy = shift(feature);
+      expect(current?.rect).toEqual({ ...feature.rect, y: feature.rect.y + dy });
+      for (const sample of feature.samples) {
+        const point = current?.samples.find(candidate => candidate.sampleId === sample.sampleId)?.point;
+        if (point) {
+          expect(point.x).toBe(sample.point.x);
+          expect(point.y).toBeCloseTo(sample.point.y + dy, 10);
+        } else {
+          expect(facts.features.find(candidate => candidate.id === feature.featureId)?.samples
+            .some(candidate => candidate.id === sample.sampleId)).toBe(false);
+        }
+      }
+    }
+  }
+
+  const before = map();
+  dense.samples.push(sample(47));
+  const full = map();
+  expectExistingPositions(before, full);
+  expect(centreRects(full)).toEqual(centreRects(before));
+  expect(anchors(full)).toEqual(anchors(before));
+
+  dense.samples.push(sample(48));
+  const wrapped = map();
+  expectExistingPositions(full, wrapped, feature => feature.branchId === "bottom" || feature.featureId === "work-2" ? 1.5 : 0);
+  expect(centreRects(wrapped).map(({ y }, index) => y - centreRects(full)[index].y)).toEqual([0.75, 0, 0.75, 1.5]);
+  expect(wrapped.bounds.h - full.bounds.h).toBe(1.5);
+
+  facts.rowSpans.work[1] = 2;
+  dense.samples.pop();
+  const shrunk = map();
+  expectExistingPositions(wrapped, shrunk);
+  expect(centreRects(shrunk)).toEqual(centreRects(wrapped));
+  expect(anchors(shrunk)).toEqual(anchors(wrapped));
+
+  facts.features = facts.features.filter(feature => feature.id !== id);
+  const middleRemoved = map();
+  expectExistingPositions(shrunk, middleRemoved, undefined, id);
+  expect(centreRects(middleRemoved)).toEqual(centreRects(shrunk));
+
+  facts.features = facts.features.filter(feature => feature.id !== "work-2");
+  const tailRemoved = map();
+  expectExistingPositions(middleRemoved, tailRemoved, undefined, "work-2");
+  expect(centreRects(tailRemoved)).toEqual(centreRects(middleRemoved));
+
+  const moving = facts.features.find(feature => feature.id === "work-0")!;
+  Object.assign(moving, { branchId: "bottom", place: 3 });
+  const moved = map();
+  expectExistingPositions(tailRemoved, moved, undefined, moving.id);
+  expect(centreRects(moved)).toEqual(centreRects(tailRemoved));
+
+  for (const place of [0, 1, 2]) {
+    facts.features.push(feature(`new-${place}`, { branchId: "work", place }));
+  }
+  const filledGaps = map();
+  expectExistingPositions(moved, filledGaps);
+  expect(centreRects(filledGaps)).toEqual(centreRects(moved));
+  facts.features.push(feature("new-tail", { branchId: "work", place: 3 }));
+  const appended = map();
+  expectExistingPositions(filledGaps, appended, feature => feature.branchId === "bottom" ? 1.5 : 0);
+  expect(centreRects(appended).map(({ y }, index) => y - centreRects(filledGaps)[index].y)).toEqual([0.75, 0, 0.75, 1.5]);
+});
+
+test("an empty board fits its trunk and an empty branch exposes its first place", () => {
   const empty = compileBoardScene(view()).map;
-  expect(empty.bounds).toEqual({ x: 0, y: 0, w: 29, h: 2 });
+  expect(empty.bounds).toEqual({ x: 0, y: 0, w: 30, h: 1.5 });
+  expect(empty.trunkNode.rect).toEqual({ x: 0, y: 0, w: 2.6, h: 1.5 });
   expect(empty.freePlaces).toEqual([]);
-  const facts = view([feature("first", { branchId: "work", place: 0 }), feature("last", { branchId: "work", place: 6 })]);
+  const facts = view([feature("first", { branchId: "work", place: 0 })]);
   facts.branches = [{ id: "empty", name: "Empty" }, { id: "work", name: "Work" }];
-  const { branches, leaves, bounds, freePlaces } = compileBoardScene(facts).map;
-  expect(branches.map(({ rect }) => rect)).toEqual([{ x: 0, y: 0, w: 5, h: 2 }, { x: 0, y: 2, w: 5, h: 4 }]);
-  expect(leaves.map(({ rect }) => rect)).toEqual([{ x: 5, y: 2, w: 4, h: 2 }, { x: 5, y: 4, w: 4, h: 2 }]);
-  expect(bounds).toEqual({ x: 0, y: 0, w: 29, h: 8 });
-  expect(freePlaces.map(({ branchId, place }) => [branchId, place])).toEqual([
-    ["empty", 0], ["work", 1], ["work", 2], ["work", 3], ["work", 4], ["work", 5], ["work", 7],
+  const { branches, features, bounds, freePlaces } = compileBoardScene(facts).map;
+  expect(branches.map(({ rect }) => rect)).toEqual([
+    { x: 4.6, y: 0, w: 4.8, h: 1.5 }, { x: 4.6, y: 2, w: 4.8, h: 1.5 },
+  ]);
+  expect(features[0].rect).toEqual({ x: 11.4, y: 2, w: 5.6, h: 1.5 });
+  expect(bounds).toEqual({ x: 0, y: 0, w: 30, h: 3.5 });
+  expect(freePlaces).toEqual([
+    { branchId: "empty", place: 0, rect: { x: 11.4, y: 0, w: 5.6, h: 1.5 } },
+    { branchId: "work", place: 1, rect: { x: 11.4, y: 3.5, w: 5.6, h: 1.5 } },
   ]);
 });
 
@@ -110,7 +310,7 @@ test("map names prefer short names and ellipsize the title or branch name at the
   ]);
   facts.branches = [{ id: "work", name: "c".repeat(25) }];
   const map = compileBoardScene(facts).map;
-  expect(map.leaves.map(leaf => leaf.name)).toEqual(["a short name", "a".repeat(18) + "😀…", "b".repeat(20)]);
+  expect(map.features.map(leaf => leaf.name)).toEqual(["a short name", "a".repeat(18) + "😀…", "b".repeat(20)]);
   expect(map.branches[0].name).toBe("c".repeat(23) + "…");
 });
 
@@ -132,7 +332,7 @@ test("each leaf supplies name and status plus at most its highest-priority signa
       { featureId: "failure", sampleId: "sample", before: "passed_unfalsified", now: "failed" },
     ],
   };
-  const { leaves } = compileBoardScene(facts).map;
+  const { features: leaves } = compileBoardScene(facts).map;
   expect(leaves.map(leaf => leaf.signal?.code ?? null)).toEqual([
     "failed_since_seen", "active", "changed_since_seen", null,
   ]);
@@ -145,7 +345,7 @@ test("only unchanged passing leaves can be quiet, and only beside an urgent, act
     feature("stale", { status: "stale" }),
     feature("untested", { status: "untested" }),
   ];
-  const salience = (features: FeatureView[]) => compileBoardScene(view(features)).map.leaves.map(leaf => leaf.salience);
+  const salience = (features: FeatureView[]) => compileBoardScene(view(features)).map.features.map(leaf => leaf.salience);
   expect(salience(base)).toEqual(["normal", "normal", "normal"]);
   for (const [fields, expected] of [
     [{ status: "failed" }, "urgent"],

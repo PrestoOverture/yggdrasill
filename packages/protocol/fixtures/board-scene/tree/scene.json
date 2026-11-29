@@ -1,5 +1,5 @@
 {
-  "version": 2,
+  "version": 3,
   "hud": {
     "counts": {
       "failed": 1,
@@ -37,8 +37,28 @@
     "bounds": {
       "x": 0,
       "y": 0,
-      "w": 29,
-      "h": 10
+      "w": 30,
+      "h": 14.5
+    },
+    "trunkNode": {
+      "rect": {
+        "x": 0,
+        "y": 6.5,
+        "w": 2.6,
+        "h": 1.5
+      },
+      "status": {
+        "code": "failed",
+        "text": "失败"
+      },
+      "salience": "urgent",
+      "intents": [
+        {
+          "code": "zoom_to_map",
+          "enabled": true,
+          "disabledReason": null
+        }
+      ]
     },
     "branches": [
       {
@@ -50,12 +70,13 @@
           "text": "失败"
         },
         "rect": {
-          "x": 0,
-          "y": 0,
-          "w": 5,
-          "h": 4
+          "x": 4.6,
+          "y": 4.5,
+          "w": 4.8,
+          "h": 1.5
         },
         "salience": "urgent",
+        "sampleCount": 6,
         "intents": [
           {
             "code": "zoom_to_branch",
@@ -76,12 +97,13 @@
           "text": "通过 · 未证伪"
         },
         "rect": {
-          "x": 0,
-          "y": 4,
-          "w": 5,
-          "h": 2
+          "x": 4.6,
+          "y": 11,
+          "w": 4.8,
+          "h": 1.5
         },
         "salience": "quiet",
+        "sampleCount": 1,
         "intents": [
           {
             "code": "zoom_to_branch",
@@ -102,12 +124,13 @@
           "text": "没测"
         },
         "rect": {
-          "x": 0,
-          "y": 6,
-          "w": 5,
-          "h": 2
+          "x": 4.6,
+          "y": 13,
+          "w": 4.8,
+          "h": 1.5
         },
         "salience": "normal",
+        "sampleCount": 1,
         "intents": [
           {
             "code": "zoom_to_branch",
@@ -120,7 +143,7 @@
         ]
       }
     ],
-    "leaves": [
+    "features": [
       {
         "featureId": "search",
         "branchId": "records",
@@ -132,6 +155,33 @@
         },
         "signal": null,
         "salience": "normal",
+        "sampleCount": 1,
+        "samples": [
+          {
+            "sampleId": "sample",
+            "place": 0,
+            "status": {
+              "code": "stale",
+              "text": "已过期"
+            },
+            "salience": "normal",
+            "intents": [
+              {
+                "code": "zoom_to_sample",
+                "params": {
+                  "featureId": "search",
+                  "sampleId": "sample"
+                },
+                "enabled": true,
+                "disabledReason": null
+              }
+            ],
+            "point": {
+              "x": 17.75,
+              "y": 0.45
+            }
+          }
+        ],
         "intents": [
           {
             "code": "zoom_to_feature",
@@ -154,11 +204,23 @@
           }
         ],
         "rect": {
-          "x": 5,
+          "x": 11.4,
           "y": 0,
-          "w": 4,
-          "h": 2
-        }
+          "w": 5.6,
+          "h": 1.5
+        },
+        "twigs": [
+          {
+            "from": {
+              "x": 17.25,
+              "y": 0.75
+            },
+            "to": {
+              "x": 17.75,
+              "y": 0.75
+            }
+          }
+        ]
       },
       {
         "featureId": "lookup",
@@ -171,6 +233,33 @@
         },
         "signal": null,
         "salience": "normal",
+        "sampleCount": 1,
+        "samples": [
+          {
+            "sampleId": "sample",
+            "place": 0,
+            "status": {
+              "code": "untested",
+              "text": "没测"
+            },
+            "salience": "normal",
+            "intents": [
+              {
+                "code": "zoom_to_sample",
+                "params": {
+                  "featureId": "lookup",
+                  "sampleId": "sample"
+                },
+                "enabled": true,
+                "disabledReason": null
+              }
+            ],
+            "point": {
+              "x": 17.75,
+              "y": 1.95
+            }
+          }
+        ],
         "intents": [
           {
             "code": "zoom_to_feature",
@@ -193,11 +282,23 @@
           }
         ],
         "rect": {
-          "x": 9,
-          "y": 0,
-          "w": 4,
-          "h": 2
-        }
+          "x": 11.4,
+          "y": 1.5,
+          "w": 5.6,
+          "h": 1.5
+        },
+        "twigs": [
+          {
+            "from": {
+              "x": 17.25,
+              "y": 2.25
+            },
+            "to": {
+              "x": 17.75,
+              "y": 2.25
+            }
+          }
+        ]
       },
       {
         "featureId": "edit",
@@ -210,6 +311,33 @@
         },
         "signal": null,
         "salience": "quiet",
+        "sampleCount": 1,
+        "samples": [
+          {
+            "sampleId": "sample",
+            "place": 0,
+            "status": {
+              "code": "passed_unfalsified",
+              "text": "通过 · 未证伪"
+            },
+            "salience": "quiet",
+            "intents": [
+              {
+                "code": "zoom_to_sample",
+                "params": {
+                  "featureId": "edit",
+                  "sampleId": "sample"
+                },
+                "enabled": true,
+                "disabledReason": null
+              }
+            ],
+            "point": {
+              "x": 17.75,
+              "y": 4.95
+            }
+          }
+        ],
         "intents": [
           {
             "code": "zoom_to_feature",
@@ -232,11 +360,23 @@
           }
         ],
         "rect": {
-          "x": 17,
-          "y": 0,
-          "w": 4,
-          "h": 2
-        }
+          "x": 11.4,
+          "y": 4.5,
+          "w": 5.6,
+          "h": 1.5
+        },
+        "twigs": [
+          {
+            "from": {
+              "x": 17.25,
+              "y": 5.25
+            },
+            "to": {
+              "x": 17.75,
+              "y": 5.25
+            }
+          }
+        ]
       },
       {
         "featureId": "add",
@@ -249,6 +389,33 @@
         },
         "signal": null,
         "salience": "urgent",
+        "sampleCount": 1,
+        "samples": [
+          {
+            "sampleId": "sample",
+            "place": 0,
+            "status": {
+              "code": "failed",
+              "text": "失败"
+            },
+            "salience": "urgent",
+            "intents": [
+              {
+                "code": "zoom_to_sample",
+                "params": {
+                  "featureId": "add",
+                  "sampleId": "sample"
+                },
+                "enabled": true,
+                "disabledReason": null
+              }
+            ],
+            "point": {
+              "x": 17.75,
+              "y": 6.45
+            }
+          }
+        ],
         "intents": [
           {
             "code": "zoom_to_feature",
@@ -271,11 +438,23 @@
           }
         ],
         "rect": {
-          "x": 21,
-          "y": 0,
-          "w": 4,
-          "h": 2
-        }
+          "x": 11.4,
+          "y": 6,
+          "w": 5.6,
+          "h": 1.5
+        },
+        "twigs": [
+          {
+            "from": {
+              "x": 17.25,
+              "y": 6.75
+            },
+            "to": {
+              "x": 17.75,
+              "y": 6.75
+            }
+          }
+        ]
       },
       {
         "featureId": "archive",
@@ -288,6 +467,33 @@
         },
         "signal": null,
         "salience": "quiet",
+        "sampleCount": 1,
+        "samples": [
+          {
+            "sampleId": "sample",
+            "place": 0,
+            "status": {
+              "code": "passed_unfalsified",
+              "text": "通过 · 未证伪"
+            },
+            "salience": "quiet",
+            "intents": [
+              {
+                "code": "zoom_to_sample",
+                "params": {
+                  "featureId": "archive",
+                  "sampleId": "sample"
+                },
+                "enabled": true,
+                "disabledReason": null
+              }
+            ],
+            "point": {
+              "x": 17.75,
+              "y": 7.95
+            }
+          }
+        ],
         "intents": [
           {
             "code": "zoom_to_feature",
@@ -310,11 +516,23 @@
           }
         ],
         "rect": {
-          "x": 25,
-          "y": 0,
-          "w": 4,
-          "h": 2
-        }
+          "x": 11.4,
+          "y": 7.5,
+          "w": 5.6,
+          "h": 1.5
+        },
+        "twigs": [
+          {
+            "from": {
+              "x": 17.25,
+              "y": 8.25
+            },
+            "to": {
+              "x": 17.75,
+              "y": 8.25
+            }
+          }
+        ]
       },
       {
         "featureId": "restore",
@@ -327,6 +545,33 @@
         },
         "signal": null,
         "salience": "quiet",
+        "sampleCount": 1,
+        "samples": [
+          {
+            "sampleId": "sample",
+            "place": 0,
+            "status": {
+              "code": "passed_unfalsified",
+              "text": "通过 · 未证伪"
+            },
+            "salience": "quiet",
+            "intents": [
+              {
+                "code": "zoom_to_sample",
+                "params": {
+                  "featureId": "restore",
+                  "sampleId": "sample"
+                },
+                "enabled": true,
+                "disabledReason": null
+              }
+            ],
+            "point": {
+              "x": 17.75,
+              "y": 9.45
+            }
+          }
+        ],
         "intents": [
           {
             "code": "zoom_to_feature",
@@ -349,11 +594,23 @@
           }
         ],
         "rect": {
-          "x": 5,
-          "y": 2,
-          "w": 4,
-          "h": 2
-        }
+          "x": 11.4,
+          "y": 9,
+          "w": 5.6,
+          "h": 1.5
+        },
+        "twigs": [
+          {
+            "from": {
+              "x": 17.25,
+              "y": 9.75
+            },
+            "to": {
+              "x": 17.75,
+              "y": 9.75
+            }
+          }
+        ]
       },
       {
         "featureId": "report",
@@ -366,6 +623,33 @@
         },
         "signal": null,
         "salience": "quiet",
+        "sampleCount": 1,
+        "samples": [
+          {
+            "sampleId": "sample",
+            "place": 0,
+            "status": {
+              "code": "passed_unfalsified",
+              "text": "通过 · 未证伪"
+            },
+            "salience": "quiet",
+            "intents": [
+              {
+                "code": "zoom_to_sample",
+                "params": {
+                  "featureId": "report",
+                  "sampleId": "sample"
+                },
+                "enabled": true,
+                "disabledReason": null
+              }
+            ],
+            "point": {
+              "x": 17.75,
+              "y": 11.45
+            }
+          }
+        ],
         "intents": [
           {
             "code": "zoom_to_feature",
@@ -388,11 +672,23 @@
           }
         ],
         "rect": {
-          "x": 5,
-          "y": 4,
-          "w": 4,
-          "h": 2
-        }
+          "x": 11.4,
+          "y": 11,
+          "w": 5.6,
+          "h": 1.5
+        },
+        "twigs": [
+          {
+            "from": {
+              "x": 17.25,
+              "y": 11.75
+            },
+            "to": {
+              "x": 17.75,
+              "y": 11.75
+            }
+          }
+        ]
       },
       {
         "featureId": "import",
@@ -405,6 +701,33 @@
         },
         "signal": null,
         "salience": "normal",
+        "sampleCount": 1,
+        "samples": [
+          {
+            "sampleId": "sample",
+            "place": 0,
+            "status": {
+              "code": "untested",
+              "text": "没测"
+            },
+            "salience": "normal",
+            "intents": [
+              {
+                "code": "zoom_to_sample",
+                "params": {
+                  "featureId": "import",
+                  "sampleId": "sample"
+                },
+                "enabled": true,
+                "disabledReason": null
+              }
+            ],
+            "point": {
+              "x": 17.75,
+              "y": 13.45
+            }
+          }
+        ],
         "intents": [
           {
             "code": "zoom_to_feature",
@@ -427,11 +750,231 @@
           }
         ],
         "rect": {
-          "x": 5,
-          "y": 6,
-          "w": 4,
-          "h": 2
-        }
+          "x": 11.4,
+          "y": 13,
+          "w": 5.6,
+          "h": 1.5
+        },
+        "twigs": [
+          {
+            "from": {
+              "x": 17.25,
+              "y": 13.75
+            },
+            "to": {
+              "x": 17.75,
+              "y": 13.75
+            }
+          }
+        ]
+      }
+    ],
+    "edges": [
+      {
+        "kind": "trunk_branch",
+        "branchId": "records",
+        "from": {
+          "x": 2.6,
+          "y": 7.25
+        },
+        "to": {
+          "x": 4.6,
+          "y": 5.25
+        },
+        "weightClass": 1,
+        "status": {
+          "code": "failed",
+          "text": "失败"
+        },
+        "salience": "urgent"
+      },
+      {
+        "kind": "trunk_branch",
+        "branchId": "reports",
+        "from": {
+          "x": 2.6,
+          "y": 7.25
+        },
+        "to": {
+          "x": 4.6,
+          "y": 11.75
+        },
+        "weightClass": 1,
+        "status": {
+          "code": "passed_unfalsified",
+          "text": "通过 · 未证伪"
+        },
+        "salience": "quiet"
+      },
+      {
+        "kind": "trunk_branch",
+        "branchId": "_unsorted",
+        "from": {
+          "x": 2.6,
+          "y": 7.25
+        },
+        "to": {
+          "x": 4.6,
+          "y": 13.75
+        },
+        "weightClass": 1,
+        "status": {
+          "code": "untested",
+          "text": "没测"
+        },
+        "salience": "normal"
+      },
+      {
+        "kind": "branch_feature",
+        "branchId": "records",
+        "featureId": "search",
+        "from": {
+          "x": 9.4,
+          "y": 5.25
+        },
+        "to": {
+          "x": 11.4,
+          "y": 0.75
+        },
+        "weightClass": 1,
+        "status": {
+          "code": "stale",
+          "text": "已过期"
+        },
+        "salience": "normal"
+      },
+      {
+        "kind": "branch_feature",
+        "branchId": "records",
+        "featureId": "lookup",
+        "from": {
+          "x": 9.4,
+          "y": 5.25
+        },
+        "to": {
+          "x": 11.4,
+          "y": 2.25
+        },
+        "weightClass": 1,
+        "status": {
+          "code": "untested",
+          "text": "没测"
+        },
+        "salience": "normal"
+      },
+      {
+        "kind": "branch_feature",
+        "branchId": "records",
+        "featureId": "edit",
+        "from": {
+          "x": 9.4,
+          "y": 5.25
+        },
+        "to": {
+          "x": 11.4,
+          "y": 5.25
+        },
+        "weightClass": 1,
+        "status": {
+          "code": "passed_unfalsified",
+          "text": "通过 · 未证伪"
+        },
+        "salience": "quiet"
+      },
+      {
+        "kind": "branch_feature",
+        "branchId": "records",
+        "featureId": "add",
+        "from": {
+          "x": 9.4,
+          "y": 5.25
+        },
+        "to": {
+          "x": 11.4,
+          "y": 6.75
+        },
+        "weightClass": 1,
+        "status": {
+          "code": "failed",
+          "text": "失败"
+        },
+        "salience": "urgent"
+      },
+      {
+        "kind": "branch_feature",
+        "branchId": "records",
+        "featureId": "archive",
+        "from": {
+          "x": 9.4,
+          "y": 5.25
+        },
+        "to": {
+          "x": 11.4,
+          "y": 8.25
+        },
+        "weightClass": 1,
+        "status": {
+          "code": "passed_unfalsified",
+          "text": "通过 · 未证伪"
+        },
+        "salience": "quiet"
+      },
+      {
+        "kind": "branch_feature",
+        "branchId": "records",
+        "featureId": "restore",
+        "from": {
+          "x": 9.4,
+          "y": 5.25
+        },
+        "to": {
+          "x": 11.4,
+          "y": 9.75
+        },
+        "weightClass": 1,
+        "status": {
+          "code": "passed_unfalsified",
+          "text": "通过 · 未证伪"
+        },
+        "salience": "quiet"
+      },
+      {
+        "kind": "branch_feature",
+        "branchId": "reports",
+        "featureId": "report",
+        "from": {
+          "x": 9.4,
+          "y": 11.75
+        },
+        "to": {
+          "x": 11.4,
+          "y": 11.75
+        },
+        "weightClass": 1,
+        "status": {
+          "code": "passed_unfalsified",
+          "text": "通过 · 未证伪"
+        },
+        "salience": "quiet"
+      },
+      {
+        "kind": "branch_feature",
+        "branchId": "_unsorted",
+        "featureId": "import",
+        "from": {
+          "x": 9.4,
+          "y": 13.75
+        },
+        "to": {
+          "x": 11.4,
+          "y": 13.75
+        },
+        "weightClass": 1,
+        "status": {
+          "code": "untested",
+          "text": "没测"
+        },
+        "salience": "normal"
       }
     ],
     "freePlaces": [
@@ -439,40 +982,40 @@
         "branchId": "records",
         "place": 2,
         "rect": {
-          "x": 13,
-          "y": 0,
-          "w": 4,
-          "h": 2
+          "x": 11.4,
+          "y": 3,
+          "w": 5.6,
+          "h": 1.5
         }
       },
       {
         "branchId": "records",
         "place": 7,
         "rect": {
-          "x": 9,
-          "y": 2,
-          "w": 4,
-          "h": 2
+          "x": 11.4,
+          "y": 10.5,
+          "w": 5.6,
+          "h": 1.5
         }
       },
       {
         "branchId": "reports",
         "place": 1,
         "rect": {
-          "x": 9,
-          "y": 4,
-          "w": 4,
-          "h": 2
+          "x": 11.4,
+          "y": 12.5,
+          "w": 5.6,
+          "h": 1.5
         }
       },
       {
         "branchId": "_unsorted",
         "place": 1,
         "rect": {
-          "x": 9,
-          "y": 6,
-          "w": 4,
-          "h": 2
+          "x": 11.4,
+          "y": 14.5,
+          "w": 5.6,
+          "h": 1.5
         }
       }
     ],

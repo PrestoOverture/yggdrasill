@@ -4,32 +4,49 @@ import { resolve } from "node:path";
 import {
   boardSampleSceneSchema,
   boardSceneSchema,
+  compileBoardScene,
+  SAMPLE_PITCH,
+  SAMPLE_Y_OFFSET,
   type BoardIntent,
   type BoardSampleScene,
   type BoardScene,
+  type BoardView,
   type Profile,
 } from "@ygg/protocol";
+import { createApiClient } from "../api/client.js";
 import {
   BOARD_CONFLICT_NOTICE,
+  BOARD_EDGE_WEIGHT_WIDTH_PX,
   BOARD_HEADER_HEIGHT_PX,
-  BOARD_LEAF_GUTTER_X_PX,
-  BOARD_MAP_CHROME_X_PX,
+  BOARD_MAP_PADDING_X_PX,
+  BOARD_MAX_PX_PER_GU,
+  BOARD_MIN_PX_PER_GU,
   BOARD_RAIL_WIDTH_PX,
   BOARD_REFETCH_DEBOUNCE_MS,
+  BOARD_SAMPLE_TOOLTIP_MAX_WIDTH_PX,
+  BOARD_TOPBAR_HEIGHT_PX,
+  BOARD_TREE_STATUS_MARK_BOX_PX,
+  BOARD_TRUNK_LINE_HEIGHT_PX,
   buildAskAgentPromptFromScene,
   buildBoardHeaderViewModel,
   buildBranchNodeViewModels,
   buildBranchRailViewModel,
-  buildCardViewModels,
+  buildEdgeViewModels,
+  buildFeatureNodeViewModels,
   buildHudViewModel,
   buildL0RailViewModel,
   buildL1RailViewModel,
   buildL2RailViewModel,
   buildMoveSlotOptions,
-  buildTrunkViewModel,
+  buildTrunkNodeViewModel,
+  buildTrunkSentence,
   collectAllSceneIntents,
   collectRenderedControlIntents,
   computeBoardAreas,
+  computeHighlightedPath,
+  computeSampleRowBandPx,
+  computeSampleTooltipPosition,
+  computeTreeTabIndices,
   createDebouncedBoardRefetcher,
   decideBoardRefetch,
   deriveDraftEligibleProfiles,
@@ -39,27 +56,41 @@ import {
   formatDurationMs,
   formatSceneLastRunText,
   formatShortSha,
+  getEdgeStrokeWidthPx,
   getLayerVisual,
+  getSampleDotVisual,
+  getSelectedTreeNode,
   getStatusVisual,
+  getTreeNodeActivationIntent,
+  getTreeNodeLabelXOffsetPx,
   initialBoardNav,
   layoutBoardScene,
   mergeBoardViewportMeasurement,
+  moveDialogFocus,
+  moveTreeFocus,
   parseBoardTestRunResponse,
   parseBoardWsMessage,
   readBoardViewportMeasurement,
+  reconcileTreeFocus,
   reduceBoardNav,
   resolveAskAgentSessionId,
   resolveBoardLayoutInput,
-  resolveCardSalience,
+  resolveSalience,
+  resolveSampleMetadata,
+  resolveTooltipSampleTarget,
+  sampleNodeKey,
   shouldRefetchBoardOnWsMessage,
   stepOutBoardNav,
+  treeNodeKey,
   type BoardIntentApi,
   type BoardIntentContext,
   type BoardLens,
   type BoardLevel,
   type BoardNavState,
+  type SampleDotShape,
   type SceneStatusCode,
   type StatusVisual,
+  type TreeNodeId,
 } from "./board.js";
 import type { AgentCatalogEntry } from "./catalog.js";
 
@@ -70,6 +101,7 @@ const FIXTURE_NAMES = [
   "busy",
   "twelve",
   "tree",
+  "dense",
 ] as const;
 
 function loadGoldenScene(name: (typeof FIXTURE_NAMES)[number]): BoardScene {
@@ -86,6 +118,16 @@ function loadGoldenScene(name: (typeof FIXTURE_NAMES)[number]): BoardScene {
 const GOLDEN_SCENES = new Map(
   FIXTURE_NAMES.map(name => [name, loadGoldenScene(name)] as const),
 );
+
+function loadGoldenView(name: (typeof FIXTURE_NAMES)[number]): BoardView {
+  const fixturePath = resolve(
+    import.meta.dir,
+    "../../../../packages/protocol/fixtures/board-scene",
+    name,
+    "view.json",
+  );
+  return JSON.parse(readFileSync(fixturePath, "utf8")) as BoardView;
+}
 
 function parseCssRules(cssText: string): Map<string, Map<string, string>> {
   const withoutComments = cssText.replace(/\/\*[\s\S]*?\*\//gu, "");
@@ -200,7 +242,6 @@ function computeRenderedHeaderHeightPx(
     return paddingY + navHeight + gapPx + hudHeight + borderPx;
   }
 
-  // Legacy wrapping header model: L2 adds an unwrapped middle breadcrumb segment that pushes counts onto a 3rd row.
   const innerWidthPx = viewportWidthPx - 24;
   const countsWidthPx = 640;
   const rightSectionWidthPx = 590;
@@ -265,134 +306,253 @@ function makeSampleScene(overrides: Partial<BoardSampleScene> = {}): BoardSample
   });
 }
 
-describe("BoardScene layout conformance (§3 & §8)", () => {
-  test("layoutBoardScene keeps branch and leaf rects, scale, and non-overlapping map/rail areas identical across L0, branch, L1, L2 and both lenses", () => {
+describe("Scene v3 samples, dense wrapping, and tree gaps (SC1)", () => {
+  test("every golden map.features[].samples[] entry renders once at point * scale with distinct crisp dot glyphs", () => {
+    const expectedShapes: Record<SceneStatusCode, SampleDotShape> = {
+      failed: "cross",
+      stale: "triangle",
+      passed_unfalsified: "hollow-ring-tick",
+      untested: "small-hollow-ring",
+      passed_verified: "solid-ring-tick",
+    };
+
+    expect(getSampleDotVisual("failed").sizePx).toBeGreaterThan(getSampleDotVisual("stale").sizePx);
+    expect(getSampleDotVisual("untested").sizePx).toBeLessThan(
+      getSampleDotVisual("passed_unfalsified").sizePx,
+    );
+    expect(getSampleDotVisual("passed_unfalsified").filled).toBe(false);
+
+    for (const [name, scene] of GOLDEN_SCENES) {
+      const layout = layoutBoardScene(scene, 1280, "L0", "all");
+      const featureVms = buildFeatureNodeViewModels(scene, "all");
+
+      expect(layout.features).toHaveLength(scene.map.features.length);
+      expect(featureVms).toHaveLength(scene.map.features.length);
+
+      for (let fIdx = 0; fIdx < scene.map.features.length; fIdx += 1) {
+        const rawFeature = scene.map.features[fIdx]!;
+        const posFeature = layout.features[fIdx]!;
+        const vmFeature = featureVms[fIdx]!;
+
+        expect(posFeature.samples).toHaveLength(rawFeature.samples.length);
+        expect(vmFeature.samples).toHaveLength(rawFeature.samples.length);
+
+        const seenIds = new Set<string>();
+        for (let sIdx = 0; sIdx < rawFeature.samples.length; sIdx += 1) {
+          const rawSample = rawFeature.samples[sIdx]!;
+          const posSample = posFeature.samples[sIdx]!;
+          const vmSample = vmFeature.samples[sIdx]!;
+
+          expect(seenIds.has(rawSample.sampleId)).toBe(false);
+          seenIds.add(rawSample.sampleId);
+
+          expect(posSample.sampleId).toBe(rawSample.sampleId);
+          expect(posSample.guPoint).toEqual(rawSample.point);
+          expect(posSample.pxPoint.x).toBeCloseTo(
+            layout.origin.x + (rawSample.point.x - scene.map.bounds.x) * layout.pxPerGu,
+            8,
+          );
+          expect(posSample.pxPoint.y).toBeCloseTo(
+            layout.origin.y + (rawSample.point.y - scene.map.bounds.y) * layout.pxPerGu,
+            8,
+          );
+          expect(Math.abs(posSample.alignedPoint.x - posSample.pxPoint.x)).toBeLessThanOrEqual(0.5);
+          expect(Math.abs(posSample.alignedPoint.y - posSample.pxPoint.y)).toBeLessThanOrEqual(0.5);
+
+          expect(vmSample.dotVisual.shape, `${name}:${rawFeature.featureId}:${rawSample.sampleId}`).toBe(
+            expectedShapes[rawSample.status.code],
+          );
+          expect(vmSample.dotVisual.filled).toBe(false);
+        }
+      }
+    }
+  });
+
+  test("dense golden renders all 50 samples and highlights the late failed sample check-49 as urgent cross", () => {
+    const dense = GOLDEN_SCENES.get("dense")!;
+    const layout = layoutBoardScene(dense, 1280, "L0", "all");
+    const vmsAll = buildFeatureNodeViewModels(dense, "all");
+    const vmsAttention = buildFeatureNodeViewModels(dense, "attention");
+
+    const posChecks = layout.features.find(f => f.featureId === "checks")!;
+    const vmChecksAll = vmsAll.find(f => f.featureId === "checks")!;
+    const vmChecksAtt = vmsAttention.find(f => f.featureId === "checks")!;
+
+    expect(posChecks.samples).toHaveLength(50);
+    expect(vmChecksAll.samples).toHaveLength(50);
+
+    const posLate = posChecks.samples.find(s => s.sampleId === "check-49")!;
+    const vmLateAll = vmChecksAll.samples.find(s => s.sampleId === "check-49")!;
+    const vmLateAtt = vmChecksAtt.samples.find(s => s.sampleId === "check-49")!;
+
+    expect(posLate.place).toBe(49);
+    expect(posLate.guPoint).toEqual({ x: 17.75, y: 2.55 });
+    expect(posLate.pxPoint.x).toBeCloseTo(layout.origin.x + 17.75 * layout.pxPerGu, 8);
+    expect(posLate.pxPoint.y).toBeCloseTo(layout.origin.y + 2.55 * layout.pxPerGu, 8);
+    expect(vmLateAll.dotVisual).toMatchObject({ shape: "cross", tone: "danger", filled: false });
+    expect(vmLateAll.effectiveSalience).toBe("urgent");
+    expect(vmLateAtt.effectiveSalience).toBe("urgent");
+
+    // Earlier passing samples become quiet beside urgent check-49
+    expect(vmChecksAll.samples[0]!.effectiveSalience).toBe("quiet");
+    expect(vmChecksAtt.samples[0]!.effectiveSalience).toBe("quiet");
+  });
+
+  test("tree golden leaves gap row empty space with no feature or samples", () => {
+    const tree = GOLDEN_SCENES.get("tree")!;
+    const layout = layoutBoardScene(tree, 1280, "L0", "all");
+
+    const recordsFeatures = layout.features.filter(f => f.branchId === "records");
+    expect(recordsFeatures.map(f => f.place)).toEqual([0, 1, 3, 4, 5, 6]);
+
+    // Gap at place 2 occupies gu y = [3, 4.5) in records
+    const gapPlace = layout.freePlaces.find(
+      fp => fp.slot.branchId === "records" && fp.slot.place === 2,
+    );
+    expect(gapPlace?.guRect).toEqual({ x: 11.4, y: 3, w: 5.6, h: 1.5 });
+
+    for (const feature of layout.features) {
+      expect(feature.guRect.y).not.toBe(3);
+      for (const sample of feature.samples) {
+        expect(sample.guPoint.y < 3 || sample.guPoint.y >= 4.5).toBe(true);
+      }
+    }
+  });
+});
+
+describe("BoardScene v3 layout conformance (§3, §4.2, §5, §8)", () => {
+  test("trunk, branch, and feature rects plus sample points are identical across L0, branch, L1, L2 and both lenses with no horizontal scroll at widths >= 1100px", () => {
     const levels: readonly BoardLevel[] = ["L0", "branch", "L1", "L2"];
     const lenses: readonly BoardLens[] = ["all", "attention"];
-    const widths = [1280, 1440];
+    const widths = [1100, 1150, 1280, 1440, 1600, 1920];
 
     for (const [name, scene] of GOLDEN_SCENES) {
       for (const width of widths) {
-        const baseline = layoutBoardScene(scene, width, "L0", "all");
+        for (const gutter of [0, 15]) {
+          const baseline = layoutBoardScene(scene, width, "L0", "all", {
+            scrollbarGutterPx: gutter,
+          });
 
-        expect(baseline.areas.railVisible).toBe(true);
-        expect(baseline.areas.railOverlaysMap).toBe(false);
-        expect(baseline.areas.railArea.width).toBe(BOARD_RAIL_WIDTH_PX);
-        expect(baseline.areas.mapArea.x + baseline.areas.mapArea.width).toBeLessThanOrEqual(
-          baseline.areas.railArea.x,
-        );
-        expect(baseline.branches).toHaveLength(scene.map.branches.length);
-        expect(baseline.leaves).toHaveLength(scene.map.leaves.length);
-        expect(baseline.trunkBar).not.toBeNull();
-        expect(baseline.dividers).toHaveLength(Math.max(0, scene.map.branches.length - 1));
-
-        for (const branch of baseline.branches) {
-          expect(branch.pxRect.left + branch.pxRect.width).toBeLessThanOrEqual(
+          expect(baseline.areas.railVisible).toBe(true);
+          expect(baseline.areas.railOverlaysMap).toBe(false);
+          expect(baseline.areas.railArea.width).toBe(BOARD_RAIL_WIDTH_PX);
+          expect(baseline.areas.mapArea.x + baseline.areas.mapArea.width).toBeLessThanOrEqual(
             baseline.areas.railArea.x,
           );
-          expect(branch.pxRect.width).toBeGreaterThan(0);
-          expect(branch.pxRect.height).toBeGreaterThan(0);
-          expect(branch.connector.width).toBeGreaterThan(0);
-          expect(branch.connector.rowCenterOffsets.length).toBeGreaterThanOrEqual(1);
-        }
-
-        for (const card of baseline.cards) {
-          expect(card.pxRect.left + card.pxRect.width).toBeLessThanOrEqual(
-            baseline.areas.railArea.x,
+          expect(baseline.pxPerGu, `${name} ${width}px g=${gutter}`).toBeGreaterThanOrEqual(
+            BOARD_MIN_PX_PER_GU,
           );
-          expect(card.pxRect.width).toBeGreaterThan(0);
-          expect(card.pxRect.height).toBeGreaterThan(0);
-        }
+          expect(baseline.pxPerGu, `${name} ${width}px g=${gutter}`).toBeLessThanOrEqual(
+            BOARD_MAX_PX_PER_GU,
+          );
+          expect(baseline.canvas.widthPx, `${name} ${width}px g=${gutter} canvas fits`).toBeLessThanOrEqual(
+            baseline.areas.mapArea.clientWidth,
+          );
 
-        for (const level of levels) {
-          for (const lens of lenses) {
-            const current = layoutBoardScene(scene, width, level, lens);
-            expect(current.areas, `${name} ${width}px ${level} ${lens}`).toEqual(baseline.areas);
-            expect(current.pxPerGu, `${name} ${width}px ${level} ${lens}`).toBe(baseline.pxPerGu);
-            expect(current.canvas, `${name} ${width}px ${level} ${lens}`).toEqual(baseline.canvas);
-            expect(current.trunkBar, `${name} ${width}px ${level} ${lens}`).toEqual(
-              baseline.trunkBar,
+          expect(baseline.trunkNode.guRect).toEqual(scene.map.trunkNode.rect);
+          expect(baseline.trunkNode.pxRect.left + baseline.trunkNode.pxRect.width).toBeLessThanOrEqual(
+            baseline.areas.mapArea.clientWidth,
+          );
+          expect(baseline.branches).toHaveLength(scene.map.branches.length);
+          expect(baseline.features).toHaveLength(scene.map.features.length);
+          expect(baseline.edges).toHaveLength(scene.map.edges.length);
+
+          for (const branch of baseline.branches) {
+            expect(branch.pxRect.left + branch.pxRect.width).toBeLessThanOrEqual(
+              baseline.areas.mapArea.clientWidth,
             );
-            expect(current.dividers, `${name} ${width}px ${level} ${lens}`).toEqual(
-              baseline.dividers,
+          }
+
+          for (const feature of baseline.features) {
+            expect(feature.pxRect.left + feature.pxRect.width).toBeLessThanOrEqual(
+              baseline.areas.mapArea.clientWidth,
             );
-            expect(current.branches, `${name} ${width}px ${level} ${lens}`).toEqual(
-              baseline.branches,
-            );
-            expect(current.cards, `${name} ${width}px ${level} ${lens}`).toEqual(baseline.cards);
-            expect(current.leaves, `${name} ${width}px ${level} ${lens}`).toEqual(baseline.leaves);
-            expect(current.freeSlots, `${name} ${width}px ${level} ${lens}`).toEqual(
-              baseline.freeSlots,
-            );
+            for (const sample of feature.samples) {
+              expect(sample.pxPoint.x).toBeLessThanOrEqual(baseline.canvas.widthPx);
+            }
+          }
+
+          for (const level of levels) {
+            for (const lens of lenses) {
+              const current = layoutBoardScene(scene, width, level, lens, {
+                scrollbarGutterPx: gutter,
+              });
+              expect(current, `${name} ${width}px g=${gutter} ${level} ${lens}`).toEqual(baseline);
+            }
           }
         }
       }
     }
-
-    // At 1280x800 with the rail open, trunk + all 4 branches of `twelve` fit without vertical scrolling
-    const twelve = GOLDEN_SCENES.get("twelve")!;
-    const twelve1280 = layoutBoardScene(twelve, 1280, "L0", "all", { scrollbarGutterPx: 15 });
-    const bodyAvailableHeightAt800 = 800 - 44 - BOARD_HEADER_HEIGHT_PX;
-    const estimatedTrunkLineHeight = 40;
-    expect(twelve1280.canvas.heightPx + estimatedTrunkLineHeight).toBeLessThanOrEqual(
-      bodyAvailableHeightAt800,
-    );
   });
 
-  test("rail never overlays or shrinks the map area at the branch level", () => {
+  test("rail never overlays or shrinks the map area at branch level and layout measures before first paint", () => {
     const stylesText = readFileSync(resolve(import.meta.dir, "../styles.css"), "utf8");
     const boardViewText = readFileSync(resolve(import.meta.dir, "../views/BoardView.tsx"), "utf8");
     const cssRules = parseCssRules(stylesText);
 
-    // 1. Pure layout engine keeps map and rail areas identical and side-by-side at branch vs L0
     for (const [name, scene] of GOLDEN_SCENES) {
-      for (const width of [1280, 1440]) {
+      for (const width of [1100, 1280, 1440]) {
         const atL0 = computeBoardAreas(width, "L0");
         const atBranch = computeBoardAreas(width, "branch");
         expect(atBranch, `${name} ${width}px areas`).toEqual(atL0);
-        expect(atBranch.railVisible).toBe(true);
-        expect(atBranch.railOverlaysMap).toBe(false);
         expect(atBranch.railArea.width).toBe(BOARD_RAIL_WIDTH_PX);
-        expect(atBranch.mapArea.x + atBranch.mapArea.width).toBeLessThanOrEqual(
-          atBranch.railArea.x,
-        );
-
-        const layoutL0 = layoutBoardScene(scene, width, "L0", "all");
-        const layoutBranch = layoutBoardScene(scene, width, "branch", "all");
-        expect(layoutBranch, `${name} ${width}px layout`).toEqual(layoutL0);
       }
     }
 
-    // 2. CSS keeps .board-body side-by-side flex, .board-rail-pane static/constant width, and never targets branch zoom to shrink/overlay
     const bodyRule = cssRules.get(".board-body");
     expect(bodyRule?.get("display")).toBe("flex");
     expect(bodyRule?.get("flex-direction")).toBe("row");
 
     const railRule = cssRules.get(".board-rail-pane");
-    expect(railRule?.get("width")).toBe("min(380px, 50%)");
+    expect(railRule?.get("width")).toBe(`min(${BOARD_RAIL_WIDTH_PX}px, 50%)`);
     expect(railRule?.get("flex-shrink")).toBe("0");
     expect(railRule?.get("position")).not.toBe("absolute");
     expect(railRule?.get("position")).not.toBe("fixed");
+
+    expect(cssRules.get(".board-map-pane")?.get("overflow-x")).toBe("hidden");
+    expect(cssRules.get(".board-map-pane")?.get("scrollbar-gutter")).toBe("stable");
 
     for (const selector of cssRules.keys()) {
       expect(selector).not.toContain('data-zoom-level="branch"');
       expect(selector).not.toContain("data-zoom-level='branch'");
     }
 
-    // 3. BoardView mounts the rail unconditionally inside .board-body and computes layout solely from [scene, viewport]
     expect(boardViewText).toContain('<aside\n          className="board-rail-pane"');
+    expect(boardViewText).toContain("useLayoutEffect");
+    expect(boardViewText).toContain("readBoardViewportMeasurement");
+    expect(boardViewText).toContain("resolveBoardLayoutInput");
+    expect(boardViewText).toContain("ResizeObserver");
+    expect(boardViewText).toContain("mapClientWidthPx");
+    expect(boardViewText).not.toContain("useState(1280)");
+
     const layoutMemoMatch = boardViewText.match(
       /const layout = useMemo\([\s\S]*?\n  \}, \[([^\]]*)\]\);/u,
     );
     expect(layoutMemoMatch?.[1]?.trim()).toBe("scene, viewport");
+
+    expect(resolveBoardLayoutInput(null)).toBeNull();
+    expect(resolveBoardLayoutInput({ containerWidthPx: 0, mapClientWidthPx: 940 })).toBeNull();
+    expect(resolveBoardLayoutInput({ containerWidthPx: 1280, mapClientWidthPx: 0 })).toBeNull();
+    expect(
+      readBoardViewportMeasurement({ clientWidth: 1280.9 }, { clientWidth: 925.4 }),
+    ).toEqual({
+      containerWidthPx: 1280,
+      mapClientWidthPx: 925,
+    });
+
+    const initial = { containerWidthPx: 1280, mapClientWidthPx: 925 };
+    expect(mergeBoardViewportMeasurement(initial, null)).toBe(initial);
+    expect(
+      mergeBoardViewportMeasurement(initial, { containerWidthPx: 1280, mapClientWidthPx: 925 }),
+    ).toBe(initial);
   });
 
-  test("board header keeps map area top offset identical across L0, branch, L1, and L2 with long titles from the twelve golden scene", () => {
+  test("board header keeps height constant across L0, branch, L1, L2 with long titles", () => {
     const longFeatureTitle = "Trust each sample's pass, fail, stale or untested status";
     const longSampleText =
       "A request with no token or from another site's Origin gets 401/403 and never touches any project.";
     const longTwelve = structuredClone(GOLDEN_SCENES.get("twelve")!);
-    longTwelve.map.leaves[0]!.name = longFeatureTitle;
+    longTwelve.map.features[0]!.name = longFeatureTitle;
     longTwelve.rail.features[0]!.title = longFeatureTitle;
     longTwelve.rail.features[0]!.samples.items[0]!.text = longSampleText;
 
@@ -408,34 +568,1357 @@ describe("BoardScene layout conformance (§3 & §8)", () => {
       longFeatureTitle,
       longSampleText,
     );
-    const topBranch = computeRenderedHeaderHeightPx(
-      cssRules,
-      boardViewText,
-      1280,
-      "branch",
-      longFeatureTitle,
-      longSampleText,
+    for (const level of ["branch", "L1", "L2"] as const) {
+      expect(
+        computeRenderedHeaderHeightPx(
+          cssRules,
+          boardViewText,
+          1280,
+          level,
+          longFeatureTitle,
+          longSampleText,
+        ),
+      ).toBe(topL0);
+    }
+
+    const sampleScene = makeSampleScene({
+      featureId: "feature-1",
+      id: "sample-1",
+      text: longSampleText,
+      intents: [
+        { code: "zoom_to_feature", params: { featureId: "feature-1" }, enabled: true, disabledReason: null },
+        { code: "zoom_out", enabled: true, disabledReason: null },
+        {
+          code: "ask_agent",
+          params: { anchor: { featureId: "feature-1", sampleId: "sample-1" } },
+          enabled: true,
+          disabledReason: null,
+        },
+      ],
+    });
+
+    const base = buildBoardHeaderViewModel(longTwelve, { level: "L0" }, "all");
+    const branchHeader = buildBoardHeaderViewModel(
+      longTwelve,
+      { level: "branch", branchId: "settings" },
+      "all",
     );
-    const topL1 = computeRenderedHeaderHeightPx(
-      cssRules,
-      boardViewText,
-      1280,
-      "L1",
-      longFeatureTitle,
-      longSampleText,
-    );
-    const topL2 = computeRenderedHeaderHeightPx(
-      cssRules,
-      boardViewText,
-      1280,
-      "L2",
-      longFeatureTitle,
-      longSampleText,
+    const l1 = buildBoardHeaderViewModel(longTwelve, { level: "L1", featureId: "feature-1" }, "all");
+    const l2 = buildBoardHeaderViewModel(
+      longTwelve,
+      { level: "L2", featureId: "feature-1", sampleId: "sample-1" },
+      "all",
+      sampleScene,
     );
 
-    expect(topBranch).toBe(topL0);
-    expect(topL1).toBe(topL0);
-    expect(topL2).toBe(topL0);
+    for (const vm of [base, branchHeader, l1, l2]) {
+      expect(vm.breadcrumbLineCount).toBe(1);
+      expect(vm.rowCount).toBe(2);
+      expect(vm.heightPx).toBe(BOARD_HEADER_HEIGHT_PX);
+      expect(vm.hud).toEqual(base.hud);
+    }
+    expect(l2.breadcrumbs.map(c => c.kind)).toEqual(["root", "branch", "feature", "sample"]);
+  });
+
+  test("feature and branch nodes are lightweight text (not cards), feature nodes stay <= 2 lines, and trunk node shows project name while trunk sentence omits it", () => {
+    const stylesText = readFileSync(resolve(import.meta.dir, "../styles.css"), "utf8");
+    const cssRules = parseCssRules(stylesText);
+
+    // Feature and branch nodes have no heavy card boxes
+    expect(cssRules.get(".board-tree-branch")?.get("border")).toBe("0");
+    expect(cssRules.get(".board-tree-branch")?.get("background")).toBe("transparent");
+    expect(cssRules.get(".board-tree-feature")?.get("border")).toBe("0");
+    expect(cssRules.get(".board-tree-feature")?.get("background")).toBe("transparent");
+    expect(cssRules.get(".board-tree-trunk")?.get("border")).toBe("0");
+    expect(cssRules.get(".board-tree-trunk")?.get("background")).toBe("transparent");
+    expect(cssRules.get(".board-tree-feature-name")?.get("-webkit-line-clamp")).toBe("2");
+    expect(cssRules.get(".board-tree-feature.has-signal .board-tree-feature-name")?.get("-webkit-line-clamp")).toBe("1");
+
+    // Trunk node shows project name; trunk sentence has no project name prefix
+    for (const name of ["calm", "failed", "busy", "twelve", "tree", "dense"] as const) {
+      const scene = GOLDEN_SCENES.get(name)!;
+      const trunkSentence = buildTrunkSentence(scene);
+      expect(trunkSentence).toBe(scene.map.trunk);
+      expect(trunkSentence).not.toContain("Yggdrasill");
+
+      const trunkNode = buildTrunkNodeViewModel(scene, "all", "Yggdrasill");
+      expect(trunkNode.label).toBe("Yggdrasill");
+      expect(trunkNode.selectIntent?.code).toBe("zoom_to_map");
+    }
+    expect(buildTrunkSentence(GOLDEN_SCENES.get("stale-reasons")!)).toBeNull();
+
+    for (const [name, scene] of GOLDEN_SCENES) {
+      const features = buildFeatureNodeViewModels(scene, "all");
+      expect(features).toHaveLength(scene.map.features.length);
+
+      for (let i = 0; i < scene.map.features.length; i += 1) {
+        const raw = scene.map.features[i]!;
+        const vm = features[i]!;
+        expect(vm.visibleLines.length, `${name}:${raw.featureId}`).toBeLessThanOrEqual(2);
+        expect(vm.visibleLines).toHaveLength(raw.signal ? 2 : 1);
+        expect(vm.visibleLines[0]).toMatchObject({
+          line: 1,
+          kind: "title_status",
+          title: raw.name,
+          status: { token: raw.status, display: "symbol_only", visibleText: null },
+        });
+        if (raw.signal) {
+          expect(vm.visibleLines[1]).toEqual({ line: 2, kind: "signal", signal: raw.signal });
+        }
+
+        const detail = scene.rail.features.find(f => f.featureId === raw.featureId);
+        if (detail?.summary?.trim()) {
+          expect(JSON.stringify(vm.visibleLines)).not.toContain(detail.summary.trim());
+        }
+      }
+    }
+  });
+
+  test("lenses change salience only, inference never emits a layer label, stale samples always show reasons, and every control emits a scene intent", () => {
+    const busy = GOLDEN_SCENES.get("busy")!;
+    const allFeatures = buildFeatureNodeViewModels(busy, "all");
+    const attFeatures = buildFeatureNodeViewModels(busy, "attention");
+    expect(allFeatures.find(f => f.featureId === "archive")?.effectiveSalience).toBe("normal");
+    expect(attFeatures.find(f => f.featureId === "archive")?.effectiveSalience).toBe("quiet");
+    expect(attFeatures.find(f => f.featureId === "cache")?.effectiveSalience).toBe("active");
+    expect(attFeatures.find(f => f.featureId === "filter")?.effectiveSalience).toBe("changed");
+    expect(resolveSalience("urgent", "attention")).toBe("urgent");
+
+    for (const [name, scene] of GOLDEN_SCENES) {
+      // No layer label for inference; every stale sample shows a reason in L1 & tooltip
+      for (const feature of scene.rail.features) {
+        const l1 = buildL1RailViewModel(scene, feature.featureId)!;
+        for (const item of [...l1.behaviours.items, ...l1.samples.items]) {
+          if (item.layer.code === "inference" || item.layer.code === "intent") {
+            expect(item.layer.visibleLabel, `${name}:${feature.featureId}:${item.id}`).toBeNull();
+          } else {
+            expect(item.layer.visibleLabel, `${name}:${feature.featureId}:${item.id}`).not.toBeNull();
+          }
+        }
+        for (const sample of l1.samples.items) {
+          if (sample.status.token.code === "stale") {
+            expect(sample.reasons.length, `${name}:${feature.featureId}:${sample.id}`).toBeGreaterThan(0);
+            expect(sample.reasons[0]!.text.trim().length).toBeGreaterThan(0);
+            const tooltipMeta = resolveSampleMetadata(scene, feature.featureId, sample.id)!;
+            expect(tooltipMeta.primaryReason?.trim().length).toBeGreaterThan(0);
+          }
+        }
+      }
+
+      // Every rendered interactive control emits an intent listed verbatim in the scene
+      const sceneIntents = collectAllSceneIntents(scene);
+      for (const lens of ["all", "attention"] as const) {
+        for (const intent of collectRenderedControlIntents(scene, { level: "L0" }, lens)) {
+          expect(sceneIntents, `${name} L0 ${intent.code}`).toContainEqual(intent);
+        }
+        for (const branch of scene.rail.branches) {
+          for (const intent of collectRenderedControlIntents(
+            scene,
+            { level: "branch", branchId: branch.branchId },
+            lens,
+          )) {
+            expect(sceneIntents, `${name} branch ${branch.branchId} ${intent.code}`).toContainEqual(intent);
+          }
+        }
+        for (const feature of scene.rail.features) {
+          for (const intent of collectRenderedControlIntents(
+            scene,
+            { level: "L1", featureId: feature.featureId },
+            lens,
+          )) {
+            expect(sceneIntents, `${name} L1 ${feature.featureId} ${intent.code}`).toContainEqual(intent);
+          }
+          for (const sample of feature.samples.items) {
+            const sampleScene = makeSampleScene({
+              featureId: feature.featureId,
+              id: sample.id,
+              intents: [
+                {
+                  code: "zoom_to_feature",
+                  params: { featureId: feature.featureId },
+                  enabled: true,
+                  disabledReason: null,
+                },
+                { code: "zoom_out", enabled: true, disabledReason: null },
+                {
+                  code: "ask_agent",
+                  params: { anchor: { featureId: feature.featureId, sampleId: sample.id } },
+                  enabled: true,
+                  disabledReason: null,
+                },
+              ],
+            });
+            const allWithL2 = collectAllSceneIntents(scene, sampleScene);
+            for (const intent of collectRenderedControlIntents(
+              scene,
+              { level: "L2", featureId: feature.featureId, sampleId: sample.id },
+              lens,
+              sampleScene,
+            )) {
+              expect(allWithL2, `${name} L2 ${feature.featureId}:${sample.id} ${intent.code}`).toContainEqual(
+                intent,
+              );
+            }
+          }
+        }
+      }
+    }
+
+    expect(getStatusVisual("passed_unfalsified")).toMatchObject({
+      tone: "positive",
+      symbol: "hollow-tick",
+      filled: false,
+      borderStyle: "dashed",
+    });
+    expect(getLayerVisual({ code: "inference", text: null })).toEqual({
+      code: "inference",
+      visibleLabel: null,
+      railStyle: "dotted",
+    });
+  });
+});
+
+describe("Edges, cubic control points, weightClass widths, and twigs (SC3)", () => {
+  test("edges compute C (mx, y1), (mx, y2) control points, apply weightClass widths 1.5/2.5/4/6, and twigs match scene numerically", () => {
+    expect(BOARD_EDGE_WEIGHT_WIDTH_PX).toEqual({ 1: 1.5, 2: 2.5, 3: 4, 4: 6 });
+    expect(getEdgeStrokeWidthPx(1)).toBe(1.5);
+    expect(getEdgeStrokeWidthPx(2)).toBe(2.5);
+    expect(getEdgeStrokeWidthPx(3)).toBe(4);
+    expect(getEdgeStrokeWidthPx(4)).toBe(6);
+
+    const stylesText = readFileSync(resolve(import.meta.dir, "../styles.css"), "utf8");
+    const cssRules = parseCssRules(stylesText);
+    const edgeRule = cssRules.get(".board-tree-edge");
+    const sharedRule = cssRules.get(".board-tree-edge,\n.board-tree-twig") ?? cssRules.get(".board-tree-edge, .board-tree-twig");
+    expect(sharedRule?.get("stroke") ?? edgeRule?.get("stroke")).toBe("var(--border-strong)");
+    expect(sharedRule?.get("fill") ?? edgeRule?.get("fill")).toBe("none");
+
+    const dense = GOLDEN_SCENES.get("dense")!;
+    const denseLayout = layoutBoardScene(dense, 1280, "L0", "all");
+
+    expect(denseLayout.edges).toHaveLength(4);
+    const trunkToWork = denseLayout.edges.find(
+      e => e.kind === "trunk_branch" && e.branchId === "work",
+    )!;
+    expect(trunkToWork.weightClass).toBe(4);
+    expect(trunkToWork.strokeWidthPx).toBe(6);
+    expect(trunkToWork.gu.from).toEqual({ x: 2.6, y: 4 });
+    expect(trunkToWork.gu.to).toEqual({ x: 4.6, y: 3 });
+    expect(trunkToWork.gu.mx).toBeCloseTo(3.6, 10);
+    expect(trunkToWork.gu.cp1.x).toBe(trunkToWork.gu.mx);
+    expect(trunkToWork.gu.cp1.y).toBe(4);
+    expect(trunkToWork.gu.cp2.x).toBe(trunkToWork.gu.mx);
+    expect(trunkToWork.gu.cp2.y).toBe(3);
+    expect(trunkToWork.gu.pathD).toBe(
+      `M 2.6 4 C ${trunkToWork.gu.mx} 4, ${trunkToWork.gu.mx} 3, 4.6 3`,
+    );
+    expect(trunkToWork.px.mx).toBeCloseTo(
+      (trunkToWork.px.from.x + trunkToWork.px.to.x) / 2,
+      8,
+    );
+    expect(trunkToWork.px.cp1).toEqual({ x: trunkToWork.px.mx, y: trunkToWork.px.from.y });
+    expect(trunkToWork.px.cp2).toEqual({ x: trunkToWork.px.mx, y: trunkToWork.px.to.y });
+
+    const reviewEdge = denseLayout.edges.find(
+      e => e.kind === "trunk_branch" && e.branchId === "review",
+    )!;
+    expect(reviewEdge.weightClass).toBe(1);
+    expect(reviewEdge.strokeWidthPx).toBe(1.5);
+
+    // Twigs on `checks` include both row segments and the vertical wrap connector at x=17.25
+    const checksLayout = denseLayout.features.find(f => f.featureId === "checks")!;
+    expect(checksLayout.twigs).toHaveLength(3);
+    expect(checksLayout.twigs.map(t => ({ from: t.guFrom, to: t.guTo }))).toEqual(
+      dense.map.features[0]!.twigs,
+    );
+    expect(checksLayout.twigs[2]!.pxFrom.x).toBeCloseTo(
+      denseLayout.origin.x + 17.25 * denseLayout.pxPerGu,
+      8,
+    );
+    expect(checksLayout.twigs[2]!.pxFrom.y).toBeCloseTo(
+      denseLayout.origin.y + 0.75 * denseLayout.pxPerGu,
+      8,
+    );
+    expect(checksLayout.twigs[2]!.pxTo.y).toBeCloseTo(
+      denseLayout.origin.y + 2.25 * denseLayout.pxPerGu,
+      8,
+    );
+
+    // Check all 4 weightClasses (1..4) in a single compiled scene
+    const makeSamples = (count: number) =>
+      Array.from({ length: count }, (_, idx) => ({
+        id: `s-${idx}`,
+        text: `Sample ${idx}`,
+        layer: "intent" as const,
+        status: "passed_unfalsified" as const,
+        reasons: [],
+        place: idx,
+      }));
+    const multiWeightScene = compileBoardScene({
+      head: "a".repeat(40),
+      boardRev: 1,
+      branches: [
+        { id: "b1", name: "B1" },
+        { id: "b2", name: "B2" },
+        { id: "b3", name: "B3" },
+        { id: "b4", name: "B4" },
+      ],
+      features: [
+        { id: "f1", title: "F1", branchId: "b1", place: 0, paths: [], behaviours: [], samples: makeSamples(3), status: "passed_unfalsified", changedSinceSeen: false, active: false },
+        { id: "f2", title: "F2", branchId: "b2", place: 0, paths: [], behaviours: [], samples: makeSamples(10), status: "passed_unfalsified", changedSinceSeen: false, active: false },
+        { id: "f3", title: "F3", branchId: "b3", place: 0, paths: [], behaviours: [], samples: makeSamples(25), status: "passed_unfalsified", changedSinceSeen: false, active: false },
+        { id: "f4", title: "F4", branchId: "b4", place: 0, paths: [], behaviours: [], samples: makeSamples(42), status: "passed_unfalsified", changedSinceSeen: false, active: false },
+      ],
+      unlinked: { files: [], commits: [] },
+      coverageGap: { count: 0, paths: [] },
+      sinceLastSeen: null,
+    });
+    const multiLayout = layoutBoardScene(multiWeightScene, 1280, "L0", "all");
+    expect(
+      multiLayout.edges
+        .filter(e => e.kind === "branch_feature")
+        .map(e => [e.featureId, e.weightClass, e.strokeWidthPx]),
+    ).toEqual([
+      ["f1", 1, 1.5],
+      ["f2", 2, 2.5],
+      ["f3", 3, 4],
+      ["f4", 4, 6],
+    ]);
+
+    const edgeVms = buildEdgeViewModels(multiWeightScene, "all");
+    expect(edgeVms.map(e => e.strokeWidthPx)).toEqual([1.5, 2.5, 4, 6, 1.5, 2.5, 4, 6]);
+  });
+});
+
+describe("Tree interaction: sample hover/focus, path-to-trunk highlight, roving tab stop, arrow keys, and Esc (SC4)", () => {
+  test("resolveSampleMetadata pulls text, status, and primary reason from rail by id pair and positions tooltip inside canvas", () => {
+    const staleScene = GOLDEN_SCENES.get("stale-reasons")!;
+    const meta = resolveSampleMetadata(staleScene, "bindings", "binding")!;
+    expect(meta.text).toBe("Rebuild a stale binding.");
+    expect(meta.status.token).toEqual({ code: "stale", text: "stale" });
+    expect(meta.primaryReason).toBe("The test changed after it was bound.");
+    expect(meta.detailLine).toBe("The test changed after it was bound.");
+    expect(meta.ariaLabel).toContain("Rebuild a stale binding.");
+    expect(meta.ariaLabel).toContain("stale");
+    expect(meta.ariaLabel).toContain("The test changed after it was bound.");
+
+    const dense = GOLDEN_SCENES.get("dense")!;
+    const denseLate = resolveSampleMetadata(dense, "checks", "check-49")!;
+    expect(denseLate.text).toBe("Checks check-49");
+    expect(denseLate.status.token.code).toBe("failed");
+    expect(denseLate.detailLine).toBe("The test failed.");
+
+    const tree = GOLDEN_SCENES.get("tree")!;
+    const treeSearch = resolveSampleMetadata(tree, "search", "sample")!;
+    expect(treeSearch.text).toBe("在目录中搜索记录");
+    expect(treeSearch.primaryReason).toBe("功能代码在测试运行后发生了变化。");
+
+    expect(computeSampleTooltipPosition({ x: 800, y: 30 }, { widthPx: 900, heightPx: 300 })).toMatchObject({
+      alignX: "right",
+      placeY: "below",
+    });
+    expect(computeSampleTooltipPosition({ x: 300, y: 180 }, { widthPx: 900, heightPx: 300 })).toMatchObject({
+      alignX: "left",
+      placeY: "above",
+    });
+  });
+
+  test("computeHighlightedPath highlights the full path from sample/feature/branch to trunk", () => {
+    const tree = GOLDEN_SCENES.get("tree")!;
+
+    const samplePath = computeHighlightedPath(tree, {
+      kind: "sample",
+      featureId: "edit",
+      sampleId: "sample",
+    });
+    expect(samplePath.trunk).toBe(true);
+    expect([...samplePath.branchIds]).toEqual(["records"]);
+    expect([...samplePath.featureIds]).toEqual(["edit"]);
+    expect([...samplePath.sampleKeys]).toEqual([sampleNodeKey("edit", "sample")]);
+    expect([...samplePath.twigFeatureIds]).toEqual(["edit"]);
+    expect([...samplePath.edgeKeys]).toEqual([
+      "trunk_branch:records",
+      "branch_feature:edit",
+    ]);
+
+    const featurePath = computeHighlightedPath(tree, { kind: "feature", featureId: "report" });
+    expect(featurePath.trunk).toBe(true);
+    expect([...featurePath.branchIds]).toEqual(["reports"]);
+    expect([...featurePath.featureIds]).toEqual(["report"]);
+    expect(featurePath.twigFeatureIds.size).toBe(0);
+    expect([...featurePath.edgeKeys]).toEqual([
+      "trunk_branch:reports",
+      "branch_feature:report",
+    ]);
+
+    const branchPath = computeHighlightedPath(tree, { kind: "branch", branchId: "_unsorted" });
+    expect(branchPath.trunk).toBe(true);
+    expect([...branchPath.branchIds]).toEqual(["_unsorted"]);
+    expect(branchPath.featureIds.size).toBe(0);
+    expect([...branchPath.edgeKeys]).toEqual(["trunk_branch:_unsorted"]);
+
+    const emptyPath = computeHighlightedPath(tree, null);
+    expect(emptyPath.trunk).toBe(false);
+    expect(emptyPath.edgeKeys.size).toBe(0);
+  });
+
+  test("tree has exactly one Tab stop, arrow keys traverse parent/child/siblings/samples, Enter activates node intent, Esc zooms out, and all nodes have aria names", () => {
+    for (const [name, scene] of GOLDEN_SCENES) {
+      const trunkVm = buildTrunkNodeViewModel(scene, "all", "Yggdrasill");
+      const branchVms = buildBranchNodeViewModels(scene, "all");
+      const featureVms = buildFeatureNodeViewModels(scene, "all");
+
+      expect(trunkVm.ariaLabel.length, `${name} trunk aria`).toBeGreaterThan(0);
+      for (const branch of branchVms) {
+        expect(branch.ariaLabel.length, `${name} branch ${branch.branchId}`).toBeGreaterThan(0);
+      }
+      for (const feature of featureVms) {
+        expect(feature.ariaLabel.length, `${name} feature ${feature.featureId}`).toBeGreaterThan(0);
+        for (const sample of feature.samples) {
+          expect(sample.ariaLabel.length, `${name} sample ${sample.sampleId}`).toBeGreaterThan(0);
+        }
+      }
+
+      const tabIndices = computeTreeTabIndices(scene, { kind: "trunk" });
+      const zeroCount = [...tabIndices.values()].filter(v => v === 0).length;
+      expect(zeroCount, `${name} single Tab stop`).toBe(1);
+    }
+
+    const dense = GOLDEN_SCENES.get("dense")!;
+    let focus: TreeNodeId = { kind: "trunk" };
+    expect(getTreeNodeActivationIntent(dense, focus)?.code).toBe("zoom_to_map");
+
+    // ArrowRight: trunk -> first branch -> first feature -> first sample -> next sample
+    focus = moveTreeFocus(dense, focus, "ArrowRight");
+    expect(focus).toEqual({ kind: "branch", branchId: "work" });
+    expect(getTreeNodeActivationIntent(dense, focus)?.code).toBe("zoom_to_branch");
+
+    // ArrowDown on branch -> sibling branch "review", ArrowUp back to "work"
+    expect(moveTreeFocus(dense, focus, "ArrowDown")).toEqual({ kind: "branch", branchId: "review" });
+    expect(moveTreeFocus(dense, { kind: "branch", branchId: "review" }, "ArrowUp")).toEqual({
+      kind: "branch",
+      branchId: "work",
+    });
+
+    focus = moveTreeFocus(dense, focus, "ArrowRight");
+    expect(focus).toEqual({ kind: "feature", featureId: "checks" });
+    expect(getTreeNodeActivationIntent(dense, focus)?.code).toBe("zoom_to_feature");
+
+    focus = moveTreeFocus(dense, focus, "ArrowRight");
+    expect(focus).toEqual({ kind: "sample", featureId: "checks", sampleId: "check-0" });
+    expect(getTreeNodeActivationIntent(dense, focus)?.code).toBe("zoom_to_sample");
+
+    // Single Tab stop moves with roving focus
+    const denseTabs = computeTreeTabIndices(dense, focus);
+    expect(denseTabs.get(treeNodeKey(focus))).toBe(0);
+    expect([...denseTabs.values()].filter(v => v === 0)).toHaveLength(1);
+
+    // ArrowRight / ArrowDown advance across samples in the twig; ArrowUp / ArrowLeft step back
+    focus = moveTreeFocus(dense, focus, "ArrowRight");
+    expect(focus).toEqual({ kind: "sample", featureId: "checks", sampleId: "check-1" });
+    focus = moveTreeFocus(dense, focus, "ArrowDown");
+    expect(focus).toEqual({ kind: "sample", featureId: "checks", sampleId: "check-2" });
+    focus = moveTreeFocus(dense, focus, "ArrowUp");
+    expect(focus).toEqual({ kind: "sample", featureId: "checks", sampleId: "check-1" });
+    focus = moveTreeFocus(dense, focus, "ArrowLeft");
+    expect(focus).toEqual({ kind: "sample", featureId: "checks", sampleId: "check-0" });
+    focus = moveTreeFocus(dense, focus, "ArrowLeft");
+    expect(focus).toEqual({ kind: "feature", featureId: "checks" });
+    focus = moveTreeFocus(dense, focus, "ArrowLeft");
+    expect(focus).toEqual({ kind: "branch", branchId: "work" });
+    focus = moveTreeFocus(dense, focus, "ArrowLeft");
+    expect(focus).toEqual({ kind: "trunk" });
+
+    // Feature sibling Up/Down in `tree` skips the empty gap seamlessly in place order
+    const tree = GOLDEN_SCENES.get("tree")!;
+    expect(moveTreeFocus(tree, { kind: "feature", featureId: "lookup" }, "ArrowDown")).toEqual({
+      kind: "feature",
+      featureId: "edit",
+    });
+    expect(moveTreeFocus(tree, { kind: "feature", featureId: "edit" }, "ArrowUp")).toEqual({
+      kind: "feature",
+      featureId: "lookup",
+    });
+
+    // End / Home + reconciliation
+    expect(moveTreeFocus(dense, { kind: "trunk" }, "End")).toEqual({
+      kind: "sample",
+      featureId: "reports",
+      sampleId: "report",
+    });
+    expect(moveTreeFocus(dense, { kind: "sample", featureId: "reports", sampleId: "report" }, "Home")).toEqual({
+      kind: "trunk",
+    });
+    expect(
+      reconcileTreeFocus({ kind: "sample", featureId: "checks", sampleId: "missing" }, dense),
+    ).toEqual({ kind: "feature", featureId: "checks" });
+  });
+
+  test("navigation state machine steps L2 -> L1 -> branch -> L0 on Esc and reconciles missing nodes", () => {
+    const scene = GOLDEN_SCENES.get("failed")!;
+    let nav = initialBoardNav;
+    nav = reduceBoardNav(nav, { type: "select_branch", branchId: "failed" });
+    nav = reduceBoardNav(nav, { type: "select_feature", featureId: "move" });
+    nav = reduceBoardNav(nav, { type: "select_sample", featureId: "move", sampleId: "replay" });
+    expect(nav).toEqual({ level: "L2", featureId: "move", sampleId: "replay" });
+
+    nav = reduceBoardNav(nav, { type: "escape", scene });
+    expect(nav).toEqual({ level: "L1", featureId: "move" });
+    nav = reduceBoardNav(nav, { type: "escape", scene });
+    expect(nav).toEqual({ level: "branch", branchId: "failed" });
+    nav = reduceBoardNav(nav, { type: "escape", scene });
+    expect(nav).toEqual({ level: "L0" });
+
+    const treeScene = GOLDEN_SCENES.get("tree")!;
+    const fromL2 = stepOutBoardNav({ level: "L2", featureId: "import", sampleId: "sample" }, treeScene);
+    expect(fromL2).toEqual({ level: "L1", featureId: "import" });
+    expect(stepOutBoardNav(fromL2, treeScene)).toEqual({ level: "branch", branchId: "_unsorted" });
+  });
+});
+
+describe("Moving features: dialog columns, drag targets, move_feature + expectedRev, and 409 returned state (SC5)", () => {
+  test("buildMoveSlotOptions builds one column per branch with current, occupied, gaps, and next place (no coordinates)", () => {
+    const tree = GOLDEN_SCENES.get("tree")!;
+    const grid = buildMoveSlotOptions(tree, "search");
+    expect(grid.featureTitle).toBe("目录搜索");
+    expect(grid.columns.map(col => col.branchId)).toEqual(["records", "reports", "_unsorted"]);
+
+    const recordsCol = grid.columns[0]!;
+    expect(recordsCol.options.map(o => [o.slot.place, o.kind, o.disabled])).toEqual([
+      [0, "current", true],
+      [1, "occupied", false],
+      [2, "gap", false],
+      [3, "occupied", false],
+      [4, "occupied", false],
+      [5, "occupied", false],
+      [6, "occupied", false],
+      [7, "next", false],
+    ]);
+
+    expect(grid.columns[1]!.options.map(o => [o.slot.place, o.kind])).toEqual([
+      [0, "occupied"],
+      [1, "next"],
+    ]);
+    expect(grid.columns[2]!.options.map(o => [o.slot.place, o.kind])).toEqual([
+      [0, "occupied"],
+      [1, "next"],
+    ]);
+
+    for (const option of grid.options) {
+      expect(option.label).not.toMatch(/\d+\s*,\s*\d+/);
+    }
+
+    // Keyboard arrow navigation across rows and branch columns
+    expect(moveDialogFocus(grid, { branchId: "records", place: 1 }, "ArrowDown")).toEqual({
+      branchId: "records",
+      place: 2,
+    });
+    expect(moveDialogFocus(grid, { branchId: "records", place: 1 }, "ArrowUp")).toEqual({
+      branchId: "records",
+      place: 1,
+    }); // skips disabled place 0 ("current")
+    expect(moveDialogFocus(grid, { branchId: "records", place: 1 }, "ArrowRight")).toEqual({
+      branchId: "reports",
+      place: 1,
+    });
+    expect(moveDialogFocus(grid, { branchId: "reports", place: 1 }, "ArrowLeft")).toEqual({
+      branchId: "records",
+      place: 1,
+    });
+
+    // Dense retained gap and BoardView drag drop targets
+    const dense = GOLDEN_SCENES.get("dense")!;
+    const denseGrid = buildMoveSlotOptions(dense, "checks");
+    expect(denseGrid.columns[0]!.options.map(o => [o.slot.place, o.kind])).toEqual([
+      [0, "current"],
+      [1, "gap"],
+      [2, "next"],
+    ]);
+
+    const boardViewText = readFileSync(resolve(import.meta.dir, "../views/BoardView.tsx"), "utf8");
+    expect(boardViewText).toContain("layout.freePlaces.map");
+    expect(boardViewText).toContain("handleSlotDrop(positioned.slot");
+  });
+
+  test("dispatchBoardIntent sends only move_feature with expectedRev and updates scene immediately on 409 returned BoardView", async () => {
+    const failedScene = GOLDEN_SCENES.get("failed")!;
+    const returnedView = loadGoldenView("calm");
+    const calls: string[] = [];
+    let updatedFromConflict: BoardScene | null = null;
+    let conflictMsg: string | null = null;
+    let refetchCount = 0;
+
+    let nextMoveResult: "ok" | "conflict" = "ok";
+    const api: BoardIntentApi = {
+      async runBoardTests() {
+        return { status: "started", runId: "run-1" };
+      },
+      async markBoardSeen() {},
+      async draftBoard() {
+        return { sessionId: "sess-1" };
+      },
+      async moveBoardFeature(projectId, featureId, slot, expectedRev) {
+        calls.push(`move:${projectId}:${featureId}:${slot.branchId},${slot.place}:${expectedRev}`);
+        if (nextMoveResult === "conflict") {
+          return {
+            status: "conflict",
+            message: BOARD_CONFLICT_NOTICE,
+            boardView: returnedView,
+          };
+        }
+        return { status: "ok", boardRev: expectedRev + 1 };
+      },
+    };
+
+    const context: BoardIntentContext = {
+      projectId: "proj-1",
+      scene: failedScene,
+      sampleScene: makeSampleScene(),
+      lastSeq: 10,
+      api,
+      navigate: () => {},
+      zoomOut: () => {},
+      setLens: () => {},
+      openDraftDialog: () => {},
+      onDraftStarted: () => {},
+      openMoveDialog: () => {},
+      onAskAgent: () => {},
+      onSceneUpdate: scene => {
+        updatedFromConflict = scene;
+      },
+      refetchScene: async () => {
+        refetchCount += 1;
+      },
+      onConflict: msg => {
+        conflictMsg = msg;
+      },
+      onError: () => {},
+    };
+
+    // Normal move sends move_feature with expectedRev
+    const okRes = await dispatchBoardIntent(
+      {
+        code: "move_feature",
+        params: { featureId: "move", branchId: "failed", place: 5, expectedRev: 12 },
+        enabled: true,
+        disabledReason: null,
+      },
+      context,
+    );
+    expect(okRes).toEqual({ ok: true });
+    expect(calls).toEqual(["move:proj-1:move:failed,5:12"]);
+    expect(refetchCount).toBe(1);
+
+    // 409 returns current BoardView -> compiled and passed to onSceneUpdate + returnedScene
+    nextMoveResult = "conflict";
+    const conflictRes = await dispatchBoardIntent(
+      {
+        code: "move_feature",
+        params: { featureId: "move", branchId: "failed", place: 2, expectedRev: 12 },
+        enabled: true,
+        disabledReason: null,
+      },
+      context,
+    );
+    expect(conflictRes.ok).toBe(false);
+    expect(conflictMsg as string | null).toBe(BOARD_CONFLICT_NOTICE);
+    expect(updatedFromConflict).not.toBeNull();
+    expect((updatedFromConflict as unknown as BoardScene).version).toBe(3);
+    expect((updatedFromConflict as unknown as BoardScene).map.features.map(f => f.featureId)).toEqual(
+      returnedView.features.map(f => f.id),
+    );
+    if ("returnedScene" in conflictRes) {
+      expect(conflictRes.returnedScene).toEqual(updatedFromConflict!);
+    }
+
+    // Verify client.ts parses 409 BoardView payload over fetch
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = (async () =>
+      new Response(JSON.stringify(returnedView), {
+        status: 409,
+        headers: { "Content-Type": "application/json" },
+      })) as unknown as typeof fetch;
+    try {
+      const client = createApiClient("tok");
+      const res = await client.moveBoardFeature("proj-1", "move", { branchId: "failed", place: 2 }, 12);
+      expect(res.status).toBe("conflict");
+      if (res.status === "conflict") {
+        expect(res.boardView?.boardRev).toBe(returnedView.boardRev);
+      }
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+});
+
+describe("1280x800 fit & >= 13px dot pitch on frozen 12-feature, 180-sample board fixture (SC6 & Finding 6)", () => {
+  function buildFrozenTwelveFeatureBoardView(): BoardView {
+    const branches = [
+      { id: "launch", name: "启动与配置", summary: "本机安全启动与配置。" },
+      { id: "chat", name: "多智能体对话", summary: "多智能体对话与断线重连。" },
+      { id: "runs", name: "编排运行", summary: "多智能体预设运行与工作树。" },
+      { id: "board", name: "项目地图", summary: "位置稳定的树状地图。" },
+      { id: "evidence", name: "测试与变化", summary: "测试运行与上次查看以来的变化。" },
+    ];
+
+    const featureSpecs: readonly {
+      id: string;
+      branchId: string;
+      place: number;
+      shortName: string;
+      sampleCount: number;
+    }[] = [
+      { id: "server-auth", branchId: "launch", place: 0, shortName: "本地安全", sampleCount: 3 },
+      { id: "agent-profiles", branchId: "launch", place: 1, shortName: "配置管理", sampleCount: 13 },
+      { id: "event-replay", branchId: "chat", place: 0, shortName: "断线重连", sampleCount: 5 },
+      { id: "agent-sessions", branchId: "chat", place: 1, shortName: "多会话", sampleCount: 12 },
+      { id: "web-workspace", branchId: "chat", place: 2, shortName: "流式输出", sampleCount: 11 },
+      { id: "approvals-modes", branchId: "chat", place: 3, shortName: "审批模式", sampleCount: 8 },
+      { id: "orchestration-runs", branchId: "runs", place: 0, shortName: "编排预设", sampleCount: 24 },
+      { id: "worker-worktrees", branchId: "runs", place: 1, shortName: "工作树", sampleCount: 7 },
+      { id: "board-map", branchId: "board", place: 0, shortName: "树状地图", sampleCount: 42 },
+      { id: "agent-drafted-board", branchId: "board", place: 1, shortName: "起草地图", sampleCount: 28 },
+      { id: "run-tests", branchId: "evidence", place: 0, shortName: "运行测试", sampleCount: 17 },
+      { id: "since-last-seen", branchId: "evidence", place: 1, shortName: "变化追踪", sampleCount: 10 },
+    ];
+
+    return {
+      head: "a".repeat(40),
+      boardRev: 12,
+      trunk: "Yggdrasill 是一个本地 Web 应用：在一个窗口里通过 ACP 运行多个编码智能体，并用一张持久的特性树状地图追踪每个 Git 仓库的变化与测试证据。",
+      language: "zh-CN",
+      branches,
+      features: featureSpecs.map(spec => ({
+        id: spec.id,
+        title: spec.shortName,
+        shortName: spec.shortName,
+        branchId: spec.branchId,
+        place: spec.place,
+        paths: [`src/${spec.id}.ts`],
+        behaviours: [{ id: `${spec.id}-b0`, text: `${spec.shortName} behaviour`, layer: "intent" as const }],
+        samples: Array.from({ length: spec.sampleCount }, (_, idx) => ({
+          id: `${spec.id}-s${idx}`,
+          text: `${spec.shortName} sample ${idx}`,
+          layer: "intent" as const,
+          place: idx,
+          status: "passed_unfalsified" as const,
+          reasons: [],
+        })),
+        status: "passed_unfalsified" as const,
+        changedSinceSeen: false,
+        active: false,
+      })),
+      unlinked: { files: [], commits: [] },
+      coverageGap: { count: 0, paths: [] },
+      sinceLastSeen: null,
+    };
+  }
+
+  test("frozen 5-branch, 12-feature, 180-sample board fits 1280x800 with rail open, zero scroll, and >= 13px dot pitch (independent of live .yggdrasill/board.json)", () => {
+    const scene = compileBoardScene(buildFrozenTwelveFeatureBoardView());
+    expect(scene.map.branches).toHaveLength(5);
+    expect(scene.map.features).toHaveLength(12);
+    const totalSamples = scene.map.features.reduce((sum, f) => sum + f.samples.length, 0);
+    expect(totalSamples).toBe(180);
+
+    for (const gutter of [0, 15]) {
+      const layout = layoutBoardScene(scene, 1280, "L0", "all", { scrollbarGutterPx: gutter });
+
+      expect(layout.areas.railVisible).toBe(true);
+      expect(layout.areas.railArea.width).toBe(BOARD_RAIL_WIDTH_PX);
+      expect(layout.pxPerGu).toBeGreaterThanOrEqual(BOARD_MIN_PX_PER_GU);
+      expect(layout.pxPerGu).toBeLessThanOrEqual(BOARD_MAX_PX_PER_GU);
+
+      // No horizontal scrolling
+      expect(layout.canvas.widthPx).toBeLessThanOrEqual(layout.areas.mapArea.clientWidth);
+
+      // No vertical scrolling at 1280x800
+      const totalHeightPx =
+        BOARD_TOPBAR_HEIGHT_PX +
+        BOARD_HEADER_HEIGHT_PX +
+        BOARD_TRUNK_LINE_HEIGHT_PX +
+        layout.canvas.heightPx;
+      expect(totalHeightPx).toBeLessThanOrEqual(800);
+
+      // Dot pitch >= 13px horizontally and vertically
+      const horizontalPitchPx = SAMPLE_PITCH * layout.pxPerGu;
+      const verticalPairPitchPx = SAMPLE_Y_OFFSET * 2 * layout.pxPerGu;
+      expect(horizontalPitchPx).toBeGreaterThanOrEqual(13);
+      expect(verticalPairPitchPx).toBeGreaterThanOrEqual(13);
+
+      // Verify minimum pairwise center-to-center Euclidean distance across all rendered samples in every feature
+      for (const feature of layout.features) {
+        for (let i = 0; i < feature.samples.length; i += 1) {
+          for (let j = i + 1; j < feature.samples.length; j += 1) {
+            const a = feature.samples[i]!.pxPoint;
+            const b = feature.samples[j]!.pxPoint;
+            const dist = Math.hypot(a.x - b.x, a.y - b.y);
+            expect(dist).toBeGreaterThanOrEqual(13);
+          }
+        }
+      }
+    }
+  });
+});
+
+describe("still-used helpers: Ask agent, drafting, WS debouncing, formatting", () => {
+  test("buildAskAgentPromptFromScene and resolveAskAgentSessionId", () => {
+    const scene = GOLDEN_SCENES.get("failed")!;
+    expect(buildAskAgentPromptFromScene({ featureId: "move" }, scene)).toBe(
+      "@Move a card\n1 of 2 samples failed.",
+    );
+
+    const sessions = [
+      { id: "s-closed", status: "closed" as const },
+      { id: "s-idle", status: "idle" as const },
+      { id: "s-running", status: "running" as const },
+    ];
+    expect(resolveAskAgentSessionId(sessions, "s-running")).toBe("s-running");
+    expect(resolveAskAgentSessionId(sessions, "s-closed")).toBe("s-idle");
+    expect(resolveAskAgentSessionId(sessions, null)).toBe("s-idle");
+    expect(resolveAskAgentSessionId([{ id: "s-closed", status: "closed" }], "s-closed")).toBeNull();
+  });
+
+  test("deriveDraftEligibleProfiles & findDraftSession", () => {
+    const agents: AgentCatalogEntry[] = [
+      { id: "claude", name: "Claude Code", available: true },
+      { id: "codex", name: "Codex", available: false, reason: "npx not found" },
+    ];
+    const profiles: Profile[] = [
+      { id: "default:claude", name: "Claude Code · default", agentId: "claude", env: [] },
+      { id: "default:codex", name: "Codex · default", agentId: "codex", env: [] },
+    ];
+    const eligible = deriveDraftEligibleProfiles(profiles, agents);
+    expect(eligible.map(choice => choice.profile.id)).toEqual(["default:claude"]);
+    expect(deriveDraftEligibleProfiles(profiles, [])).toEqual([]);
+
+    const sessions = [
+      {
+        session: { id: "s-old", createdAt: "2026-11-22T09:00:00.000Z" },
+        title: "Draft board",
+        status: "running" as const,
+      },
+      {
+        session: { id: "s-new", createdAt: "2026-11-22T10:00:00.000Z" },
+        title: "Draft board",
+        status: "running" as const,
+      },
+    ];
+    expect(findDraftSession(sessions, "s-old")?.session.id).toBe("s-old");
+    expect(findDraftSession(sessions, null)?.session.id).toBe("s-new");
+  });
+
+  test("WS board message parsing and debounced refetch", () => {
+    const msgCurrent = parseBoardWsMessage({ type: "board", projectId: "proj-1", rev: 7 });
+    const msgOther = parseBoardWsMessage({ type: "board", projectId: "proj-2", rev: 12 });
+    expect(msgCurrent).toEqual({ type: "board", projectId: "proj-1", rev: 7 });
+    expect(parseBoardWsMessage({ type: "run", projectId: "proj-1", rev: 1 })).toBeNull();
+    expect(shouldRefetchBoardOnWsMessage(msgOther!, "proj-1")).toBe(false);
+    expect(decideBoardRefetch(msgCurrent!, "proj-1")).toEqual({
+      action: "schedule",
+      projectId: "proj-1",
+      rev: 7,
+      delayMs: BOARD_REFETCH_DEBOUNCE_MS,
+    });
+
+    let nextHandle = 1;
+    const scheduled = new Map<number, { cb: () => void; ms: number }>();
+    const refetched: string[] = [];
+    const refetcher = createDebouncedBoardRefetcher<number>(
+      projectId => refetched.push(projectId),
+      300,
+      {
+        schedule: (cb, ms) => {
+          const handle = nextHandle++;
+          scheduled.set(handle, { cb, ms });
+          return handle;
+        },
+        cancel: handle => {
+          scheduled.delete(handle);
+        },
+      },
+    );
+
+    expect(refetcher.onWsMessage(msgOther!, "proj-1")).toBe(false);
+    expect(refetcher.onWsMessage(msgCurrent!, "proj-1")).toBe(true);
+    expect(refetcher.onWsMessage({ type: "board", projectId: "proj-1", rev: 8 }, "proj-1")).toBe(
+      true,
+    );
+    expect(scheduled.size).toBe(1);
+    [...scheduled.values()][0]!.cb();
+    expect(refetched).toEqual(["proj-1"]);
+  });
+
+  test("formatBoardTimestamp, formatSceneLastRunText, formatDurationMs, formatShortSha, and parseBoardTestRunResponse", () => {
+    expect(formatBoardTimestamp("2026-11-26T11:05:21.404Z", { timeZone: "Asia/Shanghai" })).toBe(
+      "Nov 26, 19:05",
+    );
+    expect(formatBoardTimestamp("2026-11-26T11:05:21.404Z", { timeZone: "UTC" })).toBe(
+      "Nov 26, 11:05",
+    );
+    expect(
+      formatSceneLastRunText(
+        "Last run failed (exit 1) · abcdef0 · 2026-11-26T11:05:21.404Z · 9 results",
+        "2026-11-26T11:05:21.404Z",
+        { timeZone: "Asia/Shanghai" },
+      ),
+    ).toBe("Last run failed (exit 1) · abcdef0 · Nov 26, 19:05 · 9 results");
+    expect(formatDurationMs(6.936999999999999)).toBe("6.9 ms");
+    expect(formatDurationMs(75000)).toBe("1m 15s");
+    expect(formatDurationMs(-1)).toBe("—");
+    expect(formatShortSha("abcdef012345")).toBe("abcdef0");
+    expect(formatShortSha(undefined)).toBe("—");
+    expect(parseBoardTestRunResponse({ runId: "run-1" })).toEqual({ runId: "run-1" });
+    expect(parseBoardTestRunResponse({ runId: "" })).toBeNull();
+    expect(BOARD_MAP_PADDING_X_PX).toBe(12);
+  });
+});
+
+describe("Live-page rework findings (Findings 1-5)", () => {
+  const stylesText = readFileSync(resolve(import.meta.dir, "../styles.css"), "utf8");
+  const boardViewText = readFileSync(resolve(import.meta.dir, "../views/BoardView.tsx"), "utf8");
+  const cssRules = parseCssRules(stylesText);
+
+  function parseHorizontalPadding(raw: string | undefined): { left: number; right: number } {
+    if (!raw) return { left: 0, right: 0 };
+    const parts = raw.trim().split(/\s+/u).map(part => parsePxValue(part, 0));
+    if (parts.length === 1) return { left: parts[0]!, right: parts[0]! };
+    if (parts.length === 2 || parts.length === 3) return { left: parts[1]!, right: parts[1]! };
+    return { left: parts[3] ?? 0, right: parts[1] ?? 0 };
+  }
+
+  function hasGlobalPassedDashedBorderLeak(): boolean {
+    const dashed = cssRules.get('[data-board-status="passed_unfalsified"]')?.get("border-style");
+    const markBorder = cssRules.get(".board-tree-status-mark")?.get("border");
+    return dashed === "dashed" && markBorder !== "0" && markBorder !== "none";
+  }
+
+  function computeNodeLabelXOffset(
+    kind: "trunk" | "branch" | "feature",
+    status: SceneStatusCode,
+  ): number {
+    const containerSel =
+      kind === "trunk"
+        ? ".board-tree-trunk"
+        : kind === "branch"
+          ? ".board-tree-branch"
+          : ".board-tree-feature-btn";
+    const rowSel =
+      kind === "trunk"
+        ? ".board-tree-trunk"
+        : kind === "branch"
+          ? ".board-tree-branch-line-1"
+          : ".board-tree-feature-line-1";
+    const pad = parseHorizontalPadding(cssRules.get(containerSel)?.get("padding"));
+    const markRule = cssRules.get(".board-tree-status-mark");
+    const kindMarkRule =
+      kind === "trunk" ? cssRules.get(".board-tree-trunk .board-tree-status-mark") : undefined;
+    const markWidth = parsePxValue(
+      kindMarkRule?.get("width") ?? markRule?.get("width") ?? cssRules.get(".board-status-icon")?.get("width"),
+      13,
+    );
+    const extraPassedBorder =
+      status === "passed_unfalsified" && hasGlobalPassedDashedBorderLeak() ? 6 : 0;
+    const gap =
+      parsePxValue(kindMarkRule?.get("margin-right") ?? markRule?.get("margin-right"), 0) ||
+      parsePxValue(cssRules.get(rowSel)?.get("gap"), 0);
+    return pad.left + markWidth + extraPassedBorder + gap;
+  }
+
+  test("Finding 1: 10-character trunk name (yggdrasill) fits without clipping at 1280x800 and longer names ellipsize with tooltip", () => {
+    const dense = GOLDEN_SCENES.get("dense")!;
+    const layout = layoutBoardScene(dense, 1280, "L0", "all", { scrollbarGutterPx: 15 });
+    const trunkWidthPx = layout.trunkNode.pxRect.width;
+
+    const trunkRule = cssRules.get(".board-tree-trunk");
+    const trunkNameRule = cssRules.get(".board-tree-trunk-name");
+    const pad = parseHorizontalPadding(trunkRule?.get("padding"));
+    const labelOffsetX = computeNodeLabelXOffset("trunk", "passed_unfalsified");
+    const nameMarginRight = parsePxValue(trunkNameRule?.get("margin-right"), 0);
+    const availableNameWidthPx = trunkWidthPx - labelOffsetX - pad.right - nameMarginRight;
+
+    // Conservative sans-serif width for "yggdrasill" (~4.9x font-size across SF Pro / Arial / DejaVu Sans)
+    const fontSizePx = parsePxValue(trunkNameRule?.get("font-size"), 13);
+    const estimatedYggdrasillWidthPx = fontSizePx * 4.95;
+
+    expect(availableNameWidthPx).toBeGreaterThanOrEqual(estimatedYggdrasillWidthPx);
+    expect(trunkNameRule?.get("white-space")).toBe("nowrap");
+    expect(trunkNameRule?.get("overflow")).toBe("hidden");
+    expect(trunkNameRule?.get("text-overflow")).toBe("ellipsis");
+    expect(boardViewText).toContain('<span className="board-tree-trunk-name" title={trunkNode.label}>');
+  });
+
+  test("Finding 2 & SC4: trunk, branch, feature, and dots share one 4-shape status vocabulary in a fixed-size box with status-invariant label x-offset", () => {
+    // Tree nodes use the unified SampleDotGlyph shapes, never StatusIcon (clock / dashed tick)
+    const trunkFn = boardViewText.slice(
+      boardViewText.indexOf("function TrunkNode("),
+      boardViewText.indexOf("function BranchNode("),
+    );
+    const branchFn = boardViewText.slice(
+      boardViewText.indexOf("function BranchNode("),
+      boardViewText.indexOf("function FeatureNode("),
+    );
+    const featureFn = boardViewText.slice(
+      boardViewText.indexOf("function FeatureNode("),
+      boardViewText.indexOf("function L0AttentionRail("),
+    );
+    expect(trunkFn).not.toContain("<StatusIcon");
+    expect(branchFn).not.toContain("<StatusIcon");
+    expect(featureFn).not.toContain("<StatusIcon");
+    expect(trunkFn).toContain("<TreeStatusGlyph");
+    expect(branchFn).toContain("<TreeStatusGlyph");
+    expect(featureFn).toContain("<TreeStatusGlyph");
+
+    // View models expose the unified 4-shape dotVisual for trunk, branch, feature, and sample dots
+    for (const [name, scene] of GOLDEN_SCENES) {
+      const trunkVm = buildTrunkNodeViewModel(scene, "all", "yggdrasill");
+      expect(trunkVm.status.dotVisual, `${name} trunk dotVisual`).toEqual(
+        getSampleDotVisual(scene.map.trunkNode.status.code),
+      );
+      for (const branchVm of buildBranchNodeViewModels(scene, "all")) {
+        expect(branchVm.status.dotVisual, `${name} branch ${branchVm.branchId}`).toEqual(
+          getSampleDotVisual(branchVm.status.token.code),
+        );
+      }
+      for (const featureVm of buildFeatureNodeViewModels(scene, "all")) {
+        const line1 = featureVm.visibleLines[0]!;
+        if (line1.kind === "title_status") {
+          expect(line1.status.dotVisual, `${name} feature ${featureVm.featureId}`).toEqual(
+            getSampleDotVisual(line1.status.token.code),
+          );
+        }
+      }
+    }
+
+    // All four live shapes are distinct in grayscale (distinct shape geometries)
+    const liveStatuses = ["failed", "stale", "untested", "passed_unfalsified"] as const;
+    const shapes = new Set(liveStatuses.map(code => getSampleDotVisual(code).shape));
+    expect(shapes.size).toBe(4);
+    expect([...shapes].sort()).toEqual(["cross", "hollow-ring-tick", "small-hollow-ring", "triangle"]);
+
+    const markRule = cssRules.get(".board-tree-status-mark");
+    expect(markRule?.get("border")).toBe("0");
+    expect(parsePxValue(markRule?.get("width"), 0)).toBe(BOARD_TREE_STATUS_MARK_BOX_PX);
+    expect(parsePxValue(markRule?.get("height"), 0)).toBe(BOARD_TREE_STATUS_MARK_BOX_PX);
+    expect(hasGlobalPassedDashedBorderLeak()).toBe(false);
+
+    // Label x-offset for trunk, branch, and feature is identical across all status codes (CSS + helper)
+    const allStatuses: readonly SceneStatusCode[] = [
+      "failed",
+      "stale",
+      "untested",
+      "passed_unfalsified",
+      "passed_verified",
+    ];
+    for (const kind of ["trunk", "branch", "feature"] as const) {
+      const cssOffsets = allStatuses.map(status => computeNodeLabelXOffset(kind, status));
+      const helperOffsets = allStatuses.map(status => getTreeNodeLabelXOffsetPx(kind, status));
+      for (let i = 0; i < allStatuses.length; i += 1) {
+        expect(cssOffsets[i], `${kind} CSS label x-offset (${allStatuses[i]})`).toBe(cssOffsets[0]!);
+        expect(helperOffsets[i], `${kind} helper label x-offset (${allStatuses[i]})`).toBe(
+          helperOffsets[0]!,
+        );
+      }
+    }
+  });
+
+  test("Finding 3: neutral internal leader closes text-to-anchor gap and bridges feature right anchor to twig start without changing scene geometry", () => {
+    const leaderRule = cssRules.get(".board-tree-leader");
+    expect(leaderRule).toBeDefined();
+    expect(leaderRule?.get("background")).toBe("var(--border-strong)");
+    expect(parsePxValue(leaderRule?.get("height"), 0)).toBeGreaterThan(0);
+
+    // Node right padding is 0 so the internal leader meets the outgoing edge/bridge at the right anchor
+    expect(parseHorizontalPadding(cssRules.get(".board-tree-trunk")?.get("padding")).right).toBe(0);
+    expect(parseHorizontalPadding(cssRules.get(".board-tree-branch")?.get("padding")).right).toBe(0);
+    expect(parseHorizontalPadding(cssRules.get(".board-tree-feature-btn")?.get("padding")).right).toBe(0);
+
+    // BoardView renders leaders in tree nodes and bridges feature right edge (x=17.0) to twig start (x=17.25)
+    expect(boardViewText).toContain("board-tree-leader");
+    expect(boardViewText).toContain("twigBridge");
+
+    // Layout computes exact neutral twig bridge from feature right anchor (17.0) to twig start (17.25)
+    const dense = GOLDEN_SCENES.get("dense")!;
+    const denseLayout = layoutBoardScene(dense, 1280, "L0", "all");
+    const checks = denseLayout.features.find(f => f.featureId === "checks")!;
+    expect(checks.twigBridge).not.toBeNull();
+    expect(checks.twigBridge!.guFrom).toEqual({ x: 17, y: 0.75 });
+    expect(checks.twigBridge!.guTo).toEqual({ x: 17.25, y: 0.75 });
+    expect(checks.twigBridge!.pxFrom.x).toBeCloseTo(
+      checks.pxRect.left + checks.pxRect.width,
+      8,
+    );
+    expect(checks.twigBridge!.pxTo).toEqual(checks.twigs[0]!.pxFrom);
+    // Scene geometry stays untouched
+    expect(checks.guRect).toEqual(dense.map.features[0]!.rect);
+    expect(checks.twigs.map(t => ({ from: t.guFrom, to: t.guTo }))).toEqual(
+      dense.map.features[0]!.twigs,
+    );
+  });
+
+  test("Finding 4: no filled rectangles on tree nodes, selection outline on selected node only, and nothing selected at map level", () => {
+    // No background fills on hover, selection, or path highlight for tree nodes
+    const forbiddenFillSelectors = [
+      ".board-tree-trunk:hover:not(:disabled)",
+      ".board-tree-branch:hover:not(:disabled)",
+      ".board-tree-feature:hover",
+      ".board-tree-trunk.is-selected",
+      ".board-tree-branch.is-selected",
+      ".board-tree-feature.is-selected",
+      ".board-tree-trunk.is-path-highlighted:not(.is-selected)",
+      ".board-tree-branch.is-path-highlighted:not(.is-selected)",
+      ".board-tree-feature.is-path-highlighted:not(.is-selected)",
+    ];
+    for (const selector of forbiddenFillSelectors) {
+      const bg = cssRules.get(selector)?.get("background");
+      expect(bg === undefined || bg === "transparent" || bg === "none", `${selector} background=${bg}`).toBe(
+        true,
+      );
+    }
+
+    // Selection is an outline only; map level selects nothing; L2 selects only the sample dot (not feature)
+    expect(cssRules.get(".board-tree-branch.is-selected")?.get("outline")).toContain("var(--accent)");
+    expect(cssRules.get(".board-tree-leader.is-path-highlighted")?.get("background")).toBe("var(--accent)");
+    expect(boardViewText).not.toContain('selected={nav.level === "L0"}');
+    const mapCanvasSection = boardViewText.slice(boardViewText.indexOf('className={`board-map-canvas'));
+    expect(mapCanvasSection).not.toContain('(nav.level === "L1" || nav.level === "L2")');
+    expect(boardViewText).toContain("getSelectedTreeNode(nav)");
+
+    // Pure selection model: L0 selects nothing, branch/L1/L2 each select exactly one node
+    expect(getSelectedTreeNode({ level: "L0" })).toBeNull();
+    expect(getSelectedTreeNode({ level: "branch", branchId: "work" })).toEqual({
+      kind: "branch",
+      branchId: "work",
+    });
+    expect(getSelectedTreeNode({ level: "L1", featureId: "checks" })).toEqual({
+      kind: "feature",
+      featureId: "checks",
+    });
+    expect(
+      getSelectedTreeNode({ level: "L2", featureId: "checks", sampleId: "check-49" }),
+    ).toEqual({
+      kind: "sample",
+      featureId: "checks",
+      sampleId: "check-49",
+    });
+  });
+
+  test("Finding 5: sample tooltip sits above or below the row without covering feature label or row dots, stays inside canvas, and closes when selected", () => {
+    const dense = GOLDEN_SCENES.get("dense")!;
+    const layout = layoutBoardScene(dense, 1280, "L0", "all", { scrollbarGutterPx: 15 });
+    const estTooltipHeight = 64;
+
+    // Check top-row upper dot (place 0) and lower dot (place 1), rightmost dots (22, 23), wrapped row dots (48, 49), and bottom-row dot
+    const checks = layout.features.find(f => f.featureId === "checks")!;
+    const reports = layout.features.find(f => f.featureId === "reports")!;
+    const targets = [
+      ...[0, 1, 22, 23, 48, 49].map(idx => ({ feature: checks, sample: checks.samples[idx]! })),
+      { feature: reports, sample: reports.samples[0]! },
+    ];
+
+    for (const { feature, sample } of targets) {
+      const rowBand = computeSampleRowBandPx(feature.pxRect, sample.place);
+      const pos = computeSampleTooltipPosition(sample.pxPoint, layout.canvas, rowBand);
+      const tooltipTop = pos.placeY === "above" ? pos.topPx - estTooltipHeight : pos.topPx;
+      const tooltipBottom = pos.placeY === "above" ? pos.topPx : pos.topPx + estTooltipHeight;
+
+      // Must sit strictly above rowBand.topPx OR strictly below rowBand.bottomPx (covers neither label nor row dots)
+      const disjointFromRow =
+        tooltipBottom <= rowBand.topPx || tooltipTop >= rowBand.bottomPx;
+      expect(
+        disjointFromRow,
+        `sample ${sample.sampleId}: tooltip [${tooltipTop.toFixed(1)}, ${tooltipBottom.toFixed(1)}] overlaps row [${rowBand.topPx.toFixed(1)}, ${rowBand.bottomPx.toFixed(1)}]`,
+      ).toBe(true);
+
+      // Must remain horizontally inside canvas
+      const tooltipLeft = pos.alignX === "right" ? pos.leftPx - pos.maxWidthPx : pos.leftPx;
+      const tooltipRight = pos.alignX === "right" ? pos.leftPx : pos.leftPx + pos.maxWidthPx;
+      expect(pos.maxWidthPx).toBeLessThanOrEqual(BOARD_SAMPLE_TOOLTIP_MAX_WIDTH_PX);
+      expect(tooltipLeft, `sample ${sample.sampleId} left >= 0`).toBeGreaterThanOrEqual(0);
+      expect(tooltipRight, `sample ${sample.sampleId} right <= canvas`).toBeLessThanOrEqual(
+        layout.canvas.widthPx,
+      );
+      expect(tooltipTop, `sample ${sample.sampleId} top >= 0`).toBeGreaterThanOrEqual(0);
+      expect(tooltipBottom, `sample ${sample.sampleId} bottom <= canvas`).toBeLessThanOrEqual(
+        layout.canvas.heightPx,
+      );
+    }
+
+    // Bottom row prefers above; top row prefers below
+    const topPos = computeSampleTooltipPosition(
+      checks.samples[0]!.pxPoint,
+      layout.canvas,
+      computeSampleRowBandPx(checks.pxRect, 0),
+    );
+    const bottomPos = computeSampleTooltipPosition(
+      reports.samples[0]!.pxPoint,
+      layout.canvas,
+      computeSampleRowBandPx(reports.pxRect, 0),
+    );
+    expect(topPos.placeY).toBe("below");
+    expect(bottomPos.placeY).toBe("above");
+
+    // Edge clamping on extreme left/right points
+    const farLeft = computeSampleTooltipPosition({ x: 10, y: 180 }, { widthPx: 900, heightPx: 300 }, { topPx: 158, bottomPx: 202 });
+    expect(farLeft.alignX).toBe("left");
+    expect(farLeft.leftPx).toBeGreaterThanOrEqual(8);
+    expect(farLeft.leftPx + farLeft.maxWidthPx).toBeLessThanOrEqual(892);
+
+    const farRight = computeSampleTooltipPosition({ x: 895, y: 180 }, { widthPx: 900, heightPx: 300 }, { topPx: 158, bottomPx: 202 });
+    expect(farRight.alignX).toBe("right");
+    expect(farRight.leftPx).toBeLessThanOrEqual(892);
+    expect(farRight.leftPx - farRight.maxWidthPx).toBeGreaterThanOrEqual(8);
+
+    // Tooltip closes immediately once that sample is the selected L2 sample, while still showing for other hovered samples
+    expect(boardViewText).toContain("resolveTooltipSampleTarget");
+    const hoveredSample: TreeNodeId = {
+      kind: "sample",
+      featureId: "checks",
+      sampleId: "check-49",
+    };
+    expect(resolveTooltipSampleTarget(hoveredSample, { level: "L0" })).toEqual({
+      featureId: "checks",
+      sampleId: "check-49",
+    });
+    expect(
+      resolveTooltipSampleTarget(hoveredSample, { level: "L1", featureId: "checks" }),
+    ).toEqual({
+      featureId: "checks",
+      sampleId: "check-49",
+    });
+    expect(
+      resolveTooltipSampleTarget(hoveredSample, {
+        level: "L2",
+        featureId: "checks",
+        sampleId: "check-49",
+      }),
+    ).toBeNull();
+    expect(
+      resolveTooltipSampleTarget(hoveredSample, {
+        level: "L2",
+        featureId: "checks",
+        sampleId: "check-0",
+      }),
+    ).toEqual({
+      featureId: "checks",
+      sampleId: "check-49",
+    });
+    expect(resolveTooltipSampleTarget({ kind: "feature", featureId: "checks" }, { level: "L0" })).toBeNull();
+  });
+});
+
+describe("Restored scene v3 coverage from main (Finding 7)", () => {
+  test("HUD emphasizes non-zero failed counts and formats lastRun timestamps cleanly", () => {
+    const failedScene = GOLDEN_SCENES.get("failed")!;
+    const failedHud = buildHudViewModel(failedScene, "all", { timeZone: "UTC" });
+    const failed = failedHud.counts.find(c => c.key === "failed");
+    const passed = failedHud.counts.find(c => c.key === "passed");
+    expect(failed?.emphasized).toBe(true);
+    expect(passed?.emphasized).toBe(false);
+    expect(failedHud.lastRun?.isFailure).toBe(true);
+    expect(failedHud.lastRun?.startedAt).toBe("2026-11-26T04:00:00.000Z");
+    expect(failedHud.lastRun?.text).toBe(
+      "Last run failed (exit 1) · abcdef0 · Nov 26, 04:00 · 9 results",
+    );
+
+    const calmHud = buildHudViewModel(GOLDEN_SCENES.get("calm")!, "attention", {
+      timeZone: "Asia/Shanghai",
+    });
+    expect(calmHud.counts.every(c => !c.emphasized)).toBe(true);
+    expect(calmHud.lastRun?.isFailure).toBe(false);
+    expect(calmHud.lastRun?.startedAt).toBe("2026-11-26T04:00:00.000Z");
+    expect(calmHud.lastRun?.text).toBe(
+      "Last run completed · abcdef0 · Nov 26, 12:00 · 2 results",
+    );
+    expect(calmHud.lensControls.find(c => c.lens === "attention")?.active).toBe(true);
+  });
+
+  test("L0 rail shows empty block with formatted lastRunLine on calm boards and attention list on busy boards", () => {
+    const calmRail = buildL0RailViewModel(GOLDEN_SCENES.get("calm")!, { timeZone: "UTC" });
+    expect(calmRail.attention).toEqual([]);
+    expect(calmRail.empty?.text).toBe("Nothing needs you.");
+    expect(calmRail.empty?.lastRunLine).toBe(
+      "Last run completed · abcdef0 · Nov 26, 04:00 · 2 results",
+    );
+
+    const busyRail = buildL0RailViewModel(GOLDEN_SCENES.get("busy")!);
+    expect(busyRail.empty).toBeNull();
+    expect(busyRail.attention.map(item => item.code)).toEqual([
+      "active",
+      "active",
+      "changed_since_seen",
+      "changed_since_seen",
+    ]);
+  });
+
+  test("L1 rail preserves collapsed limits (8 behaviours/samples, 0 paths) and L2 splits source lines and formats history timestamps", () => {
+    const twelve = GOLDEN_SCENES.get("twelve")!;
+    const l1 = buildL1RailViewModel(twelve, "feature-1")!;
+    expect(l1.behaviours.count).toBe(9);
+    expect(l1.behaviours.visibleCount).toBe(8);
+    expect(l1.samples.count).toBe(9);
+    expect(l1.samples.visibleCount).toBe(8);
+    expect(l1.paths.count).toBe(3);
+    expect(l1.paths.visibleCount).toBe(0);
+
+    const l2Found = buildL2RailViewModel(
+      makeSampleScene(),
+      GOLDEN_SCENES.get("failed")!,
+      { timeZone: "Asia/Shanghai" },
+    );
+    expect(l2Found.featureTitle).toBe("Move a card");
+    expect(l2Found.source).toEqual({
+      code: "found",
+      file: "apps/server/test/board.test.ts",
+      startLine: 10,
+      endLine: 14,
+      commit: "abcdef0123456789abcdef0123456789abcdef01",
+      lines: [
+        { lineNumber: 10, text: "test('replay keeps card', () => {" },
+        { lineNumber: 11, text: "  expect(true).toBe(false);" },
+        { lineNumber: 12, text: "});" },
+      ],
+    });
+    expect(l2Found.history[0]?.startedAt).toBe("2026-11-26T04:00:00.000Z");
+    expect(l2Found.history[0]?.startedAtLabel).toBe("Nov 26, 12:00");
+    expect(l2Found.history[0]?.durationLabel).toBe("12.3 ms");
+
+    const l2Missing = buildL2RailViewModel(
+      makeSampleScene({ source: { code: "not_found", text: "Source not found." } }),
+    );
+    expect(l2Missing.source).toEqual({ code: "not_found", text: "Source not found." });
+  });
+
+  test("L2 header badges lay out status and boundBy text without overlap", () => {
+    const stylesText = readFileSync(resolve(import.meta.dir, "../styles.css"), "utf8");
+    const cssRules = parseCssRules(stylesText);
+
+    const badgesRule = cssRules.get(".board-card-badges");
+    expect(badgesRule?.get("display")).toBe("flex");
+    expect(badgesRule?.get("flex-wrap")).toBe("wrap");
+    expect(badgesRule?.get("gap")).toBeDefined();
+
+    const boundByRule = cssRules.get(".board-bound-by");
+    expect(boundByRule?.get("min-width")).toBe("0");
+
+    const l2Vm = buildL2RailViewModel(
+      makeSampleScene({
+        status: { code: "stale", text: "stale" },
+        layer: { code: "intent", text: null },
+        boundBy: "Binding author unknown.",
+        reasons: [{ code: "test_changed_since_run", text: "The test changed after it ran." }],
+        failureMessage: null,
+      }),
+    );
+
+    expect(l2Vm.status.token.text).toBe("stale");
+    expect(l2Vm.boundBy).toBe("Binding author unknown.");
+  });
+
+  test("buildBoardHeaderViewModel keeps a fixed single-line breadcrumb with branch level, ellipsized middle segments, full title tooltips, and level-invariant HUD controls", () => {
+    const stylesText = readFileSync(resolve(import.meta.dir, "../styles.css"), "utf8");
+    const boardViewText = readFileSync(resolve(import.meta.dir, "../views/BoardView.tsx"), "utf8");
+    const cssRules = parseCssRules(stylesText);
 
     expect(cssRules.get(".board-breadcrumbs")?.get("flex-wrap")).toBe("nowrap");
     expect(cssRules.get(".board-breadcrumbs")?.get("overflow")).toBe("hidden");
@@ -446,18 +1929,11 @@ describe("BoardScene layout conformance (§3 & §8)", () => {
     expect(cssRules.get(".board-header-actions")?.get("flex-wrap")).toBe("nowrap");
     expect(boardViewText).toContain("title={crumb.title}");
 
-    for (const level of ["L0", "branch", "L1", "L2"] as const) {
-      const layout = layoutBoardScene(longTwelve, 1280, level, "all");
-      expect((layout.areas.mapArea as { y?: number }).y, `${level} mapArea.y`).toBe(topL0);
-    }
-  });
-
-  test("buildBoardHeaderViewModel keeps a fixed single-line breadcrumb with branch level, ellipsized middle segments, full title tooltips, and level-invariant HUD controls", () => {
     const longFeatureTitle = "Trust each sample's pass, fail, stale or untested status";
     const longSampleText =
       "A request with no token or from another site's Origin gets 401/403 and never touches any project.";
     const longTwelve = structuredClone(GOLDEN_SCENES.get("twelve")!);
-    longTwelve.map.leaves[0]!.name = longFeatureTitle;
+    longTwelve.map.features[0]!.name = longFeatureTitle;
     longTwelve.rail.features[0]!.title = longFeatureTitle;
     longTwelve.rail.features[0]!.samples.items[0]!.text = longSampleText;
 
@@ -468,7 +1944,12 @@ describe("BoardScene layout conformance (§3 & §8)", () => {
       intents: [
         { code: "zoom_to_feature", params: { featureId: "feature-1" }, enabled: true, disabledReason: null },
         { code: "zoom_out", enabled: true, disabledReason: null },
-        { code: "ask_agent", params: { anchor: { featureId: "feature-1", sampleId: "sample-1" } }, enabled: true, disabledReason: null },
+        {
+          code: "ask_agent",
+          params: { anchor: { featureId: "feature-1", sampleId: "sample-1" } },
+          enabled: true,
+          disabledReason: null,
+        },
       ],
     });
 
@@ -597,376 +2078,7 @@ describe("BoardScene layout conformance (§3 & §8)", () => {
     }
   });
 
-  test("L0 keeps the existing name ellipsis and takes its name from the scene", () => {
-    const stylesText = readFileSync(resolve(import.meta.dir, "../styles.css"), "utf8");
-    const cssRules = parseCssRules(stylesText);
-
-    const titleRule = cssRules.get(".board-card-title");
-    expect(titleRule?.get("display")).toBe("-webkit-box");
-    expect(titleRule?.get("-webkit-line-clamp")).toBe("2");
-    expect(titleRule?.get("-webkit-box-orient")).toBe("vertical");
-    expect(titleRule?.get("overflow")).toBe("hidden");
-    expect(titleRule?.get("text-overflow")).toBe("ellipsis");
-    expect(titleRule?.get("white-space")).not.toBe("nowrap");
-
-    const scene = structuredClone(GOLDEN_SCENES.get("calm")!);
-    scene.map.leaves[0]!.name = "Only my browser can drive local agents";
-    const cards = buildCardViewModels(scene, "all");
-    expect(cards[0]!.visibleLines.map(l => l.line)).toEqual([1]);
-    expect(cards[0]!.visibleLines[0]).toMatchObject({
-      line: 1,
-      kind: "title_status",
-      title: "Only my browser can drive local agents",
-    });
-  });
-
-  test("layoutBoardScene fits map canvas inside map clientWidth with vertical scrollbar gutter at 1280px with 13 cards", () => {
-    const stylesText = readFileSync(resolve(import.meta.dir, "../styles.css"), "utf8");
-    const boardViewText = readFileSync(resolve(import.meta.dir, "../views/BoardView.tsx"), "utf8");
-    const cssRules = parseCssRules(stylesText);
-
-    expect(cssRules.get(".board-map-pane")?.get("scrollbar-gutter")).toBe("stable");
-    expect(boardViewText).toContain("mapClientWidthPx");
-
-    const thirteen = structuredClone(GOLDEN_SCENES.get("twelve")!);
-    const thirteenthCard = structuredClone(thirteen.map.leaves[0]!);
-    thirteenthCard.featureId = "feature-13";
-    thirteenthCard.branchId = "reports";
-    thirteenthCard.place = 42;
-    thirteenthCard.rect = { x: 5, y: 20, w: 4, h: 2 };
-    thirteen.map.leaves.push(thirteenthCard);
-    thirteen.map.branches.at(-1)!.rect.h = 16;
-    thirteen.map.bounds.h = 24;
-
-    for (const level of ["L0", "branch", "L1", "L2"] as const) {
-      const withClientWidth = layoutBoardScene(thirteen, 1280, level, "all", {
-        mapClientWidthPx: 885,
-      });
-      const withGutter = layoutBoardScene(thirteen, 1280, level, "all", {
-        scrollbarGutterPx: 15,
-      });
-
-      expect(withClientWidth).toEqual(withGutter);
-      expect(withClientWidth.areas.mapArea.clientWidth).toBe(885);
-      expect(withClientWidth.canvas.widthPx).toBeLessThanOrEqual(885);
-      expect(withClientWidth.canvas.heightPx).toBeGreaterThan(670);
-      for (const card of withClientWidth.cards) {
-        expect(card.pxRect.left + card.pxRect.width).toBeLessThanOrEqual(885);
-      }
-    }
-  });
-
-  test("BoardView derives layout strictly from measured map clientWidth before first paint, never from a fallback", () => {
-    expect(resolveBoardLayoutInput(null)).toBeNull();
-    expect(resolveBoardLayoutInput({ containerWidthPx: 0, mapClientWidthPx: 885 })).toBeNull();
-    expect(resolveBoardLayoutInput({ containerWidthPx: 1280, mapClientWidthPx: 0 })).toBeNull();
-    expect(resolveBoardLayoutInput({ containerWidthPx: -1, mapClientWidthPx: 885 })).toBeNull();
-    expect(
-      resolveBoardLayoutInput({ containerWidthPx: Number.NaN, mapClientWidthPx: 885 }),
-    ).toBeNull();
-
-    expect(readBoardViewportMeasurement(null, { clientWidth: 885 })).toBeNull();
-    expect(readBoardViewportMeasurement({ clientWidth: 1280 }, null)).toBeNull();
-    expect(readBoardViewportMeasurement({ clientWidth: 0 }, { clientWidth: 885 })).toBeNull();
-    expect(readBoardViewportMeasurement({ clientWidth: 1280 }, { clientWidth: 0 })).toBeNull();
-    expect(
-      readBoardViewportMeasurement({ clientWidth: 1280.9 }, { clientWidth: 885.4 }),
-    ).toEqual({
-      containerWidthPx: 1280,
-      mapClientWidthPx: 885,
-    });
-
-    const initial = { containerWidthPx: 1280, mapClientWidthPx: 885 };
-    expect(mergeBoardViewportMeasurement(initial, null)).toBe(initial);
-    expect(
-      mergeBoardViewportMeasurement(initial, { containerWidthPx: 1280, mapClientWidthPx: 885 }),
-    ).toBe(initial);
-    expect(
-      mergeBoardViewportMeasurement(initial, { containerWidthPx: 1440, mapClientWidthPx: 1045 }),
-    ).toEqual({ containerWidthPx: 1440, mapClientWidthPx: 1045 });
-
-    const thirteen = structuredClone(GOLDEN_SCENES.get("twelve")!);
-    const thirteenthCard = structuredClone(thirteen.map.leaves[0]!);
-    thirteenthCard.featureId = "feature-13";
-    thirteenthCard.branchId = "reports";
-    thirteenthCard.place = 42;
-    thirteenthCard.rect = { x: 5, y: 20, w: 4, h: 2 };
-    thirteen.map.leaves.push(thirteenthCard);
-    thirteen.map.branches.at(-1)!.rect.h = 16;
-    thirteen.map.bounds.h = 24;
-
-    const layoutInput = resolveBoardLayoutInput(initial)!;
-    expect(layoutInput).toEqual({ containerWidthPx: 1280, mapClientWidthPx: 885 });
-
-    const baseline = layoutBoardScene(thirteen, layoutInput.containerWidthPx, "L0", "all", {
-      mapClientWidthPx: layoutInput.mapClientWidthPx,
-    });
-    expect(baseline.canvas.widthPx).toBe(885);
-    expect(baseline.cards[0]!.pxRect.width).toBeCloseTo(
-      ((885 - BOARD_MAP_CHROME_X_PX) * 4) / 29 - BOARD_LEAF_GUTTER_X_PX,
-    );
-
-    const fallbackLayout = layoutBoardScene(thirteen, 1280, "L0", "all");
-    expect(fallbackLayout.cards[0]!.pxRect.width).toBeCloseTo(
-      ((900 - BOARD_MAP_CHROME_X_PX) * 4) / 29 - BOARD_LEAF_GUTTER_X_PX,
-    );
-    expect(baseline.cards[0]!.pxRect.width).not.toBe(fallbackLayout.cards[0]!.pxRect.width);
-
-    for (const level of ["L0", "branch", "L1", "L2"] as const) {
-      for (const lens of ["all", "attention"] as const) {
-        const next = layoutBoardScene(thirteen, layoutInput.containerWidthPx, level, lens, {
-          mapClientWidthPx: layoutInput.mapClientWidthPx,
-        });
-        expect(next).toEqual(baseline);
-      }
-    }
-
-    const stylesText = readFileSync(resolve(import.meta.dir, "../styles.css"), "utf8");
-    const boardViewText = readFileSync(resolve(import.meta.dir, "../views/BoardView.tsx"), "utf8");
-    const cssRules = parseCssRules(stylesText);
-
-    expect(cssRules.get(".board-rail-pane")?.get("width")).toBe("min(380px, 50%)");
-    expect(boardViewText).toContain("useLayoutEffect");
-    expect(boardViewText).toContain("readBoardViewportMeasurement");
-    expect(boardViewText).toContain("resolveBoardLayoutInput");
-    expect(boardViewText).toContain("ResizeObserver");
-    expect(boardViewText).not.toContain("useState(1280)");
-
-    const layoutMemoMatch = boardViewText.match(
-      /const layout = useMemo\([\s\S]*?\n  \}, \[([^\]]*)\]\);/u,
-    );
-    expect(layoutMemoMatch?.[1]?.trim()).toBe("scene, viewport");
-  });
-
-  test("L2 header badges lay out status and boundBy text without overlap", () => {
-    const stylesText = readFileSync(resolve(import.meta.dir, "../styles.css"), "utf8");
-    const cssRules = parseCssRules(stylesText);
-
-    const badgesRule = cssRules.get(".board-card-badges");
-    expect(badgesRule?.get("display")).toBe("flex");
-    expect(badgesRule?.get("flex-wrap")).toBe("wrap");
-    expect(badgesRule?.get("gap")).toBeDefined();
-
-    const boundByRule = cssRules.get(".board-bound-by");
-    expect(boundByRule?.get("min-width")).toBe("0");
-
-    const l2Vm = buildL2RailViewModel(
-      makeSampleScene({
-        status: { code: "stale", text: "stale" },
-        layer: { code: "intent", text: null },
-        boundBy: "Binding author unknown.",
-        reasons: [{ code: "test_changed_since_run", text: "The test changed after it ran." }],
-        failureMessage: null,
-      }),
-    );
-
-    expect(l2Vm.status.token.text).toBe("stale");
-    expect(l2Vm.boundBy).toBe("Binding author unknown.");
-  });
-});
-
-describe("BoardScene L0 card budget conformance (§4.2 & §8)", () => {
-  test("L0 leaves render at most two lines, never a sentence summary, and omit line 2 when signal is null", () => {
-    const stylesText = readFileSync(resolve(import.meta.dir, "../styles.css"), "utf8");
-    const cssRules = parseCssRules(stylesText);
-    expect(cssRules.get('.board-card[data-board-status="stale"]')?.get("border-color")).toBe(
-      "var(--board-stale)",
-    );
-
-    for (const [name, scene] of GOLDEN_SCENES) {
-      const cards = buildCardViewModels(scene, "all");
-      expect(cards).toHaveLength(scene.map.leaves.length);
-
-      for (let i = 0; i < scene.map.leaves.length; i += 1) {
-        const raw = scene.map.leaves[i]!;
-        const vm = cards[i]!;
-        expect(vm.visibleLines.length, `${name}:${raw.featureId}`).toBeLessThanOrEqual(2);
-        expect(vm.visibleLines, `${name}:${raw.featureId}`).toHaveLength(raw.signal ? 2 : 1);
-        expect(vm.visibleLines[0]).toMatchObject({
-          line: 1, kind: "title_status", title: raw.name, status: { token: raw.status },
-        });
-        if (raw.signal) expect(vm.visibleLines[1]).toEqual({ line: 2, kind: "signal", signal: raw.signal });
-
-        const featureDetail = scene.rail.features.find(f => f.featureId === raw.featureId);
-        const serializedLeaf = JSON.stringify(vm.visibleLines);
-        if (featureDetail?.summary?.trim()) {
-          expect(serializedLeaf).not.toContain(featureDetail.summary.trim());
-        }
-      }
-    }
-
-    const calmLookup = buildCardViewModels(GOLDEN_SCENES.get("calm")!, "all").find(
-      c => c.featureId === "lookup",
-    )!;
-    expect(JSON.stringify(calmLookup)).not.toContain("Find a record by its key.");
-
-    const treeSearch = buildCardViewModels(GOLDEN_SCENES.get("tree")!, "all").find(
-      c => c.featureId === "search",
-    )!;
-    expect(JSON.stringify(treeSearch)).not.toContain("输入关键字即可找到对应的记录。");
-  });
-
-  test("trunk, branch nodes, branch rail (in place order), and L1 branch link conform across all six goldens", () => {
-    const stylesText = readFileSync(resolve(import.meta.dir, "../styles.css"), "utf8");
-    const cssRules = parseCssRules(stylesText);
-    expect(cssRules.get(".board-trunk-bar")).toBeDefined();
-    expect(cssRules.get(".board-branch-divider")?.get("border-top")).toContain("dashed");
-    expect(cssRules.get(".board-branch-connector line")?.get("stroke")).toBe("var(--border-strong)");
-    expect(cssRules.get(".board-branch-node")?.get("border-left")).toContain("3px solid");
-
-    // Trunk rendered when present, omitted when empty
-    for (const name of ["calm", "failed", "busy", "twelve", "tree"] as const) {
-      const scene = GOLDEN_SCENES.get(name)!;
-      const trunk = buildTrunkViewModel(scene, "Yggdrasill");
-      expect(trunk, name).toEqual({
-        projectName: "Yggdrasill",
-        sentence: scene.map.trunk,
-      });
-    }
-    expect(buildTrunkViewModel(GOLDEN_SCENES.get("stale-reasons")!, "Yggdrasill")).toBeNull();
-    const whitespaceTrunk = structuredClone(GOLDEN_SCENES.get("calm")!);
-    whitespaceTrunk.map.trunk = "   ";
-    expect(buildTrunkViewModel(whitespaceTrunk, "Yggdrasill")).toBeNull();
-
-    // Branch nodes and branch rail view-models across all six goldens (incl. Unsorted)
-    for (const [name, scene] of GOLDEN_SCENES) {
-      const branchNodes = buildBranchNodeViewModels(scene, "all");
-      expect(branchNodes, name).toHaveLength(scene.map.branches.length);
-
-      for (const rawBranch of scene.map.branches) {
-        const node = branchNodes.find(b => b.branchId === rawBranch.branchId)!;
-        expect(node.name).toBe(rawBranch.name);
-        expect(node.statusLine).toBe(rawBranch.statusLine);
-        expect(node.selectIntent?.code).toBe("zoom_to_branch");
-
-        const railBranch = buildBranchRailViewModel(scene, rawBranch.branchId)!;
-        const expectedPlaces = scene.map.leaves
-          .filter(leaf => leaf.branchId === rawBranch.branchId)
-          .sort((a, b) => a.place - b.place)
-          .map(leaf => ({ featureId: leaf.featureId, place: leaf.place }));
-        expect(
-          railBranch.leaves.map(l => ({ featureId: l.featureId, place: l.place })),
-          `${name}:${rawBranch.branchId} place order`,
-        ).toEqual(expectedPlaces);
-        for (const leaf of railBranch.leaves) {
-          expect(leaf.intent.code).toBe("zoom_to_feature");
-        }
-      }
-    }
-
-    // Verify branch rail explicitly sorts by map leaf place even if rail.branches leaves are unsorted
-    const shuffledTree = structuredClone(GOLDEN_SCENES.get("tree")!);
-    shuffledTree.rail.branches[0]!.leaves.reverse();
-    const sortedRecordsRail = buildBranchRailViewModel(shuffledTree, "records")!;
-    expect(sortedRecordsRail.name).toBe("共享记录查阅和管理");
-    expect(sortedRecordsRail.summary).toBe("查找、编辑和归档共享记录。");
-    expect(sortedRecordsRail.statusLine).toBe("6 项 · 1 项失败 · 1 项已过期 · 1 项没测");
-    expect(sortedRecordsRail.leaves.map(l => [l.featureId, l.place])).toEqual([
-      ["search", 0],
-      ["lookup", 1],
-      ["edit", 3],
-      ["add", 4],
-      ["archive", 5],
-      ["restore", 6],
-    ]);
-
-    // Unsorted branch works like any other branch
-    const unsortedRail = buildBranchRailViewModel(shuffledTree, "_unsorted")!;
-    expect(unsortedRail.name).toBe("未分类");
-    expect(unsortedRail.leaves.map(l => l.featureId)).toEqual(["import"]);
-
-    // L1 header exposes branch link back, summary, sample counts, primary reason, and localized titles
-    const treeL1 = buildL1RailViewModel(shuffledTree, "search")!;
-    expect(treeL1.header.branch).toEqual({
-      text: "共享记录查阅和管理",
-      intent: {
-        code: "zoom_to_branch",
-        params: { branchId: "records" },
-        enabled: true,
-        disabledReason: null,
-      },
-    });
-    expect(treeL1.header.summary).toBe("输入关键字即可找到对应的记录。");
-    expect(treeL1.header.sampleCounts).toEqual([
-      { code: "stale", count: 1, visual: getStatusVisual("stale") },
-    ]);
-    expect(treeL1.header.primaryReason).toEqual({
-      code: "feature_code_changed_since_run",
-      text: "功能代码在测试运行后发生了变化。",
-    });
-    expect(treeL1.titles.samples).toBe("样例");
-  });
-
-  test("attention lens changes card and branch salience presentation only, never positions or raw counts", () => {
-    const busy = GOLDEN_SCENES.get("busy")!;
-    const allCards = buildCardViewModels(busy, "all");
-    const attentionCards = buildCardViewModels(busy, "attention");
-
-    const byIdAll = new Map(allCards.map(c => [c.featureId, c]));
-    const byIdAttention = new Map(attentionCards.map(c => [c.featureId, c]));
-
-    expect(byIdAll.get("archive")?.effectiveSalience).toBe("normal");
-    expect(byIdAttention.get("archive")?.effectiveSalience).toBe("quiet");
-    expect(byIdAttention.get("cache")?.effectiveSalience).toBe("active");
-    expect(byIdAttention.get("filter")?.effectiveSalience).toBe("changed");
-    expect(resolveCardSalience("urgent", "attention")).toBe("urgent");
-    expect(resolveCardSalience("normal", "all")).toBe("normal");
-
-    const twelveAllBranches = buildBranchNodeViewModels(GOLDEN_SCENES.get("twelve")!, "all");
-    const twelveAttBranches = buildBranchNodeViewModels(GOLDEN_SCENES.get("twelve")!, "attention");
-    expect(twelveAllBranches.every(b => b.effectiveSalience === "normal")).toBe(true);
-    expect(twelveAttBranches.every(b => b.effectiveSalience === "quiet")).toBe(true);
-  });
-
-  test("L0 card line 1 renders title + symbol-only status while exposing accessible status label, and L1/L2 keep full labels", () => {
-    const expectedSymbols: Record<SceneStatusCode, StatusVisual["symbol"]> = {
-      failed: "cross",
-      passed_unfalsified: "hollow-tick",
-      stale: "clock",
-      untested: "hollow-circle",
-      passed_verified: "solid-tick",
-    };
-
-    for (const [name, scene] of GOLDEN_SCENES) {
-      const cards = buildCardViewModels(scene, "all");
-      for (let i = 0; i < scene.map.leaves.length; i += 1) {
-        const raw = scene.map.leaves[i]!;
-        const vm = cards[i]!;
-        const line1 = vm.visibleLines[0]!;
-        expect(line1.kind).toBe("title_status");
-        if (line1.kind !== "title_status") continue;
-
-        expect(line1.title).toBe(raw.name);
-        expect(line1.status.display, `${name}:${raw.featureId}`).toBe("symbol_only");
-        expect(line1.status.visibleText, `${name}:${raw.featureId}`).toBeNull();
-        expect(line1.status.accessibleLabel, `${name}:${raw.featureId}`).toBe(
-          raw.status.text,
-        );
-        expect(line1.status.visual.symbol, `${name}:${raw.featureId}`).toBe(
-          expectedSymbols[raw.status.code],
-        );
-        if (raw.status.code === "passed_unfalsified") {
-          expect(line1.status.accessibleLabel).toBe(
-            name === "tree" ? "通过 · 未证伪" : "passed · not falsified",
-          );
-          expect(line1.status.visual.filled).toBe(false);
-          expect(line1.status.visual.borderStyle).toBe("dashed");
-        }
-      }
-    }
-
-    const calmScene = GOLDEN_SCENES.get("calm")!;
-    const calmL1 = buildL1RailViewModel(calmScene, "lookup")!;
-    expect(calmL1.header.status.token.text).toBe("passed · not falsified");
-    expect(calmL1.samples.items[0]?.status.token.text).toBe("passed · not falsified");
-
-    const sampleL2 = buildL2RailViewModel(makeSampleScene());
-    expect(sampleL2.status.token.text).toBe("failed");
-  });
-});
-
-describe("Semantic token visuals & layer visibility (§5 & §8)", () => {
-  test("maps status codes to required visual properties and never renders passed_unfalsified as solid", () => {
+  test("maps status codes to required visual properties, never renders passed_unfalsified as solid, and covers layer visuals and stale reasons", () => {
     const passed = getStatusVisual("passed_unfalsified");
     expect(passed).toEqual({
       code: "passed_unfalsified",
@@ -988,24 +2100,63 @@ describe("Semantic token visuals & layer visibility (§5 & §8)", () => {
       tone: "neutral",
       symbol: "hollow-circle",
     });
-  });
 
-  test("inference items never produce a visible layer label across L1 and L2", () => {
+    expect(getSampleDotVisual("passed_unfalsified")).toMatchObject({
+      tone: "positive",
+      shape: "hollow-ring-tick",
+      filled: false,
+    });
+
+    const expectedSymbols: Record<SceneStatusCode, StatusVisual["symbol"]> = {
+      failed: "cross",
+      passed_unfalsified: "hollow-tick",
+      stale: "clock",
+      untested: "hollow-circle",
+      passed_verified: "solid-tick",
+    };
+
     for (const [name, scene] of GOLDEN_SCENES) {
-      for (const feature of scene.rail.features) {
-        const l1 = buildL1RailViewModel(scene, feature.featureId)!;
-        for (const item of [...l1.behaviours.items, ...l1.samples.items]) {
-          if (item.layer.code === "inference" || item.layer.code === "intent") {
-            expect(item.layer.visibleLabel, `${name}:${feature.featureId}:${item.id}`).toBeNull();
-          } else {
-            expect(
-              item.layer.visibleLabel,
-              `${name}:${feature.featureId}:${item.id}`,
-            ).not.toBeNull();
+      const features = buildFeatureNodeViewModels(scene, "all");
+      for (let i = 0; i < scene.map.features.length; i += 1) {
+        const raw = scene.map.features[i]!;
+        const vm = features[i]!;
+        const line1 = vm.visibleLines[0]!;
+        expect(line1.kind).toBe("title_status");
+        if (line1.kind !== "title_status") continue;
+
+        expect(line1.title).toBe(raw.name);
+        expect(line1.status.display, `${name}:${raw.featureId}`).toBe("symbol_only");
+        expect(line1.status.visibleText, `${name}:${raw.featureId}`).toBeNull();
+        expect(line1.status.accessibleLabel, `${name}:${raw.featureId}`).toBe(raw.status.text);
+        expect(line1.status.visual.symbol, `${name}:${raw.featureId}`).toBe(
+          expectedSymbols[raw.status.code],
+        );
+        if (raw.status.code === "passed_unfalsified") {
+          expect(line1.status.accessibleLabel).toBe(
+            name === "tree" ? "通过 · 未证伪" : "passed · not falsified",
+          );
+          expect(line1.status.visual.filled).toBe(false);
+          expect(line1.status.visual.borderStyle).toBe("dashed");
+          expect(line1.status.dotVisual.filled).toBe(false);
+        }
+      }
+
+      for (const branch of scene.rail.branches) {
+        for (const leaf of branch.leaves) {
+          if (leaf.status.code === "stale") {
+            expect(leaf.line?.trim().length, `${name}:${leaf.featureId}`).toBeGreaterThan(0);
           }
         }
       }
     }
+
+    const calmScene = GOLDEN_SCENES.get("calm")!;
+    const calmL1 = buildL1RailViewModel(calmScene, "lookup")!;
+    expect(calmL1.header.status.token.text).toBe("passed · not falsified");
+    expect(calmL1.samples.items[0]?.status.token.text).toBe("passed · not falsified");
+
+    const sampleL2 = buildL2RailViewModel(makeSampleScene());
+    expect(sampleL2.status.token.text).toBe("failed");
 
     const inferenceSample = makeSampleScene({ layer: { code: "inference", text: null } });
     expect(buildL2RailViewModel(inferenceSample).layer).toEqual({
@@ -1013,7 +2164,6 @@ describe("Semantic token visuals & layer visibility (§5 & §8)", () => {
       visibleLabel: null,
       railStyle: "dotted",
     });
-
     expect(getLayerVisual({ code: "fact", text: "fact" })).toEqual({
       code: "fact",
       visibleLabel: "fact",
@@ -1029,29 +2179,6 @@ describe("Semantic token visuals & layer visibility (§5 & §8)", () => {
       visibleLabel: "decided by human",
       railStyle: "strong",
     });
-  });
-
-  test("every stale feature and sample exposes reason text in the rails", () => {
-    for (const [name, scene] of GOLDEN_SCENES) {
-      for (const branch of scene.rail.branches) {
-        for (const leaf of branch.leaves) {
-          if (leaf.status.code === "stale") expect(leaf.line?.trim().length, `${name}:${leaf.featureId}`).toBeGreaterThan(0);
-        }
-      }
-
-      for (const feature of scene.rail.features) {
-        const l1 = buildL1RailViewModel(scene, feature.featureId)!;
-        for (const sample of l1.samples.items) {
-          if (sample.status.token.code === "stale") {
-            expect(sample.reasons.length, `${name}:${feature.featureId}:${sample.id}`).toBeGreaterThan(0);
-            for (const reason of sample.reasons) {
-              expect(reason.text.trim().length).toBeGreaterThan(0);
-            }
-            expect(sample.summary?.trim().length).toBeGreaterThan(0);
-          }
-        }
-      }
-    }
 
     const staleL2 = buildL2RailViewModel(
       makeSampleScene({
@@ -1068,84 +2195,96 @@ describe("Semantic token visuals & layer visibility (§5 & §8)", () => {
       "The test run included uncommitted changes.",
     ]);
   });
-});
 
-describe("Intent conformance & dispatchBoardIntent (§7 & §8)", () => {
-  test("every rendered interactive control emits an intent that exists verbatim in the scene", () => {
+  test("tree nodes take feature and branch names from the scene with ellipsis styling and place-ordered branch rails", () => {
+    const stylesText = readFileSync(resolve(import.meta.dir, "../styles.css"), "utf8");
+    const cssRules = parseCssRules(stylesText);
+
+    const titleRule = cssRules.get(".board-tree-feature-name");
+    expect(titleRule?.get("display")).toBe("-webkit-box");
+    expect(titleRule?.get("-webkit-line-clamp")).toBe("2");
+    expect(titleRule?.get("-webkit-box-orient")).toBe("vertical");
+    expect(titleRule?.get("overflow")).toBe("hidden");
+    expect(titleRule?.get("text-overflow")).toBe("ellipsis");
+    expect(titleRule?.get("white-space")).not.toBe("nowrap");
+
+    const mutated = structuredClone(GOLDEN_SCENES.get("calm")!);
+    mutated.map.features[0]!.name = "Only my browser can drive local agents";
+    mutated.map.branches[0]!.name = "Custom branch from scene";
+    const features = buildFeatureNodeViewModels(mutated, "all");
+    expect(features[0]!.visibleLines.map(l => l.line)).toEqual([1]);
+    expect(features[0]!.visibleLines[0]).toMatchObject({
+      line: 1,
+      kind: "title_status",
+      title: "Only my browser can drive local agents",
+    });
+    expect(buildBranchNodeViewModels(mutated, "all")[0]!.name).toBe("Custom branch from scene");
+
+    // Branch nodes and place-ordered branch rails across all goldens
     for (const [name, scene] of GOLDEN_SCENES) {
-      const sceneIntents = collectAllSceneIntents(scene);
+      const branchNodes = buildBranchNodeViewModels(scene, "all");
+      expect(branchNodes, name).toHaveLength(scene.map.branches.length);
 
-      for (const lens of ["all", "attention"] as const) {
-        const l0Controls = collectRenderedControlIntents(scene, { level: "L0" }, lens);
-        for (const intent of l0Controls) {
-          expect(sceneIntents, `${name} L0 ${intent.code}`).toContainEqual(intent);
-        }
+      for (const rawBranch of scene.map.branches) {
+        const node = branchNodes.find(b => b.branchId === rawBranch.branchId)!;
+        expect(node.name).toBe(rawBranch.name);
+        expect(node.statusLine).toBe(rawBranch.statusLine);
+        expect(node.selectIntent?.code).toBe("zoom_to_branch");
 
-        for (const branch of scene.rail.branches) {
-          const branchControls = collectRenderedControlIntents(
-            scene,
-            { level: "branch", branchId: branch.branchId },
-            lens,
-          );
-          for (const intent of branchControls) {
-            expect(sceneIntents, `${name} branch ${branch.branchId} ${intent.code}`).toContainEqual(
-              intent,
-            );
-          }
-        }
-
-        for (const feature of scene.rail.features) {
-          const l1Controls = collectRenderedControlIntents(
-            scene,
-            { level: "L1", featureId: feature.featureId },
-            lens,
-          );
-          for (const intent of l1Controls) {
-            expect(sceneIntents, `${name} L1 ${feature.featureId} ${intent.code}`).toContainEqual(
-              intent,
-            );
-          }
-
-          for (const sample of feature.samples.items) {
-            const sampleScene = makeSampleScene({
-              featureId: feature.featureId,
-              id: sample.id,
-              intents: [
-                {
-                  code: "zoom_to_feature",
-                  params: { featureId: feature.featureId },
-                  enabled: true,
-                  disabledReason: null,
-                },
-                { code: "zoom_out", enabled: true, disabledReason: null },
-                {
-                  code: "ask_agent",
-                  params: { anchor: { featureId: feature.featureId, sampleId: sample.id } },
-                  enabled: true,
-                  disabledReason: null,
-                },
-              ],
-            });
-            const allWithL2 = collectAllSceneIntents(scene, sampleScene);
-            const l2Controls = collectRenderedControlIntents(
-              scene,
-              { level: "L2", featureId: feature.featureId, sampleId: sample.id },
-              lens,
-              sampleScene,
-            );
-            for (const intent of l2Controls) {
-              expect(
-                allWithL2,
-                `${name} L2 ${feature.featureId}:${sample.id} ${intent.code}`,
-              ).toContainEqual(intent);
-            }
-          }
-        }
+        const railBranch = buildBranchRailViewModel(scene, rawBranch.branchId)!;
+        const expectedPlaces = scene.map.features
+          .filter(feature => feature.branchId === rawBranch.branchId)
+          .sort((a, b) => a.place - b.place)
+          .map(feature => ({ featureId: feature.featureId, place: feature.place }));
+        expect(
+          railBranch.leaves.map(l => ({ featureId: l.featureId, place: l.place })),
+          `${name}:${rawBranch.branchId} place order`,
+        ).toEqual(expectedPlaces);
       }
     }
+
+    // Verify branch rail explicitly sorts by map feature place even if rail.branches leaves are reversed
+    const shuffledTree = structuredClone(GOLDEN_SCENES.get("tree")!);
+    shuffledTree.rail.branches[0]!.leaves.reverse();
+    const sortedRecordsRail = buildBranchRailViewModel(shuffledTree, "records")!;
+    expect(sortedRecordsRail.name).toBe("共享记录查阅和管理");
+    expect(sortedRecordsRail.summary).toBe("查找、编辑和归档共享记录。");
+    expect(sortedRecordsRail.statusLine).toBe("6 项 · 1 项失败 · 1 项已过期 · 1 项没测");
+    expect(sortedRecordsRail.leaves.map(l => [l.featureId, l.place])).toEqual([
+      ["search", 0],
+      ["lookup", 1],
+      ["edit", 3],
+      ["add", 4],
+      ["archive", 5],
+      ["restore", 6],
+    ]);
+
+    const unsortedRail = buildBranchRailViewModel(shuffledTree, "_unsorted")!;
+    expect(unsortedRail.name).toBe("未分类");
+    expect(unsortedRail.leaves.map(l => l.featureId)).toEqual(["import"]);
+
+    const treeL1 = buildL1RailViewModel(shuffledTree, "search")!;
+    expect(treeL1.header.branch).toEqual({
+      text: "共享记录查阅和管理",
+      intent: {
+        code: "zoom_to_branch",
+        params: { branchId: "records" },
+        enabled: true,
+        disabledReason: null,
+      },
+    });
+    expect(treeL1.header.summary).toBe("输入关键字即可找到对应的记录。");
+    expect(treeL1.header.sampleCounts).toEqual([
+      { code: "stale", count: 1, visual: getStatusVisual("stale") },
+    ]);
+    expect(treeL1.header.primaryReason).toEqual({
+      code: "feature_code_changed_since_run",
+      text: "功能代码在测试运行后发生了变化。",
+    });
+    expect(treeL1.titles.samples).toBe("样例");
   });
 
-  test("dispatchBoardIntent maps board renderer intent codes, respects disabledReason, and handles 409 conflicts", async () => {
+  test("dispatchBoardIntent maps every board renderer intent code, respects disabledReason, and handles 409 conflicts", async () => {
     const scene = GOLDEN_SCENES.get("failed")!;
     const sampleScene = makeSampleScene();
     const calls: string[] = [];
@@ -1365,148 +2504,12 @@ describe("Intent conformance & dispatchBoardIntent (§7 & §8)", () => {
     expect(conflictMsg as string | null).toBe(BOARD_CONFLICT_NOTICE);
     expect(refetchCount).toBe(5);
   });
-});
 
-describe("HUD, Rail, and Move dialog view-models", () => {
-  test("HUD emphasizes non-zero failed counts and formats lastRun timestamps cleanly", () => {
-    const failedScene = GOLDEN_SCENES.get("failed")!;
-    const failedHud = buildHudViewModel(failedScene, "all", { timeZone: "UTC" });
-    const failed = failedHud.counts.find(c => c.key === "failed");
-    const passed = failedHud.counts.find(c => c.key === "passed");
-    expect(failed?.emphasized).toBe(true);
-    expect(passed?.emphasized).toBe(false);
-    expect(failedHud.lastRun?.isFailure).toBe(true);
-    expect(failedHud.lastRun?.startedAt).toBe("2026-11-26T04:00:00.000Z");
-    expect(failedHud.lastRun?.text).toBe(
-      "Last run failed (exit 1) · abcdef0 · Nov 26, 04:00 · 9 results",
-    );
+  test("reduceBoardNav reconciles missing branches, samples, and features cleanly", () => {
+    const scene = GOLDEN_SCENES.get("failed")!;
+    const l2: BoardNavState = { level: "L2", featureId: "move", sampleId: "replay" };
 
-    const calmHud = buildHudViewModel(GOLDEN_SCENES.get("calm")!, "attention", {
-      timeZone: "Asia/Shanghai",
-    });
-    expect(calmHud.counts.every(c => !c.emphasized)).toBe(true);
-    expect(calmHud.lastRun?.isFailure).toBe(false);
-    expect(calmHud.lastRun?.startedAt).toBe("2026-11-26T04:00:00.000Z");
-    expect(calmHud.lastRun?.text).toBe(
-      "Last run completed · abcdef0 · Nov 26, 12:00 · 2 results",
-    );
-    expect(calmHud.lensControls.find(c => c.lens === "attention")?.active).toBe(true);
-  });
-
-  test("L0 rail shows empty block with formatted lastRunLine on calm boards and attention list on busy boards", () => {
-    const calmRail = buildL0RailViewModel(GOLDEN_SCENES.get("calm")!, { timeZone: "UTC" });
-    expect(calmRail.attention).toEqual([]);
-    expect(calmRail.empty?.text).toBe("Nothing needs you.");
-    expect(calmRail.empty?.lastRunLine).toBe(
-      "Last run completed · abcdef0 · Nov 26, 04:00 · 2 results",
-    );
-
-    const busyRail = buildL0RailViewModel(GOLDEN_SCENES.get("busy")!);
-    expect(busyRail.empty).toBeNull();
-    expect(busyRail.attention.map(item => item.code)).toEqual([
-      "active",
-      "active",
-      "changed_since_seen",
-      "changed_since_seen",
-    ]);
-  });
-
-  test("L1 rail preserves collapsed limits (8 behaviours/samples, 0 paths) and L2 splits source lines and formats history timestamps", () => {
-    const twelve = GOLDEN_SCENES.get("twelve")!;
-    const l1 = buildL1RailViewModel(twelve, "feature-1")!;
-    expect(l1.behaviours.count).toBe(9);
-    expect(l1.behaviours.visibleCount).toBe(8);
-    expect(l1.samples.count).toBe(9);
-    expect(l1.samples.visibleCount).toBe(8);
-    expect(l1.paths.count).toBe(3);
-    expect(l1.paths.visibleCount).toBe(0);
-
-    const l2Found = buildL2RailViewModel(
-      makeSampleScene(),
-      GOLDEN_SCENES.get("failed")!,
-      { timeZone: "Asia/Shanghai" },
-    );
-    expect(l2Found.featureTitle).toBe("Move a card");
-    expect(l2Found.source).toEqual({
-      code: "found",
-      file: "apps/server/test/board.test.ts",
-      startLine: 10,
-      endLine: 14,
-      commit: "abcdef0123456789abcdef0123456789abcdef01",
-      lines: [
-        { lineNumber: 10, text: "test('replay keeps card', () => {" },
-        { lineNumber: 11, text: "  expect(true).toBe(false);" },
-        { lineNumber: 12, text: "});" },
-      ],
-    });
-    expect(l2Found.history[0]?.startedAt).toBe("2026-11-26T04:00:00.000Z");
-    expect(l2Found.history[0]?.startedAtLabel).toBe("Nov 26, 12:00");
-    expect(l2Found.history[0]?.durationLabel).toBe("12.3 ms");
-
-    const l2Missing = buildL2RailViewModel(
-      makeSampleScene({ source: { code: "not_found", text: "Source not found." } }),
-    );
-    expect(l2Missing.source).toEqual({ code: "not_found", text: "Source not found." });
-  });
-
-  test("buildMoveSlotOptions produces coordinate-free choices grouped by branch for tree places", () => {
-    const scene = GOLDEN_SCENES.get("calm")!;
-    const moveGrid = buildMoveSlotOptions(scene, "lookup");
-    expect(moveGrid.rows).toBe(1);
-    expect(moveGrid.cols).toBe(6);
-    expect(moveGrid.branches).toEqual([
-      { branchId: "calm", branchName: "Catalog", startIndex: 0, count: 6 },
-    ]);
-    expect(moveGrid.options).toHaveLength(6);
-    expect(moveGrid.options.filter(o => o.kind === "current").map(o => o.slot)).toEqual([
-      { branchId: "calm", place: 0 },
-    ]);
-    expect(moveGrid.options.filter(o => o.kind === "occupied").map(o => o.label)).toEqual([
-      "Swap with Catalog search",
-    ]);
-    expect(moveGrid.options.filter(o => o.kind === "free")).toHaveLength(2);
-    for (const option of moveGrid.options) {
-      expect(option.label).not.toMatch(/\d+\s*,\s*\d+/);
-    }
-
-    const treeScene = GOLDEN_SCENES.get("tree")!;
-    const treeGrid = buildMoveSlotOptions(treeScene, "search");
-    expect(treeGrid.branches.map(b => [b.branchId, b.branchName, b.count])).toEqual([
-      ["records", "共享记录查阅和管理", 12],
-      ["reports", "报告", 6],
-      ["_unsorted", "未分类", 6],
-    ]);
-    expect(treeGrid.options.filter(o => o.kind === "free").map(o => o.slot)).toEqual([
-      { branchId: "records", place: 2 },
-      { branchId: "records", place: 7 },
-      { branchId: "reports", place: 1 },
-      { branchId: "_unsorted", place: 1 },
-    ]);
-  });
-});
-
-describe("navigation state machine L0 -> branch -> L1 -> L2, zoom_out order, and scene reconciliation", () => {
-  const scene = GOLDEN_SCENES.get("failed")!;
-
-  test("transitions L0 -> branch -> L1 -> L2, zoom_out follows L2 -> L1 -> branch -> map, and reconciles missing branches/features/samples", () => {
-    let nav = initialBoardNav;
-    expect(nav).toEqual({ level: "L0" });
-
-    nav = reduceBoardNav(nav, { type: "select_branch", branchId: "failed" });
-    expect(nav).toEqual({ level: "branch", branchId: "failed" });
-
-    nav = reduceBoardNav(nav, { type: "select_feature", featureId: "move" });
-    expect(nav).toEqual({ level: "L1", featureId: "move" });
-
-    nav = reduceBoardNav(nav, { type: "select_sample", featureId: "move", sampleId: "replay" });
-    expect(nav).toEqual({ level: "L2", featureId: "move", sampleId: "replay" });
-
-    expect(reduceBoardNav(nav, { type: "reconcile", scene })).toEqual({
-      level: "L2",
-      featureId: "move",
-      sampleId: "replay",
-    });
-
+    expect(reduceBoardNav(l2, { type: "reconcile", scene })).toEqual(l2);
     expect(reduceBoardNav({ level: "branch", branchId: "failed" }, { type: "reconcile", scene })).toEqual({
       level: "branch",
       branchId: "failed",
@@ -1522,166 +2525,22 @@ describe("navigation state machine L0 -> branch -> L1 -> L2, zoom_out order, and
     const withoutSample = structuredClone(scene);
     const moveFeat = withoutSample.rail.features.find(f => f.featureId === "move")!;
     moveFeat.samples.items = moveFeat.samples.items.filter(s => s.id !== "replay");
-    expect(reduceBoardNav(nav, { type: "reconcile", scene: withoutSample })).toEqual({
+    expect(reduceBoardNav(l2, { type: "reconcile", scene: withoutSample })).toEqual({
       level: "L1",
       featureId: "move",
     });
 
     const withoutFeature = structuredClone(scene);
     withoutFeature.rail.features = withoutFeature.rail.features.filter(f => f.featureId !== "move");
-    expect(reduceBoardNav(nav, { type: "reconcile", scene: withoutFeature })).toEqual({
+    expect(reduceBoardNav(l2, { type: "reconcile", scene: withoutFeature })).toEqual({
       level: "L0",
     });
 
-    // zoom_out order: L2 -> L1 -> branch -> map
-    nav = reduceBoardNav(nav, { type: "escape", scene });
-    expect(nav).toEqual({ level: "L1", featureId: "move" });
-    nav = reduceBoardNav(nav, { type: "escape", scene });
-    expect(nav).toEqual({ level: "branch", branchId: "failed" });
-    nav = reduceBoardNav(nav, { type: "escape", scene });
-    expect(nav).toEqual({ level: "L0" });
-    nav = reduceBoardNav(nav, { type: "escape", scene });
-    expect(nav).toEqual({ level: "L0" });
-
-    // Also works when feature is in _unsorted
-    const treeScene = GOLDEN_SCENES.get("tree")!;
-    const fromL2 = stepOutBoardNav({ level: "L2", featureId: "import", sampleId: "sample" }, treeScene);
-    expect(fromL2).toEqual({ level: "L1", featureId: "import" });
-    const fromL1 = stepOutBoardNav(fromL2, treeScene);
-    expect(fromL1).toEqual({ level: "branch", branchId: "_unsorted" });
-    const fromBranch = stepOutBoardNav(fromL1, treeScene);
-    expect(fromBranch).toEqual({ level: "L0" });
-  });
-});
-
-describe("still-used helpers: Ask agent, drafting, WS debouncing, formatting", () => {
-  test("buildAskAgentPromptFromScene and resolveAskAgentSessionId", () => {
-    const scene = GOLDEN_SCENES.get("failed")!;
-    expect(buildAskAgentPromptFromScene({ featureId: "move" }, scene)).toBe(
-      "@Move a card\n1 of 2 samples failed.",
-    );
-
-    const sessions = [
-      { id: "s-closed", status: "closed" as const },
-      { id: "s-idle", status: "idle" as const },
-      { id: "s-running", status: "running" as const },
-    ];
-    expect(resolveAskAgentSessionId(sessions, "s-running")).toBe("s-running");
-    expect(resolveAskAgentSessionId(sessions, "s-closed")).toBe("s-idle");
-    expect(resolveAskAgentSessionId(sessions, null)).toBe("s-idle");
-    expect(resolveAskAgentSessionId([{ id: "s-closed", status: "closed" }], "s-closed")).toBeNull();
-  });
-
-  test("deriveDraftEligibleProfiles & findDraftSession", () => {
-    const agents: AgentCatalogEntry[] = [
-      { id: "claude", name: "Claude Code", available: true },
-      { id: "codex", name: "Codex", available: false, reason: "npx not found" },
-    ];
-    const profiles: Profile[] = [
-      { id: "default:claude", name: "Claude Code · default", agentId: "claude", env: [] },
-      { id: "default:codex", name: "Codex · default", agentId: "codex", env: [] },
-    ];
-    const eligible = deriveDraftEligibleProfiles(profiles, agents);
-    expect(eligible.map(choice => choice.profile.id)).toEqual(["default:claude"]);
-    expect(deriveDraftEligibleProfiles(profiles, [])).toEqual([]);
-
-    const sessions = [
-      {
-        session: { id: "s-old", createdAt: "2026-11-22T09:00:00.000Z" },
-        title: "Draft board",
-        status: "running" as const,
-      },
-      {
-        session: { id: "s-new", createdAt: "2026-11-22T10:00:00.000Z" },
-        title: "Draft board",
-        status: "running" as const,
-      },
-    ];
-    expect(findDraftSession(sessions, "s-old")?.session.id).toBe("s-old");
-    expect(findDraftSession(sessions, null)?.session.id).toBe("s-new");
-  });
-
-  test("WS board message parsing and debounced refetch", () => {
-    const msgCurrent = parseBoardWsMessage({ type: "board", projectId: "proj-1", rev: 7 });
-    const msgOther = parseBoardWsMessage({ type: "board", projectId: "proj-2", rev: 12 });
-    expect(msgCurrent).toEqual({ type: "board", projectId: "proj-1", rev: 7 });
-    expect(parseBoardWsMessage({ type: "run", projectId: "proj-1", rev: 1 })).toBeNull();
-    expect(shouldRefetchBoardOnWsMessage(msgOther!, "proj-1")).toBe(false);
-    expect(decideBoardRefetch(msgCurrent!, "proj-1")).toEqual({
-      action: "schedule",
-      projectId: "proj-1",
-      rev: 7,
-      delayMs: BOARD_REFETCH_DEBOUNCE_MS,
-    });
-
-    let nextHandle = 1;
-    const scheduled = new Map<number, { cb: () => void; ms: number }>();
-    const refetched: string[] = [];
-    const refetcher = createDebouncedBoardRefetcher<number>(
-      projectId => refetched.push(projectId),
-      300,
-      {
-        schedule: (cb, ms) => {
-          const handle = nextHandle++;
-          scheduled.set(handle, { cb, ms });
-          return handle;
-        },
-        cancel: handle => {
-          scheduled.delete(handle);
-        },
-      },
-    );
-
-    expect(refetcher.onWsMessage(msgOther!, "proj-1")).toBe(false);
-    expect(refetcher.onWsMessage(msgCurrent!, "proj-1")).toBe(true);
-    expect(refetcher.onWsMessage({ type: "board", projectId: "proj-1", rev: 8 }, "proj-1")).toBe(
-      true,
-    );
-    expect(scheduled.size).toBe(1);
-    [...scheduled.values()][0]!.cb();
-    expect(refetched).toEqual(["proj-1"]);
-  });
-
-  test("formatBoardTimestamp and formatSceneLastRunText format ISO timestamps into local short date-time", () => {
-    expect(formatBoardTimestamp("2026-11-26T11:05:21.404Z", { timeZone: "Asia/Shanghai" })).toBe(
-      "Nov 26, 19:05",
-    );
-    expect(formatBoardTimestamp("2026-11-26T11:05:21.404Z", { timeZone: "UTC" })).toBe(
-      "Nov 26, 11:05",
-    );
+    expect(reduceBoardNav({ level: "L0" }, { type: "escape", scene })).toEqual({ level: "L0" });
+    expect(formatBoardTimestamp("not-a-date")).toBe("not-a-date");
+    expect(formatBoardTimestamp("")).toBe("");
     expect(formatBoardTimestamp("2026-11-26T16:05:00.000Z", { timeZone: "Asia/Shanghai" })).toBe(
       "Nov 27, 00:05",
     );
-    expect(formatBoardTimestamp("2026-01-05T00:05:00.000Z", { timeZone: "Asia/Shanghai" })).toBe(
-      "Jan 5, 08:05",
-    );
-    expect(formatBoardTimestamp("not-a-date")).toBe("not-a-date");
-    expect(formatBoardTimestamp("")).toBe("");
-
-    expect(
-      formatSceneLastRunText(
-        "Last run failed (exit 1) · abcdef0 · 2026-11-26T11:05:21.404Z · 9 results · Error: timed out",
-        "2026-11-26T11:05:21.404Z",
-        { timeZone: "Asia/Shanghai" },
-      ),
-    ).toBe("Last run failed (exit 1) · abcdef0 · Nov 26, 19:05 · 9 results · Error: timed out");
-
-    expect(
-      formatSceneLastRunText(
-        "Last run completed · abcdef0 · 2 results",
-        "2026-11-26T11:05:21.404Z",
-        { timeZone: "UTC" },
-      ),
-    ).toBe("Last run completed · abcdef0 · 2 results");
-  });
-
-  test("formatDurationMs, formatShortSha, and parseBoardTestRunResponse", () => {
-    expect(formatDurationMs(6.936999999999999)).toBe("6.9 ms");
-    expect(formatDurationMs(75000)).toBe("1m 15s");
-    expect(formatDurationMs(-1)).toBe("—");
-    expect(formatShortSha("abcdef012345")).toBe("abcdef0");
-    expect(formatShortSha(undefined)).toBe("—");
-    expect(parseBoardTestRunResponse({ runId: "run-1" })).toEqual({ runId: "run-1" });
-    expect(parseBoardTestRunResponse({ runId: "" })).toBeNull();
   });
 });

@@ -209,3 +209,10 @@ Next session, pick up from:
 | 8.1 Sample `place` | Codex (T3 worktree, `23c6b08`) | Claude re-ran install/test/typecheck/build (218 tests, was 200). Three mutations each fail tests: allocation from set size (6 fail), `place` accepted from agents (2 fail), no derivation on read (5 fail). Goldens byte-identical. Merged `3ae7b99`; re-run on `main` green. This repo's `board.json` gets its places on the next board write |
 
 Status: 8.2 (scene v3 compiler) waits for the user's choice on O1 (over 48 samples) and O2 (node alignment); both options were rendered for the user. Nothing pushed.
+
+- User decided O1 = wrap at 48, O2 = centred. `board-format.md` rewritten to v3 (sections 1, 3.2, 3.3, 4.2, 5, 6.8, 6.9, 8). Retained rows are modelled as `board.rowSpans` (spans per place, never shrinking), which covers wrapped features as well as removed tail features. 8.2 renames scene fields, so it lands on local branch `m6` together with 8.3; `main` stays green.
+
+| Task | Worker | Result |
+|---|---|---|
+| 8.2 Row spans + scene v3 | Codex (T3 worktree, `9be26b9`) + Claude fix `7e6b4a6` | Claude re-ran protocol/server tests (161) and typecheck; 5 mutations (span max, branch centring, row accumulation, write-time and read-time span derivation) each fail 3–15 tests. Codex kept an empty Unsorted visible forever; Claude changed it to disappear when empty (nothing is below it). Merged to local branch `m6` (`f37beb0`); `apps/web` red there until 8.3 |
+| 8.3 Web draws the tree | Gemini (Orchestrator Neon `16b0853`; rework Neon `148db53`) | Claude re-ran all checks (225, then 239 tests) and drove the live page in headless Chrome at 1280×800. First pass found: trunk name clipped, two status vocabularies and shifting labels, gaps in the tree, card fills, tooltip over its own row, a test tied to the live `board.json`, dropped test coverage → rework. Mutations (dot shape, stroke width, curve control point) each fail tests. Merged to `m6` (`e0a40b1`, `65aa6c4`) |
