@@ -215,4 +215,4 @@ Status: 8.2 (scene v3 compiler) waits for the user's choice on O1 (over 48 sampl
 | Task | Worker | Result |
 |---|---|---|
 | 8.2 Row spans + scene v3 | Codex (T3 worktree, `9be26b9`) + Claude fix `7e6b4a6` | Claude re-ran protocol/server tests (161) and typecheck; 5 mutations (span max, branch centring, row accumulation, write-time and read-time span derivation) each fail 3–15 tests. Codex kept an empty Unsorted visible forever; Claude changed it to disappear when empty (nothing is below it). Merged to local branch `m6` (`f37beb0`); `apps/web` red there until 8.3 |
-| 8.3 Web draws the tree | Gemini (Orchestrator Neon, T3 worktree) | running |
+| 8.3 Web draws the tree | Gemini (Orchestrator Neon `16b0853`; rework Neon `148db53`) | Claude re-ran all checks (225, then 239 tests) and drove the live page in headless Chrome at 1280×800. First pass found: trunk name clipped, two status vocabularies and shifting labels, gaps in the tree, card fills, tooltip over its own row, a test tied to the live `board.json`, dropped test coverage → rework. Mutations (dot shape, stroke width, curve control point) each fail tests. Merged to `m6` (`e0a40b1`, `65aa6c4`) |
