@@ -7,6 +7,7 @@ import { readTestSource, reportFile } from "./files.js";
 import { git, gitFields, gitLine, isBoardMetadataPath, isCommitId } from "./git.js";
 import { boundTestMatcher, boundTestResult } from "./junit.js";
 import { matchFeaturesByPaths } from "./pathspecs.js";
+import { viewBoardRelations } from "./relations.js";
 
 const statusRank: Record<SampleStatus, number> = {
   passed_unfalsified: 0,
@@ -118,9 +119,10 @@ export async function createBoardView(
       ? await matchFeaturesByPaths(root, dirtyFiles, board.features, head)
       : [],
   );
-  const [changes, coverage] = await Promise.all([
+  const [changes, coverage, relations] = await Promise.all([
     sinceLastSeen(root, head, board, state.lastSeen),
     coverageGap(root, board),
+    viewBoardRelations(root, board),
   ]);
   const changedFeatures = new Set(changes.sinceLastSeen?.changedFeatureIds);
   const resultsByFile = new Map<string, TestResult[]>();
@@ -177,6 +179,7 @@ export async function createBoardView(
     branches: board.branches ?? [],
     rowSpans: board.rowSpans,
     features,
+    relations,
     unlinked: changes.unlinked,
     coverageGap: coverage,
     sinceLastSeen: changes.sinceLastSeen ? {

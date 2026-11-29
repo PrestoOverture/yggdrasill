@@ -1,6 +1,6 @@
 import { lstat, readFile, realpath, stat } from "node:fs/promises";
 import { dirname, isAbsolute, relative, resolve, sep, win32 } from "node:path";
-import { boardSchema, placeBoardFeatures, placeBoardSamples, resolveBoardRowSpans, type Board } from "@ygg/protocol";
+import { boardSchema, placeBoardFeatures, placeBoardSamples, resolveBoardRowSpans, type Board, type Relation } from "@ygg/protocol";
 import { BoardError } from "./git.js";
 
 export function isMissing(error: unknown): boolean {
@@ -12,7 +12,7 @@ export function within(root: string, path: string): boolean {
   return rel !== ".." && !rel.startsWith(".." + sep) && !isAbsolute(rel);
 }
 
-function validateRelative(path: string): void {
+export function validateRelativeBoardPath(path: string): void {
   if (!path || isAbsolute(path) || win32.isAbsolute(path) || /^[a-z]:/i.test(path)
       || path.includes("\0") || path.split(/[\\/]/).includes("..")) {
     throw new BoardError(400, "Board paths must stay inside the repository");
@@ -40,7 +40,7 @@ async function safeRealpath(root: string, path: string): Promise<string> {
 }
 
 export async function boardPath(root: string, path: string): Promise<string> {
-  validateRelative(path);
+  validateRelativeBoardPath(path);
   return safeRealpath(root, resolve(root, path));
 }
 
@@ -96,6 +96,19 @@ export async function validatePathspec(root: string, pathspec: string): Promise<
 
 export const boardFile = ".yggdrasill/board.json";
 
+export function validBoardRelations({ features, relations }: Board): Relation[] {
+  if (!relations?.length) return [];
+  const ids = new Set(features.map(feature => feature.id));
+  const seen = new Set<string>();
+  return relations.filter(({ featureId, reliesOn }) => {
+    if (featureId === reliesOn || !ids.has(featureId) || !ids.has(reliesOn)) return false;
+    const pair = JSON.stringify([featureId, reliesOn]);
+    if (seen.has(pair)) return false;
+    seen.add(pair);
+    return true;
+  });
+}
+
 export async function loadBoard(root: string, { checkSamplePaths = true } = {}): Promise<Board> {
   const path = await boardPath(root, boardFile);
   const source = await readFile(path, "utf8").catch(error => {
@@ -109,6 +122,9 @@ export async function loadBoard(root: string, { checkSamplePaths = true } = {}):
     board.features = placeBoardFeatures(board.features, board.branches).map(feature => ({
       ...feature, samples: placeBoardSamples(feature.samples),
     }));
+    const relations = validBoardRelations(board);
+    if (relations.length) board.relations = relations;
+    else delete board.relations;
     board.rowSpans = resolveBoardRowSpans(board);
   } catch {
     throw new BoardError(400, "Invalid board.json");

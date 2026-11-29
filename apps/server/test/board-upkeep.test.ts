@@ -452,4 +452,8 @@ test("draft board prompt instructs using get_board, batching changes, and config
   expect(draftBoardPrompt).toMatch(/repository-relative/i);
   expect(draftBoardPrompt).toContain("JUnit");
   expect(draftBoardPrompt).toContain("unset");
+  expect(draftBoardPrompt).toMatch(/about one per feature.*cross-branch relations first/i);
+  expect(draftBoardPrompt).toContain("featureId relies on reliesOn");
+  expect(draftBoardPrompt).toMatch(/quotes copied verbatim from tracked working-tree files/i);
+  expect(draftBoardPrompt).toMatch(/repair unverified relations.*get_board.*upsert_relation.*remove_relation/i);
 });

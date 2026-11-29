@@ -31,6 +31,7 @@ export async function updateBoard(
       return { board, conflict: true };
     }
     await update(board);
+    if (!board.relations?.length) delete board.relations;
     board.rowSpans = resolveBoardRowSpans(board);
     board.rev++;
 

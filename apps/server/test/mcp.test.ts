@@ -9,7 +9,7 @@ import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js"
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { McpServer as BoardMcpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import { boardSchema, boardViewSchema, compileBoardScene, sessionInfoSchema, type Board } from "@ygg/protocol";
+import { boardSchema, boardViewSchema, compileBoardScene, sessionInfoSchema, type Board, type Relation } from "@ygg/protocol";
 import { loadBoard } from "../src/board/files.js";
 import { gitLine, openRepository } from "../src/board/git.js";
 import { parseJUnit } from "../src/board/junit.js";
@@ -125,8 +125,12 @@ function initialize(url: URL, origin: string) {
 async function commitBoardFixture(root: string) {
   await gitLine(root, "init", "--quiet", "--template=");
   await gitLine(root, "add", "-A");
+  return commitFixture(root, "Initial board");
+}
+
+async function commitFixture(root: string, message: string) {
   await gitLine(root, "-c", "user.name=MCP fixture", "-c", "user.email=mcp@example.test", "-c", "commit.gpgsign=false",
-    "commit", "--quiet", "-m", "Initial board");
+    "commit", "--quiet", "-m", message);
   return gitLine(root, "rev-parse", "HEAD");
 }
 
@@ -166,6 +170,295 @@ const legacyCard = {
   id: "card", title: "Card", slot: { row: 0, col: 0 }, confirmed: true, paths: [],
   behaviours: [], samples: [],
 };
+
+const evidencePath = "src/policy.py";
+const literalPath = ":(glob)*.py";
+const policyQuote = 'POLICY = "[strict].*"';
+const fallbackQuote = 'FALLBACK = "deny-by-default"';
+const policySource = `${policyQuote}\n${fallbackQuote}\n# Policy configuration\n`;
+const featureIds = ["plugins", "policy", "reports", "export"];
+const pluginRelation: Relation = {
+  featureId: "plugins", reliesOn: "policy", text: "Plugins apply the configured policy before running.",
+  evidence: [{ path: evidencePath, quote: policyQuote }],
+};
+const reverseRelation: Relation = {
+  ...pluginRelation, featureId: "policy", reliesOn: "plugins",
+  text: "Policy checks use the plugin eligibility state.",
+};
+const reportRelation: Relation = {
+  ...pluginRelation, featureId: "reports", reliesOn: "export", text: "Reports use the export format.",
+};
+
+function withRelationBoard(run: Parameters<typeof withTrustBoard>[1]) {
+  const features = featureIds.map(id => ({ ...legacyCard, id, title: id }));
+  return withTrustBoard(features, async context => {
+    await mkdir(join(context.root, "src"));
+    await writeFile(join(context.root, evidencePath), policySource);
+    await writeFile(join(context.root, literalPath), policySource);
+    await commitBoardFixture(context.root);
+    await run(context);
+  });
+}
+
+test("MCP writes, replaces, reads and removes ordered relations in standalone calls and batches", async () => {
+  await withRelationBoard(async ({ client, boardFile }) => {
+    const { tools } = await client.listTools();
+    for (const name of ["upsert_relation", "remove_relation", "apply_board_changes"]) {
+      const description = tools.find(tool => tool.name === name)?.description;
+      expect(description).toContain("featureId relies on reliesOn");
+      expect(description).toContain("naming the behaviour");
+      expect(description).toMatch(/1–3 verbatim.*quotes.*tracked.*files/);
+    }
+
+    const upsert = (relation: Relation, expectedRev: number) =>
+      client.callTool({ name: "upsert_relation", arguments: { ...relation, expectedRev } });
+    const stored = async () => boardSchema.parse(JSON.parse(await readFile(boardFile, "utf8")));
+    const { featureId, reliesOn } = pluginRelation;
+    const pair = { featureId, reliesOn };
+    const remove = (expectedRev: number) => client.callTool({
+      name: "remove_relation", arguments: { ...pair, expectedRev },
+    });
+
+    const created = await upsert({ ...pluginRelation, text: `  ${pluginRelation.text}  ` }, 7);
+    expect(created.isError).toBe(false);
+    expect(created.structuredContent).toEqual({ rev: 8, relation: pluginRelation });
+    expect(await stored()).toMatchObject({ version: 1, rev: 8, relations: [pluginRelation] });
+
+    const replacement: Relation = {
+      ...pluginRelation, text: "Plugins fall back to the default policy.",
+      evidence: [{ path: literalPath, quote: fallbackQuote }],
+    };
+    const batch = await client.callTool({
+      name: "apply_board_changes", arguments: { expectedRev: 8, changes: [
+        { op: "upsert_relation", ...replacement },
+        { op: "upsert_relation", ...reverseRelation },
+      ] },
+    });
+    expect(batch.isError).toBe(false);
+    expect(batch.structuredContent).toMatchObject({ rev: 9, applied: 2, relations: [replacement, reverseRelation] });
+    const bytes = await readFile(boardFile, "utf8");
+    const read = await client.callTool({ name: "get_board" });
+    expect(read.isError).toBe(false);
+    const relations = [replacement, reverseRelation].map(relation => ({
+      ...relation, verified: true, evidence: relation.evidence.map(item => ({ ...item, found: true })),
+    }));
+    expect(read.structuredContent).toEqual(expect.objectContaining({ relations }));
+    for (const conflict of [await upsert(pluginRelation, 8), await remove(8)]) {
+      expect(conflict.isError).toBe(true);
+      expect(conflict.structuredContent).toEqual({ error: "Revision mismatch", rev: 9, relation: replacement });
+    }
+    const staleBatch = await client.callTool({
+      name: "apply_board_changes", arguments: { expectedRev: 8, changes: [{ op: "remove_relation", ...pair }] },
+    });
+    expect(staleBatch.isError).toBe(true);
+    expect(staleBatch.structuredContent).toMatchObject({ error: "Revision mismatch", rev: 9, relations: [replacement, reverseRelation] });
+    expect(await readFile(boardFile, "utf8")).toBe(bytes);
+
+    expect((await remove(9)).structuredContent).toEqual({ rev: 10, relation: null });
+    expect((await stored()).relations).toEqual([reverseRelation]);
+    const removedLast = await client.callTool({
+      name: "apply_board_changes", arguments: { expectedRev: 10, changes: [
+        { op: "remove_relation", featureId: reliesOn, reliesOn: featureId },
+      ] },
+    });
+    expect(removedLast.isError).toBe(false);
+    expect(removedLast.structuredContent).toMatchObject({ rev: 11, applied: 1, relations: [] });
+    const withoutRelations = await readFile(boardFile, "utf8");
+    expect(withoutRelations).not.toContain('"relations"');
+    const missing = await remove(11);
+    expect(missing.isError).toBe(true);
+    expect(missing.structuredContent).toEqual({ error: "Relation not found", status: 404 });
+    expect(await readFile(boardFile, "utf8")).toBe(withoutRelations);
+  });
+});
+
+test("Invalid relation writes return status 400 and leave board bytes and revision unchanged", async () => {
+  await withRelationBoard(async ({ client, root, boardFile }) => {
+    const longQuote = "q".repeat(201);
+    const shortQuote = "a b c d e f g";
+    await writeFile(join(root, evidencePath), policySource + shortQuote + "\n" + longQuote + "\n");
+    await writeFile(join(root, "large.py"), policySource + "x".repeat(1024 * 1024));
+    await writeFile(join(root, "untracked.py"), policySource);
+    await symlink(evidencePath, join(root, "indexed-link.py"));
+    await mkdir(join(root, "nested"));
+    await writeFile(join(root, "nested/policy.py"), policySource);
+    await writeFile(join(root, "-policy.py"), policySource);
+    await gitLine(root, "add", "--", "large.py", "indexed-link.py", "nested/policy.py", "-policy.py");
+    await rm(join(root, "nested"), { recursive: true });
+    await symlink("src", join(root, "nested"), "dir");
+    await rm(join(root, "-policy.py"));
+    await symlink(evidencePath, join(root, "-policy.py"));
+
+    const initial = await readFile(boardFile, "utf8");
+    const cases: [string, Partial<Relation>][] = [
+      ["unknown source", { featureId: "missing" }],
+      ["unknown target", { reliesOn: "missing" }],
+      ["self-relation", { reliesOn: pluginRelation.featureId }],
+      ["empty sentence", { text: "" }],
+      ["whitespace-only sentence", { text: "   " }],
+      ["over-long sentence", { text: "x".repeat(121) }],
+      ["multiline sentence", { text: "First line.\nSecond line." }],
+      ["trailing newline", { text: "One line.\n" }],
+      ["no evidence", { evidence: [] }],
+      ["four evidence items", { evidence: Array(4).fill(pluginRelation.evidence[0]) }],
+    ];
+    for (const quote of [shortQuote, longQuote, `${policyQuote}\n${fallbackQuote}`, "POLICY = .+"]) {
+      cases.push([`invalid quote ${JSON.stringify(quote)}`, { evidence: [{ path: evidencePath, quote }] }]);
+    }
+    for (const path of [
+      "untracked.py", "indexed-link.py", "nested/policy.py", "-policy.py",
+      "../policy.py", "src/../src/policy.py", join(root, evidencePath), "large.py",
+      ":(glob)src/*.py", "src/*.py", "src",
+    ]) {
+      cases.push([`invalid path ${path}`, { evidence: [{ path, quote: policyQuote }] }]);
+    }
+    for (const [label, patch] of cases) {
+      const rejected = await client.callTool({
+        name: "upsert_relation", arguments: { ...pluginRelation, ...patch, expectedRev: 7 },
+      });
+      expect(rejected.isError, label).toBe(true);
+      const error = patch.evidence?.length === 1 ? expect.stringContaining(patch.evidence[0].path) : expect.any(String);
+      expect(rejected.structuredContent, label).toEqual({ status: 400, error });
+      expect(await readFile(boardFile, "utf8"), label).toBe(initial);
+    }
+    for (const arguments_ of [
+      { ...pluginRelation, layer: "inference" },
+      { ...pluginRelation, verified: true },
+      { ...pluginRelation, evidence: [{ ...pluginRelation.evidence[0], found: true }] },
+    ]) {
+      const rejected = await client.callTool({
+        name: "upsert_relation", arguments: { ...arguments_, expectedRev: 7 },
+      });
+      expect(rejected.isError).toBe(true);
+      expect(await readFile(boardFile, "utf8")).toBe(initial);
+    }
+
+    const batch = await client.callTool({
+      name: "apply_board_changes", arguments: { expectedRev: 7, changes: [
+        { op: "upsert_feature", featureId: "new", title: "New feature" },
+        { op: "upsert_relation", ...pluginRelation, featureId: "new" },
+        { op: "upsert_relation", ...reverseRelation, evidence: [{ path: "untracked.py", quote: policyQuote }] },
+      ] },
+    });
+    expect(batch.isError).toBe(true);
+    expect(batch.structuredContent).toEqual({ error: "Invalid board changes", errors: [
+      { index: 2, op: "upsert_relation", status: 400, error: expect.stringContaining("untracked.py") },
+    ] });
+    expect(await readFile(boardFile, "utf8")).toBe(initial);
+  });
+});
+
+test("Relation freshness uses current tracked working-tree quotes and recovers without a board write", async () => {
+  await withRelationBoard(async ({ client, root, boardFile }) => {
+    const relation: Relation = {
+      ...pluginRelation,
+      evidence: [...pluginRelation.evidence, { path: `./${evidencePath}`, quote: fallbackQuote },
+        { path: literalPath, quote: policyQuote }],
+    };
+    const upsert = await client.callTool({ name: "upsert_relation", arguments: { ...relation, expectedRev: 7 } });
+    expect(upsert.isError).toBe(false);
+    const persisted = await readFile(boardFile, "utf8");
+    expect(JSON.parse(persisted).relations).toEqual([relation]);
+
+    async function checkFreshness(...flags: boolean[]) {
+      const view = boardViewSchema.parse(await createBoardView(root, await loadBoard(root), { runs: [] }, new Map()));
+      const expected = { ...relation, verified: flags.every(Boolean),
+        evidence: relation.evidence.map((item, index) => ({ ...item, found: flags[index] })) };
+      expect(view.boardRev).toBe(8);
+      expect(view.relations).toEqual([expected]);
+      const read = await client.callTool({ name: "get_board" });
+      expect(read.isError).toBe(false);
+      expect(read.structuredContent).toEqual(expect.objectContaining({ relations: [expected] }));
+      expect(await readFile(boardFile, "utf8")).toBe(persisted);
+    }
+
+    const file = join(root, evidencePath);
+    await checkFreshness(true, true, true);
+    const unrelatedEdit = policySource.replace("# Policy configuration", "# Comment for future maintainers");
+    await writeFile(file, unrelatedEdit);
+    await checkFreshness(true, true, true);
+    await gitLine(root, "add", "--", evidencePath);
+    await commitFixture(root, "Edit an unrelated line");
+    await checkFreshness(true, true, true);
+
+    await writeFile(file, unrelatedEdit.replace("[strict].*", "permissive"));
+    await checkFreshness(false, true, true);
+    await writeFile(file, unrelatedEdit);
+    await checkFreshness(true, true, true);
+
+    await rm(file);
+    await checkFreshness(false, false, true);
+    await writeFile(file, policySource);
+    await checkFreshness(true, true, true);
+    await gitLine(root, "rm", "--cached", "--", evidencePath);
+    await checkFreshness(false, false, true);
+    await gitLine(root, "add", "--", evidencePath);
+    await checkFreshness(true, true, true);
+
+    await rm(file);
+    await symlink(fileURLToPath(import.meta.url), file);
+    await checkFreshness(false, false, true);
+  });
+});
+
+test("Relation lifecycle prunes hand-edited pairs, keeps feature edits, and filters by either endpoint", async () => {
+  await withRelationBoard(async ({ client, root, boardFile }) => {
+    const stored = async () => JSON.parse(await readFile(boardFile, "utf8")) as Board;
+    const handEdited: Board = {
+      ...await stored(),
+      relations: [
+        { ...pluginRelation, reliesOn: "unknown" }, pluginRelation, reverseRelation,
+        { ...pluginRelation, reliesOn: "plugins" }, { ...pluginRelation, text: "Duplicate pair." }, reportRelation,
+      ],
+    };
+    const bytes = JSON.stringify(handEdited);
+    await writeFile(boardFile, bytes);
+    const read = async (featureId?: string) => {
+      const result = await client.callTool({ name: "get_board", arguments: featureId ? { featureId } : {} });
+      expect(result.isError).toBe(false);
+      return result.structuredContent;
+    };
+    const verified = (relation: Relation) => ({
+      ...relation, verified: true, evidence: relation.evidence.map(item => ({ ...item, found: true })),
+    });
+    const live = [pluginRelation, reverseRelation, reportRelation];
+    expect(await read()).toEqual(expect.objectContaining({ relations: live.map(verified) }));
+    expect(await read("plugins")).toEqual(expect.objectContaining({ relations: [pluginRelation, reverseRelation].map(verified) }));
+    expect(await read("reports")).toEqual(expect.objectContaining({ relations: [verified(reportRelation)] }));
+    expect(await readFile(boardFile, "utf8")).toBe(bytes);
+
+    const write = await client.callTool({
+      name: "apply_board_changes", arguments: { expectedRev: 7, changes: [
+        { op: "upsert_branch", branchId: "tools", name: "Tools" },
+        { op: "upsert_feature", featureId: "plugins", title: "Extensions", branchId: "tools" },
+        { op: "upsert_branch", branchId: "tools", name: "Integrations" },
+        { op: "set_mapping", featureId: "plugins", paths: [evidencePath] },
+      ] },
+    });
+    expect(write.isError).toBe(false);
+    expect(await stored()).toMatchObject({ rev: 8, relations: live });
+    expect((await loadBoard(root)).features.find(feature => feature.id === "plugins")).toMatchObject({
+      title: "Extensions", branchId: "tools", paths: [evidencePath],
+    });
+
+    const removal = await client.callTool({ name: "remove_feature", arguments: { featureId: "policy", expectedRev: 8 } });
+    expect(removal.isError).toBe(false);
+    expect(removal.structuredContent).toEqual({ rev: 9, feature: null });
+    expect(await stored()).toMatchObject({ rev: 9, relations: [reportRelation] });
+    expect(await read("plugins")).toEqual(expect.objectContaining({ relations: [] }));
+
+    const recreate = await client.callTool({
+      name: "apply_board_changes", arguments: { expectedRev: 9, changes: [
+        { op: "remove_feature", featureId: "reports" },
+        { op: "upsert_feature", featureId: "reports", title: "Recreated reports" },
+      ] },
+    });
+    expect(recreate.isError).toBe(false);
+    expect((await stored()).rev).toBe(10);
+    expect(await readFile(boardFile, "utf8")).not.toContain('"relations"');
+  });
+});
+
 const expectedOutcome = { id: "intent", text: "Expected outcome", layer: "intent" } as const;
 
 function sampleDraft(id: string) {
@@ -763,7 +1056,7 @@ test("MCP over HTTP lists tools, commits board changes, and returns the current 
     const { tools } = await client.listTools();
     expect(tools.map(({ name }) => name).sort()).toEqual([
       "apply_board_changes", "bind_sample", "get_board", "no_semantic_change", "remove_branch", "remove_feature", "remove_item",
-      "set_board_meta", "set_mapping", "set_test_command", "upsert_branch", "upsert_feature",
+      "remove_relation", "set_board_meta", "set_mapping", "set_test_command", "upsert_branch", "upsert_feature", "upsert_relation",
     ]);
     for (const { name, inputSchema } of tools) {
       if (name !== "get_board") expect(inputSchema.required).toContain("expectedRev");
@@ -843,7 +1136,7 @@ test("get_board over HTTP returns the current board view and selects a feature b
     expect(view.features[1].samples.map(sample => sample.place)).toEqual([0, 1]);
     const expected = {
       rev: view.boardRev, testCommand: board.testCommand, testCwd: board.testCwd, coverageGap: view.coverageGap,
-      trunk: "", language: "en", coverageIgnore: [], branches: [],
+      trunk: "", language: "en", coverageIgnore: [], branches: [], relations: [],
       features: view.features.map(({ slot, active, activeBy, changedSinceSeen, samples, ...feature }) => ({
         ...feature, samples: samples.map(({ input, output, result, runCommit, ...sample }) => sample),
       })),
@@ -886,6 +1179,7 @@ test("a read-only snapshot session can list and call get_board over HTTP while w
     expect(read.isError).toBe(false);
     expect(read.structuredContent).toEqual({
       rev: 7, trunk: "", language: "en", coverageIgnore: [], branches: [], coverageGap: { count: 0, paths: [] },
+      relations: [],
       features: migratedInitialFeatures().map(feature => ({
       ...feature, status: "untested",
     })) });
