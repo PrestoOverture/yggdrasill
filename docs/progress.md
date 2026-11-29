@@ -209,3 +209,5 @@ Next session, pick up from:
 | 8.1 Sample `place` | Codex (T3 worktree, `23c6b08`) | Claude re-ran install/test/typecheck/build (218 tests, was 200). Three mutations each fail tests: allocation from set size (6 fail), `place` accepted from agents (2 fail), no derivation on read (5 fail). Goldens byte-identical. Merged `3ae7b99`; re-run on `main` green. This repo's `board.json` gets its places on the next board write |
 
 Status: 8.2 (scene v3 compiler) waits for the user's choice on O1 (over 48 samples) and O2 (node alignment); both options were rendered for the user. Nothing pushed.
+
+- User decided O1 = wrap at 48, O2 = centred. `board-format.md` rewritten to v3 (sections 1, 3.2, 3.3, 4.2, 5, 6.8, 6.9, 8). Retained rows are modelled as `board.rowSpans` (spans per place, never shrinking), which covers wrapped features as well as removed tail features. 8.2 renames scene fields, so it lands on local branch `m6` together with 8.3; `main` stays green.
