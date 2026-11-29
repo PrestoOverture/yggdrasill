@@ -203,3 +203,9 @@ Next session, pick up from:
 - User decisions: drop "only one map" (vision principle 7 rewritten: one primary map plus auxiliary views); build the real tree first, the Graph later as its own milestone. The user left and told Claude to start.
 - Mode: roundtable (starts a milestone, non-additive `packages/protocol` change). Round 1 blind: Claude wrote its position first; Codex and Gemini got the same brief read-only.
 - Round 2: consensus on 8 of 10 points (recorded in `board-format.md` section 11). Concessions: Claude dropped its objection to a persisted branch span; Codex accepted edges as anchors if the formula is fixed and the nested sample shape; Gemini dropped the `+N` pill and the `views[]` registry. Dissent that stays open for the user: O1 (more than 48 samples: wrap vs horizontal growth) and O2 (centred vs pinned nodes). 8.1 (sample place) does not depend on them and started; 8.2 waits.
+
+| Task | Worker | Result |
+|---|---|---|
+| 8.1 Sample `place` | Codex (T3 worktree, `23c6b08`) | Claude re-ran install/test/typecheck/build (218 tests, was 200). Three mutations each fail tests: allocation from set size (6 fail), `place` accepted from agents (2 fail), no derivation on read (5 fail). Goldens byte-identical. Merged `3ae7b99`; re-run on `main` green. This repo's `board.json` gets its places on the next board write |
+
+Status: 8.2 (scene v3 compiler) waits for the user's choice on O1 (over 48 samples) and O2 (node alignment); both options were rendered for the user. Nothing pushed.
