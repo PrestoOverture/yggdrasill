@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "rev": 12,
+  "rev": 14,
   "testCommand": "bun test --reporter=junit --reporter-outfile=\"$YGG_JUNIT_PATH\"",
   "testTimeoutSec": 900,
   "coverageIgnore": [
@@ -52,6 +52,31 @@
       "summary": "运行测试得到可信的样例状态，并看到上次查看以来发生的变化。"
     }
   ],
+  "rowSpans": {
+    "launch": [
+      1,
+      1
+    ],
+    "chat": [
+      1,
+      1,
+      1,
+      1
+    ],
+    "runs": [
+      1,
+      1
+    ],
+    "board": [
+      1,
+      1
+    ],
+    "evidence": [
+      1,
+      1
+    ],
+    "_unsorted": []
+  },
   "features": [
     {
       "id": "server-auth",
@@ -109,7 +134,8 @@
             "file": "apps/server/test/http.test.ts",
             "name": "project REST requests require both a bearer token and an allowed Origin",
             "bodyHash": "8a6e040d8148"
-          }
+          },
+          "place": 0
         },
         {
           "id": "ws-auth",
@@ -119,7 +145,8 @@
             "file": "apps/server/test/http.test.ts",
             "name": "WebSocket upgrades require the query token and an allowed Origin",
             "bodyHash": "1bfc302936e6"
-          }
+          },
+          "place": 1
         },
         {
           "id": "project-path",
@@ -129,7 +156,8 @@
             "file": "apps/server/test/http.test.ts",
             "name": "POST /api/projects accepts only absolute, existing Git roots and stores the real path",
             "bodyHash": "5a30edb2308d"
-          }
+          },
+          "place": 2
         }
       ],
       "branchId": "launch",
@@ -181,7 +209,8 @@
             "file": "apps/server/test/store.test.ts",
             "name": "event sequence is global, strictly increasing, and persisted across reopen",
             "bodyHash": "f4c1bf7007a9"
-          }
+          },
+          "place": 0
         },
         {
           "id": "ws-replay",
@@ -191,7 +220,8 @@
             "file": "apps/server/test/ws.test.ts",
             "name": "hello sends a snapshot, only missed events in sequence, then stored live events",
             "bodyHash": "4d7570cc1239"
-          }
+          },
+          "place": 1
         },
         {
           "id": "reconnect-hello",
@@ -201,7 +231,8 @@
             "file": "apps/web/src/state/reconnect.test.ts",
             "name": "reconnect bookkeeping > advances maxSeq monotonically and includes it in hello after reconnect",
             "bodyHash": "b8267e0c0c3d"
-          }
+          },
+          "place": 2
         },
         {
           "id": "reconnect-backoff",
@@ -211,7 +242,8 @@
             "file": "apps/web/src/state/reconnect.test.ts",
             "name": "reconnect bookkeeping > applies exponential backoff capped at maxDelayMs and resets attempts on snapshot",
             "bodyHash": "02c4d69a648a"
-          }
+          },
+          "place": 3
         },
         {
           "id": "replay-dedupe",
@@ -221,7 +253,8 @@
             "file": "apps/web/src/state/workspace.test.ts",
             "name": "reconnect replay deduplication > replay after reconnect with overlapping seqs does not duplicate events",
             "bodyHash": "afbf44f16fa2"
-          }
+          },
+          "place": 4
         }
       ],
       "branchId": "chat",
@@ -276,7 +309,8 @@
             "file": "apps/web/src/state/workspace.test.ts",
             "name": "chunk folding by messageId > folds chunks with one messageId into one final message per session",
             "bodyHash": "86706864ced4"
-          }
+          },
+          "place": 0
         },
         {
           "id": "cancelled-tool-calls",
@@ -286,7 +320,8 @@
             "file": "apps/web/src/state/workspace.test.ts",
             "name": "tool_call display status on turn_end > renders pending and in_progress tool calls of a cancelled turn as cancelled without mutating stored events",
             "bodyHash": "f88e1e95c95a"
-          }
+          },
+          "place": 1
         },
         {
           "id": "thought-chunks",
@@ -296,7 +331,8 @@
             "file": "apps/web/src/state/workspace.test.ts",
             "name": "chunk folding by messageId > folds agent_thought chunks sharing a messageId",
             "bodyHash": "f9928ee202e4"
-          }
+          },
+          "place": 2
         },
         {
           "id": "tool-call-merge",
@@ -306,7 +342,8 @@
             "file": "apps/web/src/state/workspace.test.ts",
             "name": "tool_call update merging by toolCallId > merges updates into existing tool_call without losing earlier fields and keeps distinct ids separate",
             "bodyHash": "d88a50dd4e62"
-          }
+          },
+          "place": 3
         },
         {
           "id": "plan-checklist",
@@ -316,7 +353,8 @@
             "file": "apps/web/src/state/workspace.test.ts",
             "name": "status badge derivation from status events > derives latest plan checklist and filters sessions by project",
             "bodyHash": "04e2d67abf47"
-          }
+          },
+          "place": 4
         },
         {
           "id": "interrupted-tool-calls",
@@ -326,7 +364,8 @@
             "file": "apps/web/src/state/workspace.test.ts",
             "name": "tool_call display status on turn_end > marks incomplete tool calls as interrupted when a turn ends with error or other non-cancel stopReason",
             "bodyHash": "d22d491998d9"
-          }
+          },
+          "place": 5
         },
         {
           "id": "subagent-routing",
@@ -336,7 +375,8 @@
             "file": "apps/server/test/agents.test.ts",
             "name": "announced ACP subagents route nested activity into the parent stream",
             "bodyHash": "90513a619e8e"
-          }
+          },
+          "place": 6
         },
         {
           "id": "subagent-grouping",
@@ -346,7 +386,8 @@
             "file": "apps/web/src/state/workspace.test.ts",
             "name": "groups tagged timeline items by subagent and preserves parent tools with the same ID",
             "bodyHash": "0e1dad368d5d"
-          }
+          },
+          "place": 7
         },
         {
           "id": "background-finalize",
@@ -356,7 +397,8 @@
             "file": "apps/server/test/agents.test.ts",
             "name": "a post-turn message streams in the background and finalizes after three seconds of quiet",
             "bodyHash": "21a970afea64"
-          }
+          },
+          "place": 8
         },
         {
           "id": "no-output-hint",
@@ -366,7 +408,8 @@
             "file": "apps/server/test/agents.test.ts",
             "name": "end_turn without a message or tool call records no_output and redacted authentication descriptions",
             "bodyHash": "0be041a1121e"
-          }
+          },
+          "place": 9
         },
         {
           "id": "no-output-ui",
@@ -376,7 +419,8 @@
             "file": "apps/web/src/state/workspace.test.ts",
             "name": "shows the no_output login hint with any advertised auth descriptions",
             "bodyHash": "9376e6ffb352"
-          }
+          },
+          "place": 10
         }
       ],
       "branchId": "chat",
@@ -434,7 +478,8 @@
             "file": "apps/server/test/agents.test.ts",
             "name": "fake ACP prompt persists ordered normalized events before WebSocket fan-out",
             "bodyHash": "e4a234eb4c46"
-          }
+          },
+          "place": 0
         },
         {
           "id": "cancel-turn",
@@ -444,7 +489,8 @@
             "file": "apps/server/test/agents.test.ts",
             "name": "cancel sends an ACP notification during the prompt and persists a cancelled turn followed by idle",
             "bodyHash": "6590cdc4ebfd"
-          }
+          },
+          "place": 1
         },
         {
           "id": "status-badge",
@@ -454,7 +500,8 @@
             "file": "apps/web/src/state/workspace.test.ts",
             "name": "status badge derivation from status events > derives current status, badge metadata, detail, and action affordances across all status transitions",
             "bodyHash": "9f4f06094264"
-          }
+          },
+          "place": 2
         },
         {
           "id": "quota-badge",
@@ -464,7 +511,8 @@
             "file": "apps/web/src/state/workspace.test.ts",
             "name": "status badge derivation from status events > derives Quota exhausted badge for error status with detail quota",
             "bodyHash": "15dbbf2fd27c"
-          }
+          },
+          "place": 3
         },
         {
           "id": "recover-after-restart",
@@ -474,7 +522,8 @@
             "file": "apps/server/test/agents.test.ts",
             "name": "a new SessionManager recovers active statuses and stale approvals from the same database",
             "bodyHash": "fbead8e648a0"
-          }
+          },
+          "place": 4
         },
         {
           "id": "resume-load",
@@ -484,7 +533,8 @@
             "file": "apps/server/test/agents.test.ts",
             "name": "resume loads ACP history when advertised and records when context cannot be restored",
             "bodyHash": "5fdb9d33777f"
-          }
+          },
+          "place": 5
         },
         {
           "id": "redacted-failure",
@@ -494,7 +544,8 @@
             "file": "apps/server/test/agents.test.ts",
             "name": "prompt failure redacts secrets before truncating to 500 characters",
             "bodyHash": "e9df35d2e6d7"
-          }
+          },
+          "place": 6
         },
         {
           "id": "e2e-chat",
@@ -504,7 +555,8 @@
             "file": "apps/server/test/e2e.test.ts",
             "name": "a web client can chat, approve, cancel, replay, and use the board against the real server",
             "bodyHash": "37b9dd934bd7"
-          }
+          },
+          "place": 7
         },
         {
           "id": "auto-resume-fresh",
@@ -516,7 +568,8 @@
             "file": "apps/server/test/agents.test.ts",
             "name": "prompting an idle session after restart automatically starts %s and runs the turn",
             "bodyHash": "f29a48c7964e"
-          }
+          },
+          "place": 8
         },
         {
           "id": "auto-resume-default",
@@ -526,7 +579,8 @@
             "file": "apps/server/test/agents.test.ts",
             "name": "prompt auto-resume applies the profile default before running a fresh ACP session",
             "bodyHash": "21f75503a4bd"
-          }
+          },
+          "place": 9
         },
         {
           "id": "start-fail-exit",
@@ -538,7 +592,8 @@
             "file": "apps/server/test/agents.test.ts",
             "name": "start failure %s returns a redacted diagnostic and persists the error status",
             "bodyHash": "ae76652c4661"
-          }
+          },
+          "place": 10
         },
         {
           "id": "quota-429",
@@ -550,7 +605,8 @@
             "file": "apps/server/test/agents.test.ts",
             "name": "prompt failure %s surfaces redacted reason and quota status detail",
             "bodyHash": "d1927e795d9e"
-          }
+          },
+          "place": 11
         }
       ],
       "branchId": "chat",
@@ -613,7 +669,8 @@
             "file": "apps/server/test/runs.test.ts",
             "name": "solo prompts each participant, applies profile overrides, and publishes every stored run change",
             "bodyHash": "d4954b106f82"
-          }
+          },
+          "place": 0
         },
         {
           "id": "roundtable-synthesis",
@@ -623,7 +680,8 @@
             "file": "apps/server/test/runs.test.ts",
             "name": "roundtable passes the other answer into round two, synthesizes, and removes its read-only snapshots",
             "bodyHash": "9debe8a2632b"
-          }
+          },
+          "place": 1
         },
         {
           "id": "lead-running",
@@ -633,7 +691,8 @@
             "file": "apps/server/test/runs.test.ts",
             "name": "lead completion leaves the run running while its workers finish",
             "bodyHash": "97446a8da343"
-          }
+          },
+          "place": 2
         },
         {
           "id": "lead-no-mcp",
@@ -643,7 +702,8 @@
             "file": "apps/server/test/runs.test.ts",
             "name": "a lead without HTTP or stdio MCP fails the run with a reason",
             "bodyHash": "8577d0ef2de7"
-          }
+          },
+          "place": 3
         },
         {
           "id": "cancel-lead-run",
@@ -653,7 +713,8 @@
             "file": "apps/server/test/runs.test.ts",
             "name": "cancelling a run ends the lead and all worker sessions",
             "bodyHash": "3961e48079cf"
-          }
+          },
+          "place": 4
         },
         {
           "id": "cancel-roundtable",
@@ -663,7 +724,8 @@
             "file": "apps/server/test/runs.test.ts",
             "name": "cancelling a stored roundtable closes interrupted sessions and discards their snapshots",
             "bodyHash": "9d32b9508b85"
-          }
+          },
+          "place": 5
         },
         {
           "id": "worker-failure",
@@ -673,7 +735,8 @@
             "file": "apps/server/test/runs.test.ts",
             "name": "lead–workers reports failed worker reason in wait_worker finalMessage and marks quota detail",
             "bodyHash": "1e99c9aa1917"
-          }
+          },
+          "place": 6
         },
         {
           "id": "preset-crud",
@@ -683,7 +746,8 @@
             "file": "apps/server/test/orchestration.test.ts",
             "name": "preset CRUD round-trips each topology and seeds default-profile built-ins in SQLite",
             "bodyHash": "eef97946b7ba"
-          }
+          },
+          "place": 7
         },
         {
           "id": "run-listing",
@@ -693,7 +757,8 @@
             "file": "apps/server/test/orchestration.test.ts",
             "name": "run listing reads stored runs and the hub publishes run frames",
             "bodyHash": "35e4a5253e92"
-          }
+          },
+          "place": 8
         },
         {
           "id": "solo-rules",
@@ -703,7 +768,8 @@
             "file": "apps/web/src/state/orchestration.test.ts",
             "name": "preset validation rules > solo: requires >= 1 participant and rejects other role kinds",
             "bodyHash": "e8184c961087"
-          }
+          },
+          "place": 9
         },
         {
           "id": "lead-rules",
@@ -713,7 +779,8 @@
             "file": "apps/web/src/state/orchestration.test.ts",
             "name": "preset validation rules > lead_workers: requires exactly 1 lead, >= 1 worker, valid maxConcurrentWorkers",
             "bodyHash": "0b27eae13eff"
-          }
+          },
+          "place": 10
         },
         {
           "id": "roundtable-rules",
@@ -723,7 +790,8 @@
             "file": "apps/web/src/state/orchestration.test.ts",
             "name": "preset validation rules > roundtable: requires >= 2 participants, exactly 1 synthesizer, rounds 1-5",
             "bodyHash": "8dce6cecdb8f"
-          }
+          },
+          "place": 11
         },
         {
           "id": "diagram-solo",
@@ -733,7 +801,8 @@
             "file": "apps/web/src/state/orchestration.test.ts",
             "name": "topology diagram layout data > solo places participant boxes side by side on a single row with no edges",
             "bodyHash": "27a6562d4c14"
-          }
+          },
+          "place": 12
         },
         {
           "id": "diagram-lead",
@@ -743,7 +812,8 @@
             "file": "apps/web/src/state/orchestration.test.ts",
             "name": "topology diagram layout data > lead_workers places 1 lead box above N worker boxes with edges from lead to each worker",
             "bodyHash": "5452ba4f5b2f"
-          }
+          },
+          "place": 13
         },
         {
           "id": "diagram-roundtable",
@@ -753,7 +823,8 @@
             "file": "apps/web/src/state/orchestration.test.ts",
             "name": "topology diagram layout data > roundtable places participants on a circle with a highlighted synthesizer",
             "bodyHash": "703054f8f6b8"
-          }
+          },
+          "place": 14
         },
         {
           "id": "round-grouping",
@@ -763,7 +834,8 @@
             "file": "apps/web/src/state/orchestration.test.ts",
             "name": "roundtable round extraction and view model > groups each participant's agent messages by turn into rounds, folding chunks and multi-message turns",
             "bodyHash": "79478e27103c"
-          }
+          },
+          "place": 15
         },
         {
           "id": "round-separators",
@@ -773,7 +845,8 @@
             "file": "apps/web/src/state/orchestration.test.ts",
             "name": "roundtable round extraction and view model > groups turns cleanly when separated only by user_message or only by turn_end",
             "bodyHash": "1b476f9a6536"
-          }
+          },
+          "place": 16
         },
         {
           "id": "roundtable-view",
@@ -783,7 +856,8 @@
             "file": "apps/web/src/state/orchestration.test.ts",
             "name": "roundtable round extraction and view model > deriveRoundtableViewModel builds participant columns and highlights run.result synthesis",
             "bodyHash": "8a8851bf79f5"
-          }
+          },
+          "place": 17
         },
         {
           "id": "lead-view",
@@ -793,7 +867,8 @@
             "file": "apps/web/src/state/orchestration.test.ts",
             "name": "lead-workers view model, run overrides, and worktree responses > separates lead and workers and extracts defensive worktreeId",
             "bodyHash": "ac4077c4d954"
-          }
+          },
+          "place": 18
         },
         {
           "id": "run-overrides",
@@ -803,7 +878,8 @@
             "file": "apps/web/src/state/orchestration.test.ts",
             "name": "lead-workers view model, run overrides, and worktree responses > buildRunOverrides omits overrides when unchanged and emits minimal overrides when changed",
             "bodyHash": "8f41506d6b67"
-          }
+          },
+          "place": 19
         },
         {
           "id": "ws-runs",
@@ -813,7 +889,8 @@
             "file": "apps/web/src/state/workspace.test.ts",
             "name": "WS run list folding > upserts WS run messages by id without duplicating existing runs",
             "bodyHash": "caccf5a8cb12"
-          }
+          },
+          "place": 20
         },
         {
           "id": "ws-runs-loaded",
@@ -823,7 +900,8 @@
             "file": "apps/web/src/state/workspace.test.ts",
             "name": "WS run list folding > replaces runs on runs_loaded and filters/sorts by project newest first",
             "bodyHash": "38dae84862a4"
-          }
+          },
+          "place": 21
         },
         {
           "id": "lead-delegates-http",
@@ -833,7 +911,8 @@
             "file": "apps/server/test/runs.test.ts",
             "name": "lead delegates over %s MCP, queues beyond the override, and waits for worker results",
             "bodyHash": "77a4e7bbfe3b"
-          }
+          },
+          "place": 22
         },
         {
           "id": "preset-six-rounds",
@@ -845,7 +924,8 @@
             "file": "apps/server/test/orchestration.test.ts",
             "name": "preset creation rejects %s",
             "bodyHash": "2e92f1e2cc0b"
-          }
+          },
+          "place": 23
         }
       ],
       "branchId": "runs",
@@ -889,7 +969,8 @@
             "file": "apps/server/test/agents.test.ts",
             "name": "POST approval resolves a persisted permission request and sends the chosen ACP option ID",
             "bodyHash": "d6601ff2d2e4"
-          }
+          },
+          "place": 0
         },
         {
           "id": "child-approval",
@@ -899,7 +980,8 @@
             "file": "apps/server/test/agents.test.ts",
             "name": "a background child permission request waits for a choice through the parent approval endpoint",
             "bodyHash": "5245f2b19169"
-          }
+          },
+          "place": 1
         },
         {
           "id": "inbox-derivation",
@@ -909,7 +991,8 @@
             "file": "apps/web/src/state/workspace.test.ts",
             "name": "approvals inbox derivation > derives exactly unresolved requests across sessions and removes resolved or cancelled ones",
             "bodyHash": "3244b753343a"
-          }
+          },
+          "place": 2
         },
         {
           "id": "mode-at-start",
@@ -919,7 +1002,8 @@
             "file": "apps/server/test/agents.test.ts",
             "name": "a profile's mode is applied at session start and an unavailable mode is reported",
             "bodyHash": "6ffa4011405a"
-          }
+          },
+          "place": 3
         },
         {
           "id": "mode-malformed",
@@ -929,7 +1013,8 @@
             "file": "apps/server/test/agents.test.ts",
             "name": "POST /api/sessions/:id/mode reports validation issues for a malformed modeId",
             "bodyHash": "10f1fd0bb995"
-          }
+          },
+          "place": 4
         },
         {
           "id": "mode-control",
@@ -939,7 +1024,8 @@
             "file": "apps/web/src/state/viewModels.test.ts",
             "name": "the permission mode control shows the current label and the agent's options",
             "bodyHash": "6da685e12666"
-          }
+          },
+          "place": 5
         },
         {
           "id": "mode-control-disabled",
@@ -949,7 +1035,8 @@
             "file": "apps/web/src/state/viewModels.test.ts",
             "name": "the permission mode control is disabled when the agent has no modes",
             "bodyHash": "62f89228748d"
-          }
+          },
+          "place": 6
         },
         {
           "id": "mode-broadcast",
@@ -959,7 +1046,8 @@
             "file": "apps/server/test/agents.test.ts",
             "name": "session modes advertised via %s persist and broadcast through start, switch, update, and load",
             "bodyHash": "bbc2f77c7436"
-          }
+          },
+          "place": 7
         }
       ],
       "branchId": "chat",
@@ -1012,7 +1100,8 @@
             "file": "apps/server/test/agents.test.ts",
             "name": "profile secrets are write-only, survive masked edits, and reach ACP without leaking to clients",
             "bodyHash": "fac54122336e"
-          }
+          },
+          "place": 0
         },
         {
           "id": "agents-json-override",
@@ -1022,7 +1111,8 @@
             "file": "apps/server/test/agents.test.ts",
             "name": "agents.json replaces a built-in launch command and reports a missing executable through GET /api/agents",
             "bodyHash": "5cf2cc90b78c"
-          }
+          },
+          "place": 1
         },
         {
           "id": "claude-path",
@@ -1032,7 +1122,8 @@
             "file": "apps/server/test/agents.test.ts",
             "name": "Claude launch env resolves an executable on PATH and omits the default without one",
             "bodyHash": "0e4f55d06f3a"
-          }
+          },
+          "place": 2
         },
         {
           "id": "invalid-profile",
@@ -1042,7 +1133,8 @@
             "file": "apps/server/test/agents.test.ts",
             "name": "POST /api/profiles reports invalid field paths without exposing submitted values",
             "bodyHash": "cc89f4f23e59"
-          }
+          },
+          "place": 3
         },
         {
           "id": "catalog-normalize",
@@ -1052,7 +1144,8 @@
             "file": "apps/web/src/state/catalog.test.ts",
             "name": "agents and profiles catalog derivation > normalizes flat, paired, and envelope GET /api/agents payloads",
             "bodyHash": "f5fff50775c4"
-          }
+          },
+          "place": 4
         },
         {
           "id": "catalog-disabled",
@@ -1062,7 +1155,8 @@
             "file": "apps/web/src/state/catalog.test.ts",
             "name": "agents and profiles catalog derivation > marks profiles whose agent is unavailable as disabled with reason and lists unprofiled unavailable agents",
             "bodyHash": "18c8ce1737ba"
-          }
+          },
+          "place": 5
         },
         {
           "id": "draft-default-mode",
@@ -1072,7 +1166,8 @@
             "file": "apps/web/src/state/profiles.test.ts",
             "name": "profile form <-> API payload and secret handling > profile drafts can set, preserve, and clear a default mode",
             "bodyHash": "981167916cbf"
-          }
+          },
+          "place": 6
         },
         {
           "id": "no-mask-echo",
@@ -1082,7 +1177,8 @@
             "file": "apps/web/src/state/profiles.test.ts",
             "name": "profile form <-> API payload and secret handling > profileToDraft never echoes masked secret value and preserves hasStoredValue flag",
             "bodyHash": "1871d1581918"
-          }
+          },
+          "place": 7
         },
         {
           "id": "keep-secret",
@@ -1092,7 +1188,8 @@
             "file": "apps/web/src/state/profiles.test.ts",
             "name": "profile form <-> API payload and secret handling > editing a profile without retyping a secret omits its value so server keeps the stored secret",
             "bodyHash": "e4d225abf019"
-          }
+          },
+          "place": 8
         },
         {
           "id": "retype-secret",
@@ -1102,7 +1199,8 @@
             "file": "apps/web/src/state/profiles.test.ts",
             "name": "profile form <-> API payload and secret handling > retyping a secret includes only the user-typed value and never sends the mask",
             "bodyHash": "37354124520f"
-          }
+          },
+          "place": 9
         },
         {
           "id": "create-no-secret",
@@ -1112,7 +1210,8 @@
             "file": "apps/web/src/state/profiles.test.ts",
             "name": "profile form <-> API payload and secret handling > creating a profile never includes a secret value the user did not type",
             "bodyHash": "cdf4af0cdaa9"
-          }
+          },
+          "place": 10
         },
         {
           "id": "anthropic-template",
@@ -1122,7 +1221,8 @@
             "file": "apps/web/src/state/profiles.test.ts",
             "name": "profile form <-> API payload and secret handling > Anthropic-compatible template pre-fills claude + env rows without hard-coding tokens",
             "bodyHash": "792d84c85d86"
-          }
+          },
+          "place": 11
         },
         {
           "id": "readonly-defaults",
@@ -1132,7 +1232,8 @@
             "file": "apps/web/src/state/profiles.test.ts",
             "name": "profile form <-> API payload and secret handling > validates profile drafts and identifies default read-only profiles",
             "bodyHash": "a836059a3d14"
-          }
+          },
+          "place": 12
         }
       ],
       "branchId": "launch",
@@ -1173,7 +1274,8 @@
             "file": "apps/server/test/orchestration.test.ts",
             "name": "a worktree starts at project HEAD, merges into the current branch with two parents, and discards",
             "bodyHash": "713ad2c1eb9b"
-          }
+          },
+          "place": 0
         },
         {
           "id": "merge-conflict",
@@ -1183,7 +1285,8 @@
             "file": "apps/server/test/orchestration.test.ts",
             "name": "merge reports conflicting paths, aborts cleanly, and refuses a dirty main tree",
             "bodyHash": "9658a096be17"
-          }
+          },
+          "place": 1
         },
         {
           "id": "merge-nothing",
@@ -1193,7 +1296,8 @@
             "file": "apps/server/test/orchestration.test.ts",
             "name": "merge returns nothing_to_merge for a clean branch with no worker commits",
             "bodyHash": "65717cf7cc5c"
-          }
+          },
+          "place": 2
         },
         {
           "id": "fallback-identity",
@@ -1203,7 +1307,8 @@
             "file": "apps/server/test/orchestration.test.ts",
             "name": "finishWorkerWorktree uses Yggdrasill fallback identity for that commit only when git config has none",
             "bodyHash": "b02dbe216f19"
-          }
+          },
+          "place": 3
         },
         {
           "id": "snapshot-detached",
@@ -1213,7 +1318,8 @@
             "file": "apps/server/test/orchestration.test.ts",
             "name": "snapshot worktrees are detached at HEAD and removed on discard",
             "bodyHash": "85a2711cb608"
-          }
+          },
+          "place": 4
         },
         {
           "id": "merge-ui-result",
@@ -1223,7 +1329,8 @@
             "file": "apps/web/src/state/orchestration.test.ts",
             "name": "lead-workers view model, run overrides, and worktree responses > normalizeWorktreeResult handles merge success, conflicts list, and 501 engine unavailable",
             "bodyHash": "4162509e9982"
-          }
+          },
+          "place": 5
         },
         {
           "id": "merge-ui-nothing",
@@ -1233,7 +1340,8 @@
             "file": "apps/web/src/state/orchestration.test.ts",
             "name": "lead-workers view model, run overrides, and worktree responses > normalizeWorktreeResult maps nothing_to_merge (409) to Nothing to merge, never Merged",
             "bodyHash": "9f3ec5e5bc65"
-          }
+          },
+          "place": 6
         }
       ],
       "branchId": "runs",
@@ -1242,13 +1350,14 @@
     {
       "id": "board-map",
       "title": "以位置稳定的树状地图浏览项目",
-      "summary": "树干、分支、叶子位置固定；从地图逐级缩放到分支、特性和单个测试。",
+      "summary": "树干、分支、特性行和样例叶子的位置稳定；从地图逐级缩放到分支、特性和单个样例。",
       "shortName": "树状地图",
       "paths": [
         "packages/protocol/src/board-scene.ts",
         "packages/protocol/fixtures/board-scene",
         "apps/server/src/board/scene-sample.ts",
         "apps/web/src/state/board-scene.ts",
+        "apps/web/src/state/board-tree.ts",
         "apps/web/src/state/board.ts",
         "apps/web/src/state/preferences.ts",
         "apps/web/src/views/BoardView.tsx",
@@ -1263,17 +1372,17 @@
       "behaviours": [
         {
           "id": "fixed-positions",
-          "text": "树干、分支和叶子在 L0、分支层、L1、L2 保持同一位置和尺寸；只有侧栏内容变化，叶子只在用户移动时才移动。",
+          "text": "树干、分支、特性行和样例叶子在 L0、分支层、L1、L2 保持同一位置和尺寸，只有侧栏内容变化；特性的位置只由用户移动，已有的样例位置从不改变，上方增加行时整行下移。",
           "layer": "intent"
         },
         {
           "id": "four-line-cards",
-          "text": "每片 L0 叶子最多两行：名称（优先短名）和状态符号，以及至多一个最高优先级信号，从不显示整句摘要。",
+          "text": "每个特性占一行，L0 最多两行文字：名称（优先短名）和状态符号，以及至多一个最高优先级信号，从不显示整句摘要；节点是轻量文字，不是卡片。",
           "layer": "intent"
         },
         {
           "id": "zoom",
-          "text": "点击分支进入分支层，点击叶子打开 L1（行为、样例、路径），点击样例打开 L2（测试源码、运行历史、失败信息）；Esc 逐级返回。",
+          "text": "点击分支进入分支层，点击特性打开 L1（行为、样例、路径），点击样例叶子打开 L2（测试源码、运行历史、失败信息）；Esc 逐级返回。",
           "layer": "intent"
         },
         {
@@ -1303,20 +1412,36 @@
         },
         {
           "id": "tree-trunk",
-          "text": "地图顶部是一句话的树干，特性按分支分组，分支侧栏按位置顺序列出其叶子。",
+          "text": "地图顶部是一句话的树干；树干和分支节点相对其下的行垂直居中，特性按分支分组，分支侧栏按位置顺序列出其特性。",
+          "layer": "intent"
+        },
+        {
+          "id": "sample-leaves",
+          "text": "每个样例是细枝上的一个圆点叶子，每行最多 48 个，超出则换行；仅凭形状即可区分失败、过期、未测试和通过。",
+          "layer": "intent"
+        },
+        {
+          "id": "tree-keyboard",
+          "text": "整棵树只有一个 Tab 停靠点，方向键在树干、分支、特性和样例间移动，Enter 打开节点；悬停或聚焦样例会显示提示，且不遮挡所在行。",
+          "layer": "intent"
+        },
+        {
+          "id": "move-into-gap",
+          "text": "特性可以移到已占用的位置（与其互换）、保留的空位或分支末尾的下一个位置，全程不显示坐标。",
           "layer": "intent"
         }
       ],
       "samples": [
         {
           "id": "slot-rects",
-          "text": "树状矩形使用固定 gu 宽度，并在分支下方保留一行叶子空间。",
+          "text": "树状几何：特性按行排列，树干和分支在换行与保留的行上垂直居中，样例、细枝和连线坐标固定。",
           "layer": "intent",
           "test": {
             "file": "packages/protocol/test/board-scene.test.ts",
-            "name": "tree rectangles use fixed gu width and retain one leaf line below the branches",
-            "bodyHash": "6efca11dd97d"
-          }
+            "name": "v3 centres the trunk and branches over wrapped and retained rows",
+            "bodyHash": "a9c588fbabef"
+          },
+          "place": 0
         },
         {
           "id": "one-line",
@@ -1325,28 +1450,31 @@
           "test": {
             "file": "packages/protocol/test/board-scene.test.ts",
             "name": "map names prefer short names and ellipsize the title or branch name at the content budget",
-            "bodyHash": "48797f3b36ca"
-          }
+            "bodyHash": "ee541fa7a277"
+          },
+          "place": 1
         },
         {
           "id": "four-lines",
-          "text": "每片叶子提供名称和状态，外加至多一个最高优先级信号。",
+          "text": "每个特性节点提供名称和状态，外加至多一个最高优先级信号。",
           "layer": "intent",
           "test": {
             "file": "packages/protocol/test/board-scene.test.ts",
             "name": "each leaf supplies name and status plus at most its highest-priority signal",
-            "bodyHash": "5d52717a4d5b"
-          }
+            "bodyHash": "2a15b32c2c29"
+          },
+          "place": 2
         },
         {
           "id": "quiet-cards",
-          "text": "只有未变化且通过的叶子会变安静，且只在紧急、活跃或已变化的叶子旁边。",
+          "text": "只有未变化且通过的特性会变安静，且只在紧急、活跃或已变化的特性旁边。",
           "layer": "intent",
           "test": {
             "file": "packages/protocol/test/board-scene.test.ts",
             "name": "only unchanged passing leaves can be quiet, and only beside an urgent, active, or changed leaf",
-            "bodyHash": "823651cf1144"
-          }
+            "bodyHash": "652b3d68f355"
+          },
+          "place": 3
         },
         {
           "id": "inference-label-protocol",
@@ -1356,77 +1484,85 @@
             "file": "packages/protocol/test/board-scene.test.ts",
             "name": "inference sample tokens carry no visible label",
             "bodyHash": "f83ca5f6c6fb"
-          }
+          },
+          "place": 4
         },
         {
           "id": "layout-stable",
-          "text": "分支和叶子的矩形与缩放在 L0、分支层、L1、L2 及两种视角下完全一致，地图区与侧栏不重叠。",
+          "text": "树干、分支、特性矩形和样例点在 L0、分支层、L1、L2 及两种视角下完全一致；宽度不小于 1100px 时没有横向滚动。",
           "layer": "intent",
           "test": {
             "file": "apps/web/src/state/board.test.ts",
-            "name": "BoardScene layout conformance (§3 & §8) > layoutBoardScene keeps branch and leaf rects, scale, and non-overlapping map/rail areas identical across L0, branch, L1, L2 and both lenses",
-            "bodyHash": "9295ac1fa303"
-          }
+            "name": "BoardScene v3 layout conformance (§3, §4.2, §5, §8) > trunk, branch, and feature rects plus sample points are identical across L0, branch, L1, L2 and both lenses with no horizontal scroll at widths >= 1100px",
+            "bodyHash": "a4cf157e62ab"
+          },
+          "place": 5
         },
         {
           "id": "card-lines",
-          "text": "L0 叶子最多两行，从不显示整句摘要，没有信号时省略第二行。",
+          "text": "特性和分支节点是轻量文字而非卡片；特性最多两行，没有信号时只有一行；树干节点显示项目名。",
           "layer": "intent",
           "test": {
             "file": "apps/web/src/state/board.test.ts",
-            "name": "BoardScene L0 card budget conformance (§4.2 & §8) > L0 leaves render at most two lines, never a sentence summary, and omit line 2 when signal is null",
-            "bodyHash": "bc96a8b30d46"
-          }
+            "name": "BoardScene v3 layout conformance (§3, §4.2, §5, §8) > feature and branch nodes are lightweight text (not cards), feature nodes stay <= 2 lines, and trunk node shows project name while trunk sentence omits it",
+            "bodyHash": "9f626a63f003"
+          },
+          "place": 6
         },
         {
           "id": "lens-salience",
-          "text": "注意力视角只改变叶子和分支的显著程度，从不改变位置或原始计数。",
+          "text": "注意力视角只改变特性的显著程度：未变化的变安静，活跃和已变化的保持原样。",
           "layer": "intent",
           "test": {
             "file": "apps/web/src/state/board.test.ts",
-            "name": "BoardScene L0 card budget conformance (§4.2 & §8) > attention lens changes card and branch salience presentation only, never positions or raw counts",
-            "bodyHash": "ffb79a514596"
-          }
+            "name": "BoardScene v3 layout conformance (§3, §4.2, §5, §8) > lenses change salience only, inference never emits a layer label, stale samples always show reasons, and every control emits a scene intent",
+            "bodyHash": "53aff14876b0"
+          },
+          "place": 7
         },
         {
           "id": "status-symbol",
-          "text": "L0 显示带无障碍标签的状态符号；L1/L2 显示完整标签。",
+          "text": "树干、分支、特性和样例点共用四种状态形状，放在固定尺寸的框里，标签起点不随状态变化。",
           "layer": "intent",
           "test": {
             "file": "apps/web/src/state/board.test.ts",
-            "name": "BoardScene L0 card budget conformance (§4.2 & §8) > L0 card line 1 renders title + symbol-only status while exposing accessible status label, and L1/L2 keep full labels",
-            "bodyHash": "69119a7099db"
-          }
+            "name": "Live-page rework findings (Findings 1-5) > Finding 2 & SC4: trunk, branch, feature, and dots share one 4-shape status vocabulary in a fixed-size box with status-invariant label x-offset",
+            "bodyHash": "6044ea2a790d"
+          },
+          "place": 8
         },
         {
           "id": "never-solid",
-          "text": "状态码映射到对应视觉，passed_unfalsified 从不是实心。",
+          "text": "状态码映射到规定的视觉，L0 只显示带无障碍标签的符号，passed_unfalsified 从不是实心。",
           "layer": "intent",
           "test": {
             "file": "apps/web/src/state/board.test.ts",
-            "name": "Semantic token visuals & layer visibility (§5 & §8) > maps status codes to required visual properties and never renders passed_unfalsified as solid",
-            "bodyHash": "e2691d03bdc5"
-          }
+            "name": "Restored scene v3 coverage from main (Finding 7) > maps status codes to required visual properties, never renders passed_unfalsified as solid, and covers layer visuals and stale reasons",
+            "bodyHash": "241ddaf63c49"
+          },
+          "place": 9
         },
         {
           "id": "no-inference-label",
-          "text": "推断条目在 L1 和 L2 都不显示层级标签。",
+          "text": "L1 中推断条目不显示层级标签。",
           "layer": "intent",
           "test": {
             "file": "apps/web/src/state/board.test.ts",
-            "name": "Semantic token visuals & layer visibility (§5 & §8) > inference items never produce a visible layer label across L1 and L2",
-            "bodyHash": "a8daae48c144"
-          }
+            "name": "BoardScene v3 layout conformance (§3, §4.2, §5, §8) > lenses change salience only, inference never emits a layer label, stale samples always show reasons, and every control emits a scene intent",
+            "bodyHash": "53aff14876b0"
+          },
+          "place": 10
         },
         {
           "id": "stale-reasons",
-          "text": "每个过期的特性和样例都在侧栏显示原因文字。",
+          "text": "每个过期样例在 L1 和提示中都显示原因文字。",
           "layer": "intent",
           "test": {
             "file": "apps/web/src/state/board.test.ts",
-            "name": "Semantic token visuals & layer visibility (§5 & §8) > every stale feature and sample exposes reason text in the rails",
-            "bodyHash": "ccbf34a586f6"
-          }
+            "name": "BoardScene v3 layout conformance (§3, §4.2, §5, §8) > lenses change salience only, inference never emits a layer label, stale samples always show reasons, and every control emits a scene intent",
+            "bodyHash": "53aff14876b0"
+          },
+          "place": 11
         },
         {
           "id": "intents-exist",
@@ -1434,19 +1570,21 @@
           "layer": "intent",
           "test": {
             "file": "apps/web/src/state/board.test.ts",
-            "name": "Intent conformance & dispatchBoardIntent (§7 & §8) > every rendered interactive control emits an intent that exists verbatim in the scene",
-            "bodyHash": "880576dedbdc"
-          }
+            "name": "BoardScene v3 layout conformance (§3, §4.2, §5, §8) > lenses change salience only, inference never emits a layer label, stale samples always show reasons, and every control emits a scene intent",
+            "bodyHash": "53aff14876b0"
+          },
+          "place": 12
         },
         {
           "id": "dispatch-intents",
-          "text": "看板渲染器的意图码都能分发，遵守 disabledReason，并处理 409 冲突。",
+          "text": "看板渲染器的每个意图码都能分发，遵守 disabledReason，并处理 409 冲突。",
           "layer": "intent",
           "test": {
             "file": "apps/web/src/state/board.test.ts",
-            "name": "Intent conformance & dispatchBoardIntent (§7 & §8) > dispatchBoardIntent maps board renderer intent codes, respects disabledReason, and handles 409 conflicts",
-            "bodyHash": "5778aabf1935"
-          }
+            "name": "Restored scene v3 coverage from main (Finding 7) > dispatchBoardIntent maps every board renderer intent code, respects disabledReason, and handles 409 conflicts",
+            "bodyHash": "64c033a9c29e"
+          },
+          "place": 13
         },
         {
           "id": "hud",
@@ -1454,9 +1592,10 @@
           "layer": "intent",
           "test": {
             "file": "apps/web/src/state/board.test.ts",
-            "name": "HUD, Rail, and Move dialog view-models > HUD emphasizes non-zero failed counts and formats lastRun timestamps cleanly",
+            "name": "Restored scene v3 coverage from main (Finding 7) > HUD emphasizes non-zero failed counts and formats lastRun timestamps cleanly",
             "bodyHash": "eb27a95c6297"
-          }
+          },
+          "place": 14
         },
         {
           "id": "rail-l0",
@@ -1464,9 +1603,10 @@
           "layer": "intent",
           "test": {
             "file": "apps/web/src/state/board.test.ts",
-            "name": "HUD, Rail, and Move dialog view-models > L0 rail shows empty block with formatted lastRunLine on calm boards and attention list on busy boards",
+            "name": "Restored scene v3 coverage from main (Finding 7) > L0 rail shows empty block with formatted lastRunLine on calm boards and attention list on busy boards",
             "bodyHash": "b8cbab8a58eb"
-          }
+          },
+          "place": 15
         },
         {
           "id": "rail-l1-l2",
@@ -1474,29 +1614,32 @@
           "layer": "intent",
           "test": {
             "file": "apps/web/src/state/board.test.ts",
-            "name": "HUD, Rail, and Move dialog view-models > L1 rail preserves collapsed limits (8 behaviours/samples, 0 paths) and L2 splits source lines and formats history timestamps",
+            "name": "Restored scene v3 coverage from main (Finding 7) > L1 rail preserves collapsed limits (8 behaviours/samples, 0 paths) and L2 splits source lines and formats history timestamps",
             "bodyHash": "5f96e297651d"
-          }
+          },
+          "place": 16
         },
         {
           "id": "move-slots",
-          "text": "“移动”对话框按分支分组提供不含坐标的位置选项。",
+          "text": "“移动”对话框每个分支一列，列出当前位置、已占用位置、空位和下一个位置，不含坐标，可用方向键选择。",
           "layer": "intent",
           "test": {
             "file": "apps/web/src/state/board.test.ts",
-            "name": "HUD, Rail, and Move dialog view-models > buildMoveSlotOptions produces coordinate-free choices grouped by branch for tree places",
-            "bodyHash": "6ee691bcad5f"
-          }
+            "name": "Moving features: dialog columns, drag targets, move_feature + expectedRev, and 409 returned state (SC5) > buildMoveSlotOptions builds one column per branch with current, occupied, gaps, and next place (no coordinates)",
+            "bodyHash": "026905e0d255"
+          },
+          "place": 17
         },
         {
           "id": "navigation",
-          "text": "L0 → 分支 → L1 → L2，缩小按 L2 → L1 → 分支 → 地图返回，并处理消失的分支、特性和样例。",
+          "text": "从 L2 按 Esc 依次返回 L1、所属分支和地图。",
           "layer": "intent",
           "test": {
             "file": "apps/web/src/state/board.test.ts",
-            "name": "navigation state machine L0 -> branch -> L1 -> L2, zoom_out order, and scene reconciliation > transitions L0 -> branch -> L1 -> L2, zoom_out follows L2 -> L1 -> branch -> map, and reconciles missing branches/features/samples",
-            "bodyHash": "f348c5297ed1"
-          }
+            "name": "Tree interaction: sample hover/focus, path-to-trunk highlight, roving tab stop, arrow keys, and Esc (SC4) > navigation state machine steps L2 -> L1 -> branch -> L0 on Esc and reconciles missing nodes",
+            "bodyHash": "6a1d999507a7"
+          },
+          "place": 18
         },
         {
           "id": "ask-agent-prompt",
@@ -1506,17 +1649,19 @@
             "file": "apps/web/src/state/board.test.ts",
             "name": "still-used helpers: Ask agent, drafting, WS debouncing, formatting > buildAskAgentPromptFromScene and resolveAskAgentSessionId",
             "bodyHash": "cc2dbf063ecd"
-          }
+          },
+          "place": 19
         },
         {
           "id": "timestamps",
-          "text": "时间戳显示为本地短日期时间。",
+          "text": "时间戳和上次运行时间显示为本地短日期时间。",
           "layer": "intent",
           "test": {
             "file": "apps/web/src/state/board.test.ts",
-            "name": "still-used helpers: Ask agent, drafting, WS debouncing, formatting > formatBoardTimestamp and formatSceneLastRunText format ISO timestamps into local short date-time",
-            "bodyHash": "89395e51ce5d"
-          }
+            "name": "still-used helpers: Ask agent, drafting, WS debouncing, formatting > formatBoardTimestamp, formatSceneLastRunText, formatDurationMs, formatShortSha, and parseBoardTestRunResponse",
+            "bodyHash": "781de51d3e1d"
+          },
+          "place": 20
         },
         {
           "id": "durations",
@@ -1524,9 +1669,10 @@
           "layer": "intent",
           "test": {
             "file": "apps/web/src/state/board.test.ts",
-            "name": "still-used helpers: Ask agent, drafting, WS debouncing, formatting > formatDurationMs, formatShortSha, and parseBoardTestRunResponse",
-            "bodyHash": "024ea3a0cf3b"
-          }
+            "name": "still-used helpers: Ask agent, drafting, WS debouncing, formatting > formatBoardTimestamp, formatSceneLastRunText, formatDurationMs, formatShortSha, and parseBoardTestRunResponse",
+            "bodyHash": "781de51d3e1d"
+          },
+          "place": 21
         },
         {
           "id": "scene-routes",
@@ -1535,8 +1681,9 @@
           "test": {
             "file": "apps/server/test/board.test.ts",
             "name": "board scene routes require authorization and report unknown features and samples",
-            "bodyHash": "e7cfc474bb18"
-          }
+            "bodyHash": "b94213387ac3"
+          },
+          "place": 22
         },
         {
           "id": "sample-scene",
@@ -1546,7 +1693,8 @@
             "file": "apps/server/test/board.test.ts",
             "name": "a sample scene shows its AST source, all reasons, newest matching runs, and full failure message",
             "bodyHash": "88ee93397ff9"
-          }
+          },
+          "place": 23
         },
         {
           "id": "sample-scene-traversal",
@@ -1556,7 +1704,8 @@
             "file": "apps/server/test/board.test.ts",
             "name": "the sample scene treats traversal, escaped symlinks and missing sources as not found",
             "bodyHash": "58963f68eef0"
-          }
+          },
+          "place": 24
         },
         {
           "id": "columns",
@@ -1566,7 +1715,8 @@
             "file": "apps/web/src/state/preferences.test.ts",
             "name": "UI preferences > clamps column count to 1..4",
             "bodyHash": "fa01cf7bf2e3"
-          }
+          },
+          "place": 25
         },
         {
           "id": "mode-per-project",
@@ -1576,7 +1726,8 @@
             "file": "apps/web/src/state/preferences.test.ts",
             "name": "UI preferences > remembers Chat/Board mode per project and round-trips through storage",
             "bodyHash": "28b127d90a03"
-          }
+          },
+          "place": 26
         },
         {
           "id": "selected-project",
@@ -1586,47 +1737,31 @@
             "file": "apps/web/src/state/preferences.test.ts",
             "name": "UI preferences > resolves selected project id safely when project list changes",
             "bodyHash": "f6c3eae8e4f8"
-          }
+          },
+          "place": 27
         },
         {
           "id": "golden-calm",
-          "text": "平静的看板编译成其黄金场景。",
+          "text": "每个黄金看板都编译成逐字节一致且通过校验的 v3 场景。",
           "layer": "intent",
-          "input": "fixtures/board-scene/calm",
+          "input": "fixtures/board-scene 下的七个黄金看板",
           "test": {
             "file": "packages/protocol/test/board-scene.test.ts",
-            "name": "BoardScene golden matches calm"
-          }
-        },
-        {
-          "id": "golden-failed",
-          "text": "含失败样例的看板编译成其黄金场景。",
-          "layer": "intent",
-          "input": "fixtures/board-scene/failed",
-          "test": {
-            "file": "packages/protocol/test/board-scene.test.ts",
-            "name": "BoardScene golden matches failed"
-          }
-        },
-        {
-          "id": "golden-twelve",
-          "text": "十二个特性的看板编译成其黄金场景。",
-          "layer": "intent",
-          "input": "fixtures/board-scene/twelve",
-          "test": {
-            "file": "packages/protocol/test/board-scene.test.ts",
-            "name": "BoardScene golden matches twelve"
-          }
+            "name": "v3 golden %s is byte-identical and schema-valid",
+            "bodyHash": "02c507ed34a6"
+          },
+          "place": 28
         },
         {
           "id": "header-steady",
-          "text": "即使标题很长，地图区顶部偏移在 L0、分支层、L1、L2 也完全一致。",
+          "text": "即使标题很长，页头在 L0、分支层、L1、L2 也保持同一高度。",
           "layer": "intent",
           "test": {
             "file": "apps/web/src/state/board.test.ts",
-            "name": "BoardScene layout conformance (§3 & §8) > board header keeps map area top offset identical across L0, branch, L1, and L2 with long titles from the twelve golden scene",
-            "bodyHash": "88fcd2406457"
-          }
+            "name": "BoardScene v3 layout conformance (§3, §4.2, §5, §8) > board header keeps height constant across L0, branch, L1, L2 with long titles",
+            "bodyHash": "b0ec87e19ddd"
+          },
+          "place": 31
         },
         {
           "id": "breadcrumb",
@@ -1634,19 +1769,21 @@
           "layer": "intent",
           "test": {
             "file": "apps/web/src/state/board.test.ts",
-            "name": "BoardScene layout conformance (§3 & §8) > buildBoardHeaderViewModel keeps a fixed single-line breadcrumb with branch level, ellipsized middle segments, full title tooltips, and level-invariant HUD controls",
-            "bodyHash": "d184663957c8"
-          }
+            "name": "Restored scene v3 coverage from main (Finding 7) > buildBoardHeaderViewModel keeps a fixed single-line breadcrumb with branch level, ellipsized middle segments, full title tooltips, and level-invariant HUD controls",
+            "bodyHash": "8e0d480676d4"
+          },
+          "place": 32
         },
         {
           "id": "title-wrap",
-          "text": "L0 名称取自场景，并沿用已有的省略方式。",
+          "text": "特性和分支节点的名称取自场景，特性名超长时省略。",
           "layer": "intent",
           "test": {
             "file": "apps/web/src/state/board.test.ts",
-            "name": "BoardScene layout conformance (§3 & §8) > L0 keeps the existing name ellipsis and takes its name from the scene",
-            "bodyHash": "aa4f09a26b8a"
-          }
+            "name": "Restored scene v3 coverage from main (Finding 7) > tree nodes take feature and branch names from the scene with ellipsis styling and place-ordered branch rails",
+            "bodyHash": "afd68258a870"
+          },
+          "place": 33
         },
         {
           "id": "measured-width",
@@ -1654,20 +1791,22 @@
           "layer": "intent",
           "test": {
             "file": "apps/web/src/state/board.test.ts",
-            "name": "BoardScene layout conformance (§3 & §8) > BoardView derives layout strictly from measured map clientWidth before first paint, never from a fallback",
-            "bodyHash": "f5a1d8e0510a"
-          }
+            "name": "BoardScene v3 layout conformance (§3, §4.2, §5, §8) > rail never overlays or shrinks the map area at branch level and layout measures before first paint",
+            "bodyHash": "7420846ba585"
+          },
+          "place": 34
         },
         {
           "id": "no-h-scroll",
-          "text": "1280px 宽、13 张卡片时，地图画布带纵向滚动条间距仍放得下。",
+          "text": "5 个分支、12 个特性、180 个样例的看板在 1280×800 且侧栏打开时无需滚动，样例点间距不小于 13px。",
           "layer": "intent",
-          "input": "1280px, 13 cards",
+          "input": "1280×800，5 个分支，12 个特性，180 个样例",
           "test": {
             "file": "apps/web/src/state/board.test.ts",
-            "name": "BoardScene layout conformance (§3 & §8) > layoutBoardScene fits map canvas inside map clientWidth with vertical scrollbar gutter at 1280px with 13 cards",
-            "bodyHash": "82438bb22d0f"
-          }
+            "name": "1280x800 fit & >= 13px dot pitch on frozen 12-feature, 180-sample board fixture (SC6 & Finding 6) > frozen 5-branch, 12-feature, 180-sample board fits 1280x800 with rail open, zero scroll, and >= 13px dot pitch (independent of live .yggdrasill/board.json)",
+            "bodyHash": "0e47c1bcf836"
+          },
+          "place": 35
         },
         {
           "id": "l2-badges",
@@ -1675,47 +1814,32 @@
           "layer": "intent",
           "test": {
             "file": "apps/web/src/state/board.test.ts",
-            "name": "BoardScene layout conformance (§3 & §8) > L2 header badges lay out status and boundBy text without overlap",
+            "name": "Restored scene v3 coverage from main (Finding 7) > L2 header badges lay out status and boundBy text without overlap",
             "bodyHash": "0c311be0ea64"
-          }
-        },
-        {
-          "id": "golden-busy",
-          "text": "忙碌的看板编译成其黄金场景。",
-          "layer": "intent",
-          "test": {
-            "file": "packages/protocol/test/board-scene.test.ts",
-            "name": "BoardScene golden matches busy"
-          }
-        },
-        {
-          "id": "golden-stale",
-          "text": "含各种过期原因的看板编译成其黄金场景。",
-          "layer": "intent",
-          "test": {
-            "file": "packages/protocol/test/board-scene.test.ts",
-            "name": "BoardScene golden matches stale-reasons"
-          }
+          },
+          "place": 36
         },
         {
           "id": "golden-tree",
-          "text": "树状黄金场景覆盖换行、移除叶子留下的空位、未分类分支和中文文本。",
+          "text": "树状黄金场景保留中间空位、未分类分支和中文侧栏文本。",
           "layer": "intent",
           "test": {
             "file": "packages/protocol/test/board-scene.test.ts",
-            "name": "v2 tree golden covers wrapping, a removed leaf's gap, Unsorted and Chinese text",
-            "bodyHash": "a180a885eb73"
-          }
+            "name": "tree golden preserves a middle gap, the Unsorted band and Chinese rail text",
+            "bodyHash": "f8c39acc78e3"
+          },
+          "place": 39
         },
         {
           "id": "branch-rail",
-          "text": "树干、分支节点、按位置排序的分支侧栏和 L1 分支链接在全部六个黄金场景中一致。",
+          "text": "所有黄金场景的分支侧栏都按位置顺序列出特性；L1 带有返回所属分支的链接。",
           "layer": "intent",
           "test": {
             "file": "apps/web/src/state/board.test.ts",
-            "name": "BoardScene L0 card budget conformance (§4.2 & §8) > trunk, branch nodes, branch rail (in place order), and L1 branch link conform across all six goldens",
-            "bodyHash": "40b71c7e2376"
-          }
+            "name": "Restored scene v3 coverage from main (Finding 7) > tree nodes take feature and branch names from the scene with ellipsis styling and place-ordered branch rails",
+            "bodyHash": "afd68258a870"
+          },
+          "place": 40
         },
         {
           "id": "rail-no-overlay",
@@ -1723,9 +1847,76 @@
           "layer": "intent",
           "test": {
             "file": "apps/web/src/state/board.test.ts",
-            "name": "BoardScene layout conformance (§3 & §8) > rail never overlays or shrinks the map area at the branch level",
-            "bodyHash": "8804741462d9"
-          }
+            "name": "BoardScene v3 layout conformance (§3, §4.2, §5, §8) > rail never overlays or shrinks the map area at branch level and layout measures before first paint",
+            "bodyHash": "7420846ba585"
+          },
+          "place": 41
+        },
+        {
+          "id": "sample-dots",
+          "text": "每个黄金场景样例恰好绘制一次，位于场景坐标处，失败为叉、过期为三角、通过为空心带勾环、未测试为小空心环。",
+          "layer": "intent",
+          "test": {
+            "file": "apps/web/src/state/board.test.ts",
+            "name": "Scene v3 samples, dense wrapping, and tree gaps (SC1) > every golden map.features[].samples[] entry renders once at point * scale with distinct crisp dot glyphs",
+            "bodyHash": "1547adddef38"
+          },
+          "place": 42
+        },
+        {
+          "id": "edge-weights",
+          "text": "连线是三次曲线，按权重等级使用 1.5、2.5、4、6 px 线宽；细枝坐标与场景一致。",
+          "layer": "intent",
+          "test": {
+            "file": "apps/web/src/state/board.test.ts",
+            "name": "Edges, cubic control points, weightClass widths, and twigs (SC3) > edges compute C (mx, y1), (mx, y2) control points, apply weightClass widths 1.5/2.5/4/6, and twigs match scene numerically",
+            "bodyHash": "07683d67e20a"
+          },
+          "place": 43
+        },
+        {
+          "id": "tree-keyboard-nav",
+          "text": "树只有一个 Tab 停靠点，方向键遍历父子、同级和样例，节点激活发出对应意图，所有节点都有无障碍名称。",
+          "layer": "intent",
+          "test": {
+            "file": "apps/web/src/state/board.test.ts",
+            "name": "Tree interaction: sample hover/focus, path-to-trunk highlight, roving tab stop, arrow keys, and Esc (SC4) > tree has exactly one Tab stop, arrow keys traverse parent/child/siblings/samples, Enter activates node intent, Esc zooms out, and all nodes have aria names",
+            "bodyHash": "4a255ffe923a"
+          },
+          "place": 44
+        },
+        {
+          "id": "sample-tooltip",
+          "text": "样例提示位于所在行上方或下方，不遮挡特性名和同行样例点，不超出画布，选中该样例后关闭。",
+          "layer": "intent",
+          "test": {
+            "file": "apps/web/src/state/board.test.ts",
+            "name": "Live-page rework findings (Findings 1-5) > Finding 5: sample tooltip sits above or below the row without covering feature label or row dots, stays inside canvas, and closes when selected",
+            "bodyHash": "68ea4aead5e3"
+          },
+          "place": 45
+        },
+        {
+          "id": "stable-mutations",
+          "text": "看板增删改后已有位置不变：保留的行不收缩，只有新增行时下方整行才下移。",
+          "layer": "intent",
+          "test": {
+            "file": "packages/protocol/test/board-scene.test.ts",
+            "name": "scene positions survive board mutations with retained spans (case %i)",
+            "bodyHash": "07ecdb8001b6"
+          },
+          "place": 46
+        },
+        {
+          "id": "nav-reconcile",
+          "text": "当前分支、样例或特性消失时，导航退回仍存在的层级。",
+          "layer": "intent",
+          "test": {
+            "file": "apps/web/src/state/board.test.ts",
+            "name": "Restored scene v3 coverage from main (Finding 7) > reduceBoardNav reconciles missing branches, samples, and features cleanly",
+            "bodyHash": "673c765b51a2"
+          },
+          "place": 47
         }
       ],
       "branchId": "board",
@@ -1798,7 +1989,8 @@
             "file": "apps/server/test/board-upkeep.test.ts",
             "name": "POST /board/test-run returns 202 before a slow command finishes, returns 409 while running, then updates BoardView and broadcasts WS board message",
             "bodyHash": "2df652f2446c"
-          }
+          },
+          "place": 0
         },
         {
           "id": "timeout-kill",
@@ -1808,7 +2000,8 @@
             "file": "apps/server/test/board-upkeep.test.ts",
             "name": "board testTimeoutSec is honoured, records timedOut with partial JUnit, kills the process group, and broadcasts WS board",
             "bodyHash": "42bb882987d0"
-          }
+          },
+          "place": 1
         },
         {
           "id": "timeout-record",
@@ -1818,7 +2011,8 @@
             "file": "apps/server/test/board.test.ts",
             "name": "board test runs record timeouts with exitCode null and timedOut, refuse prior reports, and record missing JUnit errors",
             "bodyHash": "70e268c8b415"
-          }
+          },
+          "place": 2
         },
         {
           "id": "test-cwd",
@@ -1828,7 +2022,8 @@
             "file": "apps/server/test/board.test.ts",
             "name": "board testCwd runs tests in subdirectory, preserves absolute YGG_JUNIT_PATH, and resolves cwd-relative JUnit files",
             "bodyHash": "ff3129c57184"
-          }
+          },
+          "place": 3
         },
         {
           "id": "invalid-cwd",
@@ -1838,7 +2033,8 @@
             "file": "apps/server/test/board.test.ts",
             "name": "board rejects invalid testCwd values (traversal, nonexistent, file, absolute, outside symlink)",
             "bodyHash": "e7e7d25cf011"
-          }
+          },
+          "place": 4
         },
         {
           "id": "junit-parse",
@@ -1848,7 +2044,8 @@
             "file": "apps/server/test/board.test.ts",
             "name": "JUnit parses nested suites, inherited and overriding file attributes, and classname fallback",
             "bodyHash": "4e57995c640a"
-          }
+          },
+          "place": 5
         },
         {
           "id": "junit-suffix",
@@ -1858,7 +2055,8 @@
             "file": "apps/server/test/board.test.ts",
             "name": "JUnit ingestion falls back to unique suffix match against sample files and leaves ambiguous matches unresolved",
             "bodyHash": "3e020544cc53"
-          }
+          },
+          "place": 6
         },
         {
           "id": "board-statuses",
@@ -1868,7 +2066,8 @@
             "file": "apps/server/test/board.test.ts",
             "name": "board statuses distinguish clean passes, failures, stale test files, stale bodies and missing tests",
             "bodyHash": "27819a6cc869"
-          }
+          },
+          "place": 7
         },
         {
           "id": "untested-kinds",
@@ -1878,7 +2077,8 @@
             "file": "apps/server/test/board.test.ts",
             "name": "untested samples distinguish no binding, no run, absent results, and skipped results",
             "bodyHash": "c1cf753887f9"
-          }
+          },
+          "place": 8
         },
         {
           "id": "body-hash",
@@ -1888,7 +2088,8 @@
             "file": "apps/server/test/board.test.ts",
             "name": "JS and TS body hashes use the balanced call and handle comments and delimiters inside literals",
             "bodyHash": "71d09574b6a1"
-          }
+          },
+          "place": 9
         },
         {
           "id": "porcelain",
@@ -1898,7 +2099,8 @@
             "file": "apps/server/test/board.test.ts",
             "name": "parsePorcelainDirtyFiles extracts repo-relative files, handles renames and spaces, and excludes .yggdrasill/",
             "bodyHash": "698ff9b006db"
-          }
+          },
+          "place": 10
         },
         {
           "id": "untracked-board",
@@ -1908,7 +2110,8 @@
             "file": "apps/server/test/board.test.ts",
             "name": "untracked .yggdrasill/board.json alone leaves passing samples passed_unfalsified even with root pathspecs",
             "bodyHash": "e59f22a8bc4c"
-          }
+          },
+          "place": 11
         },
         {
           "id": "dirty-scope",
@@ -1918,7 +2121,8 @@
             "file": "apps/server/test/board.test.ts",
             "name": "dirtyFiles scopes staleness per feature for tracked edits, nested untracked files, exclusions, and renames",
             "bodyHash": "c77a7ecc82de"
-          }
+          },
+          "place": 12
         },
         {
           "id": "test-file-edit",
@@ -1928,7 +2132,8 @@
             "file": "apps/server/test/board.test.ts",
             "name": "uncommitted edit to a sample test file stales only that sample, leaving sibling samples and other features passed_unfalsified",
             "bodyHash": "ccf2453c5514"
-          }
+          },
+          "place": 13
         },
         {
           "id": "legacy-dirty",
@@ -1938,7 +2143,8 @@
             "file": "apps/server/test/board.test.ts",
             "name": "legacy dirty runs without dirtyFiles stay stale everywhere, partial dirty runs carry over clean features, and mid-run HEAD moves stale everywhere",
             "bodyHash": "a8ef976d821b"
-          }
+          },
+          "place": 14
         },
         {
           "id": "worktree-state",
@@ -1948,7 +2154,8 @@
             "file": "apps/server/test/board.test.ts",
             "name": "linked Git worktrees read and update the main worktree's state.json",
             "bodyHash": "022f7351caf7"
-          }
+          },
+          "place": 15
         },
         {
           "id": "stale-reason-isolated",
@@ -1960,7 +2167,8 @@
             "file": "apps/server/test/board.test.ts",
             "name": "a Git fixture isolates the stale reason %s",
             "bodyHash": "f8435e9b4081"
-          }
+          },
+          "place": 16
         }
       ],
       "branchId": "evidence",
@@ -1981,6 +2189,7 @@
         "apps/server/src/board/pathspecs.ts",
         "apps/server/src/http/board.ts",
         "apps/web/src/views/DraftBoardDialog.tsx",
+        "packages/protocol/test/board.test.ts",
         "apps/server/test/mcp.test.ts",
         "apps/server/test/board-upkeep.test.ts"
       ],
@@ -1997,7 +2206,7 @@
         },
         {
           "id": "human-verdicts",
-          "text": "人通过告诉智能体或移动叶子来纠正看板；移动会检查修订号，冲突时返回当前看板。",
+          "text": "人通过告诉智能体或移动特性来纠正看板；移动会检查修订号，冲突时返回当前看板。",
           "layer": "intent"
         },
         {
@@ -2017,7 +2226,12 @@
         },
         {
           "id": "places-append",
-          "text": "新特性追加到所属分支末尾；换分支时追加到新分支末尾，其他叶子都不移动。",
+          "text": "新特性追加到所属分支末尾（优先使用保留的末尾行）；换分支时追加到新分支末尾，其他特性的位置序号都不变。",
+          "layer": "intent"
+        },
+        {
+          "id": "server-places",
+          "text": "行数和样例位置只由服务端分配，智能体不能写入；行只增不减，删除样例留下空位，其他样例不动。",
           "layer": "intent"
         }
       ],
@@ -2029,8 +2243,9 @@
           "test": {
             "file": "apps/server/test/board-upkeep.test.ts",
             "name": "draft launches a titled session and sends the draft prompt only with MCP support",
-            "bodyHash": "87d0b754c2d5"
-          }
+            "bodyHash": "ce921f564904"
+          },
+          "place": 0
         },
         {
           "id": "draft-prompt",
@@ -2040,7 +2255,8 @@
             "file": "apps/server/test/board-upkeep.test.ts",
             "name": "draft board prompt instructs using get_board, batching changes, and configuring the test command",
             "bodyHash": "65c1ec6afd3e"
-          }
+          },
+          "place": 1
         },
         {
           "id": "mcp-http",
@@ -2049,8 +2265,9 @@
           "test": {
             "file": "apps/server/test/mcp.test.ts",
             "name": "MCP over HTTP lists tools, commits board changes, and returns the current feature on conflict",
-            "bodyHash": "066ff7e527b9"
-          }
+            "bodyHash": "678dd5b53778"
+          },
+          "place": 2
         },
         {
           "id": "get-board",
@@ -2059,8 +2276,9 @@
           "test": {
             "file": "apps/server/test/mcp.test.ts",
             "name": "get_board over HTTP returns the current board view and selects a feature by ID",
-            "bodyHash": "36f9b45449ce"
-          }
+            "bodyHash": "3e1d6f831f1e"
+          },
+          "place": 3
         },
         {
           "id": "read-only-get",
@@ -2070,7 +2288,8 @@
             "file": "apps/server/test/mcp.test.ts",
             "name": "a read-only snapshot session can list and call get_board over HTTP while writes are unavailable",
             "bodyHash": "3ad6f685b534"
-          }
+          },
+          "place": 4
         },
         {
           "id": "bind-misspelled",
@@ -2079,8 +2298,9 @@
           "test": {
             "file": "apps/server/test/mcp.test.ts",
             "name": "bind_sample rejects a misspelled title and a missing test file without writing the board",
-            "bodyHash": "0d4f2a177944"
-          }
+            "bodyHash": "42fc8d9cf5e3"
+          },
+          "place": 5
         },
         {
           "id": "bind-describe",
@@ -2090,7 +2310,8 @@
             "file": "apps/server/test/mcp.test.ts",
             "name": "bind_sample verifies full describe paths and test modifiers",
             "bodyHash": "b0c5764789e1"
-          }
+          },
+          "place": 6
         },
         {
           "id": "bind-unparseable",
@@ -2100,7 +2321,8 @@
             "file": "apps/server/test/mcp.test.ts",
             "name": "bind_sample accepts unparseable files and non-literal titles with verified false",
             "bodyHash": "2b73bd864647"
-          }
+          },
+          "place": 7
         },
         {
           "id": "free-slot",
@@ -2110,7 +2332,8 @@
             "file": "apps/server/test/mcp.test.ts",
             "name": "board tools append places, reject protected fields, and serialize competing writes",
             "bodyHash": "02591ae39e13"
-          }
+          },
+          "place": 8
         },
         {
           "id": "preserve-facts",
@@ -2120,7 +2343,8 @@
             "file": "apps/server/test/mcp.test.ts",
             "name": "board tools preserve facts and keep project-relative paths inside the selected repository",
             "bodyHash": "e459a9b7f1e1"
-          }
+          },
+          "place": 9
         },
         {
           "id": "stdio-bridge",
@@ -2130,7 +2354,8 @@
             "file": "apps/server/test/mcp.test.ts",
             "name": "the stdio bridge forwards tool listing and a tool call to the same HTTP server",
             "bodyHash": "bf10af9041b2"
-          }
+          },
+          "place": 10
         },
         {
           "id": "mcp-capabilities",
@@ -2140,7 +2365,8 @@
             "file": "apps/server/test/mcp.test.ts",
             "name": "ACP session/new receives HTTP, stdio, or no Yggdrasill server according to capabilities",
             "bodyHash": "5d6a0c0cf529"
-          }
+          },
+          "place": 11
         },
         {
           "id": "batch-atomic",
@@ -2150,7 +2376,8 @@
             "file": "apps/server/test/mcp.test.ts",
             "name": "apply_board_changes writes 3 features, mappings, and 6 bound samples atomically in one rev bump",
             "bodyHash": "b9a26f606253"
-          }
+          },
+          "place": 12
         },
         {
           "id": "batch-bad-binds",
@@ -2160,7 +2387,8 @@
             "file": "apps/server/test/mcp.test.ts",
             "name": "apply_board_changes reports bad binds by index, then accepts unverified binds",
             "bodyHash": "a78c174edfed"
-          }
+          },
+          "place": 13
         },
         {
           "id": "batch-reject",
@@ -2170,7 +2398,8 @@
             "file": "apps/server/test/mcp.test.ts",
             "name": "apply_board_changes rejects invalid batches atomically with per-change errors and rejects stale revisions",
             "bodyHash": "079435504ce0"
-          }
+          },
+          "place": 14
         },
         {
           "id": "protected-layers",
@@ -2179,8 +2408,9 @@
           "test": {
             "file": "apps/server/test/mcp.test.ts",
             "name": "both upsert tools reject protected layers and write intents directly",
-            "bodyHash": "47160b9e5645"
-          }
+            "bodyHash": "11604e48e967"
+          },
+          "place": 15
         },
         {
           "id": "set-test-command",
@@ -2189,8 +2419,9 @@
           "test": {
             "file": "apps/server/test/mcp.test.ts",
             "name": "set_test_command validates, stores without executing, and works standalone and in apply_board_changes",
-            "bodyHash": "e6f2a277bda9"
-          }
+            "bodyHash": "547bd5904768"
+          },
+          "place": 16
         },
         {
           "id": "path-safety",
@@ -2200,17 +2431,19 @@
             "file": "apps/server/test/board.test.ts",
             "name": "board rejects traversal, absolute paths, and test symlinks outside the repository",
             "bodyHash": "f0f877b46fe9"
-          }
+          },
+          "place": 17
         },
         {
           "id": "human-verdicts",
-          "text": "把叶子移到已占用的位置会跨分支交换两者；过期修订号返回 409。",
+          "text": "把特性移到已占用的位置会互换两者并保留较大的行数；过期修订号返回 409。",
           "layer": "intent",
           "test": {
             "file": "apps/server/test/board-upkeep.test.ts",
-            "name": "v2 move swaps occupied places across branches and returns 409 on stale revisions",
-            "bodyHash": "246ddd09283a"
-          }
+            "name": "HTTP move swaps occupied places, keeps the larger spans, and rejects stale revisions",
+            "bodyHash": "258b028b6ba9"
+          },
+          "place": 18
         },
         {
           "id": "draft-profiles",
@@ -2220,7 +2453,8 @@
             "file": "apps/web/src/state/board.test.ts",
             "name": "still-used helpers: Ask agent, drafting, WS debouncing, formatting > deriveDraftEligibleProfiles & findDraftSession",
             "bodyHash": "8eb7443fffa7"
-          }
+          },
+          "place": 19
         },
         {
           "id": "trust-immediate",
@@ -2229,8 +2463,9 @@
           "test": {
             "file": "apps/server/test/mcp.test.ts",
             "name": "trust board: an agent upsert publishes intent behaviours immediately with a quiet attention list",
-            "bodyHash": "49322ca93473"
-          }
+            "bodyHash": "9544867e5d37"
+          },
+          "place": 20
         },
         {
           "id": "trust-legacy",
@@ -2239,8 +2474,9 @@
           "test": {
             "file": "apps/server/test/mcp.test.ts",
             "name": "trust board: legacy flags are ignored in the scene and stripped on the next board write",
-            "bodyHash": "1bdae02a9fdd"
-          }
+            "bodyHash": "5a83c1433236"
+          },
+          "place": 21
         },
         {
           "id": "trust-removals",
@@ -2249,18 +2485,20 @@
           "test": {
             "file": "apps/server/test/mcp.test.ts",
             "name": "trust board: standalone and batched removals protect facts and verdicts and free only the removed place",
-            "bodyHash": "0c8e1290e561"
-          }
+            "bodyHash": "2090fc76f61d"
+          },
+          "place": 22
         },
         {
           "id": "append-rebranch",
-          "text": "智能体 upsert 追加到末尾、换分支时追加到新分支末尾，其他叶子都不移动。",
+          "text": "智能体 upsert 使用保留的末尾行、换分支时追加到新分支末尾，其他特性都不移动。",
           "layer": "intent",
           "test": {
             "file": "apps/server/test/mcp.test.ts",
-            "name": "v2 agent upserts append and rebranch at the end without moving any other leaf",
-            "bodyHash": "56df660ff7c0"
-          }
+            "name": "agent upserts reuse a retained tail and rebranch without moving any other feature",
+            "bodyHash": "849f17ba7349"
+          },
+          "place": 23
         },
         {
           "id": "legacy-migrate",
@@ -2269,18 +2507,20 @@
           "test": {
             "file": "apps/server/test/mcp.test.ts",
             "name": "v2 legacy slots migrate in row-major order with ID ties and are stripped by MCP writes",
-            "bodyHash": "205f81ae5df8"
-          }
+            "bodyHash": "1a85cc6fd6d4"
+          },
+          "place": 24
         },
         {
           "id": "remove-branch",
-          "text": "remove_branch 原子地拒绝非空分支，并删除空分支。",
+          "text": "remove_branch 原子地拒绝非空分支，删除空分支时一并丢弃其行数记录。",
           "layer": "intent",
           "test": {
             "file": "apps/server/test/mcp.test.ts",
-            "name": "v2 remove_branch rejects non-empty branches atomically and removes empty ones",
-            "bodyHash": "f06d102c3cab"
-          }
+            "name": "remove_branch rejects non-empty branches atomically and drops the spans of removed branches",
+            "bodyHash": "4f6d7218e76f"
+          },
+          "place": 25
         },
         {
           "id": "remove-item-kind",
@@ -2290,7 +2530,8 @@
             "file": "apps/server/test/mcp.test.ts",
             "name": "v2 remove_item names both kinds for a shared ID and removes only the selected kind",
             "bodyHash": "0588452f7819"
-          }
+          },
+          "place": 26
         },
         {
           "id": "test-each-bind",
@@ -2300,6 +2541,106 @@
             "file": "apps/server/test/mcp.test.ts",
             "name": "v2 test.each binds a template and aggregates expanded JUnit cases within its exact suite",
             "bodyHash": "6d02c48e388a"
+          },
+          "place": 27
+        },
+        {
+          "id": "row-spans-derive",
+          "text": "没有行数记录的旧看板在读取时推导，首次写入时保存；删除末尾特性后保留其行。",
+          "layer": "intent",
+          "place": 28,
+          "test": {
+            "file": "apps/server/test/mcp.test.ts",
+            "name": "row spans derive before the first write and survive removal of a legacy tail",
+            "bodyHash": "50e649f89012"
+          }
+        },
+        {
+          "id": "row-spans-wrap",
+          "text": "特性的样例超过 48 个时占用第二行并下移后面的特性；删除样例后仍保留该行。",
+          "layer": "intent",
+          "place": 29,
+          "test": {
+            "file": "apps/server/test/mcp.test.ts",
+            "name": "upsert_feature expands a wrapped place and remove_item keeps its allocation",
+            "bodyHash": "4f72cda975bc"
+          }
+        },
+        {
+          "id": "row-spans-repair",
+          "text": "批量写入会修复无效的行数、保留有效的行数，并保存追加的特性。",
+          "layer": "intent",
+          "place": 30,
+          "test": {
+            "file": "apps/server/test/mcp.test.ts",
+            "name": "apply_board_changes repairs invalid stored row spans, preserves valid spans and persists an append",
+            "bodyHash": "0752ecb7b240"
+          }
+        },
+        {
+          "id": "row-spans-reject",
+          "text": "智能体写入 rowSpans 会被拒绝，看板不变。",
+          "layer": "intent",
+          "place": 31,
+          "test": {
+            "file": "apps/server/test/mcp.test.ts",
+            "name": "MCP writers reject injected row spans without changing the board",
+            "bodyHash": "97280cd9f809"
+          }
+        },
+        {
+          "id": "sample-place-derive",
+          "text": "没有位置的样例在读取时推导位置，并由任意一次特性编辑保存。",
+          "layer": "intent",
+          "place": 32,
+          "test": {
+            "file": "apps/server/test/mcp.test.ts",
+            "name": "sample places are derived on read and persisted by an unrelated feature edit",
+            "bodyHash": "7388de3db726"
+          }
+        },
+        {
+          "id": "sample-place-keep",
+          "text": "更新、改层级和调整顺序都保留样例位置，新样例排在最高位置之后。",
+          "layer": "intent",
+          "place": 33,
+          "test": {
+            "file": "apps/server/test/mcp.test.ts",
+            "name": "%s preserves sample places through updates and reordering",
+            "bodyHash": "9825d213db68"
+          }
+        },
+        {
+          "id": "sample-place-reject",
+          "text": "智能体提供样例位置会被拒绝，看板不变。",
+          "layer": "intent",
+          "place": 34,
+          "test": {
+            "file": "apps/server/test/mcp.test.ts",
+            "name": "%s rejects an agent-supplied sample place",
+            "bodyHash": "fc01022972f4"
+          }
+        },
+        {
+          "id": "sample-place-gap",
+          "text": "删除样例留下空位，新样例使用现存最高位置的下一个。",
+          "layer": "intent",
+          "place": 35,
+          "test": {
+            "file": "apps/server/test/mcp.test.ts",
+            "name": "remove_item leaves a gap and appending uses the highest surviving sample place",
+            "bodyHash": "57d3a1a4caea"
+          }
+        },
+        {
+          "id": "sample-place-repair",
+          "text": "缺失或重复的样例位置被重新分配到最高位置之后，有效位置和空位保持不变。",
+          "layer": "intent",
+          "place": 36,
+          "test": {
+            "file": "packages/protocol/test/board.test.ts",
+            "name": "sample places keep gaps and assign missing and duplicate places after the highest place",
+            "bodyHash": "522d47db04c1"
           }
         }
       ],
@@ -2309,7 +2650,7 @@
     {
       "id": "since-last-seen",
       "title": "看到上次查看以来的变化",
-      "summary": "标记已读后，新提交、状态变化和实时活动都会在对应叶子上显示。",
+      "summary": "标记已读后，新提交、状态变化和实时活动都会在对应的特性和样例上显示。",
       "shortName": "上次以来",
       "paths": [
         "apps/server/src/board/activity.ts",
@@ -2328,12 +2669,12 @@
         },
         {
           "id": "live-activity",
-          "text": "当会话的当前回合或未合并的工作树触及某叶子的路径时，叶子会闪动，回合结束即停止。",
+          "text": "当会话的当前回合或未合并的工作树触及某特性的路径时，该特性节点会闪动，回合结束即停止。",
           "layer": "intent"
         },
         {
           "id": "live-refresh",
-          "text": "智能体写入、移动叶子、测试运行和标记已读之后，看板自动刷新。",
+          "text": "智能体写入、移动特性、测试运行和标记已读之后，看板自动刷新。",
           "layer": "intent"
         },
         {
@@ -2351,7 +2692,8 @@
             "file": "apps/server/test/board.test.ts",
             "name": "marking seen records sample statuses and reports changes even at the same commit",
             "bodyHash": "8c1c69a93feb"
-          }
+          },
+          "place": 0
         },
         {
           "id": "since-commits",
@@ -2361,7 +2703,8 @@
             "file": "apps/server/test/board.test.ts",
             "name": "board since last seen lists later commits and maps Git pathspecs and unlinked files",
             "bodyHash": "ae081724416d"
-          }
+          },
+          "place": 1
         },
         {
           "id": "coverage-gap-count",
@@ -2371,7 +2714,8 @@
             "file": "apps/server/test/board.test.ts",
             "name": "coverage gap counts only unmapped tracked files and returns the first twenty paths",
             "bodyHash": "20cd83d581ca"
-          }
+          },
+          "place": 2
         },
         {
           "id": "board-activity",
@@ -2381,7 +2725,8 @@
             "file": "apps/server/test/board-upkeep.test.ts",
             "name": "board activity follows current-turn tool locations and clears at turn end",
             "bodyHash": "a466664e64f2"
-          }
+          },
+          "place": 3
         },
         {
           "id": "worktree-activity",
@@ -2391,7 +2736,8 @@
             "file": "apps/server/test/board-upkeep.test.ts",
             "name": "board activity includes untracked and committed changes in an unmerged run worktree",
             "bodyHash": "97cc5c190e20"
-          }
+          },
+          "place": 4
         },
         {
           "id": "board-ws-refresh",
@@ -2401,7 +2747,8 @@
             "file": "apps/server/test/board-upkeep.test.ts",
             "name": "WebSocket publishes board revisions after MCP writes, moves, test runs and seen updates",
             "bodyHash": "a7b72ca0629d"
-          }
+          },
+          "place": 5
         },
         {
           "id": "ws-board-tick",
@@ -2411,7 +2758,8 @@
             "file": "apps/web/src/state/workspace.test.ts",
             "name": "WS board signal folding > records projectId, rev, and monotonically increments tick even when rev repeats",
             "bodyHash": "6b176f7901b8"
-          }
+          },
+          "place": 6
         },
         {
           "id": "debounced-refetch",
@@ -2421,7 +2769,8 @@
             "file": "apps/web/src/state/board.test.ts",
             "name": "still-used helpers: Ask agent, drafting, WS debouncing, formatting > WS board message parsing and debounced refetch",
             "bodyHash": "b15eb57cd826"
-          }
+          },
+          "place": 7
         },
         {
           "id": "coverage-gap-hud",
@@ -2431,7 +2780,8 @@
             "file": "apps/server/test/mcp.test.ts",
             "name": "trust board: coverage gaps stay in the HUD and get_board, including focused reads",
             "bodyHash": "cae6035dfec5"
-          }
+          },
+          "place": 8
         },
         {
           "id": "coverage-ignore",
@@ -2441,7 +2791,8 @@
             "file": "apps/server/test/mcp.test.ts",
             "name": "v2 set_board_meta excludes coverageIgnore pathspecs and rejects repository escapes",
             "bodyHash": "860a8faad6dc"
-          }
+          },
+          "place": 9
         }
       ],
       "branchId": "evidence",
