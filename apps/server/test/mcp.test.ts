@@ -35,7 +35,10 @@ const initialBoard: Board & { branches: NonNullable<Board["branches"]> } = {
 };
 
 function migratedInitialFeatures(features = initialBoard.features) {
-  return features.map(({ slot, ...feature }, place) => ({ ...feature, branchId: "_unsorted", place }));
+  return features.map(({ slot, ...feature }, place) => ({
+    ...feature, branchId: "_unsorted", place,
+    samples: feature.samples.map((sample, index) => ({ ...sample, place: index })),
+  }));
 }
 
 async function harness() {
@@ -164,6 +167,130 @@ const legacyCard = {
   behaviours: [], samples: [],
 };
 const expectedOutcome = { id: "intent", text: "Expected outcome", layer: "intent" } as const;
+
+function sampleDraft(id: string) {
+  return { ...expectedOutcome, id };
+}
+
+async function storedSamplePlaces(boardFile: string, featureId = legacyCard.id) {
+  const stored: Board = await Bun.file(boardFile).json();
+  return stored.features.find(feature => feature.id === featureId)?.samples.map(({ id, place }) => [id, place]);
+}
+
+test("sample places are derived on read and persisted by an unrelated feature edit", async () => {
+  const samples = [sampleDraft("z"), sampleDraft("a")];
+  const other = { ...legacyCard, id: "other" };
+  await withTrustBoard([{ ...legacyCard, samples }, other], async ({ client, root, boardFile }) => {
+    await commitBoardFixture(root);
+    const read = await client.callTool({ name: "get_board", arguments: { featureId: legacyCard.id } });
+    expect(read.isError).toBe(false);
+    expect(await storedSamplePlaces(boardFile)).toEqual([["z", undefined], ["a", undefined]]);
+    const edit = await client.callTool({
+      name: "upsert_feature", arguments: { expectedRev: 7, featureId: other.id, title: "Updated title" },
+    });
+    expect(edit.isError).toBe(false);
+    expect(await storedSamplePlaces(boardFile)).toEqual([["z", 0], ["a", 1]]);
+    expect(read.structuredContent).toMatchObject({
+      rev: 7, features: [{ id: legacyCard.id, samples: [{ id: "z", place: 0 }, { id: "a", place: 1 }] }],
+    });
+  });
+});
+
+test.each(["upsert_feature", "apply_board_changes"])("%s preserves sample places through updates and reordering", async name => {
+  const samples = [{ ...sampleDraft("a"), place: 5 }, { ...sampleDraft("b"), place: 2 }];
+  await withTrustBoard([{ ...legacyCard, samples }], async ({ client, boardFile }) => {
+    function upsert(expectedRev: number, fields: object) {
+      return client.callTool({ name, arguments: name === "upsert_feature" ? { expectedRev, ...fields } : {
+        expectedRev, changes: [{ op: "upsert_feature", ...fields }],
+      } });
+    }
+
+    const created = await upsert(7, { featureId: "new", title: "New", samples: [sampleDraft("new")] });
+    expect(created.isError).toBe(false);
+    expect(await storedSamplePlaces(boardFile, "new")).toEqual([["new", 0]]);
+
+    const updated = await upsert(8, {
+      featureId: legacyCard.id, title: legacyCard.title,
+      samples: [
+        { ...sampleDraft("b"), text: "Revised text" }, sampleDraft("c"),
+        { ...sampleDraft("a"), layer: "hypothesis" }, sampleDraft("d"),
+      ],
+    });
+    expect(updated.isError).toBe(false);
+    expect(await storedSamplePlaces(boardFile)).toEqual([["a", 5], ["b", 2], ["c", 6], ["d", 7]]);
+    const stored: Board = await Bun.file(boardFile).json();
+    expect(stored.features[0].samples).toMatchObject([
+      { id: "a", layer: "hypothesis" }, { id: "b", text: "Revised text" }, { id: "c" }, { id: "d" },
+    ]);
+  });
+});
+
+test.each(["upsert_feature", "apply_board_changes"])("%s rejects an agent-supplied sample place", async name => {
+  await withTrustBoard([{ ...legacyCard, samples: [{ ...sampleDraft("a"), place: 5 }] }], async ({ client, boardFile }) => {
+    const before = await Bun.file(boardFile).text();
+    const fields = { featureId: legacyCard.id, title: legacyCard.title, samples: [{ ...sampleDraft("a"), place: 99 }] };
+    const rejected = await client.callTool({ name, arguments: name === "upsert_feature" ? { expectedRev: 7, ...fields } : {
+      expectedRev: 7, changes: [{ op: "upsert_feature", ...fields }],
+    } });
+    expect(rejected.isError).toBe(true);
+    expect(await Bun.file(boardFile).text()).toBe(before);
+  });
+});
+
+test("bind_sample preserves the bound sample's place and its neighbours", async () => {
+  const samples = [{ ...sampleDraft("a"), place: 3 }, { ...sampleDraft("b"), place: 8 }];
+  await withTrustBoard([{ ...legacyCard, samples }], async ({ client, root, boardFile }) => {
+    const file = "probe.test.ts";
+    await Bun.write(join(root, file), 'test("probe", () => {});');
+    const bound = await client.callTool({
+      name: "bind_sample",
+      arguments: { expectedRev: 7, featureId: legacyCard.id, sampleId: "a", test: { file, name: "probe" } },
+    });
+    expect(bound.isError).toBe(false);
+    expect(bound.structuredContent).toMatchObject({ verified: true });
+    expect(await storedSamplePlaces(boardFile)).toEqual([["a", 3], ["b", 8]]);
+  });
+});
+
+test("remove_item leaves a gap and appending uses the highest surviving sample place", async () => {
+  const samples = ["a", "b", "c"].map((id, place) => ({ ...sampleDraft(id), place }));
+  await withTrustBoard([{ ...legacyCard, samples }], async ({ client, boardFile }) => {
+    const removedMiddle = await client.callTool({
+      name: "remove_item", arguments: { expectedRev: 7, featureId: legacyCard.id, itemId: "b", kind: "sample" },
+    });
+    expect(removedMiddle.isError).toBe(false);
+    expect(await storedSamplePlaces(boardFile)).toEqual([["a", 0], ["c", 2]]);
+
+    const appended = await client.callTool({
+      name: "upsert_feature",
+      arguments: { expectedRev: 8, featureId: legacyCard.id, title: legacyCard.title, samples: [sampleDraft("d")] },
+    });
+    expect(appended.isError).toBe(false);
+    expect(await storedSamplePlaces(boardFile)).toEqual([["a", 0], ["c", 2], ["d", 3]]);
+
+    const replacedLast = await client.callTool({
+      name: "apply_board_changes", arguments: { expectedRev: 9, changes: [
+        { op: "remove_item", featureId: legacyCard.id, itemId: "d", kind: "sample" },
+        { op: "remove_item", featureId: legacyCard.id, itemId: "c", kind: "sample" },
+        { op: "upsert_feature", featureId: legacyCard.id, title: legacyCard.title, samples: [sampleDraft("e")] },
+      ] },
+    });
+    expect(replacedLast.isError).toBe(false);
+    expect(await storedSamplePlaces(boardFile)).toEqual([["a", 0], ["e", 1]]);
+  });
+});
+
+test("remove_feature leaves sample places on surviving features intact", async () => {
+  const survivor = { ...legacyCard, id: "keep", samples: [{ ...sampleDraft("a"), place: 5 }] };
+  await withTrustBoard([legacyCard, survivor], async ({ client, boardFile }) => {
+    const removed = await client.callTool({
+      name: "remove_feature", arguments: { expectedRev: 7, featureId: legacyCard.id },
+    });
+    expect(removed.isError).toBe(false);
+    expect(await storedSamplePlaces(boardFile)).toBeUndefined();
+    expect(await storedSamplePlaces(boardFile, survivor.id)).toEqual([["a", 5]]);
+  });
+});
 
 test("v2 legacy slots migrate in row-major order with ID ties and are stripped by MCP writes", async () => {
   const features = [
@@ -438,7 +565,9 @@ test("trust board: legacy flags are ignored in the scene and stripped on the nex
     const { confirmed: _confirmed, slot, ...feature } = legacyCard;
     expect(await Bun.file(boardFile).json()).toEqual({
       version: 1, rev: 8, branches: [],
-      features: [{ ...feature, branchId: "_unsorted", place: 0, behaviours: [expectedOutcome], samples: [expectedOutcome] }],
+      features: [{
+        ...feature, branchId: "_unsorted", place: 0, behaviours: [expectedOutcome], samples: [{ ...expectedOutcome, place: 0 }],
+      }],
     });
   });
 });
@@ -552,7 +681,7 @@ test("MCP over HTTP lists tools, commits board changes, and returns the current 
     const feature = afterBind.features.at(-1);
     expect(afterBind.rev).toBe(9);
     expect(feature?.samples).toEqual([{
-      ...draft.samples[0], test: { ...binding.test, bodyHash: expect.stringMatching(/^[a-f0-9]{12}$/) },
+      ...draft.samples[0], place: 0, test: { ...binding.test, bodyHash: expect.stringMatching(/^[a-f0-9]{12}$/) },
     }]);
     expect(bind.structuredContent).toEqual({ rev: 9, feature, verified: true });
     expect(bind.isError).toBe(false);
@@ -609,6 +738,7 @@ test("get_board over HTTP returns the current board view and selects a feature b
     expect(view.boardRev).toBe(8);
     expect(view.features[1].status).toBe("failed");
     expect(view.features[1].samples.map(sample => sample.status)).toEqual(["failed", "untested"]);
+    expect(view.features[1].samples.map(sample => sample.place)).toEqual([0, 1]);
     const expected = {
       rev: view.boardRev, testCommand: board.testCommand, testCwd: board.testCwd, coverageGap: view.coverageGap,
       trunk: "", language: "en", coverageIgnore: [], branches: [],
@@ -686,7 +816,7 @@ test("bind_sample rejects a misspelled title and a missing test file without wri
     const upsert = await client.callTool({ name: "upsert_feature", arguments: { ...draft, expectedRev: 7 } });
     expect(upsert.isError).toBe(false);
     const before = await h.readBoard();
-    expect(before.features[0].samples).toEqual([legacy]);
+    expect(before.features[0].samples).toEqual([{ ...legacy, place: 0 }]);
     const target = { featureId: draft.featureId, sampleId: "sample", expectedRev: 8 };
     const typo = await client.callTool({
       name: "bind_sample", arguments: { ...target, test: { file, name: correctName.replace("selected ", "") } },
@@ -1146,7 +1276,7 @@ test("both upsert tools reject protected layers and write intents directly", asy
       const revised = await readBoard();
       expect(revised.rev).toBe(++expectedRev);
       expect(revised.features[0].behaviours[1]).toEqual(inference);
-      expect(revised.features[0].samples[2]).toEqual({ ...inference, id: "sample" });
+      expect(revised.features[0].samples[2]).toEqual({ ...inference, id: "sample", place: 2 });
     }
 
     const testBinding = { file: "probe.test.ts", name: "probe" };

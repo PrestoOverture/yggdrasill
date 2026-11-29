@@ -19,6 +19,7 @@ export const sampleSchema = behaviourSchema.extend({
   input: z.string().optional(),
   output: z.string().optional(),
   test: testIdentitySchema.extend({ bodyHash: z.string().optional() }).optional(),
+  place: z.int().nonnegative().optional().catch(undefined),
 });
 
 export const featureSchema = z.object({
@@ -190,4 +191,26 @@ export function placeBoardFeatures<T extends Feature>(
     next.set(entry.branchId, entry.place + 1);
   }
   return positioned.map(({ feature, branchId, place }) => ({ ...feature, branchId, place: place! }));
+}
+
+/** Keep the first claim to each place and append unplaced samples in array order. */
+export function placeBoardSamples<T extends Sample>(
+  samples: readonly T[],
+): (Omit<T, "place"> & { place: number })[] {
+  const used = new Set<number>();
+  let next = 0;
+  const positioned = samples.map(sample => {
+    const { place } = sample;
+    if (place === undefined || !Number.isSafeInteger(place) || place < 0 || used.has(place)) {
+      return { sample, place: undefined };
+    }
+    used.add(place);
+    next = Math.max(next, place + 1);
+    return { sample, place };
+  });
+  return positioned.map(({ sample, place }) => {
+    const position = place ?? next++;
+    if (!Number.isSafeInteger(position)) throw new RangeError("No sample places remain in the safe integer range");
+    return { ...sample, place: position };
+  });
 }
