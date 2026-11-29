@@ -2,6 +2,7 @@ import {
   apiErrorSchema,
   boardSampleSceneSchema,
   boardSceneSchema,
+  boardViewSchema,
   eventEnvelopeSchema,
   presetSchema,
   profileSchema,
@@ -11,6 +12,7 @@ import {
   sessionInfoSchema,
   type BoardSampleScene,
   type BoardScene,
+  type BoardView,
   type CreatePresetRequest,
   type CreateProfileRequest,
   type CreateSessionRequest,
@@ -72,8 +74,8 @@ export type BoardSampleSceneFetchResult =
   | { status: "error"; message: string };
 
 export type BoardMutationResult =
-  | { status: "ok"; boardRev: number | null }
-  | { status: "conflict"; message: string }
+  | { status: "ok"; boardRev: number | null; boardView?: BoardView }
+  | { status: "conflict"; message: string; boardView?: BoardView }
   | { status: "error"; message: string };
 
 export type BoardTestRunStartResult =
@@ -189,9 +191,11 @@ export function createApiClient(token: string) {
       }
 
       if (response.status === 409) {
+        const parsedView = boardViewSchema.safeParse(raw);
         return {
           status: "conflict",
           message: BOARD_CONFLICT_NOTICE,
+          ...(parsedView.success ? { boardView: parsedView.data } : {}),
         };
       }
 
@@ -205,9 +209,11 @@ export function createApiClient(token: string) {
         };
       }
 
+      const parsedView = boardViewSchema.safeParse(raw);
       return {
         status: "ok",
         boardRev: parseBoardRev(raw),
+        ...(parsedView.success ? { boardView: parsedView.data } : {}),
       };
     } catch (error) {
       return {
