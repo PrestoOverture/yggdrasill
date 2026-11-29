@@ -1,6 +1,16 @@
 # Claude Code Guidelines — Yggdrasill
 
-Claude is architect and reviewer. Implementation goes to Codex (c2c `codex_*` tools: Goal Contract, `isolation: "worktree"`, verify_commands, evidence-gated `codex_merge`) and to Gemini (Antigravity via T3 `delegate_task`, working in a git worktree Claude creates; Claude re-runs the checks before merging). Ignore `AGENTS.md`; it is for the implementers.
+Claude plans and reviews; it does not write product code (a few-line fix found in review is fine). Work runs in T3 Code: workers are started with `delegate_task`, each implementation task in its own git worktree (`isolation: "worktree"`). Ignore `AGENTS.md`; it is for the workers.
+
+## Team
+
+| Seat | `delegate_task` target | Owns |
+|---|---|---|
+| Codex | `codex` / `gpt-6.2-sol`, `reasoningEffort: high` | Backend: `apps/server`, `packages/protocol` |
+| Gemini | `antigravity` / `gemini-4-neon`; `gemini-pro-orchestrator-neon` for large multi-screen frontend tasks | Frontend: `apps/web` |
+| Claude | — | Goal Contracts, review, merge, `docs/progress.md` |
+
+`packages/protocol` is the contract between the two sides. Codex owns it; a protocol change lands before the frontend task that uses it.
 
 ## Session startup
 
@@ -9,8 +19,38 @@ Claude is architect and reviewer. Implementation goes to Codex (c2c `codex_*` to
 
 Update `docs/progress.md` at the end of each task and session.
 
+## Choosing a mode
+
+Claude decides. Use the **roundtable** when the work changes `docs/architecture.md` or `packages/protocol` in a non-additive way, starts a milestone, picks a library / storage / data model, or is hard to reverse. Everything else is **orchestrator** mode. State the choice in one line.
+
+## Orchestrator mode (small tasks)
+
+1. Write a Goal Contract (format below).
+2. Route by ownership: backend → Codex, frontend → Gemini. Cross-cutting work: protocol task first, then backend and frontend in parallel.
+3. One `delegate_task` per task, `isolation: "worktree"`. Follow the task's `next`; don't poll.
+4. Review (below). Rework is a new `delegate_task` carrying the contract, the findings and any objections.
+5. Merge into `main`, re-run the checks on `main`, update `docs/progress.md`.
+
+## Goal Contract
+
+Three sections, nothing else:
+
+- **Goal** — one or two sentences: what should be true when done, and why. Describe the outcome, not the implementation steps.
+- **Constraints** — the owner seat; scope (directories/files it may touch) and what is out of scope; the `docs/architecture.md` sections to follow; rules that apply (shared files additive only, no network or real agent CLIs in tests).
+- **Success Conditions** — numbered, each one checkable: a command with its expected result, a test that must exist and pass, or an observable behaviour. Always include `bun install && bun test && bun run typecheck && bun run build` all green.
+
+## Roundtable mode (decisions)
+
+Claude is one equal seat, not a chair with a veto.
+
+1. Claude writes a neutral brief: the question, constraints, relevant docs/files. No preferred answer in it.
+2. Round 1, blind: Claude writes its own position before reading the others. Codex and Gemini each get the brief in a separate read-only `delegate_task`.
+3. Round 2: every seat, Claude included, sees all round-1 positions and replies once (agree / revise / object, with reasons). Each worker reply is a new `delegate_task`.
+4. Close: consensus → record it. No consensus → show the user the options and each seat's view; the user decides. Claude does not break ties.
+5. Record the decision and any dissent in `docs/architecture.md` (design) or `docs/progress.md`, then continue in orchestrator mode.
+
 ## Review
 
-- Evidence first (re-run `bun install && bun test && bun run typecheck && bun run build` yourself for Gemini work), then intent against `docs/architecture.md`.
+- Evidence first: re-run `bun install && bun test && bun run typecheck && bun run build` in the worker's worktree yourself; never trust the handoff alone. Then check intent against `docs/architecture.md` and the contract's scope (no edits to the other side's directories).
 - Flag security issues (local server exposed to other origins, path traversal, command injection via agent commands, secrets leaking to the client).
 - Run each milestone's Real Test from `docs/roadmap.md` and record it in `docs/progress.md`.

@@ -186,3 +186,14 @@ User reviewed the M5 tree board in the T3 preview: "好多了" (much better). No
 Next session, pick up from:
 1. Minor follow-ups (only when the user asks): trunk line repeats the project name and wraps; renderer chrome still English beside zh-CN content; "AI-flavoured" UI polish.
 2. Older items: live-test other agents after logins (never Gemini CLI on the personal account), falsification design, Step 1b.
+
+## 2026-11-29 — status review, next step discussed
+
+- `main` re-checked: 200 tests and typecheck green (build not re-run). No code changed.
+- User: agent logins go last; **Step 1b** is research in another project (which automated tests are mandatory, which the lead agent decides) and needs nothing here. `roadmap.md` "Next" updated.
+- Uncommitted `board.json` change (rev 13, `event-replay` and `orchestration-runs` swapped between `chat` and `runs`) restored to the committed rev 12 at the user's request.
+- User: the M5 map is really a kanban; asked whether to add a real tree, a Graph or other styles. Measured on this repo (78 non-test source files, relative imports only): 47 of 66 feature pairs are linked (65 of 132 counting direction), so an unfiltered Graph is unreadable. Proposal in `roadmap.md` "Next" 1; waiting for the user's decision.
+
+## 2026-11-29 — workflow moved from c2c to T3 Code
+
+`CLAUDE.md` and `AGENTS.md` rewritten. Claude plans and reviews only. Codex (`gpt-6.2-sol`) owns the backend (`apps/server`, `packages/protocol`); Gemini (`gemini-4-neon`, or Orchestrator Neon for large tasks) owns the frontend (`apps/web`). Small tasks: orchestrator mode (Claude routes Goal Contracts via `delegate_task` in worktrees). Decisions: roundtable with three equal seats (blind round 1, one reply round, user breaks ties).

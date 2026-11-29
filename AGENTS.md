@@ -1,10 +1,16 @@
-# Instructions for implementing agents (Codex, Gemini, others)
+# Instructions for workers (Codex, Gemini)
 
-You implement one task at a time from a Goal Contract written by Claude (architect/reviewer). Before coding read `docs/architecture.md` (the shared contract between parallel workers) and the files your task names.
+Claude sends you one of two things: a **Goal Contract** (implement one task) or a **roundtable brief** (give your view on a decision). Before starting read `docs/architecture.md` (the shared contract between parallel workers) and the files your task names.
 
-## Rules
+## Ownership
 
-- Stay inside your task's scope. Other agents work in parallel on other directories; shared files (`packages/protocol/src/*`, the server route table, `apps/web/src/App.tsx`) may be edited **additively** only.
+- **Codex** — backend: `apps/server`, `packages/protocol`.
+- **Gemini** — frontend: `apps/web`.
+
+Stay inside your task's scope. Another worker may be running in parallel on the other side. Shared files (`packages/protocol/src/*`, the server route table, `apps/web/src/App.tsx`) may be edited **additively** only. If the frontend needs a protocol change, say so in your handoff instead of making it.
+
+## Implementation rules
+
 - If you must deviate from `docs/architecture.md`, update it in the same change and say so in your handoff.
 - Bun 1.4 + TypeScript (strict, ESM). Use `bun test`. Keep web logic in pure functions under `apps/web/src/state` with unit tests.
 - Never call real agent CLIs or the network in tests; use `apps/server/test/fixtures/fake-acp-agent.ts`.
@@ -21,6 +27,13 @@ bun run build
 bun run dev        # server + vite dev
 ```
 
-## Handoff
+## Handoff (Goal Contract)
 
 End with four sections: **Changed Files**, **Validation** (commands run + results), **Success Conditions** (each ticked or not, with evidence), **Risks & Deviations**.
+
+## Roundtable brief
+
+Do not edit files. You are an equal seat; disagreeing with Claude or the other worker is expected.
+
+- Round 1: **Position**, **Reasoning**, **Risks**, **What would change my mind**.
+- Round 2 (you are shown every round-1 position): for each other seat, **Agree / Revise / Object** with reasons, then your final position.

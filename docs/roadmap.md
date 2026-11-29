@@ -78,9 +78,11 @@ All verified live (see `progress.md`). Approval flow now live-tested on Claude a
 
 ## Next (waiting on the user)
 
-1. **Other agents live**: after the user signs in to Qwen / Kimi / MiniMax / OpenCode / MiMo and adds a DeepSeek key, live-prompt each through Yggdrasill. Gemini CLI is never live-tested on the personal account.
+1. **More board views** (user question, 2026-11-29; not decided): the M5 map reads as a kanban, not a tree. Claude's proposal: redraw the main map as a real tree down to the samples, and add one relation Graph that shows one feature's links at a time. Touches vision principle 7 ("one map, other views are lenses"), so it needs the user's decision before a spec.
 2. **Falsification integration** (solid green): design with the user, then c2c evidence.
-3. ~~Map UX polish~~ → M4 (board format).
+3. **Other agents live** (last, user 2026-11-29): after the user signs in to Qwen / Kimi / MiniMax / OpenCode / MiMo and adds a DeepSeek key, live-prompt each through Yggdrasill. Gemini CLI is never live-tested on the personal account.
+
+**Step 1b** (runs outside this repo, nothing to do here): research in another project into which automated tests must always be added and which are left to the lead agent's judgement.
 
 ## Later
 
