@@ -2,7 +2,8 @@ import { readFile, stat } from "node:fs/promises";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import {
-  behaviourSchema, layerSchema, sampleSchema, testIdentitySchema, testTimeoutSecSchema, UNSORTED_BRANCH_ID,
+  behaviourSchema, layerSchema, placeBoardSamples, sampleSchema, testIdentitySchema, testTimeoutSecSchema,
+  UNSORTED_BRANCH_ID,
   type Behaviour, type Board, type Feature, type Layer,
 } from "@ygg/protocol";
 import { z } from "zod";
@@ -18,7 +19,7 @@ const expectedRev = z.int().nonnegative();
 const target = { featureId: id, expectedRev };
 const editableLayer = layerSchema.extract(["intent", "inference", "hypothesis"]);
 const editableBehaviour = behaviourSchema.extend({ id, layer: editableLayer }).strict();
-const editableSample = sampleSchema.omit({ test: true }).extend({ id, layer: editableLayer }).strict();
+const editableSample = sampleSchema.omit({ test: true, place: true }).extend({ id, layer: editableLayer }).strict();
 const testCommand = z.string()
   .min(1, "Test command must not be empty")
   .max(500, "Test command must be at most 500 characters")
@@ -129,7 +130,7 @@ function upsertFeature(
     ...(args.summary === undefined ? {} : { summary: args.summary }),
     ...(args.shortName === undefined ? {} : { shortName: args.shortName }),
     behaviours: args.behaviours ? mergeItems(feature.behaviours, args.behaviours) : feature.behaviours,
-    samples: args.samples ? mergeItems(feature.samples, args.samples) : feature.samples,
+    samples: args.samples ? placeBoardSamples(mergeItems(feature.samples, args.samples)) : feature.samples,
   };
   features[index < 0 ? features.length : index] = updated;
   return updated;
@@ -326,8 +327,8 @@ export function registerBoardReadTool(server: McpServer, projectPath: string): v
         features: features.map(({ id, title, summary, branchId, shortName, place, paths, behaviours, samples, status }) => ({
           id, title, ...(summary !== undefined && { summary }), branchId,
           ...(shortName !== undefined && { shortName }), place, paths, behaviours, status,
-          samples: samples.map(({ id, text, layer, test, status, reasons }) => ({
-            id, text, layer, ...(test !== undefined && { test }), status, reasons,
+          samples: samples.map(({ id, text, layer, place, test, status, reasons }) => ({
+            id, text, layer, place, ...(test !== undefined && { test }), status, reasons,
           })),
         })),
       });

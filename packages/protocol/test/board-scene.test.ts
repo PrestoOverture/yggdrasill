@@ -3,6 +3,17 @@ import { boardSceneSchema, boardViewSchema, compileBoardScene, type BoardView, t
 
 const fixtures = ["calm", "stale-reasons", "failed", "busy", "twelve"];
 
+test.each([...fixtures, "tree"])("v2 golden %s is byte-identical with persisted sample places", async name => {
+  const file = (filename: string) => Bun.file(new URL(`../fixtures/board-scene/${name}/${filename}.json`, import.meta.url));
+  const view = boardViewSchema.parse(await file("view").json());
+  for (const feature of view.features) {
+    for (const [index, sample] of feature.samples.entries()) {
+      sample.place = 2 * (feature.samples.length - index);
+    }
+  }
+  expect(JSON.stringify(compileBoardScene(view), null, 2) + "\n").toBe(await file("scene").text());
+});
+
 for (const name of fixtures) {
   test(`BoardScene golden matches ${name}`, async () => {
     const file = (filename: string) => Bun.file(new URL(`../fixtures/board-scene/${name}/${filename}.json`, import.meta.url));

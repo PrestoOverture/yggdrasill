@@ -105,25 +105,36 @@ async function harness() {
   };
 }
 
-test("v2 move swaps occupied places across branches and returns 409 on stale revisions", async () => {
+test("v2 move swaps occupied feature places, preserves sample places, and returns 409 on stale revisions", async () => {
   const h = await harness();
   try {
+    const first = { id: "first-sample", text: "First", layer: "intent", place: 4 } as const;
+    const second = { id: "second-sample", text: "Second", layer: "intent" } as const;
     const tree = {
       ...board, branches: [{ id: "first", name: "First" }, { id: "second", name: "Second" }],
-      features: board.features.map(({ slot, ...feature }, i) => ({ ...feature, branchId: i ? "second" : "first", place: i })),
+      features: board.features.map(({ slot, ...feature }, i) => ({
+        ...feature, branchId: i ? "second" : "first", place: i, samples: i ? [first] : [first, second],
+      })),
     };
-    await writeFile(join(h.root, ".yggdrasill/board.json"), JSON.stringify(tree));
+    const boardFile = join(h.root, ".yggdrasill/board.json");
+    await writeFile(boardFile, JSON.stringify(tree));
     const moveFeature = (expectedRev: number) =>
-      h.boardAPI("POST", "/features/a/move", { expectedRev, branchId: "second", place: 1 });
+      h.boardAPI("POST", "/features/a/move", {
+        expectedRev, branchId: "second", place: 1, samples: [{ ...first, place: 99 }],
+      });
     const stale = await moveFeature(6);
     expect(stale.status).toBe(409);
     expect(boardViewSchema.parse(await stale.json())).toEqual(await h.view());
 
     const move = await moveFeature(7);
     expect(move.status).toBe(200);
+    const expectedSamples = [[first, { ...second, place: 5 }], [first]];
+    const stored: Board = await Bun.file(boardFile).json();
+    expect(stored.features.map(feature => feature.samples)).toEqual(expectedSamples);
     const movedView = boardViewSchema.parse(await move.json());
     expect(movedView).toMatchObject({ boardRev: 8, features: [
-      { id: "a", branchId: "second", place: 1 }, { id: "b", branchId: "first", place: 0 },
+      { id: "a", branchId: "second", place: 1, samples: expectedSamples[0] },
+      { id: "b", branchId: "first", place: 0, samples: expectedSamples[1] },
     ] });
     expect(await h.view()).toEqual(movedView);
   } finally {
