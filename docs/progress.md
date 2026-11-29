@@ -211,3 +211,8 @@ Next session, pick up from:
 Status: 8.2 (scene v3 compiler) waits for the user's choice on O1 (over 48 samples) and O2 (node alignment); both options were rendered for the user. Nothing pushed.
 
 - User decided O1 = wrap at 48, O2 = centred. `board-format.md` rewritten to v3 (sections 1, 3.2, 3.3, 4.2, 5, 6.8, 6.9, 8). Retained rows are modelled as `board.rowSpans` (spans per place, never shrinking), which covers wrapped features as well as removed tail features. 8.2 renames scene fields, so it lands on local branch `m6` together with 8.3; `main` stays green.
+
+| Task | Worker | Result |
+|---|---|---|
+| 8.2 Row spans + scene v3 | Codex (T3 worktree, `9be26b9`) + Claude fix `7e6b4a6` | Claude re-ran protocol/server tests (161) and typecheck; 5 mutations (span max, branch centring, row accumulation, write-time and read-time span derivation) each fail 3–15 tests. Codex kept an empty Unsorted visible forever; Claude changed it to disappear when empty (nothing is below it). Merged to local branch `m6` (`f37beb0`); `apps/web` red there until 8.3 |
+| 8.3 Web draws the tree | Gemini (Orchestrator Neon, T3 worktree) | running |
