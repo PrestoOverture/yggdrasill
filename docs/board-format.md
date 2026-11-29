@@ -38,7 +38,7 @@ The board's header (counts, HEAD, last run, buttons) is described by `scene.hud`
 
 - Unit: **gu**. Origin top-left, x right, y down. No pixels in the scene.
 - Constants: `MAP_W = 30`, `ROW_H = 1.5`, `BRANCH_GAP = 0.5`, `NODE_H = 1.5`; trunk `x 0, w 2.6`; branch `x 4.6, w 4.8`; feature `x 11.4, w 5.6`; first sample column `x 17.75`, pitch `0.5`; `SAMPLE_COLS = 24`, so `SAMPLES_PER_ROW = 48`. The renderer picks one scale (24–38 px/gu, from the map width) and keeps it.
-- Branches stack top to bottom in `board.branches` order, separated by `BRANCH_GAP`. **Unsorted** (`_unsorted`) comes last whenever it has a live feature or retained rows.
+- Branches stack top to bottom in `board.branches` order, separated by `BRANCH_GAP`. **Unsorted** (`_unsorted`) comes last, only while it has a live feature. It keeps its rows like any branch until it empties; then it disappears and its `rowSpans` entry resets (nothing is below it, so only the trunk re-centres).
 - **Rows.** A feature with `place` p occupies `span[p]` rows; the row of place p starts at `branchTop + ROW_H * sum(span[0..p-1])`. `span` comes from `board.rowSpans` (6.8) and is never less than `1 + floor(maxSamplePlace / 48)` for the feature there; an unoccupied place has the span kept for it. Branch height = `ROW_H * sum(span)`, at least one row.
 - **Feature** rect: `{x: 11.4, y: rowTop, w: 5.6, h: NODE_H}` (always its first row). Feature rects are the only strictly fixed nodes besides samples.
 - **Branch** rect: `h: NODE_H`, vertically centred on the branch's band. **Trunk** rect: `h: NODE_H`, centred on the whole tree.

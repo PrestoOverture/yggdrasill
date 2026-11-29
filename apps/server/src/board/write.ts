@@ -8,8 +8,7 @@ import { BoardError } from "./git.js";
 const pendingWrites = new Map<string, Promise<void>>();
 export function requireBoardBranch(board: Board, branchId: string): void {
   if (board.branches?.some(branch => branch.id === branchId)) return;
-  if (branchId === UNSORTED_BRANCH_ID
-      && (board.rowSpans?.[branchId]?.length || board.features.some(feature => feature.branchId === branchId))) return;
+  if (branchId === UNSORTED_BRANCH_ID && board.features.some(feature => feature.branchId === branchId)) return;
   throw new BoardError(400, `Unknown branchId: ${branchId}`);
 }
 

@@ -243,5 +243,8 @@ export function resolveBoardRowSpans(
     const maxSamplePlace = samples.reduce((max, sample) => Math.max(max, sample.place ?? 0), 0);
     spans[place] = Math.max(spans[place], 1 + Math.floor(maxSamplePlace / SAMPLES_PER_ROW));
   }
+  // Unsorted is always last, so nothing below it can move when its rows are released.
+  const isUnsorted = ({ branchId }: Feature) => !branchId || branchId === UNSORTED_BRANCH_ID || !spansByBranch.has(branchId);
+  if (!features.some(isUnsorted)) spansByBranch.set(UNSORTED_BRANCH_ID, []);
   return Object.fromEntries([...spansByBranch].map(([id, spans]) => [id, spans.map(span => span || 1)]));
 }

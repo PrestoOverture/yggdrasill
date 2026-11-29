@@ -189,16 +189,14 @@ test("row spans derive before the first write and survive removal of a legacy ta
       });
       expect(result.isError).toBe(false);
       expect(await Bun.file(boardFile).json()).toMatchObject({ rev: 8, rowSpans: { _unsorted: [1, 2] } });
-      const before = await scene();
+      // Unsorted keeps its retained tail while it has a feature, and disappears once it is empty.
+      expect((await scene()).map.branches).toMatchObject([{ branchId: "_unsorted" }]);
       const empty = await client.callTool({
         name: "remove_feature", arguments: { expectedRev: 8, featureId: legacyCard.id },
       });
       expect(empty.isError).toBe(false);
-      const after = await scene();
-      expect(after.map.bounds).toEqual(before.map.bounds);
-      expect(after.map.branches[0]).toMatchObject({ branchId: "_unsorted", sampleCount: 0, rect: before.map.branches[0].rect });
-      expect(after.map.freePlaces.map(({ place }) => place)).toEqual([0, 1, 2]);
-      expect(await Bun.file(boardFile).json()).toMatchObject({ rev: 9, rowSpans: { _unsorted: [1, 2] } });
+      expect((await scene()).map).toMatchObject({ branches: [], features: [], freePlaces: [] });
+      expect(await Bun.file(boardFile).json()).toMatchObject({ rev: 9, rowSpans: { _unsorted: [] } });
     });
 });
 

@@ -424,7 +424,7 @@ function mapTree(view: BoardView, rowSpans: Record<string, number[]>, byBranch: 
   const freePlaces: BoardScene["map"]["freePlaces"] = [];
   const detailsById = new Map(details.map(feature => [feature.featureId, feature]));
   const configured = (view.branches ?? []).filter(branch => branch.id !== UNSORTED_BRANCH_ID);
-  const unsorted = rowSpans[UNSORTED_BRANCH_ID].length
+  const unsorted = byBranch.has(UNSORTED_BRANCH_ID)
     ? [{ id: UNSORTED_BRANCH_ID, name: text.unsorted, summary: undefined }] : [];
   for (const { id: branchId, name, summary } of [...configured, ...unsorted]) {
     const branchFeatures = new Map((byBranch.get(branchId) ?? []).map(feature => [feature.place, feature]));
