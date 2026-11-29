@@ -7,7 +7,12 @@ import {
   type KeyboardEvent as ReactKeyboardEvent,
 } from "react";
 import type { BoardScene } from "@ygg/protocol";
-import { buildMoveSlotOptions, type BoardSlot } from "../state/board.js";
+import {
+  buildMoveSlotOptions,
+  moveDialogFocus,
+  type BoardSlot,
+  type MovePlaceOption,
+} from "../state/board.js";
 
 type MoveFeatureDialogProps = {
   scene: BoardScene;
@@ -17,6 +22,23 @@ type MoveFeatureDialogProps = {
   onClose: () => void;
 };
 
+function slotKey(slot: BoardSlot): string {
+  return `${slot.branchId}:${slot.place}`;
+}
+
+function optionKindLabel(option: MovePlaceOption): string {
+  switch (option.kind) {
+    case "current":
+      return "Current";
+    case "occupied":
+      return "Swap";
+    case "gap":
+      return "Gap";
+    case "next":
+      return "Next";
+  }
+}
+
 export function MoveFeatureDialog({
   scene,
   featureId,
@@ -25,16 +47,16 @@ export function MoveFeatureDialog({
   onClose,
 }: MoveFeatureDialogProps) {
   const grid = useMemo(() => buildMoveSlotOptions(scene, featureId), [scene, featureId]);
-  const [focusedIndex, setFocusedIndex] = useState(() => {
-    const firstEnabled = grid.options.findIndex(option => !option.disabled);
-    return firstEnabled >= 0 ? firstEnabled : 0;
+  const [focusedSlot, setFocusedSlot] = useState<BoardSlot | null>(() => {
+    const firstEnabled = grid.options.find(option => !option.disabled);
+    return firstEnabled?.slot ?? grid.options[0]?.slot ?? null;
   });
-  const cellRefs = useRef<(HTMLButtonElement | null)[]>([]);
+  const cellRefs = useRef(new Map<string, HTMLButtonElement | null>());
 
   useEffect(() => {
-    const target = cellRefs.current[focusedIndex];
-    target?.focus();
-  }, [focusedIndex]);
+    if (!focusedSlot) return;
+    cellRefs.current.get(slotKey(focusedSlot))?.focus();
+  }, [focusedSlot]);
 
   useEffect(() => {
     function handleKeyDown(event: KeyboardEvent) {
@@ -48,18 +70,18 @@ export function MoveFeatureDialog({
     return () => window.removeEventListener("keydown", handleKeyDown, true);
   }, [onClose]);
 
-  function handleCellKeyDown(index: number, event: ReactKeyboardEvent<HTMLButtonElement>) {
-    const cols = grid.cols;
-    const total = grid.options.length;
-    const steps = new Map([["ArrowRight", 1], ["ArrowLeft", -1], ["ArrowDown", cols], ["ArrowUp", -cols]]);
-    const step = steps.get(event.key);
-    if (step === undefined) return;
-    event.preventDefault();
-    let next = (index + step + total) % total;
-    while (next !== index && grid.options[next].disabled) next = (next + step + total) % total;
-    if (next !== index) {
-      setFocusedIndex(next);
+  function handleCellKeyDown(slot: BoardSlot, event: ReactKeyboardEvent<HTMLButtonElement>) {
+    if (
+      event.key !== "ArrowUp" &&
+      event.key !== "ArrowDown" &&
+      event.key !== "ArrowLeft" &&
+      event.key !== "ArrowRight"
+    ) {
+      return;
     }
+    event.preventDefault();
+    const next = moveDialogFocus(grid, slot, event.key);
+    setFocusedSlot(next);
   }
 
   return (
@@ -79,8 +101,8 @@ export function MoveFeatureDialog({
           <div>
             <h2 id="move-feature-title">Move &ldquo;{grid.featureTitle}&rdquo;</h2>
             <p className="modal-subtitle">
-              Choose an empty space to place this card, or pick another card to swap positions. Use
-              arrow keys and Enter, or Esc to cancel.
+              Choose an empty gap or next place to move this feature, or pick another feature to
+              swap positions. Use arrow keys and Enter, or Esc to cancel.
             </p>
           </div>
           <button type="button" className="btn-icon" onClick={onClose} aria-label="Close move dialog">
@@ -89,53 +111,45 @@ export function MoveFeatureDialog({
         </div>
 
         <div className="modal-body">
-          <div className="board-move-branches">
-            {grid.branches.map(branch => {
-              const branchOptions = grid.options.slice(
-                branch.startIndex,
-                branch.startIndex + branch.count,
-              );
-              return (
-                <section key={branch.branchId} className="board-move-branch-group">
-                  <div className="board-move-branch-name">{branch.branchName}</div>
-                  <div
-                    className="board-move-grid"
-                    style={{ "--move-cols": String(grid.cols) } as CSSProperties}
-                    role="grid"
-                    aria-label={`${branch.branchName} places`}
-                  >
-                    {branchOptions.map((option, localIdx) => {
-                      const index = branch.startIndex + localIdx;
-                      return (
-                        <button
-                          key={`${option.slot.branchId}-${option.slot.place}`}
-                          ref={el => {
-                            cellRefs.current[index] = el;
-                          }}
-                          type="button"
-                          className={`board-move-cell is-${option.kind}`}
-                          disabled={option.disabled || busy}
-                          tabIndex={index === focusedIndex ? 0 : -1}
-                          onKeyDown={event => handleCellKeyDown(index, event)}
-                          onClick={() => void onConfirmMove(option.slot)}
-                        >
-                          <span className="board-move-cell-kind">
-                            {option.kind === "current"
-                              ? "Current"
-                              : option.kind === "occupied"
-                                ? "Swap"
-                                : option.kind === "free"
-                                  ? "Open"
-                                  : "Blocked"}
-                          </span>
-                          <span className="board-move-cell-label">{option.label}</span>
-                        </button>
-                      );
-                    })}
-                  </div>
-                </section>
-              );
-            })}
+          <div
+            className="board-move-columns"
+            style={{ "--move-branch-cols": String(Math.max(1, grid.columns.length)) } as CSSProperties}
+            role="grid"
+            aria-label="Branch places"
+          >
+            {grid.columns.map(column => (
+              <section
+                key={column.branchId}
+                className="board-move-column"
+                aria-label={`${column.branchName} places`}
+              >
+                <div className="board-move-branch-name">{column.branchName}</div>
+                <div className="board-move-column-list" role="rowgroup">
+                  {column.options.map(option => {
+                    const key = slotKey(option.slot);
+                    const isFocused = focusedSlot !== null && slotKey(focusedSlot) === key;
+                    return (
+                      <button
+                        key={key}
+                        ref={el => {
+                          if (el) cellRefs.current.set(key, el);
+                          else cellRefs.current.delete(key);
+                        }}
+                        type="button"
+                        className={`board-move-cell is-${option.kind}`}
+                        disabled={option.disabled || busy}
+                        tabIndex={isFocused ? 0 : -1}
+                        onKeyDown={event => handleCellKeyDown(option.slot, event)}
+                        onClick={() => void onConfirmMove(option.slot)}
+                      >
+                        <span className="board-move-cell-kind">{optionKindLabel(option)}</span>
+                        <span className="board-move-cell-label">{option.label}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </section>
+            ))}
           </div>
         </div>
 

@@ -1,6 +1,7 @@
 import {
   useCallback,
   useEffect,
+  useId,
   useLayoutEffect,
   useMemo,
   useReducer,
@@ -20,40 +21,57 @@ import type {
 import type { ApiClient } from "../api/client.js";
 import {
   BOARD_REFETCH_DEBOUNCE_MS,
+  BOARD_TWIG_STROKE_WIDTH_PX,
   buildBoardHeaderViewModel,
   buildBranchNodeViewModels,
   buildBranchRailViewModel,
-  buildCardViewModels,
+  buildEdgeViewModels,
+  buildFeatureNodeViewModels,
   buildL0RailViewModel,
   buildL1RailViewModel,
   buildL2RailViewModel,
-  buildTrunkViewModel,
+  buildTrunkNodeViewModel,
+  buildTrunkSentence,
+  computeHighlightedPath,
+  computeSampleTooltipPosition,
+  computeTreeTabIndices,
   createDebouncedBoardRefetcher,
   dispatchBoardIntent,
   findDraftSession,
   formatShortSha,
+  getTreeNodeActivationIntent,
   initialBoardNav,
   layoutBoardScene,
   mergeBoardViewportMeasurement,
+  moveTreeFocus,
   readBoardViewportMeasurement,
+  reconcileTreeFocus,
   reduceBoardNav,
   resolveBoardLayoutInput,
+  resolveSampleMetadata,
+  sameTreeNode,
+  sampleNodeKey,
+  treeNodeKey,
   type BoardIntentContext,
   type BoardLens,
-  type BoardNavAction,
   type BoardNavState,
   type BoardSlot,
   type BoardViewportMeasurement,
   type BranchNodeViewModel,
   type BranchRailViewModel,
-  type CardViewModel,
+  type FeatureNodeViewModel,
   type L0RailViewModel,
   type L1RailViewModel,
   type L2RailViewModel,
   type LayerVisual,
   type PositionedBranch,
-  type PositionedCard,
+  type PositionedFeature,
+  type PositionedTrunkNode,
+  type SampleDotVisual,
   type StatusVisual,
+  type TreeArrowKey,
+  type TreeNodeId,
+  type TrunkNodeViewModel,
 } from "../state/board.js";
 import type { AgentCatalogEntry } from "../state/catalog.js";
 import type { SessionViewModel } from "../state/viewModels.js";
@@ -159,6 +177,77 @@ function StatusIcon({ visual }: { visual: StatusVisual }) {
             fill="currentColor"
           />
         </svg>
+      );
+  }
+}
+
+function SampleDotGlyph({ visual }: { visual: SampleDotVisual }) {
+  switch (visual.shape) {
+    case "cross":
+      return (
+        <path
+          d="M -5 -5 L 5 5 M 5 -5 L -5 5"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth={2.2}
+          strokeLinecap="round"
+        />
+      );
+    case "triangle":
+      return (
+        <polygon
+          points="0,-5 4.8,4 -4.8,4"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth={1.75}
+          strokeLinejoin="round"
+        />
+      );
+    case "small-hollow-ring":
+      return (
+        <circle
+          cx={0}
+          cy={0}
+          r={3.2}
+          fill="none"
+          stroke="currentColor"
+          strokeWidth={1.5}
+        />
+      );
+    case "hollow-ring-tick":
+      return (
+        <>
+          <circle
+            cx={0}
+            cy={0}
+            r={4.5}
+            fill="none"
+            stroke="currentColor"
+            strokeWidth={1.35}
+          />
+          <path
+            d="M -2.3 0.2 L -0.6 2.0 L 2.6 -1.8"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth={1.35}
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+        </>
+      );
+    case "solid-ring-tick":
+      return (
+        <>
+          <circle cx={0} cy={0} r={5} fill="currentColor" />
+          <path
+            d="M -2.2 0.2 L -0.5 2.0 L 2.6 -1.8"
+            fill="none"
+            stroke="var(--surface)"
+            strokeWidth={1.5}
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+        </>
       );
   }
 }
@@ -279,27 +368,117 @@ function DraftSessionStatusInline({
   );
 }
 
+function TrunkNode({
+  trunkNode,
+  positioned,
+  selected,
+  highlighted,
+  tabIndex,
+  setNodeRef,
+  onDispatchIntent,
+  onKeyDown,
+  onMouseEnter,
+  onMouseLeave,
+  onFocus,
+}: {
+  trunkNode: TrunkNodeViewModel;
+  positioned: PositionedTrunkNode;
+  selected: boolean;
+  highlighted: boolean;
+  tabIndex: 0 | -1;
+  setNodeRef: (el: HTMLElement | null) => void;
+  onDispatchIntent: (intent: BoardIntent) => void;
+  onKeyDown: (event: ReactKeyboardEvent<HTMLButtonElement>) => void;
+  onMouseEnter: () => void;
+  onMouseLeave: () => void;
+  onFocus: () => void;
+}) {
+  return (
+    <button
+      ref={setNodeRef}
+      type="button"
+      role="treeitem"
+      tabIndex={tabIndex}
+      aria-label={trunkNode.ariaLabel}
+      aria-selected={selected}
+      className={[
+        "board-tree-trunk",
+        selected ? "is-selected" : "",
+        highlighted ? "is-path-highlighted" : "",
+      ]
+        .filter(Boolean)
+        .join(" ")}
+      data-board-status={trunkNode.status.token.code}
+      data-salience={trunkNode.effectiveSalience}
+      disabled={!trunkNode.selectIntent?.enabled}
+      title={trunkNode.selectIntent?.disabledReason ?? trunkNode.ariaLabel}
+      style={{
+        left: `${positioned.pxRect.left}px`,
+        top: `${positioned.pxRect.top}px`,
+        width: `${positioned.pxRect.width}px`,
+        height: `${positioned.pxRect.height}px`,
+      }}
+      onClick={() => {
+        if (trunkNode.selectIntent) onDispatchIntent(trunkNode.selectIntent);
+      }}
+      onKeyDown={onKeyDown}
+      onMouseEnter={onMouseEnter}
+      onMouseLeave={onMouseLeave}
+      onFocus={onFocus}
+    >
+      <span className="board-tree-status-mark" data-board-status={trunkNode.status.token.code}>
+        <StatusIcon visual={trunkNode.status.visual} />
+      </span>
+      <span className="board-tree-trunk-name">{trunkNode.label}</span>
+    </button>
+  );
+}
+
 function BranchNode({
   branch,
   positioned,
   selected,
+  highlighted,
+  tabIndex,
+  setNodeRef,
   onDispatchIntent,
+  onKeyDown,
+  onMouseEnter,
+  onMouseLeave,
+  onFocus,
 }: {
   branch: BranchNodeViewModel;
   positioned: PositionedBranch;
   selected: boolean;
+  highlighted: boolean;
+  tabIndex: 0 | -1;
+  setNodeRef: (el: HTMLElement | null) => void;
   onDispatchIntent: (intent: BoardIntent) => void;
+  onKeyDown: (event: ReactKeyboardEvent<HTMLButtonElement>) => void;
+  onMouseEnter: () => void;
+  onMouseLeave: () => void;
+  onFocus: () => void;
 }) {
   return (
     <button
+      ref={setNodeRef}
       type="button"
-      className={["board-branch-node", selected ? "is-selected" : ""].filter(Boolean).join(" ")}
+      role="treeitem"
+      tabIndex={tabIndex}
+      className={[
+        "board-tree-branch",
+        selected ? "is-selected" : "",
+        highlighted ? "is-path-highlighted" : "",
+      ]
+        .filter(Boolean)
+        .join(" ")}
       data-branch-id={branch.branchId}
       data-salience={branch.effectiveSalience}
       data-board-status={branch.status.token.code}
       disabled={!branch.selectIntent?.enabled}
       title={branch.selectIntent?.disabledReason ?? `${branch.fullName} · ${branch.statusLine}`}
-      aria-pressed={selected}
+      aria-label={branch.ariaLabel}
+      aria-selected={selected}
       style={{
         left: `${positioned.pxRect.left}px`,
         top: `${positioned.pxRect.top}px`,
@@ -309,111 +488,86 @@ function BranchNode({
       onClick={() => {
         if (branch.selectIntent) onDispatchIntent(branch.selectIntent);
       }}
+      onKeyDown={onKeyDown}
+      onMouseEnter={onMouseEnter}
+      onMouseLeave={onMouseLeave}
+      onFocus={onFocus}
     >
-      <span className="board-branch-name" title={branch.fullName}>
-        {branch.name}
-      </span>
-      <span className="board-branch-status" title={branch.statusLine}>
+      <div className="board-tree-branch-line-1">
+        <span className="board-tree-status-mark" data-board-status={branch.status.token.code}>
+          <StatusIcon visual={branch.status.visual} />
+        </span>
+        <span className="board-tree-branch-name" title={branch.fullName}>
+          {branch.name}
+        </span>
+      </div>
+      <span className="board-tree-branch-status" title={branch.statusLine}>
         {branch.statusLine}
       </span>
     </button>
   );
 }
 
-function BranchConnector({ connector }: { connector: PositionedBranch["connector"] }) {
-  const midX = connector.width / 2;
-  const ys = connector.rowCenterOffsets;
-  const firstY = ys[0] ?? connector.height / 2;
-  const lastY = ys[ys.length - 1] ?? firstY;
-  const centerY = connector.height / 2;
-  return (
-    <svg
-      className="board-branch-connector"
-      aria-hidden="true"
-      viewBox={`0 0 ${connector.width} ${connector.height}`}
-      style={{
-        left: `${connector.left}px`,
-        top: `${connector.top}px`,
-        width: `${connector.width}px`,
-        height: `${connector.height}px`,
-      }}
-    >
-      {ys.length <= 1 ? (
-        <line x1={0} y1={firstY} x2={connector.width} y2={firstY} />
-      ) : (
-        <>
-          <line x1={0} y1={centerY} x2={midX} y2={centerY} />
-          <line x1={midX} y1={firstY} x2={midX} y2={lastY} />
-          {ys.map((y, idx) => (
-            <line key={idx} x1={midX} y1={y} x2={connector.width} y2={y} />
-          ))}
-        </>
-      )}
-    </svg>
-  );
-}
-
-function SceneCard({
-  card,
+function FeatureNode({
+  feature,
   positioned,
   selected,
+  highlighted,
+  tabIndex,
   mutationBusy,
   isDragging,
   isDropTarget,
+  setNodeRef,
   onDispatchIntent,
+  onKeyDown,
+  onMouseEnter,
+  onMouseLeave,
+  onFocus,
   onDragStart,
   onDragOver,
   onDragLeave,
   onDrop,
   onDragEnd,
 }: {
-  card: CardViewModel;
-  positioned: PositionedCard;
+  feature: FeatureNodeViewModel;
+  positioned: PositionedFeature;
   selected: boolean;
+  highlighted: boolean;
+  tabIndex: 0 | -1;
   mutationBusy: boolean;
   isDragging: boolean;
   isDropTarget: boolean;
+  setNodeRef: (el: HTMLElement | null) => void;
   onDispatchIntent: (intent: BoardIntent) => void;
+  onKeyDown: (event: ReactKeyboardEvent<HTMLButtonElement>) => void;
+  onMouseEnter: () => void;
+  onMouseLeave: () => void;
+  onFocus: () => void;
   onDragStart: (event: DragEvent<HTMLDivElement>) => void;
   onDragOver: (event: DragEvent<HTMLDivElement>) => void;
   onDragLeave: () => void;
   onDrop: (event: DragEvent<HTMLDivElement>) => void;
   onDragEnd: () => void;
 }) {
-  const line1 = card.visibleLines.find(line => line.line === 1);
-  const line2 = card.visibleLines.find(line => line.line === 2);
-
-  const canDrag = Boolean(card.moveIntent?.enabled && !mutationBusy);
-
-  function handlePrimaryKeyDown(event: ReactKeyboardEvent<HTMLButtonElement>) {
-    if (
-      !event.metaKey &&
-      !event.ctrlKey &&
-      !event.altKey &&
-      (event.key === "m" || event.key === "M") &&
-      card.moveIntent &&
-      !mutationBusy
-    ) {
-      event.preventDefault();
-      onDispatchIntent(card.moveIntent);
-    }
-  }
+  const line1 = feature.visibleLines.find(line => line.line === 1);
+  const line2 = feature.visibleLines.find(line => line.line === 2);
+  const canDrag = Boolean(feature.moveIntent?.enabled && !mutationBusy);
 
   return (
     <div
       className={[
-        "board-card",
+        "board-tree-feature",
         line2 ? "has-signal" : "",
         selected ? "is-selected" : "",
+        highlighted ? "is-path-highlighted" : "",
         isDragging ? "is-dragging" : "",
         isDropTarget ? "is-drop-target" : "",
       ]
         .filter(Boolean)
         .join(" ")}
-      data-feature-id={card.featureId}
-      data-salience={card.effectiveSalience}
+      data-feature-id={feature.featureId}
+      data-salience={feature.effectiveSalience}
       data-board-status={line1?.status.token.code ?? "untested"}
-      data-border-style={line1?.status.visual.borderStyle ?? "solid"}
       style={{
         left: `${positioned.pxRect.left}px`,
         top: `${positioned.pxRect.top}px`,
@@ -428,53 +582,64 @@ function SceneCard({
       onDragEnd={onDragEnd}
     >
       <button
+        ref={setNodeRef}
         type="button"
-        className="board-card-surface"
-        disabled={!card.selectIntent?.enabled}
-        title={card.selectIntent?.disabledReason ?? undefined}
-        aria-pressed={selected}
+        role="treeitem"
+        tabIndex={tabIndex}
+        className="board-tree-feature-btn"
+        disabled={!feature.selectIntent?.enabled}
+        title={feature.selectIntent?.disabledReason ?? feature.fullTitle}
+        aria-label={feature.ariaLabel}
+        aria-selected={selected}
         onClick={() => {
-          if (card.selectIntent) onDispatchIntent(card.selectIntent);
+          if (feature.selectIntent) onDispatchIntent(feature.selectIntent);
         }}
-        onKeyDown={handlePrimaryKeyDown}
+        onKeyDown={onKeyDown}
+        onMouseEnter={onMouseEnter}
+        onMouseLeave={onMouseLeave}
+        onFocus={onFocus}
       >
         {line1 && (
-          <div className="board-card-line-1">
-            <StatusTokenBadge
-              token={line1.status.token}
-              visual={line1.status.visual}
-              symbolOnly={line1.status.display === "symbol_only"}
-              accessibleLabel={line1.status.accessibleLabel}
-            />
-            <span className="board-card-title" title={line1.title}>
+          <div className="board-tree-feature-line-1">
+            <span
+              className="board-tree-status-mark"
+              data-board-status={line1.status.token.code}
+              role="img"
+              aria-label={line1.status.accessibleLabel}
+              title={line1.status.accessibleLabel}
+            >
+              <StatusIcon visual={line1.status.visual} />
+            </span>
+            <span className="board-tree-feature-name" title={feature.fullTitle}>
               {line1.title}
             </span>
           </div>
         )}
 
         {line2 && (
-          <div className="board-card-line-4" data-signal={line2.signal.code}>
+          <div className="board-tree-feature-signal" data-signal={line2.signal.code}>
             {line2.signal.code === "active" && (
               <span className="board-pulse-dot" aria-hidden="true" />
             )}
-            <span className="board-card-signal-text" title={line2.signal.text}>
+            <span className="board-tree-feature-signal-text" title={line2.signal.text}>
               {line2.signal.text}
             </span>
           </div>
         )}
       </button>
 
-      {card.moveIntent && (
+      {feature.moveIntent && (
         <button
           type="button"
-          className="btn btn-sm btn-subtle board-card-move-btn"
+          tabIndex={-1}
+          className="btn btn-sm btn-subtle board-feature-move-btn"
           draggable={false}
-          disabled={!card.moveIntent.enabled || mutationBusy}
-          title={card.moveIntent.disabledReason ?? "Move card (M)"}
-          aria-label={`Move ${card.title}`}
+          disabled={!feature.moveIntent.enabled || mutationBusy}
+          title={feature.moveIntent.disabledReason ?? "Move feature (M)"}
+          aria-label={`Move ${feature.fullTitle}`}
           onClick={event => {
             event.stopPropagation();
-            if (card.moveIntent) onDispatchIntent(card.moveIntent);
+            if (feature.moveIntent) onDispatchIntent(feature.moveIntent);
           }}
         >
           Move
@@ -505,25 +670,23 @@ function L0AttentionRail({
           </div>
         ) : (
           <ul className="board-attention-list">
-            {rail.attention.map((item, idx) => {
-              return (
-                <li key={`${item.code}-${idx}`}>
-                  <button
-                    type="button"
-                    className="board-attention-link"
-                    data-attention-code={item.code}
-                    disabled={!item.intent.enabled}
-                    title={item.intent.disabledReason ?? undefined}
-                    onClick={() => onDispatchIntent(item.intent)}
-                  >
-                    <span className="board-attention-tag" data-attention-code={item.code}>
-                      {item.code === "changed_since_seen" ? "changed" : item.code}
-                    </span>
-                    <span className="board-attention-text">{item.text}</span>
-                  </button>
-                </li>
-              );
-            })}
+            {rail.attention.map((item, idx) => (
+              <li key={`${item.code}-${idx}`}>
+                <button
+                  type="button"
+                  className="board-attention-link"
+                  data-attention-code={item.code}
+                  disabled={!item.intent.enabled}
+                  title={item.intent.disabledReason ?? undefined}
+                  onClick={() => onDispatchIntent(item.intent)}
+                >
+                  <span className="board-attention-tag" data-attention-code={item.code}>
+                    {item.code === "changed_since_seen" ? "changed" : item.code}
+                  </span>
+                  <span className="board-attention-text">{item.text}</span>
+                </button>
+              </li>
+            ))}
           </ul>
         )}
       </div>
@@ -1140,9 +1303,14 @@ export function BoardView({
   const [draggingFeatureId, setDraggingFeatureId] = useState<string | null>(null);
   const [dragOverTargetKey, setDragOverTargetKey] = useState<string | null>(null);
   const [viewport, setViewport] = useState<BoardViewportMeasurement | null>(null);
+  const [rovingNode, setRovingNode] = useState<TreeNodeId>({ kind: "trunk" });
+  const [treeHasFocus, setTreeHasFocus] = useState(false);
+  const [hoveredNode, setHoveredNode] = useState<TreeNodeId | null>(null);
 
+  const tooltipId = useId();
   const bodyRef = useRef<HTMLDivElement | null>(null);
   const mapPaneRef = useRef<HTMLDivElement | null>(null);
+  const treeNodeRefs = useRef(new Map<string, HTMLElement | SVGGElement>());
   const projectId = project?.id ?? null;
   const projectIdRef = useRef<string | null>(projectId);
   projectIdRef.current = projectId;
@@ -1154,7 +1322,7 @@ export function BoardView({
   const sceneBoundsKey = scene
     ? `${scene.map.bounds.x}:${scene.map.bounds.y}:${scene.map.bounds.w}:${scene.map.bounds.h}`
     : "";
-  const sceneCardCount = scene ? scene.map.branches.length + scene.map.leaves.length : 0;
+  const sceneNodeCount = scene ? scene.map.branches.length + scene.map.features.length : 0;
   const measuredContainerWidthPx = viewport?.containerWidthPx ?? null;
 
   const measureViewport = useCallback(() => {
@@ -1173,7 +1341,7 @@ export function BoardView({
     projectId,
     sceneState.kind,
     sceneBoundsKey,
-    sceneCardCount,
+    sceneNodeCount,
     measuredContainerWidthPx,
     measureViewport,
   ]);
@@ -1273,6 +1441,9 @@ export function BoardView({
     setMoveDialogTarget(null);
     setDraggingFeatureId(null);
     setDragOverTargetKey(null);
+    setHoveredNode(null);
+    setTreeHasFocus(false);
+    setRovingNode({ kind: "trunk" });
     setSampleState({ kind: "idle" });
     refetcherRef.current.cancel();
     dispatchNav({ type: "go_to_board" });
@@ -1349,15 +1520,20 @@ export function BoardView({
     [scene, nav, lens, activeSampleScene],
   );
   const hudVm = headerVm?.hud ?? null;
-  const trunkVm = useMemo(
-    () => (scene ? buildTrunkViewModel(scene, project?.name) : null),
-    [scene, project?.name],
+  const trunkSentence = useMemo(() => (scene ? buildTrunkSentence(scene) : null), [scene]);
+  const trunkNodeVm = useMemo(
+    () => (scene ? buildTrunkNodeViewModel(scene, lens, project?.name) : null),
+    [scene, lens, project?.name],
   );
   const branchNodeVms = useMemo(
     () => (scene ? buildBranchNodeViewModels(scene, lens) : []),
     [scene, lens],
   );
-  const cardVms = useMemo(() => (scene ? buildCardViewModels(scene, lens) : []), [scene, lens]);
+  const featureNodeVms = useMemo(
+    () => (scene ? buildFeatureNodeViewModels(scene, lens) : []),
+    [scene, lens],
+  );
+  const edgeVms = useMemo(() => (scene ? buildEdgeViewModels(scene, lens) : []), [scene, lens]);
   const l0RailVm = useMemo(() => (scene ? buildL0RailViewModel(scene) : null), [scene]);
   const branchRailVm = useMemo(
     () => (scene && nav.level === "branch" ? buildBranchRailViewModel(scene, nav.branchId) : null),
@@ -1380,6 +1556,33 @@ export function BoardView({
         : null,
     [activeSampleScene, nav, scene],
   );
+
+  const effectiveRovingNode = useMemo(
+    () => reconcileTreeFocus(rovingNode, scene),
+    [rovingNode, scene],
+  );
+  const activeTreeNode = hoveredNode ?? (treeHasFocus ? effectiveRovingNode : null);
+  const highlightPath = useMemo(
+    () => (scene ? computeHighlightedPath(scene, activeTreeNode) : null),
+    [scene, activeTreeNode],
+  );
+  const tabIndices = useMemo(
+    () => (scene ? computeTreeTabIndices(scene, effectiveRovingNode) : new Map<string, 0 | -1>()),
+    [scene, effectiveRovingNode],
+  );
+
+  const activeSampleTooltip = useMemo(() => {
+    if (!scene || !layout || activeTreeNode?.kind !== "sample") return null;
+    const meta = resolveSampleMetadata(scene, activeTreeNode.featureId, activeTreeNode.sampleId);
+    if (!meta) return null;
+    const posFeature = layout.features.find(f => f.featureId === activeTreeNode.featureId);
+    const posSample = posFeature?.samples.find(s => s.sampleId === activeTreeNode.sampleId);
+    if (!posSample) return null;
+    return {
+      meta,
+      position: computeSampleTooltipPosition(posSample.pxPoint, layout.canvas),
+    };
+  }, [activeTreeNode, layout, scene]);
 
   function navigateTo(next: BoardNavState) {
     if (next.level === "L0") {
@@ -1435,6 +1638,14 @@ export function BoardView({
           setMoveDialogTarget({ featureId, expectedRev });
         },
         onAskAgent,
+        onSceneUpdate: updatedScene => {
+          setSceneState(prev => ({
+            kind: "ready",
+            scene: updatedScene,
+            revisionTick: prev.kind === "ready" ? prev.revisionTick + 1 : 1,
+          }));
+          dispatchNav({ type: "reconcile", scene: updatedScene });
+        },
         refetchScene: () => fetchScene(projectId, false),
         onConflict: message => setConflictNotice(message),
         onError: message => setActionError(message),
@@ -1541,14 +1752,68 @@ export function BoardView({
     setDraggingFeatureId(null);
     setDragOverTargetKey(null);
     if (!sourceId) return;
-    const sourceCard = cardVms.find(card => card.featureId === sourceId);
-    if (!sourceCard?.moveIntent) return;
-    const { branchId, place } = sourceCard.moveIntent.params;
+    const sourceFeature = featureNodeVms.find(feature => feature.featureId === sourceId);
+    if (!sourceFeature?.moveIntent) return;
+    const { branchId, place } = sourceFeature.moveIntent.params;
     if (branchId === targetSlot.branchId && place === targetSlot.place) return;
     void dispatchIntent({
-      ...sourceCard.moveIntent,
-      params: { ...sourceCard.moveIntent.params, ...targetSlot },
+      ...sourceFeature.moveIntent,
+      params: { ...sourceFeature.moveIntent.params, ...targetSlot },
     });
+  }
+
+  const registerTreeRef = useCallback(
+    (key: string) => (el: HTMLElement | SVGGElement | null) => {
+      if (el) treeNodeRefs.current.set(key, el);
+      else treeNodeRefs.current.delete(key);
+    },
+    [],
+  );
+
+  function handleTreeKeyDown(
+    node: TreeNodeId,
+    event: ReactKeyboardEvent<HTMLElement | SVGGElement>,
+  ) {
+    if (!scene) return;
+    if (
+      event.key === "ArrowLeft" ||
+      event.key === "ArrowRight" ||
+      event.key === "ArrowUp" ||
+      event.key === "ArrowDown" ||
+      event.key === "Home" ||
+      event.key === "End"
+    ) {
+      event.preventDefault();
+      const next = moveTreeFocus(scene, node, event.key as TreeArrowKey);
+      setRovingNode(next);
+      setTreeHasFocus(true);
+      treeNodeRefs.current.get(treeNodeKey(next))?.focus();
+      return;
+    }
+
+    if (event.key === "Enter" || event.key === " ") {
+      const intent = getTreeNodeActivationIntent(scene, node);
+      if (intent) {
+        event.preventDefault();
+        void dispatchIntent(intent);
+      }
+      return;
+    }
+
+    if (
+      !event.metaKey &&
+      !event.ctrlKey &&
+      !event.altKey &&
+      (event.key === "m" || event.key === "M") &&
+      node.kind === "feature" &&
+      !actionBusy
+    ) {
+      const feature = featureNodeVms.find(entry => entry.featureId === node.featureId);
+      if (feature?.moveIntent) {
+        event.preventDefault();
+        void dispatchIntent(feature.moveIntent);
+      }
+    }
   }
 
   if (!project) {
@@ -1626,7 +1891,7 @@ export function BoardView({
     );
   }
 
-  if (sceneState.kind === "error" || !scene || !headerVm || !hudVm || !l0RailVm) {
+  if (sceneState.kind === "error" || !scene || !headerVm || !hudVm || !l0RailVm || !trunkNodeVm) {
     return (
       <section className="board-empty" aria-label="Board mode">
         <div className="board-empty-card">
@@ -1645,10 +1910,11 @@ export function BoardView({
   }
 
   const branchById = new Map(branchNodeVms.map(branch => [branch.branchId, branch]));
-  const cardById = new Map(cardVms.map(card => [card.featureId, card]));
-  const moveCard = moveDialogTarget ? cardById.get(moveDialogTarget.featureId) : undefined;
+  const featureById = new Map(featureNodeVms.map(feature => [feature.featureId, feature]));
+  const edgeVmByKey = new Map(edgeVms.map(edge => [edge.key, edge]));
+  const moveFeature = moveDialogTarget ? featureById.get(moveDialogTarget.featureId) : undefined;
   const draftAction = hudVm.actionControls.find(c => c.intent.code === "draft_board");
-  const isMapEmpty = branchNodeVms.length === 0 && cardVms.length === 0;
+  const isMapEmpty = branchNodeVms.length === 0 && featureNodeVms.length === 0;
 
   return (
     <section className="board-view" aria-label={`Board for ${project.name}`}>
@@ -1845,63 +2111,210 @@ export function BoardView({
             </div>
           ) : (
             <>
-              {trunkVm && (
-                <div className="board-trunk-line">
-                  {trunkVm.projectName && (
-                    <strong className="board-trunk-project">{trunkVm.projectName}</strong>
-                  )}
-                  <span className="board-trunk-sentence">{trunkVm.sentence}</span>
+              {trunkSentence && (
+                <div className="board-trunk-line" title={trunkSentence}>
+                  {trunkSentence}
                 </div>
               )}
 
               {layout && (
                 <div
-                  className={`board-map-canvas ${draggingFeatureId ? "is-dragging-card" : ""}`}
+                  className={`board-map-canvas ${draggingFeatureId ? "is-dragging-feature" : ""}`}
+                  role="tree"
+                  aria-label={`Feature tree for ${project.name}`}
                   style={{
                     width: `${layout.canvas.widthPx}px`,
                     height: `${layout.canvas.heightPx}px`,
                   }}
+                  onBlur={event => {
+                    if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
+                      setTreeHasFocus(false);
+                    }
+                  }}
                 >
-                  {layout.trunkBar && (
-                    <div
-                      className="board-trunk-bar"
-                      aria-hidden="true"
-                      style={{
-                        left: `${layout.trunkBar.left}px`,
-                        top: `${layout.trunkBar.top}px`,
-                        width: `${layout.trunkBar.width}px`,
-                        height: `${layout.trunkBar.height}px`,
-                      }}
-                    />
-                  )}
+                  <svg
+                    className="board-tree-svg"
+                    width={layout.canvas.widthPx}
+                    height={layout.canvas.heightPx}
+                    viewBox={`0 0 ${layout.canvas.widthPx} ${layout.canvas.heightPx}`}
+                  >
+                    <g className="board-tree-edges" aria-hidden="true">
+                      {layout.edges.map(edge => {
+                        const edgeVm = edgeVmByKey.get(edge.key);
+                        const highlighted = highlightPath?.edgeKeys.has(edge.key) ?? false;
+                        return (
+                          <path
+                            key={edge.key}
+                            className={`board-tree-edge ${highlighted ? "is-path-highlighted" : ""}`}
+                            d={edge.px.pathD}
+                            strokeWidth={edge.strokeWidthPx}
+                            data-edge-kind={edge.kind}
+                            data-weight-class={edge.weightClass}
+                            data-salience={edgeVm?.effectiveSalience ?? "normal"}
+                          />
+                        );
+                      })}
+                    </g>
 
-                  {layout.dividers.map(divider => (
-                    <div
-                      key={`divider-${divider.branchId}`}
-                      className="board-branch-divider"
-                      aria-hidden="true"
-                      style={{
-                        left: `${divider.left}px`,
-                        top: `${divider.top}px`,
-                        width: `${divider.width}px`,
-                      }}
-                    />
-                  ))}
+                    <g className="board-tree-twigs" aria-hidden="true">
+                      {layout.features.map(posFeature => {
+                        const featureVm = featureById.get(posFeature.featureId);
+                        const highlighted =
+                          highlightPath?.twigFeatureIds.has(posFeature.featureId) ?? false;
+                        return posFeature.twigs.map((twig, idx) => (
+                          <line
+                            key={`twig-${posFeature.featureId}-${idx}`}
+                            className={`board-tree-twig ${highlighted ? "is-path-highlighted" : ""}`}
+                            x1={twig.pxFrom.x}
+                            y1={twig.pxFrom.y}
+                            x2={twig.pxTo.x}
+                            y2={twig.pxTo.y}
+                            strokeWidth={BOARD_TWIG_STROKE_WIDTH_PX}
+                            data-salience={featureVm?.effectiveSalience ?? "normal"}
+                          />
+                        ));
+                      })}
+                    </g>
+
+                    <g className="board-tree-samples">
+                      {layout.features.map(posFeature => {
+                        const featureVm = featureById.get(posFeature.featureId);
+                        if (!featureVm) return null;
+                        const sampleVmById = new Map(
+                          featureVm.samples.map(sample => [sample.sampleId, sample]),
+                        );
+                        return posFeature.samples.map(posSample => {
+                          const sampleVm = sampleVmById.get(posSample.sampleId);
+                          if (!sampleVm) return null;
+                          const sampleNode: TreeNodeId = {
+                            kind: "sample",
+                            featureId: posSample.featureId,
+                            sampleId: posSample.sampleId,
+                          };
+                          const nodeKey = treeNodeKey(sampleNode);
+                          const sampleKey = sampleNodeKey(
+                            posSample.featureId,
+                            posSample.sampleId,
+                          );
+                          const selected =
+                            nav.level === "L2" &&
+                            nav.featureId === posSample.featureId &&
+                            nav.sampleId === posSample.sampleId;
+                          const highlighted = highlightPath?.sampleKeys.has(sampleKey) ?? false;
+                          const isFocused =
+                            treeHasFocus && sameTreeNode(effectiveRovingNode, sampleNode);
+                          const isTooltipTarget =
+                            activeSampleTooltip?.meta.featureId === posSample.featureId &&
+                            activeSampleTooltip.meta.sampleId === posSample.sampleId;
+
+                          return (
+                            <g
+                              key={nodeKey}
+                              ref={registerTreeRef(nodeKey)}
+                              role="treeitem"
+                              tabIndex={tabIndices.get(nodeKey) ?? -1}
+                              aria-label={sampleVm.ariaLabel}
+                              aria-selected={selected}
+                              aria-describedby={isTooltipTarget ? tooltipId : undefined}
+                              className={[
+                                "board-sample-dot",
+                                selected ? "is-selected" : "",
+                                isFocused ? "is-focused" : "",
+                                highlighted ? "is-path-highlighted" : "",
+                              ]
+                                .filter(Boolean)
+                                .join(" ")}
+                              data-feature-id={posSample.featureId}
+                              data-sample-id={posSample.sampleId}
+                              data-board-status={sampleVm.status.token.code}
+                              data-sample-shape={sampleVm.dotVisual.shape}
+                              data-salience={sampleVm.effectiveSalience}
+                              transform={`translate(${posSample.alignedPoint.x}, ${posSample.alignedPoint.y})`}
+                              onClick={() => {
+                                if (sampleVm.selectIntent) {
+                                  void dispatchIntent(sampleVm.selectIntent);
+                                }
+                              }}
+                              onKeyDown={event => handleTreeKeyDown(sampleNode, event)}
+                              onMouseEnter={() => setHoveredNode(sampleNode)}
+                              onMouseLeave={() =>
+                                setHoveredNode(prev =>
+                                  sameTreeNode(prev, sampleNode) ? null : prev,
+                                )
+                              }
+                              onFocus={() => {
+                                setTreeHasFocus(true);
+                                setRovingNode(sampleNode);
+                              }}
+                            >
+                              <circle cx={0} cy={0} r={7.5} fill="transparent" />
+                              {(selected || isFocused) && (
+                                <circle
+                                  className="board-sample-ring"
+                                  cx={0}
+                                  cy={0}
+                                  r={8.5}
+                                  fill="none"
+                                />
+                              )}
+                              <SampleDotGlyph visual={sampleVm.dotVisual} />
+                            </g>
+                          );
+                        });
+                      })}
+                    </g>
+                  </svg>
+
+                  <TrunkNode
+                    trunkNode={trunkNodeVm}
+                    positioned={layout.trunkNode}
+                    selected={nav.level === "L0"}
+                    highlighted={highlightPath?.trunk ?? false}
+                    tabIndex={tabIndices.get("trunk") ?? 0}
+                    setNodeRef={registerTreeRef("trunk")}
+                    onDispatchIntent={intent => void dispatchIntent(intent)}
+                    onKeyDown={event => handleTreeKeyDown({ kind: "trunk" }, event)}
+                    onMouseEnter={() => setHoveredNode({ kind: "trunk" })}
+                    onMouseLeave={() =>
+                      setHoveredNode(prev =>
+                        sameTreeNode(prev, { kind: "trunk" }) ? null : prev,
+                      )
+                    }
+                    onFocus={() => {
+                      setTreeHasFocus(true);
+                      setRovingNode({ kind: "trunk" });
+                    }}
+                  />
 
                   {layout.branches.map(positioned => {
                     const branch = branchById.get(positioned.branchId);
                     if (!branch) return null;
+                    const branchNode: TreeNodeId = { kind: "branch", branchId: branch.branchId };
+                    const nodeKey = treeNodeKey(branchNode);
                     const selected = nav.level === "branch" && nav.branchId === branch.branchId;
+                    const highlighted = highlightPath?.branchIds.has(branch.branchId) ?? false;
                     return (
-                      <div key={branch.branchId}>
-                        <BranchNode
-                          branch={branch}
-                          positioned={positioned}
-                          selected={selected}
-                          onDispatchIntent={intent => void dispatchIntent(intent)}
-                        />
-                        <BranchConnector connector={positioned.connector} />
-                      </div>
+                      <BranchNode
+                        key={branch.branchId}
+                        branch={branch}
+                        positioned={positioned}
+                        selected={selected}
+                        highlighted={highlighted}
+                        tabIndex={tabIndices.get(nodeKey) ?? -1}
+                        setNodeRef={registerTreeRef(nodeKey)}
+                        onDispatchIntent={intent => void dispatchIntent(intent)}
+                        onKeyDown={event => handleTreeKeyDown(branchNode, event)}
+                        onMouseEnter={() => setHoveredNode(branchNode)}
+                        onMouseLeave={() =>
+                          setHoveredNode(prev =>
+                            sameTreeNode(prev, branchNode) ? null : prev,
+                          )
+                        }
+                        onFocus={() => {
+                          setTreeHasFocus(true);
+                          setRovingNode(branchNode);
+                        }}
+                      />
                     );
                   })}
 
@@ -1929,28 +2342,49 @@ export function BoardView({
                       );
                     })}
 
-                  {layout.leaves.map(positioned => {
-                    const card = cardById.get(positioned.featureId);
-                    if (!card) return null;
-                    const dropKey = `card-${card.featureId}`;
+                  {layout.features.map(positioned => {
+                    const feature = featureById.get(positioned.featureId);
+                    if (!feature) return null;
+                    const featureNode: TreeNodeId = {
+                      kind: "feature",
+                      featureId: feature.featureId,
+                    };
+                    const nodeKey = treeNodeKey(featureNode);
+                    const dropKey = `feature-${feature.featureId}`;
                     const selected =
                       (nav.level === "L1" || nav.level === "L2") &&
-                      nav.featureId === card.featureId;
+                      nav.featureId === feature.featureId;
+                    const highlighted = highlightPath?.featureIds.has(feature.featureId) ?? false;
                     return (
-                      <SceneCard
-                        key={card.featureId}
-                        card={card}
+                      <FeatureNode
+                        key={feature.featureId}
+                        feature={feature}
                         positioned={positioned}
                         selected={selected}
+                        highlighted={highlighted}
+                        tabIndex={tabIndices.get(nodeKey) ?? -1}
                         mutationBusy={actionBusy}
-                        isDragging={draggingFeatureId === card.featureId}
+                        isDragging={draggingFeatureId === feature.featureId}
                         isDropTarget={
-                          dragOverTargetKey === dropKey && draggingFeatureId !== card.featureId
+                          dragOverTargetKey === dropKey &&
+                          draggingFeatureId !== feature.featureId
                         }
+                        setNodeRef={registerTreeRef(nodeKey)}
                         onDispatchIntent={intent => void dispatchIntent(intent)}
+                        onKeyDown={event => handleTreeKeyDown(featureNode, event)}
+                        onMouseEnter={() => setHoveredNode(featureNode)}
+                        onMouseLeave={() =>
+                          setHoveredNode(prev =>
+                            sameTreeNode(prev, featureNode) ? null : prev,
+                          )
+                        }
+                        onFocus={() => {
+                          setTreeHasFocus(true);
+                          setRovingNode(featureNode);
+                        }}
                         onDragStart={event => {
-                          setDraggingFeatureId(card.featureId);
-                          event.dataTransfer.setData("text/plain", card.featureId);
+                          setDraggingFeatureId(feature.featureId);
+                          event.dataTransfer.setData("text/plain", feature.featureId);
                           event.dataTransfer.effectAllowed = "move";
                         }}
                         onDragOver={event => handleSlotDragOver(dropKey, event)}
@@ -1965,6 +2399,34 @@ export function BoardView({
                       />
                     );
                   })}
+
+                  {activeSampleTooltip && (
+                    <div
+                      id={tooltipId}
+                      role="tooltip"
+                      className={`board-sample-tooltip align-${activeSampleTooltip.position.alignX} place-${activeSampleTooltip.position.placeY}`}
+                      style={{
+                        left: `${activeSampleTooltip.position.leftPx}px`,
+                        top: `${activeSampleTooltip.position.topPx}px`,
+                      }}
+                    >
+                      <div className="board-sample-tooltip-top">
+                        <span className="board-sample-tooltip-text">
+                          {activeSampleTooltip.meta.text}
+                        </span>
+                        <StatusTokenBadge
+                          token={activeSampleTooltip.meta.status.token}
+                          visual={activeSampleTooltip.meta.status.visual}
+                          compact
+                        />
+                      </div>
+                      {activeSampleTooltip.meta.detailLine && (
+                        <div className="board-sample-tooltip-reason">
+                          {activeSampleTooltip.meta.detailLine}
+                        </div>
+                      )}
+                    </div>
+                  )}
                 </div>
               )}
             </>
@@ -2031,7 +2493,7 @@ export function BoardView({
                       className="board-back-link"
                       onClick={() =>
                         void dispatchIntent(
-                          cardById.get(nav.featureId)?.selectIntent ?? {
+                          featureById.get(nav.featureId)?.selectIntent ?? {
                             code: "zoom_out",
                             enabled: true,
                             disabledReason: null,
@@ -2064,7 +2526,7 @@ export function BoardView({
                       className="board-back-link"
                       onClick={() =>
                         void dispatchIntent(
-                          cardById.get(nav.featureId)?.selectIntent ?? {
+                          featureById.get(nav.featureId)?.selectIntent ?? {
                             code: "zoom_out",
                             enabled: true,
                             disabledReason: null,
@@ -2098,14 +2560,14 @@ export function BoardView({
         />
       )}
 
-      {moveDialogTarget && moveCard?.moveIntent && (
+      {moveDialogTarget && moveFeature?.moveIntent && (
         <MoveFeatureDialog
           scene={scene}
           featureId={moveDialogTarget.featureId}
           busy={actionBusy}
           onConfirmMove={async slot => {
             await dispatchIntent({
-              ...moveCard.moveIntent!,
+              ...moveFeature.moveIntent!,
               params: {
                 featureId: moveDialogTarget.featureId,
                 expectedRev: moveDialogTarget.expectedRev,
