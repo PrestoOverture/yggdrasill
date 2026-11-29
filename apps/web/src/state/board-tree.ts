@@ -11,6 +11,30 @@ export const BOARD_EDGE_WEIGHT_WIDTH_PX: Readonly<Record<1 | 2 | 3 | 4, number>>
 };
 
 export const BOARD_TWIG_STROKE_WIDTH_PX = 1.25;
+export const BOARD_TREE_STATUS_MARK_BOX_PX = 12;
+export const BOARD_SAMPLE_TOOLTIP_MAX_WIDTH_PX = 280;
+export const BOARD_SAMPLE_TOOLTIP_EST_HEIGHT_PX = 76;
+export const BOARD_SAMPLE_TOOLTIP_ROW_GAP_PX = 6;
+export const BOARD_SAMPLE_TOOLTIP_CANVAS_MARGIN_PX = 8;
+
+export type TreeNodeKind = "trunk" | "branch" | "feature";
+
+export const BOARD_TREE_NODE_LABEL_X_OFFSET_PX: Readonly<Record<TreeNodeKind, number>> = {
+  trunk: 0 + BOARD_TREE_STATUS_MARK_BOX_PX + 3,
+  branch: 4 + BOARD_TREE_STATUS_MARK_BOX_PX + 4,
+  feature: 4 + BOARD_TREE_STATUS_MARK_BOX_PX + 4,
+};
+
+/**
+ * Returns the horizontal x-offset (in px, relative to the node's left edge)
+ * where the label begins. Depends only on node kind and never on status code.
+ */
+export function getTreeNodeLabelXOffsetPx(
+  kind: TreeNodeKind,
+  _status: SceneStatusCode,
+): number {
+  return BOARD_TREE_NODE_LABEL_X_OFFSET_PX[kind];
+}
 
 export type SceneStatusCode = SampleStatus | "passed_verified";
 
@@ -487,25 +511,113 @@ export function resolveSampleMetadata(
   };
 }
 
+export type SampleTooltipRowBand = {
+  topPx: number;
+  bottomPx: number;
+};
+
 export type SampleTooltipPosition = {
   leftPx: number;
   topPx: number;
+  maxWidthPx: number;
   alignX: "left" | "right";
   placeY: "above" | "below";
 };
 
+export type BoardNavSelectionState =
+  | { level: "L0" }
+  | { level: "branch"; branchId: string }
+  | { level: "L1"; featureId: string }
+  | { level: "L2"; featureId: string; sampleId: string };
+
+/**
+ * Maps board navigation level to the single selected tree node.
+ * At map level (L0) nothing is selected.
+ */
+export function getSelectedTreeNode(nav: BoardNavSelectionState): TreeNodeId | null {
+  switch (nav.level) {
+    case "L0":
+      return null;
+    case "branch":
+      return { kind: "branch", branchId: nav.branchId };
+    case "L1":
+      return { kind: "feature", featureId: nav.featureId };
+    case "L2":
+      return { kind: "sample", featureId: nav.featureId, sampleId: nav.sampleId };
+  }
+}
+
+/**
+ * Resolves whether a sample hover/focus tooltip should be shown.
+ * Closes immediately once that sample is the selected L2 sample.
+ */
+export function resolveTooltipSampleTarget(
+  activeNode: TreeNodeId | null,
+  nav: BoardNavSelectionState,
+): { featureId: string; sampleId: string } | null {
+  if (!activeNode || activeNode.kind !== "sample") return null;
+  if (
+    nav.level === "L2" &&
+    nav.featureId === activeNode.featureId &&
+    nav.sampleId === activeNode.sampleId
+  ) {
+    return null;
+  }
+  return { featureId: activeNode.featureId, sampleId: activeNode.sampleId };
+}
+
+export function computeSampleRowBandPx(
+  featurePxRect: { top: number; height: number },
+  samplePlace: number,
+): SampleTooltipRowBand {
+  const subRow = Math.floor(samplePlace / 48);
+  const topPx = featurePxRect.top + subRow * featurePxRect.height;
+  return { topPx, bottomPx: topPx + featurePxRect.height };
+}
+
 export function computeSampleTooltipPosition(
   pxPoint: BoardPoint,
   canvas: { widthPx: number; heightPx: number },
+  rowBand?: SampleTooltipRowBand,
 ): SampleTooltipPosition {
+  const margin = BOARD_SAMPLE_TOOLTIP_CANVAS_MARGIN_PX;
+  const rowGap = BOARD_SAMPLE_TOOLTIP_ROW_GAP_PX;
+  const estHeight = BOARD_SAMPLE_TOOLTIP_EST_HEIGHT_PX;
+  const maxWidthPx = Math.min(
+    BOARD_SAMPLE_TOOLTIP_MAX_WIDTH_PX,
+    Math.max(120, canvas.widthPx - margin * 2),
+  );
+
+  const rowTopPx = rowBand ? rowBand.topPx : pxPoint.y - 22;
+  const rowBottomPx = rowBand ? rowBand.bottomPx : pxPoint.y + 22;
+
+  const spaceAbove = rowTopPx - rowGap - margin;
+  const spaceBelow = canvas.heightPx - (rowBottomPx + rowGap) - margin;
+
+  let placeY: "above" | "below";
+  if (spaceAbove >= estHeight) {
+    placeY = "above";
+  } else if (spaceBelow >= estHeight) {
+    placeY = "below";
+  } else {
+    placeY = spaceBelow >= spaceAbove ? "below" : "above";
+  }
+
+  const topPx = placeY === "above" ? rowTopPx - rowGap : rowBottomPx + rowGap;
+
   const alignX: "left" | "right" = pxPoint.x > canvas.widthPx * 0.55 ? "right" : "left";
-  const placeY: "above" | "below" = pxPoint.y < 84 ? "below" : "above";
   const leftPx =
     alignX === "right"
-      ? Math.max(8, pxPoint.x - 10)
-      : Math.min(Math.max(8, canvas.widthPx - 8), pxPoint.x + 10);
-  const topPx = placeY === "above" ? Math.max(8, pxPoint.y - 12) : pxPoint.y + 12;
-  return { leftPx, topPx, alignX, placeY };
+      ? Math.min(
+          Math.max(margin, canvas.widthPx - margin),
+          Math.max(Math.min(canvas.widthPx - margin, margin + maxWidthPx), pxPoint.x + 12),
+        )
+      : Math.max(
+          margin,
+          Math.min(Math.max(margin, canvas.widthPx - margin - maxWidthPx), pxPoint.x - 12),
+        );
+
+  return { leftPx, topPx, maxWidthPx, alignX, placeY };
 }
 
 export type TreeHighlightPath = {
