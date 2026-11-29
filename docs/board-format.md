@@ -38,19 +38,19 @@ The board's header (counts, HEAD, last run, buttons) is described by `scene.hud`
 
 - Unit: **gu**. Origin top-left, x right, y down. No pixels in the scene.
 - Constants: `MAP_W = 30`, `ROW_H = 1.5`, `BRANCH_GAP = 0.5`, `NODE_H = 1.5`; trunk `x 0, w 2.6`; branch `x 4.6, w 4.8`; feature `x 11.4, w 5.6`; first sample column `x 17.75`, pitch `0.5`; `SAMPLE_COLS = 24`, so `SAMPLES_PER_ROW = 48`. The renderer picks one scale (24–38 px/gu, from the map width) and keeps it.
-- Branches stack top to bottom in `board.branches` order, then **Unsorted** (`_unsorted`, only when some feature has no valid `branchId`), separated by `BRANCH_GAP`.
+- Branches stack top to bottom in `board.branches` order, separated by `BRANCH_GAP`. **Unsorted** (`_unsorted`) comes last, only while it has a live feature. It keeps its rows like any branch until it empties; then it disappears and its `rowSpans` entry resets (nothing is below it, so only the trunk re-centres).
 - **Rows.** A feature with `place` p occupies `span[p]` rows; the row of place p starts at `branchTop + ROW_H * sum(span[0..p-1])`. `span` comes from `board.rowSpans` (6.8) and is never less than `1 + floor(maxSamplePlace / 48)` for the feature there; an unoccupied place has the span kept for it. Branch height = `ROW_H * sum(span)`, at least one row.
 - **Feature** rect: `{x: 11.4, y: rowTop, w: 5.6, h: NODE_H}` (always its first row). Feature rects are the only strictly fixed nodes besides samples.
 - **Branch** rect: `h: NODE_H`, vertically centred on the branch's band. **Trunk** rect: `h: NODE_H`, centred on the whole tree.
 - **Sample** point: with `i = place % 48`, `row = floor(place / 48)`: `x = 17.75 + 0.5 * floor(i / 2)`, `y = rowTop + ROW_H * row + ROW_H / 2 + (i even ? -0.3 : +0.3)`.
-- **Twigs**: per feature, per row with samples, a horizontal segment through `y = row centre` from `x 17.25` to the last used column; extra rows are joined by a vertical segment at `x 17.25`.
+- **Twigs** (`features[].twigs`): each segment is `{from: {x, y}, to: {x, y}}`. Horizontal segments go in sample row order through each occupied row's centre, from `x 17.25` to the last used column. If samples occupy an extra row, the last segment runs vertically at `x 17.25` from the feature's first row centre to the last occupied row centre.
 - **Edges** (`map.edges`): trunk→branch and branch→feature, `from`/`to` anchors on the right-middle and left-middle of the rects. Every renderer draws the cubic `C (mx, y1), (mx, y2)` with `mx = (x1 + x2) / 2`.
-- `map.bounds = {x: 0, y: 0, w: 30, h: total height}`. If it is taller than the area, the map scrolls vertically; never horizontally.
-- Empty places are not drawn. `map.freePlaces` lists every unoccupied place `0..span.length` of each branch (retained gaps plus the next place), with the feature rect at that row; used as drop targets. No coordinates are ever shown.
+- `map.bounds = {x: 0, y: 0, w: 30, h: total height}`, with a minimum height of `NODE_H` for a board with only the trunk. If it is taller than the area, the map scrolls vertically; never horizontally.
+- Empty places are not drawn. `map.freePlaces` lists every unoccupied place `0..span.length` of each branch (retained gaps plus the next place), with the feature rect at that row; used as drop targets. The next place uses the first unallocated row and does not add to the bounds until a feature moves there. No coordinates are ever shown.
 
 ### 3.3 Stability rules
 
-1. A feature's place changes only through the human `move_feature` intent; a sample's place never changes (6.9). Agents never set either.
+1. Within a branch a feature's place changes only through the human `move_feature` intent; a sample's place never changes (6.9). Agents never set either.
 2. A new feature, or one an agent moves to another branch, takes `max(live place) + 1` in that branch (0 if none), reusing a retained tail row if there is one. A new sample takes `max(live place) + 1`.
 3. Removing a feature or sample leaves a gap; everything else keeps its position. Spans never shrink: removing or moving out the last feature, or the samples of a wrapped feature, pulls nothing up.
 4. Rows move down (whole, with their samples) only when a branch above or the same branch above gains rows: a new place, or a feature crossing 48 samples. Branch nodes and the trunk re-centre only when such a row count changes. Agents append new branches before Unsorted; only the human reorders branches. `remove_branch` (empty branches only) may lift the branches below.
@@ -68,13 +68,13 @@ The board's header (counts, HEAD, last run, buttons) is described by `scene.hud`
 
 ### 4.2 Map nodes
 
-**Trunk** (`map.trunk` sentence above the map, `map.trunkNode {rect, status, salience, intents}`): the node shows the project name (from the renderer, not the scene).
+**Trunk** (`map.trunk` sentence above the map, `map.trunkNode {rect, status, salience, intents}`): the node shows the project name (from the renderer, not the scene) and offers `zoom_to_map`. Its status is the worst live feature status and its salience is the highest live feature salience. With no features, status is `untested` and salience is `normal`.
 
 **Branch node** (`map.branches[]`): `name` (≤ 8 CJK chars or ≤ 24 Latin chars; the compiler ellipsizes), `statusLine` (feature count plus the non-zero worst counts in failed > stale > untested order), `status`, `salience` (max of its features), `sampleCount`, intents `zoom_to_branch`.
 
 **Feature node** (`map.features[]`, formerly `leaves`), at most two lines: line 1 `name` (`shortName`, else `title`; ≤ 6 CJK or ≤ 20 Latin chars) + status token; line 2 `signal`, the single highest-priority dynamic signal or `null`: `failed_since_seen` > `active` > `changed_since_seen` (`+N commits`). Also `sampleCount`, `twigs`, and `samples`.
 
-**Sample leaf** (`features[].samples[]`): `{sampleId, place, point, status, salience, intents: [zoom_to_sample]}`. Text, reasons and the accessible name come from `rail.features[].samples` by the id pair.
+**Sample leaf** (`features[].samples[]`): `{sampleId, place, point, status, salience, intents: [zoom_to_sample]}`, in place order. Text, reasons and the accessible name come from `rail.features[].samples` by the id pair.
 
 Sample salience: `urgent` if failed; else `changed` if its status changed since last seen; else `quiet` if it passed and something on the board is `urgent`, `active` or `changed`; else `normal`.
 
@@ -117,7 +117,7 @@ Scenes carry **codes plus display text**; renderers map codes to visuals. Render
 
 ### 5.0 Language
 
-`board.language` (BCP 47, default `en`) is the language of the board's content. Agents write the trunk, branch names and summaries, feature titles, short names, summaries, behaviours and sample texts in it. The compiler's own sentences (status lines, reasons, status sentences, "Nothing needs you.", rail section titles it supplies) come from a table with `en` and `zh` entries; any `zh-*` language uses `zh`, anything else uses `en`. Renderer chrome (buttons, header labels) is out of scope for v2.
+`board.language` (BCP 47, default `en`) is the language of the board's content. Agents write the trunk, branch names and summaries, feature titles, short names, summaries, behaviours and sample texts in it. The compiler uses Chinese for its status lines, reasons, status sentences, empty-rail message and section titles when the language is `zh` or starts with `zh-`. It uses English for other languages. Renderers supply their own interface text, such as buttons and header labels.
 
 ### 5.1 Status (sample, feature, branch)
 
@@ -153,7 +153,7 @@ Only non-default layers get a visible label. Agents cannot write or remove `fact
 
 ### 5.4 Salience (attention)
 
-`urgent` (failed) > `active` (agent working, may pulse with reduced motion respected) > `changed` (since last seen) > `normal` > `quiet`. Unchanged, passing leaves are `quiet` only when at least one leaf is `urgent`, `active`, or `changed`. A branch node's salience is the highest of its leaves.
+`urgent` (failed) > `active` (agent working, may pulse with reduced motion respected) > `changed` (feature or sample status changed since last seen) > `normal` > `quiet`. The highest applicable salience wins for each feature. Unchanged, passing features and samples are `quiet` only when something on the board is `urgent`, `active`, or `changed`. A branch node's salience is the highest of its features, or `normal` for an empty branch.
 
 Lenses (renderer-side filter of salience only): `all` (default), `attention` (only urgent/active/changed are normal, rest quiet). Positions never change under a lens.
 
@@ -189,7 +189,7 @@ The gap counts tracked files (`git ls-files`) outside all feature paths, excludi
 A sample may bind a parameterised test (`test.each` / `it.each`) by its **template** name (e.g. `"parses %s"`, `"adds $a + $b"`). The binding is verified against the template found by the AST walk. A JUnit result matches the binding when its name matches the template with each placeholder (`%s %d %i %f %j %o %p %#`, `$name`, `$obj.path`) standing for any text, and the enclosing describe titles match exactly. The sample's result aggregates every matching case: any failed → failed; else any passed → passed; else skipped.
 
 ### 6.8 Row spans
-`board.rowSpans?: Record<branchId, int[]>` (includes `_unsorted`): `rowSpans[b][p]` is the number of rows allocated to place p of branch b, at least 1. Assigned by the server only; agents and clients cannot set it. Missing or invalid values derive on read as `max(1, 1 + floor(maxSamplePlace / 48))` for occupied places and 1 for gaps below the highest live place; the next board write persists it before applying its edits. After every write, each occupied place's span is raised, never lowered, to what its feature needs, and the array grows to cover the highest place. A removed branch loses its entry. Swapping two features keeps each place's span at the larger of what it had and what its new feature needs.
+`board.rowSpans?: Record<branchId, int[]>` includes `_unsorted`. The server alone assigns `rowSpans[b][p]`, the number of rows allocated to place p of branch b, at least 1. On read, missing or invalid values derive as `max(1, 1 + floor(maxSamplePlace / 48))` for occupied places and 1 for gaps before the last occupied or retained place. Invalid trailing entries without a live feature or valid span are discarded. The next board write derives spans from the pre-edit board and persists them with the edits. After every write, each occupied place's span is raised as needed and the array grows to cover the highest place. A removed branch loses its entry. Swapping two features keeps each place's span at the larger of what it had and what its new feature needs.
 
 ### 6.9 Sample place
 `sample.place?: int ≥ 0` in `board.json`, per feature, assigned by the server, never by an agent or client. Reading a board where samples lack a valid place (missing, or a duplicate within the feature) derives places: valid unique places are kept, the rest are assigned in array order after the highest place; a feature without any gets the array index. The next board write persists them, before applying its edits. A new sample takes `max(live place) + 1` (0 if none). Updating, re-layering, binding a sample, or moving its feature keeps the place; removing a sample leaves a gap and moves nothing else.
@@ -205,7 +205,7 @@ Renderers send intents; they never call REST directly from UI code. Each scene n
 | `run_tests` | — | `POST …/board/test-run` |
 | `mark_seen` | — | `POST …/board/seen` |
 | `draft_board` | profileId | `POST …/board/draft` |
-| `move_feature` | featureId, branchId, place, expectedRev | `POST …/features/:id/move` `{branchId, place, expectedRev}`; an occupied target place swaps the two leaves |
+| `move_feature` | featureId, branchId, place, expectedRev | `POST …/features/:id/move` `{branchId, place, expectedRev}`; targets are occupied places or `map.freePlaces`. An occupied target swaps the two features. |
 | `ask_agent` | anchor `{featureId, sampleId?}` | opens chat with the anchor attached |
 
 `zoom_out` goes L2 → L1 → branch (the feature's branch) → map. Gestures, shortcuts and menus are renderer-specific; every intent must be reachable by mouse and by keyboard. On a 409 the renderer shows the returned state and asks again.

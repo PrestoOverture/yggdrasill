@@ -127,6 +127,9 @@ function moveFeature(board: Board, featureId: string, position: BoardPosition): 
   const feature = board.features.find(entry => entry.id === featureId);
   if (!feature) throw new BoardError(404, "Feature not found");
   requireBoardBranch(board, position.branchId);
+  if (position.place > (board.rowSpans?.[position.branchId]?.length ?? 0)) {
+    throw new BoardError(400, "Feature move must target an allocated place or the next place");
+  }
   const occupant = board.features.find(other => other.branchId === position.branchId && other.place === position.place);
   if (occupant) Object.assign(occupant, { branchId: feature.branchId, place: feature.place });
   Object.assign(feature, position);

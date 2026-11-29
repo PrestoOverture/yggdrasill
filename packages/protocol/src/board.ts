@@ -36,11 +36,20 @@ export const featureSchema = z.object({
 });
 
 export const UNSORTED_BRANCH_ID = "_unsorted";
+export const SAMPLE_COLS = 24;
+export const SAMPLES_PER_ROW = 2 * SAMPLE_COLS;
 export const branchSchema = z.object({ id: z.string(), name: z.string(), summary: z.string().optional() });
+const storedSpanListSchema = z.array(z.int().positive().catch(0)).catch([]);
+const rowSpansSchema = z.preprocess(
+  (stored: Record<string, number[]> | undefined) => stored && typeof stored === "object" && !Array.isArray(stored)
+    ? Object.entries(stored) : undefined,
+  z.array(z.tuple([z.string(), storedSpanListSchema])).transform(entries => Object.fromEntries(entries)).optional(),
+);
 const treeFields = {
   trunk: z.string().optional(),
   language: z.string().optional(),
   branches: z.array(branchSchema).optional(),
+  rowSpans: rowSpansSchema,
 };
 
 export const DEFAULT_TEST_TIMEOUT_SEC = 900;
@@ -213,4 +222,29 @@ export function placeBoardSamples<T extends Sample>(
     if (!Number.isSafeInteger(position)) throw new RangeError("No sample places remain in the safe integer range");
     return { ...sample, place: position };
   });
+}
+
+/** Derive spans for positioned features and retain allocations left vacant by edits. */
+export function resolveBoardRowSpans(
+  { branches, features, rowSpans = {} }: Pick<Board, "branches" | "features" | "rowSpans">,
+): Record<string, number[]> {
+  const spansByBranch = new Map<string, number[]>();
+  for (const id of [...(branches ?? []).map(branch => branch.id), UNSORTED_BRANCH_ID]) {
+    const stored = Object.hasOwn(rowSpans, id) ? rowSpans[id] : undefined;
+    const spans = (stored ?? []).map(span => Number.isSafeInteger(span) && span > 0 ? span : 0);
+    // An invalid tail entry alone is not evidence that a row was allocated there.
+    while (spans.at(-1) === 0) spans.pop();
+    spansByBranch.set(id, spans);
+  }
+  for (const { branchId, place, samples } of features) {
+    if (place === undefined) continue;
+    const spans = spansByBranch.get(branchId ?? UNSORTED_BRANCH_ID) ?? spansByBranch.get(UNSORTED_BRANCH_ID)!;
+    while (spans.length <= place) spans.push(1);
+    const maxSamplePlace = samples.reduce((max, sample) => Math.max(max, sample.place ?? 0), 0);
+    spans[place] = Math.max(spans[place], 1 + Math.floor(maxSamplePlace / SAMPLES_PER_ROW));
+  }
+  // Unsorted is always last, so nothing below it can move when its rows are released.
+  const isUnsorted = ({ branchId }: Feature) => !branchId || branchId === UNSORTED_BRANCH_ID || !spansByBranch.has(branchId);
+  if (!features.some(isUnsorted)) spansByBranch.set(UNSORTED_BRANCH_ID, []);
+  return Object.fromEntries([...spansByBranch].map(([id, spans]) => [id, spans.map(span => span || 1)]));
 }

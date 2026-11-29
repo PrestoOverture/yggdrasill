@@ -175,6 +175,7 @@ export async function createBoardView(
     trunk: board.trunk ?? "",
     language: board.language ?? "en",
     branches: board.branches ?? [],
+    rowSpans: board.rowSpans,
     features,
     unlinked: changes.unlinked,
     coverageGap: coverage,
