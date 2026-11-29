@@ -235,3 +235,7 @@ Next session: the relation Graph (roundtable first, once the user has used the t
 - Changed views: all three dropped their own staleness rule for quotes; Gemini dropped three kinds and the always-on risk ring; Codex raised its cap; Claude took the impact arrow, dropped human drag and the per-feature cap.
 - Not settled, for the user: arrow direction (Codex, Claude: impact; Gemini: dependency); initial layout (Codex tree order, Claude layered, Gemini edge-length minimisation); drag in M7 (Gemini yes; Codex, Claude no) and "Re-arrange" (Claude yes; the others defer); an unverified relation on the canvas (Claude, Gemini dashed; Codex removed). Minor: incident cap 3 / 4, focus shows all (Claude, Gemini) or six (Codex), scene v4 (Claude, Gemini) or v3 + optional `graph` (Codex), and hypothesis relations without evidence (Gemini allows; 6.10 requires evidence for now, loosening later is additive).
 - 9.1 (relation data, `board-format.md` 6.10) depends on none of these and started.
+
+| Task | Worker | Result |
+|---|---|---|
+| 9.1 Relation data | Codex (T3 worktree, `2b1780d`) | Claude re-ran install/test/typecheck/build (243 tests, was 239). Six of seven mutations fail tests (every→some, tracked check, symlinked directory, size limit, duplicate pair, replace by pair); dropping `--literal-pathspecs` is not caught, but the exact index-path comparison behind it still rejects. Goldens unchanged. Merged; 9.2 waits for the user's five decisions |
