@@ -548,6 +548,13 @@ export function createApiClient(token: string) {
       return parsed;
     },
 
+    async rearrangeBoardGraph(projectId: string, expectedRev: number): Promise<BoardMutationResult> {
+      return mutateBoard(`/api/projects/${encodeURIComponent(projectId)}/board/graph/rearrange`, {
+        method: "POST",
+        body: JSON.stringify({ expectedRev }),
+      });
+    },
+
     async moveBoardFeature(
       projectId: string,
       featureId: string,

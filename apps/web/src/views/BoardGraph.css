@@ -1,0 +1,290 @@
+.board-graph-toolbar {
+  position: sticky;
+  top: 0;
+  z-index: 4;
+  display: grid;
+  grid-template-columns: minmax(160px, max-content) minmax(0, 1fr) max-content;
+  align-items: center;
+  gap: 12px;
+  min-height: 46px;
+  padding: 4px 12px;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--text-muted);
+  font-size: 12px;
+  line-height: 15px;
+}
+
+.board-graph-toolbar p {
+  margin: 0;
+}
+
+.board-graph-toolbar-actions {
+  display: flex;
+  gap: 6px;
+}
+
+.board-graph-toolbar kbd {
+  font: 11px var(--font-mono);
+  color: var(--text);
+}
+
+.board-graph-toolbar-sentence {
+  position: relative;
+  min-width: 0;
+}
+
+.board-graph-edge-sentence-fallback {
+  position: absolute;
+  inset-inline: 0;
+  top: 50%;
+  transform: translateY(-50%);
+  overflow-wrap: anywhere;
+  color: var(--text);
+}
+
+.board-graph-canvas {
+  position: relative;
+  isolation: isolate;
+}
+
+.board-graph-svg {
+  position: absolute;
+  inset: 0;
+  display: block;
+  pointer-events: none;
+}
+
+.board-graph-edge-casing,
+.board-graph-edge-line,
+.board-graph-edge-hit {
+  fill: none;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.board-graph-edge-casing {
+  stroke: var(--bg);
+  stroke-width: 5.5px;
+}
+
+.board-graph-edge-line {
+  stroke: var(--text-subtle);
+  stroke-width: 1.75px;
+}
+
+.board-graph-edge[data-salience="quiet"] .board-graph-edge-line {
+  stroke: color-mix(in srgb, var(--text-subtle) 58%, var(--bg));
+}
+
+.board-graph-edge[data-prominent="true"][data-salience="normal"] .board-graph-edge-line,
+.board-graph-edge[data-active="true"] .board-graph-edge-line {
+  stroke: var(--text);
+}
+
+.board-graph-edge[data-verified="false"] .board-graph-edge-line {
+  stroke-dasharray: 4 3;
+  stroke: color-mix(in srgb, var(--text-subtle) 76%, var(--bg));
+}
+
+.board-graph-edge[data-verified="false"][data-salience="quiet"] .board-graph-edge-line {
+  stroke: color-mix(in srgb, var(--text-subtle) 48%, var(--bg));
+}
+
+.board-graph-edge[data-verified="false"][data-active="true"] .board-graph-edge-line,
+.board-graph-edge[data-verified="false"][data-prominent="true"][data-salience="normal"] .board-graph-edge-line {
+  stroke: var(--text-muted);
+}
+
+.board-graph-arrow {
+  fill: context-stroke;
+}
+
+.board-graph-edge-hit {
+  stroke: transparent;
+  stroke-width: 10px;
+  pointer-events: stroke;
+  cursor: help;
+  outline: none;
+}
+
+.board-graph-node {
+  position: absolute;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: flex-start;
+  gap: 3px;
+  overflow: hidden;
+  padding: 2px 4px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.board-graph-node.is-selected {
+  background: var(--surface);
+}
+
+.board-graph-node[data-salience="quiet"] {
+  color: var(--text-muted);
+  border-color: var(--border);
+  background: var(--bg);
+}
+
+.board-graph-node[data-related="true"],
+.board-graph-node:hover,
+.board-graph-node:focus-visible,
+.board-graph-node.is-selected {
+  border-color: var(--text-subtle);
+  background: var(--surface);
+}
+
+.board-graph-node[data-salience="active"] .board-tree-status-mark {
+  animation: pulse 1.2s ease-in-out infinite;
+}
+
+.board-graph-node-name-line,
+.board-graph-node-signal {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  min-width: 0;
+  gap: 3px;
+}
+
+.board-graph-node-name-line .board-tree-status-mark {
+  margin: 0;
+}
+
+.board-graph-node-name,
+.board-graph-node-secondary {
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.board-graph-node-name {
+  font-size: 11.5px;
+  font-weight: 500;
+  line-height: 15px;
+}
+
+.board-graph-node-secondary {
+  color: var(--text-muted);
+  font-size: 11px;
+  line-height: 14px;
+}
+
+.board-graph-node > .board-graph-node-secondary {
+  padding-inline-start: 16px;
+}
+
+.board-graph-node-signal .board-graph-node-secondary {
+  color: var(--accent);
+}
+
+.board-graph-node-signal[data-signal="failed_since_seen"] .board-graph-node-secondary {
+  color: var(--board-failed);
+}
+
+.board-graph-edge-sentence {
+  position: absolute;
+  z-index: 3;
+  left: 0;
+  top: 0;
+  width: max-content;
+  max-width: min(440px, calc(100% - 14px));
+  padding: 5px 8px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--text);
+  font-size: 12px;
+  line-height: 16px;
+  overflow-wrap: anywhere;
+  pointer-events: none;
+}
+
+.board-graph-edge-sentence[data-placed="false"] {
+  visibility: hidden;
+}
+
+.board-graph-rail-list,
+.board-graph-rail-evidence ul {
+  padding: 0;
+  margin: 0;
+  list-style: none;
+}
+
+.board-graph-rail-item {
+  display: grid;
+  gap: 4px;
+  padding: 8px 0 8px 9px;
+  border-inline-start: 2px solid var(--border);
+}
+
+.board-graph-rail-item[data-verified="false"] {
+  border-inline-start-style: dashed;
+  border-inline-start-color: var(--text-subtle);
+}
+
+.board-graph-rail-item p,
+.board-graph-rail-item blockquote {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.board-graph-rail-link {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text);
+  font: inherit;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+}
+
+.board-graph-rail-link:hover > span:first-child {
+  text-decoration: underline;
+}
+
+.board-graph-rail-recheck,
+.board-graph-rail-evidence,
+.board-graph-rail-more {
+  color: var(--text-muted);
+  font-size: 12px;
+}
+
+.board-graph-rail-evidence summary,
+.board-graph-rail-more summary {
+  width: fit-content;
+  cursor: pointer;
+}
+
+.board-graph-rail-evidence li {
+  padding-top: 5px;
+  overflow-wrap: anywhere;
+}
+
+.board-graph-rail-more {
+  margin-top: 4px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .board-graph-node[data-salience="active"] .board-tree-status-mark {
+    animation: none;
+  }
+}

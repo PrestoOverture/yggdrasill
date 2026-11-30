@@ -1,0 +1,195 @@
+import {
+  BOARD_TREE_STATUS_MARK_BOX_PX,
+  type SampleDotVisual,
+  type StatusVisual,
+} from "../state/board-tree.js";
+import type { BoardScene } from "@ygg/protocol";
+
+export function StatusIcon({ visual }: { visual: StatusVisual }) {
+  switch (visual.symbol) {
+    case "cross":
+      return (
+        <svg className="board-status-icon" viewBox="0 0 14 14" aria-hidden="true">
+          <path d="M3.5 3.5L10.5 10.5M10.5 3.5L3.5 10.5" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
+        </svg>
+      );
+    case "hollow-tick":
+      return (
+        <svg className="board-status-icon" viewBox="0 0 16 16" aria-hidden="true">
+          <path
+            d="M2.2 8.6L3.6 7.2L6.3 9.9L12.4 3.8L13.8 5.2L6.3 12.7Z"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.4"
+            strokeLinejoin="round"
+          />
+        </svg>
+      );
+    case "clock":
+      return (
+        <svg className="board-status-icon" viewBox="0 0 14 14" aria-hidden="true">
+          <circle cx="7" cy="7" r="5" fill="none" stroke="currentColor" strokeWidth="1.5" />
+          <path d="M7 4.2V7.2L9.2 8.6" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+        </svg>
+      );
+    case "hollow-circle":
+      return (
+        <svg className="board-status-icon" viewBox="0 0 14 14" aria-hidden="true">
+          <circle cx="7" cy="7" r="4.6" fill="none" stroke="currentColor" strokeWidth="1.6" />
+        </svg>
+      );
+    case "solid-tick":
+      return (
+        <svg className="board-status-icon" viewBox="0 0 16 16" aria-hidden="true">
+          <path
+            d="M2.2 8.6L3.6 7.2L6.3 9.9L12.4 3.8L13.8 5.2L6.3 12.7Z"
+            fill="currentColor"
+          />
+        </svg>
+      );
+  }
+}
+
+export function SampleDotGlyph({ visual }: { visual: SampleDotVisual }) {
+  switch (visual.shape) {
+    case "cross":
+      return (
+        <path
+          d="M -5 -5 L 5 5 M 5 -5 L -5 5"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth={2.2}
+          strokeLinecap="round"
+        />
+      );
+    case "triangle":
+      return (
+        <polygon
+          points="0,-5 4.8,4 -4.8,4"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth={1.75}
+          strokeLinejoin="round"
+        />
+      );
+    case "small-hollow-ring":
+      return (
+        <circle
+          cx={0}
+          cy={0}
+          r={3.2}
+          fill="none"
+          stroke="currentColor"
+          strokeWidth={1.5}
+        />
+      );
+    case "hollow-ring-tick":
+      return (
+        <>
+          <circle
+            cx={0}
+            cy={0}
+            r={4.5}
+            fill="none"
+            stroke="currentColor"
+            strokeWidth={1.35}
+          />
+          <path
+            d="M -2.3 0.2 L -0.6 2.0 L 2.6 -1.8"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth={1.35}
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+        </>
+      );
+    case "solid-ring-tick":
+      return (
+        <>
+          <circle cx={0} cy={0} r={5} fill="currentColor" />
+          <path
+            d="M -2.2 0.2 L -0.5 2.0 L 2.6 -1.8"
+            fill="none"
+            stroke="var(--surface)"
+            strokeWidth={1.5}
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+        </>
+      );
+  }
+}
+
+export function TreeStatusGlyph({ visual }: { visual: SampleDotVisual }) {
+  return (
+    <svg
+      className="board-tree-status-svg"
+      width={BOARD_TREE_STATUS_MARK_BOX_PX}
+      height={BOARD_TREE_STATUS_MARK_BOX_PX}
+      viewBox="-6.5 -6.5 13 13"
+      aria-hidden="true"
+    >
+      <SampleDotGlyph visual={visual} />
+    </svg>
+  );
+}
+
+export function StatusTokenBadge({
+  token,
+  visual,
+  compact,
+  symbolOnly,
+  accessibleLabel,
+}: {
+  token: { code: string; text: string };
+  visual: StatusVisual;
+  compact?: boolean;
+  symbolOnly?: boolean;
+  accessibleLabel?: string;
+}) {
+  const label = accessibleLabel ?? token.text;
+  return (
+    <span
+      className={[
+        "board-status-pill",
+        compact ? "is-compact" : "",
+        symbolOnly ? "is-symbol-only" : "",
+      ]
+        .filter(Boolean)
+        .join(" ")}
+      data-board-status={token.code}
+      data-border-style={visual.borderStyle}
+      data-status-tone={visual.tone}
+      data-status-symbol={visual.symbol}
+      role={symbolOnly ? "img" : undefined}
+      aria-label={symbolOnly ? label : undefined}
+      title={symbolOnly ? label : undefined}
+    >
+      <StatusIcon visual={visual} />
+      {!symbolOnly && <span className="board-status-pill-text">{token.text}</span>}
+    </span>
+  );
+}
+
+export function FeatureName({ name, fullTitle, className }: {
+  name: string;
+  fullTitle?: string;
+  className: string;
+}) {
+  return <span className={className} title={fullTitle}>{name}</span>;
+}
+
+export function FeatureSignal({ signal, className, textClassName, showTitle }: {
+  signal: NonNullable<BoardScene["map"]["features"][number]["signal"]>;
+  className: string;
+  textClassName: string;
+  showTitle?: boolean;
+}) {
+  return (
+    <div className={className} data-signal={signal.code}>
+      {signal.code === "active" && <span className="board-pulse-dot" aria-hidden="true" />}
+      <span className={textClassName} title={showTitle ? signal.text : undefined}>{signal.text}</span>
+    </div>
+  );
+}
