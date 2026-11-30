@@ -228,7 +228,7 @@ test("routes are deterministic and disjoint from nodes and collinear edges on 24
 
 const overview = (scene: BoardScene) => scene.graph.edges.filter(edge => edge.overview).map(({ from, to }) => [from, to]);
 
-test("overview caps are min(24, N) total and four incident edges, ranked by freshness, branch and endpoint IDs", () => {
+test("overview caps are min(24, N) total and four incident edges, ranked by branch and endpoint IDs", () => {
   const small = ["a", "b", "c", "d"].map((id, i) => boardFeature(id, i));
   expect(overview(compileBoardScene(facts(small,
     small.flatMap(a => small.filter(b => a !== b).map(b => relation(a.id, b.id)))),
@@ -248,7 +248,9 @@ test("overview caps are min(24, N) total and four incident edges, ranked by fres
   ];
   const baseline = { ...facts(hub, ranked), branches };
   const scene = compileBoardScene(baseline);
-  expect(overview(scene)).toEqual([["g", "hub"], ["hub", "b"], ["hub", "e"], ["hub", "f"]]);
+  expect(overview(scene)).toEqual([["hub", "b"], ["hub", "c"], ["hub", "e"], ["hub", "f"]]);
+  expect(overview(compileBoardScene({ ...baseline, relations: ranked.map(item => ({ ...item, verified: !item.verified })) })))
+    .toEqual(overview(scene));
   const changed = compileBoardScene({ ...baseline, features: hub.map((feature, i) => ({
     ...feature, status: i === 1 ? "failed" : "passed_unfalsified", active: i === 2, changedSinceSeen: i === 3,
   })), sinceLastSeen: { changedFeatureIds: ["a", "f"], commits: [], sampleStatusChanges: [] } });

@@ -553,8 +553,7 @@ function compileGraph(
   const crossBranch = ({ from, to }: (typeof edges)[number]) => byId.get(from)!.branchId !== byId.get(to)!.branchId;
   const incident = new Map<string, number>();
   let remaining = Math.min(24, features.length);
-  edges.sort((a, b) => Number(b.verified) - Number(a.verified)
-    || Number(crossBranch(b)) - Number(crossBranch(a)) || compareGraphEdges(a, b));
+  edges.sort((a, b) => Number(crossBranch(b)) - Number(crossBranch(a)) || compareGraphEdges(a, b));
   // First give every related feature an edge, so that none looks isolated in the overview, then fill up.
   for (const connecting of [true, false]) {
     for (const edge of edges) {
