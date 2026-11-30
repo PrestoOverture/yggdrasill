@@ -1,13 +1,13 @@
-# Board Format v3 (BoardScene)
+# Board Format v4 (BoardScene)
 
-Status (M7 in progress: 6.10 relation data; the Graph view itself is not specified yet): v1 decided 2026-11-26 (Claude, after independent proposals from Codex and Gemini; the user decided the three open questions). v1.1 2026-11-27: no approval layer (6.6). **v2 2026-11-27: tree map (M5)** — the user chose layout "A, a tree growing to the right" so the trunk and branches are readable at a glance. **v3 2026-11-29: real tree (M6)** — one row per feature, samples drawn as leaves on the map, trunk and branches centred (roundtable Claude/Codex/Gemini; the user decided O1 = wrap, O2 = centred). This file is the contract between the scene compiler and every renderer. A renderer that needs something the scene does not say must change this file first.
+Status: v1 decided 2026-11-26 (Claude, after independent proposals from Codex and Gemini; the user decided the three open questions). v1.1 2026-11-27: no approval layer (6.6). **v2 2026-11-27: tree map (M5)** — the user chose layout "A, a tree growing to the right" so the trunk and branches are readable at a glance. **v3 2026-11-29: real tree (M6)** — one row per feature, samples drawn as leaves on the map, trunk and branches centred (roundtable Claude/Codex/Gemini; the user decided O1 = wrap, O2 = centred). **v4 2026-11-30: relation Graph (M7)** — a second view, section 11; the tree is unchanged (roundtable; the user decided layout, arrow, unverified edges, Re-arrange). This file is the contract between the scene compiler and every renderer. A renderer that needs something the scene does not say must change this file first.
 
 ## 1. Purpose and scope
 
 The board is drawn by more than one renderer over time (the web app now, a desktop app later). All of them must show **the same map, the same words, the same signals and the same actions**. Those rules live in a platform-neutral **BoardScene** that renderers only draw.
 
 - Target: **desktop only** (large screen, mouse + keyboard). No phone layout.
-- **One primary map, auxiliary views later.** The tree is the primary drawing; an auxiliary view (the relation Graph, a later milestone) answers a question the tree cannot. Every view has its own stable positions; names, status tokens and selection are shared. "Only failures" / "only what changed" are **lenses**: they change salience, never positions. (Vision principle 7.)
+- **One primary map, auxiliary views.** The tree is the primary drawing; the relation Graph (section 11) is an auxiliary view that answers a question the tree cannot. Every view has its own stable positions; names, status tokens and selection are shared. "Only failures" / "only what changed" are **lenses**: they change salience, never positions. (Vision principle 7.)
 - **A tree.** The map reads left to right: the **trunk** (one sentence: what this project is), the **branches** (3–6 areas, each a short name), the **features** (one row each, a short name), and the **leaves** (samples, one dot each). Someone who has never seen the project should get its shape from the trunk and branch names alone, without reading any leaf.
 - The data model (`board.json`, `state.json`, `BoardView`) stays the source; BoardScene is a projection of it.
 
@@ -212,6 +212,8 @@ Renderers send intents; they never call REST directly from UI code. Each scene n
 |---|---|---|
 | `zoom_to_map` / `zoom_to_branch` / `zoom_to_feature` / `zoom_to_sample` / `zoom_out` | ids | none (renderer state) |
 | `set_lens` | `all` \| `attention` | none |
+| `set_view` | `tree` \| `graph` | none (renderer state) |
+| `rearrange_graph` | expectedRev | `POST …/board/graph/rearrange` `{expectedRev}` (human only, 11.2) |
 | `run_tests` | — | `POST …/board/test-run` |
 | `mark_seen` | — | `POST …/board/seen` |
 | `draft_board` | profileId | `POST …/board/draft` |
@@ -222,7 +224,7 @@ Renderers send intents; they never call REST directly from UI code. Each scene n
 
 ## 8. Conformance
 
-- **Golden scenes** live in `packages/protocol/fixtures/board-scene/<name>/{view.json, scene.json}`: `calm` (all passing), `stale-reasons` (each stale reason once; legacy v1 input → all Unsorted), `failed` (a failure and legacy input flags), `busy` (two active features, changes since last seen, a coverage gap), `twelve` (12 features in 4 branches), `tree` (a gap from a removed feature, a feature with an unknown branch → Unsorted, `language: "zh-CN"`), and `dense` (a feature with more than 48 samples whose late sample failed, a removed tail feature that keeps its row). `compileBoardScene(view)` must equal `scene.json` exactly.
+- **Golden scenes** live in `packages/protocol/fixtures/board-scene/<name>/{view.json, scene.json}`: `calm` (all passing), `stale-reasons` (each stale reason once; legacy v1 input → all Unsorted), `failed` (a failure and legacy input flags), `busy` (two active features, changes since last seen, a coverage gap), `twelve` (12 features in 4 branches), `tree` (a gap from a removed feature, a feature with an unknown branch → Unsorted, `language: "zh-CN"`), `relations` (section 11: every routing case, a mutual pair, a hub above the incident cap, an edge outside the overview, an unverified relation, a failed feature others rely on), and `dense` (a feature with more than 48 samples whose late sample failed, a removed tail feature that keeps its row). `compileBoardScene(view)` must equal `scene.json` exactly.
 - **Renderer checks** (each renderer, against the golden scenes): feature rects, branch and trunk rects and sample points identical (in gu) at map, branch, L1 and L2 levels and under every lens; every scene sample is drawn; feature nodes render at most two lines; no layer label for `inference`; every stale sample shows a reason; every interactive control emits the intent listed in the scene.
 - Renderers may add their own visual regression tests; cross-renderer pixel diffs are not required.
 
@@ -232,4 +234,52 @@ Colours, fonts, sizes in px, radii, shadows, animation timing, CSS class names, 
 
 ## 10. Deferred
 
-Relation lines between leaves, branch reordering UI, more than two tree levels, other leaf sizes, retired tombstones, semantic change summaries beyond sample status ("before → changed → now → open"), falsification (`passed_verified`), UI previews, three-option choices ("上中下三策") for unresolved agent questions, and translated renderer chrome.
+Dragging Graph nodes, script-found relation candidates, multi-hop impact, editing relations in the UI, relations between samples, branch reordering UI, more than two tree levels, other leaf sizes, retired tombstones, semantic change summaries beyond sample status ("before → changed → now → open"), falsification (`passed_verified`), UI previews, three-option choices ("上中下三策") for unresolved agent questions, and translated renderer chrome.
+
+## 11. Relation Graph
+
+**Question:** "If this feature changes or fails, what else should I check, and why?" The Graph draws `board.relations` (6.10) and nothing else: no imports, no co-change, no branch nodes, no sample dots. Every live feature is drawn, with or without relations.
+
+### 11.1 Coordinates
+
+Unit gu, same scale rule as the tree (3.2). A lattice of 5 columns: `CELL_W = 6`, `CELL_H = 3`, node `w 4.6, h 1.5` at `x = 6 * col, y = 3 * row`. Column gutter `g` is `x` from `6g + 4.6` to `6g + 6` (g = 0..4; gutter 4 is the right margin). Row gutter `r` is `y` from `3r + 1.5` to `3r + 3`. `graph.bounds = {x: 0, y: 0, w: 30, h: 3 * rows}`, `rows = max row + 1`, at least 1. Taller than the area scrolls vertically, never horizontally.
+
+### 11.2 Positions
+
+- `board.graphPlaces?: Record<featureId, {col, row}>` (col 0..4, row 0..199), assigned by the server only. Never set by agents.
+- **Arrange** (deterministic, integer cost, no library): place N features on a `5 × ceil((N + 2) / 5)` lattice, minimising `10 * sum of Manhattan distance over relations + 3 * sum over same-branch pairs`. Starts from tree order (branch order, then place, row-major) and never ends worse than it. Unverified relations count. A mutual pair counts twice.
+- **When.** Without stored `graphPlaces`: a board with no relation is shown in tree order and nothing is stored; the first write that leaves at least one relation arranges everything from the board as it is after that write and stores it. Read and write derive the same positions for the same board.
+- With stored `graphPlaces`: every stored feature keeps its cell. A feature without a valid cell (new, or invalid/duplicate in the file: the first feature in board order keeps a duplicate) takes, in id order, the free cell of the used rows plus one further row with the lowest added cost, ties row-major. Removing a feature frees its cell and moves nothing. Adding, changing, removing or unverifying relations, branch moves, renames, status and selection move nothing. Removing the last relation keeps the stored cells. The entry of a removed feature is dropped by that write.
+- **Re-arrange**: the human intent `rearrange_graph` runs Arrange over the current board and replaces all cells. The renderer asks for confirmation first. Disabled with a reason when there is no relation. Agents have no tool for it.
+
+### 11.3 Edges
+
+- `graph.edges[]`, one per relation, drawn from `reliesOn` to `featureId`: **the arrow points at the feature to check** when its tail changes or fails. One kind, one arrowhead.
+- **Overview** edges are chosen greedily: verified first, then cross-branch first, then `(from, to)`; an edge is taken while fewer than `min(24, N)` are taken and both endpoints have fewer than 4. Status and salience never influence the choice. Other edges have `overview: false` and are drawn only while one of their endpoints is selected, hovered or keyboard-focused; then **all** direct edges of that feature are drawn.
+- **Routes** are computed over all relations, so selection never changes a route. `points[]` is a polyline of horizontal and vertical segments; renderers round the corners and draw a background-coloured casing so crossings stay readable. For A at `(c1, r1)` to B at `(c2, r2)`:
+  1. Same column, adjacent rows: one vertical segment between the facing bottom and top sides.
+  2. Same column, further apart: A's right side → column gutter `c1` → B's right side.
+  3. Adjacent columns: A's facing side → column gutter `min(c1, c2)` → B's facing side.
+  4. Further columns: A's facing side → the column gutter beside A → row gutter `r1` (`r1 - 1` if `r2 < r1`) → the column gutter beside B → B's facing side.
+- **Lanes.** In each gutter the k edges that run along it get distinct lanes, offset `((i + 0.5) / k - 0.5) * 0.7 * gutter size` from its centre.
+- **Ports.** For one column gutter and one row, the right side of the left node and the left side of the right node share one set of slots: the k distinct edges attached to either side get distinct `y = node centre + ((i + 0.5) / k - 0.5) * 0.7 * 1.5`; an edge joining the two directly has the same slot at both ends, so it is straight. Case 1 edges share `x` slots the same way over the node width.
+- Lane and slot order is a fixed geometric order of the compiler's choice with `(from, to)` as the final tie. Consequence, which tests assert: no segment enters a node rect other than at its own endpoint's side, and no two edges share a collinear overlapping segment.
+- `verified: false` edges are dashed and faint; they stay on the canvas.
+- Edge text is never drawn on the map by default. It appears on edge hover/focus, and in the rail.
+
+### 11.4 Nodes
+
+`graph.nodes[]`: `{featureId, cell: {col, row}, rect, branchName, checkNext}`. Name, status, signal, salience and intents come from `map.features` by id. At most two lines: name + status token; then the signal, else the branch name.
+
+### 11.5 Attention
+
+- `checkNext` on a node: it relies on a feature that is `failed` or `changed` since last seen, through any relation; `checkNext` on an edge: its tail is such a feature. They never change a node's own status, salience or text.
+- Lens `all`: salience as in the tree; edges are neutral. Lens `attention`: nodes and edges with `checkNext` are `normal` too; other edges are quiet.
+- Focus (a selected feature, or L2 of one of its samples): the feature and its direct neighbours keep their salience, the rest is quiet; its edges come to the front. Branch level: that branch's features stay, the rest is quiet.
+
+### 11.6 Scene and rail
+
+- `version: 4`. `scene.graph = {bounds, nodes, edges, empty: {text} | null, intents}`; `edges[] = {from, to, points, overview, verified, checkNext, text}`; `graph.intents` contains `rearrange_graph`; `map.intents` gains both `set_view` intents. With no relation, `empty.text` says so and the renderer offers the existing `draft_board` intent beside it; nodes are still drawn.
+- `rail.features[].relations = {checkNext, dependsOn}`, each `countAndItems` (up to 8 visible): `{featureId, name, status, text, verified, recheck: string | null, evidence: {path, quote, found}[], intent: zoom_to_feature}`, in tree order. `checkNext` lists the features that rely on this one, `dependsOn` those it relies on. `recheck` is the "needs recheck" sentence when unverified. Titles (`rail.titles`): `checkNext`, `dependsOn`. The section is shown at L1 in both views, after "Working now", only when not empty. Evidence is collapsed by default.
+- Levels, selection, lens, rail, breadcrumbs and `zoom_out` are shared between views; `set_view` changes none of them. The trunk sentence stays above both.
+- BoardView gains `graphPlaces` (resolved).
