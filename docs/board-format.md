@@ -256,7 +256,7 @@ Unit gu, same scale rule as the tree (3.2). A lattice of 5 columns: `CELL_W = 6`
 ### 11.3 Edges
 
 - `graph.edges[]`, one per relation, drawn from `reliesOn` to `featureId`: **the arrow points at the feature to check** when its tail changes or fails. One kind, one arrowhead.
-- **Overview** edges are chosen greedily: cross-branch first, then `(from, to)`; an edge is taken while fewer than `min(24, N)` are taken and both endpoints have fewer than 4. A first pass takes only edges with an endpoint that has none yet (so a related feature does not look isolated), a second pass takes the rest. Status, salience and verification never influence the choice, so an edge that becomes unverified stays where it is, dashed. Other edges have `overview: false` and are drawn only while one of their endpoints is selected, hovered or keyboard-focused; then **all** direct edges of that feature are drawn.
+- **Overview** edges are chosen greedily: cross-branch first, then `(from, to)`; an edge is taken while fewer than `min(24, N)` are taken and both endpoints have fewer than 4. A first pass takes only edges with an endpoint that has none yet (so a related feature does not look isolated), a second pass takes the rest. Status, salience and verification never influence the choice, so an edge that becomes unverified stays where it is, dashed. Other edges have `overview: false` and, apart from `checkNext` edges under Attention (11.5), are drawn only while one of their endpoints is selected, hovered or keyboard-focused; then **all** direct edges of that feature are drawn.
 - **Routes** are computed over all relations, so selection never changes a route. `points[]` is a polyline of horizontal and vertical segments; renderers round the corners and draw a background-coloured casing so crossings stay readable. For A at `(c1, r1)` to B at `(c2, r2)`:
   1. Same column, adjacent rows: one vertical segment between the facing bottom and top sides.
   2. Same column, further apart: A's right side → column gutter `c1` → B's right side.
@@ -275,7 +275,7 @@ Unit gu, same scale rule as the tree (3.2). A lattice of 5 columns: `CELL_W = 6`
 ### 11.5 Attention
 
 - `checkNext` on a node: it relies on a feature that is `failed` or `changed` since last seen, through any relation; `checkNext` on an edge: its tail is such a feature. They never change a node's own status, salience or text.
-- Lens `all`: salience as in the tree; edges are neutral. Lens `attention`: nodes and edges with `checkNext` are `normal` too; other edges are quiet.
+- Lens `all`: salience as in the tree; edges are neutral. Lens `attention`: nodes and edges with `checkNext` are `normal` too; other edges are quiet; `checkNext` edges outside the overview are drawn as well, so a highlighted feature always shows why.
 - Focus (a selected feature, or L2 of one of its samples): the feature and its direct neighbours keep their salience, the rest is quiet; its edges come to the front. Branch level: that branch's features stay, the rest is quiet.
 
 ### 11.6 Scene and rail

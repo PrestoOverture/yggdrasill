@@ -128,7 +128,8 @@ describe("Graph rendering", () => {
             expect(markup).toContain(`left:${left}px;top:${top}px;width:${width}px;height:${height}px`);
           }
           const selected = nav.level === "L1" || nav.level === "L2" ? nav.featureId : null;
-          const visible = layout.edges.filter(edge => edge.overview || (selected && isIncidentTo(edge, selected)));
+          const visible = layout.edges.filter(edge => edge.overview || (selected && isIncidentTo(edge, selected))
+            || (lens === "attention" && edge.checkNext));
           expect([...markup.matchAll(/class="board-graph-edge-hit"/g)]).toHaveLength(visible.length);
           for (const edge of visible) {
             const { x, y } = edge.pxPoints.at(-1)!;

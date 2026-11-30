@@ -109,7 +109,8 @@ export function buildGraphViewModel(
 
   const edges = scene.graph.edges.flatMap(edge => {
     const direct = active.has(edge.from) || active.has(edge.to);
-    if (!edge.overview && !direct) return [];
+    const toCheck = lens === "attention" && edge.checkNext;
+    if (!edge.overview && !direct && !toCheck) return [];
     const prominent = focus !== null && isIncidentTo(edge, focus);
     const lensQuiet = lens === "attention" && !edge.checkNext;
     const salience: SalienceCode = lensQuiet || (focus !== null && !prominent) ? "quiet" : "normal";
