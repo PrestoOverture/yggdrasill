@@ -1,5 +1,5 @@
 {
-  "version": 3,
+  "version": 4,
   "hud": {
     "counts": {
       "failed": 3,
@@ -685,6 +685,121 @@
         },
         "enabled": true,
         "disabledReason": null
+      },
+      {
+        "code": "set_view",
+        "params": {
+          "view": "tree"
+        },
+        "enabled": true,
+        "disabledReason": null
+      },
+      {
+        "code": "set_view",
+        "params": {
+          "view": "graph"
+        },
+        "enabled": true,
+        "disabledReason": null
+      }
+    ]
+  },
+  "graph": {
+    "bounds": {
+      "x": 0,
+      "y": 0,
+      "w": 30,
+      "h": 3
+    },
+    "nodes": [
+      {
+        "featureId": "move",
+        "cell": {
+          "col": 0,
+          "row": 0
+        },
+        "rect": {
+          "x": 0,
+          "y": 0,
+          "w": 4.6,
+          "h": 1.5
+        },
+        "branchName": "Board editing",
+        "checkNext": false
+      },
+      {
+        "featureId": "save",
+        "cell": {
+          "col": 1,
+          "row": 0
+        },
+        "rect": {
+          "x": 6,
+          "y": 0,
+          "w": 4.6,
+          "h": 1.5
+        },
+        "branchName": "Board editing",
+        "checkNext": false
+      },
+      {
+        "featureId": "draft",
+        "cell": {
+          "col": 2,
+          "row": 0
+        },
+        "rect": {
+          "x": 12,
+          "y": 0,
+          "w": 4.6,
+          "h": 1.5
+        },
+        "branchName": "Board editing",
+        "checkNext": false
+      },
+      {
+        "featureId": "existing",
+        "cell": {
+          "col": 3,
+          "row": 0
+        },
+        "rect": {
+          "x": 18,
+          "y": 0,
+          "w": 4.6,
+          "h": 1.5
+        },
+        "branchName": "Board editing",
+        "checkNext": false
+      },
+      {
+        "featureId": "known-failure",
+        "cell": {
+          "col": 4,
+          "row": 0
+        },
+        "rect": {
+          "x": 24,
+          "y": 0,
+          "w": 4.6,
+          "h": 1.5
+        },
+        "branchName": "Board editing",
+        "checkNext": false
+      }
+    ],
+    "edges": [],
+    "empty": {
+      "text": "There are no relations on this board yet."
+    },
+    "intents": [
+      {
+        "code": "rearrange_graph",
+        "params": {
+          "expectedRev": 12
+        },
+        "enabled": false,
+        "disabledReason": "There are no relations on this board yet."
       }
     ]
   },
@@ -925,6 +1040,8 @@
       "attention": "Needs your attention",
       "sinceLastSeen": "Since you last looked",
       "workingNow": "Working now",
+      "checkNext": "Check next",
+      "dependsOn": "Depends on",
       "behaviours": "Expected behaviours",
       "samples": "Samples",
       "paths": "Paths"
@@ -1102,6 +1219,18 @@
           "items": [
             "src/board/"
           ]
+        },
+        "relations": {
+          "checkNext": {
+            "count": 0,
+            "visibleCount": 0,
+            "items": []
+          },
+          "dependsOn": {
+            "count": 0,
+            "visibleCount": 0,
+            "items": []
+          }
         }
       },
       {
@@ -1263,6 +1392,18 @@
           "items": [
             "./src/board/save.ts"
           ]
+        },
+        "relations": {
+          "checkNext": {
+            "count": 0,
+            "visibleCount": 0,
+            "items": []
+          },
+          "dependsOn": {
+            "count": 0,
+            "visibleCount": 0,
+            "items": []
+          }
         }
       },
       {
@@ -1378,6 +1519,18 @@
           "count": 0,
           "visibleCount": 0,
           "items": []
+        },
+        "relations": {
+          "checkNext": {
+            "count": 0,
+            "visibleCount": 0,
+            "items": []
+          },
+          "dependsOn": {
+            "count": 0,
+            "visibleCount": 0,
+            "items": []
+          }
         }
       },
       {
@@ -1476,6 +1629,18 @@
           "count": 0,
           "visibleCount": 0,
           "items": []
+        },
+        "relations": {
+          "checkNext": {
+            "count": 0,
+            "visibleCount": 0,
+            "items": []
+          },
+          "dependsOn": {
+            "count": 0,
+            "visibleCount": 0,
+            "items": []
+          }
         }
       },
       {
@@ -1574,6 +1739,18 @@
           "count": 0,
           "visibleCount": 0,
           "items": []
+        },
+        "relations": {
+          "checkNext": {
+            "count": 0,
+            "visibleCount": 0,
+            "items": []
+          },
+          "dependsOn": {
+            "count": 0,
+            "visibleCount": 0,
+            "items": []
+          }
         }
       }
     ]

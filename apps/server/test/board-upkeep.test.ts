@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import {
-  boardSceneSchema, boardTestRunResponseSchema, boardViewSchema, serverMessageSchema, sessionInfoSchema,
+  arrangeGraphPlaces, boardSceneSchema, boardTestRunResponseSchema, boardViewSchema, serverMessageSchema, sessionInfoSchema,
   type Board, type ServerMessage,
 } from "@ygg/protocol";
 import { gitLine } from "../src/board/git.js";
@@ -64,14 +64,15 @@ async function harness() {
   const { project } = store.addProject(root);
   const { server, token } = startServer({ store, dataDir: dir, port: 0 });
 
-  function api(method: string, path: string, body?: object) {
+  function api(method: string, path: string, body?: object, headers?: Record<string, string>) {
     return fetch(new URL(`/api${path}`, server.url), {
       method,
-      headers: { Authorization: `Bearer ${token}`, Origin: server.url.origin, "Content-Type": "application/json" },
+      headers: { Authorization: `Bearer ${token}`, Origin: server.url.origin, "Content-Type": "application/json", ...headers },
       body: body === undefined ? undefined : JSON.stringify(body),
     });
   }
-  const boardAPI = (method: string, suffix = "", body?: object) => api(method, `/projects/${project.id}/board${suffix}`, body);
+  const boardAPI = (method: string, suffix = "", body?: object, headers?: Record<string, string>) =>
+    api(method, `/projects/${project.id}/board${suffix}`, body, headers);
   return {
     api, boardAPI, commit, configFile, head, project, promptFile, root, store,
     async view() {
@@ -111,9 +112,10 @@ test("HTTP move swaps occupied places, keeps the larger spans, and rejects stale
     const first = { id: "first-sample", text: "First", layer: "intent", place: 96 } as const;
     const second = { id: "second-sample", text: "Second", layer: "intent" } as const;
     const short = { ...first, place: 4 };
-    const tree = {
+    const tree: Board = {
       ...board, branches: [{ id: "first", name: "First" }, { id: "second", name: "Second" }],
       rowSpans: { second: [1, 2] },
+      graphPlaces: { a: { col: 3, row: 2 }, b: { col: 0, row: 0 } },
       features: board.features.map(({ slot, ...feature }, i) => ({
         ...feature, branchId: i ? "second" : "first", place: i, samples: i ? [short] : [first, second],
       })),
@@ -123,7 +125,7 @@ test("HTTP move swaps occupied places, keeps the larger spans, and rejects stale
     const moveFeature = (expectedRev: number) =>
       h.boardAPI("POST", "/features/a/move", {
         expectedRev, branchId: "second", place: 1, samples: [{ ...first, place: 99 }],
-        rowSpans: { first: [99], second: [99, 99] },
+        rowSpans: { first: [99], second: [99, 99] }, graphPlaces: { a: { col: 0, row: 99 } },
       });
     const stale = await moveFeature(6);
     expect(stale.status).toBe(409);
@@ -141,12 +143,64 @@ test("HTTP move swaps occupied places, keeps the larger spans, and rejects stale
     const stored: Board = await Bun.file(boardFile).json();
     expect(stored.features.map(feature => feature.samples)).toEqual(expectedSamples);
     expect(stored.rowSpans).toEqual({ first: [3], second: [1, 3], _unsorted: [] });
+    expect(stored.graphPlaces).toEqual(tree.graphPlaces);
     const movedView = boardViewSchema.parse(await move.json());
     expect(movedView).toMatchObject({ boardRev: 8, features: [
       { id: "a", branchId: "second", place: 1, samples: expectedSamples[0] },
       { id: "b", branchId: "first", place: 0, samples: expectedSamples[1] },
     ] });
     expect(await h.view()).toEqual(movedView);
+  } finally {
+    await h.close();
+  }
+});
+
+test("HTTP rearrange follows move authorization, returns conflicts and atomically replaces all Graph cells", async () => {
+  const h = await harness();
+  try {
+    const file = Bun.file(join(h.root, ".yggdrasill/board.json"));
+    const rearrange = (expectedRev: number) => h.boardAPI("POST", "/graph/rearrange", { expectedRev });
+    const before = await file.text();
+    expect((await rearrange(7)).status).toBe(400);
+    expect(await file.text()).toBe(before);
+
+    const withRelation: Board = {
+      ...board, graphPlaces: { a: { col: 3, row: 12 }, b: { col: 1, row: 6 } },
+      relations: [{ reliesOn: "a", featureId: "b", text: "B uses A.", evidence: [{ path: "src/a/track.ts", quote: "export {};" }] }],
+    };
+    await Bun.write(file, JSON.stringify(withRelation));
+    for (const [headers, status] of [
+      [{ Authorization: "" }, 401], [{ Origin: "https://other.example" }, 403],
+    ] as const) {
+      expect((await h.boardAPI("POST", "/features/a/move", { expectedRev: 7, branchId: "_unsorted", place: 1 }, headers)).status).toBe(status);
+      expect((await h.boardAPI("POST", "/graph/rearrange", { expectedRev: 7 }, headers)).status).toBe(status);
+    }
+    expect((await h.boardAPI("POST", "/graph/rearrange", { expectedRev: 7, graphPlaces: {} })).status).toBe(400);
+    expect(await file.json()).toEqual(withRelation);
+    const scene = boardSceneSchema.parse(await (await h.boardAPI("GET", "/scene")).json());
+    expect(scene.graph.nodes.map(({ cell }) => cell)).toEqual(Object.values(withRelation.graphPlaces!));
+    expect(scene.graph.edges).toMatchObject([{ from: "a", to: "b", verified: true }]);
+    expect(scene.graph.intents).toEqual([
+      { code: "rearrange_graph", enabled: true, disabledReason: null, params: { expectedRev: 7 } },
+    ]);
+
+    const { socket, messages } = h.subscribe();
+    try {
+      await until(() => messages.some(message => message.type === "snapshot"));
+      const attempts = await Promise.all([rearrange(7), rearrange(7)]);
+      expect(attempts.map(({ status }) => status).sort()).toEqual([200, 409]);
+      const arranged = await h.view();
+      for (const attempt of attempts) expect(boardViewSchema.parse(await attempt.json())).toEqual(arranged);
+      expect(arranged.boardRev).toBe(8);
+      expect(arranged.graphPlaces).toEqual(arrangeGraphPlaces(withRelation));
+      expect(arranged.graphPlaces).not.toEqual(withRelation.graphPlaces);
+      expect(await file.json()).toMatchObject({ rev: 8, graphPlaces: arranged.graphPlaces });
+      const boardMessages = () => messages.filter(message => message.type === "board");
+      await until(() => boardMessages().length > 0);
+      expect(boardMessages()).toEqual([{ type: "board", projectId: h.project.id, rev: 8 }]);
+    } finally {
+      socket.close();
+    }
   } finally {
     await h.close();
   }

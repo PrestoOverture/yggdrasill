@@ -1,0 +1,347 @@
+{
+  "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "boardRev": 9,
+  "trunk": "The workspace records changes and protects access to files.",
+  "language": "en",
+  "branches": [
+    {
+      "id": "policy",
+      "name": "Policy"
+    },
+    {
+      "id": "work",
+      "name": "Workflows"
+    },
+    {
+      "id": "files",
+      "name": "Files"
+    }
+  ],
+  "features": [
+    {
+      "id": "policy",
+      "title": "Access policy",
+      "branchId": "policy",
+      "place": 0,
+      "paths": [],
+      "behaviours": [],
+      "samples": [
+        {
+          "id": "scope",
+          "text": "Rejects requests outside the workspace",
+          "layer": "intent",
+          "place": 0,
+          "status": "failed",
+          "reasons": []
+        }
+      ],
+      "status": "failed",
+      "changedSinceSeen": false,
+      "active": false
+    },
+    {
+      "id": "core",
+      "title": "Session core",
+      "branchId": "policy",
+      "place": 1,
+      "paths": [],
+      "behaviours": [],
+      "samples": [],
+      "status": "untested",
+      "changedSinceSeen": false,
+      "active": false
+    },
+    {
+      "id": "history",
+      "title": "Event history",
+      "branchId": "policy",
+      "place": 2,
+      "paths": [],
+      "behaviours": [],
+      "samples": [],
+      "status": "untested",
+      "changedSinceSeen": false,
+      "active": false
+    },
+    {
+      "id": "review",
+      "title": "Review queue",
+      "branchId": "work",
+      "place": 0,
+      "paths": [],
+      "behaviours": [],
+      "samples": [],
+      "status": "untested",
+      "changedSinceSeen": false,
+      "active": false
+    },
+    {
+      "id": "publish",
+      "title": "Publish changes",
+      "branchId": "work",
+      "place": 1,
+      "paths": [],
+      "behaviours": [],
+      "samples": [],
+      "status": "untested",
+      "changedSinceSeen": false,
+      "active": false
+    },
+    {
+      "id": "formats",
+      "title": "File formats",
+      "branchId": "files",
+      "place": 0,
+      "paths": [],
+      "behaviours": [],
+      "samples": [],
+      "status": "untested",
+      "changedSinceSeen": false,
+      "active": false
+    },
+    {
+      "id": "archive",
+      "title": "Archive files",
+      "branchId": "files",
+      "place": 1,
+      "paths": [],
+      "behaviours": [],
+      "samples": [],
+      "status": "untested",
+      "changedSinceSeen": false,
+      "active": false
+    },
+    {
+      "id": "read",
+      "title": "Read files",
+      "branchId": "files",
+      "place": 2,
+      "paths": [],
+      "behaviours": [],
+      "samples": [],
+      "status": "untested",
+      "changedSinceSeen": false,
+      "active": false
+    },
+    {
+      "id": "search",
+      "title": "Search files",
+      "branchId": "files",
+      "place": 3,
+      "paths": [],
+      "behaviours": [],
+      "samples": [],
+      "status": "untested",
+      "changedSinceSeen": false,
+      "active": false
+    },
+    {
+      "id": "export",
+      "title": "Export files",
+      "branchId": "files",
+      "place": 4,
+      "paths": [],
+      "behaviours": [],
+      "samples": [],
+      "status": "untested",
+      "changedSinceSeen": false,
+      "active": false
+    }
+  ],
+  "graphPlaces": {
+    "policy": {
+      "col": 2,
+      "row": 1
+    },
+    "core": {
+      "col": 2,
+      "row": 0
+    },
+    "history": {
+      "col": 4,
+      "row": 0
+    },
+    "review": {
+      "col": 1,
+      "row": 2
+    },
+    "publish": {
+      "col": 2,
+      "row": 4
+    },
+    "formats": {
+      "col": 3,
+      "row": 1
+    },
+    "archive": {
+      "col": 4,
+      "row": 3
+    },
+    "read": {
+      "col": 0,
+      "row": 0
+    },
+    "search": {
+      "col": 0,
+      "row": 1
+    },
+    "export": {
+      "col": 4,
+      "row": 1
+    }
+  },
+  "relations": [
+    {
+      "reliesOn": "policy",
+      "featureId": "core",
+      "text": "The session core checks permissions before opening a workspace.",
+      "verified": true,
+      "evidence": [
+        {
+          "path": "src/access.ts",
+          "quote": "assertWorkspaceAccess(request);",
+          "found": true
+        }
+      ]
+    },
+    {
+      "reliesOn": "policy",
+      "featureId": "history",
+      "text": "Event history filters entries according to access policy.",
+      "verified": true,
+      "evidence": [
+        {
+          "path": "src/access.ts",
+          "quote": "assertWorkspaceAccess(request);",
+          "found": true
+        }
+      ]
+    },
+    {
+      "reliesOn": "policy",
+      "featureId": "review",
+      "text": "The review queue shows items the reviewer can access.",
+      "verified": true,
+      "evidence": [
+        {
+          "path": "src/access.ts",
+          "quote": "assertWorkspaceAccess(request);",
+          "found": true
+        }
+      ]
+    },
+    {
+      "reliesOn": "policy",
+      "featureId": "publish",
+      "text": "Publishing checks permission before sending changes.",
+      "verified": true,
+      "evidence": [
+        {
+          "path": "src/access.ts",
+          "quote": "assertWorkspaceAccess(request);",
+          "found": true
+        }
+      ]
+    },
+    {
+      "reliesOn": "policy",
+      "featureId": "formats",
+      "text": "Format registration checks whether a policy permits plugins.",
+      "verified": true,
+      "evidence": [
+        {
+          "path": "src/access.ts",
+          "quote": "assertWorkspaceAccess(request);",
+          "found": true
+        }
+      ]
+    },
+    {
+      "reliesOn": "policy",
+      "featureId": "archive",
+      "text": "Archiving checks write permission on the destination folder.",
+      "verified": true,
+      "evidence": [
+        {
+          "path": "src/access.ts",
+          "quote": "assertWorkspaceAccess(request);",
+          "found": true
+        }
+      ]
+    },
+    {
+      "reliesOn": "policy",
+      "featureId": "read",
+      "text": "File reads check the permitted workspace roots.",
+      "verified": false,
+      "evidence": [
+        {
+          "path": "src/access.ts",
+          "quote": "assertWorkspaceAccess(request);",
+          "found": false
+        }
+      ]
+    },
+    {
+      "reliesOn": "policy",
+      "featureId": "search",
+      "text": "Search omits restricted files from the results.",
+      "verified": true,
+      "evidence": [
+        {
+          "path": "src/access.ts",
+          "quote": "assertWorkspaceAccess(request);",
+          "found": true
+        }
+      ]
+    },
+    {
+      "reliesOn": "policy",
+      "featureId": "export",
+      "text": "Export checks permission on every selected file.",
+      "verified": true,
+      "evidence": [
+        {
+          "path": "src/access.ts",
+          "quote": "assertWorkspaceAccess(request);",
+          "found": true
+        }
+      ]
+    },
+    {
+      "reliesOn": "core",
+      "featureId": "policy",
+      "text": "The access policy reads the session identity.",
+      "verified": true,
+      "evidence": [
+        {
+          "path": "src/access.ts",
+          "quote": "assertWorkspaceAccess(request);",
+          "found": true
+        }
+      ]
+    },
+    {
+      "reliesOn": "archive",
+      "featureId": "export",
+      "text": "Export reads stored files from the archive.",
+      "verified": true,
+      "evidence": [
+        {
+          "path": "src/access.ts",
+          "quote": "assertWorkspaceAccess(request);",
+          "found": true
+        }
+      ]
+    }
+  ],
+  "unlinked": {
+    "files": [],
+    "commits": []
+  },
+  "coverageGap": {
+    "count": 0,
+    "paths": []
+  },
+  "sinceLastSeen": null
+}

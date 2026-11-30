@@ -1861,14 +1861,16 @@ pre {
 
 .board-tree-trunk:focus-visible,
 .board-tree-branch:focus-visible,
-.board-tree-feature-btn:focus-visible {
+.board-tree-feature-btn:focus-visible,
+.board-graph-node:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 1px;
 }
 
 .board-tree-trunk.is-selected,
 .board-tree-branch.is-selected,
-.board-tree-feature.is-selected {
+.board-tree-feature.is-selected,
+.board-graph-node.is-selected {
   outline: 1.5px solid var(--accent);
   outline-offset: -1px;
   background: transparent;

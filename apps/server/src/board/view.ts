@@ -1,6 +1,7 @@
 import { posix } from "node:path";
-import type {
-  Board, BoardState, BoardView, FeatureView, RunningBoardRun, Sample, SampleStatus, SampleView, TestResult,
+import {
+  resolveGraphPlaces, type Board, type BoardState, type BoardView, type FeatureView, type RunningBoardRun,
+  type Sample, type SampleStatus, type SampleView, type TestResult,
 } from "@ygg/protocol";
 import { bodyHash } from "./body-hash.js";
 import { readTestSource, reportFile } from "./files.js";
@@ -180,6 +181,7 @@ export async function createBoardView(
     rowSpans: board.rowSpans,
     features,
     relations,
+    graphPlaces: resolveGraphPlaces(board),
     unlinked: changes.unlinked,
     coverageGap: coverage,
     sinceLastSeen: changes.sinceLastSeen ? {

@@ -21,7 +21,6 @@ import type {
 import type { ApiClient } from "../api/client.js";
 import {
   BOARD_REFETCH_DEBOUNCE_MS,
-  BOARD_TREE_STATUS_MARK_BOX_PX,
   BOARD_TWIG_STROKE_WIDTH_PX,
   buildBoardHeaderViewModel,
   buildBranchNodeViewModels,
@@ -71,8 +70,6 @@ import {
   type PositionedBranch,
   type PositionedFeature,
   type PositionedTrunkNode,
-  type SampleDotVisual,
-  type StatusVisual,
   type TreeArrowKey,
   type TreeNodeId,
   type TrunkNodeViewModel,
@@ -80,12 +77,18 @@ import {
 import type { AgentCatalogEntry } from "../state/catalog.js";
 import type { SessionViewModel } from "../state/viewModels.js";
 import type { BoardSignal } from "../state/workspace.js";
+import type { BoardViewMode } from "../state/preferences.js";
+import { BoardGraph } from "./BoardGraph.js";
+import { BoardRelationRail } from "./BoardRelationRail.js";
+import { FeatureName, FeatureSignal, SampleDotGlyph, StatusIcon, StatusTokenBadge, TreeStatusGlyph } from "./BoardNodeContent.js";
 import { DraftBoardDialog } from "./DraftBoardDialog.js";
 import { MoveFeatureDialog } from "./MoveFeatureDialog.js";
 
 type BoardViewProps = {
   api: ApiClient;
   project: Project | null;
+  view: BoardViewMode;
+  onSetView: (view: BoardViewMode) => void;
   lastSeq: number;
   profiles: readonly (Profile | PublicProfile)[];
   agents: readonly AgentCatalogEntry[];
@@ -138,173 +141,6 @@ function countCompletedToolCalls(session: SessionViewModel | null): number {
     }
   }
   return count;
-}
-
-function StatusIcon({ visual }: { visual: StatusVisual }) {
-  switch (visual.symbol) {
-    case "cross":
-      return (
-        <svg className="board-status-icon" viewBox="0 0 14 14" aria-hidden="true">
-          <path d="M3.5 3.5L10.5 10.5M10.5 3.5L3.5 10.5" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
-        </svg>
-      );
-    case "hollow-tick":
-      return (
-        <svg className="board-status-icon" viewBox="0 0 16 16" aria-hidden="true">
-          <path
-            d="M2.2 8.6L3.6 7.2L6.3 9.9L12.4 3.8L13.8 5.2L6.3 12.7Z"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="1.4"
-            strokeLinejoin="round"
-          />
-        </svg>
-      );
-    case "clock":
-      return (
-        <svg className="board-status-icon" viewBox="0 0 14 14" aria-hidden="true">
-          <circle cx="7" cy="7" r="5" fill="none" stroke="currentColor" strokeWidth="1.5" />
-          <path d="M7 4.2V7.2L9.2 8.6" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
-        </svg>
-      );
-    case "hollow-circle":
-      return (
-        <svg className="board-status-icon" viewBox="0 0 14 14" aria-hidden="true">
-          <circle cx="7" cy="7" r="4.6" fill="none" stroke="currentColor" strokeWidth="1.6" />
-        </svg>
-      );
-    case "solid-tick":
-      return (
-        <svg className="board-status-icon" viewBox="0 0 16 16" aria-hidden="true">
-          <path
-            d="M2.2 8.6L3.6 7.2L6.3 9.9L12.4 3.8L13.8 5.2L6.3 12.7Z"
-            fill="currentColor"
-          />
-        </svg>
-      );
-  }
-}
-
-function SampleDotGlyph({ visual }: { visual: SampleDotVisual }) {
-  switch (visual.shape) {
-    case "cross":
-      return (
-        <path
-          d="M -5 -5 L 5 5 M 5 -5 L -5 5"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth={2.2}
-          strokeLinecap="round"
-        />
-      );
-    case "triangle":
-      return (
-        <polygon
-          points="0,-5 4.8,4 -4.8,4"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth={1.75}
-          strokeLinejoin="round"
-        />
-      );
-    case "small-hollow-ring":
-      return (
-        <circle
-          cx={0}
-          cy={0}
-          r={3.2}
-          fill="none"
-          stroke="currentColor"
-          strokeWidth={1.5}
-        />
-      );
-    case "hollow-ring-tick":
-      return (
-        <>
-          <circle
-            cx={0}
-            cy={0}
-            r={4.5}
-            fill="none"
-            stroke="currentColor"
-            strokeWidth={1.35}
-          />
-          <path
-            d="M -2.3 0.2 L -0.6 2.0 L 2.6 -1.8"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth={1.35}
-            strokeLinecap="round"
-            strokeLinejoin="round"
-          />
-        </>
-      );
-    case "solid-ring-tick":
-      return (
-        <>
-          <circle cx={0} cy={0} r={5} fill="currentColor" />
-          <path
-            d="M -2.2 0.2 L -0.5 2.0 L 2.6 -1.8"
-            fill="none"
-            stroke="var(--surface)"
-            strokeWidth={1.5}
-            strokeLinecap="round"
-            strokeLinejoin="round"
-          />
-        </>
-      );
-  }
-}
-
-function TreeStatusGlyph({ visual }: { visual: SampleDotVisual }) {
-  return (
-    <svg
-      className="board-tree-status-svg"
-      width={BOARD_TREE_STATUS_MARK_BOX_PX}
-      height={BOARD_TREE_STATUS_MARK_BOX_PX}
-      viewBox="-6.5 -6.5 13 13"
-      aria-hidden="true"
-    >
-      <SampleDotGlyph visual={visual} />
-    </svg>
-  );
-}
-
-function StatusTokenBadge({
-  token,
-  visual,
-  compact,
-  symbolOnly,
-  accessibleLabel,
-}: {
-  token: { code: string; text: string };
-  visual: StatusVisual;
-  compact?: boolean;
-  symbolOnly?: boolean;
-  accessibleLabel?: string;
-}) {
-  const label = accessibleLabel ?? token.text;
-  return (
-    <span
-      className={[
-        "board-status-pill",
-        compact ? "is-compact" : "",
-        symbolOnly ? "is-symbol-only" : "",
-      ]
-        .filter(Boolean)
-        .join(" ")}
-      data-board-status={token.code}
-      data-border-style={visual.borderStyle}
-      data-status-tone={visual.tone}
-      data-status-symbol={visual.symbol}
-      role={symbolOnly ? "img" : undefined}
-      aria-label={symbolOnly ? label : undefined}
-      title={symbolOnly ? label : undefined}
-    >
-      <StatusIcon visual={visual} />
-      {!symbolOnly && <span className="board-status-pill-text">{token.text}</span>}
-    </span>
-  );
 }
 
 function LayerTag({ layer }: { layer: LayerVisual }) {
@@ -650,9 +486,7 @@ function FeatureNode({
             >
               <TreeStatusGlyph visual={line1.status.dotVisual} />
             </span>
-            <span className="board-tree-feature-name" title={feature.fullTitle}>
-              {line1.title}
-            </span>
+            <FeatureName className="board-tree-feature-name" fullTitle={feature.fullTitle} name={line1.title} />
             {feature.hasOutgoingTwig && (
               <span
                 className={`board-tree-leader ${leaderHighlighted ? "is-path-highlighted" : ""}`}
@@ -664,14 +498,12 @@ function FeatureNode({
         )}
 
         {line2 && (
-          <div className="board-tree-feature-signal" data-signal={line2.signal.code}>
-            {line2.signal.code === "active" && (
-              <span className="board-pulse-dot" aria-hidden="true" />
-            )}
-            <span className="board-tree-feature-signal-text" title={line2.signal.text}>
-              {line2.signal.text}
-            </span>
-          </div>
+          <FeatureSignal
+            className="board-tree-feature-signal"
+            textClassName="board-tree-feature-signal-text"
+            signal={line2.signal}
+            showTitle
+          />
         )}
       </button>
 
@@ -1003,6 +835,8 @@ function L1FeatureRail({
           </section>
         )}
 
+        <BoardRelationRail rail={rail} onDispatchIntent={onDispatchIntent} />
+
         <section className="board-section" aria-label={rail.titles.behaviours}>
           <h3 className="board-section-title">
             {rail.titles.behaviours} ({rail.behaviours.count})
@@ -1321,6 +1155,8 @@ function L2SampleRail({
 export function BoardView({
   api,
   project,
+  view,
+  onSetView,
   lastSeq,
   profiles,
   agents,
@@ -1658,7 +1494,8 @@ export function BoardView({
       const isMutation =
         intent.code === "run_tests" ||
         intent.code === "mark_seen" ||
-        intent.code === "move_feature";
+        intent.code === "move_feature" ||
+        intent.code === "rearrange_graph";
 
       if (isMutation && intent.enabled && actionBusy) return;
       if (isMutation && intent.enabled) {
@@ -1676,6 +1513,15 @@ export function BoardView({
         navigate: navigateTo,
         zoomOut: () => dispatchNav({ type: "escape", scene }),
         setLens: nextLens => setLens(nextLens),
+        setView: onSetView,
+        confirmGraphRearrange: retry => {
+          if (projectIdRef.current !== projectId) return false;
+          const confirmed = window.confirm(retry
+            ? "The board changed. Re-arrange the latest Graph?"
+            : "Re-arrange all features in the Graph?");
+          if (confirmed && retry) setConflictNotice(null);
+          return confirmed;
+        },
         openDraftDialog: () => {
           setDraftDialogOpen(true);
           onRefreshCatalog();
@@ -1691,6 +1537,7 @@ export function BoardView({
         },
         onAskAgent,
         onSceneUpdate: updatedScene => {
+          if (projectIdRef.current !== projectId) return;
           setSceneState(prev => ({
             kind: "ready",
             scene: updatedScene,
@@ -1699,8 +1546,12 @@ export function BoardView({
           dispatchNav({ type: "reconcile", scene: updatedScene });
         },
         refetchScene: () => fetchScene(projectId, false),
-        onConflict: message => setConflictNotice(message),
-        onError: message => setActionError(message),
+        onConflict: message => {
+          if (projectIdRef.current === projectId) setConflictNotice(message);
+        },
+        onError: message => {
+          if (projectIdRef.current === projectId) setActionError(message);
+        },
       };
 
       try {
@@ -1719,6 +1570,7 @@ export function BoardView({
       lastSeq,
       onAskAgent,
       onRefreshCatalog,
+      onSetView,
       projectId,
       scene,
     ],
@@ -2014,6 +1866,21 @@ export function BoardView({
           </nav>
 
           <div className="board-header-controls">
+            <div className="board-lens-toggle" role="group" aria-label="Board view">
+              {scene.map.intents.filter(intent => intent.code === "set_view").map(intent => (
+                <button
+                  key={intent.params.view}
+                  type="button"
+                  className={`board-lens-btn ${intent.params.view === view ? "is-active" : ""}`}
+                  aria-pressed={intent.params.view === view}
+                  disabled={!intent.enabled}
+                  title={intent.disabledReason ?? undefined}
+                  onClick={() => void dispatchIntent(intent)}
+                >
+                  {intent.params.view === "tree" ? "Tree" : "Graph"}
+                </button>
+              ))}
+            </div>
             <div className="board-lens-toggle" role="group" aria-label="Map lens">
               {hudVm.lensControls.map(control => (
                 <button
@@ -2129,7 +1996,24 @@ export function BoardView({
 
       <div ref={bodyRef} className="board-body" data-zoom-level={nav.level} data-lens={lens}>
         <div ref={mapPaneRef} className="board-map-pane" aria-label="Feature map">
-          {isMapEmpty ? (
+          {(view === "graph" || !isMapEmpty) && trunkSentence && (
+            <div className="board-trunk-line" title={trunkSentence}>
+              {trunkSentence}
+            </div>
+          )}
+          {view === "graph" ? (
+            <BoardGraph
+              key={projectId}
+              scene={scene}
+              nav={nav}
+              lens={lens}
+              viewport={viewport}
+              paneRef={mapPaneRef}
+              projectName={project.name}
+              mutationBusy={actionBusy}
+              onDispatchIntent={dispatchIntent}
+            />
+          ) : isMapEmpty ? (
             <div className="board-empty-map">
               <div className="board-empty-card">
                 <h2>No features on this board yet</h2>
@@ -2163,12 +2047,6 @@ export function BoardView({
             </div>
           ) : (
             <>
-              {trunkSentence && (
-                <div className="board-trunk-line" title={trunkSentence}>
-                  {trunkSentence}
-                </div>
-              )}
-
               {layout && (
                 <div
                   className={`board-map-canvas ${draggingFeatureId ? "is-dragging-feature" : ""}`}

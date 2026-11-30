@@ -24,6 +24,8 @@ import {
   type StatusVisual,
 } from "./board-tree.js";
 
+import type { BoardViewMode } from "./preferences.js";
+
 export * from "./board-tree.js";
 
 export type BoardLevel = "L0" | "branch" | "L1" | "L2";
@@ -439,6 +441,7 @@ export type L1RailViewModel = {
     sampleStatusChanges: readonly L1SampleStatusChangeViewModel[];
   } | null;
   workingNow: readonly { sessionId: string; title: string }[];
+  relations: BoardScene["rail"]["features"][number]["relations"];
   behaviours: {
     count: number;
     visibleCount: number;
@@ -680,10 +683,34 @@ export function resolveBoardLayoutInput(
   return { containerWidthPx, mapClientWidthPx };
 }
 
+export function projectBoardGeometry(bounds: BoardGuRect, clientWidth: number) {
+  const innerWidth = Math.max(1, clientWidth - BOARD_MAP_PADDING_X_PX * 2);
+  const boundsW = Math.max(1, bounds.w);
+  const pxPerGu = Math.min(BOARD_MAX_PX_PER_GU, Math.max(1, innerWidth / boundsW));
+  const rawCanvasWidth = BOARD_MAP_PADDING_X_PX * 2 + bounds.w * pxPerGu;
+  const widthPx = clientWidth > 0 && innerWidth >= boundsW
+    ? Math.min(clientWidth, Math.floor(rawCanvasWidth))
+    : Math.ceil(rawCanvasWidth);
+  const heightPx = Math.ceil(BOARD_MAP_PADDING_Y_PX * 2 + bounds.h * pxPerGu);
+  const origin: BoardPoint = { x: BOARD_MAP_PADDING_X_PX, y: BOARD_MAP_PADDING_Y_PX };
+  const toPxPoint = (point: BoardPoint): BoardPoint => ({
+    x: origin.x + (point.x - bounds.x) * pxPerGu,
+    y: origin.y + (point.y - bounds.y) * pxPerGu,
+  });
+  const toPxRect = (rect: BoardGuRect): BoardPxRect => {
+    const { x, y } = toPxPoint(rect);
+    return {
+      left: x,
+      top: y,
+      width: Math.max(0, rect.w * pxPerGu),
+      height: Math.max(0, rect.h * pxPerGu),
+    };
+  };
+  return { origin, pxPerGu, canvas: { widthPx, heightPx }, toPxPoint, toPxRect };
+}
+
 /**
- * Projects a BoardScene v3's gu tree coordinates into pixel coordinates.
- * Scale and positions depend solely on `containerWidthPx`, `options.mapClientWidthPx`,
- * and `scene.map.bounds`, never on `level` (L0/branch/L1/L2) or `lens` (all/attention).
+ * Projects gu tree coordinates into pixels at a scale independent of level and lens.
  */
 export function layoutBoardScene(
   scene: BoardScene,
@@ -693,31 +720,9 @@ export function layoutBoardScene(
   options: LayoutBoardSceneOptions = {},
 ): BoardSceneLayout {
   const areas = computeBoardAreas(containerWidthPx, level, options);
-  const innerWidth = Math.max(1, areas.mapArea.clientWidth - BOARD_MAP_PADDING_X_PX * 2);
-  const boundsW = Math.max(1, scene.map.bounds.w);
-  const pxPerGu = Math.min(BOARD_MAX_PX_PER_GU, Math.max(1, innerWidth / boundsW));
-  const rawCanvasWidth = BOARD_MAP_PADDING_X_PX * 2 + scene.map.bounds.w * pxPerGu;
-  const canvasWidthPx =
-    areas.mapArea.clientWidth > 0 && innerWidth >= boundsW
-      ? Math.min(areas.mapArea.clientWidth, Math.floor(rawCanvasWidth))
-      : Math.ceil(rawCanvasWidth);
-  const canvasHeightPx = Math.ceil(BOARD_MAP_PADDING_Y_PX * 2 + scene.map.bounds.h * pxPerGu);
-
-  const boundsX = scene.map.bounds.x;
-  const boundsY = scene.map.bounds.y;
-  const origin: BoardPoint = { x: BOARD_MAP_PADDING_X_PX, y: BOARD_MAP_PADDING_Y_PX };
-
-  const toPxPoint = (point: BoardPoint): BoardPoint => ({
-    x: origin.x + (point.x - boundsX) * pxPerGu,
-    y: origin.y + (point.y - boundsY) * pxPerGu,
-  });
-
-  const toPxRect = (rect: BoardGuRect): BoardPxRect => ({
-    left: origin.x + (rect.x - boundsX) * pxPerGu,
-    top: origin.y + (rect.y - boundsY) * pxPerGu,
-    width: Math.max(0, rect.w * pxPerGu),
-    height: Math.max(0, rect.h * pxPerGu),
-  });
+  const { origin, pxPerGu, canvas, toPxPoint, toPxRect } = projectBoardGeometry(
+    scene.map.bounds, areas.mapArea.clientWidth,
+  );
 
   const trunkNode: PositionedTrunkNode = {
     guRect: scene.map.trunkNode.rect,
@@ -795,10 +800,7 @@ export function layoutBoardScene(
     areas,
     pxPerGu,
     origin,
-    canvas: {
-      widthPx: canvasWidthPx,
-      heightPx: canvasHeightPx,
-    },
+    canvas,
     trunkNode,
     branches,
     features,
@@ -1429,6 +1431,7 @@ export function buildL1RailViewModel(
     },
     sinceLastSeen,
     workingNow: feature.workingNow,
+    relations: feature.relations,
     behaviours: {
       count: feature.behaviours.count,
       visibleCount: feature.behaviours.visibleCount,
@@ -1766,6 +1769,7 @@ export type BoardIntentApi = {
   runBoardTests(projectId: string): Promise<{ status: "started" | "already_running"; runId: string }>;
   markBoardSeen(projectId: string, payload: MarkBoardSeenRequest): Promise<void>;
   draftBoard(projectId: string, profileId: string): Promise<{ sessionId: string }>;
+  rearrangeBoardGraph(projectId: string, expectedRev: number): Promise<BoardIntentMutationResult>;
   moveBoardFeature(
     projectId: string,
     featureId: string,
@@ -1783,6 +1787,8 @@ export type BoardIntentContext = {
   navigate: (next: BoardSceneNavState) => void;
   zoomOut: () => void;
   setLens: (lens: BoardLens) => void;
+  setView: (view: BoardViewMode) => void;
+  confirmGraphRearrange: (retry: boolean) => boolean;
   openDraftDialog: () => void;
   onDraftStarted: (sessionId: string) => void;
   openMoveDialog: (featureId: string, expectedRev: number) => void;
@@ -1866,6 +1872,27 @@ export async function dispatchBoardIntent(
       context.setLens(intent.params.lens);
       return { ok: true };
 
+    case "set_view":
+      context.setView(intent.params.view);
+      return { ok: true };
+
+    case "rearrange_graph": {
+      let request = intent;
+      let conflict: BoardIntentDispatchResult | undefined;
+      while (context.confirmGraphRearrange(conflict !== undefined)) {
+        const result = await finishMutation(
+          await context.api.rearrangeBoardGraph(context.projectId, request.params.expectedRev),
+          context,
+        );
+        if (result.ok || !("conflict" in result) || !result.conflict) return result;
+        const next = result.returnedScene?.graph.intents.find(entry => entry.code === "rearrange_graph");
+        if (!next?.enabled) return result;
+        request = next;
+        conflict = result;
+      }
+      return conflict ?? { ok: true };
+    }
+
     case "run_tests":
       try {
         await context.api.runBoardTests(context.projectId);
@@ -1942,6 +1969,7 @@ export function collectAllSceneIntents(
   const intents: BoardIntent[] = [
     ...scene.hud.intents,
     ...scene.map.intents,
+    ...scene.graph.intents,
     ...scene.map.trunkNode.intents,
   ];
   for (const branch of scene.map.branches) intents.push(...branch.intents);
@@ -1959,6 +1987,9 @@ export function collectAllSceneIntents(
   }
   for (const feature of scene.rail.features) {
     intents.push(feature.branch.intent, ...feature.intents);
+    for (const list of Object.values(feature.relations)) {
+      intents.push(...list.items.map(item => item.intent));
+    }
     if (feature.sinceLastSeen) {
       for (const change of feature.sinceLastSeen.sampleStatusChanges) {
         intents.push(change.intent);
@@ -1990,6 +2021,7 @@ export function collectRenderedControlIntents(
 
   const intents: BoardIntent[] = [
     ...header.breadcrumbs.flatMap(crumb => (crumb.intent ? [crumb.intent] : [])),
+    ...scene.map.intents.filter(intent => intent.code === "set_view"),
     ...hud.lensControls.map(control => control.intent),
     ...hud.actionControls.map(control => control.intent),
     ...trunkNode.controls.map(control => control.intent),
@@ -2033,6 +2065,9 @@ export function collectRenderedControlIntents(
       for (const change of rail.sinceLastSeen.sampleStatusChanges) {
         intents.push(change.intent);
       }
+    }
+    for (const list of Object.values(rail.relations)) {
+      intents.push(...list.items.map(item => item.intent));
     }
     for (const sample of rail.samples.items) {
       if (sample.intent) intents.push(sample.intent);

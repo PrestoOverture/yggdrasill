@@ -251,11 +251,12 @@ Unit gu, same scale rule as the tree (3.2). A lattice of 5 columns: `CELL_W = 6`
 - **When.** Without stored `graphPlaces`: a board with no relation is shown in tree order and nothing is stored; the first write that leaves at least one relation arranges everything from the board as it is after that write and stores it. Read and write derive the same positions for the same board.
 - With stored `graphPlaces`: every stored feature keeps its cell. A feature without a valid cell (new, or invalid/duplicate in the file: the first feature in board order keeps a duplicate) takes, in id order, the free cell of the used rows plus one further row with the lowest added cost, ties row-major. Removing a feature frees its cell and moves nothing. Adding, changing, removing or unverifying relations, branch moves, renames, status and selection move nothing. Removing the last relation keeps the stored cells. The entry of a removed feature is dropped by that write.
 - **Re-arrange**: the human intent `rearrange_graph` runs Arrange over the current board and replaces all cells. The renderer asks for confirmation first. Disabled with a reason when there is no relation. Agents have no tool for it.
+- A board with more than 1,000 features overflows the stored rows: a fresh arrangement is tree order, and the overflow cells are derived on read and may move.
 
 ### 11.3 Edges
 
 - `graph.edges[]`, one per relation, drawn from `reliesOn` to `featureId`: **the arrow points at the feature to check** when its tail changes or fails. One kind, one arrowhead.
-- **Overview** edges are chosen greedily: verified first, then cross-branch first, then `(from, to)`; an edge is taken while fewer than `min(24, N)` are taken and both endpoints have fewer than 4. Status and salience never influence the choice. Other edges have `overview: false` and are drawn only while one of their endpoints is selected, hovered or keyboard-focused; then **all** direct edges of that feature are drawn.
+- **Overview** edges are chosen greedily: cross-branch first, then `(from, to)`; an edge is taken while fewer than `min(24, N)` are taken and both endpoints have fewer than 4. A first pass takes only edges with an endpoint that has none yet (so a related feature does not look isolated), a second pass takes the rest. Status, salience and verification never influence the choice, so an edge that becomes unverified stays where it is, dashed. Other edges have `overview: false` and, apart from `checkNext` edges under Attention (11.5), are drawn only while one of their endpoints is selected, hovered or keyboard-focused; then **all** direct edges of that feature are drawn.
 - **Routes** are computed over all relations, so selection never changes a route. `points[]` is a polyline of horizontal and vertical segments; renderers round the corners and draw a background-coloured casing so crossings stay readable. For A at `(c1, r1)` to B at `(c2, r2)`:
   1. Same column, adjacent rows: one vertical segment between the facing bottom and top sides.
   2. Same column, further apart: A's right side → column gutter `c1` → B's right side.
@@ -265,7 +266,7 @@ Unit gu, same scale rule as the tree (3.2). A lattice of 5 columns: `CELL_W = 6`
 - **Ports.** For one column gutter and one row, the right side of the left node and the left side of the right node share one set of slots: the k distinct edges attached to either side get distinct `y = node centre + ((i + 0.5) / k - 0.5) * 0.7 * 1.5`; an edge joining the two directly has the same slot at both ends, so it is straight. Case 1 edges share `x` slots the same way over the node width.
 - Lane and slot order is a fixed geometric order of the compiler's choice with `(from, to)` as the final tie. Consequence, which tests assert: no segment enters a node rect other than at its own endpoint's side, and no two edges share a collinear overlapping segment.
 - `verified: false` edges are dashed and faint; they stay on the canvas.
-- Edge text is never drawn on the map by default. It appears on edge hover/focus, and in the rail.
+- The renderer says how many relations the overview shows out of how many. Edge text is never drawn on the map by default. It appears on edge hover/focus, and in the rail.
 
 ### 11.4 Nodes
 
@@ -274,7 +275,7 @@ Unit gu, same scale rule as the tree (3.2). A lattice of 5 columns: `CELL_W = 6`
 ### 11.5 Attention
 
 - `checkNext` on a node: it relies on a feature that is `failed` or `changed` since last seen, through any relation; `checkNext` on an edge: its tail is such a feature. They never change a node's own status, salience or text.
-- Lens `all`: salience as in the tree; edges are neutral. Lens `attention`: nodes and edges with `checkNext` are `normal` too; other edges are quiet.
+- Lens `all`: salience as in the tree; edges are neutral. Lens `attention`: nodes and edges with `checkNext` are `normal` too; other edges are quiet; `checkNext` edges outside the overview are drawn as well, so a highlighted feature always shows why.
 - Focus (a selected feature, or L2 of one of its samples): the feature and its direct neighbours keep their salience, the rest is quiet; its edges come to the front. Branch level: that branch's features stay, the rest is quiet.
 
 ### 11.6 Scene and rail

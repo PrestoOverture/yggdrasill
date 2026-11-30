@@ -38,6 +38,26 @@ export const featureSchema = z.object({
 export const UNSORTED_BRANCH_ID = "_unsorted";
 export const SAMPLE_COLS = 24;
 export const SAMPLES_PER_ROW = 2 * SAMPLE_COLS;
+export const GRAPH_COLS = 5;
+export const MAX_GRAPH_ROWS = 200;
+export const graphCellSchema = z.object({
+  col: z.int().min(0).max(GRAPH_COLS - 1),
+  row: z.int().nonnegative(),
+});
+export type GraphCell = z.infer<typeof graphCellSchema>;
+export type GraphPlaces = Record<string, GraphCell>;
+const graphPlaceEntries = (places: GraphPlaces | undefined) => places && typeof places === "object" && !Array.isArray(places)
+  ? Object.entries(places) : undefined;
+const storedGraphCellSchema = graphCellSchema.extend({ row: graphCellSchema.shape.row.max(MAX_GRAPH_ROWS - 1) });
+const storedGraphPlacesSchema = z.preprocess(
+  graphPlaceEntries,
+  z.array(z.tuple([z.string(), storedGraphCellSchema.optional().catch(undefined)]))
+    .transform(entries => Object.fromEntries(entries.flatMap(([id, cell]) => cell ? [[id, cell] as const] : [])))
+    .optional(),
+);
+const resolvedGraphPlacesSchema = z.preprocess(
+  graphPlaceEntries, z.array(z.tuple([z.string(), graphCellSchema])).transform(entries => Object.fromEntries(entries)),
+).optional();
 export const branchSchema = z.object({ id: z.string(), name: z.string(), summary: z.string().optional() });
 export const relationEvidenceSchema = z.object({ path: z.string(), quote: z.string() });
 export const relationSchema = z.object({
@@ -81,6 +101,7 @@ export const boardSchema = z.object({
   branches: treeFields.branches.unwrap().default([]),
   features: z.array(featureSchema),
   relations: z.array(relationSchema).optional(),
+  graphPlaces: storedGraphPlacesSchema,
 });
 
 export const testResultSchema = testIdentitySchema.extend({
@@ -154,6 +175,7 @@ export const boardViewSchema = z.object({
   ...treeFields,
   features: z.array(featureViewSchema),
   relations: z.array(relationViewSchema).optional(),
+  graphPlaces: resolvedGraphPlacesSchema,
   unlinked: z.object({ files: z.array(z.string()), commits: z.array(z.string()) }),
   coverageGap: z.object({ count: z.number(), paths: z.array(z.string()) }),
   sinceLastSeen: z.object({
@@ -185,6 +207,22 @@ export type SampleStatus = z.infer<typeof sampleStatusSchema>;
 export type SampleView = z.infer<typeof sampleViewSchema>;
 export type FeatureView = z.infer<typeof featureViewSchema>;
 export type BoardView = z.infer<typeof boardViewSchema>;
+
+/** Read only the first relation per ordered pair of distinct, live features. */
+export function validBoardRelations<T extends Relation>(
+  { features, relations }: { features: readonly Pick<Feature, "id">[]; relations?: readonly T[] },
+): T[] {
+  if (!relations?.length) return [];
+  const ids = new Set(features.map(feature => feature.id));
+  const seen = new Set<string>();
+  return relations.filter(({ featureId, reliesOn }) => {
+    if (featureId === reliesOn || !ids.has(featureId) || !ids.has(reliesOn)) return false;
+    const pair = JSON.stringify([featureId, reliesOn]);
+    if (seen.has(pair)) return false;
+    seen.add(pair);
+    return true;
+  });
+}
 
 /** Resolve legacy and incomplete positions without mutating or reordering the source features. */
 export function placeBoardFeatures<T extends Feature>(

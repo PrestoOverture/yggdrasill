@@ -1,5 +1,6 @@
 import type { Project } from "@ygg/protocol";
 
+export type BoardViewMode = "tree" | "graph";
 export type ViewMode = "chat" | "board";
 export type ColumnCount = 1 | 2 | 3 | 4;
 
@@ -7,6 +8,7 @@ export type UiPreferences = {
   selectedProjectId: string | null;
   modeByProject: Readonly<Record<string, ViewMode>>;
   columns: ColumnCount;
+  boardViewByProject: Readonly<Record<string, BoardViewMode>>;
 };
 
 export type StorageLike = Pick<Storage, "getItem" | "setItem">;
@@ -16,6 +18,7 @@ const STORAGE_KEY = "yggdrasill.web.preferences.v1";
 export const defaultPreferences: UiPreferences = {
   selectedProjectId: null,
   modeByProject: {},
+  boardViewByProject: {},
   columns: 2,
 };
 
@@ -47,6 +50,24 @@ export function setProjectMode(
       ...prefs.modeByProject,
       [key]: mode,
     },
+  };
+}
+
+export function getProjectBoardView(
+  prefs: UiPreferences,
+  projectId: string | null,
+): BoardViewMode {
+  return prefs.boardViewByProject[projectId ?? DEFAULT_PROJECT_KEY] === "graph" ? "graph" : "tree";
+}
+
+export function setProjectBoardView(
+  prefs: UiPreferences,
+  projectId: string | null,
+  view: BoardViewMode,
+): UiPreferences {
+  return {
+    ...prefs,
+    boardViewByProject: { ...prefs.boardViewByProject, [projectId ?? DEFAULT_PROJECT_KEY]: view },
   };
 }
 
@@ -86,7 +107,16 @@ export function loadPreferences(storage: StorageLike | undefined): UiPreferences
       }
     }
 
-    return { selectedProjectId, modeByProject, columns };
+    const boardViewByProject: Record<string, BoardViewMode> = {};
+    if (typeof obj.boardViewByProject === "object" && obj.boardViewByProject !== null) {
+      for (const [key, value] of Object.entries(obj.boardViewByProject)) {
+        if (value === "tree" || value === "graph") {
+          boardViewByProject[key] = value;
+        }
+      }
+    }
+
+    return { selectedProjectId, modeByProject, columns, boardViewByProject };
   } catch {
     return defaultPreferences;
   }
