@@ -239,3 +239,5 @@ Next session: the relation Graph (roundtable first, once the user has used the t
 | Task | Worker | Result |
 |---|---|---|
 | 9.1 Relation data | Codex (T3 worktree, `2b1780d`) | Claude re-ran install/test/typecheck/build (243 tests, was 239). Six of seven mutations fail tests (every→some, tracked check, symlinked directory, size limit, duplicate pair, replace by pair); dropping `--literal-pathspecs` is not caught, but the exact index-path comparison behind it still rejects. Goldens unchanged. Merged; 9.2 waits for the user's five decisions |
+
+- User decided: layout = edge-length minimisation; arrow = impact (points at the feature that relies); an unverified relation stays on the canvas dashed; M7 has a human-only "Re-arrange", no drag; minor items as the majority (incident cap 4, focus shows all, scene v4 with `graph` always included, evidence required). Told Claude to commit and push, then continue.
