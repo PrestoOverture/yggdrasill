@@ -280,7 +280,7 @@ The user then paused it: this needs a roundtable (starts a milestone) and Gemini
 What the app does today, for the brief: a top bar (project select, Chat/Board, columns, Profiles, New run, New session, Approvals); Chat is a grid of session panes in 1–4 columns plus a Runs tab; no sidebar, no file list, no shared right panel (the Board has its own rail).
 
 Questions the brief must leave open:
-- What "one window" means for sessions: one visible conversation per project with agents and runs behind it, or several threads listed at the side and one shown at a time. It decides what happens to the session grid, presets and runs. A web search summary says Claude Code Projects has one main session that starts other sessions for tasks; not checked against the docs.
+- ~~What "one window" means for sessions~~ decided by the user the same day: **one conversation per project**; other agents work behind it; that conversation does all scheduling and coordination and handles several unrelated pieces of work at once by opening several worktrees. Claude Code Projects read in its docs. Brief draft for the roundtable: `m8-brief.md`.
 - Where approvals, runs, worktrees, profiles and old sessions go.
 - Whether the Board's rail becomes the shared right panel; what else opens there (files, diff, test output).
 - How files in the sidebar fit the vision ("people look at what the software does, not at the code").
