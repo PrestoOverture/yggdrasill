@@ -88,7 +88,7 @@ The second view. It answers "if this feature changes or fails, what else should 
 |---|---|---|---|
 | 9.1 Relation data: schema, evidence check, MCP, BoardView (done) | Codex | — | `packages/protocol`, `apps/server` |
 | 9.2 Graph positions and compiler, goldens, endpoint | Codex | 9.1 | protocol, server |
-| 9.3 Web renders the Graph | Gemini | 9.2 | `apps/web` |
+| 9.3 Web renders the Graph | Codex (Gemini out of quota; Gemini polishes later) | 9.2 | `apps/web` |
 | 9.4 Agent writes this repo's relations; Real Test | Claude | 9.3 | `.yggdrasill/board.json` |
 
 **Real Test M7**: this repo with agent-written relations at 1280×800: all 12 features in the Graph without scrolling, at most 12 overview edges, no edge through a node and no two edges on top of each other; node rects and routes identical across map / branch / L1 / L2 and lenses; switching Tree ⇄ Graph keeps level, selection, lens and rail; selecting a feature shows all its relations with the sentences in the rail; breaking a quote in a clone makes that edge dashed and moves nothing; a failing feature marks exactly the features that rely on it under Attention and changes no other status; adding a relation or feature moves no node; Re-arrange asks first and is the only thing that moves nodes; every node reachable by keyboard; verified, unverified and all statuses distinguishable in grayscale. The user looks last.
