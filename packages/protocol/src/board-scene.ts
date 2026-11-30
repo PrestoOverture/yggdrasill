@@ -555,14 +555,17 @@ function compileGraph(
   let remaining = Math.min(24, features.length);
   edges.sort((a, b) => Number(b.verified) - Number(a.verified)
     || Number(crossBranch(b)) - Number(crossBranch(a)) || compareGraphEdges(a, b));
-  for (const edge of edges) {
-    if (!remaining) break;
-    const from = incident.get(edge.from) ?? 0, to = incident.get(edge.to) ?? 0;
-    if (from >= 4 || to >= 4) continue;
-    edge.overview = true;
-    incident.set(edge.from, from + 1);
-    incident.set(edge.to, to + 1);
-    remaining--;
+  // First give every related feature an edge, so that none looks isolated in the overview, then fill up.
+  for (const connecting of [true, false]) {
+    for (const edge of edges) {
+      if (!remaining) break;
+      const from = incident.get(edge.from) ?? 0, to = incident.get(edge.to) ?? 0;
+      if (edge.overview || from >= 4 || to >= 4 || (connecting && from && to)) continue;
+      edge.overview = true;
+      incident.set(edge.from, from + 1);
+      incident.set(edge.to, to + 1);
+      remaining--;
+    }
   }
 
   const branchNames = new Map(details.map(({ featureId, branch }) => [featureId, branch.text]));

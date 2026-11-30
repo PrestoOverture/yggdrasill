@@ -258,6 +258,12 @@ test("overview caps are min(24, N) total and four incident edges, ranked by fres
   expect(changed.graph.nodes.map(node => node.rect)).toEqual(scene.graph.nodes.map(node => node.rect));
 });
 
+test("the overview gives every related feature an edge before filling up", () => {
+  const features = ["a", "b", "c", "d"].map((id, i) => boardFeature(id, i));
+  const relations = [["a", "b"], ["a", "c"], ["b", "a"], ["b", "c"], ["c", "d"]].map(([from, to]) => relation(from, to));
+  expect(overview(compileBoardScene(facts(features, relations)))).toEqual([["a", "b"], ["a", "c"], ["b", "a"], ["c", "d"]]);
+});
+
 test("checkNext marks only outgoing edges from failed or changed features and only their dependents", () => {
   const features = ["a", "b", "c", "d"].map((id, i) => boardFeature(id, i));
   const relations = [relation("a", "b"), relation("b", "a", false), relation("a", "c", false), relation("c", "d")];

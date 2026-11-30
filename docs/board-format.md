@@ -256,7 +256,7 @@ Unit gu, same scale rule as the tree (3.2). A lattice of 5 columns: `CELL_W = 6`
 ### 11.3 Edges
 
 - `graph.edges[]`, one per relation, drawn from `reliesOn` to `featureId`: **the arrow points at the feature to check** when its tail changes or fails. One kind, one arrowhead.
-- **Overview** edges are chosen greedily: verified first, then cross-branch first, then `(from, to)`; an edge is taken while fewer than `min(24, N)` are taken and both endpoints have fewer than 4. Status and salience never influence the choice. Other edges have `overview: false` and are drawn only while one of their endpoints is selected, hovered or keyboard-focused; then **all** direct edges of that feature are drawn.
+- **Overview** edges are chosen greedily: verified first, then cross-branch first, then `(from, to)`; an edge is taken while fewer than `min(24, N)` are taken and both endpoints have fewer than 4. A first pass takes only edges with an endpoint that has none yet (so a related feature does not look isolated), a second pass takes the rest. Status and salience never influence the choice. Other edges have `overview: false` and are drawn only while one of their endpoints is selected, hovered or keyboard-focused; then **all** direct edges of that feature are drawn.
 - **Routes** are computed over all relations, so selection never changes a route. `points[]` is a polyline of horizontal and vertical segments; renderers round the corners and draw a background-coloured casing so crossings stay readable. For A at `(c1, r1)` to B at `(c2, r2)`:
   1. Same column, adjacent rows: one vertical segment between the facing bottom and top sides.
   2. Same column, further apart: A's right side → column gutter `c1` → B's right side.
@@ -266,7 +266,7 @@ Unit gu, same scale rule as the tree (3.2). A lattice of 5 columns: `CELL_W = 6`
 - **Ports.** For one column gutter and one row, the right side of the left node and the left side of the right node share one set of slots: the k distinct edges attached to either side get distinct `y = node centre + ((i + 0.5) / k - 0.5) * 0.7 * 1.5`; an edge joining the two directly has the same slot at both ends, so it is straight. Case 1 edges share `x` slots the same way over the node width.
 - Lane and slot order is a fixed geometric order of the compiler's choice with `(from, to)` as the final tie. Consequence, which tests assert: no segment enters a node rect other than at its own endpoint's side, and no two edges share a collinear overlapping segment.
 - `verified: false` edges are dashed and faint; they stay on the canvas.
-- Edge text is never drawn on the map by default. It appears on edge hover/focus, and in the rail.
+- The renderer says how many relations the overview shows out of how many. Edge text is never drawn on the map by default. It appears on edge hover/focus, and in the rail.
 
 ### 11.4 Nodes
 

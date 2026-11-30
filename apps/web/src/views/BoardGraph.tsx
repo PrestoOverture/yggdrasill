@@ -131,6 +131,7 @@ export function BoardGraph({ scene, nav, lens, viewport, paneRef, projectName, m
     || view.nodes.find(node => node.selected)?.featureId
     || moveGraphFocus(scene.graph.nodes, null, "Home");
   const rearrange = scene.graph.intents.find(intent => intent.code === "rearrange_graph");
+  const overviewCount = scene.graph.edges.filter(edge => edge.overview).length;
   const draft = scene.hud.intents.find(intent => intent.code === "draft_board");
 
   function inspectEdge(featureId: string, currentKey?: string, previous = false) {
@@ -149,7 +150,7 @@ export function BoardGraph({ scene, nav, lens, viewport, paneRef, projectName, m
       <div className="board-graph-toolbar">
         <p id={helpId}>
           {scene.graph.empty ? scene.graph.empty.text : (
-            <>Arrows point to what to check.<br /><kbd>R</kbd> reads a focused feature’s relations.</>
+            <>Arrows point to what to check. {overviewCount} of {scene.graph.edges.length} relations shown.<br /><kbd>R</kbd> reads a focused feature’s relations.</>
           )}
         </p>
         <div ref={sentenceFallbackRef} className="board-graph-toolbar-sentence" />

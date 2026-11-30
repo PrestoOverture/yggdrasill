@@ -202,6 +202,8 @@ describe("Graph rendering", () => {
       />,
     );
     const drawn = relations.graph.edges.filter(edge => edge.overview || isIncidentTo(edge, "policy"));
+    const overviewCount = relations.graph.edges.filter(edge => edge.overview).length;
+    expect(markup).toContain(`${overviewCount} of ${relations.graph.edges.length} relations shown.`);
     expect(drawn.some(edge => !edge.verified)).toBe(true);
     for (const { from, to, verified } of drawn) {
       expect(markup).toMatch(new RegExp(`data-from="${from}" data-to="${to}" data-salience="\\w+" data-verified="${verified}"`));
