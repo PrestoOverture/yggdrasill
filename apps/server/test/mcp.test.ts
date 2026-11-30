@@ -269,6 +269,13 @@ test("the first relation batch arranges its final board and later writes keep Gr
     expect(await stored()).not.toHaveProperty("relations");
     expect((await scene()).graph.empty).not.toBeNull();
     await stable();
+
+    // Without relations a new feature is still stored, so a later one with a smaller ID cannot displace it.
+    await call("upsert_feature", 17, { featureId: "zeta", title: "Zeta", branchId: "release" });
+    const { zeta } = (await stored()).graphPlaces!;
+    expect(await cells()).toEqual({ ...graphPlaces, zeta });
+    await call("upsert_feature", 18, { featureId: "alpha", title: "Alpha", branchId: "release" });
+    expect((await stored()).graphPlaces).toMatchObject({ ...graphPlaces, zeta });
   });
 });
 

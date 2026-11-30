@@ -119,6 +119,13 @@ test("Arrange handles 100 features and 200 relations within a generous regressio
   expect(elapsed).toBeLessThan(300);
 });
 
+test("a new feature may open one further row, at its cheapest column", () => {
+  const features = ["a", "b", "c", "d", "e", "new"].map((id, index) => boardFeature(id, index));
+  const graphPlaces = Object.fromEntries(["a", "b", "c", "d", "e"].map((id, col) => [id, { col, row: 0 }]));
+  expect(resolveGraphPlaces({ ...facts(features, [relation("e", "new"), relation("new", "e")], graphPlaces) }))
+    .toEqual({ ...graphPlaces, new: { col: 4, row: 1 } });
+});
+
 test("oversized boards still draw overflow features beyond the tracked cell limit", () => {
   const features = Array.from({ length: 1001 }, (_, i) => boardFeature(String(i), i));
   const relations = [relation("999", "1000")];

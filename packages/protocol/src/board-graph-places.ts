@@ -129,9 +129,9 @@ export function arrangeGraphPlaces(board: GraphBoard): GraphPlaces {
       + 2 * weights[a][b] * distance(before, after);
   }
 
-  // Small boards can afford deterministic perturbations to escape local minima.
+  // Boards of ordinary size can afford deterministic perturbations to escape local minima.
   // Bound the number of candidates by board size, so machines agree on the result.
-  const rounds = count <= 24 ? 64 : 1;
+  const rounds = count <= 60 ? 64 : 1;
   const candidatesPerStep = Math.max(1, count * size);
   const steps = Math.min(3 * count, 256, Math.floor(8_000_000 / candidatesPerStep));
   let seed = 1;
