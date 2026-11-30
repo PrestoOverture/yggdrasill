@@ -16,10 +16,12 @@ import {
   type CreateRunPayload,
 } from "./state/orchestration.js";
 import {
+  getProjectBoardView,
   getProjectMode,
   loadPreferences,
   resolveSelectedProjectId,
   savePreferences,
+  setProjectBoardView,
   setProjectMode,
   type ColumnCount,
   type UiPreferences,
@@ -422,6 +424,8 @@ export function App({ token }: { token: string | null }) {
           </div>
         ) : mode === "board" && api ? (
           <BoardView
+            view={getProjectBoardView(preferences, selectedProjectId)}
+            onSetView={view => setPreferences(prev => setProjectBoardView(prev, selectedProjectId, view))}
             api={api}
             project={selectedProject}
             lastSeq={workspace.lastSeq}

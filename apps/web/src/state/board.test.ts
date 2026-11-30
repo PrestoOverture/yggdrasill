@@ -1157,6 +1157,9 @@ describe("Moving features: dialog columns, drag targets, move_feature + expected
       async draftBoard() {
         return { sessionId: "sess-1" };
       },
+      async rearrangeBoardGraph() {
+        throw new Error("Unexpected Graph rearrange");
+      },
       async moveBoardFeature(projectId, featureId, slot, expectedRev) {
         calls.push(`move:${projectId}:${featureId}:${slot.branchId},${slot.place}:${expectedRev}`);
         if (nextMoveResult === "conflict") {
@@ -1179,6 +1182,8 @@ describe("Moving features: dialog columns, drag targets, move_feature + expected
       navigate: () => {},
       zoomOut: () => {},
       setLens: () => {},
+      setView: () => {},
+      confirmGraphRearrange: () => false,
       openDraftDialog: () => {},
       onDraftStarted: () => {},
       openMoveDialog: () => {},
@@ -1223,7 +1228,7 @@ describe("Moving features: dialog columns, drag targets, move_feature + expected
     expect(conflictRes.ok).toBe(false);
     expect(conflictMsg as string | null).toBe(BOARD_CONFLICT_NOTICE);
     expect(updatedFromConflict).not.toBeNull();
-    expect((updatedFromConflict as unknown as BoardScene).version).toBe(3);
+    expect((updatedFromConflict as unknown as BoardScene).version).toBe(4);
     expect((updatedFromConflict as unknown as BoardScene).map.features.map(f => f.featureId)).toEqual(
       returnedView.features.map(f => f.id),
     );
@@ -2313,6 +2318,9 @@ describe("Restored scene v3 coverage from main (Finding 7)", () => {
         calls.push(`draftBoard:${projectId}:${profileId}`);
         return { sessionId: "sess-draft" };
       },
+      async rearrangeBoardGraph() {
+        throw new Error("Unexpected Graph rearrange");
+      },
       async moveBoardFeature(projectId, featureId, slot, expectedRev) {
         calls.push(`moveBoardFeature:${projectId}:${featureId}:${slot.branchId},${slot.place}:${expectedRev}`);
         if (nextMutationResult === "conflict") {
@@ -2340,6 +2348,8 @@ describe("Restored scene v3 coverage from main (Finding 7)", () => {
       setLens: lens => {
         lensSet = lens;
       },
+      setView: () => {},
+      confirmGraphRearrange: () => false,
       openDraftDialog: () => {
         draftDialogOpened = true;
       },
