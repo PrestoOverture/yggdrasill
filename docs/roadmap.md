@@ -87,7 +87,7 @@ The second view. It answers "if this feature changes or fails, what else should 
 | Task | Who | Depends on | Scope |
 |---|---|---|---|
 | 9.1 Relation data: schema, evidence check, MCP, BoardView (done) | Codex | — | `packages/protocol`, `apps/server` |
-| 9.2 Graph positions and compiler, goldens, endpoint | Codex | 9.1 | protocol, server |
+| 9.2 Graph positions and compiler, goldens, endpoint (done, on `m7`) | Codex | 9.1 | protocol, server |
 | 9.3 Web renders the Graph | Codex (Gemini out of quota; Gemini polishes later) | 9.2 | `apps/web` |
 | 9.4 Agent writes this repo's relations; Real Test | Claude | 9.3 | `.yggdrasill/board.json` |
 

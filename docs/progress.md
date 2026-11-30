@@ -243,3 +243,7 @@ Next session: the relation Graph (roundtable first, once the user has used the t
 - User decided: layout = edge-length minimisation; arrow = impact (points at the feature that relies); an unverified relation stays on the canvas dashed; M7 has a human-only "Re-arrange", no drag; minor items as the majority (incident cap 4, focus shows all, scene v4 with `graph` always included, evidence required). Told Claude to commit and push, then continue.
 
 - 2026-11-30, user: Gemini's weekly quota is used up. It recovers in about 3 days (around 2026-12-03). Until then Codex also does `apps/web` (so 9.3 goes to Codex). Once Gemini is back it can revise the frontend pages. `CLAUDE.md` is unchanged: this is temporary. A roundtable in this period has no Gemini seat; tell the user before starting one.
+
+| Task | Worker | Result |
+|---|---|---|
+| 9.2 Graph positions, routing, scene v4 | Codex (T3 worktree, `17ecdd7`) + Claude fix | Claude re-ran protocol/server tests (181 after the fix), typecheck and build; web red only for v4 (one version assertion, two unhandled intents). Claude's own geometry fuzz (400 boards, 15,095 edges): no segment in or on a foreign node, no collinear overlap, caps hold. Nine mutations: seven fail tests at once; two survived (cells stored without relations, the further row) and got tests. Arrange tried only one round above 24 features → now 60 (40 features: mean relation distance 2.72 → 2.05, 13 ms). Merged to local branch `m7` |

@@ -251,6 +251,7 @@ Unit gu, same scale rule as the tree (3.2). A lattice of 5 columns: `CELL_W = 6`
 - **When.** Without stored `graphPlaces`: a board with no relation is shown in tree order and nothing is stored; the first write that leaves at least one relation arranges everything from the board as it is after that write and stores it. Read and write derive the same positions for the same board.
 - With stored `graphPlaces`: every stored feature keeps its cell. A feature without a valid cell (new, or invalid/duplicate in the file: the first feature in board order keeps a duplicate) takes, in id order, the free cell of the used rows plus one further row with the lowest added cost, ties row-major. Removing a feature frees its cell and moves nothing. Adding, changing, removing or unverifying relations, branch moves, renames, status and selection move nothing. Removing the last relation keeps the stored cells. The entry of a removed feature is dropped by that write.
 - **Re-arrange**: the human intent `rearrange_graph` runs Arrange over the current board and replaces all cells. The renderer asks for confirmation first. Disabled with a reason when there is no relation. Agents have no tool for it.
+- A board with more than 1,000 features overflows the stored rows: a fresh arrangement is tree order, and the overflow cells are derived on read and may move.
 
 ### 11.3 Edges
 
