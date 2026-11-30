@@ -254,7 +254,7 @@ Next session: the relation Graph (roundtable first, once the user has used the t
 
 ## Status at end of 2026-11-30
 
-`main` = the merge of `m7` plus the board and this note; 274 tests, typecheck and build green. Pushed up to `08567fb`; the rest is local.
+`main` = the merge of `m7` plus the board and this note; 274 tests, typecheck and build green. Pushed (the user said so after seeing the Graph).
 
 Known gaps:
 - The tree of this repo now has 13 features and needs 17 px of vertical scroll at 1280×800 (32 px at 1440×900, none at 1920×1080). M6's "no scrolling" no longer holds for this board.
@@ -267,4 +267,25 @@ For Gemini when it is back (about 2026-12-03), renderer only:
 3. Edge sentence falls back to the toolbar when there is no room; long signals truncate in the node's second line.
 4. English chrome beside zh-CN content, rail width 380 → 340 px (from M6).
 
-Next: the user looks at the Graph; falsification design; agents' logins last.
+## 2026-11-30 — after M7: the user's next direction (M8, not designed yet)
+
+The user looked at the Graph: "good, the right direction". Trying it on another project is too early, because the overall layout is not what they have in mind. What they asked for (their words, translated; not a design):
+
+1. **The shape of mainstream coding agents** (Claude Code, Codex, Antigravity). Left: a narrow area for options, such as choosing the project and the files in it. Middle: the main area, Chat and Board, switched freely. Right: a panel that opens for other options.
+2. **One project, one window.** No more several windows inside one repo. Reference: Claude Code's new Projects feature. Only Chat and Board in that window, simplified to the extreme.
+3. Look at how the mainstream agents do it first, and get at least that shape right.
+
+The user then paused it: this needs a roundtable (starts a milestone) and Gemini must be in it, because of its broad world knowledge. It waits for Gemini's quota (about 2026-12-03). The research was stopped too; before the roundtable, read the official docs of Claude Code Projects and desktop, the Codex app and Antigravity 2.
+
+What the app does today, for the brief: a top bar (project select, Chat/Board, columns, Profiles, New run, New session, Approvals); Chat is a grid of session panes in 1–4 columns plus a Runs tab; no sidebar, no file list, no shared right panel (the Board has its own rail).
+
+Questions the brief must leave open:
+- What "one window" means for sessions: one visible conversation per project with agents and runs behind it, or several threads listed at the side and one shown at a time. It decides what happens to the session grid, presets and runs. A web search summary says Claude Code Projects has one main session that starts other sessions for tasks; not checked against the docs.
+- Where approvals, runs, worktrees, profiles and old sessions go.
+- Whether the Board's rail becomes the shared right panel; what else opens there (files, diff, test output).
+- How files in the sidebar fit the vision ("people look at what the software does, not at the code").
+- What "reply to a place on the Board" looks like when Chat and Board swap in the middle.
+
+Order from here: work that needs no roundtable → M8 roundtable when Gemini is back (its renderer list above is re-checked against the new layout first) → M8 → daily use on a second project → falsification design → agents' logins last.
+
+Work that needs no roundtable: 10.1 `get_board` summary (below). Candidates: binding tests titled in a loop (one sample), server bundle size (10 MB, TypeScript parser).

@@ -104,8 +104,10 @@ All verified live (see `progress.md`). Approval flow now live-tested on Claude a
 
 ## Next (waiting on the user)
 
-1. **Falsification integration** (solid green): design with the user, then c2c evidence.
-2. **Other agents live** (last, user 2026-11-29): after the user signs in to Qwen / Kimi / MiniMax / OpenCode / MiMo and adds a DeepSeek key, live-prompt each through Yggdrasill. Gemini CLI is never live-tested on the personal account.
+1. **M8 — App shell** (user 2026-11-30): the shape of mainstream coding agents (narrow left sidebar, Chat/Board in the middle, right panel on demand) and one project = one window. Roundtable once Gemini is back (about 2026-12-03). The user's words and open questions: `progress.md`.
+2. **Daily use on a second project**, after M8 (the user: too early now).
+3. **Falsification integration** (solid green): design with the user, then c2c evidence.
+4. **Other agents live** (last, user 2026-11-29): after the user signs in to Qwen / Kimi / MiniMax / OpenCode / MiMo and adds a DeepSeek key, live-prompt each through Yggdrasill. Gemini CLI is never live-tested on the personal account.
 
 **Step 1b** (runs outside this repo, nothing to do here): research in another project into which automated tests must always be added and which are left to the lead agent's judgement.
 
