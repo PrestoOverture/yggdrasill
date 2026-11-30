@@ -258,7 +258,7 @@ Next session: the relation Graph (roundtable first, once the user has used the t
 
 Known gaps:
 - The tree of this repo now has 13 features and needs 17 px of vertical scroll at 1280×800 (32 px at 1440×900, none at 1920×1080). M6's "no scrolling" no longer holds for this board.
-- `get_board` without a filter is too large for one agent read (the agent fell back to per-feature reads).
+- ~~`get_board` without a filter is too large for one agent read~~ fixed by 10.1.
 - A test bound by a title built in a loop stays unverified (one sample).
 
 For Gemini when it is back (about 2026-12-03), renderer only:
@@ -289,3 +289,7 @@ Questions the brief must leave open:
 Order from here: work that needs no roundtable → M8 roundtable when Gemini is back (its renderer list above is re-checked against the new layout first) → M8 → daily use on a second project → falsification design → agents' logins last.
 
 Work that needs no roundtable: 10.1 `get_board` summary (below). Candidates: binding tests titled in a loop (one sample), server bundle size (10 MB, TypeScript parser).
+
+| Task | Worker | Result |
+|---|---|---|
+| 10.1 `get_board` summary (`detail`, `featureIds`; additive) | Codex (T3 worktree, `a17c749`) | Claude re-ran install/test/typecheck/build (276 tests); the tool schema lists all three as optional; eight mutations all fail tests. On this repo: full 109.8 KB → summary 24.6 KB with the existing (partly stale) run history; Codex measured 14.4 KB after a fresh run and 28.1 KB with none, because each untested sample is listed. No live agent run yet. Merged |
