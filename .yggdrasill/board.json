@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "rev": 14,
+  "rev": 16,
   "testCommand": "bun test --reporter=junit --reporter-outfile=\"$YGG_JUNIT_PATH\"",
   "testTimeoutSec": 900,
   "coverageIgnore": [
@@ -68,6 +68,7 @@
       1
     ],
     "board": [
+      1,
       1,
       1
     ],
@@ -1361,6 +1362,7 @@
         "apps/web/src/state/board.ts",
         "apps/web/src/state/preferences.ts",
         "apps/web/src/views/BoardView.tsx",
+        "apps/web/src/views/BoardNodeContent.tsx",
         "apps/web/src/views/MoveFeatureDialog.tsx",
         "apps/web/src/views/TopBar.tsx",
         "apps/web/src/styles.css",
@@ -1439,7 +1441,7 @@
           "test": {
             "file": "packages/protocol/test/board-scene.test.ts",
             "name": "v3 centres the trunk and branches over wrapped and retained rows",
-            "bodyHash": "a9c588fbabef"
+            "bodyHash": "6ca8d64b359d"
           },
           "place": 0
         },
@@ -1582,7 +1584,7 @@
           "test": {
             "file": "apps/web/src/state/board.test.ts",
             "name": "Restored scene v3 coverage from main (Finding 7) > dispatchBoardIntent maps every board renderer intent code, respects disabledReason, and handles 409 conflicts",
-            "bodyHash": "64c033a9c29e"
+            "bodyHash": "30d1c3783844"
           },
           "place": 13
         },
@@ -1681,7 +1683,7 @@
           "test": {
             "file": "apps/server/test/board.test.ts",
             "name": "board scene routes require authorization and report unknown features and samples",
-            "bodyHash": "b94213387ac3"
+            "bodyHash": "a7c41e23f2fc"
           },
           "place": 22
         },
@@ -1742,13 +1744,13 @@
         },
         {
           "id": "golden-calm",
-          "text": "每个黄金看板都编译成逐字节一致且通过校验的 v3 场景。",
+          "text": "每个黄金看板都编译成逐字节一致且通过校验的 v4 场景。",
           "layer": "intent",
-          "input": "fixtures/board-scene 下的七个黄金看板",
+          "input": "fixtures/board-scene 下的八个黄金看板",
           "test": {
             "file": "packages/protocol/test/board-scene.test.ts",
-            "name": "v3 golden %s is byte-identical and schema-valid",
-            "bodyHash": "02c507ed34a6"
+            "name": "v4 golden %s is byte-identical and schema-valid",
+            "bodyHash": "99dd7449905b"
           },
           "place": 28
         },
@@ -2254,7 +2256,7 @@
           "test": {
             "file": "apps/server/test/board-upkeep.test.ts",
             "name": "draft board prompt instructs using get_board, batching changes, and configuring the test command",
-            "bodyHash": "65c1ec6afd3e"
+            "bodyHash": "e37789fd2f9c"
           },
           "place": 1
         },
@@ -2265,7 +2267,7 @@
           "test": {
             "file": "apps/server/test/mcp.test.ts",
             "name": "MCP over HTTP lists tools, commits board changes, and returns the current feature on conflict",
-            "bodyHash": "678dd5b53778"
+            "bodyHash": "74239dc3fe15"
           },
           "place": 2
         },
@@ -2276,7 +2278,7 @@
           "test": {
             "file": "apps/server/test/mcp.test.ts",
             "name": "get_board over HTTP returns the current board view and selects a feature by ID",
-            "bodyHash": "3e1d6f831f1e"
+            "bodyHash": "7bd256bd8314"
           },
           "place": 3
         },
@@ -2287,7 +2289,7 @@
           "test": {
             "file": "apps/server/test/mcp.test.ts",
             "name": "a read-only snapshot session can list and call get_board over HTTP while writes are unavailable",
-            "bodyHash": "3ad6f685b534"
+            "bodyHash": "ce15cc374271"
           },
           "place": 4
         },
@@ -2441,7 +2443,7 @@
           "test": {
             "file": "apps/server/test/board-upkeep.test.ts",
             "name": "HTTP move swaps occupied places, keeps the larger spans, and rejects stale revisions",
-            "bodyHash": "258b028b6ba9"
+            "bodyHash": "81da8648da10"
           },
           "place": 18
         },
@@ -2548,100 +2550,100 @@
           "id": "row-spans-derive",
           "text": "没有行数记录的旧看板在读取时推导，首次写入时保存；删除末尾特性后保留其行。",
           "layer": "intent",
-          "place": 28,
           "test": {
             "file": "apps/server/test/mcp.test.ts",
             "name": "row spans derive before the first write and survive removal of a legacy tail",
             "bodyHash": "50e649f89012"
-          }
+          },
+          "place": 28
         },
         {
           "id": "row-spans-wrap",
           "text": "特性的样例超过 48 个时占用第二行并下移后面的特性；删除样例后仍保留该行。",
           "layer": "intent",
-          "place": 29,
           "test": {
             "file": "apps/server/test/mcp.test.ts",
             "name": "upsert_feature expands a wrapped place and remove_item keeps its allocation",
             "bodyHash": "4f72cda975bc"
-          }
+          },
+          "place": 29
         },
         {
           "id": "row-spans-repair",
           "text": "批量写入会修复无效的行数、保留有效的行数，并保存追加的特性。",
           "layer": "intent",
-          "place": 30,
           "test": {
             "file": "apps/server/test/mcp.test.ts",
             "name": "apply_board_changes repairs invalid stored row spans, preserves valid spans and persists an append",
             "bodyHash": "0752ecb7b240"
-          }
+          },
+          "place": 30
         },
         {
           "id": "row-spans-reject",
           "text": "智能体写入 rowSpans 会被拒绝，看板不变。",
           "layer": "intent",
-          "place": 31,
           "test": {
             "file": "apps/server/test/mcp.test.ts",
             "name": "MCP writers reject injected row spans without changing the board",
             "bodyHash": "97280cd9f809"
-          }
+          },
+          "place": 31
         },
         {
           "id": "sample-place-derive",
           "text": "没有位置的样例在读取时推导位置，并由任意一次特性编辑保存。",
           "layer": "intent",
-          "place": 32,
           "test": {
             "file": "apps/server/test/mcp.test.ts",
             "name": "sample places are derived on read and persisted by an unrelated feature edit",
             "bodyHash": "7388de3db726"
-          }
+          },
+          "place": 32
         },
         {
           "id": "sample-place-keep",
           "text": "更新、改层级和调整顺序都保留样例位置，新样例排在最高位置之后。",
           "layer": "intent",
-          "place": 33,
           "test": {
             "file": "apps/server/test/mcp.test.ts",
             "name": "%s preserves sample places through updates and reordering",
             "bodyHash": "9825d213db68"
-          }
+          },
+          "place": 33
         },
         {
           "id": "sample-place-reject",
           "text": "智能体提供样例位置会被拒绝，看板不变。",
           "layer": "intent",
-          "place": 34,
           "test": {
             "file": "apps/server/test/mcp.test.ts",
             "name": "%s rejects an agent-supplied sample place",
             "bodyHash": "fc01022972f4"
-          }
+          },
+          "place": 34
         },
         {
           "id": "sample-place-gap",
           "text": "删除样例留下空位，新样例使用现存最高位置的下一个。",
           "layer": "intent",
-          "place": 35,
           "test": {
             "file": "apps/server/test/mcp.test.ts",
             "name": "remove_item leaves a gap and appending uses the highest surviving sample place",
             "bodyHash": "57d3a1a4caea"
-          }
+          },
+          "place": 35
         },
         {
           "id": "sample-place-repair",
           "text": "缺失或重复的样例位置被重新分配到最高位置之后，有效位置和空位保持不变。",
           "layer": "intent",
-          "place": 36,
           "test": {
             "file": "packages/protocol/test/board.test.ts",
             "name": "sample places keep gaps and assign missing and duplicate places after the highest place",
             "bodyHash": "522d47db04c1"
-          }
+          },
+          "place": 36
         }
       ],
       "branchId": "board",
@@ -2797,6 +2799,573 @@
       ],
       "branchId": "evidence",
       "place": 1
+    },
+    {
+      "id": "board-graph",
+      "title": "在关系图上看到改动后还要检查什么",
+      "summary": "看板的第二个视图：某个特性变化或失败时，箭头指向还要检查的特性，并给出原因和代码证据。",
+      "shortName": "关系图",
+      "paths": [
+        "apps/web/src/state/board-graph.ts",
+        "apps/web/src/state/board-graph.test.tsx",
+        "apps/web/src/views/BoardGraph.tsx",
+        "apps/web/src/views/BoardGraph.css",
+        "apps/web/src/views/BoardRelationRail.tsx",
+        "packages/protocol/src/board-graph-places.ts",
+        "packages/protocol/src/board-graph-routes.ts",
+        "packages/protocol/test/board-graph.test.ts",
+        "apps/server/src/board/relations.ts"
+      ],
+      "behaviours": [
+        {
+          "id": "check-next",
+          "text": "特性失败或在上次查看后变化时，直接依赖它的特性被标为接下来检查，箭头指向要检查的特性；特性自身的状态不变。",
+          "layer": "intent"
+        },
+        {
+          "id": "stable-cells",
+          "text": "第一次写入关系时自动排布全部特性，之后增删关系、改名、换分支都不移动已有特性；只有用户确认重新排布才会整体改变。",
+          "layer": "intent"
+        },
+        {
+          "id": "clear-routes",
+          "text": "连线只走横竖线段，不穿过其他节点，也不与其他连线重叠，选中特性从不改变路线。",
+          "layer": "intent"
+        },
+        {
+          "id": "overview",
+          "text": "概览只画有限条关系，先让有关系的特性各得一条；工具栏说明显示了多少条、共多少条。",
+          "layer": "intent"
+        },
+        {
+          "id": "focus",
+          "text": "选中、悬停或用键盘聚焦一个特性时，显示它的全部直接关系，其余特性变安静。",
+          "layer": "intent"
+        },
+        {
+          "id": "switch-view",
+          "text": "树和关系图按项目切换并记住，切换不改变层级、选中、视角和侧栏。",
+          "layer": "intent"
+        },
+        {
+          "id": "rail-relations",
+          "text": "L1 侧栏列出接下来检查和依赖于两组关系，证据默认折叠。",
+          "layer": "intent"
+        },
+        {
+          "id": "evidence",
+          "text": "每条关系带一至三条逐字引文；引文在工作区找不到时关系画成虚线并提示重新核查，引文恢复后自动复原。",
+          "layer": "intent"
+        }
+      ],
+      "samples": [
+        {
+          "id": "stored-positions",
+          "text": "第一批关系写入时排布并保存格子，之后增删关系、换分支和改名都不移动它们。",
+          "layer": "intent",
+          "test": {
+            "file": "apps/server/test/mcp.test.ts",
+            "name": "the first relation batch arranges its final board and later writes keep Graph positions",
+            "bodyHash": "0e6cbcee5ac6"
+          },
+          "place": 0
+        },
+        {
+          "id": "arrange-cost",
+          "text": "排布的加权距离不差于树顺序，且与特性和关系的先后顺序无关。",
+          "layer": "intent",
+          "test": {
+            "file": "packages/protocol/test/board-graph.test.ts",
+            "name": "Arrange preserves or improves weighted tree cost with mutual pairs and mixed branches",
+            "bodyHash": "8404e7e2b958"
+          },
+          "place": 1
+        },
+        {
+          "id": "routes-disjoint",
+          "text": "240 个随机看板上，路线确定，不穿过节点，也不与其他连线共线重叠。",
+          "layer": "intent",
+          "test": {
+            "file": "packages/protocol/test/board-graph.test.ts",
+            "name": "routes are deterministic and disjoint from nodes and collinear edges on 240 seeded boards",
+            "bodyHash": "58bf16e48d38"
+          },
+          "place": 2
+        },
+        {
+          "id": "overview-caps",
+          "text": "概览最多画 min(24, N) 条、每个特性最多 4 条，按跨分支和 ID 排序，不受证据是否有效和状态影响。",
+          "layer": "intent",
+          "test": {
+            "file": "packages/protocol/test/board-graph.test.ts",
+            "name": "overview caps are min(24, N) total and four incident edges, ranked by branch and endpoint IDs",
+            "bodyHash": "c17b0cba54af"
+          },
+          "place": 3
+        },
+        {
+          "id": "overview-connected",
+          "text": "概览先给每个有关系的特性一条连线，再补满其余。",
+          "layer": "intent",
+          "test": {
+            "file": "packages/protocol/test/board-graph.test.ts",
+            "name": "the overview gives every related feature an edge before filling up",
+            "bodyHash": "cbce1813b0d7"
+          },
+          "place": 4
+        },
+        {
+          "id": "check-next-marks",
+          "text": "只标记失败或已变化特性的出边及其直接依赖者，不改变其他内容。",
+          "layer": "intent",
+          "test": {
+            "file": "packages/protocol/test/board-graph.test.ts",
+            "name": "checkNext marks only outgoing edges from failed or changed features and only their dependents",
+            "bodyHash": "9ec2baca76e6"
+          },
+          "place": 5
+        },
+        {
+          "id": "view-switch",
+          "text": "切换视图只改变该项目的偏好，未知值回退到树。",
+          "layer": "intent",
+          "test": {
+            "file": "apps/web/src/state/board-graph.test.tsx",
+            "name": "set_view changes only the project preference, with a Tree fallback for unknown values",
+            "bodyHash": "13e17be8d242"
+          },
+          "place": 6
+        },
+        {
+          "id": "focus-edges",
+          "text": "选中、悬停或键盘聚焦特性时，画出它的全部直接关系。",
+          "layer": "intent",
+          "test": {
+            "file": "apps/web/src/state/board-graph.test.tsx",
+            "name": "Graph rendering > shows every incident edge on select, hover, or keyboard focus, with identical routes",
+            "bodyHash": "f7686acf08fe"
+          },
+          "place": 7
+        },
+        {
+          "id": "unverified-dashed",
+          "text": "只有证据失效的连线是虚线，工具栏显示概览关系数和总数。",
+          "layer": "intent",
+          "test": {
+            "file": "apps/web/src/state/board-graph.test.tsx",
+            "name": "Graph rendering > marks exactly the unverified edges for the dashed style",
+            "bodyHash": "90923bc4fb4c"
+          },
+          "place": 8
+        },
+        {
+          "id": "rail-both-directions",
+          "text": "侧栏按树顺序列出两个方向的关系，带证据和重新核查提示，中英文都有。",
+          "layer": "intent",
+          "test": {
+            "file": "packages/protocol/test/board-graph.test.ts",
+            "name": "rail lists both directions in tree order with evidence and recheck in %s",
+            "bodyHash": "b4a5e0172e2e"
+          },
+          "place": 9
+        },
+        {
+          "id": "relation-writes",
+          "text": "MCP 可单独或批量写入、替换、读取和删除有向关系，过期修订号被拒绝且不写入。",
+          "layer": "intent",
+          "test": {
+            "file": "apps/server/test/mcp.test.ts",
+            "name": "MCP writes, replaces, reads and removes ordered relations in standalone calls and batches",
+            "bodyHash": "2507ce49aa92"
+          },
+          "place": 10
+        },
+        {
+          "id": "evidence-freshness",
+          "text": "关系是否有效按工作区中已跟踪文件的引文计算，引文恢复后无需写看板即可复原。",
+          "layer": "intent",
+          "test": {
+            "file": "apps/server/test/mcp.test.ts",
+            "name": "Relation freshness uses current tracked working-tree quotes and recovers without a board write",
+            "bodyHash": "d82fd7750eb7"
+          },
+          "place": 11
+        },
+        {
+          "id": "attention-edges",
+          "text": "注意力视角下，所有指向待检查特性的连线都画出，包括概览之外的。",
+          "layer": "intent",
+          "place": 12,
+          "test": {
+            "file": "apps/web/src/state/board-graph.test.tsx",
+            "name": "Graph rendering > relations keeps the scene geometry at every level under both lenses"
+          }
+        },
+        {
+          "id": "attention-nodes",
+          "text": "注意力视角只把接下来检查的特性提到前面，其余安静的特性不变。",
+          "layer": "intent",
+          "place": 13,
+          "test": {
+            "file": "apps/web/src/state/board-graph.test.tsx",
+            "name": "Graph rendering > attention brings forward only the features to check",
+            "bodyHash": "645e6388442c"
+          }
+        }
+      ],
+      "branchId": "board",
+      "place": 2
     }
-  ]
+  ],
+  "relations": [
+    {
+      "featureId": "server-auth",
+      "reliesOn": "agent-drafted-board",
+      "text": "/mcp/ 请求不验启动令牌，只靠 MCP 会话令牌拦截。",
+      "evidence": [
+        {
+          "path": "apps/server/src/http/handler.ts",
+          "quote": "return options.mcp.handle(request, url.pathname.slice(\"/mcp/\".length));"
+        },
+        {
+          "path": "apps/server/src/mcp/server.ts",
+          "quote": "const session = sessions.get(token);"
+        }
+      ]
+    },
+    {
+      "featureId": "event-replay",
+      "reliesOn": "server-auth",
+      "text": "重连时要带启动令牌，令牌校验变了就连不上。",
+      "evidence": [
+        {
+          "path": "apps/web/src/api/socket.ts",
+          "quote": "url.searchParams.set(\"token\", token);"
+        },
+        {
+          "path": "apps/server/src/http/handler.ts",
+          "quote": "if (!hasToken(url.searchParams.get(\"token\"), options.token)) {"
+        }
+      ]
+    },
+    {
+      "featureId": "agent-sessions",
+      "reliesOn": "agent-profiles",
+      "text": "会话用配置给出的环境变量和密钥启动并脱敏。",
+      "evidence": [
+        {
+          "path": "apps/server/src/sessions/manager.ts",
+          "quote": "const { profile, env, secretValues } = profiles.launch(profileId);"
+        }
+      ]
+    },
+    {
+      "featureId": "approvals-modes",
+      "reliesOn": "agent-profiles",
+      "text": "会话启动时的权限模式取自配置的默认模式。",
+      "evidence": [
+        {
+          "path": "apps/server/src/sessions/manager.ts",
+          "quote": "await connection.setMode(agentSessionId, config.defaultMode);"
+        },
+        {
+          "path": "apps/server/src/sessions/manager.ts",
+          "quote": "defaultMode: profile.defaultMode,"
+        }
+      ]
+    },
+    {
+      "featureId": "web-workspace",
+      "reliesOn": "event-replay",
+      "text": "分块靠追加拼接，重放不去重就会重复文字。",
+      "evidence": [
+        {
+          "path": "apps/web/src/state/workspace.ts",
+          "quote": "if (seq <= state.lastSeq) return state;"
+        },
+        {
+          "path": "apps/web/src/state/events.ts",
+          "quote": "merged = { ...event, text: previous.text + event.text };"
+        }
+      ]
+    },
+    {
+      "featureId": "orchestration-runs",
+      "reliesOn": "agent-sessions",
+      "text": "每一步都等会话回合结束，并取其最终消息和错误。",
+      "evidence": [
+        {
+          "path": "apps/server/src/orchestration/runs.ts",
+          "quote": "const { stopReason, finalMessage, error } = await sessions.promptAndWait(session.id, text);"
+        }
+      ]
+    },
+    {
+      "featureId": "orchestration-runs",
+      "reliesOn": "approvals-modes",
+      "text": "圆桌会话的只读靠自动拒绝写类权限请求。",
+      "evidence": [
+        {
+          "path": "apps/server/src/sessions/manager.ts",
+          "quote": "if (session.access === \"ro\" && !readOnlyKinds.has(request.toolKind ?? \"\")) {"
+        },
+        {
+          "path": "apps/server/src/orchestration/runs.ts",
+          "quote": "startSession(state, { ...role, access: \"ro\", isolation: \"snapshot\" }, { snapshotCommit });"
+        }
+      ]
+    },
+    {
+      "featureId": "orchestration-runs",
+      "reliesOn": "agent-drafted-board",
+      "text": "主管的委派工具经看板同一个 MCP 服务提供。",
+      "evidence": [
+        {
+          "path": "apps/server/src/mcp/run-tools.ts",
+          "quote": "const tools = runs.toolsFor(sessionId);"
+        },
+        {
+          "path": "apps/server/src/mcp/server.ts",
+          "quote": "for (const register of providers) register(server, context);"
+        }
+      ]
+    },
+    {
+      "featureId": "orchestration-runs",
+      "reliesOn": "worker-worktrees",
+      "text": "工作者和圆桌在新建的工作树里运行，建不成就失败。",
+      "evidence": [
+        {
+          "path": "apps/server/src/orchestration/runs.ts",
+          "quote": "cwd = (await createWorktree(cwd, worktreeId)).path;"
+        },
+        {
+          "path": "apps/server/src/orchestration/runs.ts",
+          "quote": "cwd = (await createSnapshotWorktree(cwd, worktreeId, options.snapshotCommit)).path;"
+        }
+      ]
+    },
+    {
+      "featureId": "agent-drafted-board",
+      "reliesOn": "agent-sessions",
+      "text": "起草要求会话拿到 MCP 服务，否则以 409 拒绝。",
+      "evidence": [
+        {
+          "path": "apps/server/src/http/board.ts",
+          "quote": "const session = await sessions.createWithMcp({"
+        },
+        {
+          "path": "apps/server/src/sessions/manager.ts",
+          "quote": "if (!mcpServers.length) throw new ApiError(409, \"Draft agent requires HTTP or stdio MCP support\");"
+        }
+      ]
+    },
+    {
+      "featureId": "run-tests",
+      "reliesOn": "agent-drafted-board",
+      "text": "“绑定后测试变了”比对绑定时写入的测试体哈希。",
+      "evidence": [
+        {
+          "path": "apps/server/src/board/view.ts",
+          "quote": "changedSinceBinding: test.bodyHash !== undefined && test.bodyHash !== current,"
+        },
+        {
+          "path": "apps/server/src/mcp/board-tools.ts",
+          "quote": "test: { ...args.test, ...(binding.bodyHash && { bodyHash: binding.bodyHash }) },"
+        }
+      ]
+    },
+    {
+      "featureId": "board-map",
+      "reliesOn": "run-tests",
+      "text": "地图的过期原因文字按运行得出的原因码查表。",
+      "evidence": [
+        {
+          "path": "packages/protocol/src/board-scene.ts",
+          "quote": "return sample.reasons.map(code => ({ code, text: Object.hasOwn(table, code) ? table[code] : text.reasonUnavailable }));"
+        },
+        {
+          "path": "apps/server/src/board/view.ts",
+          "quote": "if (featureChanged) reasons.push(\"feature_code_changed_since_run\");"
+        }
+      ]
+    },
+    {
+      "featureId": "board-map",
+      "reliesOn": "since-last-seen",
+      "text": "节点的已变化和活跃强调来自上次查看和实时活动。",
+      "evidence": [
+        {
+          "path": "packages/protocol/src/board-scene.ts",
+          "quote": "const changedIds = new Set(view.sinceLastSeen?.changedFeatureIds);"
+        },
+        {
+          "path": "packages/protocol/src/board-scene.ts",
+          "quote": "const sessions = feature.active ? (feature.activeBy ?? []).map(({ sessionId, title }) => ({ sessionId, title })) : [];"
+        }
+      ]
+    },
+    {
+      "featureId": "board-map",
+      "reliesOn": "agent-drafted-board",
+      "text": "树行数在每次看板写入时保存。",
+      "evidence": [
+        {
+          "path": "apps/server/src/board/write.ts",
+          "quote": "board.rowSpans = resolveBoardRowSpans(board);"
+        }
+      ]
+    },
+    {
+      "featureId": "since-last-seen",
+      "reliesOn": "web-workspace",
+      "text": "节点闪动依据工具调用事件里的文件位置。",
+      "evidence": [
+        {
+          "path": "apps/server/src/board/activity.ts",
+          "quote": "for (const path of event.locations ?? []) {"
+        },
+        {
+          "path": "apps/server/src/agents/acp/updates.ts",
+          "quote": "locations: update.locations?.map(({ path }) => redact(path)) ?? prior?.locations,"
+        }
+      ]
+    },
+    {
+      "featureId": "since-last-seen",
+      "reliesOn": "worker-worktrees",
+      "text": "未合并工作者的活动靠读取受管工作树得出。",
+      "evidence": [
+        {
+          "path": "apps/server/src/board/activity.ts",
+          "quote": "const { mainPath, managed } = await readManagedWorktrees(repo, runPaths);"
+        }
+      ]
+    },
+    {
+      "featureId": "board-graph",
+      "reliesOn": "agent-drafted-board",
+      "text": "有关系后，关系图格子随每次看板写入保存。",
+      "evidence": [
+        {
+          "path": "apps/server/src/board/write.ts",
+          "quote": "const places = update === \"rearrangeGraph\" ? arrangeGraphPlaces(board) : resolveGraphPlaces(board);"
+        }
+      ]
+    },
+    {
+      "featureId": "board-graph",
+      "reliesOn": "since-last-seen",
+      "text": "上次查看后变化的特性会触发“接下来检查”。",
+      "evidence": [
+        {
+          "path": "packages/protocol/src/board-scene.ts",
+          "quote": "if (status === \"failed\" || changedSinceSeen) changedOrFailed.add(featureId);"
+        },
+        {
+          "path": "packages/protocol/src/board-scene.ts",
+          "quote": "const changedSinceSeen = feature.changedSinceSeen || changedIds.has(featureId);"
+        }
+      ]
+    },
+    {
+      "featureId": "board-graph",
+      "reliesOn": "run-tests",
+      "text": "运行得出的失败状态会触发“接下来检查”。",
+      "evidence": [
+        {
+          "path": "packages/protocol/src/board-scene.ts",
+          "quote": "const needsCheck = changedOrFailed.has(from);"
+        },
+        {
+          "path": "apps/server/src/board/view.ts",
+          "quote": "if (run.commit === head && result.status === \"failed\") {"
+        }
+      ]
+    },
+    {
+      "featureId": "board-graph",
+      "reliesOn": "board-map",
+      "text": "图节点的名称、状态和缩放比例沿用树状地图。",
+      "evidence": [
+        {
+          "path": "apps/web/src/state/board-graph.ts",
+          "quote": "const features = new Map(scene.map.features.map(feature => [feature.featureId, feature]));"
+        },
+        {
+          "path": "apps/web/src/state/board-graph.ts",
+          "quote": "const { canvas, pxPerGu, toPxPoint, toPxRect } = projectBoardGeometry(graph.bounds, mapClientWidthPx);"
+        }
+      ]
+    },
+    {
+      "featureId": "agent-drafted-board",
+      "reliesOn": "board-graph",
+      "text": "智能体写关系时，引文校验由关系模块完成。",
+      "evidence": [
+        {
+          "path": "apps/server/src/mcp/board-tools.ts",
+          "quote": "await upsertRelation(projectPath, draft, change);"
+        },
+        {
+          "path": "apps/server/src/board/relations.ts",
+          "quote": "if (!await matches(item)) {"
+        }
+      ]
+    }
+  ],
+  "graphPlaces": {
+    "server-auth": {
+      "col": 3,
+      "row": 2
+    },
+    "event-replay": {
+      "col": 2,
+      "row": 2
+    },
+    "web-workspace": {
+      "col": 2,
+      "row": 1
+    },
+    "agent-sessions": {
+      "col": 1,
+      "row": 2
+    },
+    "orchestration-runs": {
+      "col": 1,
+      "row": 1
+    },
+    "approvals-modes": {
+      "col": 0,
+      "row": 1
+    },
+    "agent-profiles": {
+      "col": 0,
+      "row": 2
+    },
+    "worker-worktrees": {
+      "col": 1,
+      "row": 0
+    },
+    "board-map": {
+      "col": 4,
+      "row": 0
+    },
+    "run-tests": {
+      "col": 4,
+      "row": 1
+    },
+    "agent-drafted-board": {
+      "col": 3,
+      "row": 1
+    },
+    "since-last-seen": {
+      "col": 2,
+      "row": 0
+    },
+    "board-graph": {
+      "col": 3,
+      "row": 0
+    }
+  }
 }
