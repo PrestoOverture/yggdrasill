@@ -188,6 +188,37 @@ describe("Graph rendering", () => {
     }
   });
 
+  test("marks exactly the unverified edges for the dashed style", () => {
+    const markup = renderToStaticMarkup(
+      <BoardGraph
+        scene={relations}
+        nav={policyLevel}
+        lens="all"
+        viewport={viewport}
+        paneRef={{ current: null }}
+        projectName="Golden"
+        mutationBusy={false}
+        onDispatchIntent={() => {}}
+      />,
+    );
+    const drawn = relations.graph.edges.filter(edge => edge.overview || isIncidentTo(edge, "policy"));
+    expect(drawn.some(edge => !edge.verified)).toBe(true);
+    for (const { from, to, verified } of drawn) {
+      expect(markup).toMatch(new RegExp(`data-from="${from}" data-to="${to}" data-salience="\\w+" data-verified="${verified}"`));
+    }
+    const css = readFileSync(resolve(import.meta.dir, "../views/BoardGraph.css"), "utf8");
+    expect(css).toMatch(/\[data-verified="false"\] \.board-graph-edge-line \{[^}]*stroke-dasharray/);
+  });
+
+  test("attention brings forward only the features to check", () => {
+    const scene = structuredClone(relations);
+    for (const feature of scene.map.features) feature.salience = "quiet";
+    for (const node of scene.graph.nodes) node.checkNext = node.featureId === "core";
+    expect(buildGraphViewModel(scene, mapLevel, "attention").nodes.filter(node => node.salience !== "quiet")
+      .map(node => node.featureId)).toEqual(["core"]);
+    expect(buildGraphViewModel(scene, mapLevel, "all").nodes.every(node => node.salience === "quiet")).toBe(true);
+  });
+
   test("keeps the edge sentence beside its route and inside the viewport", () => {
     const route = [{ x: 40, y: 75 }, { x: 260, y: 75 }];
     const size = { width: 160, height: 32 };
