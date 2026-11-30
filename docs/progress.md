@@ -247,3 +247,24 @@ Next session: the relation Graph (roundtable first, once the user has used the t
 | Task | Worker | Result |
 |---|---|---|
 | 9.2 Graph positions, routing, scene v4 | Codex (T3 worktree, `17ecdd7`) + Claude fix | Claude re-ran protocol/server tests (181 after the fix), typecheck and build; web red only for v4 (one version assertion, two unhandled intents). Claude's own geometry fuzz (400 boards, 15,095 edges): no segment in or on a foreign node, no collinear overlap, caps hold. Nine mutations: seven fail tests at once; two survived (cells stored without relations, the further row) and got tests. Arrange tried only one round above 24 features → now 60 (40 features: mean relation distance 2.72 → 2.05, 13 ms). Merged to local branch `m7` |
+| 9.3 Web renders the Graph | Codex (T3 worktree, `ecad24c`) + Claude fixes | Claude re-ran all checks (271 tests). Nine mutations: six fail tests, one equivalent, two survivors (dashed unverified edges, attention scope) got tests; one more (409 retry) was stopped because it looped forever. Live data led to four small Claude changes, each tested: the overview gives every related feature an edge first; it no longer ranks by verification (that moved an unverified edge off the canvas, against the user's decision); the toolbar says how many relations are shown; Attention draws every edge to check. Section 11 updated accordingly |
+| 9.4 Relations and upkeep | Claude Opus 5.5 in Yggdrasill (clones, mode set to `default`, approval filter active) | Three sessions; the first result was dropped (Graph samples inside `board-map`). Kept: new feature `board-graph` (关系图), 21 relations with quotes, all verified; rebinding; coverage gap 10 → 0. Only `board.json` changed. Approvals in the two kept sessions: 20 allowed, 6 rejected (shell chains) |
+
+| M7 | PASS 2026-11-30 (user still to look) | Headless Chrome at 1280×800, clone of this repo, 274 results, 13 features passed. All 13 nodes drawn, no Graph scroll, no clipped name; 13 of 21 relations in the overview, no related feature isolated; node rects and routes identical at map / L1 / L2 and after lens and view switches; Tree ⇄ Graph keeps rail, breadcrumbs and lens and is remembered after reload; selecting `board-map` drew all its edges and the rail had every sentence; one Tab stop, arrows reach all nodes, Enter opens; a broken quote made its edge dashed and moved nothing, restoring it verified it again; breaking reconnect backoff failed exactly `event-replay` and marked exactly `web-workspace`, whose edge is drawn under Attention; adding a feature with a relation moved nothing (done by editing the file); Re-arrange asks, cancel writes nothing, confirm writes one revision, stale 409, no token 401; grayscale distinguishable. Geometry fuzz: see 9.2. Not run: branch level rects in the live page (covered by renderer tests) |
+
+## Status at end of 2026-11-30
+
+`main` = the merge of `m7` plus the board and this note; 274 tests, typecheck and build green. Pushed up to `08567fb`; the rest is local.
+
+Known gaps:
+- The tree of this repo now has 13 features and needs 17 px of vertical scroll at 1280×800 (32 px at 1440×900, none at 1920×1080). M6's "no scrolling" no longer holds for this board.
+- `get_board` without a filter is too large for one agent read (the agent fell back to per-feature reads).
+- A test bound by a title built in a loop stays unverified (one sample).
+
+For Gemini when it is back (about 2026-12-03), renderer only:
+1. Tree: fit the height as well as the width (first gap above).
+2. Graph: the two-line toolbar hint and the `R` shortcut text; unused space right and below at 1920 px; weak contrast of the checked edge under Attention; a same-row edge is cut by the casing of a crossing line right before its arrowhead.
+3. Edge sentence falls back to the toolbar when there is no room; long signals truncate in the node's second line.
+4. English chrome beside zh-CN content, rail width 380 → 340 px (from M6).
+
+Next: the user looks at the Graph; falsification design; agents' logins last.
