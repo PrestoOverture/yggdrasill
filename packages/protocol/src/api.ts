@@ -30,6 +30,9 @@ export type BoardPosition = z.infer<typeof boardPositionSchema>;
 export const moveBoardFeatureRequestSchema = boardPositionSchema.extend({
   expectedRev: z.int().nonnegative(),
 });
+export const rearrangeBoardGraphRequestSchema = z.strictObject({
+  expectedRev: moveBoardFeatureRequestSchema.shape.expectedRev,
+});
 
 export const createProfileRequestSchema = profileSchema.omit({ id: true }).extend({
   env: z.array(profileEnvSchema.omit({ hasValue: true })),

@@ -1,5 +1,5 @@
 {
-  "version": 3,
+  "version": 4,
   "hud": {
     "counts": {
       "failed": 1,
@@ -1594,6 +1594,76 @@
         },
         "enabled": true,
         "disabledReason": null
+      },
+      {
+        "code": "set_view",
+        "params": {
+          "view": "tree"
+        },
+        "enabled": true,
+        "disabledReason": null
+      },
+      {
+        "code": "set_view",
+        "params": {
+          "view": "graph"
+        },
+        "enabled": true,
+        "disabledReason": null
+      }
+    ]
+  },
+  "graph": {
+    "bounds": {
+      "x": 0,
+      "y": 0,
+      "w": 30,
+      "h": 3
+    },
+    "nodes": [
+      {
+        "featureId": "checks",
+        "cell": {
+          "col": 0,
+          "row": 0
+        },
+        "rect": {
+          "x": 0,
+          "y": 0,
+          "w": 4.6,
+          "h": 1.5
+        },
+        "branchName": "Checks",
+        "checkNext": false
+      },
+      {
+        "featureId": "reports",
+        "cell": {
+          "col": 1,
+          "row": 0
+        },
+        "rect": {
+          "x": 6,
+          "y": 0,
+          "w": 4.6,
+          "h": 1.5
+        },
+        "branchName": "Review",
+        "checkNext": false
+      }
+    ],
+    "edges": [],
+    "empty": {
+      "text": "There are no relations on this board yet."
+    },
+    "intents": [
+      {
+        "code": "rearrange_graph",
+        "params": {
+          "expectedRev": 12
+        },
+        "enabled": false,
+        "disabledReason": "There are no relations on this board yet."
       }
     ]
   },
@@ -1702,6 +1772,8 @@
       "attention": "Needs your attention",
       "sinceLastSeen": "Since you last looked",
       "workingNow": "Working now",
+      "checkNext": "Check next",
+      "dependsOn": "Depends on",
       "behaviours": "Expected behaviours",
       "samples": "Samples",
       "paths": "Paths"
@@ -3028,6 +3100,18 @@
           "count": 0,
           "visibleCount": 0,
           "items": []
+        },
+        "relations": {
+          "checkNext": {
+            "count": 0,
+            "visibleCount": 0,
+            "items": []
+          },
+          "dependsOn": {
+            "count": 0,
+            "visibleCount": 0,
+            "items": []
+          }
         }
       },
       {
@@ -3126,6 +3210,18 @@
           "count": 0,
           "visibleCount": 0,
           "items": []
+        },
+        "relations": {
+          "checkNext": {
+            "count": 0,
+            "visibleCount": 0,
+            "items": []
+          },
+          "dependsOn": {
+            "count": 0,
+            "visibleCount": 0,
+            "items": []
+          }
         }
       }
     ]

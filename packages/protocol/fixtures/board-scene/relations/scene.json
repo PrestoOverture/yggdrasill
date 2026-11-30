@@ -1,0 +1,3117 @@
+{
+  "version": 4,
+  "hud": {
+    "counts": {
+      "failed": 1,
+      "stale": 0,
+      "untested": 9,
+      "passed": 0,
+      "changed": 0,
+      "active": 0
+    },
+    "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "lastRun": null,
+    "running": false,
+    "coverageGap": 0,
+    "intents": [
+      {
+        "code": "run_tests",
+        "enabled": true,
+        "disabledReason": null
+      },
+      {
+        "code": "mark_seen",
+        "enabled": true,
+        "disabledReason": null
+      },
+      {
+        "code": "draft_board",
+        "params": {},
+        "enabled": true,
+        "disabledReason": null
+      }
+    ]
+  },
+  "map": {
+    "trunk": "The workspace records changes and protects access to files.",
+    "bounds": {
+      "x": 0,
+      "y": 0,
+      "w": 30,
+      "h": 16
+    },
+    "trunkNode": {
+      "rect": {
+        "x": 0,
+        "y": 7.25,
+        "w": 2.6,
+        "h": 1.5
+      },
+      "status": {
+        "code": "failed",
+        "text": "failed"
+      },
+      "salience": "urgent",
+      "intents": [
+        {
+          "code": "zoom_to_map",
+          "enabled": true,
+          "disabledReason": null
+        }
+      ]
+    },
+    "branches": [
+      {
+        "branchId": "policy",
+        "name": "Policy",
+        "statusLine": "3 features · 1 failed · 2 untested",
+        "status": {
+          "code": "failed",
+          "text": "failed"
+        },
+        "rect": {
+          "x": 4.6,
+          "y": 1.5,
+          "w": 4.8,
+          "h": 1.5
+        },
+        "salience": "urgent",
+        "sampleCount": 1,
+        "intents": [
+          {
+            "code": "zoom_to_branch",
+            "params": {
+              "branchId": "policy"
+            },
+            "enabled": true,
+            "disabledReason": null
+          }
+        ]
+      },
+      {
+        "branchId": "work",
+        "name": "Workflows",
+        "statusLine": "2 features · 2 untested",
+        "status": {
+          "code": "untested",
+          "text": "untested"
+        },
+        "rect": {
+          "x": 4.6,
+          "y": 5.75,
+          "w": 4.8,
+          "h": 1.5
+        },
+        "salience": "normal",
+        "sampleCount": 0,
+        "intents": [
+          {
+            "code": "zoom_to_branch",
+            "params": {
+              "branchId": "work"
+            },
+            "enabled": true,
+            "disabledReason": null
+          }
+        ]
+      },
+      {
+        "branchId": "files",
+        "name": "Files",
+        "statusLine": "5 features · 5 untested",
+        "status": {
+          "code": "untested",
+          "text": "untested"
+        },
+        "rect": {
+          "x": 4.6,
+          "y": 11.5,
+          "w": 4.8,
+          "h": 1.5
+        },
+        "salience": "normal",
+        "sampleCount": 0,
+        "intents": [
+          {
+            "code": "zoom_to_branch",
+            "params": {
+              "branchId": "files"
+            },
+            "enabled": true,
+            "disabledReason": null
+          }
+        ]
+      }
+    ],
+    "features": [
+      {
+        "featureId": "policy",
+        "branchId": "policy",
+        "place": 0,
+        "name": "Access policy",
+        "status": {
+          "code": "failed",
+          "text": "failed"
+        },
+        "signal": null,
+        "salience": "urgent",
+        "sampleCount": 1,
+        "samples": [
+          {
+            "sampleId": "scope",
+            "place": 0,
+            "status": {
+              "code": "failed",
+              "text": "failed"
+            },
+            "salience": "urgent",
+            "intents": [
+              {
+                "code": "zoom_to_sample",
+                "params": {
+                  "featureId": "policy",
+                  "sampleId": "scope"
+                },
+                "enabled": true,
+                "disabledReason": null
+              }
+            ],
+            "point": {
+              "x": 17.75,
+              "y": 0.45
+            }
+          }
+        ],
+        "intents": [
+          {
+            "code": "zoom_to_feature",
+            "params": {
+              "featureId": "policy"
+            },
+            "enabled": true,
+            "disabledReason": null
+          },
+          {
+            "code": "move_feature",
+            "params": {
+              "featureId": "policy",
+              "branchId": "policy",
+              "place": 0,
+              "expectedRev": 9
+            },
+            "enabled": true,
+            "disabledReason": null
+          }
+        ],
+        "rect": {
+          "x": 11.4,
+          "y": 0,
+          "w": 5.6,
+          "h": 1.5
+        },
+        "twigs": [
+          {
+            "from": {
+              "x": 17.25,
+              "y": 0.75
+            },
+            "to": {
+              "x": 17.75,
+              "y": 0.75
+            }
+          }
+        ]
+      },
+      {
+        "featureId": "core",
+        "branchId": "policy",
+        "place": 1,
+        "name": "Session core",
+        "status": {
+          "code": "untested",
+          "text": "untested"
+        },
+        "signal": null,
+        "salience": "normal",
+        "sampleCount": 0,
+        "samples": [],
+        "intents": [
+          {
+            "code": "zoom_to_feature",
+            "params": {
+              "featureId": "core"
+            },
+            "enabled": true,
+            "disabledReason": null
+          },
+          {
+            "code": "move_feature",
+            "params": {
+              "featureId": "core",
+              "branchId": "policy",
+              "place": 1,
+              "expectedRev": 9
+            },
+            "enabled": true,
+            "disabledReason": null
+          }
+        ],
+        "rect": {
+          "x": 11.4,
+          "y": 1.5,
+          "w": 5.6,
+          "h": 1.5
+        },
+        "twigs": []
+      },
+      {
+        "featureId": "history",
+        "branchId": "policy",
+        "place": 2,
+        "name": "Event history",
+        "status": {
+          "code": "untested",
+          "text": "untested"
+        },
+        "signal": null,
+        "salience": "normal",
+        "sampleCount": 0,
+        "samples": [],
+        "intents": [
+          {
+            "code": "zoom_to_feature",
+            "params": {
+              "featureId": "history"
+            },
+            "enabled": true,
+            "disabledReason": null
+          },
+          {
+            "code": "move_feature",
+            "params": {
+              "featureId": "history",
+              "branchId": "policy",
+              "place": 2,
+              "expectedRev": 9
+            },
+            "enabled": true,
+            "disabledReason": null
+          }
+        ],
+        "rect": {
+          "x": 11.4,
+          "y": 3,
+          "w": 5.6,
+          "h": 1.5
+        },
+        "twigs": []
+      },
+      {
+        "featureId": "review",
+        "branchId": "work",
+        "place": 0,
+        "name": "Review queue",
+        "status": {
+          "code": "untested",
+          "text": "untested"
+        },
+        "signal": null,
+        "salience": "normal",
+        "sampleCount": 0,
+        "samples": [],
+        "intents": [
+          {
+            "code": "zoom_to_feature",
+            "params": {
+              "featureId": "review"
+            },
+            "enabled": true,
+            "disabledReason": null
+          },
+          {
+            "code": "move_feature",
+            "params": {
+              "featureId": "review",
+              "branchId": "work",
+              "place": 0,
+              "expectedRev": 9
+            },
+            "enabled": true,
+            "disabledReason": null
+          }
+        ],
+        "rect": {
+          "x": 11.4,
+          "y": 5,
+          "w": 5.6,
+          "h": 1.5
+        },
+        "twigs": []
+      },
+      {
+        "featureId": "publish",
+        "branchId": "work",
+        "place": 1,
+        "name": "Publish changes",
+        "status": {
+          "code": "untested",
+          "text": "untested"
+        },
+        "signal": null,
+        "salience": "normal",
+        "sampleCount": 0,
+        "samples": [],
+        "intents": [
+          {
+            "code": "zoom_to_feature",
+            "params": {
+              "featureId": "publish"
+            },
+            "enabled": true,
+            "disabledReason": null
+          },
+          {
+            "code": "move_feature",
+            "params": {
+              "featureId": "publish",
+              "branchId": "work",
+              "place": 1,
+              "expectedRev": 9
+            },
+            "enabled": true,
+            "disabledReason": null
+          }
+        ],
+        "rect": {
+          "x": 11.4,
+          "y": 6.5,
+          "w": 5.6,
+          "h": 1.5
+        },
+        "twigs": []
+      },
+      {
+        "featureId": "formats",
+        "branchId": "files",
+        "place": 0,
+        "name": "File formats",
+        "status": {
+          "code": "untested",
+          "text": "untested"
+        },
+        "signal": null,
+        "salience": "normal",
+        "sampleCount": 0,
+        "samples": [],
+        "intents": [
+          {
+            "code": "zoom_to_feature",
+            "params": {
+              "featureId": "formats"
+            },
+            "enabled": true,
+            "disabledReason": null
+          },
+          {
+            "code": "move_feature",
+            "params": {
+              "featureId": "formats",
+              "branchId": "files",
+              "place": 0,
+              "expectedRev": 9
+            },
+            "enabled": true,
+            "disabledReason": null
+          }
+        ],
+        "rect": {
+          "x": 11.4,
+          "y": 8.5,
+          "w": 5.6,
+          "h": 1.5
+        },
+        "twigs": []
+      },
+      {
+        "featureId": "archive",
+        "branchId": "files",
+        "place": 1,
+        "name": "Archive files",
+        "status": {
+          "code": "untested",
+          "text": "untested"
+        },
+        "signal": null,
+        "salience": "normal",
+        "sampleCount": 0,
+        "samples": [],
+        "intents": [
+          {
+            "code": "zoom_to_feature",
+            "params": {
+              "featureId": "archive"
+            },
+            "enabled": true,
+            "disabledReason": null
+          },
+          {
+            "code": "move_feature",
+            "params": {
+              "featureId": "archive",
+              "branchId": "files",
+              "place": 1,
+              "expectedRev": 9
+            },
+            "enabled": true,
+            "disabledReason": null
+          }
+        ],
+        "rect": {
+          "x": 11.4,
+          "y": 10,
+          "w": 5.6,
+          "h": 1.5
+        },
+        "twigs": []
+      },
+      {
+        "featureId": "read",
+        "branchId": "files",
+        "place": 2,
+        "name": "Read files",
+        "status": {
+          "code": "untested",
+          "text": "untested"
+        },
+        "signal": null,
+        "salience": "normal",
+        "sampleCount": 0,
+        "samples": [],
+        "intents": [
+          {
+            "code": "zoom_to_feature",
+            "params": {
+              "featureId": "read"
+            },
+            "enabled": true,
+            "disabledReason": null
+          },
+          {
+            "code": "move_feature",
+            "params": {
+              "featureId": "read",
+              "branchId": "files",
+              "place": 2,
+              "expectedRev": 9
+            },
+            "enabled": true,
+            "disabledReason": null
+          }
+        ],
+        "rect": {
+          "x": 11.4,
+          "y": 11.5,
+          "w": 5.6,
+          "h": 1.5
+        },
+        "twigs": []
+      },
+      {
+        "featureId": "search",
+        "branchId": "files",
+        "place": 3,
+        "name": "Search files",
+        "status": {
+          "code": "untested",
+          "text": "untested"
+        },
+        "signal": null,
+        "salience": "normal",
+        "sampleCount": 0,
+        "samples": [],
+        "intents": [
+          {
+            "code": "zoom_to_feature",
+            "params": {
+              "featureId": "search"
+            },
+            "enabled": true,
+            "disabledReason": null
+          },
+          {
+            "code": "move_feature",
+            "params": {
+              "featureId": "search",
+              "branchId": "files",
+              "place": 3,
+              "expectedRev": 9
+            },
+            "enabled": true,
+            "disabledReason": null
+          }
+        ],
+        "rect": {
+          "x": 11.4,
+          "y": 13,
+          "w": 5.6,
+          "h": 1.5
+        },
+        "twigs": []
+      },
+      {
+        "featureId": "export",
+        "branchId": "files",
+        "place": 4,
+        "name": "Export files",
+        "status": {
+          "code": "untested",
+          "text": "untested"
+        },
+        "signal": null,
+        "salience": "normal",
+        "sampleCount": 0,
+        "samples": [],
+        "intents": [
+          {
+            "code": "zoom_to_feature",
+            "params": {
+              "featureId": "export"
+            },
+            "enabled": true,
+            "disabledReason": null
+          },
+          {
+            "code": "move_feature",
+            "params": {
+              "featureId": "export",
+              "branchId": "files",
+              "place": 4,
+              "expectedRev": 9
+            },
+            "enabled": true,
+            "disabledReason": null
+          }
+        ],
+        "rect": {
+          "x": 11.4,
+          "y": 14.5,
+          "w": 5.6,
+          "h": 1.5
+        },
+        "twigs": []
+      }
+    ],
+    "edges": [
+      {
+        "kind": "trunk_branch",
+        "branchId": "policy",
+        "from": {
+          "x": 2.6,
+          "y": 8
+        },
+        "to": {
+          "x": 4.6,
+          "y": 2.25
+        },
+        "weightClass": 1,
+        "status": {
+          "code": "failed",
+          "text": "failed"
+        },
+        "salience": "urgent"
+      },
+      {
+        "kind": "trunk_branch",
+        "branchId": "work",
+        "from": {
+          "x": 2.6,
+          "y": 8
+        },
+        "to": {
+          "x": 4.6,
+          "y": 6.5
+        },
+        "weightClass": 1,
+        "status": {
+          "code": "untested",
+          "text": "untested"
+        },
+        "salience": "normal"
+      },
+      {
+        "kind": "trunk_branch",
+        "branchId": "files",
+        "from": {
+          "x": 2.6,
+          "y": 8
+        },
+        "to": {
+          "x": 4.6,
+          "y": 12.25
+        },
+        "weightClass": 1,
+        "status": {
+          "code": "untested",
+          "text": "untested"
+        },
+        "salience": "normal"
+      },
+      {
+        "kind": "branch_feature",
+        "branchId": "policy",
+        "featureId": "policy",
+        "from": {
+          "x": 9.4,
+          "y": 2.25
+        },
+        "to": {
+          "x": 11.4,
+          "y": 0.75
+        },
+        "weightClass": 1,
+        "status": {
+          "code": "failed",
+          "text": "failed"
+        },
+        "salience": "urgent"
+      },
+      {
+        "kind": "branch_feature",
+        "branchId": "policy",
+        "featureId": "core",
+        "from": {
+          "x": 9.4,
+          "y": 2.25
+        },
+        "to": {
+          "x": 11.4,
+          "y": 2.25
+        },
+        "weightClass": 1,
+        "status": {
+          "code": "untested",
+          "text": "untested"
+        },
+        "salience": "normal"
+      },
+      {
+        "kind": "branch_feature",
+        "branchId": "policy",
+        "featureId": "history",
+        "from": {
+          "x": 9.4,
+          "y": 2.25
+        },
+        "to": {
+          "x": 11.4,
+          "y": 3.75
+        },
+        "weightClass": 1,
+        "status": {
+          "code": "untested",
+          "text": "untested"
+        },
+        "salience": "normal"
+      },
+      {
+        "kind": "branch_feature",
+        "branchId": "work",
+        "featureId": "review",
+        "from": {
+          "x": 9.4,
+          "y": 6.5
+        },
+        "to": {
+          "x": 11.4,
+          "y": 5.75
+        },
+        "weightClass": 1,
+        "status": {
+          "code": "untested",
+          "text": "untested"
+        },
+        "salience": "normal"
+      },
+      {
+        "kind": "branch_feature",
+        "branchId": "work",
+        "featureId": "publish",
+        "from": {
+          "x": 9.4,
+          "y": 6.5
+        },
+        "to": {
+          "x": 11.4,
+          "y": 7.25
+        },
+        "weightClass": 1,
+        "status": {
+          "code": "untested",
+          "text": "untested"
+        },
+        "salience": "normal"
+      },
+      {
+        "kind": "branch_feature",
+        "branchId": "files",
+        "featureId": "formats",
+        "from": {
+          "x": 9.4,
+          "y": 12.25
+        },
+        "to": {
+          "x": 11.4,
+          "y": 9.25
+        },
+        "weightClass": 1,
+        "status": {
+          "code": "untested",
+          "text": "untested"
+        },
+        "salience": "normal"
+      },
+      {
+        "kind": "branch_feature",
+        "branchId": "files",
+        "featureId": "archive",
+        "from": {
+          "x": 9.4,
+          "y": 12.25
+        },
+        "to": {
+          "x": 11.4,
+          "y": 10.75
+        },
+        "weightClass": 1,
+        "status": {
+          "code": "untested",
+          "text": "untested"
+        },
+        "salience": "normal"
+      },
+      {
+        "kind": "branch_feature",
+        "branchId": "files",
+        "featureId": "read",
+        "from": {
+          "x": 9.4,
+          "y": 12.25
+        },
+        "to": {
+          "x": 11.4,
+          "y": 12.25
+        },
+        "weightClass": 1,
+        "status": {
+          "code": "untested",
+          "text": "untested"
+        },
+        "salience": "normal"
+      },
+      {
+        "kind": "branch_feature",
+        "branchId": "files",
+        "featureId": "search",
+        "from": {
+          "x": 9.4,
+          "y": 12.25
+        },
+        "to": {
+          "x": 11.4,
+          "y": 13.75
+        },
+        "weightClass": 1,
+        "status": {
+          "code": "untested",
+          "text": "untested"
+        },
+        "salience": "normal"
+      },
+      {
+        "kind": "branch_feature",
+        "branchId": "files",
+        "featureId": "export",
+        "from": {
+          "x": 9.4,
+          "y": 12.25
+        },
+        "to": {
+          "x": 11.4,
+          "y": 15.25
+        },
+        "weightClass": 1,
+        "status": {
+          "code": "untested",
+          "text": "untested"
+        },
+        "salience": "normal"
+      }
+    ],
+    "freePlaces": [
+      {
+        "branchId": "policy",
+        "place": 3,
+        "rect": {
+          "x": 11.4,
+          "y": 4.5,
+          "w": 5.6,
+          "h": 1.5
+        }
+      },
+      {
+        "branchId": "work",
+        "place": 2,
+        "rect": {
+          "x": 11.4,
+          "y": 8,
+          "w": 5.6,
+          "h": 1.5
+        }
+      },
+      {
+        "branchId": "files",
+        "place": 5,
+        "rect": {
+          "x": 11.4,
+          "y": 16,
+          "w": 5.6,
+          "h": 1.5
+        }
+      }
+    ],
+    "intents": [
+      {
+        "code": "set_lens",
+        "params": {
+          "lens": "all"
+        },
+        "enabled": true,
+        "disabledReason": null
+      },
+      {
+        "code": "set_lens",
+        "params": {
+          "lens": "attention"
+        },
+        "enabled": true,
+        "disabledReason": null
+      },
+      {
+        "code": "set_view",
+        "params": {
+          "view": "tree"
+        },
+        "enabled": true,
+        "disabledReason": null
+      },
+      {
+        "code": "set_view",
+        "params": {
+          "view": "graph"
+        },
+        "enabled": true,
+        "disabledReason": null
+      }
+    ]
+  },
+  "graph": {
+    "bounds": {
+      "x": 0,
+      "y": 0,
+      "w": 30,
+      "h": 15
+    },
+    "nodes": [
+      {
+        "featureId": "policy",
+        "cell": {
+          "col": 2,
+          "row": 1
+        },
+        "rect": {
+          "x": 12,
+          "y": 3,
+          "w": 4.6,
+          "h": 1.5
+        },
+        "branchName": "Policy",
+        "checkNext": false
+      },
+      {
+        "featureId": "core",
+        "cell": {
+          "col": 2,
+          "row": 0
+        },
+        "rect": {
+          "x": 12,
+          "y": 0,
+          "w": 4.6,
+          "h": 1.5
+        },
+        "branchName": "Policy",
+        "checkNext": true
+      },
+      {
+        "featureId": "history",
+        "cell": {
+          "col": 4,
+          "row": 0
+        },
+        "rect": {
+          "x": 24,
+          "y": 0,
+          "w": 4.6,
+          "h": 1.5
+        },
+        "branchName": "Policy",
+        "checkNext": true
+      },
+      {
+        "featureId": "review",
+        "cell": {
+          "col": 1,
+          "row": 2
+        },
+        "rect": {
+          "x": 6,
+          "y": 6,
+          "w": 4.6,
+          "h": 1.5
+        },
+        "branchName": "Workflows",
+        "checkNext": true
+      },
+      {
+        "featureId": "publish",
+        "cell": {
+          "col": 2,
+          "row": 4
+        },
+        "rect": {
+          "x": 12,
+          "y": 12,
+          "w": 4.6,
+          "h": 1.5
+        },
+        "branchName": "Workflows",
+        "checkNext": true
+      },
+      {
+        "featureId": "formats",
+        "cell": {
+          "col": 3,
+          "row": 1
+        },
+        "rect": {
+          "x": 18,
+          "y": 3,
+          "w": 4.6,
+          "h": 1.5
+        },
+        "branchName": "Files",
+        "checkNext": true
+      },
+      {
+        "featureId": "archive",
+        "cell": {
+          "col": 4,
+          "row": 3
+        },
+        "rect": {
+          "x": 24,
+          "y": 9,
+          "w": 4.6,
+          "h": 1.5
+        },
+        "branchName": "Files",
+        "checkNext": true
+      },
+      {
+        "featureId": "read",
+        "cell": {
+          "col": 0,
+          "row": 0
+        },
+        "rect": {
+          "x": 0,
+          "y": 0,
+          "w": 4.6,
+          "h": 1.5
+        },
+        "branchName": "Files",
+        "checkNext": true
+      },
+      {
+        "featureId": "search",
+        "cell": {
+          "col": 0,
+          "row": 1
+        },
+        "rect": {
+          "x": 0,
+          "y": 3,
+          "w": 4.6,
+          "h": 1.5
+        },
+        "branchName": "Files",
+        "checkNext": true
+      },
+      {
+        "featureId": "export",
+        "cell": {
+          "col": 4,
+          "row": 1
+        },
+        "rect": {
+          "x": 24,
+          "y": 3,
+          "w": 4.6,
+          "h": 1.5
+        },
+        "branchName": "Files",
+        "checkNext": true
+      }
+    ],
+    "edges": [
+      {
+        "from": "archive",
+        "to": "export",
+        "points": [
+          {
+            "x": 28.6,
+            "y": 9.75
+          },
+          {
+            "x": 29.3,
+            "y": 9.75
+          },
+          {
+            "x": 29.3,
+            "y": 3.75
+          },
+          {
+            "x": 28.6,
+            "y": 3.75
+          }
+        ],
+        "overview": true,
+        "verified": true,
+        "checkNext": false,
+        "text": "Export reads stored files from the archive."
+      },
+      {
+        "from": "core",
+        "to": "policy",
+        "points": [
+          {
+            "x": 13.495000000000001,
+            "y": 1.5
+          },
+          {
+            "x": 13.495000000000001,
+            "y": 3
+          }
+        ],
+        "overview": false,
+        "verified": true,
+        "checkNext": false,
+        "text": "The access policy reads the session identity."
+      },
+      {
+        "from": "policy",
+        "to": "archive",
+        "points": [
+          {
+            "x": 16.6,
+            "y": 3.96
+          },
+          {
+            "x": 17.4225,
+            "y": 3.96
+          },
+          {
+            "x": 17.4225,
+            "y": 5.6
+          },
+          {
+            "x": 23.62666666666667,
+            "y": 5.6
+          },
+          {
+            "x": 23.62666666666667,
+            "y": 9.75
+          },
+          {
+            "x": 24,
+            "y": 9.75
+          }
+        ],
+        "overview": true,
+        "verified": true,
+        "checkNext": true,
+        "text": "Archiving checks write permission on the destination folder."
+      },
+      {
+        "from": "policy",
+        "to": "core",
+        "points": [
+          {
+            "x": 15.105,
+            "y": 3
+          },
+          {
+            "x": 15.105,
+            "y": 1.5
+          }
+        ],
+        "overview": false,
+        "verified": true,
+        "checkNext": true,
+        "text": "The session core checks permissions before opening a workspace."
+      },
+      {
+        "from": "policy",
+        "to": "export",
+        "points": [
+          {
+            "x": 16.6,
+            "y": 3.75
+          },
+          {
+            "x": 17.177500000000002,
+            "y": 3.75
+          },
+          {
+            "x": 17.177500000000002,
+            "y": 5.25
+          },
+          {
+            "x": 23.3,
+            "y": 5.25
+          },
+          {
+            "x": 23.3,
+            "y": 3.75
+          },
+          {
+            "x": 24,
+            "y": 3.75
+          }
+        ],
+        "overview": true,
+        "verified": true,
+        "checkNext": true,
+        "text": "Export checks permission on every selected file."
+      },
+      {
+        "from": "policy",
+        "to": "formats",
+        "points": [
+          {
+            "x": 16.6,
+            "y": 3.54
+          },
+          {
+            "x": 18,
+            "y": 3.54
+          }
+        ],
+        "overview": true,
+        "verified": true,
+        "checkNext": true,
+        "text": "Format registration checks whether a policy permits plugins."
+      },
+      {
+        "from": "policy",
+        "to": "history",
+        "points": [
+          {
+            "x": 16.6,
+            "y": 3.33
+          },
+          {
+            "x": 16.9325,
+            "y": 3.33
+          },
+          {
+            "x": 16.9325,
+            "y": 2.5125
+          },
+          {
+            "x": 22.973333333333333,
+            "y": 2.5125
+          },
+          {
+            "x": 22.973333333333333,
+            "y": 0.75
+          },
+          {
+            "x": 24,
+            "y": 0.75
+          }
+        ],
+        "overview": false,
+        "verified": true,
+        "checkNext": true,
+        "text": "Event history filters entries according to access policy."
+      },
+      {
+        "from": "policy",
+        "to": "publish",
+        "points": [
+          {
+            "x": 16.6,
+            "y": 4.17
+          },
+          {
+            "x": 17.6675,
+            "y": 4.17
+          },
+          {
+            "x": 17.6675,
+            "y": 12.75
+          },
+          {
+            "x": 16.6,
+            "y": 12.75
+          }
+        ],
+        "overview": true,
+        "verified": true,
+        "checkNext": true,
+        "text": "Publishing checks permission before sending changes."
+      },
+      {
+        "from": "policy",
+        "to": "read",
+        "points": [
+          {
+            "x": 12,
+            "y": 3.4
+          },
+          {
+            "x": 10.973333333333334,
+            "y": 3.4
+          },
+          {
+            "x": 10.973333333333334,
+            "y": 1.9875
+          },
+          {
+            "x": 5.055,
+            "y": 1.9875
+          },
+          {
+            "x": 5.055,
+            "y": 0.75
+          },
+          {
+            "x": 4.6,
+            "y": 0.75
+          }
+        ],
+        "overview": false,
+        "verified": false,
+        "checkNext": true,
+        "text": "File reads check the permitted workspace roots."
+      },
+      {
+        "from": "policy",
+        "to": "review",
+        "points": [
+          {
+            "x": 12,
+            "y": 4.1
+          },
+          {
+            "x": 11.626666666666667,
+            "y": 4.1
+          },
+          {
+            "x": 11.626666666666667,
+            "y": 6.75
+          },
+          {
+            "x": 10.6,
+            "y": 6.75
+          }
+        ],
+        "overview": false,
+        "verified": true,
+        "checkNext": true,
+        "text": "The review queue shows items the reviewer can access."
+      },
+      {
+        "from": "policy",
+        "to": "search",
+        "points": [
+          {
+            "x": 12,
+            "y": 3.75
+          },
+          {
+            "x": 11.3,
+            "y": 3.75
+          },
+          {
+            "x": 11.3,
+            "y": 4.9
+          },
+          {
+            "x": 5.545,
+            "y": 4.9
+          },
+          {
+            "x": 5.545,
+            "y": 3.75
+          },
+          {
+            "x": 4.6,
+            "y": 3.75
+          }
+        ],
+        "overview": false,
+        "verified": true,
+        "checkNext": true,
+        "text": "Search omits restricted files from the results."
+      }
+    ],
+    "empty": null,
+    "intents": [
+      {
+        "code": "rearrange_graph",
+        "params": {
+          "expectedRev": 9
+        },
+        "enabled": true,
+        "disabledReason": null
+      }
+    ]
+  },
+  "rail": {
+    "attention": [
+      {
+        "code": "failed",
+        "text": "Access policy · Rejects requests outside the workspace",
+        "intent": {
+          "code": "zoom_to_sample",
+          "params": {
+            "featureId": "policy",
+            "sampleId": "scope"
+          },
+          "enabled": true,
+          "disabledReason": null
+        }
+      }
+    ],
+    "empty": null,
+    "branches": [
+      {
+        "branchId": "policy",
+        "name": "Policy",
+        "statusLine": "3 features · 1 failed · 2 untested",
+        "status": {
+          "code": "failed",
+          "text": "failed"
+        },
+        "summary": null,
+        "leaves": [
+          {
+            "featureId": "policy",
+            "name": "Access policy",
+            "status": {
+              "code": "failed",
+              "text": "failed"
+            },
+            "line": null,
+            "intent": {
+              "code": "zoom_to_feature",
+              "params": {
+                "featureId": "policy"
+              },
+              "enabled": true,
+              "disabledReason": null
+            }
+          },
+          {
+            "featureId": "core",
+            "name": "Session core",
+            "status": {
+              "code": "untested",
+              "text": "untested"
+            },
+            "line": null,
+            "intent": {
+              "code": "zoom_to_feature",
+              "params": {
+                "featureId": "core"
+              },
+              "enabled": true,
+              "disabledReason": null
+            }
+          },
+          {
+            "featureId": "history",
+            "name": "Event history",
+            "status": {
+              "code": "untested",
+              "text": "untested"
+            },
+            "line": null,
+            "intent": {
+              "code": "zoom_to_feature",
+              "params": {
+                "featureId": "history"
+              },
+              "enabled": true,
+              "disabledReason": null
+            }
+          }
+        ],
+        "intents": [
+          {
+            "code": "zoom_out",
+            "enabled": true,
+            "disabledReason": null
+          },
+          {
+            "code": "zoom_to_map",
+            "enabled": true,
+            "disabledReason": null
+          }
+        ]
+      },
+      {
+        "branchId": "work",
+        "name": "Workflows",
+        "statusLine": "2 features · 2 untested",
+        "status": {
+          "code": "untested",
+          "text": "untested"
+        },
+        "summary": null,
+        "leaves": [
+          {
+            "featureId": "review",
+            "name": "Review queue",
+            "status": {
+              "code": "untested",
+              "text": "untested"
+            },
+            "line": null,
+            "intent": {
+              "code": "zoom_to_feature",
+              "params": {
+                "featureId": "review"
+              },
+              "enabled": true,
+              "disabledReason": null
+            }
+          },
+          {
+            "featureId": "publish",
+            "name": "Publish changes",
+            "status": {
+              "code": "untested",
+              "text": "untested"
+            },
+            "line": null,
+            "intent": {
+              "code": "zoom_to_feature",
+              "params": {
+                "featureId": "publish"
+              },
+              "enabled": true,
+              "disabledReason": null
+            }
+          }
+        ],
+        "intents": [
+          {
+            "code": "zoom_out",
+            "enabled": true,
+            "disabledReason": null
+          },
+          {
+            "code": "zoom_to_map",
+            "enabled": true,
+            "disabledReason": null
+          }
+        ]
+      },
+      {
+        "branchId": "files",
+        "name": "Files",
+        "statusLine": "5 features · 5 untested",
+        "status": {
+          "code": "untested",
+          "text": "untested"
+        },
+        "summary": null,
+        "leaves": [
+          {
+            "featureId": "formats",
+            "name": "File formats",
+            "status": {
+              "code": "untested",
+              "text": "untested"
+            },
+            "line": null,
+            "intent": {
+              "code": "zoom_to_feature",
+              "params": {
+                "featureId": "formats"
+              },
+              "enabled": true,
+              "disabledReason": null
+            }
+          },
+          {
+            "featureId": "archive",
+            "name": "Archive files",
+            "status": {
+              "code": "untested",
+              "text": "untested"
+            },
+            "line": null,
+            "intent": {
+              "code": "zoom_to_feature",
+              "params": {
+                "featureId": "archive"
+              },
+              "enabled": true,
+              "disabledReason": null
+            }
+          },
+          {
+            "featureId": "read",
+            "name": "Read files",
+            "status": {
+              "code": "untested",
+              "text": "untested"
+            },
+            "line": null,
+            "intent": {
+              "code": "zoom_to_feature",
+              "params": {
+                "featureId": "read"
+              },
+              "enabled": true,
+              "disabledReason": null
+            }
+          },
+          {
+            "featureId": "search",
+            "name": "Search files",
+            "status": {
+              "code": "untested",
+              "text": "untested"
+            },
+            "line": null,
+            "intent": {
+              "code": "zoom_to_feature",
+              "params": {
+                "featureId": "search"
+              },
+              "enabled": true,
+              "disabledReason": null
+            }
+          },
+          {
+            "featureId": "export",
+            "name": "Export files",
+            "status": {
+              "code": "untested",
+              "text": "untested"
+            },
+            "line": null,
+            "intent": {
+              "code": "zoom_to_feature",
+              "params": {
+                "featureId": "export"
+              },
+              "enabled": true,
+              "disabledReason": null
+            }
+          }
+        ],
+        "intents": [
+          {
+            "code": "zoom_out",
+            "enabled": true,
+            "disabledReason": null
+          },
+          {
+            "code": "zoom_to_map",
+            "enabled": true,
+            "disabledReason": null
+          }
+        ]
+      }
+    ],
+    "titles": {
+      "attention": "Needs your attention",
+      "sinceLastSeen": "Since you last looked",
+      "workingNow": "Working now",
+      "checkNext": "Check next",
+      "dependsOn": "Depends on",
+      "behaviours": "Expected behaviours",
+      "samples": "Samples",
+      "paths": "Paths"
+    },
+    "features": [
+      {
+        "featureId": "policy",
+        "title": "Access policy",
+        "status": {
+          "code": "failed",
+          "text": "failed"
+        },
+        "statusSentence": "1 of 1 sample failed.",
+        "branch": {
+          "text": "Policy",
+          "intent": {
+            "code": "zoom_to_branch",
+            "params": {
+              "branchId": "policy"
+            },
+            "enabled": true,
+            "disabledReason": null
+          }
+        },
+        "summary": null,
+        "sampleCounts": {
+          "failed": 1,
+          "stale": 0,
+          "untested": 0,
+          "passed_unfalsified": 0
+        },
+        "primaryReason": null,
+        "intents": [
+          {
+            "code": "zoom_out",
+            "enabled": true,
+            "disabledReason": null
+          },
+          {
+            "code": "zoom_to_map",
+            "enabled": true,
+            "disabledReason": null
+          },
+          {
+            "code": "ask_agent",
+            "params": {
+              "anchor": {
+                "featureId": "policy"
+              }
+            },
+            "enabled": true,
+            "disabledReason": null
+          },
+          {
+            "code": "run_tests",
+            "enabled": true,
+            "disabledReason": null
+          }
+        ],
+        "sinceLastSeen": null,
+        "workingNow": [],
+        "behaviours": {
+          "count": 0,
+          "visibleCount": 0,
+          "items": []
+        },
+        "samples": {
+          "count": 1,
+          "visibleCount": 1,
+          "items": [
+            {
+              "id": "scope",
+              "text": "Rejects requests outside the workspace",
+              "layer": {
+                "code": "intent",
+                "text": null
+              },
+              "status": {
+                "code": "failed",
+                "text": "failed"
+              },
+              "reasons": [],
+              "summary": "The test failed.",
+              "intents": [
+                {
+                  "code": "zoom_to_sample",
+                  "params": {
+                    "featureId": "policy",
+                    "sampleId": "scope"
+                  },
+                  "enabled": true,
+                  "disabledReason": null
+                }
+              ]
+            }
+          ]
+        },
+        "paths": {
+          "count": 0,
+          "visibleCount": 0,
+          "items": []
+        },
+        "relations": {
+          "checkNext": {
+            "count": 9,
+            "visibleCount": 8,
+            "items": [
+              {
+                "featureId": "core",
+                "name": "Session core",
+                "status": {
+                  "code": "untested",
+                  "text": "untested"
+                },
+                "text": "The session core checks permissions before opening a workspace.",
+                "verified": true,
+                "recheck": null,
+                "evidence": [
+                  {
+                    "path": "src/access.ts",
+                    "quote": "assertWorkspaceAccess(request);",
+                    "found": true
+                  }
+                ],
+                "intent": {
+                  "code": "zoom_to_feature",
+                  "params": {
+                    "featureId": "core"
+                  },
+                  "enabled": true,
+                  "disabledReason": null
+                }
+              },
+              {
+                "featureId": "history",
+                "name": "Event history",
+                "status": {
+                  "code": "untested",
+                  "text": "untested"
+                },
+                "text": "Event history filters entries according to access policy.",
+                "verified": true,
+                "recheck": null,
+                "evidence": [
+                  {
+                    "path": "src/access.ts",
+                    "quote": "assertWorkspaceAccess(request);",
+                    "found": true
+                  }
+                ],
+                "intent": {
+                  "code": "zoom_to_feature",
+                  "params": {
+                    "featureId": "history"
+                  },
+                  "enabled": true,
+                  "disabledReason": null
+                }
+              },
+              {
+                "featureId": "review",
+                "name": "Review queue",
+                "status": {
+                  "code": "untested",
+                  "text": "untested"
+                },
+                "text": "The review queue shows items the reviewer can access.",
+                "verified": true,
+                "recheck": null,
+                "evidence": [
+                  {
+                    "path": "src/access.ts",
+                    "quote": "assertWorkspaceAccess(request);",
+                    "found": true
+                  }
+                ],
+                "intent": {
+                  "code": "zoom_to_feature",
+                  "params": {
+                    "featureId": "review"
+                  },
+                  "enabled": true,
+                  "disabledReason": null
+                }
+              },
+              {
+                "featureId": "publish",
+                "name": "Publish changes",
+                "status": {
+                  "code": "untested",
+                  "text": "untested"
+                },
+                "text": "Publishing checks permission before sending changes.",
+                "verified": true,
+                "recheck": null,
+                "evidence": [
+                  {
+                    "path": "src/access.ts",
+                    "quote": "assertWorkspaceAccess(request);",
+                    "found": true
+                  }
+                ],
+                "intent": {
+                  "code": "zoom_to_feature",
+                  "params": {
+                    "featureId": "publish"
+                  },
+                  "enabled": true,
+                  "disabledReason": null
+                }
+              },
+              {
+                "featureId": "formats",
+                "name": "File formats",
+                "status": {
+                  "code": "untested",
+                  "text": "untested"
+                },
+                "text": "Format registration checks whether a policy permits plugins.",
+                "verified": true,
+                "recheck": null,
+                "evidence": [
+                  {
+                    "path": "src/access.ts",
+                    "quote": "assertWorkspaceAccess(request);",
+                    "found": true
+                  }
+                ],
+                "intent": {
+                  "code": "zoom_to_feature",
+                  "params": {
+                    "featureId": "formats"
+                  },
+                  "enabled": true,
+                  "disabledReason": null
+                }
+              },
+              {
+                "featureId": "archive",
+                "name": "Archive files",
+                "status": {
+                  "code": "untested",
+                  "text": "untested"
+                },
+                "text": "Archiving checks write permission on the destination folder.",
+                "verified": true,
+                "recheck": null,
+                "evidence": [
+                  {
+                    "path": "src/access.ts",
+                    "quote": "assertWorkspaceAccess(request);",
+                    "found": true
+                  }
+                ],
+                "intent": {
+                  "code": "zoom_to_feature",
+                  "params": {
+                    "featureId": "archive"
+                  },
+                  "enabled": true,
+                  "disabledReason": null
+                }
+              },
+              {
+                "featureId": "read",
+                "name": "Read files",
+                "status": {
+                  "code": "untested",
+                  "text": "untested"
+                },
+                "text": "File reads check the permitted workspace roots.",
+                "verified": false,
+                "recheck": "This relation needs rechecking.",
+                "evidence": [
+                  {
+                    "path": "src/access.ts",
+                    "quote": "assertWorkspaceAccess(request);",
+                    "found": false
+                  }
+                ],
+                "intent": {
+                  "code": "zoom_to_feature",
+                  "params": {
+                    "featureId": "read"
+                  },
+                  "enabled": true,
+                  "disabledReason": null
+                }
+              },
+              {
+                "featureId": "search",
+                "name": "Search files",
+                "status": {
+                  "code": "untested",
+                  "text": "untested"
+                },
+                "text": "Search omits restricted files from the results.",
+                "verified": true,
+                "recheck": null,
+                "evidence": [
+                  {
+                    "path": "src/access.ts",
+                    "quote": "assertWorkspaceAccess(request);",
+                    "found": true
+                  }
+                ],
+                "intent": {
+                  "code": "zoom_to_feature",
+                  "params": {
+                    "featureId": "search"
+                  },
+                  "enabled": true,
+                  "disabledReason": null
+                }
+              },
+              {
+                "featureId": "export",
+                "name": "Export files",
+                "status": {
+                  "code": "untested",
+                  "text": "untested"
+                },
+                "text": "Export checks permission on every selected file.",
+                "verified": true,
+                "recheck": null,
+                "evidence": [
+                  {
+                    "path": "src/access.ts",
+                    "quote": "assertWorkspaceAccess(request);",
+                    "found": true
+                  }
+                ],
+                "intent": {
+                  "code": "zoom_to_feature",
+                  "params": {
+                    "featureId": "export"
+                  },
+                  "enabled": true,
+                  "disabledReason": null
+                }
+              }
+            ]
+          },
+          "dependsOn": {
+            "count": 1,
+            "visibleCount": 1,
+            "items": [
+              {
+                "featureId": "core",
+                "name": "Session core",
+                "status": {
+                  "code": "untested",
+                  "text": "untested"
+                },
+                "text": "The access policy reads the session identity.",
+                "verified": true,
+                "recheck": null,
+                "evidence": [
+                  {
+                    "path": "src/access.ts",
+                    "quote": "assertWorkspaceAccess(request);",
+                    "found": true
+                  }
+                ],
+                "intent": {
+                  "code": "zoom_to_feature",
+                  "params": {
+                    "featureId": "core"
+                  },
+                  "enabled": true,
+                  "disabledReason": null
+                }
+              }
+            ]
+          }
+        }
+      },
+      {
+        "featureId": "core",
+        "title": "Session core",
+        "status": {
+          "code": "untested",
+          "text": "untested"
+        },
+        "statusSentence": "No samples yet.",
+        "branch": {
+          "text": "Policy",
+          "intent": {
+            "code": "zoom_to_branch",
+            "params": {
+              "branchId": "policy"
+            },
+            "enabled": true,
+            "disabledReason": null
+          }
+        },
+        "summary": null,
+        "sampleCounts": {
+          "failed": 0,
+          "stale": 0,
+          "untested": 0,
+          "passed_unfalsified": 0
+        },
+        "primaryReason": null,
+        "intents": [
+          {
+            "code": "zoom_out",
+            "enabled": true,
+            "disabledReason": null
+          },
+          {
+            "code": "zoom_to_map",
+            "enabled": true,
+            "disabledReason": null
+          },
+          {
+            "code": "ask_agent",
+            "params": {
+              "anchor": {
+                "featureId": "core"
+              }
+            },
+            "enabled": true,
+            "disabledReason": null
+          },
+          {
+            "code": "run_tests",
+            "enabled": true,
+            "disabledReason": null
+          }
+        ],
+        "sinceLastSeen": null,
+        "workingNow": [],
+        "behaviours": {
+          "count": 0,
+          "visibleCount": 0,
+          "items": []
+        },
+        "samples": {
+          "count": 0,
+          "visibleCount": 0,
+          "items": []
+        },
+        "paths": {
+          "count": 0,
+          "visibleCount": 0,
+          "items": []
+        },
+        "relations": {
+          "checkNext": {
+            "count": 1,
+            "visibleCount": 1,
+            "items": [
+              {
+                "featureId": "policy",
+                "name": "Access policy",
+                "status": {
+                  "code": "failed",
+                  "text": "failed"
+                },
+                "text": "The access policy reads the session identity.",
+                "verified": true,
+                "recheck": null,
+                "evidence": [
+                  {
+                    "path": "src/access.ts",
+                    "quote": "assertWorkspaceAccess(request);",
+                    "found": true
+                  }
+                ],
+                "intent": {
+                  "code": "zoom_to_feature",
+                  "params": {
+                    "featureId": "policy"
+                  },
+                  "enabled": true,
+                  "disabledReason": null
+                }
+              }
+            ]
+          },
+          "dependsOn": {
+            "count": 1,
+            "visibleCount": 1,
+            "items": [
+              {
+                "featureId": "policy",
+                "name": "Access policy",
+                "status": {
+                  "code": "failed",
+                  "text": "failed"
+                },
+                "text": "The session core checks permissions before opening a workspace.",
+                "verified": true,
+                "recheck": null,
+                "evidence": [
+                  {
+                    "path": "src/access.ts",
+                    "quote": "assertWorkspaceAccess(request);",
+                    "found": true
+                  }
+                ],
+                "intent": {
+                  "code": "zoom_to_feature",
+                  "params": {
+                    "featureId": "policy"
+                  },
+                  "enabled": true,
+                  "disabledReason": null
+                }
+              }
+            ]
+          }
+        }
+      },
+      {
+        "featureId": "history",
+        "title": "Event history",
+        "status": {
+          "code": "untested",
+          "text": "untested"
+        },
+        "statusSentence": "No samples yet.",
+        "branch": {
+          "text": "Policy",
+          "intent": {
+            "code": "zoom_to_branch",
+            "params": {
+              "branchId": "policy"
+            },
+            "enabled": true,
+            "disabledReason": null
+          }
+        },
+        "summary": null,
+        "sampleCounts": {
+          "failed": 0,
+          "stale": 0,
+          "untested": 0,
+          "passed_unfalsified": 0
+        },
+        "primaryReason": null,
+        "intents": [
+          {
+            "code": "zoom_out",
+            "enabled": true,
+            "disabledReason": null
+          },
+          {
+            "code": "zoom_to_map",
+            "enabled": true,
+            "disabledReason": null
+          },
+          {
+            "code": "ask_agent",
+            "params": {
+              "anchor": {
+                "featureId": "history"
+              }
+            },
+            "enabled": true,
+            "disabledReason": null
+          },
+          {
+            "code": "run_tests",
+            "enabled": true,
+            "disabledReason": null
+          }
+        ],
+        "sinceLastSeen": null,
+        "workingNow": [],
+        "behaviours": {
+          "count": 0,
+          "visibleCount": 0,
+          "items": []
+        },
+        "samples": {
+          "count": 0,
+          "visibleCount": 0,
+          "items": []
+        },
+        "paths": {
+          "count": 0,
+          "visibleCount": 0,
+          "items": []
+        },
+        "relations": {
+          "checkNext": {
+            "count": 0,
+            "visibleCount": 0,
+            "items": []
+          },
+          "dependsOn": {
+            "count": 1,
+            "visibleCount": 1,
+            "items": [
+              {
+                "featureId": "policy",
+                "name": "Access policy",
+                "status": {
+                  "code": "failed",
+                  "text": "failed"
+                },
+                "text": "Event history filters entries according to access policy.",
+                "verified": true,
+                "recheck": null,
+                "evidence": [
+                  {
+                    "path": "src/access.ts",
+                    "quote": "assertWorkspaceAccess(request);",
+                    "found": true
+                  }
+                ],
+                "intent": {
+                  "code": "zoom_to_feature",
+                  "params": {
+                    "featureId": "policy"
+                  },
+                  "enabled": true,
+                  "disabledReason": null
+                }
+              }
+            ]
+          }
+        }
+      },
+      {
+        "featureId": "review",
+        "title": "Review queue",
+        "status": {
+          "code": "untested",
+          "text": "untested"
+        },
+        "statusSentence": "No samples yet.",
+        "branch": {
+          "text": "Workflows",
+          "intent": {
+            "code": "zoom_to_branch",
+            "params": {
+              "branchId": "work"
+            },
+            "enabled": true,
+            "disabledReason": null
+          }
+        },
+        "summary": null,
+        "sampleCounts": {
+          "failed": 0,
+          "stale": 0,
+          "untested": 0,
+          "passed_unfalsified": 0
+        },
+        "primaryReason": null,
+        "intents": [
+          {
+            "code": "zoom_out",
+            "enabled": true,
+            "disabledReason": null
+          },
+          {
+            "code": "zoom_to_map",
+            "enabled": true,
+            "disabledReason": null
+          },
+          {
+            "code": "ask_agent",
+            "params": {
+              "anchor": {
+                "featureId": "review"
+              }
+            },
+            "enabled": true,
+            "disabledReason": null
+          },
+          {
+            "code": "run_tests",
+            "enabled": true,
+            "disabledReason": null
+          }
+        ],
+        "sinceLastSeen": null,
+        "workingNow": [],
+        "behaviours": {
+          "count": 0,
+          "visibleCount": 0,
+          "items": []
+        },
+        "samples": {
+          "count": 0,
+          "visibleCount": 0,
+          "items": []
+        },
+        "paths": {
+          "count": 0,
+          "visibleCount": 0,
+          "items": []
+        },
+        "relations": {
+          "checkNext": {
+            "count": 0,
+            "visibleCount": 0,
+            "items": []
+          },
+          "dependsOn": {
+            "count": 1,
+            "visibleCount": 1,
+            "items": [
+              {
+                "featureId": "policy",
+                "name": "Access policy",
+                "status": {
+                  "code": "failed",
+                  "text": "failed"
+                },
+                "text": "The review queue shows items the reviewer can access.",
+                "verified": true,
+                "recheck": null,
+                "evidence": [
+                  {
+                    "path": "src/access.ts",
+                    "quote": "assertWorkspaceAccess(request);",
+                    "found": true
+                  }
+                ],
+                "intent": {
+                  "code": "zoom_to_feature",
+                  "params": {
+                    "featureId": "policy"
+                  },
+                  "enabled": true,
+                  "disabledReason": null
+                }
+              }
+            ]
+          }
+        }
+      },
+      {
+        "featureId": "publish",
+        "title": "Publish changes",
+        "status": {
+          "code": "untested",
+          "text": "untested"
+        },
+        "statusSentence": "No samples yet.",
+        "branch": {
+          "text": "Workflows",
+          "intent": {
+            "code": "zoom_to_branch",
+            "params": {
+              "branchId": "work"
+            },
+            "enabled": true,
+            "disabledReason": null
+          }
+        },
+        "summary": null,
+        "sampleCounts": {
+          "failed": 0,
+          "stale": 0,
+          "untested": 0,
+          "passed_unfalsified": 0
+        },
+        "primaryReason": null,
+        "intents": [
+          {
+            "code": "zoom_out",
+            "enabled": true,
+            "disabledReason": null
+          },
+          {
+            "code": "zoom_to_map",
+            "enabled": true,
+            "disabledReason": null
+          },
+          {
+            "code": "ask_agent",
+            "params": {
+              "anchor": {
+                "featureId": "publish"
+              }
+            },
+            "enabled": true,
+            "disabledReason": null
+          },
+          {
+            "code": "run_tests",
+            "enabled": true,
+            "disabledReason": null
+          }
+        ],
+        "sinceLastSeen": null,
+        "workingNow": [],
+        "behaviours": {
+          "count": 0,
+          "visibleCount": 0,
+          "items": []
+        },
+        "samples": {
+          "count": 0,
+          "visibleCount": 0,
+          "items": []
+        },
+        "paths": {
+          "count": 0,
+          "visibleCount": 0,
+          "items": []
+        },
+        "relations": {
+          "checkNext": {
+            "count": 0,
+            "visibleCount": 0,
+            "items": []
+          },
+          "dependsOn": {
+            "count": 1,
+            "visibleCount": 1,
+            "items": [
+              {
+                "featureId": "policy",
+                "name": "Access policy",
+                "status": {
+                  "code": "failed",
+                  "text": "failed"
+                },
+                "text": "Publishing checks permission before sending changes.",
+                "verified": true,
+                "recheck": null,
+                "evidence": [
+                  {
+                    "path": "src/access.ts",
+                    "quote": "assertWorkspaceAccess(request);",
+                    "found": true
+                  }
+                ],
+                "intent": {
+                  "code": "zoom_to_feature",
+                  "params": {
+                    "featureId": "policy"
+                  },
+                  "enabled": true,
+                  "disabledReason": null
+                }
+              }
+            ]
+          }
+        }
+      },
+      {
+        "featureId": "formats",
+        "title": "File formats",
+        "status": {
+          "code": "untested",
+          "text": "untested"
+        },
+        "statusSentence": "No samples yet.",
+        "branch": {
+          "text": "Files",
+          "intent": {
+            "code": "zoom_to_branch",
+            "params": {
+              "branchId": "files"
+            },
+            "enabled": true,
+            "disabledReason": null
+          }
+        },
+        "summary": null,
+        "sampleCounts": {
+          "failed": 0,
+          "stale": 0,
+          "untested": 0,
+          "passed_unfalsified": 0
+        },
+        "primaryReason": null,
+        "intents": [
+          {
+            "code": "zoom_out",
+            "enabled": true,
+            "disabledReason": null
+          },
+          {
+            "code": "zoom_to_map",
+            "enabled": true,
+            "disabledReason": null
+          },
+          {
+            "code": "ask_agent",
+            "params": {
+              "anchor": {
+                "featureId": "formats"
+              }
+            },
+            "enabled": true,
+            "disabledReason": null
+          },
+          {
+            "code": "run_tests",
+            "enabled": true,
+            "disabledReason": null
+          }
+        ],
+        "sinceLastSeen": null,
+        "workingNow": [],
+        "behaviours": {
+          "count": 0,
+          "visibleCount": 0,
+          "items": []
+        },
+        "samples": {
+          "count": 0,
+          "visibleCount": 0,
+          "items": []
+        },
+        "paths": {
+          "count": 0,
+          "visibleCount": 0,
+          "items": []
+        },
+        "relations": {
+          "checkNext": {
+            "count": 0,
+            "visibleCount": 0,
+            "items": []
+          },
+          "dependsOn": {
+            "count": 1,
+            "visibleCount": 1,
+            "items": [
+              {
+                "featureId": "policy",
+                "name": "Access policy",
+                "status": {
+                  "code": "failed",
+                  "text": "failed"
+                },
+                "text": "Format registration checks whether a policy permits plugins.",
+                "verified": true,
+                "recheck": null,
+                "evidence": [
+                  {
+                    "path": "src/access.ts",
+                    "quote": "assertWorkspaceAccess(request);",
+                    "found": true
+                  }
+                ],
+                "intent": {
+                  "code": "zoom_to_feature",
+                  "params": {
+                    "featureId": "policy"
+                  },
+                  "enabled": true,
+                  "disabledReason": null
+                }
+              }
+            ]
+          }
+        }
+      },
+      {
+        "featureId": "archive",
+        "title": "Archive files",
+        "status": {
+          "code": "untested",
+          "text": "untested"
+        },
+        "statusSentence": "No samples yet.",
+        "branch": {
+          "text": "Files",
+          "intent": {
+            "code": "zoom_to_branch",
+            "params": {
+              "branchId": "files"
+            },
+            "enabled": true,
+            "disabledReason": null
+          }
+        },
+        "summary": null,
+        "sampleCounts": {
+          "failed": 0,
+          "stale": 0,
+          "untested": 0,
+          "passed_unfalsified": 0
+        },
+        "primaryReason": null,
+        "intents": [
+          {
+            "code": "zoom_out",
+            "enabled": true,
+            "disabledReason": null
+          },
+          {
+            "code": "zoom_to_map",
+            "enabled": true,
+            "disabledReason": null
+          },
+          {
+            "code": "ask_agent",
+            "params": {
+              "anchor": {
+                "featureId": "archive"
+              }
+            },
+            "enabled": true,
+            "disabledReason": null
+          },
+          {
+            "code": "run_tests",
+            "enabled": true,
+            "disabledReason": null
+          }
+        ],
+        "sinceLastSeen": null,
+        "workingNow": [],
+        "behaviours": {
+          "count": 0,
+          "visibleCount": 0,
+          "items": []
+        },
+        "samples": {
+          "count": 0,
+          "visibleCount": 0,
+          "items": []
+        },
+        "paths": {
+          "count": 0,
+          "visibleCount": 0,
+          "items": []
+        },
+        "relations": {
+          "checkNext": {
+            "count": 1,
+            "visibleCount": 1,
+            "items": [
+              {
+                "featureId": "export",
+                "name": "Export files",
+                "status": {
+                  "code": "untested",
+                  "text": "untested"
+                },
+                "text": "Export reads stored files from the archive.",
+                "verified": true,
+                "recheck": null,
+                "evidence": [
+                  {
+                    "path": "src/access.ts",
+                    "quote": "assertWorkspaceAccess(request);",
+                    "found": true
+                  }
+                ],
+                "intent": {
+                  "code": "zoom_to_feature",
+                  "params": {
+                    "featureId": "export"
+                  },
+                  "enabled": true,
+                  "disabledReason": null
+                }
+              }
+            ]
+          },
+          "dependsOn": {
+            "count": 1,
+            "visibleCount": 1,
+            "items": [
+              {
+                "featureId": "policy",
+                "name": "Access policy",
+                "status": {
+                  "code": "failed",
+                  "text": "failed"
+                },
+                "text": "Archiving checks write permission on the destination folder.",
+                "verified": true,
+                "recheck": null,
+                "evidence": [
+                  {
+                    "path": "src/access.ts",
+                    "quote": "assertWorkspaceAccess(request);",
+                    "found": true
+                  }
+                ],
+                "intent": {
+                  "code": "zoom_to_feature",
+                  "params": {
+                    "featureId": "policy"
+                  },
+                  "enabled": true,
+                  "disabledReason": null
+                }
+              }
+            ]
+          }
+        }
+      },
+      {
+        "featureId": "read",
+        "title": "Read files",
+        "status": {
+          "code": "untested",
+          "text": "untested"
+        },
+        "statusSentence": "No samples yet.",
+        "branch": {
+          "text": "Files",
+          "intent": {
+            "code": "zoom_to_branch",
+            "params": {
+              "branchId": "files"
+            },
+            "enabled": true,
+            "disabledReason": null
+          }
+        },
+        "summary": null,
+        "sampleCounts": {
+          "failed": 0,
+          "stale": 0,
+          "untested": 0,
+          "passed_unfalsified": 0
+        },
+        "primaryReason": null,
+        "intents": [
+          {
+            "code": "zoom_out",
+            "enabled": true,
+            "disabledReason": null
+          },
+          {
+            "code": "zoom_to_map",
+            "enabled": true,
+            "disabledReason": null
+          },
+          {
+            "code": "ask_agent",
+            "params": {
+              "anchor": {
+                "featureId": "read"
+              }
+            },
+            "enabled": true,
+            "disabledReason": null
+          },
+          {
+            "code": "run_tests",
+            "enabled": true,
+            "disabledReason": null
+          }
+        ],
+        "sinceLastSeen": null,
+        "workingNow": [],
+        "behaviours": {
+          "count": 0,
+          "visibleCount": 0,
+          "items": []
+        },
+        "samples": {
+          "count": 0,
+          "visibleCount": 0,
+          "items": []
+        },
+        "paths": {
+          "count": 0,
+          "visibleCount": 0,
+          "items": []
+        },
+        "relations": {
+          "checkNext": {
+            "count": 0,
+            "visibleCount": 0,
+            "items": []
+          },
+          "dependsOn": {
+            "count": 1,
+            "visibleCount": 1,
+            "items": [
+              {
+                "featureId": "policy",
+                "name": "Access policy",
+                "status": {
+                  "code": "failed",
+                  "text": "failed"
+                },
+                "text": "File reads check the permitted workspace roots.",
+                "verified": false,
+                "recheck": "This relation needs rechecking.",
+                "evidence": [
+                  {
+                    "path": "src/access.ts",
+                    "quote": "assertWorkspaceAccess(request);",
+                    "found": false
+                  }
+                ],
+                "intent": {
+                  "code": "zoom_to_feature",
+                  "params": {
+                    "featureId": "policy"
+                  },
+                  "enabled": true,
+                  "disabledReason": null
+                }
+              }
+            ]
+          }
+        }
+      },
+      {
+        "featureId": "search",
+        "title": "Search files",
+        "status": {
+          "code": "untested",
+          "text": "untested"
+        },
+        "statusSentence": "No samples yet.",
+        "branch": {
+          "text": "Files",
+          "intent": {
+            "code": "zoom_to_branch",
+            "params": {
+              "branchId": "files"
+            },
+            "enabled": true,
+            "disabledReason": null
+          }
+        },
+        "summary": null,
+        "sampleCounts": {
+          "failed": 0,
+          "stale": 0,
+          "untested": 0,
+          "passed_unfalsified": 0
+        },
+        "primaryReason": null,
+        "intents": [
+          {
+            "code": "zoom_out",
+            "enabled": true,
+            "disabledReason": null
+          },
+          {
+            "code": "zoom_to_map",
+            "enabled": true,
+            "disabledReason": null
+          },
+          {
+            "code": "ask_agent",
+            "params": {
+              "anchor": {
+                "featureId": "search"
+              }
+            },
+            "enabled": true,
+            "disabledReason": null
+          },
+          {
+            "code": "run_tests",
+            "enabled": true,
+            "disabledReason": null
+          }
+        ],
+        "sinceLastSeen": null,
+        "workingNow": [],
+        "behaviours": {
+          "count": 0,
+          "visibleCount": 0,
+          "items": []
+        },
+        "samples": {
+          "count": 0,
+          "visibleCount": 0,
+          "items": []
+        },
+        "paths": {
+          "count": 0,
+          "visibleCount": 0,
+          "items": []
+        },
+        "relations": {
+          "checkNext": {
+            "count": 0,
+            "visibleCount": 0,
+            "items": []
+          },
+          "dependsOn": {
+            "count": 1,
+            "visibleCount": 1,
+            "items": [
+              {
+                "featureId": "policy",
+                "name": "Access policy",
+                "status": {
+                  "code": "failed",
+                  "text": "failed"
+                },
+                "text": "Search omits restricted files from the results.",
+                "verified": true,
+                "recheck": null,
+                "evidence": [
+                  {
+                    "path": "src/access.ts",
+                    "quote": "assertWorkspaceAccess(request);",
+                    "found": true
+                  }
+                ],
+                "intent": {
+                  "code": "zoom_to_feature",
+                  "params": {
+                    "featureId": "policy"
+                  },
+                  "enabled": true,
+                  "disabledReason": null
+                }
+              }
+            ]
+          }
+        }
+      },
+      {
+        "featureId": "export",
+        "title": "Export files",
+        "status": {
+          "code": "untested",
+          "text": "untested"
+        },
+        "statusSentence": "No samples yet.",
+        "branch": {
+          "text": "Files",
+          "intent": {
+            "code": "zoom_to_branch",
+            "params": {
+              "branchId": "files"
+            },
+            "enabled": true,
+            "disabledReason": null
+          }
+        },
+        "summary": null,
+        "sampleCounts": {
+          "failed": 0,
+          "stale": 0,
+          "untested": 0,
+          "passed_unfalsified": 0
+        },
+        "primaryReason": null,
+        "intents": [
+          {
+            "code": "zoom_out",
+            "enabled": true,
+            "disabledReason": null
+          },
+          {
+            "code": "zoom_to_map",
+            "enabled": true,
+            "disabledReason": null
+          },
+          {
+            "code": "ask_agent",
+            "params": {
+              "anchor": {
+                "featureId": "export"
+              }
+            },
+            "enabled": true,
+            "disabledReason": null
+          },
+          {
+            "code": "run_tests",
+            "enabled": true,
+            "disabledReason": null
+          }
+        ],
+        "sinceLastSeen": null,
+        "workingNow": [],
+        "behaviours": {
+          "count": 0,
+          "visibleCount": 0,
+          "items": []
+        },
+        "samples": {
+          "count": 0,
+          "visibleCount": 0,
+          "items": []
+        },
+        "paths": {
+          "count": 0,
+          "visibleCount": 0,
+          "items": []
+        },
+        "relations": {
+          "checkNext": {
+            "count": 0,
+            "visibleCount": 0,
+            "items": []
+          },
+          "dependsOn": {
+            "count": 2,
+            "visibleCount": 2,
+            "items": [
+              {
+                "featureId": "policy",
+                "name": "Access policy",
+                "status": {
+                  "code": "failed",
+                  "text": "failed"
+                },
+                "text": "Export checks permission on every selected file.",
+                "verified": true,
+                "recheck": null,
+                "evidence": [
+                  {
+                    "path": "src/access.ts",
+                    "quote": "assertWorkspaceAccess(request);",
+                    "found": true
+                  }
+                ],
+                "intent": {
+                  "code": "zoom_to_feature",
+                  "params": {
+                    "featureId": "policy"
+                  },
+                  "enabled": true,
+                  "disabledReason": null
+                }
+              },
+              {
+                "featureId": "archive",
+                "name": "Archive files",
+                "status": {
+                  "code": "untested",
+                  "text": "untested"
+                },
+                "text": "Export reads stored files from the archive.",
+                "verified": true,
+                "recheck": null,
+                "evidence": [
+                  {
+                    "path": "src/access.ts",
+                    "quote": "assertWorkspaceAccess(request);",
+                    "found": true
+                  }
+                ],
+                "intent": {
+                  "code": "zoom_to_feature",
+                  "params": {
+                    "featureId": "archive"
+                  },
+                  "enabled": true,
+                  "disabledReason": null
+                }
+              }
+            ]
+          }
+        }
+      }
+    ]
+  }
+}

@@ -1,6 +1,6 @@
 import {
   compileBoardScene, draftBoardRequestSchema, markBoardSeenRequestSchema,
-  moveBoardFeatureRequestSchema, type Board, type BoardPosition,
+  moveBoardFeatureRequestSchema, rearrangeBoardGraphRequestSchema, type Board, type BoardPosition,
 } from "@ygg/protocol";
 import { readBoardActivity } from "../board/activity.js";
 import { draftBoardPrompt } from "../board/draft-prompt.js";
@@ -16,7 +16,7 @@ import type { SessionManager } from "../sessions/manager.js";
 import type { Store } from "../store/index.js";
 import { ApiError, readRequestBody } from "./errors.js";
 
-type BoardAction = "view" | "scene" | "sampleScene" | "run" | "seen" | "draft" | "move";
+type BoardAction = "view" | "scene" | "sampleScene" | "run" | "seen" | "draft" | "move" | "rearrangeGraph";
 type PublishBoard = (projectId: string, rev: number) => void;
 
 export async function handleBoard(
@@ -56,6 +56,12 @@ export async function handleBoard(
       const { board, conflict } = await updateBoard(repo.root, expectedRev, board => {
         moveFeature(board, target, position);
       }, publish);
+      return Response.json(await view(board), { status: conflict ? 409 : 200 });
+    }
+
+    if (action === "rearrangeGraph") {
+      const { expectedRev } = await readRequestBody(request, rearrangeBoardGraphRequestSchema);
+      const { board, conflict } = await updateBoard(repo.root, expectedRev, "rearrangeGraph", publish);
       return Response.json(await view(board), { status: conflict ? 409 : 200 });
     }
 

@@ -1,10 +1,15 @@
 import { z } from "zod";
 import { boardPositionSchema } from "./api.js";
 import {
-  boardViewSchema, layerSchema, placeBoardFeatures, placeBoardSamples, resolveBoardRowSpans, SAMPLES_PER_ROW,
-  sampleStatusSchema, testResultSchema, UNSORTED_BRANCH_ID,
+  boardViewSchema, graphCellSchema, GRAPH_COLS, layerSchema, placeBoardFeatures, placeBoardSamples,
+  relationViewSchema, resolveBoardRowSpans, SAMPLES_PER_ROW, sampleStatusSchema, testResultSchema,
+  UNSORTED_BRANCH_ID, validBoardRelations,
   type Behaviour, type BoardView, type FeatureView, type SampleStatus, type SampleView,
 } from "./board.js";
+import { resolveGraphPlaces } from "./board-graph-places.js";
+import {
+  compareGraphEdges, GRAPH_CELL_H, GRAPH_CELL_W, GRAPH_NODE_H, GRAPH_NODE_W, routeGraphEdges,
+} from "./board-graph-routes.js";
 
 const rectSchema = z.object({ x: z.number(), y: z.number(), w: z.number(), h: z.number() });
 const pointSchema = z.object({ x: z.number(), y: z.number() });
@@ -35,6 +40,8 @@ export const boardIntentSchema = z.discriminatedUnion("code", [
   z.object({ code: z.literal("zoom_to_feature"), params: featureParams }),
   z.object({ code: z.literal("zoom_to_sample"), params: sampleParams }),
   z.object({ code: z.literal("set_lens"), params: z.object({ lens: z.enum(["all", "attention"]) }) }),
+  z.object({ code: z.literal("set_view"), params: z.object({ view: z.enum(["tree", "graph"]) }) }),
+  z.object({ code: z.literal("rearrange_graph"), params: featureWriteParams.pick({ expectedRev: true }) }),
   z.object({ code: z.literal("draft_board"), params: z.object({ profileId: z.string().optional() }) }),
   z.object({ code: z.literal("move_feature"), params: featureWriteParams.extend(boardPositionSchema.shape) }),
   z.object({ code: z.literal("ask_agent"), params: z.object({ anchor: sampleParams.partial({ sampleId: true }) }) }),
@@ -66,6 +73,10 @@ const sampleDetailSchema = sampleSceneFields.extend({ summary: z.string().nullab
 const countAndItems = <T extends z.ZodType>(item: T) => z.object({
   count: z.number(), visibleCount: z.number(), items: z.array(item),
 });
+const railRelationSchema = featureParams.extend({
+  name: z.string(), status: statusTokenSchema, text: z.string(), verified: z.boolean(),
+  recheck: z.string().nullable(), evidence: relationViewSchema.shape.evidence, intent: boardIntentSchema,
+});
 const featureDetailSchema = z.object({
   featureId: z.string(), title: z.string(), status: statusTokenSchema, statusSentence: z.string(), intents: intentsSchema,
   branch: intentLinkSchema,
@@ -80,6 +91,7 @@ const featureDetailSchema = z.object({
     })),
   }).nullable(),
   workingNow: z.array(sessionSchema),
+  relations: z.object({ checkNext: countAndItems(railRelationSchema), dependsOn: countAndItems(railRelationSchema) }),
   behaviours: countAndItems(itemSchema),
   samples: countAndItems(sampleDetailSchema),
   paths: countAndItems(z.string()),
@@ -99,9 +111,21 @@ const mapEdgeSchema = z.discriminatedUnion("kind", [
   weightClass: z.union([z.literal(1), z.literal(2), z.literal(3), z.literal(4)]),
   status: statusTokenSchema, salience: salienceSchema,
 }));
+const graphSchema = z.object({
+  bounds: rectSchema,
+  nodes: z.array(featureParams.extend({
+    cell: graphCellSchema, rect: rectSchema, branchName: z.string(), checkNext: z.boolean(),
+  })),
+  edges: z.array(z.object({
+    from: z.string(), to: z.string(), points: z.array(pointSchema).min(2),
+    overview: z.boolean(), verified: z.boolean(), checkNext: z.boolean(), text: z.string(),
+  })),
+  empty: z.object({ text: z.string() }).nullable(),
+  intents: intentsSchema,
+});
 
 export const boardSceneSchema = z.object({
-  version: z.literal(3),
+  version: z.literal(4),
   hud: z.object({
     counts: z.object({
       failed: z.number(), stale: z.number(), untested: z.number(),
@@ -123,6 +147,7 @@ export const boardSceneSchema = z.object({
     edges: z.array(mapEdgeSchema),
     intents: intentsSchema,
   }),
+  graph: graphSchema,
   rail: z.object({
     attention: z.array(attentionItemSchema),
     empty: z.object({ text: z.string(), lastRunLine: z.string() }).nullable(),
@@ -133,6 +158,7 @@ export const boardSceneSchema = z.object({
     })),
     titles: z.object({
       attention: z.string(), sinceLastSeen: z.string(), workingNow: z.string(),
+      checkNext: z.string(), dependsOn: z.string(),
       behaviours: z.string(), samples: z.string(), paths: z.string(),
     }),
     features: z.array(featureDetailSchema),
@@ -165,6 +191,8 @@ export type BoardSampleScene = z.infer<typeof boardSampleSceneSchema>;
 type Signal = z.infer<typeof signalSchema>;
 type AttentionItem = z.infer<typeof attentionItemSchema>;
 type FeatureDetail = z.infer<typeof featureDetailSchema>;
+type FeatureDetailDraft = Omit<FeatureDetail, "relations">;
+type RailRelation = z.infer<typeof railRelationSchema>;
 type SceneCommit = z.infer<typeof commitSchema>;
 
 export type BoardSceneOptions = {
@@ -189,6 +217,7 @@ const TEXT = {
     },
     titles: {
       attention: "Needs your attention", sinceLastSeen: "Since you last looked", workingNow: "Working now",
+      checkNext: "Check next", dependsOn: "Depends on",
       behaviours: "Expected behaviours", samples: "Samples", paths: "Paths",
     },
     sampleScene: {
@@ -223,6 +252,8 @@ const TEXT = {
     noCommit: "There is no project commit to mark.",
     nothingNeedsYou: "Nothing needs you.",
     noRuns: "No test runs yet.",
+    noRelations: "There are no relations on this board yet.",
+    recheckRelation: "This relation needs rechecking.",
   },
   zh: {
     status: { failed: "失败", stale: "已过期", untested: "没测", passed_unfalsified: "通过 · 未证伪" },
@@ -239,6 +270,7 @@ const TEXT = {
     },
     titles: {
       attention: "需要关注", sinceLastSeen: "自上次查看以来", workingNow: "正在处理",
+      checkNext: "接下来检查", dependsOn: "依赖于",
       behaviours: "预期行为", samples: "样例", paths: "路径",
     },
     sampleScene: {
@@ -271,6 +303,8 @@ const TEXT = {
     noCommit: "项目暂无可标记的提交。",
     nothingNeedsYou: "暂无需要关注的事项。",
     noRuns: "尚无测试运行记录。",
+    noRelations: "此看板暂无功能关系。",
+    recheckRelation: "此关系需要重新核查。",
   },
 };
 
@@ -416,7 +450,7 @@ function edgeBetween(parent: MapFeature["rect"], child: Pick<MapFeature, "rect" 
 }
 
 function mapTree(view: BoardView, rowSpans: Record<string, number[]>, byBranch: Map<string, MapFeatureDraft[]>,
-  details: FeatureDetail[], text: SceneText) {
+  details: FeatureDetailDraft[], text: SceneText) {
   let top = 0;
   const branches: BoardScene["map"]["branches"] = [];
   const railBranches: BoardScene["rail"]["branches"] = [];
@@ -494,6 +528,71 @@ function collapse<T>(items: T[], limit: number) {
   return { count: items.length, visibleCount: Math.min(limit, items.length), items };
 }
 
+function compileGraph(
+  view: BoardView, features: MapFeature[], details: FeatureDetailDraft[], changedOrFailed: Set<string>, text: SceneText,
+): { graph: BoardScene["graph"]; features: FeatureDetail[] } {
+  const relations = validBoardRelations(view);
+  const places = resolveGraphPlaces(view);
+  const byId = new Map(features.map(feature => [feature.featureId, feature]));
+  const ranks = new Map(features.map(({ featureId }, index) => [featureId, index]));
+  const checks = new Map(features.map(({ featureId }) => [featureId, [] as RailRelation[]]));
+  const dependencies = new Map(features.map(({ featureId }) => [featureId, [] as RailRelation[]]));
+  const checkNext = new Set<string>();
+  const edges = relations.map(({ reliesOn: from, featureId: to, text: sentence, evidence, verified }) => {
+    const needsCheck = changedOrFailed.has(from);
+    if (needsCheck) checkNext.add(to);
+    const item = ({ featureId, name, status }: MapFeature) => ({
+      featureId, name, status, text: sentence, verified, recheck: verified ? null : text.recheckRelation,
+      evidence: evidence.map(({ path, quote, found }) => ({ path, quote, found })), intent: zoomToFeature(featureId),
+    });
+    checks.get(from)!.push(item(byId.get(to)!));
+    dependencies.get(to)!.push(item(byId.get(from)!));
+    return { from, to, verified, checkNext: needsCheck, text: sentence, overview: false };
+  });
+
+  const crossBranch = ({ from, to }: (typeof edges)[number]) => byId.get(from)!.branchId !== byId.get(to)!.branchId;
+  const incident = new Map<string, number>();
+  let remaining = Math.min(24, features.length);
+  edges.sort((a, b) => Number(b.verified) - Number(a.verified)
+    || Number(crossBranch(b)) - Number(crossBranch(a)) || compareGraphEdges(a, b));
+  for (const edge of edges) {
+    if (!remaining) break;
+    const from = incident.get(edge.from) ?? 0, to = incident.get(edge.to) ?? 0;
+    if (from >= 4 || to >= 4) continue;
+    edge.overview = true;
+    incident.set(edge.from, from + 1);
+    incident.set(edge.to, to + 1);
+    remaining--;
+  }
+
+  const branchNames = new Map(details.map(({ featureId, branch }) => [featureId, branch.text]));
+  const nodes = features.map(({ featureId }) => {
+    const { col, row } = places[featureId];
+    return {
+      featureId, cell: { col, row },
+      rect: { x: col * GRAPH_CELL_W, y: row * GRAPH_CELL_H, w: GRAPH_NODE_W, h: GRAPH_NODE_H },
+      branchName: branchNames.get(featureId)!, checkNext: checkNext.has(featureId),
+    };
+  });
+  const rows = nodes.reduce((max, { cell }) => Math.max(max, cell.row + 1), 1);
+  const empty = relations.length ? null : { text: text.noRelations };
+  const treeOrdered = (items: RailRelation[]) => collapse(items.sort((a, b) =>
+    ranks.get(a.featureId)! - ranks.get(b.featureId)!), 8);
+  return {
+    graph: {
+      bounds: { x: 0, y: 0, w: GRAPH_COLS * GRAPH_CELL_W, h: rows * GRAPH_CELL_H }, nodes,
+      edges: routeGraphEdges(places, edges).map(({ from, to, points, overview, verified, checkNext, text }) =>
+        ({ from, to, points, overview, verified, checkNext, text })),
+      empty,
+      intents: [{ code: "rearrange_graph", params: { expectedRev: view.boardRev }, ...availability(empty?.text) }],
+    },
+    features: details.map(detail => ({ ...detail, relations: {
+      checkNext: treeOrdered(checks.get(detail.featureId)!),
+      dependsOn: treeOrdered(dependencies.get(detail.featureId)!),
+    } })),
+  };
+}
+
 export function compileBoardScene(view: BoardView, opts: BoardSceneOptions = {}): BoardScene {
   const text = sceneText(view.language);
   const counts = { failed: 0, stale: 0, untested: 0, passed: 0, changed: 0, active: 0 };
@@ -517,7 +616,8 @@ export function compileBoardScene(view: BoardView, opts: BoardSceneOptions = {})
   const byBranch = new Map<string, MapFeatureDraft[]>();
   const branchNames = new Map(view.branches?.map(branch => [branch.id, branch.name]));
   branchNames.set(UNSORTED_BRANCH_ID, text.unsorted);
-  const features: FeatureDetail[] = [];
+  const features: FeatureDetailDraft[] = [];
+  const changedOrFailed = new Set<string>();
   const failures: AttentionItem[] = [], active: AttentionItem[] = [], changed: AttentionItem[] = [];
   const positioned = placeBoardFeatures(view.features, view.branches).map(feature => ({
     ...feature, samples: placeBoardSamples(feature.samples),
@@ -551,6 +651,7 @@ export function compileBoardScene(view: BoardView, opts: BoardSceneOptions = {})
     const workingText = sessions.length
       ? `${text.titles.workingNow} · ${sessions.map(session => session.title).join(", ")}` : text.titles.workingNow;
     const changedSinceSeen = feature.changedSinceSeen || changedIds.has(featureId);
+    if (status === "failed" || changedSinceSeen) changedOrFailed.add(featureId);
     const changedText = commits.length ? text.commits(commits.length) : text.changed;
     if (feature.active) {
       counts.active++;
@@ -615,8 +716,9 @@ export function compileBoardScene(view: BoardView, opts: BoardSceneOptions = {})
 
   const attention = [...failures, ...active, ...changed];
   const { railBranches, ...map } = mapTree(view, rowSpans, byBranch, features, text);
+  const { graph, features: railFeatures } = compileGraph(view, map.features, features, changedOrFailed, text);
   return {
-    version: 3,
+    version: 4,
     hud: {
       counts, head: view.head, lastRun, running, coverageGap: view.coverageGap.count,
       intents: [
@@ -630,10 +732,13 @@ export function compileBoardScene(view: BoardView, opts: BoardSceneOptions = {})
       intents: [
         { code: "set_lens", params: { lens: "all" }, ...available },
         { code: "set_lens", params: { lens: "attention" }, ...available },
+        { code: "set_view", params: { view: "tree" }, ...available },
+        { code: "set_view", params: { view: "graph" }, ...available },
       ],
     },
+    graph,
     rail: { attention, empty: attention.length ? null : {
       text: text.nothingNeedsYou, lastRunLine: lastRun?.text ?? text.noRuns,
-    }, branches: railBranches, titles: { ...text.titles }, features },
+    }, branches: railBranches, titles: { ...text.titles }, features: railFeatures },
   };
 }

@@ -1,5 +1,5 @@
 {
-  "version": 3,
+  "version": 4,
   "hud": {
     "counts": {
       "failed": 1,
@@ -1035,6 +1035,166 @@
         },
         "enabled": true,
         "disabledReason": null
+      },
+      {
+        "code": "set_view",
+        "params": {
+          "view": "tree"
+        },
+        "enabled": true,
+        "disabledReason": null
+      },
+      {
+        "code": "set_view",
+        "params": {
+          "view": "graph"
+        },
+        "enabled": true,
+        "disabledReason": null
+      }
+    ]
+  },
+  "graph": {
+    "bounds": {
+      "x": 0,
+      "y": 0,
+      "w": 30,
+      "h": 6
+    },
+    "nodes": [
+      {
+        "featureId": "search",
+        "cell": {
+          "col": 0,
+          "row": 0
+        },
+        "rect": {
+          "x": 0,
+          "y": 0,
+          "w": 4.6,
+          "h": 1.5
+        },
+        "branchName": "共享记录查阅和管理",
+        "checkNext": false
+      },
+      {
+        "featureId": "lookup",
+        "cell": {
+          "col": 1,
+          "row": 0
+        },
+        "rect": {
+          "x": 6,
+          "y": 0,
+          "w": 4.6,
+          "h": 1.5
+        },
+        "branchName": "共享记录查阅和管理",
+        "checkNext": false
+      },
+      {
+        "featureId": "edit",
+        "cell": {
+          "col": 2,
+          "row": 0
+        },
+        "rect": {
+          "x": 12,
+          "y": 0,
+          "w": 4.6,
+          "h": 1.5
+        },
+        "branchName": "共享记录查阅和管理",
+        "checkNext": false
+      },
+      {
+        "featureId": "add",
+        "cell": {
+          "col": 3,
+          "row": 0
+        },
+        "rect": {
+          "x": 18,
+          "y": 0,
+          "w": 4.6,
+          "h": 1.5
+        },
+        "branchName": "共享记录查阅和管理",
+        "checkNext": false
+      },
+      {
+        "featureId": "archive",
+        "cell": {
+          "col": 4,
+          "row": 0
+        },
+        "rect": {
+          "x": 24,
+          "y": 0,
+          "w": 4.6,
+          "h": 1.5
+        },
+        "branchName": "共享记录查阅和管理",
+        "checkNext": false
+      },
+      {
+        "featureId": "restore",
+        "cell": {
+          "col": 0,
+          "row": 1
+        },
+        "rect": {
+          "x": 0,
+          "y": 3,
+          "w": 4.6,
+          "h": 1.5
+        },
+        "branchName": "共享记录查阅和管理",
+        "checkNext": false
+      },
+      {
+        "featureId": "report",
+        "cell": {
+          "col": 1,
+          "row": 1
+        },
+        "rect": {
+          "x": 6,
+          "y": 3,
+          "w": 4.6,
+          "h": 1.5
+        },
+        "branchName": "报告",
+        "checkNext": false
+      },
+      {
+        "featureId": "import",
+        "cell": {
+          "col": 2,
+          "row": 1
+        },
+        "rect": {
+          "x": 12,
+          "y": 3,
+          "w": 4.6,
+          "h": 1.5
+        },
+        "branchName": "未分类",
+        "checkNext": false
+      }
+    ],
+    "edges": [],
+    "empty": {
+      "text": "此看板暂无功能关系。"
+    },
+    "intents": [
+      {
+        "code": "rearrange_graph",
+        "params": {
+          "expectedRev": 4
+        },
+        "enabled": false,
+        "disabledReason": "此看板暂无功能关系。"
       }
     ]
   },
@@ -1269,6 +1429,8 @@
       "attention": "需要关注",
       "sinceLastSeen": "自上次查看以来",
       "workingNow": "正在处理",
+      "checkNext": "接下来检查",
+      "dependsOn": "依赖于",
       "behaviours": "预期行为",
       "samples": "样例",
       "paths": "路径"
@@ -1378,6 +1540,18 @@
           "count": 0,
           "visibleCount": 0,
           "items": []
+        },
+        "relations": {
+          "checkNext": {
+            "count": 0,
+            "visibleCount": 0,
+            "items": []
+          },
+          "dependsOn": {
+            "count": 0,
+            "visibleCount": 0,
+            "items": []
+          }
         }
       },
       {
@@ -1484,6 +1658,18 @@
           "count": 0,
           "visibleCount": 0,
           "items": []
+        },
+        "relations": {
+          "checkNext": {
+            "count": 0,
+            "visibleCount": 0,
+            "items": []
+          },
+          "dependsOn": {
+            "count": 0,
+            "visibleCount": 0,
+            "items": []
+          }
         }
       },
       {
@@ -1582,6 +1768,18 @@
           "count": 0,
           "visibleCount": 0,
           "items": []
+        },
+        "relations": {
+          "checkNext": {
+            "count": 0,
+            "visibleCount": 0,
+            "items": []
+          },
+          "dependsOn": {
+            "count": 0,
+            "visibleCount": 0,
+            "items": []
+          }
         }
       },
       {
@@ -1680,6 +1878,18 @@
           "count": 0,
           "visibleCount": 0,
           "items": []
+        },
+        "relations": {
+          "checkNext": {
+            "count": 0,
+            "visibleCount": 0,
+            "items": []
+          },
+          "dependsOn": {
+            "count": 0,
+            "visibleCount": 0,
+            "items": []
+          }
         }
       },
       {
@@ -1778,6 +1988,18 @@
           "count": 0,
           "visibleCount": 0,
           "items": []
+        },
+        "relations": {
+          "checkNext": {
+            "count": 0,
+            "visibleCount": 0,
+            "items": []
+          },
+          "dependsOn": {
+            "count": 0,
+            "visibleCount": 0,
+            "items": []
+          }
         }
       },
       {
@@ -1876,6 +2098,18 @@
           "count": 0,
           "visibleCount": 0,
           "items": []
+        },
+        "relations": {
+          "checkNext": {
+            "count": 0,
+            "visibleCount": 0,
+            "items": []
+          },
+          "dependsOn": {
+            "count": 0,
+            "visibleCount": 0,
+            "items": []
+          }
         }
       },
       {
@@ -1974,6 +2208,18 @@
           "count": 0,
           "visibleCount": 0,
           "items": []
+        },
+        "relations": {
+          "checkNext": {
+            "count": 0,
+            "visibleCount": 0,
+            "items": []
+          },
+          "dependsOn": {
+            "count": 0,
+            "visibleCount": 0,
+            "items": []
+          }
         }
       },
       {
@@ -2080,6 +2326,18 @@
           "count": 0,
           "visibleCount": 0,
           "items": []
+        },
+        "relations": {
+          "checkNext": {
+            "count": 0,
+            "visibleCount": 0,
+            "items": []
+          },
+          "dependsOn": {
+            "count": 0,
+            "visibleCount": 0,
+            "items": []
+          }
         }
       }
     ]

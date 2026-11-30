@@ -1,8 +1,8 @@
 import { constants } from "node:fs";
 import { lstat, open } from "node:fs/promises";
 import { posix, resolve } from "node:path";
-import type { Board, Relation, RelationView } from "@ygg/protocol";
-import { boardPath, validBoardRelations, validateRelativeBoardPath } from "./files.js";
+import { validBoardRelations, type Board, type Relation, type RelationView } from "@ygg/protocol";
+import { boardPath, validateRelativeBoardPath } from "./files.js";
 import { BoardError, git, gitFields } from "./git.js";
 
 const maxEvidenceBytes = 1024 * 1024;
