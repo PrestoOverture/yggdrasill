@@ -1229,22 +1229,36 @@ test("get_board over HTTP returns the current board view and selects a feature b
     const board = {
       ...structuredClone(initialBoard), testCommand: `touch ${JSON.stringify(marker)}`,
       testCwd: "checks", junitPath: "checks/report.xml", testTimeoutSec: 60,
+      trunk: "A board of checks", language: "en-GB", coverageIgnore: ["ignored.txt"],
     };
     const binding = { file: "checks/board.test.ts", name: "check board" };
+    const passing = { ...binding, name: "check another case" };
+    const stale = { file: "checks/stale.test.ts", name: "check changed case" };
     const feature = board.features[1];
     feature.summary = "Board checks";
+    feature.shortName = "Checks";
     feature.paths = ["checks/**"];
     feature.samples = [
       { id: "bound", text: "Stored check", layer: "fact", test: binding, input: "fixture input", output: "fixture output" },
+      { id: "passing", text: "Fresh pass", layer: "fact", test: passing },
+      { id: "stale", text: "Changed since last run", layer: "fact", test: stale },
       { id: "unbound", text: "Unbound sample", layer: "hypothesis" },
     ];
     await mkdir(join(h.projectPath, "checks"));
-    await writeFile(join(h.projectPath, binding.file), 'test("check board", () => {});');
+    await writeFile(join(h.projectPath, binding.file), 'test("check board", () => {});\ntest("check another case", () => {});');
+    await writeFile(join(h.projectPath, stale.file), 'test("check changed case", () => {});');
+    await writeFile(join(h.projectPath, "ignored.txt"), "");
+    await writeFile(join(h.projectPath, "unmapped.txt"), "");
     await writeFile(join(h.projectPath, ".yggdrasill/board.json"), JSON.stringify(board));
     const commit = await commitBoardFixture(h.projectPath);
+    await writeFile(join(h.projectPath, stale.file), 'test("check changed case", () => { expect(1).toBe(1); });');
     updateBoardState(await boardStatePath(await openRepository(h.projectPath)), state => {
       state.runs.push({ id: "latest", commit, dirty: false, startedAt: new Date().toISOString(), exitCode: 1,
-        results: [{ ...binding, status: "failed", message: "Raw result details" }] });
+        results: [
+          { ...binding, status: "failed", message: "Raw result details" },
+          { ...passing, status: "passed" },
+          { ...stale, status: "passed" },
+        ] });
     });
 
     const client = await h.connect(new StreamableHTTPClientTransport(httpURL((await h.startAgent("http")).servers)));
@@ -1256,14 +1270,33 @@ test("get_board over HTTP returns the current board view and selects a feature b
     const view = boardViewSchema.parse(await response.json());
     expect(view.boardRev).toBe(8);
     expect(view.features[1].status).toBe("failed");
-    expect(view.features[1].samples.map(sample => sample.status)).toEqual(["failed", "untested"]);
-    expect(view.features[1].samples.map(sample => sample.place)).toEqual([0, 1]);
+    expect(view.features[1].samples.map(sample => sample.status)).toEqual(["failed", "passed_unfalsified", "stale", "untested"]);
+    expect(view.features[1].samples.map(sample => sample.place)).toEqual([0, 1, 2, 3]);
+    const boardFields = {
+      rev: 8, testCommand: board.testCommand, testCwd: "checks", coverageGap: { count: 1, paths: ["unmapped.txt"] },
+      trunk: "A board of checks", language: "en-GB", coverageIgnore: ["ignored.txt"], branches: [], relations: [],
+    };
+    const featureFields = [
+      { id: "card-0", title: "Card 0", branchId: "_unsorted", place: 0, paths: [], status: "untested" },
+      { id: "card-2", title: "Card 2", summary: "Board checks", branchId: "_unsorted", shortName: "Checks",
+        place: 1, paths: ["checks/**"], status: "failed" },
+      { id: "card-3", title: "Card 3", branchId: "_unsorted", place: 2, paths: [], status: "untested" },
+    ];
+    const behaviours = [{ id: "fact", text: "Existing fact", layer: "fact" }];
     const expected = {
-      rev: view.boardRev, testCommand: board.testCommand, testCwd: board.testCwd, coverageGap: view.coverageGap,
-      trunk: "", language: "en", coverageIgnore: [], branches: [], relations: [],
-      features: view.features.map(({ slot, active, activeBy, changedSinceSeen, samples, ...feature }) => ({
-        ...feature, samples: samples.map(({ input, output, result, runCommit, ...sample }) => sample),
-      })),
+      ...boardFields,
+      features: [
+        { ...featureFields[0], behaviours, samples: [] },
+        { ...featureFields[1], behaviours, samples: [
+          { id: "bound", text: "Stored check", layer: "fact", place: 0, test: binding, status: "failed", reasons: [] },
+          { id: "passing", text: "Fresh pass", layer: "fact", place: 1, test: passing, status: "passed_unfalsified", reasons: [] },
+          { id: "stale", text: "Changed since last run", layer: "fact", place: 2, test: stale,
+            status: "stale", reasons: ["test_changed_since_run"] },
+          { id: "unbound", text: "Unbound sample", layer: "hypothesis", place: 3,
+            status: "untested", reasons: ["no_test_bound"] },
+        ] },
+        { ...featureFields[2], behaviours, samples: [] },
+      ],
     };
     const all = await client.callTool({ name: "get_board", arguments: {} });
     expect(all.isError).toBe(false);
@@ -1272,6 +1305,25 @@ test("get_board over HTTP returns the current board view and selects a feature b
     const selected = await client.callTool({ name: "get_board", arguments: { featureId: feature.id } });
     expect(selected.isError).toBe(false);
     expect(selected.structuredContent).toEqual({ ...expected, features: [expected.features[1]] });
+
+    const emptyCounts = { failed: 0, passed_unfalsified: 0, stale: 0, untested: 0 };
+    const summaryFields = { ...boardFields, junitPath: "checks/report.xml", testTimeoutSec: 60 };
+    const summaryFeatures = [
+      { ...featureFields[0], behaviourCount: 1, sampleCounts: emptyCounts, attentionSamples: [] },
+      { ...featureFields[1], behaviourCount: 1, sampleCounts: { failed: 1, passed_unfalsified: 1, stale: 1, untested: 1 },
+        attentionSamples: [
+          { id: "bound", status: "failed", reasons: [] },
+          { id: "stale", status: "stale", reasons: ["test_changed_since_run"] },
+          { id: "unbound", status: "untested", reasons: ["no_test_bound"] },
+        ] },
+      { ...featureFields[2], behaviourCount: 1, sampleCounts: emptyCounts, attentionSamples: [] },
+    ];
+    const summary = await client.callTool({ name: "get_board", arguments: { detail: "summary" } });
+    expect(summary.isError).toBe(false);
+    expect(summary.structuredContent).toEqual({ ...summaryFields, features: summaryFeatures });
+    const focusedSummary = await client.callTool({ name: "get_board", arguments: { detail: "summary", featureId: feature.id } });
+    expect(focusedSummary.isError).toBe(false);
+    expect(focusedSummary.structuredContent).toEqual({ ...summaryFields, features: [summaryFeatures[1]] });
 
     const unknown = await client.callTool({ name: "get_board", arguments: { featureId: feature.title } });
     expect(unknown.isError).toBe(true);
@@ -1282,6 +1334,85 @@ test("get_board over HTTP returns the current board view and selects a feature b
     await h.close();
   }
 });
+
+test("get_board selects multiple features and their incident relations in full and summary reads", async () => {
+  await withRelationBoard(async ({ client, boardFile }) => {
+    const board: Board = await Bun.file(boardFile).json();
+    const branches = [{ id: "config", name: "Configuration", summary: "Policy settings" }];
+    const features = board.features.map(feature => feature.id === "policy" ? { ...feature, branchId: "config" } : feature);
+    const unverified = { ...reportRelation, evidence: [{ path: evidencePath, quote: "A missing quote" }] };
+    const unrelated = { ...pluginRelation, reliesOn: "reports" };
+    const bothSelected = { ...pluginRelation, featureId: "policy", reliesOn: "export" };
+    await writeFile(boardFile, JSON.stringify({
+      ...board, branches, features, relations: [pluginRelation, unrelated, unverified, reverseRelation, bothSelected],
+    }));
+    const featureIds = ["export", "policy"];
+    const verified = (relation: Relation) => ({ ...relation, verified: true,
+      evidence: relation.evidence.map(item => ({ ...item, found: true })) });
+    const needsRepair = { ...unverified, verified: false, evidence: [{ ...unverified.evidence[0], found: false }] };
+    const full = await client.callTool({ name: "get_board", arguments: { detail: "full", featureIds } });
+    expect(full.isError).toBe(false);
+    expect(full.structuredContent).toMatchObject({
+      features: [{ id: "policy" }, { id: "export" }],
+      relations: [verified(pluginRelation), needsRepair, verified(reverseRelation), verified(bothSelected)],
+    });
+    const summary = await client.callTool({ name: "get_board", arguments: { detail: "summary", featureIds } });
+    expect(summary.isError).toBe(false);
+    expect(summary.structuredContent).toMatchObject({
+      branches, features: [{ id: "policy", branchId: "config" }, { id: "export" }],
+    });
+    const withoutEvidence = ({ evidence, ...relation }: Relation) => ({ ...relation, verified: true });
+    const { relations } = summary.structuredContent as { relations: unknown };
+    expect(relations).toEqual([
+      withoutEvidence(pluginRelation), needsRepair, withoutEvidence(reverseRelation), withoutEvidence(bothSelected),
+    ]);
+
+    const unknown = await client.callTool({ name: "get_board", arguments: { featureIds: ["policy", "missing", "also-missing"] } });
+    expect(unknown.isError).toBe(true);
+    expect(unknown.structuredContent).toEqual({ error: 'Feature not found: "missing", "also-missing"', status: 404 });
+    for (const [args, message] of [
+      [{ featureId: "policy", featureIds }, "Use either featureId or featureIds"],
+      [{ featureIds: [] }, "featureIds"],
+      [{ featureIds: ["policy", "policy"] }, "featureIds must contain unique IDs"],
+    ] as const) {
+      const invalid = await client.callTool({ name: "get_board", arguments: args });
+      expect(invalid.isError).toBe(true);
+      expect(invalid.content).toEqual([{ type: "text", text: expect.stringContaining(message) }]);
+    }
+  });
+});
+
+test("a 40-feature board with 20 passing samples each summarizes below 15% of the full payload", async () => {
+  const file = "checks.test.ts";
+  const samples = Array.from({ length: 20 }, (_, index) => ({
+    id: `case-${index}`, text: `Sample ${index} demonstrates the expected outcome for the feature's test case.`,
+    layer: "fact" as const, test: { file, name: `checks the expected outcome for case ${index}` },
+  }));
+  const features = Array.from({ length: 40 }, (_, index) => ({
+    ...legacyCard, id: `feature-${index}`, title: `Feature ${index}`, samples,
+  }));
+  await withTrustBoard(features, async ({ root, client }) => {
+    await writeFile(join(root, file), samples.map(({ test }) => `test(${JSON.stringify(test.name)}, () => {});`).join("\n"));
+    const commit = await commitBoardFixture(root);
+    updateBoardState(await boardStatePath(await openRepository(root)), state => {
+      state.runs.push({ id: "latest", commit, dirty: false, startedAt: new Date().toISOString(), exitCode: 0,
+        results: samples.map(({ test }) => ({ ...test, status: "passed" })) });
+    });
+    const full = await client.callTool({ name: "get_board" });
+    const summary = await client.callTool({ name: "get_board", arguments: { detail: "summary" } });
+    expect(full.isError).toBe(false);
+    expect(summary.isError).toBe(false);
+    expect(summary.structuredContent).toMatchObject({
+      features: features.map(({ id }) => ({
+        id, status: "passed_unfalsified", attentionSamples: [],
+        sampleCounts: { failed: 0, passed_unfalsified: 20, stale: 0, untested: 0 },
+      })),
+    });
+    const fullBytes = Buffer.byteLength(JSON.stringify(full.structuredContent));
+    const summaryBytes = Buffer.byteLength(JSON.stringify(summary.structuredContent));
+    expect(summaryBytes).toBeLessThan(fullBytes * 0.15);
+  });
+}, 20_000);
 
 test("a read-only snapshot session can list and call get_board over HTTP while writes are unavailable", async () => {
   const h = await harness();
@@ -1301,12 +1432,24 @@ test("a read-only snapshot session can list and call get_board over HTTP while w
     expect(tools[0]?.annotations?.readOnlyHint).toBe(true);
     const read = await client.callTool({ name: "get_board" });
     expect(read.isError).toBe(false);
-    expect(read.structuredContent).toEqual({
+    const boardFields = {
       rev: 7, trunk: "", language: "en", coverageIgnore: [], branches: [], coverageGap: { count: 0, paths: [] },
       relations: [],
-      features: migratedInitialFeatures().map(feature => ({
-      ...feature, status: "untested",
-    })) });
+    };
+    expect(read.structuredContent).toEqual({
+      ...boardFields,
+      features: migratedInitialFeatures().map(feature => ({ ...feature, status: "untested" })),
+    });
+
+    const summary = await client.callTool({ name: "get_board", arguments: { detail: "summary" } });
+    expect(summary.isError).toBe(false);
+    expect(summary.structuredContent).toEqual({
+      ...boardFields,
+      features: migratedInitialFeatures().map(({ behaviours, samples, ...feature }) => ({
+        ...feature, status: "untested", behaviourCount: behaviours.length,
+        sampleCounts: { failed: 0, passed_unfalsified: 0, stale: 0, untested: 0 }, attentionSamples: [],
+      })),
+    });
 
     const rejected = await client.callTool({ name: "upsert_feature", arguments: { ...draft, expectedRev: 7 } });
     expect(rejected.isError).toBe(true);

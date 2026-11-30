@@ -4,7 +4,7 @@ import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import {
   behaviourSchema, layerSchema, placeBoardSamples, relationEvidenceSchema, sampleSchema, testIdentitySchema, testTimeoutSecSchema,
   UNSORTED_BRANCH_ID,
-  type Behaviour, type Board, type Feature, type Layer,
+  type Behaviour, type Board, type Feature, type Layer, type SampleStatus, type SampleView,
 } from "@ygg/protocol";
 import { z } from "zod";
 import { inspectTestBinding } from "../board/body-hash.js";
@@ -321,34 +321,68 @@ function toolResult(data: Record<string, unknown>): CallToolResult {
   };
 }
 
+function summarizeSamples(samples: SampleView[]) {
+  const sampleCounts: Record<SampleStatus, number> = { failed: 0, passed_unfalsified: 0, stale: 0, untested: 0 };
+  const attentionSamples: Pick<SampleView, "id" | "status" | "reasons">[] = [];
+  for (const { id, status, reasons } of samples) {
+    sampleCounts[status]++;
+    if (status !== "passed_unfalsified") attentionSamples.push({ id, status, reasons });
+  }
+  return { sampleCounts, attentionSamples };
+}
+
 export function registerBoardReadTool(server: McpServer, projectPath: string): void {
   server.registerTool("get_board", {
-    description: "Read the current board revision, feature and sample IDs, test statuses, relation freshness, and board-wide coverage gap. Pass featureId to read one feature and its incoming and outgoing relations.",
-    inputSchema: z.strictObject({ featureId: z.string().optional() }),
+    description: 'Read the board with detail: "summary" first, then use featureIds for full details on the features you plan to change.',
+    inputSchema: z.strictObject({
+      detail: z.enum(["summary", "full"]).default("full"),
+      featureId: z.string().optional(),
+      featureIds: z.array(z.string()).min(1)
+        .refine(ids => new Set(ids).size === ids.length, "featureIds must contain unique IDs")
+        .optional(),
+    }).refine(({ featureId, featureIds }) => featureId === undefined || featureIds === undefined,
+      "Use either featureId or featureIds"),
     annotations: { readOnlyHint: true },
-  }, async ({ featureId }) => {
+  }, async ({ detail, featureId, featureIds }) => {
     try {
       const repo = await openRepository(projectPath);
       const board = await loadBoard(repo.root);
       if (featureId !== undefined) requireFeature(board.features.find(feature => feature.id === featureId));
+      if (featureIds) {
+        const knownIds = new Set(board.features.map(feature => feature.id));
+        const missingIds = featureIds.filter(id => !knownIds.has(id));
+        if (missingIds.length) {
+          throw new BoardError(404, `Feature not found: ${missingIds.map(id => JSON.stringify(id)).join(", ")}`);
+        }
+      }
       const { runs } = readBoardState(await boardStatePath(repo));
       const view = await createBoardView(repo.root, board, { runs }, new Map());
-      const features = view.features.filter(feature => featureId === undefined || feature.id === featureId);
+      const selectedIds = new Set(featureIds ?? (featureId === undefined ? [] : [featureId]));
+      const features = view.features.filter(feature => !selectedIds.size || selectedIds.has(feature.id));
+      const relations = (view.relations ?? []).filter(({ featureId, reliesOn }) =>
+        !selectedIds.size || selectedIds.has(featureId) || selectedIds.has(reliesOn));
+      const summaryOnly = detail === "summary";
       return toolResult({
         rev: view.boardRev,
         ...(board.testCommand !== undefined && { testCommand: board.testCommand }),
         ...(board.testCwd !== undefined && { testCwd: board.testCwd }),
+        ...(summaryOnly && board.junitPath !== undefined && { junitPath: board.junitPath }),
+        ...(summaryOnly && board.testTimeoutSec !== undefined && { testTimeoutSec: board.testTimeoutSec }),
         ...boardMeta(board),
         branches: board.branches ?? [],
         coverageGap: view.coverageGap,
-        relations: (view.relations ?? []).filter(relation =>
-          featureId === undefined || relation.featureId === featureId || relation.reliesOn === featureId),
+        relations: summaryOnly
+          ? relations.map(({ evidence, ...relation }) => ({ ...relation, ...(!relation.verified && { evidence }) }))
+          : relations,
         features: features.map(({ id, title, summary, branchId, shortName, place, paths, behaviours, samples, status }) => ({
           id, title, ...(summary !== undefined && { summary }), branchId,
-          ...(shortName !== undefined && { shortName }), place, paths, behaviours, status,
-          samples: samples.map(({ id, text, layer, place, test, status, reasons }) => ({
-            id, text, layer, place, ...(test !== undefined && { test }), status, reasons,
-          })),
+          ...(shortName !== undefined && { shortName }), place, paths,
+          ...(summaryOnly ? { status, behaviourCount: behaviours.length, ...summarizeSamples(samples) } : {
+            behaviours, status,
+            samples: samples.map(({ id, text, layer, place, test, status, reasons }) => ({
+              id, text, layer, place, ...(test !== undefined && { test }), status, reasons,
+            })),
+          }),
         })),
       });
     } catch (error) {
