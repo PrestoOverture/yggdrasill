@@ -166,12 +166,13 @@ HTTP 400 responses with `error: "Invalid request body"` include an `issues` arra
 | DELETE | /api/sessions/:id | close |
 | GET | /api/sessions/:id/events?after=seq | replay |
 | GET | /api/projects/:id/board | board view model (below) |
-| GET | /api/projects/:id/board/scene | board map, HUD, and L0/L1 rail content |
+| GET | /api/projects/:id/board/scene | board tree, relation Graph, HUD, and L0/L1 rail content |
 | GET | /api/projects/:id/board/scene/samples/:featureId/:sampleId | L2 sample detail |
 | POST | /api/projects/:id/board/test-run | start the board's test command in the background: 202 `{runId}`, or 409 `{runId}` while a run is active |
 | POST | /api/projects/:id/board/seen | `{eventSeq, commit}` mark as read and snapshot sample statuses |
 | POST | /api/projects/:id/board/draft | `{profileId}` start an agent session to populate the board |
 | POST | /api/projects/:id/board/features/:featureId/move | `{branchId, place, expectedRev}` move a feature or swap two occupied places |
+| POST | /api/projects/:id/board/graph/rearrange | `{expectedRev}` replace Graph cells; returns the BoardView on success (200) or revision conflict (409), or 400 when there are no relations |
 
 WS `/ws?token=`: client sends `{type:"hello", afterSeq?: number}`; server replies `{type:"snapshot", sessions, projects}` then every missed envelope with `seq > afterSeq`, then live `{type:"event", envelope}` and `{type:"session", session}` (info changes). Client keeps the max seq and reconnects with it.
 
@@ -187,6 +188,7 @@ type Board = { version: 1; rev: number; testCommand?: string; testCwd?: string; 
   coverageIgnore?: string[];              // git pathspecs excluded from coverage
   trunk?: string; language?: string; branches: { id: string; name: string; summary?: string }[];
   rowSpans?: Record<string, number[]>;   // server-owned row allocation per branch and feature place
+  graphPlaces?: Record<string, {col: number; row: number}>; // server-owned Graph cells
   features: { id: string; title: string; summary?: string; branchId?: string; shortName?: string; place?: number;
     paths: string[];                       // git pathspecs owned by the feature
     behaviours: { id: string; text: string; layer: Layer }[];
@@ -196,9 +198,12 @@ type Board = { version: 1; rev: number; testCommand?: string; testCwd?: string; 
 type Relation = { featureId: string; reliesOn: string; text: string; evidence: { path: string; quote: string }[] };
 type Layer = 'fact' | 'inference' | 'hypothesis' | 'verdict' | 'intent';
 ```
-Legacy boards parse with no branches and migrate their feature slots in row-major order to the implicit Unsorted branch. Reads derive missing sample places and row spans, and the next successful write persists them alongside the edit. Successful writes omit legacy slots and approval flags. The board language defaults to `en`. The compiled map scene uses version 3.
+Legacy boards parse with no branches and migrate their feature slots in row-major order to the implicit Unsorted branch. Reads derive missing sample places and row spans, and the next successful write persists them alongside the edit. Successful writes omit legacy slots and approval flags. The board language defaults to `en`. The compiled scene uses version 4.
 
 An agent-written relation is an inference for the ordered pair `featureId` relies on `reliesOn`. Board reads keep the first relation per ordered pair and ignore self-relations and missing endpoints. The next successful write drops those ignored entries and omits an empty relation list. Removing a feature also removes its incident relations in the same revision. Feature branch, title and path edits preserve the relations.
+
+The first write that leaves relations arranges and persists Graph cells after applying the full edit. With stored cells, the atomic board writer preserves existing positions and assigns cells to newly added features. Reads repair invalid cells and the next write persists those repairs. Only the human rearrange route requests a fresh arrangement. The writer keeps cells when the last relation is removed. Tracked cells use columns 0–4 and rows 0–199. On boards with more than 1,000 live features, a fresh arrangement uses tree order and overflow nodes are shown in additional rows. The writer persists cells within the tracked range.
+
 - **Local**: `<git-common-dir>/yggdrasill/state.json` (shared by all worktrees, never committed)
 ```ts
 type BoardState = { runs: { id: string; commit: string; dirty: boolean; dirtyFiles?: string[]; startedAt: string; exitCode: number | null;
@@ -234,6 +239,7 @@ MCP upserts for features and the `intent`, `inference`, and `hypothesis` layers 
 View model `GET /board`:
 ```ts
 type BoardView = { head: string; boardRev: number; trunk: string; language: string; branches: Board["branches"]; rowSpans: Record<string, number[]>;
+                   graphPlaces: NonNullable<Board["graphPlaces"]>;
                    features: FeatureView[]; relations?: RelationView[]; unlinked: { files: string[]; commits: string[] };
                    coverageGap: { count: number; paths: string[] };
                    sinceLastSeen: { commits: { sha: string; subject: string; files: string[] }[]; changedFeatureIds: string[];
@@ -286,7 +292,7 @@ API additions (M2) include `GET/POST /api/presets`, `PATCH/DELETE /api/presets/:
 - Chat mode: grid of session panes (1–4 columns, user-resizable count), each with status badge, streaming messages, collapsible tool calls, plan checklist, inline approval buttons, cancel, prompt box. "New session" dialog: profile picker (unavailable agents disabled with reason).
 - Session panes show the current permission mode and let users choose from the agent's available modes. Editable profiles accept an optional default mode ID.
 - Session panes group tagged events in collapsible blocks by subagent, showing its title and work state. A `no_output` status shows “Agent returned nothing — it may need login” and any advertised authentication descriptions.
-- Board mode renders the scene described in `docs/board-format.md`. The v3 scene provides the tree map and branch, feature and sample navigation. "Ask an agent" opens chat with `@feature @sample` prefilled.
+- Board mode renders the scene described in `docs/board-format.md`. The v4 scene provides the tree map, relation Graph and shared branch, feature and sample navigation. "Ask an agent" opens chat with `@feature @sample` prefilled.
 - Layer styling: fact = solid border, inference = dotted, hypothesis = dashed, verdict = highlighted.
 - All folding of events into views lives in `src/state` as pure functions with unit tests.
 

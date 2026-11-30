@@ -9,7 +9,9 @@ import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js"
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { McpServer as BoardMcpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import { boardSchema, boardViewSchema, compileBoardScene, sessionInfoSchema, type Board, type Relation } from "@ygg/protocol";
+import {
+  arrangeGraphPlaces, boardSchema, boardViewSchema, compileBoardScene, sessionInfoSchema, type Board, type Relation,
+} from "@ygg/protocol";
 import { loadBoard } from "../src/board/files.js";
 import { gitLine, openRepository } from "../src/board/git.js";
 import { parseJUnit } from "../src/board/junit.js";
@@ -199,6 +201,121 @@ function withRelationBoard(run: Parameters<typeof withTrustBoard>[1]) {
     await run(context);
   });
 }
+
+test("the first relation batch arranges its final board and later writes keep Graph positions", async () => {
+  await withRelationBoard(async ({ client, root, boardFile, scene }) => {
+    const file = Bun.file(boardFile);
+    const stored = async (): Promise<Board> => file.json();
+    const cells = async () => Object.fromEntries((await scene()).graph.nodes.map(({ featureId, cell }) => [featureId, cell]));
+    const call = async (name: string, expectedRev: number, args: Record<string, unknown>) => {
+      const result = await client.callTool({ name, arguments: { expectedRev, ...args } });
+      expect(result.isError, name).toBe(false);
+      expect(result.structuredContent).toMatchObject({ rev: expectedRev + 1 });
+    };
+
+    expect(await cells()).toEqual({
+      export: { col: 0, row: 0 }, plugins: { col: 1, row: 0 }, policy: { col: 2, row: 0 }, reports: { col: 3, row: 0 },
+    });
+    await call("set_board_meta", 7, { trunk: "The board has no relations yet." });
+    expect(await stored()).not.toHaveProperty("graphPlaces");
+    await call("apply_board_changes", 8, { changes: [
+      { op: "upsert_relation", ...pluginRelation },
+      { op: "upsert_branch", branchId: "release", name: "Release" },
+      { op: "upsert_feature", featureId: "new", title: "New", branchId: "release" },
+      { op: "upsert_relation", ...reportRelation, featureId: "new" },
+    ] });
+    const first = await stored();
+    const { graphPlaces, ...noPlaces } = first;
+    if (!graphPlaces) throw new Error("The first relation write did not persist Graph places");
+    expect(graphPlaces).toEqual(arrangeGraphPlaces(first));
+    expect(Object.keys(graphPlaces)).toHaveLength(5);
+    expect(await cells()).toEqual(graphPlaces);
+
+    await Bun.write(file, JSON.stringify(noPlaces));
+    expect(await cells()).toEqual(graphPlaces);
+    expect(await stored()).not.toHaveProperty("graphPlaces");
+    await call("set_board_meta", 9, { language: "en" });
+    expect((await stored()).graphPlaces).toEqual(graphPlaces);
+
+    const stable = async () => {
+      expect((await stored()).graphPlaces).toEqual(graphPlaces);
+      expect(await cells()).toEqual(graphPlaces);
+    };
+    await call("upsert_relation", 10, reverseRelation);
+    await stable();
+    await call("upsert_relation", 11, { ...pluginRelation, text: "Plugins now consult policy before loading." });
+    await stable();
+    const persisted = await file.text();
+    await writeFile(join(root, evidencePath), "# No quote remains\n");
+    expect((await scene()).graph.edges.every(edge => !edge.verified)).toBe(true);
+    await stable();
+    expect(await file.text()).toBe(persisted);
+
+    const { featureId, reliesOn } = pluginRelation;
+    await call("remove_relation", 12, { featureId, reliesOn });
+    await stable();
+    await call("upsert_feature", 13, { featureId, title: "Plugins", branchId: "release" });
+    await stable();
+    await call("upsert_feature", 14, { featureId, title: "Plugin eligibility" });
+    await stable();
+    await call("upsert_feature", 15, { featureId, title: "Plugin eligibility", samples: [
+      { id: "check", text: "Preserves eligibility", layer: "intent" },
+    ] });
+    await stable();
+    await call("apply_board_changes", 16, { changes: [
+      { op: "remove_relation", featureId: "new", reliesOn: "export" },
+      { op: "remove_relation", featureId: reliesOn, reliesOn: featureId },
+    ] });
+    expect(await stored()).not.toHaveProperty("relations");
+    expect((await scene()).graph.empty).not.toBeNull();
+    await stable();
+  });
+});
+
+test("hand-edited Graph cells repair in board and ID order, and clients cannot set positions via MCP", async () => {
+  await withRelationBoard(async ({ client, boardFile, scene }) => {
+    const file = Bun.file(boardFile);
+    const initial = await file.json();
+    const handEdited = {
+      ...initial, graphPlaces: {
+        plugins: { col: 2, row: 1 }, export: { col: 2, row: 1 }, policy: { col: "0", row: 0 },
+        reports: { col: 0, row: 200 }, unknown: { col: 2, row: 0 },
+      },
+    };
+    await Bun.write(file, JSON.stringify(handEdited));
+    const expected = {
+      plugins: { col: 2, row: 1 }, export: { col: 2, row: 0 }, policy: { col: 1, row: 0 }, reports: { col: 1, row: 1 },
+    };
+    expect(Object.fromEntries((await scene()).graph.nodes.map(({ featureId, cell }) => [featureId, cell]))).toEqual(expected);
+    expect(await file.json()).toEqual(handEdited);
+
+    const { tools } = await client.listTools();
+    expect(tools.some(tool => tool.name.includes("rearrange"))).toBe(false);
+    const newFeature = { featureId: "new", title: "New feature" };
+    for (const [name, args] of [
+      ["upsert_feature", { ...newFeature, graphPlaces: {} }],
+      ["upsert_relation", { ...pluginRelation, graphPlaces: {} }],
+      ["apply_board_changes", { graphPlaces: {}, changes: [{ op: "upsert_feature", ...newFeature }] }],
+      ["apply_board_changes", { changes: [{ op: "upsert_feature", ...newFeature, graphPlaces: {} }] }],
+    ] as const) {
+      const rejected = await client.callTool({ name, arguments: { expectedRev: 7, ...args } });
+      expect(rejected.isError, name).toBe(true);
+      expect(await file.json()).toEqual(handEdited);
+    }
+
+    const linked = { ...pluginRelation, featureId: "new", reliesOn: "plugins" };
+    const added = await client.callTool({ name: "apply_board_changes", arguments: { expectedRev: 7, changes: [
+      { op: "upsert_feature", ...newFeature }, { op: "upsert_relation", ...linked },
+    ] } });
+    expect(added.isError).toBe(false);
+    const withNew = { ...expected, new: { col: 3, row: 1 } };
+    expect((await file.json()).graphPlaces).toEqual(withNew);
+    const removed = await client.callTool({ name: "remove_feature", arguments: { expectedRev: 8, featureId: "policy" } });
+    expect(removed.isError).toBe(false);
+    const { policy, ...remaining } = withNew;
+    expect((await file.json()).graphPlaces).toEqual(remaining);
+  });
+});
 
 test("MCP writes, replaces, reads and removes ordered relations in standalone calls and batches", async () => {
   await withRelationBoard(async ({ client, boardFile }) => {

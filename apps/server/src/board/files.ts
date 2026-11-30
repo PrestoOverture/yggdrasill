@@ -1,6 +1,8 @@
 import { lstat, readFile, realpath, stat } from "node:fs/promises";
 import { dirname, isAbsolute, relative, resolve, sep, win32 } from "node:path";
-import { boardSchema, placeBoardFeatures, placeBoardSamples, resolveBoardRowSpans, type Board, type Relation } from "@ygg/protocol";
+import {
+  boardSchema, placeBoardFeatures, placeBoardSamples, resolveBoardRowSpans, resolveGraphPlaces, validBoardRelations, type Board,
+} from "@ygg/protocol";
 import { BoardError } from "./git.js";
 
 export function isMissing(error: unknown): boolean {
@@ -96,19 +98,6 @@ export async function validatePathspec(root: string, pathspec: string): Promise<
 
 export const boardFile = ".yggdrasill/board.json";
 
-export function validBoardRelations({ features, relations }: Board): Relation[] {
-  if (!relations?.length) return [];
-  const ids = new Set(features.map(feature => feature.id));
-  const seen = new Set<string>();
-  return relations.filter(({ featureId, reliesOn }) => {
-    if (featureId === reliesOn || !ids.has(featureId) || !ids.has(reliesOn)) return false;
-    const pair = JSON.stringify([featureId, reliesOn]);
-    if (seen.has(pair)) return false;
-    seen.add(pair);
-    return true;
-  });
-}
-
 export async function loadBoard(root: string, { checkSamplePaths = true } = {}): Promise<Board> {
   const path = await boardPath(root, boardFile);
   const source = await readFile(path, "utf8").catch(error => {
@@ -126,6 +115,7 @@ export async function loadBoard(root: string, { checkSamplePaths = true } = {}):
     if (relations.length) board.relations = relations;
     else delete board.relations;
     board.rowSpans = resolveBoardRowSpans(board);
+    if (board.graphPlaces) board.graphPlaces = resolveGraphPlaces(board);
   } catch {
     throw new BoardError(400, "Invalid board.json");
   }

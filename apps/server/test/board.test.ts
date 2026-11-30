@@ -159,7 +159,7 @@ test("board scene routes require authorization and report unknown features and s
       { code: "run_tests", enabled: false, disabledReason: "No test command is configured." },
       { code: "mark_seen" }, { code: "draft_board" },
     ] });
-    expect(scene.version).toBe(3);
+    expect(scene.version).toBe(4);
     expect(scene.map.features[0]).toMatchObject({
       featureId: "owned", rect: { x: 11.4, y: 0, w: 5.6, h: 1.5 },
       samples: [{ sampleId: "bound", place: 49, point: { x: 17.75, y: 2.55 },

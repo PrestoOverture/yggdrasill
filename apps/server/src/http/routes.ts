@@ -58,6 +58,11 @@ export function createRoutes(
       pattern: new URLPattern({ pathname: "/api/projects/:id/board/features/:featureId/move" }),
       handle: (request, { id, featureId }) => handleBoard(request, store, id, "move", { featureId, publishBoard }),
     },
+    {
+      method: "POST",
+      pattern: new URLPattern({ pathname: "/api/projects/:id/board/graph/rearrange" }),
+      handle: (request, { id }) => handleBoard(request, store, id, "rearrangeGraph", { publishBoard }),
+    },
     ...(services ? agentRoutes(store, services) : []),
     ...orchestrationRoutes(store),
     ...(runs ? runRoutes(runs) : []),

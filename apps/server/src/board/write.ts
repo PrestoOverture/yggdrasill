@@ -1,7 +1,10 @@
 import { randomUUID } from "node:crypto";
 import { mkdir, rename, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import { resolveBoardRowSpans, UNSORTED_BRANCH_ID, type Board } from "@ygg/protocol";
+import {
+  arrangeGraphPlaces, MAX_GRAPH_ROWS, resolveBoardRowSpans, resolveGraphPlaces, UNSORTED_BRANCH_ID,
+  type Board,
+} from "@ygg/protocol";
 import { boardFile, boardPath, loadBoard } from "./files.js";
 import { BoardError } from "./git.js";
 
@@ -15,7 +18,7 @@ export function requireBoardBranch(board: Board, branchId: string): void {
 export async function updateBoard(
   root: string,
   expectedRev: number,
-  update: (board: Board) => void | Promise<void>,
+  update: "rearrangeGraph" | ((board: Board) => void | Promise<void>),
   onWrite?: (rev: number) => void,
 ): Promise<{ board: Board; conflict: boolean }> {
   const path = await boardPath(root, boardFile);
@@ -30,9 +33,17 @@ export async function updateBoard(
     if (board.rev !== expectedRev) {
       return { board, conflict: true };
     }
-    await update(board);
+    if (update === "rearrangeGraph") {
+      if (!board.relations?.length) throw new BoardError(400, "There are no relations to rearrange");
+    } else {
+      await update(board);
+    }
     if (!board.relations?.length) delete board.relations;
     board.rowSpans = resolveBoardRowSpans(board);
+    if (board.graphPlaces || board.relations?.length) {
+      const places = update === "rearrangeGraph" ? arrangeGraphPlaces(board) : resolveGraphPlaces(board);
+      board.graphPlaces = Object.fromEntries(Object.entries(places).filter(([, cell]) => cell.row < MAX_GRAPH_ROWS));
+    }
     board.rev++;
 
     const directory = dirname(path);

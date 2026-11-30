@@ -4,13 +4,13 @@ import {
   type BoardScene, type BoardView, type FeatureView, type SampleView,
 } from "../src/index.js";
 
-const fixtures = ["calm", "stale-reasons", "failed", "busy", "twelve", "tree", "dense"];
+const fixtures = ["calm", "stale-reasons", "failed", "busy", "twelve", "tree", "dense", "relations"];
 
 function fixtureFile(name: string, filename: string) {
   return Bun.file(new URL(`../fixtures/board-scene/${name}/${filename}.json`, import.meta.url));
 }
 
-test.each(fixtures)("v3 golden %s is byte-identical and schema-valid", async name => {
+test.each(fixtures)("v4 golden %s is byte-identical and schema-valid", async name => {
   const view = boardViewSchema.parse(await fixtureFile(name, "view").json());
   const scene = compileBoardScene(view);
   expect(JSON.stringify(scene, null, 2) + "\n").toBe(await fixtureFile(name, "scene").text());
@@ -74,6 +74,26 @@ test("dense golden keeps the removed tail allocated and the last failure visible
   ]);
 });
 
+test("relations golden covers every route, a mutual pair, a capped hub and stale evidence", async () => {
+  const { graph, rail } = await fixtureFile("relations", "scene").json() as BoardScene;
+  const edge = (from: string, to: string) => graph.edges.find(candidate => candidate.from === from && candidate.to === to)!;
+  expect(edge("policy", "core").points).toHaveLength(2);   // Facing top and bottom.
+  expect(edge("core", "policy").points).toHaveLength(2);
+  expect(edge("policy", "core").points[0].x).not.toBe(edge("core", "policy").points[0].x);
+  expect(edge("policy", "publish").points).toHaveLength(4); // Same column, via its right gutter.
+  expect(edge("archive", "export").points[1].x).toBeGreaterThan(28.6); // Right margin.
+  expect(edge("policy", "formats").points).toHaveLength(2); // Adjacent columns on the same row.
+  expect(edge("policy", "review").points).toHaveLength(4);  // Adjacent columns on different rows.
+  expect(edge("policy", "archive").points[2].y).toBeGreaterThan(4.5); // Farther columns, route down.
+  expect(edge("policy", "read").points[2].y).toBeLessThan(3);         // Farther columns, route up.
+  expect(edge("policy", "search").points).toHaveLength(6); // Farther columns on the same row.
+  expect(edge("policy", "read")).toMatchObject({ verified: false, overview: false, checkNext: true });
+  expect(graph.edges.filter(e => e.overview && (e.from === "policy" || e.to === "policy"))).toHaveLength(4);
+  expect(rail.features.find(feature => feature.featureId === "policy")?.relations.checkNext).toMatchObject({
+    count: 9, visibleCount: 8,
+  });
+});
+
 function view(features: FeatureView[] = []): BoardView {
   return {
     head: "a".repeat(40), boardRev: 1, features: features.map((feature, place) => ({ place, ...feature })), unlinked: { files: [], commits: [] },
@@ -102,7 +122,7 @@ test("v3 centres the trunk and branches over wrapped and retained rows", () => {
   facts.rowSpans = { work: [1, 2, 1, 2] };
   expect([MAP_W, ROW_H, BRANCH_GAP, NODE_H, SAMPLE_COLS, SAMPLES_PER_ROW]).toEqual([30, 1.5, 0.5, 1.5, 24, 48]);
   expect(compileBoardScene(facts)).toMatchObject({
-    version: 3,
+    version: 4,
     map: {
       bounds: { x: 0, y: 0, w: 30, h: 12.5 },
       trunkNode: { rect: { x: 0, y: 5.5, w: 2.6, h: 1.5 }, status: { code: "failed" }, salience: "urgent" },
