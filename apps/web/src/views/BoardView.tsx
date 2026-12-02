@@ -9,6 +9,7 @@ import {
   useState,
   type DragEvent,
   type KeyboardEvent as ReactKeyboardEvent,
+  type ReactNode,
 } from "react";
 import type {
   BoardIntent,
@@ -55,6 +56,7 @@ import {
   sameTreeNode,
   sampleNodeKey,
   treeNodeKey,
+  type BoardAnchorSelection,
   type BoardIntentContext,
   type BoardLens,
   type BoardNavState,
@@ -99,8 +101,11 @@ type BoardViewProps = {
   boardSignal: BoardSignal | null;
   modalOpen: boolean;
   onOpenAddProject: () => void;
-  onAskAgent: (promptText: string) => void;
+  onAskAgent: (promptText: string, anchor?: BoardAnchorSelection) => void;
   onJumpToSession: (sessionId: string) => void;
+  rightPanelOverride?: ReactNode;
+  targetAnchor?: { featureId: string; sampleId?: string; nonce: number } | null;
+  onSceneLoaded?: (scene: BoardScene | null) => void;
 };
 
 type SceneLoadState =
@@ -1169,6 +1174,9 @@ export function BoardView({
   onOpenAddProject,
   onAskAgent,
   onJumpToSession,
+  rightPanelOverride,
+  targetAnchor,
+  onSceneLoaded,
 }: BoardViewProps) {
   const [sceneState, setSceneState] = useState<SceneLoadState>({ kind: "idle" });
   const [sampleState, setSampleState] = useState<SampleLoadState>({ kind: "idle" });
@@ -1202,6 +1210,28 @@ export function BoardView({
 
   const scene = sceneState.kind === "ready" ? sceneState.scene : null;
   const activeSampleScene = sampleState.kind === "ready" ? sampleState.sample : null;
+
+  useEffect(() => {
+    onSceneLoaded?.(scene);
+  }, [onSceneLoaded, scene]);
+
+  const appliedAnchorNonceRef = useRef<number | null>(null);
+  useEffect(() => {
+    if (!targetAnchor || !scene || targetAnchor.nonce === appliedAnchorNonceRef.current) return;
+    appliedAnchorNonceRef.current = targetAnchor.nonce;
+    if (targetAnchor.sampleId) {
+      dispatchNav({
+        type: "select_sample",
+        featureId: targetAnchor.featureId,
+        sampleId: targetAnchor.sampleId,
+      });
+    } else {
+      dispatchNav({
+        type: "select_feature",
+        featureId: targetAnchor.featureId,
+      });
+    }
+  }, [scene, targetAnchor]);
   const sceneBoundsKey = scene
     ? `${scene.map.bounds.x}:${scene.map.bounds.y}:${scene.map.bounds.w}:${scene.map.bounds.h}`
     : "";
@@ -2388,7 +2418,11 @@ export function BoardView({
           style={layout ? { width: `${layout.areas.railArea.width}px` } : undefined}
           aria-label="Board detail rail"
         >
-          {nav.level === "L0" && (
+          {rightPanelOverride ? (
+            rightPanelOverride
+          ) : (
+            <>
+              {nav.level === "L0" && (
             <L0AttentionRail
               rail={l0RailVm}
               onDispatchIntent={intent => void dispatchIntent(intent)}
@@ -2492,6 +2526,8 @@ export function BoardView({
                   </div>
                 </div>
               )}
+            </>
+          )}
             </>
           )}
         </aside>

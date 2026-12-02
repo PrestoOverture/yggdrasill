@@ -1,0 +1,413 @@
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import type {
+  BoardScene,
+  ConversationEntry,
+  Profile,
+  ProjectConversation,
+  PublicProfile,
+  WorkItem,
+} from "@ygg/protocol";
+import { STRINGS } from "../i18n/strings.js";
+import { formatBoardTimestamp } from "../state/board.js";
+import {
+  resolveHistoricalAnchor,
+  type ComposerAnchorChip,
+} from "../state/m8-anchors.js";
+import { evaluateComposerSubmission } from "../state/m8-cards.js";
+import type { CoordinatorAgentInfo } from "../state/m8-coordinator.js";
+import {
+  ConversationCardView,
+  type CardActionCallbacks,
+} from "./ConversationCardView.js";
+import { CoordinatorPicker } from "./CoordinatorPicker.js";
+
+type ConversationViewProps = {
+  conversation: ProjectConversation | null;
+  entries: readonly ConversationEntry[];
+  nextBeforeSeq: number | null;
+  loadingHistory: boolean;
+  workItems: readonly WorkItem[];
+  boardScene: BoardScene | null;
+  profiles: readonly (Profile | PublicProfile)[];
+  agents: readonly CoordinatorAgentInfo[];
+  composerAnchors: readonly ComposerAnchorChip[];
+  coordinatorBusy: boolean;
+  coordinatorError: string | null;
+  onSelectCoordinator: (profileId: string) => Promise<void>;
+  onOpenProfilesSettings: () => void;
+  onLoadEarlier: () => Promise<void>;
+  onSendMessage: (text: string, anchors: readonly ComposerAnchorChip[]) => Promise<void>;
+  onRemoveAnchor: (anchor: { featureId: string; sampleId?: string }) => void;
+  onOpenBoardAnchor: (target: { featureId: string; sampleId?: string }) => void;
+  cardCallbacks: CardActionCallbacks;
+};
+
+export function ConversationView({
+  conversation,
+  entries,
+  nextBeforeSeq,
+  loadingHistory,
+  workItems,
+  boardScene,
+  profiles,
+  agents,
+  composerAnchors,
+  coordinatorBusy,
+  coordinatorError,
+  onSelectCoordinator,
+  onOpenProfilesSettings,
+  onLoadEarlier,
+  onSendMessage,
+  onRemoveAnchor,
+  onOpenBoardAnchor,
+  cardCallbacks,
+}: ConversationViewProps) {
+  const [draft, setDraft] = useState("");
+  const [sending, setSending] = useState(false);
+  const [sendError, setSendError] = useState<string | null>(null);
+  const [highlightedCardId, setHighlightedCardId] = useState<string | null>(null);
+  const [pendingYesNudge, setPendingYesNudge] = useState<{
+    pendingApprovalCardIds: readonly string[];
+    text: string;
+  } | null>(null);
+
+  const streamRef = useRef<HTMLDivElement | null>(null);
+  const stickToBottomRef = useRef(true);
+
+  const workItemsById = useMemo(
+    () => new Map(workItems.map(item => [item.id, item])),
+    [workItems],
+  );
+
+  useEffect(() => {
+    const el = streamRef.current;
+    if (!el || !stickToBottomRef.current) return;
+    el.scrollTop = el.scrollHeight;
+  }, [entries]);
+
+  useEffect(() => {
+    if (!highlightedCardId) return;
+    const timer = window.setTimeout(() => setHighlightedCardId(null), 2600);
+    return () => window.clearTimeout(timer);
+  }, [highlightedCardId]);
+
+  function jumpToCard(cardId: string) {
+    setHighlightedCardId(cardId);
+    const el = document.getElementById(`m8-card-${cardId}`);
+    if (el && typeof el.scrollIntoView === "function") {
+      el.scrollIntoView({ behavior: "smooth", block: "center" });
+    }
+  }
+
+  async function doSend(text: string) {
+    setSending(true);
+    setSendError(null);
+    try {
+      await onSendMessage(text, composerAnchors);
+      setDraft("");
+      setPendingYesNudge(null);
+    } catch (err) {
+      setSendError(err instanceof Error ? err.message : "Failed to send message");
+    } finally {
+      setSending(false);
+    }
+  }
+
+  async function handleSubmit(bypassYesGuard = false) {
+    const trimmed = draft.trim();
+    if (!trimmed || sending) return;
+
+    if (!bypassYesGuard) {
+      const decision = evaluateComposerSubmission(trimmed, entries);
+      if (decision.action === "point_to_approval") {
+        setPendingYesNudge({
+          pendingApprovalCardIds: decision.pendingApprovalCardIds,
+          text: trimmed,
+        });
+        const firstId = decision.pendingApprovalCardIds[0];
+        if (firstId) jumpToCard(firstId);
+        return;
+      }
+    }
+
+    await doSend(trimmed);
+  }
+
+  function handleKeyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
+    if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
+      event.preventDefault();
+      void handleSubmit(false);
+    }
+  }
+
+  if (!conversation || conversation.coordinator === null) {
+    return (
+      <CoordinatorPicker
+        profiles={profiles}
+        agents={agents}
+        busy={coordinatorBusy}
+        error={coordinatorError}
+        onSelectProfile={onSelectCoordinator}
+        onManageProfiles={onOpenProfilesSettings}
+      />
+    );
+  }
+
+  return (
+    <div className="m8-conversation">
+      <div
+        ref={streamRef}
+        className="m8-transcript"
+        onScroll={() => {
+          const el = streamRef.current;
+          if (!el) return;
+          stickToBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 48;
+        }}
+      >
+        {nextBeforeSeq !== null && (
+          <div className="m8-load-more-row">
+            <button
+              type="button"
+              className="btn btn-sm btn-subtle"
+              disabled={loadingHistory}
+              onClick={() => void onLoadEarlier()}
+            >
+              {loadingHistory ? STRINGS.conversation.loadingEarlier : STRINGS.conversation.loadEarlier}
+            </button>
+          </div>
+        )}
+
+        {entries.length === 0 ? (
+          <div className="m8-transcript-empty">
+            <h2>{STRINGS.conversation.emptyTitle}</h2>
+            <p className="muted-note">{STRINGS.conversation.emptyBody}</p>
+          </div>
+        ) : (
+          <div className="m8-transcript-items">
+            {entries.map(entry => {
+              if (entry.kind === "card") {
+                return (
+                  <ConversationCardView
+                    key={entry.id}
+                    entry={entry}
+                    workItemsById={workItemsById}
+                    highlighted={highlightedCardId === entry.id}
+                    callbacks={cardCallbacks}
+                  />
+                );
+              }
+
+              const { message } = entry;
+              if (message.role === "user") {
+                return (
+                  <div key={entry.id} className="msg msg-user m8-msg-user">
+                    <div className="m8-msg-header">
+                      <span className="msg-label">{STRINGS.conversation.youLabel}</span>
+                      <span className="m8-card-time" title={entry.createdAt}>
+                        {formatBoardTimestamp(entry.createdAt)}
+                      </span>
+                    </div>
+
+                    {message.anchors.length > 0 && (
+                      <div className="m8-entry-anchors">
+                        {message.anchors.map((anchor, idx) => {
+                          const resolved = resolveHistoricalAnchor(anchor, boardScene);
+                          return resolved.navigable ? (
+                            <button
+                              key={`${anchor.featureId}-${anchor.sampleId ?? "f"}-${idx}`}
+                              type="button"
+                              className={`m8-anchor-chip ${resolved.stale ? "is-historical" : ""}`}
+                              onClick={() => onOpenBoardAnchor(resolved.target)}
+                              title={
+                                resolved.stale
+                                  ? `${STRINGS.conversation.historicalAnchorNote} (${STRINGS.conversation.anchorRevPrefix} ${resolved.boardRev})`
+                                  : undefined
+                              }
+                            >
+                              <span>{resolved.label}</span>
+                              <span className="m8-anchor-rev">
+                                {STRINGS.conversation.anchorRevPrefix} {resolved.boardRev}
+                              </span>
+                            </button>
+                          ) : (
+                            <span
+                              key={`${anchor.featureId}-${anchor.sampleId ?? "f"}-${idx}`}
+                              className="m8-anchor-chip is-historical"
+                              title={STRINGS.conversation.historicalAnchorNote}
+                            >
+                              <span>{resolved.label}</span>
+                              <span className="m8-anchor-rev">
+                                {STRINGS.conversation.anchorRevPrefix} {resolved.boardRev}
+                              </span>
+                            </span>
+                          );
+                        })}
+                      </div>
+                    )}
+
+                    <div className="msg-text">{message.text}</div>
+
+                    {message.questionCardId && (
+                      <div className="m8-msg-meta-note">
+                        <span className="meta-pill">{STRINGS.conversation.replyToQuestionTag}</span>
+                      </div>
+                    )}
+
+                    {message.pendingApprovalCardIds && message.pendingApprovalCardIds.length > 0 && (
+                      <div className="m8-pending-approval-pointer" role="status">
+                        <span>{STRINGS.conversation.pendingApprovalJumpHint}</span>
+                        <button
+                          type="button"
+                          className="btn btn-sm btn-subtle"
+                          onClick={() => jumpToCard(message.pendingApprovalCardIds![0]!)}
+                        >
+                          {STRINGS.conversation.jumpToApprovalCard}
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                );
+              }
+
+              return (
+                <div
+                  key={entry.id}
+                  className={`msg msg-agent m8-msg-coordinator ${
+                    message.status === "streaming" ? "is-streaming" : ""
+                  }`}
+                >
+                  <div className="m8-msg-header">
+                    <span className="msg-label">{STRINGS.conversation.coordinatorLabel}</span>
+                    {message.status === "interrupted" && (
+                      <span className="meta-pill">{STRINGS.conversation.interruptedLabel}</span>
+                    )}
+                    <span className="m8-card-time" title={entry.createdAt}>
+                      {formatBoardTimestamp(entry.createdAt)}
+                    </span>
+                  </div>
+                  <div className="msg-text">
+                    {message.text}
+                    {message.status === "streaming" && (
+                      <span
+                        className="stream-caret"
+                        aria-label={STRINGS.conversation.streamingLabel}
+                      />
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </div>
+
+      <footer className="m8-composer-dock">
+        {pendingYesNudge && (
+          <div className="m8-yes-nudge" role="alert">
+            <div className="m8-yes-nudge-copy">
+              <strong>{STRINGS.conversation.yesNudgeTitle}</strong>
+              <p>{STRINGS.conversation.yesNudgeBody}</p>
+            </div>
+            <div className="m8-yes-nudge-actions">
+              <button
+                type="button"
+                className="btn btn-sm btn-primary"
+                onClick={() => {
+                  const first = pendingYesNudge.pendingApprovalCardIds[0];
+                  if (first) jumpToCard(first);
+                }}
+              >
+                {STRINGS.conversation.jumpToApprovalCard}
+              </button>
+              <button
+                type="button"
+                className="btn btn-sm btn-subtle"
+                onClick={() => void handleSubmit(true)}
+              >
+                {STRINGS.conversation.sendAsTextAnyway}
+              </button>
+              <button
+                type="button"
+                className="btn btn-sm btn-subtle"
+                onClick={() => setPendingYesNudge(null)}
+              >
+                {STRINGS.conversation.dismissNudge}
+              </button>
+            </div>
+          </div>
+        )}
+
+        {sendError && (
+          <div className="inline-error m8-composer-error" role="alert">
+            <span>{sendError}</span>
+            <button
+              type="button"
+              className="btn-icon"
+              onClick={() => setSendError(null)}
+              aria-label="Dismiss error"
+            >
+              ×
+            </button>
+          </div>
+        )}
+
+        {composerAnchors.length > 0 && (
+          <div className="m8-composer-anchors" aria-label="Attached Board anchors">
+            {composerAnchors.map(chip => (
+              <span
+                key={`${chip.featureId}:${chip.sampleId ?? ""}`}
+                className="m8-anchor-chip"
+                data-feature-id={chip.featureId}
+                data-sample-id={chip.sampleId}
+                data-board-rev={chip.boardRev}
+              >
+                <span>{chip.label}</span>
+                <span className="m8-anchor-rev">
+                  {STRINGS.conversation.anchorRevPrefix} {chip.boardRev}
+                </span>
+                <button
+                  type="button"
+                  className="m8-anchor-remove"
+                  aria-label={`${STRINGS.conversation.anchorRemoveLabel}: ${chip.label}`}
+                  onClick={() =>
+                    onRemoveAnchor({
+                      featureId: chip.featureId,
+                      ...(chip.sampleId !== undefined ? { sampleId: chip.sampleId } : {}),
+                    })
+                  }
+                >
+                  ×
+                </button>
+              </span>
+            ))}
+          </div>
+        )}
+
+        <div className="prompt-box m8-composer-box">
+          <textarea
+            className="prompt-input"
+            rows={2}
+            value={draft}
+            onChange={event => {
+              setDraft(event.target.value);
+              if (pendingYesNudge) setPendingYesNudge(null);
+            }}
+            onKeyDown={handleKeyDown}
+            placeholder={STRINGS.conversation.composerPlaceholder}
+            aria-label={STRINGS.conversation.composerPlaceholder}
+          />
+          <div className="prompt-actions">
+            <button
+              type="button"
+              className="btn btn-sm btn-primary"
+              disabled={sending || !draft.trim()}
+              onClick={() => void handleSubmit(false)}
+            >
+              {sending ? STRINGS.conversation.sending : STRINGS.conversation.send}
+            </button>
+          </div>
+        </div>
+      </footer>
+    </div>
+  );
+}

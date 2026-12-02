@@ -1,0 +1,432 @@
+import { useEffect, useMemo, useState, type FormEvent } from "react";
+import type {
+  AgentEvent,
+  CreateProfileRequest,
+  Profile,
+  Project,
+  ProjectConversation,
+  ProjectSettings,
+  ProviderChangeConfirmationRequired,
+  PublicProfile,
+  Run,
+  UpdateProfileRequest,
+  UpdateProjectSettingsRequest,
+} from "@ygg/protocol";
+import { STRINGS } from "../i18n/strings.js";
+import {
+  deriveCoordinatorProfileChoices,
+  type CoordinatorAgentInfo,
+} from "../state/m8-coordinator.js";
+import type { SessionViewModel } from "../state/viewModels.js";
+import { HistoryView } from "./HistoryView.js";
+import { ProfilesManager } from "./ProfilesManager.js";
+
+export type SettingsTab = "coordinator" | "project" | "profiles" | "history";
+
+type ProjectSettingsDialogProps = {
+  initialTab?: SettingsTab;
+  project: Project | null;
+  settings: ProjectSettings | null;
+  conversation: ProjectConversation | null;
+  profiles: readonly (Profile | PublicProfile)[];
+  agents: readonly CoordinatorAgentInfo[];
+  catalogLoading: boolean;
+  profilesUnavailable: boolean;
+  agentsUnavailable: boolean;
+  catalogError: string | null;
+  legacySessions: readonly SessionViewModel[];
+  legacyRuns: readonly Run[];
+  timelines: ReadonlyMap<string, readonly AgentEvent[]>;
+  pendingProviderChange: ProviderChangeConfirmationRequired | null;
+  onRefreshCatalog: () => void;
+  onSelectCoordinator: (profileId: string, confirmationToken?: string) => Promise<void>;
+  onCancelProviderChange: () => void;
+  onUpdateSettings: (payload: UpdateProjectSettingsRequest) => Promise<void>;
+  onCreateProfile: (payload: CreateProfileRequest) => Promise<Profile | PublicProfile>;
+  onUpdateProfile: (id: string, payload: UpdateProfileRequest) => Promise<Profile | PublicProfile>;
+  onDeleteProfile: (id: string) => Promise<void>;
+  onClose: () => void;
+};
+
+export function ProjectSettingsDialog({
+  initialTab = "project",
+  project,
+  settings,
+  conversation,
+  profiles,
+  agents,
+  catalogLoading,
+  profilesUnavailable,
+  agentsUnavailable,
+  catalogError,
+  legacySessions,
+  legacyRuns,
+  timelines,
+  pendingProviderChange,
+  onRefreshCatalog,
+  onSelectCoordinator,
+  onCancelProviderChange,
+  onUpdateSettings,
+  onCreateProfile,
+  onUpdateProfile,
+  onDeleteProfile,
+  onClose,
+}: ProjectSettingsDialogProps) {
+  const [tab, setTab] = useState<SettingsTab>(initialTab);
+  const [coordinatorProfileId, setCoordinatorProfileId] = useState(
+    settings?.coordinatorProfileId ?? "",
+  );
+  const [instructions, setInstructions] = useState(settings?.instructions ?? "");
+  const [decisions, setDecisions] = useState(settings?.decisions ?? "");
+  const [maxConcurrentTasks, setMaxConcurrentTasks] = useState(
+    String(settings?.maxConcurrentTasks ?? 2),
+  );
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+
+  useEffect(() => {
+    setCoordinatorProfileId(settings?.coordinatorProfileId ?? "");
+    setInstructions(settings?.instructions ?? "");
+    setDecisions(settings?.decisions ?? "");
+    setMaxConcurrentTasks(String(settings?.maxConcurrentTasks ?? 2));
+  }, [settings]);
+
+  useEffect(() => {
+    if (pendingProviderChange) {
+      setTab("coordinator");
+    }
+  }, [pendingProviderChange]);
+
+  useEffect(() => {
+    function handleKeyDown(event: KeyboardEvent) {
+      if (event.key === "Escape") onClose();
+    }
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [onClose]);
+
+  const coordinatorChoices = useMemo(
+    () => deriveCoordinatorProfileChoices(profiles, agents),
+    [profiles, agents],
+  );
+
+  const profileNames = useMemo(
+    () => new Map(profiles.map(p => [p.id, p.name])),
+    [profiles],
+  );
+
+  async function handleSaveCoordinator(event: FormEvent) {
+    event.preventDefault();
+    if (!project || !coordinatorProfileId || saving) return;
+    setSaving(true);
+    setError(null);
+    setNotice(null);
+    try {
+      await onSelectCoordinator(coordinatorProfileId);
+      setNotice("Coordinator updated.");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to update coordinator");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function handleConfirmProviderSwitch() {
+    if (!pendingProviderChange || saving) return;
+    setSaving(true);
+    setError(null);
+    setNotice(null);
+    try {
+      await onSelectCoordinator(
+        pendingProviderChange.toProfileId,
+        pendingProviderChange.confirmationToken,
+      );
+      setNotice("Coordinator provider switched.");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to switch coordinator provider");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function handleSaveSettings(event: FormEvent) {
+    event.preventDefault();
+    if (!project || saving) return;
+    const parsedMax = Number(maxConcurrentTasks);
+    if (!Number.isInteger(parsedMax) || parsedMax < 1) {
+      setError("Max concurrent Tasks must be a positive integer.");
+      return;
+    }
+    setSaving(true);
+    setError(null);
+    setNotice(null);
+    try {
+      await onUpdateSettings({
+        instructions,
+        decisions,
+        maxConcurrentTasks: parsedMax,
+      });
+      setNotice("Project settings saved.");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to save settings");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  function handleExportJson() {
+    if (!settings) return;
+    const payload = JSON.stringify(settings, null, 2);
+    const blob = new Blob([payload], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `${project?.name ?? settings.projectId}-settings.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+  }
+
+  const tabs: { id: SettingsTab; label: string }[] = [
+    { id: "coordinator", label: STRINGS.settings.tabs.coordinator },
+    { id: "project", label: STRINGS.settings.tabs.project },
+    { id: "profiles", label: STRINGS.settings.tabs.profiles },
+    { id: "history", label: STRINGS.settings.tabs.history },
+  ];
+
+  return (
+    <div
+      className="modal-backdrop"
+      onMouseDown={event => {
+        if (event.target === event.currentTarget) onClose();
+      }}
+    >
+      <div
+        className="modal modal-wide m8-settings-modal"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="m8-settings-title"
+      >
+        <div className="modal-header">
+          <div>
+            <h2 id="m8-settings-title">{STRINGS.settings.title}</h2>
+            {project && <p className="modal-subtitle">{project.name} · {project.path}</p>}
+          </div>
+          <button
+            type="button"
+            className="btn-icon"
+            onClick={onClose}
+            aria-label="Close settings"
+          >
+            ×
+          </button>
+        </div>
+
+        <div className="m8-settings-tabs" role="tablist" aria-label="Settings sections">
+          {tabs.map(entry => (
+            <button
+              key={entry.id}
+              type="button"
+              role="tab"
+              aria-selected={tab === entry.id}
+              className={`m8-settings-tab ${tab === entry.id ? "is-active" : ""}`}
+              onClick={() => {
+                setTab(entry.id);
+                setError(null);
+                setNotice(null);
+              }}
+            >
+              {entry.label}
+            </button>
+          ))}
+        </div>
+
+        <div className="m8-settings-body">
+          {error && (
+            <div className="inline-error" role="alert">
+              {error}
+            </div>
+          )}
+          {notice && (
+            <div className="inline-notice" role="status">
+              {notice}
+            </div>
+          )}
+
+          {tab === "coordinator" && (
+            <div className="m8-settings-pane">
+              {!project ? (
+                <p className="muted-note">{STRINGS.shell.noProjectTitle}</p>
+              ) : (
+                <>
+                  {pendingProviderChange && (
+                    <div className="m8-confirm-box" role="alertdialog" aria-label={STRINGS.coordinator.providerChangeTitle}>
+                      <strong>{STRINGS.coordinator.providerChangeTitle}</strong>
+                      <p>{STRINGS.coordinator.providerChangeBody}</p>
+                      <div className="m8-kv-row">
+                        <span>From</span>
+                        <strong>
+                          {profileNames.get(pendingProviderChange.fromProfileId) ??
+                            pendingProviderChange.fromProfileId}
+                        </strong>
+                      </div>
+                      <div className="m8-kv-row">
+                        <span>To</span>
+                        <strong>
+                          {profileNames.get(pendingProviderChange.toProfileId) ??
+                            pendingProviderChange.toProfileId}
+                        </strong>
+                      </div>
+                      <div className="m8-card-actions">
+                        <button
+                          type="button"
+                          className="btn btn-sm btn-primary"
+                          disabled={saving}
+                          onClick={() => void handleConfirmProviderSwitch()}
+                        >
+                          {STRINGS.coordinator.confirmSwitch}
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-sm btn-subtle"
+                          disabled={saving}
+                          onClick={onCancelProviderChange}
+                        >
+                          {STRINGS.coordinator.cancelSwitch}
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
+                  <form className="m8-settings-form" onSubmit={event => void handleSaveCoordinator(event)}>
+                    <div className="field">
+                      <label htmlFor="m8-coordinator-select">
+                        {STRINGS.settings.coordinatorProfileLabel}
+                      </label>
+                      <select
+                        id="m8-coordinator-select"
+                        className="select select-full"
+                        value={coordinatorProfileId}
+                        onChange={event => setCoordinatorProfileId(event.target.value)}
+                      >
+                        <option value="" disabled>
+                          {STRINGS.settings.selectProfilePlaceholder}
+                        </option>
+                        {coordinatorChoices.map(choice => (
+                          <option
+                            key={choice.profile.id}
+                            value={choice.profile.id}
+                            disabled={!choice.compatible}
+                          >
+                            {choice.profile.name} ({choice.agentName})
+                            {!choice.compatible && choice.incompatibleReason
+                              ? ` — ${choice.incompatibleReason}`
+                              : ""}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    {conversation?.coordinator && (
+                      <div className="m8-kv-row">
+                        <span>{STRINGS.coordinator.statusPrefix}</span>
+                        <span className="meta-pill">{conversation.coordinator.status}</span>
+                      </div>
+                    )}
+
+                    <div className="modal-footer">
+                      <button
+                        type="submit"
+                        className="btn btn-primary"
+                        disabled={saving || !coordinatorProfileId}
+                      >
+                        {saving ? STRINGS.coordinator.startingCoordinator : STRINGS.settings.applyCoordinator}
+                      </button>
+                    </div>
+                  </form>
+                </>
+              )}
+            </div>
+          )}
+
+          {tab === "project" && (
+            <div className="m8-settings-pane">
+              {!project || !settings ? (
+                <p className="muted-note">{STRINGS.shell.noProjectTitle}</p>
+              ) : (
+                <form className="m8-settings-form" onSubmit={event => void handleSaveSettings(event)}>
+                  <div className="field">
+                    <label htmlFor="m8-instructions">{STRINGS.settings.instructionsLabel}</label>
+                    <textarea
+                      id="m8-instructions"
+                      className="prompt-input m8-settings-textarea"
+                      rows={5}
+                      value={instructions}
+                      onChange={event => setInstructions(event.target.value)}
+                    />
+                  </div>
+
+                  <div className="field">
+                    <label htmlFor="m8-decisions">{STRINGS.settings.decisionsLabel}</label>
+                    <textarea
+                      id="m8-decisions"
+                      className="prompt-input m8-settings-textarea"
+                      rows={5}
+                      value={decisions}
+                      onChange={event => setDecisions(event.target.value)}
+                    />
+                  </div>
+
+                  <div className="field">
+                    <label htmlFor="m8-max-concurrent">{STRINGS.settings.maxConcurrentLabel}</label>
+                    <input
+                      id="m8-max-concurrent"
+                      type="number"
+                      min={1}
+                      max={16}
+                      className="input"
+                      value={maxConcurrentTasks}
+                      onChange={event => setMaxConcurrentTasks(event.target.value)}
+                    />
+                  </div>
+
+                  <div className="modal-footer modal-footer-split">
+                    <button type="button" className="btn btn-subtle" onClick={handleExportJson}>
+                      {STRINGS.settings.exportJson}
+                    </button>
+                    <button type="submit" className="btn btn-primary" disabled={saving}>
+                      {saving ? STRINGS.settings.savingSettings : STRINGS.settings.saveSettings}
+                    </button>
+                  </div>
+                </form>
+              )}
+            </div>
+          )}
+
+          {tab === "profiles" && (
+            <ProfilesManager
+              profiles={profiles}
+              agents={agents}
+              loading={catalogLoading}
+              profilesUnavailable={profilesUnavailable}
+              agentsUnavailable={agentsUnavailable}
+              loadError={catalogError}
+              onRefresh={onRefreshCatalog}
+              onCreate={onCreateProfile}
+              onUpdate={onUpdateProfile}
+              onDelete={onDeleteProfile}
+            />
+          )}
+
+          {tab === "history" && (
+            <HistoryView
+              sessions={legacySessions}
+              runs={legacyRuns}
+              timelines={timelines}
+            />
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}

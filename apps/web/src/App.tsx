@@ -1,20 +1,54 @@
-import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useReducer,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import type {
-  CreatePresetRequest,
+  AgentEvent,
+  BoardScene,
   CreateProfileRequest,
+  M8ServerUpdate,
   Preset,
   Profile,
+  ProviderChangeConfirmationRequired,
   PublicProfile,
   UpdateProfileRequest,
+  UpdateProjectSettingsRequest,
+  WorkItemDetailResponse,
 } from "@ygg/protocol";
-import { createApiClient } from "./api/client.js";
+import { ApiClientError, createApiClient } from "./api/client.js";
+import { createHttpM8Client } from "./api/m8-client.js";
+import { createM8StubRuntime, type DemoConfig } from "./api/m8-stub.js";
 import { connectSocket, type ConnectionStatus } from "./api/socket.js";
-import { resolveAskAgentSessionId } from "./state/board.js";
-import type { AgentCatalogEntry } from "./state/catalog.js";
+import { STRINGS } from "./i18n/strings.js";
+import type { BoardAnchorSelection } from "./state/board.js";
+import type { CoordinatorAgentInfo } from "./state/m8-coordinator.js";
 import {
-  deriveProjectRuns,
-  type CreateRunPayload,
-} from "./state/orchestration.js";
+  addComposerAnchor,
+  buildConversationMessagePayload,
+  removeComposerAnchor,
+  type ComposerAnchorChip,
+} from "./state/m8-anchors.js";
+import { computeShellLayout } from "./state/m8-layout.js";
+import {
+  applyConversationOlderPage,
+  applyConversationSnapshot,
+  applyM8Frame,
+  applyRestConversationEntry,
+  applyRestWorkItem,
+  applySettingsSnapshot,
+  applyWorkItemsSnapshot,
+  beginM8Sync,
+  createInitialM8ProjectState,
+  shouldRefetchWorkItemDetail,
+  type M8ProjectState,
+} from "./state/m8-store.js";
+import { groupWorkItemsForSidebar } from "./state/m8-tasks.js";
+import { deriveProjectRuns } from "./state/orchestration.js";
 import {
   getProjectBoardView,
   getProjectMode,
@@ -23,127 +57,137 @@ import {
   savePreferences,
   setProjectBoardView,
   setProjectMode,
-  type ColumnCount,
   type UiPreferences,
   type ViewMode,
 } from "./state/preferences.js";
-import { deriveApprovalsInbox, deriveProjectSessions } from "./state/viewModels.js";
+import { deriveProjectSessions } from "./state/viewModels.js";
 import { initialWorkspace, reduceWorkspace } from "./state/workspace.js";
 import { AddProjectDialog } from "./views/AddProjectDialog.js";
-import { ApprovalInbox } from "./views/ApprovalInbox.js";
 import { BoardView } from "./views/BoardView.js";
-import { NewSessionDialog } from "./views/NewSessionDialog.js";
-import { ProfilesDialog } from "./views/ProfilesDialog.js";
-import { RunLauncherDialog } from "./views/RunLauncherDialog.js";
-import { RunsView } from "./views/RunsView.js";
-import { SessionGrid } from "./views/SessionGrid.js";
-import { TopBar } from "./views/TopBar.js";
+import type { CardActionCallbacks, TaskPanelTab } from "./views/ConversationCardView.js";
+import { ConversationView } from "./views/ConversationView.js";
+import { FilePreviewPanel } from "./views/FilePreviewPanel.js";
+import { MiddleHeader } from "./views/MiddleHeader.js";
+import { ProjectSettingsDialog, type SettingsTab } from "./views/ProjectSettingsDialog.js";
+import { Sidebar } from "./views/Sidebar.js";
+import { TaskPanel } from "./views/TaskPanel.js";
 
 function readBrowserStorage() {
   return typeof window !== "undefined" ? window.localStorage : undefined;
 }
 
-export function App({ token }: { token: string | null }) {
-  const [workspace, dispatch] = useReducer(reduceWorkspace, initialWorkspace);
-  const [connectionStatus, setConnectionStatus] = useState<ConnectionStatus>("Connecting");
-  const [preferences, setPreferences] = useState<UiPreferences>(() =>
-    loadPreferences(readBrowserStorage()),
-  );
+type RightPanelSelection =
+  | { kind: "task"; taskId: string; tab: TaskPanelTab }
+  | { kind: "file"; filePath: string }
+  | null;
 
-  const [agents, setAgents] = useState<readonly AgentCatalogEntry[]>([]);
+function isM8ServerUpdate(message: unknown): message is M8ServerUpdate {
+  if (typeof message !== "object" || message === null) return false;
+  const type = (message as { type?: unknown }).type;
+  return (
+    type === "m8_ready" ||
+    type === "m8_project_settings" ||
+    type === "m8_conversation" ||
+    type === "m8_conversation_entry" ||
+    type === "m8_work_item"
+  );
+}
+
+export function App({
+  token,
+  demoConfig = null,
+}: {
+  token: string | null;
+  demoConfig?: DemoConfig | null;
+}) {
+  const [demoEnabled, setDemoEnabled] = useState(Boolean(demoConfig));
+  const stubRuntime = useMemo(() => (demoEnabled ? createM8StubRuntime() : null), [demoEnabled]);
+
+  const [workspace, dispatch] = useReducer(reduceWorkspace, initialWorkspace);
+  const [connectionStatus, setConnectionStatus] = useState<ConnectionStatus>(
+    demoEnabled ? "Connected" : "Connecting",
+  );
+  const [preferences, setPreferences] = useState<UiPreferences>(() => {
+    const loaded = loadPreferences(readBrowserStorage());
+    if (!demoConfig) return loaded;
+    let next = loaded;
+    if (demoConfig.projectId) {
+      next = { ...next, selectedProjectId: demoConfig.projectId };
+      if (demoConfig.view) {
+        next = setProjectMode(next, demoConfig.projectId, demoConfig.view);
+      }
+    } else if (demoConfig.view) {
+      next = setProjectMode(next, loaded.selectedProjectId ?? "records", demoConfig.view);
+    }
+    return next;
+  });
+
+  const [viewportWidth, setViewportWidth] = useState<number>(() =>
+    typeof window !== "undefined" ? window.innerWidth : 1280,
+  );
+  const [sidebarCollapsedInChat, setSidebarCollapsedInChat] = useState(false);
+
+  const [agents, setAgents] = useState<readonly CoordinatorAgentInfo[]>([]);
   const [profiles, setProfiles] = useState<readonly (Profile | PublicProfile)[]>([]);
   const [catalogLoading, setCatalogLoading] = useState(false);
   const [agentsUnavailable, setAgentsUnavailable] = useState(false);
   const [profilesUnavailable, setProfilesUnavailable] = useState(false);
   const [catalogError, setCatalogError] = useState<string | null>(null);
+  const [, setPresets] = useState<readonly Preset[]>([]);
 
-  const [presets, setPresets] = useState<readonly Preset[]>([]);
-  const [presetsLoading, setPresetsLoading] = useState(false);
-  const [presetsUnavailable, setPresetsUnavailable] = useState(false);
-  const [presetsError, setPresetsError] = useState<string | null>(null);
+  const [m8States, setM8States] = useState<ReadonlyMap<string, M8ProjectState>>(() => new Map());
+  const [m8LoadingByProject, setM8LoadingByProject] = useState<Readonly<Record<string, boolean>>>({});
+  const [m8UnavailableByProject, setM8UnavailableByProject] = useState<
+    Readonly<Record<string, boolean>>
+  >({});
+  const [m8ErrorByProject, setM8ErrorByProject] = useState<Readonly<Record<string, string | null>>>(
+    {},
+  );
+  const [loadingOlderByProject, setLoadingOlderByProject] = useState<
+    Readonly<Record<string, boolean>>
+  >({});
 
-  const [runsLoading, setRunsLoading] = useState(false);
-  const [runsUnavailable, setRunsUnavailable] = useState(false);
-  const [runsError, setRunsError] = useState<string | null>(null);
+  const [rightPanel, setRightPanel] = useState<RightPanelSelection>(() =>
+    demoConfig?.taskId ? { kind: "task", taskId: demoConfig.taskId, tab: "thread" } : null,
+  );
+  const [taskDetails, setTaskDetails] = useState<ReadonlyMap<string, WorkItemDetailResponse>>(
+    () => new Map(),
+  );
+  const [taskDetailLoading, setTaskDetailLoading] = useState(false);
+  const [taskDetailError, setTaskDetailError] = useState<string | null>(null);
+  const [fetchedWorkerEvents, setFetchedWorkerEvents] = useState<
+    ReadonlyMap<string, readonly AgentEvent[]>
+  >(() => new Map());
 
-  const [chatTab, setChatTab] = useState<"sessions" | "runs">("sessions");
-  const [selectedRunId, setSelectedRunId] = useState<string | null>(null);
-
-  const [inboxOpen, setInboxOpen] = useState(false);
-  const [newSessionOpen, setNewSessionOpen] = useState(false);
-  const [profilesOpen, setProfilesOpen] = useState(false);
-  const [runLauncherOpen, setRunLauncherOpen] = useState(false);
-  const [addProjectOpen, setAddProjectOpen] = useState(false);
-  const [focusedSessionId, setFocusedSessionId] = useState<string | null>(null);
-  const [promptPrefill, setPromptPrefill] = useState<{
-    sessionId: string;
-    text: string;
+  const [anchorsByProject, setAnchorsByProject] = useState<
+    Readonly<Record<string, readonly ComposerAnchorChip[]>>
+  >({});
+  const [boardScenesByProject, setBoardScenesByProject] = useState<
+    Readonly<Record<string, BoardScene | null>>
+  >({});
+  const [targetBoardAnchor, setTargetBoardAnchor] = useState<{
+    featureId: string;
+    sampleId?: string;
     nonce: number;
   } | null>(null);
-  const [pendingNewSessionPrefill, setPendingNewSessionPrefill] = useState<{
-    projectId: string;
-    text: string;
-  } | null>(null);
-  const prefillNonceRef = useRef(0);
+  const anchorNonceRef = useRef(0);
 
-  const api = useMemo(() => (token ? createApiClient(token) : null), [token]);
+  const [addProjectOpen, setAddProjectOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [settingsInitialTab, setSettingsInitialTab] = useState<SettingsTab>("project");
+  const [coordinatorBusy, setCoordinatorBusy] = useState(false);
+  const [coordinatorError, setCoordinatorError] = useState<string | null>(null);
+  const [pendingProviderChange, setPendingProviderChange] =
+    useState<ProviderChangeConfirmationRequired | null>(null);
 
-  useEffect(() => {
-    savePreferences(readBrowserStorage(), preferences);
-  }, [preferences]);
-
-  useEffect(() => {
-    if (!token) return;
-    return connectSocket(token, dispatch, status => setConnectionStatus(status));
-  }, [token]);
-
-  const refreshCatalog = useCallback(async () => {
-    if (!api) return;
-    setCatalogLoading(true);
-    setCatalogError(null);
-    const [agentsResult, profilesResult] = await Promise.all([
-      api.listAgents(),
-      api.listProfiles(),
-    ]);
-    setAgents(agentsResult.data);
-    setProfiles(profilesResult.data);
-    setAgentsUnavailable(agentsResult.notImplemented);
-    setProfilesUnavailable(profilesResult.notImplemented);
-    const errors = [agentsResult.error, profilesResult.error].filter(Boolean);
-    setCatalogError(errors.length > 0 ? errors.join("; ") : null);
-    setCatalogLoading(false);
-  }, [api]);
-
-  const refreshPresets = useCallback(async () => {
-    if (!api) return;
-    setPresetsLoading(true);
-    setPresetsError(null);
-    const result = await api.listPresets();
-    setPresets(result.data);
-    setPresetsUnavailable(result.notImplemented);
-    setPresetsError(result.error ?? null);
-    setPresetsLoading(false);
-  }, [api]);
-
-  const refreshRuns = useCallback(async () => {
-    if (!api) return;
-    setRunsLoading(true);
-    setRunsError(null);
-    const result = await api.listRuns();
-    setRunsUnavailable(result.notImplemented);
-    setRunsError(result.error ?? null);
-    if (!result.notImplemented && !result.error) {
-      dispatch({ type: "runs_loaded", runs: result.data });
-    }
-    setRunsLoading(false);
-  }, [api]);
-
-  useEffect(() => {
-    if (!api) return;
-    void refreshCatalog();
-    void refreshPresets();
-    void refreshRuns();
-  }, [api, refreshCatalog, refreshPresets, refreshRuns]);
+  const api = useMemo(
+    () => (stubRuntime ? stubRuntime.api : token ? createApiClient(token) : null),
+    [stubRuntime, token],
+  );
+  const m8 = useMemo(
+    () => (stubRuntime ? stubRuntime.m8 : token ? createHttpM8Client(token) : null),
+    [stubRuntime, token],
+  );
 
   const selectedProjectId = useMemo(
     () => resolveSelectedProjectId(workspace.projects, preferences.selectedProjectId),
@@ -155,13 +199,228 @@ export function App({ token }: { token: string | null }) {
     [workspace.projects, selectedProjectId],
   );
 
+  const selectedProjectIdRef = useRef<string | null>(selectedProjectId);
+  selectedProjectIdRef.current = selectedProjectId;
+
+  const rightPanelRef = useRef<RightPanelSelection>(rightPanel);
+  rightPanelRef.current = rightPanel;
+  const lastRequestedTaskKeyRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    savePreferences(readBrowserStorage(), preferences);
+  }, [preferences]);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const handleResize = () => setViewportWidth(window.innerWidth);
+    window.addEventListener("resize", handleResize);
+    return () => window.removeEventListener("resize", handleResize);
+  }, []);
+
+  const updateProjectM8State = useCallback(
+    (projectId: string, updater: (prev: M8ProjectState) => M8ProjectState) => {
+      setM8States(prev => {
+        const next = new Map(prev);
+        const current = next.get(projectId) ?? createInitialM8ProjectState(projectId);
+        next.set(projectId, updater(current));
+        return next;
+      });
+    },
+    [],
+  );
+
+  const loadTaskDetail = useCallback(
+    async (projectId: string, taskId: string, showLoading: boolean) => {
+      if (!m8 || !api) return;
+      lastRequestedTaskKeyRef.current = `${projectId}:${taskId}`;
+      if (showLoading) {
+        setTaskDetailLoading(true);
+        setTaskDetailError(null);
+      }
+      try {
+        const detail = await m8.getWorkItemDetail(projectId, taskId);
+        setTaskDetails(prev => {
+          const next = new Map(prev);
+          next.set(taskId, detail);
+          return next;
+        });
+        updateProjectM8State(projectId, state => applyRestWorkItem(state, detail.workItem));
+
+        if (detail.workItem.sessionId) {
+          try {
+            const envelopes = await api.getSessionEvents(detail.workItem.sessionId);
+            setFetchedWorkerEvents(prev => {
+              const next = new Map(prev);
+              next.set(
+                detail.workItem.sessionId!,
+                envelopes.map(envelope => envelope.event),
+              );
+              return next;
+            });
+          } catch {
+            // Optional legacy session event replay; Task still renders durable messages and cards.
+          }
+        }
+      } catch (err) {
+        if (err instanceof ApiClientError && (err.status === 404 || err.status === 501)) {
+          setTaskDetailError("Task detail endpoint not available on server yet.");
+        } else {
+          setTaskDetailError(err instanceof Error ? err.message : "Failed to load task details");
+        }
+      } finally {
+        if (showLoading) {
+          setTaskDetailLoading(false);
+        }
+      }
+    },
+    [api, m8, updateProjectM8State],
+  );
+
+  const syncProjectM8 = useCallback(
+    async (projectId: string) => {
+      if (!m8) return;
+      setM8LoadingByProject(prev => ({ ...prev, [projectId]: true }));
+      setM8ErrorByProject(prev => ({ ...prev, [projectId]: null }));
+      updateProjectM8State(projectId, beginM8Sync);
+
+      try {
+        const [convRes, settingsRes, workItemsRes] = await Promise.all([
+          m8.getConversation(projectId),
+          m8.getProjectSettings(projectId),
+          m8.listWorkItems(projectId),
+        ]);
+
+        setM8UnavailableByProject(prev => ({ ...prev, [projectId]: false }));
+        updateProjectM8State(projectId, state => {
+          let next = applyConversationSnapshot(state, convRes);
+          next = applySettingsSnapshot(next, settingsRes);
+          next = applyWorkItemsSnapshot(next, workItemsRes);
+          return next;
+        });
+      } catch (err) {
+        if (err instanceof ApiClientError && (err.status === 404 || err.status === 501)) {
+          setM8UnavailableByProject(prev => ({ ...prev, [projectId]: true }));
+        } else {
+          setM8ErrorByProject(prev => ({
+            ...prev,
+            [projectId]: err instanceof Error ? err.message : "Failed to load project conversation",
+          }));
+        }
+      } finally {
+        setM8LoadingByProject(prev => ({ ...prev, [projectId]: false }));
+      }
+    },
+    [m8, updateProjectM8State],
+  );
+
+  const refreshCatalog = useCallback(async () => {
+    if (!api) return;
+    setCatalogLoading(true);
+    setCatalogError(null);
+    const [agentsResult, profilesResult, presetsResult, runsResult] = await Promise.all([
+      api.listAgents(),
+      api.listProfiles(),
+      api.listPresets(),
+      api.listRuns(),
+    ]);
+    setAgents(agentsResult.data as CoordinatorAgentInfo[]);
+    setProfiles(profilesResult.data);
+    setAgentsUnavailable(agentsResult.notImplemented);
+    setProfilesUnavailable(profilesResult.notImplemented);
+    setPresets(presetsResult.data);
+    if (!runsResult.notImplemented && !runsResult.error) {
+      dispatch({ type: "runs_loaded", runs: runsResult.data });
+    }
+    const errors = [agentsResult.error, profilesResult.error].filter(Boolean);
+    setCatalogError(errors.length > 0 ? errors.join("; ") : null);
+    setCatalogLoading(false);
+  }, [api]);
+
+  useEffect(() => {
+    if (!api) return;
+    void refreshCatalog();
+  }, [api, refreshCatalog]);
+
+  useEffect(() => {
+    const handleMessage = (message: unknown) => {
+      if (isM8ServerUpdate(message)) {
+        if (message.type === "m8_ready") {
+          const activeId = selectedProjectIdRef.current;
+          if (activeId) {
+            void syncProjectM8(activeId);
+          }
+          const openPanel = rightPanelRef.current;
+          if (activeId && openPanel?.kind === "task") {
+            void loadTaskDetail(activeId, openPanel.taskId, false);
+          }
+          return;
+        }
+
+        const frameProjectId =
+          message.type === "m8_project_settings"
+            ? message.settings.projectId
+            : message.type === "m8_conversation"
+              ? message.conversation.projectId
+              : message.type === "m8_conversation_entry"
+                ? message.entry.projectId
+                : message.workItem.projectId;
+
+        updateProjectM8State(frameProjectId, state => applyM8Frame(state, message));
+
+        const openPanel = rightPanelRef.current;
+        if (
+          frameProjectId === selectedProjectIdRef.current &&
+          openPanel?.kind === "task" &&
+          shouldRefetchWorkItemDetail(openPanel.taskId, message)
+        ) {
+          void loadTaskDetail(frameProjectId, openPanel.taskId, false);
+        }
+        return;
+      }
+
+      dispatch(message as Parameters<typeof dispatch>[0]);
+    };
+
+    if (stubRuntime) {
+      return stubRuntime.connect(handleMessage, status => setConnectionStatus(status));
+    }
+    if (!token) return;
+    return connectSocket(token, handleMessage, status => setConnectionStatus(status));
+  }, [loadTaskDetail, stubRuntime, syncProjectM8, token, updateProjectM8State]);
+
+  useEffect(() => {
+    if (!selectedProjectId || !m8) return;
+    void syncProjectM8(selectedProjectId);
+  }, [m8, selectedProjectId, syncProjectM8]);
+
+  useEffect(() => {
+    if (!selectedProjectId || !m8 || rightPanel?.kind !== "task") {
+      lastRequestedTaskKeyRef.current = null;
+      return;
+    }
+    const requestKey = `${selectedProjectId}:${rightPanel.taskId}`;
+    if (taskDetails.has(rightPanel.taskId) || lastRequestedTaskKeyRef.current === requestKey) {
+      return;
+    }
+    lastRequestedTaskKeyRef.current = requestKey;
+    void loadTaskDetail(selectedProjectId, rightPanel.taskId, true);
+  }, [loadTaskDetail, m8, rightPanel, selectedProjectId, taskDetails]);
+
+  const activeM8State = selectedProjectId
+    ? (m8States.get(selectedProjectId) ?? createInitialM8ProjectState(selectedProjectId))
+    : null;
+
+  const taskGroups = useMemo(
+    () => groupWorkItemsForSidebar(activeM8State?.workItems ?? []),
+    [activeM8State?.workItems],
+  );
+
   const mode = getProjectMode(preferences, selectedProjectId);
 
   const agentNames = useMemo(
     () => new Map(agents.map(agent => [agent.id, agent.name])),
     [agents],
   );
-
   const profileNames = useMemo(
     () => new Map(profiles.map(profile => [profile.id, profile.name])),
     [profiles],
@@ -172,52 +431,95 @@ export function App({ token }: { token: string | null }) {
     [workspace, selectedProjectId, agentNames, profileNames],
   );
 
-  const sessionsById = useMemo(
-    () => new Map(sessionVms.map(vm => [vm.session.id, vm])),
-    [sessionVms],
-  );
-
-  const projectRuns = useMemo(
+  const legacyRuns = useMemo(
     () => deriveProjectRuns(workspace, selectedProjectId),
     [workspace, selectedProjectId],
   );
 
-  const runningRunCount = useMemo(
-    () => projectRuns.filter(run => run.status === "running").length,
-    [projectRuns],
+  const shellLayout = useMemo(
+    () =>
+      computeShellLayout(viewportWidth, mode, rightPanel !== null, {
+        sidebarCollapsedInChat,
+      }),
+    [viewportWidth, mode, rightPanel, sidebarCollapsedInChat],
   );
 
-  const pendingApprovals = useMemo(
-    () => deriveApprovalsInbox(workspace, { agentNames }),
-    [workspace, agentNames],
-  );
+  const activeFiles = useMemo(() => {
+    if (!selectedProjectId || !stubRuntime) return [];
+    return stubRuntime.stubFiles[selectedProjectId] ?? [];
+  }, [selectedProjectId, stubRuntime]);
 
   function handleSelectProject(projectId: string) {
     setPreferences(prev => ({ ...prev, selectedProjectId: projectId || null }));
+    setRightPanel(null);
+    setPendingProviderChange(null);
+    setCoordinatorError(null);
   }
 
   function handleChangeMode(nextMode: ViewMode) {
     setPreferences(prev => setProjectMode(prev, selectedProjectId, nextMode));
   }
 
-  function handleChangeColumns(columns: ColumnCount) {
-    setPreferences(prev => ({ ...prev, columns }));
+  function handleOpenTask(taskId: string, tab: TaskPanelTab = "thread") {
+    setRightPanel({ kind: "task", taskId, tab });
+    if (selectedProjectId) {
+      void loadTaskDetail(selectedProjectId, taskId, true);
+    }
   }
 
-  function handleOpenNewSession() {
-    setNewSessionOpen(true);
-    void refreshCatalog();
+  function handleSelectFile(filePath: string) {
+    setRightPanel({ kind: "file", filePath });
   }
 
-  function handleOpenProfiles() {
-    setProfilesOpen(true);
-    void refreshCatalog();
+  async function handleAddProject(path: string) {
+    if (!api) return;
+    const project = await api.addProject(path);
+    dispatch({ type: "project_added", project });
+    setPreferences(prev => ({ ...prev, selectedProjectId: project.id }));
+    setRightPanel(null);
   }
 
-  function handleOpenNewRun() {
-    setRunLauncherOpen(true);
-    void refreshCatalog();
-    void refreshPresets();
+  async function handleSelectCoordinator(profileId: string, confirmationToken?: string) {
+    if (!m8 || !selectedProjectId) return;
+    setCoordinatorBusy(true);
+    setCoordinatorError(null);
+    try {
+      const res = await m8.selectCoordinator(selectedProjectId, {
+        profileId,
+        ...(confirmationToken ? { providerChangeConfirmation: confirmationToken } : {}),
+      });
+      if (res.status === "confirmation_required") {
+        setPendingProviderChange(res.confirmation);
+        setSettingsInitialTab("coordinator");
+        setSettingsOpen(true);
+        return;
+      }
+      setPendingProviderChange(null);
+      updateProjectM8State(selectedProjectId, state => {
+        let next = applySettingsSnapshot(state, {
+          revision: res.data.revision,
+          settings: res.data.settings,
+        });
+        next = {
+          ...next,
+          conversation: res.data.conversation,
+          conversationMetaRev: Math.max(next.conversationMetaRev, res.data.revision),
+        };
+        return next;
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "Failed to select coordinator";
+      setCoordinatorError(msg);
+      throw err;
+    } finally {
+      setCoordinatorBusy(false);
+    }
+  }
+
+  async function handleUpdateSettings(payload: UpdateProjectSettingsRequest) {
+    if (!m8 || !selectedProjectId) return;
+    const res = await m8.updateProjectSettings(selectedProjectId, payload);
+    updateProjectM8State(selectedProjectId, state => applySettingsSnapshot(state, res));
   }
 
   async function handleCreateProfile(payload: CreateProfileRequest) {
@@ -240,342 +542,463 @@ export function App({ token }: { token: string | null }) {
     setProfiles(prev => prev.filter(p => p.id !== id));
   }
 
-  async function handleCreatePreset(payload: CreatePresetRequest) {
-    if (!api) throw new Error("API unavailable");
-    const created = await api.createPreset(payload);
-    setPresets(prev => [...prev, created]);
-    return created;
-  }
-
-  async function handleUpdatePreset(id: string, payload: Partial<CreatePresetRequest>) {
-    if (!api) throw new Error("API unavailable");
-    const updated = await api.updatePreset(id, payload);
-    setPresets(prev => prev.map(p => (p.id === id ? updated : p)));
-    return updated;
-  }
-
-  async function handleDeletePreset(id: string) {
-    if (!api) throw new Error("API unavailable");
-    await api.deletePreset(id);
-    setPresets(prev => prev.filter(p => p.id !== id));
-  }
-
-  async function handleStartRun(payload: CreateRunPayload) {
-    if (!api) throw new Error("API unavailable");
-    const run = await api.createRun(payload);
-    dispatch({ type: "run", run });
-    setSelectedRunId(run.id);
-    setPreferences(prev => setProjectMode(prev, payload.projectId, "chat"));
-    setChatTab("runs");
-    return run;
-  }
-
-  async function handleCancelRun(runId: string) {
-    if (!api) return;
-    const updated = await api.cancelRun(runId);
-    if (updated) {
-      dispatch({ type: "run", run: updated });
-    } else {
-      void refreshRuns();
-    }
-  }
-
-  async function handleMergeWorktree(worktreeId: string) {
-    if (!api) {
-      return { ok: false, conflicts: [], message: "API unavailable" };
-    }
-    return api.mergeWorktree(worktreeId);
-  }
-
-  async function handleDiscardWorktree(worktreeId: string) {
-    if (!api) {
-      return { ok: false, conflicts: [], message: "API unavailable" };
-    }
-    return api.discardWorktree(worktreeId);
-  }
-
-  async function handleAddProject(path: string) {
-    if (!api) return;
-    const project = await api.addProject(path);
-    dispatch({ type: "project_added", project });
-    setPreferences(prev => ({ ...prev, selectedProjectId: project.id }));
-  }
-
-  async function handleCreateSession(input: {
-    projectId: string;
-    profileId: string;
-    title?: string;
-  }) {
-    if (!api) return;
-    const session = await api.createSession(input);
-    dispatch({ type: "session", session });
-    setFocusedSessionId(session.id);
-    setChatTab("sessions");
-    if (pendingNewSessionPrefill && pendingNewSessionPrefill.projectId === session.projectId) {
-      prefillNonceRef.current += 1;
-      setPromptPrefill({
-        sessionId: session.id,
-        text: pendingNewSessionPrefill.text,
-        nonce: prefillNonceRef.current,
+  async function handleLoadEarlier() {
+    if (!m8 || !selectedProjectId || !activeM8State?.nextBeforeSeq) return;
+    setLoadingOlderByProject(prev => ({ ...prev, [selectedProjectId]: true }));
+    try {
+      const page = await m8.getConversation(selectedProjectId, {
+        beforeSeq: activeM8State.nextBeforeSeq,
       });
-      setPendingNewSessionPrefill(null);
+      updateProjectM8State(selectedProjectId, state => applyConversationOlderPage(state, page));
+    } finally {
+      setLoadingOlderByProject(prev => ({ ...prev, [selectedProjectId]: false }));
     }
   }
 
-  function handleJumpToSession(sessionId: string) {
-    if (!selectedProjectId) return;
-    setPreferences(prev => setProjectMode(prev, selectedProjectId, "chat"));
-    setChatTab("sessions");
-    setFocusedSessionId(sessionId);
+  async function handleSendConversationMessage(
+    text: string,
+    anchors: readonly ComposerAnchorChip[],
+  ) {
+    if (!m8 || !selectedProjectId) return;
+    const payload = buildConversationMessagePayload(text, anchors);
+    const entry = await m8.sendConversationMessage(selectedProjectId, payload);
+    updateProjectM8State(selectedProjectId, state => applyRestConversationEntry(state, entry));
+    setAnchorsByProject(prev => ({ ...prev, [selectedProjectId]: [] }));
   }
 
-  function handleAskAgent(promptText: string) {
-    if (!selectedProjectId) return;
-    setPreferences(prev => setProjectMode(prev, selectedProjectId, "chat"));
-    setChatTab("sessions");
-    const targetSessionId = resolveAskAgentSessionId(
-      sessionVms.map(vm => ({ id: vm.session.id, status: vm.status })),
-      focusedSessionId,
-    );
-    if (targetSessionId) {
-      setFocusedSessionId(targetSessionId);
-      prefillNonceRef.current += 1;
-      setPromptPrefill({
-        sessionId: targetSessionId,
-        text: promptText,
-        nonce: prefillNonceRef.current,
+  const cardCallbacks: CardActionCallbacks = {
+    onOpenTask: handleOpenTask,
+
+    async onResolveApproval(cardId, optionId) {
+      if (!m8 || !selectedProjectId) return;
+      const updatedEntry = await m8.resolveApprovalCard(selectedProjectId, cardId, { optionId });
+      updateProjectM8State(selectedProjectId, state =>
+        applyRestConversationEntry(state, updatedEntry),
+      );
+      if (rightPanel?.kind === "task") {
+        void loadTaskDetail(selectedProjectId, rightPanel.taskId, false);
+      }
+    },
+
+    async onAnswerQuestion(cardId, text) {
+      if (!m8 || !selectedProjectId) return;
+      const answerEntry = await m8.answerQuestionCard(selectedProjectId, cardId, { text });
+      updateProjectM8State(selectedProjectId, state =>
+        applyRestConversationEntry(state, answerEntry),
+      );
+      await syncProjectM8(selectedProjectId);
+      if (rightPanel?.kind === "task") {
+        void loadTaskDetail(selectedProjectId, rightPanel.taskId, false);
+      }
+    },
+
+    async onReassignRoute(currentWorkItemId, routeCardId, targetWorkItemId) {
+      if (!m8 || !selectedProjectId) return;
+      const updatedCard = await m8.reassignWorkItem(selectedProjectId, currentWorkItemId, {
+        routeCardId,
+        targetWorkItemId,
       });
+      updateProjectM8State(selectedProjectId, state =>
+        applyRestConversationEntry(state, updatedCard),
+      );
+      if (rightPanel?.kind === "task") {
+        void loadTaskDetail(selectedProjectId, rightPanel.taskId, false);
+      }
+    },
+
+    async onLandTask(taskId, candidateSha, confirmChecksUnavailable) {
+      if (!m8 || !selectedProjectId) return false;
+      const res = await m8.landWorkItem(selectedProjectId, taskId, {
+        candidateSha,
+        ...(confirmChecksUnavailable ? { confirmChecksUnavailable: true } : {}),
+      });
+      if (res.status === "confirmation_required") {
+        return false;
+      }
+      if (res.status === "candidate_changed") {
+        const list = await m8.listWorkItems(selectedProjectId);
+        updateProjectM8State(selectedProjectId, state => applyWorkItemsSnapshot(state, list));
+        if (rightPanel?.kind === "task" && rightPanel.taskId === taskId) {
+          void loadTaskDetail(selectedProjectId, taskId, false);
+        }
+        throw new Error(STRINGS.task.candidateChangedNotice);
+      }
+      updateProjectM8State(selectedProjectId, state => applyRestWorkItem(state, res.workItem));
+      if (rightPanel?.kind === "task" && rightPanel.taskId === taskId) {
+        void loadTaskDetail(selectedProjectId, taskId, false);
+      }
+      return true;
+    },
+
+    async onRebaseRetestTask(taskId, candidateSha) {
+      if (!m8 || !selectedProjectId) return;
+      const res = await m8.rebaseRetestWorkItem(selectedProjectId, taskId, { candidateSha });
+      if (res.status === "candidate_changed") {
+        const list = await m8.listWorkItems(selectedProjectId);
+        updateProjectM8State(selectedProjectId, state => applyWorkItemsSnapshot(state, list));
+        if (rightPanel?.kind === "task" && rightPanel.taskId === taskId) {
+          void loadTaskDetail(selectedProjectId, taskId, false);
+        }
+        throw new Error(STRINGS.task.candidateChangedNotice);
+      }
+      updateProjectM8State(selectedProjectId, state => applyRestWorkItem(state, res.workItem));
+      if (rightPanel?.kind === "task" && rightPanel.taskId === taskId) {
+        void loadTaskDetail(selectedProjectId, taskId, false);
+      }
+    },
+
+    async onCancelTask(taskId) {
+      if (!m8 || !selectedProjectId) return;
+      const updated = await m8.cancelWorkItem(selectedProjectId, taskId);
+      updateProjectM8State(selectedProjectId, state => applyRestWorkItem(state, updated));
+      if (rightPanel?.kind === "task" && rightPanel.taskId === taskId) {
+        void loadTaskDetail(selectedProjectId, taskId, false);
+      }
+    },
+
+    async onDiscardTask(taskId) {
+      if (!m8 || !selectedProjectId) return;
+      const updated = await m8.discardWorkItem(selectedProjectId, taskId);
+      updateProjectM8State(selectedProjectId, state => applyRestWorkItem(state, updated));
+      if (rightPanel?.kind === "task" && rightPanel.taskId === taskId) {
+        void loadTaskDetail(selectedProjectId, taskId, false);
+      }
+    },
+  };
+
+  async function handleMessageTask(taskId: string, text: string) {
+    if (!m8 || !selectedProjectId) return;
+    await m8.messageWorkItem(selectedProjectId, taskId, { text });
+    await Promise.all([
+      loadTaskDetail(selectedProjectId, taskId, false),
+      m8.listWorkItems(selectedProjectId).then(res =>
+        updateProjectM8State(selectedProjectId, state => applyWorkItemsSnapshot(state, res)),
+      ),
+    ]);
+  }
+
+  function handleAskAgentFromBoard(_promptText: string, anchor?: BoardAnchorSelection) {
+    if (!selectedProjectId) return;
+    if (anchor) {
+      setAnchorsByProject(prev => ({
+        ...prev,
+        [selectedProjectId]: addComposerAnchor(prev[selectedProjectId] ?? [], anchor),
+      }));
+    }
+    setPreferences(prev => setProjectMode(prev, selectedProjectId, "chat"));
+  }
+
+  function handleJumpToSessionFromBoard(sessionId: string) {
+    const task = activeM8State?.workItems.find(item => item.sessionId === sessionId);
+    if (task) {
+      handleOpenTask(task.id, "thread");
       return;
     }
-
-    setPendingNewSessionPrefill({ projectId: selectedProjectId, text: promptText });
-    handleOpenNewSession();
+    setSettingsInitialTab("history");
+    setSettingsOpen(true);
   }
 
-  async function handlePrompt(sessionId: string, text: string) {
-    if (!api) return;
-    await api.sendPrompt(sessionId, text);
+  function handleOpenBoardAnchor(target: { featureId: string; sampleId?: string }) {
+    if (!selectedProjectId) return;
+    anchorNonceRef.current += 1;
+    setTargetBoardAnchor({ ...target, nonce: anchorNonceRef.current });
+    setPreferences(prev => setProjectMode(prev, selectedProjectId, "board"));
   }
 
-  async function handleCancel(sessionId: string) {
-    if (!api) return;
-    await api.cancelSession(sessionId);
+  function renderRightPanelContent(onBoardMode: boolean): ReactNode {
+    if (!rightPanel) return null;
+
+    if (rightPanel.kind === "file") {
+      const entry = activeFiles.find(item => item.path === rightPanel.filePath);
+      return (
+        <FilePreviewPanel
+          filePath={rightPanel.filePath}
+          fileEntry={entry}
+          onBoardMode={onBoardMode}
+          onClose={() => setRightPanel(null)}
+        />
+      );
+    }
+
+    const workItem = activeM8State?.workItems.find(item => item.id === rightPanel.taskId);
+    if (!workItem) return null;
+
+    const liveEvents = workItem.sessionId ? workspace.timelines.get(workItem.sessionId) : undefined;
+    const initialEvents = workItem.sessionId ? fetchedWorkerEvents.get(workItem.sessionId) : undefined;
+    const workerEvents =
+      liveEvents && liveEvents.length > 0 ? liveEvents : (initialEvents ?? []);
+
+    return (
+      <TaskPanel
+        workItem={workItem}
+        detail={taskDetails.get(workItem.id) ?? null}
+        detailLoading={taskDetailLoading}
+        detailError={taskDetailError}
+        workerEvents={workerEvents}
+        workItems={activeM8State?.workItems ?? []}
+        activeTab={rightPanel.tab}
+        onChangeTab={tab => setRightPanel({ kind: "task", taskId: workItem.id, tab })}
+        onBoardMode={onBoardMode}
+        onClose={() => setRightPanel(null)}
+        onSendMessage={handleMessageTask}
+        onCancel={cardCallbacks.onCancelTask}
+        onDiscard={cardCallbacks.onDiscardTask}
+        onRebaseRetest={cardCallbacks.onRebaseRetestTask}
+        onLand={cardCallbacks.onLandTask}
+        cardCallbacks={cardCallbacks}
+      />
+    );
   }
 
-  async function handleSetMode(sessionId: string, modeId: string) {
-    if (!api) return;
-    await api.setSessionMode(sessionId, modeId);
+  if (!token && !demoEnabled) {
+    return (
+      <div className="m8-app-shell">
+        <div className="m8-empty-state">
+          <h2>{STRINGS.shell.launchTokenTitle}</h2>
+          <p>{STRINGS.shell.launchTokenBody}</p>
+          <div className="m8-empty-actions">
+            <button
+              type="button"
+              className="btn btn-primary"
+              onClick={() => setDemoEnabled(true)}
+            >
+              {STRINGS.shell.openDemoPreview}
+            </button>
+          </div>
+        </div>
+      </div>
+    );
   }
 
-  async function handleResume(sessionId: string) {
-    if (!api) return;
-    const session = await api.resumeSession(sessionId);
-    if (session) dispatch({ type: "session", session });
-  }
-
-  async function handleCloseSession(sessionId: string) {
-    if (!api) return;
-    await api.closeSession(sessionId);
-  }
-
-  async function handleResolveApproval(
-    sessionId: string,
-    requestId: string,
-    optionId: string | null,
-  ) {
-    if (!api) return;
-    await api.resolveApproval(sessionId, { requestId, optionId });
-  }
+  const activeBoardScene = selectedProjectId ? (boardScenesByProject[selectedProjectId] ?? null) : null;
+  const activeAnchors = selectedProjectId ? (anchorsByProject[selectedProjectId] ?? []) : [];
+  const coordinatorProfileName = activeM8State?.conversation?.coordinator
+    ? (profileNames.get(activeM8State.conversation.coordinator.profileId) ??
+      activeM8State.conversation.coordinator.profileId)
+    : null;
+  const isM8Loading = selectedProjectId ? Boolean(m8LoadingByProject[selectedProjectId]) : false;
+  const isM8Unavailable = selectedProjectId
+    ? Boolean(m8UnavailableByProject[selectedProjectId])
+    : false;
+  const m8LoadError = selectedProjectId ? (m8ErrorByProject[selectedProjectId] ?? null) : null;
+  const standaloneRightPanel = mode === "chat" ? renderRightPanelContent(false) : null;
 
   return (
-    <div className="app-shell">
-      <TopBar
+    <div className="m8-app-shell" data-mode={mode}>
+      <Sidebar
         projects={workspace.projects}
         selectedProjectId={selectedProjectId}
+        taskGroups={taskGroups}
+        selectedTaskId={rightPanel?.kind === "task" ? rightPanel.taskId : null}
+        selectedFilePath={rightPanel?.kind === "file" ? rightPanel.filePath : null}
+        sidebarMode={shellLayout.sidebarMode}
+        canToggleExpandInPlace={mode === "chat" && viewportWidth >= 1100}
+        onToggleExpandInPlace={() => setSidebarCollapsedInChat(prev => !prev)}
         onSelectProject={handleSelectProject}
         onOpenAddProject={() => setAddProjectOpen(true)}
-        mode={mode}
-        onChangeMode={handleChangeMode}
-        columns={preferences.columns}
-        onChangeColumns={handleChangeColumns}
-        onOpenNewSession={handleOpenNewSession}
-        onOpenNewRun={handleOpenNewRun}
-        onOpenProfiles={handleOpenProfiles}
-        pendingApprovalCount={pendingApprovals.length}
-        inboxOpen={inboxOpen}
-        onToggleInbox={() => setInboxOpen(open => !open)}
+        onSelectTask={taskId => handleOpenTask(taskId, "thread")}
+        onSelectFile={handleSelectFile}
+        onOpenSettings={() => {
+          setSettingsInitialTab("project");
+          setSettingsOpen(true);
+          void refreshCatalog();
+        }}
         connectionStatus={connectionStatus}
-        hasToken={Boolean(token)}
+        isDemoMode={demoEnabled}
+        files={activeFiles}
       />
 
-      {inboxOpen && (
-        <ApprovalInbox
-          items={pendingApprovals}
-          onResolve={handleResolveApproval}
-          onClose={() => setInboxOpen(false)}
-        />
-      )}
-
-      <main className="app-main">
-        {!token ? (
-          <div className="empty-workspace">
-            <h2>Launch token required</h2>
-            <p>Open the launch URL printed by the server.</p>
-          </div>
-        ) : mode === "board" && api ? (
-          <BoardView
-            view={getProjectBoardView(preferences, selectedProjectId)}
-            onSetView={view => setPreferences(prev => setProjectBoardView(prev, selectedProjectId, view))}
-            api={api}
-            project={selectedProject}
-            lastSeq={workspace.lastSeq}
-            profiles={profiles}
-            agents={agents}
-            catalogLoading={catalogLoading}
-            catalogError={catalogError}
-            onRefreshCatalog={() => void refreshCatalog()}
-            sessions={sessionVms}
-            boardSignal={workspace.boardSignal}
-            modalOpen={
-              newSessionOpen ||
-              addProjectOpen ||
-              inboxOpen ||
-              profilesOpen ||
-              runLauncherOpen
+      <div className="m8-middle-column">
+        <MiddleHeader
+          project={selectedProject}
+          coordinator={activeM8State?.conversation?.coordinator ?? null}
+          coordinatorProfileName={coordinatorProfileName}
+          mode={mode}
+          onChangeMode={handleChangeMode}
+          onOpenCoordinatorSettings={() => {
+            setSettingsInitialTab("coordinator");
+            setSettingsOpen(true);
+            void refreshCatalog();
+          }}
+          isDemoMode={demoEnabled}
+          rightPanelOpen={standaloneRightPanel !== null}
+          onToggleRightPanel={() => {
+            if (standaloneRightPanel) {
+              setRightPanel(null);
+            } else {
+              const firstTask =
+                taskGroups.needsYou[0] ??
+                taskGroups.working[0] ??
+                taskGroups.ready[0] ??
+                taskGroups.done[0];
+              if (firstTask) handleOpenTask(firstTask.id, "thread");
             }
-            onOpenAddProject={() => setAddProjectOpen(true)}
-            onAskAgent={handleAskAgent}
-            onJumpToSession={handleJumpToSession}
-          />
-        ) : (
-          <div className="chat-workspace">
-            <div className="chat-subbar" role="tablist" aria-label="Chat sections">
-              <button
-                type="button"
-                role="tab"
-                aria-selected={chatTab === "sessions"}
-                className={`chat-subtab ${chatTab === "sessions" ? "is-active" : ""}`}
-                onClick={() => setChatTab("sessions")}
-              >
-                <span>Sessions</span>
-                <span className="subtab-count">{sessionVms.length}</span>
-              </button>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={chatTab === "runs"}
-                className={`chat-subtab ${chatTab === "runs" ? "is-active" : ""}`}
-                onClick={() => {
-                  setChatTab("runs");
-                  void refreshRuns();
-                }}
-              >
-                <span>Runs</span>
-                <span className={`subtab-count ${runningRunCount > 0 ? "is-running" : ""}`}>
-                  {projectRuns.length}
-                </span>
-              </button>
-            </div>
+          }}
+          canToggleRightPanel={Boolean(standaloneRightPanel || (activeM8State?.workItems.length ?? 0) > 0)}
+        />
 
-            {chatTab === "runs" ? (
-              <RunsView
-                runs={projectRuns}
-                presets={presets}
-                sessionsById={sessionsById}
-                timelines={workspace.timelines}
-                selectedRunId={selectedRunId}
-                onSelectRun={setSelectedRunId}
-                hasProject={Boolean(selectedProject)}
-                loading={runsLoading}
-                runsUnavailable={runsUnavailable}
-                runsError={runsError}
-                onRefreshRuns={() => void refreshRuns()}
-                onOpenAddProject={() => setAddProjectOpen(true)}
-                onOpenNewRun={handleOpenNewRun}
-                onCancelRun={handleCancelRun}
-                onMergeWorktree={handleMergeWorktree}
-                onDiscardWorktree={handleDiscardWorktree}
-                onPrompt={handlePrompt}
-                onSetMode={handleSetMode}
-                onCancelSession={handleCancel}
-                onResumeSession={handleResume}
-                onCloseSession={handleCloseSession}
-                onResolveApproval={handleResolveApproval}
-              />
-            ) : (
-              <SessionGrid
+        <div className="m8-middle-body">
+          <main className="m8-center-pane">
+            {!selectedProject ? (
+              <div className="m8-empty-state">
+                <h2>{STRINGS.shell.noProjectTitle}</h2>
+                <p>{STRINGS.shell.noProjectBody}</p>
+                <div className="m8-empty-actions">
+                  <button
+                    type="button"
+                    className="btn btn-primary"
+                    onClick={() => setAddProjectOpen(true)}
+                  >
+                    {STRINGS.shell.addProjectCta}
+                  </button>
+                </div>
+              </div>
+            ) : mode === "board" && api ? (
+              <BoardView
+                view={getProjectBoardView(preferences, selectedProjectId)}
+                onSetView={view =>
+                  setPreferences(prev => setProjectBoardView(prev, selectedProjectId, view))
+                }
+                api={api}
+                project={selectedProject}
+                lastSeq={workspace.lastSeq}
+                profiles={profiles}
+                agents={agents}
+                catalogLoading={catalogLoading}
+                catalogError={catalogError}
+                onRefreshCatalog={() => void refreshCatalog()}
                 sessions={sessionVms}
-                columns={preferences.columns}
-                hasProject={Boolean(selectedProject)}
-                focusedSessionId={focusedSessionId}
-                promptPrefill={promptPrefill}
-                onFocusSession={setFocusedSessionId}
+                boardSignal={workspace.boardSignal}
+                modalOpen={addProjectOpen || settingsOpen}
                 onOpenAddProject={() => setAddProjectOpen(true)}
-                onOpenNewSession={handleOpenNewSession}
-                onPrompt={handlePrompt}
-                onSetMode={handleSetMode}
-                onCancel={handleCancel}
-                onResume={handleResume}
-                onClose={handleCloseSession}
-                onResolveApproval={handleResolveApproval}
+                onAskAgent={handleAskAgentFromBoard}
+                onJumpToSession={handleJumpToSessionFromBoard}
+                rightPanelOverride={renderRightPanelContent(true)}
+                targetAnchor={targetBoardAnchor}
+                onSceneLoaded={scene => {
+                  if (!selectedProjectId) return;
+                  setBoardScenesByProject(prev =>
+                    prev[selectedProjectId] === scene
+                      ? prev
+                      : { ...prev, [selectedProjectId]: scene },
+                  );
+                }}
+              />
+            ) : isM8Unavailable ? (
+              <div className="m8-empty-state">
+                <h2>{STRINGS.shell.m8BackendUnavailableTitle}</h2>
+                <p>{STRINGS.shell.m8BackendUnavailableBody}</p>
+                <div className="m8-empty-actions">
+                  <button
+                    type="button"
+                    className="btn btn-primary"
+                    onClick={() => setDemoEnabled(true)}
+                  >
+                    {STRINGS.shell.openDemoPreview}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-subtle"
+                    onClick={() => {
+                      setSettingsInitialTab("history");
+                      setSettingsOpen(true);
+                    }}
+                  >
+                    {STRINGS.settings.tabs.history}
+                  </button>
+                </div>
+              </div>
+            ) : m8LoadError && !activeM8State?.conversation ? (
+              <div className="m8-empty-state">
+                <h2>Could not load project conversation</h2>
+                <p>{m8LoadError}</p>
+                <div className="m8-empty-actions">
+                  <button
+                    type="button"
+                    className="btn btn-primary"
+                    onClick={() => {
+                      if (selectedProjectId) void syncProjectM8(selectedProjectId);
+                    }}
+                  >
+                    Retry
+                  </button>
+                </div>
+              </div>
+            ) : !activeM8State?.conversation && activeM8State?.conversationSnapshotRev === -1 ? (
+              <div className="m8-empty-state" aria-busy={isM8Loading}>
+                <p>{STRINGS.shell.loadingProject}</p>
+              </div>
+            ) : (
+              <ConversationView
+                conversation={activeM8State?.conversation ?? null}
+                entries={activeM8State?.entries ?? []}
+                nextBeforeSeq={activeM8State?.nextBeforeSeq ?? null}
+                loadingHistory={
+                  selectedProjectId ? Boolean(loadingOlderByProject[selectedProjectId]) : false
+                }
+                workItems={activeM8State?.workItems ?? []}
+                boardScene={activeBoardScene}
+                profiles={profiles}
+                agents={agents}
+                composerAnchors={activeAnchors}
+                coordinatorBusy={coordinatorBusy}
+                coordinatorError={coordinatorError}
+                onSelectCoordinator={profileId => handleSelectCoordinator(profileId)}
+                onOpenProfilesSettings={() => {
+                  setSettingsInitialTab("profiles");
+                  setSettingsOpen(true);
+                  void refreshCatalog();
+                }}
+                onLoadEarlier={handleLoadEarlier}
+                onSendMessage={handleSendConversationMessage}
+                onRemoveAnchor={target => {
+                  if (!selectedProjectId) return;
+                  setAnchorsByProject(prev => ({
+                    ...prev,
+                    [selectedProjectId]: removeComposerAnchor(prev[selectedProjectId] ?? [], target),
+                  }));
+                }}
+                onOpenBoardAnchor={handleOpenBoardAnchor}
+                cardCallbacks={cardCallbacks}
               />
             )}
-          </div>
-        )}
-      </main>
+          </main>
 
-      {newSessionOpen && selectedProject && (
-        <NewSessionDialog
+          {standaloneRightPanel && (
+            <aside className="m8-right-panel" aria-label="Inspector panel">
+              {standaloneRightPanel}
+            </aside>
+          )}
+        </div>
+      </div>
+
+      {settingsOpen && (
+        <ProjectSettingsDialog
+          initialTab={settingsInitialTab}
           project={selectedProject}
+          settings={activeM8State?.settings ?? null}
+          conversation={activeM8State?.conversation ?? null}
           profiles={profiles}
           agents={agents}
-          loading={catalogLoading}
+          catalogLoading={catalogLoading}
           profilesUnavailable={profilesUnavailable}
           agentsUnavailable={agentsUnavailable}
-          loadError={catalogError}
-          onRefresh={() => void refreshCatalog()}
-          onCreate={handleCreateSession}
+          catalogError={catalogError}
+          legacySessions={sessionVms}
+          legacyRuns={legacyRuns}
+          timelines={workspace.timelines}
+          pendingProviderChange={pendingProviderChange}
+          onRefreshCatalog={() => void refreshCatalog()}
+          onSelectCoordinator={handleSelectCoordinator}
+          onCancelProviderChange={() => setPendingProviderChange(null)}
+          onUpdateSettings={handleUpdateSettings}
+          onCreateProfile={handleCreateProfile}
+          onUpdateProfile={handleUpdateProfile}
+          onDeleteProfile={handleDeleteProfile}
           onClose={() => {
-            setNewSessionOpen(false);
-            setPendingNewSessionPrefill(null);
+            setSettingsOpen(false);
+            setPendingProviderChange(null);
           }}
-        />
-      )}
-
-      {profilesOpen && (
-        <ProfilesDialog
-          profiles={profiles}
-          agents={agents}
-          loading={catalogLoading}
-          profilesUnavailable={profilesUnavailable}
-          agentsUnavailable={agentsUnavailable}
-          loadError={catalogError}
-          onRefresh={() => void refreshCatalog()}
-          onCreate={handleCreateProfile}
-          onUpdate={handleUpdateProfile}
-          onDelete={handleDeleteProfile}
-          onClose={() => setProfilesOpen(false)}
-        />
-      )}
-
-      {runLauncherOpen && selectedProject && (
-        <RunLauncherDialog
-          project={selectedProject}
-          presets={presets}
-          profiles={profiles}
-          agents={agents}
-          loadingPresets={presetsLoading}
-          presetsUnavailable={presetsUnavailable}
-          presetsError={presetsError}
-          onRefreshPresets={() => {
-            void refreshCatalog();
-            void refreshPresets();
-          }}
-          onCreatePreset={handleCreatePreset}
-          onUpdatePreset={handleUpdatePreset}
-          onDeletePreset={handleDeletePreset}
-          onStartRun={handleStartRun}
-          onClose={() => setRunLauncherOpen(false)}
         />
       )}
 

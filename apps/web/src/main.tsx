@@ -1,10 +1,14 @@
 import { createRoot } from "react-dom/client";
 import "./styles.css";
 import "./views/BoardGraph.css";
+import "./views/M8Shell.css";
+import { parseDemoConfig } from "./api/m8-stub.js";
 import { App } from "./App.js";
 
 const root = document.getElementById("root");
 if (!root) throw new Error("Missing application root");
 
-const token = new URLSearchParams(window.location.search).get("token");
-createRoot(root).render(<App token={token} />);
+const params = new URLSearchParams(window.location.search);
+const token = params.get("token");
+const demoConfig = parseDemoConfig(window.location.search);
+createRoot(root).render(<App token={token} demoConfig={demoConfig} />);
