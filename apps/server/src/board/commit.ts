@@ -37,6 +37,24 @@ function sameBoardFile(expected: Buffer | null, actual: Buffer | null) {
   return expected === null ? actual === null : actual !== null && expected.equals(actual);
 }
 
+async function boardBlob(root: string, commit: string) {
+  if (!commit) return "";
+  return /^100(?:644|755) blob ([a-f0-9]+)\t/.exec(await gitLine(root, "ls-tree", commit, "--", boardFile))?.[1] ?? "";
+}
+
+// Keeps `git status` and Land's clean-checkout check quiet after a Board commit: the person's index entry
+// for board.json follows the branch only while it still holds the previous committed Board.
+async function followBoardInIndex(root: string, previous: string, next: string) {
+  try {
+    const staged = /^100(?:644|755) ([a-f0-9]+) 0\t/.exec(await gitLine(root, "ls-files", "--stage", "--", boardFile))?.[1] ?? "";
+    const [before, after] = await Promise.all([boardBlob(root, previous), boardBlob(root, next)]);
+    if (staged !== before || !after) return;
+    await gitLine(root, "update-index", "--add", "--cacheinfo", `100644,${after},${boardFile}`);
+  } catch {
+    // A locked or unreadable index stays as it is; Git status then shows the older staged Board.
+  }
+}
+
 export async function beginBoardCommit(root: string, path: string, beforeRefUpdate?: () => Promise<void>) {
   if (path !== join(root, boardFile)) throw new BoardError(409, "Cannot commit a symlinked Board path");
   const branch = await checkBranch(root);
@@ -74,6 +92,7 @@ export async function beginBoardCommit(root: string, path: string, beforeRefUpda
         await git("update-ref", "-m", "restore branch after failed Board write", branch, old, commit);
         throw error;
       }
+      await followBoardInIndex(root, parent, commit);
     } finally {
       await rm(directory, { recursive: true, force: true });
     }
@@ -121,6 +140,7 @@ export async function repairBoardCheckout(root: string): Promise<void> {
     if (await eligibleBranch() === branch && await gitLine(root, "rev-parse", "--verify", branch) === head &&
         sameBoardFile(previous.bytes, await readCheckout(path))) {
       await rename(temporary, path);
+      await followBoardInIndex(root, parent ?? "", head);
     }
   } finally {
     await rm(temporary, { force: true });

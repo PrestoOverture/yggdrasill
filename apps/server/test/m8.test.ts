@@ -797,7 +797,7 @@ sandboxTest("posts all watchdog thresholds with fake time and without duplicate 
   } finally { await h.close(); }
 }, testTimeout);
 
-sandboxTest("commits Board edits without touching the person's index and refuses unsafe checkout states", async () => {
+sandboxTest("commits Board edits, keeps the person's staged files and refuses unsafe checkout states", async () => {
   const h = await harness();
   try {
     await h.select();
@@ -809,7 +809,8 @@ sandboxTest("commits Board edits without touching the person's index and refuses
     expect(await gitLine(h.root, "rev-list", "--count", `${h.head}..HEAD`)).toBe("1");
     expect(await gitLine(h.root, "log", "-1", "--format=%s")).toMatch(/^ygg board: /);
     expect(await gitLine(h.root, "diff-tree", "--no-commit-id", "--name-only", "-r", "HEAD")).toBe(checkoutBoard);
-    expect(await readFile(join(h.root, ".git/index"))).toEqual(index);
+    expect(await gitLine(h.root, "diff", "--cached", "--name-only")).toBe("staged.txt");
+    expect(await gitLine(h.root, "status", "--porcelain")).toBe("M  staged.txt");
     expect(await gitLine(h.root, "show", ":staged.txt")).toBe("staged by user");
     expect(await gitLine(h.root, "show", "HEAD:staged.txt")).toBe("original");
 

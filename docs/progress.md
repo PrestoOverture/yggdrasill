@@ -328,3 +328,32 @@ User decisions (2026-12-03): (1) every Board write is committed to the person's 
 | 11.4 Web shell (`c3314c3`) | Gemini (Orchestrator Neon, T3 worktree) | Claude re-ran all checks (304 tests, 16 new web tests); only `apps/web` changed; client paths match the M8 API. Headless Chrome at 1280×800 on `?demo=m8`: sidebar + conversation with every card kind, Task panel (Thread / Diff / Checks / Land, Rebase & retest), Board with the icon rail and docked rail, coordinator picker (MCP-less and missing agents disabled). Merged. Until 11.2 lands, a real server answers 404 on `/conversation` and the shell shows a fallback banner; the old session grid is gone. Not checked live: real server, browser interaction beyond rendering |
 | 11.2 rework (`e60cb77`) | Codex (T3 worktree) | Deny-list boundary (project checkout, common Git dir, other worktrees, data dir, their parents' unlink; secrets/db reads) instead of an allow-list. Claude re-ran all checks (303) and checked live on a temp repo with the generated coordinator policy: append, create, `.git` write and moving the checkout all fail with EPERM, scratch writes work, `git status` clean; `npx` claude-agent-acp and codex-acp both answer `initialize` and `session/new` inside it. Codex's own mutations: boundary rules, link guards, ref compare-and-swap, Board crash repair each fail a test. Merged together with a 3-file web fix by Claude for the new `task_worker_finished` card (exhaustive switch). Main: 319 tests, typecheck, build green. Known gaps (documented): checkouts added after launch and existing hard-link aliases are outside the policy; a cold `npx` download can exceed the ACP start timeout |
 | 11.3 Integration, checks, Land (`5dbef39`) | Codex (T3 worktree) | Claude re-ran all checks (329 tests, 25 M8 server tests). Land holds the branch ref lock (`update-ref --stdin` prepare) while `read-tree -m -u` moves index and files, then commits the ref; refuses any local change in the checkout (stricter than the contract), ignored files overlapping the candidate, unfinished Git operations, hidden index flags, and a checkout on another branch. Claude's mutations: skipping the local-files check and always treating Land as done on restart → caught; removing the early "target moved" return → not caught, but the ref update's expected old value still refuses (409 instead of an automatic rebuild). One automatic repair turn after failed checks, then the Task pauses. Merged |
+
+## 2026-12-02 — Real Test M8 (11.5)
+
+Setup: clone of this repository at `9ea3710`, server on port 4318 with its own data dir, debug Chrome driven over CDP at 1280×800, real agents (coordinator Claude Code `default:claude`; workers Claude and Codex). Every step went through the UI (typing, clicks), checked against the API, Git and the database.
+
+| Check | Result |
+|---|---|
+| Opening the project asks for a coordinator, no default | Pass |
+| One message with two unrelated changes starts two Tasks in separate `ygg/<id>` worktrees, cards posted by the server | Pass |
+| Worker failure | Codex hit its usage limit; `task_failed` card with the provider's message; the coordinator asked instead of switching agents |
+| Checks failing → repair turn → question card → typed answer | Pass. The first check failed for an environment reason (below); the worker got one repair turn, asked a question; the typed answer resolved the card and the Task continued |
+| `task_ready` with the shown candidate SHA → Land | Pass: `main` fast-forwarded to exactly the SHA on the card, checkout clean |
+| Other ready Task → base behind → Rebase & retest → Land | Pass; the superseded card says so and its Land does nothing; Land from a card whose target moved rebuilds and retests first |
+| Coordinator writes the Board → `ygg board:` commit | Commit made, **bug found and fixed** (below) |
+| Coordinator cannot change a file | Pass: `touch` in the checkout → `Operation not permitted`, nothing created |
+| Server restart | Pass: 4 Tasks, states, 35 conversation entries identical; the new coordinator session briefed itself and finished the pending request |
+| 1280×800 fit; Board rects with the Task in the panel | Pass: no horizontal overflow, icon rail on the Board, 40 feature rects identical with the Inspector and with Task #4 open |
+| Approval card answered in the conversation | **Not exercised**: the Claude worker ran `curl` without any ACP permission request (no approval event in the session), so no card appeared. Covered only by the fake-agent tests |
+
+Bug fixed by Claude (review fix, `board/commit.ts` + test + architecture): a Board commit left the person's index holding the previous `board.json`, so `git status` showed `MM`, a plain `git commit` would have reverted the Board commit, and Land refused with "local changes". The index entry for `board.json` now follows the new commit, only while it still holds the previous committed Board; other entries and a Board version the person staged stay untouched (also after startup repair). Checked live afterwards: Board commit → `git status` clean → Land of Task #4 succeeded. Main: 329 tests, typecheck, build green.
+
+Findings for follow-up tasks:
+1. **Checks run inside the worker sandbox**, so this repository's own M8 server tests (which start `sandbox-exec`) fail there with `sandbox_apply: Operation not permitted`. For the test the clone's check command skipped `apps/server`. Needs a decision: run integration checks outside the sandbox (they run the target's pinned command, not worker code alone) or mark nested-sandbox tests as skipped when already confined.
+2. **Integration and worker worktrees have no dependencies**; the check command had to start with `bun install`. Planned as the worktree setup file.
+3. **`#n` at the start of a message routes to that Task even when it is failed**; the composer then shows only "Task cannot accept messages in its current state". Should offer sending to the coordinator instead.
+4. **A refused Land** (dirty checkout) shows only as the Task's detail line, no card in the conversation.
+5. **Command approvals depend on the agent's own permission defaults**: the contract says commands and network still go to the person, but Claude Code ran `curl` without asking. Needs a check of what mode the Claude ACP adapter starts in and whether the server should set it.
+6. Board commit summaries are generic (`ygg board: update board`); the coordinator's tool call could pass its own summary.
+7. The Task panel header shows the original base (`@55f6ec0`) after a rebase.
