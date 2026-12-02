@@ -5,13 +5,15 @@ import {
   checksUnavailableConfirmationRequiredSchema, clientMessageSchema, conversationCardEntrySchema,
   conversationEntrySchema, conversationHistoryQuerySchema, createWorkItemRequestSchema,
   landWorkItemRequestSchema, m8ClientMessageSchema, m8InvalidRequestBodySchema,
-  m8ServerMessageSchema, messageWorkItemRequestSchema, presetSchema, projectConversationResponseSchema, projectConversationSchema,
+  m8ServerMessageSchema, messageWorkItemRequestSchema, partialChecksConfirmationRequiredSchema,
+  presetSchema, projectConversationResponseSchema, projectConversationSchema,
   projectSettingsResponseSchema, projectSettingsSchema, providerChangeConfirmationRequiredSchema,
   reassignWorkItemRequestSchema, reassignWorkItemResponseSchema, rebaseWorkItemRequestSchema,
   resolveApprovalCardRequestSchema, resolveApprovalCardResponseSchema, selectCoordinatorRequestSchema,
   selectCoordinatorResponseSchema, sendConversationMessageRequestSchema, serverMessageSchema,
   type ServerMessage, updateProjectSettingsRequestSchema, workItemCandidateChangedSchema,
-  workItemDetailResponseSchema, workItemListResponseSchema, workItemMessageSchema, workItemSchema,
+  workItemCandidateSchema, workItemCheckSchema, workItemDetailResponseSchema, workItemListResponseSchema,
+  workItemMessageSchema, workItemSchema,
   workItemStateSchema, workItemWaitReasonSchema,
 } from "../src/index.js";
 
@@ -38,7 +40,45 @@ test("M8 golden round-trips every Task state, wait reason and conversation card"
     "approval", "question", "task_landed",
   ]));
   expect(cards.flatMap(card => card.kind === "task_ready" ? [card.candidate.checks.outcome] : []))
-    .toEqual(["passed", "unavailable"]);
+    .toEqual(["passed", "unavailable", "partial"]);
+});
+
+test("a zero-exit check with skipped cases is partial and requires report counts", () => {
+  const legacyPassed = golden.workItems[0].checks;
+  const counts = { passed: 33, failed: 0, skipped: 2 };
+  const partial = { ...legacyPassed, outcome: "partial", counts };
+  expect(workItemCheckSchema.parse(partial)).toEqual(partial);
+  expect(workItemCheckSchema.safeParse({ ...partial, counts: { ...counts, skipped: 0 } }).success).toBe(false);
+  expect(workItemCheckSchema.safeParse({ ...partial, counts: { ...counts, passed: -1 } }).success).toBe(false);
+  expect(workItemCheckSchema.safeParse({ ...partial, counts: undefined }).success).toBe(false);
+  expect(workItemCheckSchema.safeParse({ ...partial, exitCode: 1 }).success).toBe(false);
+  expect(workItemCheckSchema.safeParse({ ...legacyPassed, counts }).success).toBe(false);
+  const passed = { ...legacyPassed, counts: { ...counts, skipped: 0 } };
+  expect(workItemCheckSchema.parse(passed)).toEqual(passed);
+  expect(workItemCheckSchema.parse(legacyPassed)).toEqual(legacyPassed);
+});
+
+test("failed checks can distinguish setup, runner and test failures", () => {
+  const legacyFailed = golden.workItems[8].checks;
+  expect(workItemCheckSchema.parse(legacyFailed)).toEqual(legacyFailed);
+  for (const failureKind of ["setup", "runner", "tests"]) {
+    const check = { ...legacyFailed, failureKind };
+    expect(workItemCheckSchema.parse(check)).toEqual(check);
+  }
+  const testsFailed = { ...legacyFailed, failureKind: "tests", counts: { passed: 33, failed: 1, skipped: 2 } };
+  expect(workItemCheckSchema.parse(testsFailed)).toEqual(testsFailed);
+  const runnerError = { ...legacyFailed, outcome: "error", exitCode: null, failureKind: "runner" };
+  expect(workItemCheckSchema.parse(runnerError)).toEqual(runnerError);
+  expect(workItemCheckSchema.safeParse({ ...legacyFailed, failureKind: "unknown" }).success).toBe(false);
+});
+
+test("ready candidates can include diff flags for tests, entry points and dependency files", () => {
+  const { entries } = golden;
+  const partial = entries.find((entry: { id: string }) => entry.id === "ready-partial").card.candidate;
+  const legacy = entries.find((entry: { id: string }) => entry.id === "ready").card.candidate;
+  expect(workItemCandidateSchema.parse(partial)).toEqual(partial);
+  expect(workItemCandidateSchema.parse(legacy)).toEqual(legacy);
+  expect(workItemCandidateSchema.safeParse({ ...partial, diffFlags: { testsChanged: true } }).success).toBe(false);
 });
 
 test("a Task rejects unknown states, incomplete waits, and evidence for another candidate", () => {
@@ -91,6 +131,25 @@ test("Land requires a full candidate SHA even when checks are unavailable", () =
   expect(checksUnavailableConfirmationRequiredSchema.parse(unavailable)).toEqual(unavailable);
   const changed = { error: "Candidate changed", code: "candidate_changed", candidateSha: null };
   expect(workItemCandidateChangedSchema.parse(changed)).toEqual(changed);
+});
+
+test("Land on partial checks supports confirmation for the candidate named in the conflict", () => {
+  const conflict = {
+    error: "Confirm Land with skipped tests",
+    code: "partial_checks_confirmation_required",
+    candidateSha: "a".repeat(40),
+    skippedCount: 2,
+  };
+  expect(partialChecksConfirmationRequiredSchema.parse(conflict)).toEqual(conflict);
+  expect(partialChecksConfirmationRequiredSchema.safeParse({ ...conflict, skippedCount: 0 }).success).toBe(false);
+  expect(partialChecksConfirmationRequiredSchema.safeParse({ ...conflict, candidateSha: null }).success).toBe(false);
+
+  const { candidateSha } = conflict;
+  expect(landWorkItemRequestSchema.parse({ candidateSha })).toEqual({ candidateSha });
+  const request = { candidateSha, confirmPartialChecks: true };
+  expect(landWorkItemRequestSchema.parse(request)).toEqual(request);
+  expect(landWorkItemRequestSchema.safeParse({ confirmPartialChecks: true }).success).toBe(false);
+  expect(landWorkItemRequestSchema.safeParse({ ...request, confirmPartialChecks: false }).success).toBe(false);
 });
 
 test("Task messages and redirects preserve the routed conversation entry", () => {

@@ -23,6 +23,14 @@ export const workItemWaitSchema = z.object({
   nextCheckAt: z.iso.datetime(),
 });
 
+export const workItemCheckCountsSchema = z.object({
+  passed: z.int().nonnegative(),
+  failed: z.int().nonnegative(),
+  skipped: z.int().nonnegative(),
+});
+
+export const workItemCheckFailureKindSchema = z.enum(["setup", "runner", "tests"]);
+
 const commandCheckSchema = z.object({
   candidateSha: gitShaSchema,
   command: z.string().min(1),
@@ -31,11 +39,19 @@ const commandCheckSchema = z.object({
   exitCode: z.int().nullable(),
   finishedAt: z.iso.datetime(),
   detail: z.string().optional(),
+  counts: workItemCheckCountsSchema.optional(),
 });
 
 const passedCheckSchema = commandCheckSchema.extend({
   outcome: z.literal("passed"),
   exitCode: z.literal(0),
+  counts: workItemCheckCountsSchema.extend({ skipped: workItemCheckCountsSchema.shape.skipped.max(0) }).optional(),
+});
+
+const partialCheckSchema = commandCheckSchema.extend({
+  outcome: z.literal("partial"),
+  exitCode: z.literal(0),
+  counts: workItemCheckCountsSchema.extend({ skipped: z.int().positive() }),
 });
 
 const unavailableCheckSchema = z.object({
@@ -43,13 +59,15 @@ const unavailableCheckSchema = z.object({
   candidateSha: gitShaSchema,
 });
 
-export const workItemCheckSchema = z.discriminatedUnion("outcome", [
-  passedCheckSchema,
-  commandCheckSchema.extend({ outcome: z.enum(["failed", "timed_out", "error"]) }),
-  unavailableCheckSchema,
-]);
+const readyCheckSchemas = [passedCheckSchema, partialCheckSchema, unavailableCheckSchema] as const;
 
-const landableCheckSchema = z.discriminatedUnion("outcome", [passedCheckSchema, unavailableCheckSchema]);
+export const workItemCheckSchema = z.discriminatedUnion("outcome", [
+  ...readyCheckSchemas,
+  commandCheckSchema.extend({
+    outcome: z.enum(["failed", "timed_out", "error"]),
+    failureKind: workItemCheckFailureKindSchema.optional(),
+  }),
+]);
 
 const candidateFields = {
   baseSha: gitShaSchema,
@@ -59,9 +77,16 @@ const candidateFields = {
   diffStat: z.string(),
 };
 
+export const workItemCandidateDiffFlagsSchema = z.object({
+  testsChanged: z.boolean(),
+  testEntryPointsChanged: z.boolean(),
+  dependencyFilesChanged: z.boolean(),
+});
+
 export const workItemCandidateSchema = z.object({
   ...candidateFields,
-  checks: landableCheckSchema,
+  checks: z.discriminatedUnion("outcome", readyCheckSchemas),
+  diffFlags: workItemCandidateDiffFlagsSchema.optional(),
 }).refine(candidate => candidate.checks.candidateSha === candidate.candidateSha, {
   path: ["checks", "candidateSha"],
   message: "Checks must refer to this candidate",
@@ -127,7 +152,10 @@ export type WorkItemState = z.infer<typeof workItemStateSchema>;
 export type WorkItemWaitReason = z.infer<typeof workItemWaitReasonSchema>;
 export type WorkItemWaitOwner = z.infer<typeof workItemWaitOwnerSchema>;
 export type WorkItemWait = z.infer<typeof workItemWaitSchema>;
+export type WorkItemCheckCounts = z.infer<typeof workItemCheckCountsSchema>;
+export type WorkItemCheckFailureKind = z.infer<typeof workItemCheckFailureKindSchema>;
 export type WorkItemCheck = z.infer<typeof workItemCheckSchema>;
+export type WorkItemCandidateDiffFlags = z.infer<typeof workItemCandidateDiffFlagsSchema>;
 export type WorkItemCandidate = z.infer<typeof workItemCandidateSchema>;
 export type WorkItem = z.infer<typeof workItemSchema>;
 export type WorkItemMessageDelivery = z.infer<typeof workItemMessageDeliverySchema>;

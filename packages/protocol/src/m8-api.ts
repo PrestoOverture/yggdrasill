@@ -82,11 +82,18 @@ export const reassignWorkItemResponseSchema = conversationCardEntrySchema.extend
 export const rebaseWorkItemRequestSchema = z.strictObject({ candidateSha: gitShaSchema });
 export const landWorkItemRequestSchema = rebaseWorkItemRequestSchema.extend({
   confirmChecksUnavailable: z.literal(true).optional(),
+  confirmPartialChecks: z.literal(true).optional(),
 });
 
 export const checksUnavailableConfirmationRequiredSchema = apiErrorSchema.extend({
   code: z.literal("checks_unavailable_confirmation_required"),
   candidateSha: gitShaSchema,
+});
+
+export const partialChecksConfirmationRequiredSchema = apiErrorSchema.extend({
+  code: z.literal("partial_checks_confirmation_required"),
+  candidateSha: gitShaSchema,
+  skippedCount: z.int().positive(),
 });
 
 export const workItemCandidateChangedSchema = apiErrorSchema.extend({
@@ -139,6 +146,7 @@ export type ReassignWorkItemResponse = z.infer<typeof reassignWorkItemResponseSc
 export type RebaseWorkItemRequest = z.infer<typeof rebaseWorkItemRequestSchema>;
 export type LandWorkItemRequest = z.infer<typeof landWorkItemRequestSchema>;
 export type ChecksUnavailableConfirmationRequired = z.infer<typeof checksUnavailableConfirmationRequiredSchema>;
+export type PartialChecksConfirmationRequired = z.infer<typeof partialChecksConfirmationRequiredSchema>;
 export type WorkItemCandidateChanged = z.infer<typeof workItemCandidateChangedSchema>;
 export type CreateWorkItemRequest = z.infer<typeof createWorkItemRequestSchema>;
 export type WorkItemToolTarget = z.infer<typeof workItemToolTargetSchema>;
