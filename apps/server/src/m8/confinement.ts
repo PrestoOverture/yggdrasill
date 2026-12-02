@@ -1,10 +1,11 @@
 import { lstat, mkdir, mkdtemp, realpath, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { tmpdir, userInfo } from "node:os";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { isMissing, within } from "../board/files.js";
 import { openRepository } from "../board/git.js";
 import { ApiError } from "../http/errors.js";
 import { listWorktrees } from "../orchestration/worktrees.js";
+import { workerGitEnvironment } from "./worker-git.js";
 
 const sandbox = "/usr/bin/sandbox-exec";
 const protectedPaths = [".git", ".yggdrasill"];
@@ -15,6 +16,11 @@ const testNetworkPolicy = [
 export type ManagedRole = "coordinator" | "task-worker";
 
 const serverFiles = ["agents.json", "secrets.json", "ygg.db", "ygg.db-wal", "ygg.db-shm", "ygg.db-journal"];
+const workerReadDenied = [
+  ".ssh", ".aws", ".gnupg", ".config/gh", ".kube", ".netrc", ".npmrc", ".pypirc", ".docker/config.json",
+];
+const workerWriteDenied = [".zshrc", ".bashrc", ".profile", ".zprofile", ".gitconfig", "Library/LaunchAgents"];
+type WorkerPaths = { readDenied: string[]; writeDenied: string[] };
 
 async function canonicalPath(path: string): Promise<string> {
   try {
@@ -29,19 +35,31 @@ function pathRules(paths: Iterable<string>, predicate: "literal" | "subpath") {
   return [...new Set(paths)].map(path => `(${predicate} ${JSON.stringify(path)})`).join(" ");
 }
 
+async function workerPaths(hooks: string, fixtureHome?: string): Promise<WorkerPaths> {
+  const homes = [userInfo().homedir, ...(fixtureHome ? [fixtureHome] : [])];
+  async function resolvePaths(relative: string[]) {
+    const paths = homes.flatMap(home => relative.map(path => join(home, path)));
+    return [...paths, ...await Promise.all(paths.map(canonicalPath))];
+  }
+  const [readDenied, writeDenied] = await Promise.all([
+    resolvePaths(workerReadDenied), resolvePaths(workerWriteDenied),
+  ]);
+  return { readDenied, writeDenied: [...writeDenied, hooks] };
+}
+
 function policy(repositoryPaths: string[], dataDir: string, privateFiles: string[], worktree?: string,
-  checkScratch?: string): string {
+  checkScratch?: string, worker?: WorkerPaths): string {
   // A managed worktree lives inside the common Git directory. Reapply denies
   // below the exception, including any other checkout nested inside it.
   const reserved = [
-    dataDir, ...privateFiles,
+    dataDir, ...privateFiles, ...(worker?.writeDenied ?? []),
     ...(worktree ? [
       ...(checkScratch ? [".git"] : protectedPaths).map(path => join(worktree, path)),
       ...repositoryPaths.filter(path => within(worktree, path)),
     ] : []),
   ];
   const parents = new Set<string>();
-  for (const path of [...repositoryPaths, ...reserved]) {
+  for (const path of [...repositoryPaths, ...reserved, ...(worker?.readDenied ?? [])]) {
     // Moving an ancestor would otherwise move protected files out of the policy.
     for (let parent = dirname(path); parent !== dirname(parent); parent = dirname(parent)) parents.add(parent);
   }
@@ -57,6 +75,10 @@ function policy(repositoryPaths: string[], dataDir: string, privateFiles: string
     `(deny file-write* ${pathRules(reserved, "subpath")})`,
     `(deny file-write-unlink ${pathRules(parents, "literal")})`,
     `(deny file-read-data ${pathRules(privateFiles, "literal")})`,
+    ...(worker ? [
+      `(deny file-read-data ${pathRules(worker.readDenied, "subpath")})`,
+      `(deny file-write-unlink ${pathRules(worker.readDenied, "subpath")})`,
+    ] : []),
     "(deny file-write-setugid)",
   ].join("\n");
 }
@@ -78,11 +100,12 @@ export async function scratchEnvironment(scratch: string) {
   };
 }
 
-export async function confine(role: ManagedRole | "integration-check", cwd: string, projectPath: string, dataDir: string, sessionId: string) {
+export async function confine(role: ManagedRole | "integration-check", cwd: string, projectPath: string, dataDir: string,
+  sessionId: string, fixtureHome?: string) {
   if (!supportsConfinement()) {
     if (role === "coordinator") throw new ApiError(409, "Coordinator requires the macOS filesystem sandbox");
     if (role === "integration-check") throw new ApiError(409, "Integration checks require the macOS filesystem sandbox");
-    return;
+    throw new ApiError(409, "Task workers require the macOS filesystem sandbox");
   }
   const repo = await openRepository(projectPath);
   const serverData = await realpath(dataDir);
@@ -104,12 +127,17 @@ export async function confine(role: ManagedRole | "integration-check", cwd: stri
   try {
     const env = await scratchEnvironment(scratch);
     const integration = role === "integration-check";
-    const filesystemPolicy = policy(repositoryPaths, serverData, privateFiles, worker, integration ? scratch : undefined);
+    const hooks = join(scratch, "git-hooks");
+    const workerOnly = role === "task-worker" ? {
+      paths: await workerPaths(hooks, fixtureHome), env: await workerGitEnvironment(cwd, hooks),
+    } : undefined;
+    const filesystemPolicy = policy(repositoryPaths, serverData, privateFiles, worker,
+      integration ? scratch : undefined, workerOnly?.paths);
     return {
       command: sandbox,
       args: ["-p", integration ? `${filesystemPolicy}\n${testNetworkPolicy}` : filesystemPolicy],
       setupLauncher: integration ? { command: sandbox, args: ["-p", filesystemPolicy] } : undefined,
-      env: { ...env, YGG_CONFINED: "1" },
+      env: { ...env, ...workerOnly?.env, YGG_CONFINED: "1" },
       dispose,
     };
   } catch (error) {

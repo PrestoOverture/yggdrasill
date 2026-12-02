@@ -1,8 +1,9 @@
 import { createHmac, randomUUID } from "node:crypto";
 import { realpath, stat } from "node:fs/promises";
 import { isAbsolute } from "node:path";
-import type {
-  AgentEvent, CreateSessionRequest, EventEnvelope, PermissionRequest, ResolveApprovalRequest, SessionInfo, SessionStatus,
+import {
+  DEFAULT_WORKER_AUTONOMY, type AgentEvent, type CreateSessionRequest, type EventEnvelope, type PermissionRequest,
+  type ResolveApprovalRequest, type SessionInfo, type SessionStatus, type WorkerAutonomy,
 } from "@ygg/protocol";
 import { isQuotaFailure, PROMPT_ERROR_PREFIX, spawnAcp } from "../agents/acp/adapter.js";
 import { createRedactor } from "../agents/acp/updates.js";
@@ -67,6 +68,7 @@ type LiveSession = {
   turn?: Turn;
   backgroundTimer?: ReturnType<typeof setTimeout>;
   settingMode?: boolean;
+  workerAutonomy?: WorkerAutonomy;
   dispose?: () => Promise<void>;
 };
 type TurnEnd = Extract<AgentEvent, { kind: "turn_end" }>;
@@ -81,6 +83,18 @@ function managedRole(session: SessionInfo): ManagedRole | undefined {
 function roleMode(agentId: string, role: ManagedRole): string | undefined {
   if (agentId === "claude") return "default";
   if (agentId === "codex") return role === "coordinator" ? "read-only" : "workspace-write";
+}
+
+const autonomousWorkerModes: Readonly<Record<string, readonly string[]>> = {
+  claude: ["bypassPermissions"],
+  codex: ["agent-full-access"],
+  antigravity: ["always-proceed", "dangerously-skip-permissions"],
+  gemini: ["yolo"],
+};
+
+function manualWorkerMode(agentId: string, profileMode?: string): string | undefined {
+  const allowed = agentId === "codex" ? ["read-only", "workspace-write"] : ["default", "plan", "read-only"];
+  return profileMode && allowed.includes(profileMode) ? profileMode : roleMode(agentId, "task-worker");
 }
 
 function modeMismatch(required: string, mode: SessionInfo["mode"]): string {
@@ -102,6 +116,7 @@ async function checkedCwd(path: string): Promise<string> {
 
 export function createSessionManager({
   store, registry, profiles, hub = createWebSocketHub(store), mcp, dataDir, agentEnvironment = process.env,
+  workerFixtureHome, onPermissionRequest,
 }: {
   store: Store;
   registry: AgentRegistry;
@@ -110,6 +125,8 @@ export function createSessionManager({
   mcp?: McpService;
   dataDir?: string;
   agentEnvironment?: NodeJS.ProcessEnv;
+  workerFixtureHome?: string;
+  onPermissionRequest?: (sessionId: string) => void;
 }): SessionManager {
   const listeners: ((event: EventEnvelope) => void)[] = [];
   const live = new Map<string, LiveSession>();
@@ -243,25 +260,46 @@ export function createSessionManager({
     return createHmac("sha256", key).update(JSON.stringify({ agentId, command, args, effective })).digest("hex");
   }
 
+  function workerAutonomyFor(session: SessionInfo): WorkerAutonomy | undefined {
+    if (session.role === "task-worker") {
+      const projectId = store.getProject(session.projectId)?.id ?? session.projectId;
+      return store.m8.project(projectId).settings.workerAutonomy ?? DEFAULT_WORKER_AUTONOMY;
+    }
+  }
+
   async function start(session: SessionInfo, config: ReturnType<typeof launch>, restoring: boolean, requireMcp = false) {
     const { id } = session;
     const role = managedRole(session);
+    const workerAutonomy = workerAutonomyFor(session);
+    const autonomous = workerAutonomy === "autonomous";
+    const autonomousModes = Object.hasOwn(autonomousWorkerModes, session.agentId)
+      ? autonomousWorkerModes[session.agentId] : [];
+    const ineligible = (reason: string) => new ApiError(409, `This adapter cannot be an autonomous worker. ${reason}`);
     const mcpAccess = mcp?.issue(session);
     const secretValues = mcpAccess ? [...config.secretValues, mcpAccess.token] : config.secretValues;
     let runtime: LiveSession | undefined;
     let published = !requireMcp;
     let exitDetail: string | undefined;
-    let boundary: Awaited<ReturnType<typeof confine>>;
+    let boundary: Awaited<ReturnType<typeof confine>> | undefined;
     let agentSessionId = session.agentSessionId;
     try {
-      if (role && dataDir) boundary = await confine(role, session.cwd, store.getProject(session.projectId)!.path, dataDir, id);
+      if (autonomous && !autonomousModes.length) throw ineligible("No qualifying mode is configured for this adapter.");
+      if (role && dataDir) boundary = await confine(role, session.cwd, store.getProject(session.projectId)!.path, dataDir, id, workerFixtureHome);
       if (published && get(id).status !== "starting") throw new ApiError(409, "Session was closed");
       if (role === "coordinator" && !boundary) throw new ApiError(409, "Coordinator filesystem confinement is unavailable");
+      if (role === "task-worker" && !boundary) throw new ApiError(409, "Task worker filesystem confinement is unavailable");
+      const args = autonomous && session.agentId === "antigravity"
+        ? [...config.args, "--sandbox=false", "--dangerously-skip-permissions"] : config.args;
+      const env = {
+        ...config.effectiveEnv, ...boundary?.env,
+        ...(autonomous && session.agentId === "gemini" && { GEMINI_SANDBOX: "false" }),
+      };
       const connection = spawnAcp({
-        ...config, cwd: session.cwd, secretValues, env: { ...config.effectiveEnv, ...boundary?.env },
-        ...(boundary && { command: boundary.command, args: [...boundary.args, config.command, ...config.args] }),
+        ...config, cwd: session.cwd, secretValues, env,
+        command: boundary?.command ?? config.command,
+        args: boundary ? [...boundary.args, config.command, ...args] : args,
       });
-      const owned: LiveSession = { connection, mcpAccess, approvals: new Map(), dispose: boundary?.dispose };
+      const owned: LiveSession = { connection, mcpAccess, approvals: new Map(), dispose: boundary?.dispose, workerAutonomy };
       runtime = owned;
       live.set(id, owned);
 
@@ -290,6 +328,7 @@ export function createSessionManager({
         }
       });
       connection.onPermission(async (_, request, locations, mcpTool) => {
+        onPermissionRequest?.(id);
         const turn = owned.turn;
         if (live.get(id) !== owned || !published || turn?.cancelled || (!turn && !request.subagentId)) return null;
         const current = get(id);
@@ -337,8 +376,16 @@ export function createSessionManager({
       let modeNote: string | undefined;
       let requiredMode: string | undefined;
       if (role) {
-        requiredMode = config.defaultMode ?? roleMode(session.agentId, role);
-        if (!requiredMode) throw new ApiError(409, "Choose an explicit profile mode for this managed agent");
+        if (autonomous) {
+          requiredMode = autonomousModes.find(mode => connection.mode?.available.some(option => option.id === mode));
+          if (!requiredMode) throw ineligible(`It did not advertise ${autonomousModes.join(" or ")}.`);
+        } else if (role === "task-worker") {
+          requiredMode = manualWorkerMode(session.agentId, config.defaultMode);
+          if (!requiredMode) throw new ApiError(409, "Choose an explicit manual profile mode for this Task worker");
+        } else {
+          requiredMode = config.defaultMode ?? roleMode(session.agentId, role);
+          if (!requiredMode) throw new ApiError(409, "Choose an explicit profile mode for this managed agent");
+        }
         const required = connection.redact(requiredMode);
         if (!connection.mode?.available.some(({ id }) => id === requiredMode)) {
           throw new ApiError(409, `Required mode ${JSON.stringify(required)} is unavailable. ${modeMismatch(required, connection.mode)}`);
@@ -346,10 +393,12 @@ export function createSessionManager({
         try {
           await connection.setMode(agentSessionId, requiredMode, true);
         } catch (error) {
-          throw new ApiError(409, `Could not apply required mode ${JSON.stringify(required)}. ${connection.startupFailure(error)}`);
+          const detail = `Could not apply required mode ${JSON.stringify(required)}. ${connection.startupFailure(error)}`;
+          throw autonomous ? ineligible(detail) : new ApiError(409, detail);
         }
         if (connection.mode?.currentId !== requiredMode) {
-          throw new ApiError(409, modeMismatch(required, connection.mode));
+          const detail = modeMismatch(required, connection.mode);
+          throw autonomous ? ineligible(detail) : new ApiError(409, detail);
         }
         modeNote = `Effective agent mode is ${JSON.stringify(required)}.`;
       } else if (!restored && config.defaultMode && live.get(id) === owned) {
@@ -500,7 +549,7 @@ export function createSessionManager({
         (existing && (session.status === "running" || session.status === "awaiting_approval"))) {
       throw new ApiError(409, "Session cannot be resumed in its current state");
     }
-    if (existing && session.status === "idle") return session;
+    if (existing && session.status === "idle" && existing.workerAutonomy === workerAutonomyFor(session)) return session;
 
     const config = launch(session.profileId);
     if (session.role === "coordinator") throw new ApiError(409, "Select the coordinator in the project conversation");
@@ -526,7 +575,8 @@ export function createSessionManager({
       throw new ApiError(409, "Session is not ready for a prompt");
     }
     if (!text.trim()) throw new ApiError(400, "Prompt text is required");
-    if (!live.has(id)) {
+    const existing = live.get(id);
+    if (!existing || existing.workerAutonomy !== workerAutonomyFor(session)) {
       // Reserve the first turn even after startup publishes idle.
       resumingForPrompt.add(id);
       try {
@@ -537,7 +587,8 @@ export function createSessionManager({
       }
     }
     const runtime = live.get(id);
-    if (!runtime || !session.agentSessionId || session.status !== "idle") {
+    if (!runtime || !session.agentSessionId || session.status !== "idle" ||
+        runtime.workerAutonomy !== workerAutonomyFor(session)) {
       throw new ApiError(409, "Session is not ready for a prompt");
     }
     const { promise, resolve } = Promise.withResolvers<TurnResult>();

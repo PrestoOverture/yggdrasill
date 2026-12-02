@@ -254,6 +254,18 @@ test("coordinator selection and confirmation are separate from writable settings
   expect(selectCoordinatorResponseSchema.parse(fresh)).toEqual(fresh);
 });
 
+test("project settings parse legacy and explicit worker autonomy values without defaulting PATCH fields", () => {
+  const legacy = projectSettingsSchema.parse(golden.settings);
+  expect(legacy.workerAutonomy).toBeUndefined();
+  for (const workerAutonomy of ["ask", "autonomous"]) {
+    expect(projectSettingsSchema.parse({ ...legacy, workerAutonomy }).workerAutonomy).toBe(workerAutonomy);
+    expect(updateProjectSettingsRequestSchema.parse({ workerAutonomy })).toEqual({ workerAutonomy });
+  }
+  expect(updateProjectSettingsRequestSchema.parse({ decisions: "Keep the current mode" }))
+    .toEqual({ decisions: "Keep the current mode" });
+  expect(updateProjectSettingsRequestSchema.safeParse({ workerAutonomy: "auto" }).success).toBeFalse();
+});
+
 test("conversation input keeps Board IDs and revision and rejects server-owned fields", () => {
   const message = { text: "Add record ID search.", anchors: [{ featureId: "lookup", sampleId: "exact-match", boardRev: 4 }] };
   expect(sendConversationMessageRequestSchema.parse(message)).toEqual(message);

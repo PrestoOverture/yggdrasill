@@ -5,6 +5,9 @@ import {
 } from "./work-items.js";
 
 export const DEFAULT_MAX_CONCURRENT_TASKS = 2;
+export const DEFAULT_WORKER_AUTONOMY = "ask";
+export const workerAutonomySchema = z.enum(["ask", "autonomous"]);
+export type WorkerAutonomy = z.infer<typeof workerAutonomySchema>;
 
 export const projectSettingsSchema = z.object({
   projectId: z.string().min(1),
@@ -12,6 +15,7 @@ export const projectSettingsSchema = z.object({
   instructions: z.string(),
   decisions: z.string(),
   maxConcurrentTasks: z.int().positive(),
+  workerAutonomy: workerAutonomySchema.optional(),
 });
 
 export const projectCoordinatorSchema = z.object({

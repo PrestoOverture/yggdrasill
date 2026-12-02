@@ -9,6 +9,7 @@
     "typecheck": "bun run --filter '@ygg/*' typecheck",
     "build": "bun run --filter '@ygg/*' build",
     "dev": "bun run --parallel --filter '@ygg/*' dev",
+    "probe:worker": "bun run apps/server/scripts/probe-worker.ts",
     "start": "bun run --filter @ygg/web build && bun run apps/server/src/index.ts"
   },
   "devDependencies": {
