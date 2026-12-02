@@ -11,12 +11,18 @@ import type {
   Run,
   UpdateProfileRequest,
   UpdateProjectSettingsRequest,
+  WorkerAutonomy,
 } from "@ygg/protocol";
 import { STRINGS } from "../i18n/strings.js";
 import {
   deriveCoordinatorProfileChoices,
   type CoordinatorAgentInfo,
 } from "../state/m8-coordinator.js";
+import {
+  applyProjectSettingsSaveResult,
+  executeProjectSettingsSave,
+  resolveWorkerAutonomy,
+} from "../state/m8-settings.js";
 import type { SessionViewModel } from "../state/viewModels.js";
 import { HistoryView } from "./HistoryView.js";
 import { ProfilesManager } from "./ProfilesManager.js";
@@ -81,6 +87,9 @@ export function ProjectSettingsDialog({
   const [maxConcurrentTasks, setMaxConcurrentTasks] = useState(
     String(settings?.maxConcurrentTasks ?? 2),
   );
+  const [workerAutonomy, setWorkerAutonomy] = useState<WorkerAutonomy>(() =>
+    resolveWorkerAutonomy(settings),
+  );
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -90,6 +99,7 @@ export function ProjectSettingsDialog({
     setInstructions(settings?.instructions ?? "");
     setDecisions(settings?.decisions ?? "");
     setMaxConcurrentTasks(String(settings?.maxConcurrentTasks ?? 2));
+    setWorkerAutonomy(resolveWorkerAutonomy(settings));
   }, [settings]);
 
   useEffect(() => {
@@ -152,27 +162,36 @@ export function ProjectSettingsDialog({
 
   async function handleSaveSettings(event: FormEvent) {
     event.preventDefault();
-    if (!project || saving) return;
-    const parsedMax = Number(maxConcurrentTasks);
-    if (!Number.isInteger(parsedMax) || parsedMax < 1) {
-      setError("Max concurrent Tasks must be a positive integer.");
-      return;
-    }
+    if (!project || !settings || saving) return;
     setSaving(true);
     setError(null);
     setNotice(null);
-    try {
-      await onUpdateSettings({
+    const result = await executeProjectSettingsSave({
+      current: settings,
+      draft: {
         instructions,
         decisions,
-        maxConcurrentTasks: parsedMax,
-      });
-      setNotice("Project settings saved.");
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to save settings");
-    } finally {
-      setSaving(false);
-    }
+        maxConcurrentTasks,
+        workerAutonomy,
+      },
+      onUpdateSettings,
+    });
+    const next = applyProjectSettingsSaveResult(
+      {
+        instructions,
+        decisions,
+        maxConcurrentTasks,
+        workerAutonomy,
+        saving: true,
+        error: null,
+        notice: null,
+      },
+      result,
+    );
+    setWorkerAutonomy(next.workerAutonomy);
+    setError(next.error);
+    setNotice(next.notice);
+    setSaving(next.saving);
   }
 
   function handleExportJson() {
@@ -355,27 +374,75 @@ export function ProjectSettingsDialog({
                 <p className="muted-note">{STRINGS.shell.noProjectTitle}</p>
               ) : (
                 <form className="m8-settings-form" onSubmit={event => void handleSaveSettings(event)}>
-                  <div className="field">
-                    <label htmlFor="m8-instructions">{STRINGS.settings.instructionsLabel}</label>
-                    <textarea
-                      id="m8-instructions"
-                      className="prompt-input m8-settings-textarea"
-                      rows={5}
-                      value={instructions}
-                      onChange={event => setInstructions(event.target.value)}
-                    />
-                  </div>
+                  <fieldset
+                    className="field m8-autonomy-fieldset"
+                    data-worker-autonomy={workerAutonomy}
+                  >
+                    <legend>{STRINGS.settings.workerAutonomyLabel}</legend>
+                    <p className="m8-settings-hint">{STRINGS.settings.workerAutonomyTimingNote}</p>
+                    <div className="m8-autonomy-options">
+                      <label
+                        className={`m8-autonomy-option ${
+                          workerAutonomy === "ask" ? "is-selected" : ""
+                        }`}
+                        data-autonomy-option="ask"
+                      >
+                        <input
+                          type="radio"
+                          name="workerAutonomy"
+                          value="ask"
+                          checked={workerAutonomy === "ask"}
+                          disabled={saving}
+                          onChange={() => setWorkerAutonomy("ask")}
+                        />
+                        <span className="m8-autonomy-option-body">
+                          <span className="m8-autonomy-option-title">
+                            {STRINGS.settings.workerAutonomyAskLabel}
+                          </span>
+                          <span className="m8-autonomy-option-desc">
+                            {STRINGS.settings.workerAutonomyAskBody}
+                          </span>
+                        </span>
+                      </label>
 
-                  <div className="field">
-                    <label htmlFor="m8-decisions">{STRINGS.settings.decisionsLabel}</label>
-                    <textarea
-                      id="m8-decisions"
-                      className="prompt-input m8-settings-textarea"
-                      rows={5}
-                      value={decisions}
-                      onChange={event => setDecisions(event.target.value)}
-                    />
-                  </div>
+                      <label
+                        className={`m8-autonomy-option ${
+                          workerAutonomy === "autonomous" ? "is-selected" : ""
+                        }`}
+                        data-autonomy-option="autonomous"
+                      >
+                        <input
+                          type="radio"
+                          name="workerAutonomy"
+                          value="autonomous"
+                          checked={workerAutonomy === "autonomous"}
+                          disabled={saving}
+                          onChange={() => setWorkerAutonomy("autonomous")}
+                        />
+                        <span className="m8-autonomy-option-body">
+                          <span className="m8-autonomy-option-title">
+                            {STRINGS.settings.workerAutonomyAutonomousLabel}
+                            <span className="meta-pill">
+                              {STRINGS.settings.workerAutonomyMacOsNote}
+                            </span>
+                          </span>
+                          <span className="m8-autonomy-option-desc">
+                            {STRINGS.settings.workerAutonomyAutonomousBody}
+                          </span>
+                          <span className="m8-autonomy-details">
+                            <span className="m8-autonomy-detail-line">
+                              <strong>{STRINGS.settings.workerAutonomyStillProtectedLabel}</strong>{" "}
+                              {STRINGS.settings.workerAutonomyStillProtectedBody}
+                            </span>
+                            <span className="m8-autonomy-detail-line m8-autonomy-not-protected">
+                              <strong>{STRINGS.settings.workerAutonomyNotProtectedLabel}</strong>{" "}
+                              {STRINGS.settings.workerAutonomyNotProtectedBody}
+                            </span>
+                          </span>
+                        </span>
+                      </label>
+                    </div>
+                  </fieldset>
 
                   <div className="field">
                     <label htmlFor="m8-max-concurrent">{STRINGS.settings.maxConcurrentLabel}</label>
@@ -387,6 +454,28 @@ export function ProjectSettingsDialog({
                       className="input"
                       value={maxConcurrentTasks}
                       onChange={event => setMaxConcurrentTasks(event.target.value)}
+                    />
+                  </div>
+
+                  <div className="field">
+                    <label htmlFor="m8-instructions">{STRINGS.settings.instructionsLabel}</label>
+                    <textarea
+                      id="m8-instructions"
+                      className="prompt-input m8-settings-textarea"
+                      rows={4}
+                      value={instructions}
+                      onChange={event => setInstructions(event.target.value)}
+                    />
+                  </div>
+
+                  <div className="field">
+                    <label htmlFor="m8-decisions">{STRINGS.settings.decisionsLabel}</label>
+                    <textarea
+                      id="m8-decisions"
+                      className="prompt-input m8-settings-textarea"
+                      rows={4}
+                      value={decisions}
+                      onChange={event => setDecisions(event.target.value)}
                     />
                   </div>
 

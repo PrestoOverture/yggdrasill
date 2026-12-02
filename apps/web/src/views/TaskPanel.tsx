@@ -7,7 +7,10 @@ import type {
 } from "@ygg/protocol";
 import { STRINGS } from "../i18n/strings.js";
 import { formatShortSha } from "../state/board.js";
-import { evaluateComposerSubmission } from "../state/m8-cards.js";
+import {
+  evaluateComposerSubmission,
+  getLatestReadyCardIdByWorkItem,
+} from "../state/m8-cards.js";
 import {
   createHostCheckConfirmation,
   executeLandAttempt,
@@ -277,6 +280,10 @@ export function TaskPanel({
 
   const taskCards = detail?.cards ?? [];
   const taskMessages = detail?.messages ?? [];
+  const latestReadyCardIdByWorkItem = useMemo(
+    () => getLatestReadyCardIdByWorkItem(taskCards),
+    [taskCards],
+  );
 
   const workerVm = useMemo(() => {
     const filteredEvents = filterWorkerSessionEventsForTaskThread(workerEvents, taskCards);
@@ -503,6 +510,7 @@ export function TaskPanel({
                     key={cardEntry.id}
                     entry={cardEntry}
                     workItemsById={workItemsById}
+                    latestReadyCardIdByWorkItem={latestReadyCardIdByWorkItem}
                     callbacks={cardCallbacks}
                   />
                 ))}
@@ -551,6 +559,7 @@ export function TaskPanel({
                 <CheckDetailsCard
                   check={workItem.checks}
                   boundary="confined"
+                  isLanded={workItem.state === "landed"}
                   showBoundaryLabel={Boolean(
                     workItem.hostCheckRunning ||
                       matchingHostCheck ||
@@ -585,7 +594,7 @@ export function TaskPanel({
                       check={matchingHostCheck}
                       boundary="host"
                       note={
-                        workItem.checks.outcome === "partial"
+                        workItem.state !== "landed" && workItem.checks.outcome === "partial"
                           ? matchingHostCheck.outcome === "passed"
                             ? STRINGS.checks.hostPassedWaivesPartial(
                                 formatShortSha(matchingHostCheck.candidateSha),

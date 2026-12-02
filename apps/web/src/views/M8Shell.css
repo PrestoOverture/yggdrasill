@@ -732,6 +732,12 @@
   background: var(--surface-2);
 }
 
+.m8-card.is-settled .btn-subtle:disabled {
+  background: transparent;
+  border-color: var(--border);
+  color: var(--text-muted);
+}
+
 .m8-card.is-highlighted {
   outline: 2px solid var(--warning);
   box-shadow: var(--shadow);
@@ -1481,9 +1487,104 @@
 }
 
 .m8-settings-textarea {
-  min-height: 92px;
+  min-height: 76px;
   font-family: var(--font-mono);
   font-size: 12px;
+}
+
+.m8-autonomy-fieldset {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.m8-autonomy-fieldset > legend {
+  padding: 0;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.m8-settings-hint {
+  margin: 0;
+  font-size: 11.5px;
+  color: var(--text-muted);
+}
+
+.m8-autonomy-options {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.m8-autonomy-option {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 9px 11px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  cursor: pointer;
+}
+
+.m8-autonomy-option > input[type="radio"] {
+  margin-top: 2px;
+  flex-shrink: 0;
+}
+
+.m8-autonomy-option.is-selected {
+  border-color: var(--accent);
+  background: var(--accent-bg);
+}
+
+.m8-autonomy-option-body {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.m8-autonomy-option-title {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.m8-autonomy-option-desc {
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.m8-autonomy-details {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 4px;
+  padding-top: 6px;
+  border-top: 1px solid var(--border);
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: var(--text-muted);
+}
+
+.m8-autonomy-detail-line {
+  display: block;
+}
+
+.m8-autonomy-detail-line strong {
+  color: var(--text);
+}
+
+.m8-autonomy-not-protected strong {
+  color: var(--warning);
 }
 
 .m8-profiles-topbar {

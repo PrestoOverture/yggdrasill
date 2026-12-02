@@ -2,9 +2,11 @@ import { describe, expect, it } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import {
   conversationEntrySchema,
+  projectSettingsSchema,
   workItemSchema,
   type ConversationCardEntry,
   type Profile,
+  type ProjectSettings,
   type ProviderChangeConfirmationRequired,
   type WorkItem,
   type WorkItemCandidateDiffFlags,
@@ -14,6 +16,7 @@ import {
 import { createM8StubRuntime } from "../api/m8-stub.js";
 import { STRINGS } from "../i18n/strings.js";
 import { createAnchorChipFromBoard } from "./m8-anchors.js";
+import { getLatestReadyCardIdByWorkItem } from "./m8-cards.js";
 import {
   getInitialLandConfirmation,
   getLandConfirmationFromResponse,
@@ -1637,5 +1640,191 @@ describe("M8 Web Shell SSR rendering against stubbed runtime", () => {
     expect(legacyHtml).not.toContain("m8-setup-pill");
     expect(legacyHtml).not.toContain("data-setup-outcome");
     expect(legacyHtml).not.toContain("m8-host-check-card");
+  });
+
+  it("renders Task worker autonomy (Ask / Autonomous, missing means Ask) with plain Still protected and Not protected copy", async () => {
+    const stub = createM8StubRuntime();
+    const [projectsRes, convRes, profilesRes, agentsRes] = await Promise.all([
+      stub.api.listProjects(),
+      stub.m8.getConversation("records"),
+      stub.api.listProfiles(),
+      stub.api.listAgents(),
+    ]);
+    const project = projectsRes.data.find(p => p.id === "records") ?? null;
+
+    const renderProjectSettings = (settings: ProjectSettings) =>
+      renderToStaticMarkup(
+        <ProjectSettingsDialog
+          initialTab="project"
+          project={project}
+          settings={settings}
+          conversation={convRes.conversation}
+          profiles={profilesRes.data}
+          agents={agentsRes.data}
+          catalogLoading={false}
+          profilesUnavailable={false}
+          agentsUnavailable={false}
+          catalogError={null}
+          legacySessions={[]}
+          legacyRuns={[]}
+          timelines={new Map()}
+          pendingProviderChange={null}
+          onRefreshCatalog={() => {}}
+          onSelectCoordinator={async () => {}}
+          onCancelProviderChange={() => {}}
+          onUpdateSettings={async () => {}}
+          onCreateProfile={async p => ({ ...p, id: "new-prof" })}
+          onUpdateProfile={async (id, p) => ({
+            id,
+            name: p.name ?? "Updated",
+            agentId: "claude",
+            env: [],
+          })}
+          onDeleteProfile={async () => {}}
+          onClose={() => {}}
+        />,
+      );
+
+    const findRadioInput = (html: string, value: "ask" | "autonomous") =>
+      html.match(new RegExp(`<input[^>]*value="${value}"[^>]*>`))?.[0] ?? "";
+
+    // Missing workerAutonomy defaults to Ask
+    const omittedSettings = projectSettingsSchema.parse({
+      projectId: "records",
+      coordinatorProfileId: "default:claude",
+      instructions: "Keep links stable.",
+      decisions: "",
+      maxConcurrentTasks: 2,
+    });
+    const omittedHtml = renderProjectSettings(omittedSettings);
+    expect(omittedHtml).toContain('data-worker-autonomy="ask"');
+    expect(findRadioInput(omittedHtml, "ask")).toContain('checked=""');
+    expect(findRadioInput(omittedHtml, "autonomous")).not.toContain('checked=""');
+    expect(omittedHtml).toContain(STRINGS.settings.workerAutonomyTimingNote.replaceAll("'", "&#x27;"));
+
+    // Autonomous option shows exact Still protected, Not protected, and macOS copy
+    expect(omittedHtml).toContain(STRINGS.settings.workerAutonomyStillProtectedLabel);
+    expect(omittedHtml).toContain(STRINGS.settings.workerAutonomyStillProtectedBody);
+    expect(omittedHtml).toContain(STRINGS.settings.workerAutonomyNotProtectedLabel);
+    expect(omittedHtml).toContain(STRINGS.settings.workerAutonomyNotProtectedBody);
+    expect(omittedHtml).toContain(STRINGS.settings.workerAutonomyMacOsNote);
+
+    // Explicit ask selects Ask
+    const askSettings = projectSettingsSchema.parse({
+      ...omittedSettings,
+      workerAutonomy: "ask",
+    });
+    const askHtml = renderProjectSettings(askSettings);
+    expect(askHtml).toContain('data-worker-autonomy="ask"');
+    expect(findRadioInput(askHtml, "ask")).toContain('checked=""');
+    expect(findRadioInput(askHtml, "autonomous")).not.toContain('checked=""');
+
+    // Explicit autonomous selects Autonomous
+    const autonomousSettings = projectSettingsSchema.parse({
+      ...omittedSettings,
+      workerAutonomy: "autonomous",
+    });
+    const autonomousHtml = renderProjectSettings(autonomousSettings);
+    expect(autonomousHtml).toContain('data-worker-autonomy="autonomous"');
+    expect(findRadioInput(autonomousHtml, "autonomous")).toContain('checked=""');
+    expect(findRadioInput(autonomousHtml, "ask")).not.toContain('checked=""');
+  });
+
+  it("renders settled task_ready Land buttons as plainly inactive (no primary styling) while active ones keep primary styling", async () => {
+    const stub = createM8StubRuntime();
+    const [conv, itemsRes] = await Promise.all([
+      stub.m8.getConversation("records"),
+      stub.m8.listWorkItems("records"),
+    ]);
+    const workItemsById = new Map(itemsRes.workItems.map(item => [item.id, item]));
+    const latestReadyByWorkItem = getLatestReadyCardIdByWorkItem(conv.entries);
+    const cardById = (id: string) =>
+      conv.entries.find((e): e is ConversationCardEntry => e.kind === "card" && e.id === id)!;
+
+    const renderReadyCard = (id: string) =>
+      renderToStaticMarkup(
+        <ConversationCardView
+          entry={cardById(id)}
+          workItemsById={workItemsById}
+          latestReadyCardIdByWorkItem={latestReadyByWorkItem}
+          callbacks={noopCallbacks}
+        />,
+      );
+
+    // 1. Settled because Task is already landed (#8)
+    const landedReadyHtml = renderReadyCard("ready-landed");
+    expect(landedReadyHtml).toContain('data-settled="true"');
+    expect(landedReadyHtml).toContain(STRINGS.cards.alreadyLandedReason);
+    const landedLandBtn = landedReadyHtml.match(/<button[^>]*>Land<\/button>/)?.[0] ?? "";
+    expect(landedLandBtn).toContain('disabled=""');
+    expect(landedLandBtn).toContain("btn-subtle");
+    expect(landedLandBtn).not.toContain("btn-primary");
+
+    // 2. Settled because a newer task_ready card exists for the same Task (#16)
+    const supersededReadyHtml = renderReadyCard("ready-host-passed-initial");
+    expect(supersededReadyHtml).toContain('data-settled="true"');
+    expect(supersededReadyHtml).toContain(STRINGS.cards.supersededCardReason);
+    const supersededLandBtn = supersededReadyHtml.match(/<button[^>]*>Land<\/button>/)?.[0] ?? "";
+    expect(supersededLandBtn).toContain('disabled=""');
+    expect(supersededLandBtn).toContain("btn-subtle");
+    expect(supersededLandBtn).not.toContain("btn-primary");
+
+    // 3. Active newer task_ready card (#16) and active ready card (#1) keep primary styling
+    const activeNewerHtml = renderReadyCard("ready-host-passed");
+    expect(activeNewerHtml).toContain('data-settled="false"');
+    const activeNewerLandBtn = activeNewerHtml.match(/<button[^>]*>Land<\/button>/)?.[0] ?? "";
+    expect(activeNewerLandBtn).toContain("btn-primary");
+    expect(activeNewerLandBtn).not.toContain('disabled=""');
+
+    const activeReadyHtml = renderReadyCard("ready");
+    expect(activeReadyHtml).toContain('data-settled="false"');
+    const activeLandBtn = activeReadyHtml.match(/<button[^>]*>Land<\/button>/)?.[0] ?? "";
+    expect(activeLandBtn).toContain("btn-primary");
+    expect(activeLandBtn).not.toContain('disabled=""');
+  });
+
+  it("omits 'Review the omissions before landing' on a landed Task's Checks tab while keeping it on a ready partial Task", async () => {
+    const stub = createM8StubRuntime();
+    const [list, landedDetail, readyPartialDetail] = await Promise.all([
+      stub.m8.listWorkItems("records"),
+      stub.m8.getWorkItemDetail("records", "task-8"),
+      stub.m8.getWorkItemDetail("records", "task-14"),
+    ]);
+
+    const renderChecksTab = (workItem: WorkItem) =>
+      renderToStaticMarkup(
+        <TaskPanel
+          workItem={workItem}
+          detail={null}
+          detailLoading={false}
+          detailError={null}
+          workerEvents={[]}
+          workItems={list.workItems}
+          activeTab="checks"
+          onChangeTab={() => {}}
+          onBoardMode={false}
+          onClose={() => {}}
+          onSendMessage={async () => {}}
+          onCancel={async () => {}}
+          onDiscard={async () => {}}
+          onRebaseRetest={async () => {}}
+          onLand={async () => ({ status: "accepted" })}
+          cardCallbacks={noopCallbacks}
+        />,
+      );
+
+    // Landed Task (#8) with confined partial checks does NOT show "Review the omissions before landing"
+    expect(landedDetail.workItem.state).toBe("landed");
+    const landedChecksHtml = renderChecksTab(landedDetail.workItem);
+    expect(landedChecksHtml).toContain('data-outcome="partial"');
+    expect(landedChecksHtml).toContain("2 tests were skipped during integration checks.");
+    expect(landedChecksHtml).not.toContain("Review the omissions before landing");
+    expect(landedChecksHtml).not.toContain("Land no longer requires partial-check confirmation");
+
+    // Ready partial Task (#14) STILL shows "Review the omissions before landing"
+    expect(readyPartialDetail.workItem.state).toBe("ready");
+    const readyPartialChecksHtml = renderChecksTab(readyPartialDetail.workItem);
+    expect(readyPartialChecksHtml).toContain('data-outcome="partial"');
+    expect(readyPartialChecksHtml).toContain("Review the omissions before landing");
   });
 });

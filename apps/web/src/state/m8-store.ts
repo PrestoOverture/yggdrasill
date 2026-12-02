@@ -302,6 +302,9 @@ export function applySettingsSnapshot(
   if (response.settings.projectId !== state.projectId) {
     return state;
   }
+  if (!state.syncing.settings && response.revision < state.settingsRev) {
+    return state;
+  }
 
   const settingsFrames: M8ServerUpdate[] = [];
   const remainingBuffered: M8ServerUpdate[] = [];

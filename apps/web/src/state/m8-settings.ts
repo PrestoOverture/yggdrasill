@@ -1,0 +1,145 @@
+import {
+  DEFAULT_MAX_CONCURRENT_TASKS,
+  DEFAULT_WORKER_AUTONOMY,
+  type ProjectSettings,
+  type UpdateProjectSettingsRequest,
+  type WorkerAutonomy,
+} from "@ygg/protocol";
+import { STRINGS } from "../i18n/strings.js";
+
+export type ProjectSettingsDraft = {
+  instructions: string;
+  decisions: string;
+  maxConcurrentTasks: string;
+  workerAutonomy: WorkerAutonomy;
+};
+
+export type ProjectSettingsFormState = ProjectSettingsDraft & {
+  saving: boolean;
+  error: string | null;
+  notice: string | null;
+};
+
+export type ProjectSettingsSaveResult =
+  | { ok: true; notice: string }
+  | { ok: false; error: string; previousWorkerAutonomy: WorkerAutonomy };
+
+/**
+ * Resolves a project's effective worker autonomy setting, treating an omitted value as "ask".
+ */
+export function resolveWorkerAutonomy(
+  settings: Pick<ProjectSettings, "workerAutonomy"> | null | undefined,
+): WorkerAutonomy {
+  return settings?.workerAutonomy ?? DEFAULT_WORKER_AUTONOMY;
+}
+
+/**
+ * Builds the initial Project settings form state from the server's settings record.
+ */
+export function createProjectSettingsFormState(
+  settings: ProjectSettings | null | undefined,
+): ProjectSettingsFormState {
+  return {
+    instructions: settings?.instructions ?? "",
+    decisions: settings?.decisions ?? "",
+    maxConcurrentTasks: String(settings?.maxConcurrentTasks ?? DEFAULT_MAX_CONCURRENT_TASKS),
+    workerAutonomy: resolveWorkerAutonomy(settings),
+    saving: false,
+    error: null,
+    notice: null,
+  };
+}
+
+/**
+ * Computes a minimal PATCH payload for Project settings.
+ * When only workerAutonomy changed, sends `{ workerAutonomy }`.
+ * When nothing changed, falls back to the full validated settings payload.
+ */
+export function buildProjectSettingsPatch(
+  current: ProjectSettings,
+  draft: ProjectSettingsDraft,
+): { ok: true; patch: UpdateProjectSettingsRequest } | { ok: false; error: string } {
+  const parsedMax = Number(draft.maxConcurrentTasks);
+  if (!Number.isInteger(parsedMax) || parsedMax < 1) {
+    return { ok: false, error: STRINGS.settings.invalidMaxConcurrent };
+  }
+
+  const patch: UpdateProjectSettingsRequest = {};
+  if (draft.instructions !== current.instructions) {
+    patch.instructions = draft.instructions;
+  }
+  if (draft.decisions !== current.decisions) {
+    patch.decisions = draft.decisions;
+  }
+  if (parsedMax !== current.maxConcurrentTasks) {
+    patch.maxConcurrentTasks = parsedMax;
+  }
+  if (draft.workerAutonomy !== resolveWorkerAutonomy(current)) {
+    patch.workerAutonomy = draft.workerAutonomy;
+  }
+
+  if (Object.keys(patch).length === 0) {
+    return {
+      ok: true,
+      patch: {
+        instructions: draft.instructions,
+        decisions: draft.decisions,
+        maxConcurrentTasks: parsedMax,
+        workerAutonomy: draft.workerAutonomy,
+      },
+    };
+  }
+
+  return { ok: true, patch };
+}
+
+/**
+ * Executes a Project settings PATCH and returns either a success notice or an error
+ * along with the previous workerAutonomy value to restore on conflict or failure.
+ */
+export async function executeProjectSettingsSave(params: {
+  current: ProjectSettings;
+  draft: ProjectSettingsDraft;
+  onUpdateSettings: (payload: UpdateProjectSettingsRequest) => Promise<void>;
+}): Promise<ProjectSettingsSaveResult> {
+  const previousWorkerAutonomy = resolveWorkerAutonomy(params.current);
+  const built = buildProjectSettingsPatch(params.current, params.draft);
+  if (!built.ok) {
+    return { ok: false, error: built.error, previousWorkerAutonomy };
+  }
+  try {
+    await params.onUpdateSettings(built.patch);
+    return { ok: true, notice: STRINGS.settings.savedNotice };
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : STRINGS.settings.saveFailedFallback,
+      previousWorkerAutonomy,
+    };
+  }
+}
+
+/**
+ * Applies a Project settings save outcome to form state.
+ * On conflict or error, displays the reason and keeps the previous workerAutonomy value.
+ */
+export function applyProjectSettingsSaveResult(
+  state: ProjectSettingsFormState,
+  result: ProjectSettingsSaveResult,
+): ProjectSettingsFormState {
+  if (result.ok) {
+    return {
+      ...state,
+      saving: false,
+      error: null,
+      notice: result.notice,
+    };
+  }
+  return {
+    ...state,
+    saving: false,
+    error: result.error,
+    notice: null,
+    workerAutonomy: result.previousWorkerAutonomy,
+  };
+}

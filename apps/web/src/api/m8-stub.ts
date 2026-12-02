@@ -4,6 +4,7 @@ import {
   conversationEntrySchema,
   projectConversationSchema,
   projectSettingsSchema,
+  updateProjectSettingsRequestSchema,
   workItemMessageSchema,
   workItemSchema,
   type AgentEvent,
@@ -322,6 +323,7 @@ export function createM8StubRuntime(): M8StubRuntime {
         instructions: "Keep record links stable.\nAdd targeted tests for any lookup change.",
         decisions: "Keep lookup on the existing page.\nAvoid changing public URL slugs.",
         maxConcurrentTasks: 2,
+        workerAutonomy: "ask",
       }),
     ],
     [
@@ -565,13 +567,45 @@ export function createM8StubRuntime(): M8StubRuntime {
       candidateSha: SHA_E,
       diffStat: " src/records.ts | 5 +++++\n 1 file changed, 5 insertions(+)",
       checks: {
-        outcome: "passed",
+        outcome: "partial",
         candidateSha: SHA_E,
         command: "bun test",
         cwd: ".",
         timeoutSec: 900,
         exitCode: 0,
         finishedAt: "2026-12-03T09:00:00.000Z",
+        counts: {
+          passed: 31,
+          failed: 0,
+          skipped: 2,
+        },
+        setup: {
+          outcome: "passed",
+          command: "bun install --frozen-lockfile --ignore-scripts",
+          durationMs: 910,
+          exitCode: 0,
+        },
+      },
+      hostCheck: {
+        boundary: "host",
+        outcome: "passed",
+        candidateSha: SHA_E,
+        command: "bun test",
+        cwd: ".",
+        timeoutSec: 900,
+        exitCode: 0,
+        finishedAt: "2026-12-03T09:04:00.000Z",
+        counts: {
+          passed: 33,
+          failed: 0,
+          skipped: 0,
+        },
+        setup: {
+          outcome: "passed",
+          command: "bun install --frozen-lockfile --ignore-scripts",
+          durationMs: 1020,
+          exitCode: 0,
+        },
       },
       landedAt: "2026-12-03T09:05:00.000Z",
     },
@@ -1185,9 +1219,69 @@ export function createM8StubRuntime(): M8StubRuntime {
       },
     },
     {
-      id: "landed",
+      id: "ready-landed",
       projectId: "records",
       seq: 15,
+      createdAt: "2026-12-03T09:04:00.000Z",
+      kind: "card",
+      card: {
+        kind: "task_ready",
+        workItemId: "task-8",
+        taskNumber: 8,
+        candidate: {
+          baseSha: SHA_A,
+          tipSha: SHA_B,
+          targetSha: SHA_C,
+          candidateSha: SHA_E,
+          diffStat: " src/records.ts | 5 +++++\n 1 file changed, 5 insertions(+)",
+          checks: {
+            outcome: "partial",
+            candidateSha: SHA_E,
+            command: "bun test",
+            cwd: ".",
+            timeoutSec: 900,
+            exitCode: 0,
+            finishedAt: "2026-12-03T09:00:00.000Z",
+            counts: {
+              passed: 31,
+              failed: 0,
+              skipped: 2,
+            },
+            setup: {
+              outcome: "passed",
+              command: "bun install --frozen-lockfile --ignore-scripts",
+              durationMs: 910,
+              exitCode: 0,
+            },
+          },
+          hostCheck: {
+            boundary: "host",
+            outcome: "passed",
+            candidateSha: SHA_E,
+            command: "bun test",
+            cwd: ".",
+            timeoutSec: 900,
+            exitCode: 0,
+            finishedAt: "2026-12-03T09:04:00.000Z",
+            counts: {
+              passed: 33,
+              failed: 0,
+              skipped: 0,
+            },
+            setup: {
+              outcome: "passed",
+              command: "bun install --frozen-lockfile --ignore-scripts",
+              durationMs: 1020,
+              exitCode: 0,
+            },
+          },
+        },
+      },
+    },
+    {
+      id: "landed",
+      projectId: "records",
+      seq: 16,
       createdAt: "2026-12-03T09:05:00.000Z",
       kind: "card",
       card: {
@@ -1201,7 +1295,7 @@ export function createM8StubRuntime(): M8StubRuntime {
     {
       id: "base-behind",
       projectId: "records",
-      seq: 16,
+      seq: 17,
       createdAt: "2026-12-03T09:05:00.000Z",
       kind: "card",
       card: {
@@ -1216,7 +1310,7 @@ export function createM8StubRuntime(): M8StubRuntime {
     {
       id: "ready-partial",
       projectId: "records",
-      seq: 17,
+      seq: 18,
       createdAt: "2026-12-03T09:05:00.000Z",
       kind: "card",
       card: {
@@ -1261,7 +1355,7 @@ export function createM8StubRuntime(): M8StubRuntime {
     {
       id: "ready-host-running",
       projectId: "records",
-      seq: 18,
+      seq: 19,
       createdAt: "2026-12-03T09:06:00.000Z",
       kind: "card",
       card: {
@@ -1304,9 +1398,54 @@ export function createM8StubRuntime(): M8StubRuntime {
       },
     },
     {
+      id: "ready-host-passed-initial",
+      projectId: "records",
+      seq: 20,
+      createdAt: "2026-12-03T09:06:30.000Z",
+      kind: "card",
+      card: {
+        kind: "task_ready",
+        workItemId: "task-16",
+        taskNumber: 16,
+        candidate: {
+          baseSha: SHA_A,
+          tipSha: SHA_B,
+          targetSha: SHA_C,
+          candidateSha: SHA_6,
+          diffStat:
+            " src/edit.ts | 12 ++++++++++++\n test/edit.test.ts | 9 +++++++++\n 2 files changed, 21 insertions(+)",
+          diffFlags: {
+            testsChanged: true,
+            testEntryPointsChanged: false,
+            dependencyFilesChanged: false,
+          },
+          checks: {
+            outcome: "partial",
+            candidateSha: SHA_6,
+            command: "bun test",
+            cwd: ".",
+            timeoutSec: 900,
+            exitCode: 0,
+            finishedAt: "2026-12-03T09:06:30.000Z",
+            counts: {
+              passed: 34,
+              failed: 0,
+              skipped: 2,
+            },
+            setup: {
+              outcome: "passed",
+              command: "bun install --frozen-lockfile --ignore-scripts",
+              durationMs: 920,
+              exitCode: 0,
+            },
+          },
+        },
+      },
+    },
+    {
       id: "ready-host-passed",
       projectId: "records",
-      seq: 19,
+      seq: 21,
       createdAt: "2026-12-03T09:07:00.000Z",
       kind: "card",
       card: {
@@ -1372,7 +1511,7 @@ export function createM8StubRuntime(): M8StubRuntime {
     {
       id: "ready-host-failed",
       projectId: "records",
-      seq: 20,
+      seq: 22,
       createdAt: "2026-12-03T09:08:00.000Z",
       kind: "card",
       card: {
@@ -1434,7 +1573,7 @@ export function createM8StubRuntime(): M8StubRuntime {
     {
       id: "land-refused",
       projectId: "records",
-      seq: 21,
+      seq: 23,
       createdAt: "2026-12-03T09:08:30.000Z",
       kind: "card",
       card: {
@@ -2088,6 +2227,7 @@ export function createM8StubRuntime(): M8StubRuntime {
 
     async updateProjectSettings(projectId, payload) {
       findProject(projectId);
+      const parsedPatch = updateProjectSettingsRequestSchema.parse(payload);
       const current = settingsByProject.get(projectId) ?? {
         projectId,
         coordinatorProfileId: null,
@@ -2098,7 +2238,7 @@ export function createM8StubRuntime(): M8StubRuntime {
       const rev = nextRev(projectId);
       const updated: ProjectSettings = projectSettingsSchema.parse({
         ...current,
-        ...payload,
+        ...parsedPatch,
       });
       settingsByProject.set(projectId, updated);
       emit({ type: "m8_project_settings", revision: rev, settings: updated });

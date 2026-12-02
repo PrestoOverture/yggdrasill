@@ -38,12 +38,20 @@ import {
   evaluateComposerSubmission,
   executeComposerSubmit,
   extractExplicitTaskNumber,
+  getLatestReadyCardIdByWorkItem,
   getPendingApprovalCardIds,
   isAffirmativeApprovalText,
   isLandRefusedCard,
   keepEditingClosedTaskOffer,
   type ComposerDraftState,
 } from "./m8-cards.js";
+import {
+  applyProjectSettingsSaveResult,
+  buildProjectSettingsPatch,
+  createProjectSettingsFormState,
+  executeProjectSettingsSave,
+  resolveWorkerAutonomy,
+} from "./m8-settings.js";
 import {
   canRunHostCheckForWorkItem,
   createHostCheckConfirmation,
@@ -2514,5 +2522,298 @@ describe("M8 host checks, Land refusals, setup evidence, and effective mode (13.
       id: "default",
       label: "default",
     });
+  });
+
+  it("handles workerAutonomy defaults, PATCH {workerAutonomy}, revision ordering, and rollback on conflict or error", async () => {
+    const legacySettings: ProjectSettings = projectSettingsSchema.parse({
+      projectId: "proj-1",
+      coordinatorProfileId: "default:claude",
+      instructions: "Keep it simple.",
+      decisions: "Use bun test.",
+      maxConcurrentTasks: 2,
+    });
+
+    // Missing workerAutonomy defaults to "ask"
+    expect(legacySettings.workerAutonomy).toBeUndefined();
+    expect(resolveWorkerAutonomy(legacySettings)).toBe("ask");
+    expect(resolveWorkerAutonomy(null)).toBe("ask");
+    expect(resolveWorkerAutonomy({ workerAutonomy: "autonomous" })).toBe("autonomous");
+
+    const initialForm = createProjectSettingsFormState(legacySettings);
+    expect(initialForm.workerAutonomy).toBe("ask");
+
+    // Switching only workerAutonomy produces PATCH { workerAutonomy }
+    const patchRes = buildProjectSettingsPatch(legacySettings, {
+      instructions: legacySettings.instructions,
+      decisions: legacySettings.decisions,
+      maxConcurrentTasks: String(legacySettings.maxConcurrentTasks),
+      workerAutonomy: "autonomous",
+    });
+    expect(patchRes).toEqual({ ok: true, patch: { workerAutonomy: "autonomous" } });
+
+    // HTTP client sends PATCH /api/projects/:projectId/settings with { workerAutonomy }
+    const originalFetch = globalThis.fetch;
+    const calls: { url: string; method?: string; body?: string }[] = [];
+    globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+      calls.push({
+        url,
+        method: init?.method,
+        body: typeof init?.body === "string" ? init.body : undefined,
+      });
+      return new Response(
+        JSON.stringify({
+          revision: 5,
+          settings: { ...legacySettings, workerAutonomy: "autonomous" },
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      );
+    }) as typeof fetch;
+
+    try {
+      const client = createHttpM8Client("secret-token");
+      let store = createInitialM8ProjectState("proj-1");
+      store = applySettingsSnapshot(store, { revision: 4, settings: legacySettings });
+      expect(resolveWorkerAutonomy(store.settings)).toBe("ask");
+
+      const saveResult = await executeProjectSettingsSave({
+        current: legacySettings,
+        draft: {
+          instructions: legacySettings.instructions,
+          decisions: legacySettings.decisions,
+          maxConcurrentTasks: String(legacySettings.maxConcurrentTasks),
+          workerAutonomy: "autonomous",
+        },
+        onUpdateSettings: async payload => {
+          const res = await client.updateProjectSettings("proj-1", payload);
+          store = applySettingsSnapshot(store, res);
+        },
+      });
+      expect(saveResult.ok).toBe(true);
+      expect(calls).toEqual([
+        {
+          url: "/api/projects/proj-1/settings",
+          method: "PATCH",
+          body: JSON.stringify({ workerAutonomy: "autonomous" }),
+        },
+      ]);
+      expect(store.settingsRev).toBe(5);
+      expect(store.settings?.workerAutonomy).toBe("autonomous");
+
+      // Monotonic revision handling: stale PATCH response cannot overwrite a newer WS revision
+      store = applyM8Frame(store, {
+        type: "m8_project_settings",
+        revision: 7,
+        settings: { ...legacySettings, workerAutonomy: "ask" },
+      });
+      expect(store.settingsRev).toBe(7);
+      expect(store.settings?.workerAutonomy).toBe("ask");
+
+      store = applySettingsSnapshot(store, {
+        revision: 6,
+        settings: { ...legacySettings, workerAutonomy: "autonomous" },
+      });
+      expect(store.settingsRev).toBe(7);
+      expect(store.settings?.workerAutonomy).toBe("ask");
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+
+    // Conflict (409) or server error shows reason and keeps previous value in both store and form
+    const conflictError = new ApiClientError(
+      409,
+      "The limit cannot be lower than the number of occupied Task slots",
+    );
+    let storeBeforeConflict = applySettingsSnapshot(createInitialM8ProjectState("proj-1"), {
+      revision: 8,
+      settings: { ...legacySettings, workerAutonomy: "ask" },
+    });
+    const failedSave = await executeProjectSettingsSave({
+      current: storeBeforeConflict.settings!,
+      draft: {
+        instructions: legacySettings.instructions,
+        decisions: legacySettings.decisions,
+        maxConcurrentTasks: "2",
+        workerAutonomy: "autonomous",
+      },
+      onUpdateSettings: async () => {
+        throw conflictError;
+      },
+    });
+    expect(failedSave).toEqual({
+      ok: false,
+      error: "The limit cannot be lower than the number of occupied Task slots",
+      previousWorkerAutonomy: "ask",
+    });
+
+    const formAfterConflict = applyProjectSettingsSaveResult(
+      { ...createProjectSettingsFormState(storeBeforeConflict.settings), workerAutonomy: "autonomous", saving: true },
+      failedSave,
+    );
+    expect(formAfterConflict.saving).toBe(false);
+    expect(formAfterConflict.error).toBe(
+      "The limit cannot be lower than the number of occupied Task slots",
+    );
+    expect(formAfterConflict.workerAutonomy).toBe("ask");
+    expect(storeBeforeConflict.settings?.workerAutonomy).toBe("ask");
+
+    // Demo stub (?demo=m8) supports toggling workerAutonomy and broadcasts m8_project_settings
+    const stub = createM8StubRuntime();
+    const receivedFrames: string[] = [];
+    const disconnect = stub.connect(
+      msg => {
+        if (msg.type === "m8_project_settings") {
+          receivedFrames.push(`${msg.revision}:${msg.settings.workerAutonomy}`);
+        }
+      },
+      () => {},
+    );
+    try {
+      const initialDemoSettings = await stub.m8.getProjectSettings("records");
+      expect(resolveWorkerAutonomy(initialDemoSettings.settings)).toBe("ask");
+      const emptyDemoSettings = await stub.m8.getProjectSettings("empty-repo");
+      expect(emptyDemoSettings.settings.workerAutonomy).toBeUndefined();
+      expect(resolveWorkerAutonomy(emptyDemoSettings.settings)).toBe("ask");
+
+      const updatedDemo = await stub.m8.updateProjectSettings("records", {
+        workerAutonomy: "autonomous",
+      });
+      expect(updatedDemo.revision).toBeGreaterThan(initialDemoSettings.revision);
+      expect(updatedDemo.settings.workerAutonomy).toBe("autonomous");
+      expect(receivedFrames).toContain(`${updatedDemo.revision}:autonomous`);
+
+      const revertedDemo = await stub.m8.updateProjectSettings("records", {
+        workerAutonomy: "ask",
+      });
+      expect(revertedDemo.settings.workerAutonomy).toBe("ask");
+    } finally {
+      disconnect();
+    }
+  });
+
+  it("marks earlier task_ready cards settled when a newer task_ready card exists for the same Task", () => {
+    const sha = makeSha("6");
+    const readyTask = makeWorkItem({
+      id: "task-16",
+      number: 16,
+      state: "ready",
+      candidateSha: sha,
+      checks: {
+        outcome: "partial",
+        candidateSha: sha,
+        command: "bun test",
+        cwd: ".",
+        timeoutSec: 900,
+        exitCode: 0,
+        finishedAt: BASE_TIME,
+        counts: { passed: 34, failed: 0, skipped: 2 },
+      },
+      hostCheck: {
+        boundary: "host",
+        outcome: "passed",
+        candidateSha: sha,
+        command: "bun test",
+        cwd: ".",
+        timeoutSec: 900,
+        exitCode: 0,
+        finishedAt: BASE_TIME,
+        counts: { passed: 36, failed: 0, skipped: 0 },
+      },
+    });
+    const earlierCard = conversationEntrySchema.parse({
+      id: "ready-earlier",
+      projectId: "proj-1",
+      seq: 10,
+      createdAt: BASE_TIME,
+      kind: "card",
+      card: {
+        kind: "task_ready",
+        workItemId: readyTask.id,
+        taskNumber: 16,
+        candidate: {
+          baseSha: makeSha("1"),
+          tipSha: sha,
+          targetSha: makeSha("2"),
+          candidateSha: sha,
+          diffStat: " src/edit.ts | 2 +-",
+          checks: {
+            outcome: "partial",
+            candidateSha: sha,
+            command: "bun test",
+            cwd: ".",
+            timeoutSec: 900,
+            exitCode: 0,
+            finishedAt: BASE_TIME,
+            counts: { passed: 34, failed: 0, skipped: 2 },
+          },
+        },
+      },
+    }) as ConversationCardEntry;
+    const newerCard = conversationEntrySchema.parse({
+      id: "ready-newer",
+      projectId: "proj-1",
+      seq: 11,
+      createdAt: BASE_TIME,
+      kind: "card",
+      card: {
+        kind: "task_ready",
+        workItemId: readyTask.id,
+        taskNumber: 16,
+        candidate: {
+          baseSha: makeSha("1"),
+          tipSha: sha,
+          targetSha: makeSha("2"),
+          candidateSha: sha,
+          diffStat: " src/edit.ts | 2 +-",
+          checks: {
+            outcome: "partial",
+            candidateSha: sha,
+            command: "bun test",
+            cwd: ".",
+            timeoutSec: 900,
+            exitCode: 0,
+            finishedAt: BASE_TIME,
+            counts: { passed: 34, failed: 0, skipped: 2 },
+          },
+          hostCheck: {
+            boundary: "host",
+            outcome: "passed",
+            candidateSha: sha,
+            command: "bun test",
+            cwd: ".",
+            timeoutSec: 900,
+            exitCode: 0,
+            finishedAt: BASE_TIME,
+            counts: { passed: 36, failed: 0, skipped: 0 },
+          },
+        },
+      },
+    }) as ConversationCardEntry;
+
+    const latestByWorkItem = getLatestReadyCardIdByWorkItem([earlierCard, newerCard]);
+    expect(latestByWorkItem.get(readyTask.id)).toBe("ready-newer");
+
+    const byId = new Map([[readyTask.id, readyTask]]);
+    const earlierActions = deriveCardActions(earlierCard, byId, {
+      latestReadyCardIdByWorkItem: latestByWorkItem,
+    });
+    expect(earlierActions.kind).toBe("task_ready");
+    if (earlierActions.kind === "task_ready") {
+      expect(earlierActions.isSettled).toBe(true);
+      expect(earlierActions.canLand).toBe(false);
+      expect(earlierActions.canRunHostCheck).toBe(false);
+      expect(earlierActions.disabledReason).toBe("Superseded by a newer update");
+    }
+
+    const newerActions = deriveCardActions(newerCard, byId, {
+      latestReadyCardIdByWorkItem: latestByWorkItem,
+    });
+    expect(newerActions.kind).toBe("task_ready");
+    if (newerActions.kind === "task_ready") {
+      expect(newerActions.isSettled).toBe(false);
+      expect(newerActions.canLand).toBe(true);
+      expect(newerActions.hostCheckPassedForCandidate).toBe(true);
+      expect(newerActions.disabledReason).toBeNull();
+    }
   });
 });

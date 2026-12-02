@@ -44,15 +44,21 @@ export type CardActionCallbacks = {
 export function ConversationCardView({
   entry,
   workItemsById,
+  latestReadyCardIdByWorkItem,
   highlighted = false,
   callbacks,
 }: {
   entry: ConversationCardEntry;
   workItemsById: ReadonlyMap<string, WorkItem>;
+  latestReadyCardIdByWorkItem?: ReadonlyMap<string, string>;
   highlighted?: boolean;
   callbacks: CardActionCallbacks;
 }) {
-  const actions = deriveCardActions(entry, workItemsById);
+  const actions = deriveCardActions(
+    entry,
+    workItemsById,
+    latestReadyCardIdByWorkItem ? { latestReadyCardIdByWorkItem } : undefined,
+  );
   const { card } = entry;
 
   const [busy, setBusy] = useState(false);
@@ -277,7 +283,7 @@ export function ConversationCardView({
           <div className="m8-card-actions">
             <button
               type="button"
-              className="btn btn-sm btn-primary"
+              className={`btn btn-sm ${actions.canLand ? "btn-primary" : "btn-subtle"}`}
               disabled={!actions.canLand || busy}
               title={actions.disabledReason ?? undefined}
               onClick={() => {

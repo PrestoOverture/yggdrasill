@@ -17,6 +17,7 @@ import {
 import {
   applyComposerSubmitResult,
   executeComposerSubmit,
+  getLatestReadyCardIdByWorkItem,
   keepEditingClosedTaskOffer,
   type ClosedTaskFallbackOffer,
   type ComposerDraftState,
@@ -146,6 +147,10 @@ export function ConversationView({
     () => new Map(workItems.map(item => [item.id, item])),
     [workItems],
   );
+  const latestReadyCardIdByWorkItem = useMemo(
+    () => getLatestReadyCardIdByWorkItem(entries),
+    [entries],
+  );
 
   useEffect(() => {
     const el = streamRef.current;
@@ -269,6 +274,7 @@ export function ConversationView({
                     key={entry.id}
                     entry={entry}
                     workItemsById={workItemsById}
+                    latestReadyCardIdByWorkItem={latestReadyCardIdByWorkItem}
                     highlighted={highlightedCardId === entry.id}
                     callbacks={cardCallbacks}
                   />
