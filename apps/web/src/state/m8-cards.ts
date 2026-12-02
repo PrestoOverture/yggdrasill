@@ -55,7 +55,7 @@ export type CardActionState =
       canAnswer: boolean;
     }
   | {
-      kind: "task_landed";
+      kind: "task_worker_finished" | "task_landed";
       isSettled: true;
       canInspect: boolean;
     };
@@ -192,6 +192,13 @@ export function deriveCardActions(
         canAnswer: !isSettled,
       };
     }
+
+    case "task_worker_finished":
+      return {
+        kind: "task_worker_finished",
+        isSettled: true,
+        canInspect: workItemsById.has(card.workItemId),
+      };
 
     case "task_landed":
       return {

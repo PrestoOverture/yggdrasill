@@ -462,6 +462,25 @@ export function ConversationCardView({
         </div>
       )}
 
+      {card.kind === "task_worker_finished" && actions.kind === "task_worker_finished" && (
+        <div className="m8-card-body">
+          <div className="m8-card-meta-row">
+            <code className="board-sha" title={card.tipSha}>{formatShortSha(card.tipSha)}</code>
+          </div>
+          <pre className="m8-diffstat-box">{card.diffStat}</pre>
+          <div className="m8-card-actions">
+            <button
+              type="button"
+              className="btn btn-sm btn-subtle"
+              disabled={!actions.canInspect}
+              onClick={() => callbacks.onOpenTask(card.workItemId, "diff")}
+            >
+              {STRINGS.cards.inspectTask}
+            </button>
+          </div>
+        </div>
+      )}
+
       {card.kind === "task_landed" && actions.kind === "task_landed" && (
         <div className="m8-card-body">
           <div className="m8-card-meta-row">

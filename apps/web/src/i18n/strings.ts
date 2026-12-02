@@ -103,6 +103,7 @@ export const STRINGS = {
       approval: "Approval required",
       question: "Question",
       task_landed: "Landed",
+      task_worker_finished: "Worker finished · integration pending",
     },
     inspectTask: "Open Task",
     overlapWarning: "Overlapping Board feature paths",
