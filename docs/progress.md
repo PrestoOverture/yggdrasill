@@ -379,3 +379,11 @@ Started from Real Test finding 5 and Codex's read-only research (`docs/approvals
 Environment note: this shell now carries `CLAUDE_CODE_MESSAGING_TOKEN`; the server treats `*_TOKEN` variables as secrets and holds back stream chunks that could start one, so four fake-ACP streaming tests fail when it is set. Checks were run with it unset (`env -u`). Tests should not depend on ambient credentials (follow-up).
 
 **Real Test (step 1)** on the clone updated to current main, full check command (`bun install … && bun test` with JUnit): Task #5 → `task_ready` with **Partial checks · 320 passed · 0 failed · 25 skipped**; Land opened "Confirm Land with partial checks — 25 tests were skipped for candidate c463700"; after confirming, `main` fast-forwarded to `c463700`, checkout clean. Restarting the server with a different environment correctly required re-confirming the coordinator provider.
+
+## 2026-12-02 — 12.4–12.6 (while the user is away)
+
+| Task | Worker | Result |
+|---|---|---|
+| 12.4 Server: confined setup phase + offline test phase | Codex | **Stopped: Codex usage limit until 23:13.** Finding before stopping: Seatbelt's `localhost` network rule also allows this Mac's own LAN addresses and rejects explicit IPs such as `127.0.0.1`, so the test phase can block off-host traffic but not other addresses of the same host; document that exception. Restart scheduled for 23:20 |
+| 12.5 Server: pinned adapters, per-role modes | Codex | **Stopped: same usage limit.** Finding: Claude and Codex adapters identify MCP calls differently in permission requests, so auto-allowing Yggdrasill's own MCP tools needs per-adapter matching against the session's tool scope. Restart scheduled for 23:20 |
+| 12.6 Web: `#n` to a closed Task; Task panel base | Gemini (T3 worktree, `7c9b608`) | (b) The panel header shows "Candidate base @sha" (candidate `targetSha`) or "Dispatch base @sha". Claude re-ran all checks (347). Merged. (a) correctly not done: the server routes any `#n` anywhere in the text and the send request has no way to ask for coordinator delivery, so "Send to coordinator instead" needs an additive protocol field and server change first (Codex), then the web part. Also `ANTIGRAVITY_CSRF_TOKEN` in Gemini's shell triggers the same `*_TOKEN` redaction test failure |
