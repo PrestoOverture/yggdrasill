@@ -293,3 +293,28 @@ Work that needs no roundtable: 10.1 `get_board` summary (below). Candidates: bin
 | Task | Worker | Result |
 |---|---|---|
 | 10.1 `get_board` summary (`detail`, `featureIds`; additive) | Codex (T3 worktree, `a17c749`) | Claude re-ran install/test/typecheck/build (276 tests); the tool schema lists all three as optional; eight mutations all fail tests. On this repo: full 109.8 KB → summary 24.6 KB with the existing (partly stale) run history; Codex measured 14.4 KB after a fresh run and 28.1 KB with none, because each untested sample is listed. No live agent run yet. Merged |
+
+## 2026-12-03 — M8 roundtable (app shell, one conversation per project)
+
+Gemini back; the user asked to start. Mode: roundtable (starts a milestone, non-additive web change). Brief `m8-brief.md` (Claude Code Projects, Codex app, Antigravity 2 read from their docs). Round 1 blind (Claude wrote first), round 2 one reply each; all in `docs/m8-roundtable/`.
+
+Consensus:
+- The server owns the ledger (conversation, Tasks, evidence, approvals, delivery); the coordinator is a replaceable planner/router with MCP tools, never the only place state lives. Durable instructions and decisions in SQLite, editable and exportable. A fresh or switched coordinator gets a bounded briefing (instructions, Board summary, open Tasks, recent turns); switching providers asks first.
+- The coordinator is read-only in the repository, enforced by a filesystem boundary, not by ACP permission filtering (`ro` only filters permission callbacks today). Any code change, install or build is a Task, even one line.
+- **Task / 任务** (`WorkItem`): one worker session in its own worktree; states `queued, working, waiting(approval | input | dependency), ready, landing, landed, failed, interrupted, cancelled` (+ discarded), each wait with reason, owner and next check. Lead–workers is subsumed; roundtable stays as an explicit request; presets, the session grid, columns, New session and Runs leave the daily shell; old sessions and runs in History.
+- The server posts fact cards (diff stat, checks, approvals, stalls, Land) into the conversation itself. Approvals and questions go straight to the person without waking the coordinator; it is woken, coalesced and never during a user turn, for completions, failures and blockers it can act on. Worker text in wakes is delimited as untrusted.
+- Approvals: same card in the conversation and the Task view; permissions only by clicking an option; a typed answer may answer a question card; a typed "yes" with a permission pending points to the card.
+- Routing: explicit `#task` wins; every routed message shows "→ #n" with Reassign; direct messages to a Task from its panel.
+- Merge: integration worktree runs the checks on worker tip + target; the person clicks **Land**; the server fast-forwards an unchanged clean target to the tested candidate, otherwise rebuilds and retests; other ready Tasks show "base behind (N)" with Rebase & retest. The check command is pinned and recorded with the candidate; no checks → "Checks unavailable" and a deliberate decision. Integration runs must not share the Board's run lock and state.
+- Concurrency 2 per Git common directory; the coordinator asks before a third Task from one request. Dependents wait until prerequisites land and start from the new base. Overlap on Board feature paths warns.
+- Workers never write `board.json`; one serialized writer (the coordinator's tools).
+- Watchdog without tokens (Gemini: running without activity 3 min → stalled card; waiting 5 min → stronger signal; ready unlanded 30 min or behind).
+- Shell: left sidebar ≈220 px (projects, Tasks grouped needs you / working / ready, Files collapsed read-only, settings); icon rail on narrow windows and on the Board below 1440 px. Middle: Chat ⇄ Board. One right panel ≈340 px: Board inspector (always docked on the Board so coordinates never shift), Task (Thread / Diff / Checks / Land), file preview; closed by default in Chat. Board anchors are structured chips in the composer. One window per Git common directory.
+- M8.1: shell; coordinator + Task tools; durable wakes and restart recovery; fact and approval cards; watchdog; integration worktree + manual Land; two workers. Later: dependency chains, worktree setup file / port offsets, roundtable as a tool, auto-land, quota fallback, external CI, post-landing Board upkeep.
+
+Changed views: Claude took the integration worktree (Codex), server fact cards, no wakes for approvals and the docked Board panel (Gemini), concurrency 2 (Codex); Gemini moved to SQLite memory, concurrency 2, waiting until landed; Codex moved from worker Board writes to one writer.
+
+For the user (no consensus):
+1. `board.json` and Git: coordinator Board writes and the human's feature moves leave `board.json` dirty on the person's branch, and today's merge refuses a dirty checkout.
+2. Worker permission default: edits inside its own worktree allowed without asking (server allows only edits inside the worktree; shell, network and outside paths still ask), or every request asks as the profile says. Codex and Claude lean to the first when confinement is verified; Gemini lists it for the user.
+3. Coordinator: chosen by the person at setup with no default (Codex), or Claude by default and switchable (Claude); Gemini asks the user.
