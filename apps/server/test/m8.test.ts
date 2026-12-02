@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
+import { randomUUID } from "node:crypto";
 import { access, link, mkdir, mkdtemp, readFile, realpath, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -18,7 +19,7 @@ import { updateBoard } from "../src/board/write.js";
 import { startServer } from "../src/index.js";
 import { confine } from "../src/m8/confinement.js";
 import { candidateDiffFlags } from "../src/m8/diff-flags.js";
-import { buildCandidate, checkCandidate } from "../src/m8/integration.js";
+import { buildCandidate, checkCandidate, checkHostCandidate, removeHostCheck } from "../src/m8/integration.js";
 import { createTaskWorktree } from "../src/orchestration/worktrees.js";
 import { openStore } from "../src/store/index.js";
 
@@ -913,6 +914,143 @@ sandboxTest("Land requires partial-check confirmation for each rebuilt candidate
   } finally { await h.close(); }
 }, testTimeout);
 
+sandboxTest("a deliberate host check uses the pinned check in a fresh checkout and waives partial confirmation", async () => {
+  const h = await harness();
+  const restorePath = await fakeBun(h.dir, `
+    test "$#" = 4
+    test "$1" = install
+    test "$2" = --frozen-lockfile
+    test "$3" = --ignore-scripts
+    test "$4" = "--cache-dir=$TMPDIR/cache/bun"
+    test -f bun.lock
+    mkdir -p "$TMPDIR/cache/bun" node_modules
+    printf installed > node_modules/marker
+    printf '%s' '<testsuite><testcase><failure/></testcase></testsuite>' > report.xml
+  `);
+  try {
+    const started = join(h.dir, "host-started");
+    const release = join(h.dir, "host-release");
+    const command = `
+      set -eu
+      test -f ../worker.txt
+      test "$(cat node_modules/marker)" = installed
+      test "$YGG_JUNIT_PATH" = "$PWD/report.xml"
+      if test "\${YGG_CONFINED-}" = 1; then
+        printf '%s' '<testsuite><testcase/><testcase><skipped/></testcase></testsuite>' > "$YGG_JUNIT_PATH"
+      else
+        test -z "\${YGG_CONFINED+x}"
+        /usr/bin/sandbox-exec -p '(version 1) (allow default)' /usr/bin/true
+        printf '%s\n' "$PWD" "$(git rev-parse HEAD)" "$(git rev-parse --absolute-git-dir)" > '${started}'
+        while test ! -f '${release}'; do sleep 0.05; done
+        printf '%s' '<testsuite><testcase/><testcase/></testsuite>' > "$YGG_JUNIT_PATH"
+      fi
+    `.trim();
+    await mkdir(join(h.root, "checks"));
+    await writeFile(join(h.root, "checks", "bun.lock"), "{}");
+    const target = await h.configureChecks(command, "checks", 13, "checks/report.xml");
+    await h.select();
+    const frames = h.connect(true);
+    await until("M8 socket subscription", () => frames.find(frame => frame.type === "m8_ready"));
+    await h.create({ title: "Host check with pinned settings", brief: "file:worker.txt" });
+    const ready = await h.ready(1);
+    const { candidateSha } = ready;
+    const taskPath = h.taskPath(ready);
+    const path = `${taskPath}/host-check`;
+    expect(ready.checks).toMatchObject({ outcome: "partial", counts: { passed: 1, failed: 0, skipped: 1 } });
+    expect(ready.hostCheck).toBeUndefined();
+    expect(await Bun.file(started).exists()).toBe(false);
+    const coordinator = await h.reply('"names":');
+    if (coordinator.kind !== "message") throw new Error("Expected the coordinator's MCP tools");
+    const { names } = JSON.parse(coordinator.message.text) as { names: string[] };
+    expect(names).toContain("get_task");
+    expect(names.filter(name => name.includes("host"))).toEqual([]);
+
+    const stale = "f".repeat(40);
+    expect(workItemCandidateChangedSchema.parse(await h.api("POST", path, 409, { candidateSha: stale })).candidateSha).toBe(candidateSha);
+    expect(workItemSchema.parse(await h.api("POST", path, 202, { candidateSha }))).toMatchObject({ state: "ready", hostCheckRunning: true });
+    expect(apiErrorSchema.parse(await h.api("POST", path, 409, { candidateSha })).error).toMatch(/already running/i);
+    await until("host checkout marker", async () => await Bun.file(started).exists() || undefined);
+    const [cwd, sha, gitDir] = (await readFile(started, "utf8")).trim().split("\n");
+    const integration = h.store.m8.tasks.get(h.project.id, ready.id)!.integrationId!;
+    const integrationPath = join(h.root, ".git", "yggdrasill", "worktrees", `integration-${integration}`);
+    expect(cwd).not.toBe(join(h.root, "checks"));
+    expect(cwd).not.toBe(join(integrationPath, "checks"));
+    expect(gitDir).toBe(join(cwd, "..", ".git"));
+    expect(sha).toBe(candidateSha);
+    expect(await gitLine(h.root, "rev-parse", "HEAD")).toBe(target);
+    await writeFile(release, "");
+
+    const card = await h.card("task_ready", card => card.kind === "task_ready" && Boolean(card.candidate.hostCheck));
+    const detail = await h.detail(ready);
+    const hostCheck = {
+      candidateSha, boundary: "host", outcome: "passed", exitCode: 0, command, cwd: "checks", timeoutSec: 13,
+      counts: { passed: 2, failed: 0, skipped: 0 },
+    };
+    expect(detail.workItem).toMatchObject({ state: "ready", checks: ready.checks, hostCheck });
+    expect(detail.workItem.hostCheckRunning).toBeUndefined();
+    expect(card.card).toMatchObject({ candidate: { checks: ready.checks, hostCheck } });
+    expect(detail.cards.find(entry => entry.id === card.id)).toEqual(card);
+    await until("host result card over WS", () => frames.find(frame => frame.type === "m8_conversation_entry" && frame.entry.id === card.id));
+    await expect(access(cwd)).rejects.toMatchObject({ code: "ENOENT" });
+    await h.restart();
+    expect((await h.detail(ready)).workItem.hostCheck).toMatchObject(hostCheck);
+    await h.land(ready);
+    await h.card("task_landed");
+    expect(await gitLine(h.root, "rev-parse", "HEAD")).toBe(candidateSha);
+    expect(apiErrorSchema.parse(await h.api("POST", path, 409, { candidateSha })).error).toMatch(/not ready/i);
+  } finally {
+    restorePath();
+    await h.close();
+  }
+}, testTimeout);
+
+sandboxTest("host test failures leave the Task ready and a rebase requires fresh host evidence", async () => {
+  const h = await harness();
+  try {
+    const failHost = join(h.dir, "fail-host");
+    await writeFile(failHost, "");
+    await h.configureChecks(`
+      if test "$YGG_CONFINED" = 1; then
+        printf '%s' '<testsuite><testcase><skipped/></testcase></testsuite>'
+      elif test -f '${failHost}'; then
+        printf '%s' '<testsuite><testcase><failure/></testcase></testsuite>'
+      else
+        printf '%s' '<testsuite><testcase/></testsuite>'
+      fi > "$YGG_JUNIT_PATH"
+    `.trim());
+    await h.select();
+    await h.create({ title: "Failed host check", brief: "file:worker.txt" });
+    const original = await h.ready(1);
+    const { candidateSha } = original;
+    const taskPath = h.taskPath(original);
+    const path = `${taskPath}/host-check`;
+    await h.api("POST", path, 202, { candidateSha });
+    const failed = await h.ready(1, item => !item.hostCheckRunning && item.hostCheck?.outcome === "failed");
+    expect(failed.hostCheck).toMatchObject({ boundary: "host", failureKind: "tests", counts: { failed: 1 } });
+    const detail = await h.detail(failed);
+    expect(detail.messages).toHaveLength(0);
+    expect(detail.cards.some(entry => entry.card.kind === "task_failed")).toBe(false);
+    expect(h.store.replayEvents(0, failed.sessionId).filter(({ event }) => event.kind === "user_message")).toHaveLength(1);
+    expect(partialChecksConfirmationRequiredSchema.parse(await h.api("POST", `${taskPath}/land`, 409, { candidateSha }))).toMatchObject({ candidateSha });
+
+    await rm(failHost);
+    await h.api("POST", path, 202, { candidateSha });
+    await h.ready(1, item => item.hostCheck?.outcome === "passed");
+    await writeFile(join(h.root, "newtarget.txt"), "new target\n");
+    const targetSha = await commitFiles(h.root, "Move the target");
+    await h.api("POST", `${taskPath}/rebase-retest`, 202, { candidateSha });
+    const rebuilt = await h.ready(1, item => item.candidateSha !== candidateSha);
+    expect(rebuilt).toMatchObject({ targetSha, checks: { outcome: "partial" } });
+    expect(rebuilt.hostCheck).toBeUndefined();
+    expect(partialChecksConfirmationRequiredSchema.parse(await h.api("POST", `${taskPath}/land`, 409, {
+      candidateSha: rebuilt.candidateSha,
+    }))).toMatchObject({ candidateSha: rebuilt.candidateSha });
+    expect((await h.detail(rebuilt)).cards.some(({ card }) =>
+      card.kind === "task_ready" && card.candidate.hostCheck?.outcome === "passed" &&
+      card.candidate.hostCheck.candidateSha === candidateSha)).toBe(true);
+  } finally { await h.close(); }
+}, testTimeout);
+
 test("candidate diff flags distinguish test paths, entry points and dependency files", async () => {
   const dir = await realpath(await mkdtemp(join(tmpdir(), "ygg-diff-flags-")));
   try {
@@ -974,10 +1112,10 @@ sandboxTest("landing marks other ready Tasks base behind and retest preserves th
   } finally { await h.close(); }
 }, testTimeout);
 
-sandboxTest("candidate Bun setup installs into the pinned check cwd with scripts off and a scratch cache", async () => {
+sandboxTest("confined and host checks install and run from the target's pinned settings after a candidate Board edit", async () => {
   const h = await harness();
+  const hostAttempt = randomUUID();
   const restorePath = await fakeBun(h.dir, `
-    test "$YGG_CONFINED" = 1
     test "$#" = 4
     test "$1" = install
     test "$2" = --frozen-lockfile
@@ -1013,8 +1151,16 @@ sandboxTest("candidate Bun setup installs into the pinned check cwd with scripts
       () => new Date().toISOString(), text => text);
     expect(checks).toMatchObject({ outcome: "passed", command, cwd: "checks", timeoutSec: 13, candidateSha: candidate.evidence.candidateSha });
     expect(checks).not.toHaveProperty("counts");
+    if (checks.outcome !== "passed") throw new Error("Expected a passing confined check");
+    const hostCheck = await checkHostCandidate(h.project, { ...candidate.evidence, checks }, hostAttempt,
+      new AbortController().signal, () => new Date().toISOString());
+    expect(hostCheck).toMatchObject({
+      boundary: "host", outcome: "passed", command, cwd: "checks", timeoutSec: 13, candidateSha: candidate.evidence.candidateSha,
+    });
+    expect(hostCheck).not.toHaveProperty("counts");
   } finally {
     restorePath();
+    await removeHostCheck(hostAttempt);
     await h.close();
   }
 }, testTimeout);

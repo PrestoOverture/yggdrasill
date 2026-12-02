@@ -2,6 +2,7 @@ import {
   answerQuestionCardRequestSchema, conversationHistoryQuerySchema, landWorkItemRequestSchema,
   messageWorkItemRequestSchema, reassignWorkItemRequestSchema, rebaseWorkItemRequestSchema,
   resolveApprovalCardRequestSchema, selectCoordinatorRequestSchema, sendConversationMessageRequestSchema,
+  runWorkItemHostCheckRequestSchema,
   updateProjectSettingsRequestSchema, type Project,
 } from "@ygg/protocol";
 import type { M8Engine } from "../m8/index.js";
@@ -68,6 +69,10 @@ export function m8Routes(engine: M8Engine) {
       engine.tasks.check(project.id, taskId);
       const request = await readRequestBody(req, landWorkItemRequestSchema);
       return Response.json(engine.tasks.land(project, taskId, request), { status: 202 });
+    }),
+    route("POST", "/tasks/:taskId/host-check", async (req, project, taskId) => {
+      const { candidateSha } = await readRequestBody(req, runWorkItemHostCheckRequestSchema);
+      return Response.json(engine.tasks.runHostCheck(project, taskId, candidateSha), { status: 202 });
     }),
   ];
 }

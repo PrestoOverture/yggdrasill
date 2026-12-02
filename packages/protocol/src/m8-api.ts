@@ -81,6 +81,7 @@ export const messageWorkItemRequestSchema = z.strictObject({ text: messageText }
 export const reassignWorkItemRequestSchema = z.strictObject({ routeCardId: id, targetWorkItemId: id });
 export const reassignWorkItemResponseSchema = conversationCardEntrySchema.extend({ card: taskRoutedCardSchema });
 export const rebaseWorkItemRequestSchema = z.strictObject({ candidateSha: gitShaSchema });
+export const runWorkItemHostCheckRequestSchema = z.strictObject({ candidateSha: gitShaSchema });
 export const landWorkItemRequestSchema = rebaseWorkItemRequestSchema.extend({
   confirmChecksUnavailable: z.literal(true).optional(),
   confirmPartialChecks: z.literal(true).optional(),
@@ -145,6 +146,7 @@ export type MessageWorkItemRequest = z.infer<typeof messageWorkItemRequestSchema
 export type ReassignWorkItemRequest = z.infer<typeof reassignWorkItemRequestSchema>;
 export type ReassignWorkItemResponse = z.infer<typeof reassignWorkItemResponseSchema>;
 export type RebaseWorkItemRequest = z.infer<typeof rebaseWorkItemRequestSchema>;
+export type RunWorkItemHostCheckRequest = z.infer<typeof runWorkItemHostCheckRequestSchema>;
 export type LandWorkItemRequest = z.infer<typeof landWorkItemRequestSchema>;
 export type ChecksUnavailableConfirmationRequired = z.infer<typeof checksUnavailableConfirmationRequiredSchema>;
 export type PartialChecksConfirmationRequired = z.infer<typeof partialChecksConfirmationRequiredSchema>;

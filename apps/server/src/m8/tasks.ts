@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { workItemCandidateSchema } from "@ygg/protocol";
 import type {
   AgentEvent, CreateWorkItemRequest, LandWorkItemRequest, Project, TaskRoutedCard, WorkItem, WorkItemCandidate,
   WorkItemMessage, WorkItemWait,
@@ -9,7 +10,9 @@ import { discardWorktree, mutateWorktrees, WorktreeError } from "../orchestratio
 import type { SessionManager } from "../sessions/manager.js";
 import type { Store } from "../store/index.js";
 import type { TaskRecord } from "../store/m8.js";
-import { buildCandidate, checkCandidate, IntegrationConflict, removeIntegration, targetTip } from "./integration.js";
+import {
+  buildCandidate, checkCandidate, checkHostCandidate, IntegrationConflict, removeHostCheck, removeIntegration, targetTip,
+} from "./integration.js";
 import { advanceCandidate, candidateLanded, restorePreparedCheckout } from "./land.js";
 import type { Ledger, LedgerWrite } from "./ledger.js";
 import { boardOverlap, ensureTaskWorktree, finishTaskWorktree, openTaskWorktree, targetBranch, taskDiff, taskRef, verifyTaskBase } from "./task-git.js";
@@ -20,7 +23,8 @@ const closedStates = new Set(["cancelled", "discarded", "landed", "failed", "lan
 const cancellable = new Set(["queued", "working", "waiting", "interrupted"]);
 const discardable = new Set(["queued", "ready", "failed", "interrupted", "cancelled"]);
 const clearCandidate = {
-  candidateSha: undefined, targetSha: undefined, checks: undefined, baseBehindBy: undefined, diffStat: undefined, diffFlags: undefined,
+  candidateSha: undefined, targetSha: undefined, checks: undefined, hostCheck: undefined,
+  baseBehindBy: undefined, diffStat: undefined, diffFlags: undefined,
 };
 type Landable = Extract<WorkItem, { state: "ready" | "landing" }>;
 
@@ -42,6 +46,7 @@ export function createTasks(store: Store, ledger: Ledger, sessions: SessionManag
   const { db, date, now } = ledger;
   const active = new Map<string, Promise<void>>();
   const integrations = new Map<string, { controller: AbortController; done: Promise<void> }>();
+  const hostChecks = new Map<string, { controller: AbortController; done: Promise<void> }>();
   const landings = new Map<string, Promise<void>>();
   const stopping = new Set<string>();
   let stopped = false;
@@ -96,6 +101,7 @@ export function createTasks(store: Store, ledger: Ledger, sessions: SessionManag
   }
 
   function acceptsMessages(record: TaskRecord) {
+    requireNoHostCheck(record.item.id);
     if (record.recoveryBlocked) throw new ApiError(409, "Repair the Task worktree and restart the server before continuing");
     if (closedStates.has(record.item.state) || stopping.has(record.item.id)) {
       throw new ApiError(409, "Task cannot accept messages in its current state");
@@ -398,8 +404,40 @@ export function createTasks(store: Store, ledger: Ledger, sessions: SessionManag
     return { ...record, item: record.item };
   }
 
+  function requireNoHostCheck(taskId: string) {
+    if (hostChecks.has(taskId)) throw new ApiError(409, "A host check is already running for this Task");
+  }
+
+  function runHostCheck(project: Project, taskId: string, sha: string) {
+    const record = selectedCandidate(project, taskId, sha);
+    requireNoHostCheck(taskId);
+    const candidate = workItemCandidateSchema.parse(record.item);
+    const attempt = randomUUID();
+    const controller = new AbortController();
+    const item = ledger.write(project.id, tx =>
+      tx.task(update({ ...record, hostCheckId: attempt }, { hostCheckRunning: true })));
+    const done = Promise.resolve().then(async () => {
+      const hostCheck = await checkHostCandidate(project, candidate, attempt, controller.signal, date);
+      await removeHostCheck(attempt).catch(() => console.error("Could not remove the host check checkout"));
+      if (stopped) return;
+      const latest = check(project.id, taskId);
+      ledger.write(project.id, tx => {
+        tx.task(update({ ...latest, hostCheckId: undefined }, {
+          hostCheckRunning: undefined,
+          ...(latest.item.candidateSha === sha && { hostCheck }),
+        }));
+        tx.card({ kind: "task_ready", ...cardFields(latest.item), candidate: { ...candidate, hostCheck } });
+      });
+    }).finally(() => hostChecks.delete(taskId));
+    hostChecks.set(taskId, { controller, done });
+    void done.catch(error => console.error("Host check failed", error));
+    return item;
+  }
+
   function rebaseRetest(project: Project, taskId: string, sha: string) {
-    const item = rebuild(project, selectedCandidate(project, taskId, sha));
+    const record = selectedCandidate(project, taskId, sha);
+    requireNoHostCheck(taskId);
+    const item = rebuild(project, record);
     pump(project);
     return item;
   }
@@ -429,10 +467,14 @@ export function createTasks(store: Store, ledger: Ledger, sessions: SessionManag
 
   function land(project: Project, taskId: string, request: LandWorkItemRequest) {
     const record = selectedCandidate(project, taskId, request.candidateSha);
+    requireNoHostCheck(taskId);
     if (record.item.checks.outcome === "unavailable" && !request.confirmChecksUnavailable) {
       throw new CandidateActionError("Confirm landing with checks unavailable", "checks_unavailable_confirmation_required", request.candidateSha);
     }
-    if (record.item.checks.outcome === "partial" && !request.confirmPartialChecks) {
+    const { hostCheck } = record.item;
+    const hostPassed = hostCheck?.boundary === "host" &&
+      hostCheck.candidateSha === request.candidateSha && hostCheck.outcome === "passed";
+    if (record.item.checks.outcome === "partial" && !hostPassed && !request.confirmPartialChecks) {
       throw new CandidateActionError("Confirm landing with skipped checks", "partial_checks_confirmation_required", request.candidateSha,
         record.item.checks.counts.skipped);
     }
@@ -556,6 +598,7 @@ export function createTasks(store: Store, ledger: Ledger, sessions: SessionManag
     const { id } = project;
     const record = check(id, taskId);
     if (record.item.state === "discarded") return record.item;
+    requireNoHostCheck(taskId);
     if (!discardable.has(record.item.state) || active.has(taskId) || landings.has(taskId) || stopping.has(taskId)) {
       throw new ApiError(409, "Task cannot be discarded");
     }
@@ -625,6 +668,11 @@ export function createTasks(store: Store, ledger: Ledger, sessions: SessionManag
   async function reconcile(project: Project) {
     for (let record of records(project.id)) {
       if (stopped) return;
+      if (record.hostCheckId) {
+        await removeHostCheck(record.hostCheckId).catch(() => console.error("Could not remove the interrupted host check checkout"));
+        record = update({ ...record, hostCheckId: undefined }, { hostCheckRunning: undefined });
+        ledger.write(project.id, tx => tx.task(record));
+      }
       if (record.item.state === "landing") {
         const landing = { ...record, item: record.item };
         const head = await targetTip(project, landing.item).catch(() => undefined);
@@ -699,10 +747,12 @@ export function createTasks(store: Store, ledger: Ledger, sessions: SessionManag
 
   return {
     check, records, occupied, prepare, queue, reassign, cancel, discard, rebaseRetest, land, activity, refreshWait, reconcile, watchdog, pump,
+    runHostCheck,
     stop() {
       stopped = true;
-      for (const { controller } of integrations.values()) controller.abort();
-      return Promise.allSettled([...active.values(), ...landings.values(), ...Array.from(integrations.values(), run => run.done)]);
+      const checks = [...integrations.values(), ...hostChecks.values()];
+      for (const { controller } of checks) controller.abort();
+      return Promise.allSettled([...active.values(), ...landings.values(), ...checks.map(run => run.done)]);
     },
     fromSession: (id: string, sessionId: string) => db.tasks.byField(id, "$.item.sessionId", sessionId)[0],
     async detail(project: Project, taskId: string) {

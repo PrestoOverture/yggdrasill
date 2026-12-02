@@ -1,12 +1,16 @@
-import { boardSchema, DEFAULT_TEST_TIMEOUT_SEC, type Project, type WorkItem, type WorkItemCheck } from "@ygg/protocol";
+import {
+  boardSchema, DEFAULT_TEST_TIMEOUT_SEC, type Project, type WorkItem, type WorkItemCandidate, type WorkItemCheck, type WorkItemHostCheck,
+} from "@ygg/protocol";
+import { mkdir, realpath, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
-import { boardDir, boardFile, boardPath } from "../board/files.js";
-import { BoardError, git, gitFields, gitLine } from "../board/git.js";
+import { boardDir, boardFile, boardPath, within } from "../board/files.js";
+import { BoardError, git, gitFields, gitLine, openRepository } from "../board/git.js";
 import { countJUnitCases } from "../board/junit.js";
 import { readChangedReport, reportStamp, runCommand } from "../board/run.js";
 import { ApiError } from "../http/errors.js";
 import { createIntegrationWorktree, discardSnapshotWorktree } from "../orchestration/worktrees.js";
-import { confine } from "./confinement.js";
+import { confine, scratchEnvironment } from "./confinement.js";
 import { candidateDiffFlags } from "./diff-flags.js";
 
 const gitOptions = ["-c", "core.hooksPath=/dev/null", "-c", "commit.gpgsign=false",
@@ -28,10 +32,7 @@ export class IntegrationConflict extends Error {
   }
 }
 
-export async function buildCandidate(project: Project, item: WorkItem, attempt: string) {
-  const { baseSha, tipSha } = item;
-  if (!baseSha || !tipSha) throw new Error("Missing committed worker evidence");
-  const targetSha = await targetTip(project, item);
+async function pinnedCheck(project: Project, targetSha: string) {
   const entry = await gitLine(project.path, "ls-tree", targetSha, "--", boardFile);
   let board;
   if (entry) {
@@ -45,13 +46,19 @@ export async function buildCandidate(project: Project, item: WorkItem, attempt: 
     }
   }
   const command = board?.testCommand?.trim();
-  const check = command ? {
+  return command ? {
     command,
     cwd: board?.testCwd ?? ".",
     timeoutSec: board?.testTimeoutSec ?? DEFAULT_TEST_TIMEOUT_SEC,
     junitPath: board?.junitPath,
   } : undefined;
+}
 
+export async function buildCandidate(project: Project, item: WorkItem, attempt: string) {
+  const { baseSha, tipSha } = item;
+  if (!baseSha || !tipSha) throw new Error("Missing committed worker evidence");
+  const targetSha = await targetTip(project, item);
+  const check = await pinnedCheck(project, targetSha);
   const { path } = await createIntegrationWorktree(project.path, attempt, targetSha);
   try {
     await git(path, ...gitOptions, "-c", "rerere.enabled=false", "merge", "--no-commit", "--no-ff",
@@ -100,41 +107,100 @@ async function dependencySetup(path: string, directory: string, candidateSha: st
   return setupCommands.find(({ lockfiles }) => lockfiles.some(name => committed.has(fromRoot(name))));
 }
 
-export async function checkCandidate(project: Project, candidate: Awaited<ReturnType<typeof buildCandidate>>,
+export function checkCandidate(project: Project, candidate: Awaited<ReturnType<typeof buildCandidate>>,
   dataDir: string, attempt: string, signal: AbortSignal, date: () => string, redact: (text: string) => string): Promise<WorkItemCheck> {
-  const { path, check, evidence: { candidateSha } } = candidate;
+  return runCandidateCheck(candidate.path, candidate.evidence.candidateSha, candidate.check, signal, date, async () => {
+    const boundary = await confine("integration-check", candidate.path, project.path, dataDir, attempt);
+    if (!boundary?.setupLauncher) throw new Error("Missing integration filesystem sandbox");
+    return { ...boundary, launcher: boundary };
+  }, redact);
+}
+
+async function hostCheckScratch(attempt: string) {
+  return join(await realpath(tmpdir()), `ygg-host-check-${attempt}`);
+}
+
+export async function removeHostCheck(attempt: string) {
+  await rm(await hostCheckScratch(attempt), { recursive: true, force: true });
+}
+
+export async function checkHostCandidate(project: Project, candidate: WorkItemCandidate, attempt: string,
+  signal: AbortSignal, date: () => string): Promise<WorkItemHostCheck> {
+  const { candidateSha, targetSha, checks } = candidate;
+  if (checks.outcome === "unavailable") return { outcome: "unavailable", candidateSha, boundary: "host" };
+  try {
+    const check = await pinnedCheck(project, targetSha);
+    if (!check) throw new Error("Missing pinned check");
+    const scratch = await hostCheckScratch(attempt);
+    const { root, commonDir } = await openRepository(project.path);
+    if (within(root, scratch) || within(commonDir, scratch)) {
+      throw new Error("The host check needs a temporary directory outside the repository");
+    }
+    const path = join(scratch, "checkout");
+    signal.throwIfAborted();
+    await mkdir(scratch, { mode: 0o700 });
+    await mkdir(path);
+    // Give the candidate its own Git directory, index and refs. Fetch locally
+    // without a remote or a shared object store.
+    await git(path, "init", "--quiet", "--template=", `--object-format=${candidateSha.length === 64 ? "sha256" : "sha1"}`);
+    await git(path, "-c", "protocol.file.allow=always", "fetch", "--no-tags", "--no-recurse-submodules", "--", project.path, candidateSha);
+    await git(path, ...gitOptions, "checkout", "--detach", candidateSha);
+    const result = await runCandidateCheck(path, candidateSha, check, signal, date,
+      async () => ({ env: await scratchEnvironment(scratch) }));
+    return { ...result, boundary: "host" };
+  } catch {
+    const { command, cwd, timeoutSec } = checks;
+    return {
+      boundary: "host", candidateSha, command, cwd, timeoutSec, outcome: "error",
+      exitCode: null, finishedAt: date(), failureKind: "runner", detail: "Could not prepare the host check checkout",
+    };
+  }
+}
+
+type Launcher = { command: string; args: string[] };
+type CheckRuntime = {
+  env: Awaited<ReturnType<typeof scratchEnvironment>>;
+  launcher?: Launcher;
+  setupLauncher?: Launcher;
+  dispose?: () => Promise<void>;
+};
+
+async function runCandidateCheck(path: string, candidateSha: string, check: Awaited<ReturnType<typeof pinnedCheck>>,
+  signal: AbortSignal, date: () => string, prepare: () => Promise<CheckRuntime>,
+  redact?: (text: string) => string): Promise<WorkItemCheck> {
   if (!check) return { outcome: "unavailable", candidateSha };
   const { command, cwd, timeoutSec, junitPath } = check;
   const fields = { candidateSha, command, cwd, timeoutSec };
-  let boundary: Awaited<ReturnType<typeof confine>>;
+  let runtime: CheckRuntime | undefined;
   let phase: "setup" | "runner" = "runner";
   let tail: Buffer = Buffer.alloc(0);
-  const output = (chunk: Buffer) => { tail = Buffer.concat([tail, chunk]).subarray(-16384); };
+  const output = (chunk: Buffer) => {
+    if (redact) tail = Buffer.concat([tail, chunk]).subarray(-16384);
+  };
   function diagnostic(reason: string) {
-    const text = redact(tail.toString("utf8")).trim().slice(-4000);
+    const text = redact?.(tail.toString("utf8")).trim().slice(-4000);
     return text ? `${reason}\n\n${text}` : reason;
   }
   try {
     const directory = await boardDir(path, cwd);
-    boundary = await confine("integration-check", path, project.path, dataDir, attempt);
-    if (!boundary?.setupLauncher) throw new Error("Missing integration filesystem sandbox");
+    runtime = await prepare();
     // Keep the toolchain and locale available without passing server credential variables.
     const env = {
       ...Object.fromEntries(Object.entries(process.env).filter(([key]) =>
         /^(?:PATH|HOME|USER|LOGNAME|SHELL|LANG|LANGUAGE|LC_[A-Z_]+|TERM|CI|SystemRoot|ComSpec)$/i.test(key))),
-      ...boundary.env,
+      ...runtime.env,
     };
     phase = "setup";
     const setup = await dependencySetup(path, directory, candidateSha);
     if (setup) {
-      const args = setup.command(boundary.env.XDG_CACHE_HOME);
+      const args = setup.command(runtime.env.XDG_CACHE_HOME);
       signal.throwIfAborted();
       const result = await runCommand(args, directory, undefined, timeoutSec * 1000, {
-        env, launcher: boundary.setupLauncher, signal, output,
+        env, launcher: runtime.setupLauncher, signal, output,
       });
       if (result.exitCode !== 0) {
         const reason = result.timedOut ? `timed out after ${timeoutSec}s` :
-          result.error ? `could not complete. ${redact(result.error)}` : `exited with code ${result.exitCode}`;
+          result.error ? `could not complete${redact ? `. ${redact(result.error)}` : ""}` : `exited with code ${result.exitCode}`;
         return {
           ...fields, outcome: result.exitCode === null ? "error" : "failed", exitCode: result.exitCode,
           finishedAt: date(), failureKind: "setup", detail: diagnostic(`Dependency setup with ${args[0]} ${reason}`),
@@ -144,13 +210,13 @@ export async function checkCandidate(project: Project, candidate: Awaited<Return
     }
     phase = "runner";
     // An install can create a report. Only a report written during the test phase counts.
-    const reportRoot = junitPath === undefined ? boundary.env.TMPDIR : path;
+    const reportRoot = junitPath === undefined ? runtime.env.TMPDIR : path;
     const reportName = junitPath ?? "report.xml";
     const report = await boardPath(reportRoot, reportName);
     const before = await reportStamp(report).catch(() => undefined);
     signal.throwIfAborted();
     const result = await runCommand(command, directory, report, timeoutSec * 1000, {
-      env, launcher: boundary, signal, output,
+      env, launcher: runtime.launcher, signal, output,
     });
     const counts = await boardPath(reportRoot, reportName)
       .then(safeReport => readChangedReport(safeReport, before))
@@ -165,7 +231,7 @@ export async function checkCandidate(project: Project, candidate: Awaited<Return
     const outcome = result.timedOut ? "timed_out" : result.error ? "error" : "failed";
     const failureKind = failed > 0 ? "tests" : "runner";
     const reason = result.timedOut ? `Check timed out after ${timeoutSec}s` :
-      result.error ? `Check could not complete: ${redact(result.error)}` :
+      result.error ? `Check could not complete${redact ? `: ${redact(result.error)}` : ""}` :
       result.exitCode === 0 ? `Check reported ${failed} failing test case(s) despite exiting with code 0` :
       `Check exited with code ${result.exitCode}`;
     const reportDetail = failureKind === "runner" ? " No failing test cases in a fresh JUnit report." : "";
@@ -176,6 +242,6 @@ export async function checkCandidate(project: Project, candidate: Awaited<Return
     const detail = diagnostic(error instanceof BoardError || error instanceof ApiError ? `${reason}. ${error.message}` : reason);
     return { ...fields, outcome: "error", exitCode: null, finishedAt: date(), failureKind: phase, detail };
   } finally {
-    await boundary?.dispose();
+    await runtime?.dispose?.();
   }
 }
