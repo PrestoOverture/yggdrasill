@@ -61,13 +61,13 @@ export function m8Routes(engine: M8Engine) {
       Response.json(await engine.tasks.discard(project, taskId))),
     route("POST", "/tasks/:taskId/rebase-retest", async (req, project, taskId) => {
       engine.tasks.check(project.id, taskId);
-      await readRequestBody(req, rebaseWorkItemRequestSchema);
-      throw new ApiError(501, "Integration and checks are pending. Rebase & retest is not yet available");
+      const { candidateSha } = await readRequestBody(req, rebaseWorkItemRequestSchema);
+      return Response.json(engine.tasks.rebaseRetest(project, taskId, candidateSha), { status: 202 });
     }),
     route("POST", "/tasks/:taskId/land", async (req, project, taskId) => {
       engine.tasks.check(project.id, taskId);
-      await readRequestBody(req, landWorkItemRequestSchema);
-      throw new ApiError(501, "Integration and checks are pending. Land is not yet available");
+      const request = await readRequestBody(req, landWorkItemRequestSchema);
+      return Response.json(engine.tasks.land(project, taskId, request), { status: 202 });
     }),
   ];
 }

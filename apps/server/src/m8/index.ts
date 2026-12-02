@@ -31,12 +31,13 @@ const affirmative = /^(?:yes|confirm|approve|okay|ok|确认|同意|是)[.!。！
 const negative = /^(?:no|decline|cancel|deny|不|取消|拒绝)[.!。！]?$/i;
 const approvalReply = /^(?:yes|no|approve|allow|confirm|reject|deny|go ahead|okay|ok|是|同意|允许|确认|拒绝)[.!。！]?$/i;
 
-export function createM8Engine(store: Store, sessions: SessionManager, hub: ReturnType<typeof createWebSocketHub>, overrides?: Partial<M8Timings>) {
+export function createM8Engine(store: Store, sessions: SessionManager, hub: ReturnType<typeof createWebSocketHub>,
+  dataDir: string, overrides?: Partial<M8Timings>) {
   const timings = { ...defaults, ...overrides };
   const ledger = createLedger(store, hub.publishM8, timings.now);
   const { db, date, now } = ledger;
   const coordinator = createCoordinator(store, ledger, sessions, timings.wakeMs);
-  const tasks = createTasks(store, ledger, sessions, coordinator.wake, timings.waitingMs);
+  const tasks = createTasks(store, ledger, sessions, coordinator.wake, timings.waitingMs, dataDir);
   let stopped = false;
 
   function project(id: string) {
@@ -232,10 +233,12 @@ export function createM8Engine(store: Store, sessions: SessionManager, hub: Retu
     async shutdown() {
       stopped = true;
       clearInterval(timer);
-      tasks.stop();
+      const taskDrain = tasks.stop();
       coordinator.stop();
       await boardRecovery;
       await sessions.shutdownManaged();
+      await taskDrain;
+      await ready;
     },
     status(current: Project) {
       const { revision, settings } = db.project(current.id);

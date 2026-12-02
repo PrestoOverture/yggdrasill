@@ -34,6 +34,12 @@ export type TaskRecord = {
   activeDelivery?: string;
   workerFinished?: boolean;
   pendingFinish?: { report: string };
+  integrationReport?: string;
+  integrationId?: string;
+  integrationRepairSent?: boolean;
+  integrationRepairMessageId?: string;
+  readyAt?: string;
+  checkoutPrepared?: boolean;
   recoveryBlocked?: boolean;
 };
 

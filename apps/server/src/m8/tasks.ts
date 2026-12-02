@@ -1,13 +1,16 @@
 import { randomUUID } from "node:crypto";
 import type {
-  AgentEvent, CreateWorkItemRequest, Project, TaskRoutedCard, WorkItem, WorkItemMessage, WorkItemWait,
+  AgentEvent, CreateWorkItemRequest, LandWorkItemRequest, Project, TaskRoutedCard, WorkItem, WorkItemCandidate,
+  WorkItemMessage, WorkItemWait,
 } from "@ygg/protocol";
-import { gitLine } from "../board/git.js";
+import { BoardError, gitLine } from "../board/git.js";
 import { ApiError } from "../http/errors.js";
-import { discardWorktree, WorktreeError } from "../orchestration/worktrees.js";
+import { discardWorktree, mutateWorktrees, WorktreeError } from "../orchestration/worktrees.js";
 import type { SessionManager } from "../sessions/manager.js";
 import type { Store } from "../store/index.js";
 import type { TaskRecord } from "../store/m8.js";
+import { buildCandidate, checkCandidate, IntegrationConflict, removeIntegration, targetTip } from "./integration.js";
+import { advanceCandidate, candidateLanded, restorePreparedCheckout } from "./land.js";
 import type { Ledger, LedgerWrite } from "./ledger.js";
 import { boardOverlap, ensureTaskWorktree, finishTaskWorktree, openTaskWorktree, targetBranch, taskDiff, taskRef, verifyTaskBase } from "./task-git.js";
 
@@ -16,10 +19,25 @@ export type TaskSignal = (tx: LedgerWrite, record: TaskRecord, detail: string, r
 const closedStates = new Set(["cancelled", "discarded", "landed", "failed", "landing"]);
 const cancellable = new Set(["queued", "working", "waiting", "interrupted"]);
 const discardable = new Set(["queued", "ready", "failed", "interrupted", "cancelled"]);
+const clearCandidate = { candidateSha: undefined, targetSha: undefined, checks: undefined, baseBehindBy: undefined, diffStat: undefined };
+type Landable = Extract<WorkItem, { state: "ready" | "landing" }>;
 
-export function createTasks(store: Store, ledger: Ledger, sessions: SessionManager, wake: TaskSignal, waitingMs: number) {
+class CandidateActionError extends ApiError {
+  constructor(message: string, readonly code: "candidate_changed" | "checks_unavailable_confirmation_required",
+    readonly candidateSha: string | null) {
+    super(409, message);
+  }
+
+  override toResponse() {
+    return Response.json({ error: this.message, code: this.code, candidateSha: this.candidateSha }, { status: this.status });
+  }
+}
+
+export function createTasks(store: Store, ledger: Ledger, sessions: SessionManager, wake: TaskSignal, waitingMs: number, dataDir: string) {
   const { db, date, now } = ledger;
   const active = new Map<string, Promise<void>>();
+  const integrations = new Map<string, { controller: AbortController; done: Promise<void> }>();
+  const landings = new Map<string, Promise<void>>();
   const stopping = new Set<string>();
   let stopped = false;
   const records = (id: string) => db.tasks.list(id);
@@ -89,8 +107,8 @@ export function createTasks(store: Store, ledger: Ledger, sessions: SessionManag
       conversationMessageId: opts.conversationMessageId, questionCardId: opts.questionCardId,
     };
     if (item.state === "ready" || item.state === "interrupted" || record.workerFinished) {
-      tx.task(update({ ...record, workerFinished: false }, {
-        state: "queued", candidateSha: undefined, targetSha: undefined, checks: undefined, baseBehindBy: undefined, detail: undefined,
+      tx.task(update({ ...record, workerFinished: false, integrationRepairSent: false }, {
+        ...clearCandidate, state: "queued", detail: undefined,
       }));
     }
     tx.delivery(message);
@@ -117,8 +135,8 @@ export function createTasks(store: Store, ledger: Ledger, sessions: SessionManag
     if (taskId === targetId) return { ...route, card };
     const updated = ledger.write(id, tx => {
       if (target.item.state === "ready" || target.item.state === "interrupted" || target.workerFinished) {
-        tx.task(update({ ...target, workerFinished: false }, {
-          state: "queued", candidateSha: undefined, targetSha: undefined, checks: undefined, baseBehindBy: undefined, detail: undefined,
+        tx.task(update({ ...target, workerFinished: false, integrationRepairSent: false }, {
+          ...clearCandidate, state: "queued", detail: undefined,
         }));
       }
       tx.task(check(id, taskId));
@@ -170,14 +188,15 @@ export function createTasks(store: Store, ledger: Ledger, sessions: SessionManag
       ledger.write(id, tx => {
         const latest = current();
         const hasQueued = messages(id, taskId).some(message => message.delivery === "queued");
-        const item = tx.task(update({ ...latest, pendingFinish: undefined, workerFinished: !hasQueued }, {
-          ...evidence, state: hasQueued ? "queued" : "working",
+        const item = tx.task(update({
+          ...latest, pendingFinish: undefined, workerFinished: !hasQueued, integrationReport: latest.pendingFinish?.report,
+        }, {
+          ...clearCandidate, ...evidence, state: hasQueued ? "queued" : "working",
           detail: hasQueued ? undefined : "Worker finished. Integration and checks are pending",
         }));
         clearStalls(tx, item);
         if (!hasQueued) {
           tx.card({ kind: "task_worker_finished", ...cardFields(item), baseSha: item.baseSha!, ...evidence });
-          wake(tx, latest, "Worker finished. Integration and checks are pending", latest.pendingFinish?.report);
         }
       });
     }
@@ -238,7 +257,8 @@ export function createTasks(store: Store, ledger: Ledger, sessions: SessionManag
           if (queued) tx.delivery({ ...queued, delivery: "delivered" });
           const latest = current();
           clearStalls(tx, latest.item);
-          tx.task(update({ ...latest, started: true, activeDelivery: queued?.id ?? taskId },
+          const integrationRepairSent = queued && queued.id !== latest.integrationRepairMessageId ? false : latest.integrationRepairSent;
+          tx.task(update({ ...latest, integrationRepairSent, started: true, activeDelivery: queued?.id ?? taskId },
             { state: "working", lastActivityAt: date() }));
         }).publish;
       });
@@ -260,6 +280,189 @@ export function createTasks(store: Store, ledger: Ledger, sessions: SessionManag
     }
   }
 
+  async function cleanupIntegration(project: Project, attempt: string | undefined) {
+    if (attempt) await removeIntegration(project, attempt);
+  }
+
+  async function behindBy(project: Project, targetSha: string, head: string) {
+    if (targetSha !== head) {
+      const count = Number(await gitLine(project.path, "rev-list", "--count", `${targetSha}..${head}`));
+      if (count > 0) return count;
+    }
+  }
+
+  function postBehind(tx: LedgerWrite, item: WorkItem, targetSha: string, commitsBehind: number) {
+    tx.card({ kind: "task_base_behind", ...cardFields(item), targetBranch: item.targetBranch, targetSha, commitsBehind });
+  }
+
+  function startIntegration(project: Project, taskId: string) {
+    const { id } = project;
+    const controller = new AbortController();
+    const { signal } = controller;
+    const attempt = randomUUID();
+    const current = () => check(id, taskId);
+    const allowed = () => !stopped && !signal.aborted && current().workerFinished && current().item.state === "working";
+
+    function repair(detail: string, evidence?: Partial<WorkItem>) {
+      const record = current();
+      const messageId = randomUUID();
+      const paused = record.integrationRepairSent;
+      ledger.write(id, tx => {
+        tx.card({ kind: "task_failed", ...cardFields(record.item), detail });
+        tx.delivery({
+          id: messageId, workItemId: taskId, source: "coordinator", delivery: "queued", createdAt: date(),
+          text: `Integration of your committed work failed. Fix the issue in your worker worktree.\n\n${detail}`,
+        });
+        tx.task(update({
+          ...record, workerFinished: false, integrationReport: undefined,
+          integrationRepairSent: true, integrationRepairMessageId: messageId,
+        }, {
+          ...evidence, state: paused ? "interrupted" : "queued",
+          detail: paused ? `Send a message to continue after the integration retry. ${detail}` : detail,
+        }));
+        if (paused) wake(tx, record, "Integration still needs attention after a worker retry", detail);
+      });
+    }
+
+    const done = Promise.resolve().then(async () => {
+      const previous = current();
+      try {
+        await cleanupIntegration(project, previous.integrationId);
+        if (!allowed()) return;
+        ledger.write(id, tx => tx.task(update({ ...current(), integrationId: attempt }, { detail: "Building the integration candidate" })));
+        const candidate = await buildCandidate(project, current().item, attempt);
+        if (!allowed()) return;
+        ledger.write(id, tx => tx.task(update(current(), { ...candidate.evidence, detail: "Checking the integration candidate" })));
+        const sessionId = current().item.sessionId;
+        const checks = await checkCandidate(project, candidate, dataDir, attempt, signal, date,
+          text => sessionId ? sessions.redact(sessionId, text) : text);
+        if (!allowed()) return;
+        if (checks.outcome !== "passed" && checks.outcome !== "unavailable") {
+          repair(checks.detail ?? "Integration checks failed", { ...candidate.evidence, checks });
+          return;
+        }
+        const evidence: WorkItemCandidate = { ...candidate.evidence, checks };
+        await mutateWorktrees(project.path, async () => {
+          if (!allowed()) return;
+          const head = await targetTip(project, current().item);
+          const baseBehindBy = await behindBy(project, evidence.targetSha, head);
+          if (!allowed()) return;
+          const record = current();
+          ledger.write(id, tx => {
+            const item = tx.task(update({ ...record, readyAt: date(), integrationReport: undefined }, {
+              ...evidence, state: "ready", baseBehindBy, detail: undefined,
+            }));
+            tx.card({ kind: "task_ready", ...cardFields(item), candidate: evidence });
+            if (baseBehindBy) postBehind(tx, item, head, baseBehindBy);
+            wake(tx, record, "Worker finished. Integration is ready to land", record.integrationReport);
+          });
+        }, true);
+      } catch (error) {
+        if (!allowed()) return;
+        const detail = error instanceof IntegrationConflict ? `Merge conflicts in:\n${error.files.join("\n")}` :
+          error instanceof BoardError || error instanceof WorktreeError ? error.message : "Could not build the integration candidate";
+        repair(detail);
+      }
+    }).finally(() => {
+      integrations.delete(taskId);
+      pump(project);
+    });
+    integrations.set(taskId, { controller, done });
+    void done.catch(error => console.error("Task integration failed", error));
+  }
+
+  function rebuild(project: Project, record: TaskRecord) {
+    return ledger.write(project.id, tx => {
+      clearStalls(tx, record.item);
+      return tx.task(update({ ...record, workerFinished: true, readyAt: undefined, checkoutPrepared: undefined }, {
+        ...clearCandidate, state: "working", detail: "Rebuilding and checking on the current target",
+      }));
+    });
+  }
+
+  function selectedCandidate(project: Project, taskId: string, sha: string) {
+    const record = check(project.id, taskId);
+    if (record.item.candidateSha !== sha) {
+      throw new CandidateActionError("The Task candidate changed", "candidate_changed", record.item.candidateSha ?? null);
+    }
+    if (record.item.state !== "ready" || stopping.has(taskId) || landings.has(taskId)) throw new ApiError(409, "The Task is not ready");
+    return { ...record, item: record.item };
+  }
+
+  function rebaseRetest(project: Project, taskId: string, sha: string) {
+    const item = rebuild(project, selectedCandidate(project, taskId, sha));
+    pump(project);
+    return item;
+  }
+
+  async function finishLanding(project: Project, record: TaskRecord & { item: Landable }, head: string) {
+    const { item } = record;
+    const others = records(project.id).filter(({ item: other }) =>
+      other.state === "ready" && other.id !== item.id && other.targetBranch === item.targetBranch);
+    const behind = await Promise.all(others.map(async ({ item: other }) =>
+      behindBy(project, other.targetSha!, head)));
+    if (stopped) return;
+    ledger.write(project.id, tx => {
+      clearStalls(tx, item);
+      tx.task(update({ ...record, checkoutPrepared: undefined }, {
+        state: "landed", landedAt: date(), detail: undefined, baseBehindBy: undefined,
+      }));
+      tx.card({ kind: "task_landed", ...cardFields(item), candidateSha: item.candidateSha, targetBranch: item.targetBranch });
+      for (const [index, { item: other }] of others.entries()) {
+        const latest = check(project.id, other.id);
+        if (latest.item.state !== "ready" || latest.item.candidateSha !== other.candidateSha) continue;
+        const commitsBehind = behind[index];
+        tx.task(update(latest, { baseBehindBy: commitsBehind }));
+        if (commitsBehind) postBehind(tx, latest.item, head, commitsBehind);
+      }
+    });
+  }
+
+  function land(project: Project, taskId: string, request: LandWorkItemRequest) {
+    const record = selectedCandidate(project, taskId, request.candidateSha);
+    if (record.item.checks.outcome === "unavailable" && !request.confirmChecksUnavailable) {
+      throw new CandidateActionError("Confirm landing with checks unavailable", "checks_unavailable_confirmation_required", request.candidateSha);
+    }
+    const item = ledger.write(project.id, tx => tx.task(update(record, { state: "landing", detail: undefined })));
+    const landing = { ...record, item: item as Landable };
+    const done = Promise.resolve().then(async () => {
+      await mutateWorktrees(project.path, async () => {
+        if (stopped) return;
+        let result;
+        try {
+          result = await advanceCandidate(project, landing.item, () => {
+            db.tasks.set(project.id, taskId, { ...landing, checkoutPrepared: true });
+          });
+        } catch (error) {
+          if (stopped) return;
+          const head = await targetTip(project, landing.item).catch(() => undefined);
+          if (head && await candidateLanded(project, landing.item, head)) {
+            await finishLanding(project, landing, head);
+          } else if (head && head !== landing.item.targetSha) {
+            rebuild(project, landing);
+          } else {
+            if (check(project.id, taskId).checkoutPrepared) await restorePreparedCheckout(project, landing.item).catch(() => {});
+            const detail = error instanceof ApiError ? error.message : "Could not land the candidate. Check the registered checkout and target branch";
+            ledger.write(project.id, tx => tx.task(update(landing, { state: "ready", detail })));
+          }
+          return;
+        }
+        if (stopped) return;
+        if (result === "moved") rebuild(project, landing);
+        else await finishLanding(project, landing, landing.item.candidateSha);
+      }, true);
+      if (check(project.id, taskId).item.state === "landed") {
+        await cleanupIntegration(project, record.integrationId);
+      }
+    }).finally(() => {
+      landings.delete(taskId);
+      pump(project);
+    });
+    landings.set(taskId, done);
+    void done.catch(error => console.error("Task landing failed", error));
+    return item;
+  }
+
   function occupied(projectId: string) {
     return records(projectId).filter(({ item }) => active.has(item.id) ||
       (item.state === "waiting" && item.wait.reason === "approval")).length;
@@ -273,7 +476,16 @@ export function createTasks(store: Store, ledger: Ledger, sessions: SessionManag
     let slots = max - occupied(id);
     for (let record of tasks) {
       const { item } = record;
-      if (active.has(item.id) || stopping.has(item.id)) continue;
+      if (active.has(item.id) || stopping.has(item.id) || landings.has(item.id)) continue;
+      const integration = integrations.get(item.id);
+      if (integration) {
+        if (item.state === "queued" || item.state === "cancelled") integration.controller.abort();
+        continue;
+      }
+      if (item.state === "working" && record.workerFinished && !record.recoveryBlocked) {
+        startIntegration(project, item.id);
+        continue;
+      }
       if (item.state === "waiting" && item.wait.reason === "dependency") {
         const dependency = item.dependsOn.map(dep => check(id, dep).item).find(task => task.state !== "landed");
         if (dependency) {
@@ -316,8 +528,10 @@ export function createTasks(store: Store, ledger: Ledger, sessions: SessionManag
         clearStalls(tx, record.item);
         return tx.task(update({ ...record, activeDelivery: undefined, pendingFinish: undefined }, { state: "cancelled", detail: undefined }));
       });
+      const integration = integrations.get(taskId);
+      integration?.controller.abort();
       if (item.sessionId) await sessions.close(item.sessionId);
-      await active.get(taskId);
+      await Promise.all([active.get(taskId), integration?.done]);
       return check(id, taskId).item;
     } finally {
       stopping.delete(taskId);
@@ -329,9 +543,13 @@ export function createTasks(store: Store, ledger: Ledger, sessions: SessionManag
     const { id } = project;
     const record = check(id, taskId);
     if (record.item.state === "discarded") return record.item;
-    if ((!discardable.has(record.item.state) && !record.workerFinished) || active.has(taskId) || stopping.has(taskId)) throw new ApiError(409, "Task cannot be discarded");
+    if (!discardable.has(record.item.state) || active.has(taskId) || landings.has(taskId) || stopping.has(taskId)) {
+      throw new ApiError(409, "Task cannot be discarded");
+    }
     stopping.add(taskId);
     try {
+      await integrations.get(taskId)?.done;
+      await cleanupIntegration(project, record.integrationId);
       if (record.item.sessionId) await sessions.close(record.item.sessionId);
       if (record.item.baseSha) {
         try {
@@ -349,7 +567,9 @@ export function createTasks(store: Store, ledger: Ledger, sessions: SessionManag
         for (const message of messages(id, taskId)) if (message.delivery === "queued") tx.delivery({ ...message, delivery: "cancelled" });
         settleQuestions(tx, record.item);
         clearStalls(tx, record.item);
-        return tx.task(update({ ...record, activeDelivery: undefined, pendingFinish: undefined }, { state: "discarded", detail: undefined }));
+        return tx.task(update({ ...record, activeDelivery: undefined, pendingFinish: undefined, integrationId: undefined }, {
+          state: "discarded", detail: undefined,
+        }));
       });
     } finally {
       stopping.delete(taskId);
@@ -391,7 +611,25 @@ export function createTasks(store: Store, ledger: Ledger, sessions: SessionManag
 
   async function reconcile(project: Project) {
     for (let record of records(project.id)) {
+      if (stopped) return;
+      if (record.item.state === "landing") {
+        const landing = { ...record, item: record.item };
+        const head = await targetTip(project, landing.item).catch(() => undefined);
+        if (head && await candidateLanded(project, landing.item, head)) {
+          await finishLanding(project, landing, head);
+          await cleanupIntegration(project, record.integrationId).catch(() => {});
+          continue;
+        }
+        if (head === landing.item.targetSha && landing.checkoutPrepared) {
+          await restorePreparedCheckout(project, landing.item).catch(() => {});
+        }
+        rebuild(project, record);
+        record = check(project.id, record.item.id);
+      }
       const { item } = record;
+      if (item.state === "landed" || item.state === "discarded") {
+        await cleanupIntegration(project, record.integrationId).catch(() => {});
+      }
       if (closedStates.has(item.state)) continue;
       if (item.worktreeId) {
         try {
@@ -430,7 +668,7 @@ export function createTasks(store: Store, ledger: Ledger, sessions: SessionManag
       const threshold =
         item.state === "working" && !record.workerFinished ? ["no_activity", item.lastActivityAt ?? item.updatedAt, timings.activityMs] as const :
         item.state === "waiting" ? ["waiting_overdue", item.wait.since, timings.waitingMs] as const :
-        item.state === "ready" ? ["ready_overdue", item.updatedAt, timings.readyMs] as const : undefined;
+        item.state === "ready" ? ["ready_overdue", record.readyAt ?? item.updatedAt, timings.readyMs] as const : undefined;
       if (!threshold) continue;
       const [reason, since, limit] = threshold;
       if (now() - Date.parse(since) < limit || ledger.cards(id, item.id).some(({ card }) =>
@@ -447,8 +685,12 @@ export function createTasks(store: Store, ledger: Ledger, sessions: SessionManag
   }
 
   return {
-    check, records, occupied, prepare, queue, reassign, cancel, discard, activity, refreshWait, reconcile, watchdog, pump,
-    stop: () => { stopped = true; },
+    check, records, occupied, prepare, queue, reassign, cancel, discard, rebaseRetest, land, activity, refreshWait, reconcile, watchdog, pump,
+    stop() {
+      stopped = true;
+      for (const { controller } of integrations.values()) controller.abort();
+      return Promise.allSettled([...active.values(), ...landings.values(), ...Array.from(integrations.values(), run => run.done)]);
+    },
     fromSession: (id: string, sessionId: string) => db.tasks.byField(id, "$.item.sessionId", sessionId)[0],
     async detail(project: Project, taskId: string) {
       const { id } = project;

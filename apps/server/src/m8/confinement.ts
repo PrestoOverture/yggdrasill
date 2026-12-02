@@ -25,13 +25,14 @@ function pathRules(paths: Iterable<string>, predicate: "literal" | "subpath") {
   return [...new Set(paths)].map(path => `(${predicate} ${JSON.stringify(path)})`).join(" ");
 }
 
-function policy(repositoryPaths: string[], dataDir: string, privateFiles: string[], worktree?: string): string {
+function policy(repositoryPaths: string[], dataDir: string, privateFiles: string[], worktree?: string,
+  checkScratch?: string): string {
   // A managed worktree lives inside the common Git directory. Reapply denies
   // below the exception, including any other checkout nested inside it.
   const reserved = [
     dataDir, ...privateFiles,
     ...(worktree ? [
-      ...protectedPaths.map(path => join(worktree, path)),
+      ...(checkScratch ? [".git"] : protectedPaths).map(path => join(worktree, path)),
       ...repositoryPaths.filter(path => within(worktree, path)),
     ] : []),
   ];
@@ -43,6 +44,10 @@ function policy(repositoryPaths: string[], dataDir: string, privateFiles: string
   return [
     "(version 1)",
     "(allow default)",
+    ...(checkScratch ? [
+      "(deny file-write*)",
+      `(allow file-write* (subpath ${JSON.stringify(checkScratch)}) (literal "/dev/null"))`,
+    ] : []),
     `(deny file-write* ${pathRules(repositoryPaths, "subpath")})`,
     ...(worktree ? [`(allow file-write* ${pathRules([worktree], "subpath")})`] : []),
     `(deny file-write* ${pathRules(reserved, "subpath")})`,
@@ -60,15 +65,16 @@ function supportsConfinement(): boolean {
     }).exitCode === 0;
 }
 
-export async function confine(role: ManagedRole, cwd: string, projectPath: string, dataDir: string, sessionId: string) {
+export async function confine(role: ManagedRole | "integration-check", cwd: string, projectPath: string, dataDir: string, sessionId: string) {
   if (!supportsConfinement()) {
     if (role === "coordinator") throw new ApiError(409, "Coordinator requires the macOS filesystem sandbox");
+    if (role === "integration-check") throw new ApiError(409, "Integration checks require the macOS filesystem sandbox");
     return;
   }
   const repo = await openRepository(projectPath);
   const serverData = await realpath(dataDir);
   const checkoutPaths = await Promise.all((await listWorktrees(repo)).map(({ path }) => canonicalPath(path)));
-  const worker = role === "task-worker" ? await realpath(cwd) : undefined;
+  const worker = role !== "coordinator" ? await realpath(cwd) : undefined;
   if (worker && (worker !== cwd || worker === repo.root || !checkoutPaths.includes(worker) ||
       dirname(worker) !== join(repo.commonDir, "yggdrasill", "worktrees"))) {
     throw new ApiError(409, "Task filesystem confinement requires a managed worktree");
@@ -86,7 +92,7 @@ export async function confine(role: ManagedRole, cwd: string, projectPath: strin
     await Promise.all(["cache", "state"].map(path => mkdir(join(scratch, path))));
     return {
       command: sandbox,
-      args: ["-p", policy(repositoryPaths, serverData, privateFiles, worker)],
+      args: ["-p", policy(repositoryPaths, serverData, privateFiles, worker, role === "integration-check" ? scratch : undefined)],
       env: { TMPDIR: scratch, TMP: scratch, TEMP: scratch, XDG_CACHE_HOME: join(scratch, "cache"), XDG_STATE_HOME: join(scratch, "state") },
       dispose,
     };

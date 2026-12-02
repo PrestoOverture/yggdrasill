@@ -230,7 +230,16 @@ const connection = new AgentApp()
         await hold();
         return { stopReason: "cancelled" };
       }
-      if (brief === "question") {
+      const fileTask = /^(file|gate):([a-z]+\.txt)$/.exec(brief ?? "");
+      if (fileTask) {
+        if (fileTask[1] === "gate") {
+          await message("Waiting for fixture release");
+          const marker = `${process.env.FAKE_M8_CHECKOUT}.release`;
+          while (!(await Bun.file(marker).exists())) await Bun.sleep(10);
+        }
+        await writeFile(fileTask[2], `worker file: ${fileTask[2]}\n`);
+        await message(`Worker wrote ${fileTask[2]}`);
+      } else if (brief === "question") {
         await withMcp(async mcp => {
           const names = (await mcp.listTools()).tools.map(tool => tool.name).sort();
           await message(`Worker tools: ${names.join(", ")}`);
