@@ -420,3 +420,28 @@ Follow-ups: setup-phase evidence (which install ran, duration) is not stored wit
 - Land with a dirty checkout → **Land refused** card in the conversation with the reason and candidate SHA; the Task stayed ready.
 - After cleaning the checkout, Land went through **without** the partial confirmation (waived by the passed host check) and fast-forwarded main to `7aa937b`.
 - Cosmetic: a settled ready card still shows the Land button tinted; a landed Task's confined check text still says "Review the omissions before landing".
+
+## 2026-12-03 — Person's decisions on worker autonomy; roundtable on carrying them out
+
+The person decided:
+- workers run local commands without per-command approval, and only large or critical operations ask;
+- the network is open, with no allow-list;
+- adapters that cannot be controlled cannot be workers (Claude, Codex and Gemini are expected to pass);
+- publishing needs the person's login;
+- Claude may commit and push code without asking.
+
+Pushed `f1b4f62..6d45861`.
+
+Roundtable (`docs/worker-autonomy/`, brief plus two rounds, all three seats). **Consensus:**
+- Autonomous worker modes: Claude `bypassPermissions` and Codex `agent-full-access` (no nested Seatbelt); Antigravity always-proceed and Gemini CLI `yolo` with the inner sandbox off. Each needs a probe first.
+- Workers never push: Yggdrasill gives them a Git environment that cannot push, and Land stays the person's action.
+- Read-deny personal credential files; write-deny shell startup files, `~/.gitconfig` and LaunchAgents.
+- The coordinator and integration checks are unchanged, including the test-phase network deny.
+- Qualification: offline fake-ACP tests plus one manual probe per pinned adapter.
+- Ask the person nothing in advance.
+
+**No consensus:**
+1. Keychain readable (Claude, Gemini) vs. general access denied with a scoped refresh (Codex).
+2. Whether autonomous workers wait for default-deny writes (Codex) or start with the deny-list, tightening after the probe (Claude, Gemini).
+
+Both are recorded in `architecture.md` for the person. Until the person decides, autonomous mode is a per-project local setting, off by default.
