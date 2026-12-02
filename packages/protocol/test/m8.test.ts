@@ -223,6 +223,14 @@ test("conversation input keeps Board IDs and revision and rejects server-owned f
   expect(m8InvalidRequestBodySchema.parse(invalidBody)).toEqual(invalidBody);
 });
 
+test("conversation input optionally selects the coordinator route", () => {
+  const message = { text: "  #2 Review the failure.\n" };
+  expect(sendConversationMessageRequestSchema.parse(message)).toEqual(message);
+  const routed = { ...message, route: "coordinator" };
+  expect(sendConversationMessageRequestSchema.parse(routed)).toEqual(routed);
+  expect(sendConversationMessageRequestSchema.safeParse({ ...message, route: "task" }).success).toBeFalse();
+});
+
 test("M8 clients opt into settings, coordinator, conversation and Task frames", () => {
   const { revision, conversation, settings, entries, workItems } = goldenSchema.parse(golden);
   const hello = { type: "hello", afterSeq: 25, m8: true };

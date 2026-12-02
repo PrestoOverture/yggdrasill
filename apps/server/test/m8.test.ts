@@ -395,6 +395,38 @@ sandboxTest("creates separate Tasks, requires consent for the third, enforces ca
   } finally { await h.close(); }
 }, testTimeout);
 
+sandboxTest("can send a failed Task reference verbatim to the coordinator", async () => {
+  const h = await harness();
+  try {
+    const { conversation } = await h.select();
+    await h.create({ title: "First", brief: "hold" }, { title: "Second", brief: "quick" });
+    await h.ready(2);
+    const workerText = "#2 fail this fixture turn";
+    const routed = await h.send(workerText);
+    const failed = await h.item(2, item => item.state === "failed");
+    const { messages } = await h.detail(failed);
+    expect(messages).toEqual([expect.objectContaining({
+      text: workerText, source: "user", delivery: "delivered", conversationMessageId: routed.id,
+    })]);
+
+    const text = "  #2 What caused the failure?\nPlease summarize.  ";
+    const path = `${h.conversation}/messages`;
+    expect(await h.api("POST", path, 409, { text })).toEqual({ error: "Task cannot accept messages in its current state" });
+    const sent = conversationMessageEntrySchema.parse(await h.api("POST", path, 202, { text, route: "coordinator" }));
+    expect(sent.message).toEqual({ role: "user", text, anchors: [] });
+    const reply = await h.reply(`Coordinator received ${text}`);
+    expect(reply).toMatchObject({ message: {
+      role: "coordinator", text: `Coordinator received ${text}`, sessionId: conversation.coordinator!.sessionId,
+    } });
+    const { entries } = await h.history();
+    expect(entries.filter(entry => entry.kind === "message" && entry.message.role === "user" && entry.message.text === text))
+      .toEqual([sent]);
+    expect(entries.some(entry => entry.kind === "card" && entry.card.kind === "task_routed" && entry.card.messageId === sent.id))
+      .toBeFalse();
+    expect((await h.detail(failed)).messages).toEqual(messages);
+  } finally { await h.close(); }
+}, testTimeout);
+
 sandboxTest("waits for a dependency to land, then pins the new target tip at dispatch", async () => {
   const h = await harness();
   try {

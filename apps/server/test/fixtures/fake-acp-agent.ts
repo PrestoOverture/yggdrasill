@@ -225,6 +225,9 @@ const connection = new AgentApp()
       return { stopReason: "end_turn" };
     }
     if (m8Role === "worker") {
+      if (prompt.text === "#2 fail this fixture turn") {
+        throw new RequestError(-32000, "Fixture worker failure");
+      }
       const brief = /^Task #[0-9]+: [^\n]+\n\n(.*?)\n\nWork only/s.exec(prompt.text)?.[1];
       if (brief === "hold") {
         await message("Holding the worker turn");
