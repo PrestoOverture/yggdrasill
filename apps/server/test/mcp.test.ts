@@ -49,6 +49,7 @@ async function harness() {
   const boardFile = join(projectPath, ".yggdrasill/board.json");
   const received = join(dir, "received.json");
   await mkdir(join(projectPath, ".yggdrasill"), { recursive: true });
+  await gitLine(projectPath, "init", "--quiet", "--template=");
   await writeFile(boardFile, JSON.stringify(initialBoard));
   await writeFile(join(dir, "agents.json"), JSON.stringify([
     { id: "http", args: [fixture] },
@@ -151,6 +152,7 @@ async function withTrustBoard(
   const client = new Client({ name: "ygg-mcp-test", version: "1.0.0" });
   try {
     await mkdir(join(root, ".yggdrasill"));
+    await gitLine(root, "init", "--quiet", "--template=");
     await writeFile(boardFile, JSON.stringify({ version: 1, rev: 7, features }));
     const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
     registerBoardReadTool(server, root);
@@ -1606,6 +1608,7 @@ test("board tools preserve facts and keep project-relative paths inside the sele
   try {
     const otherProjectPath = join(h.dir, "other-project");
     await mkdir(otherProjectPath);
+    await gitLine(otherProjectPath, "init", "--quiet", "--template=");
     const { project } = h.store.addProject(otherProjectPath);
     const url = httpURL((await h.startAgent("http", project.id)).servers);
     const client = await h.connect(new StreamableHTTPClientTransport(url));
@@ -1896,6 +1899,7 @@ test("both upsert tools reject protected layers and write intents directly", asy
       { id: "fact", text: "Verified fact", layer: "fact" },
     );
     await mkdir(join(root, ".yggdrasill"));
+    await gitLine(root, "init", "--quiet", "--template=");
     await writeFile(boardFile, JSON.stringify(board));
     await writeFile(join(root, "probe.test.ts"), 'test("probe", () => {});');
     const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();

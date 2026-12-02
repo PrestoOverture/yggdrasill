@@ -331,7 +331,50 @@ function summarizeSamples(samples: SampleView[]) {
   return { sampleCounts, attentionSamples };
 }
 
-export function registerBoardReadTool(server: McpServer, projectPath: string): void {
+export async function readBoardTool(projectPath: string, detail: "summary" | "full", featureId?: string, featureIds?: string[]) {
+  const repo = await openRepository(projectPath);
+  const board = await loadBoard(repo.root);
+  if (featureId !== undefined) requireFeature(board.features.find(feature => feature.id === featureId));
+  if (featureIds) {
+    const knownIds = new Set(board.features.map(feature => feature.id));
+    const missingIds = featureIds.filter(id => !knownIds.has(id));
+    if (missingIds.length) {
+      throw new BoardError(404, `Feature not found: ${missingIds.map(id => JSON.stringify(id)).join(", ")}`);
+    }
+  }
+  const { runs } = readBoardState(await boardStatePath(repo));
+  const view = await createBoardView(repo.root, board, { runs }, new Map());
+  const selectedIds = new Set(featureIds ?? (featureId === undefined ? [] : [featureId]));
+  const features = view.features.filter(feature => !selectedIds.size || selectedIds.has(feature.id));
+  const relations = (view.relations ?? []).filter(({ featureId, reliesOn }) =>
+    !selectedIds.size || selectedIds.has(featureId) || selectedIds.has(reliesOn));
+  const summaryOnly = detail === "summary";
+  return {
+    rev: view.boardRev,
+    ...(board.testCommand !== undefined && { testCommand: board.testCommand }),
+    ...(board.testCwd !== undefined && { testCwd: board.testCwd }),
+    ...(summaryOnly && board.junitPath !== undefined && { junitPath: board.junitPath }),
+    ...(summaryOnly && board.testTimeoutSec !== undefined && { testTimeoutSec: board.testTimeoutSec }),
+    ...boardMeta(board),
+    branches: board.branches ?? [],
+    coverageGap: view.coverageGap,
+    relations: summaryOnly
+      ? relations.map(({ evidence, ...relation }) => ({ ...relation, ...(!relation.verified && { evidence }) }))
+      : relations,
+    features: features.map(({ id, title, summary, branchId, shortName, place, paths, behaviours, samples, status }) => ({
+      id, title, ...(summary !== undefined && { summary }), branchId,
+      ...(shortName !== undefined && { shortName }), place, paths,
+      ...(summaryOnly ? { status, behaviourCount: behaviours.length, ...summarizeSamples(samples) } : {
+        behaviours, status,
+        samples: samples.map(({ id, text, layer, place, test, status, reasons }) => ({
+          id, text, layer, place, ...(test !== undefined && { test }), status, reasons,
+        })),
+      }),
+    })),
+  };
+}
+
+export function registerBoardReadTool(server: McpServer, projectPath: string, authorize = () => {}): void {
   server.registerTool("get_board", {
     description: 'Read the board with detail: "summary" first, then use featureIds for full details on the features you plan to change.',
     inputSchema: z.strictObject({
@@ -345,46 +388,8 @@ export function registerBoardReadTool(server: McpServer, projectPath: string): v
     annotations: { readOnlyHint: true },
   }, async ({ detail, featureId, featureIds }) => {
     try {
-      const repo = await openRepository(projectPath);
-      const board = await loadBoard(repo.root);
-      if (featureId !== undefined) requireFeature(board.features.find(feature => feature.id === featureId));
-      if (featureIds) {
-        const knownIds = new Set(board.features.map(feature => feature.id));
-        const missingIds = featureIds.filter(id => !knownIds.has(id));
-        if (missingIds.length) {
-          throw new BoardError(404, `Feature not found: ${missingIds.map(id => JSON.stringify(id)).join(", ")}`);
-        }
-      }
-      const { runs } = readBoardState(await boardStatePath(repo));
-      const view = await createBoardView(repo.root, board, { runs }, new Map());
-      const selectedIds = new Set(featureIds ?? (featureId === undefined ? [] : [featureId]));
-      const features = view.features.filter(feature => !selectedIds.size || selectedIds.has(feature.id));
-      const relations = (view.relations ?? []).filter(({ featureId, reliesOn }) =>
-        !selectedIds.size || selectedIds.has(featureId) || selectedIds.has(reliesOn));
-      const summaryOnly = detail === "summary";
-      return toolResult({
-        rev: view.boardRev,
-        ...(board.testCommand !== undefined && { testCommand: board.testCommand }),
-        ...(board.testCwd !== undefined && { testCwd: board.testCwd }),
-        ...(summaryOnly && board.junitPath !== undefined && { junitPath: board.junitPath }),
-        ...(summaryOnly && board.testTimeoutSec !== undefined && { testTimeoutSec: board.testTimeoutSec }),
-        ...boardMeta(board),
-        branches: board.branches ?? [],
-        coverageGap: view.coverageGap,
-        relations: summaryOnly
-          ? relations.map(({ evidence, ...relation }) => ({ ...relation, ...(!relation.verified && { evidence }) }))
-          : relations,
-        features: features.map(({ id, title, summary, branchId, shortName, place, paths, behaviours, samples, status }) => ({
-          id, title, ...(summary !== undefined && { summary }), branchId,
-          ...(shortName !== undefined && { shortName }), place, paths,
-          ...(summaryOnly ? { status, behaviourCount: behaviours.length, ...summarizeSamples(samples) } : {
-            behaviours, status,
-            samples: samples.map(({ id, text, layer, place, test, status, reasons }) => ({
-              id, text, layer, place, ...(test !== undefined && { test }), status, reasons,
-            })),
-          }),
-        })),
-      });
+      authorize();
+      return toolResult(await readBoardTool(projectPath, detail, featureId, featureIds));
     } catch (error) {
       return error instanceof BoardError
         ? toolResult({ error: error.message, status: error.status })
@@ -395,7 +400,7 @@ export function registerBoardReadTool(server: McpServer, projectPath: string): v
 
 export function registerBoardTools(
   server: McpServer,
-  { projectPath, onBoardWrite }: { projectPath: string; onBoardWrite?: (rev: number) => void },
+  { projectPath, onBoardWrite, authorize = () => {} }: { projectPath: string; onBoardWrite?: (rev: number) => void; authorize?: () => void },
 ): void {
   async function write(
     { featureId, expectedRev: rev }: { featureId: string; expectedRev: number },
@@ -403,6 +408,7 @@ export function registerBoardTools(
     includeErrorStatus = false,
   ) {
     try {
+      authorize();
       const result: Partial<BindingResult> = {};
       const { board, conflict } = await updateBoard(projectPath, rev, async board => {
         Object.assign(result, await update(board));
@@ -424,6 +430,7 @@ export function registerBoardTools(
     rev: number, update: (board: Board) => void | Promise<void>, result: (board: Board) => object,
   ) {
     try {
+      authorize();
       const { board, conflict } = await updateBoard(projectPath, rev, update, onBoardWrite);
       return toolResult({ ...(conflict && { error: "Revision mismatch" }), rev: board.rev, ...result(board) });
     } catch (error) {
@@ -495,6 +502,7 @@ export function registerBoardTools(
     inputSchema: z.strictObject({ expectedRev, ...setTestCommandFields }),
   }, async args => {
     try {
+      authorize();
       const { board, conflict } = await updateBoard(
         projectPath,
         args.expectedRev,
@@ -519,6 +527,7 @@ export function registerBoardTools(
     inputSchema: z.strictObject({ expectedRev, changes: z.array(boardChangeSchema).min(1) }),
   }, async args => {
     try {
+      authorize();
       let verified: boolean | undefined;
       const { board, conflict } = await updateBoard(projectPath, args.expectedRev, async board => {
         const draft = structuredClone(board);

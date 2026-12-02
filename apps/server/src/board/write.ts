@@ -1,11 +1,12 @@
 import { randomUUID } from "node:crypto";
-import { mkdir, rename, rm, writeFile } from "node:fs/promises";
+import { mkdir, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import {
   arrangeGraphPlaces, MAX_GRAPH_ROWS, resolveBoardRowSpans, resolveGraphPlaces, UNSORTED_BRANCH_ID,
   type Board,
 } from "@ygg/protocol";
 import { boardFile, boardPath, loadBoard } from "./files.js";
+import { beginBoardCommit } from "./commit.js";
 import { BoardError } from "./git.js";
 
 const pendingWrites = new Map<string, Promise<void>>();
@@ -20,10 +21,12 @@ export async function updateBoard(
   expectedRev: number,
   update: "rearrangeGraph" | ((board: Board) => void | Promise<void>),
   onWrite?: (rev: number) => void,
+  summary = "update board",
 ): Promise<{ board: Board; conflict: boolean }> {
   const path = await boardPath(root, boardFile);
   // Serialize the check and rename across sessions targeting the same board file.
   const result = (pendingWrites.get(path) ?? Promise.resolve()).then(async () => {
+    const commit = await beginBoardCommit(root, path);
     const board: Board = await loadBoard(root).catch(error => {
       if (error instanceof BoardError && error.status === 404) {
         return { version: 1 as const, rev: 0, branches: [], features: [] };
@@ -51,7 +54,7 @@ export async function updateBoard(
     const temporary = join(directory, `board-${randomUUID()}.tmp`);
     try {
       await writeFile(temporary, JSON.stringify(board, null, 2) + "\n", { flag: "wx", mode: 0o600 });
-      await rename(temporary, path);
+      await commit(temporary, update === "rearrangeGraph" ? "rearrange graph" : summary);
       onWrite?.(board.rev);
     } finally {
       await rm(temporary, { force: true });

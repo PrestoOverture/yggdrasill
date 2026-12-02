@@ -107,7 +107,7 @@ export function spawnAcp({ command, args, cwd, env, secretValues }: Launch) {
   });
   const redactor = createRedactor(secretValues);
   let eventHandler: (id: string, event: AgentEvent) => void = () => {};
-  let permissionHandler: (id: string, request: PermissionRequest) => Promise<string | null> = async () => null;
+  let permissionHandler: (id: string, request: PermissionRequest, locations: string[]) => Promise<string | null> = async () => null;
   let modeHandler: (mode: SessionMode | undefined) => void = () => {};
   let activityHandler: () => void = () => {};
   let authDescriptions: string[] = [];
@@ -208,7 +208,8 @@ export function spawnAcp({ command, args, cwd, env, secretValues }: Launch) {
           return { optionId: publicId, name: redactor.redact(name), kind };
         }),
       };
-      const selected = await permissionHandler(sessionId, request);
+      const locations = params.toolCall.locations?.map(({ path }) => path) ?? mapper.toolLocations(toolCallId) ?? [];
+      const selected = await permissionHandler(sessionId, request, locations);
       const optionId = selected === null ? undefined : optionIds.get(selected);
       return { outcome: optionId === undefined ? { outcome: "cancelled" } : { outcome: "selected", optionId } };
     });

@@ -17,6 +17,9 @@ import {
 } from "@ygg/protocol";
 import { builtInPresets } from "../orchestration/presets.js";
 
+import { projectIdentity } from "./project-identity.js";
+import { openM8Store } from "./m8.js";
+
 export function openStore(filename: string) {
   const db = new Database(filename, { strict: true });
   db.exec(`
@@ -49,6 +52,20 @@ export function openStore(filename: string) {
     );
   `);
 
+  const m8 = openM8Store(db);
+  const identity = projectIdentity(db, m8);
+
+  function getProject(id: string): Project | null {
+    const project = db.query<Project, [string]>("SELECT * FROM projects WHERE id = ?").get(id);
+    return project && identity.resolve(project);
+  }
+
+  function projectIds(id: string): string[] {
+    identity.refresh();
+    const project = getProject(id);
+    return project ? identity.ids(project) : [id];
+  }
+
   function savePreset(preset: Preset): void {
     db.run(`
       INSERT INTO presets (id, info) VALUES (?, ?)
@@ -67,26 +84,42 @@ export function openStore(filename: string) {
       return db.transaction(action)();
     },
 
+    m8,
+
     listProjects(): Project[] {
-      return db.query<Project, []>("SELECT * FROM projects ORDER BY rowid").all();
+      identity.refresh();
+      const canonical = new Map<string, Project>();
+      for (const project of db.query<Project, []>("SELECT * FROM projects ORDER BY rowid").all()) {
+        const resolved = identity.resolve(project);
+        canonical.set(resolved.id, resolved);
+      }
+      return [...canonical.values()];
     },
 
-    getProject(id: string): Project | null {
-      return db.query<Project, [string]>("SELECT * FROM projects WHERE id = ?").get(id);
-    },
+    getProject,
 
-    addProject(path: string): { project: Project; created: boolean } {
+    projectIds,
+
+    addProject(path: string, commonDir?: string): { project: Project; created: boolean } {
+      if (commonDir) {
+        identity.refresh();
+        const project = identity.find(commonDir);
+        if (project) return { project, created: false };
+      }
       const project = db.query<Project, [string, string, string, string]>(`
         INSERT INTO projects (id, name, path, addedAt) VALUES (?, ?, ?, ?)
         ON CONFLICT(path) DO NOTHING RETURNING *
       `).get(randomUUID(), basename(path) || path, path, new Date().toISOString());
-      if (project) return { project, created: true };
+      if (project) {
+        if (commonDir) identity.remember(project.id, commonDir);
+        return { project, created: true };
+      }
 
       const existing = db.query<Project, [string]>(
         "SELECT * FROM projects WHERE path = ?",
       ).get(path);
       if (!existing) throw new Error("Could not read the added project");
-      return { project: existing, created: false };
+      return { project: identity.resolve(existing), created: false };
     },
 
     listProfiles(): Profile[] {
@@ -159,8 +192,8 @@ export function openStore(filename: string) {
       const rows = projectId === undefined
         ? db.query<{ info: string }, []>("SELECT info FROM sessions ORDER BY rowid").all()
         : db.query<{ info: string }, [string]>(
-          "SELECT info FROM sessions WHERE projectId = ? ORDER BY rowid",
-        ).all(projectId);
+          "SELECT info FROM sessions WHERE projectId IN (SELECT value FROM json_each(?)) ORDER BY rowid",
+        ).all(JSON.stringify(projectIds(projectId)));
       return rows.map(({ info }) => sessionInfoSchema.parse(JSON.parse(info)));
     },
 

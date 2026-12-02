@@ -1,13 +1,14 @@
-import { randomUUID } from "node:crypto";
+import { createHmac, randomUUID } from "node:crypto";
 import { realpath, stat } from "node:fs/promises";
 import { isAbsolute } from "node:path";
 import type {
-  AgentEvent, CreateSessionRequest, PermissionRequest, ResolveApprovalRequest, SessionInfo, SessionStatus,
+  AgentEvent, CreateSessionRequest, EventEnvelope, PermissionRequest, ResolveApprovalRequest, SessionInfo, SessionStatus,
 } from "@ygg/protocol";
 import { isQuotaFailure, PROMPT_ERROR_PREFIX, spawnAcp } from "../agents/acp/adapter.js";
 import { createRedactor } from "../agents/acp/updates.js";
 import type { AgentRegistry } from "../agents/registry.js";
 import { ApiError } from "../http/errors.js";
+import { confine, isWorkerEditLocation, type ManagedRole } from "../m8/confinement.js";
 import type { McpService } from "../mcp/server.js";
 import type { Profiles } from "../profiles/store.js";
 import type { Store } from "../store/index.js";
@@ -20,13 +21,25 @@ type RunSession = Pick<SessionInfo, "worktreeId" | "access"> & {
   signal: AbortSignal;
   onCreated: (session: SessionInfo) => void;
 };
+type ManagedSession = {
+  role: ManagedRole;
+  worktreeId?: string;
+  onCreated?: (session: SessionInfo) => void;
+  confirmedProvider?: { key: string; fingerprint: string };
+};
 type TurnResult = { stopReason: TurnEnd["stopReason"]; finalMessage: string; error?: string };
 
 export interface SessionManager {
   create(request: CreateSessionRequest, run?: RunSession): Promise<SessionInfo>;
+  createManaged(request: CreateSessionRequest, options: ManagedSession): Promise<SessionInfo>;
+  providerFingerprint(profileId: string, key: string): string;
+  shutdownManaged(): Promise<void>;
+  connected(sessionId: string): boolean;
+  subscribe(listener: (envelope: EventEnvelope) => void): void;
+  redact(sessionId: string, text: string): string;
   createWithMcp(request: CreateSessionRequest): Promise<SessionInfo>;
   prompt(sessionId: string, text: string): Promise<void>;
-  promptAndWait(sessionId: string, text: string): Promise<TurnResult>;
+  promptAndWait(sessionId: string, text: string, accept?: () => (() => void) | void): Promise<TurnResult>;
   cancel(sessionId: string): Promise<void>;
   setMode(sessionId: string, modeId: string): Promise<void>;
   resolveApproval(sessionId: string, request: ResolveApprovalRequest): Promise<void>;
@@ -54,6 +67,7 @@ type LiveSession = {
   turn?: Turn;
   backgroundTimer?: ReturnType<typeof setTimeout>;
   settingMode?: boolean;
+  dispose?: () => Promise<void>;
 };
 type TurnEnd = Extract<AgentEvent, { kind: "turn_end" }>;
 const readOnlyKinds = new Set(["read", "search", "think", "fetch"]);
@@ -73,14 +87,16 @@ async function checkedCwd(path: string): Promise<string> {
 }
 
 export function createSessionManager({
-  store, registry, profiles, hub = createWebSocketHub(store), mcp,
+  store, registry, profiles, hub = createWebSocketHub(store), mcp, dataDir,
 }: {
   store: Store;
   registry: AgentRegistry;
   profiles: Profiles;
   hub?: ReturnType<typeof createWebSocketHub>;
   mcp?: McpService;
+  dataDir?: string;
 }): SessionManager {
+  const listeners: ((event: EventEnvelope) => void)[] = [];
   const live = new Map<string, LiveSession>();
   const resumingForPrompt = new Set<string>();
 
@@ -91,7 +107,8 @@ export function createSessionManager({
   }
 
   function emit(id: string, event: AgentEvent): void {
-    hub.appendEvent(id, event);
+    const envelope = hub.appendEvent(id, event);
+    for (const listener of listeners) listener(envelope);
   }
 
   function transition(session: SessionInfo, status: SessionStatus, detail?: string): SessionInfo {
@@ -107,6 +124,7 @@ export function createSessionManager({
     });
     hub.publishEvent(envelope);
     hub.publishSession(next);
+    for (const listener of listeners) listener(envelope);
     return next;
   }
 
@@ -115,9 +133,9 @@ export function createSessionManager({
     for (const { sessionId, event } of store.replayEvents()) {
       if (event.kind === "approval_request") {
         const { kind: _, ...request } = event;
-        pending.set(event.requestId, { ...request, sessionId });
+        pending.set(`${sessionId}:${event.requestId}`, { ...request, sessionId });
       } else if (event.kind === "approval_resolved") {
-        pending.delete(event.requestId);
+        pending.delete(`${sessionId}:${event.requestId}`);
       }
     }
     return [...pending.values()];
@@ -199,16 +217,35 @@ export function createSessionManager({
     };
   }
 
+  function fingerprint({ agentId, command, args, env }: ReturnType<typeof launch>, key: string): string {
+    // Include the effective command and endpoint/auth configuration. Unknown
+    // adapter configuration is treated conservatively as a provider change.
+    const effective = Object.entries({ ...process.env, ...env })
+      .filter(([name]) => Object.hasOwn(env, name) || credentialKey.test(name) ||
+        /(?:ENDPOINT|BASE_URL|API_URL|PROVIDER|_HOST)/i.test(name))
+      .sort(([a], [b]) => a.localeCompare(b));
+    return createHmac("sha256", key).update(JSON.stringify({ agentId, command, args, effective })).digest("hex");
+  }
+
   async function start(session: SessionInfo, config: ReturnType<typeof launch>, restoring: boolean, requireMcp = false) {
     const { id } = session;
+    const role = session.role === "coordinator" || session.role === "task-worker" ? session.role : undefined;
     const mcpAccess = mcp?.issue(session);
     const secretValues = mcpAccess ? [...config.secretValues, mcpAccess.token] : config.secretValues;
     let runtime: LiveSession | undefined;
     let published = !requireMcp;
     let exitDetail: string | undefined;
+    let boundary: Awaited<ReturnType<typeof confine>>;
     try {
-      const connection = spawnAcp({ ...config, cwd: session.cwd, secretValues });
-      const owned: LiveSession = { connection, mcpAccess, approvals: new Map() };
+      if (role && dataDir) boundary = await confine(role, session.cwd, store.getProject(session.projectId)!.path, dataDir, id);
+      if (published && get(id).status !== "starting") throw new ApiError(409, "Session was closed");
+      if (role === "coordinator" && !boundary) throw new ApiError(409, "Coordinator filesystem confinement is unavailable");
+      const connection = spawnAcp({
+        ...config, cwd: session.cwd, secretValues,
+        ...(boundary && { command: boundary.command, args: [...boundary.args, config.command, ...config.args],
+          env: { ...config.env, ...boundary.env } }),
+      });
+      const owned: LiveSession = { connection, mcpAccess, approvals: new Map(), dispose: boundary?.dispose };
       runtime = owned;
       live.set(id, owned);
 
@@ -222,6 +259,7 @@ export function createSessionManager({
           clearTimeout(owned.backgroundTimer);
           live.delete(id);
           mcpAccess?.revoke();
+          void owned.dispose?.();
           finishTurn(id, owned, "error", event.detail);
           if (published) transition(get(id), "error", event.detail);
         } else if (published) {
@@ -235,7 +273,7 @@ export function createSessionManager({
           emit(id, event);
         }
       });
-      connection.onPermission(async (_, request) => {
+      connection.onPermission(async (_, request, locations) => {
         const turn = owned.turn;
         if (live.get(id) !== owned || !published || turn?.cancelled || (!turn && !request.subagentId)) return null;
         const current = get(id);
@@ -247,6 +285,12 @@ export function createSessionManager({
           emit(id, { kind: "approval_resolved", requestId: request.requestId, optionId, subagentId: request.subagentId });
           return optionId;
         }
+        if (role === "task-worker" && boundary && request.toolKind === "edit" && locations.length &&
+            (await Promise.all(locations.map(path => isWorkerEditLocation(session.cwd, path)))).every(Boolean)) {
+          const allow = request.options.find(option => option.kind === "allow_once");
+          if (allow && live.get(id) === owned && !turn?.cancelled) return allow.optionId;
+        }
+        if (live.get(id) !== owned || turn?.cancelled) return null;
         return new Promise<string | null>(resolve => {
           owned.approvals.set(request.requestId, { request, resolve });
           if (turn) transition(current, "awaiting_approval");
@@ -259,7 +303,7 @@ export function createSessionManager({
       if (live.get(id) !== owned) throw new Error("Agent disconnected during startup");
       const mcpServers = mcpAccess?.serversFor(connection.capabilities) ?? [];
       if (requireMcp) {
-        if (!mcpServers.length) throw new ApiError(409, "Draft agent requires HTTP or stdio MCP support");
+        if (!mcpServers.length) throw new ApiError(409, `${role === "coordinator" ? "Coordinator" : "Draft agent"} requires HTTP or stdio MCP support`);
         transition(session, "starting", modelNote(config));
         published = true;
       }
@@ -304,8 +348,9 @@ export function createSessionManager({
       if (!runtime || live.get(id) === runtime) {
         clearTimeout(runtime?.backgroundTimer);
         live.delete(id);
-        if (published) transition(get(id), "error", failure.message);
+        if (published && get(id).status !== "closed") transition(get(id), "error", failure.message);
         await runtime?.connection.close().catch(() => {});
+        await boundary?.dispose();
       }
       if (published && get(id).status === "closed") throw new ApiError(409, "Session was closed");
       throw failure;
@@ -366,12 +411,16 @@ export function createSessionManager({
     if (config.ignoredModel) return "Profile model ignored: the agent has no model mapping";
   }
 
-  async function create(request: CreateSessionRequest, run?: RunSession, requireMcp = false) {
+  async function create(request: CreateSessionRequest, run?: RunSession, requireMcp = false, managed?: ManagedSession) {
     const project = store.getProject(request.projectId);
     if (!project) throw new ApiError(404, "Project not found");
     const cwd = await checkedCwd(request.cwd ?? project.path);
     run?.signal.throwIfAborted();
     const config = launch(request.profileId);
+    const confirmed = managed?.confirmedProvider;
+    if (confirmed && fingerprint(config, confirmed.key) !== confirmed.fingerprint) {
+      throw new ApiError(409, "Coordinator profile changed before startup");
+    }
     const session: SessionInfo = {
       id: randomUUID(),
       projectId: project.id,
@@ -381,11 +430,18 @@ export function createSessionManager({
       cwd,
       createdAt: new Date().toISOString(),
       status: "starting",
+      ...(managed && { role: managed.role, worktreeId: managed.worktreeId }),
       ...(run && { runId: run.runId, role: run.role, worktreeId: run.worktreeId, access: run.access }),
     };
     if (!requireMcp) {
       transition(session, "starting", modelNote(config));
       run?.onCreated(session);
+      try {
+        managed?.onCreated?.(session);
+      } catch (error) {
+        transition(session, "closed");
+        throw error;
+      }
     }
     return start(session, config, false, requireMcp);
   }
@@ -400,12 +456,14 @@ export function createSessionManager({
     if (existing && session.status === "idle") return session;
 
     const config = launch(session.profileId);
+    if (session.role === "coordinator") throw new ApiError(409, "Select the coordinator in the project conversation");
     if (config.agentId !== session.agentId) throw new ApiError(409, "Profile agent has changed");
     transition(session, "starting", modelNote(config));
     live.delete(id);
     existing?.mcpAccess?.revoke();
     try {
       await existing?.connection.close();
+      await existing?.dispose?.();
       const cwd = await checkedCwd(session.cwd);
       if (get(id).status !== "starting") throw new ApiError(409, "Session was closed");
       return start({ ...session, cwd }, config, true);
@@ -415,7 +473,7 @@ export function createSessionManager({
     }
   }
 
-  async function beginPrompt(id: string, text: string) {
+  async function beginPrompt(id: string, text: string, accept?: () => (() => void) | void) {
     let session = get(id);
     if (session.status !== "idle" || resumingForPrompt.has(id)) {
       throw new ApiError(409, "Session is not ready for a prompt");
@@ -437,8 +495,15 @@ export function createSessionManager({
     }
     const { promise, resolve } = Promise.withResolvers<TurnResult>();
     const turn: Turn = { cancelled: false, hasOutput: false, finalMessage: "", complete: resolve };
+    const { envelope, publish } = store.transaction(() => {
+      const publish = accept?.();
+      const envelope = store.appendEvent(id, { kind: "user_message", text: runtime.connection.redact(text) });
+      return { envelope, publish };
+    });
     runtime.turn = turn;
-    emit(id, { kind: "user_message", text: runtime.connection.redact(text) });
+    publish?.();
+    hub.publishEvent(envelope);
+    for (const listener of listeners) listener(envelope);
     transition(session, "running");
     void runTurn(id, session.agentSessionId, runtime, turn, text);
     return { completion: promise };
@@ -446,12 +511,31 @@ export function createSessionManager({
 
   return {
     create,
+    createManaged: (request, options) => create(request, undefined, options.role === "coordinator", options),
+    providerFingerprint: (profileId, key) => fingerprint(launch(profileId), key),
+    async shutdownManaged() {
+      const pending: Promise<unknown>[] = [];
+      for (const [id, runtime] of live) {
+        const role = get(id).role;
+        if (role !== "coordinator" && role !== "task-worker") continue;
+        live.delete(id);
+        clearTimeout(runtime.backgroundTimer);
+        runtime.mcpAccess?.revoke();
+        for (const approval of runtime.approvals.values()) approval.resolve(null);
+        runtime.turn?.complete({ stopReason: "cancelled", finalMessage: "" });
+        pending.push(runtime.connection.close().finally(() => runtime.dispose?.()));
+      }
+      await Promise.allSettled(pending);
+    },
+    connected: id => live.has(id),
+    subscribe: listener => { listeners.push(listener); },
+    redact: (id, text) => live.get(id)?.connection.redact(text) ?? text,
     createWithMcp: request => create(request, undefined, true),
     async prompt(id, text) {
       await beginPrompt(id, text);
     },
-    async promptAndWait(id, text) {
-      return (await beginPrompt(id, text)).completion;
+    async promptAndWait(id, text, accept) {
+      return (await beginPrompt(id, text, accept)).completion;
     },
     async cancel(id) {
       const session = get(id);
@@ -514,6 +598,7 @@ export function createSessionManager({
       if (runtime) finishTurn(id, runtime, "cancelled");
       transition(session, "closed");
       await runtime?.connection.close();
+      await runtime?.dispose?.();
     },
     list: projectId => store.listSessions(projectId),
     listPendingApprovals,
