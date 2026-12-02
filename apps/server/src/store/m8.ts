@@ -36,6 +36,7 @@ export type TaskRecord = {
   pendingFinish?: { report: string };
   integrationReport?: string;
   integrationId?: string;
+  hostCheckId?: string;
   integrationRepairSent?: boolean;
   integrationRepairMessageId?: string;
   readyAt?: string;

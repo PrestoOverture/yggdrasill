@@ -69,6 +69,8 @@ export const workItemCheckSchema = z.discriminatedUnion("outcome", [
   }),
 ]);
 
+export const workItemHostCheckSchema = workItemCheckSchema.and(z.object({ boundary: z.literal("host") }));
+
 const candidateFields = {
   baseSha: gitShaSchema,
   tipSha: gitShaSchema,
@@ -87,9 +89,13 @@ export const workItemCandidateSchema = z.object({
   ...candidateFields,
   checks: z.discriminatedUnion("outcome", readyCheckSchemas),
   diffFlags: workItemCandidateDiffFlagsSchema.optional(),
+  hostCheck: workItemHostCheckSchema.optional(),
 }).refine(candidate => candidate.checks.candidateSha === candidate.candidateSha, {
   path: ["checks", "candidateSha"],
   message: "Checks must refer to this candidate",
+}).refine(candidate => !candidate.hostCheck || candidate.hostCheck.candidateSha === candidate.candidateSha, {
+  path: ["hostCheck", "candidateSha"],
+  message: "Host checks must refer to this candidate",
 });
 
 const workItemFields = z.object({
@@ -117,6 +123,8 @@ const workItemFields = z.object({
   candidateSha: gitShaSchema.optional(),
   diffStat: z.string().optional(),
   checks: workItemCheckSchema.optional(),
+  hostCheck: workItemCandidateSchema.shape.hostCheck,
+  hostCheckRunning: z.literal(true).optional(),
 });
 
 export const workItemSchema = z.discriminatedUnion("state", [
@@ -133,6 +141,9 @@ export const workItemSchema = z.discriminatedUnion("state", [
 ]).refine(item => !item.checks || item.checks.candidateSha === item.candidateSha, {
   path: ["checks", "candidateSha"],
   message: "Checks must refer to this candidate",
+}).refine(item => !item.hostCheck || item.hostCheck.candidateSha === item.candidateSha, {
+  path: ["hostCheck", "candidateSha"],
+  message: "Host checks must refer to this candidate",
 });
 
 export const workItemMessageDeliverySchema = z.enum(["queued", "delivered", "cancelled", "failed"]);
@@ -155,6 +166,7 @@ export type WorkItemWait = z.infer<typeof workItemWaitSchema>;
 export type WorkItemCheckCounts = z.infer<typeof workItemCheckCountsSchema>;
 export type WorkItemCheckFailureKind = z.infer<typeof workItemCheckFailureKindSchema>;
 export type WorkItemCheck = z.infer<typeof workItemCheckSchema>;
+export type WorkItemHostCheck = z.infer<typeof workItemHostCheckSchema>;
 export type WorkItemCandidateDiffFlags = z.infer<typeof workItemCandidateDiffFlagsSchema>;
 export type WorkItemCandidate = z.infer<typeof workItemCandidateSchema>;
 export type WorkItem = z.infer<typeof workItemSchema>;

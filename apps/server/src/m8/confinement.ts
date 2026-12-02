@@ -69,6 +69,15 @@ function supportsConfinement(): boolean {
     }).exitCode === 0;
 }
 
+export async function scratchEnvironment(scratch: string) {
+  const cache = join(scratch, "cache");
+  const state = join(scratch, "state");
+  await Promise.all([mkdir(cache), mkdir(state)]);
+  return {
+    TMPDIR: scratch, TMP: scratch, TEMP: scratch, XDG_CACHE_HOME: cache, XDG_STATE_HOME: state,
+  };
+}
+
 export async function confine(role: ManagedRole | "integration-check", cwd: string, projectPath: string, dataDir: string, sessionId: string) {
   if (!supportsConfinement()) {
     if (role === "coordinator") throw new ApiError(409, "Coordinator requires the macOS filesystem sandbox");
@@ -93,17 +102,14 @@ export async function confine(role: ManagedRole | "integration-check", cwd: stri
   const scratch = await mkdtemp(join(tempRoot, `ygg-${sessionId}-`));
   const dispose = () => rm(scratch, { recursive: true, force: true }).catch(() => {});
   try {
-    await Promise.all(["cache", "state"].map(path => mkdir(join(scratch, path))));
+    const env = await scratchEnvironment(scratch);
     const integration = role === "integration-check";
     const filesystemPolicy = policy(repositoryPaths, serverData, privateFiles, worker, integration ? scratch : undefined);
     return {
       command: sandbox,
       args: ["-p", integration ? `${filesystemPolicy}\n${testNetworkPolicy}` : filesystemPolicy],
       setupLauncher: integration ? { command: sandbox, args: ["-p", filesystemPolicy] } : undefined,
-      env: {
-        YGG_CONFINED: "1", TMPDIR: scratch, TMP: scratch, TEMP: scratch,
-        XDG_CACHE_HOME: join(scratch, "cache"), XDG_STATE_HOME: join(scratch, "state"),
-      },
+      env: { ...env, YGG_CONFINED: "1" },
       dispose,
     };
   } catch (error) {

@@ -10,10 +10,11 @@ import {
   projectSettingsResponseSchema, projectSettingsSchema, providerChangeConfirmationRequiredSchema,
   reassignWorkItemRequestSchema, reassignWorkItemResponseSchema, rebaseWorkItemRequestSchema,
   resolveApprovalCardRequestSchema, resolveApprovalCardResponseSchema, selectCoordinatorRequestSchema,
+  runWorkItemHostCheckRequestSchema,
   selectCoordinatorResponseSchema, sendConversationMessageRequestSchema, serverMessageSchema,
   type ServerMessage, updateProjectSettingsRequestSchema, workItemCandidateChangedSchema,
   workItemCandidateSchema, workItemCheckSchema, workItemDetailResponseSchema, workItemListResponseSchema,
-  workItemMessageSchema, workItemSchema,
+  workItemHostCheckSchema, workItemMessageSchema, workItemSchema,
   workItemStateSchema, workItemWaitReasonSchema,
 } from "../src/index.js";
 
@@ -79,6 +80,32 @@ test("ready candidates can include diff flags for tests, entry points and depend
   expect(workItemCandidateSchema.parse(partial)).toEqual(partial);
   expect(workItemCandidateSchema.parse(legacy)).toEqual(legacy);
   expect(workItemCandidateSchema.safeParse({ ...partial, diffFlags: { testsChanged: true } }).success).toBe(false);
+});
+
+test("host check evidence is optional, names its boundary, and belongs to the selected candidate", () => {
+  const entry = golden.entries.find((entry: { id: string }) => entry.id === "ready-partial");
+  const { candidate } = entry.card;
+  const { candidateSha } = candidate;
+  const counts = { passed: 12, failed: 0, skipped: 0 };
+  const hostCheck = { ...candidate.checks, boundary: "host", outcome: "passed", counts };
+  const completed = { ...candidate, hostCheck };
+  const card = { ...entry, card: { ...entry.card, candidate: completed } };
+  const wrongSha = { ...hostCheck, candidateSha: "f".repeat(40) };
+  expect(workItemCheckSchema.parse(candidate.checks)).toEqual(candidate.checks);
+  expect(workItemCandidateSchema.parse(candidate)).toEqual(candidate);
+  expect(workItemHostCheckSchema.parse(hostCheck)).toEqual(hostCheck);
+  expect(workItemHostCheckSchema.safeParse({ ...hostCheck, boundary: undefined }).success).toBe(false);
+  expect(workItemHostCheckSchema.safeParse({ ...hostCheck, boundary: "confined" }).success).toBe(false);
+  expect(workItemHostCheckSchema.safeParse({ ...hostCheck, counts: { ...counts, skipped: 1 } }).success).toBe(false);
+  expect(workItemCandidateSchema.safeParse({ ...candidate, hostCheck: wrongSha }).success).toBe(false);
+  expect(conversationCardEntrySchema.parse(card)).toEqual(card);
+  const item = { ...golden.workItems[0], ...completed, hostCheckRunning: true };
+  expect(workItemSchema.parse(item)).toEqual(item);
+  expect(workItemSchema.safeParse({ ...item, hostCheck: wrongSha }).success).toBe(false);
+  expect(workItemSchema.safeParse({ ...item, hostCheckRunning: false }).success).toBe(false);
+  expect(runWorkItemHostCheckRequestSchema.parse({ candidateSha })).toEqual({ candidateSha });
+  expect(runWorkItemHostCheckRequestSchema.safeParse({ candidateSha: candidateSha.slice(0, 7) }).success).toBe(false);
+  expect(runWorkItemHostCheckRequestSchema.safeParse({ candidateSha, command: "exit 0" }).success).toBe(false);
 });
 
 test("a Task rejects unknown states, incomplete waits, and evidence for another candidate", () => {
