@@ -5,17 +5,19 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
-  apiErrorSchema, boardViewSchema, conversationMessageEntrySchema, m8InvalidRequestBodySchema,
+  apiErrorSchema, boardViewSchema, checksUnavailableConfirmationRequiredSchema, conversationMessageEntrySchema, m8InvalidRequestBodySchema,
   m8ServerMessageSchema, projectConversationResponseSchema, projectSchema, projectSettingsResponseSchema,
   providerChangeConfirmationRequiredSchema, reassignWorkItemResponseSchema, resolveApprovalCardResponseSchema,
-  selectCoordinatorResponseSchema, sessionInfoSchema, workItemDetailResponseSchema, workItemListResponseSchema,
+  selectCoordinatorResponseSchema, sessionInfoSchema, workItemCandidateChangedSchema, workItemDetailResponseSchema, workItemListResponseSchema,
   workItemMessageSchema, workItemSchema, type ConversationCard, type ConversationCardEntry, type M8ServerMessage, type WorkItem,
 } from "@ygg/protocol";
 import { beginBoardCommit } from "../src/board/commit.js";
-import { BoardError, gitBytes, gitLine } from "../src/board/git.js";
+import { BoardError, gitBytes, gitLine, openRepository } from "../src/board/git.js";
+import { getRunningBoardRun } from "../src/board/run.js";
 import { updateBoard } from "../src/board/write.js";
 import { startServer } from "../src/index.js";
 import { confine } from "../src/m8/confinement.js";
+import { buildCandidate, checkCandidate } from "../src/m8/integration.js";
 import { createTaskWorktree } from "../src/orchestration/worktrees.js";
 import { openStore } from "../src/store/index.js";
 
@@ -24,8 +26,8 @@ const testTimeout = 20_000;
 const sandboxTest = process.platform === "darwin" ? test : test.skip;
 const checkoutBoard = ".yggdrasill/board.json";
 
-async function until<T>(name: string, read: () => T | undefined | Promise<T | undefined>): Promise<T> {
-  const end = Date.now() + 5000;
+async function until<T>(name: string, read: () => T | undefined | Promise<T | undefined>, timeoutMs = 5000): Promise<T> {
+  const end = Date.now() + timeoutMs;
   do {
     const result = await read();
     if (result !== undefined) return result;
@@ -48,9 +50,13 @@ async function repository(root: string) {
   }));
   await writeFile(join(root, "tracked.txt"), "main checkout\n");
   await writeFile(join(root, "staged.txt"), "original\n");
+  return commitFiles(root, "Initial project");
+}
+
+async function commitFiles(root: string, title: string) {
   await gitLine(root, "add", "-A");
   await gitLine(root, "-c", "user.name=M8 fixture", "-c", "user.email=fixture@example.test",
-    "commit", "--quiet", "--no-gpg-sign", "-m", "Initial project");
+    "commit", "--quiet", "--no-gpg-sign", "-m", title);
   return gitLine(root, "rev-parse", "HEAD");
 }
 
@@ -134,6 +140,19 @@ async function harness() {
     call(...args.map(input => ({ name: "create_task", args: { ...input, profileId: "default:worker" } })));
   const item = (number: number, predicate: (item: WorkItem) => boolean = () => true) =>
     until(`Task #${number}`, async () => (await list()).workItems.find(item => item.number === number && predicate(item)));
+  const ready = async (number: number, predicate: (item: WorkItem) => boolean = () => true) => {
+    const task = await item(number, task => task.state === "ready" && predicate(task));
+    if (task.state !== "ready") throw new Error("Expected a ready Task");
+    return task;
+  };
+  const land = (task: { id: string; candidateSha: string }, confirmChecksUnavailable?: true) =>
+    api("POST", `${base}/tasks/${task.id}/land`, 202, { candidateSha: task.candidateSha, confirmChecksUnavailable });
+  async function configureChecks(command: string, cwd?: string, timeoutSec?: number) {
+    const path = join(root, checkoutBoard);
+    const board = JSON.parse(await readFile(path, "utf8"));
+    await writeFile(path, JSON.stringify({ ...board, testCommand: command, testCwd: cwd, testTimeoutSec: timeoutSec }));
+    return commitFiles(root, "Configure the target Board checks");
+  }
 
   function connect(m8?: true) {
     const url = new URL("/ws", running.server.url);
@@ -149,7 +168,7 @@ async function harness() {
 
   return {
     dir, root, dataDir, head, project, base, conversation, taskPath, api, history, list, detail, send,
-    select, call, create, item, card, reply, connect,
+    select, call, create, item, ready, land, configureChecks, card, reply, connect,
     get store() { return store; },
     advance(ms: number) { currentTime += ms; running.m8.tick(); },
     async restart() { await stop(); start(); await running.m8.ready; },
@@ -356,8 +375,10 @@ sandboxTest("creates separate Tasks, requires consent for the third, enforces ca
     expect(workItemSchema.parse(await h.api("POST", `${h.taskPath(first)}/discard`, 200)).state).toBe("discarded");
     expect(await access(firstCwd).then(() => true, () => false)).toBeFalse();
     expect(workItemSchema.parse(await h.api("POST", `${h.taskPath(first)}/discard`, 200)).state).toBe("discarded");
+    const ready = await h.ready(3);
     for (const endpoint of ["land", "rebase-retest"]) {
-      expect(apiErrorSchema.parse(await h.api("POST", `${h.taskPath(done)}/${endpoint}`, 501, { candidateSha: h.head })).error).toMatch(/not yet/);
+      const mismatch = workItemCandidateChangedSchema.parse(await h.api("POST", `${h.taskPath(done)}/${endpoint}`, 409, { candidateSha: h.head }));
+      expect(mismatch.candidateSha).toBe(ready.candidateSha);
     }
     const page = await h.history("?limit=2");
     expect(page.entries).toHaveLength(2);
@@ -372,23 +393,300 @@ sandboxTest("waits for a dependency to land, then pins the new target tip at dis
   try {
     await h.select();
     await h.create({ title: "Prerequisite", brief: "quick" });
-    const prerequisite = await h.item(1, item => Boolean(item.tipSha));
+    const prerequisite = await h.ready(1);
     await h.create({ title: "Dependent", brief: "hold", dependsOn: [prerequisite.id] });
     const dependent = await h.item(2);
     expect(dependent).toMatchObject({ state: "waiting", wait: { reason: "dependency", owner: { kind: "work_item", workItemId: prerequisite.id } } });
     expect(dependent.baseSha).toBeUndefined();
     h.advance(1);
     expect((await h.item(2)).state).toBe("waiting");
-    await gitLine(h.root, "merge", "--ff-only", prerequisite.branch);
-    const record = h.store.m8.tasks.get(h.project.id, prerequisite.id)!;
-    const candidateSha = prerequisite.tipSha!;
-    h.store.m8.tasks.set(h.project.id, prerequisite.id, { ...record, item: workItemSchema.parse({
-      ...prerequisite, state: "landed", targetSha: h.head, candidateSha,
-      checks: { outcome: "unavailable", candidateSha }, landedAt: new Date().toISOString(),
-    }) });
-    h.advance(1);
+    await h.land(prerequisite, true);
     const dispatched = await h.item(2, item => Boolean(item.sessionId));
-    expect(dispatched.baseSha).toBe(candidateSha);
+    expect(dispatched.baseSha).toBe(prerequisite.candidateSha);
+  } finally { await h.close(); }
+}, testTimeout);
+
+sandboxTest("checks the merged target with pinned cwd and timeout while the manual Board run holds its lock, then lands", async () => {
+  const h = await harness();
+  const manualRelease = h.root + ".manual-release";
+  const repo = await openRepository(h.root);
+  try {
+    await h.select();
+    await h.create({ title: "Worker file", brief: "gate:worker.txt" });
+    const worker = await h.item(1, item => Boolean(item.sessionId));
+    await mkdir(join(h.root, "checks"));
+    await writeFile(join(h.root, "checks", "marker"), "on-target\n");
+    const command = `if test -f ../worker.txt; then test "$(cat marker)" = on-target && test "$(git rev-parse --abbrev-ref HEAD)" = HEAD; else while test ! -f "${manualRelease}"; do sleep 0.05; done; fi`;
+    const target = await h.configureChecks(command, "checks", 12);
+    const { runId } = await h.api("POST", `${h.base}/board/test-run`, 202) as { runId: string };
+    await writeFile(h.root + ".release", "");
+    const ready = await h.ready(1);
+    expect(ready).toMatchObject({
+      baseSha: h.head, targetSha: target, checks: {
+        outcome: "passed", command, cwd: "checks", timeoutSec: 12, candidateSha: ready.candidateSha, exitCode: 0,
+      },
+    });
+    expect(ready.diffStat).toMatch(/1 file changed, 1 insertion/);
+    expect(await gitLine(h.root, "show", "-s", "--format=%P", ready.candidateSha)).toBe(`${target} ${ready.tipSha}`);
+    expect(await gitLine(h.root, "show", `${ready.candidateSha}:checks/marker`)).toBe("on-target");
+    expect(getRunningBoardRun(repo)?.id).toBe(runId);
+    expect(await Bun.file(join(repo.commonDir, "yggdrasill", "state.json")).exists()).toBeFalse();
+    const integrationId = h.store.m8.tasks.get(h.project.id, worker.id)!.integrationId!;
+    const integration = join(repo.commonDir, "yggdrasill", "worktrees", `integration-${integrationId}`);
+    expect(await gitLine(integration, "rev-parse", "HEAD")).toBe(ready.candidateSha);
+    expect(h.store.getSession(worker.sessionId!)?.cwd).not.toBe(integration);
+    const card = await h.card("task_ready");
+    expect(card.card).toMatchObject({ candidate: { candidateSha: ready.candidateSha, checks: ready.checks } });
+    expect(card.seq).toBeGreaterThan((await h.card("task_worker_finished")).seq);
+    expect(workItemSchema.parse(await h.land(ready)).state).toBe("landing");
+    await h.card("task_landed");
+    expect(await gitLine(h.root, "rev-parse", "HEAD")).toBe(ready.candidateSha);
+    expect(await gitLine(h.root, "status", "--porcelain")).toBe("");
+    expect(await readFile(join(h.root, "worker.txt"), "utf8")).toBe("worker file: worker.txt\n");
+    expect(await gitLine(h.root, "rev-parse", `refs/yggdrasill/tasks/${ready.id}`)).toBe(ready.tipSha);
+    await until("integration worktree cleanup", async () => await access(integration).then(() => undefined, () => true));
+  } finally {
+    await writeFile(manualRelease, "");
+    await until("manual Board run cleanup", () => getRunningBoardRun(repo) ? undefined : true).finally(h.close);
+  }
+}, testTimeout);
+
+sandboxTest("a failed check returns the output tail and candidate evidence to the worker without a ready card", async () => {
+  const h = await harness();
+  try {
+    await h.configureChecks("printf 'check stdout\\n'; printf 'check stderr\\n' >&2; exit 17");
+    await h.select();
+    await h.create({ title: "Broken worker", brief: "quick" });
+    const failed = await h.card("task_failed");
+    expect(failed.card).toMatchObject({ detail: expect.stringContaining("check stderr") });
+    const paused = await h.item(1, item => item.state === "interrupted" && item.checks?.outcome === "failed");
+    expect(paused.checks).toMatchObject({ candidateSha: paused.candidateSha, outcome: "failed", exitCode: 17 });
+    const detail = await h.detail(paused);
+    expect(detail.cards.some(entry => entry.card.kind === "task_ready")).toBeFalse();
+    expect(detail.messages[0]).toMatchObject({ delivery: "delivered", text: expect.stringContaining("check stdout") });
+    expect(h.store.replayEvents(0, paused.sessionId!).some(({ event }) => event.kind === "user_message" &&
+      event.text.includes("check stderr") && event.text.includes("Check exited with code 17"))).toBeTrue();
+  } finally { await h.close(); }
+}, testTimeout);
+
+sandboxTest("a timed-out integration check records its output and sends the worker a repair prompt", async () => {
+  const h = await harness();
+  try {
+    await h.configureChecks("printf 'waiting for dependency\\n'; sleep 60", ".", 10);
+    await h.select();
+    await h.create({ title: "Slow worker", brief: "quick" });
+    const task = await h.item(1, item => Boolean(item.sessionId));
+    const timeout = await until("timed-out check", () => {
+      const current = h.store.m8.tasks.get(h.project.id, task.id)?.item;
+      return current?.checks?.outcome === "timed_out" ? current : undefined;
+    }, 15_000);
+    expect(timeout.checks).toMatchObject({ outcome: "timed_out", exitCode: null, timeoutSec: 10, candidateSha: timeout.candidateSha });
+    await until("timeout delivered to the worker", () => h.store.replayEvents(0, task.sessionId).find(({ event }) =>
+      event.kind === "user_message" && event.text.includes("Check timed out after 10s") && event.text.includes("waiting for dependency")));
+    expect((await h.detail(task)).cards.some(entry => entry.card.kind === "task_ready")).toBeFalse();
+  } finally { await h.close(); }
+}, testTimeout);
+
+sandboxTest("a conflict returns the conflicting paths to the worker without a candidate", async () => {
+  const h = await harness();
+  try {
+    await h.select();
+    await h.create({ title: "Conflicting worker", brief: "gate:worker.txt" });
+    const worker = await h.item(1, item => Boolean(item.sessionId));
+    await writeFile(join(h.root, "worker.txt"), "target addition\n");
+    const target = await commitFiles(h.root, "Conflicting target addition");
+    await writeFile(h.root + ".release", "");
+    const conflict = await h.card("task_failed");
+    expect(conflict.card).toMatchObject({ detail: "Merge conflicts in:\nworker.txt" });
+    await until("conflict delivered to the worker", () => h.store.replayEvents(0, worker.sessionId).find(({ event }) =>
+      event.kind === "user_message" && event.text.includes("Merge conflicts in:\nworker.txt")));
+    const current = await h.item(1);
+    expect(current.candidateSha).toBeUndefined();
+    expect((await h.detail(current)).cards.some(entry => entry.card.kind === "task_ready")).toBeFalse();
+    expect(await gitLine(h.root, "rev-parse", "HEAD")).toBe(target);
+    expect(await readFile(join(h.root, "worker.txt"), "utf8")).toBe("target addition\n");
+  } finally { await h.close(); }
+}, testTimeout);
+
+sandboxTest("requires confirmation for unavailable checks and refuses a touched dirty file without changing the index", async () => {
+  const h = await harness();
+  try {
+    await h.select();
+    await h.create({ title: "Unchecked worker", brief: "quick" });
+    const ready = await h.ready(1);
+    expect(ready.checks).toEqual({ outcome: "unavailable", candidateSha: ready.candidateSha });
+    const path = `${h.taskPath(ready)}/land`;
+    const mismatch = workItemCandidateChangedSchema.parse(await h.api("POST", path, 409, { candidateSha: h.head }));
+    expect(mismatch.candidateSha).toBe(ready.candidateSha);
+    const confirmation = checksUnavailableConfirmationRequiredSchema.parse(await h.api("POST", path, 409, { candidateSha: ready.candidateSha }));
+    expect(confirmation.candidateSha).toBe(ready.candidateSha);
+    const file = join(h.root, "tracked.txt");
+    await writeFile(file, "staged by the person\n");
+    await gitLine(h.root, "add", "--", "tracked.txt");
+    await writeFile(file, "person's latest local version\n");
+    const index = await readFile(join(h.root, ".git", "index"));
+    await h.land(ready, true);
+    const refused = await h.ready(1, item => Boolean(item.detail?.includes("local changes")));
+    expect(refused.candidateSha).toBe(ready.candidateSha);
+    expect(await gitLine(h.root, "rev-parse", "HEAD")).toBe(h.head);
+    expect(await readFile(file, "utf8")).toBe("person's latest local version\n");
+    expect(await readFile(join(h.root, ".git", "index"))).toEqual(index);
+    await gitLine(h.root, "restore", "--source=HEAD", "--staged", "--worktree", "--", "tracked.txt");
+    await h.land(refused, true);
+    await h.card("task_landed");
+    expect(await gitLine(h.root, "rev-parse", "HEAD")).toBe(ready.candidateSha);
+    expect(await readFile(file, "utf8")).toBe("worker: quick\n");
+  } finally { await h.close(); }
+}, testTimeout);
+
+sandboxTest("refuses to overwrite an ignored local file that the candidate adds", async () => {
+  const h = await harness();
+  try {
+    await h.select();
+    await h.create({ title: "Add a file", brief: "file:extra.txt" });
+    const ready = await h.ready(1);
+    const file = join(h.root, "extra.txt");
+    await mkdir(join(h.root, ".git", "info"), { recursive: true });
+    await writeFile(join(h.root, ".git", "info", "exclude"), "extra.txt\n");
+    await writeFile(file, "ignored local contents\n");
+    await h.land(ready, true);
+    await h.ready(1, item => Boolean(item.detail?.includes("ignored local file")));
+    expect(await readFile(file, "utf8")).toBe("ignored local contents\n");
+    expect(await gitLine(h.root, "rev-parse", "HEAD")).toBe(h.head);
+  } finally { await h.close(); }
+}, testTimeout);
+
+sandboxTest("Land rebuilds and checks again after the target moves and requires another click with the new SHA", async () => {
+  const h = await harness();
+  try {
+    await h.configureChecks("test -f worker.txt");
+    await h.select();
+    await h.create({ title: "Needs fresh Land", brief: "file:worker.txt" });
+    const original = await h.ready(1);
+    await writeFile(join(h.root, "newtarget.txt"), "new target\n");
+    const command = "test -f worker.txt && test -f newtarget.txt";
+    const target = await h.configureChecks(command);
+    await h.land(original);
+    const fresh = await h.ready(1, task => task.candidateSha !== original.candidateSha);
+    await h.card("task_ready", card => card.kind === "task_ready" && card.candidate.candidateSha === fresh.candidateSha);
+    expect(fresh).toMatchObject({ targetSha: target, tipSha: original.tipSha, checks: { outcome: "passed", command } });
+    expect(await gitLine(h.root, "rev-parse", "HEAD")).toBe(target);
+    const wrong = workItemCandidateChangedSchema.parse(await h.api("POST", `${h.taskPath(original)}/land`, 409, {
+      candidateSha: original.candidateSha,
+    }));
+    expect(wrong.candidateSha).toBe(fresh.candidateSha);
+    await h.land(fresh);
+    await h.card("task_landed");
+    expect(await gitLine(h.root, "rev-parse", "HEAD")).toBe(fresh.candidateSha);
+  } finally { await h.close(); }
+}, testTimeout);
+
+sandboxTest("landing marks other ready Tasks base behind and retest preserves their worker branch", async () => {
+  const h = await harness();
+  try {
+    await h.configureChecks("test -f alpha.txt || test -f beta.txt");
+    await h.select();
+    await h.create({ title: "Alpha", brief: "file:alpha.txt" }, { title: "Beta", brief: "file:beta.txt" });
+    const [alpha, beta] = await Promise.all([h.ready(1), h.ready(2)]);
+    const readyCard = await h.card("task_ready", card => card.kind === "task_ready" && card.workItemId === beta.id);
+    h.advance(29 * 60_000);
+    await h.land(alpha);
+    const behind = await h.card("task_base_behind");
+    const commitsBehind = Number(await gitLine(h.root, "rev-list", "--count", `${beta.targetSha}..${alpha.candidateSha}`));
+    expect(behind.card).toMatchObject({ workItemId: beta.id, targetSha: alpha.candidateSha, commitsBehind });
+    expect((await h.ready(2)).baseBehindBy).toBe(commitsBehind);
+    h.advance(60_000);
+    const overdue = await h.card("task_stalled", card => card.kind === "task_stalled" && card.workItemId === beta.id);
+    expect(overdue.card).toMatchObject({ reason: "ready_overdue", since: readyCard.createdAt });
+    await h.api("POST", `${h.taskPath(beta)}/rebase-retest`, 202, { candidateSha: beta.candidateSha });
+    const retested = await h.ready(2, item => item.candidateSha !== beta.candidateSha);
+    expect(retested).toMatchObject({ targetSha: alpha.candidateSha, tipSha: beta.tipSha, checks: { outcome: "passed" } });
+    expect(retested.baseBehindBy).toBeUndefined();
+    expect(await gitLine(h.root, "rev-parse", beta.branch)).toBe(beta.tipSha);
+    expect(await gitLine(h.root, "show", `${retested.candidateSha}:alpha.txt`)).toBe("worker file: alpha.txt");
+    const attempt = h.store.m8.tasks.get(h.project.id, beta.id)!.integrationId!;
+    const integration = join(h.root, ".git", "yggdrasill", "worktrees", `integration-${attempt}`);
+    await h.api("POST", `${h.taskPath(beta)}/discard`, 200);
+    expect(await Bun.file(join(integration, ".git")).exists()).toBeFalse();
+    expect(await gitLine(h.root, "rev-parse", `refs/yggdrasill/tasks/${beta.id}`)).toBe(beta.tipSha);
+    expect((await h.detail(beta)).diff).toContain("+worker file: beta.txt");
+  } finally { await h.close(); }
+}, testTimeout);
+
+sandboxTest("the integration check comes from the target even when the committed worker Board names a different command", async () => {
+  const h = await harness();
+  try {
+    const command = "test -f worker.txt";
+    const baseSha = await h.configureChecks(command, ".", 13);
+    const worker = await createTaskWorktree(h.root, "pin-check", baseSha);
+    const board = JSON.parse(await readFile(join(worker.path, checkoutBoard), "utf8"));
+    await writeFile(join(worker.path, checkoutBoard), JSON.stringify({ ...board, testCommand: "exit 91", testCwd: "absent", testTimeoutSec: 42 }));
+    await writeFile(join(worker.path, "worker.txt"), "worker input\n");
+    const tipSha = await commitFiles(worker.path, "Worker attempts to replace the check configuration");
+    const task = workItemSchema.parse({
+      id: worker.id, projectId: h.project.id, profileId: "default:worker", title: "Pin", brief: "Pin", number: 1,
+      branch: worker.branch, targetBranch: "main", createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(),
+      featureIds: [], dependsOn: [], overlappingWorkItemIds: [], state: "working", baseSha, tipSha,
+    });
+    const candidate = await buildCandidate(h.project, task, "pin-check");
+    expect(JSON.parse(await gitLine(h.root, "show", `${candidate.evidence.candidateSha}:${checkoutBoard}`)).testCommand).toBe("exit 91");
+    const checks = await checkCandidate(h.project, candidate, h.dataDir, "pin-check", new AbortController().signal,
+      () => new Date().toISOString(), text => text);
+    expect(checks).toMatchObject({ outcome: "passed", command, cwd: ".", timeoutSec: 13, candidateSha: candidate.evidence.candidateSha });
+  } finally { await h.close(); }
+}, testTimeout);
+
+sandboxTest("restart rebuilds interrupted integration and Land attempts, and records a Git-committed Land only once", async () => {
+  const h = await harness();
+  try {
+    const release = h.root + ".check-release";
+    await h.configureChecks(`while test ! -f "${release}"; do sleep 0.05; done; test -f worker.txt`, ".", 14);
+    await h.select();
+    await h.create({ title: "Restart a Task", brief: "file:worker.txt" });
+    const checking = await h.item(1, item => item.detail === "Checking the integration candidate");
+    const attempt = h.store.m8.tasks.get(h.project.id, checking.id)!.integrationId!;
+    await h.restart();
+    await writeFile(release, "");
+    const checkedAfterRestart = await h.ready(1);
+    expect(checkedAfterRestart.candidateSha).not.toBe(checking.candidateSha);
+    expect(await Bun.file(join(h.root, ".git", "yggdrasill", "worktrees", `integration-${attempt}`, ".git")).exists()).toBeFalse();
+    const record = h.store.m8.tasks.get(h.project.id, checking.id)!;
+    h.store.m8.tasks.set(h.project.id, checking.id, { ...record, item: workItemSchema.parse({
+      ...checkedAfterRestart, state: "working", candidateSha: undefined, targetSha: undefined, checks: undefined,
+      detail: "Building the integration candidate",
+    }) });
+    await h.restart();
+    const ready = await h.ready(1);
+    expect(ready.candidateSha).not.toBe(checkedAfterRestart.candidateSha);
+    function leaveLanding(item: WorkItem, checkoutPrepared?: true) {
+      const record = h.store.m8.tasks.get(h.project.id, item.id)!;
+      h.store.m8.tasks.set(h.project.id, item.id, { ...record, checkoutPrepared, item: workItemSchema.parse({ ...item, state: "landing" }) });
+    }
+    // Persisted Land intent, before Git advances the target.
+    leaveLanding(ready);
+    await h.restart();
+    const fresh = await h.ready(1, item => item.candidateSha !== ready.candidateSha);
+    expect(await gitLine(h.root, "rev-parse", "HEAD")).toBe(fresh.targetSha);
+    expect((await h.history()).entries.filter(entry => entry.kind === "card" && entry.card.kind === "task_landed")).toHaveLength(0);
+    // The checkout step completed and was journaled, but the branch transaction did not commit.
+    await gitLine(h.root, "read-tree", "-m", "-u", fresh.targetSha, fresh.candidateSha);
+    leaveLanding(fresh, true);
+    await h.restart();
+    const restored = await h.ready(1, item => item.candidateSha !== fresh.candidateSha);
+    expect(await gitLine(h.root, "rev-parse", "HEAD")).toBe(restored.targetSha);
+    expect(await gitLine(h.root, "status", "--porcelain")).toBe("");
+    // Git has completed the update, before the landed ledger transaction.
+    leaveLanding(restored, true);
+    await gitLine(h.root, "merge", "--ff-only", restored.candidateSha);
+    await h.restart();
+    const landed = await h.item(1, item => item.state === "landed");
+    expect(landed.candidateSha).toBe(restored.candidateSha);
+    const card = await h.card("task_landed");
+    await h.restart();
+    expect(await h.item(1)).toEqual(landed);
+    expect((await h.history()).entries.filter(entry => entry.kind === "card" && entry.card.kind === "task_landed")).toEqual([card]);
+    expect(await gitLine(h.root, "rev-parse", "HEAD")).toBe(restored.candidateSha);
+    expect(await gitLine(h.root, "status", "--porcelain")).toBe("");
   } finally { await h.close(); }
 }, testTimeout);
 
@@ -423,8 +721,8 @@ sandboxTest("auto-allows confined edits, shares click approvals and typed worker
     await h.api("POST", `${h.conversation}/cards/${approval.id}/approval`, 409, { optionId: "allow-current" });
     const answer = conversationMessageEntrySchema.parse(await h.api("POST", `${h.conversation}/cards/${question.id}/answer`, 202, { text: "blue" }));
     expect(answer.message).toMatchObject({ questionCardId: question.id });
-    const changed = await h.item(1, item => Boolean(item.tipSha));
-    const answered = await h.item(2, item => Boolean(item.tipSha && item.detail?.startsWith("Worker finished")));
+    const changed = await h.ready(1);
+    const answered = await h.ready(2);
     expect((await h.detail(answered)).messages).toMatchObject([{ text: "blue", questionCardId: question.id, delivery: "delivered" }]);
     expect((await h.detail(answered)).diff).toContain("+worker: blue");
     expect((await h.detail(changed)).diff).toContain("+worker edit");
@@ -480,7 +778,7 @@ sandboxTest("posts all watchdog thresholds with fake time and without duplicate 
     await h.create({ title: "Quiet", brief: "hold" }, { title: "Question", brief: "question" });
     const quiet = await h.item(1, item => Boolean(item.sessionId));
     const waiting = await h.item(2, item => item.state === "waiting");
-    // 11.3 supplies ready evidence. Exercise the watchdog against a valid ready record.
+    // Exercise all three thresholds together against a persisted ready record.
     const fakeReady = workItemSchema.parse({
       ...quiet, id: "fixture-ready", number: 3, state: "ready", baseSha: h.head, targetSha: h.head, tipSha: h.head,
       candidateSha: h.head, diffStat: "", checks: { outcome: "unavailable", candidateSha: h.head },

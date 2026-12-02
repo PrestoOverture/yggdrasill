@@ -35,7 +35,7 @@ export function startServer(options: { store: Store; dataDir: string; port: numb
   const sessions = createSessionManager({ store: options.store, registry, profiles, hub, mcp, dataDir: options.dataDir });
   const runs = createRunEngine({ store: options.store, sessions, hub });
   registerRunTools(mcp, runs);
-  const m8 = createM8Engine(options.store, sessions, hub, options.m8Timings);
+  const m8 = createM8Engine(options.store, sessions, hub, options.dataDir, options.m8Timings);
   registerTaskTools(mcp, m8);
   const handle = createRequestHandler({
     ...options, token, webRoot, mcp, runs, m8, agents: { registry, profiles, sessions }, publishBoard: hub.publishBoard,

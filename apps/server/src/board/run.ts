@@ -31,39 +31,59 @@ type CommandOutcome = {
   error?: string;
 };
 
-function runCommand(command: string, cwd: string, junitPath: string, timeoutMs: number): Promise<CommandOutcome> {
+type CommandOptions = {
+  output?: (chunk: Buffer) => void;
+  signal?: AbortSignal;
+  env?: NodeJS.ProcessEnv;
+  launcher?: { command: string; args: string[] };
+};
+
+export function runCommand(command: string, cwd: string, junitPath: string, timeoutMs: number,
+  { output, signal, env, launcher }: CommandOptions = {}): Promise<CommandOutcome> {
   return new Promise((resolve, reject) => {
     const grouped = process.platform !== "win32";
-    const child = spawn(command, {
-      shell: true, cwd, detached: grouped, stdio: "ignore",
-      env: { ...repositoryEnv(), YGG_JUNIT_PATH: junitPath },
+    const child = spawn(launcher?.command ?? command, launcher ? [...launcher.args, "/bin/sh", "-c", command] : [], {
+      shell: !launcher, cwd, detached: grouped,
+      stdio: output ? ["ignore", "pipe", "pipe"] : "ignore",
+      env: { ...(env ?? repositoryEnv()), YGG_JUNIT_PATH: junitPath },
     });
+    if (output) {
+      child.stdout?.on("data", output);
+      child.stderr?.on("data", output);
+    }
     let timedOut = false;
     let settled = false;
     const finish = (outcome: CommandOutcome) => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
+      signal?.removeEventListener("abort", kill);
       resolve(outcome);
     };
-    const timer = setTimeout(() => {
-      timedOut = true;
+    const kill = () => {
       try {
-        // Kill the shell and its children so a timed-out runner cannot write a late report.
+        // Stop the shell and its children so they cannot write a late report.
         if (grouped && child.pid) process.kill(-child.pid, "SIGKILL");
         else child.kill("SIGKILL");
       } catch (error) {
         if ((error as NodeJS.ErrnoException).code !== "ESRCH") {
           settled = true;
           clearTimeout(timer);
+          signal?.removeEventListener("abort", kill);
           reject(error);
         }
       }
+    };
+    const timer = setTimeout(() => {
+      timedOut = true;
+      kill();
     }, timeoutMs);
+    signal?.addEventListener("abort", kill, { once: true });
+    if (signal?.aborted) kill();
     child.once("error", error => {
       finish({ exitCode: null, timedOut, error: error.message });
     });
-    child.once("exit", code => {
+    child.once(output ? "close" : "exit", code => {
       if (timedOut) {
         finish({ exitCode: null, timedOut: true });
       } else if (code === null) {

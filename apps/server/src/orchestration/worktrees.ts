@@ -17,7 +17,7 @@ export type MergeResult =
 
 const busyRepositories = new Map<string, Promise<void>>();
 
-async function mutate<T>(projectPath: string, action: (repo: Repository) => Promise<T>, wait = false): Promise<T> {
+export async function mutateWorktrees<T>(projectPath: string, action: (repo: Repository) => Promise<T>, wait = false): Promise<T> {
   const repo = await openRepository(projectPath);
   let busy: Promise<void> | undefined;
   while ((busy = busyRepositories.get(repo.commonDir))) {
@@ -200,12 +200,13 @@ export async function findWorktreeProject(projectPaths: string[], id: string): P
 }
 
 async function addWorktree(projectPath: string, id: string, snapshot: boolean, commit = "HEAD", serverManaged = false): Promise<ManagedWorktree> {
-  return mutate(projectPath, async repo => {
+  return mutateWorktrees(projectPath, async repo => {
     const path = await managedPath(repo, id, true);
     if (await statIfPresent(path)) throw new WorktreeError(409, "Worktree path already exists");
     const branch = snapshot ? null : `ygg/${id}`;
     const base = branch ? await gitLine(repo.root, "rev-parse", commit) : commit;
     const gitOptions = serverManaged ? ["-c", "core.hooksPath=/dev/null"] : [];
+    if (snapshot && serverManaged) gitOptions.push("-c", "core.sparseCheckout=false");
     const existing = serverManaged && branch
       ? await gitLine(repo.root, "rev-parse", "--verify", `refs/heads/${branch}`).catch(() => undefined)
       : undefined;
@@ -238,6 +239,10 @@ export function createSnapshotWorktree(projectPath: string, id: string, commit?:
   return addWorktree(projectPath, id, true, commit);
 }
 
+export function createIntegrationWorktree(projectPath: string, id: string, commit: string): Promise<ManagedWorktree> {
+  return addWorktree(projectPath, `integration-${id}`, true, commit, true);
+}
+
 export async function findTaskWorktree(projectPath: string, id: string, branch: string) {
   const repo = await openRepository(projectPath);
   const tree = await requireManagedWorktree(repo, await listWorktrees(repo), id);
@@ -250,7 +255,7 @@ export async function findTaskWorktree(projectPath: string, id: string, branch: 
 }
 
 export function finishWorkerWorktree(projectPath: string, id: string, task: string | undefined, pinnedBase?: string): Promise<string> {
-  return mutate(projectPath, async repo => {
+  return mutateWorktrees(projectPath, async repo => {
     const worktrees = await listWorktrees(repo);
     const worktree = await requireManagedWorktree(repo, worktrees, id);
     const branch = await commitPendingChanges(repo, worktrees, worktree, task, pinnedBase !== undefined);
@@ -262,7 +267,7 @@ export function finishWorkerWorktree(projectPath: string, id: string, task: stri
 }
 
 export function mergeWorktree(projectPath: string, id: string, task?: string): Promise<MergeResult> {
-  return mutate(projectPath, async repo => {
+  return mutateWorktrees(projectPath, async repo => {
     const worktrees = await listWorktrees(repo);
     const worktree = await requireManagedWorktree(repo, worktrees, id);
     if (!worktree.branch) throw new WorktreeError(409, "Snapshot worktrees cannot be merged");
@@ -305,7 +310,7 @@ export function mergeWorktree(projectPath: string, id: string, task?: string): P
 }
 
 export function discardWorktree(projectPath: string, id: string, wait = false): Promise<void> {
-  return mutate(projectPath, async repo => {
+  return mutateWorktrees(projectPath, async repo => {
     const worktree = await requireManagedWorktree(repo, await listWorktrees(repo), id);
     await git(repo.root, "worktree", "remove", "--force", "--", worktree.path);
     if (worktree.branch) await git(repo.root, "branch", "-D", "--", worktree.branch);
@@ -313,7 +318,7 @@ export function discardWorktree(projectPath: string, id: string, wait = false): 
 }
 
 export function discardSnapshotWorktree(projectPath: string, id: string): Promise<void> {
-  return mutate(projectPath, async repo => {
+  return mutateWorktrees(projectPath, async repo => {
     const worktree = await requireManagedWorktree(repo, await listWorktrees(repo), id).catch(error => {
       if (!(error instanceof WorktreeError) || error.status !== 404) throw error;
     });
