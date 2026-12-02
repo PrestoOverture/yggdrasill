@@ -1,0 +1,13 @@
+# Round 1 — Codex (gpt-6.2-sol, high)
+
+**Recommendation.** Give the coordinator read-only project tools and scoped Board and Task tools. Route builds, installs and arbitrary commands to workers. Both roles get the selected model connection. Workers keep click-free edits inside verified worktrees. Every other worker command requires a server-owned approval before execution. Commands run offline by default. A network exception names the destination and is tied to that invocation. Integration checks keep their separate, pinned policy.
+
+**Checked in the repo.** Real Test M8 recorded a Claude worker running `curl` without a permission request (`progress.md:348`). The adapter handles permission requests separately from tool notifications (`acp/adapter.ts:193`), the session manager applies profile modes only on fresh sessions (`sessions/manager.ts:315`), and Seatbelt leaves networking open (`confinement.ts:44`). Waiting for approval also holds a Task slot, so repeated command clicks can stall both workers (`m8/tasks.ts:466`).
+
+**Checked upstream.** ACP makes permission requests optional (agentclientprotocol.com/protocol/v1/tool-calls). Claude can start in Auto, and settings or hooks can resolve a call before the SDK callback (claude-agent-acp v0.114.0 `session-mode.ts#L87-L138`; code.claude.com/docs/en/agent-sdk/permissions). The rule that approved the observed `curl` is unknown.
+
+**Design.** Pin adapters and verify role modes and effective settings at start and resume as an interim improvement. For the guarantee, start with one supported adapter: restrict process execution at the OS layer after trusted startup and route shell calls through a separate confined runner; block direct egress, separate model transport from tool traffic, and use a destination-checking proxy for approved exceptions.
+
+**Risks.** A runner, proxy and per-adapter integration cost more to maintain than mode settings. The provider still receives whatever the agent puts in inference requests, and the filesystem policy permits reads outside protected paths. Tests: extend fake ACP for mode drift on resume, approval before a marker command runs, reject/cancel/replay, and a notification-only spawn blocked by the OS; a stub transport for destination checks (proxy decisions; kernel egress needs separate evidence).
+
+**What would change my mind / for the person.** Choose between per-command clicks and explicit project opt-in for named offline operations (e.g. the pinned test command); I'd favour opt-in if routine commands repeatedly tie up both Task slots. Also: may adapters that rely on their own approval behaviour stay available during rollout?
