@@ -13,6 +13,7 @@ import { gitLine } from "../src/board/git.js";
 import { startServer } from "../src/index.js";
 import { createWorktree } from "../src/orchestration/worktrees.js";
 import { openStore } from "../src/store/index.js";
+import { testAgentEnvironment } from "./fixtures/server-env.js";
 
 const fixture = fileURLToPath(new URL("./fixtures/fake-acp-agent.ts", import.meta.url));
 const board: Board = {
@@ -62,7 +63,7 @@ async function harness() {
   const head = await commit(root, "Initial board");
   const store = openStore(":memory:");
   const { project } = store.addProject(root);
-  const { server, token } = startServer({ store, dataDir: dir, port: 0 });
+  const { server, token } = startServer({ store, agentEnvironment: testAgentEnvironment, dataDir: dir, port: 0 });
 
   function api(method: string, path: string, body?: object, headers?: Record<string, string>) {
     return fetch(new URL(`/api${path}`, server.url), {

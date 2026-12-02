@@ -9,7 +9,7 @@ import { claudePermissionTool } from "./mcp-permission.js";
 import { createRedactor, createUpdateMapper, mapSubagentUpdate } from "./updates.js";
 
 type Launch = {
-  agentId: string; command: string; args: string[]; cwd: string; env: Record<string, string>; secretValues: string[];
+  agentId: string; command: string; args: string[]; cwd: string; env: NodeJS.ProcessEnv; secretValues: string[];
 };
 
 export const PROMPT_ERROR_PREFIX = "Agent prompt failed";
@@ -107,7 +107,7 @@ function extractAcpError(error: unknown): { reason: string; fallback: string } {
 
 export function spawnAcp({ agentId, command, args, cwd, env, secretValues }: Launch) {
   const child = Bun.spawn([command, ...args], {
-    cwd, env: { ...process.env, ...env }, stdin: "pipe", stdout: "pipe", stderr: "pipe",
+    cwd, env, stdin: "pipe", stdout: "pipe", stderr: "pipe",
   });
   const redactor = createRedactor(secretValues);
   let eventHandler: (id: string, event: AgentEvent) => void = () => {};

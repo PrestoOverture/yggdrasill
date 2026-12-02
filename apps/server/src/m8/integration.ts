@@ -1,4 +1,4 @@
-import { boardSchema, DEFAULT_TEST_TIMEOUT_SEC, type Project, type WorkItem, type WorkItemCheck } from "@ygg/protocol";
+import { boardSchema, DEFAULT_TEST_TIMEOUT_SEC, type Project, type WorkItem, type WorkItemCheck, type WorkItemCheckSetup } from "@ygg/protocol";
 import { join, relative } from "node:path";
 import { boardDir, boardFile, boardPath } from "../board/files.js";
 import { BoardError, git, gitFields, gitLine } from "../board/git.js";
@@ -78,18 +78,20 @@ export async function buildCandidate(project: Project, item: WorkItem, attempt: 
 const setupCommands = [
   {
     lockfiles: ["bun.lock", "bun.lockb"],
-    command: (cache: string) => ["bun", "install", "--frozen-lockfile", "--ignore-scripts", `--cache-dir=${join(cache, "bun")}`] as const,
+    command: ["bun", "install", "--frozen-lockfile", "--ignore-scripts"],
+    cacheArgs: (cache: string) => [`--cache-dir=${join(cache, "bun")}`],
   },
   {
     lockfiles: ["package-lock.json"],
-    command: (cache: string) => ["npm", "ci", "--ignore-scripts", "--cache", join(cache, "npm")] as const,
+    command: ["npm", "ci", "--ignore-scripts"],
+    cacheArgs: (cache: string) => ["--cache", join(cache, "npm")],
   },
   {
     lockfiles: ["pnpm-lock.yaml"],
-    command: (cache: string) => ["pnpm", "install", "--frozen-lockfile", "--ignore-scripts",
-      "--store-dir", join(cache, "pnpm-store"), `--config.cache-dir=${join(cache, "pnpm")}`] as const,
+    command: ["pnpm", "install", "--frozen-lockfile", "--ignore-scripts"],
+    cacheArgs: (cache: string) => ["--store-dir", join(cache, "pnpm-store"), `--config.cache-dir=${join(cache, "pnpm")}`],
   },
-];
+] as const;
 
 async function dependencySetup(path: string, directory: string, candidateSha: string) {
   const fromRoot = (name: string) => join(relative(path, directory), name);
@@ -108,6 +110,7 @@ export async function checkCandidate(project: Project, candidate: Awaited<Return
   const fields = { candidateSha, command, cwd, timeoutSec };
   let boundary: Awaited<ReturnType<typeof confine>>;
   let phase: "setup" | "runner" = "runner";
+  let setupEvidence: WorkItemCheckSetup | undefined;
   let tail: Buffer = Buffer.alloc(0);
   const output = (chunk: Buffer) => { tail = Buffer.concat([tail, chunk]).subarray(-16384); };
   function diagnostic(reason: string) {
@@ -127,20 +130,31 @@ export async function checkCandidate(project: Project, candidate: Awaited<Return
     phase = "setup";
     const setup = await dependencySetup(path, directory, candidateSha);
     if (setup) {
-      const args = setup.command(boundary.env.XDG_CACHE_HOME);
+      const [executable, ...args] = setup.command;
       signal.throwIfAborted();
-      const result = await runCommand(args, directory, undefined, timeoutSec * 1000, {
-        env, launcher: boundary.setupLauncher, signal, output,
-      });
+      const started = performance.now();
+      let result: Awaited<ReturnType<typeof runCommand>> | undefined;
+      try {
+        result = await runCommand([executable, ...args, ...setup.cacheArgs(boundary.env.XDG_CACHE_HOME)], directory,
+          undefined, timeoutSec * 1000, { env, launcher: boundary.setupLauncher, signal, output });
+      } finally {
+        const exitCode = result?.exitCode ?? null;
+        setupEvidence = {
+          command: setup.command.join(" "), durationMs: Math.round(performance.now() - started), exitCode,
+          outcome: result?.timedOut ? "timed_out" : exitCode === null ? "error" : exitCode === 0 ? "passed" : "failed",
+        };
+      }
       if (result.exitCode !== 0) {
         const reason = result.timedOut ? `timed out after ${timeoutSec}s` :
           result.error ? `could not complete. ${redact(result.error)}` : `exited with code ${result.exitCode}`;
         return {
           ...fields, outcome: result.exitCode === null ? "error" : "failed", exitCode: result.exitCode,
-          finishedAt: date(), failureKind: "setup", detail: diagnostic(`Dependency setup with ${args[0]} ${reason}`),
+          finishedAt: date(), setup: setupEvidence, failureKind: "setup", detail: diagnostic(`Dependency setup with ${executable} ${reason}`),
         };
       }
       tail = Buffer.alloc(0);
+    } else {
+      setupEvidence = { outcome: "skipped" };
     }
     phase = "runner";
     // An install can create a report. Only a report written during the test phase counts.
@@ -156,7 +170,7 @@ export async function checkCandidate(project: Project, candidate: Awaited<Return
       .then(safeReport => readChangedReport(safeReport, before))
       .then(xml => xml === undefined ? undefined : countJUnitCases(xml))
       .catch(() => undefined);
-    const finished = { ...fields, finishedAt: date(), ...(counts && { counts }) };
+    const finished = { ...fields, finishedAt: date(), setup: setupEvidence, ...(counts && { counts }) };
     const failed = counts?.failed ?? 0;
     if (result.exitCode === 0 && failed === 0) {
       if (counts?.skipped) return { ...finished, outcome: "partial", exitCode: 0, counts };
@@ -174,7 +188,7 @@ export async function checkCandidate(project: Project, candidate: Awaited<Return
   } catch (error) {
     const reason = phase === "setup" ? "Could not complete dependency setup" : "Could not run the pinned Board check";
     const detail = diagnostic(error instanceof BoardError || error instanceof ApiError ? `${reason}. ${error.message}` : reason);
-    return { ...fields, outcome: "error", exitCode: null, finishedAt: date(), failureKind: phase, detail };
+    return { ...fields, outcome: "error", exitCode: null, finishedAt: date(), setup: setupEvidence, failureKind: phase, detail };
   } finally {
     await boundary?.dispose();
   }

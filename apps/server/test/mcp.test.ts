@@ -22,6 +22,7 @@ import { startServer } from "../src/index.js";
 import { registerBoardReadTool, registerBoardTools } from "../src/mcp/board-tools.js";
 import { createSnapshotWorktree } from "../src/orchestration/worktrees.js";
 import { openStore } from "../src/store/index.js";
+import { testAgentEnvironment } from "./fixtures/server-env.js";
 
 const fixture = fileURLToPath(new URL("./fixtures/fake-acp-agent.ts", import.meta.url));
 const bridge = fileURLToPath(new URL("../src/mcp/bridge.ts", import.meta.url));
@@ -60,7 +61,7 @@ async function harness() {
   }))));
   const store = openStore(":memory:");
   const { project } = store.addProject(projectPath);
-  const { server, token } = startServer({ store, dataDir: dir, port: 0 });
+  const { server, token } = startServer({ store, agentEnvironment: testAgentEnvironment, dataDir: dir, port: 0 });
 
   function api(method: string, path: string, body?: object) {
     return fetch(new URL(`/api${path}`, server.url), {

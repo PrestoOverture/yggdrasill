@@ -26,6 +26,7 @@ class ScopedMcpServer extends McpServer {
 export function createMcpService(options: {
   store: Store; origin: () => string; bridgePath: string;
   publishBoard?: (projectId: string, rev: number) => void;
+  redact?: (sessionId: string, text: string) => string;
 }) {
   const sessions = new Map<string, McpSession>();
   const providers: ToolProvider[] = [];
@@ -42,7 +43,10 @@ export function createMcpService(options: {
     const context = { sessionId, projectId, projectPath, role, authorize };
     registerBoardReadTool(server, projectPath, authorize);
     if (role === "coordinator" || (role !== "task-worker" && session.access !== "ro")) {
-      registerBoardTools(server, { ...context, onBoardWrite: rev => options.publishBoard?.(projectId, rev) });
+      registerBoardTools(server, {
+        ...context, onBoardWrite: rev => options.publishBoard?.(projectId, rev),
+        redact: text => options.redact?.(sessionId, text) ?? text,
+      });
     }
     for (const register of providers) register(server, context);
   }

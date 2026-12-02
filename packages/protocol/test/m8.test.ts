@@ -58,6 +58,25 @@ test("a zero-exit check with skipped cases is partial and requires report counts
   expect(workItemCheckSchema.parse(legacyPassed)).toEqual(legacyPassed);
 });
 
+test("M8 follow-up fields round-trip and remain optional for existing Tasks, checks and cards", () => {
+  const task = golden.workItems[0];
+  const failed = golden.entries.find((entry: { card?: { kind: string } }) => entry.card?.kind === "task_failed");
+  expect(workItemSchema.parse(task)).toEqual(task);
+  expect(workItemCheckSchema.parse(task.checks)).toEqual(task.checks);
+  expect(conversationCardEntrySchema.parse(failed)).toEqual(failed);
+
+  const refused = { ...failed, card: {
+    ...failed.card, detail: "The registered checkout has local changes", failure: { kind: "land_refused", candidateSha: task.candidateSha },
+  } };
+  expect(conversationCardEntrySchema.parse(refused)).toEqual(refused);
+  const setup = { outcome: "passed", command: "bun install --frozen-lockfile --ignore-scripts", durationMs: 98, exitCode: 0 };
+  const updated = { ...task, effectiveMode: { id: "default", name: "Manual" }, checks: { ...task.checks, setup } };
+  expect(workItemSchema.parse(updated)).toEqual(updated);
+  const skipped = { ...task.checks, setup: { outcome: "skipped" } };
+  expect(workItemCheckSchema.parse(skipped)).toEqual(skipped);
+  expect(workItemCheckSchema.safeParse({ ...task.checks, setup: { ...setup, durationMs: -1 } }).success).toBe(false);
+});
+
 test("failed checks can distinguish setup, runner and test failures", () => {
   const legacyFailed = golden.workItems[8].checks;
   expect(workItemCheckSchema.parse(legacyFailed)).toEqual(legacyFailed);

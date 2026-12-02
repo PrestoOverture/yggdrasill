@@ -81,7 +81,7 @@ export function createM8Engine(store: Store, sessions: SessionManager, hub: Retu
     if (event.kind === "approval_request" || event.kind === "approval_resolved") {
       approvalEvent(current, sessionId, record?.item.id, event);
     }
-    if (record) tasks.activity(current, record, event);
+    if (record) tasks.activity(current, record, event, session.mode);
     if (isCoordinator) coordinator.event(current, sessionId, event);
   }
 

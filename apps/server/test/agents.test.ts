@@ -14,6 +14,7 @@ import { createProfiles } from "../src/profiles/store.js";
 import { createSessionManager } from "../src/sessions/manager.js";
 import { openStore, type Store } from "../src/store/index.js";
 import { createWebSocketHub } from "../src/ws/hub.js";
+import { testAgentEnvironment } from "./fixtures/server-env.js";
 
 const origin = "http://127.0.0.1:4317";
 const token = "test-token";
@@ -44,7 +45,7 @@ async function harness(extraAgents: AgentDef[] = []) {
   const registry = loadAgentRegistry(dir);
   const profiles = createProfiles(store, registry, dir);
   const hub = createWebSocketHub(store);
-  const sessions = createSessionManager({ store, registry, profiles, hub });
+  const sessions = createSessionManager({ store, registry, profiles, hub, agentEnvironment: testAgentEnvironment });
   const api = createApi(store, { registry, profiles, sessions });
   const { project } = store.addProject(await realpath(dir));
 
@@ -475,7 +476,7 @@ test("a new SessionManager recovers active statuses and stale approvals from the
     try {
       const registry = loadAgentRegistry(h.dir);
       const manager = createSessionManager({
-        store: restart, registry, profiles: createProfiles(restart, registry, h.dir),
+        store: restart, registry, profiles: createProfiles(restart, registry, h.dir), agentEnvironment: testAgentEnvironment,
       });
       expect(manager.list().map(({ status }) => status)).toEqual(["interrupted", "interrupted", "interrupted", "idle"]);
       for (const id of statuses.slice(0, 3)) {
@@ -533,7 +534,7 @@ test.each([
     const registry = loadAgentRegistry(h.dir);
     const profiles = createProfiles(h.store, registry, h.dir);
     const hub = createWebSocketHub(h.store);
-    const sessions = createSessionManager({ store: h.store, registry, profiles, hub });
+    const sessions = createSessionManager({ store: h.store, registry, profiles, hub, agentEnvironment: testAgentEnvironment });
     const api = createApi(h.store, { registry, profiles, sessions });
     const path = `/sessions/${original.id}/prompt`;
 
@@ -590,7 +591,7 @@ test("prompt auto-resume applies the profile default before running a fresh ACP 
     const registry = loadAgentRegistry(h.dir);
     const profiles = createProfiles(h.store, registry, h.dir);
     const hub = createWebSocketHub(h.store);
-    const sessions = createSessionManager({ store: h.store, registry, profiles, hub });
+    const sessions = createSessionManager({ store: h.store, registry, profiles, hub, agentEnvironment: testAgentEnvironment });
     const api = createApi(h.store, { registry, profiles, sessions });
     const runningModes: (string | undefined)[] = [];
     hub.websocket.message({
