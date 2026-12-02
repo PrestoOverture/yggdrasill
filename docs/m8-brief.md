@@ -1,6 +1,6 @@
 # M8 brief — app shell and one conversation per project (draft for the roundtable)
 
-Status: waiting for Gemini (about 2026-12-03). Neutral: facts and questions, no preferred answer.
+Status: roundtable started 2026-12-03 (Gemini back). Neutral: facts and questions, no preferred answer.
 
 ## Decided by the user (2026-11-30)
 
@@ -33,7 +33,22 @@ Public beta on Pro / Max / Ultra; web, desktop and mobile, not the terminal.
 
 Sources: https://code.claude.com/docs/en/claude-projects · https://claude.com/blog/projects-redesigned · https://www.viableedge.com/blog/claude-code-projects · https://aaddrick.com/blog/claude-code-projects-beta-under-the-hood · https://dev.to/gabrielanhaia/claude-code-projects-lets-a-coordinator-split-your-task-splitting-was-the-job-4cpa · https://note.com/masa_wunder/n/n1c1e7b06a4bf?hl=en · https://news.ycombinator.com/item?id=50492141
 
-Layout of the Codex app and Antigravity 2: only search summaries so far (sidebar of projects and threads, conversation in the middle, a review/diff or artifact pane, a terminal drawer in Codex). Read their docs before round 1.
+## Reference: Codex (ChatGPT desktop app) and Antigravity 2 (official docs, read 2026-12-03)
+
+**Codex** (now a mode of the ChatGPT desktop app):
+- Left sidebar (toggle ⌘B): New chat, Pinned, Projects with their chats, Recents, an Add list (files and folders, Goal, Plan mode), Plugins.
+- Centre: one chat. Panels by shortcut: bottom panel / terminal, file tree (⌘⇧E), file search (⌘P), Review tab (diff, stage / revert, inline comments for Codex), browser tab, activity view, side chat. Layout cycles full / split / hidden tabs.
+- A Worktree option under the composer creates a worktree when the prompt is sent; "Hand off" moves a chat between local and a worktree; the 15 most recent managed worktrees are kept. No merge step is described beyond branch → commit → push → PR.
+- Approvals: Enter / Esc while a request is open; "next chat needing attention" shortcut. Several chats per project. The fetched pages show no coordinator agent.
+
+**Antigravity 2** (standalone app, "there is no IDE"; conversations grouped by project):
+- Left sidebar: New Conversation, Conversation History, Scheduled Tasks, Projects with their conversations, Settings.
+- Centre: one conversation. Composer: model and reasoning level, Local / New worktree mode, permission preset, voice, `@` mentions, `/` actions.
+- Overview panel at the top right of each conversation (⌘⌥O): Review, Files (a file tree in a tab), Terminal, Plugins; sections Subagents, Background tasks, Goals, Documents, Artifacts, Links, Modified files, Uploads. Items open as tabs that can be split.
+- Review tab: Uncommitted / Branch / Agent edits; stage, discard, inline comments sent with the next message; commit, amend, push.
+- The main agent may start subagents (workspace inherit, own worktree branch, or shared); built-in orchestrators `/swarm` (workers and a verifier on a shared board), `/teamwork` (long multi-milestone work), `/boost`. Subagent approvals "bubble up to the main UI or subagent panel".
+
+Neither documents how a worktree's changes return to the main branch beyond commit / push / PR.
 
 ## What Yggdrasill has today
 
