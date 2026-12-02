@@ -345,7 +345,9 @@ export function createTasks(store: Store, ledger: Ledger, sessions: SessionManag
           text => sessionId ? sessions.redact(sessionId, text) : text);
         if (!allowed()) return;
         if (checks.outcome !== "passed" && checks.outcome !== "partial" && checks.outcome !== "unavailable") {
-          integrationFailed(checks.detail ?? "Integration checks failed", { ...candidate.evidence, checks }, checks.failureKind === "tests");
+          const canRepair = checks.failureKind === "tests" ||
+            (checks.failureKind === "setup" && candidate.evidence.diffFlags.dependencyFilesChanged);
+          integrationFailed(checks.detail ?? "Integration checks failed", { ...candidate.evidence, checks }, canRepair);
           return;
         }
         const evidence: WorkItemCandidate = { ...candidate.evidence, checks };

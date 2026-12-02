@@ -8,6 +8,10 @@ import { listWorktrees } from "../orchestration/worktrees.js";
 
 const sandbox = "/usr/bin/sandbox-exec";
 const protectedPaths = [".git", ".yggdrasill"];
+const testNetworkPolicy = [
+  "(deny network-outbound)",
+  '(allow network-outbound (remote ip "localhost:*") (remote unix-socket))',
+].join("\n");
 export type ManagedRole = "coordinator" | "task-worker";
 
 const serverFiles = ["agents.json", "secrets.json", "ygg.db", "ygg.db-wal", "ygg.db-shm", "ygg.db-journal"];
@@ -90,9 +94,12 @@ export async function confine(role: ManagedRole | "integration-check", cwd: stri
   const dispose = () => rm(scratch, { recursive: true, force: true }).catch(() => {});
   try {
     await Promise.all(["cache", "state"].map(path => mkdir(join(scratch, path))));
+    const integration = role === "integration-check";
+    const filesystemPolicy = policy(repositoryPaths, serverData, privateFiles, worker, integration ? scratch : undefined);
     return {
       command: sandbox,
-      args: ["-p", policy(repositoryPaths, serverData, privateFiles, worker, role === "integration-check" ? scratch : undefined)],
+      args: ["-p", integration ? `${filesystemPolicy}\n${testNetworkPolicy}` : filesystemPolicy],
+      setupLauncher: integration ? { command: sandbox, args: ["-p", filesystemPolicy] } : undefined,
       env: {
         YGG_CONFINED: "1", TMPDIR: scratch, TMP: scratch, TEMP: scratch,
         XDG_CACHE_HOME: join(scratch, "cache"), XDG_STATE_HOME: join(scratch, "state"),
