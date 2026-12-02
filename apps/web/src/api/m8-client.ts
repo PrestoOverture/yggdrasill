@@ -1,0 +1,345 @@
+import {
+  answerQuestionCardRequestSchema,
+  apiErrorSchema,
+  checksUnavailableConfirmationRequiredSchema,
+  conversationMessageEntrySchema,
+  landWorkItemRequestSchema,
+  m8InvalidRequestBodySchema,
+  messageWorkItemRequestSchema,
+  projectConversationResponseSchema,
+  projectSettingsResponseSchema,
+  providerChangeConfirmationRequiredSchema,
+  reassignWorkItemRequestSchema,
+  reassignWorkItemResponseSchema,
+  rebaseWorkItemRequestSchema,
+  resolveApprovalCardRequestSchema,
+  resolveApprovalCardResponseSchema,
+  selectCoordinatorRequestSchema,
+  selectCoordinatorResponseSchema,
+  sendConversationMessageRequestSchema,
+  updateProjectSettingsRequestSchema,
+  workItemCandidateChangedSchema,
+  workItemDetailResponseSchema,
+  workItemListResponseSchema,
+  workItemMessageSchema,
+  workItemSchema,
+  type AnswerQuestionCardRequest,
+  type ChecksUnavailableConfirmationRequired,
+  type ConversationMessageEntry,
+  type LandWorkItemRequest,
+  type MessageWorkItemRequest,
+  type ProjectConversationResponse,
+  type ProjectSettingsResponse,
+  type ProviderChangeConfirmationRequired,
+  type ReassignWorkItemRequest,
+  type ReassignWorkItemResponse,
+  type RebaseWorkItemRequest,
+  type ResolveApprovalCardRequest,
+  type ResolveApprovalCardResponse,
+  type SelectCoordinatorRequest,
+  type SelectCoordinatorResponse,
+  type SendConversationMessageRequest,
+  type UpdateProjectSettingsRequest,
+  type WorkItem,
+  type WorkItemCandidateChanged,
+  type WorkItemDetailResponse,
+  type WorkItemListResponse,
+  type WorkItemMessage,
+} from "@ygg/protocol";
+import { ApiClientError } from "./client.js";
+
+export type SelectCoordinatorResult =
+  | { status: "ok"; data: SelectCoordinatorResponse }
+  | { status: "confirmation_required"; confirmation: ProviderChangeConfirmationRequired };
+
+export type RebaseWorkItemResult =
+  | { status: "accepted"; workItem: WorkItem }
+  | { status: "candidate_changed"; error: WorkItemCandidateChanged };
+
+export type LandWorkItemResult =
+  | { status: "accepted"; workItem: WorkItem }
+  | { status: "confirmation_required"; confirmation: ChecksUnavailableConfirmationRequired }
+  | { status: "candidate_changed"; error: WorkItemCandidateChanged };
+
+export interface M8Client {
+  getConversation(
+    projectId: string,
+    query?: { beforeSeq?: number; limit?: number },
+  ): Promise<ProjectConversationResponse>;
+  sendConversationMessage(
+    projectId: string,
+    payload: SendConversationMessageRequest,
+  ): Promise<ConversationMessageEntry>;
+  selectCoordinator(
+    projectId: string,
+    payload: SelectCoordinatorRequest,
+  ): Promise<SelectCoordinatorResult>;
+  resolveApprovalCard(
+    projectId: string,
+    cardId: string,
+    payload: ResolveApprovalCardRequest,
+  ): Promise<ResolveApprovalCardResponse>;
+  answerQuestionCard(
+    projectId: string,
+    cardId: string,
+    payload: AnswerQuestionCardRequest,
+  ): Promise<ConversationMessageEntry>;
+  getProjectSettings(projectId: string): Promise<ProjectSettingsResponse>;
+  updateProjectSettings(
+    projectId: string,
+    payload: UpdateProjectSettingsRequest,
+  ): Promise<ProjectSettingsResponse>;
+  listWorkItems(projectId: string): Promise<WorkItemListResponse>;
+  getWorkItemDetail(projectId: string, taskId: string): Promise<WorkItemDetailResponse>;
+  messageWorkItem(
+    projectId: string,
+    taskId: string,
+    payload: MessageWorkItemRequest,
+  ): Promise<WorkItemMessage>;
+  reassignWorkItem(
+    projectId: string,
+    taskId: string,
+    payload: ReassignWorkItemRequest,
+  ): Promise<ReassignWorkItemResponse>;
+  cancelWorkItem(projectId: string, taskId: string): Promise<WorkItem>;
+  discardWorkItem(projectId: string, taskId: string): Promise<WorkItem>;
+  rebaseRetestWorkItem(
+    projectId: string,
+    taskId: string,
+    payload: RebaseWorkItemRequest,
+  ): Promise<RebaseWorkItemResult>;
+  landWorkItem(
+    projectId: string,
+    taskId: string,
+    payload: LandWorkItemRequest,
+  ): Promise<LandWorkItemResult>;
+}
+
+async function parseJsonBody(response: Response): Promise<unknown> {
+  const text = await response.text();
+  if (!text) return undefined;
+  try {
+    return JSON.parse(text);
+  } catch {
+    return undefined;
+  }
+}
+
+function formatErrorPayload(status: number, raw: unknown): string {
+  const invalid = m8InvalidRequestBodySchema.safeParse(raw);
+  if (invalid.success) {
+    const details = invalid.data.issues
+      .map(issue => (issue.path ? `${issue.path}: ${issue.message}` : issue.message))
+      .join("; ");
+    return details ? `${invalid.data.error} (${details})` : invalid.data.error;
+  }
+  const err = apiErrorSchema.safeParse(raw);
+  if (err.success) {
+    return err.data.error;
+  }
+  if (status === 404 || status === 501) {
+    return `Endpoint not available on server yet (${status})`;
+  }
+  return `Request failed (${status})`;
+}
+
+export function createHttpM8Client(token: string): M8Client {
+  async function request(path: string, init: RequestInit = {}): Promise<Response> {
+    const headers = new Headers(init.headers);
+    headers.set("Authorization", `Bearer ${token}`);
+    if (init.body !== undefined && !headers.has("Content-Type")) {
+      headers.set("Content-Type", "application/json");
+    }
+    return fetch(path, { ...init, headers });
+  }
+
+  async function requestJson(path: string, init: RequestInit = {}): Promise<unknown> {
+    const response = await request(path, init);
+    const raw = await parseJsonBody(response);
+    if (!response.ok) {
+      throw new ApiClientError(response.status, formatErrorPayload(response.status, raw));
+    }
+    return raw;
+  }
+
+  function projectBase(projectId: string): string {
+    return `/api/projects/${encodeURIComponent(projectId)}`;
+  }
+
+  return {
+    async getConversation(projectId, query) {
+      const params = new URLSearchParams();
+      if (query?.beforeSeq !== undefined) params.set("beforeSeq", String(query.beforeSeq));
+      if (query?.limit !== undefined) params.set("limit", String(query.limit));
+      const suffix = params.size > 0 ? `?${params.toString()}` : "";
+      const raw = await requestJson(`${projectBase(projectId)}/conversation${suffix}`);
+      return projectConversationResponseSchema.parse(raw);
+    },
+
+    async sendConversationMessage(projectId, payload) {
+      const body = sendConversationMessageRequestSchema.parse(payload);
+      const raw = await requestJson(`${projectBase(projectId)}/conversation/messages`, {
+        method: "POST",
+        body: JSON.stringify(body),
+      });
+      return conversationMessageEntrySchema.parse(raw);
+    },
+
+    async selectCoordinator(projectId, payload) {
+      const body = selectCoordinatorRequestSchema.parse(payload);
+      const response = await request(`${projectBase(projectId)}/conversation/coordinator`, {
+        method: "PUT",
+        body: JSON.stringify(body),
+      });
+      const raw = await parseJsonBody(response);
+      if (response.status === 409) {
+        const confirmation = providerChangeConfirmationRequiredSchema.safeParse(raw);
+        if (confirmation.success) {
+          return { status: "confirmation_required", confirmation: confirmation.data };
+        }
+      }
+      if (!response.ok) {
+        throw new ApiClientError(response.status, formatErrorPayload(response.status, raw));
+      }
+      return { status: "ok", data: selectCoordinatorResponseSchema.parse(raw) };
+    },
+
+    async resolveApprovalCard(projectId, cardId, payload) {
+      const body = resolveApprovalCardRequestSchema.parse(payload);
+      const raw = await requestJson(
+        `${projectBase(projectId)}/conversation/cards/${encodeURIComponent(cardId)}/approval`,
+        {
+          method: "POST",
+          body: JSON.stringify(body),
+        },
+      );
+      return resolveApprovalCardResponseSchema.parse(raw);
+    },
+
+    async answerQuestionCard(projectId, cardId, payload) {
+      const body = answerQuestionCardRequestSchema.parse(payload);
+      const raw = await requestJson(
+        `${projectBase(projectId)}/conversation/cards/${encodeURIComponent(cardId)}/answer`,
+        {
+          method: "POST",
+          body: JSON.stringify(body),
+        },
+      );
+      return conversationMessageEntrySchema.parse(raw);
+    },
+
+    async getProjectSettings(projectId) {
+      const raw = await requestJson(`${projectBase(projectId)}/settings`);
+      return projectSettingsResponseSchema.parse(raw);
+    },
+
+    async updateProjectSettings(projectId, payload) {
+      const body = updateProjectSettingsRequestSchema.parse(payload);
+      const raw = await requestJson(`${projectBase(projectId)}/settings`, {
+        method: "PATCH",
+        body: JSON.stringify(body),
+      });
+      return projectSettingsResponseSchema.parse(raw);
+    },
+
+    async listWorkItems(projectId) {
+      const raw = await requestJson(`${projectBase(projectId)}/tasks`);
+      return workItemListResponseSchema.parse(raw);
+    },
+
+    async getWorkItemDetail(projectId, taskId) {
+      const raw = await requestJson(
+        `${projectBase(projectId)}/tasks/${encodeURIComponent(taskId)}`,
+      );
+      return workItemDetailResponseSchema.parse(raw);
+    },
+
+    async messageWorkItem(projectId, taskId, payload) {
+      const body = messageWorkItemRequestSchema.parse(payload);
+      const raw = await requestJson(
+        `${projectBase(projectId)}/tasks/${encodeURIComponent(taskId)}/message`,
+        {
+          method: "POST",
+          body: JSON.stringify(body),
+        },
+      );
+      return workItemMessageSchema.parse(raw);
+    },
+
+    async reassignWorkItem(projectId, taskId, payload) {
+      const body = reassignWorkItemRequestSchema.parse(payload);
+      const raw = await requestJson(
+        `${projectBase(projectId)}/tasks/${encodeURIComponent(taskId)}/reassign`,
+        {
+          method: "POST",
+          body: JSON.stringify(body),
+        },
+      );
+      return reassignWorkItemResponseSchema.parse(raw);
+    },
+
+    async cancelWorkItem(projectId, taskId) {
+      const raw = await requestJson(
+        `${projectBase(projectId)}/tasks/${encodeURIComponent(taskId)}/cancel`,
+        { method: "POST" },
+      );
+      return workItemSchema.parse(raw);
+    },
+
+    async discardWorkItem(projectId, taskId) {
+      const raw = await requestJson(
+        `${projectBase(projectId)}/tasks/${encodeURIComponent(taskId)}/discard`,
+        { method: "POST" },
+      );
+      return workItemSchema.parse(raw);
+    },
+
+    async rebaseRetestWorkItem(projectId, taskId, payload) {
+      const body = rebaseWorkItemRequestSchema.parse(payload);
+      const response = await request(
+        `${projectBase(projectId)}/tasks/${encodeURIComponent(taskId)}/rebase-retest`,
+        {
+          method: "POST",
+          body: JSON.stringify(body),
+        },
+      );
+      const raw = await parseJsonBody(response);
+      if (response.status === 409) {
+        const changed = workItemCandidateChangedSchema.safeParse(raw);
+        if (changed.success) {
+          return { status: "candidate_changed", error: changed.data };
+        }
+      }
+      if (!response.ok) {
+        throw new ApiClientError(response.status, formatErrorPayload(response.status, raw));
+      }
+      return { status: "accepted", workItem: workItemSchema.parse(raw) };
+    },
+
+    async landWorkItem(projectId, taskId, payload) {
+      const body = landWorkItemRequestSchema.parse(payload);
+      const response = await request(
+        `${projectBase(projectId)}/tasks/${encodeURIComponent(taskId)}/land`,
+        {
+          method: "POST",
+          body: JSON.stringify(body),
+        },
+      );
+      const raw = await parseJsonBody(response);
+      if (response.status === 409) {
+        const confirmation = checksUnavailableConfirmationRequiredSchema.safeParse(raw);
+        if (confirmation.success) {
+          return { status: "confirmation_required", confirmation: confirmation.data };
+        }
+        const changed = workItemCandidateChangedSchema.safeParse(raw);
+        if (changed.success) {
+          return { status: "candidate_changed", error: changed.data };
+        }
+      }
+      if (!response.ok) {
+        throw new ApiClientError(response.status, formatErrorPayload(response.status, raw));
+      }
+      return { status: "accepted", workItem: workItemSchema.parse(raw) };
+    },
+  };
+}

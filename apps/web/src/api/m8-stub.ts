@@ -1,0 +1,2097 @@
+import {
+  boardSampleSceneSchema,
+  compileBoardScene,
+  conversationEntrySchema,
+  projectConversationSchema,
+  projectSettingsSchema,
+  workItemMessageSchema,
+  workItemSchema,
+  type AgentEvent,
+  type BoardScene,
+  type BoardView,
+  type ConversationCardEntry,
+  type ConversationEntry,
+  type ConversationMessageEntry,
+  type EventEnvelope,
+  type M8ServerMessage,
+  type Preset,
+  type Profile,
+  type Project,
+  type ProjectConversation,
+  type ProjectSettings,
+  type PublicProfile,
+  type Run,
+  type WorkItem,
+  type WorkItemMessage,
+} from "@ygg/protocol";
+import type { CoordinatorAgentInfo } from "../state/m8-coordinator.js";
+import { isAffirmativeApprovalText } from "../state/m8-cards.js";
+import type { WebSessionInfo } from "../state/orchestration.js";
+import type { ViewMode } from "../state/preferences.js";
+import type { ApiClient } from "./client.js";
+import type { M8Client } from "./m8-client.js";
+import type { ConnectionStatus, WebServerMessage } from "./socket.js";
+import type { ReconnectState } from "../state/reconnect.js";
+
+export type DemoConfig = {
+  mode: "m8";
+  projectId?: string;
+  taskId?: string;
+  view?: ViewMode;
+};
+
+export type StubFileEntry = {
+  path: string;
+  featureId?: string;
+  note: string;
+};
+
+export type M8StubRuntime = {
+  api: ApiClient;
+  m8: M8Client;
+  connect: (
+    onMessage: (message: WebServerMessage) => void,
+    onStatus: (status: ConnectionStatus, reconnect: ReconnectState) => void,
+  ) => () => void;
+  stubFiles: Readonly<Record<string, readonly StubFileEntry[]>>;
+};
+
+export function parseDemoConfig(search: string): DemoConfig | null {
+  const params = new URLSearchParams(search);
+  if (params.get("demo") !== "m8") return null;
+  const projectId = params.get("project")?.trim() || undefined;
+  const taskId = params.get("task")?.trim() || undefined;
+  const rawView = params.get("view")?.trim();
+  const view: ViewMode | undefined =
+    rawView === "board"
+      ? "board"
+      : rawView === "conversation" || rawView === "chat"
+        ? "chat"
+        : undefined;
+  return { mode: "m8", projectId, taskId, view };
+}
+
+const SHA_A = "a".repeat(40);
+const SHA_B = "b".repeat(40);
+const SHA_C = "c".repeat(40);
+const SHA_D = "d".repeat(40);
+const SHA_E = "e".repeat(40);
+const SHA_F = "f".repeat(40);
+const SHA_1 = "1".repeat(40);
+const SHA_2 = "2".repeat(40);
+const SHA_3 = "3".repeat(40);
+
+function makeSeedBoardView(): BoardView {
+  return {
+    head: SHA_E,
+    boardRev: 4,
+    trunk: "Manage, search, and export shared project records safely.",
+    language: "en",
+    branches: [
+      { id: "records", name: "Records", summary: "Create, look up, and edit records." },
+      { id: "export", name: "Export", summary: "Export filtered views for reporting." },
+    ],
+    rowSpans: {
+      records: [1, 1],
+      export: [1],
+    },
+    graphPlaces: {
+      lookup: { col: 0, row: 0 },
+      edit: { col: 1, row: 0 },
+      csv: { col: 2, row: 0 },
+    },
+    features: [
+      {
+        id: "lookup",
+        title: "Search by record ID",
+        shortName: "Record lookup",
+        summary: "Find records instantaneously by exact ID or prefix.",
+        branchId: "records",
+        place: 0,
+        paths: ["src/records.ts", "test/records.test.ts"],
+        behaviours: [
+          { id: "b1", text: "Matches exact record IDs in O(1)", layer: "intent" },
+          { id: "b2", text: "Preserves link stability across edits", layer: "verdict" },
+        ],
+        samples: [
+          {
+            id: "exact-match",
+            text: "Exact record ID returns matching item",
+            input: "lookup('rec-42')",
+            output: "Record #42",
+            layer: "intent",
+            place: 0,
+            status: "passed_unfalsified",
+            reasons: [],
+            test: { file: "test/records.test.ts", name: "matches exact record ID" },
+          },
+          {
+            id: "prefix-miss",
+            text: "Unknown ID returns null without throwing",
+            input: "lookup('missing')",
+            output: "null",
+            layer: "inference",
+            place: 1,
+            status: "stale",
+            reasons: ["feature_code_changed_since_run"],
+            test: { file: "test/records.test.ts", name: "returns null for missing ID" },
+          },
+        ],
+        status: "stale",
+        changedSinceSeen: true,
+        active: true,
+        activeBy: [{ sessionId: "worker-2", title: "Task #2: Improve the help text" }],
+      },
+      {
+        id: "edit",
+        title: "Edit record metadata",
+        shortName: "Edit record",
+        summary: "Update titles and tags with conflict detection.",
+        branchId: "records",
+        place: 1,
+        paths: ["src/edit.ts"],
+        behaviours: [{ id: "b3", text: "Rejects stale revisions", layer: "intent" }],
+        samples: [
+          {
+            id: "save-title",
+            text: "Saves trimmed title",
+            layer: "intent",
+            place: 0,
+            status: "passed_unfalsified",
+            reasons: [],
+            test: { file: "test/edit.test.ts", name: "saves trimmed title" },
+          },
+        ],
+        status: "passed_unfalsified",
+        changedSinceSeen: false,
+        active: false,
+      },
+      {
+        id: "csv",
+        title: "CSV export summary",
+        shortName: "CSV export",
+        summary: "Render summary rows for downstream spreadsheets.",
+        branchId: "export",
+        place: 0,
+        paths: ["src/export.ts"],
+        behaviours: [{ id: "b4", text: "Includes lookup URLs in export", layer: "intent" }],
+        samples: [
+          {
+            id: "csv-row",
+            text: "Exports valid RFC-4180 rows",
+            layer: "hypothesis",
+            place: 0,
+            status: "untested",
+            reasons: ["no_test_bound"],
+          },
+        ],
+        status: "untested",
+        changedSinceSeen: false,
+        active: false,
+      },
+    ],
+    relations: [
+      {
+        featureId: "csv",
+        reliesOn: "lookup",
+        text: "CSV export formats record URLs via record lookup.",
+        verified: true,
+        evidence: [
+          {
+            path: "src/export.ts",
+            quote: "const link = formatRecordLink(lookupRecord(row.id));",
+            found: true,
+          },
+        ],
+      },
+    ],
+    unlinked: { files: [], commits: [] },
+    coverageGap: { count: 1, paths: ["src/cli.ts"] },
+    sinceLastSeen: {
+      commits: [{ sha: SHA_E, subject: "feat: stabilize record link formatter", files: ["src/records.ts"] }],
+      changedFeatureIds: ["lookup"],
+      sampleStatusChanges: [
+        {
+          featureId: "lookup",
+          sampleId: "prefix-miss",
+          before: "passed_unfalsified",
+          now: "stale",
+        },
+      ],
+    },
+    lastRun: {
+      id: "run-board-1",
+      commit: SHA_C,
+      startedAt: "2026-12-03T08:58:00.000Z",
+      exitCode: 0,
+      resultCount: 2,
+    },
+  };
+}
+
+export function createM8StubRuntime(): M8StubRuntime {
+  const agents: CoordinatorAgentInfo[] = [
+    {
+      id: "claude",
+      name: "Claude Code",
+      command: "npx",
+      available: true,
+      version: "2.1.330",
+      mcpSupported: true,
+    },
+    {
+      id: "codex",
+      name: "Codex",
+      command: "npx",
+      available: true,
+      version: "0.171.0",
+      mcpSupported: true,
+    },
+    {
+      id: "opencode",
+      name: "OpenCode",
+      command: "opencode",
+      available: true,
+      version: "1.15.5",
+      mcpSupported: false,
+      notes: "MCP disabled in stub fixture to demonstrate compatibility checks.",
+    },
+    {
+      id: "cursor",
+      name: "Cursor CLI",
+      command: "agent",
+      available: false,
+      reason: "CLI 'agent' not found on PATH",
+      mcpSupported: true,
+    },
+  ];
+
+  let profiles: (Profile | PublicProfile)[] = [
+    { id: "default:claude", name: "Claude Code · default", agentId: "claude", env: [] },
+    { id: "default:codex", name: "Codex · default", agentId: "codex", env: [] },
+    { id: "default:opencode", name: "OpenCode · default", agentId: "opencode", env: [] },
+    { id: "default:cursor", name: "Cursor CLI · default", agentId: "cursor", env: [] },
+    {
+      id: "prof:deepseek",
+      name: "Claude Code · DeepSeek",
+      agentId: "claude",
+      model: "deepseek-chat",
+      env: [
+        { key: "ANTHROPIC_BASE_URL", value: "https://api.deepseek.com/anthropic", secret: false },
+        { key: "ANTHROPIC_AUTH_TOKEN", value: "••••", secret: true, hasValue: true },
+      ],
+    },
+  ];
+
+  const projects: Project[] = [
+    {
+      id: "records",
+      name: "Records App",
+      path: "/workspace/records",
+      addedAt: "2026-12-03T08:50:00.000Z",
+    },
+    {
+      id: "empty-repo",
+      name: "New Project (Empty)",
+      path: "/workspace/empty-repo",
+      addedAt: "2026-12-03T09:00:00.000Z",
+    },
+  ];
+
+  const projectRevisions = new Map<string, number>([
+    ["records", 33],
+    ["empty-repo", 1],
+  ]);
+
+  const settingsByProject = new Map<string, ProjectSettings>([
+    [
+      "records",
+      projectSettingsSchema.parse({
+        projectId: "records",
+        coordinatorProfileId: "default:claude",
+        instructions: "Keep record links stable.\nAdd targeted tests for any lookup change.",
+        decisions: "Keep lookup on the existing page.\nAvoid changing public URL slugs.",
+        maxConcurrentTasks: 2,
+      }),
+    ],
+    [
+      "empty-repo",
+      projectSettingsSchema.parse({
+        projectId: "empty-repo",
+        coordinatorProfileId: null,
+        instructions: "",
+        decisions: "",
+        maxConcurrentTasks: 2,
+      }),
+    ],
+  ]);
+
+  const conversationsByProject = new Map<string, ProjectConversation>([
+    [
+      "records",
+      projectConversationSchema.parse({
+        projectId: "records",
+        coordinator: {
+          profileId: "default:claude",
+          sessionId: "coordinator-1",
+          status: "idle",
+        },
+      }),
+    ],
+    [
+      "empty-repo",
+      projectConversationSchema.parse({
+        projectId: "empty-repo",
+        coordinator: null,
+      }),
+    ],
+  ]);
+
+  const seedWorkItems: WorkItem[] = [
+    {
+      id: "task-1",
+      projectId: "records",
+      number: 1,
+      title: "Search by record ID",
+      brief: "Implement exact record ID matching in src/records.ts and verify lookup tests pass.",
+      profileId: "default:codex",
+      branch: "ygg/task-1",
+      targetBranch: "main",
+      featureIds: ["lookup"],
+      dependsOn: [],
+      overlappingWorkItemIds: [],
+      createdAt: "2026-12-03T09:00:00.000Z",
+      updatedAt: "2026-12-03T09:05:00.000Z",
+      state: "ready",
+      sessionId: "worker-1",
+      worktreeId: "tree-1",
+      baseSha: SHA_A,
+      lastActivityAt: "2026-12-03T09:00:00.000Z",
+      tipSha: SHA_B,
+      targetSha: SHA_C,
+      candidateSha: SHA_D,
+      diffStat: " src/records.ts | 11 +++++++++--\n test/records.test.ts | 8 ++++++++\n 2 files changed, 17 insertions(+), 2 deletions(-)",
+      checks: {
+        outcome: "passed",
+        candidateSha: SHA_D,
+        command: "bun test",
+        cwd: ".",
+        timeoutSec: 900,
+        exitCode: 0,
+        finishedAt: "2026-12-03T09:04:00.000Z",
+      },
+      baseBehindBy: 2,
+    },
+    {
+      id: "task-2",
+      projectId: "records",
+      number: 2,
+      title: "Improve the help text",
+      brief: "Clarify CLI and lookup help copy and include keyboard shortcut hints.",
+      profileId: "default:codex",
+      branch: "ygg/task-2",
+      targetBranch: "main",
+      featureIds: ["lookup"],
+      dependsOn: [],
+      overlappingWorkItemIds: [],
+      createdAt: "2026-12-03T09:00:00.000Z",
+      updatedAt: "2026-12-03T09:05:00.000Z",
+      state: "working",
+      sessionId: "worker-2",
+      worktreeId: "tree-2",
+      baseSha: SHA_A,
+      lastActivityAt: "2026-12-03T09:00:00.000Z",
+    },
+    {
+      id: "task-3",
+      projectId: "records",
+      number: 3,
+      title: "Add a migration",
+      brief: "Add index migration for record ID lookups and run the migration verification script.",
+      profileId: "default:codex",
+      branch: "ygg/task-3",
+      targetBranch: "main",
+      featureIds: ["lookup"],
+      dependsOn: [],
+      overlappingWorkItemIds: [],
+      createdAt: "2026-12-03T09:00:00.000Z",
+      updatedAt: "2026-12-03T09:05:00.000Z",
+      state: "waiting",
+      sessionId: "worker-3",
+      worktreeId: "tree-3",
+      baseSha: SHA_A,
+      lastActivityAt: "2026-12-03T09:00:00.000Z",
+      wait: {
+        reason: "approval",
+        detail: "Permission to run the migration check",
+        owner: { kind: "user" },
+        since: "2026-12-03T09:00:00.000Z",
+        nextCheckAt: "2026-12-03T09:05:00.000Z",
+      },
+    },
+    {
+      id: "task-4",
+      projectId: "records",
+      number: 4,
+      title: "Choose the default column",
+      brief: "Confirm default sort column for lookup results.",
+      profileId: "default:codex",
+      branch: "ygg/task-4",
+      targetBranch: "main",
+      featureIds: ["lookup"],
+      dependsOn: [],
+      overlappingWorkItemIds: [],
+      createdAt: "2026-12-03T09:00:00.000Z",
+      updatedAt: "2026-12-03T09:05:00.000Z",
+      state: "waiting",
+      sessionId: "worker-4",
+      worktreeId: "tree-4",
+      baseSha: SHA_A,
+      lastActivityAt: "2026-12-03T09:00:00.000Z",
+      wait: {
+        reason: "input",
+        detail: "Which column should be the default?",
+        owner: { kind: "user" },
+        since: "2026-12-03T09:00:00.000Z",
+        nextCheckAt: "2026-12-03T09:05:00.000Z",
+      },
+    },
+    {
+      id: "task-5",
+      projectId: "records",
+      number: 5,
+      title: "Document record ID lookup",
+      brief: "Document the lookup behavior once Task #1 lands.",
+      profileId: "default:codex",
+      branch: "ygg/task-5",
+      targetBranch: "main",
+      featureIds: ["lookup"],
+      dependsOn: ["task-1"],
+      overlappingWorkItemIds: [],
+      createdAt: "2026-12-03T09:00:00.000Z",
+      updatedAt: "2026-12-03T09:05:00.000Z",
+      state: "waiting",
+      wait: {
+        reason: "dependency",
+        detail: "Wait for Task #1 to land",
+        owner: { kind: "work_item", workItemId: "task-1" },
+        since: "2026-12-03T09:00:00.000Z",
+        nextCheckAt: "2026-12-03T09:05:00.000Z",
+      },
+    },
+    {
+      id: "task-6",
+      projectId: "records",
+      number: 6,
+      title: "Update the fixture",
+      brief: "Refresh test fixture records to include the new short code field.",
+      profileId: "default:codex",
+      branch: "ygg/task-6",
+      targetBranch: "main",
+      featureIds: ["lookup"],
+      dependsOn: [],
+      overlappingWorkItemIds: ["task-2"],
+      createdAt: "2026-12-03T09:00:00.000Z",
+      updatedAt: "2026-12-03T09:05:00.000Z",
+      state: "queued",
+    },
+    {
+      id: "task-7",
+      projectId: "records",
+      number: 7,
+      title: "Clarify the empty state",
+      brief: "Show actionable guidance when a project has no records yet.",
+      profileId: "default:codex",
+      branch: "ygg/task-7",
+      targetBranch: "main",
+      featureIds: ["lookup"],
+      dependsOn: [],
+      overlappingWorkItemIds: [],
+      createdAt: "2026-12-03T09:00:00.000Z",
+      updatedAt: "2026-12-03T09:05:00.000Z",
+      state: "landing",
+      sessionId: "worker-7",
+      worktreeId: "tree-7",
+      baseSha: SHA_A,
+      lastActivityAt: "2026-12-03T09:00:00.000Z",
+      tipSha: SHA_B,
+      targetSha: SHA_C,
+      candidateSha: SHA_F,
+      diffStat: " src/records.ts | 5 +++++\n 1 file changed, 5 insertions(+)",
+      checks: {
+        outcome: "unavailable",
+        candidateSha: SHA_F,
+      },
+    },
+    {
+      id: "task-8",
+      projectId: "records",
+      number: 8,
+      title: "Add record links",
+      brief: "Generate canonical URLs for record search results.",
+      profileId: "default:codex",
+      branch: "ygg/task-8",
+      targetBranch: "main",
+      featureIds: ["lookup"],
+      dependsOn: [],
+      overlappingWorkItemIds: [],
+      createdAt: "2026-12-03T09:00:00.000Z",
+      updatedAt: "2026-12-03T09:05:00.000Z",
+      state: "landed",
+      sessionId: "worker-8",
+      worktreeId: "tree-8",
+      baseSha: SHA_A,
+      lastActivityAt: "2026-12-03T09:00:00.000Z",
+      tipSha: SHA_B,
+      targetSha: SHA_C,
+      candidateSha: SHA_E,
+      diffStat: " src/records.ts | 5 +++++\n 1 file changed, 5 insertions(+)",
+      checks: {
+        outcome: "passed",
+        candidateSha: SHA_E,
+        command: "bun test",
+        cwd: ".",
+        timeoutSec: 900,
+        exitCode: 0,
+        finishedAt: "2026-12-03T09:00:00.000Z",
+      },
+      landedAt: "2026-12-03T09:05:00.000Z",
+    },
+    {
+      id: "task-9",
+      projectId: "records",
+      number: 9,
+      title: "Try indexed search",
+      brief: "Prototype in-memory prefix index for fast record search.",
+      profileId: "default:codex",
+      branch: "ygg/task-9",
+      targetBranch: "main",
+      featureIds: ["lookup"],
+      dependsOn: [],
+      overlappingWorkItemIds: [],
+      createdAt: "2026-12-03T09:00:00.000Z",
+      updatedAt: "2026-12-03T09:05:00.000Z",
+      state: "failed",
+      sessionId: "worker-9",
+      worktreeId: "tree-9",
+      baseSha: SHA_A,
+      lastActivityAt: "2026-12-03T09:00:00.000Z",
+      tipSha: SHA_B,
+      targetSha: SHA_C,
+      candidateSha: SHA_B,
+      diffStat: " src/records.ts | 5 +++++\n 1 file changed, 5 insertions(+)",
+      checks: {
+        outcome: "failed",
+        candidateSha: SHA_B,
+        command: "bun test",
+        cwd: ".",
+        timeoutSec: 900,
+        exitCode: 1,
+        finishedAt: "2026-12-03T09:00:00.000Z",
+        detail: "Lookup ordering test failed.",
+      },
+      detail: "Integration checks failed.",
+    },
+    {
+      id: "task-10",
+      projectId: "records",
+      number: 10,
+      title: "Add a sort option",
+      brief: "Support ascending and descending sort flags in record lookup.",
+      profileId: "default:codex",
+      branch: "ygg/task-10",
+      targetBranch: "main",
+      featureIds: ["lookup"],
+      dependsOn: [],
+      overlappingWorkItemIds: [],
+      createdAt: "2026-12-03T09:00:00.000Z",
+      updatedAt: "2026-12-03T09:05:00.000Z",
+      state: "interrupted",
+      sessionId: "worker-10",
+      worktreeId: "tree-10",
+      baseSha: SHA_A,
+      lastActivityAt: "2026-12-03T09:00:00.000Z",
+      detail: "Server restarted during the worker turn.",
+    },
+    {
+      id: "task-11",
+      projectId: "records",
+      number: 11,
+      title: "Add a quick filter",
+      brief: "Filter records by status badge.",
+      profileId: "default:codex",
+      branch: "ygg/task-11",
+      targetBranch: "main",
+      featureIds: ["lookup"],
+      dependsOn: [],
+      overlappingWorkItemIds: [],
+      createdAt: "2026-12-03T09:00:00.000Z",
+      updatedAt: "2026-12-03T09:05:00.000Z",
+      state: "cancelled",
+      sessionId: "worker-11",
+      worktreeId: "tree-11",
+      baseSha: SHA_A,
+      lastActivityAt: "2026-12-03T09:00:00.000Z",
+    },
+    {
+      id: "task-12",
+      projectId: "records",
+      number: 12,
+      title: "Try a new layout",
+      brief: "Experimental compact table view.",
+      profileId: "default:codex",
+      branch: "ygg/task-12",
+      targetBranch: "main",
+      featureIds: ["lookup"],
+      dependsOn: [],
+      overlappingWorkItemIds: [],
+      createdAt: "2026-12-03T09:00:00.000Z",
+      updatedAt: "2026-12-03T09:05:00.000Z",
+      state: "discarded",
+      sessionId: "worker-12",
+      worktreeId: "tree-12",
+      baseSha: SHA_A,
+      lastActivityAt: "2026-12-03T09:00:00.000Z",
+    },
+    {
+      id: "task-13",
+      projectId: "records",
+      number: 13,
+      title: "Add CSV export summary",
+      brief: "Generate CSV summary footer row in src/export.ts.",
+      profileId: "default:codex",
+      branch: "ygg/task-13",
+      targetBranch: "main",
+      featureIds: ["csv"],
+      dependsOn: [],
+      overlappingWorkItemIds: [],
+      createdAt: "2026-12-03T09:02:00.000Z",
+      updatedAt: "2026-12-03T09:06:00.000Z",
+      state: "ready",
+      sessionId: "worker-13",
+      worktreeId: "tree-13",
+      baseSha: SHA_A,
+      lastActivityAt: "2026-12-03T09:06:00.000Z",
+      tipSha: SHA_1,
+      targetSha: SHA_E,
+      candidateSha: SHA_2,
+      diffStat: " src/export.ts | 14 +++++++++++++-\n 1 file changed, 13 insertions(+), 1 deletion(-)",
+      checks: {
+        outcome: "unavailable",
+        candidateSha: SHA_2,
+      },
+    },
+  ].map(item => workItemSchema.parse(item));
+
+  const workItemsByProject = new Map<string, WorkItem[]>([
+    ["records", seedWorkItems],
+    ["empty-repo", []],
+  ]);
+
+  const seedEntries: ConversationEntry[] = [
+    {
+      id: "prompt",
+      projectId: "records",
+      seq: 1,
+      createdAt: "2026-12-03T09:00:00.000Z",
+      kind: "message",
+      message: {
+        role: "user",
+        text: "Add record ID search.",
+        anchors: [
+          { featureId: "lookup", boardRev: 4 },
+          { featureId: "lookup", sampleId: "exact-match", boardRev: 4 },
+        ],
+      },
+    },
+    {
+      id: "created",
+      projectId: "records",
+      seq: 2,
+      createdAt: "2026-12-03T09:00:00.000Z",
+      kind: "card",
+      card: {
+        kind: "task_created",
+        workItemId: "task-6",
+        taskNumber: 6,
+        title: "Update the fixture",
+        overlappingWorkItemIds: ["task-2"],
+      },
+    },
+    {
+      id: "reply",
+      projectId: "records",
+      seq: 3,
+      createdAt: "2026-12-03T09:00:00.000Z",
+      kind: "message",
+      message: {
+        role: "coordinator",
+        text: "I queued the fixture update as #6 and kept #1–#4 running in the sidebar.",
+        sessionId: "coordinator-1",
+        status: "complete",
+      },
+    },
+    {
+      id: "followup",
+      projectId: "records",
+      seq: 4,
+      createdAt: "2026-12-03T09:00:00.000Z",
+      kind: "message",
+      message: {
+        role: "user",
+        text: "#2 Include the keyboard shortcut.",
+        anchors: [],
+      },
+    },
+    {
+      id: "routed",
+      projectId: "records",
+      seq: 5,
+      createdAt: "2026-12-03T09:00:00.000Z",
+      kind: "card",
+      card: {
+        kind: "task_routed",
+        workItemId: "task-2",
+        taskNumber: 2,
+        messageId: "followup",
+        workItemMessageId: "worker-msg-1",
+        delivery: "queued",
+      },
+    },
+    {
+      id: "ready",
+      projectId: "records",
+      seq: 6,
+      createdAt: "2026-12-03T09:00:00.000Z",
+      kind: "card",
+      card: {
+        kind: "task_ready",
+        workItemId: "task-1",
+        taskNumber: 1,
+        candidate: {
+          baseSha: SHA_A,
+          tipSha: SHA_B,
+          targetSha: SHA_C,
+          candidateSha: SHA_D,
+          diffStat: " src/records.ts | 11 +++++++++--\n test/records.test.ts | 8 ++++++++\n 2 files changed, 17 insertions(+), 2 deletions(-)",
+          checks: {
+            outcome: "passed",
+            candidateSha: SHA_D,
+            command: "bun test",
+            cwd: ".",
+            timeoutSec: 900,
+            exitCode: 0,
+            finishedAt: "2026-12-03T09:04:00.000Z",
+          },
+        },
+      },
+    },
+    {
+      id: "ready-unavailable",
+      projectId: "records",
+      seq: 7,
+      createdAt: "2026-12-03T09:00:00.000Z",
+      kind: "card",
+      card: {
+        kind: "task_ready",
+        workItemId: "task-13",
+        taskNumber: 13,
+        candidate: {
+          baseSha: SHA_A,
+          tipSha: SHA_1,
+          targetSha: SHA_E,
+          candidateSha: SHA_2,
+          diffStat: " src/export.ts | 14 +++++++++++++-\n 1 file changed, 13 insertions(+), 1 deletion(-)",
+          checks: {
+            outcome: "unavailable",
+            candidateSha: SHA_2,
+          },
+        },
+      },
+    },
+    {
+      id: "failed",
+      projectId: "records",
+      seq: 8,
+      createdAt: "2026-12-03T09:00:00.000Z",
+      kind: "card",
+      card: {
+        kind: "task_failed",
+        workItemId: "task-9",
+        taskNumber: 9,
+        detail: "Integration checks failed.",
+      },
+    },
+    {
+      id: "stalled",
+      projectId: "records",
+      seq: 9,
+      createdAt: "2026-12-03T09:00:00.000Z",
+      kind: "card",
+      card: {
+        kind: "task_stalled",
+        workItemId: "task-2",
+        taskNumber: 2,
+        reason: "no_activity",
+        since: "2026-12-03T09:03:00.000Z",
+      },
+    },
+    {
+      id: "approval",
+      projectId: "records",
+      seq: 10,
+      createdAt: "2026-12-03T09:00:00.000Z",
+      kind: "card",
+      card: {
+        kind: "approval",
+        workItemId: "task-3",
+        sessionId: "worker-3",
+        requestId: "permission-1",
+        title: "Run migration check",
+        toolCallId: "migration-check",
+        options: [
+          { optionId: "allow", name: "Allow once", kind: "allow_once" },
+          { optionId: "deny", name: "Reject once", kind: "reject_once" },
+        ],
+        resolution: null,
+      },
+    },
+    {
+      id: "permission-text",
+      projectId: "records",
+      seq: 11,
+      createdAt: "2026-12-03T09:05:00.000Z",
+      kind: "message",
+      message: {
+        role: "user",
+        text: "Yes",
+        anchors: [],
+        pendingApprovalCardIds: ["approval"],
+      },
+    },
+    {
+      id: "question",
+      projectId: "records",
+      seq: 12,
+      createdAt: "2026-12-03T09:05:00.000Z",
+      kind: "card",
+      card: {
+        kind: "question",
+        workItemId: "task-4",
+        sessionId: "worker-4",
+        text: "Which column should be the default?",
+        resolution: null,
+      },
+    },
+    {
+      id: "coordinator-question",
+      projectId: "records",
+      seq: 13,
+      createdAt: "2026-12-03T09:05:00.000Z",
+      kind: "card",
+      card: {
+        kind: "question",
+        sessionId: "coordinator-1",
+        text: "Start a third Task for the fixture?",
+        resolution: {
+          status: "answered",
+          messageId: "answer",
+          resolvedAt: "2026-12-03T09:05:00.000Z",
+        },
+      },
+    },
+    {
+      id: "answer",
+      projectId: "records",
+      seq: 14,
+      createdAt: "2026-12-03T09:05:00.000Z",
+      kind: "message",
+      message: {
+        role: "user",
+        text: "Yes, update the fixture as well.",
+        anchors: [],
+        questionCardId: "coordinator-question",
+      },
+    },
+    {
+      id: "landed",
+      projectId: "records",
+      seq: 15,
+      createdAt: "2026-12-03T09:05:00.000Z",
+      kind: "card",
+      card: {
+        kind: "task_landed",
+        workItemId: "task-8",
+        taskNumber: 8,
+        candidateSha: SHA_E,
+        targetBranch: "main",
+      },
+    },
+    {
+      id: "base-behind",
+      projectId: "records",
+      seq: 16,
+      createdAt: "2026-12-03T09:05:00.000Z",
+      kind: "card",
+      card: {
+        kind: "task_base_behind",
+        workItemId: "task-1",
+        taskNumber: 1,
+        targetBranch: "main",
+        targetSha: SHA_E,
+        commitsBehind: 2,
+      },
+    },
+  ].map(entry => conversationEntrySchema.parse(entry));
+
+  const entriesByProject = new Map<string, ConversationEntry[]>([
+    ["records", seedEntries],
+    ["empty-repo", []],
+  ]);
+
+  const taskMessagesByTaskId = new Map<string, WorkItemMessage[]>([
+    [
+      "task-2",
+      [
+        workItemMessageSchema.parse({
+          id: "worker-msg-1",
+          workItemId: "task-2",
+          source: "user",
+          text: "Include the keyboard shortcut.",
+          createdAt: "2026-12-03T09:00:00.000Z",
+          delivery: "queued",
+          conversationMessageId: "followup",
+        }),
+      ],
+    ],
+  ]);
+
+  const diffsByTaskId = new Map<string, string>([
+    [
+      "task-1",
+      [
+        "diff --git a/src/records.ts b/src/records.ts",
+        "index 12a34b5..98c76d0 100644",
+        "--- a/src/records.ts",
+        "+++ b/src/records.ts",
+        "@@ -12,6 +12,13 @@ export function listRecords(records: RecordItem[]) {",
+        "   return records;",
+        " }",
+        "+",
+        "+export function lookupRecordById(records: readonly RecordItem[], id: string): RecordItem | null {",
+        "+  const normalized = id.trim();",
+        "+  if (!normalized) return null;",
+        "+  return records.find(record => record.id === normalized) ?? null;",
+        "+}",
+      ].join("\n"),
+    ],
+    [
+      "task-13",
+      [
+        "diff --git a/src/export.ts b/src/export.ts",
+        "index 45a12b1..89f01e2 100644",
+        "--- a/src/export.ts",
+        "+++ b/src/export.ts",
+        "@@ -18,4 +18,16 @@ export function exportCsv(rows: readonly RecordItem[]): string {",
+        "-  return lines.join(\"\\n\");",
+        "+  const summary = `TOTAL,${rows.length},\"\"`;",
+        "+  return [...lines, summary].join(\"\\n\");",
+        " }",
+      ].join("\n"),
+    ],
+    [
+      "task-9",
+      [
+        "diff --git a/src/records.ts b/src/records.ts",
+        "--- a/src/records.ts",
+        "+++ b/src/records.ts",
+        "@@ -4,3 +4,8 @@",
+        "+export function searchPrefix(index: Map<string, RecordItem[]>, query: string) {",
+        "+  return index.get(query.toLowerCase()) ?? [];",
+        "+}",
+      ].join("\n"),
+    ],
+  ]);
+
+  const boardViewByProject = new Map<string, BoardView>([
+    ["records", makeSeedBoardView()],
+  ]);
+
+  const legacySessions: WebSessionInfo[] = [
+    {
+      id: "worker-1",
+      projectId: "records",
+      profileId: "default:codex",
+      agentId: "codex",
+      title: "Task #1: Search by record ID",
+      cwd: "/workspace/records/.git/yggdrasill/worktrees/task-1",
+      status: "idle",
+      createdAt: "2026-12-03T09:00:00.000Z",
+      worktreeId: "tree-1",
+    },
+    {
+      id: "worker-2",
+      projectId: "records",
+      profileId: "default:codex",
+      agentId: "codex",
+      title: "Task #2: Improve the help text",
+      cwd: "/workspace/records/.git/yggdrasill/worktrees/task-2",
+      status: "running",
+      createdAt: "2026-12-03T09:00:00.000Z",
+      worktreeId: "tree-2",
+    },
+    {
+      id: "worker-3",
+      projectId: "records",
+      profileId: "default:codex",
+      agentId: "codex",
+      title: "Task #3: Add a migration",
+      cwd: "/workspace/records/.git/yggdrasill/worktrees/task-3",
+      status: "awaiting_approval",
+      createdAt: "2026-12-03T09:00:00.000Z",
+      worktreeId: "tree-3",
+    },
+    {
+      id: "legacy-sess-1",
+      projectId: "records",
+      profileId: "default:claude",
+      agentId: "claude",
+      title: "Legacy M7 board draft",
+      cwd: "/workspace/records",
+      status: "closed",
+      createdAt: "2026-11-30T15:00:00.000Z",
+    },
+  ];
+
+  const legacyPresets: Preset[] = [
+    {
+      id: "preset-lead-workers",
+      name: "Lead + workers",
+      topology: "lead_workers",
+      roles: [
+        { role: "lead", profileId: "default:claude", access: "ro", isolation: "none" },
+        { role: "worker", profileId: "default:codex", access: "rw", isolation: "worktree" },
+      ],
+    },
+  ];
+
+  const legacyRuns: Run[] = [
+    {
+      id: "legacy-run-1",
+      projectId: "records",
+      presetId: "preset-lead-workers",
+      topology: "lead_workers",
+      prompt: "Draft initial record schema and tests",
+      status: "done",
+      sessionIds: ["legacy-sess-1"],
+      createdAt: "2026-11-30T14:30:00.000Z",
+      result: "Merged schema and baseline tests on main.",
+    },
+  ];
+
+  let nextSeq = 1;
+  const sessionEvents = new Map<string, EventEnvelope[]>();
+  function seedWorkerEvent(sessionId: string, event: AgentEvent) {
+    const list = sessionEvents.get(sessionId) ?? [];
+    list.push({
+      seq: nextSeq++,
+      sessionId,
+      ts: "2026-12-03T09:02:00.000Z",
+      event,
+    });
+    sessionEvents.set(sessionId, list);
+  }
+
+  seedWorkerEvent("worker-1", {
+    kind: "agent_message",
+    messageId: "w1-m1",
+    text: "Implemented `lookupRecordById` in `src/records.ts` and added exact-match unit tests.",
+    final: true,
+  });
+  seedWorkerEvent("worker-1", {
+    kind: "tool_call",
+    toolCallId: "w1-tc1",
+    title: "bun test test/records.test.ts",
+    toolKind: "exec",
+    status: "completed",
+    output: "2 pass, 0 fail",
+  });
+  seedWorkerEvent("worker-2", {
+    kind: "plan",
+    entries: [
+      { content: "Update CLI help string", status: "completed" },
+      { content: "Add shortcut hint to lookup bar", status: "in_progress" },
+    ],
+  });
+  seedWorkerEvent("worker-2", {
+    kind: "agent_message",
+    messageId: "w2-m1",
+    text: "Updating the help copy now…",
+    final: false,
+  });
+  seedWorkerEvent("worker-3", {
+    kind: "tool_call",
+    toolCallId: "migration-check",
+    title: "bun run scripts/check-migration.ts",
+    toolKind: "exec",
+    status: "pending",
+  });
+  seedWorkerEvent("legacy-sess-1", {
+    kind: "agent_message",
+    messageId: "leg-1",
+    text: "Board drafted with 3 features and 4 samples.",
+    final: true,
+  });
+
+  const stubFiles: Record<string, readonly StubFileEntry[]> = {
+    records: [
+      { path: "src/records.ts", featureId: "lookup", note: "Record lookup implementation" },
+      { path: "src/edit.ts", featureId: "edit", note: "Record metadata updates" },
+      { path: "src/export.ts", featureId: "csv", note: "CSV export formatter" },
+      { path: "test/records.test.ts", featureId: "lookup", note: "Lookup test suite" },
+    ],
+    "empty-repo": [
+      { path: "README.md", note: "Repository overview" },
+      { path: "package.json", note: "Workspace manifest" },
+    ],
+  };
+
+  const listeners = new Set<(message: WebServerMessage) => void>();
+  let nextIdCounter = 100;
+  let nextCardCounter = 100;
+  const pendingProviderConfirmations = new Map<
+    string,
+    { projectId: string; fromProfileId: string; toProfileId: string }
+  >();
+
+  function nextRev(projectId: string): number {
+    const rev = (projectRevisions.get(projectId) ?? 0) + 1;
+    projectRevisions.set(projectId, rev);
+    return rev;
+  }
+
+  function emit(msg: WebServerMessage) {
+    for (const listener of listeners) {
+      listener(msg);
+    }
+  }
+
+  function findProject(projectId: string): Project {
+    const project = projects.find(item => item.id === projectId);
+    if (!project) throw new Error(`Unknown project ${projectId}`);
+    return project;
+  }
+
+  function getProjectWorkItems(projectId: string): WorkItem[] {
+    findProject(projectId);
+    let items = workItemsByProject.get(projectId);
+    if (!items) {
+      items = [];
+      workItemsByProject.set(projectId, items);
+    }
+    return items;
+  }
+
+  function getProjectEntries(projectId: string): ConversationEntry[] {
+    findProject(projectId);
+    let entries = entriesByProject.get(projectId);
+    if (!entries) {
+      entries = [];
+      entriesByProject.set(projectId, entries);
+    }
+    return entries;
+  }
+
+  function appendEntry(projectId: string, entry: ConversationEntry, rev: number) {
+    const entries = getProjectEntries(projectId);
+    entries.push(entry);
+    emit({ type: "m8_conversation_entry", revision: rev, entry });
+  }
+
+  function updateWorkItem(item: WorkItem, rev: number) {
+    const items = getProjectWorkItems(item.projectId);
+    const idx = items.findIndex(existing => existing.id === item.id);
+    if (idx >= 0) items[idx] = item;
+    else items.push(item);
+    emit({ type: "m8_work_item", revision: rev, workItem: item });
+  }
+
+  function buildBoardSceneForProject(projectId: string): BoardScene | null {
+    const view = boardViewByProject.get(projectId);
+    return view ? compileBoardScene(view) : null;
+  }
+
+  const m8: M8Client = {
+    async getConversation(projectId, query) {
+      findProject(projectId);
+      const rev = projectRevisions.get(projectId) ?? 0;
+      const conversation = conversationsByProject.get(projectId) ?? {
+        projectId,
+        coordinator: null,
+      };
+      const all = [...getProjectEntries(projectId)].sort((a, b) => a.seq - b.seq);
+      const beforeSeq = query?.beforeSeq;
+      const limit = query?.limit ?? 100;
+      const eligible =
+        beforeSeq !== undefined ? all.filter(entry => entry.seq < beforeSeq) : all;
+      const pageEntries = eligible.slice(Math.max(0, eligible.length - limit));
+      const oldestSeq = pageEntries[0]?.seq ?? null;
+      const hasMore = oldestSeq !== null && eligible.some(entry => entry.seq < oldestSeq);
+      return {
+        revision: rev,
+        conversation,
+        entries: pageEntries,
+        nextBeforeSeq: hasMore ? oldestSeq : null,
+      };
+    },
+
+    async sendConversationMessage(projectId, payload) {
+      findProject(projectId);
+      const entries = getProjectEntries(projectId);
+      const rev = nextRev(projectId);
+      const seq = (entries.at(-1)?.seq ?? 0) + 1;
+      const msgId = `msg-${++nextIdCounter}`;
+      const now = new Date().toISOString();
+
+      const pendingApprovals = entries.filter(
+        (entry): entry is ConversationCardEntry =>
+          entry.kind === "card" &&
+          entry.card.kind === "approval" &&
+          entry.card.resolution === null,
+      );
+      const looksLikeYes = isAffirmativeApprovalText(payload.text);
+
+      const userEntry: ConversationMessageEntry = {
+        id: msgId,
+        projectId,
+        seq,
+        createdAt: now,
+        kind: "message",
+        message: {
+          role: "user",
+          text: payload.text,
+          anchors: payload.anchors ?? [],
+          ...(looksLikeYes && pendingApprovals.length > 0
+            ? { pendingApprovalCardIds: pendingApprovals.map(card => card.id) }
+            : {}),
+        },
+      };
+      appendEntry(projectId, userEntry, rev);
+
+      const routeMatch = payload.text.trim().match(/^#(\d+)\s+([\s\S]+)$/u);
+      const items = getProjectWorkItems(projectId);
+      if (routeMatch) {
+        const taskNum = Number(routeMatch[1]);
+        const targetTask = items.find(item => item.number === taskNum);
+        if (targetTask) {
+          const wmId = `wm-${++nextIdCounter}`;
+          const wm: WorkItemMessage = {
+            id: wmId,
+            workItemId: targetTask.id,
+            source: "user",
+            text: routeMatch[2]!.trim(),
+            createdAt: now,
+            delivery: "queued",
+            conversationMessageId: msgId,
+          };
+          const list = taskMessagesByTaskId.get(targetTask.id) ?? [];
+          list.push(wm);
+          taskMessagesByTaskId.set(targetTask.id, list);
+
+          const routeCard: ConversationCardEntry = {
+            id: `card-${++nextCardCounter}`,
+            projectId,
+            seq: seq + 1,
+            createdAt: now,
+            kind: "card",
+            card: {
+              kind: "task_routed",
+              workItemId: targetTask.id,
+              taskNumber: targetTask.number,
+              messageId: msgId,
+              workItemMessageId: wmId,
+              delivery: "queued",
+            },
+          };
+          appendEntry(projectId, routeCard, rev);
+          updateWorkItem({ ...targetTask, updatedAt: now }, rev);
+          return userEntry;
+        }
+      }
+
+      if (!(looksLikeYes && pendingApprovals.length > 0)) {
+        const conversation = conversationsByProject.get(projectId);
+        if (conversation?.coordinator) {
+          const coordSessionId = conversation.coordinator.sessionId ?? "coordinator-1";
+          const anchorSummary = payload.anchors?.length
+            ? ` (anchored to ${payload.anchors.map(a => a.sampleId ? `${a.featureId}/${a.sampleId}@r${a.boardRev}` : `${a.featureId}@r${a.boardRev}`).join(", ")})`
+            : "";
+          const coordEntry: ConversationMessageEntry = {
+            id: `msg-${++nextIdCounter}`,
+            projectId,
+            seq: seq + 1,
+            createdAt: now,
+            kind: "message",
+            message: {
+              role: "coordinator",
+              text: `Acknowledged${anchorSummary}. In demo mode, coordinator replies are simulated; use #n to route directly or click any Task in the sidebar to inspect its Thread, Diff, Checks, and Land.`,
+              sessionId: coordSessionId,
+              status: "complete",
+            },
+          };
+          appendEntry(projectId, coordEntry, rev);
+        }
+      }
+
+      return userEntry;
+    },
+
+    async selectCoordinator(projectId, payload) {
+      findProject(projectId);
+      const settings = settingsByProject.get(projectId) ?? {
+        projectId,
+        coordinatorProfileId: null,
+        instructions: "",
+        decisions: "",
+        maxConcurrentTasks: 2,
+      };
+      const currentProfileId = settings.coordinatorProfileId;
+      const currentProfile = currentProfileId
+        ? profiles.find(profile => profile.id === currentProfileId)
+        : undefined;
+      const nextProfile = profiles.find(profile => profile.id === payload.profileId);
+      if (!nextProfile) {
+        throw new Error(`Unknown profile ${payload.profileId}`);
+      }
+
+      if (
+        currentProfile &&
+        currentProfile.agentId !== nextProfile.agentId &&
+        !payload.providerChangeConfirmation
+      ) {
+        const token = `confirm-${++nextIdCounter}`;
+        pendingProviderConfirmations.set(token, {
+          projectId,
+          fromProfileId: currentProfile.id,
+          toProfileId: nextProfile.id,
+        });
+        return {
+          status: "confirmation_required",
+          confirmation: {
+            error: "Confirm switching coordinator provider",
+            code: "provider_change_confirmation_required",
+            confirmationToken: token,
+            fromProfileId: currentProfile.id,
+            toProfileId: nextProfile.id,
+          },
+        };
+      }
+
+      if (payload.providerChangeConfirmation) {
+        pendingProviderConfirmations.delete(payload.providerChangeConfirmation);
+      }
+
+      const rev = nextRev(projectId);
+      const nextSettings: ProjectSettings = {
+        ...settings,
+        coordinatorProfileId: nextProfile.id,
+      };
+      const nextConversation: ProjectConversation = {
+        projectId,
+        coordinator: {
+          profileId: nextProfile.id,
+          sessionId: `coordinator-${++nextIdCounter}`,
+          status: "idle",
+        },
+      };
+      settingsByProject.set(projectId, nextSettings);
+      conversationsByProject.set(projectId, nextConversation);
+      emit({ type: "m8_project_settings", revision: rev, settings: nextSettings });
+      emit({ type: "m8_conversation", revision: rev, conversation: nextConversation });
+
+      return {
+        status: "ok",
+        data: { revision: rev, conversation: nextConversation, settings: nextSettings },
+      };
+    },
+
+    async resolveApprovalCard(projectId, cardId, payload) {
+      const entries = getProjectEntries(projectId);
+      const target = entries.find(
+        (entry): entry is ConversationCardEntry =>
+          entry.id === cardId && entry.kind === "card" && entry.card.kind === "approval",
+      );
+      if (!target || target.card.kind !== "approval") {
+        throw new Error(`Approval card ${cardId} not found`);
+      }
+      if (!target.card.options.some(option => option.optionId === payload.optionId)) {
+        throw new Error(`Unknown approval option ${payload.optionId}`);
+      }
+
+      const rev = nextRev(projectId);
+      const now = new Date().toISOString();
+      const updatedEntry: ConversationCardEntry & { card: Extract<ConversationCardEntry["card"], { kind: "approval" }> } = {
+        ...target,
+        card: {
+          ...target.card,
+          resolution: { optionId: payload.optionId, resolvedAt: now },
+        },
+      };
+      const idx = entries.findIndex(entry => entry.id === cardId);
+      entries[idx] = updatedEntry;
+      emit({ type: "m8_conversation_entry", revision: rev, entry: updatedEntry });
+
+      if (updatedEntry.card.workItemId) {
+        const items = getProjectWorkItems(projectId);
+        const task = items.find(item => item.id === updatedEntry.card.workItemId);
+        if (task && task.state === "waiting") {
+          const { wait: _wait, ...rest } = task;
+          updateWorkItem({ ...rest, state: "working", updatedAt: now, lastActivityAt: now }, rev);
+        }
+      }
+
+      return updatedEntry;
+    },
+
+    async answerQuestionCard(projectId, cardId, payload) {
+      const entries = getProjectEntries(projectId);
+      const target = entries.find(
+        (entry): entry is ConversationCardEntry =>
+          entry.id === cardId && entry.kind === "card" && entry.card.kind === "question",
+      );
+      if (!target || target.card.kind !== "question") {
+        throw new Error(`Question card ${cardId} not found`);
+      }
+
+      const rev = nextRev(projectId);
+      const now = new Date().toISOString();
+      const answerId = `msg-${++nextIdCounter}`;
+      const seq = (entries.at(-1)?.seq ?? 0) + 1;
+      const answerEntry: ConversationMessageEntry = {
+        id: answerId,
+        projectId,
+        seq,
+        createdAt: now,
+        kind: "message",
+        message: {
+          role: "user",
+          text: payload.text,
+          anchors: [],
+          questionCardId: cardId,
+        },
+      };
+      const resolvedCard: ConversationCardEntry = {
+        ...target,
+        card: {
+          ...target.card,
+          resolution: { status: "answered", messageId: answerId, resolvedAt: now },
+        },
+      };
+      const idx = entries.findIndex(entry => entry.id === cardId);
+      entries[idx] = resolvedCard;
+      emit({ type: "m8_conversation_entry", revision: rev, entry: resolvedCard });
+      appendEntry(projectId, answerEntry, rev);
+
+      if (target.card.workItemId) {
+        const items = getProjectWorkItems(projectId);
+        const task = items.find(item => item.id === target.card.workItemId);
+        if (task && task.state === "waiting") {
+          const { wait: _wait, ...rest } = task;
+          updateWorkItem({ ...rest, state: "working", updatedAt: now, lastActivityAt: now }, rev);
+        }
+      }
+
+      return answerEntry;
+    },
+
+    async getProjectSettings(projectId) {
+      findProject(projectId);
+      return {
+        revision: projectRevisions.get(projectId) ?? 0,
+        settings: settingsByProject.get(projectId) ?? {
+          projectId,
+          coordinatorProfileId: null,
+          instructions: "",
+          decisions: "",
+          maxConcurrentTasks: 2,
+        },
+      };
+    },
+
+    async updateProjectSettings(projectId, payload) {
+      findProject(projectId);
+      const current = settingsByProject.get(projectId) ?? {
+        projectId,
+        coordinatorProfileId: null,
+        instructions: "",
+        decisions: "",
+        maxConcurrentTasks: 2,
+      };
+      const rev = nextRev(projectId);
+      const updated: ProjectSettings = projectSettingsSchema.parse({
+        ...current,
+        ...payload,
+      });
+      settingsByProject.set(projectId, updated);
+      emit({ type: "m8_project_settings", revision: rev, settings: updated });
+      return { revision: rev, settings: updated };
+    },
+
+    async listWorkItems(projectId) {
+      const items = [...getProjectWorkItems(projectId)].sort((a, b) => a.number - b.number);
+      return {
+        revision: projectRevisions.get(projectId) ?? 0,
+        workItems: items,
+      };
+    },
+
+    async getWorkItemDetail(projectId, taskId) {
+      const items = getProjectWorkItems(projectId);
+      const workItem = items.find(item => item.id === taskId);
+      if (!workItem) throw new Error(`Task ${taskId} not found`);
+      const entries = getProjectEntries(projectId);
+      const cards = entries.filter(
+        (entry): entry is ConversationCardEntry =>
+          entry.kind === "card" &&
+          (entry.card.workItemId === taskId ||
+            (entry.card.kind === "task_routed" && entry.card.previousWorkItemId === taskId)),
+      );
+      return {
+        revision: projectRevisions.get(projectId) ?? 0,
+        workItem,
+        messages: [...(taskMessagesByTaskId.get(taskId) ?? [])],
+        cards,
+        diff: diffsByTaskId.get(taskId) ?? null,
+      };
+    },
+
+    async messageWorkItem(projectId, taskId, payload) {
+      const items = getProjectWorkItems(projectId);
+      const task = items.find(item => item.id === taskId);
+      if (!task) throw new Error(`Task ${taskId} not found`);
+      const now = new Date().toISOString();
+      const rev = nextRev(projectId);
+      const message: WorkItemMessage = workItemMessageSchema.parse({
+        id: `wm-${++nextIdCounter}`,
+        workItemId: taskId,
+        source: "user",
+        text: payload.text,
+        createdAt: now,
+        delivery: "delivered",
+      });
+      const list = taskMessagesByTaskId.get(taskId) ?? [];
+      list.push(message);
+      taskMessagesByTaskId.set(taskId, list);
+
+      if (task.state === "ready") {
+        const {
+          candidateSha: _c,
+          targetSha: _t,
+          tipSha: _tip,
+          diffStat: _ds,
+          checks: _chk,
+          baseBehindBy: _bb,
+          ...rest
+        } = task;
+        updateWorkItem(
+          workItemSchema.parse({
+            ...rest,
+            state: "working",
+            updatedAt: now,
+            lastActivityAt: now,
+          }),
+          rev,
+        );
+      } else {
+        updateWorkItem({ ...task, updatedAt: now, lastActivityAt: now }, rev);
+      }
+
+      if (task.sessionId) {
+        const envelope: EventEnvelope = {
+          seq: nextSeq++,
+          sessionId: task.sessionId,
+          ts: now,
+          event: {
+            kind: "agent_message",
+            messageId: `w-reply-${nextIdCounter}`,
+            text: `Received follow-up: "${payload.text}". Working on it now.`,
+            final: true,
+          },
+        };
+        const existingEvents = sessionEvents.get(task.sessionId) ?? [];
+        existingEvents.push(envelope);
+        sessionEvents.set(task.sessionId, existingEvents);
+        emit({ type: "event", envelope });
+      }
+
+      return message;
+    },
+
+    async reassignWorkItem(projectId, _taskId, payload) {
+      const entries = getProjectEntries(projectId);
+      const routeEntry = entries.find(
+        (entry): entry is ConversationCardEntry =>
+          entry.id === payload.routeCardId &&
+          entry.kind === "card" &&
+          entry.card.kind === "task_routed",
+      );
+      if (!routeEntry || routeEntry.card.kind !== "task_routed") {
+        throw new Error(`Route card ${payload.routeCardId} not found`);
+      }
+      const items = getProjectWorkItems(projectId);
+      const targetTask = items.find(item => item.id === payload.targetWorkItemId);
+      if (!targetTask) {
+        throw new Error(`Target task ${payload.targetWorkItemId} not found`);
+      }
+
+      const routeCard = routeEntry.card;
+      const oldTaskId = routeCard.workItemId;
+      const rev = nextRev(projectId);
+      const now = new Date().toISOString();
+
+      const oldMsgs = taskMessagesByTaskId.get(oldTaskId) ?? [];
+      const movedMsgIdx = oldMsgs.findIndex(m => m.id === routeCard.workItemMessageId);
+      if (movedMsgIdx >= 0) {
+        const [movedMsg] = oldMsgs.splice(movedMsgIdx, 1);
+        if (movedMsg) {
+          const targetMsgs = taskMessagesByTaskId.get(targetTask.id) ?? [];
+          targetMsgs.push({ ...movedMsg, workItemId: targetTask.id });
+          taskMessagesByTaskId.set(targetTask.id, targetMsgs);
+        }
+      }
+
+      const updatedCard: ConversationCardEntry & {
+        card: Extract<ConversationCardEntry["card"], { kind: "task_routed" }>;
+      } = {
+        ...routeEntry,
+        card: {
+          ...routeCard,
+          previousWorkItemId: oldTaskId,
+          workItemId: targetTask.id,
+          taskNumber: targetTask.number,
+        },
+      };
+      const entryIdx = entries.findIndex(entry => entry.id === routeEntry.id);
+      entries[entryIdx] = updatedCard;
+      emit({ type: "m8_conversation_entry", revision: rev, entry: updatedCard });
+
+      const prevTask = items.find(item => item.id === oldTaskId);
+      if (prevTask) updateWorkItem({ ...prevTask, updatedAt: now }, rev);
+      updateWorkItem({ ...targetTask, updatedAt: now }, rev);
+
+      return updatedCard;
+    },
+
+    async cancelWorkItem(projectId, taskId) {
+      const items = getProjectWorkItems(projectId);
+      const task = items.find(item => item.id === taskId);
+      if (!task) throw new Error(`Task ${taskId} not found`);
+      if (task.state === "cancelled") return task;
+      const rev = nextRev(projectId);
+      const now = new Date().toISOString();
+      const { wait: _wait, ...rest } = task as WorkItem & { wait?: unknown };
+      const cancelled = workItemSchema.parse({
+        ...rest,
+        state: "cancelled",
+        updatedAt: now,
+      });
+      updateWorkItem(cancelled, rev);
+      return cancelled;
+    },
+
+    async discardWorkItem(projectId, taskId) {
+      const items = getProjectWorkItems(projectId);
+      const task = items.find(item => item.id === taskId);
+      if (!task) throw new Error(`Task ${taskId} not found`);
+      if (task.state === "discarded") return task;
+      const rev = nextRev(projectId);
+      const now = new Date().toISOString();
+      const { wait: _wait, ...rest } = task as WorkItem & { wait?: unknown };
+      const discarded = workItemSchema.parse({
+        ...rest,
+        state: "discarded",
+        updatedAt: now,
+      });
+      updateWorkItem(discarded, rev);
+      return discarded;
+    },
+
+    async rebaseRetestWorkItem(projectId, taskId, payload) {
+      const items = getProjectWorkItems(projectId);
+      const task = items.find(item => item.id === taskId);
+      if (!task) throw new Error(`Task ${taskId} not found`);
+      if (task.state !== "ready" || task.candidateSha !== payload.candidateSha) {
+        return {
+          status: "candidate_changed",
+          error: {
+            error: "Candidate changed",
+            code: "candidate_changed",
+            candidateSha: task.candidateSha ?? null,
+          },
+        };
+      }
+      const rev = nextRev(projectId);
+      const now = new Date().toISOString();
+      const { baseBehindBy: _bb, ...rest } = task;
+      const nextCandidate = SHA_3;
+      const updated = workItemSchema.parse({
+        ...rest,
+        targetSha: SHA_E,
+        candidateSha: nextCandidate,
+        checks: {
+          outcome: "passed",
+          candidateSha: nextCandidate,
+          command: "bun test",
+          cwd: ".",
+          timeoutSec: 900,
+          exitCode: 0,
+          finishedAt: now,
+        },
+        updatedAt: now,
+      });
+      updateWorkItem(updated, rev);
+      const entries = getProjectEntries(projectId);
+      const readyCard: ConversationCardEntry = {
+        id: `card-${++nextCardCounter}`,
+        projectId,
+        seq: (entries.at(-1)?.seq ?? 0) + 1,
+        createdAt: now,
+        kind: "card",
+        card: {
+          kind: "task_ready",
+          workItemId: updated.id,
+          taskNumber: updated.number,
+          candidate: {
+            baseSha: updated.baseSha!,
+            tipSha: updated.tipSha!,
+            targetSha: updated.targetSha!,
+            candidateSha: updated.candidateSha!,
+            diffStat: updated.diffStat!,
+            checks: updated.checks as Extract<NonNullable<typeof updated.checks>, { outcome: "passed" | "unavailable" }>,
+          },
+        },
+      };
+      appendEntry(projectId, readyCard, rev);
+      return { status: "accepted", workItem: updated };
+    },
+
+    async landWorkItem(projectId, taskId, payload) {
+      const items = getProjectWorkItems(projectId);
+      const task = items.find(item => item.id === taskId);
+      if (!task) throw new Error(`Task ${taskId} not found`);
+      if (task.state !== "ready" || task.candidateSha !== payload.candidateSha) {
+        return {
+          status: "candidate_changed",
+          error: {
+            error: "Candidate changed",
+            code: "candidate_changed",
+            candidateSha: task.candidateSha ?? null,
+          },
+        };
+      }
+      if (task.checks.outcome === "unavailable" && !payload.confirmChecksUnavailable) {
+        return {
+          status: "confirmation_required",
+          confirmation: {
+            error: "Confirm landing without automated checks",
+            code: "checks_unavailable_confirmation_required",
+            candidateSha: task.candidateSha,
+          },
+        };
+      }
+
+      const rev = nextRev(projectId);
+      const now = new Date().toISOString();
+      const landed = workItemSchema.parse({
+        ...task,
+        state: "landed",
+        landedAt: now,
+        updatedAt: now,
+      });
+      updateWorkItem(landed, rev);
+
+      const entries = getProjectEntries(projectId);
+      const landedCard: ConversationCardEntry = {
+        id: `card-${++nextCardCounter}`,
+        projectId,
+        seq: (entries.at(-1)?.seq ?? 0) + 1,
+        createdAt: now,
+        kind: "card",
+        card: {
+          kind: "task_landed",
+          workItemId: landed.id,
+          taskNumber: landed.number,
+          candidateSha: landed.candidateSha!,
+          targetBranch: landed.targetBranch,
+        },
+      };
+      appendEntry(projectId, landedCard, rev);
+      return { status: "accepted", workItem: landed };
+    },
+  };
+
+  const api: ApiClient = {
+    async listProjects() {
+      return { data: [...projects], notImplemented: false, status: 200 };
+    },
+    async addProject(path) {
+      const trimmed = path.trim();
+      const name = trimmed.split("/").filter(Boolean).at(-1) || "Project";
+      const id = `proj-${++nextIdCounter}`;
+      const project: Project = {
+        id,
+        name,
+        path: trimmed,
+        addedAt: new Date().toISOString(),
+      };
+      projects.push(project);
+      projectRevisions.set(id, 1);
+      settingsByProject.set(id, {
+        projectId: id,
+        coordinatorProfileId: null,
+        instructions: "",
+        decisions: "",
+        maxConcurrentTasks: 2,
+      });
+      conversationsByProject.set(id, { projectId: id, coordinator: null });
+      workItemsByProject.set(id, []);
+      entriesByProject.set(id, []);
+      emit({ type: "snapshot", sessions: [...legacySessions], projects: [...projects] });
+      return project;
+    },
+    async listAgents() {
+      return { data: [...agents], notImplemented: false, status: 200 };
+    },
+    async listProfiles() {
+      return { data: [...profiles], notImplemented: false, status: 200 };
+    },
+    async createProfile(payload) {
+      const created: PublicProfile = {
+        id: `prof:${++nextIdCounter}`,
+        name: payload.name,
+        agentId: payload.agentId,
+        ...(payload.model ? { model: payload.model } : {}),
+        ...(payload.defaultMode ? { defaultMode: payload.defaultMode } : {}),
+        env: payload.env.map(entry =>
+          entry.secret
+            ? { key: entry.key, secret: true as const, value: "••••" as const, hasValue: Boolean(entry.value) }
+            : { key: entry.key, secret: false as const, value: entry.value },
+        ),
+      };
+      profiles = [...profiles, created];
+      return created;
+    },
+    async updateProfile(id, payload) {
+      const existing = profiles.find(p => p.id === id);
+      if (!existing) throw new Error("Profile not found");
+      const updated: PublicProfile = {
+        ...existing,
+        ...(payload.name !== undefined ? { name: payload.name } : {}),
+        ...(payload.agentId !== undefined ? { agentId: payload.agentId } : {}),
+        ...(payload.model !== undefined ? (payload.model ? { model: payload.model } : { model: undefined }) : {}),
+        ...(payload.defaultMode !== undefined
+          ? (payload.defaultMode ? { defaultMode: payload.defaultMode } : { defaultMode: undefined })
+          : {}),
+        ...(payload.env
+          ? {
+              env: payload.env.map(entry =>
+                entry.secret
+                  ? { key: entry.key, secret: true as const, value: "••••" as const, hasValue: Boolean(entry.value) }
+                  : { key: entry.key, secret: false as const, value: entry.value },
+              ),
+            }
+          : {}),
+      } as PublicProfile;
+      profiles = profiles.map(p => (p.id === id ? updated : p));
+      return updated;
+    },
+    async deleteProfile(id) {
+      profiles = profiles.filter(p => p.id !== id);
+    },
+    async listPresets() {
+      return { data: [...legacyPresets], notImplemented: false, status: 200 };
+    },
+    async createPreset() {
+      throw new Error("Presets are read-only in M8 demo");
+    },
+    async updatePreset() {
+      throw new Error("Presets are read-only in M8 demo");
+    },
+    async deletePreset() {
+      throw new Error("Presets are read-only in M8 demo");
+    },
+    async listRuns(projectId) {
+      const data = projectId ? legacyRuns.filter(r => r.projectId === projectId) : [...legacyRuns];
+      return { data, notImplemented: false, status: 200 };
+    },
+    async createRun() {
+      throw new Error("Legacy runs are read-only in M8 demo");
+    },
+    async cancelRun() {
+      return undefined;
+    },
+    async mergeWorktree() {
+      return { ok: false, conflicts: [], message: "Use Land in Task panel" };
+    },
+    async discardWorktree() {
+      return { ok: false, conflicts: [], message: "Use Discard in Task panel" };
+    },
+    async listSessions(projectId) {
+      const data = projectId
+        ? legacySessions.filter(s => s.projectId === projectId)
+        : [...legacySessions];
+      return { data, notImplemented: false, status: 200 };
+    },
+    async createSession() {
+      throw new Error("Legacy sessions are read-only in M8 demo");
+    },
+    async sendPrompt() {},
+    async cancelSession() {},
+    async setSessionMode() {},
+    async resolveApproval() {},
+    async resumeSession() {
+      return undefined;
+    },
+    async closeSession() {},
+    async getSessionEvents(sessionId) {
+      return [...(sessionEvents.get(sessionId) ?? [])];
+    },
+    async getBoardScene(projectId) {
+      const scene = buildBoardSceneForProject(projectId);
+      if (!scene) return { status: "not_found", message: "No board found for this project." };
+      return { status: "ok", scene };
+    },
+    async getBoardSampleScene(projectId, featureId, sampleId) {
+      const view = boardViewByProject.get(projectId);
+      const feature = view?.features.find(f => f.id === featureId);
+      const sample = feature?.samples.find(s => s.id === sampleId);
+      if (!view || !feature || !sample) {
+        return { status: "not_found", message: "Sample not found" };
+      }
+      return {
+        status: "ok",
+        sample: boardSampleSceneSchema.parse({
+          version: 1,
+          featureId,
+          id: sample.id,
+          text: sample.text,
+          layer: { code: sample.layer, text: sample.layer === "verdict" ? "decided by human" : null },
+          input: sample.input,
+          output: sample.output,
+          status: {
+            code: sample.status,
+            text: sample.status === "passed_unfalsified" ? "passed · not falsified" : sample.status,
+          },
+          reasons: sample.reasons.map(code => ({
+            code,
+            text: code === "feature_code_changed_since_run"
+              ? "The feature code changed after the test ran."
+              : "No test is bound to this sample.",
+          })),
+          boundBy: sample.test ? `${sample.test.file} :: ${sample.test.name}` : null,
+          failureMessage: null,
+          source: sample.test
+            ? {
+                code: "found",
+                file: sample.test.file,
+                startLine: 12,
+                endLine: 17,
+                commit: view.head,
+                text: `test("${sample.test.name}", () => {\n  expect(lookupRecordById(records, "rec-42")?.id).toBe("rec-42");\n});`,
+              }
+            : { code: "not_found", text: "Source not found." },
+          history: [
+            {
+              commit: SHA_C,
+              startedAt: "2026-12-03T08:58:00.000Z",
+              result: { code: "passed", text: "passed" },
+              durationMs: 14.2,
+            },
+          ],
+          intents: [
+            { code: "zoom_to_feature", params: { featureId }, enabled: true, disabledReason: null },
+            { code: "zoom_out", enabled: true, disabledReason: null },
+            {
+              code: "ask_agent",
+              params: { anchor: { featureId, sampleId } },
+              enabled: true,
+              disabledReason: null,
+            },
+          ],
+        }),
+      };
+    },
+    async runBoardTests(projectId) {
+      const view = boardViewByProject.get(projectId);
+      if (view) {
+        view.boardRev += 1;
+        emit({ type: "board", projectId, rev: view.boardRev });
+      }
+      return { status: "started", runId: `board-run-${++nextIdCounter}` };
+    },
+    async markBoardSeen(projectId) {
+      const view = boardViewByProject.get(projectId);
+      if (view) {
+        view.sinceLastSeen = null;
+        view.boardRev += 1;
+        emit({ type: "board", projectId, rev: view.boardRev });
+      }
+    },
+    async draftBoard() {
+      return { sessionId: "legacy-sess-1" };
+    },
+    async rearrangeBoardGraph(projectId) {
+      const view = boardViewByProject.get(projectId);
+      if (!view) return { status: "error", message: "Board not found" };
+      view.boardRev += 1;
+      return { status: "ok", boardRev: view.boardRev, boardView: view };
+    },
+    async moveBoardFeature(projectId, featureId, slot) {
+      const view = boardViewByProject.get(projectId);
+      if (!view) return { status: "error", message: "Board not found" };
+      const feat = view.features.find(f => f.id === featureId);
+      if (!feat) return { status: "error", message: "Feature not found" };
+      feat.branchId = slot.branchId;
+      feat.place = slot.place;
+      view.boardRev += 1;
+      return { status: "ok", boardRev: view.boardRev, boardView: view };
+    },
+  };
+
+  function connect(
+    onMessage: (message: WebServerMessage) => void,
+    onStatus: (status: ConnectionStatus, reconnect: ReconnectState) => void,
+  ): () => void {
+    listeners.add(onMessage);
+    const connectedState: ReconnectState = {
+      status: "Connected",
+      attempt: 0,
+      maxSeq: nextSeq - 1,
+      nextDelayMs: null,
+    };
+    onStatus("Connected", connectedState);
+    onMessage({
+      type: "snapshot",
+      sessions: [...legacySessions],
+      projects: [...projects],
+    } as M8ServerMessage);
+
+    for (const envelopes of sessionEvents.values()) {
+      for (const envelope of envelopes) {
+        onMessage({ type: "event", envelope });
+      }
+    }
+    onMessage({ type: "m8_ready" });
+
+    return () => {
+      listeners.delete(onMessage);
+    };
+  }
+
+  return {
+    api,
+    m8,
+    connect,
+    stubFiles,
+  };
+}

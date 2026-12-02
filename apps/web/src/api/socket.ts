@@ -1,7 +1,7 @@
-import { serverMessageSchema, type ServerMessage } from "@ygg/protocol";
+import { m8ServerMessageSchema, type M8ServerMessage } from "@ygg/protocol";
 import { parseBoardWsMessage, type BoardWsMessage } from "../state/board.js";
 import {
-  createHelloMessage,
+  createM8HelloMessage,
   initialReconnectState,
   onSocketClose,
   onSocketEvent,
@@ -12,9 +12,9 @@ import {
 import type { WebSessionInfo } from "../state/orchestration.js";
 
 export type { ConnectionStatus };
-export type WebServerMessage = ServerMessage | BoardWsMessage;
+export type WebServerMessage = M8ServerMessage | BoardWsMessage;
 
-function preserveSessionExtras(raw: unknown, parsed: ServerMessage): ServerMessage {
+function preserveSessionExtras(raw: unknown, parsed: M8ServerMessage): M8ServerMessage {
   if (typeof raw !== "object" || raw === null) return parsed;
   const obj = raw as Record<string, unknown>;
 
@@ -67,7 +67,7 @@ export function connectSocket(
     socket = new WebSocket(url);
     socket.onopen = () => {
       if (stopped) return;
-      socket.send(JSON.stringify(createHelloMessage(reconnect)));
+      socket.send(JSON.stringify(createM8HelloMessage(reconnect)));
     };
     socket.onmessage = ({ data }) => {
       if (stopped || typeof data !== "string") return;
@@ -84,7 +84,7 @@ export function connectSocket(
         return;
       }
 
-      const result = serverMessageSchema.safeParse(json);
+      const result = m8ServerMessageSchema.safeParse(json);
       if (!result.success) return;
 
       const message = preserveSessionExtras(json, result.data);

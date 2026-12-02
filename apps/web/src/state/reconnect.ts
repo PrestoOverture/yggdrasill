@@ -1,4 +1,4 @@
-import type { ClientMessage } from "@ygg/protocol";
+import type { ClientMessage, M8ClientMessage } from "@ygg/protocol";
 
 export type ConnectionStatus = "Connecting" | "Connected" | "Reconnecting";
 
@@ -37,6 +37,10 @@ export function computeBackoffMs(attempt: number, options: BackoffOptions = {}):
 
 export function createHelloMessage(state: ReconnectState): ClientMessage {
   return { type: "hello", afterSeq: state.maxSeq };
+}
+
+export function createM8HelloMessage(state: ReconnectState): M8ClientMessage {
+  return { type: "hello", afterSeq: state.maxSeq, m8: true };
 }
 
 export function onSocketSnapshot(state: ReconnectState): ReconnectState {

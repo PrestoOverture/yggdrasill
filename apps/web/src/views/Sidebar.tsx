@@ -1,0 +1,434 @@
+import { useState } from "react";
+import type { Project, WorkItem } from "@ygg/protocol";
+import type { StubFileEntry } from "../api/m8-stub.js";
+import type { ConnectionStatus } from "../api/socket.js";
+import { STRINGS } from "../i18n/strings.js";
+import type { SidebarDisplayMode } from "../state/m8-layout.js";
+import { getWorkItemStatusMeta, type TaskSidebarGroups } from "../state/m8-tasks.js";
+
+type SidebarProps = {
+  projects: readonly Project[];
+  selectedProjectId: string | null;
+  taskGroups: TaskSidebarGroups;
+  selectedTaskId: string | null;
+  selectedFilePath: string | null;
+  sidebarMode: SidebarDisplayMode;
+  canToggleExpandInPlace: boolean;
+  onToggleExpandInPlace: () => void;
+  onSelectProject: (projectId: string) => void;
+  onOpenAddProject: () => void;
+  onSelectTask: (taskId: string) => void;
+  onSelectFile: (filePath: string) => void;
+  onOpenSettings: () => void;
+  connectionStatus: ConnectionStatus;
+  isDemoMode: boolean;
+  files: readonly StubFileEntry[];
+};
+
+function TaskGroupList({
+  title,
+  items,
+  selectedTaskId,
+  onSelectTask,
+}: {
+  title: string;
+  items: readonly WorkItem[];
+  selectedTaskId: string | null;
+  onSelectTask: (taskId: string) => void;
+}) {
+  if (items.length === 0) return null;
+  return (
+    <div className="m8-sidebar-group">
+      <div className="m8-sidebar-group-header">
+        <span>{title}</span>
+        <span className="m8-sidebar-count">{items.length}</span>
+      </div>
+      <ul className="m8-sidebar-list">
+        {items.map(item => {
+          const meta = getWorkItemStatusMeta(item);
+          const active = item.id === selectedTaskId;
+          return (
+            <li key={item.id}>
+              <button
+                type="button"
+                className={`m8-task-row ${active ? "is-active" : ""}`}
+                onClick={() => onSelectTask(item.id)}
+                title={`#${item.number} ${item.title} — ${meta.label}`}
+              >
+                <span className="m8-task-row-top">
+                  <span className="m8-task-num">#{item.number}</span>
+                  <span className="m8-task-title">{item.title}</span>
+                </span>
+                <span className="m8-task-row-meta">
+                  <span className="m8-tone-dot" data-tone={meta.tone} aria-hidden="true" />
+                  <span>{meta.sublabel ?? meta.label}</span>
+                </span>
+              </button>
+            </li>
+          );
+        })}
+      </ul>
+    </div>
+  );
+}
+
+function SidebarContent({
+  projects,
+  selectedProjectId,
+  taskGroups,
+  selectedTaskId,
+  selectedFilePath,
+  onSelectProject,
+  onOpenAddProject,
+  onSelectTask,
+  onSelectFile,
+  onOpenSettings,
+  onCollapse,
+  connectionStatus,
+  isDemoMode,
+  files,
+}: Omit<SidebarProps, "sidebarMode" | "canToggleExpandInPlace" | "onToggleExpandInPlace"> & {
+  onCollapse: () => void;
+}) {
+  const totalTasks =
+    taskGroups.needsYou.length +
+    taskGroups.working.length +
+    taskGroups.ready.length +
+    taskGroups.done.length;
+
+  const connLabel = isDemoMode
+    ? STRINGS.shell.connection.Demo
+    : STRINGS.shell.connection[connectionStatus];
+
+  return (
+    <div className="m8-sidebar-inner">
+      <div className="m8-sidebar-top">
+        <div className="m8-brand-row">
+          <span className="m8-brand">{STRINGS.shell.brand}</span>
+          <span
+            className="m8-conn-badge"
+            data-conn={isDemoMode ? "demo" : connectionStatus.toLowerCase()}
+            title={connLabel}
+          >
+            <span className="m8-conn-dot" aria-hidden="true" />
+            <span className="m8-conn-label">{connLabel}</span>
+          </span>
+        </div>
+        <button
+          type="button"
+          className="btn-icon m8-sidebar-collapse-btn"
+          onClick={onCollapse}
+          aria-label={STRINGS.sidebar.collapseSidebar}
+          title={STRINGS.sidebar.collapseSidebar}
+        >
+          ◂
+        </button>
+      </div>
+
+      <div className="m8-sidebar-scroll">
+        <section className="m8-sidebar-section" aria-label={STRINGS.sidebar.projectsHeading}>
+          <div className="m8-sidebar-section-header">
+            <span>{STRINGS.sidebar.projectsHeading}</span>
+            <button
+              type="button"
+              className="m8-sidebar-mini-btn"
+              onClick={onOpenAddProject}
+              title={STRINGS.sidebar.addProject}
+              aria-label={STRINGS.sidebar.addProject}
+            >
+              +
+            </button>
+          </div>
+          {projects.length === 0 ? (
+            <button
+              type="button"
+              className="btn btn-sm btn-subtle m8-sidebar-empty-btn"
+              onClick={onOpenAddProject}
+            >
+              {STRINGS.shell.addProjectCta}
+            </button>
+          ) : (
+            <ul className="m8-sidebar-list">
+              {projects.map(project => {
+                const active = project.id === selectedProjectId;
+                return (
+                  <li key={project.id}>
+                    <button
+                      type="button"
+                      className={`m8-project-row ${active ? "is-active" : ""}`}
+                      onClick={() => onSelectProject(project.id)}
+                      title={project.path}
+                    >
+                      <span className="m8-project-name">{project.name}</span>
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </section>
+
+        <section className="m8-sidebar-section" aria-label={STRINGS.sidebar.tasksHeading}>
+          <div className="m8-sidebar-section-header">
+            <span>{STRINGS.sidebar.tasksHeading}</span>
+            <span className="m8-sidebar-count">{totalTasks}</span>
+          </div>
+
+          {totalTasks === 0 ? (
+            <p className="m8-sidebar-muted">{STRINGS.sidebar.noTasks}</p>
+          ) : (
+            <div className="m8-sidebar-task-groups">
+              <TaskGroupList
+                title={STRINGS.sidebar.groups.needs_you}
+                items={taskGroups.needsYou}
+                selectedTaskId={selectedTaskId}
+                onSelectTask={onSelectTask}
+              />
+              <TaskGroupList
+                title={STRINGS.sidebar.groups.working}
+                items={taskGroups.working}
+                selectedTaskId={selectedTaskId}
+                onSelectTask={onSelectTask}
+              />
+              <TaskGroupList
+                title={STRINGS.sidebar.groups.ready}
+                items={taskGroups.ready}
+                selectedTaskId={selectedTaskId}
+                onSelectTask={onSelectTask}
+              />
+              {taskGroups.done.length > 0 && (
+                <details className="m8-sidebar-collapsible">
+                  <summary className="m8-sidebar-collapsible-summary">
+                    <span>{STRINGS.sidebar.groups.done}</span>
+                    <span className="m8-sidebar-count">{taskGroups.done.length}</span>
+                  </summary>
+                  <ul className="m8-sidebar-list m8-sidebar-done-list">
+                    {taskGroups.done.map(item => {
+                      const meta = getWorkItemStatusMeta(item);
+                      const active = item.id === selectedTaskId;
+                      return (
+                        <li key={item.id}>
+                          <button
+                            type="button"
+                            className={`m8-task-row is-done ${active ? "is-active" : ""}`}
+                            onClick={() => onSelectTask(item.id)}
+                            title={`#${item.number} ${item.title} — ${meta.label}`}
+                          >
+                            <span className="m8-task-row-top">
+                              <span className="m8-task-num">#{item.number}</span>
+                              <span className="m8-task-title">{item.title}</span>
+                            </span>
+                            <span className="m8-task-row-meta">
+                              <span className="m8-tone-dot" data-tone={meta.tone} aria-hidden="true" />
+                              <span>{meta.label}</span>
+                            </span>
+                          </button>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                </details>
+              )}
+            </div>
+          )}
+        </section>
+
+        <section className="m8-sidebar-section" aria-label={STRINGS.sidebar.filesHeading}>
+          <details className="m8-sidebar-collapsible">
+            <summary className="m8-sidebar-collapsible-summary">
+              <span>{STRINGS.sidebar.filesHeading}</span>
+              {files.length > 0 && <span className="m8-sidebar-count">{files.length}</span>}
+            </summary>
+            <div className="m8-sidebar-files-body">
+              <p className="m8-sidebar-placeholder-note">
+                {files.length > 0 ? STRINGS.sidebar.filesStubHint : STRINGS.sidebar.filesPlaceholder}
+              </p>
+              {files.length > 0 && (
+                <ul className="m8-sidebar-list">
+                  {files.map(file => (
+                    <li key={file.path}>
+                      <button
+                        type="button"
+                        className={`m8-file-row ${selectedFilePath === file.path ? "is-active" : ""}`}
+                        onClick={() => onSelectFile(file.path)}
+                        title={file.note}
+                      >
+                        <code className="m8-file-path">{file.path}</code>
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          </details>
+        </section>
+      </div>
+
+      <div className="m8-sidebar-footer">
+        <button type="button" className="btn btn-sm btn-subtle m8-settings-btn" onClick={onOpenSettings}>
+          <span>⚙</span>
+          <span>{STRINGS.sidebar.settingsButton}</span>
+        </button>
+      </div>
+    </div>
+  );
+}
+
+export function Sidebar(props: SidebarProps) {
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const firstAttentionTask =
+    props.taskGroups.needsYou[0] ?? props.taskGroups.working[0] ?? props.taskGroups.ready[0] ?? null;
+
+  if (props.sidebarMode === "expanded") {
+    return (
+      <aside className="m8-sidebar" aria-label={STRINGS.sidebar.sidebarLabel}>
+        <SidebarContent
+          {...props}
+          onCollapse={() => {
+            if (props.canToggleExpandInPlace) props.onToggleExpandInPlace();
+          }}
+        />
+      </aside>
+    );
+  }
+
+  return (
+    <>
+      <aside className="m8-sidebar-rail" aria-label={STRINGS.sidebar.railNavLabel}>
+        <button
+          type="button"
+          className="m8-rail-btn"
+          aria-label={STRINGS.sidebar.expandSidebar}
+          title={STRINGS.sidebar.expandSidebar}
+          aria-expanded={drawerOpen}
+          onClick={() => {
+            if (props.canToggleExpandInPlace) {
+              props.onToggleExpandInPlace();
+            } else {
+              setDrawerOpen(open => !open);
+            }
+          }}
+        >
+          ☰
+        </button>
+
+        <button
+          type="button"
+          className="m8-rail-btn"
+          title={STRINGS.sidebar.projectsHeading}
+          aria-label={STRINGS.sidebar.projectsHeading}
+          onClick={() => setDrawerOpen(open => !open)}
+        >
+          <span>P</span>
+          {props.projects.length > 0 && (
+            <span className="m8-rail-badge">{props.projects.length}</span>
+          )}
+        </button>
+
+        <button
+          type="button"
+          className="m8-rail-btn"
+          title={`${STRINGS.sidebar.groups.needs_you} (${props.taskGroups.attentionCount})`}
+          aria-label={STRINGS.sidebar.groups.needs_you}
+          onClick={() => {
+            if (firstAttentionTask) props.onSelectTask(firstAttentionTask.id);
+            else setDrawerOpen(true);
+          }}
+        >
+          <span>!</span>
+          {props.taskGroups.attentionCount > 0 && (
+            <span className="m8-rail-badge is-warning">{props.taskGroups.attentionCount}</span>
+          )}
+        </button>
+
+        <button
+          type="button"
+          className="m8-rail-btn"
+          title={`${STRINGS.sidebar.groups.working} (${props.taskGroups.activeCount})`}
+          aria-label={STRINGS.sidebar.groups.working}
+          onClick={() => {
+            const working = props.taskGroups.working[0];
+            if (working) props.onSelectTask(working.id);
+            else setDrawerOpen(true);
+          }}
+        >
+          <span>⚡</span>
+          {props.taskGroups.activeCount > 0 && (
+            <span className="m8-rail-badge is-active">{props.taskGroups.activeCount}</span>
+          )}
+        </button>
+
+        <button
+          type="button"
+          className="m8-rail-btn"
+          title={`${STRINGS.sidebar.groups.ready} (${props.taskGroups.readyCount})`}
+          aria-label={STRINGS.sidebar.groups.ready}
+          onClick={() => {
+            const ready = props.taskGroups.ready[0];
+            if (ready) props.onSelectTask(ready.id);
+            else setDrawerOpen(true);
+          }}
+        >
+          <span>✓</span>
+          {props.taskGroups.readyCount > 0 && (
+            <span className="m8-rail-badge is-positive">{props.taskGroups.readyCount}</span>
+          )}
+        </button>
+
+        <button
+          type="button"
+          className="m8-rail-btn"
+          title={STRINGS.sidebar.filesHeading}
+          aria-label={STRINGS.sidebar.filesHeading}
+          onClick={() => setDrawerOpen(true)}
+        >
+          📁
+        </button>
+
+        <div className="m8-rail-spacer" />
+
+        <button
+          type="button"
+          className="m8-rail-btn"
+          title={STRINGS.sidebar.settingsButton}
+          aria-label={STRINGS.sidebar.settingsButton}
+          onClick={props.onOpenSettings}
+        >
+          ⚙
+        </button>
+      </aside>
+
+      {drawerOpen && (
+        <div
+          className="m8-sidebar-drawer-backdrop"
+          onMouseDown={event => {
+            if (event.target === event.currentTarget) setDrawerOpen(false);
+          }}
+        >
+          <aside className="m8-sidebar m8-sidebar-drawer" aria-label={STRINGS.sidebar.drawerLabel}>
+            <SidebarContent
+              {...props}
+              onSelectProject={id => {
+                props.onSelectProject(id);
+                setDrawerOpen(false);
+              }}
+              onSelectTask={taskId => {
+                props.onSelectTask(taskId);
+                setDrawerOpen(false);
+              }}
+              onSelectFile={filePath => {
+                props.onSelectFile(filePath);
+                setDrawerOpen(false);
+              }}
+              onOpenSettings={() => {
+                props.onOpenSettings();
+                setDrawerOpen(false);
+              }}
+              onCollapse={() => setDrawerOpen(false)}
+            />
+          </aside>
+        </div>
+      )}
+    </>
+  );
+}

@@ -25,8 +25,10 @@ import {
 } from "./board-tree.js";
 
 import type { BoardViewMode } from "./preferences.js";
+import { createAnchorChipFromBoard, type ComposerAnchorChip } from "./m8-anchors.js";
 
 export * from "./board-tree.js";
+export type BoardAnchorSelection = ComposerAnchorChip;
 
 export type BoardLevel = "L0" | "branch" | "L1" | "L2";
 export type BoardLens = "all" | "attention";
@@ -1760,6 +1762,14 @@ export function buildAskAgentPromptFromScene(
     : `${header}\nStatus: ${statusText}`;
 }
 
+export function buildBoardAnchorSelection(
+  anchor: { featureId: string; sampleId?: string },
+  scene: BoardScene,
+  sampleScene?: BoardSampleScene | null,
+): BoardAnchorSelection {
+  return createAnchorChipFromBoard(anchor, scene, sampleScene);
+}
+
 export type BoardIntentMutationResult =
   | { status: "ok"; boardRev: number | null; boardView?: BoardView }
   | { status: "conflict"; message: string; boardView?: BoardView }
@@ -1792,7 +1802,7 @@ export type BoardIntentContext = {
   openDraftDialog: () => void;
   onDraftStarted: (sessionId: string) => void;
   openMoveDialog: (featureId: string, expectedRev: number) => void;
-  onAskAgent: (promptText: string) => void;
+  onAskAgent: (promptText: string, anchor?: BoardAnchorSelection) => void;
   onSceneUpdate?: (scene: BoardScene) => void;
   refetchScene: () => Promise<void>;
   onConflict: (message: string) => void;
@@ -1952,6 +1962,7 @@ export async function dispatchBoardIntent(
     case "ask_agent":
       context.onAskAgent(
         buildAskAgentPromptFromScene(intent.params.anchor, context.scene, context.sampleScene),
+        buildBoardAnchorSelection(intent.params.anchor, context.scene, context.sampleScene),
       );
       return { ok: true };
 
