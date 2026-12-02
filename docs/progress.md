@@ -357,3 +357,9 @@ Findings for follow-up tasks:
 5. **Command approvals depend on the agent's own permission defaults**: the contract says commands and network still go to the person, but Claude Code ran `curl` without asking. Needs a check of what mode the Claude ACP adapter starts in and whether the server should set it.
 6. Board commit summaries are generic (`ygg board: update board`); the coordinator's tool call could pass its own summary.
 7. The Task panel header shows the original base (`@55f6ec0`) after a rebase.
+
+## 2026-12-02 — Roundtable: where Land's integration checks run
+
+The user asked whether checks should leave the sandbox and wanted Codex and Gemini in the discussion. Mode: roundtable (security boundary, hard to reverse). Brief and both rounds in `docs/check-boundary/`. Claude's own brief was wrong on one point: the integration check uses a write allow-list, stricter than the worker deny-list (Codex and Gemini both caught it in code).
+
+Round 1: all three keep automatic checks confined. Codex proposed a disposable macOS guest for tests that need their own sandbox; Gemini a confined `partial` result plus a human-clicked host run after diff review; Claude a visible skip only. Round 2: Claude and Codex moved to Gemini's two tiers; Codex deferred the guest until the suite is verified there; Gemini adopted Codex's `--ignore-scripts` default with APFS cloning as a fast path. **Consensus**, recorded in `architecture.md` → "Integration check boundary". Order: (1) JUnit-based `partial`, `YGG_CONFINED=1` skips, setup/runner failures without a repair turn, test/manifest diff flags, confirmed Land on `partial`; (2) confined setup phase + test-phase network deny (Gemini: network deny must wait for the setup split, since today's check command installs); (3) host-check button. Codex found that integration currently treats exit 0 as passed without reading JUnit.
