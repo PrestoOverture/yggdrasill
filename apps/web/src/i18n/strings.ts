@@ -172,6 +172,8 @@ export const STRINGS = {
     },
     briefHeading: "Brief",
     metadataHeading: "Worktree & Base",
+    candidateBaseLabel: "Candidate base",
+    dispatchBaseLabel: "Dispatch base",
     waitHeading: "Waiting",
     threadEmpty: "No messages or worker events yet.",
     messageBoxPlaceholder: "Message this Task directly… (Enter to send, Shift+Enter for newline)",
