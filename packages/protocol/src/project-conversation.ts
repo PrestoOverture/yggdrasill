@@ -102,6 +102,9 @@ export const conversationCardSchema = z.discriminatedUnion("kind", [
     overlappingWorkItemIds: z.array(taskCard.shape.workItemId),
   }),
   taskRoutedCardSchema,
+  taskCard.extend({
+    kind: z.literal("task_worker_finished"), baseSha: gitShaSchema, tipSha: gitShaSchema, diffStat: z.string(),
+  }),
   taskCard.extend({ kind: z.literal("task_ready"), candidate: workItemCandidateSchema }),
   taskCard.extend({ kind: z.literal("task_failed"), detail: z.string().min(1) }),
   taskCard.extend({

@@ -8,6 +8,7 @@ import {
 } from "../orchestration/worktrees.js";
 import { getWorkerTask, type RunEngine } from "../orchestration/runs.js";
 import type { Store } from "../store/index.js";
+import type { M8Engine } from "../m8/index.js";
 import { ApiError, readRequestBody } from "./errors.js";
 
 function route(
@@ -33,7 +34,7 @@ function route(
   };
 }
 
-export function orchestrationRoutes(store: Store) {
+export function orchestrationRoutes(store: Store, m8?: M8Engine) {
   function savePreset(input: Preset, status: number): Response {
     const preset = validatedPresetSchema.safeParse(input);
     if (!preset.success) return Response.json({ error: preset.error.issues[0].message }, { status: 400 });
@@ -42,7 +43,13 @@ export function orchestrationRoutes(store: Store) {
   }
 
   const presetNotFound = () => Response.json({ error: "Preset not found" }, { status: 404 });
-  const projectFor = (id: string) => findWorktreeProject(store.listProjects().map(project => project.path), id);
+  const projectFor = (id: string) => {
+    const projects = store.listProjects();
+    if (m8 && projects.some(project => store.m8.tasks.get(project.id, id))) {
+      throw new ApiError(409, "Use the Task endpoints to manage this worktree");
+    }
+    return findWorktreeProject(projects.map(project => project.path), id);
+  };
 
   return [
     route("GET", "/api/presets", () => Response.json(store.listPresets())),
@@ -58,7 +65,13 @@ export function orchestrationRoutes(store: Store) {
     }),
     route("DELETE", "/api/presets/:id", (_, id) =>
       store.deletePreset(id) ? new Response(null, { status: 204 }) : presetNotFound()),
-    route("GET", "/api/runs", () => Response.json(store.listRuns())),
+    route("GET", "/api/runs", request => {
+      const projectId = new URL(request.url).searchParams.get("projectId");
+      const runs = store.listRuns();
+      if (!projectId) return Response.json(runs);
+      const ids = new Set(store.projectIds(projectId));
+      return Response.json(runs.filter(run => ids.has(run.projectId)));
+    }),
     route("POST", "/api/worktrees/:id/merge", async (_, id) => {
       const projectPath = await projectFor(id);
       const project = store.listProjects().find(project => project.path === projectPath);

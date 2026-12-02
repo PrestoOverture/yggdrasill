@@ -55,7 +55,7 @@ export async function handleBoard(
       const { expectedRev, ...position } = change.data;
       const { board, conflict } = await updateBoard(repo.root, expectedRev, board => {
         moveFeature(board, target, position);
-      }, publish);
+      }, publish, "move feature");
       return Response.json(await view(board), { status: conflict ? 409 : 200 });
     }
 

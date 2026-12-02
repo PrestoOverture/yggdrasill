@@ -49,6 +49,7 @@ export function createUpdateMapper(
   { redact, chunk }: ReturnType<typeof createRedactor>,
 ) {
   const tools = new Map<string, ToolEvent>();
+  const rawToolLocations = new Map<string, string[]>();
   const toolIds = new Map<string, string>();
   let message: MessageStream | undefined;
   let thought: MessageStream | undefined;
@@ -79,6 +80,7 @@ export function createUpdateMapper(
   function updateTool(update: ToolCallUpdate): void {
     const id = toolId(update.toolCallId);
     const prior = tools.get(id);
+    if (update.locations) rawToolLocations.set(id, update.locations.map(({ path }) => path));
     const text = update.content?.flatMap(item =>
       item.type === "content" && item.content.type === "text" ? [item.content.text] : [],
     ).join("\n");
@@ -98,6 +100,7 @@ export function createUpdateMapper(
 
   return {
     toolId,
+    toolLocations: (id: string) => rawToolLocations.get(id),
     toolKind(id: string): string | undefined {
       return tools.get(id)?.toolKind;
     },

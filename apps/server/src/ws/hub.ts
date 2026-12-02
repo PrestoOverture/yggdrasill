@@ -1,5 +1,5 @@
 import {
-  clientMessageSchema,
+  clientMessageSchema, m8ClientMessageSchema, type M8ServerUpdate,
   type AgentEvent,
   type EventEnvelope,
   type Run,
@@ -15,6 +15,7 @@ type Peer = {
 
 export function createWebSocketHub(store: Store) {
   const livePeers = new Set<Peer>();
+  const m8Peers = new Set<Peer>();
 
   function broadcast(message: ServerMessage): void {
     const encoded = JSON.stringify(message);
@@ -49,12 +50,17 @@ export function createWebSocketHub(store: Store) {
           const message: ServerMessage = { type: "event", envelope };
           peer.send(JSON.stringify(message));
         }
+        if (m8ClientMessageSchema.safeParse(json).success) {
+          peer.send(JSON.stringify({ type: "m8_ready" }));
+          m8Peers.add(peer);
+        }
         // The handshake is synchronous, so live appends cannot overtake replay.
         livePeers.add(peer);
       },
 
       close(peer: Peer): void {
         livePeers.delete(peer);
+        m8Peers.delete(peer);
       },
     },
 
@@ -74,6 +80,11 @@ export function createWebSocketHub(store: Store) {
 
     publishRun(run: Run): void {
       broadcast({ type: "run", run });
+    },
+
+    publishM8(message: M8ServerUpdate): void {
+      const encoded = JSON.stringify(message);
+      for (const peer of m8Peers) peer.send(encoded);
     },
 
     publishBoard(projectId: string, rev: number): void {

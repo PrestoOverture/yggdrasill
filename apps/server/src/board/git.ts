@@ -11,11 +11,15 @@ export function repositoryEnv() {
   );
 }
 
-export async function git(root: string, ...args: string[]): Promise<string> {
+export async function gitBytes(root: string, ...args: string[]): Promise<Buffer> {
   const { stdout } = await exec("git", ["-C", root, ...args], {
-    env: repositoryEnv(), maxBuffer: 16 * 1024 * 1024,
+    env: repositoryEnv(), maxBuffer: 16 * 1024 * 1024, encoding: "buffer",
   });
   return stdout;
+}
+
+export async function git(root: string, ...args: string[]): Promise<string> {
+  return (await gitBytes(root, ...args)).toString("utf8");
 }
 
 export async function gitLine(root: string, ...args: string[]): Promise<string> {

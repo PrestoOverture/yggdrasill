@@ -62,7 +62,7 @@ async function managedPath(repo: Repository, id: string, create = false): Promis
   return join(path, id);
 }
 
-async function listWorktrees(repo: Repository): Promise<Worktree[]> {
+export async function listWorktrees(repo: Repository): Promise<Worktree[]> {
   const output = await git(repo.root, "worktree", "list", "--porcelain", "-z");
   return output.split("\0\0").filter(Boolean).map(block => {
     const [path, ...fields] = block.split("\0");
@@ -115,6 +115,7 @@ async function commitPendingChanges(
   worktrees: Worktree[],
   worktree: ManagedWorktree,
   task: string | undefined,
+  serverManaged = false,
 ): Promise<string> {
   const { id, path, branch } = worktree;
   if (!branch || branch !== `ygg/${id}`) {
@@ -144,6 +145,7 @@ async function commitPendingChanges(
     gitConfigValue(worker.root, "user.email"),
   ]);
   const commitArgs = ["-c", "commit.gpgsign=false"];
+  if (serverManaged) commitArgs.push("-c", "core.hooksPath=/dev/null");
   if (!userName) commitArgs.push("-c", "user.name=Yggdrasill");
   if (!userEmail) commitArgs.push("-c", "user.email=ygg@localhost");
 
@@ -197,13 +199,20 @@ export async function findWorktreeProject(projectPaths: string[], id: string): P
   return project;
 }
 
-async function addWorktree(projectPath: string, id: string, snapshot: boolean, commit = "HEAD"): Promise<ManagedWorktree> {
+async function addWorktree(projectPath: string, id: string, snapshot: boolean, commit = "HEAD", serverManaged = false): Promise<ManagedWorktree> {
   return mutate(projectPath, async repo => {
     const path = await managedPath(repo, id, true);
     if (await statIfPresent(path)) throw new WorktreeError(409, "Worktree path already exists");
     const branch = snapshot ? null : `ygg/${id}`;
     const base = branch ? await gitLine(repo.root, "rev-parse", commit) : commit;
-    await git(repo.root, "worktree", "add", ...(branch ? ["-b", branch] : ["--detach"]), "--", path, base);
+    const gitOptions = serverManaged ? ["-c", "core.hooksPath=/dev/null"] : [];
+    const existing = serverManaged && branch
+      ? await gitLine(repo.root, "rev-parse", "--verify", `refs/heads/${branch}`).catch(() => undefined)
+      : undefined;
+    if (existing && existing !== base) throw new WorktreeError(409, "Task branch no longer matches its dispatch base");
+    const checkout = existing && branch ? [branch] : [base];
+    await git(repo.root, ...gitOptions, "worktree", "add", ...(branch ? existing ? [] : ["-b", branch] : ["--detach"]),
+      "--", path, ...checkout);
     if (branch) {
       try {
         await git(repo.root, "config", "--local", `branch.${branch}.ygg-base`, base);
@@ -221,16 +230,31 @@ export function createWorktree(projectPath: string, id: string): Promise<Managed
   return addWorktree(projectPath, id, false);
 }
 
+export function createTaskWorktree(projectPath: string, id: string, base: string): Promise<ManagedWorktree> {
+  return addWorktree(projectPath, id, false, base, true);
+}
+
 export function createSnapshotWorktree(projectPath: string, id: string, commit?: string): Promise<ManagedWorktree> {
   return addWorktree(projectPath, id, true, commit);
 }
 
-export function finishWorkerWorktree(projectPath: string, id: string, task: string | undefined): Promise<string> {
+export async function findTaskWorktree(projectPath: string, id: string, branch: string) {
+  const repo = await openRepository(projectPath);
+  const tree = await requireManagedWorktree(repo, await listWorktrees(repo), id);
+  if (tree.branch !== branch || await realpath(tree.path).catch(() => undefined) !== tree.path ||
+      await gitLine(tree.path, "symbolic-ref", "--quiet", "HEAD").catch(() => "") !== `refs/heads/${branch}` ||
+      (await openRepository(tree.path)).commonDir !== repo.commonDir) {
+    throw new WorktreeError(409, "Task worktree or branch changed");
+  }
+  return tree;
+}
+
+export function finishWorkerWorktree(projectPath: string, id: string, task: string | undefined, pinnedBase?: string): Promise<string> {
   return mutate(projectPath, async repo => {
     const worktrees = await listWorktrees(repo);
     const worktree = await requireManagedWorktree(repo, worktrees, id);
-    const branch = await commitPendingChanges(repo, worktrees, worktree, task);
-    const base = await worktreeBase(repo, branch);
+    const branch = await commitPendingChanges(repo, worktrees, worktree, task, pinnedBase !== undefined);
+    const base = pinnedBase ?? await worktreeBase(repo, branch);
     if (!base) throw new WorktreeError(409, "Worker worktree base is missing");
     return (await gitLine(worktree.path, "diff", "--shortstat", "--no-ext-diff", "--no-textconv",
       `${base}..refs/heads/${branch}`, "--")).trim();

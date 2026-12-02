@@ -3,6 +3,8 @@ import type { RunEngine } from "../orchestration/runs.js";
 import { agentRoutes, type AgentServices } from "./agent-routes.js";
 import { handleBoard } from "./board.js";
 import { orchestrationRoutes, runRoutes } from "./orchestration-routes.js";
+import { m8Routes } from "./m8-routes.js";
+import type { M8Engine } from "../m8/index.js";
 import { postProject } from "./projects.js";
 
 type RouteHandler = (request: Request, params: Record<string, string | undefined>) =>
@@ -11,6 +13,7 @@ type RouteHandler = (request: Request, params: Record<string, string | undefined
 export function createRoutes(
   store: Store, services?: AgentServices, runs?: RunEngine,
   publishBoard?: (projectId: string, rev: number) => void,
+  m8?: M8Engine,
 ) {
   const routes: { method: string; pattern: URLPattern; handle: RouteHandler }[] = [
     {
@@ -63,8 +66,9 @@ export function createRoutes(
       pattern: new URLPattern({ pathname: "/api/projects/:id/board/graph/rearrange" }),
       handle: (request, { id }) => handleBoard(request, store, id, "rearrangeGraph", { publishBoard }),
     },
-    ...(services ? agentRoutes(store, services) : []),
-    ...orchestrationRoutes(store),
+    ...(m8 ? m8Routes(m8) : []),
+    ...(services ? agentRoutes(store, services, m8) : []),
+    ...orchestrationRoutes(store, m8),
     ...(runs ? runRoutes(runs) : []),
   ];
 

@@ -1,0 +1,469 @@
+import { randomUUID } from "node:crypto";
+import type {
+  AgentEvent, CreateWorkItemRequest, Project, TaskRoutedCard, WorkItem, WorkItemMessage, WorkItemWait,
+} from "@ygg/protocol";
+import { gitLine } from "../board/git.js";
+import { ApiError } from "../http/errors.js";
+import { discardWorktree, WorktreeError } from "../orchestration/worktrees.js";
+import type { SessionManager } from "../sessions/manager.js";
+import type { Store } from "../store/index.js";
+import type { TaskRecord } from "../store/m8.js";
+import type { Ledger, LedgerWrite } from "./ledger.js";
+import { boardOverlap, ensureTaskWorktree, finishTaskWorktree, openTaskWorktree, targetBranch, taskDiff, taskRef, verifyTaskBase } from "./task-git.js";
+
+export type TaskSignal = (tx: LedgerWrite, record: TaskRecord, detail: string, report?: string) => void;
+
+const closedStates = new Set(["cancelled", "discarded", "landed", "failed", "landing"]);
+const cancellable = new Set(["queued", "working", "waiting", "interrupted"]);
+const discardable = new Set(["queued", "ready", "failed", "interrupted", "cancelled"]);
+
+export function createTasks(store: Store, ledger: Ledger, sessions: SessionManager, wake: TaskSignal, waitingMs: number) {
+  const { db, date, now } = ledger;
+  const active = new Map<string, Promise<void>>();
+  const stopping = new Set<string>();
+  let stopped = false;
+  const records = (id: string) => db.tasks.list(id);
+  const cardFields = (item: WorkItem) => ({ workItemId: item.id, taskNumber: item.number });
+  const check = (id: string, taskId: string) => {
+    const task = db.tasks.get(id, taskId);
+    if (!task) throw new ApiError(404, "Task not found");
+    return task;
+  };
+  const messages = (id: string, taskId: string) => db.messages.byField(id, "$.workItemId", taskId);
+  function waiting(reason: WorkItemWait["reason"], detail: string, owner: WorkItemWait["owner"]): WorkItemWait {
+    return { reason, detail, owner, since: date(), nextCheckAt: date(now() + waitingMs) };
+  }
+
+  function update(record: TaskRecord, patch: Partial<WorkItem>): TaskRecord {
+    const item = { ...record.item, ...patch, updatedAt: date() } as WorkItem;
+    if (item.state !== "waiting" && "wait" in item) delete (item as Partial<typeof item>).wait;
+    return { ...record, item };
+  }
+
+  async function prepare(project: Project, request: CreateWorkItemRequest) {
+    sessions.providerFingerprint(request.profileId, db.providerKey);
+    const [branch, overlaps] = await Promise.all([targetBranch(project), boardOverlap(project)]);
+    const id = project.id;
+    const dependsOn = [...new Set(request.dependsOn)];
+    for (const dependency of dependsOn) check(id, dependency);
+    const featureIds = [...new Set(request.featureIds)];
+    return (tx: LedgerWrite, chainId: string, relatedChainIds?: string[]): WorkItem => {
+      const others = records(id);
+      const overlapping = others.filter(({ item }) =>
+        !closedStates.has(item.state) && overlaps(featureIds, item.featureIds));
+      const taskId = randomUUID();
+      const dependency = dependsOn.map(dep => check(id, dep).item).find(item => item.state !== "landed");
+      const base = {
+        id: taskId, projectId: id, number: (others.at(-1)?.item.number ?? 0) + 1,
+        title: request.title, brief: request.brief, profileId: request.profileId, branch: `ygg/${taskId}`,
+        targetBranch: branch, featureIds, dependsOn, overlappingWorkItemIds: overlapping.map(({ item }) => item.id),
+        createdAt: date(), updatedAt: date(),
+      };
+      const item: WorkItem = dependency ? {
+        ...base, state: "waiting",
+        wait: waiting("dependency", `Waiting for #${dependency.number} to land`, { kind: "work_item", workItemId: dependency.id }),
+      } : { ...base, state: "queued" };
+      tx.task({ item, chainId, relatedChainIds });
+      for (const other of overlapping) {
+        tx.task(update(other, { overlappingWorkItemIds: [...other.item.overlappingWorkItemIds, taskId] }));
+      }
+      tx.card({ kind: "task_created", ...cardFields(item), title: item.title, overlappingWorkItemIds: item.overlappingWorkItemIds });
+      return item;
+    };
+  }
+
+  function acceptsMessages(record: TaskRecord) {
+    if (record.recoveryBlocked) throw new ApiError(409, "Repair the Task worktree and restart the server before continuing");
+    if (closedStates.has(record.item.state) || stopping.has(record.item.id)) {
+      throw new ApiError(409, "Task cannot accept messages in its current state");
+    }
+  }
+
+  function queue(tx: LedgerWrite, record: TaskRecord, text: string, source: WorkItemMessage["source"], opts: {
+    conversationMessageId?: string; questionCardId?: string; route?: boolean;
+  } = {}) {
+    const { item } = record;
+    acceptsMessages(record);
+    const message: WorkItemMessage = {
+      id: randomUUID(), workItemId: item.id, text, source, delivery: "queued", createdAt: date(),
+      conversationMessageId: opts.conversationMessageId, questionCardId: opts.questionCardId,
+    };
+    if (item.state === "ready" || item.state === "interrupted" || record.workerFinished) {
+      tx.task(update({ ...record, workerFinished: false }, {
+        state: "queued", candidateSha: undefined, targetSha: undefined, checks: undefined, baseBehindBy: undefined, detail: undefined,
+      }));
+    }
+    tx.delivery(message);
+    if (opts.route && opts.conversationMessageId) {
+      tx.card({
+        kind: "task_routed", ...cardFields(item), messageId: opts.conversationMessageId,
+        workItemMessageId: message.id, delivery: "queued",
+      });
+    }
+    return message;
+  }
+
+  function reassign(project: Project, taskId: string, routeId: string, targetId: string) {
+    const id = project.id;
+    const route = db.entries.get(id, routeId);
+    if (route?.kind !== "card" || route.card.kind !== "task_routed" || route.card.workItemId !== taskId) {
+      throw new ApiError(404, "Route not found on this Task");
+    }
+    const message = db.messages.get(id, route.card.workItemMessageId);
+    if (!message || message.delivery !== "queued") throw new ApiError(409, "Only queued routes can be reassigned");
+    const target = check(id, targetId);
+    acceptsMessages(target);
+    const card: TaskRoutedCard = route.card;
+    if (taskId === targetId) return { ...route, card };
+    const updated = ledger.write(id, tx => {
+      if (target.item.state === "ready" || target.item.state === "interrupted" || target.workerFinished) {
+        tx.task(update({ ...target, workerFinished: false }, {
+          state: "queued", candidateSha: undefined, targetSha: undefined, checks: undefined, baseBehindBy: undefined, detail: undefined,
+        }));
+      }
+      tx.task(check(id, taskId));
+      tx.delivery({ ...message, workItemId: targetId });
+      return tx.entry({ ...route, card: { ...card, ...cardFields(target.item), previousWorkItemId: taskId } });
+    });
+    pump(project);
+    return updated;
+  }
+
+  function settleQuestions(tx: LedgerWrite, item: WorkItem) {
+    for (const entry of ledger.cards(item.projectId, item.id)) {
+      if (entry.card.kind === "question" && !entry.card.resolution) {
+        tx.entry({ ...entry, card: { ...entry.card, resolution: { status: "cancelled", resolvedAt: date() } } });
+      }
+    }
+  }
+
+  function fail(record: TaskRecord, detail: string) {
+    ledger.write(record.item.projectId, tx => {
+      tx.task(update({ ...record, activeDelivery: undefined, pendingFinish: undefined }, { state: "failed", detail }));
+      tx.card({ kind: "task_failed", ...cardFields(record.item), detail });
+      for (const message of messages(record.item.projectId, record.item.id)) {
+        if (message.delivery === "queued") tx.delivery({ ...message, delivery: "failed" });
+      }
+      settleQuestions(tx, record.item);
+      wake(tx, record, "Worker failed. See the Task failure card for details", detail);
+    });
+  }
+
+  function clearStalls(tx: LedgerWrite, item: WorkItem) {
+    for (const entry of ledger.cards(item.projectId, item.id)) {
+      if (entry.card.kind === "task_stalled" && !entry.card.clearedAt) {
+        tx.entry({ ...entry, card: { ...entry.card, clearedAt: date() } });
+      }
+    }
+  }
+
+  async function dispatch(project: Project, taskId: string) {
+    const id = project.id;
+    const current = () => check(id, taskId);
+    let record = current();
+    const allowed = () => !stopped && !stopping.has(taskId) && !closedStates.has(current().item.state);
+    async function finish() {
+      if (current().item.state === "waiting") return;
+
+      const evidence = await finishTaskWorktree(project, current().item);
+      if (!allowed()) return;
+      ledger.write(id, tx => {
+        const latest = current();
+        const hasQueued = messages(id, taskId).some(message => message.delivery === "queued");
+        const item = tx.task(update({ ...latest, pendingFinish: undefined, workerFinished: !hasQueued }, {
+          ...evidence, state: hasQueued ? "queued" : "working",
+          detail: hasQueued ? undefined : "Worker finished. Integration and checks are pending",
+        }));
+        clearStalls(tx, item);
+        if (!hasQueued) {
+          tx.card({ kind: "task_worker_finished", ...cardFields(item), baseSha: item.baseSha!, ...evidence });
+          wake(tx, latest, "Worker finished. Integration and checks are pending", latest.pendingFinish?.report);
+        }
+      });
+    }
+
+    try {
+      if (!record.item.baseSha) {
+        const baseSha = await gitLine(project.path, "rev-parse", "--verify", `refs/heads/${record.item.targetBranch}^{commit}`)
+          .catch(() => { throw new ApiError(409, "The target branch has no commit to dispatch from"); });
+        if (!allowed()) return;
+        record = update(current(), { baseSha, state: "working", lastActivityAt: date() });
+        ledger.write(id, tx => tx.task(record));
+      }
+      const tree = await ensureTaskWorktree(project, record.item);
+      await verifyTaskBase(project, current().item);
+      if (!allowed()) return;
+      record = update(current(), { worktreeId: tree.id, state: "working", lastActivityAt: date(), detail: undefined });
+      ledger.write(id, tx => tx.task(record));
+      if (record.pendingFinish) {
+        await finish();
+        return;
+      }
+      let session = record.item.sessionId ? store.getSession(record.item.sessionId) : undefined;
+      if (!session) {
+        session = await sessions.createManaged({
+          projectId: id, profileId: record.item.profileId, cwd: tree.path, title: `#${record.item.number} ${record.item.title}`,
+        }, {
+          role: "task-worker", worktreeId: tree.id,
+          onCreated(created) {
+            if (!allowed()) throw new ApiError(409, "Task stopped before worker startup");
+            ledger.write(id, tx => tx.task(update(current(), { sessionId: created.id })));
+          },
+        });
+      } else if (!sessions.connected(session.id) || session.status === "error") {
+        session = await sessions.resume(session.id);
+      }
+      if (!allowed()) return;
+      const sessionId = session.id;
+      record = current();
+      if (session.status !== "idle") {
+        if (record.item.state !== "waiting") ledger.write(id, tx => tx.task(update(record, { state: "queued" })));
+        return;
+      }
+      const next = record.started ? messages(id, taskId).find(message => message.delivery === "queued") : undefined;
+      const prompt = record.started ? next?.text :
+        `Task #${record.item.number}: ${record.item.title}\n\n${record.item.brief}\n\nWork only in the Task worktree. Use get_board to read the Board and ask_question for decisions from the person. The server commits your finished changes.`;
+      if (!prompt) {
+        ledger.write(id, tx => tx.task(update(current(), { state: "interrupted", detail: "Send a message to continue the interrupted worker turn" })));
+        return;
+      }
+      const result = await sessions.promptAndWait(sessionId, prompt, () => {
+        if (!allowed()) throw new ApiError(409, "Task stopped before delivery");
+        const queued = next && db.messages.get(id, next.id);
+        // Reassignment can race startup. Revalidate the durable destination at acceptance.
+        if (next && (queued?.workItemId !== taskId || queued.delivery !== "queued")) {
+          throw new ApiError(409, "Queued delivery changed");
+        }
+        return ledger.stage(id, tx => {
+          if (queued) tx.delivery({ ...queued, delivery: "delivered" });
+          const latest = current();
+          clearStalls(tx, latest.item);
+          tx.task(update({ ...latest, started: true, activeDelivery: queued?.id ?? taskId },
+            { state: "working", lastActivityAt: date() }));
+        }).publish;
+      });
+      if (!allowed()) return;
+      if (result.stopReason !== "end_turn") {
+        fail(current(), result.error ?? `Worker turn ended with ${result.stopReason}`);
+        return;
+      }
+      record = { ...current(), activeDelivery: undefined, pendingFinish: { report: result.finalMessage.slice(0, 2000) } };
+      ledger.write(id, tx => tx.task(record));
+      await finish();
+    } catch (error) {
+      if (!allowed()) return;
+      if (error instanceof ApiError && ["Queued delivery changed", "Session is not ready for a prompt"].includes(error.message)) {
+        ledger.write(id, tx => tx.task(update(current(), { state: "queued" })));
+        return;
+      }
+      fail(current(), error instanceof ApiError || error instanceof WorktreeError ? error.message : "Could not start or commit the worker worktree");
+    }
+  }
+
+  function occupied(projectId: string) {
+    return records(projectId).filter(({ item }) => active.has(item.id) ||
+      (item.state === "waiting" && item.wait.reason === "approval")).length;
+  }
+
+  function pump(project: Project) {
+    if (stopped) return;
+    const id = project.id;
+    const tasks = records(id);
+    const max = db.project(id).settings.maxConcurrentTasks;
+    let slots = max - occupied(id);
+    for (let record of tasks) {
+      const { item } = record;
+      if (active.has(item.id) || stopping.has(item.id)) continue;
+      if (item.state === "waiting" && item.wait.reason === "dependency") {
+        const dependency = item.dependsOn.map(dep => check(id, dep).item).find(task => task.state !== "landed");
+        if (dependency) {
+          const owner = item.wait.owner;
+          if (owner.kind !== "work_item" || owner.workItemId !== dependency.id) ledger.write(id, tx => {
+            clearStalls(tx, item);
+            tx.task(update(record, { wait: waiting("dependency", `Waiting for #${dependency.number} to land`,
+              { kind: "work_item", workItemId: dependency.id }) }));
+          });
+          continue;
+        }
+        record = update(record, { state: "queued" });
+        ledger.write(id, tx => { clearStalls(tx, item); tx.task(record); });
+      }
+      if (slots <= 0 || (record.item.state !== "queued" && !(record.item.state === "working" && record.pendingFinish))) continue;
+      const session = item.sessionId && store.getSession(item.sessionId);
+      if (session && sessions.connected(session.id) && !["idle", "error"].includes(session.status)) continue;
+      const runtime = Promise.resolve().then(() => dispatch(project, item.id)).finally(() => {
+        active.delete(item.id);
+        pump(project);
+      });
+      active.set(item.id, runtime);
+      void runtime.catch(error => console.error("Task scheduler failed", error));
+      slots--;
+    }
+  }
+
+  async function cancel(project: Project, taskId: string) {
+    const { id } = project;
+    const record = check(id, taskId);
+    if (record.item.state === "cancelled") return record.item;
+    if (!cancellable.has(record.item.state) || stopping.has(taskId)) throw new ApiError(409, "Task cannot be cancelled");
+    stopping.add(taskId);
+    try {
+      const item = ledger.write(id, tx => {
+        for (const message of messages(id, taskId)) {
+          if (message.delivery === "queued") tx.delivery({ ...message, delivery: "cancelled" });
+        }
+        settleQuestions(tx, record.item);
+        clearStalls(tx, record.item);
+        return tx.task(update({ ...record, activeDelivery: undefined, pendingFinish: undefined }, { state: "cancelled", detail: undefined }));
+      });
+      if (item.sessionId) await sessions.close(item.sessionId);
+      await active.get(taskId);
+      return check(id, taskId).item;
+    } finally {
+      stopping.delete(taskId);
+      pump(project);
+    }
+  }
+
+  async function discard(project: Project, taskId: string) {
+    const { id } = project;
+    const record = check(id, taskId);
+    if (record.item.state === "discarded") return record.item;
+    if ((!discardable.has(record.item.state) && !record.workerFinished) || active.has(taskId) || stopping.has(taskId)) throw new ApiError(409, "Task cannot be discarded");
+    stopping.add(taskId);
+    try {
+      if (record.item.sessionId) await sessions.close(record.item.sessionId);
+      if (record.item.baseSha) {
+        try {
+          await openTaskWorktree(project, record.item);
+          await discardWorktree(project.path, taskId, true);
+        } catch (error) {
+          if (!(error instanceof WorktreeError) || error.status !== 404) throw error;
+          const ref = taskRef(record.item);
+          if (await gitLine(project.path, "rev-parse", "--verify", ref).catch(() => undefined)) {
+            await gitLine(project.path, "branch", "-D", "--", record.item.branch);
+          }
+        }
+      }
+      return ledger.write(id, tx => {
+        for (const message of messages(id, taskId)) if (message.delivery === "queued") tx.delivery({ ...message, delivery: "cancelled" });
+        settleQuestions(tx, record.item);
+        clearStalls(tx, record.item);
+        return tx.task(update({ ...record, activeDelivery: undefined, pendingFinish: undefined }, { state: "discarded", detail: undefined }));
+      });
+    } finally {
+      stopping.delete(taskId);
+    }
+  }
+
+  function activity(project: Project, record: TaskRecord, event: AgentEvent) {
+    const { item } = record;
+    if (closedStates.has(item.state)) return;
+    if (event.kind === "status" && event.status === "idle") {
+      queueMicrotask(() => pump(project));
+      return;
+    }
+    if (event.kind !== "agent_message" && event.kind !== "agent_thought" && event.kind !== "tool_call" &&
+        event.kind !== "plan" && event.kind !== "subagent") return;
+    if (item.state !== "working" || record.workerFinished) return;
+    const last = item.lastActivityAt ? Date.parse(item.lastActivityAt) : 0;
+    if (now() - last < 1000) return;
+    ledger.write(project.id, tx => { clearStalls(tx, item); tx.task(update(record, { lastActivityAt: date() })); });
+  }
+
+  function refreshWait(tx: LedgerWrite, record: TaskRecord) {
+    const { item } = record;
+    if (closedStates.has(item.state)) return;
+    const open = ledger.cards(item.projectId, item.id).filter(entry =>
+      (entry.card.kind === "approval" || entry.card.kind === "question") && !entry.card.resolution);
+    const pending = open.find(entry => entry.card.kind === "approval") ?? open[0];
+    if (pending) {
+      const reason = pending.card.kind === "approval" ? "approval" : "input";
+      if (item.state === "waiting" && item.wait.reason === reason) return;
+      clearStalls(tx, item);
+      tx.task(update(record, { state: "waiting", wait: waiting(reason,
+        reason === "approval" ? "Waiting for an approval option" : "Waiting for the person's answer", { kind: "user" }) }));
+    } else if (item.state === "waiting" && item.wait.reason !== "dependency") {
+      clearStalls(tx, item);
+      tx.task(update(record, { state: active.has(item.id) || record.pendingFinish || record.workerFinished ? "working" : "queued", lastActivityAt: date() }));
+    }
+  }
+
+  async function reconcile(project: Project) {
+    for (let record of records(project.id)) {
+      const { item } = record;
+      if (closedStates.has(item.state)) continue;
+      if (item.worktreeId) {
+        try {
+          await openTaskWorktree(project, item);
+          await verifyTaskBase(project, item);
+          if (record.workerFinished || item.state === "ready") {
+            const tip = await gitLine(project.path, "rev-parse", "--verify", taskRef(item));
+            if (item.tipSha !== tip) throw new ApiError(409, "The worker branch moved while the server was stopped");
+          }
+        } catch {
+          ledger.write(project.id, tx => tx.task(update({ ...record, recoveryBlocked: true }, {
+            state: "interrupted", detail: "Task worktree or Git evidence could not be verified after restart",
+          })));
+          continue;
+        }
+      }
+      if (record.recoveryBlocked) {
+        record = update({ ...record, recoveryBlocked: undefined }, {
+          detail: "Task worktree verified. Resume or send a message to continue",
+        });
+        ledger.write(project.id, tx => tx.task(record));
+      }
+      if (record.activeDelivery || (item.state === "working" && !record.workerFinished && !record.pendingFinish)) {
+        ledger.write(project.id, tx => tx.task(update({ ...record, activeDelivery: undefined }, {
+          state: "interrupted", detail: "Worker turn interrupted by a server restart",
+        })));
+      }
+    }
+    pump(project);
+  }
+
+  function watchdog(project: Project, timings: { activityMs: number; waitingMs: number; readyMs: number }) {
+    const id = project.id;
+    for (const record of records(id)) {
+      const { item } = record;
+      const threshold =
+        item.state === "working" && !record.workerFinished ? ["no_activity", item.lastActivityAt ?? item.updatedAt, timings.activityMs] as const :
+        item.state === "waiting" ? ["waiting_overdue", item.wait.since, timings.waitingMs] as const :
+        item.state === "ready" ? ["ready_overdue", item.updatedAt, timings.readyMs] as const : undefined;
+      if (!threshold) continue;
+      const [reason, since, limit] = threshold;
+      if (now() - Date.parse(since) < limit || ledger.cards(id, item.id).some(({ card }) =>
+        card.kind === "task_stalled" && card.reason === reason && !card.clearedAt)) continue;
+      ledger.write(id, tx => {
+        tx.card({ kind: "task_stalled", ...cardFields(item), reason, since });
+        if (reason === "no_activity" || (item.state === "waiting" && item.wait.reason === "dependency" &&
+            item.wait.owner.kind === "work_item" && closedStates.has(check(id, item.wait.owner.workItemId).item.state))) {
+          wake(tx, record, reason === "no_activity" ? "Worker has stopped reporting activity" : item.state === "waiting" ? item.wait.detail : "Dependency blocked");
+        }
+      });
+    }
+    pump(project);
+  }
+
+  return {
+    check, records, occupied, prepare, queue, reassign, cancel, discard, activity, refreshWait, reconcile, watchdog, pump,
+    stop: () => { stopped = true; },
+    fromSession: (id: string, sessionId: string) => db.tasks.byField(id, "$.item.sessionId", sessionId)[0],
+    async detail(project: Project, taskId: string) {
+      const { id } = project;
+      const { revision } = db.project(id);
+      const { item: workItem } = check(id, taskId);
+      const cards = ledger.cards(id, taskId);
+      const thread = messages(id, taskId);
+      const diff = await taskDiff(project, workItem);
+      return { revision, workItem, cards, messages: thread, diff };
+    },
+    resume(project: Project, record: TaskRecord) {
+      if (record.item.state !== "interrupted") throw new ApiError(409, "Task is not interrupted");
+      acceptsMessages(record);
+      ledger.write(project.id, tx => tx.task(update({ ...record, workerFinished: false }, { state: "queued", detail: undefined })));
+      pump(project);
+    },
+  };
+}

@@ -16,7 +16,7 @@ export interface AgentConnection<McpServerSpec> {
   onActivity(callback: () => void): void;
   onEvent(callback: (agentSessionId: string, event: AgentEvent) => void): void;
   onPermission(
-    callback: (agentSessionId: string, request: PermissionRequest) => Promise<string | null>,
+    callback: (agentSessionId: string, request: PermissionRequest, locations: string[]) => Promise<string | null>,
   ): void;
   close(): Promise<void>;
 }

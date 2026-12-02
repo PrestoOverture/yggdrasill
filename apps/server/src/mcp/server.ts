@@ -3,24 +3,27 @@ import type { McpServer as McpServerSpec } from "@agentclientprotocol/sdk";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
 import type { AgentCapabilities, SessionInfo } from "@ygg/protocol";
+import { BoardError } from "../board/git.js";
 import type { Store } from "../store/index.js";
 import { registerBoardReadTool, registerBoardTools } from "./board-tools.js";
 
-type McpToolContext = { sessionId: string; projectId: string; projectPath: string };
+type McpToolContext = {
+  sessionId: string; projectId: string; projectPath: string; role?: string; authorize: () => void;
+};
 type ToolProvider = (server: McpServer, context: McpToolContext) => void;
 
 export function createMcpService(options: {
   store: Store; origin: () => string; bridgePath: string;
   publishBoard?: (projectId: string, rev: number) => void;
 }) {
-  const sessions = new Map<string, Pick<SessionInfo, "id" | "projectId" | "access">>();
+  const sessions = new Map<string, Pick<SessionInfo, "id" | "projectId" | "access" | "role">>();
   const providers: ToolProvider[] = [];
 
   return {
     registerTools(provider: ToolProvider): void {
       providers.push(provider);
     },
-    issue(session: Pick<SessionInfo, "id" | "projectId" | "access">) {
+    issue(session: Pick<SessionInfo, "id" | "projectId" | "access" | "role">) {
       const token = randomBytes(32).toString("hex");
       return {
         token,
@@ -49,9 +52,17 @@ export function createMcpService(options: {
       const transport = new WebStandardStreamableHTTPServerTransport({ enableJsonResponse: true });
       const server = new McpServer({ name: "yggdrasill", version: "1.0.0" });
       try {
-        const context = { sessionId: session.id, projectId: project.id, projectPath: project.path };
-        registerBoardReadTool(server, context.projectPath);
-        if (session.access !== "ro") {
+        const { id: projectId, path: projectPath } = project;
+        const { id: sessionId, role } = session;
+        function authorize() {
+          if (role === "coordinator" && options.store.m8.project(projectId).conversation.coordinator?.sessionId !== sessionId) {
+            throw new BoardError(409, "The coordinator session is not selected");
+          }
+        }
+
+        const context = { sessionId, projectId, projectPath, role, authorize };
+        registerBoardReadTool(server, context.projectPath, authorize);
+        if (session.role === "coordinator" || (session.role !== "task-worker" && session.access !== "ro")) {
           registerBoardTools(server, { ...context, onBoardWrite: rev => options.publishBoard?.(project.id, rev) });
         }
         for (const register of providers) register(server, context);

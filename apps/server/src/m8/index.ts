@@ -1,0 +1,320 @@
+import { randomUUID } from "node:crypto";
+import type {
+  AgentEvent, ConversationHistoryQuery, ConversationMessageEntry, CreateWorkItemRequest, EventEnvelope,
+  Project, SendConversationMessageRequest, UpdateProjectSettingsRequest,
+} from "@ygg/protocol";
+import { DEFAULT_CONVERSATION_PAGE_SIZE } from "@ygg/protocol";
+import { repairBoardCheckout } from "../board/commit.js";
+import { ApiError } from "../http/errors.js";
+import type { SessionManager } from "../sessions/manager.js";
+import type { Store } from "../store/index.js";
+import type { CoordinatorTurn } from "../store/m8.js";
+import type { createWebSocketHub } from "../ws/hub.js";
+import { createCoordinator } from "./coordinator.js";
+import { createLedger } from "./ledger.js";
+import { createTasks } from "./tasks.js";
+
+export type M8Timings = {
+  now: () => number;
+  activityMs: number;
+  waitingMs: number;
+  readyMs: number;
+  wakeMs: number;
+  tickMs: number;
+};
+
+const defaults: M8Timings = {
+  now: Date.now, activityMs: 3 * 60_000, waitingMs: 5 * 60_000, readyMs: 30 * 60_000,
+  wakeMs: 2000, tickMs: 1000,
+};
+const affirmative = /^(?:yes|confirm|approve|okay|ok|确认|同意|是)[.!。！]?$/i;
+const negative = /^(?:no|decline|cancel|deny|不|取消|拒绝)[.!。！]?$/i;
+const approvalReply = /^(?:yes|no|approve|allow|confirm|reject|deny|go ahead|okay|ok|是|同意|允许|确认|拒绝)[.!。！]?$/i;
+
+export function createM8Engine(store: Store, sessions: SessionManager, hub: ReturnType<typeof createWebSocketHub>, overrides?: Partial<M8Timings>) {
+  const timings = { ...defaults, ...overrides };
+  const ledger = createLedger(store, hub.publishM8, timings.now);
+  const { db, date, now } = ledger;
+  const coordinator = createCoordinator(store, ledger, sessions, timings.wakeMs);
+  const tasks = createTasks(store, ledger, sessions, coordinator.wake, timings.waitingMs);
+  let stopped = false;
+
+  function project(id: string) {
+    const result = store.getProject(id);
+    if (!result) throw new ApiError(404, "Project not found");
+    return result;
+  }
+
+  function approvalEvent(project: Project, sessionId: string, taskId: string | undefined,
+    event: Extract<AgentEvent, { kind: "approval_request" | "approval_resolved" }>) {
+    const { id } = project;
+    const previous = db.entries.byField(id, "$.card.requestId", event.requestId).find(entry =>
+      entry.kind === "card" && entry.card.kind === "approval" && entry.card.sessionId === sessionId);
+    if (event.kind === "approval_request") {
+      if (previous) return;
+      ledger.write(id, tx => {
+        tx.card({
+          kind: "approval", sessionId, workItemId: taskId, requestId: event.requestId, title: event.title,
+          options: event.options, toolCallId: event.toolCallId, subagentId: event.subagentId, resolution: null,
+        });
+        if (taskId) tasks.refreshWait(tx, tasks.check(id, taskId));
+      });
+    } else if (previous?.kind === "card" && previous.card.kind === "approval" && !previous.card.resolution) {
+      const card = previous.card;
+      ledger.write(id, tx => {
+        tx.entry({ ...previous, card: { ...card, resolution: { optionId: event.optionId, resolvedAt: date() } } });
+        if (taskId) tasks.refreshWait(tx, tasks.check(id, taskId));
+      });
+    }
+  }
+
+  function sessionEvent({ sessionId, event }: EventEnvelope) {
+    if (stopped) return;
+    const session = store.getSession(sessionId);
+    if (session?.role !== "coordinator" && session?.role !== "task-worker") return;
+    const current = store.getProject(session.projectId);
+    if (!current) return;
+    const record = tasks.fromSession(current.id, sessionId);
+    const isCoordinator = db.project(current.id).conversation.coordinator?.sessionId === sessionId;
+    if (!record && !isCoordinator) return;
+    if (event.kind === "approval_request" || event.kind === "approval_resolved") {
+      approvalEvent(current, sessionId, record?.item.id, event);
+    }
+    if (record) tasks.activity(current, record, event);
+    if (isCoordinator) coordinator.event(current, sessionId, event);
+  }
+
+  sessions.subscribe(sessionEvent);
+
+  const projects = store.listProjects();
+  const boardRecovery = Promise.all(projects.map(project =>
+    repairBoardCheckout(project.path).catch(() => console.warn(`Board checkout recovery failed for project ${project.id}`)),
+  ));
+  const ready = (async () => {
+    for (const project of projects) {
+      coordinator.reconcile(project);
+      // Repair the small gap between the durable session event and its M8 card.
+      for (const session of store.listSessions(project.id)) {
+        if (session.role !== "coordinator" && session.role !== "task-worker") continue;
+        const record = tasks.fromSession(project.id, session.id);
+        for (const { event } of store.replayEvents(0, session.id)) {
+          if (event.kind === "approval_request" || event.kind === "approval_resolved") {
+            approvalEvent(project, session.id, record?.item.id, event);
+          }
+        }
+      }
+    }
+    await boardRecovery;
+    if (!stopped) await Promise.all(projects.map(tasks.reconcile));
+  })();
+
+  function tick() {
+    if (stopped) return;
+    for (const id of db.projectIds()) {
+      const current = store.getProject(id);
+      if (!current || current.id !== id) continue;
+      tasks.watchdog(current, timings);
+      coordinator.pump(current);
+    }
+  }
+
+  const timer = timings.tickMs > 0 ? setInterval(() => {
+    void ready.then(tick).catch(error => console.error("Project scheduler failed", error));
+  }, timings.tickMs) : undefined;
+  timer?.unref();
+
+  function userTurn(current: Project, entry: ConversationMessageEntry, chainId = entry.id, relatedChainIds?: string[], context = "") {
+    const { message } = entry;
+    if (message.role !== "user") throw new Error("Expected a user message");
+    const anchors = message.anchors.length ? `\n\nBoard anchors: ${JSON.stringify(message.anchors)}` : "";
+    const turn: CoordinatorTurn = {
+      id: randomUUID(), chainId, relatedChainIds, text: message.text + anchors + context, kind: "user", state: "queued",
+      availableAt: now(), conversationMessageId: entry.id,
+    };
+    db.turns.set(current.id, turn.id, turn);
+  }
+
+  function send(current: Project, { text, anchors = [] }: SendConversationMessageRequest) {
+    const id = current.id;
+    const explicit = /(?:^|[^\p{L}\p{N}_])#([0-9]+)(?![\p{L}\p{N}_])/u.exec(text);
+    const target = explicit && tasks.records(id).find(({ item }) => item.number === Number(explicit[1]));
+    if (explicit && !target) throw new ApiError(404, `Task #${explicit[1]} not found`);
+    const pending = !target && approvalReply.test(text.trim()) ? ledger.cards(id).filter(({ card }) =>
+      card.kind === "approval" && !card.resolution).map(entry => entry.id) : [];
+    if (!target && !pending.length) {
+      coordinator.ensureAvailable(id);
+      coordinator.requireProvider(current);
+    }
+
+    const message = ledger.write(id, tx => {
+      const entry = tx.message({ role: "user", text, anchors, ...(pending.length && { pendingApprovalCardIds: pending }) });
+      if (target) tasks.queue(tx, target, text, "user", { conversationMessageId: entry.id, route: true });
+      else if (!pending.length) userTurn(current, entry);
+      return entry;
+    });
+    if (target) tasks.pump(current);
+    else if (!pending.length) {
+      coordinator.unblock(id);
+      coordinator.pump(current);
+    }
+    return message;
+  }
+
+  function activeCoordinator(current: Project, sessionId: string) {
+    const meta = db.project(current.id);
+    if (meta.conversation.coordinator?.sessionId !== sessionId || !meta.turn || meta.turn.kind === "briefing") {
+      throw new ApiError(409, "Task changes require an active coordinator user turn or wake");
+    }
+    return meta.turn;
+  }
+
+  async function createTask(current: Project, sessionId: string, input: CreateWorkItemRequest) {
+    const id = current.id;
+    const turn = activeCoordinator(current, sessionId);
+    const request = { ...input, title: sessions.redact(sessionId, input.title), brief: sessions.redact(sessionId, input.brief) };
+    const create = await tasks.prepare(current, request);
+    if (activeCoordinator(current, sessionId).id !== turn.id) throw new ApiError(409, "The coordinator turn has ended");
+    const result = ledger.write(id, tx => {
+      const records = tasks.records(id);
+      const needsConfirmation = [turn.chainId, ...(turn.relatedChainIds ?? [])].some(chainId =>
+        records.filter(record => record.chainId === chainId || record.relatedChainIds?.includes(chainId)).length >= 2);
+      if (!needsConfirmation) return create(tx, turn.chainId, turn.relatedChainIds);
+      const pending = db.decisions.list(id).find(decision => decision.chainId === turn.chainId &&
+        JSON.stringify(decision.request) === JSON.stringify(request) &&
+        ledger.cards(id).some(({ id, card }) => id === decision.cardId && card.kind === "question" && !card.resolution));
+      if (pending) return db.entries.get(id, pending.cardId);
+      const card = tx.card({ kind: "question", sessionId,
+        text: `Start another Task from this request, “${request.title}”? Reply “confirm” or “decline”.`, resolution: null });
+      db.decisions.set(id, card.id, { chainId: turn.chainId, relatedChainIds: turn.relatedChainIds, cardId: card.id, request });
+      return card;
+    });
+    tasks.pump(current);
+    return result;
+  }
+
+  async function answer(current: Project, cardId: string, text: string) {
+    const { id } = current;
+    const decision = db.decisions.get(id, cardId);
+    const get = () => {
+      const entry = db.entries.get(id, cardId);
+      if (entry?.kind !== "card" || entry.card.kind !== "question") throw new ApiError(404, "Question card not found");
+      if (entry.card.resolution) throw new ApiError(409, "Question was already settled");
+      return { ...entry, card: entry.card };
+    };
+    get();
+    if (decision && !affirmative.test(text.trim()) && !negative.test(text.trim())) {
+      throw new ApiError(400, "Reply with confirm or decline");
+    }
+    const create = decision && affirmative.test(text.trim()) && await tasks.prepare(current, decision.request);
+    const question = get();
+    const card = question.card;
+    const message = ledger.write(id, tx => {
+      const entry = tx.message({ role: "user", text, anchors: [], questionCardId: cardId });
+      tx.entry({ ...question, card: { ...card, resolution: { status: "answered", messageId: entry.id, resolvedAt: date() } } });
+      if (decision) {
+        const task = create ? create(tx, decision.chainId, decision.relatedChainIds) : undefined;
+        userTurn(current, entry, decision.chainId, decision.relatedChainIds, task
+          ? `\n\nServer confirmation: Task #${task.number} has been created.`
+          : "\n\nServer confirmation: The person declined the proposed Task.");
+      } else if (card.workItemId) {
+        tasks.queue(tx, tasks.check(id, card.workItemId), text, "user", { conversationMessageId: entry.id, questionCardId: cardId });
+        tasks.refreshWait(tx, tasks.check(id, card.workItemId));
+      }
+      return entry;
+    });
+    tasks.pump(current);
+    if (decision) coordinator.pump(current);
+    return message;
+  }
+
+  return {
+    ready, boardRecovery, tick, tasks, project, coordinator,
+    async shutdown() {
+      stopped = true;
+      clearInterval(timer);
+      tasks.stop();
+      coordinator.stop();
+      await boardRecovery;
+      await sessions.shutdownManaged();
+    },
+    status(current: Project) {
+      const { revision, settings } = db.project(current.id);
+      return { revision, settings };
+    },
+    settings(current: Project, patch: UpdateProjectSettingsRequest) {
+      if (patch.maxConcurrentTasks !== undefined && patch.maxConcurrentTasks < tasks.occupied(current.id)) {
+        throw new ApiError(409, "The limit cannot be lower than the number of occupied Task slots");
+      }
+      ledger.write(current.id, tx => { Object.assign(tx.project.settings, patch); tx.settings(); });
+      tasks.pump(current);
+      const { revision, settings } = db.project(current.id);
+      return { revision, settings };
+    },
+    history(current: Project, { beforeSeq, limit = DEFAULT_CONVERSATION_PAGE_SIZE }: ConversationHistoryQuery) {
+      const { revision, conversation } = db.project(current.id);
+      const page = db.history(current.id, beforeSeq, limit + 1);
+      const entries = page.slice(-limit);
+      return { revision, conversation, entries, nextBeforeSeq: page.length > limit ? entries[0].seq : null };
+    },
+    list(current: Project) {
+      return { revision: db.project(current.id).revision, workItems: tasks.records(current.id).map(({ item }) => item) };
+    },
+    send, answer,
+    async approve(current: Project, cardId: string, optionId: string) {
+      const { id } = current;
+      const entry = db.entries.get(id, cardId);
+      if (entry?.kind !== "card" || entry.card.kind !== "approval") throw new ApiError(404, "Approval card not found");
+      if (entry.card.resolution) throw new ApiError(409, "Approval was already settled");
+      await sessions.resolveApproval(entry.card.sessionId, { requestId: entry.card.requestId, optionId });
+      return db.entries.get(id, cardId)!;
+    },
+    managedSession(id: string) {
+      const session = store.getSession(id);
+      if (session?.role !== "coordinator" && session?.role !== "task-worker") return;
+      return { session, project: project(session.projectId) };
+    },
+    tools(current: Project, sessionId: string, role?: string) {
+      const id = current.id;
+      if (role === "coordinator") {
+        return { kind: "coordinator" as const,
+          create: (request: CreateWorkItemRequest) => createTask(current, sessionId, request),
+          message(taskId: string, text: string) {
+            const turn = activeCoordinator(current, sessionId);
+            const conversationMessageId = turn.conversationMessageId;
+            const routed = ledger.write(id, tx => tasks.queue(tx, tasks.check(id, taskId), sessions.redact(sessionId, text), "coordinator",
+              { conversationMessageId, route: Boolean(conversationMessageId) }));
+            tasks.pump(current);
+            return routed;
+          },
+          cancel(taskId: string) {
+            activeCoordinator(current, sessionId);
+            return tasks.cancel(current, taskId);
+          },
+          list: () => tasks.records(id).map(({ item }) => item),
+          get: (taskId: string) => tasks.check(id, taskId).item,
+        };
+      }
+      if (role === "task-worker") {
+        return { kind: "worker" as const,
+          ask(text: string) {
+            const record = tasks.fromSession(id, sessionId);
+            if (!record?.activeDelivery) throw new ApiError(409, "A worker question requires an active Task turn");
+            return ledger.write(id, tx => {
+              const entry = tx.card({ kind: "question", sessionId, workItemId: record.item.id,
+                text: sessions.redact(sessionId, text), resolution: null });
+              tasks.refreshWait(tx, record);
+              return entry;
+            });
+          },
+        };
+      }
+    },
+    direct(current: Project, taskId: string, text: string) {
+      const message = ledger.write(current.id, tx => tasks.queue(tx, tasks.check(current.id, taskId), text, "user"));
+      tasks.pump(current);
+      return message;
+    },
+  };
+}
+
+export type M8Engine = ReturnType<typeof createM8Engine>;

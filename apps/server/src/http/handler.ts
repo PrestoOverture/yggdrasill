@@ -4,6 +4,7 @@ import type { RunEngine } from "../orchestration/runs.js";
 import type { AgentServices } from "./agent-routes.js";
 import { serveWebAsset } from "./assets.js";
 import { allowsOrigin, hasToken } from "./auth.js";
+import type { M8Engine } from "../m8/index.js";
 import { createRoutes } from "./routes.js";
 
 type Connection = {
@@ -19,9 +20,10 @@ export function createRequestHandler(options: {
   agents?: AgentServices;
   mcp?: McpService;
   runs?: RunEngine;
+  m8?: M8Engine;
   publishBoard?: (projectId: string, rev: number) => void;
 }) {
-  const route = createRoutes(options.store, options.agents, options.runs, options.publishBoard);
+  const route = createRoutes(options.store, options.agents, options.runs, options.publishBoard, options.m8);
 
   return function fetch(request: Request, connection: Connection): Response | Promise<Response> | undefined {
     if (!allowsOrigin(request.headers.get("Origin"), connection.origin, options.dev ?? false)) {
@@ -46,7 +48,7 @@ export function createRequestHandler(options: {
       if (!hasToken(token, options.token)) {
         return Response.json({ error: "Unauthorized" }, { status: 401 });
       }
-      return route(request);
+      return options.m8 ? options.m8.boardRecovery.then(() => route(request)) : route(request);
     }
 
     if (request.method === "GET") return serveWebAsset(options.webRoot, url.pathname);

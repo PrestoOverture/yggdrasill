@@ -1,0 +1,142 @@
+import { randomBytes } from "node:crypto";
+import type { Database } from "bun:sqlite";
+import {
+  DEFAULT_MAX_CONCURRENT_TASKS, type ConversationEntry, type CreateWorkItemRequest,
+  type ProjectConversation, type ProjectSettings, type WorkItem, type WorkItemMessage,
+} from "@ygg/protocol";
+
+export type CoordinatorTurn = {
+  id: string;
+  chainId: string;
+  relatedChainIds?: string[];
+  text: string;
+  kind: "user" | "wake" | "briefing";
+  state: "queued" | "running" | "complete" | "interrupted";
+  availableAt: number;
+  conversationMessageId?: string;
+  signals?: { taskNumber: number; detail: string; report?: string }[];
+};
+
+export type ProjectLedger = {
+  revision: number;
+  seq: number;
+  settings: ProjectSettings;
+  conversation: ProjectConversation;
+  provider?: string;
+  turn?: CoordinatorTurn;
+};
+
+export type TaskRecord = {
+  item: WorkItem;
+  chainId: string;
+  relatedChainIds?: string[];
+  started?: boolean;
+  activeDelivery?: string;
+  workerFinished?: boolean;
+  pendingFinish?: { report: string };
+  recoveryBlocked?: boolean;
+};
+
+export type FanoutDecision = {
+  chainId: string;
+  relatedChainIds?: string[];
+  cardId: string;
+  request: CreateWorkItemRequest;
+};
+
+function records<T>(db: Database, table: string) {
+  const get = db.query<{ body: string }, [string, string]>(`SELECT body FROM ${table} WHERE project = ? AND id = ?`);
+  const list = db.query<{ body: string }, [string]>(`SELECT body FROM ${table} WHERE project = ? ORDER BY rowid`);
+  const set = db.query(`
+    INSERT INTO ${table} (project, id, body) VALUES (?, ?, ?)
+    ON CONFLICT(project, id) DO UPDATE SET body = excluded.body
+  `);
+  const remove = db.query(`DELETE FROM ${table} WHERE project = ?`);
+  const byField = db.query<{ body: string }, [string, string, string]>(`
+    SELECT body FROM ${table} WHERE project = ? AND json_extract(body, ?) = ? ORDER BY rowid
+  `);
+  return {
+    get(project: string, id: string): T | undefined {
+      const row = get.get(project, id);
+      return row && JSON.parse(row.body);
+    },
+    list: (project: string): T[] => list.all(project).map(row => JSON.parse(row.body)),
+    remove: (project: string) => remove.run(project),
+    byField: (project: string, field: string, value: string): T[] =>
+      byField.all(project, field, value).map(row => JSON.parse(row.body)),
+    set: (project: string, id: string, value: T) => set.run(project, id, JSON.stringify(value)),
+  };
+}
+
+export function openM8Store(db: Database) {
+  for (const table of ["m8_projects", "m8_entries", "m8_tasks", "m8_messages", "m8_turns", "m8_decisions"]) {
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS ${table} (
+        project TEXT NOT NULL, id TEXT NOT NULL, body TEXT NOT NULL, PRIMARY KEY(project, id)
+      );
+    `);
+  }
+  db.exec(`CREATE INDEX IF NOT EXISTS m8_entries_by_seq ON m8_entries(project, json_extract(body, '$.seq'))`);
+  const page = db.query<{ body: string }, [string, number, number]>(`
+    SELECT body FROM m8_entries
+    WHERE project = ? AND json_extract(body, '$.seq') < ?
+    ORDER BY json_extract(body, '$.seq') DESC LIMIT ?
+  `);
+  const recent = db.query<{ body: string }, [string, number]>(`
+    SELECT body FROM m8_entries WHERE project = ? AND json_extract(body, '$.kind') = 'message'
+    ORDER BY json_extract(body, '$.seq') DESC LIMIT ?
+  `);
+  const projects = records<ProjectLedger>(db, "m8_projects");
+  const entries = records<ConversationEntry>(db, "m8_entries");
+  const tasks = records<TaskRecord>(db, "m8_tasks");
+  const messages = records<WorkItemMessage>(db, "m8_messages");
+  const turns = records<CoordinatorTurn>(db, "m8_turns");
+  const decisions = records<FanoutDecision>(db, "m8_decisions");
+  const keys = records<string>(db, "m8_projects");
+  const providerKey = keys.get("", "provider-key") ?? randomBytes(32).toString("hex");
+  keys.set("", "provider-key", providerKey);
+
+  return {
+    providerKey,
+    projectIds: () => db.query<{ project: string }, []>("SELECT project FROM m8_projects WHERE project <> ''").all().map(row => row.project),
+    hasActivity(id: string) {
+      const ledger = projects.get(id, id);
+      return Boolean(ledger && (ledger.seq || ledger.conversation.coordinator));
+    },
+    moveAlias(from: string, to: string) {
+      const alias = projects.get(from, from);
+      if (!alias) return;
+      const canonical = projects.get(to, to);
+      // An undiscovered checkout can have its settings edited before it becomes
+      // available. Only the discovered repository can have Task or turn history.
+      const active = alias.seq || alias.conversation.coordinator ? alias : canonical ?? alias;
+      const instructions = canonical?.settings.instructions || alias.settings.instructions;
+      const decisionsText = canonical?.settings.decisions || alias.settings.decisions;
+      const settings = {
+        ...(canonical?.settings ?? alias.settings), projectId: to,
+        coordinatorProfileId: active.settings.coordinatorProfileId, instructions, decisions: decisionsText,
+      };
+      projects.set(to, to, {
+        ...active, settings, conversation: { ...active.conversation, projectId: to },
+        revision: Math.max(alias.revision, canonical?.revision ?? 0) + 1,
+      });
+      for (const entry of entries.list(from)) entries.set(to, entry.id, { ...entry, projectId: to });
+      for (const task of tasks.list(from)) tasks.set(to, task.item.id, { ...task, item: { ...task.item, projectId: to } });
+      for (const message of messages.list(from)) messages.set(to, message.id, message);
+      for (const turn of turns.list(from)) turns.set(to, turn.id, turn);
+      for (const decision of decisions.list(from)) decisions.set(to, decision.cardId, decision);
+      for (const table of [projects, entries, tasks, messages, turns, decisions]) table.remove(from);
+    },
+    project: (projectId: string): ProjectLedger => projects.get(projectId, projectId) ?? {
+      revision: 0, seq: 0,
+      settings: { projectId, coordinatorProfileId: null, instructions: "", decisions: "", maxConcurrentTasks: DEFAULT_MAX_CONCURRENT_TASKS },
+      conversation: { projectId, coordinator: null },
+    },
+    saveProject: (ledger: ProjectLedger) => projects.set(ledger.settings.projectId, ledger.settings.projectId, ledger),
+    entries, tasks, messages, turns, decisions,
+    history: (id: string, before: number | undefined, limit: number): ConversationEntry[] =>
+      page.all(id, before ?? Number.MAX_SAFE_INTEGER, limit).reverse().map(row => JSON.parse(row.body)),
+    recentMessages: (id: string, limit: number): ConversationEntry[] =>
+      recent.all(id, limit).reverse().map(row => JSON.parse(row.body)),
+  };
+}

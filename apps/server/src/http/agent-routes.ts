@@ -7,11 +7,12 @@ import type { AgentRegistry } from "../agents/registry.js";
 import type { Profiles } from "../profiles/store.js";
 import type { SessionManager } from "../sessions/manager.js";
 import type { Store } from "../store/index.js";
+import type { M8Engine } from "../m8/index.js";
 import { ApiError, readRequestBody } from "./errors.js";
 
 export type AgentServices = { registry: AgentRegistry; profiles: Profiles; sessions: SessionManager };
 
-export function agentRoutes(store: Store, { registry, profiles, sessions }: AgentServices) {
+export function agentRoutes(store: Store, { registry, profiles, sessions }: AgentServices, m8?: M8Engine) {
   function route(
     method: string,
     pathname: string,
@@ -36,6 +37,10 @@ export function agentRoutes(store: Store, { registry, profiles, sessions }: Agen
     };
   }
 
+  function legacyOnly(id: string): void {
+    if (m8?.managedSession(id)) throw new ApiError(409, "Use the project conversation or Task to control this session");
+  }
+
   return [
     route("GET", "/api/agents", () => Response.json(registry.list().map(({ env: _, ...agent }) => agent))),
     route("GET", "/api/profiles", () => Response.json(profiles.list())),
@@ -53,23 +58,38 @@ export function agentRoutes(store: Store, { registry, profiles, sessions }: Agen
     route("POST", "/api/sessions", async request =>
       Response.json(await sessions.create(await readRequestBody(request, createSessionRequestSchema)), { status: 201 })),
     route("POST", "/api/sessions/:id/prompt", async (request, id) => {
+      legacyOnly(id);
       await sessions.prompt(id, (await readRequestBody(request, promptRequestSchema)).text);
       return new Response(null, { status: 202 });
     }),
     route("POST", "/api/sessions/:id/cancel", async (_, id) => {
+      legacyOnly(id);
       await sessions.cancel(id);
       return new Response(null, { status: 204 });
     }),
     route("POST", "/api/sessions/:id/mode", async (request, id) => {
+      legacyOnly(id);
       await sessions.setMode(id, (await readRequestBody(request, setSessionModeRequestSchema)).modeId);
       return new Response(null, { status: 204 });
     }),
     route("POST", "/api/sessions/:id/approval", async (request, id) => {
-      await sessions.resolveApproval(id, await readRequestBody(request, resolveApprovalRequestSchema));
+      const approval = await readRequestBody(request, resolveApprovalRequestSchema);
+      if (approval.optionId === null && m8?.managedSession(id)) throw new ApiError(400, "Select an option from the approval card");
+      await sessions.resolveApproval(id, approval);
       return new Response(null, { status: 204 });
     }),
-    route("POST", "/api/sessions/:id/resume", async (_, id) => Response.json(await sessions.resume(id))),
+    route("POST", "/api/sessions/:id/resume", async (_, id) => {
+      const managed = m8?.managedSession(id);
+      if (!m8 || !managed) return Response.json(await sessions.resume(id));
+      await m8.ready;
+      if (managed.session.role === "coordinator") throw new ApiError(409, "Select the coordinator in the project conversation");
+      const task = m8.tasks.fromSession(managed.project.id, id);
+      if (!task) throw new ApiError(404, "Task not found");
+      m8.tasks.resume(managed.project, task);
+      return Response.json(store.getSession(id));
+    }),
     route("DELETE", "/api/sessions/:id", async (_, id) => {
+      legacyOnly(id);
       await sessions.close(id);
       return new Response(null, { status: 204 });
     }),

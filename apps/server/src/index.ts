@@ -7,6 +7,8 @@ import { parseArgs } from "node:util";
 import { loadAgentRegistry } from "./agents/registry.js";
 import { createRequestHandler } from "./http/handler.js";
 import { createMcpService } from "./mcp/server.js";
+import { registerTaskTools } from "./mcp/task-tools.js";
+import { createM8Engine, type M8Timings } from "./m8/index.js";
 import { registerRunTools } from "./mcp/run-tools.js";
 import { createRunEngine } from "./orchestration/runs.js";
 import { createProfiles } from "./profiles/store.js";
@@ -19,7 +21,7 @@ const boardTestRun = new URLPattern({ pathname: "/api/projects/:id/board/test-ru
 const cancelRun = new URLPattern({ pathname: "/api/runs/:id/cancel" });
 const sessionPrompt = new URLPattern({ pathname: "/api/sessions/:id/prompt" });
 
-export function startServer(options: { store: Store; dataDir: string; port: number; dev?: boolean }) {
+export function startServer(options: { store: Store; dataDir: string; port: number; dev?: boolean; m8Timings?: Partial<M8Timings> }) {
   const token = randomBytes(32).toString("hex");
   const hub = createWebSocketHub(options.store);
   const registry = loadAgentRegistry(options.dataDir);
@@ -30,11 +32,13 @@ export function startServer(options: { store: Store; dataDir: string; port: numb
     bridgePath: fileURLToPath(new URL(`./mcp/bridge${extname(import.meta.path)}`, import.meta.url)),
     publishBoard: hub.publishBoard,
   });
-  const sessions = createSessionManager({ store: options.store, registry, profiles, hub, mcp });
+  const sessions = createSessionManager({ store: options.store, registry, profiles, hub, mcp, dataDir: options.dataDir });
   const runs = createRunEngine({ store: options.store, sessions, hub });
   registerRunTools(mcp, runs);
+  const m8 = createM8Engine(options.store, sessions, hub, options.m8Timings);
+  registerTaskTools(mcp, m8);
   const handle = createRequestHandler({
-    ...options, token, webRoot, mcp, runs, agents: { registry, profiles, sessions }, publishBoard: hub.publishBoard,
+    ...options, token, webRoot, mcp, runs, m8, agents: { registry, profiles, sessions }, publishBoard: hub.publishBoard,
   });
 
   const server = Bun.serve({
@@ -46,7 +50,8 @@ export function startServer(options: { store: Store; dataDir: string; port: numb
           new URL(request.url).pathname.startsWith("/mcp/"))) {
         // Board tests, worker waits, and run cancellation can outlast the default HTTP timeout.
         server.timeout(request, 0);
-      } else if (request.method === "POST" && sessionPrompt.test(request.url)) {
+      } else if ((request.method === "POST" && sessionPrompt.test(request.url)) ||
+          (request.method === "PUT" && new URL(request.url).pathname.endsWith("/conversation/coordinator"))) {
         // ACP initialization and session loading can each take up to 30 seconds.
         server.timeout(request, 75);
       }
@@ -58,7 +63,12 @@ export function startServer(options: { store: Store; dataDir: string; port: numb
     websocket: hub.websocket,
   });
 
-  return { server, token, hub };
+  const stop = server.stop.bind(server);
+  server.stop = async (closeActiveConnections) => {
+    await m8.shutdown();
+    await stop(closeActiveConnections);
+  };
+  return { server, token, hub, m8 };
 }
 
 if (import.meta.main) {
