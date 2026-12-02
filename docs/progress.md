@@ -445,3 +445,10 @@ Roundtable (`docs/worker-autonomy/`, brief plus two rounds, all three seats). **
 2. Whether autonomous workers wait for default-deny writes (Codex) or start with the deny-list, tightening after the probe (Claude, Gemini).
 
 Both are recorded in `architecture.md` for the person. Until the person decides, autonomous mode is a per-project local setting, off by default.
+
+| Task | Worker | Result |
+|---|---|---|
+| 14.1 Protocol + server: per-project `workerAutonomy: "ask" \| "autonomous"` (SQLite, default `ask`); autonomous worker modes set and verified (Claude `bypassPermissions`, Codex `agent-full-access`), refuse to start without a qualifying mode; a worker Git environment that cannot push (`pushInsteadOf` to a forbidden protocol, empty credential helper, server hooks, no prompt); worker Seatbelt read-denies on credential files and write-denies on shell startup files, `~/.gitconfig` and LaunchAgents; `bun run probe:worker` (`b095d0e`) | Codex (T3 worktree) | Claude re-ran all checks (382, also with a token set) and reviewed the Git and Seatbelt code. Merged and pushed (`e248625`) |
+| 14.2 Web: Ask / Autonomous setting with what is and is not protected; settled Land button styling; no "review omissions" text on landed Tasks | Gemini (T3 worktree) | Running |
+
+**Adapter probe (qualification), run by Claude with the real adapters on throwaway repositories:** `default:claude` (claude-agent-acp 0.114.0) and `default:codex` (codex-acp 2.13.0) both **PASS all six checks**: effective autonomous mode, a local command with zero permission requests, outbound HTTPS, a denied write to the registered checkout, a denied read of a synthetic credential file, and a blocked `git push` with the bare remote unchanged. Antigravity and Gemini CLI are not probed yet: there is a standing rule against live-testing Gemini CLI on the person's account, so this needs the person.
