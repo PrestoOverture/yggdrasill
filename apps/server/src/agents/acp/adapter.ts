@@ -4,10 +4,13 @@ import {
   type LoadSessionResponse, type SessionConfigOption,
 } from "@agentclientprotocol/sdk";
 import type { AgentCapabilities, AgentEvent, PermissionRequest, SessionMode } from "@ygg/protocol";
-import type { AgentConnection } from "../connection.js";
+import type { AgentConnection, McpToolIdentity } from "../connection.js";
+import { claudePermissionTool } from "./mcp-permission.js";
 import { createRedactor, createUpdateMapper, mapSubagentUpdate } from "./updates.js";
 
-type Launch = { command: string; args: string[]; cwd: string; env: Record<string, string>; secretValues: string[] };
+type Launch = {
+  agentId: string; command: string; args: string[]; cwd: string; env: Record<string, string>; secretValues: string[];
+};
 
 export const PROMPT_ERROR_PREFIX = "Agent prompt failed";
 const MAX_PROMPT_ERROR_CHARS = 500;
@@ -23,10 +26,11 @@ type AcpMode = {
   available: { id: string; name: string; description?: string | null }[];
 };
 
-function configMode(options: SessionConfigOption[] | null | undefined): AcpMode | undefined {
-  const option = options?.find(option => option.id === "mode");
+function configMode(options: SessionConfigOption[] | null | undefined): (AcpMode & { configId: string }) | undefined {
+  const option = options?.find(option => option.id === "mode") ?? options?.find(option => option.category === "mode");
   if (option?.type !== "select") return;
   return {
+    configId: option.id,
     currentId: option.currentValue,
     available: option.options.flatMap(option => "group" in option ? option.options : [option])
       .map(({ value, name, description }) => ({ id: value, name, description })),
@@ -101,18 +105,20 @@ function extractAcpError(error: unknown): { reason: string; fallback: string } {
   return { reason: "", fallback: "" };
 }
 
-export function spawnAcp({ command, args, cwd, env, secretValues }: Launch) {
+export function spawnAcp({ agentId, command, args, cwd, env, secretValues }: Launch) {
   const child = Bun.spawn([command, ...args], {
     cwd, env: { ...process.env, ...env }, stdin: "pipe", stdout: "pipe", stderr: "pipe",
   });
   const redactor = createRedactor(secretValues);
   let eventHandler: (id: string, event: AgentEvent) => void = () => {};
-  let permissionHandler: (id: string, request: PermissionRequest, locations: string[]) => Promise<string | null> = async () => null;
+  let permissionHandler: (id: string, request: PermissionRequest, locations: string[], mcpTool?: McpToolIdentity) =>
+    Promise<string | null> = async () => null;
   let modeHandler: (mode: SessionMode | undefined) => void = () => {};
   let activityHandler: () => void = () => {};
   let authDescriptions: string[] = [];
   let mode: SessionMode | undefined;
-  let usesConfigMode = false;
+  let modeConfigId: string | undefined;
+  let modeReports = 0;
   let sessionId = "";
   let loading = false;
   let stopping = false;
@@ -132,6 +138,7 @@ export function spawnAcp({ command, args, cwd, env, secretValues }: Launch) {
   }
 
   function updateMode(next: AcpMode | undefined): void {
+    modeReports++;
     if (next && redactor.redact(next.currentId) === next.currentId) {
       mode = {
         currentId: next.currentId,
@@ -149,15 +156,15 @@ export function spawnAcp({ command, args, cwd, env, secretValues }: Launch) {
 
   function updateConfigMode(options: SessionConfigOption[] | null | undefined): void {
     const next = configMode(options);
-    if (next || usesConfigMode) {
-      usesConfigMode = next !== undefined;
+    if (next || modeConfigId !== undefined) {
+      modeConfigId = next?.configId ?? modeConfigId;
       updateMode(next);
     }
   }
 
   function captureMode(response: LoadSessionResponse | null): void {
     if (response?.configOptions) updateConfigMode(response.configOptions);
-    if (!usesConfigMode && response?.modes) {
+    if (modeConfigId === undefined && response?.modes) {
       const { currentModeId, availableModes } = response.modes;
       updateMode({ currentId: currentModeId, available: availableModes });
     }
@@ -201,7 +208,7 @@ export function spawnAcp({ command, args, cwd, env, secretValues }: Launch) {
         ...(mapper !== updates && { subagentId: params.sessionId }),
         toolCallId,
         toolKind: params.toolCall.kind ?? mapper.toolKind(toolCallId),
-        title: redactor.redact(params.toolCall.title ?? "Tool call"),
+        title: params.toolCall.title == null ? mapper.toolTitle(toolCallId) ?? "Tool call" : redactor.redact(params.toolCall.title),
         options: params.options.map(({ optionId, name, kind }) => {
           const publicId = redactor.redact(optionId) === optionId ? optionId : randomUUID();
           optionIds.set(publicId, optionId);
@@ -209,7 +216,12 @@ export function spawnAcp({ command, args, cwd, env, secretValues }: Launch) {
         }),
       };
       const locations = params.toolCall.locations?.map(({ path }) => path) ?? mapper.toolLocations(toolCallId) ?? [];
-      const selected = await permissionHandler(sessionId, request, locations);
+      let mcpTool: McpToolIdentity | undefined;
+      if (agentId === "claude") mcpTool = claudePermissionTool(params.toolCall);
+      if (agentId === "codex" && params._meta?.is_mcp_tool_approval === true && params.toolCall.kind === "execute") {
+        mcpTool = mapper.codexMcpTool(toolCallId);
+      }
+      const selected = await permissionHandler(sessionId, request, locations, mcpTool);
       const optionId = selected === null ? undefined : optionIds.get(selected);
       return { outcome: optionId === undefined ? { outcome: "cancelled" } : { outcome: "selected", optionId } };
     });
@@ -363,17 +375,19 @@ export function spawnAcp({ command, args, cwd, env, secretValues }: Launch) {
         loading = false;
       }
     },
-    async setMode(id, modeId) {
-      if (usesConfigMode) {
+    async setMode(id, modeId, verify = false) {
+      if (modeConfigId !== undefined) {
         const response = await request(agent.request("session/set_config_option", {
-          sessionId: id, configId: "mode", value: modeId,
+          sessionId: id, configId: modeConfigId, value: modeId,
         }, startupOptions()));
         updateConfigMode(response.configOptions);
       } else {
-        const previous = mode;
+        const previousReport = modeReports;
         await request(agent.request("session/set_mode", { sessionId: id, modeId }, startupOptions()));
-        // A mode notification during the request takes precedence over the empty reply.
-        if (previous && mode === previous) updateMode({ ...previous, currentId: modeId });
+        if (modeReports !== previousReport) return;
+        // The legacy reply is empty. Managed sessions require an agent report.
+        if (verify) throw new Error("Agent did not report an effective mode after session/set_mode");
+        if (mode) updateMode({ ...mode, currentId: modeId });
       }
     },
     async prompt(id, text) {

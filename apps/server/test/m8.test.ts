@@ -78,19 +78,31 @@ async function commitFiles(root: string, title: string) {
   return gitLine(root, "rev-parse", "HEAD");
 }
 
-async function harness() {
+async function harness(options: { swapAgents?: boolean; traceModes?: boolean; driftOnLoad?: boolean; noModeReport?: boolean } = {}) {
   const dir = await realpath(await mkdtemp(join(tmpdir(), "ygg-m8-")));
   const root = join(dir, "project");
   const dataDir = join(dir, "data");
   const head = await repository(root);
   await mkdir(dataDir);
+  const coordinatorId = options.swapAgents ? "codex" : "claude";
+  const workerId = options.swapAgents ? "claude" : "codex";
+  const coordinatorProfileId = `default:${coordinatorId}`;
+  const workerProfileId = `default:${workerId}`;
+  const tracePath = (id: string) => join(dir, `${id}-mode-trace.jsonl`);
   await writeFile(join(dataDir, "agents.json"), JSON.stringify([
-    { id: "coord", name: "Coordinator", args: ["--m8-role=coordinator"] },
+    { id: coordinatorId, name: "Coordinator", args: ["--m8-role=coordinator"] },
     { id: "another", name: "Another Coordinator", args: ["--m8-role=coordinator", "--stdio-mcp"] },
     { id: "no-mcp", name: "No MCP", args: ["--no-mcp"] },
-    { id: "worker", name: "Worker", args: ["--m8-role=worker"] },
+    { id: workerId, name: "Worker", args: ["--m8-role=worker"] },
   ].map(agent => ({
-    ...agent, command: process.execPath, args: [fixture, ...agent.args], env: { FAKE_M8_CHECKOUT: root },
+    ...agent, command: process.execPath,
+    args: [fixture, ...agent.args, ...(agent.id === "codex" ? ["--config-modes", "--codex-modes"] : ["--modes"]),
+      ...(options.noModeReport ? ["--no-mode-report"] : [])],
+    env: {
+      FAKE_M8_CHECKOUT: root,
+      ...(options.traceModes && { FAKE_MODE_TRACE: tracePath(agent.id) }),
+      ...(options.driftOnLoad && agent.id === workerId && { FAKE_MODE_DRIFT_ON_LOAD: "1" }),
+    },
   }))));
   const filename = join(dataDir, "ygg.db");
   let store: ReturnType<typeof openStore>;
@@ -141,7 +153,7 @@ async function harness() {
       entry.message.status === "complete" && entry.message.text.includes(contains)));
   }
 
-  async function select(profileId = "default:coord", token?: string) {
+  async function select(profileId = coordinatorProfileId, token?: string) {
     const result = selectCoordinatorResponseSchema.parse(await api("PUT", `${conversation}/coordinator`, 200, { profileId, providerChangeConfirmation: token }));
     await until("coordinator briefing", async () => {
       const snapshot = await history();
@@ -155,7 +167,7 @@ async function harness() {
 
   const call = (...calls: { name: string; args?: Record<string, unknown> }[]) => send("M8 " + JSON.stringify(calls));
   const create = (...args: { title: string; brief: string; featureIds?: string[]; dependsOn?: string[] }[]) =>
-    call(...args.map(input => ({ name: "create_task", args: { ...input, profileId: "default:worker" } })));
+    call(...args.map(input => ({ name: "create_task", args: { ...input, profileId: workerProfileId } })));
   const item = (number: number, predicate: (item: WorkItem) => boolean = () => true) =>
     until(`Task #${number}`, async () => (await list()).workItems.find(item => item.number === number && predicate(item)));
   const ready = async (number: number, predicate: (item: WorkItem) => boolean = () => true) => {
@@ -187,6 +199,12 @@ async function harness() {
   return {
     dir, root, dataDir, head, project, base, conversation, taskPath, api, history, list, detail, send,
     select, call, create, item, ready, land, configureChecks, card, reply, connect,
+    coordinatorProfileId, workerProfileId,
+    async modeTrace(role: "coordinator" | "worker") {
+      const file = Bun.file(tracePath(role === "coordinator" ? coordinatorId : workerId));
+      if (!(await file.exists())) return [];
+      return (await file.text()).trim().split("\n").filter(Boolean).map(line => JSON.parse(line) as { method: string; mode: string });
+    },
     get store() { return store; },
     advance(ms: number) { currentTime += ms; running.m8.tick(); },
     async restart() { await stop(); start(); await running.m8.ready; },
@@ -216,13 +234,15 @@ sandboxTest("selects an MCP coordinator, binds provider confirmation and briefs 
     expect(same.conversation.coordinator?.sessionId).toBe(first.conversation.coordinator?.sessionId);
 
     const profile = await h.api("POST", "/profiles", 201, {
-      agentId: "another", name: "Endpoint", env: [{ key: "TEST_BASE_URL", value: "https://first.invalid", secret: false }],
+      agentId: "another", name: "Endpoint", defaultMode: "plan",
+      env: [{ key: "TEST_BASE_URL", value: "https://first.invalid", secret: false }],
     }) as { id: string };
     const challenge = providerChangeConfirmationRequiredSchema.parse(await h.api("PUT", `${h.conversation}/coordinator`, 409, { profileId: profile.id }));
-    expect(challenge.fromProfileId).toBe("default:coord");
+    expect(challenge.fromProfileId).toBe(h.coordinatorProfileId);
     expect(challenge.toProfileId).toBe(profile.id);
     const second = await h.select(profile.id, challenge.confirmationToken);
     expect(second.conversation.coordinator?.sessionId).not.toBe(first.conversation.coordinator?.sessionId);
+    expect(h.store.getSession(second.conversation.coordinator!.sessionId!)?.mode?.currentId).toBe("plan");
     await h.api("PATCH", `/profiles/${profile.id}`, 200, { env: [{ key: "TEST_BASE_URL", value: "https://second.invalid", secret: false }] });
     await h.api("POST", `${h.conversation}/messages`, 409, { text: "Hold project context" });
     const expired = providerChangeConfirmationRequiredSchema.parse(await h.api("PUT", `${h.conversation}/coordinator`, 409, {
@@ -236,6 +256,116 @@ sandboxTest("selects an MCP coordinator, binds provider confirmation and briefs 
     expect(current.confirmationToken).not.toBe(expired.confirmationToken);
     const third = await h.select(profile.id, current.confirmationToken);
     expect(third.conversation.coordinator?.sessionId).not.toBe(second.conversation.coordinator?.sessionId);
+  } finally { await h.close(); }
+}, testTimeout);
+
+for (const swapAgents of [false, true]) {
+  const coordinatorMode = swapAgents ? "read-only" : "default";
+  const workerMode = swapAgents ? "default" : "workspace-write";
+  sandboxTest(`sets the ${coordinatorMode} coordinator and ${workerMode} worker modes before prompting and scopes MCP approvals`, async () => {
+    const h = await harness({ swapAgents, traceModes: true });
+    try {
+      const selected = await h.select();
+      expect(selected.conversation.coordinator?.detail).toContain(coordinatorMode);
+      expect(await h.modeTrace("coordinator")).toEqual([
+        { method: "session/new", mode: swapAgents ? "agent-full-access" : "auto" },
+        { method: swapAgents ? "session/set_config_option" : "session/set_mode", mode: coordinatorMode },
+        { method: "session/prompt", mode: coordinatorMode },
+      ]);
+      await h.send("MCP permissions");
+      const resolve = async (title: RegExp, worker: boolean, optionId = "reject-current") => {
+        const entry = await h.card("approval", card =>
+          card.kind === "approval" && Boolean(card.workItemId) === worker && title.test(card.title) && !card.resolution);
+        await h.api("POST", `${h.conversation}/cards/${entry.id}/approval`, 200, { optionId });
+        return entry;
+      };
+      await resolve(/^foreign: get_task$/, false);
+      await resolve(/^yggdrasill_.*: get_task$/, false);
+      await resolve(/: ask_question$/, false);
+      const coordinatorReply = await h.reply("Out-of-scope ask_question: reject-current");
+      expect(coordinatorReply).toMatchObject({ message: { text: expect.stringContaining("Scoped get_task: allow-current") } });
+
+      await h.create({ title: "Check worker approvals", brief: "permissions" });
+      const foreign = await resolve(/^foreign: ask_question$/, true);
+      await resolve(/^yggdrasill_.*: ask_question$/, true);
+      await resolve(/: create_task$/, true);
+      const task = await h.item(1, item => item.state === "waiting" && item.wait.reason === "approval");
+      expect(foreign.card).toMatchObject({ workItemId: task.id });
+      const command = await h.card("approval", card => card.kind === "approval" && card.title === "Run a command");
+      expect(command.card).toMatchObject({ workItemId: task.id, resolution: null });
+      const workerEvents = () => h.store.replayEvents(0, task.sessionId!).map(({ event }) => event);
+      expect(workerEvents()).toContainEqual({
+        kind: "status", status: "idle", detail: `Effective agent mode is "${workerMode}".`,
+      });
+      expect(workerEvents()).toContainEqual(expect.objectContaining({ kind: "agent_message", text: "Scoped ask_question: allow-current" }));
+      expect(workerEvents().some(event => event.kind === "turn_end" ||
+        (event.kind === "agent_message" && event.text.includes("Execute option")))).toBeFalse();
+      expect(await h.modeTrace("worker")).toEqual([
+        { method: "session/new", mode: swapAgents ? "auto" : "agent-full-access" },
+        { method: swapAgents ? "session/set_mode" : "session/set_config_option", mode: workerMode },
+        { method: "session/prompt", mode: workerMode },
+      ]);
+      await resolve(/^Run a command$/, true, "allow-current");
+      await until("worker continues after the click", () => workerEvents().find(event =>
+        event.kind === "agent_message" && event.text === "Execute option: allow-current"));
+      expect((await h.detail(task)).cards.filter(entry => entry.card.kind === "approval")).toHaveLength(4);
+    } finally { await h.close(); }
+  }, testTimeout);
+}
+
+sandboxTest("reapplies the worker mode on ACP reload and sets the fresh coordinator mode after restart", async () => {
+  const h = await harness({ traceModes: true });
+  try {
+    await h.select();
+    await h.create({ title: "Reload mode", brief: "file:worker.txt" });
+    const worker = await h.ready(1);
+    await h.restart();
+    await h.api("POST", `${h.taskPath(worker)}/message`, 202, { text: "Continue after reload" });
+    await h.ready(1, item => item.candidateSha !== worker.candidateSha);
+    expect((await h.modeTrace("worker")).slice(3)).toEqual([
+      { method: "session/load", mode: "agent-full-access" },
+      { method: "session/set_config_option", mode: "workspace-write" },
+      { method: "session/prompt", mode: "workspace-write" },
+    ]);
+    await h.select();
+    expect((await h.modeTrace("coordinator")).slice(-3)).toEqual([
+      { method: "session/new", mode: "auto" },
+      { method: "session/set_mode", mode: "default" },
+      { method: "session/prompt", mode: "default" },
+    ]);
+  } finally { await h.close(); }
+}, testTimeout);
+
+sandboxTest("a drifted worker mode reported after reload fails the Task before its next prompt", async () => {
+  const h = await harness({ traceModes: true, driftOnLoad: true });
+  try {
+    await h.select();
+    await h.create({ title: "Drift on reload", brief: "file:worker.txt" });
+    const worker = await h.ready(1);
+    await h.restart();
+    await h.api("POST", `${h.taskPath(worker)}/message`, 202, { text: "Keep this out of the agent prompt" });
+    const failure = await h.card("task_failed");
+    const detail = 'Managed session requires mode "workspace-write". Agent reported mode "agent-full-access".';
+    expect(failure.card).toMatchObject({ workItemId: worker.id, detail });
+    expect((await h.detail(worker)).workItem).toMatchObject({ state: "failed", detail });
+    expect(h.store.getSession(worker.sessionId!)?.mode?.currentId).toBe("agent-full-access");
+    expect((await h.modeTrace("worker")).slice(3)).toEqual([
+      { method: "session/load", mode: "agent-full-access" },
+      { method: "session/set_config_option", mode: "workspace-write" },
+    ]);
+  } finally { await h.close(); }
+}, testTimeout);
+
+sandboxTest("an empty legacy mode acknowledgement without a mode report blocks the coordinator briefing", async () => {
+  const h = await harness({ traceModes: true, noModeReport: true });
+  try {
+    const response = await h.api("PUT", `${h.conversation}/coordinator`, 409, { profileId: h.coordinatorProfileId });
+    expect(response.error).toContain("Agent did not report an effective mode after session/set_mode");
+    expect((await h.history()).entries).toEqual([]);
+    expect(await h.modeTrace("coordinator")).toEqual([
+      { method: "session/new", mode: "auto" },
+      { method: "session/set_mode", mode: "default" },
+    ]);
   } finally { await h.close(); }
 }, testTimeout);
 
@@ -872,7 +1002,7 @@ sandboxTest("candidate Bun setup installs into the pinned check cwd with scripts
     await writeFile(join(worker.path, "checks", "bun.lock"), "{}");
     const tipSha = await commitFiles(worker.path, "Worker attempts to replace the check configuration");
     const task = workItemSchema.parse({
-      id: worker.id, projectId: h.project.id, profileId: "default:worker", title: "Pin", brief: "Pin", number: 1,
+      id: worker.id, projectId: h.project.id, profileId: h.workerProfileId, title: "Pin", brief: "Pin", number: 1,
       branch: worker.branch, targetBranch: "main", createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(),
       featureIds: [], dependsOn: [], overlappingWorkItemIds: [], state: "working", baseSha, tipSha,
     });
@@ -1263,6 +1393,6 @@ sandboxTest("preserves a conversation when an earlier legacy checkout becomes th
     expect(history.entries.find(entry => entry.id === sent.id)).toEqual({ ...sent, projectId: "older-id" });
     expect((await h.api("GET", "/projects", 200) as unknown[]).map(value => projectSchema.parse(value).id)).toEqual(["older-id"]);
     expect(projectSettingsResponseSchema.parse(await h.api("GET", `${h.base}/settings`, 200)).settings)
-      .toMatchObject({ projectId: "older-id", coordinatorProfileId: "default:coord" });
+      .toMatchObject({ projectId: "older-id", coordinatorProfileId: h.coordinatorProfileId });
   } finally { await h.close(); }
 }, testTimeout);

@@ -1,5 +1,7 @@
 import type { AgentCapabilities, AgentEvent, PermissionRequest, SessionMode } from "@ygg/protocol";
 
+export type McpToolIdentity = { server: string; tool: string };
+
 export interface AgentConnection<McpServerSpec> {
   capabilities: AgentCapabilities;
   newSession(options: { cwd: string; mcpServers: McpServerSpec[] }): Promise<{
@@ -8,7 +10,7 @@ export interface AgentConnection<McpServerSpec> {
   loadSession?(agentSessionId: string, cwd: string, mcpServers?: McpServerSpec[]): Promise<void>;
   readonly mode: SessionMode | undefined;
   readonly authDescriptions: readonly string[];
-  setMode(agentSessionId: string, modeId: string): Promise<void>;
+  setMode(agentSessionId: string, modeId: string, verify?: boolean): Promise<void>;
   onModeChange(callback: (mode: SessionMode | undefined) => void): void;
   prompt(agentSessionId: string, text: string): Promise<{ stopReason: string }>;
   cancel(agentSessionId: string): Promise<void>;
@@ -16,7 +18,8 @@ export interface AgentConnection<McpServerSpec> {
   onActivity(callback: () => void): void;
   onEvent(callback: (agentSessionId: string, event: AgentEvent) => void): void;
   onPermission(
-    callback: (agentSessionId: string, request: PermissionRequest, locations: string[]) => Promise<string | null>,
+    callback: (agentSessionId: string, request: PermissionRequest, locations: string[], mcpTool?: McpToolIdentity) =>
+      Promise<string | null>,
   ): void;
   close(): Promise<void>;
 }

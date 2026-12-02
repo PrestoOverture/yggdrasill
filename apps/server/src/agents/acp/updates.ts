@@ -1,6 +1,8 @@
 import { randomUUID } from "node:crypto";
 import type { SessionUpdate, ToolCallUpdate } from "@agentclientprotocol/sdk";
 import type { AgentEvent } from "@ygg/protocol";
+import type { McpToolIdentity } from "../connection.js";
+import { codexStartedTool } from "./mcp-permission.js";
 
 type ToolEvent = Extract<AgentEvent, { kind: "tool_call" }>;
 type UpdateEvent = Extract<AgentEvent, { kind: "agent_message" | "agent_thought" | "tool_call" | "plan" }>;
@@ -50,6 +52,7 @@ export function createUpdateMapper(
 ) {
   const tools = new Map<string, ToolEvent>();
   const rawToolLocations = new Map<string, string[]>();
+  const codexMcpTools = new Map<string, McpToolIdentity>();
   const toolIds = new Map<string, string>();
   let message: MessageStream | undefined;
   let thought: MessageStream | undefined;
@@ -101,6 +104,8 @@ export function createUpdateMapper(
   return {
     toolId,
     toolLocations: (id: string) => rawToolLocations.get(id),
+    toolTitle: (id: string) => tools.get(id)?.title,
+    codexMcpTool: (id: string) => codexMcpTools.get(id),
     toolKind(id: string): string | undefined {
       return tools.get(id)?.toolKind;
     },
@@ -128,8 +133,19 @@ export function createUpdateMapper(
           if (result.text) emit({ kind: "agent_thought", messageId: thought.id, text: result.text });
           break;
         }
-        case "tool_call":
+        case "tool_call": {
+          const id = toolId(update.toolCallId);
+          const mcpTool = codexStartedTool(update);
+          if (mcpTool) codexMcpTools.set(id, mcpTool);
+          else codexMcpTools.delete(id);
+          onActivity();
+          updateTool(update);
+          break;
+        }
         case "tool_call_update":
+          if (update.status === "completed" || update.status === "failed") {
+            codexMcpTools.delete(toolId(update.toolCallId));
+          }
           onActivity();
           updateTool(update);
           break;
