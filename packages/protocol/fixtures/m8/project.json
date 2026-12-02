@@ -327,6 +327,51 @@
       "worktreeId": "tree-12",
       "baseSha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
       "lastActivityAt": "2026-12-03T09:00:00.000Z"
+    },
+    {
+      "id": "task-13",
+      "projectId": "records",
+      "number": 13,
+      "title": "Add keyboard navigation",
+      "brief": "Implement and verify: Add keyboard navigation",
+      "profileId": "default:codex",
+      "branch": "ygg/task-13",
+      "targetBranch": "main",
+      "featureIds": [
+        "lookup"
+      ],
+      "dependsOn": [],
+      "overlappingWorkItemIds": [],
+      "createdAt": "2026-12-03T09:00:00.000Z",
+      "updatedAt": "2026-12-03T09:05:00.000Z",
+      "state": "ready",
+      "sessionId": "worker-13",
+      "worktreeId": "tree-13",
+      "lastActivityAt": "2026-12-03T09:00:00.000Z",
+      "baseSha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "tipSha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "targetSha": "cccccccccccccccccccccccccccccccccccccccc",
+      "candidateSha": "1111111111111111111111111111111111111111",
+      "diffStat": " src/records.ts | 5 +++++\n test/records.test.ts | 5 +++++\n 2 files changed, 10 insertions(+)",
+      "diffFlags": {
+        "testsChanged": true,
+        "testEntryPointsChanged": false,
+        "dependencyFilesChanged": false
+      },
+      "checks": {
+        "outcome": "partial",
+        "candidateSha": "1111111111111111111111111111111111111111",
+        "command": "bun test",
+        "cwd": ".",
+        "timeoutSec": 900,
+        "exitCode": 0,
+        "finishedAt": "2026-12-03T09:05:00.000Z",
+        "counts": {
+          "passed": 33,
+          "failed": 0,
+          "skipped": 2
+        }
+      }
     }
   ],
   "entries": [
@@ -596,6 +641,44 @@
         "targetBranch": "main",
         "targetSha": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
         "commitsBehind": 2
+      }
+    },
+    {
+      "id": "ready-partial",
+      "projectId": "records",
+      "seq": 17,
+      "createdAt": "2026-12-03T09:05:00.000Z",
+      "kind": "card",
+      "card": {
+        "kind": "task_ready",
+        "workItemId": "task-13",
+        "taskNumber": 13,
+        "candidate": {
+          "baseSha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "tipSha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "targetSha": "cccccccccccccccccccccccccccccccccccccccc",
+          "candidateSha": "1111111111111111111111111111111111111111",
+          "diffStat": " src/records.ts | 5 +++++\n test/records.test.ts | 5 +++++\n 2 files changed, 10 insertions(+)",
+          "diffFlags": {
+            "testsChanged": true,
+            "testEntryPointsChanged": false,
+            "dependencyFilesChanged": false
+          },
+          "checks": {
+            "outcome": "partial",
+            "candidateSha": "1111111111111111111111111111111111111111",
+            "command": "bun test",
+            "cwd": ".",
+            "timeoutSec": 900,
+            "exitCode": 0,
+            "finishedAt": "2026-12-03T09:05:00.000Z",
+            "counts": {
+              "passed": 33,
+              "failed": 0,
+              "skipped": 2
+            }
+          }
+        }
       }
     }
   ],
