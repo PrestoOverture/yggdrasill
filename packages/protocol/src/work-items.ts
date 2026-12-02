@@ -31,6 +31,16 @@ export const workItemCheckCountsSchema = z.object({
 
 export const workItemCheckFailureKindSchema = z.enum(["setup", "runner", "tests"]);
 
+export const workItemCheckSetupSchema = z.discriminatedUnion("outcome", [
+  z.object({ outcome: z.literal("skipped") }),
+  z.object({
+    outcome: z.enum(["passed", "failed", "timed_out", "error"]),
+    command: z.string().min(1),
+    durationMs: z.int().nonnegative(),
+    exitCode: z.int().nullable(),
+  }),
+]);
+
 const commandCheckSchema = z.object({
   candidateSha: gitShaSchema,
   command: z.string().min(1),
@@ -40,6 +50,7 @@ const commandCheckSchema = z.object({
   finishedAt: z.iso.datetime(),
   detail: z.string().optional(),
   counts: workItemCheckCountsSchema.optional(),
+  setup: workItemCheckSetupSchema.optional(),
 });
 
 const passedCheckSchema = commandCheckSchema.extend({
@@ -106,6 +117,7 @@ const workItemFields = z.object({
   brief: z.string().min(1),
   profileId: z.string().min(1),
   sessionId: z.string().min(1).optional(),
+  effectiveMode: z.object({ id: z.string().min(1), name: z.string() }).optional(),
   worktreeId: z.string().min(1).optional(),
   branch: z.string().min(1),
   targetBranch: z.string().min(1),
@@ -165,6 +177,7 @@ export type WorkItemWaitOwner = z.infer<typeof workItemWaitOwnerSchema>;
 export type WorkItemWait = z.infer<typeof workItemWaitSchema>;
 export type WorkItemCheckCounts = z.infer<typeof workItemCheckCountsSchema>;
 export type WorkItemCheckFailureKind = z.infer<typeof workItemCheckFailureKindSchema>;
+export type WorkItemCheckSetup = z.infer<typeof workItemCheckSetupSchema>;
 export type WorkItemCheck = z.infer<typeof workItemCheckSchema>;
 export type WorkItemHostCheck = z.infer<typeof workItemHostCheckSchema>;
 export type WorkItemCandidateDiffFlags = z.infer<typeof workItemCandidateDiffFlagsSchema>;

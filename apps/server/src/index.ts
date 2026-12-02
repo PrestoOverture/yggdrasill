@@ -21,7 +21,9 @@ const boardTestRun = new URLPattern({ pathname: "/api/projects/:id/board/test-ru
 const cancelRun = new URLPattern({ pathname: "/api/runs/:id/cancel" });
 const sessionPrompt = new URLPattern({ pathname: "/api/sessions/:id/prompt" });
 
-export function startServer(options: { store: Store; dataDir: string; port: number; dev?: boolean; m8Timings?: Partial<M8Timings> }) {
+export function startServer(options: {
+  store: Store; dataDir: string; port: number; dev?: boolean; m8Timings?: Partial<M8Timings>; agentEnvironment?: NodeJS.ProcessEnv;
+}) {
   const token = randomBytes(32).toString("hex");
   const hub = createWebSocketHub(options.store);
   const registry = loadAgentRegistry(options.dataDir);
@@ -31,8 +33,11 @@ export function startServer(options: { store: Store; dataDir: string; port: numb
     origin: () => server.url.origin,
     bridgePath: fileURLToPath(new URL(`./mcp/bridge${extname(import.meta.path)}`, import.meta.url)),
     publishBoard: hub.publishBoard,
+    redact: (sessionId, text): string => sessions.redact(sessionId, text),
   });
-  const sessions = createSessionManager({ store: options.store, registry, profiles, hub, mcp, dataDir: options.dataDir });
+  const sessions = createSessionManager({
+    store: options.store, registry, profiles, hub, mcp, dataDir: options.dataDir, agentEnvironment: options.agentEnvironment,
+  });
   const runs = createRunEngine({ store: options.store, sessions, hub });
   registerRunTools(mcp, runs);
   const m8 = createM8Engine(options.store, sessions, hub, options.dataDir, options.m8Timings);

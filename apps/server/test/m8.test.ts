@@ -22,6 +22,7 @@ import { candidateDiffFlags } from "../src/m8/diff-flags.js";
 import { buildCandidate, checkCandidate, checkHostCandidate, removeHostCheck } from "../src/m8/integration.js";
 import { createTaskWorktree } from "../src/orchestration/worktrees.js";
 import { openStore } from "../src/store/index.js";
+import { testAgentEnvironment } from "./fixtures/server-env.js";
 
 const fixture = fileURLToPath(new URL("./fixtures/fake-acp-agent.ts", import.meta.url));
 const testTimeout = 20_000;
@@ -79,7 +80,9 @@ async function commitFiles(root: string, title: string) {
   return gitLine(root, "rev-parse", "HEAD");
 }
 
-async function harness(options: { swapAgents?: boolean; traceModes?: boolean; driftOnLoad?: boolean; noModeReport?: boolean } = {}) {
+async function harness(options: {
+  swapAgents?: boolean; traceModes?: boolean; driftOnLoad?: boolean; noModeReport?: boolean; workerEnv?: Record<string, string>;
+} = {}) {
   const dir = await realpath(await mkdtemp(join(tmpdir(), "ygg-m8-")));
   const root = join(dir, "project");
   const dataDir = join(dir, "data");
@@ -103,6 +106,7 @@ async function harness(options: { swapAgents?: boolean; traceModes?: boolean; dr
       FAKE_M8_CHECKOUT: root,
       ...(options.traceModes && { FAKE_MODE_TRACE: tracePath(agent.id) }),
       ...(options.driftOnLoad && agent.id === workerId && { FAKE_MODE_DRIFT_ON_LOAD: "1" }),
+      ...(agent.id === workerId && options.workerEnv),
     },
   }))));
   const filename = join(dataDir, "ygg.db");
@@ -113,7 +117,7 @@ async function harness(options: { swapAgents?: boolean; traceModes?: boolean; dr
 
   function start() {
     store = openStore(filename);
-    running = startServer({ store, dataDir, port: 0, m8Timings: { tickMs: 0, now: () => currentTime } });
+    running = startServer({ store, agentEnvironment: testAgentEnvironment, dataDir, port: 0, m8Timings: { tickMs: 0, now: () => currentTime } });
   }
   async function stop() {
     for (const socket of sockets) socket.close();
@@ -292,6 +296,9 @@ for (const swapAgents of [false, true]) {
       await resolve(/: create_task$/, true);
       const task = await h.item(1, item => item.state === "waiting" && item.wait.reason === "approval");
       expect(foreign.card).toMatchObject({ workItemId: task.id });
+      const effectiveMode = { id: workerMode, name: swapAgents ? "Default" : "Workspace access" };
+      expect(task.effectiveMode).toEqual(effectiveMode);
+      expect((await h.detail(task)).workItem.effectiveMode).toEqual(effectiveMode);
       const command = await h.card("approval", card => card.kind === "approval" && card.title === "Run a command");
       expect(command.card).toMatchObject({ workItemId: task.id, resolution: null });
       const workerEvents = () => h.store.replayEvents(0, task.sessionId!).map(({ event }) => event);
@@ -348,7 +355,9 @@ sandboxTest("a drifted worker mode reported after reload fails the Task before i
     const failure = await h.card("task_failed");
     const detail = 'Managed session requires mode "workspace-write". Agent reported mode "agent-full-access".';
     expect(failure.card).toMatchObject({ workItemId: worker.id, detail });
-    expect((await h.detail(worker)).workItem).toMatchObject({ state: "failed", detail });
+    expect((await h.detail(worker)).workItem).toMatchObject({
+      state: "failed", detail, effectiveMode: { id: "workspace-write", name: "Workspace access" },
+    });
     expect(h.store.getSession(worker.sessionId!)?.mode?.currentId).toBe("agent-full-access");
     expect((await h.modeTrace("worker")).slice(3)).toEqual([
       { method: "session/load", mode: "agent-full-access" },
@@ -674,7 +683,12 @@ sandboxTest("the test phase denies off-host TCP while setup permits it and loopb
     await h.select();
     await h.create({ title: "Probe network policy", brief: "quick" });
     const result = await h.item(1, item => item.state === "ready" || item.state === "interrupted");
-    expect(result.checks).toMatchObject({ outcome: "passed" });
+    expect(result.checks).toMatchObject({
+      outcome: "passed", setup: { outcome: "passed", command: "bun install --frozen-lockfile --ignore-scripts", exitCode: 0,
+        durationMs: expect.any(Number) },
+    });
+    const ready = await h.card("task_ready");
+    expect(ready.card).toMatchObject({ candidate: { checks: result.checks } });
   } finally {
     restorePath();
     listener.stop(true);
@@ -727,6 +741,7 @@ sandboxTest("setup failure pauses unless the candidate changed dependencies and 
     for (const item of [unchanged, changed]) {
       expect(item.checks).toMatchObject({
         candidateSha: item.candidateSha, outcome: "failed", exitCode: 23, failureKind: "setup",
+        setup: { outcome: "failed", command: "bun install --frozen-lockfile --ignore-scripts", exitCode: 23, durationMs: expect.any(Number) },
         detail: expect.stringContaining("Dependency setup with bun exited with code 23"),
       });
       expect(item.detail).toContain("fixture install failed");
@@ -836,6 +851,8 @@ sandboxTest("requires confirmation for unavailable checks and refuses a touched 
     const path = `${h.taskPath(ready)}/land`;
     const mismatch = workItemCandidateChangedSchema.parse(await h.api("POST", path, 409, { candidateSha: h.head }));
     expect(mismatch.candidateSha).toBe(ready.candidateSha);
+    const staleCard = await h.card("task_failed", card => card.kind === "task_failed" && card.failure?.candidateSha === h.head);
+    expect(staleCard.card).toMatchObject({ detail: "The Task candidate changed", failure: { kind: "land_refused" } });
     const confirmation = checksUnavailableConfirmationRequiredSchema.parse(await h.api("POST", path, 409, { candidateSha: ready.candidateSha }));
     expect(confirmation.candidateSha).toBe(ready.candidateSha);
     const file = join(h.root, "tracked.txt");
@@ -846,6 +863,12 @@ sandboxTest("requires confirmation for unavailable checks and refuses a touched 
     await h.land(ready, true);
     const refused = await h.ready(1, item => Boolean(item.detail?.includes("local changes")));
     expect(refused.candidateSha).toBe(ready.candidateSha);
+    const card = await h.card("task_failed", card => card.kind === "task_failed" && card.failure?.candidateSha === ready.candidateSha);
+    expect(card.card).toMatchObject({
+      workItemId: ready.id, taskNumber: ready.number, detail: refused.detail,
+      failure: { kind: "land_refused", candidateSha: ready.candidateSha },
+    });
+    expect((await h.detail(refused)).cards).toContainEqual(card);
     expect(await gitLine(h.root, "rev-parse", "HEAD")).toBe(h.head);
     expect(await readFile(file, "utf8")).toBe("person's latest local version\n");
     expect(await readFile(join(h.root, ".git", "index"))).toEqual(index);
@@ -894,6 +917,8 @@ sandboxTest("Land requires partial-check confirmation for each rebuilt candidate
     const command = `test -f worker.txt && test -f newtarget.txt && ${writeReport}`;
     const target = await h.configureChecks(command);
     await h.api("POST", landPath, 202, { candidateSha: original.candidateSha, confirmPartialChecks: true });
+    const moved = await h.card("task_failed", card => card.kind === "task_failed" && card.failure?.candidateSha === original.candidateSha);
+    expect(moved.card).toMatchObject({ detail: expect.stringContaining("The target branch moved"), failure: { kind: "land_refused" } });
     const fresh = await h.ready(1, task => task.candidateSha !== original.candidateSha);
     const readyCard = await h.card("task_ready", card => card.kind === "task_ready" && card.candidate.candidateSha === fresh.candidateSha);
     expect(readyCard.card).toMatchObject({ candidate: { checks: fresh.checks, diffFlags: fresh.diffFlags } });
@@ -1149,7 +1174,10 @@ sandboxTest("confined and host checks install and run from the target's pinned s
     expect(candidate.evidence.diffFlags).toEqual({ testsChanged: true, testEntryPointsChanged: true, dependencyFilesChanged: true });
     const checks = await checkCandidate(h.project, candidate, h.dataDir, "pin-check", new AbortController().signal,
       () => new Date().toISOString(), text => text);
-    expect(checks).toMatchObject({ outcome: "passed", command, cwd: "checks", timeoutSec: 13, candidateSha: candidate.evidence.candidateSha });
+    expect(checks).toMatchObject({
+      outcome: "passed", command, cwd: "checks", timeoutSec: 13, candidateSha: candidate.evidence.candidateSha,
+      setup: { outcome: "passed", command: "bun install --frozen-lockfile --ignore-scripts", exitCode: 0, durationMs: expect.any(Number) },
+    });
     expect(checks).not.toHaveProperty("counts");
     if (checks.outcome !== "passed") throw new Error("Expected a passing confined check");
     const hostCheck = await checkHostCandidate(h.project, { ...candidate.evidence, checks }, hostAttempt,
@@ -1175,7 +1203,7 @@ sandboxTest("without a recognized committed lockfile the pinned test runs withou
     await h.select();
     await h.create({ title: "Check without setup", brief: "quick" });
     const result = await h.item(1, item => item.state === "ready" || item.state === "interrupted");
-    expect(result.checks).toMatchObject({ outcome: "passed", command });
+    expect(result.checks).toMatchObject({ outcome: "passed", command, setup: { outcome: "skipped" } });
   } finally {
     restorePath();
     await h.close();
@@ -1237,7 +1265,8 @@ sandboxTest("restart rebuilds interrupted integration and Land attempts, and rec
 }, testTimeout);
 
 sandboxTest("auto-allows confined edits, shares click approvals and typed worker questions, and coalesces completion wakes", async () => {
-  const h = await harness();
+  // Make the redactor hold back the trailing d in both worker messages until the turn ends.
+  const h = await harness({ workerEnv: { FIXTURE_STREAM_TOKEN: "deterministic-fixture-token" } });
   try {
     await h.select();
     await h.create({ title: "Edit", brief: "edits" }, { title: "Ask", brief: "question" });
@@ -1273,12 +1302,17 @@ sandboxTest("auto-allows confined edits, shares click approvals and typed worker
     expect((await h.detail(answered)).diff).toContain("+worker: blue");
     expect((await h.detail(changed)).diff).toContain("+worker edit");
     expect(await readFile(join(h.root, "tracked.txt"), "utf8")).toBe("main checkout\n");
-    const external = h.store.replayEvents(0, edit.sessionId).find(({ event }) =>
-      event.kind === "agent_message" && event.text.includes("Outside option"));
-    expect(external?.event).toMatchObject({ text: "Outside option allow-current; outside write denied; Board write denied" });
-    const workerTools = h.store.replayEvents(0, ask.sessionId).find(({ event }) =>
-      event.kind === "agent_message" && event.text.includes("Worker tools:"));
-    expect(workerTools?.event).toMatchObject({ text: "Worker tools: ask_question, get_board" });
+    function workerMessages(sessionId: string) {
+      const messages = new Map<string, string>();
+      for (const { event } of h.store.replayEvents(0, sessionId)) {
+        if (event.kind === "agent_message") {
+          messages.set(event.messageId, (messages.get(event.messageId) ?? "") + event.text);
+        }
+      }
+      return [...messages.values()];
+    }
+    expect(workerMessages(edit.sessionId!)).toContain("Outside option allow-current; outside write denied; Board write denied");
+    expect(workerMessages(ask.sessionId!)).toContain("Worker tools: ask_question, get_board");
     h.advance(2100);
     expect((await h.history()).entries.some(entry => entry.kind === "message" && entry.message.text.startsWith("WAKE"))).toBeFalse();
     await h.api("POST", `/sessions/${coordinatorApproval.card.sessionId}/approval`, 204, {
@@ -1343,6 +1377,22 @@ sandboxTest("posts all watchdog thresholds with fake time and without duplicate 
   } finally { await h.close(); }
 }, testTimeout);
 
+sandboxTest("commits coordinator Board tools with supplied or derived summaries", async () => {
+  const h = await harness();
+  try {
+    await h.select();
+    await h.call({ name: "set_board_meta", args: { expectedRev: 1, trunk: "New trunk", commitSummary: "Clarify the project trunk" } });
+    await h.reply('"trunk":"New trunk"');
+    await h.call({ name: "apply_board_changes", args: { expectedRev: 2,
+      changes: [{ op: "upsert_feature", featureId: "one", title: "First feature" }, { op: "set_board_meta", language: "en" }],
+    } });
+    await h.reply('"title":"First feature"');
+    expect(await gitLine(h.root, "log", "-2", "--format=%s")).toBe(
+      "ygg board: upsert feature, set board meta\nygg board: Clarify the project trunk",
+    );
+  } finally { await h.close(); }
+}, testTimeout);
+
 sandboxTest("commits Board edits, keeps the person's staged files and refuses unsafe checkout states", async () => {
   const h = await harness();
   try {
@@ -1353,7 +1403,7 @@ sandboxTest("commits Board edits, keeps the person's staged files and refuses un
     await h.call({ name: "set_board_meta", args: { expectedRev: 1, trunk: "New trunk" } });
     await h.reply('"trunk":"New trunk"');
     expect(await gitLine(h.root, "rev-list", "--count", `${h.head}..HEAD`)).toBe("1");
-    expect(await gitLine(h.root, "log", "-1", "--format=%s")).toMatch(/^ygg board: /);
+    expect(await gitLine(h.root, "log", "-1", "--format=%s")).toBe("ygg board: set board metadata");
     expect(await gitLine(h.root, "diff-tree", "--no-commit-id", "--name-only", "-r", "HEAD")).toBe(checkoutBoard);
     expect(await gitLine(h.root, "diff", "--cached", "--name-only")).toBe("staged.txt");
     expect(await gitLine(h.root, "status", "--porcelain")).toBe("M  staged.txt");

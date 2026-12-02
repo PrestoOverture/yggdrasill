@@ -8,6 +8,7 @@ import { git, gitLine } from "../src/board/git.js";
 import { startServer } from "../src/index.js";
 import { createSnapshotWorktree } from "../src/orchestration/worktrees.js";
 import { openStore } from "../src/store/index.js";
+import { testAgentEnvironment } from "./fixtures/server-env.js";
 
 const fixture = fileURLToPath(new URL("./fixtures/fake-acp-agent.ts", import.meta.url));
 const profile = (name: string) => `default:${name}`;
@@ -54,7 +55,7 @@ async function harness(leadArgs: string[] = []) {
   const store = openStore(":memory:");
   store.savePreset(leads);
   const { project } = store.addProject(path);
-  const { server, token, hub } = startServer({ store, dataDir: dir, port: 0 });
+  const { server, token, hub } = startServer({ store, agentEnvironment: testAgentEnvironment, dataDir: dir, port: 0 });
   const frames: Run[] = [];
   const persisted: (Run | undefined)[] = [];
   hub.websocket.message({

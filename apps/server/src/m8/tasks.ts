@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { workItemCandidateSchema } from "@ygg/protocol";
 import type {
-  AgentEvent, CreateWorkItemRequest, LandWorkItemRequest, Project, TaskRoutedCard, WorkItem, WorkItemCandidate,
+  AgentEvent, CreateWorkItemRequest, LandWorkItemRequest, Project, SessionMode, TaskRoutedCard, WorkItem, WorkItemCandidate,
   WorkItemMessage, WorkItemWait,
 } from "@ygg/protocol";
 import { BoardError, gitLine } from "../board/git.js";
@@ -386,8 +386,16 @@ export function createTasks(store: Store, ledger: Ledger, sessions: SessionManag
     void done.catch(error => console.error("Task integration failed", error));
   }
 
-  function rebuild(project: Project, record: TaskRecord) {
+  function postLandRefusal(tx: LedgerWrite, item: WorkItem, candidateSha: string, detail: string) {
+    tx.card({ kind: "task_failed", ...cardFields(item), detail, failure: { kind: "land_refused", candidateSha } });
+  }
+
+  function rebuild(project: Project, record: TaskRecord, refusedCandidateSha?: string) {
     return ledger.write(project.id, tx => {
+      if (refusedCandidateSha) {
+        postLandRefusal(tx, record.item, refusedCandidateSha,
+          "The target branch moved. Review the rebuilt candidate before landing");
+      }
       clearStalls(tx, record.item);
       return tx.task(update({ ...record, workerFinished: true, readyAt: undefined, checkoutPrepared: undefined }, {
         ...clearCandidate, state: "working", detail: "Rebuilding and checking on the current target",
@@ -466,7 +474,16 @@ export function createTasks(store: Store, ledger: Ledger, sessions: SessionManag
   }
 
   function land(project: Project, taskId: string, request: LandWorkItemRequest) {
-    const record = selectedCandidate(project, taskId, request.candidateSha);
+    let record;
+    try {
+      record = selectedCandidate(project, taskId, request.candidateSha);
+    } catch (error) {
+      if (error instanceof CandidateActionError && error.code === "candidate_changed") {
+        const { item } = check(project.id, taskId);
+        ledger.write(project.id, tx => postLandRefusal(tx, item, request.candidateSha, error.message));
+      }
+      throw error;
+    }
     requireNoHostCheck(taskId);
     if (record.item.checks.outcome === "unavailable" && !request.confirmChecksUnavailable) {
       throw new CandidateActionError("Confirm landing with checks unavailable", "checks_unavailable_confirmation_required", request.candidateSha);
@@ -494,16 +511,19 @@ export function createTasks(store: Store, ledger: Ledger, sessions: SessionManag
           if (head && await candidateLanded(project, landing.item, head)) {
             await finishLanding(project, landing, head);
           } else if (head && head !== landing.item.targetSha) {
-            rebuild(project, landing);
+            rebuild(project, landing, landing.item.candidateSha);
           } else {
             if (check(project.id, taskId).checkoutPrepared) await restorePreparedCheckout(project, landing.item).catch(() => {});
             const detail = error instanceof ApiError ? error.message : "Could not land the candidate. Check the registered checkout and target branch";
-            ledger.write(project.id, tx => tx.task(update(landing, { state: "ready", detail })));
+            ledger.write(project.id, tx => {
+              tx.task(update(landing, { state: "ready", detail }));
+              postLandRefusal(tx, landing.item, landing.item.candidateSha, detail);
+            });
           }
           return;
         }
         if (stopped) return;
-        if (result === "moved") rebuild(project, landing);
+        if (result === "moved") rebuild(project, landing, landing.item.candidateSha);
         else await finishLanding(project, landing, landing.item.candidateSha);
       }, true);
       if (check(project.id, taskId).item.state === "landed") {
@@ -632,10 +652,16 @@ export function createTasks(store: Store, ledger: Ledger, sessions: SessionManag
     }
   }
 
-  function activity(project: Project, record: TaskRecord, event: AgentEvent) {
+  function activity(project: Project, record: TaskRecord, event: AgentEvent, mode: SessionMode | undefined) {
     const { item } = record;
     if (closedStates.has(item.state)) return;
     if (event.kind === "status" && event.status === "idle") {
+      // Managed startup and resume become idle only after verifying the reported mode.
+      const effectiveMode = mode?.available.find(option => option.id === mode.currentId);
+      if (effectiveMode && (effectiveMode.id !== item.effectiveMode?.id || effectiveMode.name !== item.effectiveMode.name)) {
+        const { id, name } = effectiveMode;
+        ledger.write(project.id, tx => tx.task(update(record, { effectiveMode: { id, name } })));
+      }
       queueMicrotask(() => pump(project));
       return;
     }

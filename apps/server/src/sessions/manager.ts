@@ -101,7 +101,7 @@ async function checkedCwd(path: string): Promise<string> {
 }
 
 export function createSessionManager({
-  store, registry, profiles, hub = createWebSocketHub(store), mcp, dataDir,
+  store, registry, profiles, hub = createWebSocketHub(store), mcp, dataDir, agentEnvironment = process.env,
 }: {
   store: Store;
   registry: AgentRegistry;
@@ -109,6 +109,7 @@ export function createSessionManager({
   hub?: ReturnType<typeof createWebSocketHub>;
   mcp?: McpService;
   dataDir?: string;
+  agentEnvironment?: NodeJS.ProcessEnv;
 }): SessionManager {
   const listeners: ((event: EventEnvelope) => void)[] = [];
   const live = new Map<string, LiveSession>();
@@ -220,21 +221,22 @@ export function createSessionManager({
       if (agent.modelEnv) agentEnv[agent.modelEnv] = profile.model;
       if (agent.modelArg) args.push(agent.modelArg, profile.model);
     }
+    const effectiveEnv = { ...agentEnvironment, ...agentEnv };
     // Agents may echo credentials inherited from the server or set in agents.json.
-    for (const [key, value] of Object.entries({ ...process.env, ...agentEnv })) {
+    for (const [key, value] of Object.entries(effectiveEnv)) {
       if (value && credentialKey.test(key)) secretValues.push(value);
     }
     return {
       agentId: agent.id, profileName: profile.name,
-      command: agent.resolvedCommand, args, env: agentEnv, secretValues, ignoredModel,
+      command: agent.resolvedCommand, args, env: agentEnv, effectiveEnv, secretValues, ignoredModel,
       defaultMode: profile.defaultMode,
     };
   }
 
-  function fingerprint({ agentId, command, args, env }: ReturnType<typeof launch>, key: string): string {
+  function fingerprint({ agentId, command, args, env, effectiveEnv }: ReturnType<typeof launch>, key: string): string {
     // Include the effective command and endpoint/auth configuration. Unknown
     // adapter configuration is treated conservatively as a provider change.
-    const effective = Object.entries({ ...process.env, ...env })
+    const effective = Object.entries(effectiveEnv)
       .filter(([name]) => Object.hasOwn(env, name) || credentialKey.test(name) ||
         /(?:ENDPOINT|BASE_URL|API_URL|PROVIDER|_HOST)/i.test(name))
       .sort(([a], [b]) => a.localeCompare(b));
@@ -256,9 +258,8 @@ export function createSessionManager({
       if (published && get(id).status !== "starting") throw new ApiError(409, "Session was closed");
       if (role === "coordinator" && !boundary) throw new ApiError(409, "Coordinator filesystem confinement is unavailable");
       const connection = spawnAcp({
-        ...config, cwd: session.cwd, secretValues,
-        ...(boundary && { command: boundary.command, args: [...boundary.args, config.command, ...config.args],
-          env: { ...config.env, ...boundary.env } }),
+        ...config, cwd: session.cwd, secretValues, env: { ...config.effectiveEnv, ...boundary?.env },
+        ...(boundary && { command: boundary.command, args: [...boundary.args, config.command, ...config.args] }),
       });
       const owned: LiveSession = { connection, mcpAccess, approvals: new Map(), dispose: boundary?.dispose };
       runtime = owned;

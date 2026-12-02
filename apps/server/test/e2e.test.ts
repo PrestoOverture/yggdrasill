@@ -10,6 +10,7 @@ import {
 import { gitLine } from "../src/board/git.js";
 import { startServer } from "../src/index.js";
 import { openStore } from "../src/store/index.js";
+import { testAgentEnvironment } from "./fixtures/server-env.js";
 
 const fixture = fileURLToPath(new URL("./fixtures/fake-acp-agent.ts", import.meta.url));
 const testFile = "probe.test.ts";
@@ -60,7 +61,7 @@ test("${testName}", () => expect(2 + 2).toBe(4));\n`);
       "commit", "--quiet", "--no-gpg-sign", "-m", "Set up board probe");
     const head = await gitLine(repo, "rev-parse", "HEAD");
 
-    const started = startServer({ store, dataDir, port: 0 });
+    const started = startServer({ store, agentEnvironment: testAgentEnvironment, dataDir, port: 0 });
     server = started.server;
     const origin = server.url.origin;
     const token = started.token;
