@@ -367,3 +367,15 @@ Round 1: all three keep automatic checks confined. Codex proposed a disposable m
 ## 2026-12-02 — Roundtable: worker commands, network and approvals
 
 Started from Real Test finding 5 and Codex's read-only research (`docs/approvals/research-codex.md`). Round 1: Claude — set modes per role + allow-always, network a known gap; Codex — per-command server approval with a confined runner, offline by default; Gemini — OS-enforced egress through a loopback allow-list proxy, no clicks for local commands. Round 2: Claude and Codex moved to Gemini's OS boundary; Gemini found that workers still have `(allow default)` writes outside protected paths, so click-free commands need default-deny writes first. **Consensus**: pin adapters and set/verify modes per role now; then a manual real-adapter spike; then default-deny writes, read denies, egress proxy. **Three questions for the person** (in `architecture.md` → "Agent modes, commands and network"): click-free local commands (revises decision #2), blocked-host behaviour (Codex: visible failure first; Gemini/Claude: fast 403 + card), adapters that fail the spike.
+
+## 2026-12-02 — Step 1 of the check-boundary decision (12.1–12.3)
+
+| Task | Worker | Result |
+|---|---|---|
+| 12.1 Protocol: `partial`, counts, `failureKind`, `diffFlags`, `confirmPartialChecks` / `partial_checks_confirmation_required` (`313174f`) | Codex (T3 worktree) | Claude re-ran all checks (333 tests); additive, old records parse. Merged |
+| 12.2 Server: fresh JUnit counts, `partial`, runner vs tests failures (runner pauses without the repair turn), Land confirmation bound to the SHA, diff flags, `YGG_CONFINED=1` + sandbox tests skip (`21993d3`) | Codex (T3 worktree) | Claude re-ran all checks (337). Codex's six mutations each failed a test. Note: a timeout without a report counts as `runner` (no repair turn) even when a worker's code hangs. Merged (architecture conflict with the approvals section resolved by Claude) |
+| 12.3 Web: partial pill + counts, diff-flag chips, failure-kind pills, partial Land confirmation incl. 409 path, `?demo=m8` cases (`ef9c6fe`) | Gemini (T3 worktree) | Claude re-ran all checks (341); only `apps/web`. Merged. Main: 345 tests, typecheck, build green |
+
+Environment note: this shell now carries `CLAUDE_CODE_MESSAGING_TOKEN`; the server treats `*_TOKEN` variables as secrets and holds back stream chunks that could start one, so four fake-ACP streaming tests fail when it is set. Checks were run with it unset (`env -u`). Tests should not depend on ambient credentials (follow-up).
+
+**Real Test (step 1)** on the clone updated to current main, full check command (`bun install … && bun test` with JUnit): Task #5 → `task_ready` with **Partial checks · 320 passed · 0 failed · 25 skipped**; Land opened "Confirm Land with partial checks — 25 tests were skipped for candidate c463700"; after confirming, `main` fast-forwarded to `c463700`, checkout clean. Restarting the server with a different environment correctly required re-confirming the coordinator provider.
