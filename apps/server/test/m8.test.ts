@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url";
 import {
   apiErrorSchema, boardViewSchema, checksUnavailableConfirmationRequiredSchema, conversationMessageEntrySchema, m8InvalidRequestBodySchema,
   m8ServerMessageSchema, projectConversationResponseSchema, projectSchema, projectSettingsResponseSchema,
-  providerChangeConfirmationRequiredSchema, reassignWorkItemResponseSchema, resolveApprovalCardResponseSchema,
+  partialChecksConfirmationRequiredSchema, providerChangeConfirmationRequiredSchema, reassignWorkItemResponseSchema, resolveApprovalCardResponseSchema,
   selectCoordinatorResponseSchema, sessionInfoSchema, workItemCandidateChangedSchema, workItemDetailResponseSchema, workItemListResponseSchema,
   workItemMessageSchema, workItemSchema, type ConversationCard, type ConversationCardEntry, type M8ServerMessage, type WorkItem,
 } from "@ygg/protocol";
@@ -17,13 +17,19 @@ import { getRunningBoardRun } from "../src/board/run.js";
 import { updateBoard } from "../src/board/write.js";
 import { startServer } from "../src/index.js";
 import { confine } from "../src/m8/confinement.js";
+import { candidateDiffFlags } from "../src/m8/diff-flags.js";
 import { buildCandidate, checkCandidate } from "../src/m8/integration.js";
 import { createTaskWorktree } from "../src/orchestration/worktrees.js";
 import { openStore } from "../src/store/index.js";
 
 const fixture = fileURLToPath(new URL("./fixtures/fake-acp-agent.ts", import.meta.url));
 const testTimeout = 20_000;
-const sandboxTest = process.platform === "darwin" ? test : test.skip;
+const sandboxSkipReason = process.env.YGG_CONFINED === "1" ? "sandbox-exec cannot be nested under YGG_CONFINED=1" :
+  process.platform !== "darwin" ? "requires macOS sandbox-exec" : undefined;
+function sandboxTest(name: string, run: () => Promise<void>, timeout: number) {
+  if (sandboxSkipReason) test.skip(`${name} (${sandboxSkipReason})`, run, timeout);
+  else test(name, run, timeout);
+}
 const checkoutBoard = ".yggdrasill/board.json";
 
 async function until<T>(name: string, read: () => T | undefined | Promise<T | undefined>, timeoutMs = 5000): Promise<T> {
@@ -147,10 +153,10 @@ async function harness() {
   };
   const land = (task: { id: string; candidateSha: string }, confirmChecksUnavailable?: true) =>
     api("POST", `${base}/tasks/${task.id}/land`, 202, { candidateSha: task.candidateSha, confirmChecksUnavailable });
-  async function configureChecks(command: string, cwd?: string, timeoutSec?: number) {
+  async function configureChecks(command: string, cwd?: string, timeoutSec?: number, junitPath?: string) {
     const path = join(root, checkoutBoard);
     const board = JSON.parse(await readFile(path, "utf8"));
-    await writeFile(path, JSON.stringify({ ...board, testCommand: command, testCwd: cwd, testTimeoutSec: timeoutSec }));
+    await writeFile(path, JSON.stringify({ ...board, testCommand: command, testCwd: cwd, testTimeoutSec: timeoutSec, junitPath }));
     return commitFiles(root, "Configure the target Board checks");
   }
 
@@ -287,6 +293,7 @@ for (const role of ["coordinator", "task-worker"] as const) {
       expect(status, stderr).toBe(0);
       const deniedWrites = Object.fromEntries(Object.keys(writes).map(key => [key, "EPERM"]));
       expect(JSON.parse(stdout)).toEqual({
+        confined: "1",
         writes: { ...deniedWrites, own: role === "task-worker" ? "ok" : "EPERM" },
         reads: [...deniedReads.map(() => "EPERM"), "ok"], moves: ["EPERM"], links: ["EPERM"],
       });
@@ -426,6 +433,7 @@ sandboxTest("checks the merged target with pinned cwd and timeout while the manu
         outcome: "passed", command, cwd: "checks", timeoutSec: 12, candidateSha: ready.candidateSha, exitCode: 0,
       },
     });
+    expect(ready.checks).not.toHaveProperty("counts");
     expect(ready.diffStat).toMatch(/1 file changed, 1 insertion/);
     expect(await gitLine(h.root, "show", "-s", "--format=%P", ready.candidateSha)).toBe(`${target} ${ready.tipSha}`);
     expect(await gitLine(h.root, "show", `${ready.candidateSha}:checks/marker`)).toBe("on-target");
@@ -451,25 +459,89 @@ sandboxTest("checks the merged target with pinned cwd and timeout while the manu
   }
 }, testTimeout);
 
-sandboxTest("a failed check returns the output tail and candidate evidence to the worker without a ready card", async () => {
+sandboxTest("fresh JUnit counts include unmatched cases, while an unchanged configured report is ignored", async () => {
   const h = await harness();
   try {
-    await h.configureChecks("printf 'check stdout\\n'; printf 'check stderr\\n' >&2; exit 17");
+    const report = join(h.root, "report.xml");
+    const skipped = '<testsuite><testcase><skipped/></testcase></testsuite>';
+    await writeFile(report, skipped);
+    await h.configureChecks("test -f report.xml", ".", 10, "report.xml");
+    await h.select();
+    await h.create({ title: "Stale report", brief: "quick" });
+    const stale = await h.ready(1);
+    expect(stale.checks.outcome).toBe("passed");
+    expect(stale.checks).not.toHaveProperty("counts");
+
+    const passed = '<testsuites tests="500"><testsuite><testcase/><testsuite><testcase file="/unmatched.js"/></testsuite></testsuite></testsuites>';
+    await h.configureChecks(`printf '%s' '${passed}' > "$YGG_JUNIT_PATH"`, ".", 10, "report.xml");
+    await h.create({ title: "Fresh report", brief: "quick" });
+    const result = await h.ready(2);
+    expect(result.checks).toMatchObject({ outcome: "passed", counts: { passed: 2, failed: 0, skipped: 0 } });
+    expect(await readFile(report, "utf8")).toBe(skipped);
+  } finally { await h.close(); }
+}, testTimeout);
+
+sandboxTest("sandbox-dependent tests report their skip reason inside the integration check", async () => {
+  const h = await harness();
+  try {
+    const quote = (arg: string) => "'" + arg.replaceAll("'", "'\\''") + "'";
+    const bun = quote(process.execPath);
+    const file = quote(fileURLToPath(import.meta.url));
+    await h.configureChecks(`test "$YGG_CONFINED" = 1 && ${bun} test ${file} --reporter=junit --reporter-outfile="$YGG_JUNIT_PATH" && grep -q 'sandbox-exec cannot be nested under YGG_CONFINED=1' "$YGG_JUNIT_PATH"`);
+    await h.select();
+    await h.create({ title: "Check the nested sandbox test", brief: "quick" });
+    const result = await h.item(1, item => item.state === "ready" || item.state === "interrupted");
+    expect(result.checks).toMatchObject({ outcome: "partial", counts: { failed: 0 } });
+    if (result.checks?.outcome !== "partial") throw new Error("Expected a partial check");
+    expect(result.checks.counts.passed).toBeGreaterThan(0);
+    expect(result.checks.counts.skipped).toBeGreaterThan(0);
+  } finally { await h.close(); }
+}, testTimeout);
+
+sandboxTest("a test failure sends one repair turn with the output tail and candidate evidence", async () => {
+  const h = await harness();
+  try {
+    const report = '<testsuite><testcase><failure/></testcase><testcase><error/></testcase><testcase><skipped/></testcase><testcase/></testsuite>';
+    await h.configureChecks(`printf 'check stdout\n'; printf 'check stderr\n' >&2; printf '%s' '${report}' > "$YGG_JUNIT_PATH"; exit 17`);
     await h.select();
     await h.create({ title: "Broken worker", brief: "quick" });
     const failed = await h.card("task_failed");
     expect(failed.card).toMatchObject({ detail: expect.stringContaining("check stderr") });
     const paused = await h.item(1, item => item.state === "interrupted" && item.checks?.outcome === "failed");
-    expect(paused.checks).toMatchObject({ candidateSha: paused.candidateSha, outcome: "failed", exitCode: 17 });
+    expect(paused.checks).toMatchObject({
+      candidateSha: paused.candidateSha, outcome: "failed", exitCode: 17, failureKind: "tests",
+      counts: { passed: 1, failed: 2, skipped: 1 },
+    });
     const detail = await h.detail(paused);
     expect(detail.cards.some(entry => entry.card.kind === "task_ready")).toBeFalse();
-    expect(detail.messages[0]).toMatchObject({ delivery: "delivered", text: expect.stringContaining("check stdout") });
+    expect(detail.messages).toMatchObject([
+      { delivery: "delivered", text: expect.stringContaining("check stdout") }, { delivery: "queued" },
+    ]);
     expect(h.store.replayEvents(0, paused.sessionId!).some(({ event }) => event.kind === "user_message" &&
       event.text.includes("check stderr") && event.text.includes("Check exited with code 17"))).toBeTrue();
   } finally { await h.close(); }
 }, testTimeout);
 
-sandboxTest("a timed-out integration check records its output and sends the worker a repair prompt", async () => {
+sandboxTest("a nonzero check with no failed test cases pauses without using the repair turn", async () => {
+  const h = await harness();
+  try {
+    await h.configureChecks(`printf '%s' '<testsuite><testcase/></testsuite>' > "$YGG_JUNIT_PATH"; printf 'compiler unavailable\n' >&2; exit 127`);
+    await h.select();
+    await h.create({ title: "Unavailable toolchain", brief: "quick" });
+    const paused = await h.item(1, item => item.state === "interrupted");
+    expect(paused.checks).toMatchObject({
+      candidateSha: paused.candidateSha, outcome: "failed", exitCode: 127, failureKind: "runner",
+      counts: { passed: 1, failed: 0, skipped: 0 },
+    });
+    expect(paused.detail).toContain("compiler unavailable");
+    expect((await h.card("task_failed")).card).toMatchObject({ detail: expect.stringContaining("compiler unavailable") });
+    expect((await h.detail(paused)).messages).toEqual([]);
+    expect(h.store.m8.tasks.get(h.project.id, paused.id)?.integrationRepairSent).toBeFalsy();
+    expect(h.store.replayEvents(0, paused.sessionId!).filter(({ event }) => event.kind === "user_message")).toHaveLength(1);
+  } finally { await h.close(); }
+}, testTimeout);
+
+sandboxTest("a timed-out integration check without failed cases records its output and pauses", async () => {
   const h = await harness();
   try {
     await h.configureChecks("printf 'waiting for dependency\\n'; sleep 60", ".", 10);
@@ -478,12 +550,15 @@ sandboxTest("a timed-out integration check records its output and sends the work
     const task = await h.item(1, item => Boolean(item.sessionId));
     const timeout = await until("timed-out check", () => {
       const current = h.store.m8.tasks.get(h.project.id, task.id)?.item;
-      return current?.checks?.outcome === "timed_out" ? current : undefined;
+      return current?.state === "interrupted" && current.checks?.outcome === "timed_out" ? current : undefined;
     }, 15_000);
-    expect(timeout.checks).toMatchObject({ outcome: "timed_out", exitCode: null, timeoutSec: 10, candidateSha: timeout.candidateSha });
-    await until("timeout delivered to the worker", () => h.store.replayEvents(0, task.sessionId).find(({ event }) =>
-      event.kind === "user_message" && event.text.includes("Check timed out after 10s") && event.text.includes("waiting for dependency")));
-    expect((await h.detail(task)).cards.some(entry => entry.card.kind === "task_ready")).toBeFalse();
+    expect(timeout.checks).toMatchObject({
+      outcome: "timed_out", exitCode: null, timeoutSec: 10, candidateSha: timeout.candidateSha, failureKind: "runner",
+      detail: expect.stringContaining("waiting for dependency"),
+    });
+    const detail = await h.detail(task);
+    expect(detail.cards.some(entry => entry.card.kind === "task_ready")).toBeFalse();
+    expect(detail.messages).toEqual([]);
   } finally { await h.close(); }
 }, testTimeout);
 
@@ -556,29 +631,73 @@ sandboxTest("refuses to overwrite an ignored local file that the candidate adds"
   } finally { await h.close(); }
 }, testTimeout);
 
-sandboxTest("Land rebuilds and checks again after the target moves and requires another click with the new SHA", async () => {
+sandboxTest("Land requires partial-check confirmation for each rebuilt candidate SHA", async () => {
   const h = await harness();
   try {
-    await h.configureChecks("test -f worker.txt");
+    const report = '<testsuites><testsuite><testcase/><testsuite><testcase><skipped/></testcase><testcase><skipped/></testcase></testsuite></testsuite></testsuites>';
+    const writeReport = `printf '%s' '${report}' > "$YGG_JUNIT_PATH"`;
+    await h.configureChecks(`test -f worker.txt && ${writeReport}`);
     await h.select();
     await h.create({ title: "Needs fresh Land", brief: "file:worker.txt" });
     const original = await h.ready(1);
+    expect(original.checks).toMatchObject({ outcome: "partial", counts: { passed: 1, failed: 0, skipped: 2 } });
+    const landPath = `${h.taskPath(original)}/land`;
+    async function expectConfirmation(candidateSha: string) {
+      expect(partialChecksConfirmationRequiredSchema.parse(await h.api("POST", landPath, 409, { candidateSha })))
+        .toMatchObject({ code: "partial_checks_confirmation_required", candidateSha, skippedCount: 2 });
+    }
+    await expectConfirmation(original.candidateSha);
     await writeFile(join(h.root, "newtarget.txt"), "new target\n");
-    const command = "test -f worker.txt && test -f newtarget.txt";
+    const command = `test -f worker.txt && test -f newtarget.txt && ${writeReport}`;
     const target = await h.configureChecks(command);
-    await h.land(original);
+    await h.api("POST", landPath, 202, { candidateSha: original.candidateSha, confirmPartialChecks: true });
     const fresh = await h.ready(1, task => task.candidateSha !== original.candidateSha);
-    await h.card("task_ready", card => card.kind === "task_ready" && card.candidate.candidateSha === fresh.candidateSha);
-    expect(fresh).toMatchObject({ targetSha: target, tipSha: original.tipSha, checks: { outcome: "passed", command } });
+    const readyCard = await h.card("task_ready", card => card.kind === "task_ready" && card.candidate.candidateSha === fresh.candidateSha);
+    expect(readyCard.card).toMatchObject({ candidate: { checks: fresh.checks, diffFlags: fresh.diffFlags } });
+    expect(fresh).toMatchObject({
+      targetSha: target, tipSha: original.tipSha, checks: { outcome: "partial", command },
+      diffFlags: { testsChanged: false, testEntryPointsChanged: false, dependencyFilesChanged: false },
+    });
     expect(await gitLine(h.root, "rev-parse", "HEAD")).toBe(target);
-    const wrong = workItemCandidateChangedSchema.parse(await h.api("POST", `${h.taskPath(original)}/land`, 409, {
-      candidateSha: original.candidateSha,
+    const wrong = workItemCandidateChangedSchema.parse(await h.api("POST", landPath, 409, {
+      candidateSha: original.candidateSha, confirmPartialChecks: true,
     }));
     expect(wrong.candidateSha).toBe(fresh.candidateSha);
-    await h.land(fresh);
+    await expectConfirmation(fresh.candidateSha);
+    expect(await gitLine(h.root, "rev-parse", "HEAD")).toBe(target);
+    await h.api("POST", landPath, 202, { candidateSha: fresh.candidateSha, confirmPartialChecks: true });
     await h.card("task_landed");
     expect(await gitLine(h.root, "rev-parse", "HEAD")).toBe(fresh.candidateSha);
   } finally { await h.close(); }
+}, testTimeout);
+
+test("candidate diff flags distinguish test paths, entry points and dependency files", async () => {
+  const dir = await realpath(await mkdtemp(join(tmpdir(), "ygg-diff-flags-")));
+  try {
+    let before = await repository(dir);
+    const none = { testsChanged: false, testEntryPointsChanged: false, dependencyFilesChanged: false };
+    await mkdir(join(dir, "packages", "app[1]"), { recursive: true });
+    const manifest = "packages/app[1]/package.json";
+    for (const { file, contents, flags } of [
+      { file: "suite.test.ts", contents: "// test\n", flags: { testsChanged: true } },
+      { file: "vitest.config.ts", contents: "// config\n", flags: { testEntryPointsChanged: true } },
+      { file: manifest, contents: '{"name":"app"}', flags: { dependencyFilesChanged: true } },
+      { file: manifest, contents: '{"name":"app","scripts":{"test":"bun test","lint":"eslint ."}}',
+        flags: { testEntryPointsChanged: true, dependencyFilesChanged: true } },
+      { file: manifest, contents: '{"name":"renamed-app","scripts":{"lint":"eslint .","test":"bun test"}}',
+        flags: { dependencyFilesChanged: true } },
+      { file: "bun.lock", contents: "{}", flags: { dependencyFilesChanged: true } },
+      { file: "README.md", contents: "# Docs\n", flags: {} },
+    ]) {
+      await writeFile(join(dir, file), contents);
+      const after = await commitFiles(dir, `Change ${file}`);
+      expect(await candidateDiffFlags(dir, before, after)).toEqual({ ...none, ...flags });
+      before = after;
+    }
+    await rename(join(dir, "suite.test.ts"), join(dir, "helper.ts"));
+    const after = await commitFiles(dir, "Rename test file");
+    expect(await candidateDiffFlags(dir, before, after)).toEqual({ ...none, testsChanged: true });
+  } finally { await rm(dir, { recursive: true, force: true }); }
 }, testTimeout);
 
 sandboxTest("landing marks other ready Tasks base behind and retest preserves their worker branch", async () => {
@@ -622,6 +741,9 @@ sandboxTest("the integration check comes from the target even when the committed
     const board = JSON.parse(await readFile(join(worker.path, checkoutBoard), "utf8"));
     await writeFile(join(worker.path, checkoutBoard), JSON.stringify({ ...board, testCommand: "exit 91", testCwd: "absent", testTimeoutSec: 42 }));
     await writeFile(join(worker.path, "worker.txt"), "worker input\n");
+    await writeFile(join(worker.path, "worker.test.ts"), "// candidate test\n");
+    await writeFile(join(worker.path, "package.json"), '{"scripts":{"test":"exit 91"}}');
+    await writeFile(join(worker.path, "bun.lock"), "{}");
     const tipSha = await commitFiles(worker.path, "Worker attempts to replace the check configuration");
     const task = workItemSchema.parse({
       id: worker.id, projectId: h.project.id, profileId: "default:worker", title: "Pin", brief: "Pin", number: 1,
@@ -630,6 +752,7 @@ sandboxTest("the integration check comes from the target even when the committed
     });
     const candidate = await buildCandidate(h.project, task, "pin-check");
     expect(JSON.parse(await gitLine(h.root, "show", `${candidate.evidence.candidateSha}:${checkoutBoard}`)).testCommand).toBe("exit 91");
+    expect(candidate.evidence.diffFlags).toEqual({ testsChanged: true, testEntryPointsChanged: true, dependencyFilesChanged: true });
     const checks = await checkCandidate(h.project, candidate, h.dataDir, "pin-check", new AbortController().signal,
       () => new Date().toISOString(), text => text);
     expect(checks).toMatchObject({ outcome: "passed", command, cwd: ".", timeoutSec: 13, candidateSha: candidate.evidence.candidateSha });

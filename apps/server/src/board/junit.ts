@@ -1,6 +1,6 @@
 import { statSync } from "node:fs";
 import { resolve } from "node:path";
-import type { TestIdentity, TestResult } from "@ygg/protocol";
+import type { TestIdentity, TestResult, WorkItemCheckCounts } from "@ygg/protocol";
 import { SaxesParser } from "saxes";
 import { testDeclaration } from "./body-hash.js";
 import { reportFile, within } from "./files.js";
@@ -9,6 +9,43 @@ export type ParseJUnitOptions = {
   testCwd?: string;
   sampleFiles?: readonly string[];
 };
+
+function junitParser() {
+  const parser = new SaxesParser();
+  let hasRoot = false;
+  parser.on("doctype", () => { throw new Error("JUnit reports must not contain a doctype"); });
+  parser.on("opentagstart", ({ name }) => {
+    if (hasRoot) return;
+    if (name !== "testsuite" && name !== "testsuites") throw new Error("Expected a JUnit report");
+    hasRoot = true;
+  });
+  return parser;
+}
+
+export function countJUnitCases(xml: string): WorkItemCheckCounts {
+  const counts = { passed: 0, failed: 0, skipped: 0 };
+  const tags: string[] = [];
+  let status: keyof WorkItemCheckCounts | undefined;
+  const parser = junitParser();
+  parser.on("opentag", ({ name }) => {
+    const parent = tags.at(-1);
+    if (name === "testcase" && parent === "testsuite") status = "passed";
+    if (parent === "testcase" && status) {
+      if (name === "failure" || name === "error") status = "failed";
+      else if (name === "skipped" && status !== "failed") status = "skipped";
+    }
+    tags.push(name);
+  });
+  parser.on("closetag", ({ name }) => {
+    tags.pop();
+    if (name === "testcase" && tags.at(-1) === "testsuite" && status) {
+      counts[status]++;
+      status = undefined;
+    }
+  });
+  parser.write(xml).close();
+  return counts;
+}
 
 export function parseJUnit(xml: string, root: string, options: ParseJUnitOptions = {}): TestResult[] {
   const cwd = options.testCwd ? resolve(root, options.testCwd) : root;
@@ -50,17 +87,11 @@ export function parseJUnit(xml: string, root: string, options: ParseJUnitOptions
 
   const results: TestResult[] = [];
   const suites: { name?: string; file?: string }[] = [];
-  const parser = new SaxesParser();
-  let hasRoot = false;
+  const parser = junitParser();
   let current: TestResult | undefined;
   let failure: { message?: string; text: string } | undefined;
 
-  parser.on("doctype", () => { throw new Error("JUnit reports must not contain a doctype"); });
   parser.on("opentag", ({ name, attributes }) => {
-    if (!hasRoot) {
-      if (name !== "testsuite" && name !== "testsuites") throw new Error("Expected a JUnit report");
-      hasRoot = true;
-    }
     if (name === "testsuite") {
       suites.push({ name: attributes.name, file: attributes.file || suites.at(-1)?.file });
     } else if (name === "testcase") {
