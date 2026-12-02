@@ -23,6 +23,8 @@ export type CardActionState =
       isSettled: boolean;
       canLand: boolean;
       needsChecksUnavailableConfirm: boolean;
+      needsPartialChecksConfirm: boolean;
+      partialSkippedCount: number | null;
       canRebaseRetest: boolean;
       candidateSha: string;
       disabledReason: string | null;
@@ -126,6 +128,7 @@ export function deriveCardActions(
       }
       const baseBehind =
         candidateMatches && workItem?.state === "ready" ? (workItem.baseBehindBy ?? 0) : 0;
+      const isPartialChecks = candidateMatches && card.candidate.checks.outcome === "partial";
 
       return {
         kind: "task_ready",
@@ -133,6 +136,11 @@ export function deriveCardActions(
         canLand: candidateMatches,
         needsChecksUnavailableConfirm:
           candidateMatches && card.candidate.checks.outcome === "unavailable",
+        needsPartialChecksConfirm: isPartialChecks,
+        partialSkippedCount:
+          isPartialChecks && card.candidate.checks.outcome === "partial"
+            ? card.candidate.checks.counts.skipped
+            : null,
         canRebaseRetest: candidateMatches && baseBehind > 0,
         candidateSha: card.candidate.candidateSha,
         disabledReason,

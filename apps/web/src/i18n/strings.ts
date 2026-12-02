@@ -120,6 +120,7 @@ export const STRINGS = {
       failed: "Failed",
     },
     checksPassed: "Checks passed",
+    checksPartial: "Partial checks",
     checksUnavailable: "Checks unavailable",
     landButton: "Land",
     diffButton: "Diff",
@@ -182,9 +183,20 @@ export const STRINGS = {
     checksUnavailableTitle: "Checks unavailable",
     checksUnavailableBody:
       "No check command is configured on the Board for this candidate. You can still land after confirming explicitly.",
+    checksPartialTitle: "Partial checks",
+    checksPartialBody: (skippedCount: number) =>
+      `${skippedCount} test${skippedCount === 1 ? " was" : "s were"} skipped during integration checks. Review the omissions before landing.`,
+    checksCountsLabel: "Results",
+    checksFailureKindLabel: "Failure kind",
+    checksCommandLabel: "Command",
+    checksCwdLabel: "Working dir",
+    checksExitCodeLabel: "Exit code",
+    checksTimeoutLabel: "Timeout",
+    checksFinishedLabel: "Finished",
     landTitle: "Integration candidate",
     landCandidateSha: "Candidate SHA",
     landTargetBranch: "Target branch",
+    landChecksLabel: "Checks",
     landBaseBehindWarning: (count: number) =>
       `Target branch is ahead by ${count} commit${count === 1 ? "" : "s"}. Rebase & retest is recommended before landing.`,
     landNotReadyNote: (state: string) =>
@@ -193,9 +205,44 @@ export const STRINGS = {
     landChecksUnavailableConfirmBody:
       "Checks were not run for this candidate. Confirm landing without automated checks.",
     landConfirmProceed: "Confirm Land without checks",
+    landPartialChecksConfirmTitle: "Confirm Land with partial checks",
+    landPartialChecksConfirmBody: (skippedCount: number, shortSha: string) =>
+      `${skippedCount} test${skippedCount === 1 ? " was" : "s were"} skipped for candidate ${shortSha}. Confirm landing with partial check coverage.`,
+    landPartialConfirmProceed: "Confirm Land with partial checks",
+    landConfirmCandidateLabel: "Candidate",
     landConfirmCancel: "Cancel",
     candidateChangedNotice:
       "The candidate SHA changed on the server. The Task panel has refreshed with the latest state.",
+  },
+  checks: {
+    outcomes: {
+      passed: "Checks passed",
+      partial: "Partial checks",
+      unavailable: "Checks unavailable",
+      failed: "Checks failed",
+      timed_out: "Checks timed out",
+      error: "Check error",
+    },
+    countsSummary: (counts: { passed: number; failed: number; skipped: number }) =>
+      `${counts.passed} passed · ${counts.failed} failed · ${counts.skipped} skipped`,
+    partialSublabel: (skippedCount: number) =>
+      `Partial checks (${skippedCount} skipped)`,
+    diffFlagsAriaLabel: "Candidate diff flags",
+    diffFlags: {
+      testsChanged: "Tests changed",
+      testEntryPointsChanged: "Test entry points changed",
+      dependencyFilesChanged: "Dependency files changed",
+    },
+    failureKindBadges: {
+      setup: "Setup failed",
+      runner: "Runner failed",
+      tests: "Tests failed",
+    },
+    failureKindNames: {
+      setup: "Setup",
+      runner: "Runner",
+      tests: "Tests",
+    },
   },
   settings: {
     title: "Project settings",

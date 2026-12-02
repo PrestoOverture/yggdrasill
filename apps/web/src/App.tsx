@@ -606,14 +606,25 @@ export function App({
       }
     },
 
-    async onLandTask(taskId, candidateSha, confirmChecksUnavailable) {
-      if (!m8 || !selectedProjectId) return false;
+    async onLandTask(taskId, candidateSha, confirm) {
+      if (!m8 || !selectedProjectId) {
+        throw new Error("M8 API unavailable");
+      }
       const res = await m8.landWorkItem(selectedProjectId, taskId, {
         candidateSha,
-        ...(confirmChecksUnavailable ? { confirmChecksUnavailable: true } : {}),
+        ...(confirm?.confirmChecksUnavailable ? { confirmChecksUnavailable: true } : {}),
+        ...(confirm?.confirmPartialChecks ? { confirmPartialChecks: true } : {}),
       });
       if (res.status === "confirmation_required") {
-        return false;
+        if (res.confirmation.candidateSha !== candidateSha) {
+          void m8.listWorkItems(selectedProjectId).then(list =>
+            updateProjectM8State(selectedProjectId, state => applyWorkItemsSnapshot(state, list)),
+          );
+          if (rightPanel?.kind === "task" && rightPanel.taskId === taskId) {
+            void loadTaskDetail(selectedProjectId, taskId, false);
+          }
+        }
+        return { status: "confirmation_required", confirmation: res.confirmation };
       }
       if (res.status === "candidate_changed") {
         const list = await m8.listWorkItems(selectedProjectId);
@@ -627,7 +638,7 @@ export function App({
       if (rightPanel?.kind === "task" && rightPanel.taskId === taskId) {
         void loadTaskDetail(selectedProjectId, taskId, false);
       }
-      return true;
+      return { status: "accepted" };
     },
 
     async onRebaseRetestTask(taskId, candidateSha) {

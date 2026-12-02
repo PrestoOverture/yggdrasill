@@ -6,6 +6,7 @@ import {
   landWorkItemRequestSchema,
   m8InvalidRequestBodySchema,
   messageWorkItemRequestSchema,
+  partialChecksConfirmationRequiredSchema,
   projectConversationResponseSchema,
   projectSettingsResponseSchema,
   providerChangeConfirmationRequiredSchema,
@@ -28,6 +29,7 @@ import {
   type ConversationMessageEntry,
   type LandWorkItemRequest,
   type MessageWorkItemRequest,
+  type PartialChecksConfirmationRequired,
   type ProjectConversationResponse,
   type ProjectSettingsResponse,
   type ProviderChangeConfirmationRequired,
@@ -56,9 +58,13 @@ export type RebaseWorkItemResult =
   | { status: "accepted"; workItem: WorkItem }
   | { status: "candidate_changed"; error: WorkItemCandidateChanged };
 
+export type LandConfirmationRequired =
+  | ChecksUnavailableConfirmationRequired
+  | PartialChecksConfirmationRequired;
+
 export type LandWorkItemResult =
   | { status: "accepted"; workItem: WorkItem }
-  | { status: "confirmation_required"; confirmation: ChecksUnavailableConfirmationRequired }
+  | { status: "confirmation_required"; confirmation: LandConfirmationRequired }
   | { status: "candidate_changed"; error: WorkItemCandidateChanged };
 
 export interface M8Client {
@@ -330,6 +336,10 @@ export function createHttpM8Client(token: string): M8Client {
         const confirmation = checksUnavailableConfirmationRequiredSchema.safeParse(raw);
         if (confirmation.success) {
           return { status: "confirmation_required", confirmation: confirmation.data };
+        }
+        const partialConfirmation = partialChecksConfirmationRequiredSchema.safeParse(raw);
+        if (partialConfirmation.success) {
+          return { status: "confirmation_required", confirmation: partialConfirmation.data };
         }
         const changed = workItemCandidateChangedSchema.safeParse(raw);
         if (changed.success) {

@@ -80,6 +80,7 @@ const SHA_F = "f".repeat(40);
 const SHA_1 = "1".repeat(40);
 const SHA_2 = "2".repeat(40);
 const SHA_3 = "3".repeat(40);
+const SHA_4 = "4".repeat(40);
 
 function makeSeedBoardView(): BoardView {
   return {
@@ -589,6 +590,12 @@ export function createM8StubRuntime(): M8StubRuntime {
         exitCode: 1,
         finishedAt: "2026-12-03T09:00:00.000Z",
         detail: "Lookup ordering test failed.",
+        failureKind: "tests",
+        counts: {
+          passed: 31,
+          failed: 1,
+          skipped: 0,
+        },
       },
       detail: "Integration checks failed.",
     },
@@ -679,6 +686,50 @@ export function createM8StubRuntime(): M8StubRuntime {
       checks: {
         outcome: "unavailable",
         candidateSha: SHA_2,
+      },
+    },
+    {
+      id: "task-14",
+      projectId: "records",
+      number: 14,
+      title: "Add keyboard navigation",
+      brief: "Implement and verify: Add keyboard navigation",
+      profileId: "default:codex",
+      branch: "ygg/task-14",
+      targetBranch: "main",
+      featureIds: ["lookup"],
+      dependsOn: [],
+      overlappingWorkItemIds: [],
+      createdAt: "2026-12-03T09:02:00.000Z",
+      updatedAt: "2026-12-03T09:05:00.000Z",
+      state: "ready",
+      sessionId: "worker-14",
+      worktreeId: "tree-14",
+      baseSha: SHA_A,
+      lastActivityAt: "2026-12-03T09:05:00.000Z",
+      tipSha: SHA_B,
+      targetSha: SHA_C,
+      candidateSha: SHA_4,
+      diffStat:
+        " src/records.ts | 5 +++++\n test/records.test.ts | 5 +++++\n 2 files changed, 10 insertions(+)",
+      diffFlags: {
+        testsChanged: true,
+        testEntryPointsChanged: false,
+        dependencyFilesChanged: false,
+      },
+      checks: {
+        outcome: "partial",
+        candidateSha: SHA_4,
+        command: "bun test",
+        cwd: ".",
+        timeoutSec: 900,
+        exitCode: 0,
+        finishedAt: "2026-12-03T09:05:00.000Z",
+        counts: {
+          passed: 33,
+          failed: 0,
+          skipped: 2,
+        },
       },
     },
   ].map(item => workItemSchema.parse(item));
@@ -942,6 +993,45 @@ export function createM8StubRuntime(): M8StubRuntime {
         commitsBehind: 2,
       },
     },
+    {
+      id: "ready-partial",
+      projectId: "records",
+      seq: 17,
+      createdAt: "2026-12-03T09:05:00.000Z",
+      kind: "card",
+      card: {
+        kind: "task_ready",
+        workItemId: "task-14",
+        taskNumber: 14,
+        candidate: {
+          baseSha: SHA_A,
+          tipSha: SHA_B,
+          targetSha: SHA_C,
+          candidateSha: SHA_4,
+          diffStat:
+            " src/records.ts | 5 +++++\n test/records.test.ts | 5 +++++\n 2 files changed, 10 insertions(+)",
+          diffFlags: {
+            testsChanged: true,
+            testEntryPointsChanged: false,
+            dependencyFilesChanged: false,
+          },
+          checks: {
+            outcome: "partial",
+            candidateSha: SHA_4,
+            command: "bun test",
+            cwd: ".",
+            timeoutSec: 900,
+            exitCode: 0,
+            finishedAt: "2026-12-03T09:05:00.000Z",
+            counts: {
+              passed: 33,
+              failed: 0,
+              skipped: 2,
+            },
+          },
+        },
+      },
+    },
   ].map(entry => conversationEntrySchema.parse(entry));
 
   const entriesByProject = new Map<string, ConversationEntry[]>([
@@ -1008,6 +1098,18 @@ export function createM8StubRuntime(): M8StubRuntime {
         "@@ -4,3 +4,8 @@",
         "+export function searchPrefix(index: Map<string, RecordItem[]>, query: string) {",
         "+  return index.get(query.toLowerCase()) ?? [];",
+        "+}",
+      ].join("\n"),
+    ],
+    [
+      "task-14",
+      [
+        "diff --git a/src/records.ts b/src/records.ts",
+        "--- a/src/records.ts",
+        "+++ b/src/records.ts",
+        "@@ -20,3 +20,8 @@",
+        "+export function nextRecordIndex(current: number, total: number): number {",
+        "+  return total <= 0 ? -1 : (current + 1) % total;",
         "+}",
       ].join("\n"),
     ],
@@ -1589,6 +1691,7 @@ export function createM8StubRuntime(): M8StubRuntime {
           targetSha: _t,
           tipSha: _tip,
           diffStat: _ds,
+          diffFlags: _df,
           checks: _chk,
           baseBehindBy: _bb,
           ...rest
@@ -1767,7 +1870,10 @@ export function createM8StubRuntime(): M8StubRuntime {
             targetSha: updated.targetSha!,
             candidateSha: updated.candidateSha!,
             diffStat: updated.diffStat!,
-            checks: updated.checks as Extract<NonNullable<typeof updated.checks>, { outcome: "passed" | "unavailable" }>,
+            checks: updated.checks as Extract<
+              NonNullable<typeof updated.checks>,
+              { outcome: "passed" | "partial" | "unavailable" }
+            >,
           },
         },
       };
@@ -1796,6 +1902,17 @@ export function createM8StubRuntime(): M8StubRuntime {
             error: "Confirm landing without automated checks",
             code: "checks_unavailable_confirmation_required",
             candidateSha: task.candidateSha,
+          },
+        };
+      }
+      if (task.checks.outcome === "partial" && !payload.confirmPartialChecks) {
+        return {
+          status: "confirmation_required",
+          confirmation: {
+            error: "Confirm landing with partial checks",
+            code: "partial_checks_confirmation_required",
+            candidateSha: task.candidateSha,
+            skippedCount: task.checks.counts.skipped,
           },
         };
       }

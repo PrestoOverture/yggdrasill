@@ -9,6 +9,18 @@ import { STRINGS } from "../i18n/strings.js";
 import { formatBoardTimestamp, formatShortSha } from "../state/board.js";
 import { evaluateComposerSubmission } from "../state/m8-cards.js";
 import {
+  executeLandAttempt,
+  executeLandConfirmation,
+  formatCheckCounts,
+  getCheckCounts,
+  getCheckFailureKind,
+  getInitialLandConfirmation,
+  getWorkItemDiffFlags,
+  resolveVisibleLandConfirmation,
+  type LandTaskFn,
+  type PendingLandConfirmation,
+} from "../state/m8-checks.js";
+import {
   filterWorkerSessionEventsForTaskThread,
   getWorkItemActions,
   getWorkItemStatusMeta,
@@ -18,6 +30,12 @@ import {
   type PlanEntry,
   type TimelineItem,
 } from "../state/viewModels.js";
+import {
+  CheckStatusPill,
+  DiffFlagChips,
+  FailureKindPill,
+  LandConfirmationBox,
+} from "./CheckEvidence.js";
 import {
   ConversationCardView,
   type CardActionCallbacks,
@@ -39,11 +57,7 @@ type TaskPanelProps = {
   onCancel: (taskId: string) => Promise<void>;
   onDiscard: (taskId: string) => Promise<void>;
   onRebaseRetest: (taskId: string, candidateSha: string) => Promise<void>;
-  onLand: (
-    taskId: string,
-    candidateSha: string,
-    confirmChecksUnavailable?: boolean,
-  ) => Promise<boolean>;
+  onLand: LandTaskFn;
   cardCallbacks: CardActionCallbacks;
 };
 
@@ -209,11 +223,24 @@ export function TaskPanel({
   const [messageDraft, setMessageDraft] = useState("");
   const [actionBusy, setActionBusy] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
-  const [confirmChecksOpen, setConfirmChecksOpen] = useState(false);
+  const [pendingLandConfirm, setPendingLandConfirm] = useState<{
+    workItemId: string;
+    confirmation: PendingLandConfirmation;
+  } | null>(null);
   const [yesNudge, setYesNudge] = useState(false);
 
   const actions = useMemo(() => getWorkItemActions(workItem), [workItem]);
   const statusMeta = useMemo(() => getWorkItemStatusMeta(workItem), [workItem]);
+  const workItemDiffFlags = useMemo(() => getWorkItemDiffFlags(workItem), [workItem]);
+  const activeLandConfirm = useMemo(
+    () =>
+      pendingLandConfirm && pendingLandConfirm.workItemId === workItem.id
+        ? resolveVisibleLandConfirmation(pendingLandConfirm.confirmation, workItem)
+        : null,
+    [pendingLandConfirm, workItem],
+  );
+  const checkCounts = getCheckCounts(workItem.checks);
+  const checkFailureKind = getCheckFailureKind(workItem.checks);
   const workItemsById = useMemo(
     () => new Map(workItems.map(item => [item.id, item])),
     [workItems],
@@ -477,42 +504,64 @@ export function TaskPanel({
               <p className="muted-note">{STRINGS.task.checksEmpty}</p>
             ) : workItem.checks.outcome === "unavailable" ? (
               <div className="m8-checks-unavailable-card">
-                <div className="m8-checks-pill" data-outcome="unavailable">
-                  {STRINGS.task.checksUnavailableTitle}
+                <div className="m8-card-meta-row">
+                  <CheckStatusPill checks={workItem.checks} showCounts={false} />
                 </div>
                 <p>{STRINGS.task.checksUnavailableBody}</p>
+                <DiffFlagChips diffFlags={workItemDiffFlags} />
                 <div className="m8-kv-row">
                   <span>{STRINGS.task.landCandidateSha}</span>
                   <code className="board-sha">{workItem.checks.candidateSha}</code>
                 </div>
               </div>
             ) : (
-              <div className="m8-checks-card">
+              <div className="m8-checks-card" data-outcome={workItem.checks.outcome}>
                 <div className="m8-card-meta-row">
-                  <span className="m8-checks-pill" data-outcome={workItem.checks.outcome}>
-                    {workItem.checks.outcome}
-                  </span>
-                  <code className="board-sha">{formatShortSha(workItem.checks.candidateSha)}</code>
+                  <CheckStatusPill checks={workItem.checks} showCounts={false} />
+                  <FailureKindPill failureKind={checkFailureKind} />
+                  <code className="board-sha" title={workItem.checks.candidateSha}>
+                    {formatShortSha(workItem.checks.candidateSha)}
+                  </code>
                 </div>
+                {workItem.checks.outcome === "partial" && (
+                  <p className="m8-checks-partial-note">
+                    {STRINGS.task.checksPartialBody(workItem.checks.counts.skipped)}
+                  </p>
+                )}
+                <DiffFlagChips diffFlags={workItemDiffFlags} />
                 <div className="m8-kv-list">
+                  {checkCounts && (
+                    <div className="m8-kv-row">
+                      <span>{STRINGS.task.checksCountsLabel}</span>
+                      <span className="m8-checks-counts" data-outcome={workItem.checks.outcome}>
+                        {formatCheckCounts(checkCounts)}
+                      </span>
+                    </div>
+                  )}
+                  {checkFailureKind && (
+                    <div className="m8-kv-row">
+                      <span>{STRINGS.task.checksFailureKindLabel}</span>
+                      <span>{STRINGS.checks.failureKindNames[checkFailureKind]}</span>
+                    </div>
+                  )}
                   <div className="m8-kv-row">
-                    <span>Command</span>
+                    <span>{STRINGS.task.checksCommandLabel}</span>
                     <code>{workItem.checks.command}</code>
                   </div>
                   <div className="m8-kv-row">
-                    <span>Working dir</span>
+                    <span>{STRINGS.task.checksCwdLabel}</span>
                     <code>{workItem.checks.cwd}</code>
                   </div>
                   <div className="m8-kv-row">
-                    <span>Exit code</span>
+                    <span>{STRINGS.task.checksExitCodeLabel}</span>
                     <code>{workItem.checks.exitCode === null ? "—" : workItem.checks.exitCode}</code>
                   </div>
                   <div className="m8-kv-row">
-                    <span>Timeout</span>
+                    <span>{STRINGS.task.checksTimeoutLabel}</span>
                     <span>{workItem.checks.timeoutSec}s</span>
                   </div>
                   <div className="m8-kv-row">
-                    <span>Finished</span>
+                    <span>{STRINGS.task.checksFinishedLabel}</span>
                     <span>{formatBoardTimestamp(workItem.checks.finishedAt)}</span>
                   </div>
                 </div>
@@ -539,7 +588,17 @@ export function TaskPanel({
                     {workItem.candidateSha ?? "—"}
                   </code>
                 </div>
+                {workItem.checks && (
+                  <div className="m8-kv-row">
+                    <span>{STRINGS.task.landChecksLabel}</span>
+                    <span className="m8-land-checks-value">
+                      <CheckStatusPill checks={workItem.checks} />
+                    </span>
+                  </div>
+                )}
               </div>
+
+              <DiffFlagChips diffFlags={workItemDiffFlags} />
 
               {workItem.diffStat && <pre className="m8-diffstat-box">{workItem.diffStat}</pre>}
 
@@ -570,6 +629,18 @@ export function TaskPanel({
                 </div>
               )}
 
+              {actions.needsPartialChecksConfirm &&
+                workItem.state === "ready" &&
+                workItem.checks.outcome === "partial" && (
+                  <div className="m8-checks-partial-card">
+                    <strong>{STRINGS.task.checksPartialTitle}</strong>
+                    <p>{STRINGS.task.checksPartialBody(workItem.checks.counts.skipped)}</p>
+                    <div className="m8-checks-counts" data-outcome="partial">
+                      {formatCheckCounts(workItem.checks.counts)}
+                    </div>
+                  </div>
+                )}
+
               {!actions.canLand && (
                 <p className="muted-note">{STRINGS.task.landNotReadyNote(workItem.state)}</p>
               )}
@@ -581,13 +652,32 @@ export function TaskPanel({
                     className="btn btn-primary"
                     disabled={actionBusy}
                     onClick={() => {
-                      if (actions.needsChecksUnavailableConfirm) {
-                        setConfirmChecksOpen(true);
+                      const initialConfirm = getInitialLandConfirmation(
+                        workItem.checks,
+                        actions.landCandidateSha!,
+                        workItemDiffFlags,
+                      );
+                      if (initialConfirm) {
+                        setPendingLandConfirm({
+                          workItemId: workItem.id,
+                          confirmation: initialConfirm,
+                        });
                         return;
                       }
                       void runTaskAction(async () => {
-                        const ok = await onLand(workItem.id, actions.landCandidateSha!, false);
-                        if (!ok) setConfirmChecksOpen(true);
+                        const { pendingConfirmation } = await executeLandAttempt({
+                          workItemId: workItem.id,
+                          candidateSha: actions.landCandidateSha!,
+                          checks: workItem.checks,
+                          diffFlags: workItemDiffFlags,
+                          liveWorkItem: workItem,
+                          onLand,
+                        });
+                        setPendingLandConfirm(
+                          pendingConfirmation
+                            ? { workItemId: workItem.id, confirmation: pendingConfirmation }
+                            : null,
+                        );
                       });
                     }}
                   >
@@ -596,34 +686,28 @@ export function TaskPanel({
                 </div>
               )}
 
-              {confirmChecksOpen && actions.canLand && actions.landCandidateSha && (
-                <div className="m8-confirm-box" role="region" aria-label={STRINGS.task.landChecksUnavailableConfirmTitle}>
-                  <strong>{STRINGS.task.landChecksUnavailableConfirmTitle}</strong>
-                  <p>{STRINGS.task.landChecksUnavailableConfirmBody}</p>
-                  <div className="m8-card-actions">
-                    <button
-                      type="button"
-                      className="btn btn-sm btn-primary"
-                      disabled={actionBusy}
-                      onClick={() =>
-                        void runTaskAction(async () => {
-                          await onLand(workItem.id, actions.landCandidateSha!, true);
-                          setConfirmChecksOpen(false);
-                        })
-                      }
-                    >
-                      {STRINGS.task.landConfirmProceed}
-                    </button>
-                    <button
-                      type="button"
-                      className="btn btn-sm btn-subtle"
-                      disabled={actionBusy}
-                      onClick={() => setConfirmChecksOpen(false)}
-                    >
-                      {STRINGS.task.landConfirmCancel}
-                    </button>
-                  </div>
-                </div>
+              {activeLandConfirm && (
+                <LandConfirmationBox
+                  confirmation={activeLandConfirm}
+                  busy={actionBusy}
+                  onConfirm={() =>
+                    void runTaskAction(async () => {
+                      const { pendingConfirmation } = await executeLandConfirmation({
+                        workItemId: workItem.id,
+                        pending: activeLandConfirm,
+                        liveWorkItem: workItem,
+                        fallbackDiffFlags: workItemDiffFlags,
+                        onLand,
+                      });
+                      setPendingLandConfirm(
+                        pendingConfirmation
+                          ? { workItemId: workItem.id, confirmation: pendingConfirmation }
+                          : null,
+                      );
+                    })
+                  }
+                  onCancel={() => setPendingLandConfirm(null)}
+                />
               )}
             </div>
           </div>

@@ -1,15 +1,33 @@
 import { describe, expect, it } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
-import type { Profile, ProviderChangeConfirmationRequired } from "@ygg/protocol";
+import {
+  conversationEntrySchema,
+  workItemSchema,
+  type ConversationCardEntry,
+  type Profile,
+  type ProviderChangeConfirmationRequired,
+  type WorkItem,
+  type WorkItemCandidateDiffFlags,
+  type WorkItemCheck,
+  type WorkItemCheckFailureKind,
+} from "@ygg/protocol";
 import { createM8StubRuntime } from "../api/m8-stub.js";
 import { STRINGS } from "../i18n/strings.js";
 import { createAnchorChipFromBoard } from "./m8-anchors.js";
+import {
+  getInitialLandConfirmation,
+  getLandConfirmationFromResponse,
+} from "./m8-checks.js";
 import type { CoordinatorAgentInfo } from "./m8-coordinator.js";
 import { groupWorkItemsForSidebar } from "./m8-tasks.js";
 import { deriveProjectRuns } from "./orchestration.js";
 import { deriveProjectSessions } from "./viewModels.js";
 import { initialWorkspace, reduceWorkspace } from "./workspace.js";
-import type { CardActionCallbacks } from "../views/ConversationCardView.js";
+import { DiffFlagChips, LandConfirmationBox } from "../views/CheckEvidence.js";
+import {
+  ConversationCardView,
+  type CardActionCallbacks,
+} from "../views/ConversationCardView.js";
 import { ConversationView } from "../views/ConversationView.js";
 import { CoordinatorPicker } from "../views/CoordinatorPicker.js";
 import { FilePreviewPanel } from "../views/FilePreviewPanel.js";
@@ -22,7 +40,7 @@ const noopCallbacks: CardActionCallbacks = {
   onResolveApproval: async () => {},
   onAnswerQuestion: async () => {},
   onReassignRoute: async () => {},
-  onLandTask: async () => true,
+  onLandTask: async () => ({ status: "accepted" }),
   onRebaseRetestTask: async () => {},
   onCancelTask: async () => {},
   onDiscardTask: async () => {},
@@ -302,7 +320,7 @@ describe("M8 Web Shell SSR rendering against stubbed runtime", () => {
         onCancel={async () => {}}
         onDiscard={async () => {}}
         onRebaseRetest={async () => {}}
-        onLand={async () => true}
+        onLand={async () => ({ status: "accepted" })}
         cardCallbacks={noopCallbacks}
       />,
     );
@@ -326,7 +344,7 @@ describe("M8 Web Shell SSR rendering against stubbed runtime", () => {
         onCancel={async () => {}}
         onDiscard={async () => {}}
         onRebaseRetest={async () => {}}
-        onLand={async () => true}
+        onLand={async () => ({ status: "accepted" })}
         cardCallbacks={noopCallbacks}
       />,
     );
@@ -349,7 +367,7 @@ describe("M8 Web Shell SSR rendering against stubbed runtime", () => {
         onCancel={async () => {}}
         onDiscard={async () => {}}
         onRebaseRetest={async () => {}}
-        onLand={async () => true}
+        onLand={async () => ({ status: "accepted" })}
         cardCallbacks={noopCallbacks}
       />,
     );
@@ -371,7 +389,7 @@ describe("M8 Web Shell SSR rendering against stubbed runtime", () => {
         onCancel={async () => {}}
         onDiscard={async () => {}}
         onRebaseRetest={async () => {}}
-        onLand={async () => true}
+        onLand={async () => ({ status: "accepted" })}
         cardCallbacks={noopCallbacks}
       />,
     );
@@ -398,7 +416,7 @@ describe("M8 Web Shell SSR rendering against stubbed runtime", () => {
         onCancel={async () => {}}
         onDiscard={async () => {}}
         onRebaseRetest={async () => {}}
-        onLand={async () => true}
+        onLand={async () => ({ status: "accepted" })}
         cardCallbacks={noopCallbacks}
       />,
     );
@@ -420,7 +438,14 @@ describe("M8 Web Shell SSR rendering against stubbed runtime", () => {
         onCancel={async () => {}}
         onDiscard={async () => {}}
         onRebaseRetest={async () => {}}
-        onLand={async () => false}
+        onLand={async (_taskId, candidateSha) => ({
+          status: "confirmation_required",
+          confirmation: {
+            error: "Confirm landing without checks",
+            code: "checks_unavailable_confirmation_required",
+            candidateSha,
+          },
+        })}
         cardCallbacks={noopCallbacks}
       />,
     );
@@ -610,5 +635,551 @@ describe("M8 Web Shell SSR rendering against stubbed runtime", () => {
       />,
     );
     expect(historyTabHtml).toContain(STRINGS.settings.tabs.history);
+  });
+
+  it("renders partial checks with counts (not 'Checks passed'), passed with counts, and old passed without counts across ready card and TaskPanel", () => {
+    const baseTime = "2026-12-03T09:05:00.000Z";
+    const shaPartial = "1".repeat(40);
+    const shaPassedCounts = "2".repeat(40);
+    const shaPassedLegacy = "3".repeat(40);
+
+    const makeReadyPair = (
+      id: string,
+      num: number,
+      sha: string,
+      checks: Extract<WorkItemCheck, { outcome: "passed" | "partial" | "unavailable" }>,
+      diffFlags?: WorkItemCandidateDiffFlags,
+    ): { workItem: WorkItem; cardEntry: ConversationCardEntry } => {
+      const workItem = workItemSchema.parse({
+        id,
+        projectId: "records",
+        number: num,
+        title: `Task ${num}`,
+        brief: `Brief ${num}`,
+        profileId: "default:codex",
+        branch: `ygg/${id}`,
+        targetBranch: "main",
+        featureIds: ["lookup"],
+        dependsOn: [],
+        overlappingWorkItemIds: [],
+        createdAt: baseTime,
+        updatedAt: baseTime,
+        state: "ready",
+        baseSha: "a".repeat(40),
+        tipSha: "b".repeat(40),
+        targetSha: "c".repeat(40),
+        candidateSha: sha,
+        diffStat: " src/records.ts | 5 +++++\n 1 file changed, 5 insertions(+)",
+        ...(diffFlags ? { diffFlags } : {}),
+        checks,
+      });
+      const cardEntry = conversationEntrySchema.parse({
+        id: `card-${id}`,
+        projectId: "records",
+        seq: num,
+        createdAt: baseTime,
+        kind: "card",
+        card: {
+          kind: "task_ready",
+          workItemId: id,
+          taskNumber: num,
+          candidate: {
+            baseSha: "a".repeat(40),
+            tipSha: "b".repeat(40),
+            targetSha: "c".repeat(40),
+            candidateSha: sha,
+            diffStat: " src/records.ts | 5 +++++\n 1 file changed, 5 insertions(+)",
+            ...(diffFlags ? { diffFlags } : {}),
+            checks,
+          },
+        },
+      }) as ConversationCardEntry;
+      return { workItem, cardEntry };
+    };
+
+    const partial = makeReadyPair(
+      "t-partial",
+      20,
+      shaPartial,
+      {
+        outcome: "partial",
+        candidateSha: shaPartial,
+        command: "bun test",
+        cwd: ".",
+        timeoutSec: 900,
+        exitCode: 0,
+        finishedAt: baseTime,
+        counts: { passed: 33, failed: 0, skipped: 2 },
+      },
+      { testsChanged: true, testEntryPointsChanged: false, dependencyFilesChanged: false },
+    );
+
+    const passedWithCounts = makeReadyPair("t-passed-counts", 21, shaPassedCounts, {
+      outcome: "passed",
+      candidateSha: shaPassedCounts,
+      command: "bun test",
+      cwd: ".",
+      timeoutSec: 900,
+      exitCode: 0,
+      finishedAt: baseTime,
+      counts: { passed: 40, failed: 0, skipped: 0 },
+    });
+
+    const passedLegacy = makeReadyPair("t-passed-legacy", 22, shaPassedLegacy, {
+      outcome: "passed",
+      candidateSha: shaPassedLegacy,
+      command: "bun test",
+      cwd: ".",
+      timeoutSec: 900,
+      exitCode: 0,
+      finishedAt: baseTime,
+    });
+
+    const workItemsById = new Map<string, WorkItem>([
+      [partial.workItem.id, partial.workItem],
+      [passedWithCounts.workItem.id, passedWithCounts.workItem],
+      [passedLegacy.workItem.id, passedLegacy.workItem],
+    ]);
+
+    // 1. Partial check on ready card, Checks tab, and Land tab
+    const partialCardHtml = renderToStaticMarkup(
+      <ConversationCardView
+        entry={partial.cardEntry}
+        workItemsById={workItemsById}
+        callbacks={noopCallbacks}
+      />,
+    );
+    expect(partialCardHtml).toContain('data-outcome="partial"');
+    expect(partialCardHtml).toContain(STRINGS.checks.outcomes.partial);
+    expect(partialCardHtml).not.toContain(STRINGS.cards.checksPassed);
+    expect(partialCardHtml).toContain("33 passed · 0 failed · 2 skipped");
+
+    const partialChecksTabHtml = renderToStaticMarkup(
+      <TaskPanel
+        workItem={partial.workItem}
+        detail={null}
+        detailLoading={false}
+        detailError={null}
+        workerEvents={[]}
+        workItems={[partial.workItem]}
+        activeTab="checks"
+        onChangeTab={() => {}}
+        onBoardMode={false}
+        onClose={() => {}}
+        onSendMessage={async () => {}}
+        onCancel={async () => {}}
+        onDiscard={async () => {}}
+        onRebaseRetest={async () => {}}
+        onLand={async () => ({ status: "accepted" })}
+        cardCallbacks={noopCallbacks}
+      />,
+    );
+    expect(partialChecksTabHtml).toContain('data-outcome="partial"');
+    expect(partialChecksTabHtml).toContain(STRINGS.checks.outcomes.partial);
+    expect(partialChecksTabHtml).not.toContain(STRINGS.cards.checksPassed);
+    expect(partialChecksTabHtml).toContain("33 passed · 0 failed · 2 skipped");
+
+    const partialLandTabHtml = renderToStaticMarkup(
+      <TaskPanel
+        workItem={partial.workItem}
+        detail={null}
+        detailLoading={false}
+        detailError={null}
+        workerEvents={[]}
+        workItems={[partial.workItem]}
+        activeTab="land"
+        onChangeTab={() => {}}
+        onBoardMode={false}
+        onClose={() => {}}
+        onSendMessage={async () => {}}
+        onCancel={async () => {}}
+        onDiscard={async () => {}}
+        onRebaseRetest={async () => {}}
+        onLand={async () => ({ status: "accepted" })}
+        cardCallbacks={noopCallbacks}
+      />,
+    );
+    expect(partialLandTabHtml).toContain('data-outcome="partial"');
+    expect(partialLandTabHtml).toContain(STRINGS.checks.outcomes.partial);
+    expect(partialLandTabHtml).not.toContain(STRINGS.cards.checksPassed);
+    expect(partialLandTabHtml).toContain("33 passed · 0 failed · 2 skipped");
+
+    // 2. Passed with counts shows both "Checks passed" and the counts
+    const passedCountsCardHtml = renderToStaticMarkup(
+      <ConversationCardView
+        entry={passedWithCounts.cardEntry}
+        workItemsById={workItemsById}
+        callbacks={noopCallbacks}
+      />,
+    );
+    expect(passedCountsCardHtml).toContain(STRINGS.cards.checksPassed);
+    expect(passedCountsCardHtml).toContain("40 passed · 0 failed · 0 skipped");
+
+    const passedCountsChecksTabHtml = renderToStaticMarkup(
+      <TaskPanel
+        workItem={passedWithCounts.workItem}
+        detail={null}
+        detailLoading={false}
+        detailError={null}
+        workerEvents={[]}
+        workItems={[passedWithCounts.workItem]}
+        activeTab="checks"
+        onChangeTab={() => {}}
+        onBoardMode={false}
+        onClose={() => {}}
+        onSendMessage={async () => {}}
+        onCancel={async () => {}}
+        onDiscard={async () => {}}
+        onRebaseRetest={async () => {}}
+        onLand={async () => ({ status: "accepted" })}
+        cardCallbacks={noopCallbacks}
+      />,
+    );
+    expect(passedCountsChecksTabHtml).toContain(STRINGS.cards.checksPassed);
+    expect(passedCountsChecksTabHtml).toContain("40 passed · 0 failed · 0 skipped");
+
+    // 3. Old passed without counts renders as today (no counts element)
+    const passedLegacyCardHtml = renderToStaticMarkup(
+      <ConversationCardView
+        entry={passedLegacy.cardEntry}
+        workItemsById={workItemsById}
+        callbacks={noopCallbacks}
+      />,
+    );
+    expect(passedLegacyCardHtml).toContain(STRINGS.cards.checksPassed);
+    expect(passedLegacyCardHtml).not.toContain("m8-checks-counts");
+
+    const passedLegacyChecksTabHtml = renderToStaticMarkup(
+      <TaskPanel
+        workItem={passedLegacy.workItem}
+        detail={null}
+        detailLoading={false}
+        detailError={null}
+        workerEvents={[]}
+        workItems={[passedLegacy.workItem]}
+        activeTab="checks"
+        onChangeTab={() => {}}
+        onBoardMode={false}
+        onClose={() => {}}
+        onSendMessage={async () => {}}
+        onCancel={async () => {}}
+        onDiscard={async () => {}}
+        onRebaseRetest={async () => {}}
+        onLand={async () => ({ status: "accepted" })}
+        cardCallbacks={noopCallbacks}
+      />,
+    );
+    expect(passedLegacyChecksTabHtml).toContain(STRINGS.cards.checksPassed);
+    expect(passedLegacyChecksTabHtml).not.toContain("m8-checks-counts");
+    expect(passedLegacyChecksTabHtml).not.toContain(STRINGS.task.checksCountsLabel);
+  });
+
+  it("renders diff flags as labelled chips when true and nothing when absent or all false", () => {
+    expect(renderToStaticMarkup(<DiffFlagChips diffFlags={undefined} />)).toBe("");
+    expect(
+      renderToStaticMarkup(
+        <DiffFlagChips
+          diffFlags={{
+            testsChanged: false,
+            testEntryPointsChanged: false,
+            dependencyFilesChanged: false,
+          }}
+        />,
+      ),
+    ).toBe("");
+
+    const partialFlagsHtml = renderToStaticMarkup(
+      <DiffFlagChips
+        diffFlags={{
+          testsChanged: true,
+          testEntryPointsChanged: false,
+          dependencyFilesChanged: true,
+        }}
+      />,
+    );
+    expect(partialFlagsHtml).toContain(STRINGS.checks.diffFlags.testsChanged);
+    expect(partialFlagsHtml).toContain(STRINGS.checks.diffFlags.dependencyFilesChanged);
+    expect(partialFlagsHtml).not.toContain(STRINGS.checks.diffFlags.testEntryPointsChanged);
+
+    const allFlagsHtml = renderToStaticMarkup(
+      <DiffFlagChips
+        diffFlags={{
+          testsChanged: true,
+          testEntryPointsChanged: true,
+          dependencyFilesChanged: true,
+        }}
+      />,
+    );
+    expect(allFlagsHtml).toContain(STRINGS.checks.diffFlags.testsChanged);
+    expect(allFlagsHtml).toContain(STRINGS.checks.diffFlags.testEntryPointsChanged);
+    expect(allFlagsHtml).toContain(STRINGS.checks.diffFlags.dependencyFilesChanged);
+  });
+
+  it("renders partial Land confirmation with skipped count, flags, and bound SHA (local and 409 rebuilt)", () => {
+    const localSha = "4".repeat(40);
+    const localConfirm = getInitialLandConfirmation(
+      {
+        outcome: "partial",
+        candidateSha: localSha,
+        command: "bun test",
+        cwd: ".",
+        timeoutSec: 900,
+        exitCode: 0,
+        finishedAt: "2026-12-03T09:05:00.000Z",
+        counts: { passed: 33, failed: 0, skipped: 2 },
+      },
+      localSha,
+      {
+        testsChanged: true,
+        testEntryPointsChanged: true,
+        dependencyFilesChanged: false,
+      },
+    )!;
+
+    const localConfirmHtml = renderToStaticMarkup(
+      <LandConfirmationBox
+        confirmation={localConfirm}
+        busy={false}
+        onConfirm={() => {}}
+        onCancel={() => {}}
+      />,
+    );
+    expect(localConfirmHtml).toContain('data-confirm-kind="partial"');
+    expect(localConfirmHtml).toContain(`data-candidate-sha="${localSha}"`);
+    expect(localConfirmHtml).toContain("2 tests were skipped");
+    expect(localConfirmHtml).toContain(STRINGS.checks.diffFlags.testsChanged);
+    expect(localConfirmHtml).toContain(STRINGS.checks.diffFlags.testEntryPointsChanged);
+    expect(localConfirmHtml).not.toContain(STRINGS.checks.diffFlags.dependencyFilesChanged);
+    expect(localConfirmHtml).toContain(STRINGS.task.landPartialConfirmProceed);
+    expect(localConfirmHtml).toContain(STRINGS.task.landConfirmCancel);
+
+    const rebuiltSha = "9".repeat(40);
+    const serverConfirm = getLandConfirmationFromResponse(
+      {
+        error: "Candidate rebuilt with partial checks",
+        code: "partial_checks_confirmation_required",
+        candidateSha: rebuiltSha,
+        skippedCount: 5,
+      },
+      localSha,
+    );
+    const serverConfirmHtml = renderToStaticMarkup(
+      <LandConfirmationBox
+        confirmation={serverConfirm}
+        busy={false}
+        onConfirm={() => {}}
+        onCancel={() => {}}
+      />,
+    );
+    expect(serverConfirmHtml).toContain('data-confirm-kind="partial"');
+    expect(serverConfirmHtml).toContain(`data-candidate-sha="${rebuiltSha}"`);
+    expect(serverConfirmHtml).toContain("5 tests were skipped");
+    expect(serverConfirmHtml).toContain(rebuiltSha.slice(0, 7));
+  });
+
+  it("renders failed check failure kinds (setup / runner / tests) when present and omits them when absent", () => {
+    const baseTime = "2026-12-03T09:05:00.000Z";
+    const sha = "b".repeat(40);
+
+    const cases: { kind: WorkItemCheckFailureKind; outcome: "failed" | "timed_out" | "error" }[] = [
+      { kind: "setup", outcome: "error" },
+      { kind: "runner", outcome: "timed_out" },
+      { kind: "tests", outcome: "failed" },
+    ];
+
+    for (const { kind, outcome } of cases) {
+      const workItem = workItemSchema.parse({
+        id: `t-fail-${kind}`,
+        projectId: "records",
+        number: 30,
+        title: `Failed (${kind})`,
+        brief: "Run check",
+        profileId: "default:codex",
+        branch: "ygg/t-fail",
+        targetBranch: "main",
+        featureIds: [],
+        dependsOn: [],
+        overlappingWorkItemIds: [],
+        createdAt: baseTime,
+        updatedAt: baseTime,
+        state: "failed",
+        candidateSha: sha,
+        detail: `Check failed during ${kind}.`,
+        checks: {
+          outcome,
+          candidateSha: sha,
+          command: "bun test",
+          cwd: ".",
+          timeoutSec: 900,
+          exitCode: outcome === "timed_out" ? null : 1,
+          finishedAt: baseTime,
+          failureKind: kind,
+          detail: `Failure detail (${kind})`,
+        },
+      });
+      const failedCard = conversationEntrySchema.parse({
+        id: `card-fail-${kind}`,
+        projectId: "records",
+        seq: 30,
+        createdAt: baseTime,
+        kind: "card",
+        card: {
+          kind: "task_failed",
+          workItemId: workItem.id,
+          taskNumber: workItem.number,
+          detail: `Check failed during ${kind}.`,
+        },
+      }) as ConversationCardEntry;
+
+      const cardHtml = renderToStaticMarkup(
+        <ConversationCardView
+          entry={failedCard}
+          workItemsById={new Map([[workItem.id, workItem]])}
+          callbacks={noopCallbacks}
+        />,
+      );
+      expect(cardHtml).toContain(`data-failure-kind="${kind}"`);
+      expect(cardHtml).toContain(STRINGS.checks.failureKindBadges[kind]);
+
+      const checksTabHtml = renderToStaticMarkup(
+        <TaskPanel
+          workItem={workItem}
+          detail={null}
+          detailLoading={false}
+          detailError={null}
+          workerEvents={[]}
+          workItems={[workItem]}
+          activeTab="checks"
+          onChangeTab={() => {}}
+          onBoardMode={false}
+          onClose={() => {}}
+          onSendMessage={async () => {}}
+          onCancel={async () => {}}
+          onDiscard={async () => {}}
+          onRebaseRetest={async () => {}}
+          onLand={async () => ({ status: "accepted" })}
+          cardCallbacks={noopCallbacks}
+        />,
+      );
+      expect(checksTabHtml).toContain(`data-failure-kind="${kind}"`);
+      expect(checksTabHtml).toContain(STRINGS.checks.failureKindBadges[kind]);
+      expect(checksTabHtml).toContain(STRINGS.task.checksFailureKindLabel);
+      expect(checksTabHtml).toContain(STRINGS.checks.failureKindNames[kind]);
+    }
+
+    // Without failureKind (older record)
+    const legacyFailed = workItemSchema.parse({
+      id: "t-fail-legacy",
+      projectId: "records",
+      number: 31,
+      title: "Failed legacy",
+      brief: "Run check",
+      profileId: "default:codex",
+      branch: "ygg/t-fail-legacy",
+      targetBranch: "main",
+      featureIds: [],
+      dependsOn: [],
+      overlappingWorkItemIds: [],
+      createdAt: baseTime,
+      updatedAt: baseTime,
+      state: "failed",
+      candidateSha: sha,
+      detail: "Legacy check failure.",
+      checks: {
+        outcome: "failed",
+        candidateSha: sha,
+        command: "bun test",
+        cwd: ".",
+        timeoutSec: 900,
+        exitCode: 1,
+        finishedAt: baseTime,
+      },
+    });
+    const legacyCard = conversationEntrySchema.parse({
+      id: "card-fail-legacy",
+      projectId: "records",
+      seq: 31,
+      createdAt: baseTime,
+      kind: "card",
+      card: {
+        kind: "task_failed",
+        workItemId: legacyFailed.id,
+        taskNumber: legacyFailed.number,
+        detail: "Legacy check failure.",
+      },
+    }) as ConversationCardEntry;
+
+    const legacyCardHtml = renderToStaticMarkup(
+      <ConversationCardView
+        entry={legacyCard}
+        workItemsById={new Map([[legacyFailed.id, legacyFailed]])}
+        callbacks={noopCallbacks}
+      />,
+    );
+    expect(legacyCardHtml).not.toContain("m8-failure-kind-pill");
+
+    const legacyChecksHtml = renderToStaticMarkup(
+      <TaskPanel
+        workItem={legacyFailed}
+        detail={null}
+        detailLoading={false}
+        detailError={null}
+        workerEvents={[]}
+        workItems={[legacyFailed]}
+        activeTab="checks"
+        onChangeTab={() => {}}
+        onBoardMode={false}
+        onClose={() => {}}
+        onSendMessage={async () => {}}
+        onCancel={async () => {}}
+        onDiscard={async () => {}}
+        onRebaseRetest={async () => {}}
+        onLand={async () => ({ status: "accepted" })}
+        cardCallbacks={noopCallbacks}
+      />,
+    );
+    expect(legacyChecksHtml).not.toContain("m8-failure-kind-pill");
+    expect(legacyChecksHtml).not.toContain(STRINGS.task.checksFailureKindLabel);
+  });
+
+  it("renders partial ready card and failed check with failureKind in ?demo=m8 stub conversation", async () => {
+    const stub = createM8StubRuntime();
+    const [conv, itemsRes, profilesRes, agentsRes] = await Promise.all([
+      stub.m8.getConversation("records"),
+      stub.m8.listWorkItems("records"),
+      stub.api.listProfiles(),
+      stub.api.listAgents(),
+    ]);
+
+    const html = renderToStaticMarkup(
+      <ConversationView
+        conversation={conv.conversation}
+        entries={conv.entries}
+        nextBeforeSeq={conv.nextBeforeSeq}
+        loadingHistory={false}
+        workItems={itemsRes.workItems}
+        boardScene={null}
+        profiles={profilesRes.data}
+        agents={agentsRes.data}
+        composerAnchors={[]}
+        coordinatorBusy={false}
+        coordinatorError={null}
+        onSelectCoordinator={async () => {}}
+        onOpenProfilesSettings={() => {}}
+        onLoadEarlier={async () => {}}
+        onSendMessage={async () => {}}
+        onRemoveAnchor={() => {}}
+        onOpenBoardAnchor={() => {}}
+        cardCallbacks={noopCallbacks}
+      />,
+    );
+
+    expect(html).toContain('data-card-id="ready-partial"');
+    expect(html).toContain('data-outcome="partial"');
+    expect(html).toContain(STRINGS.checks.outcomes.partial);
+    expect(html).toContain("33 passed · 0 failed · 2 skipped");
+    expect(html).toContain(STRINGS.checks.diffFlags.testsChanged);
+    expect(html).toContain('data-failure-kind="tests"');
+    expect(html).toContain(STRINGS.checks.failureKindBadges.tests);
   });
 });
