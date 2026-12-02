@@ -36,6 +36,7 @@ export const projectConversationResponseSchema = z.object({
 export const sendConversationMessageRequestSchema = z.strictObject({
   text: messageText,
   anchors: z.array(boardAnchorSchema).optional(),
+  route: z.literal("coordinator").optional(),
 });
 
 export const selectCoordinatorRequestSchema = z.strictObject({

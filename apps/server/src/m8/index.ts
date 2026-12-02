@@ -135,12 +135,13 @@ export function createM8Engine(store: Store, sessions: SessionManager, hub: Retu
     db.turns.set(current.id, turn.id, turn);
   }
 
-  function send(current: Project, { text, anchors = [] }: SendConversationMessageRequest) {
+  function send(current: Project, { text, anchors = [], route }: SendConversationMessageRequest) {
     const id = current.id;
-    const explicit = /(?:^|[^\p{L}\p{N}_])#([0-9]+)(?![\p{L}\p{N}_])/u.exec(text);
+    const forceCoordinator = route === "coordinator";
+    const explicit = forceCoordinator ? null : /(?:^|[^\p{L}\p{N}_])#([0-9]+)(?![\p{L}\p{N}_])/u.exec(text);
     const target = explicit && tasks.records(id).find(({ item }) => item.number === Number(explicit[1]));
     if (explicit && !target) throw new ApiError(404, `Task #${explicit[1]} not found`);
-    const pending = !target && approvalReply.test(text.trim()) ? ledger.cards(id).filter(({ card }) =>
+    const pending = !forceCoordinator && !target && approvalReply.test(text.trim()) ? ledger.cards(id).filter(({ card }) =>
       card.kind === "approval" && !card.resolution).map(entry => entry.id) : [];
     if (!target && !pending.length) {
       coordinator.ensureAvailable(id);
