@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
 import type { Database } from "bun:sqlite";
 import {
-  DEFAULT_MAX_CONCURRENT_TASKS, type ConversationEntry, type CreateWorkItemRequest,
+  DEFAULT_MAX_CONCURRENT_TASKS, DEFAULT_WORKER_AUTONOMY, type ConversationEntry, type CreateWorkItemRequest,
   type ProjectConversation, type ProjectSettings, type WorkItem, type WorkItemMessage,
 } from "@ygg/protocol";
 
@@ -122,6 +122,7 @@ export function openM8Store(db: Database) {
       const settings = {
         ...(canonical?.settings ?? alias.settings), projectId: to,
         coordinatorProfileId: active.settings.coordinatorProfileId, instructions, decisions: decisionsText,
+        workerAutonomy: canonical?.settings.workerAutonomy ?? alias.settings.workerAutonomy ?? DEFAULT_WORKER_AUTONOMY,
       };
       projects.set(to, to, {
         ...active, settings, conversation: { ...active.conversation, projectId: to },
@@ -134,10 +135,18 @@ export function openM8Store(db: Database) {
       for (const decision of decisions.list(from)) decisions.set(to, decision.cardId, decision);
       for (const table of [projects, entries, tasks, messages, turns, decisions]) table.remove(from);
     },
-    project: (projectId: string): ProjectLedger => projects.get(projectId, projectId) ?? {
-      revision: 0, seq: 0,
-      settings: { projectId, coordinatorProfileId: null, instructions: "", decisions: "", maxConcurrentTasks: DEFAULT_MAX_CONCURRENT_TASKS },
-      conversation: { projectId, coordinator: null },
+    project(projectId: string): ProjectLedger {
+      const existing = projects.get(projectId, projectId);
+      if (existing) {
+        existing.settings.workerAutonomy ??= DEFAULT_WORKER_AUTONOMY;
+        return existing;
+      }
+      return {
+        revision: 0, seq: 0,
+        settings: { projectId, coordinatorProfileId: null, instructions: "", decisions: "",
+          maxConcurrentTasks: DEFAULT_MAX_CONCURRENT_TASKS, workerAutonomy: DEFAULT_WORKER_AUTONOMY },
+        conversation: { projectId, coordinator: null },
+      };
     },
     saveProject: (ledger: ProjectLedger) => projects.set(ledger.settings.projectId, ledger.settings.projectId, ledger),
     entries, tasks, messages, turns, decisions,

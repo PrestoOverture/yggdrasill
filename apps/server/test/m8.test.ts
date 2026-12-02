@@ -82,6 +82,7 @@ async function commitFiles(root: string, title: string) {
 
 async function harness(options: {
   swapAgents?: boolean; traceModes?: boolean; driftOnLoad?: boolean; noModeReport?: boolean; workerEnv?: Record<string, string>;
+  omitWorkerMode?: string;
 } = {}) {
   const dir = await realpath(await mkdtemp(join(tmpdir(), "ygg-m8-")));
   const root = join(dir, "project");
@@ -101,7 +102,8 @@ async function harness(options: {
   ].map(agent => ({
     ...agent, command: process.execPath,
     args: [fixture, ...agent.args, ...(agent.id === "codex" ? ["--config-modes", "--codex-modes"] : ["--modes"]),
-      ...(options.noModeReport ? ["--no-mode-report"] : [])],
+      ...(options.noModeReport ? ["--no-mode-report"] : []),
+      ...(agent.id === workerId && options.omitWorkerMode ? [`--omit-mode=${options.omitWorkerMode}`] : [])],
     env: {
       FAKE_M8_CHECKOUT: root,
       ...(options.traceModes && { FAKE_MODE_TRACE: tracePath(agent.id) }),
@@ -217,13 +219,38 @@ async function harness(options: {
   };
 }
 
+test("worker autonomy is local to project settings, survives restart, and defaults legacy SQLite rows to ask", async () => {
+  const h = await harness();
+  try {
+    const path = `${h.base}/settings`;
+    const get = async () => projectSettingsResponseSchema.parse(await h.api("GET", path, 200));
+    const patch = async (body: object) => projectSettingsResponseSchema.parse(await h.api("PATCH", path, 200, body));
+    const before = await readFile(join(h.root, checkoutBoard), "utf8");
+    expect((await get()).settings.workerAutonomy).toBe("ask");
+    expect((await patch({ workerAutonomy: "autonomous" })).settings.workerAutonomy).toBe("autonomous");
+    expect((await patch({ decisions: "Local update" })).settings.workerAutonomy).toBe("autonomous");
+    expect(m8InvalidRequestBodySchema.parse(await h.api("PATCH", path, 400, { workerAutonomy: "auto" })).issues)
+      .toContainEqual(expect.objectContaining({ path: "workerAutonomy" }));
+    await h.restart();
+    expect((await get()).settings.workerAutonomy).toBe("autonomous");
+    expect((await patch({ workerAutonomy: "ask" })).settings.workerAutonomy).toBe("ask");
+    const db = new Database(join(h.dataDir, "ygg.db"));
+    try {
+      db.run("UPDATE m8_projects SET body = json_remove(body, '$.settings.workerAutonomy') WHERE project = ?", [h.project.id]);
+    } finally { db.close(); }
+    expect((await get()).settings.workerAutonomy).toBe("ask");
+    expect(await readFile(join(h.root, checkoutBoard), "utf8")).toBe(before);
+  } finally { await h.close(); }
+}, testTimeout);
+
 sandboxTest("selects an MCP coordinator, binds provider confirmation and briefs fresh sessions", async () => {
   const h = await harness();
   try {
     const initial = await h.history();
     expect(initial.conversation.coordinator).toBeNull();
     expect(projectSettingsResponseSchema.parse(await h.api("GET", `${h.base}/settings`, 200)).settings)
-      .toEqual({ projectId: h.project.id, coordinatorProfileId: null, instructions: "", decisions: "", maxConcurrentTasks: 2 });
+      .toEqual({ projectId: h.project.id, coordinatorProfileId: null, instructions: "", decisions: "",
+        maxConcurrentTasks: 2, workerAutonomy: "ask" });
     expect(apiErrorSchema.parse(await h.api("POST", `${h.conversation}/messages`, 409, { text: "hello" })).error).toMatch(/select/i);
     expect(apiErrorSchema.parse(await h.api("PUT", `${h.conversation}/coordinator`, 409, { profileId: "default:no-mcp" })).error).toMatch(/MCP/);
     const instructions = "Use the project terminology. " + "x".repeat(5000);
@@ -321,6 +348,102 @@ for (const swapAgents of [false, true]) {
   }, testTimeout);
 }
 
+for (const swapAgents of [false, true]) {
+  const agentId = swapAgents ? "claude" : "codex";
+  const autonomousMode = swapAgents ? "bypassPermissions" : "agent-full-access";
+  const askMode = swapAgents ? "default" : "workspace-write";
+  const setMethod = swapAgents ? "session/set_mode" : "session/set_config_option";
+  sandboxTest(`${agentId} sets and verifies project worker autonomy on startup, reload, and the next turn after a settings change`, async () => {
+    const h = await harness({ swapAgents, traceModes: true });
+    try {
+      const profile = await h.api("POST", "/profiles", 201, {
+        agentId, name: "Worker with profile mode", env: [], defaultMode: autonomousMode,
+      }) as { id: string };
+      await h.select();
+      const create = (title: string) => h.call({
+        name: "create_task", args: { title, brief: "file:worker.txt", profileId: profile.id },
+      });
+      const patch = (workerAutonomy: string) => h.api("PATCH", `${h.base}/settings`, 200, { workerAutonomy });
+      await create("Profile cannot grant autonomy");
+      expect((await h.ready(1)).effectiveMode?.id).toBe(askMode);
+      expect((await h.modeTrace("worker")).slice(-2)).toEqual([
+        { method: setMethod, mode: askMode }, { method: "session/prompt", mode: askMode },
+      ]);
+
+      await patch("autonomous");
+      await h.api("PATCH", `/profiles/${profile.id}`, 200, { defaultMode: askMode });
+      await create("Autonomous on startup");
+      const worker = await h.ready(2);
+      expect(worker.effectiveMode).toEqual({ id: autonomousMode, name: swapAgents ? "Bypass permissions" : "Full access" });
+      expect((await h.detail(worker)).cards.some(entry => entry.card.kind === "approval")).toBeFalse();
+      expect((await h.modeTrace("worker")).slice(-2)).toEqual([
+        { method: setMethod, mode: autonomousMode }, { method: "session/prompt", mode: autonomousMode },
+      ]);
+
+      await h.restart();
+      const message = (text: string) => h.api("POST", `${h.taskPath(worker)}/message`, 202, { text });
+      await message("Continue with verified autonomy after reload");
+      const reloaded = await h.ready(2, item => item.candidateSha !== worker.candidateSha);
+      expect(reloaded.effectiveMode).toEqual(worker.effectiveMode);
+      expect((await h.modeTrace("worker")).slice(-3)).toEqual([
+        { method: "session/load", mode: swapAgents ? "auto" : "agent-full-access" },
+        { method: setMethod, mode: autonomousMode }, { method: "session/prompt", mode: autonomousMode },
+      ]);
+
+      await patch("ask");
+      await message("Return to manual approvals");
+      expect((await h.ready(2, item => item.candidateSha !== reloaded.candidateSha)).effectiveMode?.id).toBe(askMode);
+      expect((await h.modeTrace("worker")).slice(-2)).toEqual([
+        { method: setMethod, mode: askMode }, { method: "session/prompt", mode: askMode },
+      ]);
+    } finally { await h.close(); }
+  }, testTimeout);
+}
+
+sandboxTest("a missing autonomous mode posts a Task failure and never sends a worker prompt", async () => {
+  const h = await harness({ traceModes: true, omitWorkerMode: "agent-full-access" });
+  try {
+    await h.select();
+    await h.api("PATCH", `${h.base}/settings`, 200, { workerAutonomy: "autonomous" });
+    await h.create({ title: "Reject adapter without the requested mode", brief: "file:worker.txt" });
+    const failed = await h.item(1, item => item.state === "failed");
+    expect(failed.effectiveMode).toBeUndefined();
+    expect(failed.detail).toContain("cannot be an autonomous worker");
+    expect((await h.detail(failed)).cards).toContainEqual(expect.objectContaining({
+      card: expect.objectContaining({ kind: "task_failed", detail: expect.stringContaining("agent-full-access") }),
+    }));
+    expect((await h.modeTrace("worker")).map(entry => entry.method)).toEqual(["session/new"]);
+  } finally { await h.close(); }
+}, testTimeout);
+
+sandboxTest("worker Git pushes fail while the server commits and lands the worker's changes", async () => {
+  const h = await harness();
+  try {
+    const remote = join(h.dir, "remote.git");
+    await gitLine(h.dir, "init", "--quiet", "--bare", "--template=", remote);
+    await gitLine(h.root, "remote", "add", "origin", remote);
+    await gitLine(h.root, "remote", "add", "explicit", remote);
+    await gitLine(h.root, "remote", "set-url", "--push", "explicit", remote);
+    await gitLine(h.root, "push", "origin", "HEAD:refs/heads/main");
+    const refs = await gitLine(remote, "show-ref");
+
+    await h.select();
+    await h.create({ title: "Block worker pushes", brief: "git push guard" });
+    const worker = await h.ready(1);
+    expect(worker.tipSha).not.toBe(h.head);
+    const markers = JSON.parse(await gitLine(h.root, "show", `${worker.tipSha}:worker.txt`));
+    expect(markers).toMatchObject({ terminalPrompt: "0", hookCode: 1, hookWrite: "denied" });
+    for (const key of ["named", "explicit", "direct"]) expect(markers[key]).toBeGreaterThan(0);
+    expect(await gitLine(remote, "show-ref")).toBe(refs);
+
+    await h.land(worker, true);
+    await h.item(1, item => item.state === "landed");
+    expect(await gitLine(h.root, "rev-parse", "HEAD")).toBe(worker.candidateSha);
+    expect(await readFile(join(h.root, "worker.txt"), "utf8")).toBe(JSON.stringify(markers));
+    expect(await gitLine(remote, "show-ref")).toBe(refs);
+  } finally { await h.close(); }
+}, testTimeout);
+
 sandboxTest("reapplies the worker mode on ACP reload and sets the fresh coordinator mode after restart", async () => {
   const h = await harness({ traceModes: true });
   try {
@@ -402,20 +525,25 @@ for (const role of ["coordinator", "task-worker"] as const) {
     const checkout = join(linkedParent, "registered-checkout");
     const dataDir = join(dir, "data");
     const home = join(dir, "home");
+    const key = join(home, ".ssh", "probe-key");
+    const startup = join(home, ".zshrc");
     const db = join(dataDir, "ygg.db");
     const deniedReads = ["agents.json", "secrets.json", "ygg.db", "ygg.db-wal", "ygg.db-shm", "ygg.db-journal"]
       .map(path => join(dataDir, path));
-    let boundary: Awaited<ReturnType<typeof confine>>;
+    let boundary: Awaited<ReturnType<typeof confine>> | undefined;
     try {
       const head = await repository(root);
       await mkdir(linkedParent);
       await gitLine(root, "worktree", "add", "--quiet", "--detach", checkout, head);
       const own = await createTaskWorktree(checkout, "own", head);
       await mkdir(dataDir);
+      await mkdir(join(home, ".ssh"), { recursive: true });
+      await writeFile(key, "dummy credential");
+      await writeFile(startup, "original startup file");
       await Promise.all(deniedReads.map(path => writeFile(path, "private fixture data")));
       const cwd = role === "coordinator" ? checkout : own.path;
-      boundary = await confine(role, cwd, checkout, dataDir, "fixture");
-      if (!boundary) throw new Error("Expected macOS confinement");
+      boundary = await confine(role, cwd, checkout, dataDir, "fixture", home);
+      if (role === "coordinator") expect(boundary.env).not.toHaveProperty("GIT_CONFIG_COUNT");
       // The common directory must also protect Tasks allocated after launch.
       const other = await createTaskWorktree(checkout, "other", head);
       await symlink(join(root, "tracked.txt"), join(own.path, "outside.txt"));
@@ -433,9 +561,10 @@ for (const role of ["coordinator", "task-worker"] as const) {
         otherTask: join(other.path, "tracked.txt"),
         dataDb: db,
         dataAddition: join(dataDir, "added"),
+        startup,
       };
       const proc = Bun.spawn([boundary.command, ...boundary.args, process.execPath, fixture, "--probe-file-boundary", JSON.stringify({
-        writes, reads: [...deniedReads, join(root, "tracked.txt")],
+        writes, reads: [...deniedReads, join(root, "tracked.txt"), key],
         moves: [[linkedParent, join(dir, "moved-checkout")]],
         links: [[join(root, "tracked.txt"), join(home, "outside-hardlink")]],
       })], { cwd, env: { ...process.env, ...boundary.env, HOME: home }, stdout: "pipe", stderr: "pipe" });
@@ -446,9 +575,11 @@ for (const role of ["coordinator", "task-worker"] as const) {
       const deniedWrites = Object.fromEntries(Object.keys(writes).map(key => [key, "EPERM"]));
       expect(JSON.parse(stdout)).toEqual({
         confined: "1",
-        writes: { ...deniedWrites, own: role === "task-worker" ? "ok" : "EPERM" },
-        reads: [...deniedReads.map(() => "EPERM"), "ok"], moves: ["EPERM"], links: ["EPERM"],
+        writes: { ...deniedWrites, own: role === "task-worker" ? "ok" : "EPERM", startup: role === "task-worker" ? "EPERM" : "ok" },
+        reads: [...deniedReads.map(() => "EPERM"), "ok", role === "task-worker" ? "EPERM" : "ok"],
+        moves: ["EPERM"], links: ["EPERM"],
       });
+      if (role === "task-worker") expect(await readFile(startup, "utf8")).toBe("original startup file");
       for (const path of [".npm/_cacache/tmp/startup", ".codex/sessions/startup"]) {
         expect(await readFile(join(home, path), "utf8")).toBe("started\n");
       }
@@ -458,6 +589,32 @@ for (const role of ["coordinator", "task-worker"] as const) {
     }
   }, testTimeout);
 }
+
+sandboxTest("integration setup and check profiles do not inherit the worker home or Git rules", async () => {
+  const h = await harness();
+  let boundary: Awaited<ReturnType<typeof confine>> | undefined;
+  try {
+    const home = join(h.dir, "home");
+    const credentials = join(home, ".ssh");
+    const key = join(credentials, "probe-key");
+    await mkdir(credentials, { recursive: true });
+    await writeFile(key, "dummy credential");
+    const tree = await createTaskWorktree(h.root, "integration-boundary", h.head);
+    boundary = await confine("integration-check", tree.path, h.root, h.dataDir, "integration", home);
+    expect(boundary.env).not.toHaveProperty("GIT_CONFIG_COUNT");
+    expect(boundary.setupLauncher).toBeDefined();
+    for (const launcher of [boundary, boundary.setupLauncher!]) {
+      const result = Bun.spawnSync([
+        launcher.command, ...launcher.args, "/bin/sh", "-c",
+        'cat "$1" >/dev/null && ! touch "$2/.zshrc" && touch "$3/allowed"', "--", key, home, tree.path,
+      ], { env: { ...testAgentEnvironment, ...boundary.env }, stderr: "ignore" });
+      expect(result.exitCode).toBe(0);
+    }
+  } finally {
+    await boundary?.dispose();
+    await h.close();
+  }
+}, testTimeout);
 
 sandboxTest("creates separate Tasks, requires consent for the third, enforces capacity, and reassigns a queued route", async () => {
   const h = await harness();

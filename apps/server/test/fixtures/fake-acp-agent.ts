@@ -47,7 +47,7 @@ const m8Role = agentArgs.find(arg => arg.startsWith("--m8-role="))?.split("=")[1
 const configModes = agentArgs.includes("--config-modes");
 const dedicatedModes = agentArgs.includes("--modes");
 const codexModes = agentArgs.includes("--codex-modes");
-const availableModes = codexModes ? [
+const availableModes = (codexModes ? [
   { id: "read-only", name: "Read-only" },
   { id: "workspace-write", name: "Workspace access" },
   { id: "agent-full-access", name: "Full access" },
@@ -57,7 +57,7 @@ const availableModes = codexModes ? [
   { id: "acceptEdits", name: "Accept edits" },
   { id: "bypassPermissions", name: "Bypass permissions" },
   ...(m8Role ? [{ id: "auto", name: "Auto" }] : []),
-];
+]).filter(mode => !agentArgs.includes(`--omit-mode=${mode.id}`));
 const inheritedMode = codexModes ? "agent-full-access" : m8Role ? "auto" : "default";
 let currentModeId = inheritedMode;
 
@@ -301,6 +301,20 @@ const connection = new AgentApp()
         }
         await writeFile(fileTask[2], `worker file: ${fileTask[2]}\n`);
         await message(`Worker wrote ${fileTask[2]}`);
+      } else if (brief === "git push guard") {
+        const git = (...args: string[]) => Bun.spawnSync(["git", ...args], { stderr: "pipe" });
+        const push = (to: string, name: string, ...options: string[]) =>
+          git("push", ...options, to, `HEAD:refs/heads/${name}`).exitCode;
+        const hook = git("config", "--get", "core.hooksPath").stdout.toString().trim();
+        const hookCode = Bun.spawnSync([join(hook, "pre-push")]).exitCode;
+        const hookWrite = await writeFile(join(hook, "pre-push"), "unexpected hook write").then(() => "wrote", () => "denied");
+        await writeFile("worker.txt", JSON.stringify({
+          named: push("origin", "named"),
+          explicit: push("explicit", "explicit", "--no-verify"),
+          direct: push(git("remote", "get-url", "origin").stdout.toString().trim(), "direct"),
+          terminalPrompt: process.env.GIT_TERMINAL_PROMPT, hookCode, hookWrite,
+        }));
+        await message("Git guard exercised");
       } else if (brief === "permissions") {
         await exerciseMcpPermissions("ask_question", "create_task");
         const outcome = await requestPermission({ toolCallId: "execute", title: "Run a command", kind: "execute" });
