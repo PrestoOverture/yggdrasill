@@ -6,23 +6,27 @@ import type {
   WorkItemDetailResponse,
 } from "@ygg/protocol";
 import { STRINGS } from "../i18n/strings.js";
-import { formatBoardTimestamp, formatShortSha } from "../state/board.js";
+import { formatShortSha } from "../state/board.js";
 import { evaluateComposerSubmission } from "../state/m8-cards.js";
 import {
+  createHostCheckConfirmation,
   executeLandAttempt,
   executeLandConfirmation,
   formatCheckCounts,
-  getCheckCounts,
-  getCheckFailureKind,
   getInitialLandConfirmation,
+  getMatchingHostCheck,
   getWorkItemDiffFlags,
+  resolveVisibleHostCheckConfirmation,
   resolveVisibleLandConfirmation,
   type LandTaskFn,
+  type PendingHostCheckConfirmation,
   type PendingLandConfirmation,
+  type RunHostCheckFn,
 } from "../state/m8-checks.js";
 import {
   filterWorkerSessionEventsForTaskThread,
   getWorkItemActions,
+  getWorkItemEffectiveMode,
   getWorkItemHeaderBase,
   getWorkItemStatusMeta,
 } from "../state/m8-tasks.js";
@@ -32,9 +36,12 @@ import {
   type TimelineItem,
 } from "../state/viewModels.js";
 import {
+  CheckDetailsCard,
   CheckStatusPill,
   DiffFlagChips,
-  FailureKindPill,
+  HostCheckConfirmationBox,
+  HostCheckRunningPill,
+  HostCheckStatusPill,
   LandConfirmationBox,
 } from "./CheckEvidence.js";
 import {
@@ -59,6 +66,7 @@ type TaskPanelProps = {
   onDiscard: (taskId: string) => Promise<void>;
   onRebaseRetest: (taskId: string, candidateSha: string) => Promise<void>;
   onLand: LandTaskFn;
+  onRunHostCheck?: RunHostCheckFn;
   cardCallbacks: CardActionCallbacks;
 };
 
@@ -219,6 +227,7 @@ export function TaskPanel({
   onDiscard,
   onRebaseRetest,
   onLand,
+  onRunHostCheck,
   cardCallbacks,
 }: TaskPanelProps) {
   const [messageDraft, setMessageDraft] = useState("");
@@ -228,12 +237,25 @@ export function TaskPanel({
     workItemId: string;
     confirmation: PendingLandConfirmation;
   } | null>(null);
+  const [pendingHostCheckConfirm, setPendingHostCheckConfirm] = useState<{
+    workItemId: string;
+    confirmation: PendingHostCheckConfirmation;
+  } | null>(null);
   const [yesNudge, setYesNudge] = useState(false);
 
+  const runHostCheck = onRunHostCheck ?? cardCallbacks.onRunHostCheckTask;
   const actions = useMemo(() => getWorkItemActions(workItem), [workItem]);
   const statusMeta = useMemo(() => getWorkItemStatusMeta(workItem), [workItem]);
   const headerBase = useMemo(() => getWorkItemHeaderBase(workItem), [workItem]);
+  const effectiveMode = useMemo(() => getWorkItemEffectiveMode(workItem), [workItem]);
   const workItemDiffFlags = useMemo(() => getWorkItemDiffFlags(workItem), [workItem]);
+  const matchingHostCheck = useMemo(
+    () =>
+      workItem.candidateSha
+        ? getMatchingHostCheck(workItem.hostCheck, workItem.candidateSha)
+        : undefined,
+    [workItem],
+  );
   const activeLandConfirm = useMemo(
     () =>
       pendingLandConfirm && pendingLandConfirm.workItemId === workItem.id
@@ -241,8 +263,13 @@ export function TaskPanel({
         : null,
     [pendingLandConfirm, workItem],
   );
-  const checkCounts = getCheckCounts(workItem.checks);
-  const checkFailureKind = getCheckFailureKind(workItem.checks);
+  const activeHostCheckConfirm = useMemo(
+    () =>
+      pendingHostCheckConfirm && pendingHostCheckConfirm.workItemId === workItem.id
+        ? resolveVisibleHostCheckConfirmation(pendingHostCheckConfirm.confirmation, workItem)
+        : null,
+    [pendingHostCheckConfirm, workItem],
+  );
   const workItemsById = useMemo(
     () => new Map(workItems.map(item => [item.id, item])),
     [workItems],
@@ -362,6 +389,16 @@ export function TaskPanel({
             >
               <span className="m8-task-panel-base-label">{headerBase.label}</span>
               <code className="board-sha">@{headerBase.shortSha}</code>
+            </span>
+          )}
+          {effectiveMode && (
+            <span
+              className="m8-task-panel-mode"
+              data-effective-mode-id={effectiveMode.id}
+              title={`${STRINGS.task.effectiveModeLabel}: ${effectiveMode.label} (${effectiveMode.id})`}
+            >
+              <span className="m8-task-panel-mode-label">{STRINGS.task.effectiveModeLabel}</span>
+              <span className="m8-task-panel-mode-value">{effectiveMode.label}</span>
             </span>
           )}
         </div>
@@ -509,73 +546,95 @@ export function TaskPanel({
           <div className="m8-task-checks">
             {!workItem.checks ? (
               <p className="muted-note">{STRINGS.task.checksEmpty}</p>
-            ) : workItem.checks.outcome === "unavailable" ? (
-              <div className="m8-checks-unavailable-card">
-                <div className="m8-card-meta-row">
-                  <CheckStatusPill checks={workItem.checks} showCounts={false} />
-                </div>
-                <p>{STRINGS.task.checksUnavailableBody}</p>
-                <DiffFlagChips diffFlags={workItemDiffFlags} />
-                <div className="m8-kv-row">
-                  <span>{STRINGS.task.landCandidateSha}</span>
-                  <code className="board-sha">{workItem.checks.candidateSha}</code>
-                </div>
-              </div>
             ) : (
-              <div className="m8-checks-card" data-outcome={workItem.checks.outcome}>
-                <div className="m8-card-meta-row">
-                  <CheckStatusPill checks={workItem.checks} showCounts={false} />
-                  <FailureKindPill failureKind={checkFailureKind} />
-                  <code className="board-sha" title={workItem.checks.candidateSha}>
-                    {formatShortSha(workItem.checks.candidateSha)}
-                  </code>
-                </div>
-                {workItem.checks.outcome === "partial" && (
-                  <p className="m8-checks-partial-note">
-                    {STRINGS.task.checksPartialBody(workItem.checks.counts.skipped)}
-                  </p>
-                )}
-                <DiffFlagChips diffFlags={workItemDiffFlags} />
-                <div className="m8-kv-list">
-                  {checkCounts && (
-                    <div className="m8-kv-row">
-                      <span>{STRINGS.task.checksCountsLabel}</span>
-                      <span className="m8-checks-counts" data-outcome={workItem.checks.outcome}>
-                        {formatCheckCounts(checkCounts)}
-                      </span>
-                    </div>
+              <>
+                <CheckDetailsCard
+                  check={workItem.checks}
+                  boundary="confined"
+                  showBoundaryLabel={Boolean(
+                    workItem.hostCheckRunning ||
+                      matchingHostCheck ||
+                      workItem.checks.outcome === "partial",
                   )}
-                  {checkFailureKind && (
-                    <div className="m8-kv-row">
-                      <span>{STRINGS.task.checksFailureKindLabel}</span>
-                      <span>{STRINGS.checks.failureKindNames[checkFailureKind]}</span>
+                  diffFlags={workItemDiffFlags}
+                />
+
+                {workItem.hostCheckRunning ? (
+                  <div
+                    className="m8-checks-card m8-host-check-card is-running"
+                    data-boundary="host"
+                    data-host-check-running="true"
+                  >
+                    <div className="m8-card-meta-row">
+                      <HostCheckRunningPill />
+                      {workItem.candidateSha && (
+                        <code className="board-sha" title={workItem.candidateSha}>
+                          {formatShortSha(workItem.candidateSha)}
+                        </code>
+                      )}
                     </div>
-                  )}
-                  <div className="m8-kv-row">
-                    <span>{STRINGS.task.checksCommandLabel}</span>
-                    <code>{workItem.checks.command}</code>
+                    <p className="m8-host-check-running-text">
+                      {STRINGS.checks.hostCheckRunningDetail(
+                        workItem.candidateSha ? formatShortSha(workItem.candidateSha) : "—",
+                      )}
+                    </p>
                   </div>
-                  <div className="m8-kv-row">
-                    <span>{STRINGS.task.checksCwdLabel}</span>
-                    <code>{workItem.checks.cwd}</code>
-                  </div>
-                  <div className="m8-kv-row">
-                    <span>{STRINGS.task.checksExitCodeLabel}</span>
-                    <code>{workItem.checks.exitCode === null ? "—" : workItem.checks.exitCode}</code>
-                  </div>
-                  <div className="m8-kv-row">
-                    <span>{STRINGS.task.checksTimeoutLabel}</span>
-                    <span>{workItem.checks.timeoutSec}s</span>
-                  </div>
-                  <div className="m8-kv-row">
-                    <span>{STRINGS.task.checksFinishedLabel}</span>
-                    <span>{formatBoardTimestamp(workItem.checks.finishedAt)}</span>
-                  </div>
-                </div>
-                {workItem.checks.detail && (
-                  <pre className="board-failure-box">{workItem.checks.detail}</pre>
+                ) : (
+                  matchingHostCheck && (
+                    <CheckDetailsCard
+                      check={matchingHostCheck}
+                      boundary="host"
+                      note={
+                        workItem.checks.outcome === "partial"
+                          ? matchingHostCheck.outcome === "passed"
+                            ? STRINGS.checks.hostPassedWaivesPartial(
+                                formatShortSha(matchingHostCheck.candidateSha),
+                              )
+                            : STRINGS.checks.hostFailedKeepsPartial
+                          : undefined
+                      }
+                    />
+                  )
                 )}
-              </div>
+
+                {actions.canRunHostCheck && actions.hostCheckCandidateSha && (
+                  <div className="m8-checks-actions">
+                    <button
+                      type="button"
+                      className="btn btn-sm btn-subtle"
+                      disabled={actionBusy}
+                      onClick={() => {
+                        setPendingLandConfirm(null);
+                        const confirm = createHostCheckConfirmation(
+                          workItem,
+                          actions.hostCheckCandidateSha!,
+                          workItemDiffFlags,
+                        );
+                        setPendingHostCheckConfirm(
+                          confirm ? { workItemId: workItem.id, confirmation: confirm } : null,
+                        );
+                      }}
+                    >
+                      {STRINGS.checks.runHostCheckButton}
+                    </button>
+                  </div>
+                )}
+
+                {activeHostCheckConfirm && (
+                  <HostCheckConfirmationBox
+                    confirmation={activeHostCheckConfirm}
+                    busy={actionBusy}
+                    onOpenDiff={() => onChangeTab("diff")}
+                    onConfirm={() =>
+                      void runTaskAction(async () => {
+                        await runHostCheck(workItem.id, activeHostCheckConfirm.candidateSha);
+                        setPendingHostCheckConfirm(null);
+                      })
+                    }
+                    onCancel={() => setPendingHostCheckConfirm(null)}
+                  />
+                )}
+              </>
             )}
           </div>
         )}
@@ -603,11 +662,36 @@ export function TaskPanel({
                     </span>
                   </div>
                 )}
+                {(workItem.hostCheckRunning || matchingHostCheck) && (
+                  <div className="m8-kv-row">
+                    <span>{STRINGS.task.landHostCheckLabel}</span>
+                    <span className="m8-land-checks-value">
+                      {workItem.hostCheckRunning ? (
+                        <HostCheckRunningPill />
+                      ) : (
+                        matchingHostCheck && <HostCheckStatusPill hostCheck={matchingHostCheck} />
+                      )}
+                    </span>
+                  </div>
+                )}
               </div>
 
               <DiffFlagChips diffFlags={workItemDiffFlags} />
 
               {workItem.diffStat && <pre className="m8-diffstat-box">{workItem.diffStat}</pre>}
+
+              {workItem.hostCheckRunning && (
+                <div
+                  className="m8-host-check-running-card"
+                  data-boundary="host"
+                  data-host-check-running="true"
+                >
+                  <div className="m8-card-meta-row">
+                    <HostCheckRunningPill />
+                  </div>
+                  <p>{STRINGS.task.landHostCheckRunningNote}</p>
+                </div>
+              )}
 
               {actions.canRebaseRetest && workItem.baseBehindBy && actions.rebaseCandidateSha && (
                 <div className="m8-card-warn">
@@ -636,19 +720,37 @@ export function TaskPanel({
                 </div>
               )}
 
+              {actions.hostCheckPassedForCandidate &&
+                workItem.state === "ready" &&
+                workItem.checks.outcome === "partial" && (
+                  <div
+                    className="m8-host-check-passed-card"
+                    data-boundary="host"
+                    data-outcome="passed"
+                  >
+                    <strong>{STRINGS.checks.hostPassedSublabel}</strong>
+                    <p>
+                      {STRINGS.checks.hostPassedWaivesPartial(formatShortSha(workItem.candidateSha))}
+                    </p>
+                  </div>
+                )}
+
               {actions.needsPartialChecksConfirm &&
                 workItem.state === "ready" &&
                 workItem.checks.outcome === "partial" && (
                   <div className="m8-checks-partial-card">
                     <strong>{STRINGS.task.checksPartialTitle}</strong>
                     <p>{STRINGS.task.checksPartialBody(workItem.checks.counts.skipped)}</p>
+                    {matchingHostCheck && matchingHostCheck.outcome !== "passed" && (
+                      <p>{STRINGS.checks.hostFailedKeepsPartial}</p>
+                    )}
                     <div className="m8-checks-counts" data-outcome="partial">
                       {formatCheckCounts(workItem.checks.counts)}
                     </div>
                   </div>
                 )}
 
-              {!actions.canLand && (
+              {!actions.canLand && !workItem.hostCheckRunning && (
                 <p className="muted-note">{STRINGS.task.landNotReadyNote(workItem.state)}</p>
               )}
 
@@ -659,10 +761,12 @@ export function TaskPanel({
                     className="btn btn-primary"
                     disabled={actionBusy}
                     onClick={() => {
+                      setPendingHostCheckConfirm(null);
                       const initialConfirm = getInitialLandConfirmation(
                         workItem.checks,
                         actions.landCandidateSha!,
                         workItemDiffFlags,
+                        workItem.hostCheck,
                       );
                       if (initialConfirm) {
                         setPendingLandConfirm({
@@ -677,6 +781,7 @@ export function TaskPanel({
                           candidateSha: actions.landCandidateSha!,
                           checks: workItem.checks,
                           diffFlags: workItemDiffFlags,
+                          hostCheck: workItem.hostCheck,
                           liveWorkItem: workItem,
                           onLand,
                         });
@@ -690,7 +795,42 @@ export function TaskPanel({
                   >
                     {actionBusy ? STRINGS.task.actions.landing : STRINGS.task.actions.land}
                   </button>
+                  {actions.canRunHostCheck && actions.hostCheckCandidateSha && (
+                    <button
+                      type="button"
+                      className="btn btn-subtle"
+                      disabled={actionBusy}
+                      onClick={() => {
+                        setPendingLandConfirm(null);
+                        const confirm = createHostCheckConfirmation(
+                          workItem,
+                          actions.hostCheckCandidateSha!,
+                          workItemDiffFlags,
+                        );
+                        setPendingHostCheckConfirm(
+                          confirm ? { workItemId: workItem.id, confirmation: confirm } : null,
+                        );
+                      }}
+                    >
+                      {STRINGS.checks.runHostCheckButton}
+                    </button>
+                  )}
                 </div>
+              )}
+
+              {activeHostCheckConfirm && (
+                <HostCheckConfirmationBox
+                  confirmation={activeHostCheckConfirm}
+                  busy={actionBusy}
+                  onOpenDiff={() => onChangeTab("diff")}
+                  onConfirm={() =>
+                    void runTaskAction(async () => {
+                      await runHostCheck(workItem.id, activeHostCheckConfirm.candidateSha);
+                      setPendingHostCheckConfirm(null);
+                    })
+                  }
+                  onCancel={() => setPendingHostCheckConfirm(null)}
+                />
               )}
 
               {activeLandConfirm && (

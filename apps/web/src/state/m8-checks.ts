@@ -4,6 +4,8 @@ import type {
   WorkItemCheck,
   WorkItemCheckCounts,
   WorkItemCheckFailureKind,
+  WorkItemCheckSetup,
+  WorkItemHostCheck,
 } from "@ygg/protocol";
 import type { LandConfirmationRequired } from "../api/m8-client.js";
 import { STRINGS } from "../i18n/strings.js";
@@ -34,6 +36,13 @@ export type LandTaskFn = (
   confirm?: LandConfirmOptions,
 ) => Promise<LandActionResult>;
 
+export type RunHostCheckFn = (taskId: string, candidateSha: string) => Promise<void>;
+
+export type PendingHostCheckConfirmation = {
+  candidateSha: string;
+  diffFlags?: WorkItemCandidateDiffFlags;
+};
+
 export type PendingLandConfirmation =
   | {
       kind: "unavailable";
@@ -61,6 +70,95 @@ export function formatCheckCounts(counts: WorkItemCheckCounts): string {
 export function getCheckCounts(check: WorkItemCheck | undefined): WorkItemCheckCounts | undefined {
   if (!check || check.outcome === "unavailable") return undefined;
   return check.counts;
+}
+
+export function getCheckSetup(check: WorkItemCheck | undefined): WorkItemCheckSetup | undefined {
+  if (!check || check.outcome === "unavailable") return undefined;
+  return check.setup;
+}
+
+export function getSetupOutcomeLabel(outcome: WorkItemCheckSetup["outcome"]): string {
+  return STRINGS.checks.setupOutcomes[outcome];
+}
+
+export function formatSetupDuration(durationMs: number): string {
+  if (durationMs < 1000) {
+    return `${Math.round(durationMs)}ms`;
+  }
+  const seconds = durationMs / 1000;
+  return seconds >= 10 ? `${seconds.toFixed(1)}s` : `${seconds.toFixed(2)}s`;
+}
+
+export function getMatchingHostCheck(
+  hostCheck: WorkItemHostCheck | undefined,
+  candidateSha: string,
+): WorkItemHostCheck | undefined {
+  if (!hostCheck || hostCheck.boundary !== "host" || hostCheck.candidateSha !== candidateSha) {
+    return undefined;
+  }
+  return hostCheck;
+}
+
+export function hasPassedHostCheck(
+  hostCheck: WorkItemHostCheck | undefined,
+  candidateSha: string,
+): boolean {
+  const matched = getMatchingHostCheck(hostCheck, candidateSha);
+  return matched?.outcome === "passed";
+}
+
+export function canRunHostCheckForWorkItem(workItem: WorkItem | undefined): boolean {
+  return Boolean(
+    workItem &&
+      workItem.state === "ready" &&
+      !workItem.hostCheckRunning &&
+      workItem.checks.outcome === "partial",
+  );
+}
+
+export function createHostCheckConfirmation(
+  workItem: WorkItem | undefined,
+  candidateSha: string,
+  fallbackDiffFlags?: WorkItemCandidateDiffFlags,
+): PendingHostCheckConfirmation | null {
+  if (!canRunHostCheckForWorkItem(workItem) || !workItem || workItem.state !== "ready") {
+    return null;
+  }
+  if (workItem.candidateSha !== candidateSha) return null;
+  const diffFlags = workItem.diffFlags ?? fallbackDiffFlags;
+  return {
+    candidateSha,
+    ...(diffFlags ? { diffFlags } : {}),
+  };
+}
+
+export function resolveVisibleHostCheckConfirmation(
+  pending: PendingHostCheckConfirmation | null,
+  workItem: WorkItem | undefined,
+  cardCandidateSha?: string,
+): PendingHostCheckConfirmation | null {
+  if (!pending || !canRunHostCheckForWorkItem(workItem) || !workItem || workItem.state !== "ready") {
+    return null;
+  }
+  if (workItem.candidateSha !== pending.candidateSha) return null;
+  if (cardCandidateSha !== undefined && cardCandidateSha !== pending.candidateSha) return null;
+  return workItem.diffFlags ? { ...pending, diffFlags: workItem.diffFlags } : pending;
+}
+
+export async function executeHostCheckConfirmation(params: {
+  workItemId: string;
+  pending: PendingHostCheckConfirmation;
+  onRunHostCheck: RunHostCheckFn;
+}): Promise<{ ok: true } | { ok: false; error: string }> {
+  try {
+    await params.onRunHostCheck(params.workItemId, params.pending.candidateSha);
+    return { ok: true };
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : STRINGS.checks.hostCheckFailedFallback,
+    };
+  }
 }
 
 export function getCheckFailureKind(
@@ -122,6 +220,7 @@ export function getInitialLandConfirmation(
   checks: WorkItemCheck | undefined,
   candidateSha: string,
   diffFlags?: WorkItemCandidateDiffFlags,
+  hostCheck?: WorkItemHostCheck,
 ): PendingLandConfirmation | null {
   if (!checks) return null;
   if (checks.outcome === "unavailable") {
@@ -133,6 +232,9 @@ export function getInitialLandConfirmation(
     };
   }
   if (checks.outcome === "partial") {
+    if (hasPassedHostCheck(hostCheck, candidateSha)) {
+      return null;
+    }
     return {
       kind: "partial",
       candidateSha,
@@ -198,7 +300,7 @@ export function resolveVisibleLandConfirmation(
   workItem: WorkItem | undefined,
   cardCandidateSha?: string,
 ): PendingLandConfirmation | null {
-  if (!pending || !workItem || workItem.state !== "ready") {
+  if (!pending || !workItem || workItem.state !== "ready" || workItem.hostCheckRunning) {
     return null;
   }
 
@@ -209,6 +311,10 @@ export function resolveVisibleLandConfirmation(
     const matchesServerSha = workItem.candidateSha === pending.candidateSha;
     const matchesOriginSha = workItem.candidateSha === pending.originCandidateSha;
     if (!matchesServerSha && !matchesOriginSha) return null;
+  }
+
+  if (pending.kind === "partial" && hasPassedHostCheck(workItem.hostCheck, pending.candidateSha)) {
+    return null;
   }
 
   if (
@@ -224,18 +330,25 @@ export function resolveVisibleLandConfirmation(
 
 /**
  * Starts a Land click: opens local confirmation immediately for unavailable/partial checks
- * without hitting the server, or sends Land and turns a 409 confirmation response into a
- * confirmation bound to the SHA from that response.
+ * without hitting the server (unless a host check passed for the same SHA), or sends Land and
+ * turns a 409 confirmation response into a confirmation bound to the SHA from that response.
  */
 export async function executeLandAttempt(params: {
   workItemId: string;
   candidateSha: string;
   checks: WorkItemCheck | undefined;
   diffFlags?: WorkItemCandidateDiffFlags;
+  hostCheck?: WorkItemHostCheck;
   liveWorkItem?: WorkItem;
   onLand: LandTaskFn;
 }): Promise<{ pendingConfirmation: PendingLandConfirmation | null }> {
-  const initial = getInitialLandConfirmation(params.checks, params.candidateSha, params.diffFlags);
+  const effectiveHostCheck = params.hostCheck ?? params.liveWorkItem?.hostCheck;
+  const initial = getInitialLandConfirmation(
+    params.checks,
+    params.candidateSha,
+    params.diffFlags,
+    effectiveHostCheck,
+  );
   if (initial) {
     return { pendingConfirmation: initial };
   }

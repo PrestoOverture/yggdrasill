@@ -22,6 +22,7 @@ import {
   type PublicProfile,
   type Run,
   type WorkItem,
+  type WorkItemHostCheck,
   type WorkItemMessage,
 } from "@ygg/protocol";
 import type { CoordinatorAgentInfo } from "../state/m8-coordinator.js";
@@ -30,6 +31,7 @@ import {
   isAffirmativeApprovalText,
   isTaskClosedForMessages,
 } from "../state/m8-cards.js";
+import { hasPassedHostCheck } from "../state/m8-checks.js";
 import type { WebSessionInfo } from "../state/orchestration.js";
 import type { ViewMode } from "../state/preferences.js";
 import { ApiClientError, type ApiClient } from "./client.js";
@@ -85,6 +87,9 @@ const SHA_1 = "1".repeat(40);
 const SHA_2 = "2".repeat(40);
 const SHA_3 = "3".repeat(40);
 const SHA_4 = "4".repeat(40);
+const SHA_5 = "5".repeat(40);
+const SHA_6 = "6".repeat(40);
+const SHA_7 = "7".repeat(40);
 
 function makeSeedBoardView(): BoardView {
   return {
@@ -369,6 +374,7 @@ export function createM8StubRuntime(): M8StubRuntime {
       updatedAt: "2026-12-03T09:05:00.000Z",
       state: "ready",
       sessionId: "worker-1",
+      effectiveMode: { id: "workspace-write", name: "Workspace write" },
       worktreeId: "tree-1",
       baseSha: SHA_A,
       lastActivityAt: "2026-12-03T09:00:00.000Z",
@@ -384,6 +390,12 @@ export function createM8StubRuntime(): M8StubRuntime {
         timeoutSec: 900,
         exitCode: 0,
         finishedAt: "2026-12-03T09:04:00.000Z",
+        setup: {
+          outcome: "passed",
+          command: "bun install --frozen-lockfile --ignore-scripts",
+          durationMs: 1420,
+          exitCode: 0,
+        },
       },
       baseBehindBy: 2,
     },
@@ -403,6 +415,7 @@ export function createM8StubRuntime(): M8StubRuntime {
       updatedAt: "2026-12-03T09:05:00.000Z",
       state: "working",
       sessionId: "worker-2",
+      effectiveMode: { id: "default", name: "Manual" },
       worktreeId: "tree-2",
       baseSha: SHA_A,
       lastActivityAt: "2026-12-03T09:00:00.000Z",
@@ -578,6 +591,7 @@ export function createM8StubRuntime(): M8StubRuntime {
       updatedAt: "2026-12-03T09:05:00.000Z",
       state: "failed",
       sessionId: "worker-9",
+      effectiveMode: { id: "workspace-write", name: "Workspace write" },
       worktreeId: "tree-9",
       baseSha: SHA_A,
       lastActivityAt: "2026-12-03T09:00:00.000Z",
@@ -599,6 +613,9 @@ export function createM8StubRuntime(): M8StubRuntime {
           passed: 31,
           failed: 1,
           skipped: 0,
+        },
+        setup: {
+          outcome: "skipped",
         },
       },
       detail: "Integration checks failed.",
@@ -708,6 +725,7 @@ export function createM8StubRuntime(): M8StubRuntime {
       updatedAt: "2026-12-03T09:05:00.000Z",
       state: "ready",
       sessionId: "worker-14",
+      effectiveMode: { id: "default", name: "Manual" },
       worktreeId: "tree-14",
       baseSha: SHA_A,
       lastActivityAt: "2026-12-03T09:05:00.000Z",
@@ -733,6 +751,204 @@ export function createM8StubRuntime(): M8StubRuntime {
           passed: 33,
           failed: 0,
           skipped: 2,
+        },
+        setup: {
+          outcome: "passed",
+          command: "bun install --frozen-lockfile --ignore-scripts",
+          durationMs: 850,
+          exitCode: 0,
+        },
+      },
+    },
+    {
+      id: "task-15",
+      projectId: "records",
+      number: 15,
+      title: "Verify sandboxed runner",
+      brief: "Add Seatbelt confinement checks for integration worktrees.",
+      profileId: "default:claude",
+      branch: "ygg/task-15",
+      targetBranch: "main",
+      featureIds: ["lookup"],
+      dependsOn: [],
+      overlappingWorkItemIds: [],
+      createdAt: "2026-12-03T09:04:00.000Z",
+      updatedAt: "2026-12-03T09:06:00.000Z",
+      state: "ready",
+      sessionId: "worker-15",
+      effectiveMode: { id: "default", name: "Manual" },
+      worktreeId: "tree-15",
+      baseSha: SHA_A,
+      lastActivityAt: "2026-12-03T09:06:00.000Z",
+      tipSha: SHA_B,
+      targetSha: SHA_C,
+      candidateSha: SHA_5,
+      diffStat:
+        " src/records.ts | 8 ++++++++\n test/records.test.ts | 6 ++++++\n 2 files changed, 14 insertions(+)",
+      diffFlags: {
+        testsChanged: true,
+        testEntryPointsChanged: false,
+        dependencyFilesChanged: false,
+      },
+      checks: {
+        outcome: "partial",
+        candidateSha: SHA_5,
+        command: "bun test",
+        cwd: ".",
+        timeoutSec: 900,
+        exitCode: 0,
+        finishedAt: "2026-12-03T09:06:00.000Z",
+        counts: {
+          passed: 33,
+          failed: 0,
+          skipped: 3,
+        },
+        setup: {
+          outcome: "passed",
+          command: "bun install --frozen-lockfile --ignore-scripts",
+          durationMs: 1180,
+          exitCode: 0,
+        },
+      },
+      hostCheckRunning: true,
+    },
+    {
+      id: "task-16",
+      projectId: "records",
+      number: 16,
+      title: "Add strict path validation",
+      brief: "Validate canonical repo paths with realpath before file access.",
+      profileId: "default:codex",
+      branch: "ygg/task-16",
+      targetBranch: "main",
+      featureIds: ["edit"],
+      dependsOn: [],
+      overlappingWorkItemIds: [],
+      createdAt: "2026-12-03T09:04:30.000Z",
+      updatedAt: "2026-12-03T09:07:00.000Z",
+      state: "ready",
+      sessionId: "worker-16",
+      effectiveMode: { id: "workspace-write", name: "Workspace write" },
+      worktreeId: "tree-16",
+      baseSha: SHA_A,
+      lastActivityAt: "2026-12-03T09:07:00.000Z",
+      tipSha: SHA_B,
+      targetSha: SHA_C,
+      candidateSha: SHA_6,
+      diffStat:
+        " src/edit.ts | 12 ++++++++++++\n test/edit.test.ts | 9 +++++++++\n 2 files changed, 21 insertions(+)",
+      diffFlags: {
+        testsChanged: true,
+        testEntryPointsChanged: false,
+        dependencyFilesChanged: false,
+      },
+      checks: {
+        outcome: "partial",
+        candidateSha: SHA_6,
+        command: "bun test",
+        cwd: ".",
+        timeoutSec: 900,
+        exitCode: 0,
+        finishedAt: "2026-12-03T09:06:30.000Z",
+        counts: {
+          passed: 34,
+          failed: 0,
+          skipped: 2,
+        },
+        setup: {
+          outcome: "passed",
+          command: "bun install --frozen-lockfile --ignore-scripts",
+          durationMs: 920,
+          exitCode: 0,
+        },
+      },
+      hostCheck: {
+        boundary: "host",
+        outcome: "passed",
+        candidateSha: SHA_6,
+        command: "bun test",
+        cwd: ".",
+        timeoutSec: 900,
+        exitCode: 0,
+        finishedAt: "2026-12-03T09:07:00.000Z",
+        counts: {
+          passed: 36,
+          failed: 0,
+          skipped: 0,
+        },
+        setup: {
+          outcome: "passed",
+          command: "bun install --frozen-lockfile --ignore-scripts",
+          durationMs: 1120,
+          exitCode: 0,
+        },
+      },
+    },
+    {
+      id: "task-17",
+      projectId: "records",
+      number: 17,
+      title: "Isolate temp workspace",
+      brief: "Run host check in an isolated disposable scratch directory.",
+      profileId: "default:claude",
+      branch: "ygg/task-17",
+      targetBranch: "main",
+      featureIds: ["edit"],
+      dependsOn: [],
+      overlappingWorkItemIds: [],
+      createdAt: "2026-12-03T09:05:00.000Z",
+      updatedAt: "2026-12-03T09:08:00.000Z",
+      state: "ready",
+      sessionId: "worker-17",
+      effectiveMode: { id: "default", name: "Manual" },
+      worktreeId: "tree-17",
+      baseSha: SHA_A,
+      lastActivityAt: "2026-12-03T09:08:00.000Z",
+      tipSha: SHA_B,
+      targetSha: SHA_C,
+      candidateSha: SHA_7,
+      diffStat:
+        " src/edit.ts | 7 +++++++\n test/edit.test.ts | 5 +++++\n 2 files changed, 12 insertions(+)",
+      diffFlags: {
+        testsChanged: true,
+        testEntryPointsChanged: true,
+        dependencyFilesChanged: false,
+      },
+      checks: {
+        outcome: "partial",
+        candidateSha: SHA_7,
+        command: "bun test",
+        cwd: ".",
+        timeoutSec: 900,
+        exitCode: 0,
+        finishedAt: "2026-12-03T09:07:15.000Z",
+        counts: {
+          passed: 32,
+          failed: 0,
+          skipped: 4,
+        },
+        setup: {
+          outcome: "skipped",
+        },
+      },
+      hostCheck: {
+        boundary: "host",
+        outcome: "failed",
+        candidateSha: SHA_7,
+        command: "bun test",
+        cwd: ".",
+        timeoutSec: 900,
+        exitCode: 1,
+        finishedAt: "2026-12-03T09:08:00.000Z",
+        failureKind: "tests",
+        detail: "Host sandbox boundary test failed on macOS.",
+        counts: {
+          passed: 35,
+          failed: 1,
+          skipped: 0,
+        },
+        setup: {
+          outcome: "skipped",
         },
       },
     },
@@ -1032,7 +1248,203 @@ export function createM8StubRuntime(): M8StubRuntime {
               failed: 0,
               skipped: 2,
             },
+            setup: {
+              outcome: "passed",
+              command: "bun install --frozen-lockfile --ignore-scripts",
+              durationMs: 850,
+              exitCode: 0,
+            },
           },
+        },
+      },
+    },
+    {
+      id: "ready-host-running",
+      projectId: "records",
+      seq: 18,
+      createdAt: "2026-12-03T09:06:00.000Z",
+      kind: "card",
+      card: {
+        kind: "task_ready",
+        workItemId: "task-15",
+        taskNumber: 15,
+        candidate: {
+          baseSha: SHA_A,
+          tipSha: SHA_B,
+          targetSha: SHA_C,
+          candidateSha: SHA_5,
+          diffStat:
+            " src/records.ts | 8 ++++++++\n test/records.test.ts | 6 ++++++\n 2 files changed, 14 insertions(+)",
+          diffFlags: {
+            testsChanged: true,
+            testEntryPointsChanged: false,
+            dependencyFilesChanged: false,
+          },
+          checks: {
+            outcome: "partial",
+            candidateSha: SHA_5,
+            command: "bun test",
+            cwd: ".",
+            timeoutSec: 900,
+            exitCode: 0,
+            finishedAt: "2026-12-03T09:06:00.000Z",
+            counts: {
+              passed: 33,
+              failed: 0,
+              skipped: 3,
+            },
+            setup: {
+              outcome: "passed",
+              command: "bun install --frozen-lockfile --ignore-scripts",
+              durationMs: 1180,
+              exitCode: 0,
+            },
+          },
+        },
+      },
+    },
+    {
+      id: "ready-host-passed",
+      projectId: "records",
+      seq: 19,
+      createdAt: "2026-12-03T09:07:00.000Z",
+      kind: "card",
+      card: {
+        kind: "task_ready",
+        workItemId: "task-16",
+        taskNumber: 16,
+        candidate: {
+          baseSha: SHA_A,
+          tipSha: SHA_B,
+          targetSha: SHA_C,
+          candidateSha: SHA_6,
+          diffStat:
+            " src/edit.ts | 12 ++++++++++++\n test/edit.test.ts | 9 +++++++++\n 2 files changed, 21 insertions(+)",
+          diffFlags: {
+            testsChanged: true,
+            testEntryPointsChanged: false,
+            dependencyFilesChanged: false,
+          },
+          checks: {
+            outcome: "partial",
+            candidateSha: SHA_6,
+            command: "bun test",
+            cwd: ".",
+            timeoutSec: 900,
+            exitCode: 0,
+            finishedAt: "2026-12-03T09:06:30.000Z",
+            counts: {
+              passed: 34,
+              failed: 0,
+              skipped: 2,
+            },
+            setup: {
+              outcome: "passed",
+              command: "bun install --frozen-lockfile --ignore-scripts",
+              durationMs: 920,
+              exitCode: 0,
+            },
+          },
+          hostCheck: {
+            boundary: "host",
+            outcome: "passed",
+            candidateSha: SHA_6,
+            command: "bun test",
+            cwd: ".",
+            timeoutSec: 900,
+            exitCode: 0,
+            finishedAt: "2026-12-03T09:07:00.000Z",
+            counts: {
+              passed: 36,
+              failed: 0,
+              skipped: 0,
+            },
+            setup: {
+              outcome: "passed",
+              command: "bun install --frozen-lockfile --ignore-scripts",
+              durationMs: 1120,
+              exitCode: 0,
+            },
+          },
+        },
+      },
+    },
+    {
+      id: "ready-host-failed",
+      projectId: "records",
+      seq: 20,
+      createdAt: "2026-12-03T09:08:00.000Z",
+      kind: "card",
+      card: {
+        kind: "task_ready",
+        workItemId: "task-17",
+        taskNumber: 17,
+        candidate: {
+          baseSha: SHA_A,
+          tipSha: SHA_B,
+          targetSha: SHA_C,
+          candidateSha: SHA_7,
+          diffStat:
+            " src/edit.ts | 7 +++++++\n test/edit.test.ts | 5 +++++\n 2 files changed, 12 insertions(+)",
+          diffFlags: {
+            testsChanged: true,
+            testEntryPointsChanged: true,
+            dependencyFilesChanged: false,
+          },
+          checks: {
+            outcome: "partial",
+            candidateSha: SHA_7,
+            command: "bun test",
+            cwd: ".",
+            timeoutSec: 900,
+            exitCode: 0,
+            finishedAt: "2026-12-03T09:07:15.000Z",
+            counts: {
+              passed: 32,
+              failed: 0,
+              skipped: 4,
+            },
+            setup: {
+              outcome: "skipped",
+            },
+          },
+          hostCheck: {
+            boundary: "host",
+            outcome: "failed",
+            candidateSha: SHA_7,
+            command: "bun test",
+            cwd: ".",
+            timeoutSec: 900,
+            exitCode: 1,
+            finishedAt: "2026-12-03T09:08:00.000Z",
+            failureKind: "tests",
+            detail: "Host sandbox boundary test failed on macOS.",
+            counts: {
+              passed: 35,
+              failed: 1,
+              skipped: 0,
+            },
+            setup: {
+              outcome: "skipped",
+            },
+          },
+        },
+      },
+    },
+    {
+      id: "land-refused",
+      projectId: "records",
+      seq: 21,
+      createdAt: "2026-12-03T09:08:30.000Z",
+      kind: "card",
+      card: {
+        kind: "task_failed",
+        workItemId: "task-1",
+        taskNumber: 1,
+        detail: "Registered checkout has local modifications. Commit or stash changes before landing.",
+        failure: {
+          kind: "land_refused",
+          candidateSha: SHA_D,
         },
       },
     },
@@ -1114,6 +1526,42 @@ export function createM8StubRuntime(): M8StubRuntime {
         "@@ -20,3 +20,8 @@",
         "+export function nextRecordIndex(current: number, total: number): number {",
         "+  return total <= 0 ? -1 : (current + 1) % total;",
+        "+}",
+      ].join("\n"),
+    ],
+    [
+      "task-15",
+      [
+        "diff --git a/src/records.ts b/src/records.ts",
+        "--- a/src/records.ts",
+        "+++ b/src/records.ts",
+        "@@ -28,3 +28,8 @@",
+        "+export function isConfinedRunner(env: Record<string, string | undefined>): boolean {",
+        "+  return env.YGG_CONFINED === \"1\";",
+        "+}",
+      ].join("\n"),
+    ],
+    [
+      "task-16",
+      [
+        "diff --git a/src/edit.ts b/src/edit.ts",
+        "--- a/src/edit.ts",
+        "+++ b/src/edit.ts",
+        "@@ -10,3 +10,8 @@",
+        "+export function assertInsideRoot(root: string, candidate: string): boolean {",
+        "+  return candidate === root || candidate.startsWith(`${root}/`);",
+        "+}",
+      ].join("\n"),
+    ],
+    [
+      "task-17",
+      [
+        "diff --git a/src/edit.ts b/src/edit.ts",
+        "--- a/src/edit.ts",
+        "+++ b/src/edit.ts",
+        "@@ -18,3 +18,7 @@",
+        "+export function scratchDirName(attemptId: string): string {",
+        "+  return `ygg-host-check-${attemptId}`;",
         "+}",
       ].join("\n"),
     ],
@@ -1689,6 +2137,9 @@ export function createM8StubRuntime(): M8StubRuntime {
       const items = getProjectWorkItems(projectId);
       const task = items.find(item => item.id === taskId);
       if (!task) throw new Error(`Task ${taskId} not found`);
+      if (task.hostCheckRunning) {
+        throw new ApiClientError(409, "A host check is already running for this Task");
+      }
       const now = new Date().toISOString();
       const rev = nextRev(projectId);
       const message: WorkItemMessage = workItemMessageSchema.parse({
@@ -1711,6 +2162,8 @@ export function createM8StubRuntime(): M8StubRuntime {
           diffStat: _ds,
           diffFlags: _df,
           checks: _chk,
+          hostCheck: _hc,
+          hostCheckRunning: _hcr,
           baseBehindBy: _bb,
           ...rest
         } = task;
@@ -1824,6 +2277,9 @@ export function createM8StubRuntime(): M8StubRuntime {
       const items = getProjectWorkItems(projectId);
       const task = items.find(item => item.id === taskId);
       if (!task) throw new Error(`Task ${taskId} not found`);
+      if (task.hostCheckRunning) {
+        throw new ApiClientError(409, "A host check is already running for this Task");
+      }
       if (task.state === "discarded") return task;
       const rev = nextRev(projectId);
       const now = new Date().toISOString();
@@ -1851,9 +2307,12 @@ export function createM8StubRuntime(): M8StubRuntime {
           },
         };
       }
+      if (task.hostCheckRunning) {
+        throw new ApiClientError(409, "A host check is already running for this Task");
+      }
       const rev = nextRev(projectId);
       const now = new Date().toISOString();
-      const { baseBehindBy: _bb, ...rest } = task;
+      const { baseBehindBy: _bb, hostCheck: _hc, hostCheckRunning: _hcr, ...rest } = task;
       const nextCandidate = SHA_3;
       const updated = workItemSchema.parse({
         ...rest,
@@ -1899,6 +2358,103 @@ export function createM8StubRuntime(): M8StubRuntime {
       return { status: "accepted", workItem: updated };
     },
 
+    async runHostCheckWorkItem(projectId, taskId, payload) {
+      const items = getProjectWorkItems(projectId);
+      const task = items.find(item => item.id === taskId);
+      if (!task) throw new ApiClientError(404, `Task ${taskId} not found`);
+      if (task.candidateSha !== payload.candidateSha) {
+        return {
+          status: "candidate_changed",
+          error: {
+            error: "The Task candidate changed",
+            code: "candidate_changed",
+            candidateSha: task.candidateSha ?? null,
+          },
+        };
+      }
+      if (task.state !== "ready") {
+        throw new ApiClientError(409, "The Task is not ready");
+      }
+      if (task.hostCheckRunning) {
+        throw new ApiClientError(409, "A host check is already running for this Task");
+      }
+
+      const rev = nextRev(projectId);
+      const now = new Date().toISOString();
+      const runningTask = workItemSchema.parse({
+        ...task,
+        hostCheckRunning: true,
+        updatedAt: now,
+      });
+      updateWorkItem(runningTask, rev);
+
+      if (typeof window !== "undefined") {
+        window.setTimeout(() => {
+          const latestItems = getProjectWorkItems(projectId);
+          const latest = latestItems.find(item => item.id === taskId);
+          if (!latest || latest.state !== "ready" || latest.candidateSha !== payload.candidateSha) {
+            return;
+          }
+          const finishRev = nextRev(projectId);
+          const finishedAt = new Date().toISOString();
+          const passedTotal =
+            latest.checks.outcome === "partial"
+              ? latest.checks.counts.passed + latest.checks.counts.skipped
+              : 35;
+          const hostCheck: WorkItemHostCheck = {
+            boundary: "host",
+            outcome: "passed",
+            candidateSha: latest.candidateSha,
+            command: latest.checks.outcome === "unavailable" ? "bun test" : latest.checks.command,
+            cwd: latest.checks.outcome === "unavailable" ? "." : latest.checks.cwd,
+            timeoutSec: latest.checks.outcome === "unavailable" ? 900 : latest.checks.timeoutSec,
+            exitCode: 0,
+            finishedAt,
+            counts: { passed: passedTotal, failed: 0, skipped: 0 },
+            setup: {
+              outcome: "passed",
+              command: "bun install --frozen-lockfile --ignore-scripts",
+              durationMs: 980,
+              exitCode: 0,
+            },
+          };
+          const { hostCheckRunning: _hcr, ...latestRest } = latest;
+          const completed = workItemSchema.parse({
+            ...latestRest,
+            hostCheck,
+            updatedAt: finishedAt,
+          });
+          updateWorkItem(completed, finishRev);
+          const entries = getProjectEntries(projectId);
+          const readyCard: ConversationCardEntry = {
+            id: `card-${++nextCardCounter}`,
+            projectId,
+            seq: (entries.at(-1)?.seq ?? 0) + 1,
+            createdAt: finishedAt,
+            kind: "card",
+            card: {
+              kind: "task_ready",
+              workItemId: completed.id,
+              taskNumber: completed.number,
+              candidate: {
+                baseSha: latest.baseSha,
+                tipSha: latest.tipSha,
+                targetSha: latest.targetSha,
+                candidateSha: latest.candidateSha,
+                diffStat: latest.diffStat,
+                ...(latest.diffFlags ? { diffFlags: latest.diffFlags } : {}),
+                checks: latest.checks,
+                hostCheck,
+              },
+            },
+          };
+          appendEntry(projectId, readyCard, finishRev);
+        }, 1200);
+      }
+
+      return { status: "accepted", workItem: runningTask };
+    },
+
     async landWorkItem(projectId, taskId, payload) {
       const items = getProjectWorkItems(projectId);
       const task = items.find(item => item.id === taskId);
@@ -1913,6 +2469,9 @@ export function createM8StubRuntime(): M8StubRuntime {
           },
         };
       }
+      if (task.hostCheckRunning) {
+        throw new ApiClientError(409, "A host check is already running for this Task");
+      }
       if (task.checks.outcome === "unavailable" && !payload.confirmChecksUnavailable) {
         return {
           status: "confirmation_required",
@@ -1923,7 +2482,8 @@ export function createM8StubRuntime(): M8StubRuntime {
           },
         };
       }
-      if (task.checks.outcome === "partial" && !payload.confirmPartialChecks) {
+      const hostPassed = hasPassedHostCheck(task.hostCheck, task.candidateSha);
+      if (task.checks.outcome === "partial" && !hostPassed && !payload.confirmPartialChecks) {
         return {
           status: "confirmation_required",
           confirmation: {

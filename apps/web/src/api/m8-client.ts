@@ -15,6 +15,7 @@ import {
   rebaseWorkItemRequestSchema,
   resolveApprovalCardRequestSchema,
   resolveApprovalCardResponseSchema,
+  runWorkItemHostCheckRequestSchema,
   selectCoordinatorRequestSchema,
   selectCoordinatorResponseSchema,
   sendConversationMessageRequestSchema,
@@ -38,6 +39,7 @@ import {
   type RebaseWorkItemRequest,
   type ResolveApprovalCardRequest,
   type ResolveApprovalCardResponse,
+  type RunWorkItemHostCheckRequest,
   type SelectCoordinatorRequest,
   type SelectCoordinatorResponse,
   type SendConversationMessageRequest,
@@ -55,6 +57,10 @@ export type SelectCoordinatorResult =
   | { status: "confirmation_required"; confirmation: ProviderChangeConfirmationRequired };
 
 export type RebaseWorkItemResult =
+  | { status: "accepted"; workItem: WorkItem }
+  | { status: "candidate_changed"; error: WorkItemCandidateChanged };
+
+export type RunHostCheckResult =
   | { status: "accepted"; workItem: WorkItem }
   | { status: "candidate_changed"; error: WorkItemCandidateChanged };
 
@@ -114,6 +120,11 @@ export interface M8Client {
     taskId: string,
     payload: RebaseWorkItemRequest,
   ): Promise<RebaseWorkItemResult>;
+  runHostCheckWorkItem(
+    projectId: string,
+    taskId: string,
+    payload: RunWorkItemHostCheckRequest,
+  ): Promise<RunHostCheckResult>;
   landWorkItem(
     projectId: string,
     taskId: string,
@@ -304,6 +315,28 @@ export function createHttpM8Client(token: string): M8Client {
       const body = rebaseWorkItemRequestSchema.parse(payload);
       const response = await request(
         `${projectBase(projectId)}/tasks/${encodeURIComponent(taskId)}/rebase-retest`,
+        {
+          method: "POST",
+          body: JSON.stringify(body),
+        },
+      );
+      const raw = await parseJsonBody(response);
+      if (response.status === 409) {
+        const changed = workItemCandidateChangedSchema.safeParse(raw);
+        if (changed.success) {
+          return { status: "candidate_changed", error: changed.data };
+        }
+      }
+      if (!response.ok) {
+        throw new ApiClientError(response.status, formatErrorPayload(response.status, raw));
+      }
+      return { status: "accepted", workItem: workItemSchema.parse(raw) };
+    },
+
+    async runHostCheckWorkItem(projectId, taskId, payload) {
+      const body = runWorkItemHostCheckRequestSchema.parse(payload);
+      const response = await request(
+        `${projectBase(projectId)}/tasks/${encodeURIComponent(taskId)}/host-check`,
         {
           method: "POST",
           body: JSON.stringify(body),

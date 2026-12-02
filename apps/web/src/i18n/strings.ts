@@ -143,8 +143,12 @@ export const STRINGS = {
     supersededReason: "Superseded by a newer candidate",
     alreadyLandedReason: "Already landed",
     landingInProgressReason: "Landing in progress",
+    hostCheckRunningReason: "Host check running…",
     taskUnavailableReason: "Task unavailable",
     notReadyReason: "Task is no longer ready",
+    landRefusedTitle: "Land refused",
+    landRefusedCandidateLabel: "Candidate",
+    openLandButton: "Open Land",
     stallReasons: {
       no_activity: "No worker activity for 3+ minutes",
       waiting_overdue: "Waiting state unanswered for 5+ minutes",
@@ -186,6 +190,7 @@ export const STRINGS = {
     metadataHeading: "Worktree & Base",
     candidateBaseLabel: "Candidate base",
     dispatchBaseLabel: "Dispatch base",
+    effectiveModeLabel: "Mode",
     waitHeading: "Waiting",
     threadEmpty: "No messages or worker events yet.",
     messageBoxPlaceholder: "Message this Task directly… (Enter to send, Shift+Enter for newline)",
@@ -202,6 +207,7 @@ export const STRINGS = {
       `${skippedCount} test${skippedCount === 1 ? " was" : "s were"} skipped during integration checks. Review the omissions before landing.`,
     checksCountsLabel: "Results",
     checksFailureKindLabel: "Failure kind",
+    checksSetupLabel: "Setup",
     checksCommandLabel: "Command",
     checksCwdLabel: "Working dir",
     checksExitCodeLabel: "Exit code",
@@ -211,6 +217,9 @@ export const STRINGS = {
     landCandidateSha: "Candidate SHA",
     landTargetBranch: "Target branch",
     landChecksLabel: "Checks",
+    landHostCheckLabel: "Host",
+    landHostCheckRunningNote:
+      "Host check is running on this Mac. Land, Rebase & retest, discard, and Task messages wait until it finishes.",
     landBaseBehindWarning: (count: number) =>
       `Target branch is ahead by ${count} commit${count === 1 ? "" : "s"}. Rebase & retest is recommended before landing.`,
     landNotReadyNote: (state: string) =>
@@ -257,6 +266,33 @@ export const STRINGS = {
       runner: "Runner",
       tests: "Tests",
     },
+    confinedBoundaryLabel: "Confined",
+    hostBoundaryLabel: "Host",
+    runHostCheckButton: "Run full check on host",
+    runningHostCheckButton: "Running on host…",
+    hostCheckRunningLabel: "Host check running…",
+    hostCheckRunningDetail: (shortSha: string) =>
+      `Running full check for candidate ${shortSha} on this Mac…`,
+    hostCheckConfirmTitle: "Run full check on host",
+    hostCheckConfirmBody: (shortSha: string) =>
+      `This runs candidate ${shortSha}'s code directly on this Mac outside the sandbox. Review the diff before running.`,
+    hostCheckConfirmProceed: "Run on host",
+    hostCheckReviewDiff: "Review diff",
+    hostCheckFailedFallback: "Host check request failed",
+    hostPassedSublabel: "Host check passed",
+    hostFailedSublabel: "Host check failed",
+    hostPassedWaivesPartial: (shortSha: string) =>
+      `Host check passed for candidate ${shortSha}. Land no longer requires partial-check confirmation.`,
+    hostFailedKeepsPartial:
+      "Host check did not pass. Land still requires partial-check confirmation.",
+    setupOutcomes: {
+      skipped: "Skipped",
+      passed: "Passed",
+      failed: "Failed",
+      timed_out: "Timed out",
+      error: "Error",
+    },
+    setupExitCode: (code: number) => `exit ${code}`,
   },
   settings: {
     title: "Project settings",
