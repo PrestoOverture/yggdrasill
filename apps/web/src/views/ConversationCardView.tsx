@@ -3,6 +3,22 @@ import type { ConversationCardEntry, WorkItem } from "@ygg/protocol";
 import { STRINGS } from "../i18n/strings.js";
 import { formatBoardTimestamp, formatShortSha } from "../state/board.js";
 import { deriveCardActions } from "../state/m8-cards.js";
+import {
+  executeLandAttempt,
+  executeLandConfirmation,
+  formatCheckCounts,
+  getFailedCheckInfo,
+  getInitialLandConfirmation,
+  resolveVisibleLandConfirmation,
+  type LandTaskFn,
+  type PendingLandConfirmation,
+} from "../state/m8-checks.js";
+import {
+  CheckStatusPill,
+  DiffFlagChips,
+  FailureKindPill,
+  LandConfirmationBox,
+} from "./CheckEvidence.js";
 
 export type TaskPanelTab = "thread" | "diff" | "checks" | "land";
 
@@ -11,11 +27,7 @@ export type CardActionCallbacks = {
   onResolveApproval: (cardId: string, optionId: string) => Promise<void>;
   onAnswerQuestion: (cardId: string, text: string) => Promise<void>;
   onReassignRoute: (currentWorkItemId: string, routeCardId: string, targetWorkItemId: string) => Promise<void>;
-  onLandTask: (
-    taskId: string,
-    candidateSha: string,
-    confirmChecksUnavailable?: boolean,
-  ) => Promise<boolean>;
+  onLandTask: LandTaskFn;
   onRebaseRetestTask: (taskId: string, candidateSha: string) => Promise<void>;
   onCancelTask: (taskId: string) => Promise<void>;
   onDiscardTask: (taskId: string) => Promise<void>;
@@ -40,7 +52,22 @@ export function ConversationCardView({
   const [reassignOpen, setReassignOpen] = useState(false);
   const [reassignTargetId, setReassignTargetId] = useState("");
   const [questionText, setQuestionText] = useState("");
-  const [confirmChecksOpen, setConfirmChecksOpen] = useState(false);
+  const [pendingLandConfirm, setPendingLandConfirm] = useState<PendingLandConfirmation | null>(
+    null,
+  );
+
+  const activeLandConfirm =
+    card.kind === "task_ready"
+      ? resolveVisibleLandConfirmation(
+          pendingLandConfirm,
+          workItemsById.get(card.workItemId),
+          card.candidate.candidateSha,
+        )
+      : null;
+  const failedCheckInfo =
+    card.kind === "task_failed"
+      ? getFailedCheckInfo(workItemsById.get(card.workItemId)?.checks)
+      : null;
 
   const taskNumberById = (workItemId: string): number | string =>
     workItemsById.get(workItemId)?.number ?? workItemId;
@@ -197,15 +224,9 @@ export function ConversationCardView({
             <code className="board-sha" title={card.candidate.candidateSha}>
               {formatShortSha(card.candidate.candidateSha)}
             </code>
-            <span
-              className="m8-checks-pill"
-              data-outcome={card.candidate.checks.outcome}
-            >
-              {card.candidate.checks.outcome === "passed"
-                ? STRINGS.cards.checksPassed
-                : STRINGS.cards.checksUnavailable}
-            </span>
+            <CheckStatusPill checks={card.candidate.checks} />
           </div>
+          <DiffFlagChips diffFlags={card.candidate.diffFlags} />
           {card.candidate.diffStat && (
             <pre className="m8-diffstat-box">{card.candidate.diffStat}</pre>
           )}
@@ -220,13 +241,25 @@ export function ConversationCardView({
               disabled={!actions.canLand || busy}
               title={actions.disabledReason ?? undefined}
               onClick={() => {
-                if (actions.needsChecksUnavailableConfirm) {
-                  setConfirmChecksOpen(true);
+                const initialConfirm = getInitialLandConfirmation(
+                  card.candidate.checks,
+                  actions.candidateSha,
+                  card.candidate.diffFlags,
+                );
+                if (initialConfirm) {
+                  setPendingLandConfirm(initialConfirm);
                   return;
                 }
                 void runBusy(async () => {
-                  const ok = await callbacks.onLandTask(card.workItemId, actions.candidateSha, false);
-                  if (!ok) setConfirmChecksOpen(true);
+                  const { pendingConfirmation } = await executeLandAttempt({
+                    workItemId: card.workItemId,
+                    candidateSha: actions.candidateSha,
+                    checks: card.candidate.checks,
+                    diffFlags: card.candidate.diffFlags,
+                    liveWorkItem: workItemsById.get(card.workItemId),
+                    onLand: callbacks.onLandTask,
+                  });
+                  setPendingLandConfirm(pendingConfirmation);
                 });
               }}
             >
@@ -262,40 +295,40 @@ export function ConversationCardView({
             )}
           </div>
 
-          {confirmChecksOpen && actions.canLand && (
-            <div className="m8-confirm-box" role="region" aria-label={STRINGS.task.landChecksUnavailableConfirmTitle}>
-              <strong>{STRINGS.task.landChecksUnavailableConfirmTitle}</strong>
-              <p>{STRINGS.task.landChecksUnavailableConfirmBody}</p>
-              <div className="m8-card-actions">
-                <button
-                  type="button"
-                  className="btn btn-sm btn-primary"
-                  disabled={busy}
-                  onClick={() =>
-                    void runBusy(async () => {
-                      await callbacks.onLandTask(card.workItemId, actions.candidateSha, true);
-                      setConfirmChecksOpen(false);
-                    })
-                  }
-                >
-                  {STRINGS.task.landConfirmProceed}
-                </button>
-                <button
-                  type="button"
-                  className="btn btn-sm btn-subtle"
-                  disabled={busy}
-                  onClick={() => setConfirmChecksOpen(false)}
-                >
-                  {STRINGS.task.landConfirmCancel}
-                </button>
-              </div>
-            </div>
+          {activeLandConfirm && (
+            <LandConfirmationBox
+              confirmation={activeLandConfirm}
+              busy={busy}
+              onConfirm={() =>
+                void runBusy(async () => {
+                  const { pendingConfirmation } = await executeLandConfirmation({
+                    workItemId: card.workItemId,
+                    pending: activeLandConfirm,
+                    liveWorkItem: workItemsById.get(card.workItemId),
+                    fallbackDiffFlags: card.candidate.diffFlags,
+                    onLand: callbacks.onLandTask,
+                  });
+                  setPendingLandConfirm(pendingConfirmation);
+                })
+              }
+              onCancel={() => setPendingLandConfirm(null)}
+            />
           )}
         </div>
       )}
 
       {card.kind === "task_failed" && actions.kind === "task_failed" && (
         <div className="m8-card-body">
+          {failedCheckInfo && (failedCheckInfo.failureKind || failedCheckInfo.counts) && (
+            <div className="m8-card-meta-row">
+              <FailureKindPill failureKind={failedCheckInfo.failureKind} />
+              {failedCheckInfo.counts && (
+                <span className="m8-checks-counts" data-outcome={failedCheckInfo.outcome}>
+                  {formatCheckCounts(failedCheckInfo.counts)}
+                </span>
+              )}
+            </div>
+          )}
           <div className="m8-card-error-text">{card.detail}</div>
           <div className="m8-card-actions">
             <button

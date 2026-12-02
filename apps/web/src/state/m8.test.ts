@@ -36,6 +36,17 @@ import {
   isAffirmativeApprovalText,
 } from "./m8-cards.js";
 import {
+  executeLandAttempt,
+  executeLandConfirmation,
+  formatCheckCounts,
+  getActiveDiffFlags,
+  getCheckFailureKind,
+  getCheckOutcomeLabel,
+  resolveVisibleLandConfirmation,
+  type LandConfirmOptions,
+  type LandTaskFn,
+} from "./m8-checks.js";
+import {
   deriveCoordinatorProfileChoices,
   type CoordinatorAgentInfo,
 } from "./m8-coordinator.js";
@@ -56,6 +67,7 @@ import {
   classifyWorkItemGroup,
   filterWorkerSessionEventsForTaskThread,
   getWorkItemActions,
+  getWorkItemStatusMeta,
   groupWorkItemsForSidebar,
 } from "./m8-tasks.js";
 import { layoutBoardGraph } from "./board-graph.js";
@@ -109,6 +121,11 @@ type WorkItemOverrides = {
   targetSha?: string;
   candidateSha?: string;
   diffStat?: string;
+  diffFlags?: {
+    testsChanged: boolean;
+    testEntryPointsChanged: boolean;
+    dependencyFilesChanged: boolean;
+  };
   checks?: WorkItemCheck;
   landedAt?: string;
 };
@@ -142,6 +159,7 @@ function makeWorkItem(overrides: WorkItemOverrides): WorkItem {
     targetSha: overrides.targetSha ?? makeSha("2"),
     candidateSha,
     diffStat: overrides.diffStat ?? " src/a.ts | 2 +-\n 1 file changed",
+    ...(overrides.diffFlags !== undefined ? { diffFlags: overrides.diffFlags } : {}),
     checks: overrides.checks ?? {
       outcome: "passed" as const,
       candidateSha,
@@ -1099,6 +1117,370 @@ describe("M8 coordinator picker, stub runtime workflows, REST client, and protoc
     for (const entry of state.entries) {
       if (entry.kind === "card") {
         expect(() => deriveCardActions(entry, byId)).not.toThrow();
+      }
+    }
+  });
+});
+
+describe("M8 partial checks, diff flags, failure kinds, and Land confirmation flow (12.3)", () => {
+  it("distinguishes partial checks from passed checks, formats counts, and extracts active diff flags and failure kinds", () => {
+    const sha = makeSha("7");
+    const partialTask = makeWorkItem({
+      id: "t-partial",
+      number: 14,
+      state: "ready",
+      candidateSha: sha,
+      diffFlags: {
+        testsChanged: true,
+        testEntryPointsChanged: false,
+        dependencyFilesChanged: true,
+      },
+      checks: {
+        outcome: "partial",
+        candidateSha: sha,
+        command: "bun test",
+        cwd: ".",
+        timeoutSec: 900,
+        exitCode: 0,
+        finishedAt: BASE_TIME,
+        counts: { passed: 33, failed: 0, skipped: 2 },
+      },
+    });
+
+    expect(getCheckOutcomeLabel("partial")).toBe("Partial checks");
+    expect(getCheckOutcomeLabel("partial")).not.toBe("Checks passed");
+    expect(formatCheckCounts({ passed: 33, failed: 0, skipped: 2 })).toBe(
+      "33 passed · 0 failed · 2 skipped",
+    );
+
+    const statusMeta = getWorkItemStatusMeta(partialTask);
+    expect(statusMeta.tone).toBe("warning");
+    expect(statusMeta.sublabel).toContain("2 skipped");
+
+    const actions = getWorkItemActions(partialTask);
+    expect(actions.canLand).toBe(true);
+    expect(actions.needsPartialChecksConfirm).toBe(true);
+    expect(actions.partialSkippedCount).toBe(2);
+    expect(actions.needsChecksUnavailableConfirm).toBe(false);
+
+    // Diff flags: only true flags returned, nothing for false or undefined
+    expect(getActiveDiffFlags(undefined)).toEqual([]);
+    expect(
+      getActiveDiffFlags({
+        testsChanged: false,
+        testEntryPointsChanged: false,
+        dependencyFilesChanged: false,
+      }),
+    ).toEqual([]);
+    expect(
+      getActiveDiffFlags({
+        testsChanged: true,
+        testEntryPointsChanged: false,
+        dependencyFilesChanged: true,
+      }).map(f => f.label),
+    ).toEqual(["Tests changed", "Dependency files changed"]);
+
+    // Failure kinds extracted for failed / timed_out / error and absent otherwise
+    for (const failureKind of ["setup", "runner", "tests"] as const) {
+      expect(
+        getCheckFailureKind({
+          outcome: "failed",
+          candidateSha: sha,
+          command: "bun test",
+          cwd: ".",
+          timeoutSec: 900,
+          exitCode: 1,
+          finishedAt: BASE_TIME,
+          failureKind,
+        }),
+      ).toBe(failureKind);
+    }
+    expect(
+      getCheckFailureKind({
+        outcome: "failed",
+        candidateSha: sha,
+        command: "bun test",
+        cwd: ".",
+        timeoutSec: 900,
+        exitCode: 1,
+        finishedAt: BASE_TIME,
+      }),
+    ).toBeUndefined();
+  });
+
+  it("opens local confirmation for partial checks without sending, sends confirmPartialChecks on confirm, sends nothing on cancel, and handles 409 partial_checks_confirmation_required for rebuilt SHAs", async () => {
+    const partialSha = makeSha("4");
+    const diffFlags = {
+      testsChanged: true,
+      testEntryPointsChanged: true,
+      dependencyFilesChanged: false,
+    };
+    const partialCheck: WorkItemCheck = {
+      outcome: "partial",
+      candidateSha: partialSha,
+      command: "bun test",
+      cwd: ".",
+      timeoutSec: 900,
+      exitCode: 0,
+      finishedAt: BASE_TIME,
+      counts: { passed: 33, failed: 0, skipped: 2 },
+    };
+    const partialWorkItem = makeWorkItem({
+      id: "task-partial",
+      number: 14,
+      state: "ready",
+      candidateSha: partialSha,
+      diffFlags,
+      checks: partialCheck,
+    });
+
+    const landCalls: { taskId: string; candidateSha: string; confirm?: LandConfirmOptions }[] = [];
+    const onLand: LandTaskFn = async (taskId, candidateSha, confirm) => {
+      landCalls.push({ taskId, candidateSha, confirm });
+      return { status: "accepted" };
+    };
+
+    // 1. Clicking Land on a partial candidate opens confirmation without sending any request
+    const attempt = await executeLandAttempt({
+      workItemId: partialWorkItem.id,
+      candidateSha: partialSha,
+      checks: partialCheck,
+      diffFlags,
+      liveWorkItem: partialWorkItem,
+      onLand,
+    });
+    expect(landCalls).toHaveLength(0);
+    expect(attempt.pendingConfirmation).not.toBeNull();
+    expect(attempt.pendingConfirmation?.kind).toBe("partial");
+    if (attempt.pendingConfirmation?.kind === "partial") {
+      expect(attempt.pendingConfirmation.candidateSha).toBe(partialSha);
+      expect(attempt.pendingConfirmation.skippedCount).toBe(2);
+      expect(attempt.pendingConfirmation.diffFlags).toEqual(diffFlags);
+    }
+
+    // 2. Cancelling clears confirmation and sends nothing
+    expect(landCalls).toHaveLength(0);
+
+    // 3. Confirming sends confirmPartialChecks: true with the exact same candidateSha
+    const confirmed = await executeLandConfirmation({
+      workItemId: partialWorkItem.id,
+      pending: attempt.pendingConfirmation!,
+      liveWorkItem: partialWorkItem,
+      onLand,
+    });
+    expect(confirmed.pendingConfirmation).toBeNull();
+    expect(landCalls).toEqual([
+      {
+        taskId: partialWorkItem.id,
+        candidateSha: partialSha,
+        confirm: { confirmPartialChecks: true },
+      },
+    ]);
+
+    // 4. A 409 partial_checks_confirmation_required response (e.g. candidate rebuilt) opens confirmation for that response's SHA
+    const oldSha = makeSha("5");
+    const rebuiltSha = makeSha("6");
+    const passedOldWorkItem = makeWorkItem({
+      id: "task-rebuilt",
+      number: 15,
+      state: "ready",
+      candidateSha: oldSha,
+      diffFlags: { testsChanged: false, testEntryPointsChanged: false, dependencyFilesChanged: true },
+    });
+    const rebuiltCalls: { taskId: string; candidateSha: string; confirm?: LandConfirmOptions }[] = [];
+    const onLand409: LandTaskFn = async (taskId, candidateSha, confirm) => {
+      rebuiltCalls.push({ taskId, candidateSha, confirm });
+      if (!confirm?.confirmPartialChecks) {
+        return {
+          status: "confirmation_required",
+          confirmation: {
+            error: "Candidate rebuilt with partial checks",
+            code: "partial_checks_confirmation_required",
+            candidateSha: rebuiltSha,
+            skippedCount: 4,
+          },
+        };
+      }
+      return { status: "accepted" };
+    };
+
+    const serverAttempt = await executeLandAttempt({
+      workItemId: passedOldWorkItem.id,
+      candidateSha: oldSha,
+      checks: passedOldWorkItem.state === "ready" ? passedOldWorkItem.checks : undefined,
+      diffFlags: passedOldWorkItem.state === "ready" ? passedOldWorkItem.diffFlags : undefined,
+      liveWorkItem: passedOldWorkItem,
+      onLand: onLand409,
+    });
+    expect(rebuiltCalls).toHaveLength(1);
+    expect(serverAttempt.pendingConfirmation?.kind).toBe("partial");
+    if (serverAttempt.pendingConfirmation?.kind === "partial") {
+      expect(serverAttempt.pendingConfirmation.candidateSha).toBe(rebuiltSha);
+      expect(serverAttempt.pendingConfirmation.skippedCount).toBe(4);
+      // Must not carry stale diffFlags from oldSha when SHA changed
+      expect(serverAttempt.pendingConfirmation.diffFlags).toBeUndefined();
+    }
+
+    // Visible both while workItem is still at oldSha and after refresh to rebuiltSha (which enriches diffFlags)
+    const visibleBeforeRefresh = resolveVisibleLandConfirmation(
+      serverAttempt.pendingConfirmation,
+      passedOldWorkItem,
+      oldSha,
+    );
+    expect(visibleBeforeRefresh?.candidateSha).toBe(rebuiltSha);
+
+    const refreshedRebuiltWorkItem = makeWorkItem({
+      id: "task-rebuilt",
+      number: 15,
+      state: "ready",
+      candidateSha: rebuiltSha,
+      diffFlags: { testsChanged: true, testEntryPointsChanged: false, dependencyFilesChanged: false },
+      checks: {
+        outcome: "partial",
+        candidateSha: rebuiltSha,
+        command: "bun test",
+        cwd: ".",
+        timeoutSec: 900,
+        exitCode: 0,
+        finishedAt: BASE_TIME,
+        counts: { passed: 20, failed: 0, skipped: 4 },
+      },
+    });
+    const visibleAfterRefresh = resolveVisibleLandConfirmation(
+      serverAttempt.pendingConfirmation,
+      refreshedRebuiltWorkItem,
+      oldSha,
+    );
+    expect(visibleAfterRefresh?.kind).toBe("partial");
+    if (visibleAfterRefresh?.kind === "partial") {
+      expect(visibleAfterRefresh.candidateSha).toBe(rebuiltSha);
+      expect(visibleAfterRefresh.diffFlags?.testsChanged).toBe(true);
+    }
+
+    // Confirming the 409 confirmation sends confirmPartialChecks: true with rebuiltSha
+    const confirmRebuilt = await executeLandConfirmation({
+      workItemId: passedOldWorkItem.id,
+      pending: visibleAfterRefresh!,
+      liveWorkItem: refreshedRebuiltWorkItem,
+      onLand: onLand409,
+    });
+    expect(confirmRebuilt.pendingConfirmation).toBeNull();
+    expect(rebuiltCalls[1]).toEqual({
+      taskId: passedOldWorkItem.id,
+      candidateSha: rebuiltSha,
+      confirm: { confirmPartialChecks: true },
+    });
+
+    // Stale local confirmation disappears when candidate changes on the Task
+    const staleLocal = resolveVisibleLandConfirmation(
+      attempt.pendingConfirmation,
+      refreshedRebuiltWorkItem,
+      partialSha,
+    );
+    expect(staleLocal).toBeNull();
+  });
+
+  it("parses 409 partial_checks_confirmation_required in createHttpM8Client and supports partial Land in m8-stub", async () => {
+    const calls: { url: string; method: string; body?: string }[] = [];
+    const originalFetch = globalThis.fetch;
+    const sha = makeSha("8");
+
+    try {
+      const client = createHttpM8Client("secret-token");
+      globalThis.fetch = (async (input, init) => {
+        const url = typeof input === "string" ? input : input.toString();
+        const method = init?.method ?? "GET";
+        const body = typeof init?.body === "string" ? init.body : undefined;
+        calls.push({ url, method, body });
+
+        const parsed = body ? (JSON.parse(body) as { confirmPartialChecks?: boolean }) : {};
+        if (!parsed.confirmPartialChecks) {
+          return new Response(
+            JSON.stringify({
+              error: "Partial checks require confirmation",
+              code: "partial_checks_confirmation_required",
+              candidateSha: sha,
+              skippedCount: 3,
+            }),
+            { status: 409, headers: { "Content-Type": "application/json" } },
+          );
+        }
+
+        const landingTask = makeWorkItem({
+          id: "task-14",
+          number: 14,
+          state: "landing",
+          candidateSha: sha,
+          checks: {
+            outcome: "partial",
+            candidateSha: sha,
+            command: "bun test",
+            cwd: ".",
+            timeoutSec: 900,
+            exitCode: 0,
+            finishedAt: BASE_TIME,
+            counts: { passed: 10, failed: 0, skipped: 3 },
+          },
+        });
+        return new Response(JSON.stringify(landingTask), {
+          status: 202,
+          headers: { "Content-Type": "application/json" },
+        });
+      }) as typeof fetch;
+
+      const first = await client.landWorkItem("proj-1", "task-14", { candidateSha: sha });
+      expect(first.status).toBe("confirmation_required");
+      if (first.status === "confirmation_required") {
+        expect(first.confirmation.code).toBe("partial_checks_confirmation_required");
+        if (first.confirmation.code === "partial_checks_confirmation_required") {
+          expect(first.confirmation.candidateSha).toBe(sha);
+          expect(first.confirmation.skippedCount).toBe(3);
+        }
+      }
+
+      const second = await client.landWorkItem("proj-1", "task-14", {
+        candidateSha: sha,
+        confirmPartialChecks: true,
+      });
+      expect(second.status).toBe("accepted");
+      expect(JSON.parse(calls[1]!.body!)).toEqual({
+        candidateSha: sha,
+        confirmPartialChecks: true,
+      });
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+
+    // Demo stub includes partial ready task (#14) and failed check with failureKind (#9)
+    const stub = createM8StubRuntime();
+    const detail9 = await stub.m8.getWorkItemDetail("records", "task-9");
+    expect(getCheckFailureKind(detail9.workItem.checks)).toBe("tests");
+
+    const detail14 = await stub.m8.getWorkItemDetail("records", "task-14");
+    expect(detail14.workItem.state).toBe("ready");
+    if (detail14.workItem.state === "ready") {
+      expect(detail14.workItem.checks.outcome).toBe("partial");
+      expect(detail14.workItem.diffFlags?.testsChanged).toBe(true);
+
+      const unconfirmed = await stub.m8.landWorkItem("records", "task-14", {
+        candidateSha: detail14.workItem.candidateSha,
+      });
+      expect(unconfirmed.status).toBe("confirmation_required");
+      if (unconfirmed.status === "confirmation_required") {
+        expect(unconfirmed.confirmation.code).toBe("partial_checks_confirmation_required");
+        if (unconfirmed.confirmation.code === "partial_checks_confirmation_required") {
+          expect(unconfirmed.confirmation.skippedCount).toBe(2);
+          expect(unconfirmed.confirmation.candidateSha).toBe(detail14.workItem.candidateSha);
+        }
+      }
+
+      const confirmedStub = await stub.m8.landWorkItem("records", "task-14", {
+        candidateSha: detail14.workItem.candidateSha,
+        confirmPartialChecks: true,
+      });
+      expect(confirmedStub.status).toBe("accepted");
+      if (confirmedStub.status === "accepted") {
+        expect(confirmedStub.workItem.state).toBe("landed");
       }
     }
   });

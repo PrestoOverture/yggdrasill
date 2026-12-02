@@ -1,4 +1,5 @@
 import type { AgentEvent, ConversationCardEntry, WorkItem } from "@ygg/protocol";
+import { STRINGS } from "../i18n/strings.js";
 
 export type TaskSidebarGroupKey = "needs_you" | "working" | "ready" | "done";
 
@@ -34,6 +35,8 @@ export type WorkItemActionState = {
   canLand: boolean;
   landCandidateSha: string | null;
   needsChecksUnavailableConfirm: boolean;
+  needsPartialChecksConfirm: boolean;
+  partialSkippedCount: number | null;
   canRebaseRetest: boolean;
   rebaseCandidateSha: string | null;
 };
@@ -168,11 +171,13 @@ export function getWorkItemStatusMeta(item: WorkItem): WorkItemStatusMeta {
         behind > 0
           ? `Base behind (${behind})`
           : item.checks.outcome === "unavailable"
-            ? "Checks unavailable"
-            : undefined;
+            ? STRINGS.cards.checksUnavailable
+            : item.checks.outcome === "partial"
+              ? STRINGS.checks.partialSublabel(item.checks.counts.skipped)
+              : undefined;
       return {
         label: "Ready",
-        tone: "positive",
+        tone: item.checks.outcome === "partial" ? "warning" : "positive",
         ...(sublabel !== undefined ? { sublabel } : {}),
       };
     }
@@ -220,6 +225,9 @@ export function getWorkItemActions(item: WorkItem): WorkItemActionState {
     canLand: isReady,
     landCandidateSha: isReady ? item.candidateSha : null,
     needsChecksUnavailableConfirm: isReady && item.checks.outcome === "unavailable",
+    needsPartialChecksConfirm: isReady && item.checks.outcome === "partial",
+    partialSkippedCount:
+      isReady && item.checks.outcome === "partial" ? item.checks.counts.skipped : null,
     canRebaseRetest: isReady && behind > 0,
     rebaseCandidateSha: isReady && behind > 0 ? item.candidateSha : null,
   };
