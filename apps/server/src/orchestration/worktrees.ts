@@ -62,7 +62,7 @@ async function managedPath(repo: Repository, id: string, create = false): Promis
   return join(path, id);
 }
 
-async function listWorktrees(repo: Repository): Promise<Worktree[]> {
+export async function listWorktrees(repo: Repository): Promise<Worktree[]> {
   const output = await git(repo.root, "worktree", "list", "--porcelain", "-z");
   return output.split("\0\0").filter(Boolean).map(block => {
     const [path, ...fields] = block.split("\0");

@@ -4,6 +4,7 @@ import type {
   Project, SendConversationMessageRequest, UpdateProjectSettingsRequest,
 } from "@ygg/protocol";
 import { DEFAULT_CONVERSATION_PAGE_SIZE } from "@ygg/protocol";
+import { repairBoardCheckout } from "../board/commit.js";
 import { ApiError } from "../http/errors.js";
 import type { SessionManager } from "../sessions/manager.js";
 import type { Store } from "../store/index.js";
@@ -85,8 +86,11 @@ export function createM8Engine(store: Store, sessions: SessionManager, hub: Retu
 
   sessions.subscribe(sessionEvent);
 
+  const projects = store.listProjects();
+  const boardRecovery = Promise.all(projects.map(project =>
+    repairBoardCheckout(project.path).catch(() => console.warn(`Board checkout recovery failed for project ${project.id}`)),
+  ));
   const ready = (async () => {
-    const projects = store.listProjects();
     for (const project of projects) {
       coordinator.reconcile(project);
       // Repair the small gap between the durable session event and its M8 card.
@@ -100,7 +104,8 @@ export function createM8Engine(store: Store, sessions: SessionManager, hub: Retu
         }
       }
     }
-    await Promise.all(projects.map(tasks.reconcile));
+    await boardRecovery;
+    if (!stopped) await Promise.all(projects.map(tasks.reconcile));
   })();
 
   function tick() {
@@ -223,12 +228,13 @@ export function createM8Engine(store: Store, sessions: SessionManager, hub: Retu
   }
 
   return {
-    ready, tick, tasks, project, coordinator,
+    ready, boardRecovery, tick, tasks, project, coordinator,
     async shutdown() {
       stopped = true;
       clearInterval(timer);
       tasks.stop();
       coordinator.stop();
+      await boardRecovery;
       await sessions.shutdownManaged();
     },
     status(current: Project) {

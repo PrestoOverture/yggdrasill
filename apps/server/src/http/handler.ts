@@ -48,7 +48,7 @@ export function createRequestHandler(options: {
       if (!hasToken(token, options.token)) {
         return Response.json({ error: "Unauthorized" }, { status: 401 });
       }
-      return route(request);
+      return options.m8 ? options.m8.boardRecovery.then(() => route(request)) : route(request);
     }
 
     if (request.method === "GET") return serveWebAsset(options.webRoot, url.pathname);

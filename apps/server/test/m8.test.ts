@@ -1,18 +1,22 @@
 import { expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
-import { access, mkdir, mkdtemp, readFile, realpath, rename, rm, writeFile } from "node:fs/promises";
+import { access, link, mkdir, mkdtemp, readFile, realpath, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
-  apiErrorSchema, conversationMessageEntrySchema, m8InvalidRequestBodySchema,
+  apiErrorSchema, boardViewSchema, conversationMessageEntrySchema, m8InvalidRequestBodySchema,
   m8ServerMessageSchema, projectConversationResponseSchema, projectSchema, projectSettingsResponseSchema,
   providerChangeConfirmationRequiredSchema, reassignWorkItemResponseSchema, resolveApprovalCardResponseSchema,
   selectCoordinatorResponseSchema, sessionInfoSchema, workItemDetailResponseSchema, workItemListResponseSchema,
   workItemMessageSchema, workItemSchema, type ConversationCard, type ConversationCardEntry, type M8ServerMessage, type WorkItem,
 } from "@ygg/protocol";
-import { gitLine } from "../src/board/git.js";
+import { beginBoardCommit } from "../src/board/commit.js";
+import { BoardError, gitBytes, gitLine } from "../src/board/git.js";
+import { updateBoard } from "../src/board/write.js";
 import { startServer } from "../src/index.js";
+import { confine } from "../src/m8/confinement.js";
+import { createTaskWorktree } from "../src/orchestration/worktrees.js";
 import { openStore } from "../src/store/index.js";
 
 const fixture = fileURLToPath(new URL("./fixtures/fake-acp-agent.ts", import.meta.url));
@@ -213,6 +217,70 @@ sandboxTest("coordinator direct writes are denied before they can change the che
   } finally { await h.close(); }
 }, testTimeout);
 
+for (const role of ["coordinator", "task-worker"] as const) {
+  sandboxTest(`${role} can initialize tooling at home and cannot write to protected project paths`, async () => {
+    const dir = await realpath(await mkdtemp(join(tmpdir(), "ygg-boundary-")));
+    const root = join(dir, "main-checkout");
+    const linkedParent = join(dir, "linked-parent");
+    const checkout = join(linkedParent, "registered-checkout");
+    const dataDir = join(dir, "data");
+    const home = join(dir, "home");
+    const db = join(dataDir, "ygg.db");
+    const deniedReads = ["agents.json", "secrets.json", "ygg.db", "ygg.db-wal", "ygg.db-shm", "ygg.db-journal"]
+      .map(path => join(dataDir, path));
+    let boundary: Awaited<ReturnType<typeof confine>>;
+    try {
+      const head = await repository(root);
+      await mkdir(linkedParent);
+      await gitLine(root, "worktree", "add", "--quiet", "--detach", checkout, head);
+      const own = await createTaskWorktree(checkout, "own", head);
+      await mkdir(dataDir);
+      await Promise.all(deniedReads.map(path => writeFile(path, "private fixture data")));
+      const cwd = role === "coordinator" ? checkout : own.path;
+      boundary = await confine(role, cwd, checkout, dataDir, "fixture");
+      if (!boundary) throw new Error("Expected macOS confinement");
+      // The common directory must also protect Tasks allocated after launch.
+      const other = await createTaskWorktree(checkout, "other", head);
+      await symlink(join(root, "tracked.txt"), join(own.path, "outside.txt"));
+      const writes = {
+        checkout: join(checkout, "tracked.txt"),
+        checkoutAddition: join(checkout, "new.txt"),
+        checkoutDotGit: join(checkout, ".git"),
+        checkoutBoard: join(checkout, checkoutBoard),
+        primary: join(root, "tracked.txt"),
+        commonGitConfig: join(root, ".git", "config"),
+        own: join(own.path, "tracked.txt"),
+        ownDotGit: join(own.path, ".git"),
+        ownBoard: join(own.path, checkoutBoard),
+        ownSymlink: join(own.path, "outside.txt"),
+        otherTask: join(other.path, "tracked.txt"),
+        dataDb: db,
+        dataAddition: join(dataDir, "added"),
+      };
+      const proc = Bun.spawn([boundary.command, ...boundary.args, process.execPath, fixture, "--probe-file-boundary", JSON.stringify({
+        writes, reads: [...deniedReads, join(root, "tracked.txt")],
+        moves: [[linkedParent, join(dir, "moved-checkout")]],
+        links: [[join(root, "tracked.txt"), join(home, "outside-hardlink")]],
+      })], { cwd, env: { ...process.env, ...boundary.env, HOME: home }, stdout: "pipe", stderr: "pipe" });
+      const [status, stdout, stderr] = await Promise.all([
+        proc.exited, new Response(proc.stdout).text(), new Response(proc.stderr).text(),
+      ]);
+      expect(status, stderr).toBe(0);
+      const deniedWrites = Object.fromEntries(Object.keys(writes).map(key => [key, "EPERM"]));
+      expect(JSON.parse(stdout)).toEqual({
+        writes: { ...deniedWrites, own: role === "task-worker" ? "ok" : "EPERM" },
+        reads: [...deniedReads.map(() => "EPERM"), "ok"], moves: ["EPERM"], links: ["EPERM"],
+      });
+      for (const path of [".npm/_cacache/tmp/startup", ".codex/sessions/startup"]) {
+        expect(await readFile(join(home, path), "utf8")).toBe("started\n");
+      }
+    } finally {
+      await boundary?.dispose();
+      await rm(dir, { recursive: true, force: true });
+    }
+  }, testTimeout);
+}
+
 sandboxTest("creates separate Tasks, requires consent for the third, enforces capacity, and reassigns a queued route", async () => {
   const h = await harness();
   try {
@@ -383,6 +451,28 @@ sandboxTest("auto-allows confined edits, shares click approvals and typed worker
   } finally { await h.close(); }
 }, testTimeout);
 
+sandboxTest("worker edit requests for symlinks and hard links require approval cards", async () => {
+  const h = await harness();
+  try {
+    await h.select();
+    await h.create({ title: "Linked paths", brief: "quick" });
+    const item = await h.item(1, item => Boolean(item.tipSha));
+    const worker = h.store.getSession(item.sessionId!)!;
+    await symlink(join(h.root, "tracked.txt"), join(worker.cwd, "symlink.txt"));
+    await link(join(h.root, "tracked.txt"), join(worker.cwd, "hardlink.txt"));
+    await h.api("POST", `${h.taskPath(item)}/message`, 202, { text: "linked edits" });
+    for (let count = 0; count < 2; count++) {
+      const entry = await h.card("approval", card =>
+        card.kind === "approval" && card.workItemId === item.id && card.resolution === null);
+      expect((await h.detail(item)).cards.find(card => card.id === entry.id)).toEqual(entry);
+      await h.api("POST", `${h.conversation}/cards/${entry.id}/approval`, 200, { optionId: "reject-current" });
+      const path = count === 0 ? "symlink.txt" : "hardlink.txt";
+      await until(`rejected edit of ${path}`, () => h.store.replayEvents(0, worker.id).find(({ event }) =>
+        event.kind === "agent_message" && event.text === `${path}: reject-current`));
+    }
+  } finally { await h.close(); }
+}, testTimeout);
+
 sandboxTest("posts all watchdog thresholds with fake time and without duplicate open cards", async () => {
   const h = await harness();
   try {
@@ -459,6 +549,61 @@ sandboxTest("commits Board edits without touching the person's index and refuses
     const refused = apiErrorSchema.parse(await h.api("POST", `${h.base}/board/graph/rearrange`, 409, { expectedRev: 4 }));
     expect(refused.error).toMatch(/conflicted board.json/);
     expect(await readFile(join(h.root, checkoutBoard))).toEqual(before);
+  } finally { await h.close(); }
+}, testTimeout);
+
+test("Board commit refuses a concurrent branch advance after building the commit", async () => {
+  const h = await harness();
+  try {
+    const path = join(h.root, checkoutBoard);
+    const before = await readFile(path);
+    const index = await readFile(join(h.root, ".git/index"));
+    const tree = await gitLine(h.root, "rev-parse", "HEAD^{tree}");
+    const competing = await gitLine(h.root, "-c", "user.name=Human", "-c", "user.email=human@example.test",
+      "commit-tree", tree, "-p", h.head, "-m", "Concurrent commit");
+    const commit = await beginBoardCommit(h.root, path, async () => {
+      await gitLine(h.root, "update-ref", "refs/heads/main", competing, h.head);
+    });
+    const temporary = join(h.dir, "board.tmp");
+    await writeFile(temporary, JSON.stringify({ ...JSON.parse(before.toString()), rev: 2 }));
+    await expect(commit(temporary, "update the facts")).rejects.toBeInstanceOf(BoardError);
+    expect(await gitLine(h.root, "rev-parse", "HEAD")).toBe(competing);
+    expect(await readFile(path)).toEqual(before);
+    expect(await readFile(join(h.root, ".git/index"))).toEqual(index);
+  } finally { await h.close(); }
+}, testTimeout);
+
+test("startup repairs a Board left at its parent bytes and preserves local edits", async () => {
+  const h = await harness();
+  try {
+    const path = join(h.root, checkoutBoard);
+    const before = await readFile(path);
+    await updateBoard(h.root, 1, board => { board.trunk = "Committed trunk"; });
+    const head = await gitLine(h.root, "rev-parse", "HEAD");
+    const committed = await gitBytes(h.root, "show", `HEAD:${checkoutBoard}`);
+    const index = await readFile(join(h.root, ".git/index"));
+
+    const localEdit = Buffer.from(JSON.stringify({ ...JSON.parse(before.toString()), trunk: "Local trunk" }));
+    await writeFile(path, localEdit);
+    await h.restart();
+    expect(await readFile(path)).toEqual(localEdit);
+
+    // Simulate a crash immediately after update-ref, before replacing the file.
+    await writeFile(path, before);
+    await h.restart();
+    const view = boardViewSchema.parse(await h.api("GET", `${h.base}/board`, 200));
+    expect(view).toMatchObject({ boardRev: 2, trunk: "Committed trunk" });
+    expect(committed.equals(await readFile(path))).toBeTrue();
+    expect(await gitLine(h.root, "rev-parse", "HEAD")).toBe(head);
+    expect(await readFile(join(h.root, ".git/index"))).toEqual(index);
+
+    const lowerRevision = join(h.dir, "older-board.tmp");
+    await writeFile(lowerRevision, before);
+    const commit = await beginBoardCommit(h.root, path);
+    await commit(lowerRevision, "fixture with an older revision");
+    await writeFile(path, committed);
+    await h.restart();
+    expect(committed.equals(await readFile(path))).toBeTrue();
   } finally { await h.close(); }
 }, testTimeout);
 

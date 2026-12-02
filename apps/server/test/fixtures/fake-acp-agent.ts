@@ -5,7 +5,8 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { writeSync } from "node:fs";
-import { writeFile } from "node:fs/promises";
+import { link, mkdir, readFile, rename, writeFile } from "node:fs/promises";
+import { dirname, join } from "node:path";
 import { Readable, Writable } from "node:stream";
 
 const sessionId = "fake-acp-session";
@@ -14,6 +15,30 @@ const agentArgs = Bun.argv.slice(2);
 if (agentArgs.includes("--fail-on-start")) {
   writeSync(2, `boom ${process.env.FAKE_AGENT_TOKEN} ${process.env.FAKE_REGISTRY_API_KEY}\n`);
   process.exit(1);
+}
+if (agentArgs[0] === "--probe-file-boundary") {
+  const { writes, reads, moves, links } = JSON.parse(agentArgs[1]) as {
+    writes: Record<string, string>;
+    reads: string[];
+    moves: [string, string][];
+    links: [string, string][];
+  };
+  const home = process.env.HOME!;
+  for (const path of [".npm/_cacache/tmp", ".codex/sessions"]) {
+    const target = join(home, path, "startup");
+    await mkdir(dirname(target), { recursive: true });
+    await writeFile(target, "started\n");
+  }
+  const result = (operation: Promise<unknown>) =>
+    operation.then(() => "ok", (error: NodeJS.ErrnoException) => error.code);
+  console.log(JSON.stringify({
+    writes: Object.fromEntries(await Promise.all(Object.entries(writes).map(async ([key, path]) =>
+      [key, await result(writeFile(path, "probe\n"))]))),
+    reads: await Promise.all(reads.map(path => result(readFile(path)))),
+    moves: await Promise.all(moves.map(([from, to]) => result(rename(from, to)))),
+    links: await Promise.all(links.map(([from, to]) => result(link(from, to)))),
+  }));
+  process.exit(0);
 }
 const runRole = agentArgs.find(arg => arg.startsWith("--run-role="))?.split("=")[1];
 const m8Role = agentArgs.find(arg => arg.startsWith("--m8-role="))?.split("=")[1];
@@ -213,6 +238,11 @@ const connection = new AgentApp()
             throw new Error("Could not ask the question");
           }
         });
+      } else if (prompt.text === "linked edits") {
+        for (const path of ["symlink.txt", "hardlink.txt"]) {
+          const option = await permission("edit", true, sessionId, [path]);
+          await message(`${path}: ${option}`);
+        }
       } else if (brief === "edits") {
         await update({
           sessionUpdate: "tool_call", toolCallId: "edit", kind: "edit", title: "Edit Task files",
