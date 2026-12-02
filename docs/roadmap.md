@@ -93,6 +93,20 @@ The second view. It answers "if this feature changes or fails, what else should 
 
 **Real Test M7**: this repo with agent-written relations at 1280×800: all features in the Graph without scrolling, at most as many overview edges as features (24 at most), no edge through a node and no two edges on top of each other; node rects and routes identical across map / branch / L1 / L2 and lenses; switching Tree ⇄ Graph keeps level, selection, lens and rail; selecting a feature shows all its relations with the sentences in the rail; breaking a quote in a clone makes that edge dashed and moves nothing; a failing feature marks exactly the features that rely on it under Attention and changes no other status; adding a relation or feature moves no node; Re-arrange asks first and is the only thing that moves nodes; every node reachable by keyboard; verified, unverified and all statuses distinguishable in grayscale. The user looks last.
 
+## M8 — App shell, one conversation per project (in progress)
+
+Roundtable 2026-12-03 (`progress.md`, `docs/m8-roundtable/`), contract in `architecture.md` → "Project conversation and Tasks (M8)".
+
+| Task | Who | Depends on | Scope |
+|---|---|---|---|
+| 11.1 Protocol: project conversation, coordinator, `WorkItem`, cards, API and WS shapes | Codex | — | `packages/protocol` |
+| 11.2 Server: conversation + coordinator, Task engine (durable, wakes, watchdog, restart), confinement, Board commits | Codex | 11.1 | `apps/server` |
+| 11.3 Server: integration worktree, checks, Land | Codex | 11.2 | `apps/server` |
+| 11.4 Web: shell (sidebar, conversation ⇄ Board, right panel, cards, Task panel, Land) | Gemini | 11.1 (API stubbed until 11.2/11.3) | `apps/web` |
+| 11.5 Real Test | Claude | 11.2–11.4 | — |
+
+**Real Test M8**: on a clone of this repo, opening the project asks for a coordinator; one message with two unrelated changes starts two Tasks in two worktrees; their cards show routing, diff and checks without the coordinator relaying them; an approval answered in the conversation resolves the worker's request; a stalled worker is flagged; a follow-up `#n` reaches that Task; Land fast-forwards only after checks pass on the combined candidate, and a second ready Task then shows "base behind"; a Board change by the coordinator becomes one `ygg board:` commit; the coordinator cannot change a file in the checkout; restarting the server loses no Task; at 1280×800 the sidebar, the conversation or Board and the right panel fit, and Board rects stay identical with the panel open.
+
 ## Follow-ups after the Real Tests (Complete)
 
 | Batch | Who | Scope |
@@ -104,7 +118,7 @@ All verified live (see `progress.md`). Approval flow now live-tested on Claude a
 
 ## Next (waiting on the user)
 
-1. **M8 — App shell** (user 2026-11-30): the shape of mainstream coding agents (narrow left sidebar, Chat/Board in the middle, right panel on demand) and one project = one window = one conversation that coordinates the other agents, in several worktrees at once. Brief: `m8-brief.md`. Roundtable once Gemini is back (about 2026-12-03). The user's words and open questions: `progress.md`.
+1. **M8 — App shell and one conversation per project**: see the M8 section above.
 2. **Daily use on a second project**, after M8 (the user: too early now).
 3. **Falsification integration** (solid green): design with the user, then c2c evidence.
 4. **Other agents live** (last, user 2026-11-29): after the user signs in to Qwen / Kimi / MiniMax / OpenCode / MiMo and adds a DeepSeek key, live-prompt each through Yggdrasill. Gemini CLI is never live-tested on the personal account.

@@ -318,3 +318,5 @@ For the user (no consensus):
 1. `board.json` and Git: coordinator Board writes and the human's feature moves leave `board.json` dirty on the person's branch, and today's merge refuses a dirty checkout.
 2. Worker permission default: edits inside its own worktree allowed without asking (server allows only edits inside the worktree; shell, network and outside paths still ask), or every request asks as the profile says. Codex and Claude lean to the first when confinement is verified; Gemini lists it for the user.
 3. Coordinator: chosen by the person at setup with no default (Codex), or Claude by default and switchable (Claude); Gemini asks the user.
+
+User decisions (2026-12-03): (1) every Board write is committed to the person's branch at once; (2) edits inside a worker's own worktree are not asked, where confinement is verified; (3) the person picks the coordinator the first time a project is opened, no default. Contract: `architecture.md` → "Project conversation and Tasks (M8)".
