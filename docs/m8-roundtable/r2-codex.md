@@ -1,0 +1,17 @@
+# M8 round 2 — Codex (gpt-6.2-sol, high)
+
+- Merge — agree with Claude's revision: integration worktree + human Land. Pin target branch + SHA, worker tip, tested candidate; land only while the target is clean and unchanged; if either input moves, rebuild, retest, present the new candidate. Conflicts resolved in integration. Today's one-click merge commits pending worker edits and merges straight into the main checkout. Defer auto-land.
+- Board writes — revise both: workers submit structured proposals (feature IDs, revision, test evidence); the coordinator directs a serialized Board writer; post-landing bindings go through the same landing lane as a Board-only candidate. Direct writes to tracked board.json dirty the checkout and can block the next Land. (Round-1 condensation blurred a containment requirement into "workers edit the Board": Codex supports one automated writer.) Today writable MCP sessions use the registered project root.
+- Coordinator read-only repo access; Board edits through scoped tools; even one-line code changes get a Task. The `ro` filter only handles permission requests the agent emits; enforce the filesystem boundary independently.
+- Approvals: Chat and Task detail resolve the same (sessionId, requestId) by explicit option click; typed replies answer product questions tied to a card; bare "yes" with a permission pending points to the card.
+- Wakes / fact cards — agree: server posts diff, checks, approvals, stalls directly; approvals need no coordinator wake; wake for completion, failure, or a blocker it can resolve; persisted, coalesced delivery between turns (today worker promises live in memory).
+- Concurrency 2 per Git common dir; confirmation for the third Task from one request, including across several tool calls or wakes. Dependents queue until prerequisites land, then pin the new base; warn on inferred overlap, serialize declared overlap.
+- Right panel docked on the Board at usable widths; a sheet when docking squeezes the map; Chat opens it on demand.
+- Memory in SQLite, editable and exportable. Object to implicitly choosing Claude or the first installed agent: the user selects a compatible coordinator profile at setup and confirms before a provider switch sends project context.
+- Task / 任务, `WorkItem`. Keep Interrupted resumable; distinguish Cancelled (stop execution) from Discarded (delete the branch); show who owns each wait and the next check.
+- Worker permissions — revise: ordinary edits allowed by default only where a verified runtime boundary confines writes to the Task worktree; otherwise the profile's approval mode. A worktree path and an ACP mode name give no such guarantee.
+- First slice — agree with Claude's M8.1 plus restart recovery: Chat ⇄ Board, structured Board anchors, two resumable Tasks, visible routing, direct follow-up, approval and evidence cards, durable wakes, watchdog, tested manual Land. Defer stacking, auto-land, external CI, advanced setup.
+
+Missed by all: the configured check command is executable input — approve and pin the check spec from the target, isolate execution, record the spec with the candidate SHA (today the Board runner runs a shell command and records into shared Board state). A repo without checks needs a visible "Checks unavailable" state and a deliberate user decision before landing.
+
+For the user: whether setup enables automatic worker edits where confinement is available, or requires opt-in (Codex: confined default). Profile selection belongs in setup. Memory only if repo-portable memory is a requirement.
