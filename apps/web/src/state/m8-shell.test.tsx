@@ -28,7 +28,7 @@ import {
   ConversationCardView,
   type CardActionCallbacks,
 } from "../views/ConversationCardView.js";
-import { ConversationView } from "../views/ConversationView.js";
+import { ClosedTaskOfferBanner, ConversationView } from "../views/ConversationView.js";
 import { CoordinatorPicker } from "../views/CoordinatorPicker.js";
 import { FilePreviewPanel } from "../views/FilePreviewPanel.js";
 import { ProjectSettingsDialog } from "../views/ProjectSettingsDialog.js";
@@ -1251,5 +1251,51 @@ describe("M8 Web Shell SSR rendering against stubbed runtime", () => {
     expect(queuedHtml).not.toContain("m8-task-panel-base");
     expect(queuedHtml).not.toContain(STRINGS.task.candidateBaseLabel);
     expect(queuedHtml).not.toContain(STRINGS.task.dispatchBaseLabel);
+  });
+
+  it("renders ClosedTaskOfferBanner with reason, 'Send to coordinator instead', and 'Keep editing' for local and 409 offers", () => {
+    const localHtml = renderToStaticMarkup(
+      <ClosedTaskOfferBanner
+        offer={{
+          taskNumber: 9,
+          taskTitle: "Try indexed search",
+          taskState: "failed",
+          reason: STRINGS.conversation.closedTaskReason(9, "failed"),
+          text: "#9 why did this fail?",
+          source: "local",
+        }}
+        sending={false}
+        onSendToCoordinator={() => {}}
+        onKeepEditing={() => {}}
+      />,
+    );
+    expect(localHtml).toContain('data-closed-task-number="9"');
+    expect(localHtml).toContain('data-closed-task-state="failed"');
+    expect(localHtml).toContain('data-offer-source="local"');
+    expect(localHtml).toContain("Task #9 (Try indexed search) cannot accept messages");
+    expect(localHtml).toContain(STRINGS.conversation.closedTaskReason(9, "failed"));
+    expect(localHtml).toContain(STRINGS.conversation.sendToCoordinatorInstead);
+    expect(localHtml).toContain(STRINGS.conversation.keepEditing);
+
+    const server409Html = renderToStaticMarkup(
+      <ClosedTaskOfferBanner
+        offer={{
+          taskNumber: 2,
+          taskTitle: "Improve the help text",
+          taskState: "working",
+          reason: "Task cannot accept messages in its current state",
+          text: "please ask #2 to retry",
+          source: "server_409",
+        }}
+        sending={false}
+        onSendToCoordinator={() => {}}
+        onKeepEditing={() => {}}
+      />,
+    );
+    expect(server409Html).toContain('data-closed-task-number="2"');
+    expect(server409Html).toContain('data-offer-source="server_409"');
+    expect(server409Html).toContain("Task cannot accept messages in its current state");
+    expect(server409Html).toContain(STRINGS.conversation.sendToCoordinatorInstead);
+    expect(server409Html).toContain(STRINGS.conversation.keepEditing);
   });
 });

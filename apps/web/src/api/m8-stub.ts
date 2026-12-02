@@ -25,10 +25,14 @@ import {
   type WorkItemMessage,
 } from "@ygg/protocol";
 import type { CoordinatorAgentInfo } from "../state/m8-coordinator.js";
-import { isAffirmativeApprovalText } from "../state/m8-cards.js";
+import {
+  extractExplicitTaskNumber,
+  isAffirmativeApprovalText,
+  isTaskClosedForMessages,
+} from "../state/m8-cards.js";
 import type { WebSessionInfo } from "../state/orchestration.js";
 import type { ViewMode } from "../state/preferences.js";
-import type { ApiClient } from "./client.js";
+import { ApiClientError, type ApiClient } from "./client.js";
 import type { M8Client } from "./m8-client.js";
 import type { ConnectionStatus, WebServerMessage } from "./socket.js";
 import type { ReconnectState } from "../state/reconnect.js";
@@ -1350,18 +1354,35 @@ export function createM8StubRuntime(): M8StubRuntime {
     async sendConversationMessage(projectId, payload) {
       findProject(projectId);
       const entries = getProjectEntries(projectId);
+      const items = getProjectWorkItems(projectId);
+      const forceCoordinator = payload.route === "coordinator";
+      const explicitTaskNum = forceCoordinator ? null : extractExplicitTaskNumber(payload.text);
+      const targetTask =
+        explicitTaskNum !== null
+          ? items.find(item => item.number === explicitTaskNum)
+          : undefined;
+
+      if (explicitTaskNum !== null && !targetTask) {
+        throw new ApiClientError(404, `Task #${explicitTaskNum} not found`);
+      }
+      if (targetTask && isTaskClosedForMessages(targetTask)) {
+        throw new ApiClientError(409, "Task cannot accept messages in its current state");
+      }
+
       const rev = nextRev(projectId);
       const seq = (entries.at(-1)?.seq ?? 0) + 1;
       const msgId = `msg-${++nextIdCounter}`;
       const now = new Date().toISOString();
 
-      const pendingApprovals = entries.filter(
-        (entry): entry is ConversationCardEntry =>
-          entry.kind === "card" &&
-          entry.card.kind === "approval" &&
-          entry.card.resolution === null,
-      );
-      const looksLikeYes = isAffirmativeApprovalText(payload.text);
+      const pendingApprovals =
+        !forceCoordinator && !targetTask && isAffirmativeApprovalText(payload.text)
+          ? entries.filter(
+              (entry): entry is ConversationCardEntry =>
+                entry.kind === "card" &&
+                entry.card.kind === "approval" &&
+                entry.card.resolution === null,
+            )
+          : [];
 
       const userEntry: ConversationMessageEntry = {
         id: msgId,
@@ -1373,61 +1394,58 @@ export function createM8StubRuntime(): M8StubRuntime {
           role: "user",
           text: payload.text,
           anchors: payload.anchors ?? [],
-          ...(looksLikeYes && pendingApprovals.length > 0
+          ...(pendingApprovals.length > 0
             ? { pendingApprovalCardIds: pendingApprovals.map(card => card.id) }
             : {}),
         },
       };
       appendEntry(projectId, userEntry, rev);
 
-      const routeMatch = payload.text.trim().match(/^#(\d+)\s+([\s\S]+)$/u);
-      const items = getProjectWorkItems(projectId);
-      if (routeMatch) {
-        const taskNum = Number(routeMatch[1]);
-        const targetTask = items.find(item => item.number === taskNum);
-        if (targetTask) {
-          const wmId = `wm-${++nextIdCounter}`;
-          const wm: WorkItemMessage = {
-            id: wmId,
-            workItemId: targetTask.id,
-            source: "user",
-            text: routeMatch[2]!.trim(),
-            createdAt: now,
-            delivery: "queued",
-            conversationMessageId: msgId,
-          };
-          const list = taskMessagesByTaskId.get(targetTask.id) ?? [];
-          list.push(wm);
-          taskMessagesByTaskId.set(targetTask.id, list);
+      if (targetTask) {
+        const wmId = `wm-${++nextIdCounter}`;
+        const wm: WorkItemMessage = {
+          id: wmId,
+          workItemId: targetTask.id,
+          source: "user",
+          text: payload.text,
+          createdAt: now,
+          delivery: "queued",
+          conversationMessageId: msgId,
+        };
+        const list = taskMessagesByTaskId.get(targetTask.id) ?? [];
+        list.push(wm);
+        taskMessagesByTaskId.set(targetTask.id, list);
 
-          const routeCard: ConversationCardEntry = {
-            id: `card-${++nextCardCounter}`,
-            projectId,
-            seq: seq + 1,
-            createdAt: now,
-            kind: "card",
-            card: {
-              kind: "task_routed",
-              workItemId: targetTask.id,
-              taskNumber: targetTask.number,
-              messageId: msgId,
-              workItemMessageId: wmId,
-              delivery: "queued",
-            },
-          };
-          appendEntry(projectId, routeCard, rev);
-          updateWorkItem({ ...targetTask, updatedAt: now }, rev);
-          return userEntry;
-        }
+        const routeCard: ConversationCardEntry = {
+          id: `card-${++nextCardCounter}`,
+          projectId,
+          seq: seq + 1,
+          createdAt: now,
+          kind: "card",
+          card: {
+            kind: "task_routed",
+            workItemId: targetTask.id,
+            taskNumber: targetTask.number,
+            messageId: msgId,
+            workItemMessageId: wmId,
+            delivery: "queued",
+          },
+        };
+        appendEntry(projectId, routeCard, rev);
+        updateWorkItem({ ...targetTask, updatedAt: now }, rev);
+        return userEntry;
       }
 
-      if (!(looksLikeYes && pendingApprovals.length > 0)) {
+      if (pendingApprovals.length === 0) {
         const conversation = conversationsByProject.get(projectId);
         if (conversation?.coordinator) {
           const coordSessionId = conversation.coordinator.sessionId ?? "coordinator-1";
           const anchorSummary = payload.anchors?.length
             ? ` (anchored to ${payload.anchors.map(a => a.sampleId ? `${a.featureId}/${a.sampleId}@r${a.boardRev}` : `${a.featureId}@r${a.boardRev}`).join(", ")})`
             : "";
+          const coordText = forceCoordinator
+            ? `Received by coordinator${anchorSummary} (bypassing Task routing): "${payload.text}". In demo mode, coordinator replies are simulated.`
+            : `Acknowledged${anchorSummary}. In demo mode, coordinator replies are simulated; use #n to route directly or click any Task in the sidebar to inspect its Thread, Diff, Checks, and Land.`;
           const coordEntry: ConversationMessageEntry = {
             id: `msg-${++nextIdCounter}`,
             projectId,
@@ -1436,7 +1454,7 @@ export function createM8StubRuntime(): M8StubRuntime {
             kind: "message",
             message: {
               role: "coordinator",
-              text: `Acknowledged${anchorSummary}. In demo mode, coordinator replies are simulated; use #n to route directly or click any Task in the sidebar to inspect its Thread, Diff, Checks, and Land.`,
+              text: coordText,
               sessionId: coordSessionId,
               status: "complete",
             },

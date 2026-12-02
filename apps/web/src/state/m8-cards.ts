@@ -1,9 +1,11 @@
 import type {
   ConversationCardEntry,
   ConversationEntry,
+  SendConversationMessageRequest,
   WorkItem,
 } from "@ygg/protocol";
 import { STRINGS } from "../i18n/strings.js";
+import type { ComposerAnchorChip } from "./m8-anchors.js";
 import { getWorkItemActions } from "./m8-tasks.js";
 
 export type CardActionState =
@@ -62,9 +64,51 @@ export type CardActionState =
       canInspect: boolean;
     };
 
+export const EXPLICIT_TASK_REF_RE = /(?:^|[^\p{L}\p{N}_])#([0-9]+)(?![\p{L}\p{N}_])/u;
+
+export const CLOSED_TASK_STATES: ReadonlySet<WorkItem["state"]> = new Set<WorkItem["state"]>([
+  "failed",
+  "landing",
+  "landed",
+  "cancelled",
+  "discarded",
+]);
+
+export type ClosedTaskFallbackOffer = {
+  taskNumber: number;
+  taskTitle?: string;
+  taskState?: WorkItem["state"];
+  reason: string;
+  text: string;
+  source: "local" | "server_409";
+};
+
 export type ComposerSubmissionDecision =
   | { action: "point_to_approval"; pendingApprovalCardIds: readonly string[] }
+  | { action: "offer_coordinator_for_closed_task"; offer: ClosedTaskFallbackOffer }
   | { action: "send" };
+
+export type SendConversationMessageFn = (
+  text: string,
+  anchors: readonly ComposerAnchorChip[],
+  options?: { route?: SendConversationMessageRequest["route"] },
+) => Promise<void>;
+
+export type ComposerSubmitResult =
+  | { status: "sent" }
+  | { status: "point_to_approval"; pendingApprovalCardIds: readonly string[]; text: string }
+  | { status: "offer_coordinator"; offer: ClosedTaskFallbackOffer }
+  | { status: "error"; message: string };
+
+export type ComposerDraftState = {
+  draft: string;
+  sendError: string | null;
+  pendingYesNudge: {
+    pendingApprovalCardIds: readonly string[];
+    text: string;
+  } | null;
+  pendingClosedTaskOffer: ClosedTaskFallbackOffer | null;
+};
 
 const ROUTABLE_REASSIGN_STATES = new Set<WorkItem["state"]>([
   "queued",
@@ -281,14 +325,57 @@ export function isAffirmativeApprovalText(text: string): boolean {
 }
 
 /**
- * Guards against granting tool approvals by typing "yes" in the composer:
- * when a permission card is unresolved and the message is an affirmative reply,
- * points the person to the pending approval card(s) instead of silently sending.
+ * Extracts the first explicit `#n` Task reference anywhere in `text`,
+ * matching the server's routing regex in `apps/server/src/m8/index.ts`.
+ */
+export function extractExplicitTaskNumber(text: string): number | null {
+  const match = EXPLICIT_TASK_REF_RE.exec(text);
+  if (!match?.[1]) return null;
+  const num = Number(match[1]);
+  return Number.isSafeInteger(num) ? num : null;
+}
+
+/**
+ * Returns true when a WorkItem is in a state that cannot accept new messages.
+ */
+export function isTaskClosedForMessages(item: WorkItem): boolean {
+  return CLOSED_TASK_STATES.has(item.state);
+}
+
+/**
+ * Guards composer submissions before sending:
+ * 1. If `workItems` is supplied and `text` contains an explicit `#n` matching a Task that cannot
+ *    accept messages (`failed`, `landing`, `landed`, `cancelled`, `discarded`), offers sending
+ *    the exact text to the coordinator instead of hitting the Task route.
+ * 2. Otherwise, when a permission card is unresolved and the message is a standalone affirmative
+ *    reply, points the person to the pending approval card(s) instead of silently sending.
  */
 export function evaluateComposerSubmission(
   text: string,
   entries: readonly ConversationEntry[],
+  workItems?: readonly WorkItem[],
 ): ComposerSubmissionDecision {
+  if (workItems && workItems.length > 0) {
+    const taskNumber = extractExplicitTaskNumber(text);
+    if (taskNumber !== null) {
+      const target = workItems.find(item => item.number === taskNumber);
+      if (target && isTaskClosedForMessages(target)) {
+        return {
+          action: "offer_coordinator_for_closed_task",
+          offer: {
+            taskNumber: target.number,
+            taskTitle: target.title,
+            taskState: target.state,
+            reason: STRINGS.conversation.closedTaskReason(target.number, target.state),
+            text,
+            source: "local",
+          },
+        };
+      }
+      return { action: "send" };
+    }
+  }
+
   if (!isAffirmativeApprovalText(text)) {
     return { action: "send" };
   }
@@ -299,5 +386,135 @@ export function evaluateComposerSubmission(
   return {
     action: "point_to_approval",
     pendingApprovalCardIds,
+  };
+}
+
+function getErrorStatus(error: unknown): number | null {
+  if (typeof error !== "object" || error === null) return null;
+  const status = (error as { status?: unknown }).status;
+  return typeof status === "number" ? status : null;
+}
+
+/**
+ * Converts a 409 rejection from an implicit `#n` conversation send (e.g. a Task that is stopping
+ * or blocked on worktree recovery) into the same coordinator-fallback offer.
+ */
+export function buildClosedTaskOfferFromError(
+  error: unknown,
+  text: string,
+  workItems: readonly WorkItem[],
+  route?: SendConversationMessageRequest["route"],
+): ClosedTaskFallbackOffer | null {
+  if (route === "coordinator") return null;
+  if (getErrorStatus(error) !== 409) return null;
+
+  const taskNumber = extractExplicitTaskNumber(text);
+  if (taskNumber === null) return null;
+
+  const message =
+    error instanceof Error && error.message.trim().length > 0
+      ? error.message.trim()
+      : STRINGS.conversation.closedTaskGenericReason(taskNumber);
+  const target = workItems.find(item => item.number === taskNumber);
+
+  return {
+    taskNumber,
+    ...(target ? { taskTitle: target.title, taskState: target.state } : {}),
+    reason: message,
+    text,
+    source: "server_409",
+  };
+}
+
+/**
+ * Orchestrates a conversation composer submission:
+ * - Pre-checks explicit `#n` references to closed Tasks without calling the server.
+ * - Pre-checks standalone affirmative replies while approvals are pending.
+ * - Sends via `onSendMessage` and converts a 409 Task rejection into the same coordinator offer.
+ * - When `route: "coordinator"` is explicitly requested, sends verbatim to the coordinator.
+ */
+export async function executeComposerSubmit(params: {
+  text: string;
+  entries: readonly ConversationEntry[];
+  workItems: readonly WorkItem[];
+  anchors: readonly ComposerAnchorChip[];
+  bypassYesGuard?: boolean;
+  route?: SendConversationMessageRequest["route"];
+  onSendMessage: SendConversationMessageFn;
+}): Promise<ComposerSubmitResult> {
+  const { text, entries, workItems, anchors, bypassYesGuard = false, route, onSendMessage } = params;
+
+  if (route !== "coordinator") {
+    const decision = evaluateComposerSubmission(text, entries, workItems);
+    if (decision.action === "offer_coordinator_for_closed_task") {
+      return { status: "offer_coordinator", offer: decision.offer };
+    }
+    if (decision.action === "point_to_approval" && !bypassYesGuard) {
+      return {
+        status: "point_to_approval",
+        pendingApprovalCardIds: decision.pendingApprovalCardIds,
+        text,
+      };
+    }
+  }
+
+  try {
+    await onSendMessage(text, anchors, route ? { route } : undefined);
+    return { status: "sent" };
+  } catch (err) {
+    const offer = buildClosedTaskOfferFromError(err, text, workItems, route);
+    if (offer) {
+      return { status: "offer_coordinator", offer };
+    }
+    return {
+      status: "error",
+      message: err instanceof Error ? err.message : "Failed to send message",
+    };
+  }
+}
+
+export function applyComposerSubmitResult(
+  state: ComposerDraftState,
+  result: ComposerSubmitResult,
+): ComposerDraftState {
+  switch (result.status) {
+    case "sent":
+      return {
+        draft: "",
+        sendError: null,
+        pendingYesNudge: null,
+        pendingClosedTaskOffer: null,
+      };
+    case "offer_coordinator":
+      return {
+        ...state,
+        sendError: null,
+        pendingYesNudge: null,
+        pendingClosedTaskOffer: result.offer,
+      };
+    case "point_to_approval":
+      return {
+        ...state,
+        sendError: null,
+        pendingClosedTaskOffer: null,
+        pendingYesNudge: {
+          pendingApprovalCardIds: result.pendingApprovalCardIds,
+          text: result.text,
+        },
+      };
+    case "error":
+      return {
+        ...state,
+        sendError: result.message,
+        pendingClosedTaskOffer: null,
+      };
+  }
+}
+
+export function keepEditingClosedTaskOffer(state: ComposerDraftState): ComposerDraftState {
+  return {
+    ...state,
+    sendError: null,
+    pendingClosedTaskOffer: null,
   };
 }
