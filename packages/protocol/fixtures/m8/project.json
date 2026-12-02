@@ -1,0 +1,613 @@
+{
+  "revision": 32,
+  "settings": {
+    "projectId": "records",
+    "coordinatorProfileId": "default:claude",
+    "instructions": "Keep record links stable.",
+    "decisions": "Keep lookup on the existing page.",
+    "maxConcurrentTasks": 2
+  },
+  "conversation": {
+    "projectId": "records",
+    "coordinator": {
+      "profileId": "default:claude",
+      "sessionId": "coordinator-1",
+      "status": "idle"
+    }
+  },
+  "workItems": [
+    {
+      "id": "task-1",
+      "projectId": "records",
+      "number": 1,
+      "title": "Search by record ID",
+      "brief": "Implement and verify: Search by record ID",
+      "profileId": "default:codex",
+      "branch": "ygg/task-1",
+      "targetBranch": "main",
+      "featureIds": ["lookup"],
+      "dependsOn": [],
+      "overlappingWorkItemIds": [],
+      "createdAt": "2026-12-03T09:00:00.000Z",
+      "updatedAt": "2026-12-03T09:05:00.000Z",
+      "state": "ready",
+      "sessionId": "worker-1",
+      "worktreeId": "tree-1",
+      "baseSha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "lastActivityAt": "2026-12-03T09:00:00.000Z",
+      "tipSha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "targetSha": "cccccccccccccccccccccccccccccccccccccccc",
+      "candidateSha": "dddddddddddddddddddddddddddddddddddddddd",
+      "diffStat": " src/records.ts | 5 +++++\n 1 file changed, 5 insertions(+)",
+      "checks": {
+        "outcome": "passed",
+        "candidateSha": "dddddddddddddddddddddddddddddddddddddddd",
+        "command": "bun test",
+        "cwd": ".",
+        "timeoutSec": 900,
+        "exitCode": 0,
+        "finishedAt": "2026-12-03T09:00:00.000Z"
+      },
+      "baseBehindBy": 2
+    },
+    {
+      "id": "task-2",
+      "projectId": "records",
+      "number": 2,
+      "title": "Improve the help text",
+      "brief": "Implement and verify: Improve the help text",
+      "profileId": "default:codex",
+      "branch": "ygg/task-2",
+      "targetBranch": "main",
+      "featureIds": ["lookup"],
+      "dependsOn": [],
+      "overlappingWorkItemIds": [],
+      "createdAt": "2026-12-03T09:00:00.000Z",
+      "updatedAt": "2026-12-03T09:05:00.000Z",
+      "state": "working",
+      "sessionId": "worker-2",
+      "worktreeId": "tree-2",
+      "baseSha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "lastActivityAt": "2026-12-03T09:00:00.000Z"
+    },
+    {
+      "id": "task-3",
+      "projectId": "records",
+      "number": 3,
+      "title": "Add a migration",
+      "brief": "Implement and verify: Add a migration",
+      "profileId": "default:codex",
+      "branch": "ygg/task-3",
+      "targetBranch": "main",
+      "featureIds": ["lookup"],
+      "dependsOn": [],
+      "overlappingWorkItemIds": [],
+      "createdAt": "2026-12-03T09:00:00.000Z",
+      "updatedAt": "2026-12-03T09:05:00.000Z",
+      "state": "waiting",
+      "sessionId": "worker-3",
+      "worktreeId": "tree-3",
+      "baseSha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "lastActivityAt": "2026-12-03T09:00:00.000Z",
+      "wait": {
+        "reason": "approval",
+        "detail": "Permission to run the migration check",
+        "owner": {
+          "kind": "user"
+        },
+        "since": "2026-12-03T09:00:00.000Z",
+        "nextCheckAt": "2026-12-03T09:05:00.000Z"
+      }
+    },
+    {
+      "id": "task-4",
+      "projectId": "records",
+      "number": 4,
+      "title": "Choose the default column",
+      "brief": "Implement and verify: Choose the default column",
+      "profileId": "default:codex",
+      "branch": "ygg/task-4",
+      "targetBranch": "main",
+      "featureIds": ["lookup"],
+      "dependsOn": [],
+      "overlappingWorkItemIds": [],
+      "createdAt": "2026-12-03T09:00:00.000Z",
+      "updatedAt": "2026-12-03T09:05:00.000Z",
+      "state": "waiting",
+      "sessionId": "worker-4",
+      "worktreeId": "tree-4",
+      "baseSha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "lastActivityAt": "2026-12-03T09:00:00.000Z",
+      "wait": {
+        "reason": "input",
+        "detail": "Which column should be the default?",
+        "owner": {
+          "kind": "user"
+        },
+        "since": "2026-12-03T09:00:00.000Z",
+        "nextCheckAt": "2026-12-03T09:05:00.000Z"
+      }
+    },
+    {
+      "id": "task-5",
+      "projectId": "records",
+      "number": 5,
+      "title": "Document record ID lookup",
+      "brief": "Implement and verify: Document record ID lookup",
+      "profileId": "default:codex",
+      "branch": "ygg/task-5",
+      "targetBranch": "main",
+      "featureIds": ["lookup"],
+      "dependsOn": ["task-1"],
+      "overlappingWorkItemIds": [],
+      "createdAt": "2026-12-03T09:00:00.000Z",
+      "updatedAt": "2026-12-03T09:05:00.000Z",
+      "state": "waiting",
+      "wait": {
+        "reason": "dependency",
+        "detail": "Wait for Task #1 to land",
+        "owner": {
+          "kind": "work_item",
+          "workItemId": "task-1"
+        },
+        "since": "2026-12-03T09:00:00.000Z",
+        "nextCheckAt": "2026-12-03T09:05:00.000Z"
+      }
+    },
+    {
+      "id": "task-6",
+      "projectId": "records",
+      "number": 6,
+      "title": "Update the fixture",
+      "brief": "Implement and verify: Update the fixture",
+      "profileId": "default:codex",
+      "branch": "ygg/task-6",
+      "targetBranch": "main",
+      "featureIds": ["lookup"],
+      "dependsOn": [],
+      "overlappingWorkItemIds": ["task-2"],
+      "createdAt": "2026-12-03T09:00:00.000Z",
+      "updatedAt": "2026-12-03T09:05:00.000Z",
+      "state": "queued"
+    },
+    {
+      "id": "task-7",
+      "projectId": "records",
+      "number": 7,
+      "title": "Clarify the empty state",
+      "brief": "Implement and verify: Clarify the empty state",
+      "profileId": "default:codex",
+      "branch": "ygg/task-7",
+      "targetBranch": "main",
+      "featureIds": ["lookup"],
+      "dependsOn": [],
+      "overlappingWorkItemIds": [],
+      "createdAt": "2026-12-03T09:00:00.000Z",
+      "updatedAt": "2026-12-03T09:05:00.000Z",
+      "state": "landing",
+      "sessionId": "worker-7",
+      "worktreeId": "tree-7",
+      "baseSha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "lastActivityAt": "2026-12-03T09:00:00.000Z",
+      "tipSha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "targetSha": "cccccccccccccccccccccccccccccccccccccccc",
+      "candidateSha": "ffffffffffffffffffffffffffffffffffffffff",
+      "diffStat": " src/records.ts | 5 +++++\n 1 file changed, 5 insertions(+)",
+      "checks": {
+        "outcome": "unavailable",
+        "candidateSha": "ffffffffffffffffffffffffffffffffffffffff"
+      }
+    },
+    {
+      "id": "task-8",
+      "projectId": "records",
+      "number": 8,
+      "title": "Add record links",
+      "brief": "Implement and verify: Add record links",
+      "profileId": "default:codex",
+      "branch": "ygg/task-8",
+      "targetBranch": "main",
+      "featureIds": ["lookup"],
+      "dependsOn": [],
+      "overlappingWorkItemIds": [],
+      "createdAt": "2026-12-03T09:00:00.000Z",
+      "updatedAt": "2026-12-03T09:05:00.000Z",
+      "state": "landed",
+      "sessionId": "worker-8",
+      "worktreeId": "tree-8",
+      "baseSha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "lastActivityAt": "2026-12-03T09:00:00.000Z",
+      "tipSha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "targetSha": "cccccccccccccccccccccccccccccccccccccccc",
+      "candidateSha": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+      "diffStat": " src/records.ts | 5 +++++\n 1 file changed, 5 insertions(+)",
+      "checks": {
+        "outcome": "passed",
+        "candidateSha": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+        "command": "bun test",
+        "cwd": ".",
+        "timeoutSec": 900,
+        "exitCode": 0,
+        "finishedAt": "2026-12-03T09:00:00.000Z"
+      },
+      "landedAt": "2026-12-03T09:05:00.000Z"
+    },
+    {
+      "id": "task-9",
+      "projectId": "records",
+      "number": 9,
+      "title": "Try indexed search",
+      "brief": "Implement and verify: Try indexed search",
+      "profileId": "default:codex",
+      "branch": "ygg/task-9",
+      "targetBranch": "main",
+      "featureIds": ["lookup"],
+      "dependsOn": [],
+      "overlappingWorkItemIds": [],
+      "createdAt": "2026-12-03T09:00:00.000Z",
+      "updatedAt": "2026-12-03T09:05:00.000Z",
+      "state": "failed",
+      "sessionId": "worker-9",
+      "worktreeId": "tree-9",
+      "baseSha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "lastActivityAt": "2026-12-03T09:00:00.000Z",
+      "tipSha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "targetSha": "cccccccccccccccccccccccccccccccccccccccc",
+      "candidateSha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "diffStat": " src/records.ts | 5 +++++\n 1 file changed, 5 insertions(+)",
+      "checks": {
+        "outcome": "failed",
+        "candidateSha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "command": "bun test",
+        "cwd": ".",
+        "timeoutSec": 900,
+        "exitCode": 1,
+        "finishedAt": "2026-12-03T09:00:00.000Z",
+        "detail": "Lookup ordering test failed."
+      },
+      "detail": "Integration checks failed."
+    },
+    {
+      "id": "task-10",
+      "projectId": "records",
+      "number": 10,
+      "title": "Add a sort option",
+      "brief": "Implement and verify: Add a sort option",
+      "profileId": "default:codex",
+      "branch": "ygg/task-10",
+      "targetBranch": "main",
+      "featureIds": ["lookup"],
+      "dependsOn": [],
+      "overlappingWorkItemIds": [],
+      "createdAt": "2026-12-03T09:00:00.000Z",
+      "updatedAt": "2026-12-03T09:05:00.000Z",
+      "state": "interrupted",
+      "sessionId": "worker-10",
+      "worktreeId": "tree-10",
+      "baseSha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "lastActivityAt": "2026-12-03T09:00:00.000Z",
+      "detail": "Server restarted during the worker turn."
+    },
+    {
+      "id": "task-11",
+      "projectId": "records",
+      "number": 11,
+      "title": "Add a quick filter",
+      "brief": "Implement and verify: Add a quick filter",
+      "profileId": "default:codex",
+      "branch": "ygg/task-11",
+      "targetBranch": "main",
+      "featureIds": ["lookup"],
+      "dependsOn": [],
+      "overlappingWorkItemIds": [],
+      "createdAt": "2026-12-03T09:00:00.000Z",
+      "updatedAt": "2026-12-03T09:05:00.000Z",
+      "state": "cancelled",
+      "sessionId": "worker-11",
+      "worktreeId": "tree-11",
+      "baseSha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "lastActivityAt": "2026-12-03T09:00:00.000Z"
+    },
+    {
+      "id": "task-12",
+      "projectId": "records",
+      "number": 12,
+      "title": "Try a new layout",
+      "brief": "Implement and verify: Try a new layout",
+      "profileId": "default:codex",
+      "branch": "ygg/task-12",
+      "targetBranch": "main",
+      "featureIds": ["lookup"],
+      "dependsOn": [],
+      "overlappingWorkItemIds": [],
+      "createdAt": "2026-12-03T09:00:00.000Z",
+      "updatedAt": "2026-12-03T09:05:00.000Z",
+      "state": "discarded",
+      "sessionId": "worker-12",
+      "worktreeId": "tree-12",
+      "baseSha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "lastActivityAt": "2026-12-03T09:00:00.000Z"
+    }
+  ],
+  "entries": [
+    {
+      "id": "prompt",
+      "projectId": "records",
+      "seq": 1,
+      "createdAt": "2026-12-03T09:00:00.000Z",
+      "kind": "message",
+      "message": {
+        "role": "user",
+        "text": "Add record ID search.",
+        "anchors": [
+          {
+            "featureId": "lookup",
+            "boardRev": 4
+          },
+          {
+            "featureId": "lookup",
+            "sampleId": "exact-match",
+            "boardRev": 4
+          }
+        ]
+      }
+    },
+    {
+      "id": "created",
+      "projectId": "records",
+      "seq": 2,
+      "createdAt": "2026-12-03T09:00:00.000Z",
+      "kind": "card",
+      "card": {
+        "kind": "task_created",
+        "workItemId": "task-6",
+        "taskNumber": 6,
+        "title": "Update the fixture",
+        "overlappingWorkItemIds": ["task-2"]
+      }
+    },
+    {
+      "id": "reply",
+      "projectId": "records",
+      "seq": 3,
+      "createdAt": "2026-12-03T09:00:00.000Z",
+      "kind": "message",
+      "message": {
+        "role": "coordinator",
+        "text": "The Tasks are in the sidebar.",
+        "sessionId": "coordinator-1",
+        "status": "complete"
+      }
+    },
+    {
+      "id": "followup",
+      "projectId": "records",
+      "seq": 4,
+      "createdAt": "2026-12-03T09:00:00.000Z",
+      "kind": "message",
+      "message": {
+        "role": "user",
+        "text": "#2 Include the keyboard shortcut.",
+        "anchors": []
+      }
+    },
+    {
+      "id": "routed",
+      "projectId": "records",
+      "seq": 5,
+      "createdAt": "2026-12-03T09:00:00.000Z",
+      "kind": "card",
+      "card": {
+        "kind": "task_routed",
+        "workItemId": "task-2",
+        "taskNumber": 2,
+        "messageId": "followup",
+        "workItemMessageId": "worker-msg-1",
+        "delivery": "queued"
+      }
+    },
+    {
+      "id": "ready",
+      "projectId": "records",
+      "seq": 6,
+      "createdAt": "2026-12-03T09:00:00.000Z",
+      "kind": "card",
+      "card": {
+        "kind": "task_ready",
+        "workItemId": "task-1",
+        "taskNumber": 1,
+        "candidate": {
+          "baseSha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "tipSha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "targetSha": "cccccccccccccccccccccccccccccccccccccccc",
+          "candidateSha": "dddddddddddddddddddddddddddddddddddddddd",
+          "diffStat": " src/records.ts | 5 +++++\n 1 file changed, 5 insertions(+)",
+          "checks": {
+            "outcome": "passed",
+            "candidateSha": "dddddddddddddddddddddddddddddddddddddddd",
+            "command": "bun test",
+            "cwd": ".",
+            "timeoutSec": 900,
+            "exitCode": 0,
+            "finishedAt": "2026-12-03T09:00:00.000Z"
+          }
+        }
+      }
+    },
+    {
+      "id": "ready-unavailable",
+      "projectId": "records",
+      "seq": 7,
+      "createdAt": "2026-12-03T09:00:00.000Z",
+      "kind": "card",
+      "card": {
+        "kind": "task_ready",
+        "workItemId": "task-7",
+        "taskNumber": 7,
+        "candidate": {
+          "baseSha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "tipSha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "targetSha": "cccccccccccccccccccccccccccccccccccccccc",
+          "candidateSha": "ffffffffffffffffffffffffffffffffffffffff",
+          "diffStat": " src/records.ts | 5 +++++\n 1 file changed, 5 insertions(+)",
+          "checks": {
+            "outcome": "unavailable",
+            "candidateSha": "ffffffffffffffffffffffffffffffffffffffff"
+          }
+        }
+      }
+    },
+    {
+      "id": "failed",
+      "projectId": "records",
+      "seq": 8,
+      "createdAt": "2026-12-03T09:00:00.000Z",
+      "kind": "card",
+      "card": {
+        "kind": "task_failed",
+        "workItemId": "task-9",
+        "taskNumber": 9,
+        "detail": "Integration checks failed."
+      }
+    },
+    {
+      "id": "stalled",
+      "projectId": "records",
+      "seq": 9,
+      "createdAt": "2026-12-03T09:00:00.000Z",
+      "kind": "card",
+      "card": {
+        "kind": "task_stalled",
+        "workItemId": "task-2",
+        "taskNumber": 2,
+        "reason": "no_activity",
+        "since": "2026-12-03T09:00:00.000Z"
+      }
+    },
+    {
+      "id": "approval",
+      "projectId": "records",
+      "seq": 10,
+      "createdAt": "2026-12-03T09:00:00.000Z",
+      "kind": "card",
+      "card": {
+        "kind": "approval",
+        "workItemId": "task-3",
+        "sessionId": "worker-3",
+        "requestId": "permission-1",
+        "title": "Run migration check",
+        "toolCallId": "migration-check",
+        "options": [
+          {
+            "optionId": "allow",
+            "name": "Allow once",
+            "kind": "allow_once"
+          },
+          {
+            "optionId": "deny",
+            "name": "Reject once",
+            "kind": "reject_once"
+          }
+        ],
+        "resolution": null
+      }
+    },
+    {
+      "id": "permission-text",
+      "projectId": "records",
+      "seq": 11,
+      "createdAt": "2026-12-03T09:05:00.000Z",
+      "kind": "message",
+      "message": {
+        "role": "user",
+        "text": "Yes",
+        "anchors": [],
+        "pendingApprovalCardIds": ["approval"]
+      }
+    },
+    {
+      "id": "question",
+      "projectId": "records",
+      "seq": 12,
+      "createdAt": "2026-12-03T09:05:00.000Z",
+      "kind": "card",
+      "card": {
+        "kind": "question",
+        "workItemId": "task-4",
+        "sessionId": "worker-4",
+        "text": "Which column should be the default?",
+        "resolution": null
+      }
+    },
+    {
+      "id": "coordinator-question",
+      "projectId": "records",
+      "seq": 13,
+      "createdAt": "2026-12-03T09:05:00.000Z",
+      "kind": "card",
+      "card": {
+        "kind": "question",
+        "sessionId": "coordinator-1",
+        "text": "Start a third Task for the fixture?",
+        "resolution": {
+          "status": "answered",
+          "messageId": "answer",
+          "resolvedAt": "2026-12-03T09:05:00.000Z"
+        }
+      }
+    },
+    {
+      "id": "answer",
+      "projectId": "records",
+      "seq": 14,
+      "createdAt": "2026-12-03T09:05:00.000Z",
+      "kind": "message",
+      "message": {
+        "role": "user",
+        "text": "Yes, update the fixture as well.",
+        "anchors": [],
+        "questionCardId": "coordinator-question"
+      }
+    },
+    {
+      "id": "landed",
+      "projectId": "records",
+      "seq": 15,
+      "createdAt": "2026-12-03T09:05:00.000Z",
+      "kind": "card",
+      "card": {
+        "kind": "task_landed",
+        "workItemId": "task-8",
+        "taskNumber": 8,
+        "candidateSha": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+        "targetBranch": "main"
+      }
+    },
+    {
+      "id": "base-behind",
+      "projectId": "records",
+      "seq": 16,
+      "createdAt": "2026-12-03T09:05:00.000Z",
+      "kind": "card",
+      "card": {
+        "kind": "task_base_behind",
+        "workItemId": "task-1",
+        "taskNumber": 1,
+        "targetBranch": "main",
+        "targetSha": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+        "commitsBehind": 2
+      }
+    }
+  ],
+  "messages": [
+    {
+      "id": "worker-msg-1",
+      "workItemId": "task-2",
+      "source": "user",
+      "text": "Include the keyboard shortcut.",
+      "createdAt": "2026-12-03T09:00:00.000Z",
+      "delivery": "queued",
+      "conversationMessageId": "followup"
+    }
+  ]
+}

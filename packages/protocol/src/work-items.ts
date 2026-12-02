@@ -1,0 +1,134 @@
+import { z } from "zod";
+import { testTimeoutSecSchema } from "./board.js";
+
+export const gitShaSchema = z.string().regex(/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/);
+
+export const workItemStateSchema = z.enum([
+  "queued", "working", "waiting", "ready", "landing", "landed",
+  "failed", "interrupted", "cancelled", "discarded",
+]);
+
+export const workItemWaitReasonSchema = z.enum(["approval", "input", "dependency"]);
+
+export const workItemWaitOwnerSchema = z.discriminatedUnion("kind", [
+  z.object({ kind: z.enum(["user", "coordinator", "server"]) }),
+  z.object({ kind: z.literal("work_item"), workItemId: z.string().min(1) }),
+]);
+
+export const workItemWaitSchema = z.object({
+  reason: workItemWaitReasonSchema,
+  detail: z.string().min(1),
+  owner: workItemWaitOwnerSchema,
+  since: z.iso.datetime(),
+  nextCheckAt: z.iso.datetime(),
+});
+
+const commandCheckSchema = z.object({
+  candidateSha: gitShaSchema,
+  command: z.string().min(1),
+  cwd: z.string().min(1),
+  timeoutSec: testTimeoutSecSchema,
+  exitCode: z.int().nullable(),
+  finishedAt: z.iso.datetime(),
+  detail: z.string().optional(),
+});
+
+const passedCheckSchema = commandCheckSchema.extend({
+  outcome: z.literal("passed"),
+  exitCode: z.literal(0),
+});
+
+const unavailableCheckSchema = z.object({
+  outcome: z.literal("unavailable"),
+  candidateSha: gitShaSchema,
+});
+
+export const workItemCheckSchema = z.discriminatedUnion("outcome", [
+  passedCheckSchema,
+  commandCheckSchema.extend({ outcome: z.enum(["failed", "timed_out", "error"]) }),
+  unavailableCheckSchema,
+]);
+
+const landableCheckSchema = z.discriminatedUnion("outcome", [passedCheckSchema, unavailableCheckSchema]);
+
+const candidateFields = {
+  baseSha: gitShaSchema,
+  tipSha: gitShaSchema,
+  targetSha: gitShaSchema,
+  candidateSha: gitShaSchema,
+  diffStat: z.string(),
+};
+
+export const workItemCandidateSchema = z.object({
+  ...candidateFields,
+  checks: landableCheckSchema,
+}).refine(candidate => candidate.checks.candidateSha === candidate.candidateSha, {
+  path: ["checks", "candidateSha"],
+  message: "Checks must refer to this candidate",
+});
+
+const workItemFields = z.object({
+  id: z.string().min(1),
+  projectId: z.string().min(1),
+  number: z.int().positive(),
+  title: z.string().min(1),
+  brief: z.string().min(1),
+  profileId: z.string().min(1),
+  sessionId: z.string().min(1).optional(),
+  worktreeId: z.string().min(1).optional(),
+  branch: z.string().min(1),
+  targetBranch: z.string().min(1),
+  featureIds: z.array(z.string().min(1)),
+  dependsOn: z.array(z.string().min(1)),
+  overlappingWorkItemIds: z.array(z.string().min(1)),
+  createdAt: z.iso.datetime(),
+  updatedAt: z.iso.datetime(),
+  lastActivityAt: z.iso.datetime().optional(),
+  baseBehindBy: z.int().positive().optional(),
+  detail: z.string().optional(),
+  baseSha: gitShaSchema.optional(),
+  tipSha: gitShaSchema.optional(),
+  targetSha: gitShaSchema.optional(),
+  candidateSha: gitShaSchema.optional(),
+  diffStat: z.string().optional(),
+  checks: workItemCheckSchema.optional(),
+});
+
+export const workItemSchema = z.discriminatedUnion("state", [
+  workItemFields.extend({ state: workItemStateSchema.extract([
+    "queued", "working", "failed", "interrupted", "cancelled", "discarded",
+  ]) }),
+  workItemFields.extend({ state: z.literal("waiting"), wait: workItemWaitSchema }),
+  workItemFields.extend({ state: z.enum(["ready", "landing"]), ...workItemCandidateSchema.shape }),
+  workItemFields.extend({
+    state: z.literal("landed"),
+    ...workItemCandidateSchema.shape,
+    landedAt: z.iso.datetime(),
+  }),
+]).refine(item => !item.checks || item.checks.candidateSha === item.candidateSha, {
+  path: ["checks", "candidateSha"],
+  message: "Checks must refer to this candidate",
+});
+
+export const workItemMessageDeliverySchema = z.enum(["queued", "delivered", "cancelled", "failed"]);
+
+export const workItemMessageSchema = z.object({
+  id: z.string().min(1),
+  workItemId: workItemFields.shape.id,
+  source: z.enum(["user", "coordinator"]),
+  text: z.string().min(1),
+  createdAt: z.iso.datetime(),
+  delivery: workItemMessageDeliverySchema,
+  conversationMessageId: z.string().min(1).optional(),
+  questionCardId: z.string().min(1).optional(),
+});
+
+export type WorkItemState = z.infer<typeof workItemStateSchema>;
+export type WorkItemWaitReason = z.infer<typeof workItemWaitReasonSchema>;
+export type WorkItemWaitOwner = z.infer<typeof workItemWaitOwnerSchema>;
+export type WorkItemWait = z.infer<typeof workItemWaitSchema>;
+export type WorkItemCheck = z.infer<typeof workItemCheckSchema>;
+export type WorkItemCandidate = z.infer<typeof workItemCandidateSchema>;
+export type WorkItem = z.infer<typeof workItemSchema>;
+export type WorkItemMessageDelivery = z.infer<typeof workItemMessageDeliverySchema>;
+export type WorkItemMessage = z.infer<typeof workItemMessageSchema>;

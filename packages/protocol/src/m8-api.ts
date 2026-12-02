@@ -1,0 +1,149 @@
+import { z } from "zod";
+import { apiErrorSchema, clientMessageSchema, serverMessageSchema } from "./api.js";
+import {
+  approvalCardSchema, boardAnchorSchema, conversationCardEntrySchema, conversationEntrySchema,
+  conversationMessageEntrySchema, projectConversationSchema, projectSettingsSchema, taskRoutedCardSchema,
+} from "./project-conversation.js";
+import { gitShaSchema, workItemMessageSchema, workItemSchema } from "./work-items.js";
+
+const id = z.string().min(1);
+const messageText = z.string().refine(text => text.trim().length > 0, "Enter a message");
+const revision = { revision: z.int().nonnegative() };
+const projectId = projectSettingsSchema.shape.projectId;
+
+export const m8InvalidRequestBodySchema = apiErrorSchema.extend({
+  error: z.literal("Invalid request body"),
+  issues: z.array(z.object({ path: z.string(), message: z.string() })),
+});
+
+export const DEFAULT_CONVERSATION_PAGE_SIZE = 100;
+export const MAX_CONVERSATION_PAGE_SIZE = 200;
+
+// The HTTP layer passes the query values as URLSearchParams strings.
+const queryInteger = z.string().regex(/^[0-9]+$/).transform(Number).pipe(z.int().positive());
+export const conversationHistoryQuerySchema = z.object({
+  beforeSeq: queryInteger.optional(),
+  limit: queryInteger.pipe(z.int().max(MAX_CONVERSATION_PAGE_SIZE)).optional(),
+});
+
+export const projectConversationResponseSchema = z.object({
+  ...revision,
+  conversation: projectConversationSchema,
+  entries: z.array(conversationEntrySchema),
+  nextBeforeSeq: z.int().positive().nullable(),
+});
+
+export const sendConversationMessageRequestSchema = z.strictObject({
+  text: messageText,
+  anchors: z.array(boardAnchorSchema).optional(),
+});
+
+export const selectCoordinatorRequestSchema = z.strictObject({
+  profileId: id,
+  providerChangeConfirmation: id.optional(),
+});
+
+export const selectCoordinatorResponseSchema = z.object({
+  ...revision,
+  conversation: projectConversationSchema,
+  settings: projectSettingsSchema,
+});
+
+export const providerChangeConfirmationRequiredSchema = apiErrorSchema.extend({
+  code: z.literal("provider_change_confirmation_required"),
+  confirmationToken: id,
+  fromProfileId: id,
+  toProfileId: id,
+});
+
+export const updateProjectSettingsRequestSchema = z.strictObject(
+  projectSettingsSchema.pick({ instructions: true, decisions: true, maxConcurrentTasks: true }).partial().shape,
+);
+
+export const projectSettingsResponseSchema = z.object({ ...revision, settings: projectSettingsSchema });
+
+export const resolveApprovalCardRequestSchema = z.strictObject({ optionId: id });
+export const resolveApprovalCardResponseSchema = conversationCardEntrySchema.extend({ card: approvalCardSchema });
+export const answerQuestionCardRequestSchema = z.strictObject({ text: messageText });
+
+export const workItemListResponseSchema = z.object({ ...revision, workItems: z.array(workItemSchema) });
+
+export const workItemDetailResponseSchema = z.object({
+  ...revision,
+  workItem: workItemSchema,
+  messages: z.array(workItemMessageSchema),
+  cards: z.array(conversationCardEntrySchema),
+  diff: z.string().nullable(),
+});
+
+export const messageWorkItemRequestSchema = z.strictObject({ text: messageText });
+export const reassignWorkItemRequestSchema = z.strictObject({ routeCardId: id, targetWorkItemId: id });
+export const reassignWorkItemResponseSchema = conversationCardEntrySchema.extend({ card: taskRoutedCardSchema });
+export const rebaseWorkItemRequestSchema = z.strictObject({ candidateSha: gitShaSchema });
+export const landWorkItemRequestSchema = rebaseWorkItemRequestSchema.extend({
+  confirmChecksUnavailable: z.literal(true).optional(),
+});
+
+export const checksUnavailableConfirmationRequiredSchema = apiErrorSchema.extend({
+  code: z.literal("checks_unavailable_confirmation_required"),
+  candidateSha: gitShaSchema,
+});
+
+export const workItemCandidateChangedSchema = apiErrorSchema.extend({
+  code: z.literal("candidate_changed"),
+  candidateSha: gitShaSchema.nullable(),
+});
+
+// Coordinator create_task arguments. Profile and dependency lookup is server-owned.
+export const createWorkItemRequestSchema = z.strictObject({
+  title: messageText,
+  brief: messageText,
+  profileId: id,
+  featureIds: z.array(id).optional(),
+  dependsOn: z.array(id).optional(),
+});
+
+export const workItemToolTargetSchema = z.strictObject({ workItemId: id });
+export const messageWorkItemToolRequestSchema = workItemToolTargetSchema.extend(messageWorkItemRequestSchema.shape);
+export const askWorkItemQuestionRequestSchema = z.strictObject({ text: messageText });
+
+export const m8ClientMessageSchema = clientMessageSchema.extend({ m8: z.literal(true) });
+
+export const m8ServerUpdateSchema = z.discriminatedUnion("type", [
+  z.object({ type: z.literal("m8_ready") }),
+  z.object({ type: z.literal("m8_project_settings"), ...projectSettingsResponseSchema.shape }),
+  z.object({ type: z.literal("m8_conversation"), ...revision, conversation: projectConversationSchema }),
+  z.object({ type: z.literal("m8_conversation_entry"), ...revision, entry: conversationEntrySchema }),
+  z.object({ type: z.literal("m8_work_item"), ...revision, workItem: workItemSchema }),
+]);
+
+export const m8ServerMessageSchema = z.discriminatedUnion("type", [serverMessageSchema, m8ServerUpdateSchema]);
+
+export type M8InvalidRequestBody = z.infer<typeof m8InvalidRequestBodySchema>;
+export type ConversationHistoryQuery = z.infer<typeof conversationHistoryQuerySchema>;
+export type ProjectConversationResponse = z.infer<typeof projectConversationResponseSchema>;
+export type SendConversationMessageRequest = z.infer<typeof sendConversationMessageRequestSchema>;
+export type SelectCoordinatorRequest = z.infer<typeof selectCoordinatorRequestSchema>;
+export type SelectCoordinatorResponse = z.infer<typeof selectCoordinatorResponseSchema>;
+export type ProviderChangeConfirmationRequired = z.infer<typeof providerChangeConfirmationRequiredSchema>;
+export type UpdateProjectSettingsRequest = z.infer<typeof updateProjectSettingsRequestSchema>;
+export type ProjectSettingsResponse = z.infer<typeof projectSettingsResponseSchema>;
+export type ResolveApprovalCardRequest = z.infer<typeof resolveApprovalCardRequestSchema>;
+export type ResolveApprovalCardResponse = z.infer<typeof resolveApprovalCardResponseSchema>;
+export type AnswerQuestionCardRequest = z.infer<typeof answerQuestionCardRequestSchema>;
+export type WorkItemListResponse = z.infer<typeof workItemListResponseSchema>;
+export type WorkItemDetailResponse = z.infer<typeof workItemDetailResponseSchema>;
+export type MessageWorkItemRequest = z.infer<typeof messageWorkItemRequestSchema>;
+export type ReassignWorkItemRequest = z.infer<typeof reassignWorkItemRequestSchema>;
+export type ReassignWorkItemResponse = z.infer<typeof reassignWorkItemResponseSchema>;
+export type RebaseWorkItemRequest = z.infer<typeof rebaseWorkItemRequestSchema>;
+export type LandWorkItemRequest = z.infer<typeof landWorkItemRequestSchema>;
+export type ChecksUnavailableConfirmationRequired = z.infer<typeof checksUnavailableConfirmationRequiredSchema>;
+export type WorkItemCandidateChanged = z.infer<typeof workItemCandidateChangedSchema>;
+export type CreateWorkItemRequest = z.infer<typeof createWorkItemRequestSchema>;
+export type WorkItemToolTarget = z.infer<typeof workItemToolTargetSchema>;
+export type MessageWorkItemToolRequest = z.infer<typeof messageWorkItemToolRequestSchema>;
+export type AskWorkItemQuestionRequest = z.infer<typeof askWorkItemQuestionRequestSchema>;
+export type M8ClientMessage = z.infer<typeof m8ClientMessageSchema>;
+export type M8ServerUpdate = z.infer<typeof m8ServerUpdateSchema>;
+export type M8ServerMessage = z.infer<typeof m8ServerMessageSchema>;
