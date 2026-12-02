@@ -134,6 +134,32 @@ export function isLandRefusedCard(
   return card.kind === "task_failed" && card.failure?.kind === "land_refused";
 }
 
+export type DeriveCardActionsOptions = {
+  /**
+   * Map of `workItemId -> latest task_ready card entry ID` (by highest `seq`).
+   * Earlier `task_ready` cards for the same Task are treated as settled even when
+   * the Task's candidateSha still matches (e.g. after a host-check result card).
+   */
+  latestReadyCardIdByWorkItem?: ReadonlyMap<string, string>;
+};
+
+/**
+ * Finds the newest `task_ready` card entry ID (by highest `seq`) for each `workItemId`.
+ */
+export function getLatestReadyCardIdByWorkItem(
+  entries: readonly ConversationEntry[],
+): ReadonlyMap<string, string> {
+  const latest = new Map<string, { id: string; seq: number }>();
+  for (const entry of entries) {
+    if (entry.kind !== "card" || entry.card.kind !== "task_ready") continue;
+    const prev = latest.get(entry.card.workItemId);
+    if (!prev || entry.seq > prev.seq) {
+      latest.set(entry.card.workItemId, { id: entry.id, seq: entry.seq });
+    }
+  }
+  return new Map([...latest.entries()].map(([workItemId, info]) => [workItemId, info.id]));
+}
+
 /**
  * Derives live card action availability using the current WorkItem state and evidence,
  * keeping settled or superseded historical cards inert.
@@ -141,6 +167,7 @@ export function isLandRefusedCard(
 export function deriveCardActions(
   entry: ConversationCardEntry,
   workItemsById: ReadonlyMap<string, WorkItem>,
+  options?: DeriveCardActionsOptions,
 ): CardActionState {
   const { card } = entry;
 
@@ -167,8 +194,13 @@ export function deriveCardActions(
 
     case "task_ready": {
       const workItem = workItemsById.get(card.workItemId);
+      const latestReadyCardId = options?.latestReadyCardIdByWorkItem?.get(card.workItemId);
+      const supersededByNewerCard = Boolean(
+        latestReadyCardId !== undefined && latestReadyCardId !== entry.id,
+      );
       const candidateMatches = Boolean(
-        workItem &&
+        !supersededByNewerCard &&
+          workItem &&
           workItem.state === "ready" &&
           workItem.candidateSha === card.candidate.candidateSha,
       );
@@ -177,12 +209,15 @@ export function deriveCardActions(
       if (!candidateMatches) {
         if (!workItem) {
           disabledReason = STRINGS.cards.taskUnavailableReason;
-        } else if (workItem.state === "ready") {
-          disabledReason = STRINGS.cards.supersededReason;
         } else if (workItem.state === "landed") {
           disabledReason = STRINGS.cards.alreadyLandedReason;
         } else if (workItem.state === "landing") {
           disabledReason = STRINGS.cards.landingInProgressReason;
+        } else if (workItem.state === "ready") {
+          disabledReason =
+            workItem.candidateSha === card.candidate.candidateSha && supersededByNewerCard
+              ? STRINGS.cards.supersededCardReason
+              : STRINGS.cards.supersededReason;
         } else {
           disabledReason = STRINGS.cards.notReadyReason;
         }

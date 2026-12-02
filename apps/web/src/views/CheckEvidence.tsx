@@ -152,12 +152,14 @@ export function CheckSetupEvidence({
 export function CheckDetailsCard({
   check,
   boundary,
+  isLanded = false,
   showBoundaryLabel = false,
   diffFlags,
   note,
 }: {
   check: WorkItemCheck;
   boundary: "confined" | "host";
+  isLanded?: boolean;
   showBoundaryLabel?: boolean;
   diffFlags?: WorkItemCandidateDiffFlags;
   note?: string;
@@ -214,7 +216,9 @@ export function CheckDetailsCard({
       </div>
       {check.outcome === "partial" && boundary === "confined" && (
         <p className="m8-checks-partial-note">
-          {STRINGS.task.checksPartialBody(check.counts.skipped)}
+          {isLanded
+            ? STRINGS.task.checksPartialLandedBody(check.counts.skipped)
+            : STRINGS.task.checksPartialBody(check.counts.skipped)}
         </p>
       )}
       {note && (

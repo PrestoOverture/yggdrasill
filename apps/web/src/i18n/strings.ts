@@ -141,6 +141,7 @@ export const STRINGS = {
     discardButton: "Discard",
     cancelTaskButton: "Cancel task",
     supersededReason: "Superseded by a newer candidate",
+    supersededCardReason: "Superseded by a newer update",
     alreadyLandedReason: "Already landed",
     landingInProgressReason: "Landing in progress",
     hostCheckRunningReason: "Host check running…",
@@ -205,6 +206,8 @@ export const STRINGS = {
     checksPartialTitle: "Partial checks",
     checksPartialBody: (skippedCount: number) =>
       `${skippedCount} test${skippedCount === 1 ? " was" : "s were"} skipped during integration checks. Review the omissions before landing.`,
+    checksPartialLandedBody: (skippedCount: number) =>
+      `${skippedCount} test${skippedCount === 1 ? " was" : "s were"} skipped during integration checks.`,
     checksCountsLabel: "Results",
     checksFailureKindLabel: "Failure kind",
     checksSetupLabel: "Setup",
@@ -309,6 +312,24 @@ export const STRINGS = {
     instructionsLabel: "Project instructions (Markdown)",
     decisionsLabel: "Durable decisions (Markdown)",
     maxConcurrentLabel: "Max concurrent Tasks",
+    workerAutonomyLabel: "Task workers",
+    workerAutonomyTimingNote:
+      "Takes effect before a worker's next prompt; an in-flight turn finishes first.",
+    workerAutonomyAskLabel: "Ask",
+    workerAutonomyAskBody: "Commands may raise approval cards.",
+    workerAutonomyAutonomousLabel: "Autonomous",
+    workerAutonomyAutonomousBody:
+      "Workers run local commands and network without approval cards.",
+    workerAutonomyStillProtectedLabel: "Still protected:",
+    workerAutonomyStillProtectedBody:
+      "workers cannot push or publish; cannot write your checkout, .git or other worktrees; cannot read ~/.ssh, ~/.aws, ~/.npmrc and similar credential files; cannot change shell startup files or login items. Land stays your click.",
+    workerAutonomyNotProtectedLabel: "Not protected:",
+    workerAutonomyNotProtectedBody:
+      "a worker can reach any website and can write elsewhere in your home folder.",
+    workerAutonomyMacOsNote: "Requires macOS.",
+    invalidMaxConcurrent: "Max concurrent Tasks must be a positive integer.",
+    savedNotice: "Project settings saved.",
+    saveFailedFallback: "Failed to save settings",
     saveSettings: "Save settings",
     savingSettings: "Saving…",
     exportJson: "Export JSON",
