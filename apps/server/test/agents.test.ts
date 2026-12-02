@@ -721,6 +721,21 @@ test("profile secrets are write-only, survive masked edits, and reach ACP withou
   }
 });
 
+test("registry launch arguments pin Claude and Codex ACP", async () => {
+  const h = await harness();
+  try {
+    const registry = loadAgentRegistry(h.dir);
+    expect(registry.get("claude")).toMatchObject({
+      command: "npx", args: ["-y", "@agentclientprotocol/claude-agent-acp@0.114.0"],
+    });
+    expect(registry.get("codex")).toMatchObject({
+      command: "npx", args: ["-y", "@agentclientprotocol/codex-acp@2.13.0"],
+    });
+  } finally {
+    await h.close();
+  }
+});
+
 test("agents.json replaces a built-in launch command and reports a missing executable through GET /api/agents", async () => {
   const h = await harness();
   try {

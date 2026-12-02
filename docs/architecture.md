@@ -90,6 +90,8 @@ Built-in registry. The optional `agents.json` is an array of entries keyed by `i
 
 At startup, detection resolves each command on PATH without spawning it or installing anything. For `npx` entries, availability means `npx` was found. Starting a session can fetch the adapter package if needed.
 
+The built-in launch arguments for Claude and Codex use the pinned package specifiers `@agentclientprotocol/claude-agent-acp@0.114.0` and `@agentclientprotocol/codex-acp@2.13.0`.
+
 `AgentAdapter` (one implementation now: ACP):
 
 ```ts
@@ -140,6 +142,8 @@ An `idle` session without a live agent uses the same resume path when prompted. 
 Transcript updates outside a prompt mark the session `running` with `detail: "background"`. After three seconds without updates, the server finalizes open messages and returns the session to `idle` when no approvals are pending. Child permissions use the parent session's approval endpoint and can remain pending after the parent turn ends. A prompt ending with `end_turn` and no agent message or tool call records `detail: "no_output"`, with any redacted descriptions from ACP `authMethods`.
 
 `SessionInfo.mode` reflects the agent's mode state from `session/new` or `session/load`, preferring a `configOptions` select with ID `mode` when present. Successful mode requests and agent `current_mode_update` or `config_option_update` notifications update persisted session info and broadcast the session over WebSocket. Yggdrasill requests a mode change only for a user's selection or a configured profile default.
+
+M8 coordinators and Task workers use the managed mode selection and verification rules below, including when loading an existing ACP session.
 
 ## Projects
 
@@ -353,6 +357,9 @@ These rules update the 11.3 build, check and repair flow.
 
 Claude, Codex and Gemini (`docs/approvals/`). Real Test M8 showed a Claude worker running `curl` with no ACP permission request: Yggdrasill set no mode, and the unpinned adapter inherited the person's own Claude settings (possibly `auto`). ACP permission requests happen only when an agent chooses to ask, so the server cannot rely on them as a boundary.
 - **Agreed, first step.** Pin adapter versions. Set each managed session's mode per role before the first prompt and again on resume, and verify the effective mode; never inherit `auto`, `bypassPermissions` or full-access modes unless the person selects one per project. Coordinator: read-only/manual mode. Workers: the mode that matches the current rule (commands and network ask). The effective mode is visible on the Task. Interim gaps stated plainly: worker writes outside protected paths (e.g. `$HOME`) and all network are not blocked by the OS today.
+- **Managed session mode selection.** Both Claude roles use `default`. Codex uses `read-only` for coordinators and `workspace-write` for workers. An explicit profile `defaultMode` takes precedence. Other managed adapters require an explicit profile mode. The server sets the mode after each ACP session creation or load, using `session/set_config_option` for an advertised mode selector and `session/set_mode` otherwise. An empty legacy reply requires a separate mode notification. An unavailable or mismatched mode blocks prompting and exposes the reason. The verified mode is recorded in the Task thread. Reloaded coordinators follow the existing fresh-session and briefing flow.
+- **Scoped MCP approvals.** A managed connection receives a unique Yggdrasill MCP server name. The server uses Claude's request metadata or Codex's MCP approval marker and associated tool call to match that server and a tool registered for the session. Matching requests can receive an `allow_once`. The verified-worktree edit approval rule still applies. All other managed permission requests use approval cards.
+- **Interim limits.** The adapter's own rules and hooks can still decide whether to send a permission request. Codex's command sandbox may fail inside Yggdrasill's Seatbelt confinement. Real-adapter command and network behavior remains for the manual spike.
 - **Agreed direction, not yet approved by the person.** The guarantee should come from the OS: workers move to default-deny writes (worktree, scratch, `/dev/null`, the adapter state it needs), reads of `~/.ssh`, `~/.aws`, `~/.gnupg`, `~/.config/gh` and similar are denied, and outbound traffic is denied except loopback to Yggdrasill MCP and a server-run allow-list proxy (the profile's model provider by default). Only where that boundary holds may local commands run without individual approval. A manual spike with the real Claude and Codex adapters (model traffic, login refresh, write allow-list) comes before implementation.
 - **Open for the person.** (1) Click-free local worker commands inside that boundary (revises decision #2 of 2026-12-03) vs per-command approval or a project command allow-list. (2) Unlisted host: visible failure, or a fast 403 plus an "Allow <host> for this Task" card bound to Task, host and port. (3) Adapters that fail the spike: manual-prompt mode with a warning, or unavailable as workers.
 

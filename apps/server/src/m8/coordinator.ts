@@ -109,7 +109,10 @@ export function createCoordinator(store: Store, ledger: Ledger, sessions: Sessio
       tx.project.provider = config;
       const profileChanged = tx.project.settings.coordinatorProfileId !== profileId;
       tx.project.settings.coordinatorProfileId = profileId;
-      tx.project.conversation.coordinator = { profileId, sessionId: session.id, status: session.status };
+      tx.project.conversation.coordinator = {
+        profileId, sessionId: session.id, status: session.status,
+        detail: session.mode && `Effective agent mode is ${JSON.stringify(session.mode.currentId)}.`,
+      };
       if (profileChanged) tx.settings();
       tx.conversation();
     });

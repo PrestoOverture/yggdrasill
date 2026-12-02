@@ -1,11 +1,12 @@
 import {
-  AgentApp, ndJsonStream, PROTOCOL_VERSION, RequestError, type McpServer, type RequestPermissionResponse, type SessionConfigOption, type SessionUpdate,
+  AgentApp, ndJsonStream, PROTOCOL_VERSION, RequestError, type McpServer, type RequestPermissionResponse,
+  type SessionConfigOption, type SessionUpdate, type ToolCallUpdate,
 } from "@agentclientprotocol/sdk";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { writeSync } from "node:fs";
-import { link, mkdir, readFile, rename, writeFile } from "node:fs/promises";
+import { appendFile, link, mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { Readable, Writable } from "node:stream";
 
@@ -45,13 +46,25 @@ const runRole = agentArgs.find(arg => arg.startsWith("--run-role="))?.split("=")
 const m8Role = agentArgs.find(arg => arg.startsWith("--m8-role="))?.split("=")[1];
 const configModes = agentArgs.includes("--config-modes");
 const dedicatedModes = agentArgs.includes("--modes");
-const availableModes = [
+const codexModes = agentArgs.includes("--codex-modes");
+const availableModes = codexModes ? [
+  { id: "read-only", name: "Read-only" },
+  { id: "workspace-write", name: "Workspace access" },
+  { id: "agent-full-access", name: "Full access" },
+] : [
   { id: "default", name: "Default" },
   { id: "plan", name: "Plan", description: "Plan before making edits" },
   { id: "acceptEdits", name: "Accept edits" },
   { id: "bypassPermissions", name: "Bypass permissions" },
+  ...(m8Role ? [{ id: "auto", name: "Auto" }] : []),
 ];
-let currentModeId = "default";
+const inheritedMode = codexModes ? "agent-full-access" : m8Role ? "auto" : "default";
+let currentModeId = inheritedMode;
+
+async function traceMode(method: string, mode = currentModeId) {
+  const path = process.env.FAKE_MODE_TRACE;
+  if (path) await appendFile(path, JSON.stringify({ method, mode }) + "\n");
+}
 
 function configOptions(): SessionConfigOption[] {
   return [{
@@ -71,7 +84,8 @@ function modeState() {
 
 async function setMode(method: string, id: string, modeId: string) {
   if (id !== sessionId || !availableModes.some(mode => mode.id === modeId)) throw new Error("Unexpected mode");
-  currentModeId = modeId;
+  currentModeId = loaded && process.env.FAKE_MODE_DRIFT_ON_LOAD === "1" ? inheritedMode : modeId;
+  await traceMode(method, modeId);
   if (process.env.FAKE_MODE_REQUEST_FILE) {
     await writeFile(process.env.FAKE_MODE_REQUEST_FILE, JSON.stringify({ method, sessionId: id, modeId }));
   }
@@ -113,6 +127,7 @@ const connection = new AgentApp()
     if (process.env.FAKE_MCP_CONFIG_FILE) {
       await writeFile(process.env.FAKE_MCP_CONFIG_FILE, JSON.stringify(params.mcpServers), { mode: 0o600 });
     }
+    await traceMode("session/new");
     return { sessionId, ...modeState() };
   })
   .onRequest("session/load", async ({ params, client }) => {
@@ -124,12 +139,16 @@ const connection = new AgentApp()
     await client.notify("session/update", {
       sessionId, update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Replay from agent" } },
     });
-    currentModeId = "acceptEdits";
+    currentModeId = m8Role ? inheritedMode : "acceptEdits";
+    await traceMode("session/load");
     return modeState();
   })
-  .onRequest("session/set_mode", async ({ params }) => {
+  .onRequest("session/set_mode", async ({ params, client }) => {
     if (!dedicatedModes) throw new Error("Unexpected session/set_mode");
     await setMode("session/set_mode", params.sessionId, params.modeId);
+    if (m8Role && !agentArgs.includes("--no-mode-report")) {
+      await client.notify("session/update", { sessionId, update: { sessionUpdate: "current_mode_update", currentModeId } });
+    }
     return {};
   })
   .onRequest("session/set_config_option", async ({ params }) => {
@@ -141,6 +160,7 @@ const connection = new AgentApp()
   })
   .onRequest("session/prompt", async ({ params, client }) => {
     if (params.sessionId !== sessionId) throw new Error("Unexpected session ID");
+    await traceMode("session/prompt");
     function update(event: SessionUpdate, id = sessionId) {
       return client.notify("session/update", { sessionId: id, update: event });
     }
@@ -153,16 +173,52 @@ const connection = new AgentApp()
       await writeFile(process.env.FAKE_PROMPT_FILE, prompt.text, { mode: 0o600 });
     }
 
-    async function permission(kind: "read" | "edit" | "execute" | undefined, reject = true, id = sessionId, paths?: string[]) {
+    async function requestPermission(toolCall: ToolCallUpdate, reject = true, id = sessionId, _meta?: Record<string, unknown>) {
       const { outcome } = await client.request<RequestPermissionResponse>("session/request_permission", {
         sessionId: id,
-        toolCall: { toolCallId: kind ?? "tool-approval", title: "Write a file", kind, locations: paths?.map(path => ({ path })) },
+        toolCall, _meta,
         options: [
           { optionId: "allow-current", name: "Allow", kind: "allow_once" },
           ...(reject ? [{ optionId: "reject-current", name: "Reject", kind: "reject_once" as const }] : []),
         ],
       });
       return outcome.outcome === "selected" ? outcome.optionId : null;
+    }
+
+    function permission(kind: "read" | "edit" | "execute" | undefined, reject = true, id = sessionId, paths?: string[]) {
+      return requestPermission({
+        toolCallId: kind ?? "tool-approval", title: "Write a file", kind, locations: paths?.map(path => ({ path })),
+      }, reject, id);
+    }
+
+    async function mcpPermission(server: string, tool: string, trustedMetadata: boolean) {
+      const toolCallId = crypto.randomUUID();
+      const title = `${server}: ${tool}`;
+      if (codexModes) {
+        await update({
+          sessionUpdate: "tool_call", toolCallId, title, kind: "execute", status: "in_progress",
+          rawInput: { server, tool, arguments: {} }, _meta: { is_mcp_tool_call: true },
+        });
+        return requestPermission({ toolCallId, kind: "execute", status: "pending" }, true, sessionId,
+          { is_mcp_tool_approval: trustedMetadata });
+      }
+      return requestPermission({
+        toolCallId, title, kind: "other", rawInput: {},
+        _meta: { claudeCode: { toolName: `mcp__${server}__${tool}`,
+          mcpServer: { name: server, source: trustedMetadata ? "dynamic" : "user" } } },
+      });
+    }
+
+    async function exerciseMcpPermissions(scopedTool: string, outOfScopeTool: string) {
+      if (!mcpServer) throw new Error("No MCP server configured");
+      const own = await mcpPermission(mcpServer.name, scopedTool, true);
+      await message(`Scoped ${scopedTool}: ${own}`);
+      const foreign = await mcpPermission("foreign", scopedTool, true);
+      await message(`Foreign ${scopedTool}: ${foreign}`);
+      const unverified = await mcpPermission(mcpServer.name, scopedTool, false);
+      await message(`Unverified ${scopedTool}: ${unverified}`);
+      const outOfScope = await mcpPermission(mcpServer.name, outOfScopeTool, true);
+      await message(`Out-of-scope ${outOfScopeTool}: ${outOfScope}`);
     }
 
     function announceChild() {
@@ -202,6 +258,8 @@ const connection = new AgentApp()
           return { names, outputs };
         });
         await message(JSON.stringify(results));
+      } else if (prompt.text === "MCP permissions") {
+        await exerciseMcpPermissions("get_task", "ask_question");
       } else if (prompt.text === "attempt coordinator write") {
         const main = process.env.FAKE_M8_CHECKOUT!;
         const paths = ["tracked.txt", `${main}/tracked.txt`, `${main}/new-file.txt`, `${main}/.git/config`];
@@ -240,6 +298,10 @@ const connection = new AgentApp()
         }
         await writeFile(fileTask[2], `worker file: ${fileTask[2]}\n`);
         await message(`Worker wrote ${fileTask[2]}`);
+      } else if (brief === "permissions") {
+        await exerciseMcpPermissions("ask_question", "create_task");
+        const outcome = await requestPermission({ toolCallId: "execute", title: "Run a command", kind: "execute" });
+        await message(`Execute option: ${outcome}`);
       } else if (brief === "question") {
         await withMcp(async mcp => {
           const names = (await mcp.listTools()).tools.map(tool => tool.name).sort();

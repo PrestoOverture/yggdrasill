@@ -74,6 +74,20 @@ const readOnlyKinds = new Set(["read", "search", "think", "fetch"]);
 const BACKGROUND_QUIET_MS = 3_000;
 const credentialKey = /(?:^|_)(?:API_KEY|ACCESS_KEY|TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIALS?|PRIVATE_KEY)(?:_|$)/i;
 
+function managedRole(session: SessionInfo): ManagedRole | undefined {
+  if (session.role === "coordinator" || session.role === "task-worker") return session.role;
+}
+
+function roleMode(agentId: string, role: ManagedRole): string | undefined {
+  if (agentId === "claude") return "default";
+  if (agentId === "codex") return role === "coordinator" ? "read-only" : "workspace-write";
+}
+
+function modeMismatch(required: string, mode: SessionInfo["mode"]): string {
+  const reported = mode ? `Agent reported mode ${JSON.stringify(mode.currentId)}.` : "Agent did not report an effective mode.";
+  return `Managed session requires mode ${JSON.stringify(required)}. ${reported}`;
+}
+
 async function checkedCwd(path: string): Promise<string> {
   if (isAbsolute(path)) {
     try {
@@ -229,13 +243,14 @@ export function createSessionManager({
 
   async function start(session: SessionInfo, config: ReturnType<typeof launch>, restoring: boolean, requireMcp = false) {
     const { id } = session;
-    const role = session.role === "coordinator" || session.role === "task-worker" ? session.role : undefined;
+    const role = managedRole(session);
     const mcpAccess = mcp?.issue(session);
     const secretValues = mcpAccess ? [...config.secretValues, mcpAccess.token] : config.secretValues;
     let runtime: LiveSession | undefined;
     let published = !requireMcp;
     let exitDetail: string | undefined;
     let boundary: Awaited<ReturnType<typeof confine>>;
+    let agentSessionId = session.agentSessionId;
     try {
       if (role && dataDir) boundary = await confine(role, session.cwd, store.getProject(session.projectId)!.path, dataDir, id);
       if (published && get(id).status !== "starting") throw new ApiError(409, "Session was closed");
@@ -273,11 +288,13 @@ export function createSessionManager({
           emit(id, event);
         }
       });
-      connection.onPermission(async (_, request, locations) => {
+      connection.onPermission(async (_, request, locations, mcpTool) => {
         const turn = owned.turn;
         if (live.get(id) !== owned || !published || turn?.cancelled || (!turn && !request.subagentId)) return null;
         const current = get(id);
         if (current.status === "starting") return null;
+        const allow = request.options.find(option => option.kind === "allow_once");
+        if (allow && mcpTool && mcpAccess?.matchesTool(mcpTool)) return allow.optionId;
         if (session.access === "ro" && !readOnlyKinds.has(request.toolKind ?? "")) {
           const optionId = request.options.find(option => option.kind === "reject_once")?.optionId
             ?? request.options.find(option => option.kind === "reject_always")?.optionId ?? null;
@@ -285,10 +302,9 @@ export function createSessionManager({
           emit(id, { kind: "approval_resolved", requestId: request.requestId, optionId, subagentId: request.subagentId });
           return optionId;
         }
-        if (role === "task-worker" && boundary && request.toolKind === "edit" && locations.length &&
+        if (allow && role === "task-worker" && boundary && request.toolKind === "edit" && locations.length &&
             (await Promise.all(locations.map(path => isWorkerEditLocation(session.cwd, path)))).every(Boolean)) {
-          const allow = request.options.find(option => option.kind === "allow_once");
-          if (allow && live.get(id) === owned && !turn?.cancelled) return allow.optionId;
+          if (live.get(id) === owned && !turn?.cancelled) return allow.optionId;
         }
         if (live.get(id) !== owned || turn?.cancelled) return null;
         return new Promise<string | null>(resolve => {
@@ -310,7 +326,6 @@ export function createSessionManager({
       if (session.runId && session.role === "lead" && !mcpServers.length) {
         throw new ApiError(409, "Lead agent requires HTTP or stdio MCP support");
       }
-      let agentSessionId = session.agentSessionId;
       let restored = false;
       if (restoring && agentSessionId && connection.capabilities.loadSession && connection.loadSession) {
         await connection.loadSession(agentSessionId, session.cwd, mcpServers);
@@ -319,7 +334,24 @@ export function createSessionManager({
         ({ agentSessionId } = await connection.newSession({ cwd: session.cwd, mcpServers }));
       }
       let modeNote: string | undefined;
-      if (!restored && config.defaultMode && live.get(id) === owned) {
+      let requiredMode: string | undefined;
+      if (role) {
+        requiredMode = config.defaultMode ?? roleMode(session.agentId, role);
+        if (!requiredMode) throw new ApiError(409, "Choose an explicit profile mode for this managed agent");
+        const required = connection.redact(requiredMode);
+        if (!connection.mode?.available.some(({ id }) => id === requiredMode)) {
+          throw new ApiError(409, `Required mode ${JSON.stringify(required)} is unavailable. ${modeMismatch(required, connection.mode)}`);
+        }
+        try {
+          await connection.setMode(agentSessionId, requiredMode, true);
+        } catch (error) {
+          throw new ApiError(409, `Could not apply required mode ${JSON.stringify(required)}. ${connection.startupFailure(error)}`);
+        }
+        if (connection.mode?.currentId !== requiredMode) {
+          throw new ApiError(409, modeMismatch(required, connection.mode));
+        }
+        modeNote = `Effective agent mode is ${JSON.stringify(required)}.`;
+      } else if (!restored && config.defaultMode && live.get(id) === owned) {
         if (!connection.mode?.available.some(({ id }) => id === config.defaultMode)) {
           modeNote = "Profile default mode is unavailable";
         } else if (connection.mode.currentId !== config.defaultMode) {
@@ -334,10 +366,21 @@ export function createSessionManager({
       connection.onModeChange(mode => {
         if (live.get(id) !== owned) return;
         const next = { ...get(id), mode };
+        if (requiredMode && mode?.currentId !== requiredMode) {
+          const detail = modeMismatch(connection.redact(requiredMode), mode);
+          live.delete(id);
+          clearTimeout(owned.backgroundTimer);
+          mcpAccess?.revoke();
+          finishTurn(id, owned, "error", detail);
+          transition(next, "error", detail);
+          void connection.close().finally(() => owned.dispose?.()).catch(() => {});
+          return;
+        }
         store.saveSession(next);
         hub.publishSession(next);
       });
-      const detail = [restoring && !restored && "context not restored", modeNote].filter(Boolean).join(". ");
+      const contextNote = restoring && !restored ? role ? "Context could not be restored." : "context not restored" : undefined;
+      const detail = [contextNote, modeNote].filter(Boolean).join(role ? " " : ". ");
       return transition({ ...session, agentSessionId, mode: connection.mode }, "idle", detail || undefined);
     } catch (error) {
       mcpAccess?.revoke();
@@ -348,7 +391,10 @@ export function createSessionManager({
       if (!runtime || live.get(id) === runtime) {
         clearTimeout(runtime?.backgroundTimer);
         live.delete(id);
-        if (published && get(id).status !== "closed") transition(get(id), "error", failure.message);
+        if (published && get(id).status !== "closed") {
+          const current = get(id);
+          transition(role && runtime ? { ...current, agentSessionId, mode: runtime.connection.mode } : current, "error", failure.message);
+        }
         await runtime?.connection.close().catch(() => {});
         await boundary?.dispose();
       }
@@ -556,6 +602,7 @@ export function createSessionManager({
     },
     async setMode(id, modeId) {
       const session = get(id);
+      if (managedRole(session)) throw new ApiError(409, "Managed sessions use the profile and role to select an agent mode");
       const runtime = live.get(id);
       if (!runtime || !session.agentSessionId || session.status === "starting") {
         throw new ApiError(409, "Session is not connected");

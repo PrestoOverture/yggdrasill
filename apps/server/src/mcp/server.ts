@@ -3,6 +3,7 @@ import type { McpServer as McpServerSpec } from "@agentclientprotocol/sdk";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
 import type { AgentCapabilities, SessionInfo } from "@ygg/protocol";
+import type { McpToolIdentity } from "../agents/connection.js";
 import { BoardError } from "../board/git.js";
 import type { Store } from "../store/index.js";
 import { registerBoardReadTool, registerBoardTools } from "./board-tools.js";
@@ -11,20 +12,50 @@ type McpToolContext = {
   sessionId: string; projectId: string; projectPath: string; role?: string; authorize: () => void;
 };
 type ToolProvider = (server: McpServer, context: McpToolContext) => void;
+type McpSession = Pick<SessionInfo, "id" | "projectId" | "access" | "role">;
+
+class ScopedMcpServer extends McpServer {
+  readonly toolNames = new Set<string>();
+  override registerTool: McpServer["registerTool"] = (...args) => {
+    const tool = super.registerTool(...args);
+    this.toolNames.add(args[0]);
+    return tool;
+  };
+}
 
 export function createMcpService(options: {
   store: Store; origin: () => string; bridgePath: string;
   publishBoard?: (projectId: string, rev: number) => void;
 }) {
-  const sessions = new Map<string, Pick<SessionInfo, "id" | "projectId" | "access" | "role">>();
+  const sessions = new Map<string, McpSession>();
   const providers: ToolProvider[] = [];
+
+  function registerSessionTools(server: ScopedMcpServer, session: McpSession, project: { id: string; path: string }) {
+    const { id: projectId, path: projectPath } = project;
+    const { id: sessionId, role } = session;
+    function authorize() {
+      if (role === "coordinator" && options.store.m8.project(projectId).conversation.coordinator?.sessionId !== sessionId) {
+        throw new BoardError(409, "The coordinator session is not selected");
+      }
+    }
+
+    const context = { sessionId, projectId, projectPath, role, authorize };
+    registerBoardReadTool(server, projectPath, authorize);
+    if (role === "coordinator" || (role !== "task-worker" && session.access !== "ro")) {
+      registerBoardTools(server, { ...context, onBoardWrite: rev => options.publishBoard?.(projectId, rev) });
+    }
+    for (const register of providers) register(server, context);
+  }
 
   return {
     registerTools(provider: ToolProvider): void {
       providers.push(provider);
     },
-    issue(session: Pick<SessionInfo, "id" | "projectId" | "access" | "role">) {
+    issue(session: McpSession) {
       const token = randomBytes(32).toString("hex");
+      const managed = session.role === "coordinator" || session.role === "task-worker";
+      // A fresh server name prevents collisions with servers configured in the agent's own settings.
+      const name = managed ? `yggdrasill_${randomBytes(12).toString("hex")}` : "yggdrasill";
       return {
         token,
         serversFor({ mcpHttp, mcpStdio }: AgentCapabilities): McpServerSpec[] {
@@ -32,8 +63,16 @@ export function createMcpService(options: {
           const url = new URL(`/mcp/${token}`, options.origin()).href;
           sessions.set(token, session);
           return mcpHttp
-            ? [{ type: "http", name: "yggdrasill", url, headers: [] }]
-            : [{ name: "yggdrasill", command: process.execPath, args: [options.bridgePath, url], env: [] }];
+            ? [{ type: "http", name, url, headers: [] }]
+            : [{ name, command: process.execPath, args: [options.bridgePath, url], env: [] }];
+        },
+        matchesTool(identity: McpToolIdentity): boolean {
+          if (!managed || !sessions.has(token) || identity.server !== name) return false;
+          const project = options.store.getProject(session.projectId);
+          if (!project) return false;
+          const server = new ScopedMcpServer({ name, version: "1.0.0" });
+          registerSessionTools(server, session, project);
+          return server.toolNames.has(identity.tool);
         },
         revoke() {
           sessions.delete(token);
@@ -50,22 +89,9 @@ export function createMcpService(options: {
 
       // Each HTTP request is independent. The URL credential supplies the agent session context.
       const transport = new WebStandardStreamableHTTPServerTransport({ enableJsonResponse: true });
-      const server = new McpServer({ name: "yggdrasill", version: "1.0.0" });
+      const server = new ScopedMcpServer({ name: "yggdrasill", version: "1.0.0" });
       try {
-        const { id: projectId, path: projectPath } = project;
-        const { id: sessionId, role } = session;
-        function authorize() {
-          if (role === "coordinator" && options.store.m8.project(projectId).conversation.coordinator?.sessionId !== sessionId) {
-            throw new BoardError(409, "The coordinator session is not selected");
-          }
-        }
-
-        const context = { sessionId, projectId, projectPath, role, authorize };
-        registerBoardReadTool(server, context.projectPath, authorize);
-        if (session.role === "coordinator" || (session.role !== "task-worker" && session.access !== "ro")) {
-          registerBoardTools(server, { ...context, onBoardWrite: rev => options.publishBoard?.(project.id, rev) });
-        }
-        for (const register of providers) register(server, context);
+        registerSessionTools(server, session, project);
         await server.connect(transport);
         return await transport.handleRequest(request);
       } catch {

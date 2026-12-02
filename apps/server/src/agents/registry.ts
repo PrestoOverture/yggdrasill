@@ -5,12 +5,12 @@ import { agentDefSchema, type AgentAvailability, type AgentDef } from "@ygg/prot
 const builtIns: AgentDef[] = [
   {
     id: "claude", name: "Claude Code", command: "npx",
-    args: ["-y", "@agentclientprotocol/claude-agent-acp"], modelEnv: "ANTHROPIC_MODEL",
+    args: ["-y", "@agentclientprotocol/claude-agent-acp@0.114.0"], modelEnv: "ANTHROPIC_MODEL",
     docsUrl: "https://github.com/agentclientprotocol/claude-agent-acp",
   },
   {
     id: "codex", name: "Codex", command: "npx",
-    args: ["-y", "@agentclientprotocol/codex-acp"],
+    args: ["-y", "@agentclientprotocol/codex-acp@2.13.0"],
     docsUrl: "https://github.com/agentclientprotocol/codex-acp/",
   },
   {
