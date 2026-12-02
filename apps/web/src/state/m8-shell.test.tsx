@@ -1182,4 +1182,74 @@ describe("M8 Web Shell SSR rendering against stubbed runtime", () => {
     expect(html).toContain('data-failure-kind="tests"');
     expect(html).toContain(STRINGS.checks.failureKindBadges.tests);
   });
+
+  it("renders candidate targetSha with Candidate base label when a candidate exists and dispatch baseSha with Dispatch base otherwise", async () => {
+    const stub = createM8StubRuntime();
+    const [list, readyDetail, workingDetail, queuedDetail] = await Promise.all([
+      stub.m8.listWorkItems("records"),
+      stub.m8.getWorkItemDetail("records", "task-1"),
+      stub.m8.getWorkItemDetail("records", "task-2"),
+      stub.m8.getWorkItemDetail("records", "task-6"),
+    ]);
+
+    const renderPanel = (workItem: WorkItem) =>
+      renderToStaticMarkup(
+        <TaskPanel
+          workItem={workItem}
+          detail={null}
+          detailLoading={false}
+          detailError={null}
+          workerEvents={[]}
+          workItems={list.workItems}
+          activeTab="thread"
+          onChangeTab={() => {}}
+          onBoardMode={false}
+          onClose={() => {}}
+          onSendMessage={async () => {}}
+          onCancel={async () => {}}
+          onDiscard={async () => {}}
+          onRebaseRetest={async () => {}}
+          onLand={async () => ({ status: "accepted" })}
+          cardCallbacks={noopCallbacks}
+        />,
+      );
+
+    // Task #1 (ready): has baseSha = aaa..., targetSha = ccc..., candidateSha = ddd...
+    const readyHtml = renderPanel(readyDetail.workItem);
+    expect(readyHtml).toContain('data-base-kind="candidate"');
+    expect(readyHtml).toContain(STRINGS.task.candidateBaseLabel);
+    expect(readyHtml).toContain("@ccccccc");
+    expect(readyHtml).not.toContain("@aaaaaaa");
+    expect(readyHtml).not.toContain(STRINGS.task.dispatchBaseLabel);
+
+    // After Rebase & retest, targetSha advances to eee... while baseSha remains aaa...
+    expect(readyDetail.workItem.state).toBe("ready");
+    if (readyDetail.workItem.state === "ready") {
+      const rebased = await stub.m8.rebaseRetestWorkItem("records", "task-1", {
+        candidateSha: readyDetail.workItem.candidateSha,
+      });
+      expect(rebased.status).toBe("accepted");
+      if (rebased.status === "accepted") {
+        const rebasedHtml = renderPanel(rebased.workItem);
+        expect(rebasedHtml).toContain('data-base-kind="candidate"');
+        expect(rebasedHtml).toContain(STRINGS.task.candidateBaseLabel);
+        expect(rebasedHtml).toContain("@eeeeeee");
+        expect(rebasedHtml).not.toContain("@aaaaaaa");
+        expect(rebasedHtml).not.toContain("@ccccccc");
+      }
+    }
+
+    // Task #2 (working): no candidate yet, has dispatch baseSha = aaa...
+    const workingHtml = renderPanel(workingDetail.workItem);
+    expect(workingHtml).toContain('data-base-kind="dispatch"');
+    expect(workingHtml).toContain(STRINGS.task.dispatchBaseLabel);
+    expect(workingHtml).toContain("@aaaaaaa");
+    expect(workingHtml).not.toContain(STRINGS.task.candidateBaseLabel);
+
+    // Task #6 (queued): neither candidate nor dispatch baseSha
+    const queuedHtml = renderPanel(queuedDetail.workItem);
+    expect(queuedHtml).not.toContain("m8-task-panel-base");
+    expect(queuedHtml).not.toContain(STRINGS.task.candidateBaseLabel);
+    expect(queuedHtml).not.toContain(STRINGS.task.dispatchBaseLabel);
+  });
 });

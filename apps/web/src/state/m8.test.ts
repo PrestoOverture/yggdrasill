@@ -67,6 +67,7 @@ import {
   classifyWorkItemGroup,
   filterWorkerSessionEventsForTaskThread,
   getWorkItemActions,
+  getWorkItemHeaderBase,
   getWorkItemStatusMeta,
   groupWorkItemsForSidebar,
 } from "./m8-tasks.js";
@@ -385,6 +386,123 @@ describe("M8 Task sidebar grouping and actions", () => {
     expect((filtered[1] as Extract<AgentEvent, { kind: "approval_request" }>).requestId).toBe(
       "req-other",
     );
+  });
+
+  it("derives the Task panel header base from candidate targetSha when a candidate exists and dispatch baseSha otherwise", async () => {
+    const dispatchSha = "55f6ec0111111111111111111111111111111111";
+    const candidateTargetSha = "89ab123222222222222222222222222222222222";
+    const rebasedTargetSha = "def4567333333333333333333333333333333333";
+    const candidateSha = "c0ffee1444444444444444444444444444444444";
+
+    const queuedNoBase = makeWorkItem({ id: "t-q", number: 1, state: "queued" });
+    expect(getWorkItemHeaderBase(queuedNoBase)).toBeNull();
+
+    const workingWithBase = workItemSchema.parse({
+      ...makeWorkItem({ id: "t-w", number: 2, state: "working" }),
+      baseSha: dispatchSha,
+    });
+    const workingBase = getWorkItemHeaderBase(workingWithBase);
+    expect(workingBase).toEqual({
+      kind: "dispatch",
+      sha: dispatchSha,
+      shortSha: "55f6ec0",
+      label: "Dispatch base",
+    });
+
+    const readyTask = makeWorkItem({
+      id: "t-ready",
+      number: 3,
+      state: "ready",
+      baseSha: dispatchSha,
+      targetSha: candidateTargetSha,
+      candidateSha,
+    });
+    const readyBase = getWorkItemHeaderBase(readyTask);
+    expect(readyBase).toEqual({
+      kind: "candidate",
+      sha: candidateTargetSha,
+      shortSha: "89ab123",
+      label: "Candidate base",
+    });
+    expect(readyBase?.label).not.toBe(workingBase?.label);
+
+    const rebasedTask = makeWorkItem({
+      id: "t-ready",
+      number: 3,
+      state: "ready",
+      baseSha: dispatchSha,
+      targetSha: rebasedTargetSha,
+      candidateSha: "f00ba45555555555555555555555555555555555",
+    });
+    expect(getWorkItemHeaderBase(rebasedTask)).toEqual({
+      kind: "candidate",
+      sha: rebasedTargetSha,
+      shortSha: "def4567",
+      label: "Candidate base",
+    });
+
+    const failedWithCandidate = workItemSchema.parse({
+      ...makeWorkItem({ id: "t-fail-cand", number: 4, state: "failed" }),
+      baseSha: dispatchSha,
+      targetSha: candidateTargetSha,
+      candidateSha,
+    });
+    expect(getWorkItemHeaderBase(failedWithCandidate)).toEqual({
+      kind: "candidate",
+      sha: candidateTargetSha,
+      shortSha: "89ab123",
+      label: "Candidate base",
+    });
+
+    const failedWithoutCandidate = workItemSchema.parse({
+      ...makeWorkItem({ id: "t-fail-nocand", number: 5, state: "failed" }),
+      baseSha: dispatchSha,
+    });
+    expect(getWorkItemHeaderBase(failedWithoutCandidate)).toEqual({
+      kind: "dispatch",
+      sha: dispatchSha,
+      shortSha: "55f6ec0",
+      label: "Dispatch base",
+    });
+
+    // Edge case: candidateSha present without targetSha falls back safely to dispatch base
+    const partialCandidate = workItemSchema.parse({
+      ...makeWorkItem({ id: "t-fail-notarget", number: 6, state: "failed" }),
+      baseSha: dispatchSha,
+      candidateSha,
+    });
+    expect(getWorkItemHeaderBase(partialCandidate)).toEqual({
+      kind: "dispatch",
+      sha: dispatchSha,
+      shortSha: "55f6ec0",
+      label: "Dispatch base",
+    });
+
+    // Rebase & retest in the demo stub updates targetSha while keeping baseSha unchanged
+    const stub = createM8StubRuntime();
+    const beforeRebase = (await stub.m8.getWorkItemDetail("records", "task-1")).workItem;
+    expect(getWorkItemHeaderBase(beforeRebase)).toEqual({
+      kind: "candidate",
+      sha: "c".repeat(40),
+      shortSha: "ccccccc",
+      label: "Candidate base",
+    });
+    expect(beforeRebase.state).toBe("ready");
+    if (beforeRebase.state === "ready") {
+      const rebased = await stub.m8.rebaseRetestWorkItem("records", "task-1", {
+        candidateSha: beforeRebase.candidateSha,
+      });
+      expect(rebased.status).toBe("accepted");
+      if (rebased.status === "accepted") {
+        expect(rebased.workItem.baseSha).toBe("a".repeat(40));
+        expect(getWorkItemHeaderBase(rebased.workItem)).toEqual({
+          kind: "candidate",
+          sha: "e".repeat(40),
+          shortSha: "eeeeeee",
+          label: "Candidate base",
+        });
+      }
+    }
   });
 });
 

@@ -1,5 +1,6 @@
 import type { AgentEvent, ConversationCardEntry, WorkItem } from "@ygg/protocol";
 import { STRINGS } from "../i18n/strings.js";
+import { formatShortSha } from "./board.js";
 
 export type TaskSidebarGroupKey = "needs_you" | "working" | "ready" | "done";
 
@@ -40,6 +41,37 @@ export type WorkItemActionState = {
   canRebaseRetest: boolean;
   rebaseCandidateSha: string | null;
 };
+
+export type WorkItemHeaderBase = {
+  kind: "candidate" | "dispatch";
+  sha: string;
+  shortSha: string;
+  label: string;
+};
+
+/**
+ * Resolves the base commit SHA shown in the Task panel header:
+ * the candidate's targetSha when a candidate exists, otherwise the dispatch baseSha.
+ */
+export function getWorkItemHeaderBase(item: WorkItem): WorkItemHeaderBase | null {
+  if (item.candidateSha && item.targetSha) {
+    return {
+      kind: "candidate",
+      sha: item.targetSha,
+      shortSha: formatShortSha(item.targetSha),
+      label: STRINGS.task.candidateBaseLabel,
+    };
+  }
+  if (item.baseSha) {
+    return {
+      kind: "dispatch",
+      sha: item.baseSha,
+      shortSha: formatShortSha(item.baseSha),
+      label: STRINGS.task.dispatchBaseLabel,
+    };
+  }
+  return null;
+}
 
 /**
  * Classifies a WorkItem into one of the four M8 sidebar groups.

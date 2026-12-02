@@ -23,6 +23,7 @@ import {
 import {
   filterWorkerSessionEventsForTaskThread,
   getWorkItemActions,
+  getWorkItemHeaderBase,
   getWorkItemStatusMeta,
 } from "../state/m8-tasks.js";
 import {
@@ -231,6 +232,7 @@ export function TaskPanel({
 
   const actions = useMemo(() => getWorkItemActions(workItem), [workItem]);
   const statusMeta = useMemo(() => getWorkItemStatusMeta(workItem), [workItem]);
+  const headerBase = useMemo(() => getWorkItemHeaderBase(workItem), [workItem]);
   const workItemDiffFlags = useMemo(() => getWorkItemDiffFlags(workItem), [workItem]);
   const activeLandConfirm = useMemo(
     () =>
@@ -352,10 +354,15 @@ export function TaskPanel({
           <code>{workItem.branch}</code>
           <span aria-hidden="true">→</span>
           <code>{workItem.targetBranch}</code>
-          {workItem.baseSha && (
-            <code className="board-sha" title={`Base ${workItem.baseSha}`}>
-              @{formatShortSha(workItem.baseSha)}
-            </code>
+          {headerBase && (
+            <span
+              className="m8-task-panel-base"
+              data-base-kind={headerBase.kind}
+              title={`${headerBase.label} ${headerBase.sha}`}
+            >
+              <span className="m8-task-panel-base-label">{headerBase.label}</span>
+              <code className="board-sha">@{headerBase.shortSha}</code>
+            </span>
           )}
         </div>
 

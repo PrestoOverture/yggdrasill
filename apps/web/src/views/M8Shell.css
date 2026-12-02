@@ -1078,9 +1078,20 @@
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 4px;
+  gap: 4px 6px;
   font-size: 11px;
   color: var(--text-muted);
+}
+
+.m8-task-panel-base {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  white-space: nowrap;
+}
+
+.m8-task-panel-base-label {
+  color: var(--text-subtle);
 }
 
 .m8-task-panel-actions {
