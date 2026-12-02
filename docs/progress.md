@@ -387,3 +387,21 @@ Environment note: this shell now carries `CLAUDE_CODE_MESSAGING_TOKEN`; the serv
 | 12.4 Server: confined setup phase + offline test phase | Codex | **Stopped: Codex usage limit until 23:13.** Finding before stopping: Seatbelt's `localhost` network rule also allows this Mac's own LAN addresses and rejects explicit IPs such as `127.0.0.1`, so the test phase can block off-host traffic but not other addresses of the same host; document that exception. Restart scheduled for 23:20 |
 | 12.5 Server: pinned adapters, per-role modes | Codex | **Stopped: same usage limit.** Finding: Claude and Codex adapters identify MCP calls differently in permission requests, so auto-allowing Yggdrasill's own MCP tools needs per-adapter matching against the session's tool scope. Restart scheduled for 23:20 |
 | 12.6 Web: `#n` to a closed Task; Task panel base | Gemini (T3 worktree, `7c9b608`) | (b) The panel header shows "Candidate base @sha" (candidate `targetSha`) or "Dispatch base @sha". Claude re-ran all checks (347). Merged. (a) correctly not done: the server routes any `#n` anywhere in the text and the send request has no way to ask for coordinator delivery, so "Send to coordinator instead" needs an additive protocol field and server change first (Codex), then the web part. Also `ANTIGRAVITY_CSRF_TOKEN` in Gemini's shell triggers the same `*_TOKEN` redaction test failure |
+
+## 2026-12-02/03 — 12.4, 12.5, 12.7, 12.8 resumed and merged (while the user is away)
+
+| Task | Worker | Result |
+|---|---|---|
+| 12.7 Protocol + server: `route: "coordinator"` on conversation messages skips `#n` routing (`39e78a0`) | Codex (T3 worktree) | Claude re-ran all checks; one flaky failure under load, three re-runs green. Merged (`4534ed8`) |
+| 12.4 Server: confined setup phase (lockfile → `bun install --frozen-lockfile --ignore-scripts` / `npm ci --ignore-scripts` / pnpm, caches in scratch) + offline test phase (`localhost` and unix sockets only); setup repair only when dependency files changed (`7b3e6cd`) | Codex (T3 worktree) | Claude re-ran all checks. Merged (`6ed5890`) |
+| 12.5 Server: adapters pinned (claude-agent-acp 0.114.0, codex-acp 2.13.0), modes set and verified per role on start and resume, Yggdrasill's own MCP tools auto-allowed by per-adapter matching (`9b04fc5`) | Codex (T3 worktree) | Claude re-ran all checks. Merged (`4fb839f`) |
+| 12.8 Web: `#n` to a closed Task (failed / landing / landed / cancelled / discarded) shows "Send to coordinator instead" / "Keep editing", also after a 409 (`2e43b65`) | Gemini (T3 worktree) | Claude re-ran all checks (355); only `apps/web`. Merged. Main: 364 tests, typecheck, build green |
+
+**Real Test (12.4 / 12.5 / 12.8)** on the clone updated to main, check command without install (`bun test` with JUnit only), server restarted with the pinned adapters (fingerprint changed → coordinator re-confirmed in Settings, as designed):
+- Task #6 (Claude worker): the worker's shell command raised an **approval card** in the conversation (Yes / Yes, and always allow access to docs/ / No); clicking Yes resolved it and the worker finished. This is the approval path Real Test M8 could not reach. Cause of the earlier miss confirmed: sessions started before 12.5 ran in Claude's `auto` mode; new coordinator and worker sessions report `default` (Manual).
+- The coordinator, now in `default`, created the Task and read the Board without any card: own MCP tools auto-allowed.
+- Setup phase: the check passed with no install in the command (dependencies came from the confined setup phase). Result **Partial · 324 passed · 0 failed · 34 skipped**; the 9 extra skips are 12.4's new nested-sandbox tests skipped under `YGG_CONFINED=1`. Land with partial confirmation fast-forwarded main to `92680cb`.
+- Unanswered approval: after about 5 minutes the Task showed `task_stalled`; answering afterwards still worked.
+- 12.8: "#2 …" (Task #2 failed) showed the offer above the composer without sending; "Send to coordinator instead" delivered the unchanged text and the coordinator replied.
+
+Follow-ups: setup-phase evidence (which install ran, duration) is not stored with the check result; the Task detail does not show the session's effective mode; every check still starts with a cold setup cache.
