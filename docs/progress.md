@@ -320,3 +320,7 @@ For the user (no consensus):
 3. Coordinator: chosen by the person at setup with no default (Codex), or Claude by default and switchable (Claude); Gemini asks the user.
 
 User decisions (2026-12-03): (1) every Board write is committed to the person's branch at once; (2) edits inside a worker's own worktree are not asked, where confinement is verified; (3) the person picks the coordinator the first time a project is opened, no default. Contract: `architecture.md` → "Project conversation and Tasks (M8)".
+
+| Task | Worker | Result |
+|---|---|---|
+| 11.1 M8 protocol (`project-conversation.ts`, `work-items.ts`, `m8-api.ts`, 15 REST contracts, opt-in M8 WS frames) | Codex (T3 worktree, `ce2f2a2`) | Claude re-ran all checks (288 tests); additive (legacy fixtures unchanged); Land and Rebase require the shown candidate SHA, ready/landed need passed or "unavailable" checks; project identity by Git common dir with aliases. Merged |
