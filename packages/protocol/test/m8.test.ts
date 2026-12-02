@@ -1,0 +1,221 @@
+import { expect, test } from "bun:test";
+import { z } from "zod";
+import {
+  answerQuestionCardRequestSchema, approvalCardSchema, boardSceneSchema, boardViewSchema,
+  checksUnavailableConfirmationRequiredSchema, clientMessageSchema, conversationCardEntrySchema,
+  conversationEntrySchema, conversationHistoryQuerySchema, createWorkItemRequestSchema,
+  landWorkItemRequestSchema, m8ClientMessageSchema, m8InvalidRequestBodySchema,
+  m8ServerMessageSchema, messageWorkItemRequestSchema, presetSchema, projectConversationResponseSchema, projectConversationSchema,
+  projectSettingsResponseSchema, projectSettingsSchema, providerChangeConfirmationRequiredSchema,
+  reassignWorkItemRequestSchema, reassignWorkItemResponseSchema, rebaseWorkItemRequestSchema,
+  resolveApprovalCardRequestSchema, resolveApprovalCardResponseSchema, selectCoordinatorRequestSchema,
+  selectCoordinatorResponseSchema, sendConversationMessageRequestSchema, serverMessageSchema,
+  type ServerMessage, updateProjectSettingsRequestSchema, workItemCandidateChangedSchema,
+  workItemDetailResponseSchema, workItemListResponseSchema, workItemMessageSchema, workItemSchema,
+  workItemStateSchema, workItemWaitReasonSchema,
+} from "../src/index.js";
+
+const golden = await Bun.file(new URL("../fixtures/m8/project.json", import.meta.url)).json();
+
+const goldenSchema = z.object({
+  revision: z.int().nonnegative(),
+  settings: projectSettingsSchema,
+  conversation: projectConversationSchema,
+  workItems: z.array(workItemSchema),
+  entries: z.array(conversationEntrySchema),
+  messages: z.array(workItemMessageSchema),
+});
+
+test("M8 golden round-trips every Task state, wait reason and conversation card", () => {
+  const parsed = goldenSchema.parse(golden);
+  expect(parsed).toEqual(golden);
+  expect(new Set(parsed.workItems.map(task => task.state))).toEqual(new Set(workItemStateSchema.options));
+  expect(new Set(parsed.workItems.flatMap(task => task.state === "waiting" ? [task.wait.reason] : [])))
+    .toEqual(new Set(workItemWaitReasonSchema.options));
+  const cards = parsed.entries.flatMap(entry => entry.kind === "card" ? [entry.card] : []);
+  expect(new Set(cards.map(card => card.kind))).toEqual(new Set([
+    "task_created", "task_routed", "task_ready", "task_failed", "task_stalled", "task_base_behind",
+    "approval", "question", "task_landed",
+  ]));
+  expect(cards.flatMap(card => card.kind === "task_ready" ? [card.candidate.checks.outcome] : []))
+    .toEqual(["passed", "unavailable"]);
+});
+
+test("a Task rejects unknown states, incomplete waits, and evidence for another candidate", () => {
+  const { workItems } = golden;
+  expect(workItemSchema.safeParse({ ...workItems[0], state: "merged" }).success).toBe(false);
+  expect(workItemSchema.safeParse({ ...workItems[0], candidateSha: undefined }).success).toBe(false);
+  expect(workItemSchema.safeParse({ ...workItems[0], candidateSha: "1".repeat(40) }).success).toBe(false);
+  expect(workItemSchema.safeParse({ ...workItems[0], checks: workItems[8].checks }).success).toBe(false);
+  expect(workItemSchema.safeParse({
+    ...workItems[2], wait: { ...workItems[2].wait, nextCheckAt: undefined },
+  }).success).toBe(false);
+  expect(workItemSchema.safeParse({
+    ...workItems[2], wait: { ...workItems[2].wait, owner: undefined },
+  }).success).toBe(false);
+});
+
+test("permission cards require the request ID and resolve only a listed option", () => {
+  const { entries } = golden;
+  const approval = entries.find((entry: { id: string }) => entry.id === "approval");
+  expect(conversationCardEntrySchema.safeParse({
+    ...approval, card: { ...approval.card, requestId: undefined },
+  }).success).toBe(false);
+  const resolved = {
+    ...approval, card: { ...approval.card, resolution: { optionId: "allow", resolvedAt: approval.createdAt } },
+  };
+  expect(resolveApprovalCardResponseSchema.parse(resolved)).toEqual(resolved);
+  expect(approvalCardSchema.safeParse({
+    ...resolved.card, resolution: { ...resolved.card.resolution, optionId: "unknown" },
+  }).success).toBe(false);
+});
+
+test("typed question answers and clicked permission options use distinct bodies", () => {
+  expect(resolveApprovalCardRequestSchema.parse({ optionId: "allow" })).toEqual({ optionId: "allow" });
+  expect(answerQuestionCardRequestSchema.parse({ text: "Yes" })).toEqual({ text: "Yes" });
+  expect(resolveApprovalCardRequestSchema.safeParse({ text: "Yes" }).success).toBe(false);
+  expect(resolveApprovalCardRequestSchema.safeParse({ optionId: null }).success).toBe(false);
+  expect(resolveApprovalCardRequestSchema.safeParse({ optionId: "allow", text: "Yes" }).success).toBe(false);
+  expect(answerQuestionCardRequestSchema.safeParse({ optionId: "allow" }).success).toBe(false);
+});
+
+test("Land requires a full candidate SHA even when checks are unavailable", () => {
+  expect(landWorkItemRequestSchema.safeParse({}).success).toBe(false);
+  expect(landWorkItemRequestSchema.safeParse({ confirmChecksUnavailable: true }).success).toBe(false);
+  expect(landWorkItemRequestSchema.safeParse({ candidateSha: "aaaaaaa" }).success).toBe(false);
+  const candidateSha = "a".repeat(40);
+  const request = { candidateSha, confirmChecksUnavailable: true };
+  expect(landWorkItemRequestSchema.parse(request)).toEqual(request);
+  expect(rebaseWorkItemRequestSchema.parse({ candidateSha })).toEqual({ candidateSha });
+  const unavailable = { error: "Confirm Land without checks", code: "checks_unavailable_confirmation_required", candidateSha };
+  expect(checksUnavailableConfirmationRequiredSchema.parse(unavailable)).toEqual(unavailable);
+  const changed = { error: "Candidate changed", code: "candidate_changed", candidateSha: null };
+  expect(workItemCandidateChangedSchema.parse(changed)).toEqual(changed);
+});
+
+test("Task messages and redirects preserve the routed conversation entry", () => {
+  const { entries } = goldenSchema.parse(golden);
+  const route = entries.find(entry => entry.kind === "card" && entry.card.kind === "task_routed");
+  if (!route || route.kind !== "card" || route.card.kind !== "task_routed") throw new Error("Missing routed card");
+  const request = { routeCardId: route.id, targetWorkItemId: "task-6" };
+  const reply = {
+    ...route,
+    card: { ...route.card, workItemId: request.targetWorkItemId, taskNumber: 6, previousWorkItemId: route.card.workItemId },
+  };
+  expect(reassignWorkItemRequestSchema.parse(request)).toEqual(request);
+  expect(reassignWorkItemResponseSchema.parse(reply)).toEqual(reply);
+  expect(messageWorkItemRequestSchema.parse({ text: "Include the keyboard shortcut." }))
+    .toEqual({ text: "Include the keyboard shortcut." });
+});
+
+test("history, settings, Task list and Task detail accept golden REST payloads", () => {
+  const { revision, conversation, settings, entries, workItems, messages } = goldenSchema.parse(golden);
+  const history = { revision, conversation, entries, nextBeforeSeq: null };
+  const list = { revision, workItems };
+  const detail = {
+    revision,
+    workItem: workItems[1],
+    messages,
+    cards: entries.filter(entry => entry.kind === "card" && entry.card.workItemId === "task-2"),
+    diff: null,
+  };
+  expect(projectConversationResponseSchema.parse(history)).toEqual(history);
+  expect(projectSettingsResponseSchema.parse({ revision, settings })).toEqual({ revision, settings });
+  expect(workItemListResponseSchema.parse(list)).toEqual(list);
+  expect(workItemDetailResponseSchema.parse(detail)).toEqual(detail);
+  expect(conversationHistoryQuerySchema.parse({ beforeSeq: "123", limit: "200" })).toEqual({ beforeSeq: 123, limit: 200 });
+  for (const limit of ["", "-1", "0", "1.5", "201"]) {
+    expect(conversationHistoryQuerySchema.safeParse({ limit }).success).toBe(false);
+  }
+});
+
+test("coordinator selection and confirmation are separate from writable settings", () => {
+  const { revision, conversation, settings } = goldenSchema.parse(golden);
+  const selected = { revision, conversation, settings };
+  const confirmation = {
+    error: "Confirm switching providers",
+    code: "provider_change_confirmation_required",
+    confirmationToken: "switch-token",
+    fromProfileId: "default:claude",
+    toProfileId: "default:codex",
+  };
+  const select = { profileId: confirmation.toProfileId, providerChangeConfirmation: confirmation.confirmationToken };
+  expect(selectCoordinatorRequestSchema.parse(select)).toEqual(select);
+  expect(selectCoordinatorResponseSchema.parse(selected)).toEqual(selected);
+  expect(providerChangeConfirmationRequiredSchema.parse(confirmation)).toEqual(confirmation);
+  expect(updateProjectSettingsRequestSchema.safeParse({ coordinatorProfileId: select.profileId }).success).toBe(false);
+  expect(updateProjectSettingsRequestSchema.safeParse({ maxConcurrentTasks: 0 }).success).toBe(false);
+  const fresh = { ...selected, conversation: { ...conversation, coordinator: null }, settings: { ...settings, coordinatorProfileId: null } };
+  expect(selectCoordinatorResponseSchema.parse(fresh)).toEqual(fresh);
+});
+
+test("conversation input keeps Board IDs and revision and rejects server-owned fields", () => {
+  const message = { text: "Add record ID search.", anchors: [{ featureId: "lookup", sampleId: "exact-match", boardRev: 4 }] };
+  expect(sendConversationMessageRequestSchema.parse(message)).toEqual(message);
+  expect(sendConversationMessageRequestSchema.safeParse({ ...message, pendingApprovalCardIds: ["approval"] }).success)
+    .toBe(false);
+  expect(sendConversationMessageRequestSchema.safeParse({
+    ...message, anchors: [{ featureId: "lookup", sampleId: "exact-match" }],
+  }).success).toBe(false);
+  expect(createWorkItemRequestSchema.parse({
+    title: "Search by ID", brief: "Find exact matches", profileId: "default:codex", dependsOn: ["task-2"],
+  })).toMatchObject({ dependsOn: ["task-2"] });
+  const invalidBody = { error: "Invalid request body", issues: [{ path: "anchors.0.boardRev", message: "Required" }] };
+  expect(m8InvalidRequestBodySchema.parse(invalidBody)).toEqual(invalidBody);
+});
+
+test("M8 clients opt into settings, coordinator, conversation and Task frames", () => {
+  const { revision, conversation, settings, entries, workItems } = goldenSchema.parse(golden);
+  const hello = { type: "hello", afterSeq: 25, m8: true };
+  expect(m8ClientMessageSchema.parse(hello)).toEqual(hello);
+  const frames = [
+    { type: "m8_ready" },
+    { type: "m8_project_settings", revision, settings },
+    { type: "m8_conversation", revision, conversation },
+    { type: "m8_conversation_entry", revision, entry: entries[0] },
+    { type: "m8_work_item", revision, workItem: workItems[0] },
+  ];
+  expect(m8ServerMessageSchema.array().parse(frames)).toEqual(frames);
+  expect(frames.every(frame => !serverMessageSchema.safeParse(frame).success)).toBe(true);
+});
+
+test("legacy project, session, event, run, preset and Board frames round-trip unchanged", () => {
+  // These are the same record shapes exercised by the existing server and web fixtures.
+  const ts = "2026-11-22T00:00:00.000Z";
+  const project = { id: "proj-1", name: "Example", path: "/repo", addedAt: ts };
+  const session = {
+    id: "sess-1", projectId: project.id, profileId: "prof-1", agentId: "claude",
+    title: "Implement feature", cwd: "/repo", status: "starting", createdAt: ts,
+  } as const;
+  const run = {
+    id: "run-1", projectId: project.id, presetId: "preset-a", topology: "lead_workers",
+    prompt: "Build feature X", status: "running", sessionIds: [session.id], createdAt: ts,
+  } as const;
+  const frames: ServerMessage[] = [
+    { type: "snapshot", sessions: [session], projects: [project] },
+    { type: "session", session },
+    { type: "event", envelope: { seq: 1, sessionId: session.id, ts, event: { kind: "user_message", text: "Hello" } } },
+    { type: "run", run },
+    { type: "board", projectId: project.id, rev: 4 },
+  ];
+  expect(serverMessageSchema.array().parse(frames)).toEqual(frames);
+  expect(m8ServerMessageSchema.array().parse(frames)).toEqual(frames);
+  const hello = { type: "hello", afterSeq: 1 };
+  expect(clientMessageSchema.parse(hello)).toEqual(hello);
+  expect(m8ClientMessageSchema.safeParse(hello).success).toBe(false);
+  const preset = {
+    id: run.presetId, name: "Solo", topology: "solo",
+    roles: [{ role: "participant", profileId: "default:claude", access: "rw", isolation: "none" }],
+  };
+  expect(presetSchema.parse(preset)).toEqual(preset);
+});
+
+test("existing Board view and scene goldens still parse unchanged", async () => {
+  const view = await Bun.file(new URL("../fixtures/board-scene/calm/view.json", import.meta.url)).json();
+  const scene = await Bun.file(new URL("../fixtures/board-scene/calm/scene.json", import.meta.url)).json();
+  expect(boardViewSchema.parse(view)).toEqual({
+    ...view,
+    features: view.features.map(({ confirmed: _, ...feature }: Record<string, unknown>) => feature),
+  });
+  expect(boardSceneSchema.parse(scene)).toEqual(scene);
+});
