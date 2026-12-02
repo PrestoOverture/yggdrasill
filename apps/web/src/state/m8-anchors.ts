@@ -125,11 +125,13 @@ export function toProtocolBoardAnchors(chips: readonly ComposerAnchorChip[]): Bo
 export function buildConversationMessagePayload(
   text: string,
   chips: readonly ComposerAnchorChip[],
+  options?: { route?: SendConversationMessageRequest["route"] },
 ): SendConversationMessageRequest {
   const anchors = toProtocolBoardAnchors(chips);
   return {
     text,
     ...(anchors.length > 0 ? { anchors } : {}),
+    ...(options?.route ? { route: options.route } : {}),
   };
 }
 

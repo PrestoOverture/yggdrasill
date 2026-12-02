@@ -88,6 +88,18 @@ export const STRINGS = {
     jumpToApprovalCard: "Jump to approval card",
     sendAsTextAnyway: "Send as message anyway",
     dismissNudge: "Dismiss",
+    closedTaskOfferTitle: (taskNumber: number, taskTitle?: string) =>
+      taskTitle
+        ? `Task #${taskNumber} (${taskTitle}) cannot accept messages`
+        : `Task #${taskNumber} cannot accept messages`,
+    closedTaskReason: (taskNumber: number, state: string) =>
+      `Task #${taskNumber} is ${state} and cannot accept new messages.`,
+    closedTaskGenericReason: (taskNumber: number) =>
+      `Task #${taskNumber} cannot accept messages in its current state.`,
+    closedTaskOfferHint:
+      "Send the same message to the coordinator instead, or keep editing.",
+    sendToCoordinatorInstead: "Send to coordinator instead",
+    keepEditing: "Keep editing",
     anchorRemoveLabel: "Remove Board anchor",
     historicalAnchorNote: "Historical reference",
     anchorRevPrefix: "rev",

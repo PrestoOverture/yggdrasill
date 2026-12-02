@@ -983,12 +983,14 @@
 .m8-composer-box,
 .m8-composer-anchors,
 .m8-yes-nudge,
+.m8-closed-task-offer,
 .m8-composer-error {
   width: min(820px, 100%);
   margin: 0 auto;
 }
 
-.m8-yes-nudge {
+.m8-yes-nudge,
+.m8-closed-task-offer {
   padding: 8px 10px;
   border-radius: var(--radius-sm);
   border: 1px solid var(--warning);
@@ -999,11 +1001,13 @@
   font-size: 12px;
 }
 
-.m8-yes-nudge-copy p {
+.m8-yes-nudge-copy p,
+.m8-closed-task-offer-copy p {
   margin: 2px 0 0;
 }
 
-.m8-yes-nudge-actions {
+.m8-yes-nudge-actions,
+.m8-closed-task-offer-actions {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;

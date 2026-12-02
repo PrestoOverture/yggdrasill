@@ -16,6 +16,7 @@ import type {
   Profile,
   ProviderChangeConfirmationRequired,
   PublicProfile,
+  SendConversationMessageRequest,
   UpdateProfileRequest,
   UpdateProjectSettingsRequest,
   WorkItemDetailResponse,
@@ -558,9 +559,10 @@ export function App({
   async function handleSendConversationMessage(
     text: string,
     anchors: readonly ComposerAnchorChip[],
+    options?: { route?: SendConversationMessageRequest["route"] },
   ) {
     if (!m8 || !selectedProjectId) return;
-    const payload = buildConversationMessagePayload(text, anchors);
+    const payload = buildConversationMessagePayload(text, anchors, options);
     const entry = await m8.sendConversationMessage(selectedProjectId, payload);
     updateProjectM8State(selectedProjectId, state => applyRestConversationEntry(state, entry));
     setAnchorsByProject(prev => ({ ...prev, [selectedProjectId]: [] }));

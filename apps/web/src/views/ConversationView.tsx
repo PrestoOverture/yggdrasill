@@ -5,6 +5,7 @@ import type {
   Profile,
   ProjectConversation,
   PublicProfile,
+  SendConversationMessageRequest,
   WorkItem,
 } from "@ygg/protocol";
 import { STRINGS } from "../i18n/strings.js";
@@ -13,13 +14,74 @@ import {
   resolveHistoricalAnchor,
   type ComposerAnchorChip,
 } from "../state/m8-anchors.js";
-import { evaluateComposerSubmission } from "../state/m8-cards.js";
+import {
+  applyComposerSubmitResult,
+  executeComposerSubmit,
+  keepEditingClosedTaskOffer,
+  type ClosedTaskFallbackOffer,
+  type ComposerDraftState,
+  type SendConversationMessageFn,
+} from "../state/m8-cards.js";
 import type { CoordinatorAgentInfo } from "../state/m8-coordinator.js";
 import {
   ConversationCardView,
   type CardActionCallbacks,
 } from "./ConversationCardView.js";
 import { CoordinatorPicker } from "./CoordinatorPicker.js";
+
+export function ClosedTaskOfferBanner({
+  offer,
+  sending,
+  onSendToCoordinator,
+  onKeepEditing,
+}: {
+  offer: ClosedTaskFallbackOffer;
+  sending: boolean;
+  onSendToCoordinator: () => void;
+  onKeepEditing: () => void;
+}) {
+  return (
+    <div
+      className="m8-closed-task-offer"
+      role="alert"
+      data-closed-task-number={offer.taskNumber}
+      data-offer-source={offer.source}
+      {...(offer.taskState ? { "data-closed-task-state": offer.taskState } : {})}
+    >
+      <div className="m8-closed-task-offer-copy">
+        <strong>{STRINGS.conversation.closedTaskOfferTitle(offer.taskNumber, offer.taskTitle)}</strong>
+        <p>
+          {offer.reason} {STRINGS.conversation.closedTaskOfferHint}
+        </p>
+      </div>
+      <div className="m8-closed-task-offer-actions">
+        <button
+          type="button"
+          className="btn btn-sm btn-primary"
+          disabled={sending}
+          onClick={onSendToCoordinator}
+        >
+          {sending ? STRINGS.conversation.sending : STRINGS.conversation.sendToCoordinatorInstead}
+        </button>
+        <button
+          type="button"
+          className="btn btn-sm btn-subtle"
+          disabled={sending}
+          onClick={onKeepEditing}
+        >
+          {STRINGS.conversation.keepEditing}
+        </button>
+      </div>
+    </div>
+  );
+}
+
+const INITIAL_COMPOSER_STATE: ComposerDraftState = {
+  draft: "",
+  sendError: null,
+  pendingYesNudge: null,
+  pendingClosedTaskOffer: null,
+};
 
 type ConversationViewProps = {
   conversation: ProjectConversation | null;
@@ -36,7 +98,7 @@ type ConversationViewProps = {
   onSelectCoordinator: (profileId: string) => Promise<void>;
   onOpenProfilesSettings: () => void;
   onLoadEarlier: () => Promise<void>;
-  onSendMessage: (text: string, anchors: readonly ComposerAnchorChip[]) => Promise<void>;
+  onSendMessage: SendConversationMessageFn;
   onRemoveAnchor: (anchor: { featureId: string; sampleId?: string }) => void;
   onOpenBoardAnchor: (target: { featureId: string; sampleId?: string }) => void;
   cardCallbacks: CardActionCallbacks;
@@ -62,17 +124,23 @@ export function ConversationView({
   onOpenBoardAnchor,
   cardCallbacks,
 }: ConversationViewProps) {
-  const [draft, setDraft] = useState("");
+  const [composer, setComposer] = useState<ComposerDraftState>(INITIAL_COMPOSER_STATE);
   const [sending, setSending] = useState(false);
-  const [sendError, setSendError] = useState<string | null>(null);
   const [highlightedCardId, setHighlightedCardId] = useState<string | null>(null);
-  const [pendingYesNudge, setPendingYesNudge] = useState<{
-    pendingApprovalCardIds: readonly string[];
-    text: string;
-  } | null>(null);
 
   const streamRef = useRef<HTMLDivElement | null>(null);
+  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const stickToBottomRef = useRef(true);
+
+  const projectId = conversation?.projectId ?? null;
+  useEffect(() => {
+    setComposer(prev => ({
+      ...prev,
+      sendError: null,
+      pendingYesNudge: null,
+      pendingClosedTaskOffer: null,
+    }));
+  }, [projectId]);
 
   const workItemsById = useMemo(
     () => new Map(workItems.map(item => [item.id, item])),
@@ -99,38 +167,48 @@ export function ConversationView({
     }
   }
 
-  async function doSend(text: string) {
+  async function submitText(
+    text: string,
+    opts: { bypassYesGuard?: boolean; route?: SendConversationMessageRequest["route"] } = {},
+  ) {
+    if (!text || sending) return;
     setSending(true);
-    setSendError(null);
+    setComposer(prev => ({ ...prev, sendError: null }));
     try {
-      await onSendMessage(text, composerAnchors);
-      setDraft("");
-      setPendingYesNudge(null);
-    } catch (err) {
-      setSendError(err instanceof Error ? err.message : "Failed to send message");
+      const result = await executeComposerSubmit({
+        text,
+        entries,
+        workItems,
+        anchors: composerAnchors,
+        bypassYesGuard: opts.bypassYesGuard,
+        route: opts.route,
+        onSendMessage,
+      });
+      setComposer(prev => applyComposerSubmitResult(prev, result));
+      if (result.status === "point_to_approval") {
+        const firstId = result.pendingApprovalCardIds[0];
+        if (firstId) jumpToCard(firstId);
+      }
     } finally {
       setSending(false);
     }
   }
 
   async function handleSubmit(bypassYesGuard = false) {
-    const trimmed = draft.trim();
+    const trimmed = composer.draft.trim();
     if (!trimmed || sending) return;
+    await submitText(trimmed, { bypassYesGuard });
+  }
 
-    if (!bypassYesGuard) {
-      const decision = evaluateComposerSubmission(trimmed, entries);
-      if (decision.action === "point_to_approval") {
-        setPendingYesNudge({
-          pendingApprovalCardIds: decision.pendingApprovalCardIds,
-          text: trimmed,
-        });
-        const firstId = decision.pendingApprovalCardIds[0];
-        if (firstId) jumpToCard(firstId);
-        return;
-      }
-    }
+  async function handleSendToCoordinatorInstead() {
+    const offer = composer.pendingClosedTaskOffer;
+    if (!offer || sending) return;
+    await submitText(offer.text, { route: "coordinator" });
+  }
 
-    await doSend(trimmed);
+  function handleKeepEditing() {
+    setComposer(keepEditingClosedTaskOffer);
+    textareaRef.current?.focus();
   }
 
   function handleKeyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
@@ -302,7 +380,16 @@ export function ConversationView({
       </div>
 
       <footer className="m8-composer-dock">
-        {pendingYesNudge && (
+        {composer.pendingClosedTaskOffer && (
+          <ClosedTaskOfferBanner
+            offer={composer.pendingClosedTaskOffer}
+            sending={sending}
+            onSendToCoordinator={() => void handleSendToCoordinatorInstead()}
+            onKeepEditing={handleKeepEditing}
+          />
+        )}
+
+        {composer.pendingYesNudge && (
           <div className="m8-yes-nudge" role="alert">
             <div className="m8-yes-nudge-copy">
               <strong>{STRINGS.conversation.yesNudgeTitle}</strong>
@@ -313,7 +400,7 @@ export function ConversationView({
                 type="button"
                 className="btn btn-sm btn-primary"
                 onClick={() => {
-                  const first = pendingYesNudge.pendingApprovalCardIds[0];
+                  const first = composer.pendingYesNudge?.pendingApprovalCardIds[0];
                   if (first) jumpToCard(first);
                 }}
               >
@@ -329,7 +416,7 @@ export function ConversationView({
               <button
                 type="button"
                 className="btn btn-sm btn-subtle"
-                onClick={() => setPendingYesNudge(null)}
+                onClick={() => setComposer(prev => ({ ...prev, pendingYesNudge: null }))}
               >
                 {STRINGS.conversation.dismissNudge}
               </button>
@@ -337,13 +424,13 @@ export function ConversationView({
           </div>
         )}
 
-        {sendError && (
+        {composer.sendError && (
           <div className="inline-error m8-composer-error" role="alert">
-            <span>{sendError}</span>
+            <span>{composer.sendError}</span>
             <button
               type="button"
               className="btn-icon"
-              onClick={() => setSendError(null)}
+              onClick={() => setComposer(prev => ({ ...prev, sendError: null }))}
               aria-label="Dismiss error"
             >
               ×
@@ -385,12 +472,18 @@ export function ConversationView({
 
         <div className="prompt-box m8-composer-box">
           <textarea
+            ref={textareaRef}
             className="prompt-input"
             rows={2}
-            value={draft}
+            value={composer.draft}
             onChange={event => {
-              setDraft(event.target.value);
-              if (pendingYesNudge) setPendingYesNudge(null);
+              const nextDraft = event.target.value;
+              setComposer(prev => ({
+                ...prev,
+                draft: nextDraft,
+                pendingYesNudge: null,
+                pendingClosedTaskOffer: null,
+              }));
             }}
             onKeyDown={handleKeyDown}
             placeholder={STRINGS.conversation.composerPlaceholder}
@@ -400,7 +493,7 @@ export function ConversationView({
             <button
               type="button"
               className="btn btn-sm btn-primary"
-              disabled={sending || !draft.trim()}
+              disabled={sending || !composer.draft.trim()}
               onClick={() => void handleSubmit(false)}
             >
               {sending ? STRINGS.conversation.sending : STRINGS.conversation.send}
