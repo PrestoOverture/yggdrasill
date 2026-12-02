@@ -19,17 +19,22 @@ export type TaskSignal = (tx: LedgerWrite, record: TaskRecord, detail: string, r
 const closedStates = new Set(["cancelled", "discarded", "landed", "failed", "landing"]);
 const cancellable = new Set(["queued", "working", "waiting", "interrupted"]);
 const discardable = new Set(["queued", "ready", "failed", "interrupted", "cancelled"]);
-const clearCandidate = { candidateSha: undefined, targetSha: undefined, checks: undefined, baseBehindBy: undefined, diffStat: undefined };
+const clearCandidate = {
+  candidateSha: undefined, targetSha: undefined, checks: undefined, baseBehindBy: undefined, diffStat: undefined, diffFlags: undefined,
+};
 type Landable = Extract<WorkItem, { state: "ready" | "landing" }>;
 
 class CandidateActionError extends ApiError {
-  constructor(message: string, readonly code: "candidate_changed" | "checks_unavailable_confirmation_required",
-    readonly candidateSha: string | null) {
+  constructor(message: string,
+    readonly code: "candidate_changed" | "checks_unavailable_confirmation_required" | "partial_checks_confirmation_required",
+    readonly candidateSha: string | null, readonly skippedCount?: number) {
     super(409, message);
   }
 
   override toResponse() {
-    return Response.json({ error: this.message, code: this.code, candidateSha: this.candidateSha }, { status: this.status });
+    return Response.json({
+      error: this.message, code: this.code, candidateSha: this.candidateSha, skippedCount: this.skippedCount,
+    }, { status: this.status });
   }
 }
 
@@ -303,24 +308,26 @@ export function createTasks(store: Store, ledger: Ledger, sessions: SessionManag
     const current = () => check(id, taskId);
     const allowed = () => !stopped && !signal.aborted && current().workerFinished && current().item.state === "working";
 
-    function repair(detail: string, evidence?: Partial<WorkItem>) {
+    function integrationFailed(detail: string, evidence?: Partial<WorkItem>, canRepair = true) {
       const record = current();
-      const messageId = randomUUID();
-      const paused = record.integrationRepairSent;
+      const messageId = canRepair ? randomUUID() : undefined;
+      const paused = !canRepair || record.integrationRepairSent;
       ledger.write(id, tx => {
         tx.card({ kind: "task_failed", ...cardFields(record.item), detail });
-        tx.delivery({
+        if (messageId) tx.delivery({
           id: messageId, workItemId: taskId, source: "coordinator", delivery: "queued", createdAt: date(),
           text: `Integration of your committed work failed. Fix the issue in your worker worktree.\n\n${detail}`,
         });
         tx.task(update({
           ...record, workerFinished: false, integrationReport: undefined,
-          integrationRepairSent: true, integrationRepairMessageId: messageId,
+          ...(messageId && { integrationRepairSent: true, integrationRepairMessageId: messageId }),
         }, {
           ...evidence, state: paused ? "interrupted" : "queued",
-          detail: paused ? `Send a message to continue after the integration retry. ${detail}` : detail,
+          detail: !canRepair ? `Send a message to continue after addressing the check failure. ${detail}` :
+            paused ? `Send a message to continue after the integration retry. ${detail}` : detail,
         }));
-        if (paused) wake(tx, record, "Integration still needs attention after a worker retry", detail);
+        if (paused) wake(tx, record, canRepair ? "Integration still needs attention after a worker retry" :
+          "The integration check needs attention before the Task can continue", detail);
       });
     }
 
@@ -337,8 +344,8 @@ export function createTasks(store: Store, ledger: Ledger, sessions: SessionManag
         const checks = await checkCandidate(project, candidate, dataDir, attempt, signal, date,
           text => sessionId ? sessions.redact(sessionId, text) : text);
         if (!allowed()) return;
-        if (checks.outcome !== "passed" && checks.outcome !== "unavailable") {
-          repair(checks.detail ?? "Integration checks failed", { ...candidate.evidence, checks });
+        if (checks.outcome !== "passed" && checks.outcome !== "partial" && checks.outcome !== "unavailable") {
+          integrationFailed(checks.detail ?? "Integration checks failed", { ...candidate.evidence, checks }, checks.failureKind === "tests");
           return;
         }
         const evidence: WorkItemCandidate = { ...candidate.evidence, checks };
@@ -361,7 +368,7 @@ export function createTasks(store: Store, ledger: Ledger, sessions: SessionManag
         if (!allowed()) return;
         const detail = error instanceof IntegrationConflict ? `Merge conflicts in:\n${error.files.join("\n")}` :
           error instanceof BoardError || error instanceof WorktreeError ? error.message : "Could not build the integration candidate";
-        repair(detail);
+        integrationFailed(detail);
       }
     }).finally(() => {
       integrations.delete(taskId);
@@ -422,6 +429,10 @@ export function createTasks(store: Store, ledger: Ledger, sessions: SessionManag
     const record = selectedCandidate(project, taskId, request.candidateSha);
     if (record.item.checks.outcome === "unavailable" && !request.confirmChecksUnavailable) {
       throw new CandidateActionError("Confirm landing with checks unavailable", "checks_unavailable_confirmation_required", request.candidateSha);
+    }
+    if (record.item.checks.outcome === "partial" && !request.confirmPartialChecks) {
+      throw new CandidateActionError("Confirm landing with skipped checks", "partial_checks_confirmation_required", request.candidateSha,
+        record.item.checks.counts.skipped);
     }
     const item = ledger.write(project.id, tx => tx.task(update(record, { state: "landing", detail: undefined })));
     const landing = { ...record, item: item as Landable };

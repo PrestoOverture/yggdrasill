@@ -1,6 +1,7 @@
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { mkdir, mkdtemp, readFile, rm, stat } from "node:fs/promises";
+import { constants, type BigIntStats } from "node:fs";
+import { mkdir, mkdtemp, open, rm, stat } from "node:fs/promises";
 import { dirname, join, relative } from "node:path";
 import {
   DEFAULT_TEST_TIMEOUT_SEC, testTimeoutSecSchema, type Board, type BoardRun, type RunningBoardRun,
@@ -95,13 +96,29 @@ export function runCommand(command: string, cwd: string, junitPath: string, time
   });
 }
 
-async function reportStamp(path: string): Promise<string | undefined> {
+function fileStamp(info: BigIntStats): string {
+  if (!info.isFile()) throw new BoardError(422, "JUnit report must be a file");
+  return [info.dev, info.ino, info.size, info.mtimeNs, info.ctimeNs].join(":");
+}
+
+export async function reportStamp(path: string): Promise<string | undefined> {
   try {
-    const info = await stat(path, { bigint: true });
-    if (!info.isFile()) throw new BoardError(422, "JUnit report must be a file");
-    return [info.ino, info.size, info.mtimeNs, info.ctimeNs].join(":");
+    return fileStamp(await stat(path, { bigint: true }));
   } catch (error) {
     if (!isMissing(error)) throw error;
+  }
+}
+
+export async function readChangedReport(path: string, before: string | undefined): Promise<string | undefined> {
+  // A check can replace the report path. Inspect the opened file and avoid blocking on a FIFO.
+  const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK).catch(error => {
+    if (!isMissing(error)) throw error;
+  });
+  if (!file) return;
+  try {
+    if (fileStamp(await file.stat({ bigint: true })) !== before) return await file.readFile("utf8");
+  } finally {
+    await file.close();
   }
 }
 
@@ -127,11 +144,10 @@ async function readFreshJUnit(
     const safeReport = board.junitPath === undefined
       ? await boardPath(repo.commonDir, relative(repo.commonDir, report))
       : await boardPath(repo.root, board.junitPath);
-    const after = await reportStamp(safeReport);
-    if (after === undefined || after === before) {
+    const xml = await readChangedReport(safeReport, before);
+    if (xml === undefined) {
       return { results: [], parseError: "Board test command did not write a new JUnit report" };
     }
-    const xml = await readFile(safeReport, "utf8");
     return {
       results: parseJUnit(xml, repo.root, {
         testCwd: board.testCwd,

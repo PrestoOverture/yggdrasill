@@ -93,7 +93,10 @@ export async function confine(role: ManagedRole | "integration-check", cwd: stri
     return {
       command: sandbox,
       args: ["-p", policy(repositoryPaths, serverData, privateFiles, worker, role === "integration-check" ? scratch : undefined)],
-      env: { TMPDIR: scratch, TMP: scratch, TEMP: scratch, XDG_CACHE_HOME: join(scratch, "cache"), XDG_STATE_HOME: join(scratch, "state") },
+      env: {
+        YGG_CONFINED: "1", TMPDIR: scratch, TMP: scratch, TEMP: scratch,
+        XDG_CACHE_HOME: join(scratch, "cache"), XDG_STATE_HOME: join(scratch, "state"),
+      },
       dispose,
     };
   } catch (error) {

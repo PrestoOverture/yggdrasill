@@ -32,6 +32,7 @@ if (agentArgs[0] === "--probe-file-boundary") {
   const result = (operation: Promise<unknown>) =>
     operation.then(() => "ok", (error: NodeJS.ErrnoException) => error.code);
   console.log(JSON.stringify({
+    confined: process.env.YGG_CONFINED,
     writes: Object.fromEntries(await Promise.all(Object.entries(writes).map(async ([key, path]) =>
       [key, await result(writeFile(path, "probe\n"))]))),
     reads: await Promise.all(reads.map(path => result(readFile(path)))),

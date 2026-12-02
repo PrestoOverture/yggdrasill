@@ -1,11 +1,12 @@
-import { join } from "node:path";
 import { boardSchema, DEFAULT_TEST_TIMEOUT_SEC, type Project, type WorkItem, type WorkItemCheck } from "@ygg/protocol";
 import { boardDir, boardFile, boardPath } from "../board/files.js";
 import { BoardError, git, gitFields, gitLine } from "../board/git.js";
-import { runCommand } from "../board/run.js";
+import { countJUnitCases } from "../board/junit.js";
+import { readChangedReport, reportStamp, runCommand } from "../board/run.js";
 import { ApiError } from "../http/errors.js";
 import { createIntegrationWorktree, discardSnapshotWorktree } from "../orchestration/worktrees.js";
 import { confine } from "./confinement.js";
+import { candidateDiffFlags } from "./diff-flags.js";
 
 const gitOptions = ["-c", "core.hooksPath=/dev/null", "-c", "commit.gpgsign=false",
   "-c", "core.sparseCheckout=false", "-c", "user.name=Yggdrasill", "-c", "user.email=ygg@localhost"];
@@ -65,9 +66,12 @@ export async function buildCandidate(project: Project, item: WorkItem, attempt: 
   const candidateSha = await gitLine(path, ...gitOptions, "commit-tree", tree, "-p", targetSha,
     ...(mergeHead ? ["-p", tipSha] : []), "-m", `ygg integration: task #${item.number} (${attempt})`);
   await git(path, ...gitOptions, "reset", "--hard", candidateSha);
-  const diffStat = (await gitLine(path, "diff", "--shortstat", "--no-ext-diff", "--no-textconv", targetSha, candidateSha, "--")).trim();
+  const [stat, diffFlags] = await Promise.all([
+    gitLine(path, "diff", "--shortstat", "--no-ext-diff", "--no-textconv", targetSha, candidateSha, "--"),
+    candidateDiffFlags(path, targetSha, candidateSha),
+  ]);
   await git(path, ...gitOptions, "update-ref", `refs/yggdrasill/candidates/${item.id}/${candidateSha}`, candidateSha);
-  return { path, check, evidence: { baseSha, tipSha, targetSha, candidateSha, diffStat } };
+  return { path, check, evidence: { baseSha, tipSha, targetSha, candidateSha, diffStat: stat.trim(), diffFlags } };
 }
 
 export async function checkCandidate(project: Project, candidate: Awaited<ReturnType<typeof buildCandidate>>,
@@ -82,7 +86,10 @@ export async function checkCandidate(project: Project, candidate: Awaited<Return
     const directory = await boardDir(path, cwd);
     boundary = await confine("integration-check", path, project.path, dataDir, attempt);
     if (!boundary) throw new Error("Missing integration filesystem sandbox");
-    const report = junitPath === undefined ? join(boundary.env.TMPDIR, "report.xml") : await boardPath(path, junitPath);
+    const reportRoot = junitPath === undefined ? boundary.env.TMPDIR : path;
+    const reportName = junitPath ?? "report.xml";
+    const report = await boardPath(reportRoot, reportName);
+    const before = await reportStamp(report).catch(() => undefined);
     // Keep the toolchain and locale available without passing server credential variables.
     const env = Object.fromEntries(Object.entries(process.env).filter(([key]) =>
       /^(?:PATH|HOME|USER|LOGNAME|SHELL|LANG|LANGUAGE|LC_[A-Z_]+|TERM|CI|SystemRoot|ComSpec)$/i.test(key)));
@@ -92,16 +99,29 @@ export async function checkCandidate(project: Project, candidate: Awaited<Return
         tail = Buffer.concat([tail, chunk]).subarray(-16384);
       },
     });
+    const counts = await boardPath(reportRoot, reportName)
+      .then(safeReport => readChangedReport(safeReport, before))
+      .then(xml => xml === undefined ? undefined : countJUnitCases(xml))
+      .catch(() => undefined);
+    const finished = { ...fields, finishedAt: date(), ...(counts && { counts }) };
+    const failed = counts?.failed ?? 0;
+    if (result.exitCode === 0 && failed === 0) {
+      if (counts?.skipped) return { ...finished, outcome: "partial", exitCode: 0, counts };
+      return { ...finished, outcome: "passed", exitCode: 0 };
+    }
     const output = redact(tail.toString("utf8")).trim().slice(-4000);
-    if (result.exitCode === 0) return { ...fields, outcome: "passed", exitCode: 0, finishedAt: date() };
     const outcome = result.timedOut ? "timed_out" : result.error ? "error" : "failed";
+    const failureKind = failed > 0 ? "tests" : "runner";
     const reason = result.timedOut ? `Check timed out after ${timeoutSec}s` :
-      result.error ? "Check could not complete" : `Check exited with code ${result.exitCode}`;
-    const detail = output ? `${reason}\n\n${output}` : reason;
-    return { ...fields, outcome, exitCode: result.exitCode, finishedAt: date(), detail };
+      result.error ? `Check could not complete: ${redact(result.error)}` :
+      result.exitCode === 0 ? `Check reported ${failed} failing test case(s) despite exiting with code 0` :
+      `Check exited with code ${result.exitCode}`;
+    const diagnostic = failureKind === "runner" ? `${reason}. No failing test cases in a fresh JUnit report.` : reason;
+    const detail = output ? `${diagnostic}\n\n${output}` : diagnostic;
+    return { ...finished, outcome, exitCode: result.exitCode, failureKind, detail };
   } catch (error) {
     const detail = error instanceof BoardError || error instanceof ApiError ? error.message : "Could not run the pinned Board check";
-    return { ...fields, outcome: "error", exitCode: null, finishedAt: date(), detail };
+    return { ...fields, outcome: "error", exitCode: null, finishedAt: date(), failureKind: "runner", detail };
   } finally {
     await boundary?.dispose();
   }
