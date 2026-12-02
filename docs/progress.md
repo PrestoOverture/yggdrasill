@@ -405,3 +405,11 @@ Environment note: this shell now carries `CLAUDE_CODE_MESSAGING_TOKEN`; the serv
 - 12.8: "#2 …" (Task #2 failed) showed the offer above the composer without sending; "Send to coordinator instead" delivered the unchanged text and the coordinator replied.
 
 Follow-ups: setup-phase evidence (which install ran, duration) is not stored with the check result; the Task detail does not show the session's effective mode; every check still starts with a cold setup cache.
+
+## 2026-12-03 — Step 3 (host check) and Real Test follow-ups (while the user is away)
+
+| Task | Worker | Result |
+|---|---|---|
+| 13.1 Protocol + server: `POST …/tasks/:taskId/host-check {candidateSha}` (human-only, REST, no MCP tool), fresh `git init --template=` checkout of the candidate in a 0700 temp dir, target's pinned command, filtered env without `YGG_CONFINED`, same setup phase; `WorkItem.hostCheck` (`boundary: "host"`), new `task_ready` card with `candidate.hostCheck`; host `passed` for the current SHA waives the partial confirmation; cleared by Rebase & retest; no repair turn on failure (`5ab488b`) | Codex (T3 worktree) | Claude re-ran all checks (367) and reviewed the checkout and launcher code. Minor: an error during the run is reported as "Could not prepare the host check checkout". Merged |
+| 13.3 Server: Land refusals as `task_failed` + `failure: {kind: "land_refused", candidateSha}` in conversation and Task thread; Board tool `commitSummary` (≤120 chars, no control characters) or a derived subject; `WorkItemCheck.setup` evidence; `WorkItem.effectiveMode`; tests control their own environment (`2a9ff2c`) | Codex (T3 worktree) | Claude re-ran all checks with both token variables set (366). Merge conflicts with 13.1 (integration setup step, Land, architecture) resolved by Claude. Main: 369 tests with tokens set, typecheck, build green |
+| 13.4 Web: host-check action, Land-refused card, setup evidence, effective mode | Gemini (T3 worktree) | Running |
