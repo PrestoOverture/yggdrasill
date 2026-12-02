@@ -39,14 +39,17 @@ type CommandOptions = {
   launcher?: { command: string; args: string[] };
 };
 
-export function runCommand(command: string, cwd: string, junitPath: string, timeoutMs: number,
+export function runCommand(command: string | readonly [string, ...string[]], cwd: string, junitPath: string | undefined, timeoutMs: number,
   { output, signal, env, launcher }: CommandOptions = {}): Promise<CommandOutcome> {
   return new Promise((resolve, reject) => {
     const grouped = process.platform !== "win32";
-    const child = spawn(launcher?.command ?? command, launcher ? [...launcher.args, "/bin/sh", "-c", command] : [], {
-      shell: !launcher, cwd, detached: grouped,
+    const [executable, ...args] = typeof command === "string"
+      ? launcher ? ["/bin/sh", "-c", command] : [command]
+      : command;
+    const child = spawn(launcher?.command ?? executable, launcher ? [...launcher.args, executable, ...args] : args, {
+      shell: !launcher && typeof command === "string", cwd, detached: grouped,
       stdio: output ? ["ignore", "pipe", "pipe"] : "ignore",
-      env: { ...(env ?? repositoryEnv()), YGG_JUNIT_PATH: junitPath },
+      env: { ...(env ?? repositoryEnv()), ...(junitPath !== undefined && { YGG_JUNIT_PATH: junitPath }) },
     });
     if (output) {
       child.stdout?.on("data", output);
@@ -88,7 +91,7 @@ export function runCommand(command: string, cwd: string, junitPath: string, time
       if (timedOut) {
         finish({ exitCode: null, timedOut: true });
       } else if (code === null) {
-        finish({ exitCode: null, timedOut: false, error: "Board test command was interrupted" });
+        finish({ exitCode: null, timedOut: false, error: `${junitPath === undefined ? "Setup" : "Board test"} command was interrupted` });
       } else {
         finish({ exitCode: code, timedOut: false });
       }

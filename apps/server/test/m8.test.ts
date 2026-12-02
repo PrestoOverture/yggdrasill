@@ -32,6 +32,18 @@ function sandboxTest(name: string, run: () => Promise<void>, timeout: number) {
 }
 const checkoutBoard = ".yggdrasill/board.json";
 
+async function fakeBun(dir: string, script: string) {
+  const bin = join(dir, "bin");
+  await mkdir(bin);
+  await writeFile(join(bin, "bun"), `#!/bin/sh\nset -eu\n${script}\n`, { mode: 0o755 });
+  const path = process.env.PATH;
+  process.env.PATH = path ? `${bin}:${path}` : bin;
+  return () => {
+    if (path === undefined) delete process.env.PATH;
+    else process.env.PATH = path;
+  };
+}
+
 async function until<T>(name: string, read: () => T | undefined | Promise<T | undefined>, timeoutMs = 5000): Promise<T> {
   const end = Date.now() + timeoutMs;
   do {
@@ -513,6 +525,32 @@ sandboxTest("fresh JUnit counts include unmatched cases, while an unchanged conf
   } finally { await h.close(); }
 }, testTimeout);
 
+sandboxTest("the test phase denies off-host TCP while setup permits it and loopback works", async () => {
+  const h = await harness();
+  const listener = Bun.listen({ hostname: "127.0.0.1", port: 0, socket: { data() {} } });
+  // TEST-NET-1 is off-host. Binding to lo0 exercises connect without sending anything off the machine.
+  const offHost = "LC_ALL=C /usr/bin/nc -4Onvz -G 1 -b lo0 192.0.2.1 443";
+  const loopback = `/usr/bin/nc -4nz -G 1 127.0.0.1 ${listener.port}`;
+  const probe = (error: string) => `
+    if result="$(${offHost} 2>&1)"; then exit 90; fi
+    printf '%s\\n' "$result"
+    printf '%s\\n' "$result" | grep -Fq '${error}'
+  `;
+  const restorePath = await fakeBun(h.dir, `${loopback}\n${probe("Network is unreachable")}`);
+  try {
+    await writeFile(join(h.root, "bun.lock"), "{}");
+    await h.configureChecks(`set -e\n${loopback}\n${probe("Operation not permitted")}`);
+    await h.select();
+    await h.create({ title: "Probe network policy", brief: "quick" });
+    const result = await h.item(1, item => item.state === "ready" || item.state === "interrupted");
+    expect(result.checks).toMatchObject({ outcome: "passed" });
+  } finally {
+    restorePath();
+    listener.stop(true);
+    await h.close();
+  }
+}, testTimeout);
+
 sandboxTest("sandbox-dependent tests report their skip reason inside the integration check", async () => {
   const h = await harness();
   try {
@@ -528,6 +566,48 @@ sandboxTest("sandbox-dependent tests report their skip reason inside the integra
     expect(result.checks.counts.passed).toBeGreaterThan(0);
     expect(result.checks.counts.skipped).toBeGreaterThan(0);
   } finally { await h.close(); }
+}, testTimeout);
+
+sandboxTest("setup failure pauses unless the candidate changed dependencies and then sends one repair turn", async () => {
+  const h = await harness();
+  const restorePath = await fakeBun(h.dir, "printf 'fixture install failed\\n' >&2; exit 23");
+  try {
+    await writeFile(join(h.root, "bun.lock"), "{}");
+    await h.configureChecks("touch test-ran");
+    await h.select();
+    await h.create({ title: "Unchanged dependencies", brief: "quick" });
+    const unchanged = await h.item(1, item => item.state === "interrupted");
+    expect((await candidateDiffFlags(h.root, unchanged.targetSha!, unchanged.candidateSha!)).dependencyFilesChanged).toBeFalse();
+    expect((await h.detail(unchanged)).messages).toEqual([]);
+    expect(h.store.m8.tasks.get(h.project.id, unchanged.id)?.integrationRepairSent).toBeFalsy();
+    expect(h.store.replayEvents(0, unchanged.sessionId!).filter(({ event }) => event.kind === "user_message")).toHaveLength(1);
+
+    await h.create({ title: "Changed dependencies", brief: "gate:worker.txt" });
+    const worker = await h.item(2, item => Boolean(item.sessionId));
+    await writeFile(join(h.store.getSession(worker.sessionId!)!.cwd, "bun.lock"), '{"changed":true}');
+    await writeFile(h.root + ".release", "");
+    const changed = await h.item(2, item => item.state === "interrupted");
+    expect((await candidateDiffFlags(h.root, changed.targetSha!, changed.candidateSha!)).dependencyFilesChanged).toBeTrue();
+    const prompts = h.store.replayEvents(0, changed.sessionId!).filter(({ event }) => event.kind === "user_message");
+    expect(prompts).toHaveLength(2);
+    expect(prompts[1].event).toMatchObject({ text: expect.stringContaining("Dependency setup with bun exited with code 23") });
+    expect((await h.detail(changed)).messages.filter(message => message.delivery === "delivered")).toHaveLength(1);
+
+    for (const item of [unchanged, changed]) {
+      expect(item.checks).toMatchObject({
+        candidateSha: item.candidateSha, outcome: "failed", exitCode: 23, failureKind: "setup",
+        detail: expect.stringContaining("Dependency setup with bun exited with code 23"),
+      });
+      expect(item.detail).toContain("fixture install failed");
+      const card = await h.card("task_failed", card => card.kind === "task_failed" && card.workItemId === item.id);
+      expect(card.card).toMatchObject({ detail: expect.stringContaining("Dependency setup with bun") });
+      const attempt = h.store.m8.tasks.get(h.project.id, item.id)!.integrationId!;
+      expect(await Bun.file(join(h.root, ".git", "yggdrasill", "worktrees", `integration-${attempt}`, "test-ran")).exists()).toBeFalse();
+    }
+  } finally {
+    restorePath();
+    await h.close();
+  }
 }, testTimeout);
 
 sandboxTest("a test failure sends one repair turn with the output tail and candidate evidence", async () => {
@@ -764,18 +844,32 @@ sandboxTest("landing marks other ready Tasks base behind and retest preserves th
   } finally { await h.close(); }
 }, testTimeout);
 
-sandboxTest("the integration check comes from the target even when the committed worker Board names a different command", async () => {
+sandboxTest("candidate Bun setup installs into the pinned check cwd with scripts off and a scratch cache", async () => {
   const h = await harness();
+  const restorePath = await fakeBun(h.dir, `
+    test "$YGG_CONFINED" = 1
+    test "$#" = 4
+    test "$1" = install
+    test "$2" = --frozen-lockfile
+    test "$3" = --ignore-scripts
+    test "$4" = "--cache-dir=$TMPDIR/cache/bun"
+    test -f bun.lock
+    mkdir -p "$TMPDIR/cache/bun" node_modules/fixture
+    printf installed > node_modules/fixture/marker
+    printf '%s' '<testsuite><testcase><failure/></testcase></testsuite>' > report.xml
+  `);
   try {
-    const command = "test -f worker.txt";
-    const baseSha = await h.configureChecks(command, ".", 13);
+    const command = 'test -f worker.txt && test "$(cat node_modules/fixture/marker)" = installed';
+    await mkdir(join(h.root, "checks"));
+    await writeFile(join(h.root, "checks", ".gitignore"), "node_modules/\n");
+    const baseSha = await h.configureChecks(command, "checks", 13, "checks/report.xml");
     const worker = await createTaskWorktree(h.root, "pin-check", baseSha);
     const board = JSON.parse(await readFile(join(worker.path, checkoutBoard), "utf8"));
     await writeFile(join(worker.path, checkoutBoard), JSON.stringify({ ...board, testCommand: "exit 91", testCwd: "absent", testTimeoutSec: 42 }));
-    await writeFile(join(worker.path, "worker.txt"), "worker input\n");
+    await writeFile(join(worker.path, "checks", "worker.txt"), "worker input\n");
     await writeFile(join(worker.path, "worker.test.ts"), "// candidate test\n");
-    await writeFile(join(worker.path, "package.json"), '{"scripts":{"test":"exit 91"}}');
-    await writeFile(join(worker.path, "bun.lock"), "{}");
+    await writeFile(join(worker.path, "checks", "package.json"), '{"scripts":{"test":"exit 91"}}');
+    await writeFile(join(worker.path, "checks", "bun.lock"), "{}");
     const tipSha = await commitFiles(worker.path, "Worker attempts to replace the check configuration");
     const task = workItemSchema.parse({
       id: worker.id, projectId: h.project.id, profileId: "default:worker", title: "Pin", brief: "Pin", number: 1,
@@ -787,8 +881,29 @@ sandboxTest("the integration check comes from the target even when the committed
     expect(candidate.evidence.diffFlags).toEqual({ testsChanged: true, testEntryPointsChanged: true, dependencyFilesChanged: true });
     const checks = await checkCandidate(h.project, candidate, h.dataDir, "pin-check", new AbortController().signal,
       () => new Date().toISOString(), text => text);
-    expect(checks).toMatchObject({ outcome: "passed", command, cwd: ".", timeoutSec: 13, candidateSha: candidate.evidence.candidateSha });
-  } finally { await h.close(); }
+    expect(checks).toMatchObject({ outcome: "passed", command, cwd: "checks", timeoutSec: 13, candidateSha: candidate.evidence.candidateSha });
+    expect(checks).not.toHaveProperty("counts");
+  } finally {
+    restorePath();
+    await h.close();
+  }
+}, testTimeout);
+
+sandboxTest("without a recognized committed lockfile the pinned test runs without setup", async () => {
+  const h = await harness();
+  const restorePath = await fakeBun(h.dir, "exit 92");
+  try {
+    await writeFile(join(h.root, "yarn.lock"), "# unsupported lockfile");
+    const command = "test -f yarn.lock && test ! -e node_modules";
+    await h.configureChecks(command);
+    await h.select();
+    await h.create({ title: "Check without setup", brief: "quick" });
+    const result = await h.item(1, item => item.state === "ready" || item.state === "interrupted");
+    expect(result.checks).toMatchObject({ outcome: "passed", command });
+  } finally {
+    restorePath();
+    await h.close();
+  }
 }, testTimeout);
 
 sandboxTest("restart rebuilds interrupted integration and Land attempts, and records a Git-committed Land only once", async () => {
