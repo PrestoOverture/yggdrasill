@@ -17,6 +17,7 @@ import {
   type ProjectSettings,
   type WorkItem,
   type WorkItemCheck,
+  type WorkItemHostCheck,
   type WorkItemWait,
 } from "@ygg/protocol";
 import { ApiClientError } from "../api/client.js";
@@ -39,16 +40,26 @@ import {
   extractExplicitTaskNumber,
   getPendingApprovalCardIds,
   isAffirmativeApprovalText,
+  isLandRefusedCard,
   keepEditingClosedTaskOffer,
   type ComposerDraftState,
 } from "./m8-cards.js";
 import {
+  canRunHostCheckForWorkItem,
+  createHostCheckConfirmation,
+  executeHostCheckConfirmation,
   executeLandAttempt,
   executeLandConfirmation,
   formatCheckCounts,
+  formatSetupDuration,
   getActiveDiffFlags,
   getCheckFailureKind,
   getCheckOutcomeLabel,
+  getCheckSetup,
+  getInitialLandConfirmation,
+  getSetupOutcomeLabel,
+  hasPassedHostCheck,
+  resolveVisibleHostCheckConfirmation,
   resolveVisibleLandConfirmation,
   type LandConfirmOptions,
   type LandTaskFn,
@@ -74,6 +85,7 @@ import {
   classifyWorkItemGroup,
   filterWorkerSessionEventsForTaskThread,
   getWorkItemActions,
+  getWorkItemEffectiveMode,
   getWorkItemHeaderBase,
   getWorkItemStatusMeta,
   groupWorkItemsForSidebar,
@@ -135,6 +147,9 @@ type WorkItemOverrides = {
     dependencyFilesChanged: boolean;
   };
   checks?: WorkItemCheck;
+  hostCheck?: WorkItemHostCheck;
+  hostCheckRunning?: true;
+  effectiveMode?: { id: string; name: string };
   landedAt?: string;
 };
 
@@ -158,6 +173,8 @@ function makeWorkItem(overrides: WorkItemOverrides): WorkItem {
     ...(overrides.lastActivityAt !== undefined ? { lastActivityAt: overrides.lastActivityAt } : {}),
     ...(overrides.baseBehindBy !== undefined ? { baseBehindBy: overrides.baseBehindBy } : {}),
     ...(overrides.detail !== undefined ? { detail: overrides.detail } : {}),
+    ...(overrides.effectiveMode !== undefined ? { effectiveMode: overrides.effectiveMode } : {}),
+    ...(overrides.hostCheckRunning ? { hostCheckRunning: true as const } : {}),
   };
 
   const candidateSha = overrides.candidateSha ?? makeSha("a");
@@ -168,6 +185,7 @@ function makeWorkItem(overrides: WorkItemOverrides): WorkItem {
     candidateSha,
     diffStat: overrides.diffStat ?? " src/a.ts | 2 +-\n 1 file changed",
     ...(overrides.diffFlags !== undefined ? { diffFlags: overrides.diffFlags } : {}),
+    ...(overrides.hostCheck !== undefined ? { hostCheck: overrides.hostCheck } : {}),
     checks: overrides.checks ?? {
       outcome: "passed" as const,
       candidateSha,
@@ -1915,5 +1933,586 @@ describe("M8 closed-Task #n coordinator fallback (12.8)", () => {
         e => e.kind === "card" && e.card.kind === "task_routed" && e.card.taskNumber === 2,
       ),
     ).toBe(true);
+  });
+});
+
+describe("M8 host checks, Land refusals, setup evidence, and effective mode (13.4)", () => {
+  const partialCheck = (candidateSha: string): Extract<WorkItemCheck, { outcome: "partial" }> => ({
+    outcome: "partial",
+    candidateSha,
+    command: "bun test",
+    cwd: ".",
+    timeoutSec: 900,
+    exitCode: 0,
+    finishedAt: BASE_TIME,
+    counts: { passed: 33, failed: 0, skipped: 2 },
+  });
+
+  const makeReadyCard = (
+    workItemId: string,
+    taskNumber: number,
+    candidateSha: string,
+    checks: Extract<WorkItemCheck, { outcome: "passed" | "partial" | "unavailable" }>,
+    hostCheck?: WorkItemHostCheck,
+  ): ConversationCardEntry =>
+    conversationEntrySchema.parse({
+      id: `card-ready-${workItemId}-${candidateSha.slice(0, 6)}`,
+      projectId: "proj-1",
+      seq: 50,
+      createdAt: BASE_TIME,
+      kind: "card",
+      card: {
+        kind: "task_ready",
+        workItemId,
+        taskNumber,
+        candidate: {
+          baseSha: makeSha("1"),
+          tipSha: candidateSha,
+          targetSha: makeSha("2"),
+          candidateSha,
+          diffStat: " src/a.ts | 2 +-\n 1 file changed",
+          checks,
+          ...(hostCheck ? { hostCheck } : {}),
+        },
+      },
+    }) as ConversationCardEntry;
+
+  it("offers Run full check on host only for ready + partial, disables actions while running, sends candidateSha on confirm, sends nothing on cancel, and reports 409 reasons", async () => {
+    const sha = makeSha("4");
+    const partialReady = makeWorkItem({
+      id: "t-partial",
+      number: 14,
+      state: "ready",
+      candidateSha: sha,
+      diffFlags: { testsChanged: true, testEntryPointsChanged: false, dependencyFilesChanged: false },
+      checks: partialCheck(sha),
+      baseBehindBy: 1,
+    });
+    const passedReady = makeWorkItem({
+      id: "t-passed",
+      number: 15,
+      state: "ready",
+      candidateSha: sha,
+    });
+    const unavailableReady = makeWorkItem({
+      id: "t-unavail",
+      number: 16,
+      state: "ready",
+      candidateSha: sha,
+      checks: { outcome: "unavailable", candidateSha: sha },
+    });
+    const runningPartial = makeWorkItem({
+      id: "t-running",
+      number: 17,
+      state: "ready",
+      candidateSha: sha,
+      checks: partialCheck(sha),
+      baseBehindBy: 2,
+      hostCheckRunning: true,
+    });
+
+    // Only ready + partial (not running) can run host check
+    expect(canRunHostCheckForWorkItem(partialReady)).toBe(true);
+    expect(getWorkItemActions(partialReady).canRunHostCheck).toBe(true);
+    expect(getWorkItemActions(partialReady).hostCheckCandidateSha).toBe(sha);
+
+    expect(canRunHostCheckForWorkItem(passedReady)).toBe(false);
+    expect(getWorkItemActions(passedReady).canRunHostCheck).toBe(false);
+    expect(canRunHostCheckForWorkItem(unavailableReady)).toBe(false);
+    expect(getWorkItemActions(unavailableReady).canRunHostCheck).toBe(false);
+    expect(canRunHostCheckForWorkItem(runningPartial)).toBe(false);
+
+    for (const state of [
+      "queued",
+      "working",
+      "waiting",
+      "landing",
+      "landed",
+      "failed",
+      "interrupted",
+      "cancelled",
+      "discarded",
+    ] as const) {
+      const item = makeWorkItem({ id: `t-${state}`, number: 20, state });
+      expect(canRunHostCheckForWorkItem(item)).toBe(false);
+      expect(getWorkItemActions(item).canRunHostCheck).toBe(false);
+    }
+
+    // While hostCheckRunning is true, Land, Rebase & retest, Discard, and Message are all disabled
+    const runningActions = getWorkItemActions(runningPartial);
+    expect(runningActions.hostCheckRunning).toBe(true);
+    expect(runningActions.canRunHostCheck).toBe(false);
+    expect(runningActions.canLand).toBe(false);
+    expect(runningActions.canRebaseRetest).toBe(false);
+    expect(runningActions.canDiscard).toBe(false);
+    expect(runningActions.canMessage).toBe(false);
+    expect(getWorkItemStatusMeta(runningPartial)).toEqual({
+      label: "Ready",
+      tone: "active",
+      sublabel: "Host check running…",
+    });
+
+    // On task_ready cards: active partial -> true, superseded SHA -> false, running -> Land false + running state
+    const byId = new Map<string, WorkItem>([
+      [partialReady.id, partialReady],
+      [passedReady.id, passedReady],
+      [unavailableReady.id, unavailableReady],
+      [runningPartial.id, runningPartial],
+    ]);
+
+    const partialCardActions = deriveCardActions(
+      makeReadyCard(partialReady.id, 14, sha, partialCheck(sha)),
+      byId,
+    );
+    expect(partialCardActions.kind === "task_ready" && partialCardActions.canRunHostCheck).toBe(true);
+    expect(partialCardActions.kind === "task_ready" && partialCardActions.canLand).toBe(true);
+
+    const supersededPartialCardActions = deriveCardActions(
+      makeReadyCard(partialReady.id, 14, makeSha("0"), partialCheck(makeSha("0"))),
+      byId,
+    );
+    expect(
+      supersededPartialCardActions.kind === "task_ready" &&
+        supersededPartialCardActions.canRunHostCheck,
+    ).toBe(false);
+
+    const passedCardActions = deriveCardActions(
+      makeReadyCard(passedReady.id, 15, sha, {
+        outcome: "passed",
+        candidateSha: sha,
+        command: "bun test",
+        cwd: ".",
+        timeoutSec: 900,
+        exitCode: 0,
+        finishedAt: BASE_TIME,
+      }),
+      byId,
+    );
+    expect(passedCardActions.kind === "task_ready" && passedCardActions.canRunHostCheck).toBe(false);
+
+    const runningCardActions = deriveCardActions(
+      makeReadyCard(runningPartial.id, 17, sha, partialCheck(sha)),
+      byId,
+    );
+    expect(runningCardActions.kind === "task_ready" && runningCardActions.hostCheckRunning).toBe(
+      true,
+    );
+    expect(runningCardActions.kind === "task_ready" && runningCardActions.canLand).toBe(false);
+    expect(runningCardActions.kind === "task_ready" && runningCardActions.canRunHostCheck).toBe(
+      false,
+    );
+    expect(runningCardActions.kind === "task_ready" && runningCardActions.canRebaseRetest).toBe(
+      false,
+    );
+    expect(runningCardActions.kind === "task_ready" && runningCardActions.disabledReason).toBe(
+      "Host check running…",
+    );
+
+    // Confirmation flow: opening sends nothing, cancelling sends nothing, confirming sends {candidateSha}
+    const calls: { taskId: string; candidateSha: string }[] = [];
+    const confirmation = createHostCheckConfirmation(partialReady, sha);
+    expect(confirmation).toEqual({
+      candidateSha: sha,
+      diffFlags: { testsChanged: true, testEntryPointsChanged: false, dependencyFilesChanged: false },
+    });
+    expect(calls).toHaveLength(0);
+
+    // Confirmation hides automatically if hostCheckRunning flips true or candidate changes
+    expect(resolveVisibleHostCheckConfirmation(confirmation, runningPartial)).toBeNull();
+    expect(resolveVisibleHostCheckConfirmation(confirmation, partialReady, makeSha("9"))).toBeNull();
+    expect(resolveVisibleHostCheckConfirmation(confirmation, partialReady, sha)).toEqual(confirmation);
+
+    const confirmed = await executeHostCheckConfirmation({
+      workItemId: partialReady.id,
+      pending: confirmation!,
+      onRunHostCheck: async (taskId, candidateSha) => {
+        calls.push({ taskId, candidateSha });
+      },
+    });
+    expect(confirmed).toEqual({ ok: true });
+    expect(calls).toEqual([{ taskId: partialReady.id, candidateSha: sha }]);
+
+    // 409 error reason is surfaced cleanly
+    const rejected = await executeHostCheckConfirmation({
+      workItemId: partialReady.id,
+      pending: confirmation!,
+      onRunHostCheck: async () => {
+        throw new ApiClientError(409, "A host check is already running for this Task");
+      },
+    });
+    expect(rejected).toEqual({
+      ok: false,
+      error: "A host check is already running for this Task",
+    });
+
+    // HTTP client: serializes POST /host-check {candidateSha}, parses 202, candidate_changed 409, and plain 409 reason
+    const fetchCalls: { url: string; method: string; body?: string }[] = [];
+    const originalFetch = globalThis.fetch;
+    try {
+      const client = createHttpM8Client("secret-token");
+      let mode: "ok" | "stale" | "busy" = "ok";
+      globalThis.fetch = (async (input, init) => {
+        const url = typeof input === "string" ? input : input.toString();
+        const method = init?.method ?? "GET";
+        const body = typeof init?.body === "string" ? init.body : undefined;
+        fetchCalls.push({ url, method, body });
+
+        if (mode === "ok") {
+          return new Response(JSON.stringify(runningPartial), {
+            status: 202,
+            headers: { "Content-Type": "application/json" },
+          });
+        }
+        if (mode === "stale") {
+          return new Response(
+            JSON.stringify({
+              error: "The Task candidate changed",
+              code: "candidate_changed",
+              candidateSha: makeSha("9"),
+            }),
+            { status: 409, headers: { "Content-Type": "application/json" } },
+          );
+        }
+        return new Response(
+          JSON.stringify({ error: "A host check is already running for this Task" }),
+          { status: 409, headers: { "Content-Type": "application/json" } },
+        );
+      }) as typeof fetch;
+
+      const accepted = await client.runHostCheckWorkItem("proj-1", "t-partial", {
+        candidateSha: sha,
+      });
+      expect(accepted.status).toBe("accepted");
+      if (accepted.status === "accepted") {
+        expect(accepted.workItem.hostCheckRunning).toBe(true);
+      }
+      expect(fetchCalls[0]).toEqual({
+        url: "/api/projects/proj-1/tasks/t-partial/host-check",
+        method: "POST",
+        body: JSON.stringify({ candidateSha: sha }),
+      });
+
+      mode = "stale";
+      const staleRes = await client.runHostCheckWorkItem("proj-1", "t-partial", {
+        candidateSha: sha,
+      });
+      expect(staleRes.status).toBe("candidate_changed");
+      if (staleRes.status === "candidate_changed") {
+        expect(staleRes.error.error).toBe("The Task candidate changed");
+      }
+
+      mode = "busy";
+      await expect(
+        client.runHostCheckWorkItem("proj-1", "t-partial", { candidateSha: sha }),
+      ).rejects.toMatchObject({
+        status: 409,
+        message: "A host check is already running for this Task",
+      });
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
+  it("skips partial Land confirmation only when hostCheck passed for the current candidate SHA", async () => {
+    const currentSha = makeSha("6");
+    const otherSha = makeSha("8");
+
+    const passedHostCheck: WorkItemHostCheck = {
+      boundary: "host",
+      outcome: "passed",
+      candidateSha: currentSha,
+      command: "bun test",
+      cwd: ".",
+      timeoutSec: 900,
+      exitCode: 0,
+      finishedAt: BASE_TIME,
+      counts: { passed: 35, failed: 0, skipped: 0 },
+    };
+
+    const failedHostCheck: WorkItemHostCheck = {
+      boundary: "host",
+      outcome: "failed",
+      candidateSha: currentSha,
+      command: "bun test",
+      cwd: ".",
+      timeoutSec: 900,
+      exitCode: 1,
+      finishedAt: BASE_TIME,
+      failureKind: "tests",
+      counts: { passed: 34, failed: 1, skipped: 0 },
+    };
+
+    const otherShaPassedHostCheck: WorkItemHostCheck = {
+      boundary: "host",
+      outcome: "passed",
+      candidateSha: otherSha,
+      command: "bun test",
+      cwd: ".",
+      timeoutSec: 900,
+      exitCode: 0,
+      finishedAt: BASE_TIME,
+      counts: { passed: 35, failed: 0, skipped: 0 },
+    };
+
+    // 1. hostCheck passed for currentSha -> waives partial confirmation
+    expect(hasPassedHostCheck(passedHostCheck, currentSha)).toBe(true);
+    expect(
+      getInitialLandConfirmation(partialCheck(currentSha), currentSha, undefined, passedHostCheck),
+    ).toBeNull();
+
+    const taskHostPassed = makeWorkItem({
+      id: "t-host-passed",
+      number: 16,
+      state: "ready",
+      candidateSha: currentSha,
+      checks: partialCheck(currentSha),
+      hostCheck: passedHostCheck,
+    });
+    expect(getWorkItemActions(taskHostPassed).needsPartialChecksConfirm).toBe(false);
+    expect(getWorkItemActions(taskHostPassed).hostCheckPassedForCandidate).toBe(true);
+    expect(getWorkItemStatusMeta(taskHostPassed)).toEqual({
+      label: "Ready",
+      tone: "positive",
+      sublabel: "Host check passed",
+    });
+
+    const directLandCalls: { taskId: string; candidateSha: string; confirm?: LandConfirmOptions }[] =
+      [];
+    const onLand: LandTaskFn = async (taskId, candidateSha, confirm) => {
+      directLandCalls.push({ taskId, candidateSha, confirm });
+      return { status: "accepted" };
+    };
+    const directAttempt = await executeLandAttempt({
+      workItemId: taskHostPassed.id,
+      candidateSha: currentSha,
+      checks: partialCheck(currentSha),
+      hostCheck: passedHostCheck,
+      liveWorkItem: taskHostPassed,
+      onLand,
+    });
+    expect(directAttempt.pendingConfirmation).toBeNull();
+    expect(directLandCalls).toEqual([
+      { taskId: taskHostPassed.id, candidateSha: currentSha, confirm: undefined },
+    ]);
+
+    // 2. Failed hostCheck for currentSha -> still asks for partial confirmation
+    expect(hasPassedHostCheck(failedHostCheck, currentSha)).toBe(false);
+    const taskHostFailed = makeWorkItem({
+      id: "t-host-failed",
+      number: 17,
+      state: "ready",
+      candidateSha: currentSha,
+      checks: partialCheck(currentSha),
+      hostCheck: failedHostCheck,
+    });
+    expect(getWorkItemActions(taskHostFailed).needsPartialChecksConfirm).toBe(true);
+    expect(getWorkItemActions(taskHostFailed).hostCheckPassedForCandidate).toBe(false);
+
+    const failedHostCalls: unknown[] = [];
+    const failedHostAttempt = await executeLandAttempt({
+      workItemId: taskHostFailed.id,
+      candidateSha: currentSha,
+      checks: partialCheck(currentSha),
+      hostCheck: failedHostCheck,
+      liveWorkItem: taskHostFailed,
+      onLand: async (...args) => {
+        failedHostCalls.push(args);
+        return { status: "accepted" };
+      },
+    });
+    expect(failedHostCalls).toHaveLength(0);
+    expect(failedHostAttempt.pendingConfirmation?.kind).toBe("partial");
+
+    // 3. Passed hostCheck for ANOTHER SHA -> still asks for partial confirmation
+    expect(hasPassedHostCheck(otherShaPassedHostCheck, currentSha)).toBe(false);
+    const otherShaCalls: unknown[] = [];
+    const otherShaAttempt = await executeLandAttempt({
+      workItemId: "t-other-sha",
+      candidateSha: currentSha,
+      checks: partialCheck(currentSha),
+      hostCheck: otherShaPassedHostCheck,
+      onLand: async (...args) => {
+        otherShaCalls.push(args);
+        return { status: "accepted" };
+      },
+    });
+    expect(otherShaCalls).toHaveLength(0);
+    expect(otherShaAttempt.pendingConfirmation?.kind).toBe("partial");
+
+    // 4. Unavailable confined check still requires confirmation even if hostCheck passed
+    const unavailConfirm = getInitialLandConfirmation(
+      { outcome: "unavailable", candidateSha: currentSha },
+      currentSha,
+      undefined,
+      passedHostCheck,
+    );
+    expect(unavailConfirm?.kind).toBe("unavailable");
+
+    // 5. Existing partial confirmation clears automatically if a passing host check arrives
+    const openPartialConfirm = getInitialLandConfirmation(partialCheck(currentSha), currentSha)!;
+    expect(resolveVisibleLandConfirmation(openPartialConfirm, taskHostPassed)).toBeNull();
+    expect(resolveVisibleLandConfirmation(openPartialConfirm, taskHostFailed)).not.toBeNull();
+
+    // 6. Demo stub verifies task-15 (running 409), task-16 (host passed -> skips confirm), task-17 (host failed -> asks confirm), and Rebase clears hostCheck
+    const stub = createM8StubRuntime();
+    const detail15 = await stub.m8.getWorkItemDetail("records", "task-15");
+    expect(detail15.workItem.hostCheckRunning).toBe(true);
+    if (detail15.workItem.state === "ready") {
+      await expect(
+        stub.m8.landWorkItem("records", "task-15", { candidateSha: detail15.workItem.candidateSha }),
+      ).rejects.toMatchObject({ status: 409 });
+      await expect(
+        stub.m8.runHostCheckWorkItem("records", "task-15", {
+          candidateSha: detail15.workItem.candidateSha,
+        }),
+      ).rejects.toMatchObject({ status: 409 });
+      await expect(stub.m8.discardWorkItem("records", "task-15")).rejects.toMatchObject({
+        status: 409,
+      });
+      await expect(
+        stub.m8.messageWorkItem("records", "task-15", { text: "hi" }),
+      ).rejects.toMatchObject({ status: 409 });
+    }
+
+    const detail16 = await stub.m8.getWorkItemDetail("records", "task-16");
+    expect(detail16.workItem.state).toBe("ready");
+    if (detail16.workItem.state === "ready") {
+      const land16 = await stub.m8.landWorkItem("records", "task-16", {
+        candidateSha: detail16.workItem.candidateSha,
+      });
+      expect(land16.status).toBe("accepted");
+    }
+
+    const detail17 = await stub.m8.getWorkItemDetail("records", "task-17");
+    expect(detail17.workItem.state).toBe("ready");
+    if (detail17.workItem.state === "ready") {
+      const land17 = await stub.m8.landWorkItem("records", "task-17", {
+        candidateSha: detail17.workItem.candidateSha,
+      });
+      expect(land17.status).toBe("confirmation_required");
+
+      // Rebase & retest clears hostCheck evidence
+      const rebased17 = await stub.m8.rebaseRetestWorkItem("records", "task-17", {
+        candidateSha: detail17.workItem.candidateSha,
+      });
+      expect(rebased17.status).toBe("accepted");
+      if (rebased17.status === "accepted") {
+        expect(rebased17.workItem.hostCheck).toBeUndefined();
+      }
+    }
+  });
+
+  it("identifies Land-refused cards separately from ordinary task_failed cards and extracts setup evidence and effectiveMode", () => {
+    const sha = makeSha("d");
+    const readyTask = makeWorkItem({
+      id: "t-1",
+      number: 1,
+      state: "ready",
+      candidateSha: sha,
+      effectiveMode: { id: "workspace-write", name: "Workspace write" },
+    });
+    const failedTask = makeWorkItem({
+      id: "t-9",
+      number: 9,
+      state: "failed",
+      detail: "Tests failed.",
+    });
+
+    const landRefusedEntry = conversationEntrySchema.parse({
+      id: "c-refused",
+      projectId: "proj-1",
+      seq: 1,
+      createdAt: BASE_TIME,
+      kind: "card",
+      card: {
+        kind: "task_failed",
+        workItemId: readyTask.id,
+        taskNumber: 1,
+        detail: "Registered checkout has local modifications.",
+        failure: { kind: "land_refused", candidateSha: sha },
+      },
+    }) as ConversationCardEntry;
+
+    const regularFailedEntry = conversationEntrySchema.parse({
+      id: "c-failed",
+      projectId: "proj-1",
+      seq: 2,
+      createdAt: BASE_TIME,
+      kind: "card",
+      card: {
+        kind: "task_failed",
+        workItemId: failedTask.id,
+        taskNumber: 9,
+        detail: "Tests failed.",
+      },
+    }) as ConversationCardEntry;
+
+    expect(isLandRefusedCard(landRefusedEntry.card)).toBe(true);
+    expect(isLandRefusedCard(regularFailedEntry.card)).toBe(false);
+
+    const byId = new Map<string, WorkItem>([
+      [readyTask.id, readyTask],
+      [failedTask.id, failedTask],
+    ]);
+
+    const refusedActions = deriveCardActions(landRefusedEntry, byId);
+    expect(refusedActions).toEqual({
+      kind: "task_failed",
+      isSettled: false,
+      canDiscard: false,
+      isLandRefused: true,
+      candidateSha: sha,
+      canInspectLand: true,
+    });
+
+    const regularActions = deriveCardActions(regularFailedEntry, byId);
+    expect(regularActions).toEqual({
+      kind: "task_failed",
+      isSettled: false,
+      canDiscard: true,
+      isLandRefused: false,
+      candidateSha: null,
+      canInspectLand: false,
+    });
+
+    // Setup evidence helpers
+    expect(
+      getCheckSetup({
+        outcome: "passed",
+        candidateSha: sha,
+        command: "bun test",
+        cwd: ".",
+        timeoutSec: 900,
+        exitCode: 0,
+        finishedAt: BASE_TIME,
+        setup: { outcome: "skipped" },
+      }),
+    ).toEqual({ outcome: "skipped" });
+    expect(getCheckSetup({ outcome: "unavailable", candidateSha: sha })).toBeUndefined();
+    expect(formatSetupDuration(650)).toBe("650ms");
+    expect(formatSetupDuration(1420)).toBe("1.42s");
+    expect(formatSetupDuration(12540)).toBe("12.5s");
+    expect(getSetupOutcomeLabel("skipped")).toBe("Skipped");
+    expect(getSetupOutcomeLabel("passed")).toBe("Passed");
+    expect(getSetupOutcomeLabel("failed")).toBe("Failed");
+    expect(getSetupOutcomeLabel("timed_out")).toBe("Timed out");
+    expect(getSetupOutcomeLabel("error")).toBe("Error");
+
+    // Effective mode helpers
+    expect(getWorkItemEffectiveMode(readyTask)).toEqual({
+      id: "workspace-write",
+      label: "Workspace write",
+    });
+    expect(getWorkItemEffectiveMode(failedTask)).toBeNull();
+    const emptyNameMode = makeWorkItem({
+      id: "t-empty-mode",
+      number: 10,
+      state: "working",
+      effectiveMode: { id: "default", name: "" },
+    });
+    expect(getWorkItemEffectiveMode(emptyNameMode)).toEqual({
+      id: "default",
+      label: "default",
+    });
   });
 });

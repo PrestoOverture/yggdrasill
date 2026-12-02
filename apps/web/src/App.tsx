@@ -643,6 +643,25 @@ export function App({
       return { status: "accepted" };
     },
 
+    async onRunHostCheckTask(taskId, candidateSha) {
+      if (!m8 || !selectedProjectId) {
+        throw new Error("M8 API unavailable");
+      }
+      const res = await m8.runHostCheckWorkItem(selectedProjectId, taskId, { candidateSha });
+      if (res.status === "candidate_changed") {
+        const list = await m8.listWorkItems(selectedProjectId);
+        updateProjectM8State(selectedProjectId, state => applyWorkItemsSnapshot(state, list));
+        if (rightPanel?.kind === "task" && rightPanel.taskId === taskId) {
+          void loadTaskDetail(selectedProjectId, taskId, false);
+        }
+        throw new Error(res.error.error || STRINGS.task.candidateChangedNotice);
+      }
+      updateProjectM8State(selectedProjectId, state => applyRestWorkItem(state, res.workItem));
+      if (rightPanel?.kind === "task" && rightPanel.taskId === taskId) {
+        void loadTaskDetail(selectedProjectId, taskId, false);
+      }
+    },
+
     async onRebaseRetestTask(taskId, candidateSha) {
       if (!m8 || !selectedProjectId) return;
       const res = await m8.rebaseRetestWorkItem(selectedProjectId, taskId, { candidateSha });
@@ -758,6 +777,7 @@ export function App({
         onDiscard={cardCallbacks.onDiscardTask}
         onRebaseRetest={cardCallbacks.onRebaseRetestTask}
         onLand={cardCallbacks.onLandTask}
+        onRunHostCheck={cardCallbacks.onRunHostCheckTask}
         cardCallbacks={cardCallbacks}
       />
     );

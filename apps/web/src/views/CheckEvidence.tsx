@@ -2,14 +2,21 @@ import type {
   WorkItemCandidateDiffFlags,
   WorkItemCheck,
   WorkItemCheckFailureKind,
+  WorkItemCheckSetup,
+  WorkItemHostCheck,
 } from "@ygg/protocol";
 import { STRINGS } from "../i18n/strings.js";
-import { formatShortSha } from "../state/board.js";
+import { formatBoardTimestamp, formatShortSha } from "../state/board.js";
 import {
   formatCheckCounts,
+  formatSetupDuration,
   getActiveDiffFlags,
   getCheckCounts,
+  getCheckFailureKind,
   getCheckOutcomeLabel,
+  getCheckSetup,
+  getSetupOutcomeLabel,
+  type PendingHostCheckConfirmation,
   type PendingLandConfirmation,
 } from "../state/m8-checks.js";
 
@@ -62,6 +69,264 @@ export function DiffFlagChips({
           {flag.label}
         </span>
       ))}
+    </div>
+  );
+}
+
+export function HostCheckStatusPill({
+  hostCheck,
+  showCounts = true,
+}: {
+  hostCheck: WorkItemHostCheck;
+  showCounts?: boolean;
+}) {
+  const failureKind = getCheckFailureKind(hostCheck);
+  return (
+    <span
+      className="m8-host-check-inline"
+      data-boundary="host"
+      data-outcome={hostCheck.outcome}
+      data-host-candidate-sha={hostCheck.candidateSha}
+    >
+      <span className="m8-boundary-badge" data-boundary="host">
+        {STRINGS.checks.hostBoundaryLabel}
+      </span>
+      <CheckStatusPill checks={hostCheck} showCounts={showCounts} />
+      <FailureKindPill failureKind={failureKind} />
+    </span>
+  );
+}
+
+export function HostCheckRunningPill() {
+  return (
+    <span
+      className="m8-host-check-inline is-running"
+      data-boundary="host"
+      data-host-check-running="true"
+    >
+      <span className="m8-boundary-badge" data-boundary="host">
+        {STRINGS.checks.hostBoundaryLabel}
+      </span>
+      <span className="m8-checks-pill" data-outcome="running">
+        {STRINGS.checks.hostCheckRunningLabel}
+      </span>
+    </span>
+  );
+}
+
+export function CheckSetupEvidence({
+  setup,
+}: {
+  setup: WorkItemCheckSetup | undefined;
+}) {
+  if (!setup) return null;
+  if (setup.outcome === "skipped") {
+    return (
+      <div className="m8-kv-row m8-check-setup-row" data-setup-outcome="skipped">
+        <span>{STRINGS.task.checksSetupLabel}</span>
+        <span className="m8-setup-pill" data-setup-outcome="skipped">
+          {getSetupOutcomeLabel("skipped")}
+        </span>
+      </div>
+    );
+  }
+  return (
+    <div className="m8-check-setup-block" data-setup-outcome={setup.outcome}>
+      <div className="m8-kv-row m8-check-setup-row">
+        <span>{STRINGS.task.checksSetupLabel}</span>
+        <span className="m8-check-setup-meta">
+          <span className="m8-setup-pill" data-setup-outcome={setup.outcome}>
+            {getSetupOutcomeLabel(setup.outcome)}
+          </span>
+          <span className="m8-setup-duration">{formatSetupDuration(setup.durationMs)}</span>
+          {setup.exitCode !== null && setup.outcome !== "passed" && (
+            <code className="m8-setup-exit">{STRINGS.checks.setupExitCode(setup.exitCode)}</code>
+          )}
+        </span>
+      </div>
+      <code className="m8-setup-command">{setup.command}</code>
+    </div>
+  );
+}
+
+export function CheckDetailsCard({
+  check,
+  boundary,
+  showBoundaryLabel = false,
+  diffFlags,
+  note,
+}: {
+  check: WorkItemCheck;
+  boundary: "confined" | "host";
+  showBoundaryLabel?: boolean;
+  diffFlags?: WorkItemCandidateDiffFlags;
+  note?: string;
+}) {
+  if (check.outcome === "unavailable") {
+    return (
+      <div
+        className={`m8-checks-unavailable-card ${boundary === "host" ? "m8-host-check-card" : ""}`}
+        data-boundary={boundary}
+      >
+        <div className="m8-card-meta-row">
+          {(showBoundaryLabel || boundary === "host") && (
+            <span className="m8-boundary-badge" data-boundary={boundary}>
+              {boundary === "host"
+                ? STRINGS.checks.hostBoundaryLabel
+                : STRINGS.checks.confinedBoundaryLabel}
+            </span>
+          )}
+          <CheckStatusPill checks={check} showCounts={false} />
+        </div>
+        <p>{STRINGS.task.checksUnavailableBody}</p>
+        <DiffFlagChips diffFlags={diffFlags} />
+        <div className="m8-kv-row">
+          <span>{STRINGS.task.landCandidateSha}</span>
+          <code className="board-sha">{check.candidateSha}</code>
+        </div>
+      </div>
+    );
+  }
+
+  const checkCounts = getCheckCounts(check);
+  const checkFailureKind = getCheckFailureKind(check);
+  const checkSetup = getCheckSetup(check);
+
+  return (
+    <div
+      className={`m8-checks-card ${boundary === "host" ? "m8-host-check-card" : ""}`}
+      data-boundary={boundary}
+      data-outcome={check.outcome}
+    >
+      <div className="m8-card-meta-row">
+        {(showBoundaryLabel || boundary === "host") && (
+          <span className="m8-boundary-badge" data-boundary={boundary}>
+            {boundary === "host"
+              ? STRINGS.checks.hostBoundaryLabel
+              : STRINGS.checks.confinedBoundaryLabel}
+          </span>
+        )}
+        <CheckStatusPill checks={check} showCounts={false} />
+        <FailureKindPill failureKind={checkFailureKind} />
+        <code className="board-sha" title={check.candidateSha}>
+          {formatShortSha(check.candidateSha)}
+        </code>
+      </div>
+      {check.outcome === "partial" && boundary === "confined" && (
+        <p className="m8-checks-partial-note">
+          {STRINGS.task.checksPartialBody(check.counts.skipped)}
+        </p>
+      )}
+      {note && (
+        <p
+          className={
+            check.outcome === "passed" ? "m8-host-check-passed-text" : "m8-checks-partial-note"
+          }
+        >
+          {note}
+        </p>
+      )}
+      <DiffFlagChips diffFlags={diffFlags} />
+      <div className="m8-kv-list">
+        {checkCounts && (
+          <div className="m8-kv-row">
+            <span>{STRINGS.task.checksCountsLabel}</span>
+            <span className="m8-checks-counts" data-outcome={check.outcome}>
+              {formatCheckCounts(checkCounts)}
+            </span>
+          </div>
+        )}
+        {checkFailureKind && (
+          <div className="m8-kv-row">
+            <span>{STRINGS.task.checksFailureKindLabel}</span>
+            <span>{STRINGS.checks.failureKindNames[checkFailureKind]}</span>
+          </div>
+        )}
+        <CheckSetupEvidence setup={checkSetup} />
+        <div className="m8-kv-row">
+          <span>{STRINGS.task.checksCommandLabel}</span>
+          <code>{check.command}</code>
+        </div>
+        <div className="m8-kv-row">
+          <span>{STRINGS.task.checksCwdLabel}</span>
+          <code>{check.cwd}</code>
+        </div>
+        <div className="m8-kv-row">
+          <span>{STRINGS.task.checksExitCodeLabel}</span>
+          <code>{check.exitCode === null ? "—" : check.exitCode}</code>
+        </div>
+        <div className="m8-kv-row">
+          <span>{STRINGS.task.checksTimeoutLabel}</span>
+          <span>{check.timeoutSec}s</span>
+        </div>
+        <div className="m8-kv-row">
+          <span>{STRINGS.task.checksFinishedLabel}</span>
+          <span>{formatBoardTimestamp(check.finishedAt)}</span>
+        </div>
+      </div>
+      {check.detail && <pre className="board-failure-box">{check.detail}</pre>}
+    </div>
+  );
+}
+
+export function HostCheckConfirmationBox({
+  confirmation,
+  busy,
+  onOpenDiff,
+  onConfirm,
+  onCancel,
+}: {
+  confirmation: PendingHostCheckConfirmation;
+  busy: boolean;
+  onOpenDiff: () => void;
+  onConfirm: () => void;
+  onCancel: () => void;
+}) {
+  const shortSha = formatShortSha(confirmation.candidateSha);
+
+  return (
+    <div
+      className="m8-confirm-box"
+      role="region"
+      data-confirm-kind="host_check"
+      data-candidate-sha={confirmation.candidateSha}
+      aria-label={STRINGS.checks.hostCheckConfirmTitle}
+    >
+      <strong>{STRINGS.checks.hostCheckConfirmTitle}</strong>
+      <p>{STRINGS.checks.hostCheckConfirmBody(shortSha)}</p>
+      <div className="m8-confirm-sha">
+        <span>{STRINGS.task.landConfirmCandidateLabel}:</span>
+        <code className="board-sha" title={confirmation.candidateSha}>
+          {shortSha}
+        </code>
+      </div>
+      <DiffFlagChips diffFlags={confirmation.diffFlags} />
+      <div className="m8-card-actions">
+        <button
+          type="button"
+          className="btn btn-sm btn-primary"
+          disabled={busy}
+          onClick={onConfirm}
+        >
+          {busy ? STRINGS.checks.runningHostCheckButton : STRINGS.checks.hostCheckConfirmProceed}
+        </button>
+        <button
+          type="button"
+          className="btn btn-sm btn-subtle"
+          disabled={busy}
+          onClick={onOpenDiff}
+        >
+          {STRINGS.checks.hostCheckReviewDiff}
+        </button>
+        <button
+          type="button"
+          className="btn btn-sm btn-subtle"
+          disabled={busy}
+          onClick={onCancel}
+        >
+          {STRINGS.task.landConfirmCancel}
+        </button>
+      </div>
     </div>
   );
 }

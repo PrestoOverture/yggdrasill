@@ -1,4 +1,5 @@
 import type {
+  ConversationCard,
   ConversationCardEntry,
   ConversationEntry,
   SendConversationMessageRequest,
@@ -6,6 +7,7 @@ import type {
 } from "@ygg/protocol";
 import { STRINGS } from "../i18n/strings.js";
 import type { ComposerAnchorChip } from "./m8-anchors.js";
+import { hasPassedHostCheck } from "./m8-checks.js";
 import { getWorkItemActions } from "./m8-tasks.js";
 
 export type CardActionState =
@@ -28,6 +30,9 @@ export type CardActionState =
       needsPartialChecksConfirm: boolean;
       partialSkippedCount: number | null;
       canRebaseRetest: boolean;
+      canRunHostCheck: boolean;
+      hostCheckRunning: boolean;
+      hostCheckPassedForCandidate: boolean;
       candidateSha: string;
       disabledReason: string | null;
     }
@@ -35,6 +40,9 @@ export type CardActionState =
       kind: "task_failed";
       isSettled: boolean;
       canDiscard: boolean;
+      isLandRefused: boolean;
+      candidateSha: string | null;
+      canInspectLand: boolean;
     }
   | {
       kind: "task_stalled";
@@ -118,6 +126,14 @@ const ROUTABLE_REASSIGN_STATES = new Set<WorkItem["state"]>([
   "interrupted",
 ]);
 
+export function isLandRefusedCard(
+  card: ConversationCard,
+): card is Extract<ConversationCard, { kind: "task_failed" }> & {
+  failure: { kind: "land_refused"; candidateSha: string };
+} {
+  return card.kind === "task_failed" && card.failure?.kind === "land_refused";
+}
+
 /**
  * Derives live card action availability using the current WorkItem state and evidence,
  * keeping settled or superseded historical cards inert.
@@ -156,6 +172,7 @@ export function deriveCardActions(
           workItem.state === "ready" &&
           workItem.candidateSha === card.candidate.candidateSha,
       );
+      const hostCheckRunning = Boolean(candidateMatches && workItem?.hostCheckRunning);
       let disabledReason: string | null = null;
       if (!candidateMatches) {
         if (!workItem) {
@@ -169,23 +186,44 @@ export function deriveCardActions(
         } else {
           disabledReason = STRINGS.cards.notReadyReason;
         }
+      } else if (hostCheckRunning) {
+        disabledReason = STRINGS.cards.hostCheckRunningReason;
       }
       const baseBehind =
         candidateMatches && workItem?.state === "ready" ? (workItem.baseBehindBy ?? 0) : 0;
-      const isPartialChecks = candidateMatches && card.candidate.checks.outcome === "partial";
+      const liveHostCheck = candidateMatches
+        ? (workItem?.hostCheck ?? card.candidate.hostCheck)
+        : undefined;
+      const hostCheckPassedForCandidate =
+        candidateMatches && hasPassedHostCheck(liveHostCheck, card.candidate.candidateSha);
+      const isPartialChecks =
+        candidateMatches &&
+        !hostCheckRunning &&
+        card.candidate.checks.outcome === "partial" &&
+        !hostCheckPassedForCandidate;
+      const canRunHostCheck = Boolean(
+        candidateMatches &&
+          !hostCheckRunning &&
+          card.candidate.checks.outcome === "partial" &&
+          workItem?.state === "ready" &&
+          workItem.checks.outcome === "partial",
+      );
 
       return {
         kind: "task_ready",
         isSettled: !candidateMatches,
-        canLand: candidateMatches,
+        canLand: candidateMatches && !hostCheckRunning,
         needsChecksUnavailableConfirm:
-          candidateMatches && card.candidate.checks.outcome === "unavailable",
+          candidateMatches && !hostCheckRunning && card.candidate.checks.outcome === "unavailable",
         needsPartialChecksConfirm: isPartialChecks,
         partialSkippedCount:
           isPartialChecks && card.candidate.checks.outcome === "partial"
             ? card.candidate.checks.counts.skipped
             : null,
-        canRebaseRetest: candidateMatches && baseBehind > 0,
+        canRebaseRetest: candidateMatches && !hostCheckRunning && baseBehind > 0,
+        canRunHostCheck,
+        hostCheckRunning,
+        hostCheckPassedForCandidate,
         candidateSha: card.candidate.candidateSha,
         disabledReason,
       };
@@ -193,11 +231,29 @@ export function deriveCardActions(
 
     case "task_failed": {
       const workItem = workItemsById.get(card.workItemId);
+      if (card.failure?.kind === "land_refused") {
+        const stillRelevant = Boolean(
+          workItem &&
+            workItem.state === "ready" &&
+            workItem.candidateSha === card.failure.candidateSha,
+        );
+        return {
+          kind: "task_failed",
+          isSettled: !stillRelevant,
+          canDiscard: false,
+          isLandRefused: true,
+          candidateSha: card.failure.candidateSha,
+          canInspectLand: workItemsById.has(card.workItemId),
+        };
+      }
       const canDiscard = Boolean(workItem && getWorkItemActions(workItem).canDiscard);
       return {
         kind: "task_failed",
         isSettled: !canDiscard && workItem?.state !== "failed",
         canDiscard,
+        isLandRefused: false,
+        candidateSha: null,
+        canInspectLand: false,
       };
     }
 
@@ -215,7 +271,10 @@ export function deriveCardActions(
     case "task_base_behind": {
       const workItem = workItemsById.get(card.workItemId);
       const canRebaseRetest = Boolean(
-        workItem && workItem.state === "ready" && (workItem.baseBehindBy ?? 0) > 0,
+        workItem &&
+          workItem.state === "ready" &&
+          !workItem.hostCheckRunning &&
+          (workItem.baseBehindBy ?? 0) > 0,
       );
       return {
         kind: "task_base_behind",

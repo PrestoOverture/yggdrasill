@@ -1,6 +1,11 @@
 import type { AgentEvent, ConversationCardEntry, WorkItem } from "@ygg/protocol";
 import { STRINGS } from "../i18n/strings.js";
 import { formatShortSha } from "./board.js";
+import {
+  canRunHostCheckForWorkItem,
+  getMatchingHostCheck,
+  hasPassedHostCheck,
+} from "./m8-checks.js";
 
 export type TaskSidebarGroupKey = "needs_you" | "working" | "ready" | "done";
 
@@ -40,6 +45,15 @@ export type WorkItemActionState = {
   partialSkippedCount: number | null;
   canRebaseRetest: boolean;
   rebaseCandidateSha: string | null;
+  hostCheckRunning: boolean;
+  canRunHostCheck: boolean;
+  hostCheckCandidateSha: string | null;
+  hostCheckPassedForCandidate: boolean;
+};
+
+export type WorkItemEffectiveModeMeta = {
+  id: string;
+  label: string;
 };
 
 export type WorkItemHeaderBase = {
@@ -48,6 +62,18 @@ export type WorkItemHeaderBase = {
   shortSha: string;
   label: string;
 };
+
+/**
+ * Resolves the worker's verified effective session mode label when recorded on the Task.
+ */
+export function getWorkItemEffectiveMode(item: WorkItem): WorkItemEffectiveModeMeta | null {
+  if (!item.effectiveMode) return null;
+  const label = item.effectiveMode.name.trim() || item.effectiveMode.id;
+  return {
+    id: item.effectiveMode.id,
+    label,
+  };
+}
 
 /**
  * Resolves the base commit SHA shown in the Task panel header:
@@ -198,14 +224,38 @@ export function getWorkItemStatusMeta(item: WorkItem): WorkItemStatusMeta {
       };
     }
     case "ready": {
+      if (item.hostCheckRunning) {
+        return {
+          label: "Ready",
+          tone: "active",
+          sublabel: STRINGS.checks.hostCheckRunningLabel,
+        };
+      }
       const behind = item.baseBehindBy ?? 0;
+      const hostPassed = hasPassedHostCheck(item.hostCheck, item.candidateSha);
+      if (hostPassed) {
+        return {
+          label: "Ready",
+          tone: "positive",
+          sublabel: behind > 0 ? `Base behind (${behind})` : STRINGS.checks.hostPassedSublabel,
+        };
+      }
+      const matchingHost = getMatchingHostCheck(item.hostCheck, item.candidateSha);
+      const hostFailed = Boolean(
+        matchingHost &&
+          (matchingHost.outcome === "failed" ||
+            matchingHost.outcome === "timed_out" ||
+            matchingHost.outcome === "error"),
+      );
       const sublabel =
         behind > 0
           ? `Base behind (${behind})`
           : item.checks.outcome === "unavailable"
             ? STRINGS.cards.checksUnavailable
             : item.checks.outcome === "partial"
-              ? STRINGS.checks.partialSublabel(item.checks.counts.skipped)
+              ? hostFailed
+                ? STRINGS.checks.hostFailedSublabel
+                : STRINGS.checks.partialSublabel(item.checks.counts.skipped)
               : undefined;
       return {
         label: "Ready",
@@ -233,15 +283,25 @@ export function getWorkItemStatusMeta(item: WorkItem): WorkItemStatusMeta {
  */
 export function getWorkItemActions(item: WorkItem): WorkItemActionState {
   const isReady = item.state === "ready";
+  const hostCheckRunning = Boolean(item.hostCheckRunning);
   const behind = isReady ? (item.baseBehindBy ?? 0) : 0;
+  const hostCheckPassedForCandidate =
+    isReady && hasPassedHostCheck(item.hostCheck, item.candidateSha);
+  const needsPartialChecksConfirm =
+    isReady &&
+    !hostCheckRunning &&
+    item.checks.outcome === "partial" &&
+    !hostCheckPassedForCandidate;
+  const canRunHostCheck = canRunHostCheckForWorkItem(item);
 
   return {
     canMessage:
-      item.state === "queued" ||
-      item.state === "working" ||
-      item.state === "waiting" ||
-      item.state === "ready" ||
-      item.state === "interrupted",
+      !hostCheckRunning &&
+      (item.state === "queued" ||
+        item.state === "working" ||
+        item.state === "waiting" ||
+        item.state === "ready" ||
+        item.state === "interrupted"),
     clearsCandidateOnMessage: isReady,
     canCancel:
       item.state === "queued" ||
@@ -249,19 +309,27 @@ export function getWorkItemActions(item: WorkItem): WorkItemActionState {
       item.state === "waiting" ||
       item.state === "interrupted",
     canDiscard:
-      item.state === "queued" ||
-      item.state === "ready" ||
-      item.state === "failed" ||
-      item.state === "interrupted" ||
-      item.state === "cancelled",
-    canLand: isReady,
-    landCandidateSha: isReady ? item.candidateSha : null,
-    needsChecksUnavailableConfirm: isReady && item.checks.outcome === "unavailable",
-    needsPartialChecksConfirm: isReady && item.checks.outcome === "partial",
+      !hostCheckRunning &&
+      (item.state === "queued" ||
+        item.state === "ready" ||
+        item.state === "failed" ||
+        item.state === "interrupted" ||
+        item.state === "cancelled"),
+    canLand: isReady && !hostCheckRunning,
+    landCandidateSha: isReady && !hostCheckRunning ? item.candidateSha : null,
+    needsChecksUnavailableConfirm:
+      isReady && !hostCheckRunning && item.checks.outcome === "unavailable",
+    needsPartialChecksConfirm,
     partialSkippedCount:
-      isReady && item.checks.outcome === "partial" ? item.checks.counts.skipped : null,
-    canRebaseRetest: isReady && behind > 0,
-    rebaseCandidateSha: isReady && behind > 0 ? item.candidateSha : null,
+      needsPartialChecksConfirm && item.checks.outcome === "partial"
+        ? item.checks.counts.skipped
+        : null,
+    canRebaseRetest: isReady && !hostCheckRunning && behind > 0,
+    rebaseCandidateSha: isReady && !hostCheckRunning && behind > 0 ? item.candidateSha : null,
+    hostCheckRunning,
+    canRunHostCheck,
+    hostCheckCandidateSha: canRunHostCheck && isReady ? item.candidateSha : null,
+    hostCheckPassedForCandidate,
   };
 }
 

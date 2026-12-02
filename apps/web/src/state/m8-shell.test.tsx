@@ -23,7 +23,12 @@ import { groupWorkItemsForSidebar } from "./m8-tasks.js";
 import { deriveProjectRuns } from "./orchestration.js";
 import { deriveProjectSessions } from "./viewModels.js";
 import { initialWorkspace, reduceWorkspace } from "./workspace.js";
-import { DiffFlagChips, LandConfirmationBox } from "../views/CheckEvidence.js";
+import {
+  CheckSetupEvidence,
+  DiffFlagChips,
+  HostCheckConfirmationBox,
+  LandConfirmationBox,
+} from "../views/CheckEvidence.js";
 import {
   ConversationCardView,
   type CardActionCallbacks,
@@ -41,6 +46,7 @@ const noopCallbacks: CardActionCallbacks = {
   onAnswerQuestion: async () => {},
   onReassignRoute: async () => {},
   onLandTask: async () => ({ status: "accepted" }),
+  onRunHostCheckTask: async () => {},
   onRebaseRetestTask: async () => {},
   onCancelTask: async () => {},
   onDiscardTask: async () => {},
@@ -1297,5 +1303,339 @@ describe("M8 Web Shell SSR rendering against stubbed runtime", () => {
     expect(server409Html).toContain("Task cannot accept messages in its current state");
     expect(server409Html).toContain(STRINGS.conversation.sendToCoordinatorInstead);
     expect(server409Html).toContain(STRINGS.conversation.keepEditing);
+  });
+
+  it("renders Run full check on host only for ready+partial, host confirmation with outside-sandbox warning + Review diff, and running state with Land disabled", async () => {
+    const stub = createM8StubRuntime();
+    const [conv, itemsRes, detail1, detail13, detail14, detail15, detail16, detail17] =
+      await Promise.all([
+        stub.m8.getConversation("records"),
+        stub.m8.listWorkItems("records"),
+        stub.m8.getWorkItemDetail("records", "task-1"),
+        stub.m8.getWorkItemDetail("records", "task-13"),
+        stub.m8.getWorkItemDetail("records", "task-14"),
+        stub.m8.getWorkItemDetail("records", "task-15"),
+        stub.m8.getWorkItemDetail("records", "task-16"),
+        stub.m8.getWorkItemDetail("records", "task-17"),
+      ]);
+    const workItemsById = new Map(itemsRes.workItems.map(item => [item.id, item]));
+    const cardById = (id: string) =>
+      conv.entries.find((e): e is ConversationCardEntry => e.kind === "card" && e.id === id)!;
+
+    const renderPanel = (workItem: WorkItem, tab: "checks" | "land") =>
+      renderToStaticMarkup(
+        <TaskPanel
+          workItem={workItem}
+          detail={null}
+          detailLoading={false}
+          detailError={null}
+          workerEvents={[]}
+          workItems={itemsRes.workItems}
+          activeTab={tab}
+          onChangeTab={() => {}}
+          onBoardMode={false}
+          onClose={() => {}}
+          onSendMessage={async () => {}}
+          onCancel={async () => {}}
+          onDiscard={async () => {}}
+          onRebaseRetest={async () => {}}
+          onLand={async () => ({ status: "accepted" })}
+          cardCallbacks={noopCallbacks}
+        />,
+      );
+
+    // 1. ready + partial (#14) shows Run full check on host on card, Checks tab, and Land tab
+    const partialCardHtml = renderToStaticMarkup(
+      <ConversationCardView
+        entry={cardById("ready-partial")}
+        workItemsById={workItemsById}
+        callbacks={noopCallbacks}
+      />,
+    );
+    expect(partialCardHtml).toContain(STRINGS.checks.runHostCheckButton);
+    expect(renderPanel(detail14.workItem, "checks")).toContain(STRINGS.checks.runHostCheckButton);
+    expect(renderPanel(detail14.workItem, "land")).toContain(STRINGS.checks.runHostCheckButton);
+
+    // 2. ready + passed (#1) and ready + unavailable (#13) do NOT show Run full check on host
+    const passedCardHtml = renderToStaticMarkup(
+      <ConversationCardView
+        entry={cardById("ready")}
+        workItemsById={workItemsById}
+        callbacks={noopCallbacks}
+      />,
+    );
+    expect(passedCardHtml).not.toContain(STRINGS.checks.runHostCheckButton);
+    expect(renderPanel(detail1.workItem, "checks")).not.toContain(STRINGS.checks.runHostCheckButton);
+    expect(renderPanel(detail1.workItem, "land")).not.toContain(STRINGS.checks.runHostCheckButton);
+    expect(renderPanel(detail13.workItem, "checks")).not.toContain(STRINGS.checks.runHostCheckButton);
+    expect(renderPanel(detail13.workItem, "land")).not.toContain(STRINGS.checks.runHostCheckButton);
+
+    // 3. HostCheckConfirmationBox states outside-sandbox execution on this Mac and offers Review diff
+    const confirmSha = "4".repeat(40);
+    const hostConfirmHtml = renderToStaticMarkup(
+      <HostCheckConfirmationBox
+        confirmation={{
+          candidateSha: confirmSha,
+          diffFlags: { testsChanged: true, testEntryPointsChanged: false, dependencyFilesChanged: false },
+        }}
+        busy={false}
+        onOpenDiff={() => {}}
+        onConfirm={() => {}}
+        onCancel={() => {}}
+      />,
+    );
+    expect(hostConfirmHtml).toContain('data-confirm-kind="host_check"');
+    expect(hostConfirmHtml).toContain(`data-candidate-sha="${confirmSha}"`);
+    expect(hostConfirmHtml).toContain("on this Mac outside the sandbox");
+    expect(hostConfirmHtml).toContain(STRINGS.checks.hostCheckReviewDiff);
+    expect(hostConfirmHtml).toContain(STRINGS.checks.hostCheckConfirmProceed);
+    expect(hostConfirmHtml).toContain(STRINGS.task.landConfirmCancel);
+    expect(hostConfirmHtml).toContain(STRINGS.checks.diffFlags.testsChanged);
+
+    // 4. hostCheckRunning (#15): shows Host running state and Land is NOT clickable
+    const runningCardHtml = renderToStaticMarkup(
+      <ConversationCardView
+        entry={cardById("ready-host-running")}
+        workItemsById={workItemsById}
+        callbacks={noopCallbacks}
+      />,
+    );
+    expect(runningCardHtml).toContain('data-host-check-running="true"');
+    expect(runningCardHtml).toContain(STRINGS.checks.hostBoundaryLabel);
+    expect(runningCardHtml).toContain(STRINGS.checks.hostCheckRunningLabel);
+    expect(runningCardHtml).not.toContain(STRINGS.checks.runHostCheckButton);
+    expect(runningCardHtml).toMatch(/<button[^>]*disabled=""[^>]*>Land<\/button>/);
+
+    const runningChecksHtml = renderPanel(detail15.workItem, "checks");
+    expect(runningChecksHtml).toContain('data-host-check-running="true"');
+    expect(runningChecksHtml).toContain(STRINGS.checks.hostBoundaryLabel);
+    expect(runningChecksHtml).not.toContain(STRINGS.checks.runHostCheckButton);
+
+    const runningLandHtml = renderPanel(detail15.workItem, "land");
+    expect(runningLandHtml).toContain('data-host-check-running="true"');
+    expect(runningLandHtml).toContain(
+      STRINGS.task.landHostCheckRunningNote.replaceAll("&", "&amp;"),
+    );
+    expect(runningLandHtml).not.toContain("m8-land-actions");
+    expect(runningLandHtml).not.toContain(STRINGS.checks.runHostCheckButton);
+
+    // 5. hostCheck passed (#16) and hostCheck failed (#17) show Host result beside confined result
+    const hostPassedCardHtml = renderToStaticMarkup(
+      <ConversationCardView
+        entry={cardById("ready-host-passed")}
+        workItemsById={workItemsById}
+        callbacks={noopCallbacks}
+      />,
+    );
+    expect(hostPassedCardHtml).toContain('data-boundary="host"');
+    expect(hostPassedCardHtml).toContain(STRINGS.checks.hostBoundaryLabel);
+    expect(hostPassedCardHtml).toContain(STRINGS.checks.outcomes.partial);
+    expect(hostPassedCardHtml).toContain(STRINGS.checks.outcomes.passed);
+    expect(hostPassedCardHtml).toContain("36 passed · 0 failed · 0 skipped");
+
+    const hostPassedChecksHtml = renderPanel(detail16.workItem, "checks");
+    expect(hostPassedChecksHtml).toContain('data-boundary="confined"');
+    expect(hostPassedChecksHtml).toContain('data-boundary="host"');
+    expect(hostPassedChecksHtml).toContain("Land no longer requires partial-check confirmation");
+
+    const hostPassedLandHtml = renderPanel(detail16.workItem, "land");
+    expect(hostPassedLandHtml).toContain('data-boundary="host"');
+    expect(hostPassedLandHtml).toContain("Land no longer requires partial-check confirmation");
+    expect(hostPassedLandHtml).not.toContain("m8-checks-partial-card");
+
+    const hostFailedCardHtml = renderToStaticMarkup(
+      <ConversationCardView
+        entry={cardById("ready-host-failed")}
+        workItemsById={workItemsById}
+        callbacks={noopCallbacks}
+      />,
+    );
+    expect(hostFailedCardHtml).toContain('data-boundary="host"');
+    expect(hostFailedCardHtml).toContain('data-outcome="failed"');
+    expect(hostFailedCardHtml).toContain(STRINGS.checks.failureKindBadges.tests);
+
+    const hostFailedLandHtml = renderPanel(detail17.workItem, "land");
+    expect(hostFailedLandHtml).toContain("m8-checks-partial-card");
+    expect(hostFailedLandHtml).toContain(STRINGS.checks.hostFailedKeepsPartial);
+  });
+
+  it("renders task_failed with failure.kind === 'land_refused' as a Land-refused card with reason and SHA while other task_failed cards render as before", async () => {
+    const stub = createM8StubRuntime();
+    const [conv, itemsRes] = await Promise.all([
+      stub.m8.getConversation("records"),
+      stub.m8.listWorkItems("records"),
+    ]);
+    const workItemsById = new Map(itemsRes.workItems.map(item => [item.id, item]));
+    const landRefusedEntry = conv.entries.find(
+      (e): e is ConversationCardEntry => e.kind === "card" && e.id === "land-refused",
+    )!;
+    const regularFailedEntry = conv.entries.find(
+      (e): e is ConversationCardEntry => e.kind === "card" && e.id === "failed",
+    )!;
+
+    const refusedHtml = renderToStaticMarkup(
+      <ConversationCardView
+        entry={landRefusedEntry}
+        workItemsById={workItemsById}
+        callbacks={noopCallbacks}
+      />,
+    );
+    expect(refusedHtml).toContain('data-card-kind="task_failed"');
+    expect(refusedHtml).toContain('data-card-variant="land_refused"');
+    expect(refusedHtml).toContain(STRINGS.cards.landRefusedTitle);
+    expect(refusedHtml).not.toContain(STRINGS.cards.kinds.task_failed);
+    expect(refusedHtml).toContain("Registered checkout has local modifications");
+    expect(refusedHtml).toContain("ddddddd");
+    expect(refusedHtml).toContain("d".repeat(40));
+    expect(refusedHtml).toContain(STRINGS.cards.openLandButton);
+    expect(refusedHtml).not.toContain(STRINGS.cards.discardButton);
+    expect(refusedHtml).not.toContain("m8-failure-kind-pill");
+
+    const regularHtml = renderToStaticMarkup(
+      <ConversationCardView
+        entry={regularFailedEntry}
+        workItemsById={workItemsById}
+        callbacks={noopCallbacks}
+      />,
+    );
+    expect(regularHtml).toContain('data-card-kind="task_failed"');
+    expect(regularHtml).not.toContain('data-card-variant="land_refused"');
+    expect(regularHtml).toContain(STRINGS.cards.kinds.task_failed);
+    expect(regularHtml).not.toContain(STRINGS.cards.landRefusedTitle);
+    expect(regularHtml).toContain("Integration checks failed.");
+    expect(regularHtml).toContain(STRINGS.cards.discardButton);
+  });
+
+  it("renders setup evidence (skipped, passed, failed, absent) and Task effectiveMode.name (present and absent)", async () => {
+    // 1. CheckSetupEvidence states
+    expect(renderToStaticMarkup(<CheckSetupEvidence setup={undefined} />)).toBe("");
+
+    const skippedHtml = renderToStaticMarkup(
+      <CheckSetupEvidence setup={{ outcome: "skipped" }} />,
+    );
+    expect(skippedHtml).toContain('data-setup-outcome="skipped"');
+    expect(skippedHtml).toContain(STRINGS.task.checksSetupLabel);
+    expect(skippedHtml).toContain(STRINGS.checks.setupOutcomes.skipped);
+    expect(skippedHtml).not.toContain("m8-setup-command");
+
+    const passedSetupHtml = renderToStaticMarkup(
+      <CheckSetupEvidence
+        setup={{
+          outcome: "passed",
+          command: "bun install --frozen-lockfile --ignore-scripts",
+          durationMs: 1420,
+          exitCode: 0,
+        }}
+      />,
+    );
+    expect(passedSetupHtml).toContain('data-setup-outcome="passed"');
+    expect(passedSetupHtml).toContain(STRINGS.checks.setupOutcomes.passed);
+    expect(passedSetupHtml).toContain("1.42s");
+    expect(passedSetupHtml).toContain("bun install --frozen-lockfile --ignore-scripts");
+    expect(passedSetupHtml).not.toContain("m8-setup-exit");
+
+    const failedSetupHtml = renderToStaticMarkup(
+      <CheckSetupEvidence
+        setup={{
+          outcome: "failed",
+          command: "npm ci --ignore-scripts",
+          durationMs: 650,
+          exitCode: 1,
+        }}
+      />,
+    );
+    expect(failedSetupHtml).toContain('data-setup-outcome="failed"');
+    expect(failedSetupHtml).toContain(STRINGS.checks.setupOutcomes.failed);
+    expect(failedSetupHtml).toContain("650ms");
+    expect(failedSetupHtml).toContain("exit 1");
+    expect(failedSetupHtml).toContain("npm ci --ignore-scripts");
+
+    // 2. TaskPanel Checks tab + header effectiveMode for tasks with and without setup / effectiveMode
+    const stub = createM8StubRuntime();
+    const [list, detail1, detail9, detail13] = await Promise.all([
+      stub.m8.listWorkItems("records"),
+      stub.m8.getWorkItemDetail("records", "task-1"),
+      stub.m8.getWorkItemDetail("records", "task-9"),
+      stub.m8.getWorkItemDetail("records", "task-13"),
+    ]);
+
+    const renderChecks = (workItem: WorkItem) =>
+      renderToStaticMarkup(
+        <TaskPanel
+          workItem={workItem}
+          detail={null}
+          detailLoading={false}
+          detailError={null}
+          workerEvents={[]}
+          workItems={list.workItems}
+          activeTab="checks"
+          onChangeTab={() => {}}
+          onBoardMode={false}
+          onClose={() => {}}
+          onSendMessage={async () => {}}
+          onCancel={async () => {}}
+          onDiscard={async () => {}}
+          onRebaseRetest={async () => {}}
+          onLand={async () => ({ status: "accepted" })}
+          cardCallbacks={noopCallbacks}
+        />,
+      );
+
+    // task-1 has effectiveMode ("Workspace write") and setup (passed, command, 1.42s)
+    const task1Html = renderChecks(detail1.workItem);
+    expect(task1Html).toContain('data-effective-mode-id="workspace-write"');
+    expect(task1Html).toContain("Workspace write");
+    expect(task1Html).toContain('data-setup-outcome="passed"');
+    expect(task1Html).toContain("bun install --frozen-lockfile --ignore-scripts");
+    expect(task1Html).toContain("1.42s");
+
+    // task-9 has setup: skipped
+    const task9Html = renderChecks(detail9.workItem);
+    expect(task9Html).toContain('data-setup-outcome="skipped"');
+    expect(task9Html).toContain(STRINGS.checks.setupOutcomes.skipped);
+
+    // task-13 has no effectiveMode and unavailable checks (no setup) -> omits both cleanly
+    const task13Html = renderChecks(detail13.workItem);
+    expect(task13Html).not.toContain("m8-task-panel-mode");
+    expect(task13Html).not.toContain("m8-setup-pill");
+    expect(task13Html).not.toContain("data-setup-outcome");
+
+    // Record without setup or effectiveMode renders as before
+    const sha = "a".repeat(40);
+    const legacyPassed = workItemSchema.parse({
+      id: "t-legacy-plain",
+      projectId: "records",
+      number: 40,
+      title: "Legacy passed",
+      brief: "Plain task",
+      profileId: "default:codex",
+      branch: "ygg/t-legacy-plain",
+      targetBranch: "main",
+      featureIds: [],
+      dependsOn: [],
+      overlappingWorkItemIds: [],
+      createdAt: "2026-12-03T09:00:00.000Z",
+      updatedAt: "2026-12-03T09:00:00.000Z",
+      state: "ready",
+      baseSha: sha,
+      tipSha: sha,
+      targetSha: sha,
+      candidateSha: sha,
+      diffStat: " src/a.ts | 1 +",
+      checks: {
+        outcome: "passed",
+        candidateSha: sha,
+        command: "bun test",
+        cwd: ".",
+        timeoutSec: 900,
+        exitCode: 0,
+        finishedAt: "2026-12-03T09:00:00.000Z",
+      },
+    });
+    const legacyHtml = renderChecks(legacyPassed);
+    expect(legacyHtml).not.toContain("m8-task-panel-mode");
+    expect(legacyHtml).not.toContain("m8-setup-pill");
+    expect(legacyHtml).not.toContain("data-setup-outcome");
+    expect(legacyHtml).not.toContain("m8-host-check-card");
   });
 });
