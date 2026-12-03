@@ -45,7 +45,7 @@ export function orchestrationRoutes(store: Store, m8?: M8Engine) {
   const presetNotFound = () => Response.json({ error: "Preset not found" }, { status: 404 });
   const projectFor = (id: string) => {
     const projects = store.listProjects();
-    if (m8 && projects.some(project => store.m8.tasks.get(project.id, id))) {
+    if (m8 && (id.startsWith("integration-") || projects.some(project => store.m8.tasks.get(project.id, id)))) {
       throw new ApiError(409, "Use the Task endpoints to manage this worktree");
     }
     return findWorktreeProject(projects.map(project => project.path), id);

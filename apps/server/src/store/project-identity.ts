@@ -4,12 +4,14 @@ import { realpathSync } from "node:fs";
 import type { Project } from "@ygg/protocol";
 import { repositoryEnv } from "../board/git.js";
 
-export function gitCommonDir(path: string): string | undefined {
+const identityRetryMs = 30_000;
+
+function gitCommonDir(root: string): string | undefined {
   try {
-    const git = (...args: string[]) => execFileSync("git", ["-C", path, "rev-parse", ...args], {
+    const git = (...args: string[]) => execFileSync("git", ["-C", root, "rev-parse", ...args], {
       encoding: "utf8", env: repositoryEnv(), stdio: ["ignore", "pipe", "ignore"],
     }).replace(/\n$/, "");
-    if (realpathSync(git("--show-toplevel")) !== realpathSync(path)) return;
+    if (realpathSync(git("--show-toplevel")) !== root) return;
     return realpathSync(git("--path-format=absolute", "--git-common-dir"));
   } catch {
     return undefined;
@@ -34,6 +36,7 @@ export function projectIdentity(db: Database, m8: {
   `);
   const key = db.query<{ commonDir: string }, [string]>("SELECT commonDir FROM project_identity WHERE projectId = ?");
   const insert = db.query("INSERT OR IGNORE INTO project_identity VALUES (?, ?)");
+  const retryAfter = new Map<string, number>();
   let starting = true;
 
   function remember(project: Project, dir: string): boolean {
@@ -49,13 +52,24 @@ export function projectIdentity(db: Database, m8: {
     })();
     return true;
   }
-  function resolve(project: Project): Project {
+  function resolve(project: Project, knownDir?: string): Project {
     let dir = key.get(project.id)?.commonDir;
     if (!dir) {
-      dir = gitCommonDir(project.path);
-      if (dir && !remember(project, dir)) return project;
+      dir = knownDir;
+      if (!dir) {
+        if ((retryAfter.get(project.id) ?? 0) > performance.now()) return project;
+        // A missing path can return at any time. Detect that without spawning Git.
+        let root;
+        try { root = realpathSync(project.path); } catch { return project; }
+        dir = gitCommonDir(root);
+      }
+      if (!dir || !remember(project, dir)) {
+        retryAfter.set(project.id, performance.now() + identityRetryMs);
+        return project;
+      }
+      retryAfter.delete(project.id);
     }
-    return dir ? group.get(dir) ?? project : project;
+    return group.get(dir) ?? project;
   }
 
   function refresh(): void {

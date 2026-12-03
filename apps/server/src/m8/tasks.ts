@@ -58,6 +58,13 @@ export function createTasks(store: Store, ledger: Ledger, sessions: SessionManag
     return task;
   };
   const messages = (id: string, taskId: string) => db.messages.byField(id, "$.workItemId", taskId);
+  const queuedMessages = (id: string, taskId: string) => messages(id, taskId).filter(message => message.delivery === "queued");
+  const canDispatchFollowUp = ({ item, workerFinished, recoveryBlocked }: TaskRecord) => !recoveryBlocked &&
+    (item.state === "ready" || item.state === "interrupted" || (item.state === "working" && workerFinished === true));
+  // A parked integration diagnostic alone does not resume an interrupted worker.
+  const hasFollowUp = ({ item, integrationRepairMessageId }: TaskRecord) =>
+    queuedMessages(item.projectId, item.id).some(message => item.state !== "interrupted" || message.id !== integrationRepairMessageId);
+
   function waiting(reason: WorkItemWait["reason"], detail: string, owner: WorkItemWait["owner"]): WorkItemWait {
     return { reason, detail, owner, since: date(), nextCheckAt: date(now() + waitingMs) };
   }
@@ -117,11 +124,6 @@ export function createTasks(store: Store, ledger: Ledger, sessions: SessionManag
       id: randomUUID(), workItemId: item.id, text, source, delivery: "queued", createdAt: date(),
       conversationMessageId: opts.conversationMessageId, questionCardId: opts.questionCardId,
     };
-    if (item.state === "ready" || item.state === "interrupted" || record.workerFinished) {
-      tx.task(update({ ...record, workerFinished: false, integrationRepairSent: false }, {
-        ...clearCandidate, state: "queued", detail: undefined,
-      }));
-    }
     tx.delivery(message);
     if (opts.route && opts.conversationMessageId) {
       tx.card({
@@ -145,11 +147,6 @@ export function createTasks(store: Store, ledger: Ledger, sessions: SessionManag
     const card: TaskRoutedCard = route.card;
     if (taskId === targetId) return { ...route, card };
     const updated = ledger.write(id, tx => {
-      if (target.item.state === "ready" || target.item.state === "interrupted" || target.workerFinished) {
-        tx.task(update({ ...target, workerFinished: false, integrationRepairSent: false }, {
-          ...clearCandidate, state: "queued", detail: undefined,
-        }));
-      }
       tx.task(check(id, taskId));
       tx.delivery({ ...message, workItemId: targetId });
       return tx.entry({ ...route, card: { ...card, ...cardFields(target.item), previousWorkItemId: taskId } });
@@ -166,7 +163,13 @@ export function createTasks(store: Store, ledger: Ledger, sessions: SessionManag
     }
   }
 
-  function fail(record: TaskRecord, detail: string) {
+  async function closeWorker(item: WorkItem) {
+    if (item.sessionId && store.getSession(item.sessionId)) {
+      await sessions.close(item.sessionId).catch(() => console.error(`Could not close worker session for Task ${item.id}`));
+    }
+  }
+
+  async function fail(record: TaskRecord, detail: string) {
     ledger.write(record.item.projectId, tx => {
       tx.task(update({ ...record, activeDelivery: undefined, pendingFinish: undefined }, { state: "failed", detail }));
       tx.card({ kind: "task_failed", ...cardFields(record.item), detail });
@@ -176,6 +179,7 @@ export function createTasks(store: Store, ledger: Ledger, sessions: SessionManag
       settleQuestions(tx, record.item);
       wake(tx, record, "Worker failed. See the Task failure card for details", detail);
     });
+    await closeWorker(record.item);
   }
 
   function clearStalls(tx: LedgerWrite, item: WorkItem) {
@@ -191,6 +195,8 @@ export function createTasks(store: Store, ledger: Ledger, sessions: SessionManag
     const current = () => check(id, taskId);
     let record = current();
     const allowed = () => !stopped && !stopping.has(taskId) && !closedStates.has(current().item.state);
+    const followUp = canDispatchFollowUp(record);
+    if (followUp && !hasFollowUp(record)) return;
     async function finish() {
       if (current().item.state === "waiting") return;
 
@@ -198,7 +204,7 @@ export function createTasks(store: Store, ledger: Ledger, sessions: SessionManag
       if (!allowed()) return;
       ledger.write(id, tx => {
         const latest = current();
-        const hasQueued = messages(id, taskId).some(message => message.delivery === "queued");
+        const hasQueued = queuedMessages(id, taskId).length > 0;
         const item = tx.task(update({
           ...latest, pendingFinish: undefined, workerFinished: !hasQueued, integrationReport: latest.pendingFinish?.report,
         }, {
@@ -217,14 +223,18 @@ export function createTasks(store: Store, ledger: Ledger, sessions: SessionManag
         const baseSha = await gitLine(project.path, "rev-parse", "--verify", `refs/heads/${record.item.targetBranch}^{commit}`)
           .catch(() => { throw new ApiError(409, "The target branch has no commit to dispatch from"); });
         if (!allowed()) return;
-        record = update(current(), { baseSha, state: "working", lastActivityAt: date() });
+        record = update(current(), { baseSha, ...(!followUp && { state: "working", lastActivityAt: date() }) });
         ledger.write(id, tx => tx.task(record));
       }
       const tree = await ensureTaskWorktree(project, record.item);
       await verifyTaskBase(project, current().item);
       if (!allowed()) return;
-      record = update(current(), { worktreeId: tree.id, state: "working", lastActivityAt: date(), detail: undefined });
-      ledger.write(id, tx => tx.task(record));
+      record = current();
+      if (followUp && !hasFollowUp(record)) return;
+      if (!followUp || record.item.worktreeId !== tree.id) {
+        record = update(record, { worktreeId: tree.id, ...(!followUp && { state: "working", lastActivityAt: date(), detail: undefined }) });
+        ledger.write(id, tx => tx.task(record));
+      }
       if (record.pendingFinish) {
         await finish();
         return;
@@ -246,11 +256,12 @@ export function createTasks(store: Store, ledger: Ledger, sessions: SessionManag
       if (!allowed()) return;
       const sessionId = session.id;
       record = current();
+      if (followUp && !hasFollowUp(record)) return;
       if (session.status !== "idle") {
-        if (record.item.state !== "waiting") ledger.write(id, tx => tx.task(update(record, { state: "queued" })));
+        if (!followUp && record.item.state !== "waiting") ledger.write(id, tx => tx.task(update(record, { state: "queued" })));
         return;
       }
-      const next = record.started ? messages(id, taskId).find(message => message.delivery === "queued") : undefined;
+      const next = record.started ? queuedMessages(id, taskId)[0] : undefined;
       const prompt = record.started ? next?.text :
         `Task #${record.item.number}: ${record.item.title}\n\n${record.item.brief}\n\nWork only in the Task worktree. Use get_board to read the Board and ask_question for decisions from the person. The server commits your finished changes.`;
       if (!prompt) {
@@ -260,22 +271,23 @@ export function createTasks(store: Store, ledger: Ledger, sessions: SessionManag
       const result = await sessions.promptAndWait(sessionId, prompt, () => {
         if (!allowed()) throw new ApiError(409, "Task stopped before delivery");
         const queued = next && db.messages.get(id, next.id);
-        // Reassignment can race startup. Revalidate the durable destination at acceptance.
-        if (next && (queued?.workItemId !== taskId || queued.delivery !== "queued")) {
+        // Reassignment can race startup. Change the candidate only after revalidating the delivery.
+        const latest = current();
+        if ((next && (queued?.workItemId !== taskId || queued.delivery !== "queued")) || (followUp && !hasFollowUp(latest))) {
           throw new ApiError(409, "Queued delivery changed");
         }
         return ledger.stage(id, tx => {
-          if (queued) tx.delivery({ ...queued, delivery: "delivered" });
-          const latest = current();
           clearStalls(tx, latest.item);
           const integrationRepairSent = queued && queued.id !== latest.integrationRepairMessageId ? false : latest.integrationRepairSent;
-          tx.task(update({ ...latest, integrationRepairSent, started: true, activeDelivery: queued?.id ?? taskId },
-            { state: "working", lastActivityAt: date() }));
+          tx.task(update({
+            ...latest, workerFinished: false, readyAt: undefined, integrationRepairSent, started: true, activeDelivery: queued?.id ?? taskId,
+          }, { ...clearCandidate, state: "working", lastActivityAt: date(), detail: undefined }));
+          if (queued) tx.delivery({ ...queued, delivery: "delivered" });
         }).publish;
       });
       if (!allowed()) return;
       if (result.stopReason !== "end_turn") {
-        fail(current(), result.error ?? `Worker turn ended with ${result.stopReason}`);
+        await fail(current(), result.error ?? `Worker turn ended with ${result.stopReason}`);
         return;
       }
       record = { ...current(), activeDelivery: undefined, pendingFinish: { report: result.finalMessage.slice(0, 2000) } };
@@ -284,10 +296,11 @@ export function createTasks(store: Store, ledger: Ledger, sessions: SessionManag
     } catch (error) {
       if (!allowed()) return;
       if (error instanceof ApiError && ["Queued delivery changed", "Session is not ready for a prompt"].includes(error.message)) {
-        ledger.write(id, tx => tx.task(update(current(), { state: "queued" })));
+        if (!followUp) ledger.write(id, tx => tx.task(update(current(), { state: "queued" })));
         return;
       }
-      fail(current(), error instanceof ApiError || error instanceof WorktreeError ? error.message : "Could not start or commit the worker worktree");
+      if (followUp && canDispatchFollowUp(current()) && !hasFollowUp(current())) return;
+      await fail(current(), error instanceof ApiError || error instanceof WorktreeError ? error.message : "Could not start or commit the worker worktree");
     }
   }
 
@@ -409,6 +422,7 @@ export function createTasks(store: Store, ledger: Ledger, sessions: SessionManag
       throw new CandidateActionError("The Task candidate changed", "candidate_changed", record.item.candidateSha ?? null);
     }
     if (record.item.state !== "ready" || stopping.has(taskId) || landings.has(taskId)) throw new ApiError(409, "The Task is not ready");
+    if (hasFollowUp(record)) throw new ApiError(409, "The Task has a queued follow-up");
     return { ...record, item: record.item };
   }
 
@@ -471,6 +485,7 @@ export function createTasks(store: Store, ledger: Ledger, sessions: SessionManag
         if (commitsBehind) postBehind(tx, latest.item, head, commitsBehind);
       }
     });
+    await closeWorker(item);
   }
 
   function land(project: Project, taskId: string, request: LandWorkItemRequest) {
@@ -552,12 +567,13 @@ export function createTasks(store: Store, ledger: Ledger, sessions: SessionManag
     for (let record of tasks) {
       const { item } = record;
       if (active.has(item.id) || stopping.has(item.id) || landings.has(item.id)) continue;
+      const followUp = slots > 0 && canDispatchFollowUp(record) && hasFollowUp(record);
       const integration = integrations.get(item.id);
       if (integration) {
-        if (item.state === "queued" || item.state === "cancelled") integration.controller.abort();
+        if (followUp || item.state === "queued" || item.state === "cancelled") integration.controller.abort();
         continue;
       }
-      if (item.state === "working" && record.workerFinished && !record.recoveryBlocked) {
+      if (item.state === "working" && record.workerFinished && !record.recoveryBlocked && !followUp) {
         startIntegration(project, item.id);
         continue;
       }
@@ -575,7 +591,7 @@ export function createTasks(store: Store, ledger: Ledger, sessions: SessionManag
         record = update(record, { state: "queued" });
         ledger.write(id, tx => { clearStalls(tx, item); tx.task(record); });
       }
-      if (slots <= 0 || (record.item.state !== "queued" && !(record.item.state === "working" && record.pendingFinish))) continue;
+      if (slots <= 0 || (!followUp && record.item.state !== "queued" && !(record.item.state === "working" && record.pendingFinish))) continue;
       const session = item.sessionId && store.getSession(item.sessionId);
       if (session && sessions.connected(session.id) && !["idle", "error"].includes(session.status)) continue;
       const runtime = Promise.resolve().then(() => dispatch(project, item.id)).finally(() => {
@@ -717,6 +733,7 @@ export function createTasks(store: Store, ledger: Ledger, sessions: SessionManag
       if (item.state === "landed" || item.state === "discarded") {
         await cleanupIntegration(project, record.integrationId).catch(() => {});
       }
+      if (item.state === "landed" || item.state === "failed") await closeWorker(item);
       if (closedStates.has(item.state)) continue;
       if (item.worktreeId) {
         try {
