@@ -2,7 +2,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, posix } from "node:path";
 import type { Feature } from "@ygg/protocol";
-import { gitLine, repositoryEnv } from "./git.js";
+import { gitLine, repositoryEnv, withGitProcess } from "./git.js";
 
 type PathFeature = Pick<Feature, "id" | "paths">;
 
@@ -28,22 +28,33 @@ async function gitPathspecMatches(
     for (const [depth, batch] of batches) {
       const env = { ...repositoryEnv(), GIT_INDEX_FILE: join(dir, String(depth)) };
       const stdin = new Blob(batch.map(path => `100644 ${resolvedOid}\t${path}\0`));
-      const index = Bun.spawn(["git", "-C", root, "update-index", "-z", "--index-info"], {
-        env, stdin, stdout: "ignore", stderr: "ignore",
-      });
-      if (await index.exited) throw new Error("Could not index pathspec locations");
-      await Promise.all(features.map(async feature => {
-        const list = Bun.spawn(["git", "-C", root, "ls-files", "-z", "--", ...feature.paths], {
-          env, stdout: "pipe", stderr: "ignore",
+      await withGitProcess(async () => {
+        const index = Bun.spawn(["git", "-C", root, "update-index", "-z", "--index-info"], {
+          env, stdin, stdout: "ignore", stderr: "ignore",
         });
-        const files = await new Response(list.stdout).text();
-        if (await list.exited) throw new Error("Could not match feature pathspecs");
+        if (await index.exited) throw new Error("Could not index pathspec locations");
+      });
+      // Keep the temporary index until every queued read for this batch has settled.
+      const reads = await Promise.allSettled(features.map(async feature => {
+        const files = await withGitProcess(async () => {
+          const list = Bun.spawn(["git", "-C", root, "ls-files", "-z", "--", ...feature.paths], {
+            env, stdout: "pipe", stderr: "ignore",
+          });
+          try {
+            return await new Response(list.stdout).text();
+          } finally {
+            if (await list.exited) throw new Error("Could not match feature pathspecs");
+          }
+        });
         if (files) {
           const matched = matches.get(feature.id) ?? new Set<string>();
           for (const file of files.slice(0, -1).split("\0")) matched.add(file);
           matches.set(feature.id, matched);
         }
       }));
+      for (const read of reads) {
+        if (read.status === "rejected") throw read.reason;
+      }
     }
     return matches;
   } finally {

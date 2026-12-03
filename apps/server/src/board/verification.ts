@@ -140,12 +140,13 @@ export function boardVerificationReader(root: string, head: string, runs: BoardR
     }
   }
   const ancestry = new Map<string, Promise<boolean>>();
-  function isAncestor(sha: string) {
-    let check = ancestry.get(sha);
+  function isAncestor(sha: string, descendant = head) {
+    if (sha === head && descendant === head) return Promise.resolve(true);
+    const key = JSON.stringify([sha, descendant]);
+    let check = ancestry.get(key);
     if (!check) {
-      check = sha === head ? Promise.resolve(true) :
-        git(root, "merge-base", "--is-ancestor", sha, head).then(() => true, () => false);
-      ancestry.set(sha, check);
+      check = git(root, "merge-base", "--is-ancestor", sha, descendant).then(() => true, () => false);
+      ancestry.set(key, check);
     }
     return check;
   }
@@ -180,6 +181,17 @@ export function boardVerificationReader(root: string, head: string, runs: BoardR
     return check;
   }
   let dirty: Promise<string[]> | undefined;
+  const pathChanges = new Map<string, Promise<boolean>>();
+  function featurePathsChanged(commit: string, paths: string[], relevant: string[]) {
+    const key = JSON.stringify([commit, paths]);
+    let check = pathChanges.get(key);
+    if (!check) {
+      check = matchFeaturesByPaths(root, relevant.filter(path => !isBoardMetadataPath(path)),
+        [{ id: "feature", paths }], head).then(matches => matches.length > 0);
+      pathChanges.set(key, check);
+    }
+    return check;
+  }
 
   return async ({ featureId, sampleId }: Anchor, test: Binding, file: string | undefined, paths: string[],
     currentHash: string | undefined, results: TestResult[], matches: (result: TestResult) => boolean): Promise<SampleVerification | undefined> => {
@@ -210,8 +222,7 @@ export function boardVerificationReader(root: string, head: string, runs: BoardR
       dirty ??= git(root, "status", "--porcelain=v1", "-z", "--untracked-files=all").then(parsePorcelainDirtyFiles);
       const changed = await changedSince(record.commit);
       const relevant = [...new Set([...changed, ...await dirty])];
-      if (relevant.includes(file) || (await matchFeaturesByPaths(root, relevant.filter(path => !isBoardMetadataPath(path)),
-        [{ id: featureId, paths }], head)).length) {
+      if (relevant.includes(file) || await featurePathsChanged(record.commit, paths, relevant)) {
         return expired("The feature paths or bound test file changed");
       }
       if (changed.includes(boardFile) && (await boardsSince(record.commit)).some(board => {
@@ -225,7 +236,7 @@ export function boardVerificationReader(root: string, head: string, runs: BoardR
       for (const run of runs.slice(index + 1)) {
         if (run.results.some(result => result.status === "failed" && matches(result)) &&
             await isAncestor(run.commit) &&
-            await git(root, "merge-base", "--is-ancestor", record.commit, run.commit).then(() => true, () => false)) {
+            await isAncestor(record.commit, run.commit)) {
           return expired("A later applicable run failed");
         }
       }

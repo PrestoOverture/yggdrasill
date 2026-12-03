@@ -5,7 +5,7 @@ import {
 } from "@ygg/protocol";
 import { bodyHash } from "./body-hash.js";
 import { readTestSource, reportFile } from "./files.js";
-import { git, gitFields, gitLine, isBoardMetadataPath, isCommitId } from "./git.js";
+import { createGitReader, gitFields, gitLine, isBoardMetadataPath, isCommitId } from "./git.js";
 import { boundTestMatcher, boundTestResult } from "./junit.js";
 import { matchFeaturesByPaths } from "./pathspecs.js";
 import { viewBoardRelations } from "./relations.js";
@@ -19,14 +19,13 @@ const statusRank: Record<SampleStatus, number> = {
   failed: 3,
 };
 
-function diffPaths(root: string, range: string, paths: string[] = []): Promise<string[]> {
-  return git(root, "diff", "--name-only", "-z", "--no-renames", range, "--", ...paths).then(gitFields);
-}
+type GitReader = ReturnType<typeof createGitReader>;
 
-async function bodyChanges(root: string, file: string, test: NonNullable<Sample["test"]>, commit: string) {
-  const source = await readTestSource(root, file);
+async function bodyChanges(readGit: GitReader, readSource: () => Promise<string | undefined>,
+  file: string, test: NonNullable<Sample["test"]>, commit: string) {
+  const source = await readSource();
   const current = source === undefined ? undefined : bodyHash(file, source, test.name);
-  const previous = await git(root, "cat-file", "blob", `${commit}:${file}`).catch(error => {
+  const previous = await readGit("cat-file", "blob", `${commit}:${file}`).catch(error => {
     if (error.code !== 128) throw error;
     return undefined;
   });
@@ -43,9 +42,9 @@ const lockfileNames = new Set([
   "Package.resolved", "pnpm-lock.yaml",
 ]);
 
-async function coverageGap(root: string, { features, coverageIgnore }: Board): Promise<BoardView["coverageGap"]> {
+async function coverageGap(readGit: GitReader, { features, coverageIgnore }: Board): Promise<BoardView["coverageGap"]> {
   const list = (...pathspecs: string[]) =>
-    git(root, "ls-files", "-z", "--deduplicate", "--", ...pathspecs).then(gitFields);
+    readGit("ls-files", "-z", "--deduplicate", "--", ...pathspecs).then(gitFields);
   // Match each feature separately so its exclusions do not affect other features.
   const groups = features.map(feature => feature.paths);
   if (coverageIgnore) groups.push(coverageIgnore);
@@ -71,25 +70,25 @@ function sampleStatusChanges(features: FeatureView[], lastSeen: NonNullable<Boar
   }));
 }
 
-async function sinceLastSeen(root: string, head: string, board: Board, lastSeen: BoardState["lastSeen"]) {
+async function sinceLastSeen(readGit: GitReader, head: string, board: Board, lastSeen: BoardState["lastSeen"]) {
   const unlinkedFiles = new Set<string>();
   const unlinkedCommits: string[] = [];
   if (!lastSeen) return { sinceLastSeen: null, unlinked: { files: [], commits: [] } };
   if (!isCommitId(lastSeen.commit)) throw new Error("Invalid board last-seen commit");
 
   const changed = new Set<string>();
-  const fields = gitFields(await git(root, "log", "-z", "--format=%H%x00%s", `${lastSeen.commit}..${head}`, "--"));
+  const fields = gitFields(await readGit("log", "-z", "--format=%H%x00%s", `${lastSeen.commit}..${head}`, "--"));
   const commits: NonNullable<BoardView["sinceLastSeen"]>["commits"] = [];
   for (let i = 0; i < fields.length; i += 2) {
     const [sha, subject] = [fields[i], fields[i + 1]];
     const args = ["diff-tree", "--root", "--no-commit-id", "--name-only", "-z", "-r",
       "--no-renames", "--diff-merges=first-parent", sha, "--"];
-    const files = [...new Set(gitFields(await git(root, ...args)))];
+    const files = [...new Set(gitFields(await readGit(...args)))];
     const owned = new Set<string>();
     if (files.length) {
       for (const { id, paths } of board.features) {
         if (!paths.length) continue;
-        const matched = gitFields(await git(root, ...args, ...paths));
+        const matched = gitFields(await readGit(...args, ...paths));
         if (matched.length) changed.add(id);
         for (const file of matched) owned.add(file);
       }
@@ -113,11 +112,23 @@ export async function createBoardView(
   runningVerify?: RunningBoardVerify,
 ): Promise<BoardView> {
   const head = await gitLine(root, "rev-parse", "--verify", "HEAD");
+  const readGit = createGitReader(root);
+  const sources = new Map<string, Promise<string | undefined>>();
+  function readSource(file: string) {
+    let source = sources.get(file);
+    if (!source) {
+      source = readTestSource(root, file);
+      sources.set(file, source);
+    }
+    return source;
+  }
+  const diffPaths = (range: string, paths: string[] = []) =>
+    readGit("diff", "--name-only", "-z", "--no-renames", range, "--", ...paths).then(gitFields);
   const run = state.runs.at(-1);
   const readVerification = boardVerificationReader(root, head, state.runs, verifications);
   if (run && !isCommitId(run.commit)) throw new Error("Invalid board run commit");
   const range = run && run.commit !== head ? `${run.commit}..${head}` : undefined;
-  const changedFiles = new Set(range ? await diffPaths(root, range) : []);
+  const changedFiles = new Set(range ? await diffPaths(range) : []);
   const dirtyEverywhere = Boolean(run && run.dirty && run.dirtyFiles === undefined);
   const dirtyFiles = (run?.dirtyFiles ?? []).map(path => path.replace(/\/+$/, "")).filter(Boolean);
   const dirtyFileSet = new Set(dirtyFiles);
@@ -127,8 +138,8 @@ export async function createBoardView(
       : [],
   );
   const [changes, coverage, relations] = await Promise.all([
-    sinceLastSeen(root, head, board, state.lastSeen),
-    coverageGap(root, board),
+    sinceLastSeen(readGit, head, board, state.lastSeen),
+    coverageGap(readGit, board),
     viewBoardRelations(root, board),
   ]);
   const changedFeatures = new Set(changes.sinceLastSeen?.changedFeatureIds);
@@ -142,15 +153,16 @@ export async function createBoardView(
   const features = await Promise.all(board.features.map(async feature => {
     const featureDirty = dirtyEverywhere || dirtyFeatures.has(feature.id);
     const featureChanged = !!(range && changedFiles.size && feature.paths.length
-      && (await diffPaths(root, range, feature.paths)).some(path => !isBoardMetadataPath(path)));
+      && (await diffPaths(range, feature.paths)).some(path => !isBoardMetadataPath(path)));
     const samples: SampleView[] = await Promise.all(feature.samples.map(async sample => {
       const test = sample.test;
       const file = test && reportFile(root, test.file);
       if (!test) return { ...sample, status: "untested", reasons: ["no_test_bound"] };
       const results = file ? resultsByFile.get(file) : undefined;
-      const matcher = file && results ? await boundTestMatcher(test, () => readTestSource(root, file)) : undefined;
+      const matcher = file && results ? await boundTestMatcher(test, () => readSource(file)) : undefined;
       const result = file && results && boundTestResult(results, { file, name: test.name }, matcher);
-      const changes = file && run && (result || verifications.length) ? await bodyChanges(root, file, test, run.commit) : undefined;
+      const changes = file && run && (result || verifications.length)
+        ? await bodyChanges(readGit, () => readSource(file), file, test, run.commit) : undefined;
       const matches = matchesBinding({ file: file ?? "", name: test.name }, matcher);
       const verification = await readVerification({ featureId: feature.id, sampleId: sample.id }, test, file, feature.paths,
         changes?.current, results?.filter(matches) ?? [], matches);
