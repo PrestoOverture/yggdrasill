@@ -7,6 +7,7 @@ import type {
 } from "@ygg/protocol";
 import { STRINGS } from "../i18n/strings.js";
 import { formatBoardTimestamp, formatShortSha } from "../state/board.js";
+import type { ConflictMarkersSummary } from "../state/m8-cards.js";
 import {
   formatCheckCounts,
   formatSetupDuration,
@@ -65,10 +66,51 @@ export function DiffFlagChips({
   return (
     <div className="m8-diff-flags" aria-label={STRINGS.checks.diffFlagsAriaLabel}>
       {flags.map(flag => (
-        <span key={flag.key} className="m8-diff-flag-chip" data-diff-flag={flag.key}>
+        <span
+          key={flag.key}
+          className="m8-diff-flag-chip"
+          data-diff-flag={flag.key}
+          data-tone={flag.tone}
+        >
           {flag.label}
         </span>
       ))}
+    </div>
+  );
+}
+
+export function ConflictMarkersEvidence({
+  summary,
+  detail,
+}: {
+  summary: ConflictMarkersSummary;
+  detail?: string;
+}) {
+  const trimmedDetail = detail?.trim();
+  const showDetail = Boolean(trimmedDetail && trimmedDetail !== summary.headline);
+  return (
+    <div className="m8-conflict-markers-block" data-failure-kind="conflict_markers">
+      <div className="m8-card-meta-row">
+        <span className="m8-failure-kind-pill" data-failure-kind="conflict_markers">
+          {STRINGS.cards.conflictMarkersBadge}
+        </span>
+        <span className="m8-inline-label">{STRINGS.cards.conflictMarkersTipLabel}</span>
+        <code className="board-sha" title={summary.tipSha}>
+          {formatShortSha(summary.tipSha)}
+        </code>
+      </div>
+      <div className="m8-card-error-text">{summary.headline}</div>
+      <ul className="m8-conflict-files-list">
+        {summary.visibleFiles.map(file => (
+          <li key={file} className="m8-conflict-files-item">
+            <code>{file}</code>
+          </li>
+        ))}
+        {summary.overflowLabel && (
+          <li className="m8-conflict-files-more muted-note">{summary.overflowLabel}</li>
+        )}
+      </ul>
+      {showDetail && <div className="muted-note">{trimmedDetail}</div>}
     </div>
   );
 }

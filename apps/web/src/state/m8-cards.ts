@@ -126,12 +126,88 @@ const ROUTABLE_REASSIGN_STATES = new Set<WorkItem["state"]>([
   "interrupted",
 ]);
 
+export const MAX_VISIBLE_CONFLICT_MARKER_FILES = 5;
+
+export type ConflictMarkersFailure = {
+  kind: "conflict_markers";
+  tipSha: string;
+  files: readonly string[];
+};
+
+export type ConflictMarkersSummary = {
+  tipSha: string;
+  totalCount: number;
+  headline: string;
+  visibleFiles: readonly string[];
+  hiddenCount: number;
+  overflowLabel: string | null;
+};
+
+export type ActiveConflictMarkersFailure = {
+  entryId: string;
+  detail: string;
+  failure: ConflictMarkersFailure;
+  summary: ConflictMarkersSummary;
+};
+
 export function isLandRefusedCard(
   card: ConversationCard,
 ): card is Extract<ConversationCard, { kind: "task_failed" }> & {
   failure: { kind: "land_refused"; candidateSha: string };
 } {
   return card.kind === "task_failed" && card.failure?.kind === "land_refused";
+}
+
+export function isConflictMarkersCard(
+  card: ConversationCard,
+): card is Extract<ConversationCard, { kind: "task_failed" }> & {
+  failure: { kind: "conflict_markers"; tipSha: string; files: string[] };
+} {
+  return card.kind === "task_failed" && card.failure?.kind === "conflict_markers";
+}
+
+export function formatConflictMarkersFailure(
+  failure: { tipSha: string; files: readonly string[] },
+  maxVisible = MAX_VISIBLE_CONFLICT_MARKER_FILES,
+): ConflictMarkersSummary {
+  const limit = Math.max(0, Math.floor(maxVisible));
+  const totalCount = failure.files.length;
+  const visibleFiles = failure.files.slice(0, limit);
+  const hiddenCount = Math.max(0, totalCount - visibleFiles.length);
+  return {
+    tipSha: failure.tipSha,
+    totalCount,
+    headline: STRINGS.cards.conflictMarkersSummary(totalCount),
+    visibleFiles,
+    hiddenCount,
+    overflowLabel: hiddenCount > 0 ? STRINGS.cards.conflictMarkersOverflow(hiddenCount) : null,
+  };
+}
+
+/**
+ * Returns the active conflict-markers failure for a Task panel when the Task is currently
+ * failed or interrupted and its newest outcome card is a conflict-markers `task_failed` card.
+ */
+export function getActiveConflictMarkersFailure(
+  workItem: WorkItem,
+  taskCards: readonly ConversationCardEntry[],
+  maxVisible = MAX_VISIBLE_CONFLICT_MARKER_FILES,
+): ActiveConflictMarkersFailure | null {
+  if (workItem.state !== "failed" && workItem.state !== "interrupted") {
+    return null;
+  }
+  const latestOutcomeId = getLatestOutcomeCardIdByWorkItem(taskCards).get(workItem.id);
+  if (!latestOutcomeId) return null;
+  const latestEntry = taskCards.find(entry => entry.id === latestOutcomeId);
+  if (!latestEntry || !isConflictMarkersCard(latestEntry.card)) {
+    return null;
+  }
+  return {
+    entryId: latestEntry.id,
+    detail: latestEntry.card.detail,
+    failure: latestEntry.card.failure,
+    summary: formatConflictMarkersFailure(latestEntry.card.failure, maxVisible),
+  };
 }
 
 export type DeriveCardActionsOptions = {

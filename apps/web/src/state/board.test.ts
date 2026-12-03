@@ -50,10 +50,12 @@ import {
   createDebouncedBoardRefetcher,
   decideBoardRefetch,
   deriveDraftEligibleProfiles,
+  describeL2FailureKind,
   dispatchBoardIntent,
   findDraftSession,
   formatBoardTimestamp,
   formatDurationMs,
+  formatL2HistoryResultText,
   formatSceneLastRunText,
   formatShortSha,
   getEdgeStrokeWidthPx,
@@ -68,6 +70,7 @@ import {
   mergeBoardViewportMeasurement,
   moveDialogFocus,
   moveTreeFocus,
+  parseBoardSampleScenePayload,
   parseBoardTestRunResponse,
   parseBoardWsMessage,
   readBoardViewportMeasurement,
@@ -2552,5 +2555,101 @@ describe("Restored scene v3 coverage from main (Finding 7)", () => {
     expect(formatBoardTimestamp("2026-11-26T16:05:00.000Z", { timeZone: "Asia/Shanghai" })).toBe(
       "Nov 27, 00:05",
     );
+  });
+
+  test("L2 failureKind distinguishes assertion failure, error (did not reach assertion), and absent", () => {
+    expect(describeL2FailureKind("error")).toEqual({
+      kind: "error",
+      label: "Error (did not reach assertion)",
+      description: "Error — the test threw an error and did not reach its assertion.",
+    });
+    expect(describeL2FailureKind("assertion")).toEqual({
+      kind: "assertion",
+      label: "Assertion failure",
+      description: "Assertion failure — the test reached its assertion and failed.",
+    });
+    expect(describeL2FailureKind(undefined)).toBeNull();
+    expect(describeL2FailureKind(null)).toBeNull();
+
+    expect(formatL2HistoryResultText({ code: "failed", text: "failed", failureKind: "error" })).toBe(
+      "error (did not reach assertion)",
+    );
+    expect(
+      formatL2HistoryResultText({ code: "failed", text: "failed", failureKind: "assertion" }),
+    ).toBe("assertion failure");
+    expect(formatL2HistoryResultText({ code: "failed", text: "failed" })).toBe("failed");
+    expect(formatL2HistoryResultText({ code: "passed", text: "passed", failureKind: "error" })).toBe(
+      "passed",
+    );
+
+    const baseSample = makeSampleScene();
+
+    // 1. Absent failureKind -> today's exact text
+    const legacyVm = buildL2RailViewModel(baseSample, GOLDEN_SCENES.get("failed")!);
+    expect(legacyVm.failureKind).toBeNull();
+    expect(legacyVm.failureMessage).toBe("Expected original slot, received swapped slot");
+    expect(legacyVm.history[0]?.result).toEqual({ code: "failed", text: "failed" });
+
+    // 2. failureKind: "assertion"
+    const assertionSample = parseBoardSampleScenePayload({
+      ...baseSample,
+      failureKind: "assertion",
+      history: [
+        {
+          ...baseSample.history[0]!,
+          result: { code: "failed", text: "failed", failureKind: "assertion" },
+        },
+      ],
+    });
+    expect(assertionSample).not.toBeNull();
+    const assertionVm = buildL2RailViewModel(assertionSample!, GOLDEN_SCENES.get("failed")!);
+    expect(assertionVm.failureKind?.kind).toBe("assertion");
+    expect(assertionVm.failureKind?.label).toBe("Assertion failure");
+    expect(assertionVm.history[0]?.result).toEqual({
+      code: "failed",
+      text: "assertion failure",
+      failureKind: "assertion",
+    });
+
+    // 3. failureKind: "error"
+    const errorSample = parseBoardSampleScenePayload({
+      ...baseSample,
+      failureKind: "error",
+      failureMessage: "TypeError: Cannot read properties of undefined",
+      history: [
+        {
+          ...baseSample.history[0]!,
+          result: { code: "failed", text: "failed", failureKind: "error" },
+        },
+      ],
+    });
+    expect(errorSample).not.toBeNull();
+    const errorVm = buildL2RailViewModel(errorSample!, GOLDEN_SCENES.get("failed")!);
+    expect(errorVm.failureKind?.kind).toBe("error");
+    expect(errorVm.failureKind?.label).toBe("Error (did not reach assertion)");
+    expect(errorVm.failureKind?.description).toContain("did not reach its assertion");
+    expect(errorVm.history[0]?.result).toEqual({
+      code: "failed",
+      text: "error (did not reach assertion)",
+      failureKind: "error",
+    });
+
+    // 4. Non-failed samples ignore any failureKind
+    const passedSample = parseBoardSampleScenePayload({
+      ...baseSample,
+      status: { code: "passed_unfalsified", text: "passed · not falsified" },
+      failureKind: "error",
+      failureMessage: null,
+      history: [
+        {
+          ...baseSample.history[0]!,
+          result: { code: "passed", text: "passed", failureKind: "error" },
+        },
+      ],
+    });
+    expect(passedSample).not.toBeNull();
+    const passedVm = buildL2RailViewModel(passedSample!, GOLDEN_SCENES.get("failed")!);
+    expect(passedVm.failureKind).toBeNull();
+    expect(passedVm.history[0]?.result).toEqual({ code: "passed", text: "passed" });
   });
 });

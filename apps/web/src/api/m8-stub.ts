@@ -1,5 +1,4 @@
 import {
-  boardSampleSceneSchema,
   compileBoardScene,
   conversationEntrySchema,
   projectConversationSchema,
@@ -27,6 +26,7 @@ import {
   type WorkItemMessage,
 } from "@ygg/protocol";
 import type { CoordinatorAgentInfo } from "../state/m8-coordinator.js";
+import { parseBoardSampleScenePayload } from "../state/board.js";
 import {
   extractExplicitTaskNumber,
   isAffirmativeApprovalText,
@@ -91,6 +91,9 @@ const SHA_4 = "4".repeat(40);
 const SHA_5 = "5".repeat(40);
 const SHA_6 = "6".repeat(40);
 const SHA_7 = "7".repeat(40);
+const SHA_8 = "8".repeat(40);
+const SHA_9 = "9".repeat(40);
+const SHA_0 = "0".repeat(40);
 
 function makeSeedBoardView(): BoardView {
   return {
@@ -172,8 +175,42 @@ function makeSeedBoardView(): BoardView {
             reasons: [],
             test: { file: "test/edit.test.ts", name: "saves trimmed title" },
           },
+          {
+            id: "reject-stale-rev",
+            text: "Rejects stale revision edits",
+            layer: "intent",
+            place: 1,
+            status: "failed",
+            reasons: [],
+            test: { file: "test/edit.test.ts", name: "rejects stale revision edits" },
+            result: {
+              file: "test/edit.test.ts",
+              name: "rejects stale revision edits",
+              status: "failed",
+              failureKind: "assertion",
+              message: "Expected status 409, received 200",
+              durationMs: 18.4,
+            },
+          },
+          {
+            id: "parse-malformed-tags",
+            text: "Handles malformed tag list gracefully",
+            layer: "intent",
+            place: 2,
+            status: "failed",
+            reasons: [],
+            test: { file: "test/edit.test.ts", name: "handles malformed tag list gracefully" },
+            result: {
+              file: "test/edit.test.ts",
+              name: "handles malformed tag list gracefully",
+              status: "failed",
+              failureKind: "error",
+              message: "TypeError: Cannot read properties of undefined (reading 'split')",
+              durationMs: 4.1,
+            },
+          },
         ],
-        status: "passed_unfalsified",
+        status: "failed",
         changedSinceSeen: false,
         active: false,
       },
@@ -310,7 +347,7 @@ export function createM8StubRuntime(): M8StubRuntime {
   ];
 
   const projectRevisions = new Map<string, number>([
-    ["records", 33],
+    ["records", 37],
     ["empty-repo", 1],
   ]);
 
@@ -986,6 +1023,155 @@ export function createM8StubRuntime(): M8StubRuntime {
         },
       },
     },
+    {
+      id: "task-18",
+      projectId: "records",
+      number: 18,
+      title: "Tighten record ID validation",
+      brief: "Reject whitespace-only record IDs and update existing lookup tests.",
+      profileId: "default:codex",
+      branch: "ygg/task-18",
+      targetBranch: "main",
+      featureIds: ["lookup"],
+      dependsOn: [],
+      overlappingWorkItemIds: [],
+      createdAt: "2026-12-03T09:08:30.000Z",
+      updatedAt: "2026-12-03T09:09:00.000Z",
+      state: "ready",
+      sessionId: "worker-18",
+      effectiveMode: { id: "workspace-write", name: "Workspace write" },
+      worktreeId: "tree-18",
+      baseSha: SHA_A,
+      lastActivityAt: "2026-12-03T09:09:00.000Z",
+      tipSha: SHA_B,
+      targetSha: SHA_C,
+      candidateSha: SHA_8,
+      diffStat:
+        " src/records.ts | 6 +++++-\n test/records.test.ts | 4 ++--\n 2 files changed, 7 insertions(+), 3 deletions(-)",
+      diffFlags: {
+        testsChanged: true,
+        existingTestsModified: true,
+        testEntryPointsChanged: false,
+        dependencyFilesChanged: false,
+      },
+      checks: {
+        outcome: "passed",
+        candidateSha: SHA_8,
+        command: "bun test",
+        cwd: ".",
+        timeoutSec: 900,
+        exitCode: 0,
+        finishedAt: "2026-12-03T09:09:00.000Z",
+        counts: {
+          passed: 35,
+          failed: 0,
+          skipped: 0,
+        },
+        setup: {
+          outcome: "skipped",
+        },
+      },
+    },
+    {
+      id: "task-19",
+      projectId: "records",
+      number: 19,
+      title: "Add empty-query lookup tests",
+      brief: "Add dedicated regression tests for empty and unicode record ID queries.",
+      profileId: "default:claude",
+      branch: "ygg/task-19",
+      targetBranch: "main",
+      featureIds: ["lookup"],
+      dependsOn: [],
+      overlappingWorkItemIds: [],
+      createdAt: "2026-12-03T09:08:45.000Z",
+      updatedAt: "2026-12-03T09:09:15.000Z",
+      state: "ready",
+      sessionId: "worker-19",
+      effectiveMode: { id: "default", name: "Manual" },
+      worktreeId: "tree-19",
+      baseSha: SHA_A,
+      lastActivityAt: "2026-12-03T09:09:15.000Z",
+      tipSha: SHA_B,
+      targetSha: SHA_C,
+      candidateSha: SHA_9,
+      diffStat:
+        " src/records.ts | 4 ++++\n test/records-empty.test.ts | 18 ++++++++++++++++++\n 2 files changed, 22 insertions(+)",
+      diffFlags: {
+        testsChanged: true,
+        existingTestsModified: false,
+        testEntryPointsChanged: false,
+        dependencyFilesChanged: false,
+      },
+      checks: {
+        outcome: "passed",
+        candidateSha: SHA_9,
+        command: "bun test",
+        cwd: ".",
+        timeoutSec: 900,
+        exitCode: 0,
+        finishedAt: "2026-12-03T09:09:15.000Z",
+        counts: {
+          passed: 38,
+          failed: 0,
+          skipped: 0,
+        },
+        setup: {
+          outcome: "skipped",
+        },
+      },
+    },
+    {
+      id: "task-20",
+      projectId: "records",
+      number: 20,
+      title: "Merge tag filter helpers",
+      brief: "Consolidate tag filter helpers across lookup and export modules.",
+      profileId: "default:codex",
+      branch: "ygg/task-20",
+      targetBranch: "main",
+      featureIds: ["lookup", "csv"],
+      dependsOn: [],
+      overlappingWorkItemIds: [],
+      createdAt: "2026-12-03T09:09:00.000Z",
+      updatedAt: "2026-12-03T09:09:30.000Z",
+      state: "failed",
+      sessionId: "worker-20",
+      effectiveMode: { id: "workspace-write", name: "Workspace write" },
+      worktreeId: "tree-20",
+      baseSha: SHA_A,
+      lastActivityAt: "2026-12-03T09:09:30.000Z",
+      tipSha: SHA_0,
+      detail: "Conflict markers were left in 2 files.",
+    },
+    {
+      id: "task-21",
+      projectId: "records",
+      number: 21,
+      title: "Persist quick filter selection",
+      brief: "Remember the active quick filter in local preferences once Task #11 lands.",
+      profileId: "default:codex",
+      branch: "ygg/task-21",
+      targetBranch: "main",
+      featureIds: ["lookup"],
+      dependsOn: ["task-11"],
+      overlappingWorkItemIds: [],
+      createdAt: "2026-12-03T09:09:10.000Z",
+      updatedAt: "2026-12-03T09:09:40.000Z",
+      state: "waiting",
+      wait: {
+        reason: "dependency",
+        detail: "Prerequisite #11 was cancelled.",
+        owner: { kind: "work_item", workItemId: "task-11" },
+        since: "2026-12-03T09:09:40.000Z",
+        nextCheckAt: "2026-12-03T09:14:40.000Z",
+        blocker: {
+          workItemId: "task-11",
+          taskNumber: 11,
+          state: "cancelled",
+        },
+      },
+    },
   ].map(item => workItemSchema.parse(item));
 
   const workItemsByProject = new Map<string, WorkItem[]>([
@@ -1587,6 +1773,110 @@ export function createM8StubRuntime(): M8StubRuntime {
         },
       },
     },
+    {
+      id: "ready-existing-tests-modified",
+      projectId: "records",
+      seq: 24,
+      createdAt: "2026-12-03T09:09:00.000Z",
+      kind: "card",
+      card: {
+        kind: "task_ready",
+        workItemId: "task-18",
+        taskNumber: 18,
+        candidate: {
+          baseSha: SHA_A,
+          tipSha: SHA_B,
+          targetSha: SHA_C,
+          candidateSha: SHA_8,
+          diffStat:
+            " src/records.ts | 6 +++++-\n test/records.test.ts | 4 ++--\n 2 files changed, 7 insertions(+), 3 deletions(-)",
+          diffFlags: {
+            testsChanged: true,
+            existingTestsModified: true,
+            testEntryPointsChanged: false,
+            dependencyFilesChanged: false,
+          },
+          checks: {
+            outcome: "passed",
+            candidateSha: SHA_8,
+            command: "bun test",
+            cwd: ".",
+            timeoutSec: 900,
+            exitCode: 0,
+            finishedAt: "2026-12-03T09:09:00.000Z",
+            counts: {
+              passed: 35,
+              failed: 0,
+              skipped: 0,
+            },
+            setup: {
+              outcome: "skipped",
+            },
+          },
+        },
+      },
+    },
+    {
+      id: "ready-tests-added",
+      projectId: "records",
+      seq: 25,
+      createdAt: "2026-12-03T09:09:15.000Z",
+      kind: "card",
+      card: {
+        kind: "task_ready",
+        workItemId: "task-19",
+        taskNumber: 19,
+        candidate: {
+          baseSha: SHA_A,
+          tipSha: SHA_B,
+          targetSha: SHA_C,
+          candidateSha: SHA_9,
+          diffStat:
+            " src/records.ts | 4 ++++\n test/records-empty.test.ts | 18 ++++++++++++++++++\n 2 files changed, 22 insertions(+)",
+          diffFlags: {
+            testsChanged: true,
+            existingTestsModified: false,
+            testEntryPointsChanged: false,
+            dependencyFilesChanged: false,
+          },
+          checks: {
+            outcome: "passed",
+            candidateSha: SHA_9,
+            command: "bun test",
+            cwd: ".",
+            timeoutSec: 900,
+            exitCode: 0,
+            finishedAt: "2026-12-03T09:09:15.000Z",
+            counts: {
+              passed: 38,
+              failed: 0,
+              skipped: 0,
+            },
+            setup: {
+              outcome: "skipped",
+            },
+          },
+        },
+      },
+    },
+    {
+      id: "failed-conflict-markers",
+      projectId: "records",
+      seq: 26,
+      createdAt: "2026-12-03T09:09:30.000Z",
+      kind: "card",
+      card: {
+        kind: "task_failed",
+        workItemId: "task-20",
+        taskNumber: 20,
+        detail: "Unresolved Git conflict markers were found in the worker branch.",
+        failure: {
+          kind: "conflict_markers",
+          tipSha: SHA_0,
+          files: ["src/records.ts", "test/records.test.ts"],
+        },
+      },
+    },
   ].map(entry => conversationEntrySchema.parse(entry));
 
   const entriesByProject = new Map<string, ConversationEntry[]>([
@@ -1702,6 +1992,47 @@ export function createM8StubRuntime(): M8StubRuntime {
         "+export function scratchDirName(attemptId: string): string {",
         "+  return `ygg-host-check-${attemptId}`;",
         "+}",
+      ].join("\n"),
+    ],
+    [
+      "task-18",
+      [
+        "diff --git a/src/records.ts b/src/records.ts",
+        "--- a/src/records.ts",
+        "+++ b/src/records.ts",
+        "@@ -1,4 +1,6 @@",
+        " export function lookupRecordById(records: readonly RecordItem[], id: string) {",
+        "-  return records.find(item => item.id === id) ?? null;",
+        "+  const trimmed = id.trim();",
+        "+  if (!trimmed) return null;",
+        "+  return records.find(item => item.id === trimmed) ?? null;",
+        " }",
+      ].join("\n"),
+    ],
+    [
+      "task-19",
+      [
+        "diff --git a/test/records-empty.test.ts b/test/records-empty.test.ts",
+        "--- /dev/null",
+        "+++ b/test/records-empty.test.ts",
+        "@@ -0,0 +1,5 @@",
+        "+test('returns null for empty ID', () => {",
+        "+  expect(lookupRecordById([], '')).toBeNull();",
+        "+});",
+      ].join("\n"),
+    ],
+    [
+      "task-20",
+      [
+        "diff --git a/src/records.ts b/src/records.ts",
+        "--- a/src/records.ts",
+        "+++ b/src/records.ts",
+        "@@ -8,3 +8,9 @@",
+        "+<<<<<<< HEAD",
+        "+export function filterByTag(items: readonly RecordItem[], tag: string) {",
+        "+=======",
+        "+export function filterRecordsByTag(items: readonly RecordItem[], tag: string) {",
+        "+>>>>>>> ygg/task-20",
       ].join("\n"),
     ],
   ]);
@@ -2803,57 +3134,71 @@ export function createM8StubRuntime(): M8StubRuntime {
       if (!view || !feature || !sample) {
         return { status: "not_found", message: "Sample not found" };
       }
+      const result = sample.result;
+      const samplePayload = parseBoardSampleScenePayload({
+        version: 1,
+        featureId,
+        id: sample.id,
+        text: sample.text,
+        layer: { code: sample.layer, text: sample.layer === "verdict" ? "decided by human" : null },
+        input: sample.input,
+        output: sample.output,
+        status: {
+          code: sample.status,
+          text: sample.status === "passed_unfalsified" ? "passed · not falsified" : sample.status,
+        },
+        reasons: sample.reasons.map(code => ({
+          code,
+          text: code === "feature_code_changed_since_run"
+            ? "The feature code changed after the test ran."
+            : "No test is bound to this sample.",
+        })),
+        boundBy: sample.test ? `${sample.test.file} :: ${sample.test.name}` : null,
+        failureMessage: sample.status === "failed" ? result?.message ?? null : null,
+        ...(sample.status === "failed" && result?.failureKind
+          ? { failureKind: result.failureKind }
+          : {}),
+        source: sample.test
+          ? {
+              code: "found",
+              file: sample.test.file,
+              startLine: 12,
+              endLine: 17,
+              commit: view.head,
+              text: `test("${sample.test.name}", () => {\n  expect(lookupRecordById(records, "rec-42")?.id).toBe("rec-42");\n});`,
+            }
+          : { code: "not_found", text: "Source not found." },
+        history: [
+          {
+            commit: SHA_C,
+            startedAt: "2026-12-03T08:58:00.000Z",
+            result: {
+              code: result?.status ?? "passed",
+              text: result?.status ?? "passed",
+              ...(result?.status === "failed" && result.failureKind
+                ? { failureKind: result.failureKind }
+                : {}),
+            },
+            durationMs: result?.durationMs ?? 14.2,
+          },
+        ],
+        intents: [
+          { code: "zoom_to_feature", params: { featureId }, enabled: true, disabledReason: null },
+          { code: "zoom_out", enabled: true, disabledReason: null },
+          {
+            code: "ask_agent",
+            params: { anchor: { featureId, sampleId } },
+            enabled: true,
+            disabledReason: null,
+          },
+        ],
+      });
+      if (!samplePayload) {
+        return { status: "error", message: "Invalid demo sample scene payload" };
+      }
       return {
         status: "ok",
-        sample: boardSampleSceneSchema.parse({
-          version: 1,
-          featureId,
-          id: sample.id,
-          text: sample.text,
-          layer: { code: sample.layer, text: sample.layer === "verdict" ? "decided by human" : null },
-          input: sample.input,
-          output: sample.output,
-          status: {
-            code: sample.status,
-            text: sample.status === "passed_unfalsified" ? "passed · not falsified" : sample.status,
-          },
-          reasons: sample.reasons.map(code => ({
-            code,
-            text: code === "feature_code_changed_since_run"
-              ? "The feature code changed after the test ran."
-              : "No test is bound to this sample.",
-          })),
-          boundBy: sample.test ? `${sample.test.file} :: ${sample.test.name}` : null,
-          failureMessage: null,
-          source: sample.test
-            ? {
-                code: "found",
-                file: sample.test.file,
-                startLine: 12,
-                endLine: 17,
-                commit: view.head,
-                text: `test("${sample.test.name}", () => {\n  expect(lookupRecordById(records, "rec-42")?.id).toBe("rec-42");\n});`,
-              }
-            : { code: "not_found", text: "Source not found." },
-          history: [
-            {
-              commit: SHA_C,
-              startedAt: "2026-12-03T08:58:00.000Z",
-              result: { code: "passed", text: "passed" },
-              durationMs: 14.2,
-            },
-          ],
-          intents: [
-            { code: "zoom_to_feature", params: { featureId }, enabled: true, disabledReason: null },
-            { code: "zoom_out", enabled: true, disabledReason: null },
-            {
-              code: "ask_agent",
-              params: { anchor: { featureId, sampleId } },
-              enabled: true,
-              disabledReason: null,
-            },
-          ],
-        }),
+        sample: samplePayload,
       };
     },
     async runBoardTests(projectId) {

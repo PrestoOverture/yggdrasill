@@ -1,4 +1,9 @@
-import type { AgentEvent, ConversationCardEntry, WorkItem } from "@ygg/protocol";
+import type {
+  AgentEvent,
+  ConversationCardEntry,
+  WorkItem,
+  WorkItemWaitBlocker,
+} from "@ygg/protocol";
 import { STRINGS } from "../i18n/strings.js";
 import { formatShortSha } from "./board.js";
 import {
@@ -100,6 +105,25 @@ export function getWorkItemHeaderBase(item: WorkItem): WorkItemHeaderBase | null
 }
 
 /**
+ * Returns the terminal prerequisite blocker when a Task is waiting on a failed, cancelled,
+ * or discarded dependency, or null otherwise.
+ */
+export function getWorkItemDependencyBlocker(item: WorkItem): WorkItemWaitBlocker | null {
+  if (item.state !== "waiting" || item.wait.reason !== "dependency" || !item.wait.blocker) {
+    return null;
+  }
+  return item.wait.blocker;
+}
+
+export function formatBlockedDependencySublabel(blocker: WorkItemWaitBlocker): string {
+  return STRINGS.task.blockedByPrerequisite(blocker.taskNumber, blocker.state);
+}
+
+export function formatBlockedDependencyDetail(blocker: WorkItemWaitBlocker): string {
+  return STRINGS.task.blockedDetail(blocker.taskNumber, blocker.state);
+}
+
+/**
  * Classifies a WorkItem into one of the four M8 sidebar groups.
  */
 export function classifyWorkItemGroup(item: WorkItem): TaskSidebarGroupKey {
@@ -108,7 +132,8 @@ export function classifyWorkItemGroup(item: WorkItem): TaskSidebarGroupKey {
       if (
         item.wait.reason === "approval" ||
         item.wait.reason === "input" ||
-        item.wait.owner.kind === "user"
+        item.wait.owner.kind === "user" ||
+        item.wait.blocker !== undefined
       ) {
         return "needs_you";
       }
@@ -137,11 +162,12 @@ function needsYouPriority(item: WorkItem): number {
   if (item.state === "waiting") {
     if (item.wait.reason === "approval") return 0;
     if (item.wait.reason === "input") return 1;
-    return 4;
+    if (item.wait.blocker) return 3;
+    return 5;
   }
   if (item.state === "failed") return 2;
-  if (item.state === "interrupted") return 3;
-  return 5;
+  if (item.state === "interrupted") return 4;
+  return 6;
 }
 
 function workingPriority(item: WorkItem): number {
@@ -211,6 +237,13 @@ export function getWorkItemStatusMeta(item: WorkItem): WorkItemStatusMeta {
     case "working":
       return { label: "Working", tone: "active" };
     case "waiting": {
+      if (item.wait.blocker) {
+        return {
+          label: STRINGS.task.blockedStatusLabel,
+          tone: "warning",
+          sublabel: formatBlockedDependencySublabel(item.wait.blocker),
+        };
+      }
       const reasonLabel =
         item.wait.reason === "approval"
           ? "Needs approval"

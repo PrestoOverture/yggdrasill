@@ -17,6 +17,7 @@ import { createM8StubRuntime } from "../api/m8-stub.js";
 import { renderTaskPanelElement } from "../App.js";
 import { STRINGS } from "../i18n/strings.js";
 import { createAnchorChipFromBoard } from "./m8-anchors.js";
+import { buildL2RailViewModel } from "./board.js";
 import { deriveCardSupersedingMaps, getLatestReadyCardIdByWorkItem } from "./m8-cards.js";
 import {
   getInitialLandConfirmation,
@@ -27,6 +28,7 @@ import { groupWorkItemsForSidebar } from "./m8-tasks.js";
 import { deriveProjectRuns } from "./orchestration.js";
 import { deriveProjectSessions } from "./viewModels.js";
 import { initialWorkspace, reduceWorkspace } from "./workspace.js";
+import { L2SampleRail } from "../views/BoardView.js";
 import {
   CheckSetupEvidence,
   DiffFlagChips,
@@ -2033,5 +2035,381 @@ describe("M8 Web Shell SSR rendering against stubbed runtime", () => {
     expect(panel1.key).toBe(detail1.workItem.id);
     expect(panel2.key).toBe(detail2.workItem.id);
     expect(panel1.key).not.toBe(panel2.key);
+  });
+
+  it("M9.1 SSR rendering: existingTestsModified diff flags, conflict_markers card & TaskPanel, and blocked dependency in Sidebar & TaskPanel", async () => {
+    // 1. Diff flags: existing modified (amber) vs added only (neutral) vs absent (legacy amber)
+    const modifiedHtml = renderToStaticMarkup(
+      <DiffFlagChips
+        diffFlags={{
+          testsChanged: true,
+          existingTestsModified: true,
+          testEntryPointsChanged: false,
+          dependencyFilesChanged: false,
+        }}
+      />,
+    );
+    expect(modifiedHtml).toContain('data-diff-flag="existingTestsModified"');
+    expect(modifiedHtml).toContain('data-tone="warning"');
+    expect(modifiedHtml).toContain(STRINGS.checks.diffFlags.existingTestsModified);
+    expect(modifiedHtml).not.toContain(STRINGS.checks.diffFlags.testsAdded);
+    expect(modifiedHtml).not.toContain(STRINGS.checks.diffFlags.testsChanged);
+
+    const addedHtml = renderToStaticMarkup(
+      <DiffFlagChips
+        diffFlags={{
+          testsChanged: true,
+          existingTestsModified: false,
+          testEntryPointsChanged: false,
+          dependencyFilesChanged: false,
+        }}
+      />,
+    );
+    expect(addedHtml).toContain('data-diff-flag="testsAdded"');
+    expect(addedHtml).toContain('data-tone="neutral"');
+    expect(addedHtml).toContain(STRINGS.checks.diffFlags.testsAdded);
+    expect(addedHtml).not.toContain(STRINGS.checks.diffFlags.existingTestsModified);
+
+    const legacyHtml = renderToStaticMarkup(
+      <DiffFlagChips
+        diffFlags={{
+          testsChanged: true,
+          testEntryPointsChanged: false,
+          dependencyFilesChanged: false,
+        }}
+      />,
+    );
+    expect(legacyHtml).toContain('data-diff-flag="testsChanged"');
+    expect(legacyHtml).toContain('data-tone="warning"');
+    expect(legacyHtml).toContain(STRINGS.checks.diffFlags.testsChanged);
+
+    // 2. Conflict-markers failure card & TaskPanel (with truncation and no Land / host-check actions)
+    const shaTip = "9".repeat(40);
+    const conflictTask = workItemSchema.parse({
+      id: "task-cm-ssr",
+      projectId: "records",
+      number: 90,
+      title: "Resolve tag merge",
+      brief: "Merge tag helpers cleanly.",
+      profileId: "default:codex",
+      branch: "ygg/task-cm-ssr",
+      targetBranch: "main",
+      featureIds: ["lookup"],
+      dependsOn: [],
+      overlappingWorkItemIds: [],
+      createdAt: "2026-12-03T09:00:00.000Z",
+      updatedAt: "2026-12-03T09:05:00.000Z",
+      state: "failed",
+      tipSha: shaTip,
+      detail: "Unresolved conflict markers detected.",
+    });
+    const conflictFiles = [
+      "src/a.ts",
+      "src/b.ts",
+      "src/c.ts",
+      "src/d.ts",
+      "src/e.ts",
+      "src/f.ts",
+      "src/g.ts",
+    ];
+    const conflictCard = conversationEntrySchema.parse({
+      id: "card-cm-ssr",
+      projectId: "records",
+      seq: 30,
+      createdAt: "2026-12-03T09:05:00.000Z",
+      kind: "card",
+      card: {
+        kind: "task_failed",
+        workItemId: conflictTask.id,
+        taskNumber: 90,
+        detail: "Unresolved conflict markers detected.",
+        failure: {
+          kind: "conflict_markers",
+          tipSha: shaTip,
+          files: conflictFiles,
+        },
+      },
+    }) as ConversationCardEntry;
+
+    const conflictCardHtml = renderToStaticMarkup(
+      <ConversationCardView
+        entry={conflictCard}
+        workItemsById={new Map([[conflictTask.id, conflictTask]])}
+        callbacks={noopCallbacks}
+      />,
+    );
+    expect(conflictCardHtml).toContain('data-card-variant="conflict_markers"');
+    expect(conflictCardHtml).toContain("Conflict markers were left in 7 files");
+    expect(conflictCardHtml).toContain("src/a.ts");
+    expect(conflictCardHtml).toContain("src/e.ts");
+    expect(conflictCardHtml).not.toContain("src/f.ts");
+    expect(conflictCardHtml).toContain("+2 more files");
+    expect(conflictCardHtml).not.toContain(`>${STRINGS.cards.landButton}<`);
+    expect(conflictCardHtml).not.toContain(STRINGS.checks.runHostCheckButton);
+
+    const conflictDetail = {
+      revision: 40,
+      workItem: conflictTask,
+      messages: [],
+      cards: [conflictCard],
+      diff: null,
+    };
+    const conflictChecksHtml = renderToStaticMarkup(
+      <TaskPanel
+        workItem={conflictTask}
+        detail={conflictDetail}
+        detailLoading={false}
+        detailError={null}
+        workerEvents={[]}
+        workItems={[conflictTask]}
+        activeTab="checks"
+        onChangeTab={() => {}}
+        onBoardMode={false}
+        onClose={() => {}}
+        onSendMessage={async () => {}}
+        onCancel={async () => {}}
+        onDiscard={async () => {}}
+        onRebaseRetest={async () => {}}
+        onLand={async () => ({ status: "accepted" })}
+        cardCallbacks={noopCallbacks}
+      />,
+    );
+    expect(conflictChecksHtml).toContain("Conflict markers were left in 7 files");
+    expect(conflictChecksHtml).toContain("+2 more files");
+    expect(conflictChecksHtml).not.toContain(STRINGS.task.checksEmpty);
+    expect(conflictChecksHtml).not.toContain(STRINGS.checks.runHostCheckButton);
+
+    const conflictLandHtml = renderToStaticMarkup(
+      <TaskPanel
+        workItem={conflictTask}
+        detail={conflictDetail}
+        detailLoading={false}
+        detailError={null}
+        workerEvents={[]}
+        workItems={[conflictTask]}
+        activeTab="land"
+        onChangeTab={() => {}}
+        onBoardMode={false}
+        onClose={() => {}}
+        onSendMessage={async () => {}}
+        onCancel={async () => {}}
+        onDiscard={async () => {}}
+        onRebaseRetest={async () => {}}
+        onLand={async () => ({ status: "accepted" })}
+        cardCallbacks={noopCallbacks}
+      />,
+    );
+    expect(conflictLandHtml).not.toContain('class="m8-land-actions"');
+    expect(conflictLandHtml).toContain(STRINGS.task.landNotReadyNote("failed"));
+    expect(conflictLandHtml).not.toContain(STRINGS.checks.runHostCheckButton);
+
+    // 3. ?demo=m8 Sidebar & TaskPanel render blocked dependency (#21) under Needs you + unblocked (#5) under Working
+    const stub = createM8StubRuntime();
+    const [projectsRes, itemsRes, convRes, detail18, detail19, detail20, detail21] =
+      await Promise.all([
+        stub.api.listProjects(),
+        stub.m8.listWorkItems("records"),
+        stub.m8.getConversation("records"),
+        stub.m8.getWorkItemDetail("records", "task-18"),
+        stub.m8.getWorkItemDetail("records", "task-19"),
+        stub.m8.getWorkItemDetail("records", "task-20"),
+        stub.m8.getWorkItemDetail("records", "task-21"),
+      ]);
+    const sidebarHtml = renderToStaticMarkup(
+      <Sidebar
+        projects={projectsRes.data}
+        selectedProjectId="records"
+        taskGroups={groupWorkItemsForSidebar(itemsRes.workItems)}
+        selectedTaskId="task-21"
+        selectedFilePath={null}
+        sidebarMode="expanded"
+        canToggleExpandInPlace={true}
+        onToggleExpandInPlace={() => {}}
+        onSelectProject={() => {}}
+        onOpenAddProject={() => {}}
+        onSelectTask={() => {}}
+        onSelectFile={() => {}}
+        onOpenSettings={() => {}}
+        connectionStatus="Connected"
+        isDemoMode={true}
+        files={stub.stubFiles.records ?? []}
+      />,
+    );
+    expect(sidebarHtml).toContain("Blocked by #11 (cancelled)");
+    expect(sidebarHtml).toContain("Wait for Task #1 to land");
+
+    const blockedPanelHtml = renderToStaticMarkup(
+      <TaskPanel
+        workItem={detail21.workItem}
+        detail={detail21}
+        detailLoading={false}
+        detailError={null}
+        workerEvents={[]}
+        workItems={itemsRes.workItems}
+        activeTab="thread"
+        onChangeTab={() => {}}
+        onBoardMode={false}
+        onClose={() => {}}
+        onSendMessage={async () => {}}
+        onCancel={async () => {}}
+        onDiscard={async () => {}}
+        onRebaseRetest={async () => {}}
+        onLand={async () => ({ status: "accepted" })}
+        cardCallbacks={noopCallbacks}
+      />,
+    );
+    expect(blockedPanelHtml).toContain('data-blocked="true"');
+    expect(blockedPanelHtml).toContain(STRINGS.task.blockedStatusLabel);
+    expect(blockedPanelHtml).toContain("Prerequisite #11 was cancelled.");
+
+    // Ready cards in ?demo=m8 conversation show both Existing tests modified (#18) and Tests added (#19) plus conflict markers (#20)
+    const convHtml = renderToStaticMarkup(
+      <ConversationView
+        conversation={convRes.conversation}
+        entries={convRes.entries}
+        nextBeforeSeq={convRes.nextBeforeSeq}
+        loadingHistory={false}
+        workItems={itemsRes.workItems}
+        boardScene={null}
+        profiles={[]}
+        agents={[]}
+        composerAnchors={[]}
+        coordinatorBusy={false}
+        coordinatorError={null}
+        onSelectCoordinator={async () => {}}
+        onOpenProfilesSettings={() => {}}
+        onLoadEarlier={async () => {}}
+        onSendMessage={async () => {}}
+        onRemoveAnchor={() => {}}
+        onOpenBoardAnchor={() => {}}
+        cardCallbacks={noopCallbacks}
+      />,
+    );
+    expect(convHtml).toContain(STRINGS.checks.diffFlags.existingTestsModified);
+    expect(convHtml).toContain(STRINGS.checks.diffFlags.testsAdded);
+    expect(convHtml).toContain("Conflict markers were left in 2 files");
+
+    // TaskPanel Checks tabs for #18, #19, and #20
+    const checks18Html = renderToStaticMarkup(
+      <TaskPanel
+        workItem={detail18.workItem}
+        detail={detail18}
+        detailLoading={false}
+        detailError={null}
+        workerEvents={[]}
+        workItems={itemsRes.workItems}
+        activeTab="checks"
+        onChangeTab={() => {}}
+        onBoardMode={false}
+        onClose={() => {}}
+        onSendMessage={async () => {}}
+        onCancel={async () => {}}
+        onDiscard={async () => {}}
+        onRebaseRetest={async () => {}}
+        onLand={async () => ({ status: "accepted" })}
+        cardCallbacks={noopCallbacks}
+      />,
+    );
+    expect(checks18Html).toContain(STRINGS.checks.diffFlags.existingTestsModified);
+
+    const checks19Html = renderToStaticMarkup(
+      <TaskPanel
+        workItem={detail19.workItem}
+        detail={detail19}
+        detailLoading={false}
+        detailError={null}
+        workerEvents={[]}
+        workItems={itemsRes.workItems}
+        activeTab="checks"
+        onChangeTab={() => {}}
+        onBoardMode={false}
+        onClose={() => {}}
+        onSendMessage={async () => {}}
+        onCancel={async () => {}}
+        onDiscard={async () => {}}
+        onRebaseRetest={async () => {}}
+        onLand={async () => ({ status: "accepted" })}
+        cardCallbacks={noopCallbacks}
+      />,
+    );
+    expect(checks19Html).toContain(STRINGS.checks.diffFlags.testsAdded);
+
+    const thread20Html = renderToStaticMarkup(
+      <TaskPanel
+        workItem={detail20.workItem}
+        detail={detail20}
+        detailLoading={false}
+        detailError={null}
+        workerEvents={[]}
+        workItems={itemsRes.workItems}
+        activeTab="thread"
+        onChangeTab={() => {}}
+        onBoardMode={false}
+        onClose={() => {}}
+        onSendMessage={async () => {}}
+        onCancel={async () => {}}
+        onDiscard={async () => {}}
+        onRebaseRetest={async () => {}}
+        onLand={async () => ({ status: "accepted" })}
+        cardCallbacks={noopCallbacks}
+      />,
+    );
+    expect(thread20Html).toContain('data-task-conflict-markers="true"');
+    expect(thread20Html).toContain("Conflict markers were left in 2 files");
+
+    // 4. Board L2 sample detail SSR for assertion, error, and absent failureKind
+    const [boardSceneRes, assertionSampleRes, errorSampleRes] = await Promise.all([
+      stub.api.getBoardScene("records"),
+      stub.api.getBoardSampleScene("records", "edit", "reject-stale-rev"),
+      stub.api.getBoardSampleScene("records", "edit", "parse-malformed-tags"),
+    ]);
+    expect(boardSceneRes.status).toBe("ok");
+    expect(assertionSampleRes.status).toBe("ok");
+    expect(errorSampleRes.status).toBe("ok");
+    if (
+      boardSceneRes.status === "ok" &&
+      assertionSampleRes.status === "ok" &&
+      errorSampleRes.status === "ok"
+    ) {
+      const assertionL2Html = renderToStaticMarkup(
+        <L2SampleRail
+          rail={buildL2RailViewModel(assertionSampleRes.sample, boardSceneRes.scene)}
+          onDispatchIntent={() => {}}
+        />,
+      );
+      expect(assertionL2Html).toContain("Assertion failure");
+      expect(assertionL2Html).toContain('data-failure-kind="assertion"');
+      expect(assertionL2Html).toContain("assertion failure");
+
+      const errorL2Html = renderToStaticMarkup(
+        <L2SampleRail
+          rail={buildL2RailViewModel(errorSampleRes.sample, boardSceneRes.scene)}
+          onDispatchIntent={() => {}}
+        />,
+      );
+      expect(errorL2Html).toContain("Error (did not reach assertion)");
+      expect(errorL2Html).toContain('data-failure-kind="error"');
+      expect(errorL2Html).toContain("did not reach its assertion");
+      expect(errorL2Html).toContain("error (did not reach assertion)");
+
+      const { failureKind: _omit, ...legacySampleBase } = assertionSampleRes.sample;
+      const legacySample = {
+        ...legacySampleBase,
+        history: legacySampleBase.history.map(h => {
+          const { failureKind: _hk, ...res } = h.result;
+          return { ...h, result: res };
+        }),
+      };
+      const legacyL2Html = renderToStaticMarkup(
+        <L2SampleRail
+          rail={buildL2RailViewModel(legacySample, boardSceneRes.scene)}
+          onDispatchIntent={() => {}}
+        />,
+      );
+      expect(legacyL2Html).toContain("Failure message");
+      expect(legacyL2Html).not.toContain("data-failure-kind=");
+      expect(legacyL2Html).not.toContain("Assertion failure");
+      expect(legacyL2Html).not.toContain("did not reach assertion");
+    }
   });
 });

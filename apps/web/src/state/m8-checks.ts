@@ -10,9 +10,19 @@ import type {
 import type { LandConfirmationRequired } from "../api/m8-client.js";
 import { STRINGS } from "../i18n/strings.js";
 
+export type DiffFlagChipKey =
+  | "existingTestsModified"
+  | "testsAdded"
+  | "testsChanged"
+  | "testEntryPointsChanged"
+  | "dependencyFilesChanged";
+
+export type DiffFlagTone = "warning" | "neutral";
+
 export type ActiveDiffFlag = {
-  key: keyof WorkItemCandidateDiffFlags;
+  key: DiffFlagChipKey;
   label: string;
+  tone: DiffFlagTone;
 };
 
 export type FailedCheckInfo = {
@@ -205,19 +215,37 @@ export function getActiveDiffFlags(
 ): readonly ActiveDiffFlag[] {
   if (!diffFlags) return [];
   const flags: ActiveDiffFlag[] = [];
-  if (diffFlags.testsChanged) {
-    flags.push({ key: "testsChanged", label: STRINGS.checks.diffFlags.testsChanged });
+  if (diffFlags.existingTestsModified === true) {
+    flags.push({
+      key: "existingTestsModified",
+      label: STRINGS.checks.diffFlags.existingTestsModified,
+      tone: "warning",
+    });
+  } else if (diffFlags.testsChanged && diffFlags.existingTestsModified === false) {
+    flags.push({
+      key: "testsAdded",
+      label: STRINGS.checks.diffFlags.testsAdded,
+      tone: "neutral",
+    });
+  } else if (diffFlags.testsChanged) {
+    flags.push({
+      key: "testsChanged",
+      label: STRINGS.checks.diffFlags.testsChanged,
+      tone: "warning",
+    });
   }
   if (diffFlags.testEntryPointsChanged) {
     flags.push({
       key: "testEntryPointsChanged",
       label: STRINGS.checks.diffFlags.testEntryPointsChanged,
+      tone: "warning",
     });
   }
   if (diffFlags.dependencyFilesChanged) {
     flags.push({
       key: "dependencyFilesChanged",
       label: STRINGS.checks.diffFlags.dependencyFilesChanged,
+      tone: "warning",
     });
   }
   return flags;

@@ -39,13 +39,17 @@ import {
   evaluateComposerSubmission,
   executeComposerSubmit,
   extractExplicitTaskNumber,
+  formatConflictMarkersFailure,
+  getActiveConflictMarkersFailure,
   getLatestBaseBehindCardIdByWorkItem,
   getLatestOutcomeCardIdByWorkItem,
   getLatestReadyCardIdByWorkItem,
   getPendingApprovalCardIds,
   isAffirmativeApprovalText,
+  isConflictMarkersCard,
   isLandRefusedCard,
   keepEditingClosedTaskOffer,
+  MAX_VISIBLE_CONFLICT_MARKER_FILES,
   resolveReassignTargetId,
   type ComposerDraftState,
 } from "./m8-cards.js";
@@ -106,7 +110,10 @@ import {
 import {
   classifyWorkItemGroup,
   filterWorkerSessionEventsForTaskThread,
+  formatBlockedDependencyDetail,
+  formatBlockedDependencySublabel,
   getWorkItemActions,
+  getWorkItemDependencyBlocker,
   getWorkItemEffectiveMode,
   getWorkItemHeaderBase,
   getWorkItemStatusMeta,
@@ -3605,5 +3612,262 @@ describe("Task 14.6 M8 web review defect regressions", () => {
         isCardSettled: true,
       }),
     ).toBeNull();
+  });
+});
+
+describe("M9.1 Task evidence (15.3)", () => {
+  it("chooses the right diff-flag chip and tone for existingTestsModified true, false, and absent", () => {
+    // 1. existingTestsModified: true -> amber "Existing tests modified"
+    expect(
+      getActiveDiffFlags({
+        testsChanged: true,
+        existingTestsModified: true,
+        testEntryPointsChanged: false,
+        dependencyFilesChanged: false,
+      }),
+    ).toEqual([
+      { key: "existingTestsModified", label: "Existing tests modified", tone: "warning" },
+    ]);
+
+    // 2. testsChanged: true with existingTestsModified: false -> neutral "Tests added"
+    expect(
+      getActiveDiffFlags({
+        testsChanged: true,
+        existingTestsModified: false,
+        testEntryPointsChanged: false,
+        dependencyFilesChanged: true,
+      }),
+    ).toEqual([
+      { key: "testsAdded", label: "Tests added", tone: "neutral" },
+      { key: "dependencyFilesChanged", label: "Dependency files changed", tone: "warning" },
+    ]);
+
+    // 3. Field absent (legacy candidate) -> amber "Tests changed"
+    expect(
+      getActiveDiffFlags({
+        testsChanged: true,
+        testEntryPointsChanged: false,
+        dependencyFilesChanged: false,
+      }),
+    ).toEqual([{ key: "testsChanged", label: "Tests changed", tone: "warning" }]);
+
+    // 4. testsChanged: false and existingTestsModified: false -> no test chip
+    expect(
+      getActiveDiffFlags({
+        testsChanged: false,
+        existingTestsModified: false,
+        testEntryPointsChanged: false,
+        dependencyFilesChanged: false,
+      }),
+    ).toEqual([]);
+  });
+
+  it("formats conflict-marker failure text, truncates long file lists with a count, and keeps land_refused unchanged", () => {
+    const tipSha = makeSha("b");
+    const single = formatConflictMarkersFailure({
+      tipSha,
+      files: ["src/records.ts"],
+    });
+    expect(single).toEqual({
+      tipSha,
+      totalCount: 1,
+      headline: "Conflict markers were left in 1 file",
+      visibleFiles: ["src/records.ts"],
+      hiddenCount: 0,
+      overflowLabel: null,
+    });
+
+    const exactLimitFiles = Array.from(
+      { length: MAX_VISIBLE_CONFLICT_MARKER_FILES },
+      (_, i) => `src/f${i + 1}.ts`,
+    );
+    const atLimit = formatConflictMarkersFailure({ tipSha, files: exactLimitFiles });
+    expect(atLimit.totalCount).toBe(MAX_VISIBLE_CONFLICT_MARKER_FILES);
+    expect(atLimit.visibleFiles).toEqual(exactLimitFiles);
+    expect(atLimit.hiddenCount).toBe(0);
+    expect(atLimit.overflowLabel).toBeNull();
+
+    const longFiles = Array.from({ length: 8 }, (_, i) => `src/module-${i + 1}.ts`);
+    const truncated = formatConflictMarkersFailure({ tipSha, files: longFiles });
+    expect(truncated.totalCount).toBe(8);
+    expect(truncated.headline).toBe("Conflict markers were left in 8 files");
+    expect(truncated.visibleFiles).toEqual(longFiles.slice(0, MAX_VISIBLE_CONFLICT_MARKER_FILES));
+    expect(truncated.hiddenCount).toBe(3);
+    expect(truncated.overflowLabel).toBe("+3 more files");
+
+    const oneMore = formatConflictMarkersFailure({ tipSha, files: longFiles.slice(0, 6) });
+    expect(oneMore.hiddenCount).toBe(1);
+    expect(oneMore.overflowLabel).toBe("+1 more file");
+
+    // Card identification and TaskPanel active-failure resolution
+    const failedTask = makeWorkItem({ id: "t-cm", number: 20, state: "failed" });
+    const conflictCard = conversationEntrySchema.parse({
+      id: "card-cm",
+      projectId: "proj-1",
+      seq: 10,
+      createdAt: BASE_TIME,
+      kind: "card",
+      card: {
+        kind: "task_failed",
+        workItemId: failedTask.id,
+        taskNumber: 20,
+        detail: "Unresolved conflict markers detected.",
+        failure: {
+          kind: "conflict_markers",
+          tipSha,
+          files: longFiles,
+        },
+      },
+    }) as ConversationCardEntry;
+
+    expect(isConflictMarkersCard(conflictCard.card)).toBe(true);
+    expect(isLandRefusedCard(conflictCard.card)).toBe(false);
+
+    const cardActions = deriveCardActions(
+      conflictCard,
+      new Map([[failedTask.id, failedTask]]),
+      deriveCardSupersedingMaps([conflictCard]),
+    );
+    expect(cardActions).toEqual({
+      kind: "task_failed",
+      isSettled: false,
+      canDiscard: true,
+      isLandRefused: false,
+      candidateSha: null,
+      canInspectLand: false,
+    });
+    const taskActions = getWorkItemActions(failedTask);
+    expect(taskActions.canLand).toBe(false);
+    expect(taskActions.canRunHostCheck).toBe(false);
+
+    const active = getActiveConflictMarkersFailure(failedTask, [conflictCard]);
+    expect(active?.entryId).toBe("card-cm");
+    expect(active?.summary.headline).toBe("Conflict markers were left in 8 files");
+    expect(active?.summary.overflowLabel).toBe("+3 more files");
+
+    // Superseded by a later task_ready card or recovered Task state clears the active failure
+    const readyTask = makeWorkItem({
+      id: "t-cm",
+      number: 20,
+      state: "ready",
+      candidateSha: makeSha("c"),
+    });
+    expect(getActiveConflictMarkersFailure(readyTask, [conflictCard])).toBeNull();
+  });
+
+  it("classifies and labels blocked dependency waits under needs_you while keeping unblocked waits under working", () => {
+    const plainWaitTask = makeWorkItem({
+      id: "dep-plain",
+      number: 5,
+      state: "waiting",
+      wait: {
+        reason: "dependency",
+        detail: "Waiting for #1 to land",
+        owner: { kind: "work_item", workItemId: "task-1" },
+        since: BASE_TIME,
+        nextCheckAt: BASE_TIME,
+      },
+    });
+    expect(getWorkItemDependencyBlocker(plainWaitTask)).toBeNull();
+    expect(classifyWorkItemGroup(plainWaitTask)).toBe("working");
+    expect(getWorkItemStatusMeta(plainWaitTask)).toEqual({
+      label: "Waiting on task",
+      tone: "neutral",
+      sublabel: "Waiting for #1 to land",
+    });
+
+    const states = ["failed", "cancelled", "discarded"] as const;
+    const blockedTasks = states.map((blockerState, idx) =>
+      makeWorkItem({
+        id: `dep-blocked-${blockerState}`,
+        number: 30 + idx,
+        state: "waiting",
+        wait: {
+          reason: "dependency",
+          detail: "Waiting for #11 to land",
+          owner: { kind: "work_item", workItemId: `prereq-${idx}` },
+          since: BASE_TIME,
+          nextCheckAt: BASE_TIME,
+          blocker: {
+            workItemId: `prereq-${idx}`,
+            taskNumber: 11 + idx,
+            state: blockerState,
+          },
+        },
+      }),
+    );
+
+    for (const [idx, task] of blockedTasks.entries()) {
+      const state = states[idx]!;
+      const taskNumber = 11 + idx;
+      const blocker = getWorkItemDependencyBlocker(task);
+      expect(blocker).toEqual({ workItemId: `prereq-${idx}`, taskNumber, state });
+      expect(classifyWorkItemGroup(task)).toBe("needs_you");
+      expect(getWorkItemStatusMeta(task)).toEqual({
+        label: "Blocked",
+        tone: "warning",
+        sublabel: `Blocked by #${taskNumber} (${state})`,
+      });
+      expect(formatBlockedDependencySublabel(blocker!)).toBe(
+        `Blocked by #${taskNumber} (${state})`,
+      );
+      expect(formatBlockedDependencyDetail(blocker!)).toBe(
+        state === "failed"
+          ? `Prerequisite #${taskNumber} failed.`
+          : `Prerequisite #${taskNumber} was ${state}.`,
+      );
+    }
+
+    const grouped = groupWorkItemsForSidebar([plainWaitTask, ...blockedTasks]);
+    expect(grouped.needsYou.map(t => t.id)).toEqual(blockedTasks.map(t => t.id));
+    expect(grouped.working.map(t => t.id)).toEqual(["dep-plain"]);
+    expect(grouped.attentionCount).toBe(3);
+  });
+
+  it("includes M9.1 fixtures in ?demo=m8 stub (existing tests modified, tests added, conflict markers, blocked dependency)", async () => {
+    const stub = createM8StubRuntime();
+    const [listRes, convRes, detail18, detail19, detail20, detail21] = await Promise.all([
+      stub.m8.listWorkItems("records"),
+      stub.m8.getConversation("records"),
+      stub.m8.getWorkItemDetail("records", "task-18"),
+      stub.m8.getWorkItemDetail("records", "task-19"),
+      stub.m8.getWorkItemDetail("records", "task-20"),
+      stub.m8.getWorkItemDetail("records", "task-21"),
+    ]);
+
+    expect(detail18.workItem.state).toBe("ready");
+    if (detail18.workItem.state === "ready") {
+      expect(getActiveDiffFlags(detail18.workItem.diffFlags)).toEqual([
+        { key: "existingTestsModified", label: "Existing tests modified", tone: "warning" },
+      ]);
+    }
+
+    expect(detail19.workItem.state).toBe("ready");
+    if (detail19.workItem.state === "ready") {
+      expect(getActiveDiffFlags(detail19.workItem.diffFlags)).toEqual([
+        { key: "testsAdded", label: "Tests added", tone: "neutral" },
+      ]);
+    }
+
+    expect(detail20.workItem.state).toBe("failed");
+    const activeCm = getActiveConflictMarkersFailure(detail20.workItem, detail20.cards);
+    expect(activeCm).not.toBeNull();
+    expect(activeCm?.summary.headline).toBe("Conflict markers were left in 2 files");
+    expect(activeCm?.summary.visibleFiles).toEqual(["src/records.ts", "test/records.test.ts"]);
+    expect(
+      convRes.entries.some(
+        entry =>
+          entry.kind === "card" &&
+          isConflictMarkersCard(entry.card) &&
+          entry.card.workItemId === "task-20",
+      ),
+    ).toBe(true);
+
+    expect(detail21.workItem.state).toBe("waiting");
+    const blocker21 = getWorkItemDependencyBlocker(detail21.workItem);
+    expect(blocker21).toEqual({ workItemId: "task-11", taskNumber: 11, state: "cancelled" });
+    const grouped = groupWorkItemsForSidebar(listRes.workItems);
+    expect(grouped.needsYou.some(item => item.id === "task-21")).toBe(true);
+    expect(grouped.working.some(item => item.id === "task-21")).toBe(false);
   });
 });
