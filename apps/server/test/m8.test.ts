@@ -9,7 +9,7 @@ import {
   apiErrorSchema, boardViewSchema, checksUnavailableConfirmationRequiredSchema, conversationMessageEntrySchema, m8InvalidRequestBodySchema,
   m8ServerMessageSchema, projectConversationResponseSchema, projectSchema, projectSettingsResponseSchema,
   partialChecksConfirmationRequiredSchema, providerChangeConfirmationRequiredSchema, reassignWorkItemResponseSchema, resolveApprovalCardResponseSchema,
-  selectCoordinatorResponseSchema, sessionInfoSchema, workItemCandidateChangedSchema, workItemDetailResponseSchema, workItemListResponseSchema,
+  selectCoordinatorResponseSchema, sessionInfoSchema, taskOutcomesResponseSchema, workItemCandidateChangedSchema, workItemDetailResponseSchema, workItemListResponseSchema,
   workItemMessageSchema, workItemSchema, type ConversationCard, type ConversationCardEntry, type M8ServerMessage, type WorkItem,
 } from "@ygg/protocol";
 import { beginBoardCommit } from "../src/board/commit.js";
@@ -184,6 +184,7 @@ printf '%s\n' "$?" "$@" >> "$FAKE_CODEX_LAUNCH_TRACE"
   const history = async (query = "") => projectConversationResponseSchema.parse(await api("GET", conversation + query, 200));
   const list = async () => workItemListResponseSchema.parse(await api("GET", `${base}/tasks`, 200));
   const detail = async (item: WorkItem) => workItemDetailResponseSchema.parse(await api("GET", taskPath(item), 200));
+  const outcomes = async () => taskOutcomesResponseSchema.parse(await api("GET", `${base}/task-outcomes`, 200)).outcomes;
   const send = async (text: string, anchors?: { featureId: string; boardRev: number }[]) =>
     conversationMessageEntrySchema.parse(await api("POST", `${conversation}/messages`, 202, { text, anchors }));
 
@@ -241,7 +242,7 @@ printf '%s\n' "$?" "$@" >> "$FAKE_CODEX_LAUNCH_TRACE"
   }
 
   return {
-    dir, root, dataDir, head, project, base, conversation, taskPath, api, history, list, detail, send,
+    dir, root, dataDir, head, project, base, conversation, taskPath, api, history, list, detail, send, outcomes,
     codexHome, codexLaunchTrace,
     select, call, create, item, ready, land, configureChecks, card, reply, connect,
     coordinatorProfileId, workerProfileId,
@@ -840,9 +841,20 @@ sandboxTest("can send a failed Task reference verbatim to the coordinator", asyn
     await h.create({ title: "First", brief: "hold" }, { title: "Second", brief: "quick" });
     const ready = await h.ready(2);
     expect(await workerScratch(ready.sessionId!)).toHaveLength(1);
+    await h.create({ title: "Blocked on the second Task", brief: "quick", dependsOn: [ready.id] });
+    const dependent = await h.item(3);
     const workerText = "#2 fail this fixture turn";
     const routed = await h.send(workerText);
     const failed = await h.item(2, item => item.state === "failed");
+    expect(await h.outcomes()).toMatchObject([
+      { workItemId: ready.id, event: "ready", attempt: 1, check: { outcome: "unavailable" } },
+      { workItemId: ready.id, event: "failed", attempt: 1, caughtBy: "worker_error" },
+    ]);
+    expect((await h.detail(dependent)).workItem).toMatchObject({
+      wait: { blocker: { workItemId: ready.id, taskNumber: 2, state: "failed" }, owner: { kind: "coordinator" } },
+    });
+    h.advance(2_000);
+    await h.reply("Task #3: Waiting for #2 to land. Prerequisite #2 failed");
     expect(h.store.getSession(failed.sessionId!)?.status).toBe("closed");
     await until("failed worker scratch disposal", async () => !(await workerScratch(failed.sessionId!)).length || undefined);
     const { messages } = await h.detail(failed);
@@ -852,7 +864,12 @@ sandboxTest("can send a failed Task reference verbatim to the coordinator", asyn
 
     const text = "  #2 What caused the failure?\nPlease summarize.  ";
     const path = `${h.conversation}/messages`;
-    expect(await h.api("POST", path, 409, { text })).toEqual({ error: "Task cannot accept messages in its current state" });
+    const sessionIds = h.store.listSessions(h.project.id).map(session => session.id);
+    const refusal = { error: "Task cannot accept messages in its current state" };
+    expect(await h.api("POST", path, 409, { text })).toEqual(refusal);
+    expect(await h.api("POST", `${h.taskPath(failed)}/message`, 409, { text })).toEqual(refusal);
+    expect(h.store.listSessions(h.project.id).map(session => session.id)).toEqual(sessionIds);
+    expect(await h.item(2)).toEqual(failed);
     const sent = conversationMessageEntrySchema.parse(await h.api("POST", path, 202, { text, route: "coordinator" }));
     expect(sent.message).toEqual({ role: "user", text, anchors: [] });
     const reply = await h.reply(`Coordinator received ${text}`);
@@ -865,6 +882,9 @@ sandboxTest("can send a failed Task reference verbatim to the coordinator", asyn
     expect(entries.some(entry => entry.kind === "card" && entry.card.kind === "task_routed" && entry.card.messageId === sent.id))
       .toBeFalse();
     expect((await h.detail(failed)).messages).toEqual(messages);
+    expect((await h.detail(dependent)).workItem).toMatchObject({
+      wait: { blocker: { workItemId: failed.id, taskNumber: 2, state: "failed" } },
+    });
   } finally { await h.close(); }
 }, testTimeout);
 
@@ -920,6 +940,114 @@ sandboxTest("waits for a dependency to land, then pins the new target tip at dis
     await h.land(prerequisite, true);
     const dispatched = await h.item(2, item => Boolean(item.sessionId));
     expect(dispatched.baseSha).toBe(prerequisite.candidateSha);
+  } finally { await h.close(); }
+}, testTimeout);
+
+sandboxTest("cancelled and discarded prerequisites wake the coordinator within one batch for each transition", async () => {
+  const h = await harness();
+  try {
+    await h.select();
+    await h.create({ title: "Prerequisite", brief: "hold" });
+    const prerequisite = await h.item(1, item => Boolean(item.sessionId));
+    await h.create({ title: "Dependent", brief: "quick", dependsOn: [prerequisite.id] });
+    const dependent = await h.item(2);
+    const cancel = () => h.api("POST", `${h.taskPath(prerequisite)}/cancel`, 200);
+    const cancelled = await cancel();
+    await cancel();
+
+    const detail = "Waiting for #1 to land. Prerequisite #1 cancelled";
+    expect((await h.detail(dependent)).workItem).toMatchObject({
+      state: "waiting",
+      wait: { owner: { kind: "coordinator" }, detail,
+        blocker: { workItemId: prerequisite.id, taskNumber: 1, state: "cancelled" } },
+    });
+    h.advance(2_000);
+    await h.reply(`Task #2: ${detail}`);
+    expect((await h.detail(dependent)).cards.some(entry => entry.card.kind === "task_stalled")).toBeFalse();
+
+    const sessionIds = h.store.listSessions(h.project.id).map(session => session.id);
+    const text = "#1 continue with the fixture change";
+    const refusal = { error: "Task cannot accept messages in its current state" };
+    expect(await h.api("POST", `${h.conversation}/messages`, 409, { text })).toEqual(refusal);
+    expect(await h.api("POST", `${h.taskPath(prerequisite)}/message`, 409, { text })).toEqual(refusal);
+    expect(h.store.listSessions(h.project.id).map(session => session.id)).toEqual(sessionIds);
+    expect(await h.item(1)).toEqual(workItemSchema.parse(cancelled));
+    expect((await h.detail(prerequisite)).messages).toEqual([]);
+    expect((await h.detail(dependent)).workItem).toHaveProperty("wait.blocker.state", "cancelled");
+
+    const discard = () => h.api("POST", `${h.taskPath(prerequisite)}/discard`, 200);
+    await discard();
+    await discard();
+    const discardedDetail = "Waiting for #1 to land. Prerequisite #1 discarded";
+    expect((await h.detail(dependent)).workItem).toMatchObject({
+      wait: { owner: { kind: "coordinator" }, detail: discardedDetail,
+        blocker: { workItemId: prerequisite.id, taskNumber: 1, state: "discarded" } },
+    });
+    h.advance(2_000);
+    await h.reply(`Task #2: ${discardedDetail}`);
+    const outcomes = await h.outcomes();
+    expect(outcomes).toMatchObject([
+      { workItemId: prerequisite.id, event: "cancelled", attempt: 1 },
+      { workItemId: prerequisite.id, event: "discarded", attempt: 1 },
+    ]);
+    await h.restart();
+    expect(await h.outcomes()).toEqual(outcomes);
+  } finally { await h.close(); }
+}, testTimeout);
+
+sandboxTest("an integration-parked prerequisite wakes the coordinator and clears its blocker on message continuation", async () => {
+  const h = await harness();
+  try {
+    const report = '<testsuite><testcase name="fixture"><failure/></testcase></testsuite>';
+    await h.configureChecks(`printf '%s' '${report}' > "$YGG_JUNIT_PATH"; exit 1`);
+    await h.select();
+    await h.create({ title: "Prerequisite", brief: "gate:worker.txt" });
+    const prerequisite = await h.item(1, item => Boolean(item.sessionId));
+    await h.create({ title: "Dependent", brief: "quick", dependsOn: [prerequisite.id] });
+    const dependent = await h.item(2);
+    expect(dependent).toMatchObject({ state: "waiting", wait: { owner: { kind: "work_item", workItemId: prerequisite.id } } });
+    await writeFile(h.root + ".release", "");
+
+    const parked = await h.item(1, item => item.state === "interrupted");
+    const failures = await h.outcomes();
+    expect(failures).toMatchObject([
+      { workItemId: parked.id, event: "failed", attempt: 1, caughtBy: "tests" },
+      { workItemId: parked.id, event: "failed", attempt: 2, caughtBy: "tests" },
+    ]);
+    const detail = "Waiting for #1 to land. Prerequisite #1 failed";
+    const blocked = (await h.detail(dependent)).workItem;
+    expect(blocked).toMatchObject({
+      state: "waiting", wait: { reason: "dependency", owner: { kind: "coordinator" }, detail,
+        blocker: { workItemId: prerequisite.id, taskNumber: 1, state: "failed" } },
+    });
+    h.advance(2_000);
+    await h.reply(`Task #2: ${detail}`);
+    expect((await h.detail(dependent)).cards.some(entry => entry.card.kind === "task_stalled")).toBeFalse();
+    await h.api("POST", `/sessions/${parked.sessionId}/resume`, 409);
+    expect((await h.detail(dependent)).workItem).toEqual(blocked);
+
+    await h.configureChecks("true");
+    const text = "Continue with the corrected target checks";
+    const message = workItemMessageSchema.parse(await h.api("POST", `${h.taskPath(parked)}/message`, 202, { text }));
+    const ready = await h.ready(1);
+    expect(ready.sessionId).toBe(prerequisite.sessionId);
+    expect((await h.detail(ready)).messages).toContainEqual(expect.objectContaining({ id: message.id, delivery: "delivered" }));
+    const waiting = (await h.detail(dependent)).workItem;
+    expect(waiting).toMatchObject({
+      state: "waiting", wait: { reason: "dependency", owner: { kind: "work_item", workItemId: prerequisite.id } },
+    });
+    expect(waiting).not.toHaveProperty("wait.blocker");
+    expect(waiting.baseSha).toBeUndefined();
+
+    await h.land(ready);
+    expect((await h.ready(2)).baseSha).toBe(ready.candidateSha);
+    expect(await h.outcomes()).toMatchObject([
+      ...failures,
+      { workItemId: prerequisite.id, event: "ready", attempt: 3, candidateSha: ready.candidateSha,
+        check: { outcome: "passed" }, diffFlags: { existingTestsModified: false } },
+      { workItemId: prerequisite.id, event: "landed", attempt: 3, candidateSha: ready.candidateSha },
+      { workItemId: dependent.id, event: "ready", attempt: 1 },
+    ]);
   } finally { await h.close(); }
 }, testTimeout);
 
@@ -981,12 +1109,18 @@ sandboxTest("fresh JUnit counts include unmatched cases, while an unchanged conf
     const stale = await h.ready(1);
     expect(stale.checks.outcome).toBe("passed");
     expect(stale.checks).not.toHaveProperty("counts");
+    const staleAttempt = h.store.m8.tasks.get(h.project.id, stale.id)!.integrationId!;
+    expect(h.store.m8.checkResults.get(stale.id, stale.candidateSha, staleAttempt)).toBeUndefined();
 
     const passed = '<testsuites tests="500"><testsuite><testcase/><testsuite><testcase file="/unmatched.js"/></testsuite></testsuite></testsuites>';
     await h.configureChecks(`printf '%s' '${passed}' > "$YGG_JUNIT_PATH"`, ".", 10, "report.xml");
     await h.create({ title: "Fresh report", brief: "quick" });
     const result = await h.ready(2);
     expect(result.checks).toMatchObject({ outcome: "passed", counts: { passed: 2, failed: 0, skipped: 0 } });
+    const freshAttempt = h.store.m8.tasks.get(h.project.id, result.id)!.integrationId!;
+    expect(h.store.m8.checkResults.get(result.id, result.candidateSha, freshAttempt)).toEqual([
+      { status: "passed" }, { status: "passed" },
+    ]);
     expect(await readFile(report, "utf8")).toBe(skipped);
   } finally { await h.close(); }
 }, testTimeout);
@@ -1058,6 +1192,11 @@ sandboxTest("setup failure pauses unless the candidate changed dependencies and 
     await writeFile(join(h.store.getSession(worker.sessionId!)!.cwd, "bun.lock"), '{"changed":true}');
     await writeFile(h.root + ".release", "");
     const changed = await h.item(2, item => item.state === "interrupted");
+    expect(await h.outcomes()).toMatchObject([
+      { workItemId: unchanged.id, event: "failed", attempt: 1, caughtBy: "setup", check: { failureKind: "setup" } },
+      { workItemId: changed.id, event: "failed", attempt: 1, caughtBy: "setup", diffFlags: { dependencyFilesChanged: true } },
+      { workItemId: changed.id, event: "failed", attempt: 2, caughtBy: "setup", candidateSha: changed.candidateSha },
+    ]);
     expect((await candidateDiffFlags(h.root, changed.targetSha!, changed.candidateSha!)).dependencyFilesChanged).toBeTrue();
     const prompts = h.store.replayEvents(0, changed.sessionId!).filter(({ event }) => event.kind === "user_message");
     expect(prompts).toHaveLength(2);
@@ -1085,7 +1224,9 @@ sandboxTest("setup failure pauses unless the candidate changed dependencies and 
 sandboxTest("a test failure sends one repair turn with the output tail and candidate evidence", async () => {
   const h = await harness();
   try {
-    const report = '<testsuite><testcase><failure/></testcase><testcase><error/></testcase><testcase><skipped/></testcase><testcase/></testsuite>';
+    const report = '<testsuites><testsuite file="suite.test.ts"><testcase name="asserts"><failure/></testcase>' +
+      '<testcase name="throws"><error/></testcase><testcase name="skips"><skipped/></testcase>' +
+      '<testcase name="passes"/></testsuite><testsuite><testcase/></testsuite></testsuites>';
     await h.configureChecks(`printf 'check stdout\n'; printf 'check stderr\n' >&2; printf '%s' '${report}' > "$YGG_JUNIT_PATH"; exit 17`);
     await h.select();
     await h.create({ title: "Broken worker", brief: "quick" });
@@ -1094,8 +1235,29 @@ sandboxTest("a test failure sends one repair turn with the output tail and candi
     const paused = await h.item(1, item => item.state === "interrupted" && item.checks?.outcome === "failed");
     expect(paused.checks).toMatchObject({
       candidateSha: paused.candidateSha, outcome: "failed", exitCode: 17, failureKind: "tests",
-      counts: { passed: 1, failed: 2, skipped: 1 },
+      counts: { passed: 2, failed: 2, skipped: 1 },
     });
+    const failures = await h.outcomes();
+    expect(failures).toMatchObject([
+      { event: "failed", attempt: 1, caughtBy: "tests", check: { outcome: "failed", failureKind: "tests" } },
+      { event: "failed", attempt: 2, caughtBy: "tests", candidateSha: paused.candidateSha,
+        check: { counts: { passed: 2, failed: 2, skipped: 1 } } },
+    ]);
+    const attemptId = h.store.m8.tasks.get(h.project.id, paused.id)!.integrationId!;
+    expect(h.store.m8.checkResults.get(paused.id, paused.candidateSha!, attemptId)).toEqual([
+      { file: "suite.test.ts", name: "asserts", status: "failed", failureKind: "assertion" },
+      { file: "suite.test.ts", name: "throws", status: "failed", failureKind: "error" },
+      { file: "suite.test.ts", name: "skips", status: "skipped" },
+      { file: "suite.test.ts", name: "passes", status: "passed" },
+      { status: "passed" },
+    ]);
+    const db = new Database(join(h.dataDir, "ygg.db"), { readonly: true });
+    try {
+      expect(db.query(`SELECT candidate_sha, attempt, boundary FROM m9_check_results WHERE task = ? ORDER BY attempt`).all(paused.id))
+        .toEqual(failures.map(({ candidateSha, attempt }) => ({ candidate_sha: candidateSha, attempt, boundary: "confined" })));
+    } finally { db.close(); }
+    const repo = await openRepository(h.root);
+    expect(await Bun.file(join(repo.commonDir, "yggdrasill", "state.json")).exists()).toBeFalse();
     const detail = await h.detail(paused);
     expect(detail.cards.some(entry => entry.card.kind === "task_ready")).toBeFalse();
     expect(detail.messages).toMatchObject([
@@ -1113,6 +1275,10 @@ sandboxTest("a nonzero check with no failed test cases pauses without using the 
     await h.select();
     await h.create({ title: "Unavailable toolchain", brief: "quick" });
     const paused = await h.item(1, item => item.state === "interrupted");
+    expect(await h.outcomes()).toMatchObject([{
+      event: "failed", workItemId: paused.id, caughtBy: "runner", candidateSha: paused.candidateSha,
+      check: { failureKind: "runner" },
+    }]);
     expect(paused.checks).toMatchObject({
       candidateSha: paused.candidateSha, outcome: "failed", exitCode: 127, failureKind: "runner",
       counts: { passed: 1, failed: 0, skipped: 0 },
@@ -1157,6 +1323,7 @@ sandboxTest("a conflict returns the conflicting paths to the worker without a ca
     await writeFile(h.root + ".release", "");
     const conflict = await h.card("task_failed");
     expect(conflict.card).toMatchObject({ detail: "Merge conflicts in:\nworker.txt" });
+    expect((await h.outcomes())[0]).toMatchObject({ event: "failed", workItemId: worker.id, caughtBy: "merge_conflict", attempt: 1 });
     await until("conflict delivered to the worker", () => h.store.replayEvents(0, worker.sessionId).find(({ event }) =>
       event.kind === "user_message" && event.text.includes("Merge conflicts in:\nworker.txt")));
     const current = await h.item(1);
@@ -1164,6 +1331,61 @@ sandboxTest("a conflict returns the conflicting paths to the worker without a ca
     expect((await h.detail(current)).cards.some(entry => entry.card.kind === "task_ready")).toBeFalse();
     expect(await gitLine(h.root, "rev-parse", "HEAD")).toBe(target);
     expect(await readFile(join(h.root, "worker.txt"), "utf8")).toBe("target addition\n");
+  } finally { await h.close(); }
+}, testTimeout);
+
+sandboxTest("worker-added conflict markers stop integration before checks while committed marker lines are allowed", async () => {
+  const h = await harness();
+  try {
+    await gitLine(h.root, "config", "core.autocrlf", "false");
+    const targetFile = "docs.txt";
+    const existing = "<<<<<<< Example already in the target\n";
+    await writeFile(join(h.root, targetFile), existing);
+    await writeFile(join(h.root, "retired.txt"), existing);
+    await h.configureChecks("touch test-ran");
+    await h.select();
+    await h.create({ title: "Edit existing example", brief: "gate:worker.txt" });
+    const clean = await h.item(1, item => Boolean(item.sessionId));
+    const cleanCwd = h.store.getSession(clean.sessionId!)!.cwd;
+    await writeFile(join(cleanCwd, targetFile), existing + "<<<<<<<< Eight brackets\n=======\n>>>>>>>suffix\n");
+    await rm(join(h.root, "retired.txt"));
+    await commitFiles(h.root, "Remove the other inherited marker while the worker is running");
+    const release = h.root + ".release";
+    await writeFile(release, "");
+    const ready = await h.ready(1);
+    expect(ready.checks.outcome).toBe("passed");
+    await rm(release);
+
+    await h.create({ title: "Introduce a marker", brief: "gate:extra.txt" });
+    const broken = await h.item(2, item => Boolean(item.sessionId));
+    const brokenCwd = h.store.getSession(broken.sessionId!)!.cwd;
+    const bare = "bare-opening-marker.txt";
+    const file = "unresolved [example].txt";
+    const closing = "closing-marker.txt";
+    await writeFile(join(brokenCwd, bare), "<<<<<<<\r\n");
+    await writeFile(join(brokenCwd, file), "<<<<<<< ours\nworker change\n");
+    await writeFile(join(brokenCwd, closing), ">>>>>>>\r\n");
+    await writeFile(release, "");
+    const failure = await h.card("task_failed", card => card.kind === "task_failed" && card.workItemId === broken.id);
+    const finished = await h.card("task_worker_finished", card => card.kind === "task_worker_finished" && card.workItemId === broken.id);
+    if (finished.card.kind !== "task_worker_finished") throw new Error("Expected committed worker evidence");
+    expect(await gitBytes(h.root, "show", `${finished.card.tipSha}:${bare}`)).toEqual(Buffer.from("<<<<<<<\r\n"));
+    expect(failure.card).toMatchObject({
+      detail: expect.stringContaining(file),
+      failure: { kind: "conflict_markers", tipSha: finished.card.tipSha, files: [bare, closing, file] },
+    });
+    const paused = await h.item(2, item => item.state === "interrupted");
+    expect(paused).not.toHaveProperty("candidateSha");
+    expect(paused).not.toHaveProperty("checks");
+    expect((await h.detail(paused)).messages.some(message => message.delivery === "delivered")).toBeTrue();
+    const worktrees = await readdir(join(h.root, ".git", "yggdrasill", "worktrees"));
+    const integrationTrees = worktrees.filter(name => name.startsWith("integration-"));
+    expect(integrationTrees).toEqual([`integration-${h.store.m8.tasks.get(h.project.id, ready.id)!.integrationId!}`]);
+    expect(await Bun.file(join(h.root, ".git", "yggdrasill", "worktrees", integrationTrees[0], "test-ran")).exists()).toBeTrue();
+    expect((await h.outcomes()).filter(row => row.workItemId === broken.id)).toMatchObject([
+      { event: "failed", caughtBy: "conflict_markers", attempt: 1 },
+      { event: "failed", caughtBy: "conflict_markers", attempt: 2 },
+    ]);
   } finally { await h.close(); }
 }, testTimeout);
 
@@ -1345,6 +1567,16 @@ sandboxTest("a deliberate host check uses the pinned check in a fresh checkout a
     await expect(access(cwd)).rejects.toMatchObject({ code: "ENOENT" });
     await h.restart();
     expect((await h.detail(ready)).workItem.hostCheck).toMatchObject(hostCheck);
+    const db = new Database(join(h.dataDir, "ygg.db"), { readonly: true });
+    try {
+      const rows = db.query<{ boundary: string; body: string }, [string, string]>(
+        "SELECT boundary, body FROM m9_check_results WHERE task = ? AND candidate_sha = ? ORDER BY boundary",
+      ).all(ready.id, candidateSha);
+      expect(rows.map(({ boundary, body }) => ({ boundary, results: JSON.parse(body) }))).toEqual([
+        { boundary: "confined", results: [{ status: "passed" }, { status: "skipped" }] },
+        { boundary: "host", results: [{ status: "passed" }, { status: "passed" }] },
+      ]);
+    } finally { db.close(); }
     await h.land(ready);
     await h.card("task_landed");
     expect(await gitLine(h.root, "rev-parse", "HEAD")).toBe(candidateSha);
@@ -1406,11 +1638,13 @@ test("candidate diff flags distinguish test paths, entry points and dependency f
   const dir = await realpath(await mkdtemp(join(tmpdir(), "ygg-diff-flags-")));
   try {
     let before = await repository(dir);
-    const none = { testsChanged: false, testEntryPointsChanged: false, dependencyFilesChanged: false };
+    const none = { testsChanged: false, testEntryPointsChanged: false, dependencyFilesChanged: false, existingTestsModified: false };
     await mkdir(join(dir, "packages", "app[1]"), { recursive: true });
     const manifest = "packages/app[1]/package.json";
     for (const { file, contents, flags } of [
       { file: "suite.test.ts", contents: "// test\n", flags: { testsChanged: true } },
+      { file: "suite.test.ts", contents: "// changed test\n", flags: { testsChanged: true, existingTestsModified: true } },
+      { file: "deleted.spec.ts", contents: "// to delete\n", flags: { testsChanged: true } },
       { file: "vitest.config.ts", contents: "// config\n", flags: { testEntryPointsChanged: true } },
       { file: manifest, contents: '{"name":"app"}', flags: { dependencyFilesChanged: true } },
       { file: manifest, contents: '{"name":"app","scripts":{"test":"bun test","lint":"eslint ."}}',
@@ -1425,9 +1659,12 @@ test("candidate diff flags distinguish test paths, entry points and dependency f
       expect(await candidateDiffFlags(dir, before, after)).toEqual({ ...none, ...flags });
       before = after;
     }
+    await rm(join(dir, "deleted.spec.ts"));
+    const deleted = await commitFiles(dir, "Delete a pre-existing test");
+    expect(await candidateDiffFlags(dir, before, deleted)).toEqual({ ...none, testsChanged: true, existingTestsModified: true });
     await rename(join(dir, "suite.test.ts"), join(dir, "helper.ts"));
     const after = await commitFiles(dir, "Rename test file");
-    expect(await candidateDiffFlags(dir, before, after)).toEqual({ ...none, testsChanged: true });
+    expect(await candidateDiffFlags(dir, deleted, after)).toEqual({ ...none, testsChanged: true, existingTestsModified: true });
   } finally { await rm(dir, { recursive: true, force: true }); }
 }, testTimeout);
 
@@ -1554,7 +1791,9 @@ sandboxTest("confined and host checks install and run from the target's pinned s
     });
     const candidate = await buildCandidate(h.project, task, "pin-check");
     expect(JSON.parse(await gitLine(h.root, "show", `${candidate.evidence.candidateSha}:${checkoutBoard}`)).testCommand).toBe("exit 91");
-    expect(candidate.evidence.diffFlags).toEqual({ testsChanged: true, testEntryPointsChanged: true, dependencyFilesChanged: true });
+    expect(candidate.evidence.diffFlags).toEqual({
+      testsChanged: true, testEntryPointsChanged: true, dependencyFilesChanged: true, existingTestsModified: false,
+    });
     const checks = await checkCandidate(h.project, candidate, h.dataDir, "pin-check", new AbortController().signal,
       () => new Date().toISOString(), text => text);
     expect(checks).toMatchObject({
@@ -1992,6 +2231,10 @@ sandboxTest("preserves a conversation when an earlier legacy checkout becomes th
     await h.select();
     const sent = await h.send("Keep this message during migration");
     await h.reply("Coordinator received Keep this message during migration");
+    await h.create({ title: "Keep outcome history", brief: "quick" });
+    const ready = await h.ready(1);
+    const outcomes = await h.outcomes();
+    expect(outcomes).toMatchObject([{ workItemId: ready.id, event: "ready", projectId: h.project.id }]);
     await rename(moved, linked);
     await h.restart();
 
@@ -2001,5 +2244,8 @@ sandboxTest("preserves a conversation when an earlier legacy checkout becomes th
     expect((await h.api("GET", "/projects", 200) as unknown[]).map(value => projectSchema.parse(value).id)).toEqual(["older-id"]);
     expect(projectSettingsResponseSchema.parse(await h.api("GET", `${h.base}/settings`, 200)).settings)
       .toMatchObject({ projectId: "older-id", coordinatorProfileId: h.coordinatorProfileId });
+    expect(await h.outcomes()).toEqual(outcomes.map(row => ({ ...row, projectId: "older-id" })));
+    expect(taskOutcomesResponseSchema.parse(await h.api("GET", "/projects/older-id/task-outcomes", 200)).outcomes)
+      .toEqual(await h.outcomes());
   } finally { await h.close(); }
 }, testTimeout);

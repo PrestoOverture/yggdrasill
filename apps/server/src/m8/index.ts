@@ -263,6 +263,9 @@ export function createM8Engine(store: Store, sessions: SessionManager, hub: Retu
     list(current: Project) {
       return { revision: db.project(current.id).revision, workItems: tasks.records(current.id).map(({ item }) => item) };
     },
+    outcomes(current: Project) {
+      return { outcomes: db.outcomes.list(current.id, store.projectIds(current.id)) };
+    },
     send, answer,
     async approve(current: Project, cardId: string, optionId: string) {
       const { id } = current;
