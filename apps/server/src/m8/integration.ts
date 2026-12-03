@@ -151,7 +151,7 @@ export async function buildCandidate(project: Project, item: WorkItem, attempt: 
     candidateDiffFlags(path, targetSha, candidateSha),
   ]);
   await git(path, ...gitOptions, "update-ref", `refs/yggdrasill/candidates/${item.id}/${candidateSha}`, candidateSha);
-  return { path, check, coverageIgnore: board?.coverageIgnore,
+  return { path, tree, check,
     evidence: { baseSha, tipSha, targetSha, candidateSha, diffStat: stat.trim(), diffFlags } };
 }
 

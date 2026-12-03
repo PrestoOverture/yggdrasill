@@ -88,6 +88,12 @@ export const runWorkItemHostCheckRequestSchema = z.strictObject({ candidateSha: 
 export const landWorkItemRequestSchema = rebaseWorkItemRequestSchema.extend({
   confirmChecksUnavailable: z.literal(true).optional(),
   confirmPartialChecks: z.literal(true).optional(),
+  confirmUnreviewed: z.literal(true).optional(),
+});
+
+export const unreviewedConfirmationRequiredSchema = apiErrorSchema.extend({
+  code: z.literal("unreviewed_confirmation_required"),
+  candidateSha: gitShaSchema,
 });
 
 export const checksUnavailableConfirmationRequiredSchema = apiErrorSchema.extend({
@@ -116,6 +122,12 @@ export const createWorkItemRequestSchema = z.strictObject({
 });
 
 export const workItemToolTargetSchema = z.strictObject({ workItemId: id });
+const reviewCandidateTargetSchema = workItemToolTargetSchema.extend({
+  candidateSha: gitShaSchema,
+  attempt: z.int().positive(),
+});
+export const approveCandidateRequestSchema = reviewCandidateTargetSchema.extend({ summary: messageText });
+export const requestReworkRequestSchema = reviewCandidateTargetSchema.extend({ findings: messageText });
 export const messageWorkItemToolRequestSchema = workItemToolTargetSchema.extend(messageWorkItemRequestSchema.shape);
 export const askWorkItemQuestionRequestSchema = z.strictObject({ text: messageText });
 

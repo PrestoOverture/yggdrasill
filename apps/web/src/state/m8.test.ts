@@ -256,9 +256,10 @@ function makeWorkItem(overrides: WorkItemOverrides): WorkItem {
         },
       });
     case "ready":
+    case "reviewing":
       return workItemSchema.parse({
         ...baseCommon,
-        state: "ready",
+        state: overrides.state,
         ...candidateCommon,
       });
     case "landing":

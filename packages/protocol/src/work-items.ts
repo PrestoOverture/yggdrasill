@@ -4,7 +4,7 @@ import { falsificationSummarySchema, testTimeoutSecSchema } from "./board.js";
 export const gitShaSchema = z.string().regex(/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/);
 
 export const workItemStateSchema = z.enum([
-  "queued", "working", "waiting", "ready", "landing", "landed",
+  "queued", "working", "waiting", "reviewing", "ready", "landing", "landed",
   "failed", "interrupted", "cancelled", "discarded",
 ]);
 
@@ -107,12 +107,19 @@ export const workItemCandidateDiffFlagsSchema = z.object({
   existingTestsModified: z.boolean().optional(),
 });
 
+export const workItemReviewVerdictSchema = z.object({
+  outcome: z.enum(["approved", "concern", "not_reviewed"]),
+  summary: z.string().min(1),
+});
+
 export const workItemCandidateSchema = z.object({
   ...candidateFields,
   checks: z.discriminatedUnion("outcome", readyCheckSchemas),
   diffFlags: workItemCandidateDiffFlagsSchema.optional(),
   hostCheck: workItemHostCheckSchema.optional(),
   falsification: falsificationSummarySchema.optional(),
+  reviewVerdict: workItemReviewVerdictSchema.optional(),
+  reworkCount: z.int().nonnegative().optional(),
 }).refine(candidate => candidate.checks.candidateSha === candidate.candidateSha, {
   path: ["checks", "candidateSha"],
   message: "Checks must refer to this candidate",
@@ -149,6 +156,8 @@ const workItemFields = z.object({
   checks: workItemCheckSchema.optional(),
   hostCheck: workItemCandidateSchema.shape.hostCheck,
   falsification: workItemCandidateSchema.shape.falsification,
+  reviewVerdict: workItemCandidateSchema.shape.reviewVerdict,
+  reworkCount: workItemCandidateSchema.shape.reworkCount,
   hostCheckRunning: z.literal(true).optional(),
 });
 
@@ -157,6 +166,7 @@ export const workItemSchema = z.discriminatedUnion("state", [
     "queued", "working", "failed", "interrupted", "cancelled", "discarded",
   ]) }),
   workItemFields.extend({ state: z.literal("waiting"), wait: workItemWaitSchema }),
+  workItemFields.extend({ state: z.literal("reviewing"), ...workItemCandidateSchema.shape }),
   workItemFields.extend({ state: z.enum(["ready", "landing"]), ...workItemCandidateSchema.shape }),
   workItemFields.extend({
     state: z.literal("landed"),
@@ -172,7 +182,7 @@ export const workItemSchema = z.discriminatedUnion("state", [
 });
 
 export const taskOutcomeCaughtBySchema = z.enum([
-  "merge_conflict", "conflict_markers", "setup", "runner", "tests", "worker_error",
+  "merge_conflict", "conflict_markers", "setup", "runner", "tests", "worker_error", "review",
 ]);
 
 export const taskOutcomeSchema = z.object({
@@ -184,6 +194,7 @@ export const taskOutcomeSchema = z.object({
   at: z.iso.datetime(),
   event: z.enum(["ready", "failed", "landed", "cancelled", "discarded"]),
   caughtBy: taskOutcomeCaughtBySchema.optional(),
+  override: z.literal("unreviewed").optional(),
   candidateSha: gitShaSchema.optional(),
   check: z.object({
     outcome: z.union(workItemCheckSchema.options.map(check => check.shape.outcome)),
@@ -221,6 +232,7 @@ export type WorkItemCheck = z.infer<typeof workItemCheckSchema>;
 export type WorkItemHostCheck = z.infer<typeof workItemHostCheckSchema>;
 export type WorkItemCandidateDiffFlags = z.infer<typeof workItemCandidateDiffFlagsSchema>;
 export type WorkItemCandidate = z.infer<typeof workItemCandidateSchema>;
+export type WorkItemReviewVerdict = z.infer<typeof workItemReviewVerdictSchema>;
 export type WorkItem = z.infer<typeof workItemSchema>;
 export type TaskOutcomeCaughtBy = z.infer<typeof taskOutcomeCaughtBySchema>;
 export type TaskOutcome = z.infer<typeof taskOutcomeSchema>;

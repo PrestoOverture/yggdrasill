@@ -36,9 +36,13 @@ export function createM8Engine(store: Store, sessions: SessionManager, hub: Retu
   const timings = { ...defaults, ...overrides };
   const ledger = createLedger(store, hub.publishM8, timings.now);
   const { db, date, now } = ledger;
-  const coordinator = createCoordinator(store, ledger, sessions, timings.wakeMs);
-  const tasks = createTasks(store, ledger, sessions, coordinator.wake, timings.waitingMs, dataDir, hub.publishBoard);
+  const coordinator = createCoordinator(store, ledger, sessions, timings.wakeMs, reviewProgress);
+  const tasks = createTasks(store, ledger, sessions, coordinator, timings.waitingMs, dataDir, hub.publishBoard);
   let stopped = false;
+
+  function reviewProgress(current: Project) {
+    tasks.watchReviews(current, timings.activityMs);
+  }
 
   function project(id: string) {
     const result = store.getProject(id);
@@ -82,7 +86,10 @@ export function createM8Engine(store: Store, sessions: SessionManager, hub: Retu
       approvalEvent(current, sessionId, record?.item.id, event);
     }
     if (record) tasks.activity(current, record, event, session.mode);
-    if (isCoordinator) coordinator.event(current, sessionId, event);
+    if (isCoordinator) {
+      coordinator.event(current, sessionId, event);
+      if (event.kind === "status" && ["closed", "error", "interrupted"].includes(event.status)) reviewProgress(current);
+    }
   }
 
   sessions.subscribe(sessionEvent);
@@ -106,7 +113,7 @@ export function createM8Engine(store: Store, sessions: SessionManager, hub: Retu
       }
     }
     await boardRecovery;
-    if (!stopped) await Promise.all(projects.map(tasks.reconcile));
+    if (!stopped) await Promise.all(projects.map(current => tasks.reconcile(current, timings.activityMs)));
   })();
 
   function tick() {
@@ -168,6 +175,13 @@ export function createM8Engine(store: Store, sessions: SessionManager, hub: Retu
       throw new ApiError(409, "Task changes require an active coordinator user turn or wake");
     }
     return meta.turn;
+  }
+
+  function requireActiveReviewCoordinator(current: Project, sessionId: string) {
+    const turn = activeCoordinator(current, sessionId);
+    if (db.turns.get(current.id, turn.id)?.stallCancelAt !== undefined) {
+      throw new ApiError(409, "The stalled coordinator turn has been superseded");
+    }
   }
 
   async function createTask(current: Project, sessionId: string, input: CreateWorkItemRequest) {
@@ -300,6 +314,14 @@ export function createM8Engine(store: Store, sessions: SessionManager, hub: Retu
           list: () => tasks.records(id).map(({ item }) => item),
           get: (taskId: string) => tasks.check(id, taskId).item,
           diff: (taskId: string) => tasks.candidateDiff(current, taskId),
+          approveCandidate(taskId: string, sha: string, attempt: number, summary: string) {
+            requireActiveReviewCoordinator(current, sessionId);
+            return tasks.approveCandidate(current, taskId, sha, attempt, sessions.redactTaskPatch(summary, false).trim());
+          },
+          requestRework(taskId: string, sha: string, attempt: number, findings: string) {
+            requireActiveReviewCoordinator(current, sessionId);
+            return tasks.requestRework(current, taskId, sha, attempt, sessions.redactTaskPatch(findings, false).trim());
+          },
         };
       }
       if (role === "task-worker") {
