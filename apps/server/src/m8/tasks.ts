@@ -534,9 +534,6 @@ export function createTasks(store: Store, ledger: Ledger, sessions: SessionManag
       const coordinator = tx.project.conversation.coordinator;
       if (reworkFrom && reworkTree === tree) {
         scheduleReady(tx, record, concern(record), true);
-      } else if (item.checks?.outcome !== "passed") {
-        scheduleReady(tx, record, notReviewed(item.checks?.outcome === "partial" ?
-          "confined checks were partial" : "confined checks were unavailable"), true);
       } else if (!coordinator?.sessionId) {
         scheduleReady(tx, record, notReviewed("no coordinator"), true);
       } else if (!sessions.connected(coordinator.sessionId) || ["error", "interrupted", "closed"].includes(coordinator.status)) {

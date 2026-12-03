@@ -105,7 +105,7 @@ async function commitFiles(root: string, title: string) {
 
 async function harness(options: {
   swapAgents?: boolean; traceModes?: boolean; driftOnLoad?: boolean; noModeReport?: boolean; workerEnv?: Record<string, string>;
-  omitWorkerMode?: string; codexLaunchProbe?: boolean;
+  omitWorkerMode?: string; codexLaunchProbe?: boolean; rgFixture?: boolean;
   reviewMode?: "scripted" | "idle" | "stall" | "exit" | "error";
 } = {}) {
   const dir = await realpath(await mkdtemp(join(tmpdir(), "ygg-m8-")));
@@ -115,6 +115,12 @@ async function harness(options: {
   const logs = join(home, ".npm", "_logs");
   const head = await repository(root);
   await Promise.all([mkdir(dataDir), mkdir(logs, { recursive: true })]);
+  const readBin = join(dir, "read-bin");
+  if (options.rgFixture) {
+    // The ACP fixture asks for approval without executing any command.
+    await mkdir(readBin);
+    await symlink("/bin/false", join(readBin, "rg"));
+  }
   const coordinatorId = options.swapAgents ? "codex" : "claude";
   const workerId = options.swapAgents ? "claude" : "codex";
   const coordinatorProfileId = `default:${coordinatorId}`;
@@ -143,6 +149,7 @@ printf '%s\n' "$?" "$@" >> "$FAKE_CODEX_LAUNCH_TRACE"
       ...(agent.id === workerId && options.omitWorkerMode ? [`--omit-mode=${options.omitWorkerMode}`] : [])],
     env: {
       FAKE_M8_CHECKOUT: root,
+      ...(agent.id === coordinatorId && options.rgFixture && { PATH: [readBin, testAgentEnvironment.PATH].filter(Boolean).join(":") }),
       ...(agent.id === coordinatorId && options.reviewMode && { FAKE_M8_REVIEW_MODE: options.reviewMode }),
       ...(options.traceModes && { FAKE_MODE_TRACE: tracePath(agent.id) }),
       ...(options.driftOnLoad && agent.id === workerId && { FAKE_MODE_DRIFT_ON_LOAD: "1" }),
@@ -458,16 +465,30 @@ test("candidate patch stops before the first omitted file", async () => {
 
 for (const swapAgents of [false, true]) {
   sandboxTest(`only vetted coordinator reads skip the ${swapAgents ? "Codex" : "Claude"} approval card`, async () => {
-    const h = await harness({ swapAgents });
+    const h = await harness({ swapAgents, rgFixture: true });
     try {
       const selected = await h.select();
       const sessionId = selected.conversation.coordinator!.sessionId!;
+      await mkdir(join(h.root, "docs"));
+      await mkdir(join(h.root, "apps/web/src/state"), { recursive: true });
+      await writeFile(join(h.root, "docs/architecture.md"), "");
+      await writeFile(join(h.root, "quoted path.txt"), "");
       await symlink(join(h.dataDir, "ygg.db"), join(h.root, "outside.txt"));
-      const reads = ["git diff", "git show HEAD", "git log -5 --oneline", "ls -a", "cat tracked.txt",
-        ...(Bun.which("rg") ? ["rg needle ."] : [])];
+      const reads = ["git diff", "git show 'HEAD:tracked.txt'", "git log -5 --oneline", "ls -a",
+        `cat "quoted path.txt"`, "cat tracked.txt", "rg needle .",
+        String.raw`rg -n "formatDuration|validateProfileDraft|describe\\(|"'^## |create_task' docs/architecture.md apps/web/src/state`,
+        `rg -n -i -l -F -w -S -C 2 -A 1 -B 0 --type ts --max-count 5 '$(x); a|b > c & d' .`,
+        `rg -t ts -m 5 -g '*.ts' --glob '!**/*.test.ts' 'literal $HOME' apps`,
+        `rg --files --glob 'apps/**/*.{ts,tsx}' .`, "rg -F 'first\nsecond' ."];
       const manual = ["touch created.txt", "curl https://example.invalid", "git diff; touch created.txt",
         "git diff | cat", "git diff --output=created.txt", "cat ../data/ygg.db", "cat outside.txt",
-        "rg --pre=touch needle .", "ls > created.txt", "ls $(touch created.txt)"];
+        "git -c core.pager=touch diff", "git --exec-path", "ls > created.txt", "ls $(touch created.txt)",
+        'rg "$HOME" .', 'rg `x` .', 'rg "`x`" .', `rg 'a'"$(x)" .`, "rg 'unclosed .",
+        'rg "\\$HOME" .', 'rg "\\`x" .', 'rg "a\\"b" .', 'rg "a\\(b" .', 'rg "a\\\nb" .',
+        "rg --pre=touch needle .", "rg '--pre' touch needle .", "rg -z needle .", "rg --search-zip needle .",
+        "rg --files /", "rg --files '../'", "rg needle 'outside.txt'", "rg -g ../*.ts needle .",
+        "rg -g '../*.ts' needle .", "rg --glob '/tmp/*.ts' needle .", "rg -g --pre needle .", "rg -C -z needle .",
+        "RG_CONFIG=whatever rg needle .", "rg needle ~", "rg needle *.ts", "rg needle .\nls"];
       // Presentation text alone never qualifies a request.
       const extra = [{ title: "git diff", command: "touch created.txt" },
         ...(swapAgents ? [
@@ -1409,6 +1430,7 @@ sandboxTest("a test failure sends one repair turn with the output tail and candi
       counts: { passed: 2, failed: 2, skipped: 1 },
     } });
     const paused = await h.item(1, item => item.state === "interrupted" && item.checks?.outcome === "failed");
+    expect(reviewTurns(h, paused)).toHaveLength(0);
     expect(paused.checks).toMatchObject({
       candidateSha: paused.candidateSha, outcome: "failed", exitCode: 17, failureKind: "tests",
       counts: { passed: 2, failed: 2, skipped: 1 },
@@ -1540,11 +1562,11 @@ sandboxTest("conflict repair gives the worker and coordinator the exact target a
     if (wake.kind !== "message") throw new Error("Expected the coordinator wake response");
     expect(wake.message.text).toContain(repair);
 
+    await h.api("POST", `${h.taskPath(parked)}/message`, 202, { text: "Apply the repair guidance" });
+    const ready = await h.ready(1);
     await h.send("hold at coordinator approval");
     const approval = await h.card("approval");
     if (approval.card.kind !== "approval") throw new Error("Expected a coordinator approval");
-    await h.api("POST", `${h.taskPath(parked)}/message`, 202, { text: "Apply the repair guidance" });
-    const ready = await h.ready(1);
     expect(ready.targetSha).toBe(target);
     for (const file of files) {
       expect(await gitBytes(h.root, "show", `${ready.candidateSha}:${file}`)).toEqual(
@@ -2256,6 +2278,13 @@ sandboxTest("auto-allows confined edits, shares click approvals and typed worker
     await h.api("POST", `${h.conversation}/cards/${approval.id}/approval`, 409, { optionId: "allow-current" });
     const answer = conversationMessageEntrySchema.parse(await h.api("POST", `${h.conversation}/cards/${question.id}/answer`, 202, { text: "blue" }));
     expect(answer.message).toMatchObject({ questionCardId: question.id });
+    await h.item(1, item => item.state === "reviewing");
+    await h.item(2, item => item.state === "reviewing");
+    h.advance(2100);
+    expect((await h.history()).entries.some(entry => entry.kind === "message" && entry.message.text.startsWith("WAKE"))).toBeFalse();
+    await h.api("POST", `/sessions/${coordinatorApproval.card.sessionId}/approval`, 204, {
+      requestId: coordinatorApproval.card.requestId, optionId: "allow-current",
+    });
     const changed = await h.ready(1);
     const answered = await h.ready(2);
     expect((await h.detail(answered)).messages).toMatchObject([{ text: "blue", questionCardId: question.id, delivery: "delivered" }]);
@@ -2265,10 +2294,6 @@ sandboxTest("auto-allows confined edits, shares click approvals and typed worker
     expect(h.workerMessages(edit.sessionId!)).toContain("Outside option allow-current; outside write denied; Board write denied");
     expect(h.workerMessages(ask.sessionId!)).toContain("Worker tools: ask_question, get_board");
     h.advance(2100);
-    expect((await h.history()).entries.some(entry => entry.kind === "message" && entry.message.text.startsWith("WAKE"))).toBeFalse();
-    await h.api("POST", `/sessions/${coordinatorApproval.card.sessionId}/approval`, 204, {
-      requestId: coordinatorApproval.card.requestId, optionId: "allow-current",
-    });
     const wake = (await h.reply("WAKE"))!;
     if (wake.kind !== "message") throw new Error("Expected the coordinator wake response");
     expect(wake.message.text).toContain("Task #1:");
@@ -3035,6 +3060,50 @@ function approveReview(h: ReviewHarness, task: WorkItem) {
   return h.scriptReview(task, {
     name: "approve_candidate", args: { ...reviewTarget(h, task), summary: "Matches the Task brief" },
   });
+}
+
+for (const outcome of ["partial", "unavailable"] as const) {
+  sandboxTest(`M10 reviews a candidate with ${outcome} checks before requiring Land confirmation`, async () => {
+    const h = await harness({ swapAgents: true, reviewMode: "scripted" });
+    try {
+      if (outcome === "partial") {
+        const report = "<testsuite><testcase/><testcase><skipped/></testcase></testsuite>";
+        await h.configureChecks(`printf '%s' '${report}' > "$YGG_JUNIT_PATH"`);
+      }
+      const coordinator = await h.select();
+      await h.create({ title: "Review the worker change", brief: "quick" });
+      const reviewing = await h.item(1, item => item.state === "reviewing");
+      const target = reviewTarget(h, reviewing);
+      expect(reviewing.checks).toMatchObject({ outcome, candidateSha: target.candidateSha });
+      expect(reviewTurns(h, reviewing)).toMatchObject([{ review: { ...target, nudge: false } }]);
+      const prompt = await until("coordinator review wake", () =>
+        h.store.replayEvents(0, coordinator.conversation.coordinator!.sessionId!).map(({ event }) => event)
+          .find(event => event.kind === "user_message" && event.text.startsWith("Server candidate review")));
+      expect(prompt).toMatchObject({ text: expect.stringContaining(`"checks":{"outcome":"${outcome}"`) });
+      expect((await h.detail(reviewing)).cards.some(entry => entry.card.kind === "task_ready")).toBeFalse();
+
+      const [verdict] = await approveReview(h, reviewing);
+      expect(verdict.isError).toBeUndefined();
+      const ready = await h.ready(1);
+      const reviewVerdict = { outcome: "approved", summary: "Matches the Task brief" };
+      expect(ready).toMatchObject({ candidateSha: target.candidateSha, checks: reviewing.checks, reviewVerdict });
+      expect((await h.card("task_ready")).card).toMatchObject({ candidate: { reviewVerdict } });
+
+      const landPath = `${h.taskPath(ready)}/land`;
+      const { candidateSha } = ready;
+      const refusal = await h.api("POST", landPath, 409, { candidateSha });
+      if (outcome === "partial") {
+        expect(partialChecksConfirmationRequiredSchema.parse(refusal))
+          .toMatchObject({ candidateSha, skippedCount: 1 });
+        await h.api("POST", landPath, 202, { candidateSha, confirmPartialChecks: true });
+      } else {
+        expect(checksUnavailableConfirmationRequiredSchema.parse(refusal)).toMatchObject({ candidateSha });
+        await h.api("POST", landPath, 202, { candidateSha, confirmChecksUnavailable: true });
+      }
+      await h.card("task_landed");
+      expect(await gitLine(h.root, "rev-parse", "HEAD")).toBe(candidateSha);
+    } finally { await h.close(); }
+  }, testTimeout);
 }
 
 sandboxTest("M10 checks, exact coordinator approval, and then falsification before Ready", async () => {
