@@ -1472,6 +1472,25 @@ describe("M8 Web Shell SSR rendering against stubbed runtime", () => {
     expect(hostFailedLandHtml).toContain(STRINGS.checks.hostFailedKeepsPartial);
   });
 
+  it("renders the rebuild detail as a single neutral notice", () => {
+    const detail = "The target branch moved. Rebuilding and retesting on the new target.";
+    const entry: ConversationCardEntry = {
+      id: "rebuilding", projectId: "records", seq: 1, createdAt: "2026-12-04T00:00:00Z", kind: "card",
+      card: {
+        kind: "task_rebuilding", workItemId: "task-1", taskNumber: 1, detail,
+        refusedCandidateSha: "a".repeat(40), newTargetSha: "b".repeat(40),
+      },
+    };
+    const html = renderToStaticMarkup(
+      <ConversationCardView entry={entry} workItemsById={new Map()} callbacks={noopCallbacks} />,
+    );
+    expect(html).toContain('data-card-kind="task_rebuilding"');
+    expect(html).toContain(`<span class="muted-note">${detail}</span>`);
+    expect(html).not.toContain("m8-card-kind-label");
+    expect(html).not.toContain("m8-card-body");
+    expect(html).not.toContain("m8-card-error-text");
+  });
+
   it("renders task_failed with failure.kind === 'land_refused' as a Land-refused card with reason and SHA while other task_failed cards render as before", async () => {
     const stub = createM8StubRuntime();
     const [conv, itemsRes] = await Promise.all([

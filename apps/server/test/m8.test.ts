@@ -1738,7 +1738,7 @@ sandboxTest("refuses to overwrite an ignored local file that the candidate adds"
   } finally { await h.close(); }
 }, testTimeout);
 
-sandboxTest("Land requires partial-check confirmation for each rebuilt candidate SHA", async () => {
+sandboxTest("Land on a moved target posts one rebuild notice and requires confirmation for the fresh partial candidate", async () => {
   const h = await harness();
   try {
     const report = '<testsuites><testsuite><testcase/><testsuite><testcase><skipped/></testcase><testcase><skipped/></testcase></testsuite></testsuite></testsuites>';
@@ -1748,6 +1748,7 @@ sandboxTest("Land requires partial-check confirmation for each rebuilt candidate
     await h.create({ title: "Needs fresh Land", brief: "file:worker.txt" });
     const original = await h.ready(1);
     expect(original.checks).toMatchObject({ outcome: "partial", counts: { passed: 1, failed: 0, skipped: 2 } });
+    const originalReady = await h.card("task_ready", card => card.kind === "task_ready" && card.candidate.candidateSha === original.candidateSha);
     const landPath = `${h.taskPath(original)}/land`;
     async function expectConfirmation(candidateSha: string) {
       expect(partialChecksConfirmationRequiredSchema.parse(await h.api("POST", landPath, 409, { candidateSha })))
@@ -1758,18 +1759,18 @@ sandboxTest("Land requires partial-check confirmation for each rebuilt candidate
     const command = `test -f worker.txt && test -f newtarget.txt && ${writeReport}`;
     const target = await h.configureChecks(command);
     await h.api("POST", landPath, 202, { candidateSha: original.candidateSha, confirmPartialChecks: true });
-    const moved = await h.card("task_worker_finished", card => card.kind === "task_worker_finished" &&
-      card.workItemId === original.id && card.diffStat.includes("The target branch moved"));
+    const moved = await h.card("task_rebuilding", card => card.workItemId === original.id);
     expect(moved.card).toMatchObject({
-      baseSha: original.baseSha, tipSha: original.tipSha,
-      diffStat: "The target branch moved. Rebuilding and retesting on the new target.",
+      taskNumber: original.number, refusedCandidateSha: original.candidateSha, newTargetSha: target,
+      detail: "The target branch moved. Rebuilding and retesting on the new target.",
     });
     const fresh = await h.ready(1, task => task.candidateSha !== original.candidateSha);
     const { cards } = await h.detail(fresh);
     expect(cards).toContainEqual(moved);
     const { entries } = await h.history();
-    expect(entries.some(entry => entry.kind === "card" && entry.card.kind === "task_failed" &&
-      entry.card.workItemId === original.id)).toBeFalse();
+    expect(entries.filter(entry => entry.kind === "card" && entry.seq > originalReady.seq &&
+      entry.card.workItemId === original.id && (entry.card.kind === "task_rebuilding" ||
+        entry.card.kind === "task_failed" || entry.card.kind === "task_worker_finished"))).toEqual([moved]);
     const readyCard = await h.card("task_ready", card => card.kind === "task_ready" && card.candidate.candidateSha === fresh.candidateSha);
     expect(moved.seq).toBeLessThan(readyCard.seq);
     expect(readyCard.card).toMatchObject({ candidate: { checks: fresh.checks, diffFlags: fresh.diffFlags } });

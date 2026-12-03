@@ -644,14 +644,13 @@ export function createTasks(store: Store, ledger: Ledger, sessions: SessionManag
     void done.catch(error => console.error("Task Ready preparation failed", error));
   }
 
-  function rebuild(project: Project, record: TaskRecord, movedTarget = false) {
+  function rebuild(project: Project, record: TaskRecord, newTargetSha?: string) {
     return ledger.write(project.id, tx => {
       const { item } = record;
-      if (movedTarget && item.state === "landing") {
-        // The integration-pending card renders this text while the new diff is being built.
+      if (newTargetSha !== undefined && item.state === "landing") {
         tx.card({
-          kind: "task_worker_finished", ...cardFields(item), baseSha: item.baseSha, tipSha: item.tipSha,
-          diffStat: "The target branch moved. Rebuilding and retesting on the new target.",
+          kind: "task_rebuilding", ...cardFields(item), refusedCandidateSha: item.candidateSha, newTargetSha,
+          detail: "The target branch moved. Rebuilding and retesting on the new target.",
         });
       }
       clearStalls(tx, item);
@@ -829,7 +828,7 @@ export function createTasks(store: Store, ledger: Ledger, sessions: SessionManag
           if (head && await candidateLanded(project, landing.item, head)) {
             await finishLanding(project, landing, head);
           } else if (head && head !== landing.item.targetSha) {
-            rebuild(project, landing, true);
+            rebuild(project, landing, head);
           } else {
             if (check(project.id, taskId).checkoutPrepared) await restorePreparedCheckout(project, landing.item).catch(() => {});
             const detail = error instanceof ApiError ? error.message : "Could not land the candidate. Check the registered checkout and target branch";
@@ -841,7 +840,7 @@ export function createTasks(store: Store, ledger: Ledger, sessions: SessionManag
           return;
         }
         if (stopped) return;
-        if (result === "moved") rebuild(project, landing, true);
+        if (result.kind === "moved") rebuild(project, landing, result.targetSha);
         else await finishLanding(project, landing, landing.item.candidateSha);
       }, true);
       if (check(project.id, taskId).item.state === "landed") {
