@@ -8,7 +8,7 @@ import type { Store } from "../store/index.js";
 import { committedBoard, validateRelativeBoardPath } from "./files.js";
 import { BoardError, git, gitFields, gitLine, isBoardMetadataPath, type Repository } from "./git.js";
 import type { JUnitCase } from "./junit.js";
-import { assertBoardTestIdle, claimBoardVerify } from "./run.js";
+import { assertBoardTestIdle, claimBoardVerify, getRunningBoardVerify } from "./run.js";
 import { appendBoardRun, boardStatePath } from "./state.js";
 import { makeBoardVerification } from "./verification.js";
 
@@ -28,32 +28,50 @@ export async function defaultVerifyBase(root: string, head: string, feature: Pic
   throw new BoardError(400, "No first-parent base for this feature. Provide a base commit");
 }
 
+async function prepareBoardVerify(repo: Repository, request: BoardVerifyRequest) {
+  assertBoardTestIdle(repo);
+  const head = await gitLine(repo.root, "rev-parse", "--verify", "HEAD");
+  const board = await committedBoard(repo.root, head);
+  const feature = board?.features.find(feature => feature.id === request.featureId);
+  const sample = feature?.samples.find(sample => sample.id === request.sampleId);
+  if (!board || !feature || !sample) throw new BoardError(404, "Sample not found in the committed Board");
+  if (!sample.test) throw new BoardError(400, "The sample has no bound test");
+  validateRelativeBoardPath(sample.test.file);
+  const check = boardCheck(board);
+  if (!check) throw new BoardError(400, "Board has no test command");
+  const baseSha = request.baseSha ?? await defaultVerifyBase(repo.root, head, feature);
+  if (request.baseSha && (
+    await gitLine(repo.root, "cat-file", "-t", baseSha).catch(() => undefined) !== "commit" ||
+    !(await git(repo.root, "merge-base", "--is-ancestor", baseSha, head).then(() => true, () => false))
+  )) {
+    throw new BoardError(400, "The base must be an ancestor of HEAD");
+  }
+  return { board, check, head, baseSha, statePath: await boardStatePath(repo) };
+}
+
 export function createBoardVerifier(store: Store, dataDir: string) {
   const active = new Map<string, { controller: AbortController; done: Promise<void> }>();
   let stopped = false;
   const date = () => new Date().toISOString();
+  function assertAcceptingRequests() {
+    if (stopped) throw new BoardError(503, "Board verification is shutting down");
+  }
 
   return {
-    async start(project: Project, repo: Repository, request: BoardVerifyRequest, publish: (rev: number) => void) {
-      assertBoardTestIdle(repo);
-      const head = await gitLine(repo.root, "rev-parse", "--verify", "HEAD");
-      const board = await committedBoard(repo.root, head);
-      const feature = board?.features.find(feature => feature.id === request.featureId);
-      const sample = feature?.samples.find(sample => sample.id === request.sampleId);
-      if (!board || !feature || !sample) throw new BoardError(404, "Sample not found in the committed Board");
-      if (!sample.test) throw new BoardError(400, "The sample has no bound test");
-      validateRelativeBoardPath(sample.test.file);
-      const check = boardCheck(board);
-      if (!check) throw new BoardError(400, "Board has no test command");
-      const baseSha = request.baseSha ?? await defaultVerifyBase(repo.root, head, feature);
-      if (request.baseSha && (
-        await gitLine(repo.root, "cat-file", "-t", baseSha).catch(() => undefined) !== "commit" ||
-        !(await git(repo.root, "merge-base", "--is-ancestor", baseSha, head).then(() => true, () => false))
-      )) {
-        throw new BoardError(400, "The base must be an ancestor of HEAD");
+    async availability(repo: Repository, request: BoardVerifyRequest) {
+      let disabledReason: string | null = null;
+      try {
+        await prepareBoardVerify(repo, request);
+        assertAcceptingRequests();
+        assertBoardTestIdle(repo);
+      } catch (error) {
+        disabledReason = error instanceof BoardError ? error.message : "Unable to process board";
       }
-      const statePath = await boardStatePath(repo);
-      if (stopped) throw new BoardError(503, "Board verification is shutting down");
+      return { disabledReason, runningVerify: getRunningBoardVerify(repo) };
+    },
+    async start(project: Project, repo: Repository, request: BoardVerifyRequest, publish: (rev: number) => void) {
+      const { board, check, head, baseSha, statePath } = await prepareBoardVerify(repo, request);
+      assertAcceptingRequests();
       const { featureId, sampleId } = request;
       const id = randomUUID();
       const startedAt = date();

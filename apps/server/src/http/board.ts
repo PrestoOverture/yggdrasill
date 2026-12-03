@@ -69,7 +69,9 @@ export async function handleBoard(
 
     if (action === "sampleScene") {
       if (!featureId || !sampleId) throw new ApiError(404, "Sample not found");
-      return Response.json(await createBoardSampleScene(repo, decodeURIComponent(featureId), decodeURIComponent(sampleId), verifications()));
+      return Response.json(await createBoardSampleScene(
+        repo, decodeURIComponent(featureId), decodeURIComponent(sampleId), verifications(), verifier,
+      ));
     }
 
     if (action === "verify") {

@@ -41,7 +41,7 @@ export function createRoutes(
     {
       method: "GET",
       pattern: new URLPattern({ pathname: "/api/projects/:id/board/scene/samples/:featureId/:sampleId" }),
-      handle: (request, { id, featureId, sampleId }) => handleBoard(request, store, id, "sampleScene", { featureId, sampleId }),
+      handle: (request, { id, featureId, sampleId }) => handleBoard(request, store, id, "sampleScene", { featureId, sampleId, verifier }),
     },
     {
       method: "POST",

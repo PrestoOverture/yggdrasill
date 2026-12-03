@@ -66,11 +66,15 @@ The board's header (counts, HEAD, last run, buttons) is described by `scene.hud`
 `hud.coverageGap`: number of tracked files not covered by any feature's paths (see 6.4).
 `hud.intents` contains `run_tests`, `mark_seen`, and `draft_board`, each with its availability.
 
+While Verify holds the repository lock, `hud.runningVerify` carries `{id, startedAt, featureId, sampleId, head, baseSha}`. `hud.running` is true and `run_tests` is disabled in the HUD and feature rail. Idle scenes omit `hud.runningVerify`.
+
 ### 4.2 Map nodes
 
 **Trunk** (`map.trunk` sentence above the map, `map.trunkNode {rect, status, salience, intents}`): the node shows the project name (from the renderer, not the scene) and offers `zoom_to_map`. Its status is the worst live feature status and its salience is the highest live feature salience. With no features, status is `untested` and salience is `normal`.
 
 **Branch node** (`map.branches[]`): `name` (≤ 8 CJK chars or ≤ 24 Latin chars; the compiler ellipsizes), `statusLine` (feature count plus the non-zero worst counts in failed > stale > untested order), `status`, `salience` (max of its features), `sampleCount`, intents `zoom_to_branch`.
+
+When any sample is verified, the branch status line appends its verified sample count and any passing, unfalsified sample count as separate entries.
 
 **Feature node** (`map.features[]`, formerly `leaves`), at most two lines: line 1 `name` (`shortName`, else `title`; ≤ 6 CJK or ≤ 20 Latin chars) + status token; line 2 `signal`, the single highest-priority dynamic signal or `null`: `failed_since_seen` > `active` > `changed_since_seen` (`+N commits`). Also `sampleCount`, `twigs`, and `samples`.
 
@@ -110,6 +114,8 @@ Sections appear in this order.
 ### 4.6 Rail at L2 — one sample (`/scene/samples/...`)
 
 Back link to the feature, sample text, input → output, layer token + who bound it, status token with **all** reasons in plain sentences, full failure message (if failed), **test source** (the `test(...)` block located by the same AST walk as `bodyHash`, with file, line range and the commit it was read at; "source not found" stated explicitly), **history** (last 5 runs that contain this test: commit, time, result, duration), and the `ask_agent` intent anchored on this sample.
+
+L2 carries `verifyIntent` with code `verify_sample`. It reports whether the server can start Verify with the default base for this selection. Its disabled reason comes from the server's preflight. L2 also carries optional `runningVerify` with the same shape as the HUD record. Use its feature and sample IDs to identify the running selection and its commits to display “Verifying @head against @base…”.
 
 ## 5. Semantic tokens
 
@@ -216,6 +222,7 @@ Renderers send intents; they never call REST directly from UI code. Each scene n
 | `set_view` | `tree` \| `graph` | none (renderer state) |
 | `rearrange_graph` | expectedRev | `POST …/board/graph/rearrange` `{expectedRev}` (human only, 11.2) |
 | `run_tests` | — | `POST …/board/test-run` |
+| `verify_sample` | featureId, sampleId | `POST …/board/verify` `{featureId, sampleId}` |
 | `mark_seen` | — | `POST …/board/seen` |
 | `draft_board` | profileId | `POST …/board/draft` |
 | `move_feature` | featureId, branchId, place, expectedRev | `POST …/features/:id/move` `{branchId, place, expectedRev}`; targets are occupied places or `map.freePlaces`. An occupied target swaps the two features. |
