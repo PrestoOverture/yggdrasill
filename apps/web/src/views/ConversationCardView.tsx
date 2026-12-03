@@ -4,6 +4,8 @@ import { STRINGS } from "../i18n/strings.js";
 import { formatBoardTimestamp, formatShortSha } from "../state/board.js";
 import {
   deriveCardActions,
+  formatConflictMarkersFailure,
+  isConflictMarkersCard,
   isLandRefusedCard,
   resolveReassignTargetId,
   type DeriveCardActionsOptions,
@@ -24,6 +26,7 @@ import {
 } from "../state/m8-checks.js";
 import {
   CheckStatusPill,
+  ConflictMarkersEvidence,
   DiffFlagChips,
   FailureKindPill,
   HostCheckConfirmationBox,
@@ -87,6 +90,7 @@ export function ConversationCardView({
   const liveWorkItem =
     "workItemId" in card && card.workItemId ? workItemsById.get(card.workItemId) : undefined;
   const landRefused = isLandRefusedCard(card);
+  const conflictMarkers = isConflictMarkersCard(card);
   const activeLandConfirm =
     card.kind === "task_ready" && !actions.isSettled
       ? resolveVisibleLandConfirmation(
@@ -106,7 +110,7 @@ export function ConversationCardView({
         )
       : null;
   const failedCheckInfo =
-    card.kind === "task_failed" && !landRefused && !actions.isSettled
+    card.kind === "task_failed" && !landRefused && !conflictMarkers && !actions.isSettled
       ? getFailedCheckInfo(workItemsById.get(card.workItemId)?.checks)
       : null;
   const effectiveReassignTargetId =
@@ -134,11 +138,11 @@ export function ConversationCardView({
       id={`m8-card-${entry.id}`}
       data-card-id={entry.id}
       data-card-kind={card.kind}
-      data-card-variant={landRefused ? "land_refused" : undefined}
+      data-card-variant={landRefused ? "land_refused" : conflictMarkers ? "conflict_markers" : undefined}
       data-settled={actions.isSettled ? "true" : "false"}
       className={`m8-card m8-card-${card.kind} ${landRefused ? "m8-card-land-refused" : ""} ${
-        actions.isSettled ? "is-settled" : ""
-      } ${highlighted ? "is-highlighted" : ""}`}
+        conflictMarkers ? "m8-card-conflict-markers" : ""
+      } ${actions.isSettled ? "is-settled" : ""} ${highlighted ? "is-highlighted" : ""}`}
     >
       <header className="m8-card-header">
         <div className="m8-card-title-row">
@@ -446,6 +450,32 @@ export function ConversationCardView({
                 >
                   {STRINGS.cards.openLandButton}
                 </button>
+              </div>
+            </>
+          ) : conflictMarkers ? (
+            <>
+              <ConflictMarkersEvidence
+                summary={formatConflictMarkersFailure(card.failure)}
+                detail={card.detail}
+              />
+              <div className="m8-card-actions">
+                <button
+                  type="button"
+                  className="btn btn-sm btn-subtle"
+                  onClick={() => callbacks.onOpenTask(card.workItemId, "thread")}
+                >
+                  {STRINGS.cards.inspectTask}
+                </button>
+                {actions.canDiscard && (
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-danger-subtle"
+                    disabled={busy}
+                    onClick={() => void runBusy(() => callbacks.onDiscardTask(card.workItemId))}
+                  >
+                    {STRINGS.cards.discardButton}
+                  </button>
+                )}
               </div>
             </>
           ) : (

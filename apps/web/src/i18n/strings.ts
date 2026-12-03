@@ -152,6 +152,12 @@ export const STRINGS = {
     landRefusedTitle: "Land refused",
     landRefusedCandidateLabel: "Candidate",
     openLandButton: "Open Land",
+    conflictMarkersBadge: "Conflict markers",
+    conflictMarkersTipLabel: "Worker tip",
+    conflictMarkersSummary: (count: number) =>
+      `Conflict markers were left in ${count} ${count === 1 ? "file" : "files"}`,
+    conflictMarkersOverflow: (count: number) =>
+      `+${count} more ${count === 1 ? "file" : "files"}`,
     stallReasons: {
       no_activity: "No worker activity for 3+ minutes",
       waiting_overdue: "Waiting state unanswered for 5+ minutes",
@@ -195,6 +201,19 @@ export const STRINGS = {
     dispatchBaseLabel: "Dispatch base",
     effectiveModeLabel: "Mode",
     waitHeading: "Waiting",
+    blockedStatusLabel: "Blocked",
+    blockedHeading: "Blocked",
+    blockedByPrerequisite: (
+      taskNumber: number,
+      state: "failed" | "cancelled" | "discarded",
+    ) => `Blocked by #${taskNumber} (${state})`,
+    blockedDetail: (
+      taskNumber: number,
+      state: "failed" | "cancelled" | "discarded",
+    ) =>
+      state === "failed"
+        ? `Prerequisite #${taskNumber} failed.`
+        : `Prerequisite #${taskNumber} was ${state}.`,
     threadEmpty: "No messages or worker events yet.",
     messageBoxPlaceholder: "Message this Task directly… (Enter to send, Shift+Enter for newline)",
     readyFollowupNote: "Sending a follow-up to a ready Task clears its current candidate and starts a new turn.",
@@ -258,6 +277,8 @@ export const STRINGS = {
     diffFlagsAriaLabel: "Candidate diff flags",
     diffFlags: {
       testsChanged: "Tests changed",
+      existingTestsModified: "Existing tests modified",
+      testsAdded: "Tests added",
       testEntryPointsChanged: "Test entry points changed",
       dependencyFilesChanged: "Dependency files changed",
     },

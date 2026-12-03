@@ -13,7 +13,6 @@ import {
 } from "react";
 import type {
   BoardIntent,
-  BoardSampleScene,
   BoardScene,
   Profile,
   Project,
@@ -60,6 +59,7 @@ import {
   type BoardIntentContext,
   type BoardLens,
   type BoardNavState,
+  type BoardSampleSceneWithFailureKind,
   type BoardSlot,
   type BoardViewportMeasurement,
   type BranchNodeViewModel,
@@ -120,7 +120,7 @@ type SampleLoadState =
   | { kind: "loading"; featureId: string; sampleId: string }
   | { kind: "not_found"; featureId: string; sampleId: string; message: string }
   | { kind: "error"; featureId: string; sampleId: string; message: string }
-  | { kind: "ready"; sample: BoardSampleScene };
+  | { kind: "ready"; sample: BoardSampleSceneWithFailureKind };
 
 function getLatestDraftActivity(session: SessionViewModel | null): string {
   if (!session) return "Starting board draft session…";
@@ -990,7 +990,7 @@ function L1FeatureRail({
   );
 }
 
-function L2SampleRail({
+export function L2SampleRail({
   rail,
   onDispatchIntent,
 }: {
@@ -1090,10 +1090,25 @@ function L2SampleRail({
           </section>
         )}
 
-        {rail.failureMessage !== null && (
-          <section className="board-section" aria-label="Failure message">
-            <h3 className="board-section-title">Failure message</h3>
-            <pre className="board-failure-box">{rail.failureMessage}</pre>
+        {(rail.failureKind !== null || rail.failureMessage !== null) && (
+          <section
+            className="board-section"
+            aria-label={rail.failureKind ? rail.failureKind.label : "Failure message"}
+          >
+            <h3 className="board-section-title">
+              {rail.failureKind ? rail.failureKind.label : "Failure message"}
+            </h3>
+            {rail.failureKind && (
+              <p
+                className="board-failure-kind-note"
+                data-failure-kind={rail.failureKind.kind}
+              >
+                {rail.failureKind.description}
+              </p>
+            )}
+            {rail.failureMessage !== null && (
+              <pre className="board-failure-box">{rail.failureMessage}</pre>
+            )}
           </section>
         )}
 
@@ -1137,7 +1152,11 @@ function L2SampleRail({
             <ul className="board-history-list">
               {rail.history.map((entry, idx) => (
                 <li key={`${entry.commit}-${entry.startedAt}-${idx}`} className="board-history-item">
-                  <span className="board-history-result" data-result-code={entry.result.code}>
+                  <span
+                    className="board-history-result"
+                    data-result-code={entry.result.code}
+                    data-failure-kind={entry.result.failureKind}
+                  >
                     {entry.result.text}
                   </span>
                   <code className="board-sha" title={entry.commit}>

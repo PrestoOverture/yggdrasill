@@ -10,6 +10,7 @@ import { formatShortSha } from "../state/board.js";
 import {
   deriveCardSupersedingMaps,
   evaluateComposerSubmission,
+  getActiveConflictMarkersFailure,
 } from "../state/m8-cards.js";
 import {
   createHostCheckConfirmation,
@@ -28,7 +29,9 @@ import {
 } from "../state/m8-checks.js";
 import {
   filterWorkerSessionEventsForTaskThread,
+  formatBlockedDependencyDetail,
   getWorkItemActions,
+  getWorkItemDependencyBlocker,
   getWorkItemEffectiveMode,
   getWorkItemHeaderBase,
   getWorkItemStatusMeta,
@@ -41,6 +44,7 @@ import {
 import {
   CheckDetailsCard,
   CheckStatusPill,
+  ConflictMarkersEvidence,
   DiffFlagChips,
   HostCheckConfirmationBox,
   HostCheckRunningPill,
@@ -281,6 +285,11 @@ export function TaskPanel({
   const taskCards = detail?.cards ?? [];
   const taskMessages = detail?.messages ?? [];
   const cardSuperseding = useMemo(() => deriveCardSupersedingMaps(taskCards), [taskCards]);
+  const activeConflictMarkers = useMemo(
+    () => getActiveConflictMarkersFailure(workItem, taskCards),
+    [workItem, taskCards],
+  );
+  const dependencyBlocker = useMemo(() => getWorkItemDependencyBlocker(workItem), [workItem]);
 
   const workerVm = useMemo(() => {
     const filteredEvents = filterWorkerSessionEventsForTaskThread(workerEvents, taskCards);
@@ -471,11 +480,34 @@ export function TaskPanel({
               <div className="m8-section-mini-label">{STRINGS.task.briefHeading}</div>
               <div className="m8-task-brief-text">{workItem.brief}</div>
               {workItem.state === "waiting" && (
-                <div className="m8-task-wait-box">
-                  <strong>{STRINGS.task.waitHeading}:</strong> {workItem.wait.detail}
+                <div
+                  className="m8-task-wait-box"
+                  data-wait-reason={workItem.wait.reason}
+                  data-blocked={dependencyBlocker ? "true" : undefined}
+                >
+                  {dependencyBlocker ? (
+                    <>
+                      <strong>{STRINGS.task.blockedHeading}:</strong>{" "}
+                      {formatBlockedDependencyDetail(dependencyBlocker)}
+                    </>
+                  ) : (
+                    <>
+                      <strong>{STRINGS.task.waitHeading}:</strong> {workItem.wait.detail}
+                    </>
+                  )}
                 </div>
               )}
-              {workItem.detail && <div className="muted-note">{workItem.detail}</div>}
+              {activeConflictMarkers && (
+                <div className="m8-task-conflict-box" data-task-conflict-markers="true">
+                  <ConflictMarkersEvidence
+                    summary={activeConflictMarkers.summary}
+                    detail={activeConflictMarkers.detail}
+                  />
+                </div>
+              )}
+              {workItem.detail && !activeConflictMarkers && (
+                <div className="muted-note">{workItem.detail}</div>
+              )}
             </div>
 
             {detailLoading && !detail && <p className="muted-note">Loading task thread…</p>}
@@ -549,8 +581,16 @@ export function TaskPanel({
 
         {activeTab === "checks" && (
           <div className="m8-task-checks">
+            {activeConflictMarkers && (
+              <div className="m8-checks-card m8-task-conflict-card" data-outcome="failed">
+                <ConflictMarkersEvidence
+                  summary={activeConflictMarkers.summary}
+                  detail={activeConflictMarkers.detail}
+                />
+              </div>
+            )}
             {!workItem.checks ? (
-              <p className="muted-note">{STRINGS.task.checksEmpty}</p>
+              !activeConflictMarkers && <p className="muted-note">{STRINGS.task.checksEmpty}</p>
             ) : (
               <>
                 <CheckDetailsCard

@@ -1,6 +1,5 @@
 import {
   apiErrorSchema,
-  boardSampleSceneSchema,
   boardSceneSchema,
   boardViewSchema,
   eventEnvelopeSchema,
@@ -10,7 +9,6 @@ import {
   publicProfileSchema,
   runSchema,
   sessionInfoSchema,
-  type BoardSampleScene,
   type BoardScene,
   type BoardView,
   type CreatePresetRequest,
@@ -28,8 +26,10 @@ import {
 } from "@ygg/protocol";
 import {
   BOARD_CONFLICT_NOTICE,
+  parseBoardSampleScenePayload,
   parseBoardTestRunResponse,
   parseDraftBoardResponse,
+  type BoardSampleSceneWithFailureKind,
   type BoardSlot,
 } from "../state/board.js";
 import {
@@ -69,7 +69,7 @@ export type BoardSceneFetchResult =
   | { status: "error"; message: string };
 
 export type BoardSampleSceneFetchResult =
-  | { status: "ok"; sample: BoardSampleScene }
+  | { status: "ok"; sample: BoardSampleSceneWithFailureKind }
   | { status: "not_found"; message: string }
   | { status: "error"; message: string };
 
@@ -479,11 +479,11 @@ export function createApiClient(token: string) {
           return { status: "error", message: await readErrorMessage(response) };
         }
         const raw: unknown = await response.json();
-        const parsed = boardSampleSceneSchema.safeParse(raw);
-        if (!parsed.success) {
+        const parsed = parseBoardSampleScenePayload(raw);
+        if (!parsed) {
           return { status: "error", message: "Invalid sample scene payload returned by server" };
         }
-        return { status: "ok", sample: parsed.data };
+        return { status: "ok", sample: parsed };
       } catch (error) {
         return {
           status: "error",

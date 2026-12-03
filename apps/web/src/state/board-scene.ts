@@ -1,5 +1,7 @@
 import {
+  boardSampleSceneSchema,
   compileBoardScene,
+  testResultFailureKindSchema,
   type BoardIntent,
   type BoardPosition,
   type BoardSampleScene,
@@ -8,6 +10,7 @@ import {
   type Layer,
   type MarkBoardSeenRequest,
   type SampleStatus,
+  type TestResultFailureKind,
 } from "@ygg/protocol";
 import {
   BOARD_MAX_PX_PER_GU,
@@ -475,11 +478,32 @@ export type L2SourceViewModel =
       text: string;
     };
 
+export type BoardSampleSceneHistoryResult = BoardSampleScene["history"][number]["result"] & {
+  failureKind?: TestResultFailureKind;
+};
+
+export type BoardSampleSceneWithFailureKind = Omit<BoardSampleScene, "history"> & {
+  failureKind?: TestResultFailureKind | null;
+  history: (Omit<BoardSampleScene["history"][number], "result"> & {
+    result: BoardSampleSceneHistoryResult;
+  })[];
+};
+
+export type L2FailureKindMeta = {
+  kind: TestResultFailureKind;
+  label: string;
+  description: string;
+};
+
 export type L2HistoryEntryViewModel = {
   commit: string;
   startedAt: string;
   startedAtLabel: string;
-  result: { code: "passed" | "failed" | "skipped"; text: string };
+  result: {
+    code: "passed" | "failed" | "skipped";
+    text: string;
+    failureKind?: TestResultFailureKind;
+  };
   durationLabel: string;
 };
 
@@ -495,6 +519,7 @@ export type L2RailViewModel = {
   boundBy: string | null;
   status: { token: { code: SceneStatusCode; text: string }; visual: StatusVisual };
   reasons: readonly { code: string; text: string }[];
+  failureKind: L2FailureKindMeta | null;
   failureMessage: string | null;
   source: L2SourceViewModel;
   history: readonly L2HistoryEntryViewModel[];
@@ -1466,8 +1491,89 @@ export function buildL1RailViewModel(
   };
 }
 
+export function describeL2FailureKind(
+  failureKind: TestResultFailureKind | null | undefined,
+): L2FailureKindMeta | null {
+  if (failureKind === "error") {
+    return {
+      kind: "error",
+      label: "Error (did not reach assertion)",
+      description: "Error — the test threw an error and did not reach its assertion.",
+    };
+  }
+  if (failureKind === "assertion") {
+    return {
+      kind: "assertion",
+      label: "Assertion failure",
+      description: "Assertion failure — the test reached its assertion and failed.",
+    };
+  }
+  return null;
+}
+
+export function formatL2HistoryResultText(result: BoardSampleSceneHistoryResult): string {
+  if (result.code !== "failed") return result.text;
+  if (result.failureKind === "error") {
+    return "error (did not reach assertion)";
+  }
+  if (result.failureKind === "assertion") {
+    return "assertion failure";
+  }
+  return result.text;
+}
+
+/**
+ * Parses a BoardSampleScene payload via the protocol schema and preserves optional M9.1
+ * `failureKind` fields on failed samples and failed history entries (until `boardSampleSceneSchema`
+ * carries them directly in `@ygg/protocol`).
+ */
+export function parseBoardSampleScenePayload(
+  raw: unknown,
+): BoardSampleSceneWithFailureKind | null {
+  const parsed = boardSampleSceneSchema.safeParse(raw);
+  if (!parsed.success) return null;
+
+  const sample = parsed.data;
+  const rawObj = typeof raw === "object" && raw !== null ? (raw as Record<string, unknown>) : null;
+  const parsedTopFailureKind =
+    sample.status.code === "failed" && rawObj && "failureKind" in rawObj
+      ? testResultFailureKindSchema.safeParse(rawObj.failureKind)
+      : null;
+  const topFailureKind = parsedTopFailureKind?.success ? parsedTopFailureKind.data : undefined;
+
+  const rawHistory = rawObj && Array.isArray(rawObj.history) ? rawObj.history : [];
+  const history = sample.history.map((entry, idx) => {
+    const rawEntry = rawHistory[idx];
+    const rawResult =
+      typeof rawEntry === "object" && rawEntry !== null && "result" in rawEntry
+        ? (rawEntry as { result?: unknown }).result
+        : null;
+    const parsedEntryKind =
+      entry.result.code === "failed" &&
+      typeof rawResult === "object" &&
+      rawResult !== null &&
+      "failureKind" in rawResult
+        ? testResultFailureKindSchema.safeParse((rawResult as { failureKind?: unknown }).failureKind)
+        : null;
+    const failureKind = parsedEntryKind?.success ? parsedEntryKind.data : undefined;
+    return {
+      ...entry,
+      result: {
+        ...entry.result,
+        ...(failureKind !== undefined ? { failureKind } : {}),
+      },
+    };
+  });
+
+  return {
+    ...sample,
+    ...(topFailureKind !== undefined ? { failureKind: topFailureKind } : {}),
+    history,
+  };
+}
+
 export function buildL2RailViewModel(
-  sample: BoardSampleScene,
+  sample: BoardSampleSceneWithFailureKind,
   scene: BoardScene | null = null,
   timestampOptions?: FormatBoardTimestampOptions,
 ): L2RailViewModel {
@@ -1497,6 +1603,9 @@ export function buildL2RailViewModel(
           text: rawSource.text,
         };
 
+  const failureKind =
+    sample.status.code === "failed" ? describeL2FailureKind(sample.failureKind) : null;
+
   return {
     level: "L2",
     featureId: sample.featureId,
@@ -1509,15 +1618,24 @@ export function buildL2RailViewModel(
     boundBy: sample.boundBy,
     status: { token: sample.status, visual: getStatusVisual(sample.status.code) },
     reasons: sample.reasons,
+    failureKind,
     failureMessage: sample.failureMessage,
     source,
-    history: sample.history.map(entry => ({
-      commit: entry.commit,
-      startedAt: entry.startedAt,
-      startedAtLabel: formatBoardTimestamp(entry.startedAt, timestampOptions),
-      result: entry.result,
-      durationLabel: entry.durationMs === null ? "—" : formatDuration(entry.durationMs),
-    })),
+    history: sample.history.map(entry => {
+      const entryFailureKind =
+        entry.result.code === "failed" ? entry.result.failureKind : undefined;
+      return {
+        commit: entry.commit,
+        startedAt: entry.startedAt,
+        startedAtLabel: formatBoardTimestamp(entry.startedAt, timestampOptions),
+        result: {
+          code: entry.result.code,
+          text: formatL2HistoryResultText(entry.result),
+          ...(entryFailureKind !== undefined ? { failureKind: entryFailureKind } : {}),
+        },
+        durationLabel: entry.durationMs === null ? "—" : formatDuration(entry.durationMs),
+      };
+    }),
     backIntent,
     zoomOutIntent,
     askAgentIntent,
@@ -1527,7 +1645,7 @@ export function buildL2RailViewModel(
 export function buildRailViewModel(
   scene: BoardScene,
   nav: BoardSceneNavState,
-  sampleScene: BoardSampleScene | null = null,
+  sampleScene: BoardSampleSceneWithFailureKind | null = null,
   timestampOptions?: FormatBoardTimestampOptions,
 ): RailViewModel | null {
   if (nav.level === "L0") {
