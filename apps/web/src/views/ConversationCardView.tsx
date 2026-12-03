@@ -152,9 +152,11 @@ export function ConversationCardView({
     >
       <header className="m8-card-header">
         <div className="m8-card-title-row">
-          <span className="m8-card-kind-label">
-            {landRefused ? STRINGS.cards.landRefusedTitle : STRINGS.cards.kinds[card.kind]}
-          </span>
+          {card.kind !== "task_rebuilding" && (
+            <span className="m8-card-kind-label">
+              {landRefused ? STRINGS.cards.landRefusedTitle : STRINGS.cards.kinds[card.kind]}
+            </span>
+          )}
           {"taskNumber" in card && (
             <button
               type="button"
@@ -173,6 +175,7 @@ export function ConversationCardView({
               #{taskNumberById(card.workItemId)}
             </button>
           )}
+          {card.kind === "task_rebuilding" && <span className="muted-note">{card.detail}</span>}
         </div>
         <span className="m8-card-time" title={entry.createdAt}>
           {formatBoardTimestamp(entry.createdAt)}

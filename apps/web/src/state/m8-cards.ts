@@ -23,6 +23,10 @@ export type CardActionState =
       reassignTargets: readonly WorkItem[];
     }
   | {
+      kind: "task_rebuilding";
+      isSettled: true;
+    }
+  | {
       kind: "task_ready";
       isSettled: boolean;
       canLand: boolean;
@@ -528,6 +532,9 @@ export function deriveCardActions(
         canAnswer: !isSettled,
       };
     }
+
+    case "task_rebuilding":
+      return { kind: "task_rebuilding", isSettled: true };
 
     case "task_worker_finished":
       return {

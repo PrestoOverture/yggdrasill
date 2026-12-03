@@ -433,6 +433,7 @@ The server obtains the project key by resolving `git rev-parse --path-format=abs
 | `task_created` | `title, overlappingWorkItemIds` |
 | `task_routed` | `messageId, workItemMessageId, delivery, previousWorkItemId?`. The current `workItemId` can be reassigned while delivery is queued. |
 | `task_worker_finished` | `baseSha, tipSha, diffStat` for the committed worker branch before integration |
+| `task_rebuilding` | `detail, refusedCandidateSha, newTargetSha` for a rebuild triggered by Land on a moved target |
 | `task_ready` | `candidate: WorkItemCandidate` |
 | `task_failed` | `detail` |
 | `task_stalled` | `reason: "no_activity" \| "waiting_overdue" \| "ready_overdue", since, clearedAt?` |
@@ -486,7 +487,9 @@ Land and Rebase & retest apply to ready Tasks and require the SHA shown by the s
 Land with `partial` checks requires `confirmPartialChecks: true` for the selected SHA. A request without that confirmation returns 409 `PartialChecksConfirmationRequired {error, code:"partial_checks_confirmation_required", candidateSha, skippedCount}`, where `skippedCount` is a positive integer. Show the skipped count and the candidate's diff flags when asking the person to confirm. After consent, repeat with `confirmPartialChecks: true` and the same SHA. If the target moves, rebuild and retest, then obtain fresh confirmation for the new candidate if its checks are partial.
 
 A completed host check with outcome `passed` for the selected SHA waives the partial-check confirmation. Rebase & retest and a rebuild on a moved target clear current host evidence. Earlier host evidence remains in the conversation cards for its original SHA. Land still requires explicit confirmation for unavailable confined checks.
-The server posts a Land refusal to the conversation and Task thread when the selected candidate is stale, the target moves and triggers a rebuild, or Git refuses the checkout advance. Requests for check confirmation use the normal confirmation responses.
+The server posts a Land refusal to the conversation and Task thread when the selected candidate is stale or Git refuses the checkout advance. Requests for check confirmation use the normal confirmation responses.
+
+Land on a moved target posts a `task_rebuilding` notice in the conversation and Task thread. [Land rebuild notices and line reads](#m10-land-rebuild-notices-and-line-reads-168)
 
 ### M8 WebSocket
 
@@ -589,6 +592,11 @@ The current review eligibility and quiet-read rules are specified in [16.7](#m10
 - Passed, partial, and unavailable confined checks all enter the same coordinator review flow. The review wake includes the check outcome, and the existing verdict, progress, and liveness rules apply. Failed checks follow the integration failure path. Land still requires its existing partial or unavailable confirmation even after coordinator approval.
 - Quiet reads validate the argument vector of a single command. Single-quoted segments are literal, and adjacent segments form one word. Inside double quotes, a doubled backslash yields one literal backslash. Dollar signs, backticks, and other backslash sequences inside double quotes require approval. Assignments and unquoted shell syntax, including operators, globbing, substitutions, redirects, and newlines, require approval. The command, flags, project-local operands, and Git configuration still go through the allowlist.
 - Ripgrep supports word and smart-case matching, context counts, file types, match counts, and quoted globs with `--glob` or `-g`. Globs filter the project-local search and must be relative with no parent traversal or glob escapes.
+
+### M10 Land rebuild notices and line reads (16.8)
+
+- When Land detects a moved target, the server posts a `task_rebuilding` card with the candidate SHA the person tried to land and the target SHA observed at detection. The shell displays its detail as a neutral line in the conversation and Task thread. The notice has no coordinator wake. The existing review and Ready wake rules apply to the fresh candidate, and `task_ready` names that candidate for fresh Land approval. Stale candidate requests and Git refusals still post `task_failed` with `failure.kind: "land_refused"`. Build and check failures use the ordinary integration failure path.
+- Quiet reads additionally accept `sed -n 'Ap' FILE…`, `sed -n 'A,Bp' FILE…`, `head -n N FILE…`, `head -N FILE…`, and `tail -n N FILE…`. The shell-words parser handles quoting. Line addresses and counts use decimal digits. Each form requires at least one regular project-local file and uses the same symlink and hard-link restrictions as `cat`. Both the executable selected through `PATH` and its resolved path must be the named binary in `/usr/bin` or `/bin`. Other scripts, flags, and operand forms require approval.
 
 ## Board upkeep (M3)
 
