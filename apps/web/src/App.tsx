@@ -655,6 +655,7 @@ export function App({
         candidateSha,
         ...(confirm?.confirmChecksUnavailable ? { confirmChecksUnavailable: true } : {}),
         ...(confirm?.confirmPartialChecks ? { confirmPartialChecks: true } : {}),
+        ...(confirm?.confirmUnreviewed ? { confirmUnreviewed: true } : {}),
       });
       if (res.status === "confirmation_required") {
         if (res.confirmation.candidateSha !== candidateSha) {

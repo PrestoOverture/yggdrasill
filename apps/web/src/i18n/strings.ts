@@ -217,6 +217,8 @@ export const STRINGS = {
     threadEmpty: "No messages or worker events yet.",
     messageBoxPlaceholder: "Message this Task directly… (Enter to send, Shift+Enter for newline)",
     readyFollowupNote: "Sending a follow-up to a ready Task clears its current candidate and starts a new turn.",
+    reviewingFollowupNote:
+      "Sending a follow-up to a Task under review supersedes the review and starts a new turn.",
     diffEmpty: "No diff patch available yet.",
     diffStatHeading: "Diff stat",
     diffPatchHeading: "Unified diff",
@@ -248,6 +250,12 @@ export const STRINGS = {
       `Target branch is ahead by ${count} commit${count === 1 ? "" : "s"}. Rebase & retest is recommended before landing.`,
     landNotReadyNote: (state: string) =>
       `Landing is available when the Task is ready (currently ${state}).`,
+    landReviewingNote:
+      "Coordinator review is still in progress. You can still land this candidate after confirming.",
+    landUnreviewedConfirmTitle: "Not reviewed yet — Land anyway?",
+    landUnreviewedConfirmBody: (shortSha: string) =>
+      `Coordinator review is still in progress for candidate ${shortSha}. Confirm landing without waiting for a review verdict.`,
+    landUnreviewedConfirmProceed: "Land anyway",
     landChecksUnavailableConfirmTitle: "Confirm Land without checks",
     landChecksUnavailableConfirmBody:
       "Checks were not run for this candidate. Confirm landing without automated checks.",
@@ -342,6 +350,14 @@ export const STRINGS = {
       }) =>
         `${counts.falsified} falsified · ${counts.unfalsified} still passing · ${counts.error} errored · ${counts.missing} missing`,
       casesSummary: (count: number) => `${count} ${count === 1 ? "case" : "cases"}`,
+    },
+    review: {
+      outcomes: {
+        approved: "Approved",
+        concern: "Concern",
+        not_reviewed: "Not reviewed",
+      },
+      reworkRounds: (count: number) => `${count} review ${count === 1 ? "round" : "rounds"}`,
     },
   },
   settings: {
