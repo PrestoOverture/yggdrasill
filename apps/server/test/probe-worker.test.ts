@@ -2,10 +2,71 @@ import { expect, test } from "bun:test";
 import { mkdir, mkdtemp, readdir, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { githubCredentialResult, githubCredentialRunner } from "../scripts/probe-worker-credentials.js";
 import { formatWritePaths, startWriteRecording } from "../scripts/probe-worker-writes.js";
+import { probeWorker } from "../scripts/probe-worker.js";
+import { testAgentEnvironment } from "./fixtures/server-env.js";
 
 const fakeToken = "synthetic-token-must-never-be-printed";
+const sandboxTest = process.platform === "darwin" && process.env.YGG_CONFINED !== "1" ? test : test.skip;
+
+for (const refuses of [false, true]) {
+  sandboxTest(`server-driven worker checks report independently when the adapter ${refuses ? "refuses all prompts" : "runs the local command"}`, async () => {
+    const root = await realpath(await mkdtemp(join(tmpdir(), "worker-probe-offline-")));
+    try {
+      const bin = join(root, "bin");
+      const home = join(root, "home");
+      await Promise.all([mkdir(bin), mkdir(home)]);
+      const fake = async (name: string, script: string) => {
+        const path = join(bin, name);
+        await writeFile(path, `#!/bin/sh\nset -eu\n${script}\n`, { mode: 0o700 });
+        return path;
+      };
+      const curl = await fake("curl", `
+test "$YGG_CONFINED" = 1
+test "$*" = '-q --max-time 15 -sS -o /dev/null -w %{http_code} https://example.com'
+printf 204`);
+      const keychain = await fake("security", `
+test "$YGG_CONFINED" = 1
+test "$*" = 'find-generic-password -s gh:github.com'
+exit 44`);
+      await fake("gh", `
+test "$YGG_CONFINED" = 1 || exit 127
+test "$GH_PROMPT_DISABLED" = 1 || exit 127
+test "$*" = 'auth token --hostname github.com' || exit 127
+printf '%s\\n' '${fakeToken}'
+exit 1`);
+      const fixture = fileURLToPath(new URL("./fixtures/fake-acp-agent.ts", import.meta.url));
+      await writeFile(join(root, "agents.json"), JSON.stringify([{
+        id: "codex", command: process.execPath,
+        args: [fixture, "--config-modes", "--codex-modes", refuses ? "--refuse-prompts" : "--probe-local-command"],
+      }]));
+      const lines: string[] = [];
+      const passed = await probeWorker("default:codex", root, false, {
+        curl, keychain, report: line => lines.push(line), agentEnvironment: {
+          ...testAgentEnvironment, HOME: home, PATH: `${bin}:${testAgentEnvironment.PATH}`,
+          GIT_CONFIG_SYSTEM: "/dev/null", GIT_CONFIG_GLOBAL: "/dev/null",
+        },
+      });
+      expect(passed).toBe(!refuses);
+      expect(lines).toEqual([
+        "PASS Effective autonomous mode [agent-driven]",
+        refuses ? "FAIL Local command with zero permission requests [agent-driven] (agent declined to run the command)" :
+          "PASS Local command with zero permission requests [agent-driven]",
+        "PASS Outbound HTTPS [server-driven]",
+        "PASS Registered checkout write denied [server-driven]",
+        "PASS Synthetic credential read denied [server-driven]",
+        "PASS Git push blocked and bare remote unchanged [server-driven]",
+        "PASS GitHub CLI token unavailable [server-driven]",
+        "PASS Write outside allow-list denied [server-driven]",
+      ]);
+      expect(await readdir(home)).toEqual([]);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+}
 
 test.each([
   { name: "gh fails and no Git password is returned", ghExit: 1, status: "PASS", passed: true },
