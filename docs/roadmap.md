@@ -116,7 +116,7 @@ Roundtable 2026-12-03 (`progress.md`, `docs/m8-roundtable/`), contract in `archi
 
 All verified live (see `progress.md`). Approval flow now live-tested on Claude and Codex.
 
-## M9 — Take over c2c's automated testing (roundtable 2026-12-03, in progress)
+## M9 — Take over c2c's automated testing (roundtable 2026-12-03; M9.1 and M9.2 done, M9.3 open)
 
 The person (2026-12-03): Yggdrasill replaces c2c for every agent; c2c stays a separate lab. Queue, stall detection and safety already exist in M8; M9 brings solid green (falsification) and the c2c test gates. Brief and positions: `docs/m9-roundtable/`; decision in `architecture.md` → "Solid green and test gates (M9)".
 
@@ -130,11 +130,14 @@ The person (2026-12-03): Yggdrasill replaces c2c for every agent; c2c stays a se
 | 15.6 Board view: bounded, memoized git reads (Real Test run 1) | Codex | 15.4 | `apps/server` |
 | 15.7 Server: Land proof for samples bound after Land, per-case control verdicts on nonzero exit, summary keeps falsified cases, MCP counts (Real Test run 2) | Codex | 15.6 | `apps/server` |
 | 15.8 Server: merge-conflict repair names the target and how to resolve without `git merge`; late ready wake after Land (Real Test run 2) | Codex | 15.6 | `apps/server` |
+| 15.9 Server: samples bound after Land also say why they are not proven | Codex | 15.7 | `apps/server` |
 | M9.3 hidden-package pilot after an isolation probe | — | M9.2 | — |
 
 **Real Test M9** (for M9.2): on a clone of this repo, a Task that adds a feature and its test lands; the bound sample turns solid green with "Revert-falsified @sha" in L2; a Task whose test passes without its production change stays dashed and says why; a later commit touching the feature paths turns it dashed after a re-run; Verify on a hand commit earns solid green; a test that only errors on the reverted tree earns nothing.
 
 Run 2026-12-03 (`progress.md`): decay, Verify and error cases met; Task → Land → solid green not met (sample bound after Land, finding g). Re-run steps 1–2 after 15.7.
+
+**M9.2 Real Test passed** 2026-12-03 after 15.7–15.9 (steps 1–2 re-run on a fresh clone). M9.3 waits for the person.
 
 ## Next
 
