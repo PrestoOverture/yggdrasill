@@ -203,6 +203,22 @@ printf '%s\n' "$?" "$@" >> "$FAKE_CODEX_LAUNCH_TRACE"
       entry.message.status === "complete" && entry.message.text.includes(contains)));
   }
 
+  function workerMessages(sessionId: string) {
+    const pending = new Map<string, string>();
+    const completed: string[] = [];
+    for (const { event } of store.replayEvents(0, sessionId)) {
+      if (event.kind !== "agent_message") continue;
+      const text = (pending.get(event.messageId) ?? "") + event.text;
+      if (event.final) {
+        completed.push(text);
+        pending.delete(event.messageId);
+      } else {
+        pending.set(event.messageId, text);
+      }
+    }
+    return completed;
+  }
+
   async function select(profileId = coordinatorProfileId, token?: string) {
     const result = selectCoordinatorResponseSchema.parse(await api("PUT", `${conversation}/coordinator`, 200, { profileId, providerChangeConfirmation: token }));
     await until("coordinator briefing", async () => {
@@ -249,7 +265,7 @@ printf '%s\n' "$?" "$@" >> "$FAKE_CODEX_LAUNCH_TRACE"
   return {
     dir, root, dataDir, head, project, base, conversation, taskPath, api, history, list, detail, send, outcomes,
     codexHome, codexLaunchTrace,
-    select, call, create, item, ready, land, configureChecks, card, reply, connect,
+    select, call, create, item, ready, land, configureChecks, card, reply, workerMessages, connect,
     coordinatorProfileId, workerProfileId,
     async scriptReview(item: WorkItem, ...calls: { name: string; args?: Record<string, unknown> }[]) {
       const attempt = store.m8.turns.list(project.id).find(turn => turn.review?.candidateSha === item.candidateSha)!.review!.attempt;
@@ -351,7 +367,7 @@ sandboxTest("selects an MCP coordinator, binds provider confirmation and briefs 
 sandboxTest("get_task_diff returns exact candidate evidence to the project's coordinator only", async () => {
   const h = await harness();
   try {
-    const secret = "fixture-secret-for-review";
+    const secret = "evidence-secret-for-review";
     const worker = await h.api("POST", "/profiles", 201, {
       agentId: h.workerProfileId.slice("default:".length), name: "Task review fixture",
       env: [{ key: "FAKE_REVIEW_SECRET", value: secret, secret: true }],
@@ -394,10 +410,13 @@ sandboxTest("get_task_diff returns exact candidate evidence to the project's coo
     expect(JSON.stringify(own)).not.toContain(secret);
     expect(foreign).toMatchObject({ isError: true, content: [{ text: "Task not found" }] });
 
-    await h.create({ title: "Check worker scope", brief: `inspect diff ${ready.id}` });
+    // The final 'e' in the worker's reply is also a prefix of the profile secret.
+    await h.call({ name: "create_task", args: {
+      title: "Check worker scope", brief: `inspect diff ${ready.id}`, profileId: worker.id,
+    } });
     const probing = await h.item(2, item => Boolean(item.sessionId));
-    await until("worker's refused MCP call", () => h.store.replayEvents(0, probing.sessionId!).find(({ event }) =>
-      event.kind === "agent_message" && event.text.includes("Worker diff denied: true")));
+    const refusal = await until("worker's MCP result", () => h.workerMessages(probing.sessionId!)[0]);
+    expect(refusal).toBe("Worker diff denied: true");
   } finally { await h.close(); }
 }, testTimeout);
 
@@ -2243,17 +2262,8 @@ sandboxTest("auto-allows confined edits, shares click approvals and typed worker
     expect((await h.detail(answered)).diff).toContain("+worker: blue");
     expect((await h.detail(changed)).diff).toContain("+worker edit");
     expect(await readFile(join(h.root, "tracked.txt"), "utf8")).toBe("main checkout\n");
-    function workerMessages(sessionId: string) {
-      const messages = new Map<string, string>();
-      for (const { event } of h.store.replayEvents(0, sessionId)) {
-        if (event.kind === "agent_message") {
-          messages.set(event.messageId, (messages.get(event.messageId) ?? "") + event.text);
-        }
-      }
-      return [...messages.values()];
-    }
-    expect(workerMessages(edit.sessionId!)).toContain("Outside option allow-current; outside write denied; Board write denied");
-    expect(workerMessages(ask.sessionId!)).toContain("Worker tools: ask_question, get_board");
+    expect(h.workerMessages(edit.sessionId!)).toContain("Outside option allow-current; outside write denied; Board write denied");
+    expect(h.workerMessages(ask.sessionId!)).toContain("Worker tools: ask_question, get_board");
     h.advance(2100);
     expect((await h.history()).entries.some(entry => entry.kind === "message" && entry.message.text.startsWith("WAKE"))).toBeFalse();
     await h.api("POST", `/sessions/${coordinatorApproval.card.sessionId}/approval`, 204, {
