@@ -67,17 +67,3 @@ Built-in ACP agents: Claude Code, Codex, Antigravity (Gemini), Gemini CLI, Qwen 
 Profiles combine any agent, endpoint, and model (e.g. Claude Code on DeepSeek, Kimi, GLM, MiniMax, or Qwen Anthropic-compatible endpoints). Secrets stay in `<dataDir>/secrets.json` (`0600`), never sent to the browser; custom agents go in `<dataDir>/agents.json`.
 
 Autonomous workers must pass `bun run probe:worker -- --profile <id>` (Claude Code and Codex pass today).
-
-## Security model
-
-- Local only: binds to `127.0.0.1` with a per-launch token and Origin checks on every request.
-- Sandboxed workers: coordinator is read-only; macOS Seatbelt limits worker writes to its worktree, temp folder, and agent state, blocks `~/.ssh`, `~/.aws`, `~/.npmrc`, and GitHub CLI credentials, and disables `git push`.
-- Offline checks and manual Land: candidate tests run sandboxed without network (host checks need an explicit click after diff review); Land moves `main` to the exact candidate SHA on the card, or refuses.
-- Known residuals: CLI Keychain items stay readable for adapter logins; Autonomous mode can read files outside the deny list.
-
-## Learn more
-
-- [`docs/prd.md`](docs/prd.md): problem and principles.
-- [`docs/board-vision.md`](docs/board-vision.md): Board design and evaluation.
-- [`docs/architecture.md`](docs/architecture.md): contracts, sandbox, and decisions.
-- [`docs/roadmap.md`](docs/roadmap.md) and [`docs/progress.md`](docs/progress.md): current status.

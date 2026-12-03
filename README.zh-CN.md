@@ -67,17 +67,3 @@ bun run start
 在 Profiles 里可以把任意 agent、接口地址和模型组合（如 Claude Code 接入 DeepSeek、Kimi、GLM、MiniMax 或 Qwen 的 Anthropic 兼容接口）。Secret 字段存在 `<dataDir>/secrets.json`（`0600`），不会发给浏览器；自定义 agent 写 `<dataDir>/agents.json`。
 
 自主 worker 需通过 `bun run probe:worker -- --profile <id>` 验证（目前 Claude Code 和 Codex 已通过）。
-
-## 安全模型
-
-- 仅限本机：只监听 `127.0.0.1`，每次启动生成新 token，每个请求校验 token 和 Origin。
-- 沙箱隔离：coordinator 只读；macOS Seatbelt 将 worker 写入限制在自己的 worktree、临时目录和 agent 状态目录，禁止读取 `~/.ssh`、`~/.aws`、`~/.npmrc`、GitHub CLI 凭证，且禁止 `git push`。
-- 断网检查与手动 Land：候选提交在沙箱中断网测试（本机检查需审完 diff 后手动点击）；Land 永远手动触发，只会把 `main` 快进到卡片上的候选 SHA，做不到就拒绝。
-- 已知残留风险：命令行工具的钥匙串条目保持可读以维持登录态；自主模式下，禁止名单外的文件可读。
-
-## 了解更多
-
-- [`docs/prd.md`](docs/prd.md)：问题与原则。
-- [`docs/board-vision.md`](docs/board-vision.md)：看板构想与验证方式。
-- [`docs/architecture.md`](docs/architecture.md)：接口约定、沙箱和决策。
-- [`docs/roadmap.md`](docs/roadmap.md)、[`docs/progress.md`](docs/progress.md)：路线图与进度。
