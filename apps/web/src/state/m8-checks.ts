@@ -1,4 +1,6 @@
 import type {
+  FalsificationCase,
+  FalsificationSummary,
   WorkItem,
   WorkItemCandidateDiffFlags,
   WorkItemCheck,
@@ -434,4 +436,77 @@ export async function executeLandConfirmation(params: {
     };
   }
   return { pendingConfirmation: null };
+}
+
+export type FalsificationTone = "positive" | "warning" | "danger" | "neutral";
+
+export type FalsificationCaseViewModel = {
+  key: string;
+  file: string;
+  name: string;
+  caseName?: string;
+  verdict: FalsificationCase["verdict"];
+  verdictLabel: string;
+};
+
+export type FalsificationViewModel = {
+  outcome: FalsificationSummary["outcome"];
+  outcomeLabel: string;
+  tone: FalsificationTone;
+  reason: string | null;
+  counts: FalsificationSummary["counts"];
+  countsSummary: string;
+  finishedAt: string;
+  isProvisional: boolean;
+  provisionalLabel: string | null;
+  cases: readonly FalsificationCaseViewModel[];
+  casesSummary: string | null;
+};
+
+export function formatFalsificationCounts(counts: FalsificationSummary["counts"]): string {
+  return STRINGS.checks.falsification.countsSummary(counts);
+}
+
+export function buildFalsificationViewModel(
+  falsification: FalsificationSummary | undefined,
+  options?: { isLanded?: boolean },
+): FalsificationViewModel | null {
+  if (!falsification) return null;
+  const { outcome, counts, finishedAt, cases } = falsification;
+  const tone: FalsificationTone =
+    outcome === "error"
+      ? "danger"
+      : outcome === "declined"
+        ? "warning"
+        : outcome === "skipped"
+          ? "neutral"
+          : counts.falsified > 0 && counts.unfalsified === 0 && counts.error === 0 && counts.missing === 0
+            ? "positive"
+            : counts.unfalsified > 0 || counts.error > 0 || counts.missing > 0
+              ? "warning"
+              : "neutral";
+  const isProvisional = !options?.isLanded;
+  const reason = falsification.reason?.trim() || null;
+
+  return {
+    outcome,
+    outcomeLabel: STRINGS.checks.falsification.outcomes[outcome],
+    tone,
+    reason,
+    counts,
+    countsSummary: formatFalsificationCounts(counts),
+    finishedAt,
+    isProvisional,
+    provisionalLabel: isProvisional ? STRINGS.checks.falsification.provisionalLabel : null,
+    cases: cases.map((entry, idx) => ({
+      key: `${idx}:${entry.file}:${entry.name}:${entry.caseName ?? ""}`,
+      file: entry.file,
+      name: entry.name,
+      ...(entry.caseName !== undefined ? { caseName: entry.caseName } : {}),
+      verdict: entry.verdict,
+      verdictLabel: STRINGS.checks.falsification.verdicts[entry.verdict],
+    })),
+    casesSummary:
+      cases.length > 0 ? STRINGS.checks.falsification.casesSummary(cases.length) : null,
+  };
 }

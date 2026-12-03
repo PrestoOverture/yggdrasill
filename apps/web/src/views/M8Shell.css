@@ -1796,3 +1796,150 @@
   gap: 8px;
   margin-top: 4px;
 }
+
+.m8-falsification-block {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  font-size: 12px;
+}
+
+.m8-falsification-block.is-compact {
+  padding: 6px 8px;
+  gap: 4px;
+}
+
+.m8-falsification-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text-muted);
+}
+
+.m8-falsification-pill[data-tone="positive"] {
+  border-color: var(--success);
+  background: var(--success-bg);
+  color: var(--success);
+}
+
+.m8-falsification-pill[data-tone="warning"] {
+  border-color: var(--warning);
+  background: var(--warning-bg);
+  color: var(--warning);
+}
+
+.m8-falsification-pill[data-tone="danger"] {
+  border-color: var(--danger);
+  background: var(--danger-bg);
+  color: var(--danger);
+}
+
+.m8-falsification-provisional {
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.m8-falsification-reason {
+  font-size: 11.5px;
+  color: var(--text);
+}
+
+.m8-falsification-counts {
+  font-size: 11px;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.m8-falsification-cases summary {
+  cursor: pointer;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--accent);
+}
+
+.m8-falsification-case-list {
+  list-style: none;
+  margin: 6px 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.m8-falsification-case-item {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 5px;
+  padding: 4px 6px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--surface);
+  font-size: 11px;
+}
+
+.m8-falsification-verdict {
+  font-weight: 600;
+  color: var(--text-muted);
+}
+
+.m8-falsification-verdict[data-falsification-verdict="falsified"] {
+  color: var(--success);
+}
+
+.m8-falsification-verdict[data-falsification-verdict="unfalsified"],
+.m8-falsification-verdict[data-falsification-verdict="missing"] {
+  color: var(--warning);
+}
+
+.m8-falsification-verdict[data-falsification-verdict="error"] {
+  color: var(--danger);
+}
+
+.m8-falsification-case-file {
+  font-size: 10.5px;
+  word-break: break-all;
+}
+
+.m8-falsification-case-name {
+  color: var(--text);
+  word-break: break-word;
+}
+
+.m8-toggle-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  padding: 9px 11px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  cursor: pointer;
+}
+
+.m8-toggle-row > input[type="checkbox"] {
+  margin-top: 2px;
+  flex-shrink: 0;
+}
+
+.m8-toggle-body {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.m8-toggle-title {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text);
+}

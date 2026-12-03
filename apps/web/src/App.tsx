@@ -955,11 +955,13 @@ export function App({
                 catalogError={catalogError}
                 onRefreshCatalog={() => void refreshCatalog()}
                 sessions={sessionVms}
+                workItems={activeM8State?.workItems ?? []}
                 boardSignal={workspace.boardSignal}
                 modalOpen={addProjectOpen || settingsOpen}
                 onOpenAddProject={() => setAddProjectOpen(true)}
                 onAskAgent={handleAskAgentFromBoard}
                 onJumpToSession={handleJumpToSessionFromBoard}
+                onOpenTask={handleOpenTask}
                 rightPanelOverride={renderRightPanelContent(true)}
                 targetAnchor={targetBoardAnchor}
                 onSceneLoaded={scene => {

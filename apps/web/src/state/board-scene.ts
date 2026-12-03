@@ -1,15 +1,17 @@
 import {
-  boardSampleSceneSchema,
   compileBoardScene,
-  testResultFailureKindSchema,
   type BoardIntent,
   type BoardPosition,
   type BoardSampleScene,
   type BoardScene,
+  type BoardVerifyRequest,
   type BoardView,
   type Layer,
   type MarkBoardSeenRequest,
+  type RunningBoardRun,
+  type RunningBoardVerify,
   type SampleStatus,
+  type SampleVerification,
   type TestResultFailureKind,
 } from "@ygg/protocol";
 import {
@@ -371,6 +373,14 @@ export type BranchRailLeafViewModel = {
   intent: BoardIntent;
 };
 
+export type BranchSampleCounts = {
+  failed: number;
+  stale: number;
+  untested: number;
+  passed_verified: number;
+  passed_unfalsified: number;
+};
+
 export type BranchRailViewModel = {
   level: "branch";
   branchId: string;
@@ -378,6 +388,8 @@ export type BranchRailViewModel = {
   summary: string | null;
   statusLine: string;
   status: { token: { code: SceneStatusCode; text: string }; visual: StatusVisual };
+  sampleCounts: readonly L1SampleCountItem[];
+  sampleCountTotals: BranchSampleCounts;
   leaves: readonly BranchRailLeafViewModel[];
   backIntent: BoardIntent | null;
   zoomOutIntent: BoardIntent | null;
@@ -478,21 +490,40 @@ export type L2SourceViewModel =
       text: string;
     };
 
-export type BoardSampleSceneHistoryResult = BoardSampleScene["history"][number]["result"] & {
-  failureKind?: TestResultFailureKind;
-};
-
-export type BoardSampleSceneWithFailureKind = Omit<BoardSampleScene, "history"> & {
-  failureKind?: TestResultFailureKind | null;
-  history: (Omit<BoardSampleScene["history"][number], "result"> & {
-    result: BoardSampleSceneHistoryResult;
-  })[];
-};
-
 export type L2FailureKindMeta = {
   kind: TestResultFailureKind;
   label: string;
   description: string;
+};
+
+export type L2VerificationViewModel = {
+  state: SampleVerification["state"];
+  headline: string;
+  taskNumber: number | null;
+  taskLabel: string | null;
+  workItemId: string | null;
+  fullText: string;
+  detail: string | null;
+};
+
+export type L2VerifyState = "idle" | "running" | "disabled";
+
+export type L2VerifyControlViewModel = {
+  state: L2VerifyState;
+  enabled: boolean;
+  label: string;
+  disabledReason: string | null;
+  statusNote: string | null;
+  error: string | null;
+};
+
+export type L2RailOptions = {
+  taskNumberById?: ReadonlyMap<string, number>;
+  runningVerify?: RunningBoardVerify | null;
+  runningRun?: RunningBoardRun | null;
+  sceneRunning?: boolean;
+  verifySubmitting?: boolean;
+  verifyError?: string | null;
 };
 
 export type L2HistoryEntryViewModel = {
@@ -519,6 +550,8 @@ export type L2RailViewModel = {
   boundBy: string | null;
   status: { token: { code: SceneStatusCode; text: string }; visual: StatusVisual };
   reasons: readonly { code: string; text: string }[];
+  verification: L2VerificationViewModel | null;
+  verify: L2VerifyControlViewModel | null;
   failureKind: L2FailureKindMeta | null;
   failureMessage: string | null;
   source: L2SourceViewModel;
@@ -873,6 +906,9 @@ export function buildHudViewModel(
   timestampOptions?: FormatBoardTimestampOptions,
 ): HudViewModel {
   const rawCounts = scene.hud.counts;
+  const verifiedCount = rawCounts.passed_verified ?? 0;
+  const unfalsifiedCount =
+    rawCounts.passed_unfalsified ?? Math.max(0, rawCounts.passed - verifiedCount);
   const counts: HudCountItem[] = [
     {
       key: "failed",
@@ -896,9 +932,16 @@ export function buildHudViewModel(
       statusCode: "untested",
     },
     {
-      key: "passed",
-      label: "Passed",
-      count: rawCounts.passed,
+      key: "passed_verified",
+      label: "Verified",
+      count: verifiedCount,
+      emphasized: false,
+      statusCode: "passed_verified",
+    },
+    {
+      key: "passed_unfalsified",
+      label: "Unfalsified",
+      count: unfalsifiedCount,
       emphasized: false,
       statusCode: "passed_unfalsified",
     },
@@ -1369,6 +1412,32 @@ export function buildBranchRailViewModel(
       intent: leaf.intent,
     }));
 
+  const leafIds = new Set(branch.leaves.map(leaf => leaf.featureId));
+  const sampleCountTotals: BranchSampleCounts = {
+    failed: 0,
+    stale: 0,
+    untested: 0,
+    passed_verified: 0,
+    passed_unfalsified: 0,
+  };
+  for (const feature of scene.rail.features) {
+    if (!leafIds.has(feature.featureId)) continue;
+    sampleCountTotals.failed += feature.sampleCounts.failed;
+    sampleCountTotals.stale += feature.sampleCounts.stale;
+    sampleCountTotals.untested += feature.sampleCounts.untested;
+    sampleCountTotals.passed_verified += feature.sampleCounts.passed_verified ?? 0;
+    sampleCountTotals.passed_unfalsified += feature.sampleCounts.passed_unfalsified;
+  }
+  const sampleCounts: L1SampleCountItem[] = (
+    ["failed", "stale", "untested", "passed_verified", "passed_unfalsified"] as const
+  )
+    .filter(code => sampleCountTotals[code] > 0)
+    .map(code => ({
+      code,
+      count: sampleCountTotals[code],
+      visual: getStatusVisual(code),
+    }));
+
   const backIntent = branch.intents.find(intent => intent.code === "zoom_to_map") ?? null;
   const zoomOutIntent = branch.intents.find(intent => intent.code === "zoom_out") ?? null;
 
@@ -1379,6 +1448,8 @@ export function buildBranchRailViewModel(
     summary,
     statusLine: branch.statusLine,
     status: { token: branch.status, visual: getStatusVisual(branch.status.code) },
+    sampleCounts,
+    sampleCountTotals,
     leaves,
     backIntent,
     zoomOutIntent,
@@ -1414,12 +1485,12 @@ export function buildL1RailViewModel(
     : null;
 
   const sampleCounts: L1SampleCountItem[] = (
-    ["failed", "stale", "untested", "passed_unfalsified"] as const
+    ["failed", "stale", "untested", "passed_verified", "passed_unfalsified"] as const
   )
-    .filter(code => feature.sampleCounts[code] > 0)
+    .filter(code => (feature.sampleCounts[code] ?? 0) > 0)
     .map(code => ({
       code,
-      count: feature.sampleCounts[code],
+      count: feature.sampleCounts[code] ?? 0,
       visual: getStatusVisual(code),
     }));
 
@@ -1511,7 +1582,9 @@ export function describeL2FailureKind(
   return null;
 }
 
-export function formatL2HistoryResultText(result: BoardSampleSceneHistoryResult): string {
+export function formatL2HistoryResultText(
+  result: BoardSampleScene["history"][number]["result"],
+): string {
   if (result.code !== "failed") return result.text;
   if (result.failureKind === "error") {
     return "error (did not reach assertion)";
@@ -1522,60 +1595,195 @@ export function formatL2HistoryResultText(result: BoardSampleSceneHistoryResult)
   return result.text;
 }
 
-/**
- * Parses a BoardSampleScene payload via the protocol schema and preserves optional M9.1
- * `failureKind` fields on failed samples and failed history entries (until `boardSampleSceneSchema`
- * carries them directly in `@ygg/protocol`).
- */
-export function parseBoardSampleScenePayload(
-  raw: unknown,
-): BoardSampleSceneWithFailureKind | null {
-  const parsed = boardSampleSceneSchema.safeParse(raw);
-  if (!parsed.success) return null;
+export function describeL2Verification(
+  verification: SampleVerification | undefined,
+  taskNumberById?: ReadonlyMap<string, number>,
+): L2VerificationViewModel | null {
+  if (!verification) return null;
+  const sha = verification.commit ?? verification.candidateSha;
+  const shortSha = sha ? sha.slice(0, 7) : null;
+  const reason = verification.reason?.trim() || null;
 
-  const sample = parsed.data;
-  const rawObj = typeof raw === "object" && raw !== null ? (raw as Record<string, unknown>) : null;
-  const parsedTopFailureKind =
-    sample.status.code === "failed" && rawObj && "failureKind" in rawObj
-      ? testResultFailureKindSchema.safeParse(rawObj.failureKind)
-      : null;
-  const topFailureKind = parsedTopFailureKind?.success ? parsedTopFailureKind.data : undefined;
+  switch (verification.state) {
+    case "verified": {
+      const headline = shortSha ? `Revert-falsified @${shortSha}` : "Revert-falsified";
+      const resolvedTaskNumber = verification.workItemId
+        ? (taskNumberById?.get(verification.workItemId) ?? null)
+        : null;
+      const taskLabel = resolvedTaskNumber !== null ? `via Task #${resolvedTaskNumber}` : null;
+      return {
+        state: "verified",
+        headline,
+        taskNumber: resolvedTaskNumber,
+        taskLabel,
+        workItemId: resolvedTaskNumber !== null ? (verification.workItemId ?? null) : null,
+        fullText: taskLabel ? `${headline} ${taskLabel}` : headline,
+        detail: null,
+      };
+    }
+    case "unfalsified": {
+      const headline = shortSha
+        ? `Still passes without the change @${shortSha}`
+        : "Still passes without the change";
+      return {
+        state: "unfalsified",
+        headline,
+        taskNumber: null,
+        taskLabel: null,
+        workItemId: null,
+        fullText: headline,
+        detail: reason,
+      };
+    }
+    case "error": {
+      const headline = "Errored without the change (not counted)";
+      return {
+        state: "error",
+        headline,
+        taskNumber: null,
+        taskLabel: null,
+        workItemId: null,
+        fullText: headline,
+        detail: reason,
+      };
+    }
+    case "missing": {
+      const headline = "Not found without the change (not counted)";
+      return {
+        state: "missing",
+        headline,
+        taskNumber: null,
+        taskLabel: null,
+        workItemId: null,
+        fullText: headline,
+        detail: reason,
+      };
+    }
+    case "declined": {
+      const headline = reason ?? "Verification declined";
+      return {
+        state: "declined",
+        headline,
+        taskNumber: null,
+        taskLabel: null,
+        workItemId: null,
+        fullText: headline,
+        detail: null,
+      };
+    }
+    case "changed_since": {
+      const headline = shortSha
+        ? `Changed since verification @${shortSha}`
+        : "Changed since verification";
+      return {
+        state: "changed_since",
+        headline,
+        taskNumber: null,
+        taskLabel: null,
+        workItemId: null,
+        fullText: headline,
+        detail: reason,
+      };
+    }
+  }
+}
 
-  const rawHistory = rawObj && Array.isArray(rawObj.history) ? rawObj.history : [];
-  const history = sample.history.map((entry, idx) => {
-    const rawEntry = rawHistory[idx];
-    const rawResult =
-      typeof rawEntry === "object" && rawEntry !== null && "result" in rawEntry
-        ? (rawEntry as { result?: unknown }).result
-        : null;
-    const parsedEntryKind =
-      entry.result.code === "failed" &&
-      typeof rawResult === "object" &&
-      rawResult !== null &&
-      "failureKind" in rawResult
-        ? testResultFailureKindSchema.safeParse((rawResult as { failureKind?: unknown }).failureKind)
-        : null;
-    const failureKind = parsedEntryKind?.success ? parsedEntryKind.data : undefined;
+export function hasBoundTestForSample(
+  sample: Pick<BoardSampleScene, "boundBy" | "source" | "reasons">,
+): boolean {
+  if (sample.reasons.some(reason => reason.code === "no_test_bound")) {
+    return false;
+  }
+  return sample.boundBy !== null || sample.source.code === "found";
+}
+
+export function deriveL2VerifyControl(
+  sample: Pick<BoardSampleScene, "featureId" | "id" | "boundBy" | "source" | "reasons">,
+  options: L2RailOptions = {},
+): L2VerifyControlViewModel | null {
+  if (!hasBoundTestForSample(sample)) {
+    return null;
+  }
+  const error = options.verifyError?.trim() || null;
+
+  if (
+    options.runningVerify &&
+    options.runningVerify.featureId === sample.featureId &&
+    options.runningVerify.sampleId === sample.id
+  ) {
+    const statusNote = `Verifying @${options.runningVerify.head.slice(0, 7)} against @${options.runningVerify.baseSha.slice(0, 7)}…`;
     return {
-      ...entry,
-      result: {
-        ...entry.result,
-        ...(failureKind !== undefined ? { failureKind } : {}),
-      },
+      state: "running",
+      enabled: false,
+      label: "Verifying…",
+      disabledReason: "Verification is running for this sample.",
+      statusNote,
+      error,
     };
-  });
+  }
+
+  if (options.verifySubmitting) {
+    return {
+      state: "running",
+      enabled: false,
+      label: "Verifying…",
+      disabledReason: "Starting verification…",
+      statusNote: "Starting verification…",
+      error,
+    };
+  }
+
+  if (options.runningVerify) {
+    const msg = "Another verification is already running.";
+    return {
+      state: "disabled",
+      enabled: false,
+      label: "Verify",
+      disabledReason: msg,
+      statusNote: msg,
+      error,
+    };
+  }
+
+  if (options.runningRun) {
+    const msg = "Board tests are currently running.";
+    return {
+      state: "disabled",
+      enabled: false,
+      label: "Verify",
+      disabledReason: msg,
+      statusNote: msg,
+      error,
+    };
+  }
+
+  if (options.sceneRunning) {
+    const msg = "Board tests or verification are currently running.";
+    return {
+      state: "disabled",
+      enabled: false,
+      label: "Verify",
+      disabledReason: msg,
+      statusNote: msg,
+      error,
+    };
+  }
 
   return {
-    ...sample,
-    ...(topFailureKind !== undefined ? { failureKind: topFailureKind } : {}),
-    history,
+    state: "idle",
+    enabled: true,
+    label: "Verify",
+    disabledReason: null,
+    statusNote: null,
+    error,
   };
 }
 
 export function buildL2RailViewModel(
-  sample: BoardSampleSceneWithFailureKind,
+  sample: BoardSampleScene,
   scene: BoardScene | null = null,
   timestampOptions?: FormatBoardTimestampOptions,
+  options: L2RailOptions = {},
 ): L2RailViewModel {
   const featureTitle =
     scene?.rail.features.find(feature => feature.featureId === sample.featureId)?.title ??
@@ -1605,6 +1813,11 @@ export function buildL2RailViewModel(
 
   const failureKind =
     sample.status.code === "failed" ? describeL2FailureKind(sample.failureKind) : null;
+  const verification = describeL2Verification(sample.verification, options.taskNumberById);
+  const verify = deriveL2VerifyControl(sample, {
+    ...options,
+    sceneRunning: options.sceneRunning ?? scene?.hud.running ?? false,
+  });
 
   return {
     level: "L2",
@@ -1618,6 +1831,8 @@ export function buildL2RailViewModel(
     boundBy: sample.boundBy,
     status: { token: sample.status, visual: getStatusVisual(sample.status.code) },
     reasons: sample.reasons,
+    verification,
+    verify,
     failureKind,
     failureMessage: sample.failureMessage,
     source,
@@ -1645,8 +1860,9 @@ export function buildL2RailViewModel(
 export function buildRailViewModel(
   scene: BoardScene,
   nav: BoardSceneNavState,
-  sampleScene: BoardSampleSceneWithFailureKind | null = null,
+  sampleScene: BoardSampleScene | null = null,
   timestampOptions?: FormatBoardTimestampOptions,
+  l2Options?: L2RailOptions,
 ): RailViewModel | null {
   if (nav.level === "L0") {
     return buildL0RailViewModel(scene, timestampOptions);
@@ -1662,7 +1878,7 @@ export function buildRailViewModel(
     sampleScene.featureId === nav.featureId &&
     sampleScene.id === nav.sampleId
   ) {
-    return buildL2RailViewModel(sampleScene, scene, timestampOptions);
+    return buildL2RailViewModel(sampleScene, scene, timestampOptions, l2Options);
   }
   return null;
 }
@@ -1892,6 +2108,41 @@ export type BoardIntentMutationResult =
   | { status: "ok"; boardRev: number | null; boardView?: BoardView }
   | { status: "conflict"; message: string; boardView?: BoardView }
   | { status: "error"; message: string };
+
+export type BoardVerifyResult =
+  | { status: "started"; verifyId: string }
+  | { status: "conflict"; kind?: "run" | "verify"; runId?: string; verifyId?: string; message: string }
+  | { status: "error"; httpStatus?: number; message: string };
+
+export type BoardVerifyApi = {
+  verifyBoardSample(projectId: string, payload: BoardVerifyRequest): Promise<BoardVerifyResult>;
+};
+
+export type BoardVerifyDispatchResult =
+  | { ok: true; verifyId: string }
+  | { ok: false; conflict?: boolean; error: string };
+
+export async function executeBoardSampleVerify(params: {
+  projectId: string;
+  featureId: string;
+  sampleId: string;
+  api: BoardVerifyApi;
+  refetchScene: () => Promise<void>;
+}): Promise<BoardVerifyDispatchResult> {
+  const result = await params.api.verifyBoardSample(params.projectId, {
+    featureId: params.featureId,
+    sampleId: params.sampleId,
+  });
+  if (result.status === "started") {
+    await params.refetchScene();
+    return { ok: true, verifyId: result.verifyId };
+  }
+  if (result.status === "conflict") {
+    await params.refetchScene();
+    return { ok: false, conflict: true, error: result.message };
+  }
+  return { ok: false, error: result.message };
+}
 
 export type BoardIntentApi = {
   runBoardTests(projectId: string): Promise<{ status: "started" | "already_running"; runId: string }>;

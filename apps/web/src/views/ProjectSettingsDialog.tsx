@@ -23,6 +23,7 @@ import {
 import {
   applyProjectSettingsSaveResult,
   executeProjectSettingsSave,
+  resolveAutoFalsify,
   resolveWorkerAutonomy,
 } from "../state/m8-settings.js";
 import type { SessionViewModel } from "../state/viewModels.js";
@@ -95,6 +96,7 @@ export function ProjectSettingsDialog({
   const [workerAutonomy, setWorkerAutonomy] = useState<WorkerAutonomy>(() =>
     resolveWorkerAutonomy(settings),
   );
+  const [autoFalsify, setAutoFalsify] = useState<boolean>(() => resolveAutoFalsify(settings));
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -105,6 +107,7 @@ export function ProjectSettingsDialog({
     setDecisions(settings?.decisions ?? "");
     setMaxConcurrentTasks(String(settings?.maxConcurrentTasks ?? 2));
     setWorkerAutonomy(resolveWorkerAutonomy(settings));
+    setAutoFalsify(resolveAutoFalsify(settings));
   }, [settings]);
 
   useEffect(() => {
@@ -184,6 +187,7 @@ export function ProjectSettingsDialog({
         decisions,
         maxConcurrentTasks,
         workerAutonomy,
+        autoFalsify,
       },
       onUpdateSettings,
     });
@@ -193,6 +197,7 @@ export function ProjectSettingsDialog({
         decisions,
         maxConcurrentTasks,
         workerAutonomy,
+        autoFalsify,
         saving: true,
         error: null,
         notice: null,
@@ -200,6 +205,7 @@ export function ProjectSettingsDialog({
       result,
     );
     setWorkerAutonomy(next.workerAutonomy);
+    setAutoFalsify(next.autoFalsify);
     setError(next.error);
     setNotice(next.notice);
     setSaving(next.saving);
@@ -454,6 +460,22 @@ export function ProjectSettingsDialog({
                       {STRINGS.settings.workerAutonomyStillProtectedBody}
                     </p>
                   </fieldset>
+
+                  <div className="field m8-toggle-field" data-auto-falsify={autoFalsify ? "on" : "off"}>
+                    <label className="m8-toggle-row" htmlFor="m8-auto-falsify">
+                      <input
+                        id="m8-auto-falsify"
+                        type="checkbox"
+                        checked={autoFalsify}
+                        disabled={saving}
+                        onChange={event => setAutoFalsify(event.target.checked)}
+                      />
+                      <span className="m8-toggle-body">
+                        <span className="m8-toggle-title">{STRINGS.settings.autoFalsifyLabel}</span>
+                        <span className="m8-settings-hint">{STRINGS.settings.autoFalsifyHint}</span>
+                      </span>
+                    </label>
+                  </div>
 
                   <div className="field">
                     <label htmlFor="m8-max-concurrent">{STRINGS.settings.maxConcurrentLabel}</label>

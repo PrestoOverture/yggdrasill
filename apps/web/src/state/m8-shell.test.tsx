@@ -13,11 +13,16 @@ import {
   type WorkItemCheck,
   type WorkItemCheckFailureKind,
 } from "@ygg/protocol";
+import { boardSampleSceneSchema } from "@ygg/protocol";
 import { createM8StubRuntime } from "../api/m8-stub.js";
 import { renderTaskPanelElement } from "../App.js";
 import { STRINGS } from "../i18n/strings.js";
 import { createAnchorChipFromBoard } from "./m8-anchors.js";
-import { buildL2RailViewModel } from "./board.js";
+import {
+  buildBranchRailViewModel,
+  buildL1RailViewModel,
+  buildL2RailViewModel,
+} from "./board.js";
 import { deriveCardSupersedingMaps, getLatestReadyCardIdByWorkItem } from "./m8-cards.js";
 import {
   getInitialLandConfirmation,
@@ -28,10 +33,11 @@ import { groupWorkItemsForSidebar } from "./m8-tasks.js";
 import { deriveProjectRuns } from "./orchestration.js";
 import { deriveProjectSessions } from "./viewModels.js";
 import { initialWorkspace, reduceWorkspace } from "./workspace.js";
-import { L2SampleRail } from "../views/BoardView.js";
+import { BranchRail, L1FeatureRail, L2SampleRail } from "../views/BoardView.js";
 import {
   CheckSetupEvidence,
   DiffFlagChips,
+  FalsificationEvidence,
   HostCheckConfirmationBox,
   LandConfirmationBox,
 } from "../views/CheckEvidence.js";
@@ -2411,5 +2417,422 @@ describe("M8 Web Shell SSR rendering against stubbed runtime", () => {
       expect(legacyL2Html).not.toContain("Assertion failure");
       expect(legacyL2Html).not.toContain("did not reach assertion");
     }
+  });
+
+  it("renders M9.2 FalsificationEvidence, L1/Branch verified+unfalsified counts, L2 verification states & Verify control, and ProjectSettings autoFalsify toggle", async () => {
+    const stub = createM8StubRuntime();
+    const [
+      boardSceneRes,
+      boardViewRes,
+      projectsRes,
+      recordsSettingsRes,
+      emptySettingsRes,
+      recordsConvRes,
+      emptyConvRes,
+      profilesRes,
+      agentsRes,
+      tasksRes,
+      detail22Res,
+      detail23Res,
+      detail1Res,
+    ] = await Promise.all([
+      stub.api.getBoardScene("records"),
+      stub.api.getBoardView("records"),
+      stub.api.listProjects(),
+      stub.m8.getProjectSettings("records"),
+      stub.m8.getProjectSettings("empty-repo"),
+      stub.m8.getConversation("records"),
+      stub.m8.getConversation("empty-repo"),
+      stub.api.listProfiles(),
+      stub.api.listAgents(),
+      stub.m8.listWorkItems("records"),
+      stub.m8.getWorkItemDetail("records", "task-22"),
+      stub.m8.getWorkItemDetail("records", "task-23"),
+      stub.m8.getWorkItemDetail("records", "task-1"),
+    ]);
+
+    expect(boardSceneRes.status).toBe("ok");
+    expect(boardViewRes.status).toBe("ok");
+    if (boardSceneRes.status !== "ok" || boardViewRes.status !== "ok") {
+      return;
+    }
+
+    const scene = boardSceneRes.scene;
+    const boardView = boardViewRes.view;
+    const taskNumberById = new Map<string, number>();
+    for (const task of tasksRes.workItems) {
+      taskNumberById.set(task.id, task.number);
+    }
+
+    // 1. Branch & L1 rails separate Verified from Unfalsified counts
+    const recordsBranch = buildBranchRailViewModel(scene, "records");
+    expect(recordsBranch).not.toBeNull();
+    const branchHtml = renderToStaticMarkup(
+      <BranchRail rail={recordsBranch!} onDispatchIntent={() => {}} />,
+    );
+    expect(branchHtml).toContain("Branch sample counts");
+    expect(branchHtml).toContain(`data-board-status="passed_verified"`);
+    expect(branchHtml).toContain(`data-board-status="passed_unfalsified"`);
+
+    const lookupL1 = buildL1RailViewModel(scene, "lookup");
+    const summaryL1 = buildL1RailViewModel(scene, "summary");
+    expect(lookupL1).not.toBeNull();
+    expect(summaryL1).not.toBeNull();
+    const lookupL1Html = renderToStaticMarkup(
+      <L1FeatureRail
+        rail={lookupL1!}
+        mutationBusy={false}
+        onDispatchIntent={() => {}}
+        onJumpToSession={() => {}}
+      />,
+    );
+    expect(lookupL1Html).toContain(`data-board-status="passed_verified"`);
+
+    const summaryL1Html = renderToStaticMarkup(
+      <L1FeatureRail
+        rail={summaryL1!}
+        mutationBusy={false}
+        onDispatchIntent={() => {}}
+        onJumpToSession={() => {}}
+      />,
+    );
+    expect(summaryL1Html).toContain(`data-board-status="passed_unfalsified"`);
+
+    // 2. L2 sample rail verification states + Verify control from demo + synthetic states
+    const [
+      verifiedSampleRes,
+      unfalsifiedSampleRes,
+      errorSampleRes,
+      changedSampleRes,
+      runningSampleRes,
+      unboundSampleRes,
+    ] = await Promise.all([
+      stub.api.getBoardSampleScene("records", "links", "format-permalink"),
+      stub.api.getBoardSampleScene("records", "summary", "header-fields"),
+      stub.api.getBoardSampleScene("records", "summary", "empty-export"),
+      stub.api.getBoardSampleScene("records", "lookup", "prefix-miss"),
+      stub.api.getBoardSampleScene("records", "edit", "save-title"),
+      stub.api.getBoardSampleScene("records", "csv", "csv-row"),
+    ]);
+    expect(verifiedSampleRes.status).toBe("ok");
+    expect(unfalsifiedSampleRes.status).toBe("ok");
+    expect(errorSampleRes.status).toBe("ok");
+    expect(changedSampleRes.status).toBe("ok");
+    expect(runningSampleRes.status).toBe("ok");
+    expect(unboundSampleRes.status).toBe("ok");
+    if (
+      verifiedSampleRes.status !== "ok" ||
+      unfalsifiedSampleRes.status !== "ok" ||
+      errorSampleRes.status !== "ok" ||
+      changedSampleRes.status !== "ok" ||
+      runningSampleRes.status !== "ok" ||
+      unboundSampleRes.status !== "ok"
+    ) {
+      return;
+    }
+
+    const l2Options = {
+      taskNumberById,
+      runningVerify: boardView.runningVerify ?? null,
+      runningRun: boardView.runningRun ?? null,
+    };
+    const verifiedL2Html = renderToStaticMarkup(
+      <L2SampleRail
+        rail={buildL2RailViewModel(verifiedSampleRes.sample, scene, undefined, {
+          ...l2Options,
+          verifyError: "Already running",
+        })}
+        onVerifySample={() => {}}
+        onOpenTask={() => {}}
+        onDispatchIntent={() => {}}
+      />,
+    );
+    expect(verifiedL2Html).toContain("Revert-falsified @eeeeeee");
+    expect(verifiedL2Html).toContain("via Task #8");
+    expect(verifiedL2Html).toContain('data-action="verify-sample"');
+    expect(verifiedL2Html).toContain('data-verify-state="disabled"');
+    expect(verifiedL2Html).toContain("disabled");
+    expect(verifiedL2Html).toContain("Already running");
+
+    const runningL2Html = renderToStaticMarkup(
+      <L2SampleRail
+        rail={buildL2RailViewModel(runningSampleRes.sample, scene, undefined, l2Options)}
+        onVerifySample={() => {}}
+        onDispatchIntent={() => {}}
+      />,
+    );
+    expect(runningL2Html).toContain('data-verify-state="running"');
+    expect(runningL2Html).toContain("Verifying…");
+    expect(runningL2Html).toContain("Verifying @eeeeeee against @ccccccc…");
+
+    const unfalsifiedL2Html = renderToStaticMarkup(
+      <L2SampleRail
+        rail={buildL2RailViewModel(unfalsifiedSampleRes.sample, scene, undefined, {
+          taskNumberById,
+          runningVerify: null,
+          runningRun: null,
+          sceneRunning: false,
+        })}
+        onVerifySample={() => {}}
+        onDispatchIntent={() => {}}
+      />,
+    );
+    expect(unfalsifiedL2Html).toContain("Still passes without the change @ccccccc");
+    expect(unfalsifiedL2Html).toContain('data-verify-state="idle"');
+
+    const errorL2Html = renderToStaticMarkup(
+      <L2SampleRail
+        rail={buildL2RailViewModel(errorSampleRes.sample, scene, undefined, l2Options)}
+        onDispatchIntent={() => {}}
+      />,
+    );
+    expect(errorL2Html).toContain("Errored without the change (not counted)");
+
+    const changedL2Html = renderToStaticMarkup(
+      <L2SampleRail
+        rail={buildL2RailViewModel(changedSampleRes.sample, scene, undefined, l2Options)}
+        onDispatchIntent={() => {}}
+      />,
+    );
+    expect(changedL2Html).toContain("Changed since verification @ccccccc");
+
+    const unboundL2Html = renderToStaticMarkup(
+      <L2SampleRail
+        rail={buildL2RailViewModel(unboundSampleRes.sample, scene, undefined, l2Options)}
+        onDispatchIntent={() => {}}
+      />,
+    );
+    expect(unboundL2Html).not.toContain('data-action="verify-sample"');
+    expect(unboundL2Html).not.toContain("board-verification-section");
+
+    const missingSample = boardSampleSceneSchema.parse({
+      ...unfalsifiedSampleRes.sample,
+      verification: {
+        state: "missing",
+        commit: "ddddddd",
+      },
+    });
+    const missingL2Html = renderToStaticMarkup(
+      <L2SampleRail
+        rail={buildL2RailViewModel(missingSample, scene, undefined, l2Options)}
+        onDispatchIntent={() => {}}
+      />,
+    );
+    expect(missingL2Html).toContain("Not found without the change (not counted)");
+
+    const declinedSample = boardSampleSceneSchema.parse({
+      ...unfalsifiedSampleRes.sample,
+      verification: {
+        state: "declined",
+        reason: "Dirty working tree prevents safe base checkout",
+      },
+    });
+    const declinedL2Html = renderToStaticMarkup(
+      <L2SampleRail
+        rail={buildL2RailViewModel(declinedSample, scene, undefined, l2Options)}
+        onDispatchIntent={() => {}}
+      />,
+    );
+    expect(declinedL2Html).toContain("Dirty working tree prevents safe base checkout");
+
+    // 3. FalsificationEvidence SSR for completed / declined / skipped / error / landed / absent
+    const completedFalsificationHtml = renderToStaticMarkup(
+      <FalsificationEvidence falsification={detail22Res.workItem.falsification} />,
+    );
+    expect(completedFalsificationHtml).toContain(STRINGS.checks.falsification.heading);
+    expect(completedFalsificationHtml).toContain(STRINGS.checks.falsification.outcomes.completed);
+    expect(completedFalsificationHtml).toContain(STRINGS.checks.falsification.provisionalLabel);
+    expect(completedFalsificationHtml).toContain("falsified");
+    expect(completedFalsificationHtml).toContain('<details class="m8-falsification-cases">');
+    expect(completedFalsificationHtml).not.toContain('<details class="m8-falsification-cases" open');
+
+    const landedFalsificationHtml = renderToStaticMarkup(
+      <FalsificationEvidence falsification={detail22Res.workItem.falsification} isLanded />,
+    );
+    expect(landedFalsificationHtml).not.toContain(STRINGS.checks.falsification.provisionalLabel);
+
+    const declinedFalsificationHtml = renderToStaticMarkup(
+      <FalsificationEvidence falsification={detail23Res.workItem.falsification} />,
+    );
+    expect(declinedFalsificationHtml).toContain(STRINGS.checks.falsification.outcomes.declined);
+
+    const skippedFalsificationHtml = renderToStaticMarkup(
+      <FalsificationEvidence
+        falsification={{
+          outcome: "skipped",
+          reason: "Disabled in project settings",
+          counts: { falsified: 0, unfalsified: 0, error: 0, missing: 0 },
+          finishedAt: "2026-12-03T11:00:00.000Z",
+          cases: [],
+        }}
+      />,
+    );
+    expect(skippedFalsificationHtml).toContain(STRINGS.checks.falsification.outcomes.skipped);
+    expect(skippedFalsificationHtml).toContain("Disabled in project settings");
+
+    const errorFalsificationHtml = renderToStaticMarkup(
+      <FalsificationEvidence
+        falsification={{
+          outcome: "error",
+          reason: "Test runner crashed on base commit",
+          counts: { falsified: 0, unfalsified: 0, error: 1, missing: 0 },
+          finishedAt: "2026-12-03T11:05:00.000Z",
+          cases: [],
+        }}
+      />,
+    );
+    expect(errorFalsificationHtml).toContain(STRINGS.checks.falsification.outcomes.error);
+    expect(errorFalsificationHtml).toContain("Test runner crashed on base commit");
+
+    const absentFalsificationHtml = renderToStaticMarkup(
+      <FalsificationEvidence falsification={undefined} />,
+    );
+    expect(absentFalsificationHtml).toBe("");
+
+    // TaskPanel Checks tab renders falsification for task-22 and omits it for legacy task-1
+    const panel22Html = renderToStaticMarkup(
+      <TaskPanel
+        workItem={detail22Res.workItem}
+        detail={detail22Res}
+        detailLoading={false}
+        detailError={null}
+        workerEvents={[]}
+        workItems={tasksRes.workItems}
+        activeTab="checks"
+        onChangeTab={() => {}}
+        onBoardMode={false}
+        onClose={() => {}}
+        onSendMessage={async () => {}}
+        onCancel={async () => {}}
+        onDiscard={async () => {}}
+        onRebaseRetest={async () => {}}
+        onLand={async () => ({ status: "accepted" })}
+        cardCallbacks={noopCallbacks}
+      />,
+    );
+    expect(panel22Html).toContain("m8-falsification-block");
+    expect(panel22Html).toContain(STRINGS.checks.falsification.provisionalLabel);
+
+    const panel1Html = renderToStaticMarkup(
+      <TaskPanel
+        workItem={detail1Res.workItem}
+        detail={detail1Res}
+        detailLoading={false}
+        detailError={null}
+        workerEvents={[]}
+        workItems={tasksRes.workItems}
+        activeTab="checks"
+        onChangeTab={() => {}}
+        onBoardMode={false}
+        onClose={() => {}}
+        onSendMessage={async () => {}}
+        onCancel={async () => {}}
+        onDiscard={async () => {}}
+        onRebaseRetest={async () => {}}
+        onLand={async () => ({ status: "accepted" })}
+        cardCallbacks={noopCallbacks}
+      />,
+    );
+    expect(panel1Html).not.toContain("m8-falsification-block");
+
+    // 4. ConversationCardView task_ready renders Falsification block
+    const workItemsById = new Map<string, WorkItem>(
+      tasksRes.workItems.map(item => [item.id, item]),
+    );
+    const ready22Entry = recordsConvRes.entries.find(
+      entry =>
+        entry.kind === "card" &&
+        entry.card.kind === "task_ready" &&
+        entry.card.workItemId === "task-22",
+    );
+    expect(ready22Entry).toBeDefined();
+    if (ready22Entry && ready22Entry.kind === "card") {
+      const cardHtml = renderToStaticMarkup(
+        <ConversationCardView
+          entry={ready22Entry}
+          workItemsById={workItemsById}
+          callbacks={noopCallbacks}
+        />,
+      );
+      expect(cardHtml).toContain("m8-falsification-block");
+      expect(cardHtml).toContain(STRINGS.checks.falsification.outcomes.completed);
+      expect(cardHtml).toContain(STRINGS.checks.falsification.provisionalLabel);
+    }
+
+    // 5. ProjectSettingsDialog renders autoFalsify toggle (default checked when omitted, unchecked when false)
+    const emptyProject = projectsRes.data.find(p => p.id === "empty-repo") ?? null;
+    const recordsProject = projectsRes.data.find(p => p.id === "records") ?? null;
+    expect(emptyProject).not.toBeNull();
+    expect(recordsProject).not.toBeNull();
+
+    const emptySettingsHtml = renderToStaticMarkup(
+      <ProjectSettingsDialog
+        initialTab="project"
+        project={emptyProject}
+        settings={emptySettingsRes.settings}
+        conversation={emptyConvRes.conversation}
+        profiles={profilesRes.data}
+        agents={agentsRes.data}
+        catalogLoading={false}
+        profilesUnavailable={false}
+        agentsUnavailable={false}
+        catalogError={null}
+        legacySessions={[]}
+        legacyRuns={[]}
+        timelines={new Map()}
+        pendingProviderChange={null}
+        onRefreshCatalog={() => {}}
+        onSelectCoordinator={async () => {}}
+        onCancelProviderChange={() => {}}
+        onUpdateSettings={async () => {}}
+        onCreateProfile={async p => ({ ...p, id: "new-prof" })}
+        onUpdateProfile={async (id, p) => ({
+          id,
+          name: p.name ?? "Updated",
+          agentId: "claude-acp",
+          env: [],
+        })}
+        onDeleteProfile={async () => {}}
+        onClose={() => {}}
+      />,
+    );
+    expect(emptySettingsHtml).toContain(STRINGS.settings.autoFalsifyLabel);
+    expect(emptySettingsHtml).toContain(STRINGS.settings.autoFalsifyHint);
+    expect(emptySettingsHtml).toContain('data-auto-falsify="on"');
+    expect(emptySettingsHtml).toMatch(/id="m8-auto-falsify"[^>]*checked/);
+
+    const disabledSettingsHtml = renderToStaticMarkup(
+      <ProjectSettingsDialog
+        initialTab="project"
+        project={recordsProject}
+        settings={{ ...recordsSettingsRes.settings, autoFalsify: false }}
+        conversation={recordsConvRes.conversation}
+        profiles={profilesRes.data}
+        agents={agentsRes.data}
+        catalogLoading={false}
+        profilesUnavailable={false}
+        agentsUnavailable={false}
+        catalogError={null}
+        legacySessions={[]}
+        legacyRuns={[]}
+        timelines={new Map()}
+        pendingProviderChange={null}
+        onRefreshCatalog={() => {}}
+        onSelectCoordinator={async () => {}}
+        onCancelProviderChange={() => {}}
+        onUpdateSettings={async () => {}}
+        onCreateProfile={async p => ({ ...p, id: "new-prof" })}
+        onUpdateProfile={async (id, p) => ({
+          id,
+          name: p.name ?? "Updated",
+          agentId: "claude-acp",
+          env: [],
+        })}
+        onDeleteProfile={async () => {}}
+        onClose={() => {}}
+      />,
+    );
+    expect(disabledSettingsHtml).toContain('data-auto-falsify="off"');
+    expect(disabledSettingsHtml).not.toMatch(/id="m8-auto-falsify"[^>]*checked/);
   });
 });

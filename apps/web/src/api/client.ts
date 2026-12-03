@@ -1,15 +1,22 @@
 import {
   apiErrorSchema,
+  boardSampleSceneSchema,
   boardSceneSchema,
+  boardTestRunResponseSchema,
+  boardVerifyRequestSchema,
+  boardVerifyResponseSchema,
   boardViewSchema,
   eventEnvelopeSchema,
+  m8InvalidRequestBodySchema,
   presetSchema,
   profileSchema,
   projectSchema,
   publicProfileSchema,
   runSchema,
   sessionInfoSchema,
+  type BoardSampleScene,
   type BoardScene,
+  type BoardVerifyRequest,
   type BoardView,
   type CreatePresetRequest,
   type CreateProfileRequest,
@@ -26,10 +33,8 @@ import {
 } from "@ygg/protocol";
 import {
   BOARD_CONFLICT_NOTICE,
-  parseBoardSampleScenePayload,
   parseBoardTestRunResponse,
   parseDraftBoardResponse,
-  type BoardSampleSceneWithFailureKind,
   type BoardSlot,
 } from "../state/board.js";
 import {
@@ -68,10 +73,20 @@ export type BoardSceneFetchResult =
   | { status: "not_found"; message: string }
   | { status: "error"; message: string };
 
-export type BoardSampleSceneFetchResult =
-  | { status: "ok"; sample: BoardSampleSceneWithFailureKind }
+export type BoardViewFetchResult =
+  | { status: "ok"; view: BoardView }
   | { status: "not_found"; message: string }
   | { status: "error"; message: string };
+
+export type BoardSampleSceneFetchResult =
+  | { status: "ok"; sample: BoardSampleScene }
+  | { status: "not_found"; message: string }
+  | { status: "error"; message: string };
+
+export type BoardVerifyActionResult =
+  | { status: "started"; verifyId: string }
+  | { status: "conflict"; kind?: "run" | "verify"; runId?: string; verifyId?: string; message: string }
+  | { status: "error"; httpStatus?: number; message: string };
 
 export type BoardMutationResult =
   | { status: "ok"; boardRev: number | null; boardView?: BoardView }
@@ -440,6 +455,29 @@ export function createApiClient(token: string) {
       });
     },
 
+    async getBoardView(projectId: string): Promise<BoardViewFetchResult> {
+      try {
+        const response = await request(`/api/projects/${encodeURIComponent(projectId)}/board`);
+        if (response.status === 404) {
+          return { status: "not_found", message: await readErrorMessage(response) };
+        }
+        if (!response.ok) {
+          return { status: "error", message: await readErrorMessage(response) };
+        }
+        const raw: unknown = await response.json();
+        const parsed = boardViewSchema.safeParse(raw);
+        if (!parsed.success) {
+          return { status: "error", message: "Invalid board view payload returned by server" };
+        }
+        return { status: "ok", view: parsed.data };
+      } catch (error) {
+        return {
+          status: "error",
+          message: error instanceof Error ? error.message : "Network error",
+        };
+      }
+    },
+
     async getBoardScene(projectId: string): Promise<BoardSceneFetchResult> {
       try {
         const response = await request(`/api/projects/${encodeURIComponent(projectId)}/board/scene`);
@@ -479,11 +517,93 @@ export function createApiClient(token: string) {
           return { status: "error", message: await readErrorMessage(response) };
         }
         const raw: unknown = await response.json();
-        const parsed = parseBoardSampleScenePayload(raw);
-        if (!parsed) {
+        const parsed = boardSampleSceneSchema.safeParse(raw);
+        if (!parsed.success) {
           return { status: "error", message: "Invalid sample scene payload returned by server" };
         }
-        return { status: "ok", sample: parsed };
+        return { status: "ok", sample: parsed.data };
+      } catch (error) {
+        return {
+          status: "error",
+          message: error instanceof Error ? error.message : "Network error",
+        };
+      }
+    },
+
+    async verifyBoardSample(
+      projectId: string,
+      payload: BoardVerifyRequest,
+    ): Promise<BoardVerifyActionResult> {
+      const body = boardVerifyRequestSchema.parse(payload);
+      try {
+        const response = await request(`/api/projects/${encodeURIComponent(projectId)}/board/verify`, {
+          method: "POST",
+          body: JSON.stringify(body),
+        });
+        const text = await response.text();
+        let raw: unknown = undefined;
+        try {
+          raw = text ? JSON.parse(text) : undefined;
+        } catch {
+          raw = undefined;
+        }
+
+        if (response.status === 409) {
+          const parsedError = apiErrorSchema.safeParse(raw);
+          const serverError = parsedError.success ? parsedError.data.error : undefined;
+          const verifyParsed = boardVerifyResponseSchema.safeParse(raw);
+          if (verifyParsed.success) {
+            return {
+              status: "conflict",
+              kind: "verify",
+              verifyId: verifyParsed.data.verifyId,
+              message: serverError ?? "Board verification is already running.",
+            };
+          }
+          const runParsed = boardTestRunResponseSchema.safeParse(raw);
+          if (runParsed.success) {
+            return {
+              status: "conflict",
+              kind: "run",
+              runId: runParsed.data.runId,
+              message: serverError ?? "Board tests are already running.",
+            };
+          }
+          return {
+            status: "conflict",
+            message: serverError ?? "Board tests or verification are already running.",
+          };
+        }
+
+        if (!response.ok) {
+          const invalid = m8InvalidRequestBodySchema.safeParse(raw);
+          if (invalid.success) {
+            const details = invalid.data.issues
+              .map(issue => (issue.path ? `${issue.path}: ${issue.message}` : issue.message))
+              .join("; ");
+            return {
+              status: "error",
+              httpStatus: response.status,
+              message: details ? `${invalid.data.error} (${details})` : invalid.data.error,
+            };
+          }
+          const parsedError = apiErrorSchema.safeParse(raw);
+          return {
+            status: "error",
+            httpStatus: response.status,
+            message: parsedError.success ? parsedError.data.error : `Request failed (${response.status})`,
+          };
+        }
+
+        const parsed = boardVerifyResponseSchema.safeParse(raw);
+        if (!parsed.success) {
+          return {
+            status: "error",
+            httpStatus: response.status,
+            message: "Invalid verify response returned by server",
+          };
+        }
+        return { status: "started", verifyId: parsed.data.verifyId };
       } catch (error) {
         return {
           status: "error",

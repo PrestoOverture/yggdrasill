@@ -1,4 +1,5 @@
 import type {
+  FalsificationSummary,
   WorkItemCandidateDiffFlags,
   WorkItemCheck,
   WorkItemCheckFailureKind,
@@ -9,6 +10,7 @@ import { STRINGS } from "../i18n/strings.js";
 import { formatBoardTimestamp, formatShortSha } from "../state/board.js";
 import type { ConflictMarkersSummary } from "../state/m8-cards.js";
 import {
+  buildFalsificationViewModel,
   formatCheckCounts,
   formatSetupDuration,
   getActiveDiffFlags,
@@ -464,6 +466,75 @@ export function LandConfirmationBox({
           {STRINGS.task.landConfirmCancel}
         </button>
       </div>
+    </div>
+  );
+}
+
+export function FalsificationEvidence({
+  falsification,
+  isLanded = false,
+  compact = false,
+}: {
+  falsification: FalsificationSummary | undefined;
+  isLanded?: boolean;
+  compact?: boolean;
+}) {
+  const vm = buildFalsificationViewModel(falsification, { isLanded });
+  if (!vm) return null;
+
+  return (
+    <div
+      className={`m8-falsification-block ${compact ? "is-compact" : ""}`}
+      data-falsification-outcome={vm.outcome}
+      data-provisional={vm.isProvisional ? "true" : "false"}
+    >
+      <div className="m8-card-meta-row">
+        <span className="m8-inline-label">{STRINGS.checks.falsification.heading}</span>
+        <span
+          className="m8-falsification-pill"
+          data-falsification-outcome={vm.outcome}
+          data-tone={vm.tone}
+        >
+          {vm.outcomeLabel}
+        </span>
+        {!compact && (
+          <span className="m8-card-time" title={vm.finishedAt}>
+            {formatBoardTimestamp(vm.finishedAt)}
+          </span>
+        )}
+      </div>
+      {vm.provisionalLabel && (
+        <div className="m8-falsification-provisional">{vm.provisionalLabel}</div>
+      )}
+      {vm.reason && <div className="m8-falsification-reason">{vm.reason}</div>}
+      <div className="m8-falsification-counts">{vm.countsSummary}</div>
+      {vm.cases.length > 0 && vm.casesSummary && (
+        <details className="m8-falsification-cases">
+          <summary>{vm.casesSummary}</summary>
+          <ul className="m8-falsification-case-list">
+            {vm.cases.map(entry => (
+              <li
+                key={entry.key}
+                className="m8-falsification-case-item"
+                data-falsification-verdict={entry.verdict}
+              >
+                <span
+                  className="m8-falsification-verdict"
+                  data-falsification-verdict={entry.verdict}
+                >
+                  {entry.verdictLabel}
+                </span>
+                <code className="m8-falsification-case-file">{entry.file}</code>
+                <span className="m8-falsification-case-name">
+                  {entry.caseName && entry.caseName !== entry.name
+                    ? `${entry.name} (${entry.caseName})`
+                    : entry.name}
+                </span>
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
     </div>
   );
 }

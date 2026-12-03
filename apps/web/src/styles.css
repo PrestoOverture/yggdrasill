@@ -1571,6 +1571,20 @@ pre {
   border-style: dashed;
 }
 
+.board-count-pill[data-board-status="passed_unfalsified"] {
+  background: transparent;
+}
+
+.board-count-pill[data-board-status="passed_verified"] {
+  border-style: solid;
+  background: var(--status-bg);
+}
+
+.board-count-pill .board-status-icon {
+  width: 11px;
+  height: 11px;
+}
+
 [data-border-style="dotted"] {
   border-style: dotted;
 }
@@ -2604,6 +2618,75 @@ pre {
   border: 1px solid var(--border);
   background: var(--surface-2);
   font-size: 12px;
+}
+
+.board-verify-note {
+  margin: 0;
+  font-size: 11.5px;
+  color: var(--text-muted);
+}
+
+.board-verify-note[data-verify-state="running"] {
+  color: var(--accent);
+}
+
+.board-verify-error {
+  margin: 0;
+  font-size: 11.5px;
+}
+
+.board-verification-card {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 7px 9px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  font-size: 12px;
+}
+
+.board-verification-card[data-verification-state="verified"] {
+  border-color: var(--board-passed);
+  background: var(--board-passed-bg);
+}
+
+.board-verification-card[data-verification-state="error"] {
+  border-color: var(--board-failed);
+  background: var(--board-failed-bg);
+}
+
+.board-verification-summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 6px;
+  font-weight: 500;
+}
+
+.board-verification-task-link {
+  border: 0;
+  background: transparent;
+  padding: 0;
+  color: var(--accent);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.board-verification-task-link:hover {
+  text-decoration: underline;
+}
+
+.board-verification-task-label {
+  color: var(--text-muted);
+  font-weight: 600;
+}
+
+.board-verification-detail {
+  margin: 0;
+  font-size: 11.5px;
+  color: var(--text-muted);
 }
 
 .board-source-card {

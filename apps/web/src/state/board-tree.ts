@@ -36,7 +36,7 @@ export function getTreeNodeLabelXOffsetPx(
   return BOARD_TREE_NODE_LABEL_X_OFFSET_PX[kind];
 }
 
-export type SceneStatusCode = SampleStatus | "passed_verified";
+export type SceneStatusCode = SampleStatus;
 
 export type StatusVisual = {
   code: SceneStatusCode;

@@ -7,14 +7,18 @@ import {
 } from "@ygg/protocol";
 import { STRINGS } from "../i18n/strings.js";
 
+export const DEFAULT_AUTO_FALSIFY = true;
+
 export type ProjectSettingsDraft = {
   instructions: string;
   decisions: string;
   maxConcurrentTasks: string;
   workerAutonomy: WorkerAutonomy;
+  autoFalsify?: boolean;
 };
 
-export type ProjectSettingsFormState = ProjectSettingsDraft & {
+export type ProjectSettingsFormState = Omit<ProjectSettingsDraft, "autoFalsify"> & {
+  autoFalsify: boolean;
   saving: boolean;
   error: string | null;
   notice: string | null;
@@ -22,7 +26,12 @@ export type ProjectSettingsFormState = ProjectSettingsDraft & {
 
 export type ProjectSettingsSaveResult =
   | { ok: true; notice: string }
-  | { ok: false; error: string; previousWorkerAutonomy: WorkerAutonomy };
+  | {
+      ok: false;
+      error: string;
+      previousWorkerAutonomy: WorkerAutonomy;
+      previousAutoFalsify?: boolean;
+    };
 
 /**
  * Resolves a project's effective worker autonomy setting, treating an omitted value as "ask".
@@ -31,6 +40,15 @@ export function resolveWorkerAutonomy(
   settings: Pick<ProjectSettings, "workerAutonomy"> | null | undefined,
 ): WorkerAutonomy {
   return settings?.workerAutonomy ?? DEFAULT_WORKER_AUTONOMY;
+}
+
+/**
+ * Resolves a project's automatic revert falsification setting, treating an omitted value as enabled.
+ */
+export function resolveAutoFalsify(
+  settings: Pick<ProjectSettings, "autoFalsify"> | null | undefined,
+): boolean {
+  return settings?.autoFalsify ?? DEFAULT_AUTO_FALSIFY;
 }
 
 /**
@@ -44,6 +62,7 @@ export function createProjectSettingsFormState(
     decisions: settings?.decisions ?? "",
     maxConcurrentTasks: String(settings?.maxConcurrentTasks ?? DEFAULT_MAX_CONCURRENT_TASKS),
     workerAutonomy: resolveWorkerAutonomy(settings),
+    autoFalsify: resolveAutoFalsify(settings),
     saving: false,
     error: null,
     notice: null,
@@ -52,7 +71,7 @@ export function createProjectSettingsFormState(
 
 /**
  * Computes a minimal PATCH payload for Project settings.
- * When only workerAutonomy changed, sends `{ workerAutonomy }`.
+ * When only workerAutonomy or autoFalsify changed, sends only that field.
  * When nothing changed, falls back to the full validated settings payload.
  */
 export function buildProjectSettingsPatch(
@@ -77,6 +96,9 @@ export function buildProjectSettingsPatch(
   if (draft.workerAutonomy !== resolveWorkerAutonomy(current)) {
     patch.workerAutonomy = draft.workerAutonomy;
   }
+  if (draft.autoFalsify !== undefined && draft.autoFalsify !== resolveAutoFalsify(current)) {
+    patch.autoFalsify = draft.autoFalsify;
+  }
 
   if (Object.keys(patch).length === 0) {
     return {
@@ -86,6 +108,7 @@ export function buildProjectSettingsPatch(
         decisions: draft.decisions,
         maxConcurrentTasks: parsedMax,
         workerAutonomy: draft.workerAutonomy,
+        ...(draft.autoFalsify !== undefined ? { autoFalsify: draft.autoFalsify } : {}),
       },
     };
   }
@@ -95,7 +118,7 @@ export function buildProjectSettingsPatch(
 
 /**
  * Executes a Project settings PATCH and returns either a success notice or an error
- * along with the previous workerAutonomy value to restore on conflict or failure.
+ * along with the previous workerAutonomy / autoFalsify values to restore on conflict or failure.
  */
 export async function executeProjectSettingsSave(params: {
   current: ProjectSettings;
@@ -103,9 +126,16 @@ export async function executeProjectSettingsSave(params: {
   onUpdateSettings: (payload: UpdateProjectSettingsRequest) => Promise<void>;
 }): Promise<ProjectSettingsSaveResult> {
   const previousWorkerAutonomy = resolveWorkerAutonomy(params.current);
+  const previousAutoFalsify =
+    params.draft.autoFalsify !== undefined ? resolveAutoFalsify(params.current) : undefined;
   const built = buildProjectSettingsPatch(params.current, params.draft);
   if (!built.ok) {
-    return { ok: false, error: built.error, previousWorkerAutonomy };
+    return {
+      ok: false,
+      error: built.error,
+      previousWorkerAutonomy,
+      ...(previousAutoFalsify !== undefined ? { previousAutoFalsify } : {}),
+    };
   }
   try {
     await params.onUpdateSettings(built.patch);
@@ -115,13 +145,14 @@ export async function executeProjectSettingsSave(params: {
       ok: false,
       error: err instanceof Error ? err.message : STRINGS.settings.saveFailedFallback,
       previousWorkerAutonomy,
+      ...(previousAutoFalsify !== undefined ? { previousAutoFalsify } : {}),
     };
   }
 }
 
 /**
  * Applies a Project settings save outcome to form state.
- * On conflict or error, displays the reason and keeps the previous workerAutonomy value.
+ * On conflict or error, displays the reason and keeps the previous workerAutonomy and autoFalsify values.
  */
 export function applyProjectSettingsSaveResult(
   state: ProjectSettingsFormState,
@@ -141,5 +172,6 @@ export function applyProjectSettingsSaveResult(
     error: result.error,
     notice: null,
     workerAutonomy: result.previousWorkerAutonomy,
+    autoFalsify: result.previousAutoFalsify ?? state.autoFalsify,
   };
 }
