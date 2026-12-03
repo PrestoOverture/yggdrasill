@@ -460,3 +460,15 @@ Both are recorded in `architecture.md` for the person. Until the person decides,
 **Person's answers (2026-12-03, later).** Default-deny writes: use autonomous workers now; autonomous is the everyday setting, and the write allow-list follows after the probe has recorded real writes. Gemini (Antigravity, Gemini CLI) probe: later. Keychain: the person asked what it means. While checking, Claude found that the GitHub CLI token (`repo`, `workflow`) lives in the Keychain and backs Git HTTPS for github.com, so a readable Keychain leaves a worker able to push through `gh` if it deliberately tries. This is recorded in `architecture.md` and the decision is still with the person.
 
 **Keychain decided:** keep it readable; the person moves the GitHub CLI token to file storage (`gh auth login --insecure-storage`), covered by the `~/.config/gh` read-deny. No server change needed.
+
+| Task | Worker | Result |
+|---|---|---|
+| 14.3 Probe check 7 (GitHub CLI token unreachable via `gh`, Git credential fill or a leftover Keychain item; statuses only) and `--record-writes` (metadata snapshot of likely state directories before and after a disposable edit turn) (`9169d31`) | Codex (T3 worktree) | Claude re-ran all checks (394) and reviewed the diff. Merged and pushed (`3fc255f`) |
+
+**Probe 14.3 with the real adapters** (`--record-writes`, Real Test data dir): `default:claude` and `default:codex` both PASS checks 1–6. Check 7 FAILS on both, as expected, because the person has not yet moved the GitHub CLI token out of the Keychain. Writes outside the worktree, with noise from concurrent apps (Cursor, Chrome, T3 Code, input method, Docker) removed:
+- Claude: `~/Library/Caches/claude-cli-nodejs/<project>/mcp-logs-*`, `$CLAUDE_CONFIG_DIR/projects/<project>/…` (transcript, memory dir), `$CLAUDE_CONFIG_DIR/session-env/<session>`, `$CLAUDE_CONFIG_DIR/plugins/…`, `~/.npm/_cacache`, `~/.npm/_logs`.
+- Codex: `~/.codex/{sessions,session_index.jsonl,tmp,cache,skills,models_cache.json}`, `~/.codex/*.sqlite(-wal)`, **`~/.codex/config.toml`** (codex-acp appends a `[projects."<worktree>"]` trust entry per new worktree; probe runs left two stale entries), `~/Library/Caches/bun`, `~/.npm`.
+
+Findings for the write allow-list:
+1. Allowing a whole adapter state directory would let a worker edit the person's own agent configuration, such as Claude `settings.json` hooks or Codex `config.toml` approval policy. Those settings then apply outside the sandbox the next time the person runs the agent. The allow-list has to name the subpaths the adapter writes, and Codex's trust entry needs another route, such as a launch-time config override.
+2. The Claude worker loads the person's own MCP servers and claude.ai connectors (MCP logs for Gmail, Google Drive, Google Docs, Calendar, box and more). Under `bypassPermissions` those tools need no approval. Whether workers keep them is a question for the person.
