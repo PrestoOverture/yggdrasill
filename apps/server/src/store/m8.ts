@@ -3,7 +3,7 @@ import type { Database } from "bun:sqlite";
 import {
   DEFAULT_MAX_CONCURRENT_TASKS, DEFAULT_WORKER_AUTONOMY, type ConversationEntry, type CreateWorkItemRequest,
   type ProjectConversation, type ProjectSettings, type TaskOutcome, type TaskOutcomeCaughtBy,
-  type WorkItem, type WorkItemCandidateDiffFlags, type WorkItemMessage,
+  type WorkItem, type WorkItemCandidate, type WorkItemCandidateDiffFlags, type WorkItemMessage, type WorkItemReviewVerdict,
 } from "@ygg/protocol";
 import type { JUnitCase } from "../board/junit.js";
 import type { BoardVerificationRecord } from "../board/verification.js";
@@ -19,6 +19,16 @@ export type CoordinatorTurn = {
   availableAt: number;
   conversationMessageId?: string;
   signals?: { taskNumber: number; detail: string; report?: string; readyCandidateSha?: string }[];
+  review?: { workItemId: string; candidateSha: string; attempt: number; nudge: boolean };
+  lastActivityAt?: number;
+  stallCancelAt?: number;
+};
+
+export type PendingReview = {
+  sessionId: string;
+  turnId: string;
+  tree: string;
+  nudged: boolean;
 };
 
 export type ProjectLedger = {
@@ -48,6 +58,11 @@ export type TaskRecord = {
   readyAt?: string;
   checkoutPrepared?: boolean;
   recoveryBlocked?: boolean;
+  review?: PendingReview;
+  reworkFindings?: string[];
+  reworkTree?: string;
+  reworkFrom?: WorkItemCandidate;
+  pendingReady?: { verdict: WorkItemReviewVerdict; falsify: boolean };
 };
 
 export type FanoutDecision = {
@@ -218,11 +233,12 @@ export function openM8Store(db: Database) {
       },
     },
     outcomes: {
-      append(record: TaskRecord, at: string, event: TaskOutcome["event"], caughtBy?: TaskOutcomeCaughtBy) {
+      append(record: TaskRecord, at: string, event: TaskOutcome["event"], caughtBy?: TaskOutcomeCaughtBy,
+        override?: TaskOutcome["override"]) {
         const { projectId, id: workItemId, number: taskNumber, candidateSha, checks, diffFlags } = record.item;
         const outcome: TaskOutcome = {
           id: randomUUID(), projectId, workItemId, taskNumber, attempt: record.integrationAttempt ?? 1, at,
-          event, caughtBy, candidateSha, diffFlags,
+          event, caughtBy, override, candidateSha, diffFlags,
           check: checks && {
             outcome: checks.outcome, counts: "counts" in checks ? checks.counts : undefined,
             failureKind: "failureKind" in checks ? checks.failureKind : undefined,

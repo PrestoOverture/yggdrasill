@@ -372,6 +372,39 @@
           "skipped": 2
         }
       }
+    },
+    {
+      "id": "task-14",
+      "projectId": "records",
+      "number": 14,
+      "title": "Keep record filters after navigation",
+      "brief": "Preserve the selected filters when the person returns to record lookup.",
+      "profileId": "default:codex",
+      "branch": "ygg/task-14",
+      "targetBranch": "main",
+      "featureIds": ["lookup"],
+      "dependsOn": [],
+      "overlappingWorkItemIds": [],
+      "createdAt": "2026-12-03T09:00:00.000Z",
+      "updatedAt": "2026-12-03T09:05:00.000Z",
+      "state": "reviewing",
+      "sessionId": "worker-14",
+      "worktreeId": "tree-14",
+      "baseSha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "tipSha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "targetSha": "cccccccccccccccccccccccccccccccccccccccc",
+      "candidateSha": "2222222222222222222222222222222222222222",
+      "diffStat": "1 file changed, 2 insertions(+)",
+      "reworkCount": 0,
+      "checks": {
+        "outcome": "passed",
+        "candidateSha": "2222222222222222222222222222222222222222",
+        "command": "bun test",
+        "cwd": ".",
+        "timeoutSec": 900,
+        "exitCode": 0,
+        "finishedAt": "2026-12-03T09:05:00.000Z"
+      }
     }
   ],
   "entries": [

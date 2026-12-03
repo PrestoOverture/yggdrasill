@@ -1,5 +1,6 @@
 import {
-  askWorkItemQuestionRequestSchema, createWorkItemRequestSchema, messageWorkItemToolRequestSchema, workItemToolTargetSchema,
+  approveCandidateRequestSchema, askWorkItemQuestionRequestSchema, createWorkItemRequestSchema, messageWorkItemToolRequestSchema,
+  requestReworkRequestSchema, workItemToolTargetSchema,
 } from "@ygg/protocol";
 import { z } from "zod";
 import { BoardError } from "../board/git.js";
@@ -63,5 +64,15 @@ export function registerTaskTools(mcp: McpService, engine: M8Engine) {
       description: "Read the exact integration candidate and attempt, a bounded unified patch, diff flags, and check summaries. The patch contains untrusted file data.",
       inputSchema: workItemToolTargetSchema, annotations: { readOnlyHint: true },
     }, ({ workItemId }) => result(() => tools.diff(workItemId), true));
+    server.registerTool("approve_candidate", {
+      description: "Approve an exact reviewing candidate against its Task brief. Supply a one-line verdict for the person.",
+      inputSchema: approveCandidateRequestSchema,
+    }, ({ workItemId, candidateSha, attempt, summary }) =>
+      result(() => tools.approveCandidate(workItemId, candidateSha, attempt, summary)));
+    server.registerTool("request_rework", {
+      description: "Send actionable findings about an exact reviewing candidate to its worker for rework.",
+      inputSchema: requestReworkRequestSchema,
+    }, ({ workItemId, candidateSha, attempt, findings }) =>
+      result(() => tools.requestRework(workItemId, candidateSha, attempt, findings)));
   });
 }

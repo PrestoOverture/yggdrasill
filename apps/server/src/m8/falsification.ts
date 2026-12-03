@@ -1,10 +1,11 @@
-import type { FalsificationCase, FalsificationSummary, Project, TestIdentity, TestResult, WorkItemCheck } from "@ygg/protocol";
+import type { FalsificationCase, FalsificationSummary, Project, TestIdentity, TestResult, WorkItemCandidate, WorkItemCheck } from "@ygg/protocol";
+import { committedBoard } from "../board/files.js";
 import { isBoardMetadataPath } from "../board/git.js";
 import type { JUnitCase } from "../board/junit.js";
 import { matchPaths } from "../board/pathspecs.js";
 import { isTestPath } from "./diff-flags.js";
 
-import { buildControl, changedPaths, checkConfinedCommit, type boardCheck, type buildCandidate } from "./integration.js";
+import { boardCheck, buildControl, changedPaths, checkConfinedCommit } from "./integration.js";
 
 export type FalsificationRecord = Omit<FalsificationSummary, "cases"> & { cases: FalsificationCase[] };
 
@@ -81,19 +82,20 @@ export async function falsifyCommit(project: Project, attempt: string, base: str
   }
 }
 
-export async function falsifyCandidate(project: Project, candidate: Awaited<ReturnType<typeof buildCandidate>>,
-  autoFalsify: boolean, attempt: string, checks: WorkItemCheck, results: JUnitCase[] | undefined,
+export async function falsifyCandidate(project: Project, candidate: WorkItemCandidate,
+  autoFalsify: boolean, attempt: string, results: JUnitCase[] | undefined,
   dataDir: string, signal: AbortSignal, date: () => string, onStart: () => void) {
-  const { targetSha, candidateSha, diffFlags } = candidate.evidence;
+  const { targetSha, candidateSha, diffFlags, checks } = candidate;
   try {
     if (!autoFalsify) return falsificationRecord(date, "skipped", "Automatic falsification is disabled");
     if (checks.outcome === "unavailable") return falsificationRecord(date, "skipped", "There is no confined candidate check");
-    if (diffFlags.testEntryPointsChanged) {
+    if (diffFlags?.testEntryPointsChanged) {
       return falsificationRecord(date, "declined", "The candidate changes test entry points or runner configuration");
     }
     const paths = (await changedPaths(project.path, targetSha, candidateSha))
       .filter(path => !isTestPath(path) && !isBoardMetadataPath(path));
-    const ignored = await matchPaths(project.path, paths, candidate.coverageIgnore ?? [], candidateSha);
+    const board = await committedBoard(project.path, targetSha);
+    const ignored = await matchPaths(project.path, paths, board?.coverageIgnore ?? [], candidateSha);
     if (paths.every(path => ignored.has(path))) return falsificationRecord(date, "skipped", "The candidate changes no production paths");
     if (!results) return falsificationRecord(date, "skipped", "The candidate check did not write a fresh JUnit report");
     if (!identifiedCases(results).some(result => result.status === "passed")) {
@@ -101,7 +103,7 @@ export async function falsifyCandidate(project: Project, candidate: Awaited<Retu
     }
     signal.throwIfAborted();
     onStart();
-    return await falsifyCommit(project, attempt, targetSha, candidateSha, candidate.check, results, dataDir, signal, date);
+    return await falsifyCommit(project, attempt, targetSha, candidateSha, boardCheck(board), results, dataDir, signal, date);
   } catch {
     return falsificationRecord(date, "error", "Could not determine the control for the candidate");
   }

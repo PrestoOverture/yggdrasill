@@ -9,7 +9,8 @@ import {
   apiErrorSchema, boardSampleSceneSchema, boardVerifyResponseSchema, boardViewSchema, checksUnavailableConfirmationRequiredSchema, conversationMessageEntrySchema, m8InvalidRequestBodySchema,
   m8ServerMessageSchema, projectConversationResponseSchema, projectSchema, projectSettingsResponseSchema,
   partialChecksConfirmationRequiredSchema, providerChangeConfirmationRequiredSchema, reassignWorkItemResponseSchema, resolveApprovalCardResponseSchema,
-  selectCoordinatorResponseSchema, sessionInfoSchema, taskOutcomesResponseSchema, workItemCandidateChangedSchema, workItemDetailResponseSchema, workItemListResponseSchema,
+  selectCoordinatorResponseSchema, sessionInfoSchema, taskOutcomesResponseSchema, unreviewedConfirmationRequiredSchema,
+  workItemCandidateChangedSchema, workItemDetailResponseSchema, workItemListResponseSchema,
   workItemMessageSchema, workItemSchema, type ConversationCard, type ConversationCardEntry, type M8ServerMessage, type WorkItem,
 } from "@ygg/protocol";
 import { beginBoardCommit } from "../src/board/commit.js";
@@ -105,6 +106,7 @@ async function commitFiles(root: string, title: string) {
 async function harness(options: {
   swapAgents?: boolean; traceModes?: boolean; driftOnLoad?: boolean; noModeReport?: boolean; workerEnv?: Record<string, string>;
   omitWorkerMode?: string; codexLaunchProbe?: boolean;
+  reviewMode?: "scripted" | "idle" | "stall" | "exit" | "error";
 } = {}) {
   const dir = await realpath(await mkdtemp(join(tmpdir(), "ygg-m8-")));
   const root = join(dir, "project");
@@ -141,6 +143,7 @@ printf '%s\n' "$?" "$@" >> "$FAKE_CODEX_LAUNCH_TRACE"
       ...(agent.id === workerId && options.omitWorkerMode ? [`--omit-mode=${options.omitWorkerMode}`] : [])],
     env: {
       FAKE_M8_CHECKOUT: root,
+      ...(agent.id === coordinatorId && options.reviewMode && { FAKE_M8_REVIEW_MODE: options.reviewMode }),
       ...(options.traceModes && { FAKE_MODE_TRACE: tracePath(agent.id) }),
       ...(options.driftOnLoad && agent.id === workerId && { FAKE_MODE_DRIFT_ON_LOAD: "1" }),
       ...(options.codexLaunchProbe && agent.id === workerId && {
@@ -248,6 +251,18 @@ printf '%s\n' "$?" "$@" >> "$FAKE_CODEX_LAUNCH_TRACE"
     codexHome, codexLaunchTrace,
     select, call, create, item, ready, land, configureChecks, card, reply, connect,
     coordinatorProfileId, workerProfileId,
+    async scriptReview(item: WorkItem, ...calls: { name: string; args?: Record<string, unknown> }[]) {
+      const attempt = store.m8.turns.list(project.id).find(turn => turn.review?.candidateSha === item.candidateSha)!.review!.attempt;
+      const path = join(logs, `review-${item.id}-${attempt}.json`);
+      await writeFile(path + ".tmp", JSON.stringify(calls));
+      await rename(path + ".tmp", path);
+      const prefix = `Review results for ${item.candidateSha}: `;
+      const result = await reply(prefix);
+      if (result.kind !== "message") throw new Error("Expected review tool results");
+      return JSON.parse(result.message.text.slice(result.message.text.indexOf(prefix) + prefix.length)) as {
+        isError?: boolean; content: { text: string }[]; structuredContent?: unknown;
+      }[];
+    },
     async modeTrace(role: "coordinator" | "worker") {
       const file = Bun.file(tracePath(role === "coordinator" ? coordinatorId : workerId));
       if (!(await file.exists())) return [];
@@ -2841,7 +2856,7 @@ sandboxTest("M9 Land after target movement uses the rebuilt candidate's own fals
   } finally { await h.close(); }
 }, testTimeout);
 
-sandboxTest("M9 cancellation stops a control and restart replaces an interrupted attempt", async () => {
+sandboxTest("M9 cancellation stops a control and restart resumes it for the approved candidate", async () => {
   const h = await harness();
   try {
     await configureFalsification(h, `if ! grep -qx 'new behaviour' tracked.txt; then sleep 0.9; fi; ${m9Bun}`);
@@ -2861,7 +2876,310 @@ sandboxTest("M9 cancellation stops a control and restart replaces an interrupted
     await h.restart();
     const ready = await h.ready(2);
     expect(ready.falsification).toMatchObject({ outcome: "completed", counts: { falsified: 1 } });
-    expect(h.store.m8.tasks.get(h.project.id, second.id)!.integrationId).not.toBe(attempt);
+    expect(ready.candidateSha).toBe(second.candidateSha!);
+    expect(ready.reviewVerdict?.outcome).toBe("approved");
+    expect(h.store.m8.tasks.get(h.project.id, second.id)!.integrationId).toBe(attempt);
     expect(await access(control(attempt)).then(() => true, () => false)).toBeFalse();
+  } finally { await h.close(); }
+}, testTimeout);
+
+type ReviewHarness = Awaited<ReturnType<typeof harness>>;
+
+function reviewTarget(h: ReviewHarness, task: WorkItem) {
+  return {
+    workItemId: task.id, candidateSha: task.candidateSha!,
+    attempt: h.store.m8.tasks.get(h.project.id, task.id)!.integrationAttempt!,
+  };
+}
+
+function reviewTurns(h: ReviewHarness, task: WorkItem) {
+  return h.store.m8.turns.list(h.project.id).filter(turn => turn.review?.workItemId === task.id);
+}
+
+function approveReview(h: ReviewHarness, task: WorkItem) {
+  return h.scriptReview(task, {
+    name: "approve_candidate", args: { ...reviewTarget(h, task), summary: "Matches the Task brief" },
+  });
+}
+
+sandboxTest("M10 checks, exact coordinator approval, and then falsification before Ready", async () => {
+  const secret = "fixture-secret-copied-into-a-review";
+  const h = await harness({ reviewMode: "scripted", workerEnv: { FAKE_REVIEW_SECRET: secret } });
+  try {
+    const release = join(h.dir, "release-control");
+    await configureFalsification(h, `if ! grep -qx 'new behaviour' tracked.txt; then while [ ! -f ${shellQuote(release)} ]; do sleep 0.02; done; fi; ${m9Bun}`);
+    const coordinator = await h.select();
+    await h.create({ title: "Implement the requested behaviour", brief: "m9:falsified" });
+    const reviewing = await h.item(1, item => item.state === "reviewing");
+    const record = h.store.m8.tasks.get(h.project.id, reviewing.id)!;
+    const repo = await openRepository(h.root);
+    const control = join(repo.commonDir, "yggdrasill", "worktrees", `integration-${record.integrationId}-control`);
+    expect(reviewing.checks?.outcome).toBe("passed");
+    expect(reviewing.falsification).toBeUndefined();
+    expect(await access(control).then(() => true, () => false)).toBeFalse();
+    expect((await h.detail(reviewing)).cards.some(entry => entry.card.kind === "task_ready")).toBeFalse();
+    const prompt = await until("coordinator review context", () => h.store.replayEvents(0, coordinator.conversation.coordinator!.sessionId!)
+      .map(({ event }) => event).find(event => event.kind === "user_message" && event.text.startsWith("Server candidate review")));
+    if (prompt.kind !== "user_message") throw new Error("Expected the coordinator's review prompt");
+    expect(prompt.text).toContain("get_task_diff");
+    expect(prompt.text).toContain('"brief":"m9:falsified"');
+    expect(prompt.text).toContain('"checks":{"outcome":"passed"');
+    expect(prompt.text).toContain('<untrusted_worker_data>\n"Worker added the falsification fixture"');
+
+    const target = reviewTarget(h, reviewing);
+    const results = await h.scriptReview(reviewing,
+      { name: "get_task_diff", args: { workItemId: reviewing.id } },
+      { name: "approve_candidate", args: { ...target, summary: `Matches the Task brief\nwith a focused test ${secret}` } });
+    expect(results[0].structuredContent).toMatchObject({ ...target, checks: { outcome: "passed" } });
+    expect(results[1].isError).toBeUndefined();
+    await h.item(1, item => item.detail === "Checking falsification");
+    await writeFile(release, "");
+    const ready = await h.ready(1);
+    const reviewVerdict = { outcome: "approved", summary: "Matches the Task brief with a focused test ••••" };
+    expect(ready).toMatchObject({ candidateSha: reviewing.candidateSha, reviewVerdict,
+      falsification: { outcome: "completed", counts: { falsified: 1 } } });
+    expect((await h.card("task_ready")).card).toMatchObject({ candidate: { reviewVerdict, candidateSha: reviewing.candidateSha } });
+  } finally { await h.close(); }
+}, testTimeout);
+
+sandboxTest("M10 re-reviews three changed candidates and logs each set of findings", async () => {
+  const h = await harness({ reviewMode: "scripted" });
+  try {
+    await configureFalsification(h);
+    const coordinator = await h.select();
+    await h.create({ title: "Iterate against the brief", brief: "m9:falsified" });
+    let reviewing = await h.item(1, item => item.state === "reviewing");
+    const shas = [];
+    const previousFindings = ["Fix the first issue", "Tighten the second case", "Cover the remaining case"];
+    for (const [index, findings] of previousFindings.entries()) {
+      const target = reviewTarget(h, reviewing);
+      shas.push(target.candidateSha);
+      const [response] = await h.scriptReview(reviewing, { name: "request_rework", args: { ...target, findings } });
+      expect(response.isError).toBeUndefined();
+      reviewing = await h.item(1, item => item.state === "reviewing" && item.candidateSha !== target.candidateSha);
+      expect(reviewing.reworkCount).toBe(index + 1);
+      expect(reviewing.falsification).toBeUndefined();
+    }
+    const verdict = await approveReview(h, reviewing);
+    expect(verdict[0].isError).toBeUndefined();
+    const ready = await h.ready(1);
+    expect(ready).toMatchObject({ reworkCount: 3, reviewVerdict: { outcome: "approved" },
+      falsification: { outcome: "completed", counts: { falsified: 1 } } });
+    const prompts = h.store.replayEvents(0, coordinator.conversation.coordinator!.sessionId!).map(({ event }) => event)
+      .flatMap(event => event.kind === "user_message" && event.text.startsWith("Server candidate review") ? [event.text] : []);
+    expect(prompts).toHaveLength(4);
+    expect(prompts.at(-1)).toContain(`"previousFindings":${JSON.stringify(previousFindings)}`);
+    expect(prompts.at(-1)).toContain('"candidateChangedSinceLastRound":true');
+    const reviewOutcomes = (await h.outcomes()).filter(outcome => outcome.caughtBy === "review");
+    expect(reviewOutcomes).toMatchObject(shas.map((candidateSha, index) => ({
+      workItemId: ready.id, candidateSha, attempt: index + 1, event: "failed", caughtBy: "review",
+    })));
+    const detail = await h.detail(ready);
+    expect(detail.messages.map(({ delivery }) => delivery)).toEqual(["delivered", "delivered", "delivered"]);
+    expect(detail.cards.filter(entry => entry.card.kind === "task_ready")).toHaveLength(1);
+    expect((await h.card("task_ready")).card).toMatchObject({ candidate: { reworkCount: 3 } });
+  } finally { await h.close(); }
+}, testTimeout);
+
+for (const findings of ["Keep the same tree", "Make no changes"]) {
+  sandboxTest(`M10 no-progress rework surfaces the concern: ${findings}`, async () => {
+    const h = await harness({ reviewMode: "scripted" });
+    try {
+      await configureFalsification(h);
+      await h.select();
+      await h.create({ title: "Review a worker that cannot fix the concern", brief: "m9:falsified" });
+      let reviewing = await h.item(1, item => item.state === "reviewing");
+      if (findings === "Make no changes") {
+        const first = reviewTarget(h, reviewing);
+        const [rework] = await h.scriptReview(reviewing,
+          { name: "request_rework", args: { ...first, findings: "Address the first finding" } });
+        expect(rework.isError).toBeUndefined();
+        reviewing = await h.item(1, item => item.state === "reviewing" && item.candidateSha !== first.candidateSha);
+      }
+      const [response] = await h.scriptReview(reviewing,
+        { name: "request_rework", args: { ...reviewTarget(h, reviewing), findings } });
+      expect(response.isError).toBeUndefined();
+      if (findings === "Keep the same tree") {
+        const worker = h.store.getSession(reviewing.sessionId!)!;
+        await until("worker accepts same-tree rework", () => h.store.replayEvents(0, worker.id).find(({ event }) =>
+          event.kind === "agent_message" && event.text.includes("Waiting for the same-tree commit")));
+        await gitLine(worker.cwd, "-c", "user.name=M10 fixture", "-c", "user.email=fixture@example.test",
+          "commit", "--quiet", "--no-gpg-sign", "--allow-empty", "-m", "Rework commit with the same tree");
+        await writeFile(h.root + ".release", "");
+      }
+      const ready = await h.ready(1);
+      const reviewVerdict = { outcome: "concern", summary: findings };
+      const reworkCount = findings === "Make no changes" ? 2 : 1;
+      expect(ready).toMatchObject({ reviewVerdict, reworkCount, falsification: { outcome: "completed" } });
+      expect(reviewTurns(h, ready)).toHaveLength(reworkCount);
+      expect((await h.card("task_ready")).card).toMatchObject({ candidate: { reviewVerdict, reworkCount } });
+      if (findings === "Keep the same tree") {
+        expect(ready.candidateSha).not.toBe(reviewing.candidateSha!);
+        expect(await gitLine(h.root, "rev-parse", `${ready.candidateSha}^{tree}`))
+          .toBe(await gitLine(h.root, "rev-parse", `${reviewing.candidateSha}^{tree}`));
+      } else {
+        expect(ready.candidateSha).toBe(reviewing.candidateSha!);
+      }
+    } finally { await h.close(); }
+  }, testTimeout);
+}
+
+sandboxTest("M10 verdict tools reject stale SHAs, stale attempts, and candidates that left review", async () => {
+  const h = await harness({ reviewMode: "scripted" });
+  try {
+    await h.configureChecks("true");
+    await h.select();
+    await h.create({ title: "Validate exact review calls", brief: "quick" });
+    const reviewing = await h.item(1, item => item.state === "reviewing");
+    const target = reviewTarget(h, reviewing);
+    const approve = { name: "approve_candidate", args: { ...target, summary: "Matches the Task brief" } };
+    const rework = { name: "request_rework", args: { ...target, findings: "Rework this candidate" } };
+    const results = await h.scriptReview(reviewing,
+      { ...approve, args: { ...approve.args, candidateSha: h.head } },
+      { ...rework, args: { ...rework.args, candidateSha: h.head } },
+      { ...approve, args: { ...approve.args, attempt: target.attempt + 1 } },
+      { ...rework, args: { ...rework.args, attempt: target.attempt + 1 } },
+      approve, approve, rework);
+    expect(results.map(result => result.isError ?? false)).toEqual([true, true, true, true, false, true, true]);
+    for (const result of results.slice(0, 4)) expect(result.content[0].text).toMatch(/SHA or attempt changed/);
+    for (const result of results.slice(5)) expect(result.content[0].text).toMatch(/no longer reviewing/);
+    expect((await h.ready(1)).reviewVerdict?.outcome).toBe("approved");
+    expect((await h.outcomes()).some(outcome => outcome.caughtBy === "review")).toBeFalse();
+  } finally { await h.close(); }
+}, testTimeout);
+
+for (const [mode, reason] of [
+  ["exit", /unavailable|errored/],
+  ["error", /errored/],
+  ["idle", /no verdict after a reminder/],
+  ["stall", /stopped reporting activity/],
+] as const) {
+  sandboxTest(`M10 coordinator liveness recovers a review when the coordinator is ${mode}`, async () => {
+    const h = await harness({ reviewMode: mode });
+    try {
+      await h.configureChecks("true");
+      await h.select();
+      await h.create({ title: "Recover a stalled review", brief: "quick" });
+      if (mode === "stall") {
+        await h.item(1, item => item.state === "reviewing");
+        const runningReview = () => h.store.m8.turns.list(h.project.id).find(turn => turn.state === "running" && turn.review);
+        await until("first review wake", () => runningReview()?.review?.nudge === false || undefined);
+        h.advance(3 * 60_000 + 1);
+        await until("watchdog nudge", () => runningReview()?.review?.nudge || undefined);
+        h.advance(3 * 60_000 + 1);
+      }
+      const ready = await h.ready(1);
+      expect(ready.reviewVerdict).toMatchObject({ outcome: "not_reviewed", summary: expect.stringMatching(reason) });
+      const turns = reviewTurns(h, ready);
+      expect(turns.map(turn => turn.review!.nudge)).toEqual(mode === "idle" || mode === "stall" ? [false, true] : [false]);
+      if (mode === "idle") expect(turns.map(turn => turn.state)).toEqual(["complete", "complete"]);
+      expect((await h.card("task_ready")).card).toMatchObject({ candidate: { reviewVerdict: ready.reviewVerdict } });
+    } finally { await h.close(); }
+  }, testTimeout);
+}
+
+sandboxTest("M10 restart reconciles an interrupted review for the same checked SHA", async () => {
+  const h = await harness({ reviewMode: "scripted" });
+  try {
+    await h.configureChecks("true");
+    await h.select();
+    await h.create({ title: "Restart during review", brief: "quick" });
+    const reviewing = await h.item(1, item => item.state === "reviewing");
+    const target = reviewTarget(h, reviewing);
+    await until("running review", () => reviewTurns(h, reviewing).find(turn => turn.state === "running"));
+    await h.restart();
+    const ready = await h.ready(1);
+    expect(reviewTarget(h, ready)).toEqual(target);
+    expect(ready.reviewVerdict).toEqual({ outcome: "not_reviewed", summary: "the coordinator was interrupted" });
+    expect(reviewTurns(h, ready).map(turn => turn.state)).toEqual(["interrupted"]);
+  } finally { await h.close(); }
+}, testTimeout);
+
+sandboxTest("M10 releases the candidate when the coordinator cannot start the review wake", async () => {
+  const h = await harness();
+  try {
+    await h.configureChecks("true");
+    const coordinator = await h.select();
+    await h.create({ title: "Check after coordinator configuration changes", brief: "gate:worker.txt" });
+    await h.item(1, item => item.state === "working" && Boolean(item.sessionId));
+    const project = h.store.m8.project(h.project.id);
+    h.store.m8.saveProject({ ...project, provider: "changed-provider-fingerprint" });
+    await writeFile(h.root + ".release", "");
+    const ready = await h.ready(1);
+    expect(ready.reviewVerdict).toMatchObject({
+      outcome: "not_reviewed", summary: expect.stringContaining("could not start a turn"),
+    });
+    expect(h.store.replayEvents(0, coordinator.conversation.coordinator!.sessionId!).some(({ event }) =>
+      event.kind === "user_message" && event.text.startsWith("Server candidate review"))).toBeFalse();
+  } finally { await h.close(); }
+}, testTimeout);
+
+sandboxTest("M10 checks pass with no coordinator and the task goes straight to Ready", async () => {
+  const h = await harness();
+  try {
+    await h.configureChecks("true");
+    await h.select();
+    await h.create({ title: "Complete without a selected coordinator", brief: "gate:worker.txt" });
+    const working = await h.item(1, item => item.state === "working" && Boolean(item.sessionId));
+    const project = h.store.m8.project(h.project.id);
+    h.store.m8.saveProject({ ...project, conversation: { ...project.conversation, coordinator: null } });
+    await writeFile(h.root + ".release", "");
+    const ready = await h.ready(1);
+    expect(ready.checks.outcome).toBe("passed");
+    expect(ready.reviewVerdict).toEqual({ outcome: "not_reviewed", summary: "no coordinator" });
+    expect(reviewTurns(h, working)).toHaveLength(0);
+  } finally { await h.close(); }
+}, testTimeout);
+
+sandboxTest("M10 Land during review requires exact confirmation, preserves Git guards, and logs the override", async () => {
+  const h = await harness({ reviewMode: "scripted" });
+  try {
+    await h.configureChecks("true");
+    const head = await gitLine(h.root, "rev-parse", "HEAD");
+    await h.select();
+    await h.create({ title: "Land before the coordinator's verdict", brief: "quick" });
+    const reviewing = await h.item(1, item => item.state === "reviewing");
+    const target = reviewTarget(h, reviewing);
+    const path = `${h.taskPath(reviewing)}/land`;
+    expect(unreviewedConfirmationRequiredSchema.parse(await h.api("POST", path, 409, { candidateSha: target.candidateSha })))
+      .toMatchObject({ candidateSha: target.candidateSha });
+    expect(workItemCandidateChangedSchema.parse(await h.api("POST", path, 409, { candidateSha: head, confirmUnreviewed: true })))
+      .toMatchObject({ candidateSha: target.candidateSha });
+    expect(await h.outcomes()).toEqual([]);
+    const override = { candidateSha: target.candidateSha, confirmUnreviewed: true };
+    await writeFile(join(h.root, "staged.txt"), "Unsaved person change\n");
+    await h.api("POST", path, 202, override);
+    await h.item(1, item => item.state === "reviewing" && Boolean(item.detail?.includes("local changes")));
+    expect(await gitLine(h.root, "rev-parse", "HEAD")).toBe(head);
+    await writeFile(join(h.root, "staged.txt"), "original\n");
+    await h.api("POST", path, 202, override);
+    const landed = await h.item(1, item => item.state === "landed");
+    expect(await gitLine(h.root, "rev-parse", "HEAD")).toBe(landed.candidateSha!);
+    expect(await h.outcomes()).toMatchObject([
+      { event: "landed", override: "unreviewed", candidateSha: target.candidateSha, attempt: target.attempt },
+    ]);
+    expect((await approveReview(h, reviewing))[0]).toMatchObject({ isError: true });
+    expect((await h.detail(landed)).cards.some(entry => entry.card.kind === "task_ready")).toBeFalse();
+  } finally { await h.close(); }
+}, testTimeout);
+
+sandboxTest("M10 a person's routed message reaches the worker and voids the pending review", async () => {
+  const h = await harness({ reviewMode: "scripted" });
+  try {
+    await h.configureChecks("true");
+    await h.select();
+    await h.create({ title: "Steer the worker during review", brief: "quick" });
+    const reviewing = await h.item(1, item => item.state === "reviewing");
+    const target = reviewTarget(h, reviewing);
+    await h.send("#1 Continue with the person's change");
+    const fresh = await h.item(1, item => item.state === "reviewing" && item.candidateSha !== target.candidateSha);
+    expect((await h.detail(fresh)).messages).toMatchObject([
+      { text: "#1 Continue with the person's change", source: "user", delivery: "delivered" },
+    ]);
+    const [late] = await h.scriptReview(reviewing,
+      { name: "approve_candidate", args: { ...target, summary: "Late verdict for the superseded candidate" } });
+    expect(late.isError).toBeTrue();
+    expect((await approveReview(h, fresh))[0].isError).toBeUndefined();
+    expect(await h.ready(1)).toMatchObject({ candidateSha: fresh.candidateSha, reviewVerdict: { outcome: "approved" } });
   } finally { await h.close(); }
 }, testTimeout);

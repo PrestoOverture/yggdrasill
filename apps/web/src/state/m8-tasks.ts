@@ -143,6 +143,7 @@ export function classifyWorkItemGroup(item: WorkItem): TaskSidebarGroupKey {
       return "needs_you";
     case "queued":
     case "working":
+    case "reviewing":
     case "landing":
       return "working";
     case "ready":
@@ -236,6 +237,8 @@ export function getWorkItemStatusMeta(item: WorkItem): WorkItemStatusMeta {
       return { label: "Queued", tone: "neutral" };
     case "working":
       return { label: "Working", tone: "active" };
+    case "reviewing":
+      return { label: "Reviewing", tone: "active" };
     case "waiting": {
       if (item.wait.blocker) {
         return {
