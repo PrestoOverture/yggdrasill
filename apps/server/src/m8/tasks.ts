@@ -85,9 +85,9 @@ export function createTasks(store: Store, ledger: Ledger, sessions: SessionManag
   let stopped = false;
   const records = (id: string) => db.tasks.list(id);
   const cardFields = (item: WorkItem) => ({ workItemId: item.id, taskNumber: item.number });
-  const check = (id: string, taskId: string) => {
+  const check = (id: string, taskId: string, missingMessage = "Task not found") => {
     const task = db.tasks.get(id, taskId);
-    if (!task) throw new ApiError(404, "Task not found");
+    if (!task) throw new ApiError(404, missingMessage);
     return task;
   };
   const messages = (id: string, taskId: string) => db.messages.byField(id, "$.workItemId", taskId);
@@ -427,8 +427,9 @@ export function createTasks(store: Store, ledger: Ledger, sessions: SessionManag
       const record = current();
       const messageId = canRepair ? randomUUID() : undefined;
       const paused = !canRepair || record.integrationRepairSent;
+      const checks = evidence?.checks;
       ledger.write(id, tx => {
-        tx.card({ kind: "task_failed", ...cardFields(record.item), detail, ...(failure && { failure }) });
+        tx.card({ kind: "task_failed", ...cardFields(record.item), detail, ...(failure && { failure }), ...(checks && { checks }) });
         if (messageId) tx.delivery({
           id: messageId, workItemId: taskId, source: "coordinator", delivery: "queued", createdAt: date(),
           text: caughtBy === "merge_conflict" ? detail :
@@ -661,29 +662,44 @@ export function createTasks(store: Store, ledger: Ledger, sessions: SessionManag
     });
   }
 
-  function selectedCandidate(project: Project, taskId: string, sha: string, allowReview = false) {
-    const record = check(project.id, taskId);
+  function selectedCandidate(project: Project, taskId: string, sha: string, action: "host-check" | "rebase" | "land") {
+    const host = action === "host-check";
+    const record = check(project.id, taskId, host
+      ? "The host check did not start because this Task could not be found. Open a Task from the project and try again."
+      : undefined);
     if (record.item.candidateSha !== sha) {
-      throw new CandidateActionError("The Task candidate changed", "candidate_changed", record.item.candidateSha ?? null);
+      throw new CandidateActionError(host
+        ? "The candidate changed before the host check could start. Open the Task, review the current candidate, and try again."
+        : "The Task candidate changed", "candidate_changed", record.item.candidateSha ?? null);
     }
-    if ((record.item.state !== "ready" && !(allowReview && record.item.state === "reviewing")) ||
-        stopping.has(taskId) || landings.has(taskId)) throw new ApiError(409, "The Task is not ready");
-    if (hasFollowUp(record)) throw new ApiError(409, "The Task has a queued follow-up");
+    if ((record.item.state !== "ready" && !(action === "land" && record.item.state === "reviewing")) ||
+        stopping.has(taskId) || landings.has(taskId)) {
+      throw new ApiError(409, host
+        ? "The host check did not start because the Task is not ready. Open the Task to see its current state and try again once it is ready."
+        : "The Task is not ready");
+    }
+    if (hasFollowUp(record)) {
+      throw new ApiError(409, host
+        ? "The host check did not start because a follow-up is queued. Let the follow-up finish, then review the next ready candidate and try again."
+        : "The Task has a queued follow-up");
+    }
     return { ...record, item: record.item };
   }
 
   function requireNoHostCheck(taskId: string) {
-    if (hostChecks.has(taskId)) throw new ApiError(409, "A host check is already running for this Task");
+    if (hostChecks.has(taskId)) {
+      throw new ApiError(409, "A host check is already running for this Task. This request left it running. Wait for the result, then try again.");
+    }
   }
 
   function runHostCheck(project: Project, taskId: string, sha: string) {
-    const record = selectedCandidate(project, taskId, sha);
+    const record = selectedCandidate(project, taskId, sha, "host-check");
     requireNoHostCheck(taskId);
     const candidate = workItemCandidateSchema.parse(record.item);
     const attempt = randomUUID();
     const controller = new AbortController();
     const item = ledger.write(project.id, tx =>
-      tx.task(update({ ...record, hostCheckId: attempt }, { hostCheckRunning: true })));
+      tx.task(update({ ...record, hostCheckId: attempt }, { hostCheckRunning: true, detail: undefined })));
     const done = Promise.resolve().then(async () => {
       let results: JUnitCase[] | undefined;
       const hostCheck = await checkHostCandidate(project, candidate, attempt, controller.signal, date, cases => { results = cases; });
@@ -707,7 +723,7 @@ export function createTasks(store: Store, ledger: Ledger, sessions: SessionManag
   }
 
   function rebaseRetest(project: Project, taskId: string, sha: string) {
-    const record = selectedCandidate(project, taskId, sha);
+    const record = selectedCandidate(project, taskId, sha, "rebase");
     requireNoHostCheck(taskId);
     const item = rebuild(project, record);
     pump(project);
@@ -773,7 +789,7 @@ export function createTasks(store: Store, ledger: Ledger, sessions: SessionManag
   function land(project: Project, taskId: string, request: LandWorkItemRequest) {
     let record;
     try {
-      record = selectedCandidate(project, taskId, request.candidateSha, true);
+      record = selectedCandidate(project, taskId, request.candidateSha, "land");
     } catch (error) {
       if (error instanceof CandidateActionError && error.code === "candidate_changed") {
         const { item } = check(project.id, taskId);
@@ -1005,7 +1021,12 @@ export function createTasks(store: Store, ledger: Ledger, sessions: SessionManag
       if (stopped) return;
       if (record.hostCheckId) {
         await removeHostCheck(record.hostCheckId).catch(() => console.error("Could not remove the interrupted host check checkout"));
-        record = update({ ...record, hostCheckId: undefined }, { hostCheckRunning: undefined });
+        record = update({ ...record, hostCheckId: undefined }, {
+          hostCheckRunning: undefined,
+          ...(record.item.state === "ready" && {
+            detail: "The server restarted before saving a host check result. The Task is still ready. Review the candidate and run the host check again.",
+          }),
+        });
         ledger.write(project.id, tx => tx.task(record));
       }
       if (record.item.state === "landing") {

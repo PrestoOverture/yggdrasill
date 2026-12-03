@@ -31,6 +31,9 @@ export async function githubCredentialResult(read: (file: string) => Promise<str
   const [git, password, keychain] = (await Promise.all([
     read("github-git-exit"), read("github-git-password"), read("github-keychain-exit"),
   ])).map(value => value.trim());
+  if (!gh || !git || !password || !keychain) {
+    return { passed: false, line: `FAIL ${label} (credential checks did not produce all required results)` };
+  }
   // Apple's errSecItemNotFound (-25300) as an 8-bit process exit status.
   if (failed(gh) && failed(git) && password === "0" && keychain === "44") {
     return { passed: true, line: `PASS ${label}` };

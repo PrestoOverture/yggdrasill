@@ -312,7 +312,11 @@ export function createM8Engine(store: Store, sessions: SessionManager, hub: Retu
             return tasks.cancel(current, taskId);
           },
           list: () => tasks.records(id).map(({ item }) => item),
-          get: (taskId: string) => tasks.check(id, taskId).item,
+          get(taskId: string) {
+            const { item } = tasks.check(id, taskId);
+            const failedCheckCards = ledger.cards(id, taskId).filter(({ card }) => card.kind === "task_failed" && card.checks);
+            return failedCheckCards.length ? { ...item, failedCheckCards } : item;
+          },
           diff: (taskId: string) => tasks.candidateDiff(current, taskId),
           approveCandidate(taskId: string, sha: string, attempt: number, summary: string) {
             requireActiveReviewCoordinator(current, sessionId);

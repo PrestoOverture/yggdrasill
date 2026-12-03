@@ -178,6 +178,20 @@ const connection = new AgentApp()
     if (process.env.FAKE_PROMPT_FILE) {
       await writeFile(process.env.FAKE_PROMPT_FILE, prompt.text, { mode: 0o600 });
     }
+    if (agentArgs.includes("--refuse-prompts")) {
+      await message("Fixture refuses to run commands");
+      return { stopReason: "refusal" };
+    }
+    if (agentArgs.includes("--probe-local-command")) {
+      const command = "printf '%s\\n' executed > agent-probe-local";
+      if (!prompt.text.endsWith(`\n${command}`)) throw new Error("Unexpected probe prompt");
+      const child = Bun.spawnSync(["/bin/sh", "-c", command], { stdout: "ignore", stderr: "ignore" });
+      await update({
+        sessionUpdate: "tool_call", toolCallId: "probe-local", title: command, kind: "execute",
+        status: child.exitCode === 0 ? "completed" : "failed",
+      });
+      return { stopReason: "end_turn" };
+    }
 
     async function requestPermission(toolCall: ToolCallUpdate, reject = true, id = sessionId, _meta?: Record<string, unknown>) {
       const { outcome } = await client.request<RequestPermissionResponse>("session/request_permission", {

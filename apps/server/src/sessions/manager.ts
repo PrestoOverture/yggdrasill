@@ -120,7 +120,7 @@ async function checkedCwd(path: string): Promise<string> {
 
 export function createSessionManager({
   store, registry, profiles, hub = createWebSocketHub(store), mcp, dataDir, agentEnvironment = process.env,
-  workerFixtureHome, onPermissionRequest, launchToken,
+  workerFixtureHome, beforeWorkerLaunch, onPermissionRequest, launchToken,
 }: {
   store: Store;
   registry: AgentRegistry;
@@ -130,6 +130,10 @@ export function createSessionManager({
   dataDir?: string;
   agentEnvironment?: NodeJS.ProcessEnv;
   workerFixtureHome?: string;
+  // The manual probe runs a separate child with the exact worker launch boundary.
+  beforeWorkerLaunch?: (launch: {
+    cwd: string; launcher: { command: string; args: string[] }; env: NodeJS.ProcessEnv;
+  }) => Promise<void>;
   onPermissionRequest?: (sessionId: string) => void;
   launchToken?: string;
 }): SessionManager {
@@ -292,7 +296,6 @@ export function createSessionManager({
       if (role && dataDir) boundary = await confine(role, session.cwd, store.getProject(session.projectId)!.path, dataDir, id, {
         agentId: session.agentId, command: config.command, env: config.effectiveEnv, fixtureHome: workerFixtureHome,
       });
-      if (published && get(id).status !== "starting") throw new ApiError(409, "Session was closed");
       if (role === "coordinator" && !boundary) throw new ApiError(409, "Coordinator filesystem confinement is unavailable");
       if (role === "task-worker" && !boundary) throw new ApiError(409, "Task worker filesystem confinement is unavailable");
       const args = autonomous && session.agentId === "antigravity"
@@ -301,6 +304,11 @@ export function createSessionManager({
         ...config.effectiveEnv, ...boundary?.env,
         ...(autonomous && session.agentId === "gemini" && { GEMINI_SANDBOX: "false" }),
       };
+      if (role === "task-worker" && boundary && beforeWorkerLaunch) {
+        const launcher = { command: boundary.command, args: boundary.args };
+        await beforeWorkerLaunch({ cwd: session.cwd, launcher, env });
+      }
+      if (published && get(id).status !== "starting") throw new ApiError(409, "Session was closed");
       const connection = spawnAcp({
         ...config, cwd: session.cwd, secretValues, env,
         command: boundary?.command ?? config.command,
