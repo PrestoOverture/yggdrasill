@@ -3,6 +3,7 @@ import { mkdtemp, mkdir, realpath, rm, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { projectSchema } from "@ygg/protocol";
+import { allowsOrigin } from "../src/http/auth.js";
 import { createRequestHandler } from "../src/http/handler.js";
 import { openStore } from "../src/store/index.js";
 
@@ -109,4 +110,12 @@ test("POST /api/projects accepts only absolute, existing Git roots and stores th
     store.close();
     await rm(folder, { recursive: true, force: true });
   }
+});
+
+test("a page opened as localhost on the server's own port counts as the server origin", () => {
+  expect(allowsOrigin("http://localhost:4420", "http://127.0.0.1:4420", false)).toBe(true);
+  expect(allowsOrigin("http://localhost:4421", "http://127.0.0.1:4420", false)).toBe(false);
+  expect(allowsOrigin("https://localhost:4420", "http://127.0.0.1:4420", false)).toBe(false);
+  expect(allowsOrigin("http://localhost.example:4420", "http://127.0.0.1:4420", false)).toBe(false);
+  expect(allowsOrigin("http://localhost:5173", "http://127.0.0.1:4420", false)).toBe(false);
 });
