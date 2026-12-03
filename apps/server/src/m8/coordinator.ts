@@ -149,7 +149,7 @@ export function createCoordinator(store: Store, ledger: Ledger, sessions: Sessio
     const { projectId } = record.item;
     const existing = db.turns.list(projectId).find(turn =>
       turn.state === "queued" && turn.kind === "wake");
-    const signal = { taskNumber: record.item.number, detail, report: report?.slice(0, 1200), readyCandidateSha };
+    const signal = { taskNumber: record.item.number, detail: detail.slice(0, 2000), report: report?.slice(0, 1200), readyCandidateSha };
     const turn: CoordinatorTurn = existing ? {
       ...existing,
       relatedChainIds: [...new Set([...(existing.relatedChainIds ?? []), record.chainId, ...(record.relatedChainIds ?? [])])]
