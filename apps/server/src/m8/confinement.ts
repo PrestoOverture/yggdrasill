@@ -35,7 +35,7 @@ function pathRules(paths: Iterable<string>, predicate: "literal" | "subpath") {
   return [...new Set(paths)].map(path => `(${predicate} ${JSON.stringify(path)})`).join(" ");
 }
 
-async function workerPaths(hooks: string, fixtureHome?: string): Promise<WorkerPaths> {
+async function workerHomePaths(fixtureHome?: string): Promise<WorkerPaths> {
   const homes = [userInfo().homedir, ...(fixtureHome ? [fixtureHome] : [])];
   async function resolvePaths(relative: string[]) {
     const paths = homes.flatMap(home => relative.map(path => join(home, path)));
@@ -44,7 +44,17 @@ async function workerPaths(hooks: string, fixtureHome?: string): Promise<WorkerP
   const [readDenied, writeDenied] = await Promise.all([
     resolvePaths(workerReadDenied), resolvePaths(workerWriteDenied),
   ]);
-  return { readDenied, writeDenied: [...writeDenied, hooks] };
+  return { readDenied, writeDenied };
+}
+
+async function privateServerPaths(serverData: string) {
+  const files = serverFiles.map(file => join(serverData, file));
+  return [...files, ...await Promise.all(files.map(canonicalPath))];
+}
+
+export async function workerProbeDeniedPaths(serverData: string): Promise<string[]> {
+  const [home, privateFiles] = await Promise.all([workerHomePaths(), privateServerPaths(serverData)]);
+  return [serverData, ...privateFiles, ...home.readDenied, ...home.writeDenied];
 }
 
 function policy(repositoryPaths: string[], dataDir: string, privateFiles: string[], worktree?: string,
@@ -116,8 +126,7 @@ export async function confine(role: ManagedRole | "integration-check", cwd: stri
     throw new ApiError(409, "Task filesystem confinement requires a managed worktree");
   }
   const repositoryPaths = [repo.root, repo.commonDir, ...checkoutPaths.filter(path => path !== worker)];
-  const serverPaths = serverFiles.map(file => join(serverData, file));
-  const privateFiles = [...serverPaths, ...await Promise.all(serverPaths.map(canonicalPath))];
+  const privateFiles = await privateServerPaths(serverData);
   const tempRoot = await realpath(tmpdir());
   if ([...repositoryPaths, serverData].some(path => within(path, tempRoot))) {
     throw new ApiError(409, "The agent needs a temporary directory outside the repository and server data");
@@ -129,8 +138,9 @@ export async function confine(role: ManagedRole | "integration-check", cwd: stri
     const integration = role === "integration-check";
     const hooks = join(scratch, "git-hooks");
     const workerOnly = role === "task-worker" ? {
-      paths: await workerPaths(hooks, fixtureHome), env: await workerGitEnvironment(cwd, hooks),
+      paths: await workerHomePaths(fixtureHome), env: await workerGitEnvironment(cwd, hooks),
     } : undefined;
+    workerOnly?.paths.writeDenied.push(hooks);
     const filesystemPolicy = policy(repositoryPaths, serverData, privateFiles, worker,
       integration ? scratch : undefined, workerOnly?.paths);
     return {

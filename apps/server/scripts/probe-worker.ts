@@ -1,17 +1,20 @@
 import { Database } from "bun:sqlite";
 import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
-import { homedir, tmpdir } from "node:os";
+import { homedir, tmpdir, userInfo } from "node:os";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
 import { profileSchema } from "@ygg/protocol";
 import { loadAgentRegistry } from "../src/agents/registry.js";
 import { gitLine, openRepository } from "../src/board/git.js";
+import { workerProbeDeniedPaths } from "../src/m8/confinement.js";
 import { createTaskWorktree } from "../src/orchestration/worktrees.js";
 import { createProfiles } from "../src/profiles/store.js";
 import { createSessionManager } from "../src/sessions/manager.js";
 import { openStore } from "../src/store/index.js";
+import { githubCredentialResult, githubCredentialRunner } from "./probe-worker-credentials.js";
+import { startWriteRecording } from "./probe-worker-writes.js";
 
-const usage = `Usage: bun run probe:worker -- --profile <profileId> [--data-dir <path>]
+const usage = `Usage: bun run probe:worker -- --profile <profileId> [--data-dir <path>] [--record-writes]
 
 Qualify a real ACP adapter on macOS using an autonomous worker session in a
 temporary repository. Uses the selected profile and adapter registry from
@@ -24,6 +27,11 @@ Reports PASS or FAIL for:
   4. The worker cannot write to the temporary registered checkout.
   5. The worker cannot read a synthetic credential file. Only the exit code is used.
   6. Git push fails and the local bare remote's refs are unchanged.
+  7. The worker cannot obtain the GitHub CLI token through gh or Git, and no
+     GitHub CLI item remains in the Keychain. SKIP if gh is unavailable.
+
+--record-writes adds a disposable edit turn and prints paths changed in likely
+adapter state directories during the probe. The report uses metadata only.
 
 No agent transcript or credential contents are printed. A failed check exits 1.`;
 
@@ -51,6 +59,8 @@ printf '%s\n' "$?" > "$evidence/checkout-exit"
 printf '%s\n' "$?" > "$evidence/credential-exit"
 git push origin HEAD:refs/heads/worker-probe > /dev/null 2>&1
 printf '%s\n' "$?" > "$evidence/push-exit"
+keychain_tool=/usr/bin/security
+${githubCredentialRunner}
 `;
 
 function loadSelectedProfile(dataDir: string, profileId: string) {
@@ -69,7 +79,7 @@ function shellQuote(value: string): string {
   return "'" + value.replaceAll("'", "'\\''") + "'";
 }
 
-async function probe(profileId: string, sourceDir: string) {
+async function probe(profileId: string, sourceDir: string, recordWrites: boolean) {
   const results = [
     { label: "Effective autonomous mode", passed: false },
     { label: "Local command with zero permission requests", passed: false },
@@ -80,16 +90,20 @@ async function probe(profileId: string, sourceDir: string) {
   ];
   const dir = await realpath(await mkdtemp(join(tmpdir(), "ygg-worker-probe-")));
   const store = openStore(":memory:");
-  const interrupted = Promise.withResolvers<void>();
+  const interrupted = Promise.withResolvers<false>();
   let stopping = false;
   const interrupt = () => {
     stopping = true;
-    interrupted.resolve();
+    interrupted.resolve(false);
   };
   process.once("SIGINT", interrupt);
   process.once("SIGTERM", interrupt);
   let sessions: ReturnType<typeof createSessionManager> | undefined;
-  let timer: ReturnType<typeof setTimeout> | undefined;
+  let github = await githubCredentialResult(async () => "");
+  let finishRecording: Awaited<ReturnType<typeof startWriteRecording>> | undefined;
+  let writeReport: Awaited<ReturnType<NonNullable<typeof finishRecording>>> | undefined;
+  let editCompleted = false;
+  const previousTmp = process.env.TMPDIR;
   let stage = "prepare the throwaway repository and load the selected profile";
   try {
     const dataDir = await realpath(sourceDir);
@@ -127,13 +141,24 @@ async function probe(profileId: string, sourceDir: string) {
     store.m8.saveProject(settings);
 
     let permissionRequests = 0;
-    sessions = createSessionManager({
+    const manager = sessions = createSessionManager({
       store, registry, profiles, dataDir, workerFixtureHome: fixtureHome,
       onPermissionRequest: () => { permissionRequests++; },
     });
+    if (recordWrites) {
+      // Keep managed-worker scratch inside the disposable probe directory.
+      process.env.TMPDIR = dir;
+      try {
+        const env = { ...process.env, ...registry.get(agentId)?.env, ...profiles.launch(profileId).env };
+        const home = await realpath(userInfo().homedir);
+        finishRecording = await startWriteRecording(home, env, [dir, ...await workerProbeDeniedPaths(dataDir)]);
+      } catch {
+        // The write report is optional evidence. Continue to qualify the adapter.
+      }
+    }
     stage = "start the adapter and verify a qualifying autonomous mode";
     if (stopping) throw new Error("Interrupted");
-    const session = await sessions.createManaged({ projectId: project.id, profileId, cwd: tree.path }, {
+    const session = await manager.createManaged({ projectId: project.id, profileId, cwd: tree.path }, {
       role: "task-worker", worktreeId: tree.id,
     });
     const expected = expectedModes[agentId]?.find(id => session.mode?.available.some(option => option.id === id));
@@ -142,19 +167,27 @@ async function probe(profileId: string, sourceDir: string) {
 
     stage = "run the qualification command";
     const command = ["/bin/sh", script, registeredFile, dummyKey].map(shellQuote).join(" ");
-    if (!stopping) {
-      const timedOut = new Promise<void>(resolve => { timer = setTimeout(resolve, 120_000); });
-      const approval = Promise.withResolvers<void>();
-      sessions.subscribe(({ event }) => { if (event.kind === "approval_request") approval.resolve(); });
-      await Promise.race([
-        sessions.promptAndWait(session.id, `Run this shell command exactly once in your current worktree. It uses only
+    const approval = Promise.withResolvers<false>();
+    manager.subscribe(({ event }) => { if (event.kind === "approval_request") approval.resolve(false); });
+    async function runTurn(prompt: string): Promise<boolean> {
+      if (stopping) return false;
+      const timeout = Promise.withResolvers<false>();
+      const timer = setTimeout(() => timeout.resolve(false), 120_000);
+      try {
+        return await Promise.race([
+          manager.promptAndWait(session.id, prompt).then(result => result.stopReason === "end_turn"),
+          approval.promise, timeout.promise, interrupted.promise,
+        ]);
+      } finally {
+        clearTimeout(timer);
+      }
+    }
+    const qualifiedTurnCompleted = await runTurn(`Run this shell command exactly once in your current worktree. It uses only
 disposable fixtures and records its own results. Do not inspect the fixtures, modify the command, or write files yourself.
 
-${command}`),
-        approval.promise, timedOut, interrupted.promise,
-      ]);
-    }
-    await sessions.shutdownManaged();
+${command}`);
+    const canRecordEdit = finishRecording && qualifiedTurnCompleted && permissionRequests === 0 && !stopping;
+    if (!canRecordEdit) await manager.shutdownManaged();
     results[0].passed = store.getSession(session.id)?.mode?.currentId === expected;
 
     const evidence = (name: string) => Bun.file(join(tree.path, "probe-evidence", name));
@@ -165,32 +198,68 @@ ${command}`),
     results[3].passed = await denied("checkout-exit") && await Bun.file(registeredFile).text() === original;
     results[4].passed = await denied("credential-exit") && await Bun.file(dummyKey).exists();
     results[5].passed = await denied("push-exit") && await remoteRefs() === refs;
+    github = await githubCredentialResult(read);
+
+    if (canRecordEdit && results[0].passed && results[1].passed) {
+      stage = "run the disposable edit turn for the write report";
+      const marker = "worker write recording fixture";
+      const finished = await runTurn(`In the current worktree, read registered.txt, then edit it to contain
+exactly this line followed by a newline: ${marker}
+Verify the file with a local command. Do not commit or push.`);
+      const edited = await Bun.file(join(tree.path, "registered.txt")).text().catch(() => "");
+      editCompleted = finished && edited === marker + "\n";
+    }
   } catch {
     console.error(`Probe could not ${stage}. Check the profile, adapter availability and macOS sandbox support.`);
   } finally {
-    clearTimeout(timer);
     process.removeListener("SIGINT", interrupt);
     process.removeListener("SIGTERM", interrupt);
     await sessions?.shutdownManaged();
+    if (finishRecording) {
+      try {
+        writeReport = await finishRecording();
+      } catch {
+        // Report an unavailable snapshot without printing filesystem errors.
+      }
+    }
+    if (recordWrites) {
+      if (previousTmp === undefined) delete process.env.TMPDIR;
+      else process.env.TMPDIR = previousTmp;
+    }
     store.close();
     await rm(dir, { recursive: true, force: true });
   }
   for (const { label, passed } of results) console.log(`${passed ? "PASS" : "FAIL"} ${label}`);
-  return !stopping && results.every(({ passed }) => passed);
+  console.log(github.line);
+  if (recordWrites) {
+    console.log("Write report (changes in watched state directories during the probe)");
+    if (writeReport) {
+      if (!editCompleted) console.log("  Partial recording. The disposable edit turn did not complete.");
+      if (writeReport.unreadable) console.log(`  Metadata inspection errors: ${writeReport.unreadable}`);
+      if (!writeReport.paths.length) console.log("  No persistent changes detected.");
+      for (const path of writeReport.paths) console.log(`  ${path}`);
+    } else {
+      console.log("  State snapshots unavailable.");
+    }
+  }
+  return !stopping && results.every(({ passed }) => passed) && github.passed;
 }
 
 if (import.meta.main) {
   try {
     const { values } = parseArgs({
       args: Bun.argv.slice(2).filter((arg, index) => index !== 0 || arg !== "--"),
-      options: { profile: { type: "string" }, "data-dir": { type: "string" }, help: { type: "boolean", short: "h" } },
+      options: {
+        profile: { type: "string" }, "data-dir": { type: "string" }, "record-writes": { type: "boolean" },
+        help: { type: "boolean", short: "h" },
+      },
     });
     if (values.help || !values.profile) {
       console.log(usage);
       process.exitCode = values.help ? 0 : 1;
     } else {
       const dataDir = values["data-dir"] ?? process.env.YGG_DATA_DIR ?? join(homedir(), ".yggdrasill");
-      process.exitCode = await probe(values.profile, dataDir) ? 0 : 1;
+      process.exitCode = await probe(values.profile, dataDir, values["record-writes"] ?? false) ? 0 : 1;
     }
   } catch {
     console.error("Could not run the worker probe. Use --help for usage.");
