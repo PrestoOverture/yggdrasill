@@ -2,7 +2,9 @@
 
 **English** · [中文](README.zh-CN.md)
 
-The bottleneck has shifted from whether an agent can understand your instructions to whether you can understand what the agent did. Yggdrasill is built for that: solving the most problems with the least attention.
+Since models like Claude Opus 5.5, agents understand what we ask and get the task done. We can hand work to them with confidence.
+
+So the bottleneck has moved: from whether agents understand us, to whether we can understand what the agents did. Yggdrasill is built for that: solving the most problems with the least attention.
 
 ## The objective
 
