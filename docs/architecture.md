@@ -386,10 +386,10 @@ Claude, Codex and Gemini (`docs/approvals/`). Real Test M8 showed a Claude worke
   - **Unchanged:** the coordinator stays read-only in manual mode with scoped MCP. Integration checks keep the confined boundary and the 12.4 test-phase network deny, because they run unreviewed candidate code; the host check is the person's way around it.
   - **Qualification.** Offline fake-ACP tests cover mode lock, resume and drift. A manual probe per pinned adapter checks the effective mode, a local command without a card, outbound HTTPS, a denied write to the person's checkout, a denied read of a credential directory (existence only, never contents) and a blocked `git push` to a local bare remote. A configuration that fails is not eligible as a worker.
   - **Asking the person:** nothing in advance; ask when a concrete critical operation needs approval.
-- **No consensus (2026-12-03), for the person to decide:**
-  1. **Keychain.** Claude and Gemini keep it readable because adapter OAuth refresh needs it, accepting that `git-credential-osxkeychain` HTTPS credentials stay reachable. Codex denies general Keychain access and qualifies a scoped refresh; a configuration that needs the full Keychain stays ineligible.
-  2. **Default-deny writes.** All three move to a write allow-list (worktree, scratch, verified adapter state) once the probe has recorded each adapter's real writes. Claude and Gemini would enable autonomous workers before that, with the deny-list above. Codex requires default-deny before the autonomous rollout.
-  Until the person decides, autonomous mode is a per-project local setting that is off by default.
+- **Person's decisions on the no-consensus points (2026-12-03, later):**
+  - **Default-deny writes:** autonomous workers may be used now with the deny-list above. Autonomous mode is the expected everyday setting. The write allow-list (worktree, scratch, verified adapter state) follows once the probe has recorded each adapter's real writes. Codex's dissent (default-deny first) is recorded above.
+  - **Antigravity and Gemini CLI probe:** later. Until it passes, they are not eligible as autonomous workers.
+- **Still open for the person: Keychain.** Claude and Gemini keep it readable because adapter OAuth refresh needs it. Codex denies general Keychain access and qualifies a scoped refresh; a configuration that needs the full Keychain stays ineligible. Found after the roundtable: on the person's machine the Claude login is in the Keychain, the Codex login is a file (`~/.codex/auth.json`), and the GitHub CLI token (scopes `repo`, `workflow`) is in the Keychain, where it also serves Git HTTPS for github.com. While the Keychain is readable, a worker that deliberately runs `gh` or `security` can use that token, so the `~/.config/gh` read-deny and the worker Git environment do not cover it.
 
 **Task worker implementation (14.1).**
 
