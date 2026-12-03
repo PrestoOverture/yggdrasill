@@ -125,10 +125,16 @@ The person (2026-12-03): Yggdrasill replaces c2c for every agent; c2c stays a se
 | 15.1 Protocol for M9.1: JUnit failure kind, existing-tests-modified flag, conflict-marker failure, dependency blocker, outcome log API | Codex | — | `packages/protocol` |
 | 15.2 Server M9.1: per-case results in SQLite, flags, conflict-marker check, outcome log, immediate dependency-blocker wake | Codex | 15.1 | `apps/server` |
 | 15.3 Web M9.1: test-flag split, conflict-marker card, blocker cause, assertion vs error in L2 | Gemini | 15.1 | `apps/web` |
-| 15.4+ M9.2 revert falsification, `passed_verified`, provenance, Verify | Codex, Gemini | 15.2, 15.3, person's answer on auto-run | — |
+| 15.4 Protocol + server M9.2: automatic revert run, Land promotion, `passed_verified`, decay, Verify | Codex | 15.2, 15.3 | `packages/protocol`, `apps/server` |
+| 15.5 Web M9.2: solid glyph, L2 provenance, Verify, Falsification block, `autoFalsify` toggle | Gemini | 15.4 | `apps/web` |
+| 15.6 Board view: bounded, memoized git reads (Real Test run 1) | Codex | 15.4 | `apps/server` |
+| 15.7 Server: Land proof for samples bound after Land, per-case control verdicts on nonzero exit, summary keeps falsified cases, MCP counts (Real Test run 2) | Codex | 15.6 | `apps/server` |
+| 15.8 Server: merge-conflict repair names the target and how to resolve without `git merge`; late ready wake after Land (Real Test run 2) | Codex | 15.6 | `apps/server` |
 | M9.3 hidden-package pilot after an isolation probe | — | M9.2 | — |
 
 **Real Test M9** (for M9.2): on a clone of this repo, a Task that adds a feature and its test lands; the bound sample turns solid green with "Revert-falsified @sha" in L2; a Task whose test passes without its production change stays dashed and says why; a later commit touching the feature paths turns it dashed after a re-run; Verify on a hand commit earns solid green; a test that only errors on the reverted tree earns nothing.
+
+Run 2026-12-03 (`progress.md`): decay, Verify and error cases met; Task → Land → solid green not met (sample bound after Land, finding g). Re-run steps 1–2 after 15.7.
 
 ## Next
 
