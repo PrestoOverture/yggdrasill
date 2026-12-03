@@ -64,6 +64,7 @@ import {
 } from "./m8-settings.js";
 import {
   buildFalsificationViewModel,
+  buildReviewVerdictViewModel,
   canRunHostCheckForWorkItem,
   createHostCheckConfirmation,
   executeHostCheckConfirmation,
@@ -71,13 +72,16 @@ import {
   executeLandConfirmation,
   formatCheckCounts,
   formatFalsificationCounts,
+  formatReworkCount,
   formatSetupDuration,
   getActiveDiffFlags,
   getCheckFailureKind,
   getCheckOutcomeLabel,
   getCheckSetup,
   getInitialLandConfirmation,
+  getLandConfirmationFromResponse,
   getSetupOutcomeLabel,
+  getWorkItemDiffFlags,
   hasPassedHostCheck,
   resolveVisibleHostCheckConfirmation,
   resolveVisibleLandConfirmation,
@@ -4126,5 +4130,327 @@ describe("M9.2 falsification block, autoFalsify settings, and demo fixtures (15.
     const detail23 = await stub.m8.getWorkItemDetail("records", "task-23");
     expect(detail23.workItem.falsification?.outcome).toBe("declined");
     expect(detail23.workItem.falsification?.reason).toBeTruthy();
+  });
+});
+
+describe("M10 review verdict, rework count, and Land during reviewing (16.3)", () => {
+  it("builds review verdict view models with quiet/warning/muted tones and formats rework rounds", () => {
+    expect(buildReviewVerdictViewModel(undefined)).toBeNull();
+    expect(
+      buildReviewVerdictViewModel({ outcome: "approved", summary: "   " }),
+    ).toBeNull();
+
+    expect(
+      buildReviewVerdictViewModel({
+        outcome: "approved",
+        summary: "Matches the brief and adds targeted tests.",
+      }),
+    ).toEqual({
+      outcome: "approved",
+      label: "Approved",
+      summary: "Matches the brief and adds targeted tests.",
+      tone: "quiet",
+    });
+
+    expect(
+      buildReviewVerdictViewModel({
+        outcome: "concern",
+        summary: "Missing edge-case test after rework.",
+      }),
+    ).toEqual({
+      outcome: "concern",
+      label: "Concern",
+      summary: "Missing edge-case test after rework.",
+      tone: "warning",
+    });
+
+    expect(
+      buildReviewVerdictViewModel({
+        outcome: "not_reviewed",
+        summary: "Coordinator session ended before returning a verdict.",
+      }),
+    ).toEqual({
+      outcome: "not_reviewed",
+      label: "Not reviewed",
+      summary: "Coordinator session ended before returning a verdict.",
+      tone: "muted",
+    });
+
+    expect(formatReworkCount(undefined)).toBeNull();
+    expect(formatReworkCount(0)).toBeNull();
+    expect(formatReworkCount(-1)).toBeNull();
+    expect(formatReworkCount(1)).toBe("1 review round");
+    expect(formatReworkCount(2)).toBe("2 review rounds");
+  });
+
+  it("classifies reviewing in Working with 'Reviewing' label and allows Land with unreviewed confirmation", () => {
+    const candidateSha = makeSha("d");
+    const reviewingItem = workItemSchema.parse({
+      ...makeWorkItem({
+        id: "t-rev",
+        number: 40,
+        state: "reviewing",
+        candidateSha,
+      }),
+      diffFlags: {
+        testsChanged: true,
+        existingTestsModified: false,
+        testEntryPointsChanged: false,
+        dependencyFilesChanged: false,
+      },
+    });
+
+    expect(classifyWorkItemGroup(reviewingItem)).toBe("working");
+    expect(getWorkItemStatusMeta(reviewingItem)).toEqual({
+      label: "Reviewing",
+      tone: "active",
+    });
+    expect(getWorkItemDiffFlags(reviewingItem)?.testsChanged).toBe(true);
+
+    const actions = getWorkItemActions(reviewingItem);
+    expect(actions.canLand).toBe(true);
+    expect(actions.landCandidateSha).toBe(candidateSha);
+    expect(actions.needsUnreviewedConfirm).toBe(true);
+    expect(actions.canMessage).toBe(true);
+    expect(actions.clearsCandidateOnMessage).toBe(true);
+    expect(actions.canCancel).toBe(true);
+    expect(actions.canDiscard).toBe(false);
+    expect(actions.canRebaseRetest).toBe(false);
+    expect(actions.canRunHostCheck).toBe(false);
+  });
+
+  it("asks for confirmation before Landing a reviewing Task, sends confirmUnreviewed on confirm, and handles 409 unreviewed_confirmation_required", async () => {
+    const candidateSha = makeSha("e");
+    const reviewingItem = makeWorkItem({
+      id: "t-rev-land",
+      number: 41,
+      state: "reviewing",
+      candidateSha,
+    });
+
+    const landCalls: { taskId: string; candidateSha: string; confirm?: LandConfirmOptions }[] = [];
+    const onLand: LandTaskFn = async (taskId, sha, confirm) => {
+      landCalls.push({ taskId, candidateSha: sha, confirm });
+      return { status: "accepted" };
+    };
+
+    // 1. First click on a reviewing Task opens local unreviewed confirmation without hitting server
+    const attempt = await executeLandAttempt({
+      workItemId: reviewingItem.id,
+      candidateSha,
+      checks: reviewingItem.checks,
+      liveWorkItem: reviewingItem,
+      onLand,
+    });
+    expect(landCalls).toHaveLength(0);
+    expect(attempt.pendingConfirmation).toEqual({
+      kind: "unreviewed",
+      candidateSha,
+      source: "local",
+      originCandidateSha: candidateSha,
+    });
+
+    // Visible while still reviewing on same SHA; dismissed if review completes or SHA changes
+    expect(resolveVisibleLandConfirmation(attempt.pendingConfirmation, reviewingItem)).toEqual(
+      attempt.pendingConfirmation,
+    );
+    const nowReady = makeWorkItem({
+      id: "t-rev-land",
+      number: 41,
+      state: "ready",
+      candidateSha,
+    });
+    expect(resolveVisibleLandConfirmation(attempt.pendingConfirmation, nowReady)).toBeNull();
+    const shaMoved = makeWorkItem({
+      id: "t-rev-land",
+      number: 41,
+      state: "reviewing",
+      candidateSha: makeSha("f"),
+    });
+    expect(resolveVisibleLandConfirmation(attempt.pendingConfirmation, shaMoved)).toBeNull();
+
+    // 2. Confirming sends confirmUnreviewed: true with the exact candidateSha
+    const confirmed = await executeLandConfirmation({
+      workItemId: reviewingItem.id,
+      pending: attempt.pendingConfirmation!,
+      liveWorkItem: reviewingItem,
+      onLand,
+    });
+    expect(confirmed.pendingConfirmation).toBeNull();
+    expect(landCalls).toEqual([
+      {
+        taskId: reviewingItem.id,
+        candidateSha,
+        confirm: { confirmUnreviewed: true },
+      },
+    ]);
+
+    // 3. Server 409 unreviewed_confirmation_required also triggers confirmation and resends with confirmUnreviewed: true
+    const serverSha = makeSha("9");
+    const serverCalls: { taskId: string; candidateSha: string; confirm?: LandConfirmOptions }[] = [];
+    const server409Land: LandTaskFn = async (taskId, sha, confirm) => {
+      serverCalls.push({ taskId, candidateSha: sha, confirm });
+      if (!confirm?.confirmUnreviewed) {
+        return {
+          status: "confirmation_required",
+          confirmation: {
+            error: "Confirm landing before coordinator review",
+            code: "unreviewed_confirmation_required",
+            candidateSha: serverSha,
+          },
+        };
+      }
+      return { status: "accepted" };
+    };
+
+    const staleLocalReady = makeWorkItem({
+      id: "t-rev-409",
+      number: 42,
+      state: "ready",
+      candidateSha: serverSha,
+    });
+    const attempt409 = await executeLandAttempt({
+      workItemId: staleLocalReady.id,
+      candidateSha: serverSha,
+      checks: staleLocalReady.checks,
+      liveWorkItem: staleLocalReady,
+      onLand: server409Land,
+    });
+    expect(serverCalls).toHaveLength(1);
+    expect(attempt409.pendingConfirmation).toEqual({
+      kind: "unreviewed",
+      candidateSha: serverSha,
+      source: "server",
+      originCandidateSha: serverSha,
+    });
+    expect(resolveVisibleLandConfirmation(attempt409.pendingConfirmation, staleLocalReady)).toEqual(
+      attempt409.pendingConfirmation,
+    );
+
+    const confirmed409 = await executeLandConfirmation({
+      workItemId: staleLocalReady.id,
+      pending: attempt409.pendingConfirmation!,
+      liveWorkItem: staleLocalReady,
+      onLand: server409Land,
+    });
+    expect(confirmed409.pendingConfirmation).toBeNull();
+    expect(serverCalls[1]).toEqual({
+      taskId: staleLocalReady.id,
+      candidateSha: serverSha,
+      confirm: { confirmUnreviewed: true },
+    });
+  });
+
+  it("parses 409 unreviewed_confirmation_required in createHttpM8Client and supports reviewing/verdict demo tasks in m8-stub", async () => {
+    const sha = makeSha("8");
+    const originalFetch = globalThis.fetch;
+    const requests: { url: string; body: unknown }[] = [];
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input.toString();
+      const body = init?.body ? JSON.parse(String(init.body)) : undefined;
+      requests.push({ url, body });
+      if (body && !body.confirmUnreviewed) {
+        return new Response(
+          JSON.stringify({
+            error: "Confirm landing before coordinator review",
+            code: "unreviewed_confirmation_required",
+            candidateSha: sha,
+          }),
+          { status: 409, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      return new Response(
+        JSON.stringify(
+          makeWorkItem({
+            id: "task-24",
+            number: 24,
+            state: "landing",
+            candidateSha: sha,
+          }),
+        ),
+        { status: 202, headers: { "Content-Type": "application/json" } },
+      );
+    }) as typeof fetch;
+
+    try {
+      const client = createHttpM8Client("test-token");
+      const first = await client.landWorkItem("records", "task-24", { candidateSha: sha });
+      expect(first).toEqual({
+        status: "confirmation_required",
+        confirmation: {
+          error: "Confirm landing before coordinator review",
+          code: "unreviewed_confirmation_required",
+          candidateSha: sha,
+        },
+      });
+      const pending = getLandConfirmationFromResponse(
+        first.status === "confirmation_required" ? first.confirmation : ({} as never),
+        sha,
+      );
+      expect(pending.kind).toBe("unreviewed");
+
+      const second = await client.landWorkItem("records", "task-24", {
+        candidateSha: sha,
+        confirmUnreviewed: true,
+      });
+      expect(second.status).toBe("accepted");
+      expect(requests[1]?.body).toEqual({ candidateSha: sha, confirmUnreviewed: true });
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+
+    // Demo stub exposes all 4 review cases: reviewing (24), approved (25), concern (26), not_reviewed (27)
+    const stub = createM8StubRuntime();
+    const [listRes, convRes] = await Promise.all([
+      stub.m8.listWorkItems("records"),
+      stub.m8.getConversation("records"),
+    ]);
+    const byId = new Map(listRes.workItems.map(item => [item.id, item]));
+    const t24 = byId.get("task-24");
+    const t25 = byId.get("task-25");
+    const t26 = byId.get("task-26");
+    const t27 = byId.get("task-27");
+
+    expect(t24?.state).toBe("reviewing");
+    expect(t24?.reviewVerdict).toBeUndefined();
+    expect(t25?.state).toBe("ready");
+    expect(t25?.reviewVerdict?.outcome).toBe("approved");
+    expect(t25?.reworkCount).toBe(0);
+    expect(t26?.state).toBe("ready");
+    expect(t26?.reviewVerdict?.outcome).toBe("concern");
+    expect(t26?.reworkCount).toBe(2);
+    expect(t27?.state).toBe("ready");
+    expect(t27?.reviewVerdict?.outcome).toBe("not_reviewed");
+
+    // No Ready card yet for reviewing task-24; Ready cards exist for 25, 26, 27
+    const readyCards = convRes.entries.filter(
+      (entry): entry is ConversationCardEntry =>
+        entry.kind === "card" && entry.card.kind === "task_ready",
+    );
+    expect(readyCards.some(entry => entry.card.kind === "task_ready" && entry.card.workItemId === "task-24")).toBe(false);
+    expect(readyCards.some(entry => entry.card.kind === "task_ready" && entry.card.workItemId === "task-25")).toBe(true);
+    expect(readyCards.some(entry => entry.card.kind === "task_ready" && entry.card.workItemId === "task-26")).toBe(true);
+    expect(readyCards.some(entry => entry.card.kind === "task_ready" && entry.card.workItemId === "task-27")).toBe(true);
+
+    // Landing reviewing task-24 in stub requires confirmUnreviewed, then succeeds
+    if (t24?.state === "reviewing") {
+      const unconfirmed = await stub.m8.landWorkItem("records", "task-24", {
+        candidateSha: t24.candidateSha,
+      });
+      expect(unconfirmed.status).toBe("confirmation_required");
+      if (unconfirmed.status === "confirmation_required") {
+        expect(unconfirmed.confirmation.code).toBe("unreviewed_confirmation_required");
+        expect(unconfirmed.confirmation.candidateSha).toBe(t24.candidateSha);
+      }
+
+      const landed = await stub.m8.landWorkItem("records", "task-24", {
+        candidateSha: t24.candidateSha,
+        confirmUnreviewed: true,
+      });
+      expect(landed.status).toBe("accepted");
+      if (landed.status === "accepted") {
+        expect(landed.workItem.state).toBe("landed");
+      }
+    }
   });
 });

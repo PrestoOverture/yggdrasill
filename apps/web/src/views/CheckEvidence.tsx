@@ -5,13 +5,16 @@ import type {
   WorkItemCheckFailureKind,
   WorkItemCheckSetup,
   WorkItemHostCheck,
+  WorkItemReviewVerdict,
 } from "@ygg/protocol";
 import { STRINGS } from "../i18n/strings.js";
 import { formatBoardTimestamp, formatShortSha } from "../state/board.js";
 import type { ConflictMarkersSummary } from "../state/m8-cards.js";
 import {
   buildFalsificationViewModel,
+  buildReviewVerdictViewModel,
   formatCheckCounts,
+  formatReworkCount,
   formatSetupDuration,
   getActiveDiffFlags,
   getCheckCounts,
@@ -432,6 +435,45 @@ export function LandConfirmationBox({
     );
   }
 
+  if (confirmation.kind === "unreviewed") {
+    return (
+      <div
+        className="m8-confirm-box"
+        role="region"
+        data-confirm-kind="unreviewed"
+        data-candidate-sha={confirmation.candidateSha}
+        aria-label={STRINGS.task.landUnreviewedConfirmTitle}
+      >
+        <strong>{STRINGS.task.landUnreviewedConfirmTitle}</strong>
+        <p>{STRINGS.task.landUnreviewedConfirmBody(shortSha)}</p>
+        <div className="m8-confirm-sha">
+          <span>{STRINGS.task.landConfirmCandidateLabel}:</span>
+          <code className="board-sha" title={confirmation.candidateSha}>
+            {shortSha}
+          </code>
+        </div>
+        <div className="m8-card-actions">
+          <button
+            type="button"
+            className="btn btn-sm btn-primary"
+            disabled={busy}
+            onClick={onConfirm}
+          >
+            {STRINGS.task.landUnreviewedConfirmProceed}
+          </button>
+          <button
+            type="button"
+            className="btn btn-sm btn-subtle"
+            disabled={busy}
+            onClick={onCancel}
+          >
+            {STRINGS.task.landConfirmCancel}
+          </button>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div
       className="m8-confirm-box"
@@ -534,6 +576,44 @@ export function FalsificationEvidence({
             ))}
           </ul>
         </details>
+      )}
+    </div>
+  );
+}
+
+export function ReviewVerdictLine({
+  verdict,
+  reworkCount,
+}: {
+  verdict: WorkItemReviewVerdict | undefined;
+  reworkCount?: number;
+}) {
+  const vm = buildReviewVerdictViewModel(verdict);
+  const reworkLabel = formatReworkCount(reworkCount);
+  if (!vm && !reworkLabel) return null;
+
+  return (
+    <div
+      className="m8-review-verdict-row"
+      data-review-outcome={vm?.outcome}
+      data-tone={vm?.tone}
+    >
+      {vm && (
+        <span
+          className="m8-review-verdict-line"
+          data-review-outcome={vm.outcome}
+          data-tone={vm.tone}
+        >
+          <span className="m8-review-verdict-badge" data-tone={vm.tone}>
+            {vm.label}
+          </span>
+          <span className="m8-review-verdict-summary">{vm.summary}</span>
+        </span>
+      )}
+      {reworkLabel && (
+        <span className="m8-rework-count" data-rework-count={reworkCount}>
+          {reworkLabel}
+        </span>
       )}
     </div>
   );

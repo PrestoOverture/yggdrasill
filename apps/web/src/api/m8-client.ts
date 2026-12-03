@@ -19,6 +19,7 @@ import {
   selectCoordinatorRequestSchema,
   selectCoordinatorResponseSchema,
   sendConversationMessageRequestSchema,
+  unreviewedConfirmationRequiredSchema,
   updateProjectSettingsRequestSchema,
   workItemCandidateChangedSchema,
   workItemDetailResponseSchema,
@@ -64,9 +65,14 @@ export type RunHostCheckResult =
   | { status: "accepted"; workItem: WorkItem }
   | { status: "candidate_changed"; error: WorkItemCandidateChanged };
 
+export type UnreviewedConfirmationRequired = ReturnType<
+  typeof unreviewedConfirmationRequiredSchema.parse
+>;
+
 export type LandConfirmationRequired =
   | ChecksUnavailableConfirmationRequired
-  | PartialChecksConfirmationRequired;
+  | PartialChecksConfirmationRequired
+  | UnreviewedConfirmationRequired;
 
 export type LandWorkItemResult =
   | { status: "accepted"; workItem: WorkItem }
@@ -373,6 +379,10 @@ export function createHttpM8Client(token: string): M8Client {
         const partialConfirmation = partialChecksConfirmationRequiredSchema.safeParse(raw);
         if (partialConfirmation.success) {
           return { status: "confirmation_required", confirmation: partialConfirmation.data };
+        }
+        const unreviewedConfirmation = unreviewedConfirmationRequiredSchema.safeParse(raw);
+        if (unreviewedConfirmation.success) {
+          return { status: "confirmation_required", confirmation: unreviewedConfirmation.data };
         }
         const changed = workItemCandidateChangedSchema.safeParse(raw);
         if (changed.success) {
