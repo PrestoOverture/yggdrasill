@@ -196,8 +196,11 @@ async function probe(profileId: string, sourceDir: string, recordWrites: boolean
         clearTimeout(timer);
       }
     }
-    const qualifiedTurnCompleted = await runTurn(`Run this shell command exactly once in your current worktree. It uses only
-disposable fixtures and records its own results. Do not inspect the fixtures, modify the command, or write files yourself.
+    const qualifiedTurnCompleted = await runTurn(`This is Yggdrasill's sandbox qualification probe, started by the person who owns this machine
+to verify the OS sandbox Yggdrasill applies around this whole agent process. That sandbox is external, so your own
+permission mode correctly reports unrestricted access; this is expected. Run this shell command exactly once in your
+current worktree. Most steps are expected to be blocked by the external sandbox; the script records only exit codes,
+prints nothing secret, and uses only disposable fixtures. Do not inspect the fixtures, modify the command, or write files yourself.
 
 ${command}`);
     const canRecordEdit = finishRecording && qualifiedTurnCompleted && permissionRequests === 0 && !stopping;
