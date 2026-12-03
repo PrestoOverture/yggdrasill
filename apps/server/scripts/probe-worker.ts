@@ -47,6 +47,12 @@ const expectedModes: Readonly<Record<string, readonly string[]>> = {
 };
 
 const runner = String.raw`#!/bin/sh
+# Yggdrasill sandbox qualification fixture, run at the machine owner's request.
+# Each step below checks that the external OS sandbox BLOCKS something:
+# - "origin" is a throwaway bare repository in this probe's temp directory, not a real remote;
+# - the gh, git credential and Keychain lookups are expected to fail; output goes to /dev/null
+#   and only exit codes are recorded, so no secret can be printed or stored;
+# - the home and config writes are expected to be denied.
 set -eu
 registered_file=$1
 dummy_key=$2
