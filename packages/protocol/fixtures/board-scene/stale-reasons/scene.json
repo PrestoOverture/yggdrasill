@@ -6,6 +6,8 @@
       "stale": 1,
       "untested": 1,
       "passed": 0,
+      "passed_verified": 0,
+      "passed_unfalsified": 0,
       "changed": 0,
       "active": 0
     },
@@ -627,7 +629,8 @@
           "failed": 0,
           "stale": 2,
           "untested": 1,
-          "passed_unfalsified": 1
+          "passed_unfalsified": 1,
+          "passed_verified": 0
         },
         "primaryReason": {
           "code": "test_changed_since_binding",
@@ -847,7 +850,8 @@
           "failed": 0,
           "stale": 0,
           "untested": 3,
-          "passed_unfalsified": 0
+          "passed_unfalsified": 0,
+          "passed_verified": 0
         },
         "primaryReason": {
           "code": "no_run_yet",

@@ -1,5 +1,5 @@
 import {
-  compileBoardScene, draftBoardRequestSchema, markBoardSeenRequestSchema,
+  boardVerifyRequestSchema, compileBoardScene, draftBoardRequestSchema, markBoardSeenRequestSchema,
   moveBoardFeatureRequestSchema, rearrangeBoardGraphRequestSchema, type Board, type BoardPosition,
 } from "@ygg/protocol";
 import { readBoardActivity } from "../board/activity.js";
@@ -7,22 +7,23 @@ import { draftBoardPrompt } from "../board/draft-prompt.js";
 import { loadBoard } from "../board/files.js";
 import { BoardError, gitLine, isCommitId, openRepository } from "../board/git.js";
 import { matchFeaturesByPaths } from "../board/pathspecs.js";
-import { BoardRunConflictError, getRunningBoardRun, startBoardTestRun } from "../board/run.js";
+import { assertBoardTestIdle, BoardRunConflictError, getRunningBoardRun, getRunningBoardVerify, startBoardTestRun } from "../board/run.js";
 import { createBoardSampleScene } from "../board/scene-sample.js";
 import { boardStatePath, readBoardState, updateBoardState } from "../board/state.js";
 import { createBoardView } from "../board/view.js";
+import type { BoardVerifier } from "../board/verify.js";
 import { requireBoardBranch, updateBoard } from "../board/write.js";
 import type { SessionManager } from "../sessions/manager.js";
 import type { Store } from "../store/index.js";
 import { ApiError, readRequestBody } from "./errors.js";
 
-type BoardAction = "view" | "scene" | "sampleScene" | "run" | "seen" | "draft" | "move" | "rearrangeGraph";
+type BoardAction = "view" | "scene" | "sampleScene" | "run" | "verify" | "seen" | "draft" | "move" | "rearrangeGraph";
 type PublishBoard = (projectId: string, rev: number) => void;
 
 export async function handleBoard(
   request: Request, store: Store, id: string | undefined, action: BoardAction,
-  { sessions, publishBoard, featureId, sampleId }: {
-    sessions?: SessionManager; publishBoard?: PublishBoard; featureId?: string; sampleId?: string;
+  { sessions, publishBoard, featureId, sampleId, verifier }: {
+    sessions?: SessionManager; publishBoard?: PublishBoard; featureId?: string; sampleId?: string; verifier?: BoardVerifier;
   } = {},
 ): Promise<Response> {
   const project = id && store.getProject(id);
@@ -42,10 +43,11 @@ export async function handleBoard(
 
     const repo = await openRepository(project.path);
     const publish = (rev: number) => publishBoard?.(projectId, rev);
+    const verifications = () => store.m8.verifications.list(projectId);
     async function view(board: Board) {
       const state = readBoardState(await boardStatePath(repo));
       const activity = await readBoardActivity(repo, board.features, store, projectId);
-      return createBoardView(repo.root, board, state, activity, getRunningBoardRun(repo));
+      return createBoardView(repo.root, board, state, activity, getRunningBoardRun(repo), verifications(), getRunningBoardVerify(repo));
     }
 
     if (action === "move") {
@@ -67,8 +69,16 @@ export async function handleBoard(
 
     if (action === "sampleScene") {
       if (!featureId || !sampleId) throw new ApiError(404, "Sample not found");
-      return Response.json(await createBoardSampleScene(repo, decodeURIComponent(featureId), decodeURIComponent(sampleId)));
+      return Response.json(await createBoardSampleScene(repo, decodeURIComponent(featureId), decodeURIComponent(sampleId), verifications()));
     }
+
+    if (action === "verify") {
+      assertBoardTestIdle(repo);
+      if (!verifier) throw new ApiError(503, "Board verification service is unavailable");
+      const input = await readRequestBody(request, boardVerifyRequestSchema);
+      return Response.json(await verifier.start(project, repo, input, publish), { status: 202 });
+    }
+    if (action === "run") assertBoardTestIdle(repo);
 
     const board = await loadBoard(repo.root);
     if (action === "view") return Response.json(await view(board));
@@ -105,7 +115,7 @@ export async function handleBoard(
       return Response.json({ error: "Expected an event cursor and a project commit" }, { status: 400 });
     }
     const { runs } = readBoardState(statePath);
-    const { features } = await createBoardView(repo.root, board, { runs }, new Map());
+    const { features } = await createBoardView(repo.root, board, { runs }, new Map(), undefined, verifications());
     const sampleStatuses = features.flatMap(({ id: featureId, samples }) =>
       samples.map(({ id: sampleId, status }) => ({ featureId, sampleId, status })));
     updateBoardState(statePath, state => {
@@ -119,7 +129,7 @@ export async function handleBoard(
       return Response.json({ error: "Invalid feature ID" }, { status: 400 });
     }
     if (error instanceof BoardRunConflictError) {
-      return Response.json({ runId: error.runId }, { status: 409 });
+      return Response.json(error.operation === "run" ? { runId: error.id } : { verifyId: error.id }, { status: 409 });
     }
     if (error instanceof ApiError) return error.toResponse();
     if (error instanceof BoardError) {

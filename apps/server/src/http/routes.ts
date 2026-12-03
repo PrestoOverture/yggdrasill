@@ -6,6 +6,7 @@ import { orchestrationRoutes, runRoutes } from "./orchestration-routes.js";
 import { m8Routes } from "./m8-routes.js";
 import type { M8Engine } from "../m8/index.js";
 import { postProject } from "./projects.js";
+import type { BoardVerifier } from "../board/verify.js";
 
 type RouteHandler = (request: Request, params: Record<string, string | undefined>) =>
   Response | Promise<Response>;
@@ -14,6 +15,7 @@ export function createRoutes(
   store: Store, services?: AgentServices, runs?: RunEngine,
   publishBoard?: (projectId: string, rev: number) => void,
   m8?: M8Engine,
+  verifier?: BoardVerifier,
 ) {
   const routes: { method: string; pattern: URLPattern; handle: RouteHandler }[] = [
     {
@@ -45,6 +47,11 @@ export function createRoutes(
       method: "POST",
       pattern: new URLPattern({ pathname: "/api/projects/:id/board/test-run" }),
       handle: (request, { id }) => handleBoard(request, store, id, "run", { publishBoard }),
+    },
+    {
+      method: "POST",
+      pattern: new URLPattern({ pathname: "/api/projects/:id/board/verify" }),
+      handle: (request, { id }) => handleBoard(request, store, id, "verify", { publishBoard, verifier }),
     },
     {
       method: "POST",

@@ -126,6 +126,7 @@ const boardRunBaseSchema = z.object({
   timedOut: z.boolean().optional(),
   timeoutSec: z.number().optional(),
   error: z.string().optional(),
+  source: z.enum(["land", "verify"]).optional(),
 });
 
 const boardRunSummarySchema = boardRunBaseSchema.extend({
@@ -137,13 +138,45 @@ export const runningBoardRunSchema = z.object({
   startedAt: z.string(),
 });
 
+export const runningBoardVerifySchema = runningBoardRunSchema.extend({
+  featureId: z.string(),
+  sampleId: z.string(),
+  head: z.string(),
+  baseSha: z.string(),
+});
+
 export const boardRunSchema = boardRunBaseSchema.extend({
   dirty: z.boolean(),
   dirtyFiles: z.array(z.string()).optional(),
   results: z.array(testResultSchema),
 });
 
-export const sampleStatusSchema = z.enum(["failed", "passed_unfalsified", "stale", "untested"]);
+export const sampleStatusSchema = z.enum(["failed", "passed_unfalsified", "stale", "untested", "passed_verified"]);
+
+export const sampleVerificationSchema = z.object({
+  state: z.enum(["verified", "unfalsified", "error", "missing", "declined", "changed_since"]),
+  source: z.literal("revert").optional(),
+  commit: z.string().optional(),
+  candidateSha: z.string().optional(),
+  workItemId: z.string().optional(),
+  reason: z.string().optional(),
+});
+
+export const falsificationCaseSchema = testIdentitySchema.extend({
+  caseName: z.string().optional(),
+  verdict: z.enum(["falsified", "unfalsified", "error", "missing"]),
+});
+
+export const falsificationSummarySchema = z.object({
+  outcome: z.enum(["completed", "declined", "skipped", "error"]),
+  reason: z.string().optional(),
+  counts: z.object({
+    falsified: z.int().nonnegative(), unfalsified: z.int().nonnegative(),
+    error: z.int().nonnegative(), missing: z.int().nonnegative(),
+  }),
+  finishedAt: z.iso.datetime(),
+  cases: z.array(falsificationCaseSchema).max(200),
+});
 
 const sampleStatusSnapshotSchema = z.object({
   featureId: z.string(),
@@ -166,6 +199,7 @@ export const sampleViewSchema = sampleSchema.extend({
   reasons: z.array(z.string()),
   result: testResultSchema.optional(),
   runCommit: z.string().optional(),
+  verification: sampleVerificationSchema.optional(),
 });
 
 export const featureViewSchema = featureSchema.extend({
@@ -195,6 +229,7 @@ export const boardViewSchema = z.object({
   }).nullable(),
   lastRun: boardRunSummarySchema.optional(),
   runningRun: runningBoardRunSchema.optional(),
+  runningVerify: runningBoardVerifySchema.optional(),
 });
 
 export type Layer = z.infer<typeof layerSchema>;
@@ -209,6 +244,10 @@ export type Board = z.input<typeof boardSchema>;
 export type TestResult = z.infer<typeof testResultSchema>;
 export type BoardRun = z.infer<typeof boardRunSchema>;
 export type RunningBoardRun = z.infer<typeof runningBoardRunSchema>;
+export type RunningBoardVerify = z.infer<typeof runningBoardVerifySchema>;
+export type SampleVerification = z.infer<typeof sampleVerificationSchema>;
+export type FalsificationCase = z.infer<typeof falsificationCaseSchema>;
+export type FalsificationSummary = z.infer<typeof falsificationSummarySchema>;
 export type BoardState = z.infer<typeof boardStateSchema>;
 export type SampleStatus = z.infer<typeof sampleStatusSchema>;
 export type SampleView = z.infer<typeof sampleViewSchema>;

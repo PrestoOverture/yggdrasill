@@ -1,20 +1,24 @@
 import { randomUUID } from "node:crypto";
 import { workItemCandidateSchema } from "@ygg/protocol";
 import type {
-  AgentEvent, CreateWorkItemRequest, LandWorkItemRequest, Project, SessionMode, TaskFailure, TaskOutcomeCaughtBy,
+  AgentEvent, BoardRun, CreateWorkItemRequest, LandWorkItemRequest, Project, SessionMode, TaskFailure, TaskOutcomeCaughtBy,
   TaskRoutedCard, WorkItem, WorkItemCandidate, WorkItemMessage, WorkItemWait,
 } from "@ygg/protocol";
-import { BoardError, gitLine } from "../board/git.js";
+import { BoardError, gitLine, openRepository } from "../board/git.js";
+import { committedBoard } from "../board/files.js";
 import type { JUnitCase } from "../board/junit.js";
+import { appendBoardRun, boardStatePath } from "../board/state.js";
+import { makeBoardVerification } from "../board/verification.js";
 import { ApiError } from "../http/errors.js";
-import { discardWorktree, mutateWorktrees, WorktreeError } from "../orchestration/worktrees.js";
+import { discardSnapshotWorktree, discardWorktree, mutateWorktrees, WorktreeError } from "../orchestration/worktrees.js";
 import type { SessionManager } from "../sessions/manager.js";
 import type { Store } from "../store/index.js";
 import type { TaskRecord } from "../store/m8.js";
 import {
-  buildCandidate, checkCandidate, checkHostCandidate, IntegrationConflict, IntegrationConflictMarkers,
+  buildCandidate, changedPaths, checkCandidate, checkHostCandidate, IntegrationConflict, IntegrationConflictMarkers,
   removeHostCheck, removeIntegration, targetTip,
 } from "./integration.js";
+import { falsifyCandidate, identifiedCases } from "./falsification.js";
 import { advanceCandidate, candidateLanded, restorePreparedCheckout } from "./land.js";
 import type { Ledger, LedgerWrite } from "./ledger.js";
 import { boardOverlap, ensureTaskWorktree, finishTaskWorktree, openTaskWorktree, targetBranch, taskDiff, taskRef, verifyTaskBase } from "./task-git.js";
@@ -27,6 +31,7 @@ const discardable = new Set(["queued", "ready", "failed", "interrupted", "cancel
 const clearCandidate = {
   candidateSha: undefined, targetSha: undefined, checks: undefined, hostCheck: undefined,
   baseBehindBy: undefined, diffStat: undefined, diffFlags: undefined,
+  falsification: undefined,
 };
 type Landable = Extract<WorkItem, { state: "ready" | "landing" }>;
 
@@ -44,7 +49,8 @@ class CandidateActionError extends ApiError {
   }
 }
 
-export function createTasks(store: Store, ledger: Ledger, sessions: SessionManager, wake: TaskSignal, waitingMs: number, dataDir: string) {
+export function createTasks(store: Store, ledger: Ledger, sessions: SessionManager, wake: TaskSignal, waitingMs: number,
+  dataDir: string, publishBoard: (projectId: string, rev: number) => void) {
   const { db, date, now } = ledger;
   const active = new Map<string, Promise<void>>();
   const integrations = new Map<string, { controller: AbortController; done: Promise<void> }>();
@@ -426,7 +432,17 @@ export function createTasks(store: Store, ledger: Ledger, sessions: SessionManag
           return;
         }
         ledger.write(id, tx => tx.task(update(current(), { checks })));
-        const evidence: WorkItemCandidate = { ...candidate.evidence, checks };
+        const { candidateSha, targetSha } = candidate.evidence;
+        const falsification = await falsifyCandidate(project, candidate, db.project(id).settings.autoFalsify ?? true, attempt,
+          checks, db.checkResults.get(taskId, candidateSha, attempt), dataDir, signal, date, () => {
+            ledger.write(id, tx => tx.task(update(current(), { detail: "Checking falsification" })));
+          });
+        if (allowed()) db.falsifications.save(taskId, candidateSha, targetSha, attempt, falsification);
+        await discardSnapshotWorktree(project.path, `integration-${attempt}-control`)
+          .catch(() => console.error("Could not remove the falsification checkout"));
+        if (!allowed()) return;
+        const evidence: WorkItemCandidate = { ...candidate.evidence, checks,
+          falsification: { ...falsification, cases: falsification.cases.slice(0, 200) } };
         await mutateWorktrees(project.path, async () => {
           if (!allowed()) return;
           const head = await targetTip(project, current().item);
@@ -539,6 +555,10 @@ export function createTasks(store: Store, ledger: Ledger, sessions: SessionManag
     const behind = await Promise.all(others.map(async ({ item: other }) =>
       behindBy(project, other.targetSha!, head)));
     if (stopped) return;
+    const boardRev = await promoteCheck(project, record).catch(() => {
+      console.warn(`Could not promote Board evidence for Task ${item.id}`);
+    });
+    if (stopped) return;
     ledger.write(project.id, tx => {
       clearStalls(tx, item);
       const landed = update({ ...record, checkoutPrepared: undefined }, {
@@ -555,7 +575,33 @@ export function createTasks(store: Store, ledger: Ledger, sessions: SessionManag
         if (commitsBehind) postBehind(tx, latest.item, head, commitsBehind);
       }
     });
+    if (boardRev !== undefined) publishBoard(project.id, boardRev);
     await closeWorker(item);
+  }
+
+  async function promoteCheck(project: Project, { item, integrationId }: TaskRecord & { item: Landable }) {
+    const { id, candidateSha, targetSha, checks } = item;
+    const repo = await openRepository(project.path);
+    const board = await committedBoard(repo.root, candidateSha);
+    if (!board || !integrationId || checks.outcome === "unavailable") return board?.rev;
+    const cases = db.checkResults.get(id, candidateSha, integrationId);
+    if (!cases) return board.rev;
+    const run: BoardRun = {
+      id: `land-${integrationId}`, commit: candidateSha, source: "land", dirty: false,
+      startedAt: new Date().toISOString(), exitCode: checks.exitCode, results: identifiedCases(cases),
+    };
+    const statePath = await boardStatePath(repo);
+    const falsification = db.falsifications.get(id, candidateSha, targetSha, integrationId);
+    if (falsification && !db.verifications.get(project.id, run.id)) {
+      const [base, paths] = await Promise.all([
+        committedBoard(repo.root, targetSha),
+        changedPaths(repo.root, targetSha, candidateSha),
+      ]);
+      const evidence = await makeBoardVerification(repo.root, board, base, paths, run, falsification, id);
+      db.verifications.set(project.id, run.id, evidence);
+    }
+    appendBoardRun(statePath, run);
+    return board.rev;
   }
 
   function land(project: Project, taskId: string, request: LandWorkItemRequest) {

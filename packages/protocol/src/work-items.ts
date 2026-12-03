@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { testTimeoutSecSchema } from "./board.js";
+import { falsificationSummarySchema, testTimeoutSecSchema } from "./board.js";
 
 export const gitShaSchema = z.string().regex(/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/);
 
@@ -112,6 +112,7 @@ export const workItemCandidateSchema = z.object({
   checks: z.discriminatedUnion("outcome", readyCheckSchemas),
   diffFlags: workItemCandidateDiffFlagsSchema.optional(),
   hostCheck: workItemHostCheckSchema.optional(),
+  falsification: falsificationSummarySchema.optional(),
 }).refine(candidate => candidate.checks.candidateSha === candidate.candidateSha, {
   path: ["checks", "candidateSha"],
   message: "Checks must refer to this candidate",
@@ -147,6 +148,7 @@ const workItemFields = z.object({
   diffStat: z.string().optional(),
   checks: workItemCheckSchema.optional(),
   hostCheck: workItemCandidateSchema.shape.hostCheck,
+  falsification: workItemCandidateSchema.shape.falsification,
   hostCheckRunning: z.literal(true).optional(),
 });
 

@@ -6,6 +6,8 @@ import {
   type WorkItem, type WorkItemCandidateDiffFlags, type WorkItemMessage,
 } from "@ygg/protocol";
 import type { JUnitCase } from "../board/junit.js";
+import type { BoardVerificationRecord } from "../board/verification.js";
+import type { FalsificationRecord } from "../m8/falsification.js";
 
 export type CoordinatorTurn = {
   id: string;
@@ -98,6 +100,13 @@ export function openM8Store(db: Database) {
       seq INTEGER PRIMARY KEY, project TEXT NOT NULL, body TEXT NOT NULL
     );
     CREATE INDEX IF NOT EXISTS m9_task_outcomes_by_project ON m9_task_outcomes(project, seq);
+    CREATE TABLE IF NOT EXISTS m9_falsifications (
+      task TEXT NOT NULL, candidate_sha TEXT NOT NULL, target_sha TEXT NOT NULL,
+      attempt_id TEXT NOT NULL, body TEXT NOT NULL, PRIMARY KEY (task, candidate_sha, target_sha)
+    );
+    CREATE TABLE IF NOT EXISTS m9_board_verifications (
+      project TEXT NOT NULL, id TEXT NOT NULL, body TEXT NOT NULL, PRIMARY KEY (project, id)
+    );
   `);
   const insertResults = db.query(`
     INSERT INTO m9_check_results (task, candidate_sha, attempt_id, attempt, boundary, body)
@@ -125,6 +134,14 @@ export function openM8Store(db: Database) {
   const messages = records<WorkItemMessage>(db, "m8_messages");
   const turns = records<CoordinatorTurn>(db, "m8_turns");
   const decisions = records<FanoutDecision>(db, "m8_decisions");
+  const verifications = records<BoardVerificationRecord>(db, "m9_board_verifications");
+  const putFalsification = db.query(`
+    INSERT INTO m9_falsifications (task, candidate_sha, target_sha, attempt_id, body) VALUES (?, ?, ?, ?, ?)
+    ON CONFLICT(task, candidate_sha, target_sha) DO UPDATE SET attempt_id = excluded.attempt_id, body = excluded.body
+  `);
+  const getFalsification = db.query<{ body: string }, [string, string, string, string]>(`
+    SELECT body FROM m9_falsifications WHERE task = ? AND candidate_sha = ? AND target_sha = ? AND attempt_id = ?
+  `);
   const keys = records<string>(db, "m8_projects");
   const providerKey = keys.get("", "provider-key") ?? randomBytes(32).toString("hex");
   keys.set("", "provider-key", providerKey);
@@ -149,6 +166,7 @@ export function openM8Store(db: Database) {
         ...(canonical?.settings ?? alias.settings), projectId: to,
         coordinatorProfileId: active.settings.coordinatorProfileId, instructions, decisions: decisionsText,
         workerAutonomy: canonical?.settings.workerAutonomy ?? alias.settings.workerAutonomy ?? DEFAULT_WORKER_AUTONOMY,
+        autoFalsify: canonical?.settings.autoFalsify ?? alias.settings.autoFalsify,
       };
       projects.set(to, to, {
         ...active, settings, conversation: { ...active.conversation, projectId: to },
@@ -159,23 +177,35 @@ export function openM8Store(db: Database) {
       for (const message of messages.list(from)) messages.set(to, message.id, message);
       for (const turn of turns.list(from)) turns.set(to, turn.id, turn);
       for (const decision of decisions.list(from)) decisions.set(to, decision.cardId, decision);
-      for (const table of [projects, entries, tasks, messages, turns, decisions]) table.remove(from);
+      for (const record of verifications.list(from)) verifications.set(to, record.id, record);
+      for (const table of [projects, entries, tasks, messages, turns, decisions, verifications]) table.remove(from);
     },
     project(projectId: string): ProjectLedger {
       const existing = projects.get(projectId, projectId);
       if (existing) {
         existing.settings.workerAutonomy ??= DEFAULT_WORKER_AUTONOMY;
+        existing.settings.autoFalsify ??= true;
         return existing;
       }
       return {
         revision: 0, seq: 0,
         settings: { projectId, coordinatorProfileId: null, instructions: "", decisions: "",
-          maxConcurrentTasks: DEFAULT_MAX_CONCURRENT_TASKS, workerAutonomy: DEFAULT_WORKER_AUTONOMY },
+          maxConcurrentTasks: DEFAULT_MAX_CONCURRENT_TASKS, workerAutonomy: DEFAULT_WORKER_AUTONOMY, autoFalsify: true },
         conversation: { projectId, coordinator: null },
       };
     },
     saveProject: (ledger: ProjectLedger) => projects.set(ledger.settings.projectId, ledger.settings.projectId, ledger),
     entries, tasks, messages, turns, decisions,
+    verifications,
+    falsifications: {
+      save(task: string, candidate: string, target: string, attempt: string, record: FalsificationRecord) {
+        putFalsification.run(task, candidate, target, attempt, JSON.stringify(record));
+      },
+      get(task: string, candidate: string, target: string, attempt: string): FalsificationRecord | undefined {
+        const row = getFalsification.get(task, candidate, target, attempt);
+        return row ? JSON.parse(row.body) : undefined;
+      },
+    },
     checkResults: {
       save(record: TaskRecord, candidateSha: string, attemptId: string, boundary: "confined" | "host", cases: JUnitCase[]) {
         // Test output belongs to the runner diagnostic. The result identities and statuses are evidence.

@@ -1,0 +1,239 @@
+import type {
+  Board, BoardRun, FalsificationCase, Sample, SampleVerification, TestIdentity, TestResult,
+} from "@ygg/protocol";
+import { isDeepStrictEqual } from "node:util";
+import { testCaseKey, type FalsificationRecord } from "../m8/falsification.js";
+import { bodyHash, testTemplates } from "./body-hash.js";
+import { boardFile, committedBoard, reportFile } from "./files.js";
+import { git, gitFields, gitLine, isBoardMetadataPath, parsePorcelainDirtyFiles } from "./git.js";
+import { boundTestMatcher, testTemplateMatcher } from "./junit.js";
+import { matchFeaturesByPaths } from "./pathspecs.js";
+
+type Binding = NonNullable<Sample["test"]>;
+type Anchor = { featureId: string; sampleId: string };
+type SampleObservation = Anchor & {
+  test: Binding;
+  paths: string[];
+  bodyHash?: string;
+  cases: { key: string; verdict?: FalsificationCase["verdict"] }[];
+};
+
+export type BoardVerificationRecord = Omit<FalsificationRecord, "cases"> & {
+  id: string;
+  commit: string;
+  source: "revert";
+  workItemId?: string;
+  candidateSha: string;
+  cases: (FalsificationCase & { bodyHash?: string })[];
+  observations: SampleObservation[];
+};
+
+export function matchesBinding(test: TestIdentity, matcher?: (result: TestResult) => boolean) {
+  return (result: TestResult) => result.file === test.file && (matcher ? matcher(result) : result.name === test.name);
+}
+
+export async function makeBoardVerification(root: string, board: Board | undefined, base: Board | undefined,
+  changed: string[], run: Pick<BoardRun, "id" | "commit" | "results">,
+  falsification: FalsificationRecord, workItemId?: string, anchor?: Anchor): Promise<BoardVerificationRecord> {
+  const { commit, id, results } = run;
+  const byCase = new Map(falsification.cases.map(result => [testCaseKey(result), result.verdict]));
+  const falsifiedFiles = new Set(falsification.cases.filter(result => result.verdict === "falsified").map(result => result.file));
+  const resultsByFile = new Map<string, TestResult[]>();
+  for (const result of results) {
+    const group = resultsByFile.get(result.file);
+    if (group) group.push(result);
+    else resultsByFile.set(result.file, [result]);
+  }
+  const hashes = new Map<string, string | undefined>();
+  const sources = new Map<string, Promise<string | undefined>>();
+  const readSource = (file: string) => {
+    let read = sources.get(file);
+    if (!read) {
+      read = git(root, "--literal-pathspecs", "ls-tree", "-z", commit, "--", file).then(entry => {
+        const blob = /^100(?:644|755) blob ([a-f0-9]+)\t/.exec(entry)?.[1];
+        return blob ? git(root, "cat-file", "blob", blob) : undefined;
+      });
+      sources.set(file, read);
+    }
+    return read;
+  };
+
+  const features = board?.features ?? [];
+  const affected = anchor ? [] : await matchFeaturesByPaths(root, changed.filter(file => !isBoardMetadataPath(file)), features, commit);
+  const observations: SampleObservation[] = [];
+  for (const feature of features) {
+    if (anchor && feature.id !== anchor.featureId) continue;
+    const prior = base?.features.find(other => other.id === feature.id);
+    for (const sample of feature.samples) {
+      const { test } = sample;
+      if (!test || (anchor && sample.id !== anchor.sampleId)) continue;
+      const file = reportFile(root, test.file);
+      if (!file) continue;
+      const bindingChanged = !isDeepStrictEqual(prior?.samples.find(other => other.id === sample.id)?.test, test) ||
+        !isDeepStrictEqual(prior?.paths, feature.paths);
+      const directlyAffected = anchor || bindingChanged || affected.includes(feature.id) || changed.includes(file);
+      if (!directlyAffected && !falsifiedFiles.has(file)) continue;
+      const read = () => readSource(file);
+      const matcher = await boundTestMatcher({ ...test, file }, read);
+      const matching = (resultsByFile.get(file) ?? []).filter(matchesBinding({ ...test, file }, matcher));
+      const cases = matching.map(result => {
+        const key = testCaseKey(result);
+        return { key, verdict: byCase.get(key) };
+      });
+      if (!directlyAffected && !cases.some(result => result.verdict === "falsified")) continue;
+
+      const source = await read();
+      const hash = source === undefined ? undefined : bodyHash(file, source, test.name);
+      if (hash) {
+        for (const { key } of cases) hashes.set(key, hash);
+      }
+      observations.push({ featureId: feature.id, sampleId: sample.id, test, paths: feature.paths, bodyHash: hash, cases });
+    }
+  }
+  const templates = new Map<string, ReturnType<typeof testTemplates>>();
+  const cases = await Promise.all(falsification.cases.map(async result => {
+    if (result.verdict !== "falsified") return result;
+    const { file, name } = result;
+    const observedHash = hashes.get(testCaseKey(result));
+    if (observedHash) return { ...result, bodyHash: observedHash };
+    const source = await readSource(file);
+    if (source === undefined) return result;
+    const directHash = bodyHash(file, source, name);
+    if (directHash) return { ...result, bodyHash: directHash };
+    let declarations = templates.get(file);
+    if (!declarations) {
+      declarations = testTemplates(file, source);
+      templates.set(file, declarations);
+    }
+    const expanded = declarations.filter(({ name, title }) => testTemplateMatcher(name, title)?.({ ...result, status: "passed" }));
+    return expanded.length === 1 ? { ...result, bodyHash: bodyHash(file, source, expanded[0].name) } : result;
+  }));
+  return { ...falsification, cases, id, source: "revert", commit, candidateSha: commit, workItemId, observations };
+}
+
+function observationState(record: BoardVerificationRecord, observation: SampleObservation): Pick<SampleVerification, "state" | "reason"> {
+  if (record.outcome === "declined" || record.outcome === "error") return { state: record.outcome, reason: record.reason };
+  if (record.outcome === "skipped") return { state: "unfalsified", reason: record.reason };
+  const { cases } = observation;
+  if (cases.some(result => result.verdict === "error")) return { state: "error", reason: "A bound case errored on the control" };
+  if (cases.some(result => result.verdict === "unfalsified")) {
+    return { state: "unfalsified", reason: "A bound case still passed on the control" };
+  }
+  if (!cases.length || cases.some(result => result.verdict !== "falsified")) {
+    return { state: "missing", reason: "A bound case did not have comparable candidate and control results" };
+  }
+  if (!observation.bodyHash) return { state: "missing", reason: "Could not identify the bound test body at this commit" };
+  if (observation.test.bodyHash !== undefined && observation.test.bodyHash !== observation.bodyHash) {
+    return { state: "changed_since", reason: "The bound test body changed since it was linked" };
+  }
+  return { state: "verified" };
+}
+
+export function boardVerificationReader(root: string, head: string, runs: BoardRun[], records: readonly BoardVerificationRecord[]) {
+  const latest = new Map<string, { record: BoardVerificationRecord; observation: SampleObservation }[]>();
+  for (const record of records) {
+    for (const observation of record.observations) {
+      const key = JSON.stringify([observation.featureId, observation.sampleId]);
+      const group = latest.get(key);
+      if (group) group.push({ record, observation });
+      else latest.set(key, [{ record, observation }]);
+    }
+  }
+  const ancestry = new Map<string, Promise<boolean>>();
+  function isAncestor(sha: string) {
+    let check = ancestry.get(sha);
+    if (!check) {
+      check = sha === head ? Promise.resolve(true) :
+        git(root, "merge-base", "--is-ancestor", sha, head).then(() => true, () => false);
+      ancestry.set(sha, check);
+    }
+    return check;
+  }
+  const changes = new Map<string, Promise<string[]>>();
+  function changedSince(commit: string) {
+    let check = changes.get(commit);
+    if (!check) {
+      // Log paths from each commit, so editing a file and then reverting it still expires proof.
+      check = commit === head ? Promise.resolve([]) : git(root, "log", "--format=", "--name-only", "-z",
+        "--no-renames", "--diff-merges=first-parent", `${commit}..${head}`, "--")
+        .then(output => [...new Set(gitFields(output))]);
+      changes.set(commit, check);
+    }
+    return check;
+  }
+  const boardChanges = new Map<string, Promise<(Board | undefined)[]>>();
+  const committedBoards = new Map<string, Promise<Board | undefined>>();
+  function boardsSince(commit: string) {
+    let check = boardChanges.get(commit);
+    if (!check) {
+      check = gitLine(root, "log", "--first-parent", "--format=%H", `${commit}..${head}`, "--", boardFile)
+        .then(output => Promise.all(output.split("\n").filter(Boolean).map(sha => {
+          let board = committedBoards.get(sha);
+          if (!board) {
+            board = committedBoard(root, sha).catch(() => undefined);
+            committedBoards.set(sha, board);
+          }
+          return board;
+        })));
+      boardChanges.set(commit, check);
+    }
+    return check;
+  }
+  let dirty: Promise<string[]> | undefined;
+
+  return async ({ featureId, sampleId }: Anchor, test: Binding, file: string | undefined, paths: string[],
+    currentHash: string | undefined, results: TestResult[], matches: (result: TestResult) => boolean): Promise<SampleVerification | undefined> => {
+    const group = latest.get(JSON.stringify([featureId, sampleId]));
+    if (!group) return;
+    let latestApplicable: SampleVerification | undefined;
+    for (const { record, observation } of [...group].reverse()) {
+      if (!await isAncestor(record.commit)) continue;
+      const summary = await evaluate(record, observation);
+      if (summary.state === "verified") return summary;
+      latestApplicable ??= summary;
+    }
+    if (latestApplicable) return latestApplicable;
+    const { source, commit, candidateSha, workItemId } = group[group.length - 1].record;
+    return { source, commit, candidateSha, workItemId, state: "changed_since",
+      reason: "The verification commit is outside the current history" };
+
+    async function evaluate(record: BoardVerificationRecord, observation: SampleObservation): Promise<SampleVerification> {
+      const provenance = { source: record.source, commit: record.commit, candidateSha: record.candidateSha, workItemId: record.workItemId };
+      const expired = (reason: string): SampleVerification => ({ ...provenance, state: "changed_since", reason });
+      if (!file || !isDeepStrictEqual(observation.test, test) || !isDeepStrictEqual(observation.paths, paths)) {
+        return expired("The test binding or feature paths changed");
+      }
+      const state = observationState(record, observation);
+      if (state.state !== "verified") return { ...provenance, ...state };
+      if (currentHash !== observation.bodyHash) return expired("The bound test body changed");
+
+      dirty ??= git(root, "status", "--porcelain=v1", "-z", "--untracked-files=all").then(parsePorcelainDirtyFiles);
+      const changed = await changedSince(record.commit);
+      const relevant = [...new Set([...changed, ...await dirty])];
+      if (relevant.includes(file) || (await matchFeaturesByPaths(root, relevant.filter(path => !isBoardMetadataPath(path)),
+        [{ id: featureId, paths }], head)).length) {
+        return expired("The feature paths or bound test file changed");
+      }
+      if (changed.includes(boardFile) && (await boardsSince(record.commit)).some(board => {
+        const feature = board?.features.find(feature => feature.id === featureId);
+        const bound = feature?.samples.find(sample => sample.id === sampleId)?.test;
+        return !isDeepStrictEqual(bound, observation.test) || !isDeepStrictEqual(feature?.paths, observation.paths);
+      })) return expired("The test binding or feature paths changed");
+
+      const index = runs.findIndex(run => run.id === record.id);
+      if (index < 0) return { ...provenance, state: "missing", reason: "The verification run is missing from Board history" };
+      for (const run of runs.slice(index + 1)) {
+        if (run.results.some(result => result.status === "failed" && matches(result)) &&
+            await isAncestor(run.commit) &&
+            await git(root, "merge-base", "--is-ancestor", record.commit, run.commit).then(() => true, () => false)) {
+          return expired("A later applicable run failed");
+        }
+      }
+      const keys = new Set(observation.cases.map(result => result.key));
+      if (results.length && results.some(result => result.status !== "passed" || !keys.has(testCaseKey(result)))) {
+        return { ...provenance, state: "missing", reason: "The current run includes a bound case without passing verification evidence" };
+      }
+      return { ...provenance, ...state };
+    }
+  };
+}

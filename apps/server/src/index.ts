@@ -5,6 +5,7 @@ import { extname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { loadAgentRegistry } from "./agents/registry.js";
+import { createBoardVerifier } from "./board/verify.js";
 import { createRequestHandler } from "./http/handler.js";
 import { createMcpService } from "./mcp/server.js";
 import { registerTaskTools } from "./mcp/task-tools.js";
@@ -41,9 +42,10 @@ export function startServer(options: {
   const runs = createRunEngine({ store: options.store, sessions, hub });
   registerRunTools(mcp, runs);
   const m8 = createM8Engine(options.store, sessions, hub, options.dataDir, options.m8Timings);
+  const verifier = createBoardVerifier(options.store, options.dataDir);
   registerTaskTools(mcp, m8);
   const handle = createRequestHandler({
-    ...options, token, webRoot, mcp, runs, m8, agents: { registry, profiles, sessions }, publishBoard: hub.publishBoard,
+    ...options, token, webRoot, mcp, runs, m8, verifier, agents: { registry, profiles, sessions }, publishBoard: hub.publishBoard,
   });
 
   const server = Bun.serve({
@@ -70,7 +72,7 @@ export function startServer(options: {
 
   const stop = server.stop.bind(server);
   server.stop = async (closeActiveConnections) => {
-    await m8.shutdown();
+    await Promise.all([m8.shutdown(), verifier.shutdown()]);
     await stop(closeActiveConnections);
   };
   return { server, token, hub, m8 };

@@ -305,6 +305,22 @@ const connection = new AgentApp()
         }
         await writeFile(fileTask[2], `worker file: ${fileTask[2]}\n`);
         await message(`Worker wrote ${fileTask[2]}`);
+      } else if (brief?.startsWith("m9:")) {
+        const kind = brief.slice(3);
+        const changed = 'readFileSync("tracked.txt", "utf8").trim() === "new behaviour"';
+        const testCode = kind === "template" || kind === "mixed-template"
+          ? `test.each([1, 2])("case %i > detail", n => expect(changed${kind === "mixed-template" ? " || n === 2" : ""}).toBe(true));`
+          : kind === "missing" ? 'if (changed) { test("case", () => {}); } else { test("other", () => {}); }'
+          : `test("case", () => { ${kind === "error" ? 'if (!changed) throw new TypeError("control error"); ' : ""}
+              expect(${kind === "unfalsified" || kind === "test-only" ? "true" : "changed"}).toBe(true); });`;
+        if (kind !== "test-only") await writeFile("tracked.txt", "new behaviour\n");
+        if (kind === "declined") await writeFile("test.config.ts", "export {};\n");
+        await writeFile("behaviour.test.ts", `import { expect, test } from "bun:test";
+          import { readFileSync } from "node:fs";
+          const changed = ${changed};
+          ${testCode}
+        `);
+        await message("Worker added the falsification fixture");
       } else if (brief === "git push guard") {
         const git = (...args: string[]) => Bun.spawnSync(["git", ...args], { stderr: "pipe" });
         const push = (to: string, name: string, ...options: string[]) =>

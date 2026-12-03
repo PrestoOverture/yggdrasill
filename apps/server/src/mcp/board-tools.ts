@@ -13,6 +13,7 @@ import { BoardError, openRepository } from "../board/git.js";
 import { relationIndex, removeRelation, upsertRelation } from "../board/relations.js";
 import { boardStatePath, readBoardState } from "../board/state.js";
 import { createBoardView } from "../board/view.js";
+import type { BoardVerificationRecord } from "../board/verification.js";
 import { requireBoardBranch, updateBoard } from "../board/write.js";
 
 const id = z.string().min(1);
@@ -325,16 +326,17 @@ function toolResult(data: Record<string, unknown>): CallToolResult {
 }
 
 function summarizeSamples(samples: SampleView[]) {
-  const sampleCounts: Record<SampleStatus, number> = { failed: 0, passed_unfalsified: 0, stale: 0, untested: 0 };
+  const sampleCounts: Partial<Record<SampleStatus, number>> = { failed: 0, passed_unfalsified: 0, stale: 0, untested: 0 };
   const attentionSamples: Pick<SampleView, "id" | "status" | "reasons">[] = [];
   for (const { id, status, reasons } of samples) {
-    sampleCounts[status]++;
-    if (status !== "passed_unfalsified") attentionSamples.push({ id, status, reasons });
+    sampleCounts[status] = (sampleCounts[status] ?? 0) + 1;
+    if (status !== "passed_unfalsified" && status !== "passed_verified") attentionSamples.push({ id, status, reasons });
   }
   return { sampleCounts, attentionSamples };
 }
 
-export async function readBoardTool(projectPath: string, detail: "summary" | "full", featureId?: string, featureIds?: string[]) {
+export async function readBoardTool(projectPath: string, detail: "summary" | "full", featureId?: string, featureIds?: string[],
+  verifications?: readonly BoardVerificationRecord[]) {
   const repo = await openRepository(projectPath);
   const board = await loadBoard(repo.root);
   if (featureId !== undefined) requireFeature(board.features.find(feature => feature.id === featureId));
@@ -346,7 +348,7 @@ export async function readBoardTool(projectPath: string, detail: "summary" | "fu
     }
   }
   const { runs } = readBoardState(await boardStatePath(repo));
-  const view = await createBoardView(repo.root, board, { runs }, new Map());
+  const view = await createBoardView(repo.root, board, { runs }, new Map(), undefined, verifications);
   const selectedIds = new Set(featureIds ?? (featureId === undefined ? [] : [featureId]));
   const features = view.features.filter(feature => !selectedIds.size || selectedIds.has(feature.id));
   const relations = (view.relations ?? []).filter(({ featureId, reliesOn }) =>
@@ -369,15 +371,16 @@ export async function readBoardTool(projectPath: string, detail: "summary" | "fu
       ...(shortName !== undefined && { shortName }), place, paths,
       ...(summaryOnly ? { status, behaviourCount: behaviours.length, ...summarizeSamples(samples) } : {
         behaviours, status,
-        samples: samples.map(({ id, text, layer, place, test, status, reasons }) => ({
-          id, text, layer, place, ...(test !== undefined && { test }), status, reasons,
+        samples: samples.map(({ id, text, layer, place, test, status, reasons, verification }) => ({
+          id, text, layer, place, ...(test !== undefined && { test }), status, reasons, ...(verification && { verification }),
         })),
       }),
     })),
   };
 }
 
-export function registerBoardReadTool(server: McpServer, projectPath: string, authorize = () => {}): void {
+export function registerBoardReadTool(server: McpServer, projectPath: string, authorize = () => {},
+  verifications?: () => readonly BoardVerificationRecord[]): void {
   server.registerTool("get_board", {
     description: 'Read the board with detail: "summary" first, then use featureIds for full details on the features you plan to change.',
     inputSchema: z.strictObject({
@@ -392,7 +395,7 @@ export function registerBoardReadTool(server: McpServer, projectPath: string, au
   }, async ({ detail, featureId, featureIds }) => {
     try {
       authorize();
-      return toolResult(await readBoardTool(projectPath, detail, featureId, featureIds));
+      return toolResult(await readBoardTool(projectPath, detail, featureId, featureIds, verifications?.()));
     } catch (error) {
       return error instanceof BoardError
         ? toolResult({ error: error.message, status: error.status })

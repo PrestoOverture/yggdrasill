@@ -6,6 +6,8 @@
       "stale": 0,
       "untested": 1,
       "passed": 4,
+      "passed_verified": 0,
+      "passed_unfalsified": 4,
       "changed": 2,
       "active": 2
     },
@@ -984,7 +986,8 @@
           "failed": 0,
           "stale": 0,
           "untested": 0,
-          "passed_unfalsified": 1
+          "passed_unfalsified": 1,
+          "passed_verified": 0
         },
         "primaryReason": null,
         "intents": [
@@ -1114,7 +1117,8 @@
           "failed": 0,
           "stale": 0,
           "untested": 0,
-          "passed_unfalsified": 1
+          "passed_unfalsified": 1,
+          "passed_verified": 0
         },
         "primaryReason": null,
         "intents": [
@@ -1224,7 +1228,8 @@
           "failed": 0,
           "stale": 0,
           "untested": 0,
-          "passed_unfalsified": 1
+          "passed_unfalsified": 1,
+          "passed_verified": 0
         },
         "primaryReason": null,
         "intents": [
@@ -1383,7 +1388,8 @@
           "failed": 0,
           "stale": 0,
           "untested": 0,
-          "passed_unfalsified": 1
+          "passed_unfalsified": 1,
+          "passed_verified": 0
         },
         "primaryReason": null,
         "intents": [
@@ -1493,7 +1499,8 @@
           "failed": 0,
           "stale": 0,
           "untested": 1,
-          "passed_unfalsified": 0
+          "passed_unfalsified": 0,
+          "passed_verified": 0
         },
         "primaryReason": {
           "code": "no_test_bound",

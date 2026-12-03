@@ -73,11 +73,14 @@ export function parseJUnitReport(xml: string, root: string, options: ParseJUnitO
   const parser = junitParser();
   let current: JUnitCase | undefined;
   let failure: { message?: string; text: string } | undefined;
+  let bun = false;
 
   parser.on("opentag", ({ name, attributes }) => {
     const parent = tags.at(-1);
     tags.push(name);
-    if (name === "testsuite") {
+    if (name === "testsuites" && !parent) {
+      bun = attributes.name === "bun test";
+    } else if (name === "testsuite") {
       suites.push({ name: attributes.name, file: attributes.file || suites.at(-1)?.file });
     } else if (name === "testcase" && parent === "testsuite") {
       const className = attributes.classname;
@@ -101,8 +104,9 @@ export function parseJUnitReport(xml: string, root: string, options: ParseJUnitO
     } else if (current && parent === "testcase" && (name === "failure" || name === "error")) {
       current.status = "failed";
       // An error takes precedence when the same case reports both kinds.
-      if (current.failureKind !== "error" || name === "error") {
-        current.failureKind = name === "failure" ? "assertion" : "error";
+      const kind = name === "error" || (bun && attributes.type !== "AssertionError") ? "error" : "assertion";
+      if (current.failureKind !== "error" || kind === "error") {
+        current.failureKind = kind;
         failure = { message: attributes.message, text: "" };
       }
     } else if (current && parent === "testcase" && name === "skipped" && current.status !== "failed") {

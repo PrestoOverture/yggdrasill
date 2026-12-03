@@ -6,6 +6,8 @@
       "stale": 1,
       "untested": 2,
       "passed": 4,
+      "passed_verified": 0,
+      "passed_unfalsified": 4,
       "changed": 0,
       "active": 0
     },
@@ -1460,7 +1462,8 @@
           "failed": 0,
           "stale": 1,
           "untested": 0,
-          "passed_unfalsified": 0
+          "passed_unfalsified": 0,
+          "passed_verified": 0
         },
         "primaryReason": {
           "code": "feature_code_changed_since_run",
@@ -1578,7 +1581,8 @@
           "failed": 0,
           "stale": 0,
           "untested": 1,
-          "passed_unfalsified": 0
+          "passed_unfalsified": 0,
+          "passed_verified": 0
         },
         "primaryReason": {
           "code": "no_test_bound",
@@ -1696,7 +1700,8 @@
           "failed": 0,
           "stale": 0,
           "untested": 0,
-          "passed_unfalsified": 1
+          "passed_unfalsified": 1,
+          "passed_verified": 0
         },
         "primaryReason": null,
         "intents": [
@@ -1806,7 +1811,8 @@
           "failed": 1,
           "stale": 0,
           "untested": 0,
-          "passed_unfalsified": 0
+          "passed_unfalsified": 0,
+          "passed_verified": 0
         },
         "primaryReason": null,
         "intents": [
@@ -1916,7 +1922,8 @@
           "failed": 0,
           "stale": 0,
           "untested": 0,
-          "passed_unfalsified": 1
+          "passed_unfalsified": 1,
+          "passed_verified": 0
         },
         "primaryReason": null,
         "intents": [
@@ -2026,7 +2033,8 @@
           "failed": 0,
           "stale": 0,
           "untested": 0,
-          "passed_unfalsified": 1
+          "passed_unfalsified": 1,
+          "passed_verified": 0
         },
         "primaryReason": null,
         "intents": [
@@ -2136,7 +2144,8 @@
           "failed": 0,
           "stale": 0,
           "untested": 0,
-          "passed_unfalsified": 1
+          "passed_unfalsified": 1,
+          "passed_verified": 0
         },
         "primaryReason": null,
         "intents": [
@@ -2246,7 +2255,8 @@
           "failed": 0,
           "stale": 0,
           "untested": 1,
-          "passed_unfalsified": 0
+          "passed_unfalsified": 0,
+          "passed_verified": 0
         },
         "primaryReason": {
           "code": "no_run_yet",

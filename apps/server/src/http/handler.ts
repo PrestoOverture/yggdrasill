@@ -5,6 +5,7 @@ import type { AgentServices } from "./agent-routes.js";
 import { serveWebAsset } from "./assets.js";
 import { allowsOrigin, hasToken } from "./auth.js";
 import type { M8Engine } from "../m8/index.js";
+import type { BoardVerifier } from "../board/verify.js";
 import { createRoutes } from "./routes.js";
 
 type Connection = {
@@ -21,9 +22,10 @@ export function createRequestHandler(options: {
   mcp?: McpService;
   runs?: RunEngine;
   m8?: M8Engine;
+  verifier?: BoardVerifier;
   publishBoard?: (projectId: string, rev: number) => void;
 }) {
-  const route = createRoutes(options.store, options.agents, options.runs, options.publishBoard, options.m8);
+  const route = createRoutes(options.store, options.agents, options.runs, options.publishBoard, options.m8, options.verifier);
 
   return function fetch(request: Request, connection: Connection): Response | Promise<Response> | undefined {
     if (!allowsOrigin(request.headers.get("Origin"), connection.origin, options.dev ?? false)) {

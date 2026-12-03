@@ -2,7 +2,8 @@ import { z } from "zod";
 import { boardPositionSchema } from "./api.js";
 import {
   boardViewSchema, graphCellSchema, GRAPH_COLS, layerSchema, placeBoardFeatures, placeBoardSamples,
-  relationViewSchema, resolveBoardRowSpans, SAMPLES_PER_ROW, sampleStatusSchema, testResultSchema,
+  relationViewSchema, resolveBoardRowSpans, SAMPLES_PER_ROW, sampleStatusSchema, sampleVerificationSchema,
+  testResultFailureKindSchema, testResultSchema,
   UNSORTED_BRANCH_ID, validBoardRelations,
   type Behaviour, type BoardView, type FeatureView, type SampleStatus, type SampleView,
 } from "./board.js";
@@ -15,7 +16,7 @@ const rectSchema = z.object({ x: z.number(), y: z.number(), w: z.number(), h: z.
 const pointSchema = z.object({ x: z.number(), y: z.number() });
 const segmentSchema = z.object({ from: pointSchema, to: pointSchema });
 const statusTokenSchema = z.object({
-  code: z.enum([...sampleStatusSchema.options, "passed_verified"]),
+  code: sampleStatusSchema,
   text: z.string(),
 });
 const layerTokenSchema = z.object({ code: layerSchema, text: z.string().nullable() });
@@ -61,6 +62,7 @@ const signalSchema = z.discriminatedUnion("code", [
 ]);
 const sampleCountsSchema = z.object({
   failed: z.number(), stale: z.number(), untested: z.number(), passed_unfalsified: z.number(),
+  passed_verified: z.number().optional(),
 });
 const itemSchema = z.object({
   id: z.string(), text: z.string(), layer: layerTokenSchema,
@@ -130,6 +132,7 @@ export const boardSceneSchema = z.object({
     counts: z.object({
       failed: z.number(), stale: z.number(), untested: z.number(),
       passed: z.number(), changed: z.number(), active: z.number(),
+      passed_verified: z.number().optional(), passed_unfalsified: z.number().optional(),
     }),
     head: z.string(), lastRun: lastRunSchema.nullable(), running: z.boolean(),
     coverageGap: z.number(), intents: intentsSchema,
@@ -170,6 +173,8 @@ export const boardSampleSceneSchema = sampleSceneFields.extend({
   featureId: z.string(),
   boundBy: z.string().nullable(),
   failureMessage: z.string().nullable(),
+  failureKind: testResultFailureKindSchema.optional(),
+  verification: sampleVerificationSchema.optional(),
   source: z.discriminatedUnion("code", [
     z.object({
       code: z.literal("found"), file: z.string(), startLine: z.int().positive(), endLine: z.int().positive(),
@@ -179,7 +184,9 @@ export const boardSampleSceneSchema = sampleSceneFields.extend({
   ]),
   history: z.array(z.object({
     commit: z.string(), startedAt: z.string(),
-    result: z.object({ code: testResultSchema.shape.status, text: z.string() }),
+    result: z.object({
+      code: testResultSchema.shape.status, text: z.string(), failureKind: testResultFailureKindSchema.optional(),
+    }),
     durationMs: z.number().nullable(),
   })).max(5),
   intents: intentsSchema,
@@ -203,7 +210,10 @@ export type BoardSceneOptions = {
 
 const TEXT = {
   en: {
-    status: { failed: "failed", stale: "stale", untested: "untested", passed_unfalsified: "passed · not falsified" },
+    status: {
+      failed: "failed", stale: "stale", untested: "untested",
+      passed_unfalsified: "passed · not falsified", passed_verified: "passed · verified",
+    },
     layer: { intent: null, fact: "fact", inference: null, hypothesis: "unverified", verdict: "decided by human" },
     reasons: {
       test_changed_since_binding: "The test changed after it was bound.",
@@ -231,6 +241,7 @@ const TEXT = {
     noSamples: "No samples yet.",
     statusSentence: (count: number, total: number, status: SampleStatus, explanation?: string) => {
       const phrase = status === "passed_unfalsified" ? `passed and ${count === 1 ? "remains" : "remain"} unfalsified`
+        : status === "passed_verified" ? "passed and earned verification"
         : status === "failed" ? "failed" : `${count === 1 ? "is" : "are"} ${status}`;
       const subject = `${count} of ${total} ${total === 1 ? "sample" : "samples"} ${phrase}`;
       return explanation ? `${subject}: ${explanation[0].toLowerCase()}${explanation.slice(1)}` : `${subject}.`;
@@ -256,7 +267,7 @@ const TEXT = {
     recheckRelation: "This relation needs rechecking.",
   },
   zh: {
-    status: { failed: "失败", stale: "已过期", untested: "没测", passed_unfalsified: "通过 · 未证伪" },
+    status: { failed: "失败", stale: "已过期", untested: "没测", passed_unfalsified: "通过 · 未证伪", passed_verified: "通过 · 已验证" },
     layer: { intent: null, fact: "事实", inference: null, hypothesis: "待验证", verdict: "由人裁决" },
     reasons: {
       test_changed_since_binding: "测试在绑定后发生了变化。",
@@ -281,10 +292,10 @@ const TEXT = {
     unsorted: "未分类",
     featureCount: (count: number) => `${count} 项`,
     statusCount: (count: number, status: SampleStatus) =>
-      `${count} 项${({ failed: "失败", stale: "已过期", untested: "没测", passed_unfalsified: "通过" })[status]}`,
+      `${count} 项${({ failed: "失败", stale: "已过期", untested: "没测", passed_unfalsified: "通过", passed_verified: "已验证" })[status]}`,
     noSamples: "暂无样例。",
     statusSentence: (count: number, total: number, status: SampleStatus, explanation?: string) => {
-      const outcome = ({ failed: "失败", stale: "已过期", untested: "没测", passed_unfalsified: "通过且未证伪" })[status];
+      const outcome = ({ failed: "失败", stale: "已过期", untested: "没测", passed_unfalsified: "通过且未证伪", passed_verified: "通过且已验证" })[status];
       return `${total} 个样例中有 ${count} 个${outcome}${explanation ? `：${explanation}` : "。"}`;
     },
     lastRun: (run: NonNullable<BoardView["lastRun"]>) => {
@@ -387,7 +398,7 @@ export const SAMPLE_PITCH = 0.5;
 export const SAMPLE_Y_OFFSET = 0.3;
 export const TWIG_X = 17.25;
 
-const STATUS_WORST_FIRST = ["failed", "stale", "untested", "passed_unfalsified"] as const;
+const STATUS_WORST_FIRST = ["failed", "stale", "untested", "passed_unfalsified", "passed_verified"] as const;
 type Salience = z.infer<typeof salienceSchema>;
 const SALIENCE_RANK: readonly Salience[] = ["quiet", "normal", "changed", "active", "urgent"];
 
@@ -597,12 +608,12 @@ function compileGraph(
 
 export function compileBoardScene(view: BoardView, opts: BoardSceneOptions = {}): BoardScene {
   const text = sceneText(view.language);
-  const counts = { failed: 0, stale: 0, untested: 0, passed: 0, changed: 0, active: 0 };
+  const counts = { failed: 0, stale: 0, untested: 0, passed: 0, passed_verified: 0, passed_unfalsified: 0, changed: 0, active: 0 };
   const lastRun = view.lastRun ? lastRunSchema.parse({
     ...view.lastRun,
     text: text.lastRun(view.lastRun) + (view.lastRun.error ? ` · ${oneLine(view.lastRun.error)}` : ""),
   }) : null;
-  const running = Boolean(view.runningRun);
+  const running = Boolean(view.runningRun || view.runningVerify);
   const runTests = {
     code: "run_tests" as const,
     ...availability(running ? text.testsRunning : opts.hasTestCommand === false ? text.noTestCommand : undefined),
@@ -629,7 +640,7 @@ export function compileBoardScene(view: BoardView, opts: BoardSceneOptions = {})
     const { id: featureId, title, status, branchId, place } = feature;
     const zoom = zoomToFeature(featureId);
     const params = { featureId, branchId, place, expectedRev: view.boardRev };
-    const sampleCounts = { failed: 0, stale: 0, untested: 0, passed_unfalsified: 0 };
+    const sampleCounts = { failed: 0, stale: 0, untested: 0, passed_unfalsified: 0, passed_verified: 0 };
     const samples = feature.samples.map(sample => {
       sampleCounts[sample.status]++;
       const fields = boardSampleSceneFields(sample, view.language);
@@ -663,7 +674,8 @@ export function compileBoardScene(view: BoardView, opts: BoardSceneOptions = {})
       counts.changed++;
       changed.push({ code: "changed_since_seen", text: `${title} · ${changedText}`, commitCount: commits.length, intent: zoom });
     }
-    counts[status === "passed_unfalsified" ? "passed" : status]++;
+    counts[status]++;
+    if (status === "passed_unfalsified" || status === "passed_verified") counts.passed++;
 
     const signal: Signal | null = statusChanges.some(({ now }) => now.code === "failed")
       ? { code: "failed_since_seen", text: text.failedSinceSeen }
@@ -711,7 +723,9 @@ export function compileBoardScene(view: BoardView, opts: BoardSceneOptions = {})
   if (mapFeatures.some(({ salience }) => salience === "urgent" || salience === "active" || salience === "changed")) {
     for (const feature of mapFeatures) {
       for (const node of [feature, ...feature.samples]) {
-        if (node.salience === "normal" && node.status.code === "passed_unfalsified") node.salience = "quiet";
+        if (node.salience === "normal" && (node.status.code === "passed_unfalsified" || node.status.code === "passed_verified")) {
+          node.salience = "quiet";
+        }
       }
     }
   }

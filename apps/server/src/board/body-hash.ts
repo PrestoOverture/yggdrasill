@@ -93,6 +93,13 @@ export function testDeclaration(file: string, source: string, name: string) {
   return matches.find(test => test.parameterized) ?? matches[0];
 }
 
+export function testTemplates(file: string, source: string) {
+  const tree = parseTestSource(file, source);
+  if (!tree) return [];
+  return testDeclarations(tree).declarations.flatMap(({ name, title, parameterized }) =>
+    name !== undefined && parameterized ? [{ name, title }] : []);
+}
+
 function editDistance(requested: string, candidate: string): number {
   let row = Array.from({ length: requested.length + 1 }, (_, index) => index);
   for (let i = 0; i < candidate.length; i++) {

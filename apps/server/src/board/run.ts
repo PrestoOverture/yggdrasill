@@ -4,22 +4,40 @@ import { constants, type BigIntStats } from "node:fs";
 import { mkdir, mkdtemp, open, rm, stat } from "node:fs/promises";
 import { dirname, join, relative } from "node:path";
 import {
-  DEFAULT_TEST_TIMEOUT_SEC, testTimeoutSecSchema, type Board, type BoardRun, type RunningBoardRun,
+  DEFAULT_TEST_TIMEOUT_SEC, testTimeoutSecSchema, type Board, type BoardRun, type RunningBoardRun, type RunningBoardVerify,
 } from "@ygg/protocol";
 import { boardDir, boardPath, isMissing } from "./files.js";
 import { BoardError, git, gitLine, parsePorcelainDirtyFiles, repositoryEnv, type Repository } from "./git.js";
 import { parseJUnit } from "./junit.js";
-import { boardStatePath, updateBoardState } from "./state.js";
+import { appendBoardRun, boardStatePath } from "./state.js";
 
 export class BoardRunConflictError extends BoardError {
-  constructor(readonly runId: string) {
-    super(409, "Board tests are already running");
+  constructor(readonly id: string, readonly operation: "run" | "verify" = "run") {
+    super(409, operation === "run" ? "Board tests are already running" : "Board verification is already running");
   }
 }
 
 type ActiveRun = RunningBoardRun & { promise: Promise<BoardRun> };
 
 const activeRuns = new Map<string, ActiveRun>();
+const activeVerifies = new Map<string, RunningBoardVerify>();
+
+export function assertBoardTestIdle({ commonDir }: Pick<Repository, "commonDir">) {
+  const run = activeRuns.get(commonDir);
+  if (run) throw new BoardRunConflictError(run.id);
+  const verify = activeVerifies.get(commonDir);
+  if (verify) throw new BoardRunConflictError(verify.id, "verify");
+}
+
+export function claimBoardVerify(repo: Repository, verify: RunningBoardVerify) {
+  assertBoardTestIdle(repo);
+  activeVerifies.set(repo.commonDir, verify);
+  return () => activeVerifies.delete(repo.commonDir);
+}
+
+export function getRunningBoardVerify(repo: Pick<Repository, "commonDir">) {
+  return activeVerifies.get(repo.commonDir);
+}
 
 export function getRunningBoardRun(repo: Pick<Repository, "commonDir">): RunningBoardRun | undefined {
   const active = activeRuns.get(repo.commonDir);
@@ -176,20 +194,17 @@ export async function startBoardTestRun(
   options: StartBoardTestRunOptions = {},
 ): Promise<{ runId: string; startedAt: string; done: Promise<BoardRun> }> {
   const { root, commonDir } = repo;
+  assertBoardTestIdle(repo);
   const testCommand = board.testCommand?.trim();
   if (!testCommand) throw new BoardError(400, "Board has no test command");
   if (board.testTimeoutSec !== undefined && !testTimeoutSecSchema.safeParse(board.testTimeoutSec).success) {
     throw new BoardError(400, "Board testTimeoutSec must be an integer between 10 and 3600");
   }
-  const existingBefore = activeRuns.get(commonDir);
-  if (existingBefore) throw new BoardRunConflictError(existingBefore.id);
-
   const cwd = board.testCwd !== undefined ? await boardDir(root, board.testCwd) : root;
   const configuredReport = board.junitPath !== undefined ? await boardPath(root, board.junitPath) : undefined;
   const statePath = await boardStatePath(repo);
 
-  const existing = activeRuns.get(commonDir);
-  if (existing) throw new BoardRunConflictError(existing.id);
+  assertBoardTestIdle(repo);
 
   const id = randomUUID();
   const startedAt = new Date().toISOString();
@@ -234,7 +249,7 @@ export async function startBoardTestRun(
         ...(error ? { error } : {}),
         results,
       };
-      updateBoardState(statePath, state => state.runs.push(run));
+      appendBoardRun(statePath, run);
       recordedRun = run;
       return run;
     } finally {
