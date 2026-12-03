@@ -52,18 +52,18 @@ async function modifiesExistingTests(root: string, targetSha: string, candidateS
   return [...previous].some(([key, count]) => (current.get(key) ?? 0) < count);
 }
 
-export async function candidateDiffFlags(root: string, targetSha: string, candidateSha: string,
-  { boardIsEntryPoint = true } = {}): Promise<WorkItemCandidateDiffFlags> {
+export async function candidateDiffEvidence(root: string, targetSha: string, candidateSha: string,
+  { boardIsEntryPoint = true } = {}) {
   // List both paths of renames as deletions and additions so a move out of a test path still flags it.
   const changes = gitFields(await git(root, "diff", "--name-status", "--no-renames", "-z", targetSha, candidateSha, "--"));
   const paths: string[] = [];
-  let testsChanged = false;
+  const changedTestFiles: string[] = [];
   let existingTestsModified = false;
   for (let index = 0; index < changes.length; index += 2) {
     const [status, path] = [changes[index], changes[index + 1]];
     paths.push(path);
     if (isTestPath(path)) {
-      testsChanged = true;
+      changedTestFiles.push(path);
       if (status !== "A" && !existingTestsModified) {
         existingTestsModified = status !== "M" || await modifiesExistingTests(root, targetSha, candidateSha, path);
       }
@@ -79,5 +79,13 @@ export async function candidateDiffFlags(root: string, targetSha: string, candid
     const [before, after] = await Promise.all([packageScripts(root, targetSha, path), packageScripts(root, candidateSha, path)]);
     testEntryPointsChanged = before === unreadableScripts || after === unreadableScripts || !isDeepStrictEqual(before, after);
   }
-  return { testsChanged, dependencyFilesChanged, testEntryPointsChanged, existingTestsModified };
+  const diffFlags = {
+    testsChanged: changedTestFiles.length > 0, dependencyFilesChanged, testEntryPointsChanged, existingTestsModified,
+  } satisfies WorkItemCandidateDiffFlags;
+  return { diffFlags, changedTestFiles };
+}
+
+export async function candidateDiffFlags(root: string, targetSha: string, candidateSha: string,
+  options?: { boardIsEntryPoint?: boolean }) {
+  return (await candidateDiffEvidence(root, targetSha, candidateSha, options)).diffFlags;
 }

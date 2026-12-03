@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { workItemCandidateSchema } from "@ygg/protocol";
+import { MAX_CHANGED_TEST_FILES, workItemCandidateSchema } from "@ygg/protocol";
 import type {
   AgentEvent, BoardRun, CreateWorkItemRequest, LandWorkItemRequest, Project, SessionMode, TaskFailure, TaskOutcomeCaughtBy,
   TaskRoutedCard, WorkItem, WorkItemCandidate, WorkItemCheck, WorkItemMessage, WorkItemReviewVerdict, WorkItemWait,
@@ -14,6 +14,7 @@ import { discardSnapshotWorktree, discardWorktree, mutateWorktrees, WorktreeErro
 import type { SessionManager } from "../sessions/manager.js";
 import type { Store } from "../store/index.js";
 import type { TaskRecord } from "../store/m8.js";
+import { isTestPath } from "./diff-flags.js";
 import {
   buildCandidate, changedPaths, checkCandidate, checkHostCandidate, IntegrationConflict, IntegrationConflictMarkers,
   removeHostCheck, removeIntegration, targetTip,
@@ -34,7 +35,7 @@ const cancellable = new Set(["queued", "working", "waiting", "interrupted", "rev
 const discardable = new Set(["queued", "ready", "failed", "interrupted", "cancelled"]);
 const clearCandidate = {
   candidateSha: undefined, targetSha: undefined, checks: undefined, hostCheck: undefined,
-  baseBehindBy: undefined, diffStat: undefined, diffFlags: undefined,
+  baseBehindBy: undefined, diffStat: undefined, diffFlags: undefined, changedTestFiles: undefined,
   falsification: undefined, reviewVerdict: undefined,
 };
 type Landable = Extract<WorkItem, { state: "ready" | "landing" }>;
@@ -605,9 +606,15 @@ export function createTasks(store: Store, ledger: Ledger, sessions: SessionManag
           .catch(() => console.error("Could not remove the falsification checkout"));
       }
       if (!allowed()) return;
+      const { changedTestFiles } = candidate;
+      // Older candidates can omit the list, and a list at the cap may omit changed files.
+      const taskTestFiles = falsification && falsification.cases.length > 0 &&
+        (!changedTestFiles || changedTestFiles.length === MAX_CHANGED_TEST_FILES)
+        ? (await changedPaths(project.path, targetSha, candidateSha)).filter(isTestPath)
+        : changedTestFiles;
       const evidence: WorkItemCandidate = {
         ...candidate, reviewVerdict: pendingReady.verdict,
-        ...(falsification && { falsification: summarizeFalsification(falsification) }),
+        ...(falsification && { falsification: summarizeFalsification(falsification, taskTestFiles) }),
       };
       await mutateWorktrees(project.path, async () => {
         if (!allowed()) return;

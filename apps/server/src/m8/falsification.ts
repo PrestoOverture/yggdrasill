@@ -11,8 +11,11 @@ export type FalsificationRecord = Omit<FalsificationSummary, "cases"> & { cases:
 
 const verdictPriority = { falsified: 0, error: 1, missing: 2, unfalsified: 3 } satisfies Record<FalsificationCase["verdict"], number>;
 
-export function summarizeFalsification(record: FalsificationRecord): FalsificationSummary {
-  const cases = [...record.cases].sort((a, b) => verdictPriority[a.verdict] - verdictPriority[b.verdict]);
+export function summarizeFalsification(record: FalsificationRecord, changedTestFiles: readonly string[] = []): FalsificationSummary {
+  const taskFiles = new Set(changedTestFiles);
+  const cases = [...record.cases].sort((a, b) =>
+    Number(taskFiles.has(b.file)) - Number(taskFiles.has(a.file)) ||
+    verdictPriority[a.verdict] - verdictPriority[b.verdict]);
   return { ...record, cases: cases.slice(0, 200) };
 }
 

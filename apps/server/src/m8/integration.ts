@@ -1,5 +1,5 @@
 import {
-  DEFAULT_TEST_TIMEOUT_SEC, type Board, type Project, type WorkItem, type WorkItemCandidate, type WorkItemCheck,
+  DEFAULT_TEST_TIMEOUT_SEC, MAX_CHANGED_TEST_FILES, type Board, type Project, type WorkItem, type WorkItemCandidate, type WorkItemCheck,
   type WorkItemCheckSetup, type WorkItemHostCheck,
 } from "@ygg/protocol";
 import { mkdir, realpath, rm } from "node:fs/promises";
@@ -12,7 +12,7 @@ import { readChangedReport, reportStamp, runCommand } from "../board/run.js";
 import { ApiError } from "../http/errors.js";
 import { createIntegrationWorktree, discardSnapshotWorktree } from "../orchestration/worktrees.js";
 import { confine, scratchEnvironment } from "./confinement.js";
-import { candidateDiffFlags, isTestPath } from "./diff-flags.js";
+import { candidateDiffEvidence, isTestPath } from "./diff-flags.js";
 
 const gitOptions = ["-c", "core.hooksPath=/dev/null", "-c", "commit.gpgsign=false",
   "-c", "core.sparseCheckout=false", "-c", "user.name=Yggdrasill", "-c", "user.email=ygg@localhost"];
@@ -146,13 +146,14 @@ export async function buildCandidate(project: Project, item: WorkItem, attempt: 
   const candidateSha = await gitLine(path, ...gitOptions, "commit-tree", tree, "-p", targetSha,
     ...(mergeHead ? ["-p", tipSha] : []), "-m", `ygg integration: task #${item.number} (${attempt})`);
   await git(path, ...gitOptions, "reset", "--hard", candidateSha);
-  const [stat, diffFlags] = await Promise.all([
+  const [stat, { diffFlags, changedTestFiles }] = await Promise.all([
     gitLine(path, "diff", "--shortstat", "--no-ext-diff", "--no-textconv", targetSha, candidateSha, "--"),
-    candidateDiffFlags(path, targetSha, candidateSha),
+    candidateDiffEvidence(path, targetSha, candidateSha),
   ]);
   await git(path, ...gitOptions, "update-ref", `refs/yggdrasill/candidates/${item.id}/${candidateSha}`, candidateSha);
   return { path, tree, check,
-    evidence: { baseSha, tipSha, targetSha, candidateSha, diffStat: stat.trim(), diffFlags } };
+    evidence: { baseSha, tipSha, targetSha, candidateSha, diffStat: stat.trim(), diffFlags,
+      changedTestFiles: changedTestFiles.sort().slice(0, MAX_CHANGED_TEST_FILES) } };
 }
 
 const setupCommands = [
