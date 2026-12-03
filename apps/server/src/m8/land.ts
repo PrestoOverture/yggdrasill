@@ -96,9 +96,12 @@ async function updateCheckout(root: string, from: string, to: string) {
   }
 }
 
-export async function advanceCandidate(project: Project, item: Landable, checkoutPrepared: () => void): Promise<"landed" | "moved"> {
+export async function advanceCandidate(project: Project, item: Landable, checkoutPrepared: () => void): Promise<
+  { kind: "landed" } | { kind: "moved"; targetSha: string }
+> {
   const root = project.path;
-  if (await targetTip(project, item) !== item.targetSha) return "moved";
+  const targetSha = await targetTip(project, item);
+  if (targetSha !== item.targetSha) return { kind: "moved", targetSha };
   await git(root, "merge-base", "--is-ancestor", item.targetSha, item.candidateSha);
   await withLockedHead(root, item, `update HEAD ${item.candidateSha} ${item.targetSha}`, async () => {
     await checkCheckoutIndex(root);
@@ -106,7 +109,7 @@ export async function advanceCandidate(project: Project, item: Landable, checkou
     await updateCheckout(root, item.targetSha, item.candidateSha);
     checkoutPrepared();
   });
-  return "landed";
+  return { kind: "landed" };
 }
 
 export async function restorePreparedCheckout(project: Project, item: Landable) {

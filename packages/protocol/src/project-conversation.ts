@@ -125,6 +125,10 @@ export const conversationCardSchema = z.discriminatedUnion("kind", [
   taskCard.extend({
     kind: z.literal("task_worker_finished"), baseSha: gitShaSchema, tipSha: gitShaSchema, diffStat: z.string(),
   }),
+  taskCard.extend({
+    kind: z.literal("task_rebuilding"), detail: z.string().min(1),
+    refusedCandidateSha: gitShaSchema, newTargetSha: gitShaSchema,
+  }),
   taskCard.extend({ kind: z.literal("task_ready"), candidate: workItemCandidateSchema }),
   taskCard.extend({
     kind: z.literal("task_failed"), detail: z.string().min(1),
