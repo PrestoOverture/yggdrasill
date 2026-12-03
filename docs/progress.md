@@ -494,3 +494,23 @@ The person paused new work on this project and asked for a review. Claude review
 |---|---|---|
 | 14.5 Backend fixes: worker session closed (MCP revoked, scratch removed) when a Task lands or fails terminally; a queued follow-up no longer clears a ready Task's candidate until the worker accepts it, so reassigning a misrouted message keeps the candidate; no synchronous git spawn for missing checkouts (cached, 30 s retry); legacy routes refuse `integration-*` worktrees. Finding "M8 worktree calls don't wait for the lock" was not a bug: they already pass `wait=true` (test passed before and after) (`54409ca`) | Codex (T3 worktree) | Claude re-ran all checks: one unrelated timing test timed out twice under high machine load (a different test each time) and passed on re-runs; full suite on main 403 pass. Merged (`78da32b`) |
 | 14.6 Web fixes from Gemini's review (11 items: frozen live updates after a failed resync, snapshot rollback, outdated autonomy copy, live Discard on recovered Tasks' failed cards, revived base-behind cards, false success notices, task detail races, TaskPanel state leak, minor) | Gemini (T3 worktree) | All 11 fixed with regression tests (`8b0d2a8`). Only `apps/web`. Claude re-ran all checks on main after the merge (412 pass) and checked the new autonomy copy in the running UI ("Requires macOS" once for Task workers; Still protected / Not protected match architecture.md). Merged and pushed (`ddaf013`). Note: historical `task_failed` cards now show only their own detail. Keeping per-card check counts would need an optional protocol field |
+
+## 2026-12-03 — README rewrite; session end (project paused)
+
+The README was rewritten in English (`README.md`) and Chinese (`README.zh-CN.md`) around the objective: problems solved ÷ human attention, where attention is the sum over each time the work needs the person of time to understand plus time to instruct. The person's direction:
+- it is a marketing page;
+- open with the transition: agents now understand instructions well, so the bottleneck moved from "can the agent understand us" to "can we understand the agent";
+- keep text short;
+- use tables;
+- vision is a human's native language.
+
+Claude wrote the first draft. Gemini did two passes for voice and length. LaTeX was replaced by `docs/images/objective.*.svg` because it did not render in the person's viewer. Other images:
+- the workflow is `docs/images/workflow.*.svg`;
+- six screenshots are in `docs/images/`.
+
+At the person's request:
+- the README ends after "Agents and profiles";
+- security model and learn-more were removed;
+- a "two modes" section (Conversation / Board) was added after checking the code: on the Board you can instruct from a feature card, confirm drafted cards, and open a Task to approve, reply or Land.
+
+Status at session end: main has all work pushed, and 412 tests are green. Autonomous workers with default-deny writes are qualified for Claude Code (probe 8/8) and Codex (7/8; check 7 not observed because the model declined to run the script). Paused by the person until their other project is done. Next steps are in `roadmap.md` → Next.

@@ -93,7 +93,7 @@ The second view. It answers "if this feature changes or fails, what else should 
 
 **Real Test M7**: this repo with agent-written relations at 1280×800: all features in the Graph without scrolling, at most as many overview edges as features (24 at most), no edge through a node and no two edges on top of each other; node rects and routes identical across map / branch / L1 / L2 and lenses; switching Tree ⇄ Graph keeps level, selection, lens and rail; selecting a feature shows all its relations with the sentences in the rail; breaking a quote in a clone makes that edge dashed and moves nothing; a failing feature marks exactly the features that rely on it under Attention and changes no other status; adding a relation or feature moves no node; Re-arrange asks first and is the only thing that moves nodes; every node reachable by keyboard; verified, unverified and all statuses distinguishable in grayscale. The user looks last.
 
-## M8 — App shell, one conversation per project (in progress)
+## M8 — App shell, one conversation per project (Real Test PASS 2026-12-02; follow-ups, worker autonomy and review fixes done 2026-12-03; project paused by the user)
 
 Roundtable 2026-12-03 (`progress.md`, `docs/m8-roundtable/`), contract in `architecture.md` → "Project conversation and Tasks (M8)".
 
@@ -118,10 +118,18 @@ All verified live (see `progress.md`). Approval flow now live-tested on Claude a
 
 ## Next (waiting on the user)
 
-1. **M8 — App shell and one conversation per project**: see the M8 section above.
-2. **Daily use on a second project**, after M8 (the user: too early now).
-3. **Falsification integration** (solid green): design with the user, then c2c evidence.
-4. **Other agents live** (last, user 2026-11-29): after the user signs in to Qwen / Kimi / MiniMax / OpenCode / MiMo and adds a DeepSeek key, live-prompt each through Yggdrasill. Gemini CLI is never live-tested on the personal account.
+The project is paused (2026-12-03) while the user finishes another project. It resumes with daily use there.
+
+1. **Daily use on a second project**: the user brings in the other project when it is done.
+2. **Board mode, from the README discussion:** approve directly on Board cards (today approvals happen in the Task panel opened over the Board, not on the feature card), and show on the Board what agents are about to change (today it shows only what they are changing now and the Task brief).
+3. **Decisions deferred by the user:** whether workers keep the person's own MCP connectors and personal Claude settings. Probe Antigravity and Gemini CLI later; until then they are not autonomous workers.
+4. **Small leftovers:**
+   - make the worker probe independent of the model agreeing to run the script (Codex sometimes declines);
+   - keep a per-card check snapshot on `task_failed` (needs an optional protocol field);
+   - warm the setup cache for checks;
+   - reword the host-check error.
+5. **Falsification integration** (solid green): design with the user, then c2c evidence.
+6. **Other agents live** (last, user 2026-11-29): after the user signs in to Qwen / Kimi / MiniMax / OpenCode / MiMo and adds a DeepSeek key, live-prompt each through Yggdrasill. Gemini CLI is never live-tested on the personal account.
 
 **Step 1b** (runs outside this repo, nothing to do here): research in another project into which automated tests must always be added and which are left to the lead agent's judgement.
 
