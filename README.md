@@ -15,7 +15,7 @@ Working changes merged into `main` go on top; every minute spent understanding r
 | Lever | The pain | What Yggdrasill does |
 | --- | --- | --- |
 | Fewer interruptions | Constant command approvals, babysitting, and relaying between windows. | Only pings you for decisions only you can make: a question, a critical approval, or Land. Agents decide everything else. |
-| Faster understanding | Vision is our native language: a picture lands in an instant, while reading text takes much longer. | Shows results on a stable visual Board and short cards. |
+| Faster understanding | Reading long agent prose, and every explanation looks different. | Vision is our native language: a picture lands in an instant, text takes much longer. So results show up on a stable visual Board and short cards. |
 | Faster instruction | Retyping context and writing out how agents should split the work. | Point at a card or test on the Board, use `#n` to talk to a Task, or pick a preset. |
 | Parallel work | Running one agent is slow; juggling many windows turns into cleanup work. | One project, one conversation. Many agents work in parallel without you managing windows; mistakes are blocked before they reach you. |
 
