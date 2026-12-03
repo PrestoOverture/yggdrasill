@@ -128,7 +128,8 @@ function observationState(record: BoardVerificationRecord, observation: SampleOb
 
 export function boardVerificationReader(root: string, head: string, runs: BoardRun[], records: readonly BoardVerificationRecord[]) {
   const observations = new Map<string, { record: BoardVerificationRecord; observation: SampleObservation }[]>();
-  const proofByFile = new Map<string, Set<BoardVerificationRecord>>();
+  const recordsByFile = new Map<string, Set<BoardVerificationRecord>>();
+  const casesByRecord = new Map<BoardVerificationRecord, Map<string, BoardVerificationRecord["cases"][number]>>();
   const runIndexes = new Map(runs.map(({ id }, index) => [id, index]));
   for (const record of records) {
     for (const observation of record.observations) {
@@ -137,12 +138,13 @@ export function boardVerificationReader(root: string, head: string, runs: BoardR
       if (group) group.push({ record, observation });
       else observations.set(key, [{ record, observation }]);
     }
-    if (record.outcome !== "completed") continue;
-    for (const result of record.cases) {
-      if (result.verdict !== "falsified" || !result.bodyHash) continue;
-      const group = proofByFile.get(result.file);
+    const index = runIndexes.get(record.id);
+    if (index === undefined) continue;
+    const cases = record.outcome === "completed" ? record.cases : runs[index].results;
+    for (const { file } of cases) {
+      const group = recordsByFile.get(file);
       if (group) group.add(record);
-      else proofByFile.set(result.file, new Set([record]));
+      else recordsByFile.set(file, new Set([record]));
     }
   }
   const ancestry = new Map<string, Promise<boolean>>();
@@ -212,32 +214,52 @@ export function boardVerificationReader(root: string, head: string, runs: BoardR
       if (summary.state === "verified") return summary;
       latestApplicable ??= summary;
     }
-    if (!observedBinding && file && currentHash) {
-      let latestProof: SampleVerification | undefined;
-      for (const record of Array.from(proofByFile.get(file) ?? []).reverse()) {
+    let outsideHistory: BoardVerificationRecord | undefined;
+    if (!observedBinding && file) {
+      let latestFallback: SampleVerification | undefined;
+      for (const record of Array.from(recordsByFile.get(file) ?? []).reverse()) {
         const index = runIndexes.get(record.id);
-        if (index === undefined || !await isAncestor(record.commit)) continue;
+        if (index === undefined) continue;
         const boundCases = runs[index].results.filter(matches);
-        const provenKeys = new Set(record.cases.filter(result => result.verdict === "falsified" && result.bodyHash === currentHash)
-          .map(testCaseKey));
-        if (!boundCases.length || boundCases.some(result => result.status !== "passed" || !provenKeys.has(testCaseKey(result)))) continue;
-        const cases = boundCases.map(result => ({ key: testCaseKey(result), verdict: "falsified" as const }));
-        const summary = await evaluate(record, { featureId, sampleId, test, paths, bodyHash: currentHash, cases }, true);
+        if (!boundCases.length) continue;
+        let storedCases = casesByRecord.get(record);
+        if (!storedCases) {
+          storedCases = new Map(record.cases.map(result => [testCaseKey(result), result]));
+          casesByRecord.set(record, storedCases);
+        }
+        const cases = boundCases.map(result => {
+          const key = testCaseKey(result);
+          const stored = storedCases.get(key);
+          return { key, verdict: stored?.verdict, bodyHash: stored?.bodyHash, status: result.status };
+        });
+        if (record.outcome === "completed" && cases.some(result => result.verdict === undefined)) continue;
+        // Only the original case-and-body match can reach proof evaluation.
+        const proofHash = record.outcome === "completed" && currentHash && cases.every(result =>
+          result.status === "passed" && result.verdict === "falsified" && result.bodyHash === currentHash)
+          ? currentHash : undefined;
+        if (latestFallback && !proofHash) continue;
+        if (!await isAncestor(record.commit)) {
+          outsideHistory ??= record;
+          continue;
+        }
+        const summary = await evaluate(record, { featureId, sampleId, test, paths, bodyHash: proofHash, cases }, true);
         if (summary.state === "verified") return summary;
-        latestProof ??= summary;
+        latestFallback ??= summary;
       }
-      if (latestProof) return latestProof;
+      if (latestFallback) return latestFallback;
     }
     if (latestApplicable) return latestApplicable;
-    const last = group.at(-1)?.record;
+    const lastObservation = group.at(-1)?.record;
+    const last = outsideHistory && (!lastObservation || records.indexOf(outsideHistory) > records.indexOf(lastObservation))
+      ? outsideHistory : lastObservation;
     if (!last) return;
     const { source, commit, candidateSha, workItemId } = last;
     return { source, commit, candidateSha, workItemId, state: "changed_since",
       reason: "The verification commit is outside the current history" };
 
-    async function bindingChanged(commit: string, boardChanged: boolean, caseProof: boolean) {
+    async function bindingChanged(commit: string, boardChanged: boolean, caseFallback: boolean) {
       const boards = boardChanged ? await boardsSince(commit) : [];
-      if (!caseProof) return boards.some(board => {
+      if (!caseFallback) return boards.some(board => {
         const feature = board?.features.find(feature => feature.id === featureId);
         const bound = feature?.samples.find(sample => sample.id === sampleId)?.test;
         return !isDeepStrictEqual(bound, test) || !isDeepStrictEqual(feature?.paths, paths);
@@ -259,14 +281,19 @@ export function boardVerificationReader(root: string, head: string, runs: BoardR
       return false;
     }
 
-    async function evaluate(record: BoardVerificationRecord, observation: SampleObservation, caseProof = false): Promise<SampleVerification> {
+    async function evaluate(record: BoardVerificationRecord, observation: SampleObservation, caseFallback = false): Promise<SampleVerification> {
       const provenance = { source: record.source, commit: record.commit, candidateSha: record.candidateSha, workItemId: record.workItemId };
       const expired = (reason: string): SampleVerification => ({ ...provenance, state: "changed_since", reason });
       if (!file || !isDeepStrictEqual(observation.test, test) || !isDeepStrictEqual(observation.paths, paths)) {
         return expired("The test binding or feature paths changed");
       }
       const state = observationState(record, observation);
-      if (state.state !== "verified") return { ...provenance, ...state };
+      if (state.state !== "verified") {
+        if (caseFallback && !observation.bodyHash && await bindingChanged(record.commit, record.commit !== head, true)) {
+          return expired("The test binding or feature paths changed");
+        }
+        return { ...provenance, ...state };
+      }
       if (currentHash !== observation.bodyHash) return expired("The bound test body changed");
 
       dirty ??= git(root, "status", "--porcelain=v1", "-z", "--untracked-files=all").then(parsePorcelainDirtyFiles);
@@ -275,7 +302,7 @@ export function boardVerificationReader(root: string, head: string, runs: BoardR
       if (relevant.includes(file) || await featurePathsChanged(record.commit, paths, relevant)) {
         return expired("The feature paths or bound test file changed");
       }
-      if (await bindingChanged(record.commit, changed.includes(boardFile), caseProof)) {
+      if (await bindingChanged(record.commit, changed.includes(boardFile), caseFallback)) {
         return expired("The test binding or feature paths changed");
       }
 
