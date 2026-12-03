@@ -118,7 +118,17 @@ All verified live (see `progress.md`). Approval flow now live-tested on Claude a
 
 ## M9 — Take over c2c's automated testing (roundtable 2026-12-03, in progress)
 
-The person (2026-12-03): Yggdrasill replaces c2c for every agent; c2c stays a separate lab. Queue, stall detection and safety already exist in M8; M9 brings solid green (falsification) and the c2c test gates. Brief and positions: `docs/m9-roundtable/`. Tasks follow the roundtable.
+The person (2026-12-03): Yggdrasill replaces c2c for every agent; c2c stays a separate lab. Queue, stall detection and safety already exist in M8; M9 brings solid green (falsification) and the c2c test gates. Brief and positions: `docs/m9-roundtable/`; decision in `architecture.md` → "Solid green and test gates (M9)".
+
+| Task | Who | Depends on | Scope |
+|---|---|---|---|
+| 15.1 Protocol for M9.1: JUnit failure kind, existing-tests-modified flag, conflict-marker failure, dependency blocker, outcome log API | Codex | — | `packages/protocol` |
+| 15.2 Server M9.1: per-case results in SQLite, flags, conflict-marker check, outcome log, immediate dependency-blocker wake | Codex | 15.1 | `apps/server` |
+| 15.3 Web M9.1: test-flag split, conflict-marker card, blocker cause, assertion vs error in L2 | Gemini | 15.1 | `apps/web` |
+| 15.4+ M9.2 revert falsification, `passed_verified`, provenance, Verify | Codex, Gemini | 15.2, 15.3, person's answer on auto-run | — |
+| M9.3 hidden-package pilot after an isolation probe | — | M9.2 | — |
+
+**Real Test M9** (for M9.2): on a clone of this repo, a Task that adds a feature and its test lands; the bound sample turns solid green with "Revert-falsified @sha" in L2; a Task whose test passes without its production change stays dashed and says why; a later commit touching the feature paths turns it dashed after a re-run; Verify on a hand commit earns solid green; a test that only errors on the reverted tree earns nothing.
 
 ## Next
 
