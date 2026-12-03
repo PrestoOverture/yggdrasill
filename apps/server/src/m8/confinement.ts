@@ -172,6 +172,10 @@ export async function confine(role: ManagedRole | "integration-check", cwd: stri
       if (options.command && basename(options.command) === "npx") {
         Object.assign(workerEnv, await workerNpxEnvironment(scratch, state.home, state.subpaths));
       }
+      if (options.agentId === "claude") {
+        // On macOS the bundled Claude Code uses /tmp for shell files unless this is set.
+        workerEnv.CLAUDE_CODE_TMPDIR = scratch;
+      }
       if (options.agentId === "codex") {
         const codex = await workerCodexLaunch(cwd, scratch, launchEnv);
         workerPaths.writeDenied.push(codex.launcher);

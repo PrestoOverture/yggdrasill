@@ -683,6 +683,22 @@ for (const agentId of ["claude", "codex"]) {
   }, testTimeout);
 }
 
+sandboxTest("Claude worker launches with its shell temp root in session scratch", async () => {
+  const h = await harness();
+  let boundary: Awaited<ReturnType<typeof confine>> | undefined;
+  try {
+    const home = join(h.dir, "home");
+    const tree = await createTaskWorktree(h.root, "claude-shell-temp", h.head);
+    const env = { ...testAgentEnvironment, HOME: home, CLAUDE_CODE_TMPDIR: join(home, "personal-temp") };
+    boundary = await confine("task-worker", tree.path, h.root, h.dataDir, "claude-shell-temp",
+      { agentId: "claude", env, accountHome: home });
+    expect(boundary.env.CLAUDE_CODE_TMPDIR).toBe(boundary.env.TMPDIR);
+  } finally {
+    await boundary?.dispose();
+    await h.close();
+  }
+}, testTimeout);
+
 sandboxTest("integration setup and check profiles do not inherit the worker home or Git rules", async () => {
   const h = await harness();
   let boundary: Awaited<ReturnType<typeof confine>> | undefined;
