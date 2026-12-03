@@ -70,6 +70,10 @@ import {
   executeHostCheckConfirmation,
   executeLandAttempt,
   executeLandConfirmation,
+  extractChangedFilesFromDiff,
+  extractChangedFilesFromDiffStat,
+  extractChangedTestFiles,
+  findWorkItemIdsNeedingFalsificationDiff,
   formatCheckCounts,
   formatFalsificationCounts,
   formatReworkCount,
@@ -84,6 +88,7 @@ import {
   getSetupOutcomeLabel,
   getWorkItemDiffFlags,
   hasPassedHostCheck,
+  isTestFilePath,
   resolveFailedCheckEvidence,
   resolveVisibleHostCheckConfirmation,
   resolveVisibleLandConfirmation,
@@ -187,6 +192,7 @@ type WorkItemOverrides = {
   };
   checks?: WorkItemCheck;
   hostCheck?: WorkItemHostCheck;
+  falsification?: WorkItem["falsification"];
   hostCheckRunning?: true;
   effectiveMode?: { id: string; name: string };
   landedAt?: string;
@@ -225,6 +231,7 @@ function makeWorkItem(overrides: WorkItemOverrides): WorkItem {
     diffStat: overrides.diffStat ?? " src/a.ts | 2 +-\n 1 file changed",
     ...(overrides.diffFlags !== undefined ? { diffFlags: overrides.diffFlags } : {}),
     ...(overrides.hostCheck !== undefined ? { hostCheck: overrides.hostCheck } : {}),
+    ...(overrides.falsification !== undefined ? { falsification: overrides.falsification } : {}),
     checks: overrides.checks ?? {
       outcome: "passed" as const,
       candidateSha,
@@ -4573,5 +4580,331 @@ describe("M10 review verdict, rework count, and Land during reviewing (16.3)", (
         detail: "  This candidate has no Board test command, so the host check did not run.  ",
       }),
     ).toBe("This candidate has no Board test command, so the host check did not run.");
+  });
+});
+
+describe("Task-scoped falsification summary and verdict explanations (16.9)", () => {
+  it("extracts changed files and test files from unified diff, diffStat, and diffFlags", () => {
+    const unifiedDiff = [
+      "diff --git a/src/format-bytes.ts b/src/format-bytes.ts",
+      "new file mode 100644",
+      "--- /dev/null",
+      "+++ b/src/format-bytes.ts",
+      "@@ -0,0 +1,3 @@",
+      "+export function formatBytes(n: number) { return `${n} B`; }",
+      "diff --git a/test/format-bytes.test.ts b/test/format-bytes.test.ts",
+      "new file mode 100644",
+      "--- /dev/null",
+      "+++ b/test/format-bytes.test.ts",
+      "@@ -0,0 +1,2 @@",
+      "+test('formats zero bytes', () => {});",
+      'diff --git "a/apps/web/src/my dir/foo.spec.ts" "b/apps/web/src/my dir/foo.spec.ts"',
+      '--- "a/apps/web/src/my dir/foo.spec.ts"',
+      '+++ "b/apps/web/src/my dir/foo.spec.ts"',
+      "@@ -1 +1 @@",
+      "-a",
+      "+b",
+    ].join("\n");
+
+    expect(extractChangedFilesFromDiff(unifiedDiff)).toEqual([
+      "src/format-bytes.ts",
+      "test/format-bytes.test.ts",
+      "apps/web/src/my dir/foo.spec.ts",
+    ]);
+
+    expect(
+      extractChangedFilesFromDiffStat(
+        " src/format-bytes.ts | 18 ++++++++++++++++++\n test/format-bytes.test.ts | 24 ++++++++++++++++++++++++\n 2 files changed, 42 insertions(+)",
+      ),
+    ).toEqual(["src/format-bytes.ts", "test/format-bytes.test.ts"]);
+
+    // Real server --shortstat contains no filenames
+    expect(extractChangedFilesFromDiffStat("2 files changed, 42 insertions(+)")).toEqual([]);
+
+    expect(isTestFilePath("test/format-bytes.test.ts")).toBe(true);
+    expect(isTestFilePath("apps/web/src/state/m8.test.ts")).toBe(true);
+    expect(isTestFilePath("src/format-bytes.ts")).toBe(false);
+
+    // diffFlags.testsChanged === false short-circuits to empty
+    expect(
+      extractChangedTestFiles({
+        diff: unifiedDiff,
+        diffFlags: {
+          testsChanged: false,
+          testEntryPointsChanged: false,
+          dependencyFilesChanged: false,
+        },
+      }),
+    ).toEqual([]);
+
+    // Prefers diff over diffStat when diff has paths
+    expect(
+      extractChangedTestFiles({
+        diff: "diff --git a/src/only-prod.ts b/src/only-prod.ts\n--- a/src/only-prod.ts\n+++ b/src/only-prod.ts\n",
+        diffStat: " test/stale.test.ts | 2 ++\n",
+      }),
+    ).toEqual([]);
+
+    expect(extractChangedTestFiles({ diff: unifiedDiff })).toEqual([
+      "test/format-bytes.test.ts",
+      "apps/web/src/my dir/foo.spec.ts",
+    ]);
+  });
+
+  it("scopes falsification to the Task's changed test files and summarizes other suite tests as one line", () => {
+    const m10Falsification = {
+      outcome: "completed" as const,
+      counts: { falsified: 0, unfalsified: 404, error: 0, missing: 4 },
+      finishedAt: "2026-12-04T09:07:00.000Z",
+      cases: [
+        { file: "test/format-bytes.test.ts", name: "formats zero bytes", verdict: "missing" as const },
+        { file: "test/format-bytes.test.ts", name: "formats kilobytes", verdict: "missing" as const },
+        { file: "test/format-bytes.test.ts", name: "formats megabytes", verdict: "missing" as const },
+        {
+          file: "test/format-bytes.test.ts",
+          name: "rejects negative byte sizes",
+          verdict: "missing" as const,
+        },
+        ...Array.from({ length: 196 }, (_, idx) => ({
+          file: `test/unrelated-${idx % 10}.test.ts`,
+          name: `unrelated suite case ${idx}`,
+          verdict: "unfalsified" as const,
+        })),
+      ],
+    };
+
+    const vm = buildFalsificationViewModel(m10Falsification, {
+      diff: [
+        "diff --git a/src/format-bytes.ts b/src/format-bytes.ts",
+        "--- /dev/null",
+        "+++ b/src/format-bytes.ts",
+        "diff --git a/test/format-bytes.test.ts b/test/format-bytes.test.ts",
+        "--- /dev/null",
+        "+++ b/test/format-bytes.test.ts",
+      ].join("\n"),
+    });
+
+    expect(vm).not.toBeNull();
+    expect(vm!.scopedToTask).toBe(true);
+    expect(vm!.tone).toBe("warning");
+    expect(vm!.taskHeadline).toBe(
+      "Your 4 tests: 4 missing on the control — their module does not exist without the change",
+    );
+    expect(vm!.taskCases).toHaveLength(4);
+    expect(vm!.taskCases.every(c => c.file === "test/format-bytes.test.ts")).toBe(true);
+    expect(vm!.visibleTaskCases).toHaveLength(4);
+    expect(vm!.otherCounts).toEqual({ falsified: 0, unfalsified: 404, error: 0, missing: 0 });
+    expect(vm!.otherSummary).toBe("404 other tests unaffected");
+    expect(vm!.cases).toHaveLength(200);
+    expect(vm!.casesSummary).toBe("All 200 cases");
+    expect(vm!.taskVerdictNotes).toEqual([
+      { verdict: "missing", label: "Missing", explanation: "could not run on the control" },
+    ]);
+
+    // When all Task tests are falsified, tone becomes positive even if 404 other tests are unfalsified
+    const allFalsified = buildFalsificationViewModel(
+      {
+        outcome: "completed",
+        counts: { falsified: 3, unfalsified: 404, error: 0, missing: 0 },
+        finishedAt: "2026-12-04T09:10:00.000Z",
+        cases: [
+          { file: "test/slug.test.ts", name: "trims spaces", verdict: "falsified" },
+          { file: "test/slug.test.ts", name: "lowercases ASCII", verdict: "falsified" },
+          { file: "test/slug.test.ts", name: "encodes slashes", verdict: "falsified" },
+          { file: "test/other.test.ts", name: "unrelated test", verdict: "unfalsified" },
+        ],
+      },
+      { changedFiles: ["src/slug.ts", "test/slug.test.ts"] },
+    );
+    expect(allFalsified!.scopedToTask).toBe(true);
+    expect(allFalsified!.tone).toBe("positive");
+    expect(allFalsified!.taskHeadline).toBe("Your 3 tests: 3 falsified");
+    expect(allFalsified!.otherSummary).toBe("404 other tests unaffected");
+    expect(allFalsified!.taskVerdictNotes).toEqual([
+      { verdict: "falsified", label: "Falsified", explanation: "proves the test detects the change" },
+    ]);
+
+    // All unfalsified Task tests
+    const allUnfalsified = buildFalsificationViewModel(
+      {
+        outcome: "completed",
+        counts: { falsified: 0, unfalsified: 12, error: 0, missing: 0 },
+        finishedAt: "2026-12-04T09:11:00.000Z",
+        cases: [
+          { file: "test/slug.test.ts", name: "case A", verdict: "unfalsified" },
+          { file: "test/slug.test.ts", name: "case B", verdict: "unfalsified" },
+          { file: "test/other.test.ts", name: "unrelated", verdict: "unfalsified" },
+        ],
+      },
+      { changedFiles: ["test/slug.test.ts"] },
+    );
+    expect(allUnfalsified!.taskHeadline).toBe("Your 2 tests: 2 still pass without the change");
+    expect(allUnfalsified!.otherSummary).toBe("10 other tests unaffected");
+
+    // Mixed verdicts including all four verdict explanations
+    const allFour = buildFalsificationViewModel(
+      {
+        outcome: "completed",
+        counts: { falsified: 2, unfalsified: 10, error: 1, missing: 1 },
+        finishedAt: "2026-12-04T09:12:00.000Z",
+        cases: [
+          { file: "test/a.test.ts", name: "detects bug", verdict: "falsified" },
+          { file: "test/a.test.ts", name: "still green", verdict: "unfalsified" },
+          { file: "test/b.test.ts", name: "new module test", verdict: "missing" },
+          { file: "test/b.test.ts", name: "throws syntax error", verdict: "error" },
+          { file: "test/other.test.ts", name: "other falsified", verdict: "falsified" },
+        ],
+      },
+      { changedFiles: ["test/a.test.ts", "test/b.test.ts"] },
+    );
+    expect(allFour!.scopedToTask).toBe(true);
+    expect(allFour!.taskCasesShowFile).toBe(true);
+    expect(allFour!.taskVerdictNotes).toEqual([
+      { verdict: "falsified", label: "Falsified", explanation: "proves the test detects the change" },
+      { verdict: "unfalsified", label: "Still passing", explanation: "still passes without the change" },
+      { verdict: "missing", label: "Missing", explanation: "could not run on the control" },
+      { verdict: "error", label: "Errored", explanation: "errored, not evidence" },
+    ]);
+    expect(allFour!.otherSummary).toBe("10 other tests: 1 falsified · 9 unaffected");
+  });
+
+  it("keeps existing rendering when no test files changed", () => {
+    const summary = {
+      outcome: "completed" as const,
+      counts: { falsified: 1, unfalsified: 10, error: 0, missing: 0 },
+      finishedAt: "2026-12-04T09:15:00.000Z",
+      cases: [
+        { file: "test/records.test.ts", name: "matches exact record ID", verdict: "falsified" as const },
+        { file: "test/export.test.ts", name: "writes header", verdict: "unfalsified" as const },
+      ],
+    };
+
+    const prodOnlyDiff = buildFalsificationViewModel(summary, {
+      diff: "diff --git a/src/records.ts b/src/records.ts\n--- a/src/records.ts\n+++ b/src/records.ts\n",
+      diffFlags: {
+        testsChanged: false,
+        testEntryPointsChanged: false,
+        dependencyFilesChanged: false,
+      },
+    });
+    expect(prodOnlyDiff!.scopedToTask).toBe(false);
+    expect(prodOnlyDiff!.taskHeadline).toBeNull();
+    expect(prodOnlyDiff!.taskCases).toEqual([]);
+    expect(prodOnlyDiff!.otherSummary).toBeNull();
+    expect(prodOnlyDiff!.countsSummary).toBe("1 falsified · 10 still passing · 0 errored · 0 missing");
+    expect(prodOnlyDiff!.casesSummary).toBe("2 cases");
+  });
+
+  it("identifies Ready cards needing background Task detail prefetch when diffStat is --shortstat", () => {
+    const shaA = "a".repeat(40);
+    const shaB = "b".repeat(40);
+    const baseItem = makeWorkItem({
+      id: "task-short",
+      number: 50,
+      state: "ready",
+      candidateSha: shaA,
+      diffStat: "2 files changed, 40 insertions(+)",
+      diffFlags: {
+        testsChanged: true,
+        testEntryPointsChanged: false,
+        dependencyFilesChanged: false,
+      },
+      falsification: {
+        outcome: "completed",
+        counts: { falsified: 0, unfalsified: 10, error: 0, missing: 2 },
+        finishedAt: "2026-12-04T09:00:00.000Z",
+        cases: [{ file: "test/x.test.ts", name: "case 1", verdict: "missing" }],
+      },
+    });
+    const statItem = makeWorkItem({
+      id: "task-stat",
+      number: 51,
+      state: "ready",
+      candidateSha: shaB,
+      diffStat: " test/y.test.ts | 5 +++++\n 1 file changed, 5 insertions(+)",
+      diffFlags: {
+        testsChanged: true,
+        testEntryPointsChanged: false,
+        dependencyFilesChanged: false,
+      },
+      falsification: baseItem.falsification,
+    });
+    const makeReadyEntry = (id: string, item: WorkItem): ConversationEntry => ({
+      id,
+      projectId: "proj-1",
+      seq: 1,
+      createdAt: "2026-12-04T09:00:00.000Z",
+      kind: "card",
+      card: {
+        kind: "task_ready",
+        workItemId: item.id,
+        taskNumber: item.number,
+        candidate: {
+          baseSha: item.baseSha!,
+          tipSha: item.tipSha!,
+          targetSha: item.targetSha!,
+          candidateSha: item.candidateSha!,
+          diffStat: item.diffStat!,
+          diffFlags: item.state === "ready" ? item.diffFlags : undefined,
+          checks: item.state === "ready" ? item.checks : { outcome: "unavailable", candidateSha: shaA },
+          falsification: item.falsification,
+        },
+      },
+    });
+
+    const entries: ConversationEntry[] = [
+      makeReadyEntry("card-short", baseItem),
+      makeReadyEntry("card-stat", statItem),
+    ];
+
+    expect(
+      findWorkItemIdsNeedingFalsificationDiff({
+        projectId: "proj-1",
+        entries,
+        workItems: [baseItem, statItem],
+        detailsByTaskKey: new Map(),
+      }),
+    ).toEqual([{ workItemId: "task-short", candidateSha: shaA }]);
+
+    // Skips when already open in TaskPanel or cached for matching candidateSha
+    expect(
+      findWorkItemIdsNeedingFalsificationDiff({
+        projectId: "proj-1",
+        entries,
+        workItems: [baseItem, statItem],
+        detailsByTaskKey: new Map(),
+        openTaskId: "task-short",
+      }),
+    ).toEqual([]);
+  });
+
+  it("exposes demo task-28 in ?demo=m8 stub with all 4 new tests missing and 404 other tests unaffected", async () => {
+    const stub = createM8StubRuntime();
+    const [detail28, convRes] = await Promise.all([
+      stub.m8.getWorkItemDetail("records", "task-28"),
+      stub.m8.getConversation("records"),
+    ]);
+
+    expect(detail28.workItem.state).toBe("ready");
+    expect(detail28.workItem.falsification?.outcome).toBe("completed");
+    expect(detail28.diff).toContain("diff --git a/test/format-bytes.test.ts b/test/format-bytes.test.ts");
+
+    const readyCard = convRes.entries.find(
+      entry =>
+        entry.kind === "card" &&
+        entry.card.kind === "task_ready" &&
+        entry.card.workItemId === "task-28",
+    );
+    expect(readyCard).toBeDefined();
+
+    const vm = buildFalsificationViewModel(detail28.workItem.falsification, {
+      diff: detail28.diff,
+      diffStat: detail28.workItem.diffStat,
+      diffFlags: detail28.workItem.state === "ready" ? detail28.workItem.diffFlags : undefined,
+    });
+    expect(vm?.scopedToTask).toBe(true);
+    expect(vm?.taskCases).toHaveLength(4);
+    expect(vm?.taskCases.every(c => c.verdict === "missing")).toBe(true);
+    expect(vm?.otherSummary).toBe("404 other tests unaffected");
   });
 });

@@ -101,6 +101,7 @@ const SHA_24 = "24".repeat(20);
 const SHA_25 = "25".repeat(20);
 const SHA_26 = "26".repeat(20);
 const SHA_27 = "27".repeat(20);
+const SHA_28 = "28".repeat(20);
 
 function makeSeedBoardView(): BoardView {
   return {
@@ -1634,6 +1635,111 @@ export function createM8StubRuntime(): M8StubRuntime {
         summary: "Coordinator session ended before returning a verdict.",
       },
     },
+    {
+      id: "task-28",
+      projectId: "records",
+      number: 28,
+      title: "Add formatBytes helper",
+      brief: "Add a new formatBytes module with unit tests covering zero, KiB, MiB, and negative inputs.",
+      profileId: "default:codex",
+      branch: "ygg/task-28",
+      targetBranch: "main",
+      featureIds: ["summary"],
+      dependsOn: [],
+      overlappingWorkItemIds: [],
+      createdAt: "2026-12-04T09:06:10.000Z",
+      updatedAt: "2026-12-04T09:07:00.000Z",
+      state: "ready",
+      sessionId: "worker-28",
+      effectiveMode: { id: "workspace-write", name: "Workspace write" },
+      worktreeId: "tree-28",
+      baseSha: SHA_A,
+      lastActivityAt: "2026-12-04T09:07:00.000Z",
+      tipSha: SHA_B,
+      targetSha: SHA_C,
+      candidateSha: SHA_28,
+      diffStat:
+        " src/format-bytes.ts | 18 ++++++++++++++++++\n test/format-bytes.test.ts | 24 ++++++++++++++++++++++++\n 2 files changed, 42 insertions(+)",
+      diffFlags: {
+        testsChanged: true,
+        existingTestsModified: false,
+        testEntryPointsChanged: false,
+        dependencyFilesChanged: false,
+      },
+      checks: {
+        outcome: "passed",
+        candidateSha: SHA_28,
+        command: "bun test",
+        cwd: ".",
+        timeoutSec: 900,
+        exitCode: 0,
+        finishedAt: "2026-12-04T09:06:50.000Z",
+        counts: {
+          passed: 408,
+          failed: 0,
+          skipped: 0,
+        },
+        setup: {
+          outcome: "skipped",
+        },
+      },
+      falsification: {
+        outcome: "completed",
+        counts: {
+          falsified: 0,
+          unfalsified: 404,
+          error: 0,
+          missing: 4,
+        },
+        finishedAt: "2026-12-04T09:07:00.000Z",
+        cases: [
+          {
+            file: "test/format-bytes.test.ts",
+            name: "formats zero bytes",
+            verdict: "missing",
+          },
+          {
+            file: "test/format-bytes.test.ts",
+            name: "formats kilobytes",
+            verdict: "missing",
+          },
+          {
+            file: "test/format-bytes.test.ts",
+            name: "formats megabytes",
+            verdict: "missing",
+          },
+          {
+            file: "test/format-bytes.test.ts",
+            name: "rejects negative byte sizes",
+            verdict: "missing",
+          },
+          {
+            file: "test/records.test.ts",
+            name: "matches exact record ID",
+            verdict: "unfalsified",
+          },
+          {
+            file: "test/records.test.ts",
+            name: "formats stable record permalinks",
+            verdict: "unfalsified",
+          },
+          {
+            file: "test/export.test.ts",
+            name: "includes export header metadata",
+            verdict: "unfalsified",
+          },
+          {
+            file: "test/edit.test.ts",
+            name: "saves edited record title",
+            verdict: "unfalsified",
+          },
+        ],
+      },
+      reviewVerdict: {
+        outcome: "approved",
+        summary: "Adds formatBytes module with negative-input guard and four unit tests.",
+      },
+    },
   ].map(item => workItemSchema.parse(item));
 
   const workItemsByProject = new Map<string, WorkItem[]>([
@@ -2679,6 +2785,105 @@ export function createM8StubRuntime(): M8StubRuntime {
         },
       },
     },
+    {
+      id: "ready-falsification-missing",
+      projectId: "records",
+      seq: 34,
+      createdAt: "2026-12-04T09:07:00.000Z",
+      kind: "card",
+      card: {
+        kind: "task_ready",
+        workItemId: "task-28",
+        taskNumber: 28,
+        candidate: {
+          baseSha: SHA_A,
+          tipSha: SHA_B,
+          targetSha: SHA_C,
+          candidateSha: SHA_28,
+          diffStat:
+            " src/format-bytes.ts | 18 ++++++++++++++++++\n test/format-bytes.test.ts | 24 ++++++++++++++++++++++++\n 2 files changed, 42 insertions(+)",
+          diffFlags: {
+            testsChanged: true,
+            existingTestsModified: false,
+            testEntryPointsChanged: false,
+            dependencyFilesChanged: false,
+          },
+          checks: {
+            outcome: "passed",
+            candidateSha: SHA_28,
+            command: "bun test",
+            cwd: ".",
+            timeoutSec: 900,
+            exitCode: 0,
+            finishedAt: "2026-12-04T09:06:50.000Z",
+            counts: {
+              passed: 408,
+              failed: 0,
+              skipped: 0,
+            },
+            setup: {
+              outcome: "skipped",
+            },
+          },
+          falsification: {
+            outcome: "completed",
+            counts: {
+              falsified: 0,
+              unfalsified: 404,
+              error: 0,
+              missing: 4,
+            },
+            finishedAt: "2026-12-04T09:07:00.000Z",
+            cases: [
+              {
+                file: "test/format-bytes.test.ts",
+                name: "formats zero bytes",
+                verdict: "missing",
+              },
+              {
+                file: "test/format-bytes.test.ts",
+                name: "formats kilobytes",
+                verdict: "missing",
+              },
+              {
+                file: "test/format-bytes.test.ts",
+                name: "formats megabytes",
+                verdict: "missing",
+              },
+              {
+                file: "test/format-bytes.test.ts",
+                name: "rejects negative byte sizes",
+                verdict: "missing",
+              },
+              {
+                file: "test/records.test.ts",
+                name: "matches exact record ID",
+                verdict: "unfalsified",
+              },
+              {
+                file: "test/records.test.ts",
+                name: "formats stable record permalinks",
+                verdict: "unfalsified",
+              },
+              {
+                file: "test/export.test.ts",
+                name: "includes export header metadata",
+                verdict: "unfalsified",
+              },
+              {
+                file: "test/edit.test.ts",
+                name: "saves edited record title",
+                verdict: "unfalsified",
+              },
+            ],
+          },
+          reviewVerdict: {
+            outcome: "approved",
+            summary: "Adds formatBytes module with negative-input guard and four unit tests.",
+          },
+        },
+      },
+    },
   ].map(entry => conversationEntrySchema.parse(entry));
 
   const entriesByProject = new Map<string, ConversationEntry[]>([
@@ -2849,6 +3054,13 @@ export function createM8StubRuntime(): M8StubRuntime {
         "+  const normalized = slug.trim().toLowerCase();",
         "+  return `/records/${encodeURIComponent(normalized)}`;",
         " }",
+        "diff --git a/test/records.test.ts b/test/records.test.ts",
+        "--- a/test/records.test.ts",
+        "+++ b/test/records.test.ts",
+        "@@ -18,3 +18,12 @@",
+        "+test(\"formats stable record permalinks\", () => {",
+        "+  expect(formatPermalink(\"Alpha\")).toBe(\"/records/alpha\");",
+        "+});",
       ].join("\n"),
     ],
     [
@@ -2860,6 +3072,32 @@ export function createM8StubRuntime(): M8StubRuntime {
         "@@ -4,3 +4,3 @@",
         "-  \"test\": \"bun test\"",
         "+  \"test\": \"bun test --timeout 15000\"",
+      ].join("\n"),
+    ],
+    [
+      "task-28",
+      [
+        "diff --git a/src/format-bytes.ts b/src/format-bytes.ts",
+        "new file mode 100644",
+        "--- /dev/null",
+        "+++ b/src/format-bytes.ts",
+        "@@ -0,0 +1,12 @@",
+        "+export function formatBytes(bytes: number): string {",
+        "+  if (bytes < 0) throw new RangeError(\"Byte size must be non-negative\");",
+        "+  if (bytes < 1024) return `${bytes} B`;",
+        "+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KiB`;",
+        "+  return `${(bytes / (1024 * 1024)).toFixed(1)} MiB`;",
+        "+}",
+        "diff --git a/test/format-bytes.test.ts b/test/format-bytes.test.ts",
+        "new file mode 100644",
+        "--- /dev/null",
+        "+++ b/test/format-bytes.test.ts",
+        "@@ -0,0 +1,14 @@",
+        "+import { formatBytes } from \"../src/format-bytes.js\";",
+        "+test(\"formats zero bytes\", () => expect(formatBytes(0)).toBe(\"0 B\"));",
+        "+test(\"formats kilobytes\", () => expect(formatBytes(2048)).toBe(\"2.0 KiB\"));",
+        "+test(\"formats megabytes\", () => expect(formatBytes(1048576)).toBe(\"1.0 MiB\"));",
+        "+test(\"rejects negative byte sizes\", () => expect(() => formatBytes(-1)).toThrow());",
       ].join("\n"),
     ],
   ]);

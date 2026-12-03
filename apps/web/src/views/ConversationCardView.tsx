@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from "react";
-import type { ConversationCardEntry, WorkItem } from "@ygg/protocol";
+import type { ConversationCardEntry, WorkItem, WorkItemDetailResponse } from "@ygg/protocol";
 import { STRINGS } from "../i18n/strings.js";
 import { formatBoardTimestamp, formatShortSha } from "../state/board.js";
 import {
@@ -54,6 +54,7 @@ export type CardActionCallbacks = {
 export function ConversationCardView({
   entry,
   workItemsById,
+  taskDetailsByWorkItemId,
   latestReadyCardIdByWorkItem,
   cardSuperseding,
   highlighted = false,
@@ -61,6 +62,7 @@ export function ConversationCardView({
 }: {
   entry: ConversationCardEntry;
   workItemsById: ReadonlyMap<string, WorkItem>;
+  taskDetailsByWorkItemId?: ReadonlyMap<string, WorkItemDetailResponse>;
   latestReadyCardIdByWorkItem?: ReadonlyMap<string, string>;
   cardSuperseding?: DeriveCardActionsOptions;
   highlighted?: boolean;
@@ -317,6 +319,14 @@ export function ConversationCardView({
               liveWorkItem?.state === "landed" &&
               liveWorkItem.candidateSha === card.candidate.candidateSha
             }
+            diff={(() => {
+              const detail = taskDetailsByWorkItemId?.get(card.workItemId);
+              return detail && detail.workItem.candidateSha === card.candidate.candidateSha
+                ? detail.diff
+                : null;
+            })()}
+            diffStat={card.candidate.diffStat}
+            diffFlags={card.candidate.diffFlags}
             compact
           />
           {card.candidate.diffStat && (

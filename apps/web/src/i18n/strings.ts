@@ -342,6 +342,12 @@ export const STRINGS = {
         error: "Errored",
         missing: "Missing",
       },
+      verdictExplanations: {
+        falsified: "proves the test detects the change",
+        unfalsified: "still passes without the change",
+        missing: "could not run on the control",
+        error: "errored, not evidence",
+      },
       countsSummary: (counts: {
         falsified: number;
         unfalsified: number;
@@ -349,7 +355,58 @@ export const STRINGS = {
         missing: number;
       }) =>
         `${counts.falsified} falsified · ${counts.unfalsified} still passing · ${counts.error} errored · ${counts.missing} missing`,
+      taskHeadline: (counts: {
+        falsified: number;
+        unfalsified: number;
+        error: number;
+        missing: number;
+      }) => {
+        const total = counts.falsified + counts.unfalsified + counts.error + counts.missing;
+        const prefix = `Your ${total} ${total === 1 ? "test" : "tests"}: `;
+        if (counts.falsified === total) {
+          return `${prefix}${total} falsified`;
+        }
+        if (counts.unfalsified === total) {
+          return `${prefix}${total} still ${total === 1 ? "passes" : "pass"} without the change`;
+        }
+        if (counts.missing === total) {
+          return `${prefix}${total} missing on the control — ${total === 1 ? "its" : "their"} module does not exist without the change`;
+        }
+        if (counts.error === total) {
+          return `${prefix}${total} errored on the control`;
+        }
+        const parts: string[] = [];
+        if (counts.falsified > 0) parts.push(`${counts.falsified} falsified`);
+        if (counts.unfalsified > 0) {
+          parts.push(
+            `${counts.unfalsified} still ${counts.unfalsified === 1 ? "passes" : "pass"} without the change`,
+          );
+        }
+        if (counts.missing > 0) parts.push(`${counts.missing} missing on the control`);
+        if (counts.error > 0) parts.push(`${counts.error} errored`);
+        return `${prefix}${parts.join(" · ")}`;
+      },
+      otherTestsSummary: (counts: {
+        falsified: number;
+        unfalsified: number;
+        error: number;
+        missing: number;
+      }) => {
+        const total = counts.falsified + counts.unfalsified + counts.error + counts.missing;
+        if (total <= 0) return null;
+        if (counts.falsified === 0 && counts.error === 0 && counts.missing === 0) {
+          return `${total} other ${total === 1 ? "test" : "tests"} unaffected`;
+        }
+        const parts: string[] = [];
+        if (counts.falsified > 0) parts.push(`${counts.falsified} falsified`);
+        if (counts.error > 0) parts.push(`${counts.error} errored`);
+        if (counts.missing > 0) parts.push(`${counts.missing} missing`);
+        if (counts.unfalsified > 0) parts.push(`${counts.unfalsified} unaffected`);
+        return `${total} other ${total === 1 ? "test" : "tests"}: ${parts.join(" · ")}`;
+      },
       casesSummary: (count: number) => `${count} ${count === 1 ? "case" : "cases"}`,
+      allCasesSummary: (count: number) => `All ${count} ${count === 1 ? "case" : "cases"}`,
+      moreTaskCasesNote: (remaining: number) => `+${remaining} more in full list`,
     },
     review: {
       outcomes: {

@@ -1,4 +1,5 @@
 import type {
+  ConversationEntry,
   FalsificationCase,
   FalsificationSummary,
   WorkItem,
@@ -7,6 +8,7 @@ import type {
   WorkItemCheckCounts,
   WorkItemCheckFailureKind,
   WorkItemCheckSetup,
+  WorkItemDetailResponse,
   WorkItemHostCheck,
   WorkItemReviewVerdict,
 } from "@ygg/protocol";
@@ -518,6 +520,338 @@ export async function executeLandConfirmation(params: {
   return { pendingConfirmation: null };
 }
 
+const TEST_DIRECTORY_RE =
+  /(?:^|\/)(?:tests?|__tests__|__mocks__|specs?|__snapshots__)(?:\/|$)/;
+const TEST_FILENAME_RE = /(?:^test_.+\.[^.]+$|[._-](?:tests?|specs?)\.[^.]+$|\.snap$)/;
+const DIFF_STAT_LINE_RE = /^\s*(.+?)\s+\|\s+(?:\d+\s*[+-]*|Bin\b.*)$/;
+const MAX_INLINE_TASK_CASES = 12;
+
+const VERDICT_NOTE_ORDER: readonly FalsificationCase["verdict"][] = [
+  "falsified",
+  "unfalsified",
+  "missing",
+  "error",
+];
+
+export function normalizeRepoPath(rawPath: string): string {
+  return rawPath
+    .trim()
+    .replaceAll("\\", "/")
+    .replace(/^(?:\.\/|\/)+/, "");
+}
+
+function posixBasename(path: string): string {
+  const idx = path.lastIndexOf("/");
+  return idx === -1 ? path : path.slice(idx + 1);
+}
+
+/**
+ * Mirrors the server's `isTestPath` predicate (`apps/server/src/m8/diff-flags.ts`)
+ * so the frontend identifies the same test files for Task-scoped falsification.
+ */
+export function isTestFilePath(path: string): boolean {
+  const normalized = normalizeRepoPath(path);
+  if (!normalized) return false;
+  return TEST_DIRECTORY_RE.test(normalized) || TEST_FILENAME_RE.test(posixBasename(normalized));
+}
+
+function unquoteGitPath(raw: string): string {
+  const trimmed = raw.trim();
+  if (!(trimmed.startsWith('"') && trimmed.endsWith('"') && trimmed.length >= 2)) {
+    return trimmed;
+  }
+  const inner = trimmed.slice(1, -1);
+  const bytes: number[] = [];
+  const encoder = new TextEncoder();
+  for (let i = 0; i < inner.length; i += 1) {
+    const ch = inner[i]!;
+    if (ch === "\\" && i + 1 < inner.length) {
+      const next = inner[i + 1]!;
+      if (/[0-7]/.test(next) && i + 3 < inner.length && /^[0-7]{3}$/.test(inner.slice(i + 1, i + 4))) {
+        bytes.push(Number.parseInt(inner.slice(i + 1, i + 4), 8));
+        i += 3;
+        continue;
+      }
+      const escaped =
+        next === "n"
+          ? "\n"
+          : next === "t"
+            ? "\t"
+            : next === "r"
+              ? "\r"
+              : next === "b"
+                ? "\b"
+                : next === "f"
+                  ? "\f"
+                  : next;
+      bytes.push(...encoder.encode(escaped));
+      i += 1;
+      continue;
+    }
+    bytes.push(...encoder.encode(ch));
+  }
+  return new TextDecoder().decode(new Uint8Array(bytes));
+}
+
+function stripDiffPrefix(raw: string, expectedPrefix: "a/" | "b/"): string {
+  const unquoted = unquoteGitPath(raw);
+  const cleaned = unquoted.replace(/\t+$/, "");
+  if (cleaned === "/dev/null") return "";
+  const stripped = cleaned.startsWith(expectedPrefix) ? cleaned.slice(expectedPrefix.length) : cleaned;
+  return normalizeRepoPath(stripped);
+}
+
+function parseDiffGitHeaderPaths(line: string): string[] {
+  const rest = line.slice("diff --git ".length).trim();
+  if (!rest) return [];
+
+  if (rest.startsWith('"')) {
+    const tokens: string[] = [];
+    let i = 0;
+    while (i < rest.length && tokens.length < 2) {
+      while (i < rest.length && rest[i] === " ") i += 1;
+      if (i >= rest.length) break;
+      if (rest[i] === '"') {
+        let end = i + 1;
+        while (end < rest.length) {
+          if (rest[end] === "\\" && end + 1 < rest.length) {
+            end += 2;
+            continue;
+          }
+          if (rest[end] === '"') break;
+          end += 1;
+        }
+        tokens.push(rest.slice(i, end + 1));
+        i = end + 1;
+      } else {
+        const nextSpace = rest.indexOf(" ", i);
+        if (nextSpace === -1) {
+          tokens.push(rest.slice(i));
+          break;
+        }
+        tokens.push(rest.slice(i, nextSpace));
+        i = nextSpace + 1;
+      }
+    }
+    const result: string[] = [];
+    if (tokens[0]) {
+      const p = stripDiffPrefix(tokens[0], "a/");
+      if (p) result.push(p);
+    }
+    if (tokens[1]) {
+      const p = stripDiffPrefix(tokens[1], "b/");
+      if (p && !result.includes(p)) result.push(p);
+    }
+    return result;
+  }
+
+  // Symmetric unquoted path: `a/<path> b/<path>` (safe even when <path> contains spaces).
+  if (rest.length % 2 === 1) {
+    const mid = (rest.length - 1) / 2;
+    if (rest[mid] === " ") {
+      const left = rest.slice(0, mid);
+      const right = rest.slice(mid + 1);
+      if (left.startsWith("a/") && right.startsWith("b/") && left.slice(2) === right.slice(2)) {
+        const p = normalizeRepoPath(right.slice(2));
+        return p ? [p] : [];
+      }
+    }
+  }
+
+  const splitIdx = rest.indexOf(" b/");
+  if (splitIdx !== -1 && rest.startsWith("a/")) {
+    const left = normalizeRepoPath(rest.slice(2, splitIdx));
+    const right = normalizeRepoPath(rest.slice(splitIdx + 3));
+    return [left, right].filter((p, idx, arr) => Boolean(p) && arr.indexOf(p) === idx);
+  }
+  return [];
+}
+
+/**
+ * Extracts repo-relative changed file paths from unified `git diff` output.
+ */
+export function extractChangedFilesFromDiff(diff: string | null | undefined): string[] {
+  if (!diff) return [];
+  const files: string[] = [];
+  const seen = new Set<string>();
+  const add = (path: string) => {
+    const normalized = normalizeRepoPath(path);
+    if (!normalized || seen.has(normalized)) return;
+    seen.add(normalized);
+    files.push(normalized);
+  };
+
+  let pendingHeaderPaths: string[] = [];
+  let blockAddedExplicitPath = false;
+
+  const flushPending = () => {
+    if (!blockAddedExplicitPath && pendingHeaderPaths.length > 0) {
+      for (const path of pendingHeaderPaths) add(path);
+    }
+    pendingHeaderPaths = [];
+    blockAddedExplicitPath = false;
+  };
+
+  for (const rawLine of diff.split(/\r?\n/)) {
+    if (rawLine.startsWith("diff --git ")) {
+      flushPending();
+      pendingHeaderPaths = parseDiffGitHeaderPaths(rawLine);
+      continue;
+    }
+    if (rawLine.startsWith("+++ ")) {
+      const p = stripDiffPrefix(rawLine.slice(4), "b/");
+      if (p) {
+        add(p);
+        blockAddedExplicitPath = true;
+      }
+      continue;
+    }
+    if (rawLine.startsWith("--- ")) {
+      const p = stripDiffPrefix(rawLine.slice(4), "a/");
+      if (p) {
+        add(p);
+        blockAddedExplicitPath = true;
+      }
+      continue;
+    }
+    if (rawLine.startsWith("rename to ")) {
+      const p = normalizeRepoPath(unquoteGitPath(rawLine.slice("rename to ".length)));
+      if (p) {
+        add(p);
+        blockAddedExplicitPath = true;
+      }
+      continue;
+    }
+    if (rawLine.startsWith("rename from ")) {
+      const p = normalizeRepoPath(unquoteGitPath(rawLine.slice("rename from ".length)));
+      if (p) {
+        add(p);
+        blockAddedExplicitPath = true;
+      }
+      continue;
+    }
+    if (rawLine.startsWith("copy to ")) {
+      const p = normalizeRepoPath(unquoteGitPath(rawLine.slice("copy to ".length)));
+      if (p) {
+        add(p);
+        blockAddedExplicitPath = true;
+      }
+      continue;
+    }
+  }
+  flushPending();
+  return files;
+}
+
+function expandDiffStatPath(raw: string): string[] {
+  const trimmed = raw.trim();
+  if (!trimmed) return [];
+  const braceRename = /^(.*)\{([^}]*?)\s+=>\s+([^}]*?)\}(.*)$/.exec(trimmed);
+  if (braceRename) {
+    const [, prefix, before, after, suffix] = braceRename;
+    const oldPath = normalizeRepoPath(`${prefix}${before}${suffix}`.replace(/\/+/g, "/"));
+    const newPath = normalizeRepoPath(`${prefix}${after}${suffix}`.replace(/\/+/g, "/"));
+    return [newPath, oldPath].filter((p, idx, arr) => Boolean(p) && arr.indexOf(p) === idx);
+  }
+  const simpleRename = /^(.+?)\s+=>\s+(.+)$/.exec(trimmed);
+  if (simpleRename) {
+    const oldPath = normalizeRepoPath(unquoteGitPath(simpleRename[1]!));
+    const newPath = normalizeRepoPath(unquoteGitPath(simpleRename[2]!));
+    return [newPath, oldPath].filter((p, idx, arr) => Boolean(p) && arr.indexOf(p) === idx);
+  }
+  const single = normalizeRepoPath(unquoteGitPath(trimmed));
+  return single ? [single] : [];
+}
+
+/**
+ * Extracts repo-relative file paths from `git diff --stat` output.
+ * Returns `[]` cleanly for `--shortstat` single-line summaries.
+ */
+export function extractChangedFilesFromDiffStat(diffStat: string | null | undefined): string[] {
+  if (!diffStat) return [];
+  const files: string[] = [];
+  const seen = new Set<string>();
+  for (const line of diffStat.split(/\r?\n/)) {
+    const match = DIFF_STAT_LINE_RE.exec(line);
+    if (!match) continue;
+    for (const path of expandDiffStatPath(match[1]!)) {
+      if (!seen.has(path)) {
+        seen.add(path);
+        files.push(path);
+      }
+    }
+  }
+  return files;
+}
+
+export type FalsificationScopeSources = {
+  changedFiles?: readonly string[];
+  diff?: string | null;
+  diffStat?: string | null;
+  diffFlags?: WorkItemCandidateDiffFlags;
+};
+
+/**
+ * Resolves the normalized list of test files changed by a Task from the best available source.
+ */
+export function extractChangedTestFiles(sources?: FalsificationScopeSources): string[] {
+  if (!sources || sources.diffFlags?.testsChanged === false) return [];
+  let candidatePaths: string[];
+  if (sources.changedFiles !== undefined) {
+    candidatePaths = sources.changedFiles.map(normalizeRepoPath).filter(Boolean);
+  } else {
+    const fromDiff = extractChangedFilesFromDiff(sources.diff);
+    candidatePaths =
+      fromDiff.length > 0 ? fromDiff : extractChangedFilesFromDiffStat(sources.diffStat);
+  }
+  const testFiles: string[] = [];
+  const seen = new Set<string>();
+  for (const path of candidatePaths) {
+    if (!isTestFilePath(path) || seen.has(path)) continue;
+    seen.add(path);
+    testFiles.push(path);
+  }
+  return testFiles;
+}
+
+/**
+ * Finds workItem IDs for Ready cards that need a background Task detail fetch to obtain
+ * changed file paths for Task-scoped falsification (when `diffStat` is `--shortstat`).
+ */
+export function findWorkItemIdsNeedingFalsificationDiff(params: {
+  projectId: string;
+  entries: readonly ConversationEntry[];
+  workItems: readonly WorkItem[];
+  detailsByTaskKey: ReadonlyMap<string, WorkItemDetailResponse>;
+  openTaskId?: string | null;
+}): readonly { workItemId: string; candidateSha: string }[] {
+  const { projectId, entries, workItems, detailsByTaskKey, openTaskId } = params;
+  const workItemsById = new Map(workItems.map(item => [item.id, item]));
+  const needed: { workItemId: string; candidateSha: string }[] = [];
+  const seenWorkItemIds = new Set<string>();
+
+  for (const entry of entries) {
+    if (entry.kind !== "card" || entry.card.kind !== "task_ready") continue;
+    const { workItemId, candidate } = entry.card;
+    if (seenWorkItemIds.has(workItemId) || workItemId === openTaskId) continue;
+    if (candidate.falsification?.outcome !== "completed") continue;
+    if (candidate.falsification.cases.length === 0) continue;
+    if (candidate.diffFlags?.testsChanged === false) continue;
+    if (extractChangedFilesFromDiffStat(candidate.diffStat).length > 0) continue;
+
+    const liveWorkItem = workItemsById.get(workItemId);
+    if (!liveWorkItem || liveWorkItem.candidateSha !== candidate.candidateSha) continue;
+
+    const detailKey = `${projectId}:${workItemId}`;
+    const existingDetail = detailsByTaskKey.get(detailKey);
+    if (existingDetail && existingDetail.workItem.candidateSha === candidate.candidateSha) continue;
+
+    seenWorkItemIds.add(workItemId);
+    needed.push({ workItemId, candidateSha: candidate.candidateSha });
+  }
+  return needed;
+}
+
 export type FalsificationTone = "positive" | "warning" | "danger" | "neutral";
 
 export type FalsificationCaseViewModel = {
@@ -527,6 +861,13 @@ export type FalsificationCaseViewModel = {
   caseName?: string;
   verdict: FalsificationCase["verdict"];
   verdictLabel: string;
+  verdictExplanation: string;
+};
+
+export type FalsificationVerdictNote = {
+  verdict: FalsificationCase["verdict"];
+  label: string;
+  explanation: string;
 };
 
 export type FalsificationViewModel = {
@@ -539,6 +880,16 @@ export type FalsificationViewModel = {
   finishedAt: string;
   isProvisional: boolean;
   provisionalLabel: string | null;
+  scopedToTask: boolean;
+  taskCounts: FalsificationSummary["counts"] | null;
+  taskHeadline: string | null;
+  taskCases: readonly FalsificationCaseViewModel[];
+  visibleTaskCases: readonly FalsificationCaseViewModel[];
+  hiddenTaskCaseCount: number;
+  taskCasesShowFile: boolean;
+  taskVerdictNotes: readonly FalsificationVerdictNote[];
+  otherCounts: FalsificationSummary["counts"] | null;
+  otherSummary: string | null;
   cases: readonly FalsificationCaseViewModel[];
   casesSummary: string | null;
 };
@@ -547,12 +898,65 @@ export function formatFalsificationCounts(counts: FalsificationSummary["counts"]
   return STRINGS.checks.falsification.countsSummary(counts);
 }
 
+export type BuildFalsificationOptions = {
+  isLanded?: boolean;
+} & FalsificationScopeSources;
+
 export function buildFalsificationViewModel(
   falsification: FalsificationSummary | undefined,
-  options?: { isLanded?: boolean },
+  options?: BuildFalsificationOptions,
 ): FalsificationViewModel | null {
   if (!falsification) return null;
   const { outcome, counts, finishedAt, cases } = falsification;
+  const caseViewModels: FalsificationCaseViewModel[] = cases.map((entry, idx) => ({
+    key: `${idx}:${entry.file}:${entry.name}:${entry.caseName ?? ""}`,
+    file: entry.file,
+    name: entry.name,
+    ...(entry.caseName !== undefined ? { caseName: entry.caseName } : {}),
+    verdict: entry.verdict,
+    verdictLabel: STRINGS.checks.falsification.verdicts[entry.verdict],
+    verdictExplanation: STRINGS.checks.falsification.verdictExplanations[entry.verdict],
+  }));
+
+  const changedTestFiles = outcome === "completed" ? extractChangedTestFiles(options) : [];
+  const changedTestFileSet = new Set(changedTestFiles);
+  const taskCases =
+    changedTestFileSet.size > 0
+      ? caseViewModels.filter(entry => changedTestFileSet.has(normalizeRepoPath(entry.file)))
+      : [];
+  const scopedToTask = outcome === "completed" && taskCases.length > 0;
+
+  let taskCounts: FalsificationSummary["counts"] | null = null;
+  let otherCounts: FalsificationSummary["counts"] | null = null;
+  let taskHeadline: string | null = null;
+  let otherSummary: string | null = null;
+  let taskVerdictNotes: FalsificationVerdictNote[] = [];
+
+  if (scopedToTask) {
+    const computedTaskCounts = { falsified: 0, unfalsified: 0, error: 0, missing: 0 };
+    for (const entry of taskCases) {
+      computedTaskCounts[entry.verdict] += 1;
+    }
+    const computedOtherCounts = {
+      falsified: Math.max(0, counts.falsified - computedTaskCounts.falsified),
+      unfalsified: Math.max(0, counts.unfalsified - computedTaskCounts.unfalsified),
+      error: Math.max(0, counts.error - computedTaskCounts.error),
+      missing: Math.max(0, counts.missing - computedTaskCounts.missing),
+    };
+    taskCounts = computedTaskCounts;
+    otherCounts = computedOtherCounts;
+    taskHeadline = STRINGS.checks.falsification.taskHeadline(computedTaskCounts);
+    otherSummary = STRINGS.checks.falsification.otherTestsSummary(computedOtherCounts);
+    taskVerdictNotes = VERDICT_NOTE_ORDER.filter(verdict => computedTaskCounts[verdict] > 0).map(
+      verdict => ({
+        verdict,
+        label: STRINGS.checks.falsification.verdicts[verdict],
+        explanation: STRINGS.checks.falsification.verdictExplanations[verdict],
+      }),
+    );
+  }
+
+  const toneCounts = taskCounts ?? counts;
   const tone: FalsificationTone =
     outcome === "error"
       ? "danger"
@@ -560,13 +964,24 @@ export function buildFalsificationViewModel(
         ? "warning"
         : outcome === "skipped"
           ? "neutral"
-          : counts.falsified > 0 && counts.unfalsified === 0 && counts.error === 0 && counts.missing === 0
+          : toneCounts.falsified > 0 &&
+              toneCounts.unfalsified === 0 &&
+              toneCounts.error === 0 &&
+              toneCounts.missing === 0
             ? "positive"
-            : counts.unfalsified > 0 || counts.error > 0 || counts.missing > 0
+            : toneCounts.unfalsified > 0 || toneCounts.error > 0 || toneCounts.missing > 0
               ? "warning"
               : "neutral";
   const isProvisional = !options?.isLanded;
   const reason = falsification.reason?.trim() || null;
+
+  const visibleTaskCases = scopedToTask ? taskCases.slice(0, MAX_INLINE_TASK_CASES) : [];
+  const hiddenTaskCaseCount = scopedToTask ? Math.max(0, taskCases.length - visibleTaskCases.length) : 0;
+  const taskCasesShowFile =
+    scopedToTask && new Set(taskCases.map(entry => normalizeRepoPath(entry.file))).size > 1;
+  const hasOtherTests =
+    otherCounts !== null &&
+    otherCounts.falsified + otherCounts.unfalsified + otherCounts.error + otherCounts.missing > 0;
 
   return {
     outcome,
@@ -578,16 +993,23 @@ export function buildFalsificationViewModel(
     finishedAt,
     isProvisional,
     provisionalLabel: isProvisional ? STRINGS.checks.falsification.provisionalLabel : null,
-    cases: cases.map((entry, idx) => ({
-      key: `${idx}:${entry.file}:${entry.name}:${entry.caseName ?? ""}`,
-      file: entry.file,
-      name: entry.name,
-      ...(entry.caseName !== undefined ? { caseName: entry.caseName } : {}),
-      verdict: entry.verdict,
-      verdictLabel: STRINGS.checks.falsification.verdicts[entry.verdict],
-    })),
+    scopedToTask,
+    taskCounts,
+    taskHeadline,
+    taskCases,
+    visibleTaskCases,
+    hiddenTaskCaseCount,
+    taskCasesShowFile,
+    taskVerdictNotes,
+    otherCounts,
+    otherSummary,
+    cases: caseViewModels,
     casesSummary:
-      cases.length > 0 ? STRINGS.checks.falsification.casesSummary(cases.length) : null,
+      caseViewModels.length > 0
+        ? scopedToTask && hasOtherTests
+          ? STRINGS.checks.falsification.allCasesSummary(caseViewModels.length)
+          : STRINGS.checks.falsification.casesSummary(caseViewModels.length)
+        : null,
   };
 }
 
