@@ -472,3 +472,10 @@ Both are recorded in `architecture.md` for the person. Until the person decides,
 Findings for the write allow-list:
 1. Allowing a whole adapter state directory would let a worker edit the person's own agent configuration, such as Claude `settings.json` hooks or Codex `config.toml` approval policy. Those settings then apply outside the sandbox the next time the person runs the agent. The allow-list has to name the subpaths the adapter writes, and Codex's trust entry needs another route, such as a launch-time config override.
 2. The Claude worker loads the person's own MCP servers and claude.ai connectors (MCP logs for Gmail, Google Drive, Google Docs, Calendar, box and more). Under `bypassPermissions` those tools need no approval. Whether workers keep them is a question for the person.
+
+| Task | Worker | Result |
+|---|---|---|
+| 14.4 Default-deny worker writes (Ask and Autonomous): worktree, scratch, devices and named adapter-state subpaths only; agent config (Claude `settings*.json`, `CLAUDE.md`, hooks, agents, commands, skills, plugins, `.claude.json`, MCP config; Codex `config.toml`, `AGENTS.md`, rules, `auth.json`) denied even inside allowed dirs; Codex worktree trust passed with a launch-time `-c` override instead of a `config.toml` write; probe check 8 (`c9ece90`) | Codex (T3 worktree) | Claude's live probe: Claude worker could not run any shell command (its shell temp folder lives under `/private/tmp/claude-<uid>/…`) |
+| 14.4b `CLAUDE_CODE_TMPDIR` set to the worker scratch (`57d552d`) | Codex (T3 worktree) | Claude re-ran all checks (398). Live probes: Claude 7/8 twice (check 7 waits for the person's gh token move); Codex 7/8. Two of three Codex runs refused to run the probe script, reasoning that its own mode is unrestricted or that the script touches credentials; Claude reworded the probe prompt to explain the external sandbox (review fix). No writes to protected agent config in any report. Merged (`88232c0`) |
+
+Probe note: the Codex model sometimes declines to run the probe command. That is the agent's own judgment, not a sandbox failure. Re-run the probe; a run counts only when the command executed.
