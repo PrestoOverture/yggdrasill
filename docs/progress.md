@@ -481,3 +481,5 @@ Findings for the write allow-list:
 Probe note: the Codex model sometimes declines to run the probe command. That is the agent's own judgment, not a sandbox failure. Re-run the probe; a run counts only when the command executed.
 
 **Real Test (14.4)** on the clone, server restarted on main `6d0d373` (the coordinator re-confirm after the restart came up again, as designed). Autonomous on. Through the UI: Task #9 (Claude worker, Bypass permissions) ran `bun install --frozen-lockfile` (167 packages) and `bun test packages/protocol` (65 pass) in its worktree under default-deny writes. The worker transcript shows no EPERM or denial. It appended the result line, the check came back partial, and Land with confirmation landed it.
+
+**Person (2026-12-03):** GitHub CLI moved to file storage (`~/.config/gh/hosts.yml`). The old `gh:github.com` Keychain item is still present, so probe check 7 still fails for Claude (1–6 and 8 pass). Worker MCP connectors and personal Claude settings: deferred, not to be changed for now.
