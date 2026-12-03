@@ -4,8 +4,9 @@ import {
   type LoadSessionResponse, type SessionConfigOption,
 } from "@agentclientprotocol/sdk";
 import type { AgentCapabilities, AgentEvent, PermissionRequest, SessionMode } from "@ygg/protocol";
-import type { AgentConnection, McpToolIdentity } from "../connection.js";
+import type { AgentConnection, McpToolIdentity, ShellPermission } from "../connection.js";
 import { claudePermissionTool } from "./mcp-permission.js";
+import { shellPermission } from "./shell-permission.js";
 import { createRedactor, createUpdateMapper, mapSubagentUpdate } from "./updates.js";
 
 type Launch = {
@@ -111,7 +112,7 @@ export function spawnAcp({ agentId, command, args, cwd, env, secretValues }: Lau
   });
   const redactor = createRedactor(secretValues);
   let eventHandler: (id: string, event: AgentEvent) => void = () => {};
-  let permissionHandler: (id: string, request: PermissionRequest, locations: string[], mcpTool?: McpToolIdentity) =>
+  let permissionHandler: (id: string, request: PermissionRequest, locations: string[], mcpTool?: McpToolIdentity, shell?: ShellPermission) =>
     Promise<string | null> = async () => null;
   let modeHandler: (mode: SessionMode | undefined) => void = () => {};
   let activityHandler: () => void = () => {};
@@ -221,7 +222,8 @@ export function spawnAcp({ agentId, command, args, cwd, env, secretValues }: Lau
       if (agentId === "codex" && params._meta?.is_mcp_tool_approval === true && params.toolCall.kind === "execute") {
         mcpTool = mapper.codexMcpTool(toolCallId);
       }
-      const selected = await permissionHandler(sessionId, request, locations, mcpTool);
+      const selected = await permissionHandler(sessionId, request, locations, mcpTool,
+        mcpTool ? undefined : shellPermission(agentId, params.toolCall));
       const optionId = selected === null ? undefined : optionIds.get(selected);
       return { outcome: optionId === undefined ? { outcome: "cancelled" } : { outcome: "selected", optionId } };
     });

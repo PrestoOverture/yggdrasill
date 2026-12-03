@@ -5,6 +5,7 @@ import { within } from "../board/files.js";
 import { openRepository } from "../board/git.js";
 import { ApiError } from "../http/errors.js";
 import { listWorktrees } from "../orchestration/worktrees.js";
+import { coordinatorReadEnvironment } from "./coordinator-reads.js";
 import { workerCodexLaunch } from "./worker-codex.js";
 import { canonicalPath, workerState } from "./worker-state.js";
 import { workerGitEnvironment } from "./worker-git.js";
@@ -184,11 +185,14 @@ export async function confine(role: ManagedRole | "integration-check", cwd: stri
     }
     const filesystemPolicy = policy(repositoryPaths, serverData, privateFiles, worker,
       integration ? scratch : undefined, workerPaths);
-    const launchEnv: typeof env & NodeJS.ProcessEnv = { ...env, ...workerEnv, YGG_CONFINED: "1" };
+    const launchEnv: typeof env & NodeJS.ProcessEnv = {
+      ...env, ...workerEnv, ...(role === "coordinator" && coordinatorReadEnvironment), YGG_CONFINED: "1",
+    };
     return {
       command: sandbox,
       args: ["-p", integration ? `${filesystemPolicy}\n${testNetworkPolicy}` : filesystemPolicy],
       setupLauncher: integration ? { command: sandbox, args: ["-p", filesystemPolicy] } : undefined,
+      commonDir: repo.commonDir,
       env: launchEnv,
       dispose,
     };

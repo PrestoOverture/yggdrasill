@@ -299,6 +299,7 @@ export function createM8Engine(store: Store, sessions: SessionManager, hub: Retu
           },
           list: () => tasks.records(id).map(({ item }) => item),
           get: (taskId: string) => tasks.check(id, taskId).item,
+          diff: (taskId: string) => tasks.candidateDiff(current, taskId),
         };
       }
       if (role === "task-worker") {

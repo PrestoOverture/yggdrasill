@@ -126,6 +126,7 @@ export function createProfiles(store: Store, registry: AgentRegistry, dataDir: s
   readSecrets();
 
   return {
+    secretValues: () => Object.values(readSecrets()).flatMap(values => Object.values(values)),
     list(): PublicProfile[] {
       const secrets = readSecrets();
       return [...defaults(), ...store.listProfiles()].map(profile => publicProfile(profile, secrets));
