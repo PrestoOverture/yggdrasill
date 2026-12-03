@@ -17,8 +17,10 @@ import { gitLine, openRepository } from "../src/board/git.js";
 import { parseJUnit } from "../src/board/junit.js";
 import { createBoardSampleScene } from "../src/board/scene-sample.js";
 import { boardStatePath, updateBoardState } from "../src/board/state.js";
+import { makeBoardVerification } from "../src/board/verification.js";
 import { createBoardView } from "../src/board/view.js";
 import { startServer } from "../src/index.js";
+import { falsificationRecord } from "../src/m8/falsification.js";
 import { registerBoardReadTool, registerBoardTools } from "../src/mcp/board-tools.js";
 import { createSnapshotWorktree } from "../src/orchestration/worktrees.js";
 import { openStore } from "../src/store/index.js";
@@ -1225,6 +1227,35 @@ test("MCP over HTTP lists tools, commits board changes, and returns the current 
   }
 });
 
+test("get_board counts a verified sample in the summary", async () => {
+  const h = await harness();
+  try {
+    const board = structuredClone(initialBoard);
+    const feature = board.features[0];
+    const binding = { file: "board.test.ts", name: "checks the feature" };
+    feature.samples = [{ id: "proof", text: "Checked behaviour", layer: "intent", test: binding }];
+    await writeFile(join(h.projectPath, binding.file), 'test("checks the feature", () => {});');
+    await writeFile(join(h.projectPath, ".yggdrasill/board.json"), JSON.stringify(board));
+    const commit = await commitBoardFixture(h.projectPath);
+    const date = () => new Date().toISOString();
+    const run = {
+      id: "verified-run", commit, dirty: false, startedAt: date(), exitCode: 0,
+      results: [{ ...binding, status: "passed" as const }],
+    };
+    const proof = await makeBoardVerification(h.projectPath, board, board, [], run,
+      falsificationRecord(date, "completed", undefined, [{ ...binding, verdict: "falsified" }]));
+    h.store.m8.verifications.set(h.project.id, proof.id, proof);
+    updateBoardState(await boardStatePath(await openRepository(h.projectPath)), state => { state.runs.push(run); });
+
+    const client = await h.connect(new StreamableHTTPClientTransport(httpURL((await h.startAgent("http")).servers)));
+    const summary = await client.callTool({ name: "get_board", arguments: { detail: "summary", featureId: feature.id } });
+    expect(summary.structuredContent).toMatchObject({ features: [{ status: "passed_verified", attentionSamples: [],
+      sampleCounts: { failed: 0, passed_verified: 1, passed_unfalsified: 0, stale: 0, untested: 0 } }] });
+  } finally {
+    await h.close();
+  }
+});
+
 test("get_board over HTTP returns the current board view and selects a feature by ID", async () => {
   const h = await harness();
   try {
@@ -1309,11 +1340,11 @@ test("get_board over HTTP returns the current board view and selects a feature b
     expect(selected.isError).toBe(false);
     expect(selected.structuredContent).toEqual({ ...expected, features: [expected.features[1]] });
 
-    const emptyCounts = { failed: 0, passed_unfalsified: 0, stale: 0, untested: 0 };
+    const emptyCounts = { failed: 0, passed_verified: 0, passed_unfalsified: 0, stale: 0, untested: 0 };
     const summaryFields = { ...boardFields, junitPath: "checks/report.xml", testTimeoutSec: 60 };
     const summaryFeatures = [
       { ...featureFields[0], behaviourCount: 1, sampleCounts: emptyCounts, attentionSamples: [] },
-      { ...featureFields[1], behaviourCount: 1, sampleCounts: { failed: 1, passed_unfalsified: 1, stale: 1, untested: 1 },
+      { ...featureFields[1], behaviourCount: 1, sampleCounts: { failed: 1, passed_verified: 0, passed_unfalsified: 1, stale: 1, untested: 1 },
         attentionSamples: [
           { id: "bound", status: "failed", reasons: [] },
           { id: "stale", status: "stale", reasons: ["test_changed_since_run"] },
@@ -1408,7 +1439,7 @@ test("a 40-feature board with 20 passing samples each summarizes below 15% of th
     expect(summary.structuredContent).toMatchObject({
       features: features.map(({ id }) => ({
         id, status: "passed_unfalsified", attentionSamples: [],
-        sampleCounts: { failed: 0, passed_unfalsified: 20, stale: 0, untested: 0 },
+        sampleCounts: { failed: 0, passed_verified: 0, passed_unfalsified: 20, stale: 0, untested: 0 },
       })),
     });
     const fullBytes = Buffer.byteLength(JSON.stringify(full.structuredContent));
@@ -1450,7 +1481,7 @@ test("a read-only snapshot session can list and call get_board over HTTP while w
       ...boardFields,
       features: migratedInitialFeatures().map(({ behaviours, samples, ...feature }) => ({
         ...feature, status: "untested", behaviourCount: behaviours.length,
-        sampleCounts: { failed: 0, passed_unfalsified: 0, stale: 0, untested: 0 }, attentionSamples: [],
+        sampleCounts: { failed: 0, passed_verified: 0, passed_unfalsified: 0, stale: 0, untested: 0 }, attentionSamples: [],
       })),
     });
 

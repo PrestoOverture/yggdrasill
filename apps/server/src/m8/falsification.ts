@@ -8,6 +8,13 @@ import { buildControl, changedPaths, checkConfinedCommit, type boardCheck, type 
 
 export type FalsificationRecord = Omit<FalsificationSummary, "cases"> & { cases: FalsificationCase[] };
 
+const verdictPriority = { falsified: 0, error: 1, missing: 2, unfalsified: 3 } satisfies Record<FalsificationCase["verdict"], number>;
+
+export function summarizeFalsification(record: FalsificationRecord): FalsificationSummary {
+  const cases = [...record.cases].sort((a, b) => verdictPriority[a.verdict] - verdictPriority[b.verdict]);
+  return { ...record, cases: cases.slice(0, 200) };
+}
+
 export function testCaseKey({ file, name, caseName }: TestIdentity & { caseName?: string }) {
   return JSON.stringify([file, name, caseName]);
 }
@@ -61,12 +68,12 @@ export async function falsifyCommit(project: Project, attempt: string, base: str
     let results: JUnitCase[] | undefined;
     const outcome = await checkConfinedCommit(project, control.path, control.sha, check, dataDir, `${attempt}-control`,
       signal, date, cases => { results = cases; });
-    if (!finishedWithReport(outcome) || !results) {
-      const reason = outcome.outcome === "timed_out" ? "The control check timed out" :
-        !finishedWithReport(outcome) ? "The confined control check did not complete" :
-          "The control check did not write a fresh JUnit report";
-      return falsificationRecord(date, "error", reason);
+    if (outcome.outcome === "timed_out") return falsificationRecord(date, "error", "The control check timed out");
+    if (signal.aborted || outcome.outcome === "unavailable" || outcome.outcome === "error" ||
+        outcome.exitCode === null || (outcome.outcome === "failed" && outcome.failureKind === "setup")) {
+      return falsificationRecord(date, "error", "The confined control check did not complete");
     }
+    if (!results) return falsificationRecord(date, "error", "The control check did not write a fresh JUnit report");
     const cases = compareCases(candidate, results);
     return falsificationRecord(date, "completed", cases.length ? undefined : "No identified candidate test case passed", cases);
   } catch {

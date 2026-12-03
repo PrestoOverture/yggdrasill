@@ -326,10 +326,10 @@ function toolResult(data: Record<string, unknown>): CallToolResult {
 }
 
 function summarizeSamples(samples: SampleView[]) {
-  const sampleCounts: Partial<Record<SampleStatus, number>> = { failed: 0, passed_unfalsified: 0, stale: 0, untested: 0 };
+  const sampleCounts: Record<SampleStatus, number> = { failed: 0, passed_verified: 0, passed_unfalsified: 0, stale: 0, untested: 0 };
   const attentionSamples: Pick<SampleView, "id" | "status" | "reasons">[] = [];
   for (const { id, status, reasons } of samples) {
-    sampleCounts[status] = (sampleCounts[status] ?? 0) + 1;
+    sampleCounts[status]++;
     if (status !== "passed_unfalsified" && status !== "passed_verified") attentionSamples.push({ id, status, reasons });
   }
   return { sampleCounts, attentionSamples };

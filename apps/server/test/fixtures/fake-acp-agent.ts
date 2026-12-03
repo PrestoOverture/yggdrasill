@@ -342,10 +342,20 @@ const connection = new AgentApp()
               expect(${kind === "unfalsified" || kind === "test-only" ? "true" : "changed"}).toBe(true); });`;
         if (kind !== "test-only") await writeFile("tracked.txt", "new behaviour\n");
         if (kind === "declined") await writeFile("test.config.ts", "export {};\n");
+        if (kind === "large") {
+          await writeFile("exports.ts", "export const feature = true;\n");
+          await writeFile("unloadable.test.ts", `import { expect, test } from "bun:test";
+            import { feature } from "./exports";
+            test("first missing", () => expect(feature).toBe(true));
+            test("second missing", () => expect(feature).toBe(true));
+          `);
+        }
         await writeFile("behaviour.test.ts", `import { expect, test } from "bun:test";
           import { readFileSync } from "node:fs";
           const changed = ${changed};
+          ${kind === "large" ? 'for (let i = 0; i < 205; i++) test("passing " + i, () => {});' : ""}
           ${testCode}
+          ${kind === "large" ? 'test("throws on base", () => { if (!changed) throw new TypeError("control error"); });' : ""}
         `);
         await message("Worker added the falsification fixture");
       } else if (brief === "git push guard") {
