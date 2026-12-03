@@ -13,6 +13,10 @@ import { Readable, Writable } from "node:stream";
 const sessionId = "fake-acp-session";
 const childId = "fake-acp-child";
 const agentArgs = Bun.argv.slice(2);
+if (process.env.FAKE_CODEX_LAUNCH_TRACE) {
+  const launched = Bun.spawnSync([process.env.CODEX_PATH!, "app-server"], { stdout: "ignore", stderr: "ignore" });
+  if (launched.exitCode !== 0) process.exit(1);
+}
 if (agentArgs.includes("--fail-on-start")) {
   writeSync(2, `boom ${process.env.FAKE_AGENT_TOKEN} ${process.env.FAKE_REGISTRY_API_KEY}\n`);
   process.exit(1);

@@ -284,7 +284,9 @@ export function createSessionManager({
     let agentSessionId = session.agentSessionId;
     try {
       if (autonomous && !autonomousModes.length) throw ineligible("No qualifying mode is configured for this adapter.");
-      if (role && dataDir) boundary = await confine(role, session.cwd, store.getProject(session.projectId)!.path, dataDir, id, workerFixtureHome);
+      if (role && dataDir) boundary = await confine(role, session.cwd, store.getProject(session.projectId)!.path, dataDir, id, {
+        agentId: session.agentId, command: config.command, env: config.effectiveEnv, fixtureHome: workerFixtureHome,
+      });
       if (published && get(id).status !== "starting") throw new ApiError(409, "Session was closed");
       if (role === "coordinator" && !boundary) throw new ApiError(409, "Coordinator filesystem confinement is unavailable");
       if (role === "task-worker" && !boundary) throw new ApiError(409, "Task worker filesystem confinement is unavailable");
