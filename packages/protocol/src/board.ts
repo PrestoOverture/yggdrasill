@@ -104,11 +104,18 @@ export const boardSchema = z.object({
   graphPlaces: storedGraphPlacesSchema,
 });
 
+export const testResultFailureKindSchema = z.enum(["assertion", "error"]);
+export type TestResultFailureKind = z.infer<typeof testResultFailureKindSchema>;
+
 export const testResultSchema = testIdentitySchema.extend({
   caseName: z.string().optional(),
   status: z.enum(["passed", "failed", "skipped"]),
+  failureKind: testResultFailureKindSchema.optional(),
   message: z.string().optional(),
   durationMs: z.number().optional(),
+}).refine(result => result.failureKind === undefined || result.status === "failed", {
+  path: ["failureKind"],
+  message: "Only failed test results can include a failure kind",
 });
 
 const boardRunBaseSchema = z.object({

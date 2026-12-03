@@ -99,6 +99,21 @@ export const taskRoutedCardSchema = taskCard.extend({
   previousWorkItemId: taskCard.shape.workItemId.optional(),
 });
 
+const conflictMarkerFileSchema = z.string().min(1).refine(path => (
+  !/^(?:[/\\]|[a-z]:)/i.test(path) && !path.includes("\0") && !path.split(/[\\/]/).includes("..") && path !== "."
+), "Expected a repository-relative file path");
+
+export const taskFailureSchema = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("land_refused"), candidateSha: gitShaSchema }),
+  z.object({
+    kind: z.literal("conflict_markers"),
+    tipSha: gitShaSchema,
+    files: z.array(conflictMarkerFileSchema).min(1).max(50),
+    // Callers can still read failure.candidateSha on a parsed card before narrowing its kind.
+    candidateSha: z.never().optional(),
+  }),
+]);
+
 export const conversationCardSchema = z.discriminatedUnion("kind", [
   taskCard.extend({
     kind: z.literal("task_created"),
@@ -112,7 +127,7 @@ export const conversationCardSchema = z.discriminatedUnion("kind", [
   taskCard.extend({ kind: z.literal("task_ready"), candidate: workItemCandidateSchema }),
   taskCard.extend({
     kind: z.literal("task_failed"), detail: z.string().min(1),
-    failure: z.object({ kind: z.literal("land_refused"), candidateSha: gitShaSchema }).optional(),
+    failure: taskFailureSchema.optional(),
   }),
   taskCard.extend({
     kind: z.literal("task_stalled"),
@@ -161,6 +176,7 @@ export type ConversationMessage = z.infer<typeof conversationMessageSchema>;
 export type ApprovalCard = z.infer<typeof approvalCardSchema>;
 export type QuestionCard = z.infer<typeof questionCardSchema>;
 export type TaskRoutedCard = z.infer<typeof taskRoutedCardSchema>;
+export type TaskFailure = z.infer<typeof taskFailureSchema>;
 export type ConversationCard = z.infer<typeof conversationCardSchema>;
 export type ConversationMessageEntry = z.infer<typeof conversationMessageEntrySchema>;
 export type ConversationCardEntry = z.infer<typeof conversationCardEntrySchema>;

@@ -4,7 +4,7 @@ import {
   approvalCardSchema, boardAnchorSchema, conversationCardEntrySchema, conversationEntrySchema,
   conversationMessageEntrySchema, projectConversationSchema, projectSettingsSchema, taskRoutedCardSchema,
 } from "./project-conversation.js";
-import { gitShaSchema, workItemMessageSchema, workItemSchema } from "./work-items.js";
+import { gitShaSchema, taskOutcomeSchema, workItemMessageSchema, workItemSchema } from "./work-items.js";
 
 const id = z.string().min(1);
 const messageText = z.string().refine(text => text.trim().length > 0, "Enter a message");
@@ -68,6 +68,7 @@ export const resolveApprovalCardResponseSchema = conversationCardEntrySchema.ext
 export const answerQuestionCardRequestSchema = z.strictObject({ text: messageText });
 
 export const workItemListResponseSchema = z.object({ ...revision, workItems: z.array(workItemSchema) });
+export const taskOutcomesResponseSchema = z.object({ outcomes: z.array(taskOutcomeSchema) });
 
 export const workItemDetailResponseSchema = z.object({
   ...revision,
@@ -141,6 +142,7 @@ export type ResolveApprovalCardRequest = z.infer<typeof resolveApprovalCardReque
 export type ResolveApprovalCardResponse = z.infer<typeof resolveApprovalCardResponseSchema>;
 export type AnswerQuestionCardRequest = z.infer<typeof answerQuestionCardRequestSchema>;
 export type WorkItemListResponse = z.infer<typeof workItemListResponseSchema>;
+export type TaskOutcomesResponse = z.infer<typeof taskOutcomesResponseSchema>;
 export type WorkItemDetailResponse = z.infer<typeof workItemDetailResponseSchema>;
 export type MessageWorkItemRequest = z.infer<typeof messageWorkItemRequestSchema>;
 export type ReassignWorkItemRequest = z.infer<typeof reassignWorkItemRequestSchema>;

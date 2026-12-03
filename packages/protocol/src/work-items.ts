@@ -15,12 +15,22 @@ export const workItemWaitOwnerSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("work_item"), workItemId: z.string().min(1) }),
 ]);
 
+export const workItemWaitBlockerSchema = z.object({
+  workItemId: z.string().min(1),
+  taskNumber: z.int().positive(),
+  state: workItemStateSchema.extract(["failed", "cancelled", "discarded"]),
+});
+
 export const workItemWaitSchema = z.object({
   reason: workItemWaitReasonSchema,
   detail: z.string().min(1),
   owner: workItemWaitOwnerSchema,
   since: z.iso.datetime(),
   nextCheckAt: z.iso.datetime(),
+  blocker: workItemWaitBlockerSchema.optional(),
+}).refine(wait => wait.blocker === undefined || wait.reason === "dependency", {
+  path: ["blocker"],
+  message: "Only dependency waits can include a terminal blocker",
 });
 
 export const workItemCheckCountsSchema = z.object({
@@ -94,6 +104,7 @@ export const workItemCandidateDiffFlagsSchema = z.object({
   testsChanged: z.boolean(),
   testEntryPointsChanged: z.boolean(),
   dependencyFilesChanged: z.boolean(),
+  existingTestsModified: z.boolean().optional(),
 });
 
 export const workItemCandidateSchema = z.object({
@@ -158,6 +169,31 @@ export const workItemSchema = z.discriminatedUnion("state", [
   message: "Host checks must refer to this candidate",
 });
 
+export const taskOutcomeCaughtBySchema = z.enum([
+  "merge_conflict", "conflict_markers", "setup", "runner", "tests", "worker_error",
+]);
+
+export const taskOutcomeSchema = z.object({
+  id: workItemFields.shape.id,
+  projectId: workItemFields.shape.projectId,
+  workItemId: workItemFields.shape.id,
+  taskNumber: workItemFields.shape.number,
+  attempt: z.int().positive(),
+  at: z.iso.datetime(),
+  event: z.enum(["ready", "failed", "landed", "cancelled", "discarded"]),
+  caughtBy: taskOutcomeCaughtBySchema.optional(),
+  candidateSha: gitShaSchema.optional(),
+  check: z.object({
+    outcome: z.union(workItemCheckSchema.options.map(check => check.shape.outcome)),
+    failureKind: workItemCheckFailureKindSchema.optional(),
+    counts: workItemCheckCountsSchema.optional(),
+  }).optional(),
+  diffFlags: workItemCandidateDiffFlagsSchema.optional(),
+}).refine(outcome => outcome.caughtBy === undefined || outcome.event === "failed", {
+  path: ["caughtBy"],
+  message: "Only failed Task outcomes can include a gate",
+});
+
 export const workItemMessageDeliverySchema = z.enum(["queued", "delivered", "cancelled", "failed"]);
 
 export const workItemMessageSchema = z.object({
@@ -174,6 +210,7 @@ export const workItemMessageSchema = z.object({
 export type WorkItemState = z.infer<typeof workItemStateSchema>;
 export type WorkItemWaitReason = z.infer<typeof workItemWaitReasonSchema>;
 export type WorkItemWaitOwner = z.infer<typeof workItemWaitOwnerSchema>;
+export type WorkItemWaitBlocker = z.infer<typeof workItemWaitBlockerSchema>;
 export type WorkItemWait = z.infer<typeof workItemWaitSchema>;
 export type WorkItemCheckCounts = z.infer<typeof workItemCheckCountsSchema>;
 export type WorkItemCheckFailureKind = z.infer<typeof workItemCheckFailureKindSchema>;
@@ -183,5 +220,7 @@ export type WorkItemHostCheck = z.infer<typeof workItemHostCheckSchema>;
 export type WorkItemCandidateDiffFlags = z.infer<typeof workItemCandidateDiffFlagsSchema>;
 export type WorkItemCandidate = z.infer<typeof workItemCandidateSchema>;
 export type WorkItem = z.infer<typeof workItemSchema>;
+export type TaskOutcomeCaughtBy = z.infer<typeof taskOutcomeCaughtBySchema>;
+export type TaskOutcome = z.infer<typeof taskOutcomeSchema>;
 export type WorkItemMessageDelivery = z.infer<typeof workItemMessageDeliverySchema>;
 export type WorkItemMessage = z.infer<typeof workItemMessageSchema>;

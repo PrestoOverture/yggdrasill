@@ -508,6 +508,14 @@ Record: `docs/m9-roundtable/` (brief, two rounds, three seats). Yggdrasill takes
 
 **Open for later (M9.3):** whether a failed hidden gate can be overridden at Land; pilot repository and run budget.
 
+### M9.1 wire records
+
+- A failed `TestResult` may carry `failureKind: "assertion" | "error"` for JUnit `<failure>` and `<error>` respectively. Older failed results can omit it. Passed and skipped results omit it.
+- `WorkItemCandidate.diffFlags` may include `existingTestsModified`. The flag is true when the candidate modifies, deletes or renames away a test-classified path that existed at the target.
+- A `task_failed` card can carry `failure: {kind: "conflict_markers", tipSha, files}`. `tipSha` is the full worker tip SHA, and `files` contains 1–50 repository-relative paths. The `land_refused` failure and cards with no `failure` still parse.
+- A dependency `WorkItemWait` may carry `blocker: {workItemId, taskNumber, state: "failed" | "cancelled" | "discarded"}` for the prerequisite that ended. Approval and input waits omit it.
+- The append-only outcome log contains `TaskOutcome` records with `{id, projectId, workItemId, taskNumber, attempt, at, event, caughtBy?, candidateSha?, check?, diffFlags?}`. `attempt` is a positive integer, `at` is an ISO datetime, and `event` is `ready | failed | landed | cancelled | discarded`. A `failed` event can include `caughtBy: "merge_conflict" | "conflict_markers" | "setup" | "runner" | "tests" | "worker_error"`. The optional `check` summary has `{outcome, failureKind?, counts?}` using the `WorkItemCheck` outcomes, failure kinds and case counts. `GET /api/projects/:projectId/task-outcomes` returns `TaskOutcomesResponse {outcomes: TaskOutcome[]}`.
+
 ## Board upkeep (M3)
 
 - **Draft**. `POST /api/projects/:id/board/draft {profileId}` starts a session titled "Draft board" and returns `{sessionId}`, or returns 409 if the profile's agent has no MCP capability. The first prompt asks the agent to read the board when present, use the returned IDs, revision, and coverage gap, and remove stale items and features where permitted. It describes 5–12 features in 3–6 user-visible branches, uses the board’s language for content, writes expected behaviours as `intent`, and binds samples to existing tests with repository-relative paths and full names copied from source. It configures a JUnit reporter when supported, with `testCommand` and optional `testCwd`, and leaves the command unset with an explanation otherwise. The agent submits 1–3 `apply_board_changes` calls, each taking effect immediately.
