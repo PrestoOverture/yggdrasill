@@ -11,12 +11,12 @@ async function gitPathspecMatches(
   locations: readonly string[],
   features: readonly PathFeature[],
   oid?: string,
-): Promise<string[]> {
+): Promise<Map<string, Set<string>>> {
   // Git can match pathspecs against an index even when a reported file no longer exists.
   const dir = await mkdtemp(join(tmpdir(), "ygg-locations-"));
   try {
     const resolvedOid = oid ?? await gitLine(root, "rev-parse", "--verify", "HEAD");
-    const matches = new Set<string>();
+    const matches = new Map<string, Set<string>>();
     const batches = new Map<number, string[]>();
     for (const path of locations) {
       // Index entries at a common depth cannot shadow one another as file/directory conflicts.
@@ -32,19 +32,28 @@ async function gitPathspecMatches(
         env, stdin, stdout: "ignore", stderr: "ignore",
       });
       if (await index.exited) throw new Error("Could not index pathspec locations");
-      await Promise.all(features.filter(feature => !matches.has(feature.id)).map(async feature => {
+      await Promise.all(features.map(async feature => {
         const list = Bun.spawn(["git", "-C", root, "ls-files", "-z", "--", ...feature.paths], {
           env, stdout: "pipe", stderr: "ignore",
         });
         const files = await new Response(list.stdout).text();
         if (await list.exited) throw new Error("Could not match feature pathspecs");
-        if (files) matches.add(feature.id);
+        if (files) {
+          const matched = matches.get(feature.id) ?? new Set<string>();
+          for (const file of files.slice(0, -1).split("\0")) matched.add(file);
+          matches.set(feature.id, matched);
+        }
       }));
     }
-    return [...matches];
+    return matches;
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
+}
+
+export async function matchPaths(root: string, files: readonly string[], paths: string[], oid: string) {
+  if (!files.length || !paths.length) return new Set<string>();
+  return (await gitPathspecMatches(root, files, [{ id: "paths", paths }], oid)).get("paths") ?? new Set<string>();
 }
 
 export async function matchFeaturesByPaths(
@@ -69,6 +78,6 @@ export async function matchFeaturesByPaths(
       matched.push(feature.id);
     }
   }
-  if (pathspecs.length) matched.push(...await gitPathspecMatches(root, normalizedFiles, pathspecs, oid));
+  if (pathspecs.length) matched.push(...(await gitPathspecMatches(root, normalizedFiles, pathspecs, oid)).keys());
   return matched;
 }

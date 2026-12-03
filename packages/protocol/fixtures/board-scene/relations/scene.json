@@ -6,6 +6,8 @@
       "stale": 0,
       "untested": 9,
       "passed": 0,
+      "passed_verified": 0,
+      "passed_unfalsified": 0,
       "changed": 0,
       "active": 0
     },
@@ -1685,7 +1687,8 @@
           "failed": 1,
           "stale": 0,
           "untested": 0,
-          "passed_unfalsified": 0
+          "passed_unfalsified": 0,
+          "passed_verified": 0
         },
         "primaryReason": null,
         "intents": [
@@ -2057,7 +2060,8 @@
           "failed": 0,
           "stale": 0,
           "untested": 0,
-          "passed_unfalsified": 0
+          "passed_unfalsified": 0,
+          "passed_verified": 0
         },
         "primaryReason": null,
         "intents": [
@@ -2195,7 +2199,8 @@
           "failed": 0,
           "stale": 0,
           "untested": 0,
-          "passed_unfalsified": 0
+          "passed_unfalsified": 0,
+          "passed_verified": 0
         },
         "primaryReason": null,
         "intents": [
@@ -2306,7 +2311,8 @@
           "failed": 0,
           "stale": 0,
           "untested": 0,
-          "passed_unfalsified": 0
+          "passed_unfalsified": 0,
+          "passed_verified": 0
         },
         "primaryReason": null,
         "intents": [
@@ -2417,7 +2423,8 @@
           "failed": 0,
           "stale": 0,
           "untested": 0,
-          "passed_unfalsified": 0
+          "passed_unfalsified": 0,
+          "passed_verified": 0
         },
         "primaryReason": null,
         "intents": [
@@ -2528,7 +2535,8 @@
           "failed": 0,
           "stale": 0,
           "untested": 0,
-          "passed_unfalsified": 0
+          "passed_unfalsified": 0,
+          "passed_verified": 0
         },
         "primaryReason": null,
         "intents": [
@@ -2639,7 +2647,8 @@
           "failed": 0,
           "stale": 0,
           "untested": 0,
-          "passed_unfalsified": 0
+          "passed_unfalsified": 0,
+          "passed_verified": 0
         },
         "primaryReason": null,
         "intents": [
@@ -2777,7 +2786,8 @@
           "failed": 0,
           "stale": 0,
           "untested": 0,
-          "passed_unfalsified": 0
+          "passed_unfalsified": 0,
+          "passed_verified": 0
         },
         "primaryReason": null,
         "intents": [
@@ -2888,7 +2898,8 @@
           "failed": 0,
           "stale": 0,
           "untested": 0,
-          "passed_unfalsified": 0
+          "passed_unfalsified": 0,
+          "passed_verified": 0
         },
         "primaryReason": null,
         "intents": [
@@ -2999,7 +3010,8 @@
           "failed": 0,
           "stale": 0,
           "untested": 0,
-          "passed_unfalsified": 0
+          "passed_unfalsified": 0,
+          "passed_verified": 0
         },
         "primaryReason": null,
         "intents": [

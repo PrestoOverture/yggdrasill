@@ -21,6 +21,10 @@ const requirementsFile = /^requirements(?:[-_.].*)?\.txt$/;
 
 const unreadableScripts = Symbol("unreadable scripts");
 
+export function isTestPath(path: string): boolean {
+  return testDirectory.test(path) || testFilename.test(basename(path));
+}
+
 async function packageScripts(root: string, sha: string, path: string): Promise<unknown> {
   const entry = await git(root, "--literal-pathspecs", "ls-tree", "-z", sha, "--", path);
   if (!entry) return;
@@ -35,7 +39,8 @@ async function packageScripts(root: string, sha: string, path: string): Promise<
   }
 }
 
-export async function candidateDiffFlags(root: string, targetSha: string, candidateSha: string): Promise<WorkItemCandidateDiffFlags> {
+export async function candidateDiffFlags(root: string, targetSha: string, candidateSha: string,
+  { boardIsEntryPoint = true } = {}): Promise<WorkItemCandidateDiffFlags> {
   // List both paths of renames as deletions and additions so a move out of a test path still flags it.
   const changes = gitFields(await git(root, "diff", "--name-status", "--no-renames", "-z", targetSha, candidateSha, "--"));
   const paths: string[] = [];
@@ -44,14 +49,14 @@ export async function candidateDiffFlags(root: string, targetSha: string, candid
   for (let index = 0; index < changes.length; index += 2) {
     const [status, path] = [changes[index], changes[index + 1]];
     paths.push(path);
-    if (testDirectory.test(path) || testFilename.test(basename(path))) {
+    if (isTestPath(path)) {
       testsChanged = true;
       if (status !== "A") existingTestsModified = true;
     }
   }
   const names = paths.map(path => basename(path));
   const dependencyFilesChanged = names.some(name => dependencyFiles.has(name) || requirementsFile.test(name));
-  let testEntryPointsChanged = paths.some(path => path === boardFile || testScript.test(path)) ||
+  let testEntryPointsChanged = paths.some(path => (boardIsEntryPoint && path === boardFile) || testScript.test(path)) ||
     names.some(name => testConfig.test(name) || testSupportConfig.test(name));
   for (const path of paths) {
     if (testEntryPointsChanged) break;

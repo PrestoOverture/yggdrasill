@@ -1,18 +1,18 @@
 import {
-  boardSchema, DEFAULT_TEST_TIMEOUT_SEC, type Project, type WorkItem, type WorkItemCandidate, type WorkItemCheck,
+  DEFAULT_TEST_TIMEOUT_SEC, type Board, type Project, type WorkItem, type WorkItemCandidate, type WorkItemCheck,
   type WorkItemCheckSetup, type WorkItemHostCheck,
 } from "@ygg/protocol";
 import { mkdir, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
-import { boardDir, boardFile, boardPath, within } from "../board/files.js";
-import { BoardError, git, gitFields, gitLine, openRepository } from "../board/git.js";
+import { boardDir, boardPath, committedBoard, within } from "../board/files.js";
+import { BoardError, git, gitFields, gitLine, openRepository, repositoryEnv } from "../board/git.js";
 import { parseJUnitReport, type JUnitCase } from "../board/junit.js";
 import { readChangedReport, reportStamp, runCommand } from "../board/run.js";
 import { ApiError } from "../http/errors.js";
 import { createIntegrationWorktree, discardSnapshotWorktree } from "../orchestration/worktrees.js";
 import { confine, scratchEnvironment } from "./confinement.js";
-import { candidateDiffFlags } from "./diff-flags.js";
+import { candidateDiffFlags, isTestPath } from "./diff-flags.js";
 
 const gitOptions = ["-c", "core.hooksPath=/dev/null", "-c", "commit.gpgsign=false",
   "-c", "core.sparseCheckout=false", "-c", "user.name=Yggdrasill", "-c", "user.email=ygg@localhost"];
@@ -23,8 +23,9 @@ export function targetTip(project: Project, item: WorkItem) {
   return gitLine(project.path, "rev-parse", "--verify", `${targetRef(item)}^{commit}`);
 }
 
-export function removeIntegration(project: Project, attempt: string) {
-  return discardSnapshotWorktree(project.path, `integration-${attempt}`);
+export async function removeIntegration(project: Project, attempt: string) {
+  await discardSnapshotWorktree(project.path, `integration-${attempt}`);
+  await discardSnapshotWorktree(project.path, `integration-${attempt}-control`);
 }
 
 export class IntegrationConflict extends Error {
@@ -85,26 +86,41 @@ async function conflictMarkerFiles(root: string, targetSha: string, baseSha: str
   return files;
 }
 
-async function pinnedCheck(project: Project, targetSha: string) {
-  const entry = await gitLine(project.path, "ls-tree", targetSha, "--", boardFile);
-  let board;
-  if (entry) {
-    const blob = /^100(?:644|755) blob ([a-f0-9]+)\t/.exec(entry)?.[1];
-    if (!blob) throw new BoardError(409, "The target branch Board must be a regular file");
-    const source = await git(project.path, "cat-file", "blob", blob);
-    try {
-      board = boardSchema.parse(JSON.parse(source));
-    } catch {
-      throw new BoardError(409, "The target branch has an invalid board.json");
-    }
-  }
+export function boardCheck(board: Board | undefined) {
   const command = board?.testCommand?.trim();
   return command ? {
     command,
     cwd: board?.testCwd ?? ".",
     timeoutSec: board?.testTimeoutSec ?? DEFAULT_TEST_TIMEOUT_SEC,
     junitPath: board?.junitPath,
+    sampleFiles: board?.features.flatMap(feature => feature.samples.flatMap(sample => sample.test ? [sample.test.file] : [])),
   } : undefined;
+}
+
+export function changedPaths(root: string, from: string, to: string) {
+  return git(root, "diff", "--name-only", "-z", "--no-renames", from, to, "--").then(gitFields);
+}
+
+export async function buildControl(project: Project, attempt: string, base: string, head: string, signal: AbortSignal) {
+  signal.throwIfAborted();
+  const { path } = await createIntegrationWorktree(project.path, `${attempt}-control`, base);
+  const paths = (await changedPaths(path, base, head)).filter(isTestPath);
+  if (!paths.length) return { path, sha: base };
+  signal.throwIfAborted();
+  const child = Bun.spawn(["git", "-C", path, ...gitOptions, "--literal-pathspecs", "restore",
+    `--source=${head}`, "--staged", "--worktree", "--pathspec-from-file=-", "--pathspec-file-nul"], {
+    env: repositoryEnv(), stdin: new Blob(paths.map(file => file + "\0")), stdout: "ignore", stderr: "ignore",
+  });
+  if (await child.exited) throw new Error("Could not overlay the candidate test paths");
+  const tree = await gitLine(path, "write-tree");
+  const changed = await changedPaths(path, base, tree);
+  const expected = new Set(paths);
+  if (changed.length !== expected.size || changed.some(file => !expected.has(file))) {
+    throw new Error("Overlay would change paths outside the candidate test changes");
+  }
+  const sha = await gitLine(path, ...gitOptions, "commit-tree", tree, "-p", base, "-m", "ygg falsification control");
+  await git(path, ...gitOptions, "reset", "--hard", sha);
+  return { path, sha };
 }
 
 export async function buildCandidate(project: Project, item: WorkItem, attempt: string) {
@@ -113,7 +129,8 @@ export async function buildCandidate(project: Project, item: WorkItem, attempt: 
   const targetSha = await targetTip(project, item);
   const markers = await conflictMarkerFiles(project.path, targetSha, baseSha, tipSha);
   if (markers.length) throw new IntegrationConflictMarkers(tipSha, markers);
-  const check = await pinnedCheck(project, targetSha);
+  const board = await committedBoard(project.path, targetSha);
+  const check = boardCheck(board);
   const { path } = await createIntegrationWorktree(project.path, attempt, targetSha);
   try {
     await git(path, ...gitOptions, "-c", "rerere.enabled=false", "merge", "--no-commit", "--no-ff",
@@ -134,7 +151,8 @@ export async function buildCandidate(project: Project, item: WorkItem, attempt: 
     candidateDiffFlags(path, targetSha, candidateSha),
   ]);
   await git(path, ...gitOptions, "update-ref", `refs/yggdrasill/candidates/${item.id}/${candidateSha}`, candidateSha);
-  return { path, check, evidence: { baseSha, tipSha, targetSha, candidateSha, diffStat: stat.trim(), diffFlags } };
+  return { path, check, coverageIgnore: board?.coverageIgnore,
+    evidence: { baseSha, tipSha, targetSha, candidateSha, diffStat: stat.trim(), diffFlags } };
 }
 
 const setupCommands = [
@@ -167,8 +185,15 @@ async function dependencySetup(path: string, directory: string, candidateSha: st
 export function checkCandidate(project: Project, candidate: Awaited<ReturnType<typeof buildCandidate>>,
   dataDir: string, attempt: string, signal: AbortSignal, date: () => string, redact: (text: string) => string,
   onReport?: (cases: JUnitCase[]) => void): Promise<WorkItemCheck> {
-  return runCandidateCheck(candidate.path, candidate.evidence.candidateSha, candidate.check, signal, date, async () => {
-    const boundary = await confine("integration-check", candidate.path, project.path, dataDir, attempt);
+  return checkConfinedCommit(project, candidate.path, candidate.evidence.candidateSha, candidate.check,
+    dataDir, attempt, signal, date, onReport, redact);
+}
+
+export function checkConfinedCommit(project: Project, path: string, sha: string, check: ReturnType<typeof boardCheck>,
+  dataDir: string, attempt: string, signal: AbortSignal, date: () => string,
+  onReport: (cases: JUnitCase[]) => void = () => {}, redact?: (text: string) => string): Promise<WorkItemCheck> {
+  return runCandidateCheck(path, sha, check, signal, date, async () => {
+    const boundary = await confine("integration-check", path, project.path, dataDir, attempt);
     if (!boundary?.setupLauncher) throw new Error("Missing integration filesystem sandbox");
     return { ...boundary, launcher: boundary };
   }, redact, onReport);
@@ -187,7 +212,7 @@ export async function checkHostCandidate(project: Project, candidate: WorkItemCa
   const { candidateSha, targetSha, checks } = candidate;
   if (checks.outcome === "unavailable") return { outcome: "unavailable", candidateSha, boundary: "host" };
   try {
-    const check = await pinnedCheck(project, targetSha);
+    const check = boardCheck(await committedBoard(project.path, targetSha));
     if (!check) throw new Error("Missing pinned check");
     const scratch = await hostCheckScratch(attempt);
     const { root, commonDir } = await openRepository(project.path);
@@ -223,7 +248,7 @@ type CheckRuntime = {
   dispose?: () => Promise<void>;
 };
 
-async function runCandidateCheck(path: string, candidateSha: string, check: Awaited<ReturnType<typeof pinnedCheck>>,
+async function runCandidateCheck(path: string, candidateSha: string, check: ReturnType<typeof boardCheck>,
   signal: AbortSignal, date: () => string, prepare: () => Promise<CheckRuntime>,
   redact?: (text: string) => string, onReport?: (cases: JUnitCase[]) => void): Promise<WorkItemCheck> {
   if (!check) return { outcome: "unavailable", candidateSha };
@@ -290,7 +315,9 @@ async function runCandidateCheck(path: string, candidateSha: string, check: Awai
     });
     const junit = await boardPath(reportRoot, reportName)
       .then(safeReport => readChangedReport(safeReport, before))
-      .then(xml => xml === undefined ? undefined : parseJUnitReport(xml, path, { testCwd: relative(path, directory) }))
+      .then(xml => xml === undefined ? undefined : parseJUnitReport(xml, path, {
+        testCwd: relative(path, directory), sampleFiles: check.sampleFiles,
+      }))
       .catch(() => undefined);
     if (junit) onReport?.(junit.cases);
     const counts = junit?.counts;

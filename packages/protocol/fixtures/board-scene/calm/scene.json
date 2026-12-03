@@ -6,6 +6,8 @@
       "stale": 0,
       "untested": 0,
       "passed": 2,
+      "passed_verified": 0,
+      "passed_unfalsified": 2,
       "changed": 0,
       "active": 0
     },
@@ -524,7 +526,8 @@
           "failed": 0,
           "stale": 0,
           "untested": 0,
-          "passed_unfalsified": 1
+          "passed_unfalsified": 1,
+          "passed_verified": 0
         },
         "primaryReason": null,
         "intents": [
@@ -645,7 +648,8 @@
           "failed": 0,
           "stale": 0,
           "untested": 0,
-          "passed_unfalsified": 1
+          "passed_unfalsified": 1,
+          "passed_verified": 0
         },
         "primaryReason": null,
         "intents": [

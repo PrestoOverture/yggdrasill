@@ -10,6 +10,7 @@ import { BoardError, git, type Repository } from "./git.js";
 import { boundTestMatcher, boundTestResult } from "./junit.js";
 import { boardStatePath, readBoardState } from "./state.js";
 import { createBoardView } from "./view.js";
+import type { BoardVerificationRecord } from "./verification.js";
 
 async function resolveTestFile(root: string, file: string) {
   try {
@@ -38,13 +39,17 @@ function sampleHistory(
     const { commit, startedAt, results } = runs[i];
     const result = boundTestResult(results, test, matches);
     if (result) history.push({
-      commit, startedAt, result: { code: result.status, text: labels[result.status] }, durationMs: result.durationMs ?? null,
+      commit, startedAt, result: {
+        code: result.status, text: labels[result.status],
+        ...(result.failureKind && { failureKind: result.failureKind }),
+      }, durationMs: result.durationMs ?? null,
     });
   }
   return history;
 }
 
-export async function createBoardSampleScene(repo: Repository, featureId: string, sampleId: string): Promise<BoardSampleScene> {
+export async function createBoardSampleScene(repo: Repository, featureId: string, sampleId: string,
+  verifications?: readonly BoardVerificationRecord[]): Promise<BoardSampleScene> {
   // The selected binding is validated below so an unsafe file can render as missing source.
   const board = await loadBoard(repo.root, { checkSamplePaths: false });
   const feature = board.features.find(feature => feature.id === featureId);
@@ -56,7 +61,8 @@ export async function createBoardSampleScene(repo: Repository, featureId: string
   const test = sample.test;
   const file = test ? await resolveTestFile(repo.root, test.file) : undefined;
   const viewSample = test && !file ? { ...sample, test: { ...test, file: "" } } : sample;
-  const view = await createBoardView(repo.root, { ...board, features: [{ ...feature, samples: [viewSample] }] }, { runs }, new Map());
+  const view = await createBoardView(repo.root, { ...board, features: [{ ...feature, samples: [viewSample] }] },
+    { runs }, new Map(), undefined, verifications);
   const sampleView = view.features[0].samples[0];
   const text = boardSampleSceneText(board.language);
   let source: BoardSampleScene["source"] = { code: "not_found", text: text.sourceMissing };
@@ -76,6 +82,8 @@ export async function createBoardSampleScene(repo: Repository, featureId: string
     version: 1, featureId,
     boundBy: test ? text.bindingAuthor : null,
     failureMessage: sampleView.status === "failed" ? sampleView.result?.message ?? null : null,
+    ...(sampleView.status === "failed" && sampleView.result?.failureKind && { failureKind: sampleView.result.failureKind }),
+    ...(sampleView.verification && { verification: sampleView.verification }),
     source,
     history,
     intents: [

@@ -380,3 +380,28 @@ test("inference sample tokens carry no visible label", () => {
   const scene = compileBoardScene(view([feature("feature")]));
   expect(scene.rail.features[0].samples.items[0].layer).toEqual({ code: "inference", text: null });
 });
+
+test("verified samples roll into counts, quiet salience and branch status, and older v4 scenes still parse", () => {
+  const verified = feature("verified", { status: "passed_verified", samples: [sample(0, "passed_verified")] });
+  const dashed = feature("unfalsified");
+  const active = feature("active", { active: true, status: "untested", samples: [sample(0, "untested")] });
+  const facts = view([{ ...verified, branchId: "proofs" }, dashed, active]);
+  facts.branches = [{ id: "proofs", name: "Proofs" }];
+  facts.runningVerify = { id: "verify", startedAt: "2026-12-03T10:00:00Z", featureId: "verified", sampleId: "0",
+    head: facts.head, baseSha: "b".repeat(40) };
+  const scene = compileBoardScene(boardViewSchema.parse(facts));
+  expect(scene.hud).toMatchObject({ counts: { passed: 2, passed_verified: 1, passed_unfalsified: 1 }, running: true });
+  expect(scene.hud.intents).toContainEqual(expect.objectContaining({ code: "run_tests", enabled: false }));
+  expect(scene.map.branches).toContainEqual(expect.objectContaining({ branchId: "proofs", status: {
+    code: "passed_verified", text: "passed · verified",
+  } }));
+  expect(scene.map.features.find(node => node.featureId === "verified")).toMatchObject({
+    status: { code: "passed_verified" }, salience: "quiet",
+    samples: [{ status: { code: "passed_verified" }, salience: "quiet" }],
+  });
+  expect(scene.rail.features[0].sampleCounts).toMatchObject({ passed_verified: 1, passed_unfalsified: 0 });
+  delete scene.hud.counts.passed_verified;
+  delete scene.hud.counts.passed_unfalsified;
+  scene.rail.features.forEach(feature => delete feature.sampleCounts.passed_verified);
+  expect(boardSceneSchema.parse(scene)).toEqual(scene);
+});

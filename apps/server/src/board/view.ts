@@ -1,6 +1,6 @@
 import { posix } from "node:path";
 import {
-  resolveGraphPlaces, type Board, type BoardState, type BoardView, type FeatureView, type RunningBoardRun,
+  resolveGraphPlaces, type Board, type BoardState, type BoardView, type FeatureView, type RunningBoardRun, type RunningBoardVerify,
   type Sample, type SampleStatus, type SampleView, type TestResult,
 } from "@ygg/protocol";
 import { bodyHash } from "./body-hash.js";
@@ -9,8 +9,10 @@ import { git, gitFields, gitLine, isBoardMetadataPath, isCommitId } from "./git.
 import { boundTestMatcher, boundTestResult } from "./junit.js";
 import { matchFeaturesByPaths } from "./pathspecs.js";
 import { viewBoardRelations } from "./relations.js";
+import { boardVerificationReader, matchesBinding, type BoardVerificationRecord } from "./verification.js";
 
 const statusRank: Record<SampleStatus, number> = {
+  passed_verified: -1,
   passed_unfalsified: 0,
   untested: 1,
   stale: 2,
@@ -30,6 +32,7 @@ async function bodyChanges(root: string, file: string, test: NonNullable<Sample[
   });
   const previousHash = previous === undefined ? undefined : bodyHash(file, previous, test.name);
   return {
+    current,
     changedSinceBinding: test.bodyHash !== undefined && test.bodyHash !== current,
     changedSinceRun: current !== previousHash,
   };
@@ -106,9 +109,12 @@ async function sinceLastSeen(root: string, head: string, board: Board, lastSeen:
 export async function createBoardView(
   root: string, board: Board, state: BoardState, activity: ReadonlyMap<string, FeatureView["activeBy"]>,
   runningRun?: RunningBoardRun,
+  verifications: readonly BoardVerificationRecord[] = [],
+  runningVerify?: RunningBoardVerify,
 ): Promise<BoardView> {
   const head = await gitLine(root, "rev-parse", "--verify", "HEAD");
   const run = state.runs.at(-1);
+  const readVerification = boardVerificationReader(root, head, state.runs, verifications);
   if (run && !isCommitId(run.commit)) throw new Error("Invalid board run commit");
   const range = run && run.commit !== head ? `${run.commit}..${head}` : undefined;
   const changedFiles = new Set(range ? await diffPaths(root, range) : []);
@@ -136,30 +142,37 @@ export async function createBoardView(
   const features = await Promise.all(board.features.map(async feature => {
     const featureDirty = dirtyEverywhere || dirtyFeatures.has(feature.id);
     const featureChanged = !!(range && changedFiles.size && feature.paths.length
-      && (await diffPaths(root, range, feature.paths)).length);
+      && (await diffPaths(root, range, feature.paths)).some(path => !isBoardMetadataPath(path)));
     const samples: SampleView[] = await Promise.all(feature.samples.map(async sample => {
       const test = sample.test;
       const file = test && reportFile(root, test.file);
       if (!test) return { ...sample, status: "untested", reasons: ["no_test_bound"] };
-      if (!run) return { ...sample, status: "untested", reasons: ["no_run_yet"] };
       const results = file ? resultsByFile.get(file) : undefined;
-      const result = file && results && boundTestResult(results, { file, name: test.name },
-        await boundTestMatcher(test, () => readTestSource(root, file)));
-      if (!result || !file) return { ...sample, status: "untested", reasons: ["not_in_last_run"] };
+      const matcher = file && results ? await boundTestMatcher(test, () => readTestSource(root, file)) : undefined;
+      const result = file && results && boundTestResult(results, { file, name: test.name }, matcher);
+      const changes = file && run && (result || verifications.length) ? await bodyChanges(root, file, test, run.commit) : undefined;
+      const matches = matchesBinding({ file: file ?? "", name: test.name }, matcher);
+      const verification = await readVerification({ featureId: feature.id, sampleId: sample.id }, test, file, feature.paths,
+        changes?.current, results?.filter(matches) ?? [], matches);
+      const bound = { ...sample, ...(verification && { verification }) };
+      if (!run || !result || !changes || !file) {
+        return { ...bound, status: "untested", reasons: [run ? "not_in_last_run" : "no_run_yet"] };
+      }
 
-      const evidence = { ...sample, result, runCommit: run.commit };
+      const evidence = { ...bound, result, runCommit: run.commit };
       if (result.status === "skipped") return { ...evidence, status: "untested", reasons: ["skipped"] };
       if (run.commit === head && result.status === "failed") {
         return { ...evidence, status: "failed", reasons: [] };
       }
 
-      const { changedSinceBinding, changedSinceRun } = await bodyChanges(root, file, test, run.commit);
+      const { changedSinceBinding, changedSinceRun } = changes;
       const reasons: string[] = [];
       if (changedSinceBinding) reasons.push("test_changed_since_binding");
       if (changedSinceRun || changedFiles.has(file)) reasons.push("test_changed_since_run");
       if (featureChanged) reasons.push("feature_code_changed_since_run");
       if (featureDirty || dirtyFileSet.has(file)) reasons.push("run_had_uncommitted_changes");
-      const status = reasons.length ? "stale" : result.status === "failed" ? "failed" : "passed_unfalsified";
+      const status = reasons.length ? "stale" : result.status === "failed" ? "failed" :
+        verification?.state === "verified" ? "passed_verified" : "passed_unfalsified";
       return { ...evidence, status, reasons };
     }));
 
@@ -197,9 +210,11 @@ export async function createBoardView(
         ...(run.timedOut !== undefined && { timedOut: run.timedOut }),
         ...(run.timeoutSec !== undefined && { timeoutSec: run.timeoutSec }),
         ...(run.error !== undefined && { error: run.error }),
+        ...(run.source && { source: run.source }),
         resultCount: run.results.length,
       },
     }),
     ...(runningRun && { runningRun }),
+    ...(runningVerify && { runningVerify }),
   };
 }

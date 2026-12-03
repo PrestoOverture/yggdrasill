@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
-  apiErrorSchema, boardViewSchema, checksUnavailableConfirmationRequiredSchema, conversationMessageEntrySchema, m8InvalidRequestBodySchema,
+  apiErrorSchema, boardSampleSceneSchema, boardVerifyResponseSchema, boardViewSchema, checksUnavailableConfirmationRequiredSchema, conversationMessageEntrySchema, m8InvalidRequestBodySchema,
   m8ServerMessageSchema, projectConversationResponseSchema, projectSchema, projectSettingsResponseSchema,
   partialChecksConfirmationRequiredSchema, providerChangeConfirmationRequiredSchema, reassignWorkItemResponseSchema, resolveApprovalCardResponseSchema,
   selectCoordinatorResponseSchema, sessionInfoSchema, taskOutcomesResponseSchema, workItemCandidateChangedSchema, workItemDetailResponseSchema, workItemListResponseSchema,
@@ -275,9 +275,10 @@ test("worker autonomy is local to project settings, survives restart, and defaul
     expect((await patch({ workerAutonomy: "ask" })).settings.workerAutonomy).toBe("ask");
     const db = new Database(join(h.dataDir, "ygg.db"));
     try {
-      db.run("UPDATE m8_projects SET body = json_remove(body, '$.settings.workerAutonomy') WHERE project = ?", [h.project.id]);
+      db.run("UPDATE m8_projects SET body = json_remove(body, '$.settings.workerAutonomy', '$.settings.autoFalsify') WHERE project = ?", [h.project.id]);
     } finally { db.close(); }
     expect((await get()).settings.workerAutonomy).toBe("ask");
+    expect((await get()).settings.autoFalsify).toBeTrue();
     expect(await readFile(join(h.root, checkoutBoard), "utf8")).toBe(before);
   } finally { await h.close(); }
 }, testTimeout);
@@ -289,7 +290,7 @@ sandboxTest("selects an MCP coordinator, binds provider confirmation and briefs 
     expect(initial.conversation.coordinator).toBeNull();
     expect(projectSettingsResponseSchema.parse(await h.api("GET", `${h.base}/settings`, 200)).settings)
       .toEqual({ projectId: h.project.id, coordinatorProfileId: null, instructions: "", decisions: "",
-        maxConcurrentTasks: 2, workerAutonomy: "ask" });
+        maxConcurrentTasks: 2, workerAutonomy: "ask", autoFalsify: true });
     expect(apiErrorSchema.parse(await h.api("POST", `${h.conversation}/messages`, 409, { text: "hello" })).error).toMatch(/select/i);
     expect(apiErrorSchema.parse(await h.api("PUT", `${h.conversation}/coordinator`, 409, { profileId: "default:no-mcp" })).error).toMatch(/MCP/);
     const instructions = "Use the project terminology. " + "x".repeat(5000);
@@ -1162,7 +1163,8 @@ sandboxTest("sandbox-dependent tests report their skip reason inside the integra
     const quote = (arg: string) => "'" + arg.replaceAll("'", "'\\''") + "'";
     const bun = quote(process.execPath);
     const file = quote(fileURLToPath(import.meta.url));
-    await h.configureChecks(`test "$YGG_CONFINED" = 1 && ${bun} test ${file} --reporter=junit --reporter-outfile="$YGG_JUNIT_PATH" && grep -q 'sandbox-exec cannot be nested under YGG_CONFINED=1' "$YGG_JUNIT_PATH"`);
+    const pattern = quote("worker autonomy is local to project settings|selects an MCP coordinator");
+    await h.configureChecks(`test "$YGG_CONFINED" = 1 && ${bun} test ${file} --test-name-pattern ${pattern} --reporter=junit --reporter-outfile="$YGG_JUNIT_PATH" && grep -q 'sandbox-exec cannot be nested under YGG_CONFINED=1' "$YGG_JUNIT_PATH"`);
     await h.select();
     await h.create({ title: "Check the nested sandbox test", brief: "quick" });
     const result = await h.item(1, item => item.state === "ready" || item.state === "interrupted");
@@ -2247,5 +2249,273 @@ sandboxTest("preserves a conversation when an earlier legacy checkout becomes th
     expect(await h.outcomes()).toEqual(outcomes.map(row => ({ ...row, projectId: "older-id" })));
     expect(taskOutcomesResponseSchema.parse(await h.api("GET", "/projects/older-id/task-outcomes", 200)).outcomes)
       .toEqual(await h.outcomes());
+  } finally { await h.close(); }
+}, testTimeout);
+
+const m9File = "behaviour.test.ts";
+const m9Anchor = { featureId: "one", sampleId: "sample" };
+const m9Bun = `${shellQuote(process.execPath)} test ${m9File} --reporter=junit --reporter-outfile="$YGG_JUNIT_PATH"`;
+
+async function configureFalsification(h: Awaited<ReturnType<typeof harness>>, command = m9Bun,
+  name = "case", coverageIgnore?: string[]) {
+  const path = join(h.root, checkoutBoard);
+  const board = JSON.parse(await readFile(path, "utf8"));
+  board.features[0].paths.push(m9File);
+  board.features[0].samples = [{ id: "sample", text: "Behaviour", layer: "intent", test: { file: m9File, name } }];
+  await writeFile(path, JSON.stringify({ ...board, testCommand: command, testTimeoutSec: 10, coverageIgnore }));
+  return commitFiles(h.root, "Configure the falsification fixture");
+}
+
+async function readFalsificationBoard(h: Awaited<ReturnType<typeof harness>>) {
+  return boardViewSchema.parse(await h.api("GET", `${h.base}/board`, 200));
+}
+
+for (const [kind, outcome, verdict, status, state] of [
+  ["falsified", "completed", "falsified", "passed_verified", "verified"],
+  ["unfalsified", "completed", "unfalsified", "passed_unfalsified", "unfalsified"],
+  ["error", "completed", "error", "passed_unfalsified", "error"],
+  ["missing", "completed", "missing", "passed_unfalsified", "missing"],
+  ["test-only", "skipped", undefined, "passed_unfalsified", "unfalsified"],
+  ["declined", "declined", undefined, "passed_unfalsified", "declined"],
+  ["disabled", "skipped", undefined, "passed_unfalsified", "unfalsified"],
+  ["ignored", "skipped", undefined, "passed_unfalsified", "unfalsified"],
+  ["runner-error", "error", undefined, "passed_unfalsified", "error"],
+  ["control-timeout", "error", undefined, "passed_unfalsified", "error"],
+  ["template", "completed", "falsified", "passed_verified", "verified"],
+  ["mixed-template", "completed", "falsified", "passed_unfalsified", "unfalsified"],
+] as const) {
+  sandboxTest(`M9 Task falsification and exact-SHA Land: ${kind}`, async () => {
+    const h = await harness();
+    try {
+      const command = kind === "falsified" ? `if ! grep -qx 'new behaviour' tracked.txt; then sleep 0.7; fi; ${m9Bun}` :
+        kind === "runner-error" ? `grep -qx 'new behaviour' tracked.txt || exit 4; ${m9Bun}` :
+          kind === "control-timeout" ? `if ! grep -qx 'new behaviour' tracked.txt; then sleep 30; fi; ${m9Bun}` : m9Bun;
+      await configureFalsification(h, command, kind.endsWith("template") ? "case %i > detail" : "case",
+        kind === "ignored" ? ["tracked.txt"] : undefined);
+      const settingsPath = `${h.base}/settings`;
+      expect(projectSettingsResponseSchema.parse(await h.api("GET", settingsPath, 200)).settings.autoFalsify).toBeTrue();
+      if (kind === "disabled") {
+        await h.api("PATCH", settingsPath, 200, { autoFalsify: false });
+        await h.restart();
+        expect(projectSettingsResponseSchema.parse(await h.api("GET", settingsPath, 200)).settings.autoFalsify).toBeFalse();
+        expect(JSON.parse(await readFile(join(h.root, checkoutBoard), "utf8")).autoFalsify).toBeUndefined();
+      }
+      await h.select();
+      const brief = kind === "disabled" || kind === "ignored" || command !== m9Bun ? "falsified" : kind;
+      await h.create({ title: "Change the behaviour", brief: `m9:${brief}`, featureIds: [m9Anchor.featureId] });
+      if (kind === "falsified") {
+        const checking = await h.item(1, item => item.detail === "Checking falsification");
+        expect(checking.state).toBe("working");
+        expect((await h.detail(checking)).cards.some(entry => entry.card.kind === "task_ready")).toBeFalse();
+      }
+      const item = await until("falsification and Ready", async () =>
+        (await h.list()).workItems.find(task => task.state === "ready"), 14_000);
+      if (item.state !== "ready") throw new Error("Expected a ready Task");
+      expect(item.checks.outcome).toBe("passed");
+      expect(item.falsification?.outcome).toBe(outcome);
+      if (verdict) expect(item.falsification?.counts[verdict]).toBe(kind === "template" ? 2 : 1);
+      else expect(item.falsification?.reason).toBeTruthy();
+      if (kind === "mixed-template") expect(item.falsification?.counts.unfalsified).toBe(1);
+      if (kind.endsWith("template")) {
+        expect(item.falsification?.cases.map(result => result.caseName)).toEqual(["case 1 > detail", "case 2 > detail"]);
+      }
+      if (kind === "control-timeout") expect(item.falsification?.reason).toContain("timed out");
+      const readyCard = await h.card("task_ready");
+      expect(readyCard.card).toMatchObject({ candidate: { falsification: item.falsification } });
+
+      const repo = await openRepository(h.root);
+      expect(await Bun.file(join(repo.commonDir, "yggdrasill", "state.json")).exists()).toBeFalse();
+      const frames = kind === "falsified" ? h.connect() : undefined;
+      if (frames) await until("Board subscriber", () => frames.find(frame => frame.type === "snapshot"));
+      await h.land(item);
+      await h.card("task_landed");
+      if (frames) await until("Land Board refresh", () => frames.find(frame => frame.type === "board" && frame.projectId === h.project.id));
+      const view = await readFalsificationBoard(h);
+      expect(view.lastRun).toMatchObject({ source: "land", commit: item.candidateSha });
+      expect(view.features[0].samples[0]).toMatchObject({ status, verification: {
+        source: "revert", state, commit: item.candidateSha, workItemId: item.id, candidateSha: item.candidateSha,
+      } });
+      const local = h.store.m8.verifications.list(h.project.id)[0];
+      if (verdict === "falsified") expect(local.cases[0].bodyHash).toMatch(/^[a-f0-9]{12}$/);
+      const detail = boardSampleSceneSchema.parse(await h.api("GET", `${h.base}/board/scene/samples/one/sample`, 200));
+      expect(detail.verification).toEqual(view.features[0].samples[0].verification);
+    } finally { await h.close(); }
+  }, 25_000);
+}
+
+sandboxTest("M9 Verify pins committed HEAD and the first-parent base and locks out other Board runs", async () => {
+  const h = await harness();
+  try {
+    const command = `sleep 0.4; ${m9Bun}`;
+    const baseSha = await configureFalsification(h, command);
+    await writeFile(join(h.root, "tracked.txt"), "new behaviour\n");
+    const featureCommit = await commitFiles(h.root, "Implement the feature by hand");
+    const source = `import { expect, test } from "bun:test";
+      import { readFileSync } from "node:fs";
+      test("case", () => expect(readFileSync("tracked.txt", "utf8").trim()).toBe("new behaviour"));`;
+    await writeFile(join(h.root, m9File), source);
+    const head = await commitFiles(h.root, "Add the test in a later commit");
+    // A valid full SHA from another branch is still rejected, and the person can keep dirty unrelated files.
+    const tree = await gitLine(h.root, "rev-parse", `${baseSha}^{tree}`);
+    const nonAncestor = await gitLine(h.root, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.test",
+      "commit-tree", tree, "-p", baseSha, "-m", "Another branch");
+    const endpoint = `${h.base}/board/verify`;
+    expect(await h.api("POST", endpoint, 400, { ...m9Anchor, baseSha: nonAncestor })).toMatchObject({
+      error: "The base must be an ancestor of HEAD",
+    });
+    const { runId } = await h.api("POST", `${h.base}/board/test-run`, 202);
+    expect(await h.api("POST", endpoint, 409, m9Anchor)).toEqual({ runId });
+    const repo = await openRepository(h.root);
+    await until("manual Board run finish", () => getRunningBoardRun(repo) ? undefined : true);
+    const frames = h.connect();
+    await until("Board subscriber", () => frames.find(frame => frame.type === "snapshot"));
+    await writeFile(join(h.root, "staged.txt"), "unrelated local changes");
+    const { verifyId } = boardVerifyResponseSchema.parse(await h.api("POST", endpoint, 202, m9Anchor));
+    expect((await readFalsificationBoard(h)).runningVerify).toMatchObject({ ...m9Anchor, id: verifyId, head, baseSha });
+    expect(featureCommit).not.toBe(baseSha);
+    expect(await h.api("POST", endpoint, 409, m9Anchor)).toEqual({ verifyId });
+    expect(await h.api("POST", `${h.base}/board/test-run`, 409)).toEqual({ verifyId });
+    const board = await until("Verify completion", async () => {
+      const board = await readFalsificationBoard(h);
+      return board.runningVerify ? undefined : board;
+    });
+    expect(board.lastRun).toMatchObject({ id: verifyId, commit: head, source: "verify" });
+    expect(board.features[0].samples[0]).toMatchObject({
+      status: "passed_verified", verification: { state: "verified", commit: head, source: "revert" },
+    });
+    expect(board.features[0].samples[0].verification?.workItemId).toBeUndefined();
+    await until("Verify Board refresh", () => frames.filter(frame => frame.type === "board" && frame.projectId === h.project.id)
+      .length === 2 || undefined);
+    expect(await readFile(join(h.root, "staged.txt"), "utf8")).toBe("unrelated local changes");
+  } finally { await h.close(); }
+}, testTimeout);
+
+sandboxTest("M9 verification decays on relevant commits, body changes and later failures", async () => {
+  const h = await harness();
+  try {
+    const forcedResult = '<testsuite file="behaviour.test.ts"><testcase name="case"><error message="later runtime error"/></testcase></testsuite>';
+    const command = `if test -f .yggdrasill/force-error; then printf '%s' '${forcedResult}' > "$YGG_JUNIT_PATH"; exit 1; fi; ${m9Bun}`;
+    const target = await configureFalsification(h, command);
+    await h.select();
+    await h.create({ title: "Add verified behaviour", brief: "m9:falsified" });
+    const ready = await h.ready(1);
+    await h.land(ready);
+    await h.card("task_landed");
+    const sample = async () => (await readFalsificationBoard(h)).features[0].samples[0];
+    expect((await sample()).status).toBe("passed_verified");
+    await writeFile(join(h.root, "unrelated.txt"), "unrelated\n");
+    await commitFiles(h.root, "Unrelated code");
+    expect((await sample()).status).toBe("passed_verified");
+    const boardPath = join(h.root, checkoutBoard);
+    const board = JSON.parse(await readFile(boardPath, "utf8"));
+    board.features[0].title = "New label";
+    await writeFile(boardPath, JSON.stringify(board));
+    const labelCommit = await commitFiles(h.root, "ygg board: rename feature");
+    expect((await sample()).status).toBe("passed_verified");
+
+    board.features[0].samples[0].test.name = "another case";
+    await writeFile(boardPath, JSON.stringify(board));
+    await commitFiles(h.root, "ygg board: change the binding");
+    expect((await sample()).verification?.state).toBe("changed_since");
+    board.features[0].samples[0].test.name = "case";
+    await writeFile(boardPath, JSON.stringify(board));
+    await commitFiles(h.root, "ygg board: restore the binding");
+    expect((await sample()).verification?.state).toBe("changed_since");
+    await gitLine(h.root, "reset", "--hard", labelCommit);
+
+    // Test body checks run against the working-copy source as well as the recorded commit.
+    const filename = join(h.root, m9File);
+    const source = await readFile(filename, "utf8");
+    await writeFile(filename, source.replace("expect(changed)", "expect(Boolean(changed))"));
+    expect(await sample()).toMatchObject({ status: "stale", verification: { state: "changed_since", reason: "The bound test body changed" } });
+    await writeFile(filename, source);
+    expect((await sample()).status).toBe("passed_verified");
+
+    await writeFile(filename, "// same test body, changed file\n" + source);
+    await commitFiles(h.root, "Touch the bound test file");
+    expect(await sample()).toMatchObject({ status: "stale", verification: { state: "changed_since" } });
+    await gitLine(h.root, "reset", "--hard", labelCommit);
+    await writeFile(join(h.root, "tracked.txt"), "new behaviour\n\n");
+    await commitFiles(h.root, "Touch the feature file");
+    expect(await sample()).toMatchObject({ status: "stale", verification: { state: "changed_since" } });
+    await writeFile(join(h.root, "tracked.txt"), "new behaviour\n");
+    await commitFiles(h.root, "Undo the touch without rewriting history");
+    expect(await sample()).toMatchObject({ status: "passed_unfalsified", verification: { state: "changed_since" } });
+    await gitLine(h.root, "reset", "--hard", labelCommit);
+
+    const repo = await openRepository(h.root);
+    async function runBoard() {
+      await h.api("POST", `${h.base}/board/test-run`, 202);
+      await until("manual Board run finish", () => getRunningBoardRun(repo) ? undefined : true);
+    }
+    const marker = join(h.root, ".yggdrasill", "force-error");
+    await writeFile(marker, "");
+    await runBoard();
+    const detail = boardSampleSceneSchema.parse(await h.api("GET", `${h.base}/board/scene/samples/one/sample`, 200));
+    expect(detail).toMatchObject({ status: { code: "failed" }, failureKind: "error",
+      history: [{ result: { code: "failed", failureKind: "error" } }, { result: { code: "passed" } }] });
+    expect(detail.history[1].result.failureKind).toBeUndefined();
+    const { failureKind, verification, ...oldScene } = detail;
+    expect(failureKind).toBe("error");
+    expect(verification?.state).toBe("changed_since");
+    expect(boardSampleSceneSchema.parse({ ...oldScene, history: oldScene.history.map(row => ({
+      ...row, result: { code: row.result.code, text: row.result.text },
+    })) }).verification).toBeUndefined();
+
+    await rm(marker);
+    await runBoard();
+    expect(await sample()).toMatchObject({ status: "passed_unfalsified", verification: { state: "changed_since" } });
+    await h.api("POST", `${h.base}/board/verify`, 202, { ...m9Anchor, baseSha: target });
+    await until("renewed verification", async () => (await sample()).status === "passed_verified" || undefined);
+  } finally { await h.close(); }
+}, testTimeout);
+
+sandboxTest("M9 Land after target movement uses the rebuilt candidate's own falsification evidence", async () => {
+  const h = await harness();
+  try {
+    await configureFalsification(h);
+    await h.select();
+    await h.create({ title: "Add verified behaviour", brief: "m9:falsified" });
+    const old = await h.ready(1);
+    expect(old.falsification?.counts.falsified).toBe(1);
+    await writeFile(join(h.root, "tracked.txt"), "new behaviour\n");
+    const newTarget = await commitFiles(h.root, "Implement the same behaviour on the target");
+    await h.land(old);
+    const rebuilt = await h.ready(1, item => item.candidateSha !== old.candidateSha);
+    expect(rebuilt.targetSha).toBe(newTarget);
+    expect(rebuilt.falsification?.outcome).toBe("skipped");
+    await h.land(rebuilt);
+    await h.card("task_landed");
+    const board = await readFalsificationBoard(h);
+    expect(board.lastRun).toMatchObject({ commit: rebuilt.candidateSha });
+    expect(board.features[0].samples[0]).toMatchObject({
+      status: "passed_unfalsified", verification: { state: "unfalsified", commit: rebuilt.candidateSha },
+    });
+    expect(h.store.m8.verifications.list(h.project.id)).toHaveLength(1);
+  } finally { await h.close(); }
+}, testTimeout);
+
+sandboxTest("M9 cancellation stops a control and restart replaces an interrupted attempt", async () => {
+  const h = await harness();
+  try {
+    await configureFalsification(h, `if ! grep -qx 'new behaviour' tracked.txt; then sleep 0.9; fi; ${m9Bun}`);
+    await h.select();
+    await h.create({ title: "Cancel the first control", brief: "m9:falsified" });
+    const checking = await h.item(1, item => item.detail === "Checking falsification");
+    expect(workItemSchema.parse(await h.api("POST", `${h.taskPath(checking)}/cancel`, 200)).state).toBe("cancelled");
+    const first = h.store.m8.tasks.get(h.project.id, checking.id)!;
+    const repo = await openRepository(h.root);
+    const control = (id: string) => join(repo.commonDir, "yggdrasill", "worktrees", `integration-${id}-control`);
+    expect(await access(control(first.integrationId!)).then(() => true, () => false)).toBeFalse();
+    expect((await h.detail(checking)).cards.some(entry => entry.card.kind === "task_ready")).toBeFalse();
+
+    await h.create({ title: "Restart the next control", brief: "m9:falsified" });
+    const second = await h.item(2, item => item.detail === "Checking falsification");
+    const attempt = h.store.m8.tasks.get(h.project.id, second.id)!.integrationId!;
+    await h.restart();
+    const ready = await h.ready(2);
+    expect(ready.falsification).toMatchObject({ outcome: "completed", counts: { falsified: 1 } });
+    expect(h.store.m8.tasks.get(h.project.id, second.id)!.integrationId).not.toBe(attempt);
+    expect(await access(control(attempt)).then(() => true, () => false)).toBeFalse();
   } finally { await h.close(); }
 }, testTimeout);

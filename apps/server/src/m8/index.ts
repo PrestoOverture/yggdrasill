@@ -37,7 +37,7 @@ export function createM8Engine(store: Store, sessions: SessionManager, hub: Retu
   const ledger = createLedger(store, hub.publishM8, timings.now);
   const { db, date, now } = ledger;
   const coordinator = createCoordinator(store, ledger, sessions, timings.wakeMs);
-  const tasks = createTasks(store, ledger, sessions, coordinator.wake, timings.waitingMs, dataDir);
+  const tasks = createTasks(store, ledger, sessions, coordinator.wake, timings.waitingMs, dataDir, hub.publishBoard);
   let stopped = false;
 
   function project(id: string) {

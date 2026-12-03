@@ -5,6 +5,7 @@ import { presetSchema, runSchema } from "./orchestration.js";
 import { profileEnvSchema, profileSchema } from "./profiles.js";
 import { projectSchema } from "./projects.js";
 import { sessionInfoSchema } from "./sessions.js";
+import { gitShaSchema } from "./work-items.js";
 
 export const apiErrorSchema = z.object({ error: z.string() });
 export const addProjectRequestSchema = projectSchema.pick({ path: true });
@@ -22,6 +23,12 @@ export const sessionEventsQuerySchema = z.object({ after: eventCursorSchema.opti
 export const markBoardSeenRequestSchema = boardStateSchema.shape.lastSeen.unwrap().pick({ eventSeq: true, commit: true });
 export const draftBoardRequestSchema = z.object({ profileId: z.string().min(1) });
 export const boardTestRunResponseSchema = z.object({ runId: z.string().min(1) });
+export const boardVerifyRequestSchema = z.strictObject({
+  featureId: z.string().min(1), sampleId: z.string().min(1), baseSha: gitShaSchema.optional(),
+});
+export const boardVerifyResponseSchema = z.object({ verifyId: z.string().min(1) });
+export type BoardVerifyRequest = z.infer<typeof boardVerifyRequestSchema>;
+export type BoardVerifyResponse = z.infer<typeof boardVerifyResponseSchema>;
 export const boardPositionSchema = z.object({
   branchId: z.string().min(1),
   place: featureSchema.shape.place.unwrap(),

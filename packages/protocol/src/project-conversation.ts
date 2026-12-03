@@ -16,6 +16,7 @@ export const projectSettingsSchema = z.object({
   decisions: z.string(),
   maxConcurrentTasks: z.int().positive(),
   workerAutonomy: workerAutonomySchema.optional(),
+  autoFalsify: z.boolean().optional(),
 });
 
 export const projectCoordinatorSchema = z.object({

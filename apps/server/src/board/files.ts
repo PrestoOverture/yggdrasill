@@ -3,7 +3,7 @@ import { dirname, isAbsolute, relative, resolve, sep, win32 } from "node:path";
 import {
   boardSchema, placeBoardFeatures, placeBoardSamples, resolveBoardRowSpans, resolveGraphPlaces, validBoardRelations, type Board,
 } from "@ygg/protocol";
-import { BoardError } from "./git.js";
+import { BoardError, git, gitLine } from "./git.js";
 
 export function isMissing(error: unknown): boolean {
   return (error as NodeJS.ErrnoException | undefined)?.code === "ENOENT";
@@ -97,6 +97,19 @@ export async function validatePathspec(root: string, pathspec: string): Promise<
 }
 
 export const boardFile = ".yggdrasill/board.json";
+
+export async function committedBoard(root: string, commit: string): Promise<Board | undefined> {
+  const entry = await gitLine(root, "ls-tree", commit, "--", boardFile);
+  if (!entry) return;
+  const blob = /^100(?:644|755) blob ([a-f0-9]+)\t/.exec(entry)?.[1];
+  if (!blob) throw new BoardError(409, "The committed Board must be a regular file");
+  const source = await git(root, "cat-file", "blob", blob);
+  try {
+    return boardSchema.parse(JSON.parse(source));
+  } catch {
+    throw new BoardError(409, "The commit has an invalid board.json");
+  }
+}
 
 export async function loadBoard(root: string, { checkSamplePaths = true } = {}): Promise<Board> {
   const path = await boardPath(root, boardFile);
