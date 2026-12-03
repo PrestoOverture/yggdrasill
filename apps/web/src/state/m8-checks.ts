@@ -34,6 +34,14 @@ export type FailedCheckInfo = {
   counts?: WorkItemCheckCounts;
 };
 
+export type FailedCheckEvidence = {
+  source: "card" | "live";
+  outcome: WorkItemCheck["outcome"];
+  candidateSha?: string;
+  failureKind?: WorkItemCheckFailureKind;
+  counts?: WorkItemCheckCounts;
+};
+
 export type LandConfirmOptions = {
   confirmChecksUnavailable?: true;
   confirmPartialChecks?: true;
@@ -208,6 +216,38 @@ export function getFailedCheckInfo(check: WorkItemCheck | undefined): FailedChec
     ...(check.failureKind ? { failureKind: check.failureKind } : {}),
     ...(check.counts ? { counts: check.counts } : {}),
   };
+}
+
+export function resolveFailedCheckEvidence(
+  cardChecks: WorkItemCheck | undefined,
+  liveChecks: WorkItemCheck | undefined,
+  options?: { isSettled?: boolean },
+): FailedCheckEvidence | null {
+  if (cardChecks) {
+    const failureKind = getCheckFailureKind(cardChecks);
+    const counts = getCheckCounts(cardChecks);
+    return {
+      source: "card",
+      outcome: cardChecks.outcome,
+      candidateSha: cardChecks.candidateSha,
+      ...(failureKind ? { failureKind } : {}),
+      ...(counts ? { counts } : {}),
+    };
+  }
+  if (options?.isSettled) return null;
+  const liveInfo = getFailedCheckInfo(liveChecks);
+  if (!liveInfo || (!liveInfo.failureKind && !liveInfo.counts)) return null;
+  return {
+    source: "live",
+    outcome: liveInfo.outcome,
+    ...(liveInfo.failureKind ? { failureKind: liveInfo.failureKind } : {}),
+    ...(liveInfo.counts ? { counts: liveInfo.counts } : {}),
+  };
+}
+
+export function getHostCheckDetail(hostCheck: WorkItemHostCheck | undefined): string | null {
+  const detail = hostCheck?.detail?.trim();
+  return detail ? detail : null;
 }
 
 export function getWorkItemDiffFlags(

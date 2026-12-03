@@ -1379,6 +1379,37 @@
   color: var(--text-muted);
 }
 
+.m8-host-check-detail {
+  margin: 0;
+  padding: 6px 8px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  font-size: 12px;
+  line-height: 1.45;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.m8-host-check-detail[data-outcome="failed"],
+.m8-host-check-detail[data-outcome="timed_out"],
+.m8-host-check-detail[data-outcome="error"] {
+  border-color: var(--danger);
+  background: var(--danger-bg);
+}
+
+.m8-host-check-detail[data-outcome="partial"],
+.m8-host-check-detail[data-outcome="unavailable"] {
+  border-color: var(--warning);
+  background: var(--warning-bg);
+}
+
+.m8-host-check-detail[data-outcome="passed"] {
+  border-color: var(--success);
+  background: var(--success-bg);
+}
+
 .m8-checks-actions,
 .m8-land-actions {
   display: flex;

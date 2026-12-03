@@ -78,11 +78,13 @@ import {
   getCheckFailureKind,
   getCheckOutcomeLabel,
   getCheckSetup,
+  getHostCheckDetail,
   getInitialLandConfirmation,
   getLandConfirmationFromResponse,
   getSetupOutcomeLabel,
   getWorkItemDiffFlags,
   hasPassedHostCheck,
+  resolveFailedCheckEvidence,
   resolveVisibleHostCheckConfirmation,
   resolveVisibleLandConfirmation,
   type LandConfirmOptions,
@@ -4452,5 +4454,124 @@ describe("M10 review verdict, rework count, and Land during reviewing (16.3)", (
         expect(landed.workItem.state).toBe("landed");
       }
     }
+  });
+
+  it("resolves failed-card check snapshots (live and settled) and host-check detail helpers (16.6)", () => {
+    const oldSha = makeSha("1");
+    const liveSha = makeSha("2");
+    const cardChecks: WorkItemCheck = {
+      outcome: "failed",
+      candidateSha: oldSha,
+      command: "bun test",
+      cwd: ".",
+      timeoutSec: 900,
+      exitCode: 1,
+      finishedAt: "2026-12-04T09:00:00.000Z",
+      failureKind: "tests",
+      counts: { passed: 12, failed: 3, skipped: 1 },
+    };
+    const liveChecks: WorkItemCheck = {
+      outcome: "timed_out",
+      candidateSha: liveSha,
+      command: "bun test",
+      cwd: ".",
+      timeoutSec: 900,
+      exitCode: null,
+      finishedAt: "2026-12-04T09:05:00.000Z",
+      failureKind: "runner",
+      counts: { passed: 4, failed: 0, skipped: 0 },
+    };
+
+    // 1. Card carries checks: always prefers card snapshot (live and settled) with candidateSha
+    expect(resolveFailedCheckEvidence(cardChecks, liveChecks, { isSettled: false })).toEqual({
+      source: "card",
+      outcome: "failed",
+      candidateSha: oldSha,
+      failureKind: "tests",
+      counts: { passed: 12, failed: 3, skipped: 1 },
+    });
+    expect(resolveFailedCheckEvidence(cardChecks, liveChecks, { isSettled: true })).toEqual({
+      source: "card",
+      outcome: "failed",
+      candidateSha: oldSha,
+      failureKind: "tests",
+      counts: { passed: 12, failed: 3, skipped: 1 },
+    });
+
+    // 2. Card carries checks without failureKind or counts: still preserves short-SHA snapshot
+    const minimalCardChecks: WorkItemCheck = {
+      outcome: "error",
+      candidateSha: oldSha,
+      command: "bun test",
+      cwd: ".",
+      timeoutSec: 900,
+      exitCode: null,
+      finishedAt: "2026-12-04T09:00:00.000Z",
+    };
+    expect(resolveFailedCheckEvidence(minimalCardChecks, undefined, { isSettled: true })).toEqual({
+      source: "card",
+      outcome: "error",
+      candidateSha: oldSha,
+    });
+
+    // 3. Card omits checks: live falls back to live WorkItem checks (no candidateSha); settled returns null
+    expect(resolveFailedCheckEvidence(undefined, liveChecks, { isSettled: false })).toEqual({
+      source: "live",
+      outcome: "timed_out",
+      failureKind: "runner",
+      counts: { passed: 4, failed: 0, skipped: 0 },
+    });
+    expect(resolveFailedCheckEvidence(undefined, liveChecks, { isSettled: true })).toBeNull();
+    expect(
+      resolveFailedCheckEvidence(
+        undefined,
+        {
+          outcome: "failed",
+          candidateSha: liveSha,
+          command: "bun test",
+          cwd: ".",
+          timeoutSec: 900,
+          exitCode: 1,
+          finishedAt: "2026-12-04T09:05:00.000Z",
+        },
+        { isSettled: false },
+      ),
+    ).toBeNull();
+
+    // 4. getHostCheckDetail trims non-empty strings across all outcomes (including unavailable) and returns null when absent/blank
+    expect(getHostCheckDetail(undefined)).toBeNull();
+    expect(
+      getHostCheckDetail({
+        boundary: "host",
+        outcome: "passed",
+        candidateSha: liveSha,
+        command: "bun test",
+        cwd: ".",
+        timeoutSec: 900,
+        exitCode: 0,
+        finishedAt: "2026-12-04T09:05:00.000Z",
+      }),
+    ).toBeNull();
+    expect(
+      getHostCheckDetail({
+        boundary: "host",
+        outcome: "failed",
+        candidateSha: liveSha,
+        command: "bun test",
+        cwd: ".",
+        timeoutSec: 900,
+        exitCode: 1,
+        finishedAt: "2026-12-04T09:05:00.000Z",
+        detail: "   ",
+      }),
+    ).toBeNull();
+    expect(
+      getHostCheckDetail({
+        boundary: "host",
+        outcome: "unavailable",
+        candidateSha: liveSha,
+        detail: "  This candidate has no Board test command, so the host check did not run.  ",
+      }),
+    ).toBe("This candidate has no Board test command, so the host check did not run.");
   });
 });

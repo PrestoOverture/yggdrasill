@@ -21,7 +21,9 @@ import {
   getCheckFailureKind,
   getCheckOutcomeLabel,
   getCheckSetup,
+  getHostCheckDetail,
   getSetupOutcomeLabel,
+  type FailedCheckEvidence,
   type PendingHostCheckConfirmation,
   type PendingLandConfirmation,
 } from "../state/m8-checks.js";
@@ -58,6 +60,33 @@ export function FailureKindPill({
     <span className="m8-failure-kind-pill" data-failure-kind={failureKind}>
       {STRINGS.checks.failureKindBadges[failureKind]}
     </span>
+  );
+}
+
+export function FailedCheckEvidenceRow({
+  evidence,
+}: {
+  evidence: FailedCheckEvidence | null;
+}) {
+  if (!evidence) return null;
+  return (
+    <div
+      className="m8-card-meta-row"
+      data-check-snapshot={evidence.source === "card" ? "card" : undefined}
+      data-outcome={evidence.outcome}
+    >
+      {evidence.candidateSha && (
+        <code className="board-sha" title={evidence.candidateSha}>
+          {formatShortSha(evidence.candidateSha)}
+        </code>
+      )}
+      <FailureKindPill failureKind={evidence.failureKind} />
+      {evidence.counts && (
+        <span className="m8-checks-counts" data-outcome={evidence.outcome}>
+          {formatCheckCounts(evidence.counts)}
+        </span>
+      )}
+    </div>
   );
 }
 
@@ -161,6 +190,25 @@ export function HostCheckRunningPill() {
   );
 }
 
+export function HostCheckDetailBlock({
+  hostCheck,
+}: {
+  hostCheck: WorkItemHostCheck | undefined;
+}) {
+  const detail = getHostCheckDetail(hostCheck);
+  if (!detail || !hostCheck) return null;
+  return (
+    <p
+      className="m8-host-check-detail"
+      data-boundary="host"
+      data-host-check-detail="true"
+      data-outcome={hostCheck.outcome}
+    >
+      {detail}
+    </p>
+  );
+}
+
 export function CheckSetupEvidence({
   setup,
 }: {
@@ -204,13 +252,17 @@ export function CheckDetailsCard({
   diffFlags,
   note,
 }: {
-  check: WorkItemCheck;
+  check: WorkItemCheck | WorkItemHostCheck;
   boundary: "confined" | "host";
   isLanded?: boolean;
   showBoundaryLabel?: boolean;
   diffFlags?: WorkItemCandidateDiffFlags;
   note?: string;
 }) {
+  const hostCheck =
+    boundary === "host" && "boundary" in check && check.boundary === "host" ? check : undefined;
+  const hostDetail = getHostCheckDetail(hostCheck);
+
   if (check.outcome === "unavailable") {
     return (
       <div
@@ -227,7 +279,11 @@ export function CheckDetailsCard({
           )}
           <CheckStatusPill checks={check} showCounts={false} />
         </div>
-        <p>{STRINGS.task.checksUnavailableBody}</p>
+        {hostCheck && hostDetail ? (
+          <HostCheckDetailBlock hostCheck={hostCheck} />
+        ) : (
+          <p>{STRINGS.task.checksUnavailableBody}</p>
+        )}
         <DiffFlagChips diffFlags={diffFlags} />
         <div className="m8-kv-row">
           <span>{STRINGS.task.landCandidateSha}</span>
@@ -277,6 +333,7 @@ export function CheckDetailsCard({
           {note}
         </p>
       )}
+      {hostCheck && <HostCheckDetailBlock hostCheck={hostCheck} />}
       <DiffFlagChips diffFlags={diffFlags} />
       <div className="m8-kv-list">
         {checkCounts && (
@@ -315,7 +372,9 @@ export function CheckDetailsCard({
           <span>{formatBoardTimestamp(check.finishedAt)}</span>
         </div>
       </div>
-      {check.detail && <pre className="board-failure-box">{check.detail}</pre>}
+      {boundary === "confined" && check.detail && (
+        <pre className="board-failure-box">{check.detail}</pre>
+      )}
     </div>
   );
 }

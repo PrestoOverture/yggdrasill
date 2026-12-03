@@ -14,9 +14,8 @@ import {
   createHostCheckConfirmation,
   executeLandAttempt,
   executeLandConfirmation,
-  formatCheckCounts,
-  getFailedCheckInfo,
   getInitialLandConfirmation,
+  resolveFailedCheckEvidence,
   resolveVisibleHostCheckConfirmation,
   resolveVisibleLandConfirmation,
   type LandTaskFn,
@@ -28,9 +27,10 @@ import {
   CheckStatusPill,
   ConflictMarkersEvidence,
   DiffFlagChips,
-  FailureKindPill,
+  FailedCheckEvidenceRow,
   FalsificationEvidence,
   HostCheckConfirmationBox,
+  HostCheckDetailBlock,
   HostCheckRunningPill,
   HostCheckStatusPill,
   LandConfirmationBox,
@@ -111,9 +111,11 @@ export function ConversationCardView({
           { isCardSettled: actions.isSettled },
         )
       : null;
-  const failedCheckInfo =
-    card.kind === "task_failed" && !landRefused && !conflictMarkers && !actions.isSettled
-      ? getFailedCheckInfo(workItemsById.get(card.workItemId)?.checks)
+  const failedCheckEvidence =
+    card.kind === "task_failed" && !landRefused && !conflictMarkers
+      ? resolveFailedCheckEvidence(card.checks, liveWorkItem?.checks, {
+          isSettled: actions.isSettled,
+        })
       : null;
   const effectiveReassignTargetId =
     actions.kind === "task_routed"
@@ -292,6 +294,9 @@ export function ConversationCardView({
               )
             )}
           </div>
+          {!actions.hostCheckRunning && card.candidate.hostCheck && (
+            <HostCheckDetailBlock hostCheck={card.candidate.hostCheck} />
+          )}
           {!actions.isSettled &&
             card.candidate.checks.outcome === "partial" &&
             actions.hostCheckPassedForCandidate && (
@@ -495,16 +500,7 @@ export function ConversationCardView({
             </>
           ) : (
             <>
-              {failedCheckInfo && (failedCheckInfo.failureKind || failedCheckInfo.counts) && (
-                <div className="m8-card-meta-row">
-                  <FailureKindPill failureKind={failedCheckInfo.failureKind} />
-                  {failedCheckInfo.counts && (
-                    <span className="m8-checks-counts" data-outcome={failedCheckInfo.outcome}>
-                      {formatCheckCounts(failedCheckInfo.counts)}
-                    </span>
-                  )}
-                </div>
-              )}
+              <FailedCheckEvidenceRow evidence={failedCheckEvidence} />
               <div className="m8-card-error-text">{card.detail}</div>
               <div className="m8-card-actions">
                 <button
