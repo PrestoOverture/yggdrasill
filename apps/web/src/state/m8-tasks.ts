@@ -45,6 +45,7 @@ export type WorkItemActionState = {
   canDiscard: boolean;
   canLand: boolean;
   landCandidateSha: string | null;
+  needsUnreviewedConfirm: boolean;
   needsChecksUnavailableConfirm: boolean;
   needsPartialChecksConfirm: boolean;
   partialSkippedCount: number | null;
@@ -175,14 +176,16 @@ function workingPriority(item: WorkItem): number {
   switch (item.state) {
     case "landing":
       return 0;
-    case "working":
+    case "reviewing":
       return 1;
-    case "queued":
+    case "working":
       return 2;
-    case "waiting":
+    case "queued":
       return 3;
-    default:
+    case "waiting":
       return 4;
+    default:
+      return 5;
   }
 }
 
@@ -319,12 +322,14 @@ export function getWorkItemStatusMeta(item: WorkItem): WorkItemStatusMeta {
  */
 export function getWorkItemActions(item: WorkItem): WorkItemActionState {
   const isReady = item.state === "ready";
+  const isReviewing = item.state === "reviewing";
+  const isLandable = isReady || isReviewing;
   const hostCheckRunning = Boolean(item.hostCheckRunning);
   const behind = isReady ? (item.baseBehindBy ?? 0) : 0;
   const hostCheckPassedForCandidate =
-    isReady && hasPassedHostCheck(item.hostCheck, item.candidateSha);
+    isLandable && hasPassedHostCheck(item.hostCheck, item.candidateSha);
   const needsPartialChecksConfirm =
-    isReady &&
+    isLandable &&
     !hostCheckRunning &&
     item.checks.outcome === "partial" &&
     !hostCheckPassedForCandidate;
@@ -336,13 +341,15 @@ export function getWorkItemActions(item: WorkItem): WorkItemActionState {
       (item.state === "queued" ||
         item.state === "working" ||
         item.state === "waiting" ||
+        item.state === "reviewing" ||
         item.state === "ready" ||
         item.state === "interrupted"),
-    clearsCandidateOnMessage: isReady,
+    clearsCandidateOnMessage: isReady || isReviewing,
     canCancel:
       item.state === "queued" ||
       item.state === "working" ||
       item.state === "waiting" ||
+      item.state === "reviewing" ||
       item.state === "interrupted",
     canDiscard:
       !hostCheckRunning &&
@@ -351,10 +358,11 @@ export function getWorkItemActions(item: WorkItem): WorkItemActionState {
         item.state === "failed" ||
         item.state === "interrupted" ||
         item.state === "cancelled"),
-    canLand: isReady && !hostCheckRunning,
-    landCandidateSha: isReady && !hostCheckRunning ? item.candidateSha : null,
+    canLand: isLandable && !hostCheckRunning,
+    landCandidateSha: isLandable && !hostCheckRunning ? item.candidateSha : null,
+    needsUnreviewedConfirm: isReviewing && !hostCheckRunning,
     needsChecksUnavailableConfirm:
-      isReady && !hostCheckRunning && item.checks.outcome === "unavailable",
+      isLandable && !hostCheckRunning && item.checks.outcome === "unavailable",
     needsPartialChecksConfirm,
     partialSkippedCount:
       needsPartialChecksConfirm && item.checks.outcome === "partial"

@@ -34,6 +34,7 @@ import {
   HostCheckRunningPill,
   HostCheckStatusPill,
   LandConfirmationBox,
+  ReviewVerdictLine,
 } from "./CheckEvidence.js";
 
 export type TaskPanelTab = "thread" | "diff" | "checks" | "land";
@@ -300,6 +301,10 @@ export function ConversationCardView({
                 )}
               </div>
             )}
+          <ReviewVerdictLine
+            verdict={card.candidate.reviewVerdict}
+            reworkCount={card.candidate.reworkCount}
+          />
           <DiffFlagChips diffFlags={card.candidate.diffFlags} />
           <FalsificationEvidence
             falsification={card.candidate.falsification}
@@ -330,6 +335,7 @@ export function ConversationCardView({
                   actions.candidateSha,
                   card.candidate.diffFlags,
                   effectiveHostCheck,
+                  liveWorkItem?.state,
                 );
                 if (initialConfirm) {
                   setPendingLandConfirm(initialConfirm);

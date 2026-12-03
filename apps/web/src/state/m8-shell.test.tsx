@@ -40,6 +40,7 @@ import {
   FalsificationEvidence,
   HostCheckConfirmationBox,
   LandConfirmationBox,
+  ReviewVerdictLine,
 } from "../views/CheckEvidence.js";
 import {
   ConversationCardView,
@@ -2884,5 +2885,270 @@ describe("M8 Web Shell SSR rendering against stubbed runtime", () => {
     );
     expect(disabledSettingsHtml).toContain('data-auto-falsify="off"');
     expect(disabledSettingsHtml).not.toMatch(/id="m8-auto-falsify"[^>]*checked/);
+  });
+
+  it("renders M10 review verdicts (approved, concern, not_reviewed, absent), rework counts, reviewing Sidebar/TaskPanel, unreviewed Land confirmation, and all 4 demo states (16.3)", async () => {
+    const stub = createM8StubRuntime();
+    const [projectsRes, itemsRes, convRes, detail24, detail25, detail26, detail27, detail1] =
+      await Promise.all([
+        stub.api.listProjects(),
+        stub.m8.listWorkItems("records"),
+        stub.m8.getConversation("records"),
+        stub.m8.getWorkItemDetail("records", "task-24"),
+        stub.m8.getWorkItemDetail("records", "task-25"),
+        stub.m8.getWorkItemDetail("records", "task-26"),
+        stub.m8.getWorkItemDetail("records", "task-27"),
+        stub.m8.getWorkItemDetail("records", "task-1"),
+      ]);
+    const workItemsById = new Map(itemsRes.workItems.map(item => [item.id, item]));
+    const taskGroups = groupWorkItemsForSidebar(itemsRes.workItems);
+
+    // 1. ReviewVerdictLine unit rendering: absent, reworkCount 0 vs 2
+    expect(renderToStaticMarkup(<ReviewVerdictLine verdict={undefined} />)).toBe("");
+    expect(renderToStaticMarkup(<ReviewVerdictLine verdict={undefined} reworkCount={0} />)).toBe("");
+    const reworkOnlyHtml = renderToStaticMarkup(
+      <ReviewVerdictLine verdict={undefined} reworkCount={2} />,
+    );
+    expect(reworkOnlyHtml).toContain("2 review rounds");
+    expect(reworkOnlyHtml).not.toContain("data-review-outcome=");
+
+    // 2. Reviewing task-24: Sidebar shows "Reviewing", TaskPanel header shows "Reviewing",
+    //    Land tab offers Land for candidateSha, and no Ready card exists for task-24
+    const sidebarHtml = renderToStaticMarkup(
+      <Sidebar
+        projects={projectsRes.data}
+        selectedProjectId="records"
+        taskGroups={taskGroups}
+        selectedTaskId="task-24"
+        selectedFilePath={null}
+        sidebarMode="expanded"
+        canToggleExpandInPlace={true}
+        onToggleExpandInPlace={() => {}}
+        onSelectProject={() => {}}
+        onOpenAddProject={() => {}}
+        onSelectTask={() => {}}
+        onSelectFile={() => {}}
+        onOpenSettings={() => {}}
+        connectionStatus="Connected"
+        isDemoMode={true}
+        files={stub.stubFiles.records ?? []}
+      />,
+    );
+    expect(sidebarHtml).toContain("#24");
+    expect(sidebarHtml).toContain("Add prefix fallback to lookup");
+    expect(sidebarHtml).toContain("Reviewing");
+
+    const reviewingPanelHtml = renderToStaticMarkup(
+      <TaskPanel
+        workItem={detail24.workItem}
+        detail={detail24}
+        detailLoading={false}
+        detailError={null}
+        workerEvents={[]}
+        workItems={itemsRes.workItems}
+        activeTab="land"
+        onChangeTab={() => {}}
+        onBoardMode={false}
+        onClose={() => {}}
+        onSendMessage={async () => {}}
+        onCancel={async () => {}}
+        onDiscard={async () => {}}
+        onRebaseRetest={async () => {}}
+        onLand={async () => ({ status: "accepted" })}
+        cardCallbacks={noopCallbacks}
+      />,
+    );
+    expect(reviewingPanelHtml).toContain("Reviewing");
+    expect(reviewingPanelHtml).toContain(STRINGS.task.landReviewingNote);
+    expect(reviewingPanelHtml).toContain(STRINGS.task.actions.land);
+    expect(reviewingPanelHtml).not.toContain("m8-review-verdict-row");
+    expect(
+      convRes.entries.some(
+        entry =>
+          entry.kind === "card" &&
+          entry.card.kind === "task_ready" &&
+          entry.card.workItemId === "task-24",
+      ),
+    ).toBe(false);
+
+    // 3. Unreviewed Land confirmation box (local + server 409)
+    const sha24 = detail24.workItem.candidateSha!;
+    const localConfirm = getInitialLandConfirmation(
+      detail24.workItem.checks,
+      sha24,
+      undefined,
+      undefined,
+      detail24.workItem.state,
+    );
+    expect(localConfirm?.kind).toBe("unreviewed");
+    const localConfirmHtml = renderToStaticMarkup(
+      <LandConfirmationBox
+        confirmation={localConfirm!}
+        busy={false}
+        onConfirm={() => {}}
+        onCancel={() => {}}
+      />,
+    );
+    expect(localConfirmHtml).toContain('data-confirm-kind="unreviewed"');
+    expect(localConfirmHtml).toContain(`data-candidate-sha="${sha24}"`);
+    expect(localConfirmHtml).toContain("Not reviewed yet — Land anyway?");
+    expect(localConfirmHtml).toContain(STRINGS.task.landUnreviewedConfirmProceed);
+
+    const serverConfirm = getLandConfirmationFromResponse(
+      {
+        error: "Confirm landing before coordinator review",
+        code: "unreviewed_confirmation_required",
+        candidateSha: sha24,
+      },
+      sha24,
+    );
+    const serverConfirmHtml = renderToStaticMarkup(
+      <LandConfirmationBox
+        confirmation={serverConfirm}
+        busy={false}
+        onConfirm={() => {}}
+        onCancel={() => {}}
+      />,
+    );
+    expect(serverConfirmHtml).toContain('data-confirm-kind="unreviewed"');
+    expect(serverConfirmHtml).toContain("Not reviewed yet — Land anyway?");
+
+    // 4. Ready cards + TaskPanel for approved (task-25, reworkCount 0), concern (task-26, reworkCount 2),
+    //    not_reviewed (task-27), and absent reviewVerdict (task-1)
+    const cases: {
+      taskId: string;
+      detail: typeof detail25;
+      outcome: "approved" | "concern" | "not_reviewed";
+      tone: "quiet" | "warning" | "muted";
+      label: string;
+      summary: string;
+      reworkText: string | null;
+    }[] = [
+      {
+        taskId: "task-25",
+        detail: detail25,
+        outcome: "approved",
+        tone: "quiet",
+        label: "Approved",
+        summary: detail25.workItem.reviewVerdict!.summary,
+        reworkText: null,
+      },
+      {
+        taskId: "task-26",
+        detail: detail26,
+        outcome: "concern",
+        tone: "warning",
+        label: "Concern",
+        summary: detail26.workItem.reviewVerdict!.summary,
+        reworkText: "2 review rounds",
+      },
+      {
+        taskId: "task-27",
+        detail: detail27,
+        outcome: "not_reviewed",
+        tone: "muted",
+        label: "Not reviewed",
+        summary: detail27.workItem.reviewVerdict!.summary,
+        reworkText: null,
+      },
+    ];
+
+    for (const c of cases) {
+      const readyEntry = convRes.entries.find(
+        (entry): entry is ConversationCardEntry =>
+          entry.kind === "card" &&
+          entry.card.kind === "task_ready" &&
+          entry.card.workItemId === c.taskId,
+      );
+      expect(readyEntry).toBeDefined();
+
+      const cardHtml = renderToStaticMarkup(
+        <ConversationCardView
+          entry={readyEntry!}
+          workItemsById={workItemsById}
+          callbacks={noopCallbacks}
+        />,
+      );
+      expect(cardHtml).toContain(`data-review-outcome="${c.outcome}"`);
+      expect(cardHtml).toContain(`data-tone="${c.tone}"`);
+      expect(cardHtml).toContain(c.label);
+      expect(cardHtml).toContain(c.summary);
+      if (c.reworkText) {
+        expect(cardHtml).toContain(c.reworkText);
+      } else {
+        expect(cardHtml).not.toContain("m8-rework-count");
+      }
+
+      const panelHtml = renderToStaticMarkup(
+        <TaskPanel
+          workItem={c.detail.workItem}
+          detail={c.detail}
+          detailLoading={false}
+          detailError={null}
+          workerEvents={[]}
+          workItems={itemsRes.workItems}
+          activeTab="thread"
+          onChangeTab={() => {}}
+          onBoardMode={false}
+          onClose={() => {}}
+          onSendMessage={async () => {}}
+          onCancel={async () => {}}
+          onDiscard={async () => {}}
+          onRebaseRetest={async () => {}}
+          onLand={async () => ({ status: "accepted" })}
+          cardCallbacks={noopCallbacks}
+        />,
+      );
+      expect(panelHtml).toContain(`data-review-outcome="${c.outcome}"`);
+      expect(panelHtml).toContain(`data-tone="${c.tone}"`);
+      expect(panelHtml).toContain(c.label);
+      expect(panelHtml).toContain(c.summary);
+      if (c.reworkText) {
+        expect(panelHtml).toContain(c.reworkText);
+      } else {
+        expect(panelHtml).not.toContain("m8-rework-count");
+      }
+    }
+
+    // Absent reviewVerdict renders nothing on Ready card and TaskPanel
+    const readyTask1Entry = convRes.entries.find(
+      (entry): entry is ConversationCardEntry =>
+        entry.kind === "card" &&
+        entry.card.kind === "task_ready" &&
+        entry.card.workItemId === "task-1",
+    );
+    expect(readyTask1Entry).toBeDefined();
+    const readyTask1Html = renderToStaticMarkup(
+      <ConversationCardView
+        entry={readyTask1Entry!}
+        workItemsById={workItemsById}
+        callbacks={noopCallbacks}
+      />,
+    );
+    expect(readyTask1Html).not.toContain("m8-review-verdict-row");
+    expect(readyTask1Html).not.toContain("m8-rework-count");
+
+    const panelTask1Html = renderToStaticMarkup(
+      <TaskPanel
+        workItem={detail1.workItem}
+        detail={detail1}
+        detailLoading={false}
+        detailError={null}
+        workerEvents={[]}
+        workItems={itemsRes.workItems}
+        activeTab="land"
+        onChangeTab={() => {}}
+        onBoardMode={false}
+        onClose={() => {}}
+        onSendMessage={async () => {}}
+        onCancel={async () => {}}
+        onDiscard={async () => {}}
+        onRebaseRetest={async () => {}}
+        onLand={async () => ({ status: "accepted" })}
+        cardCallbacks={noopCallbacks}
+      />,
+    );
+    expect(panelTask1Html).not.toContain("m8-review-verdict-row");
+    expect(panelTask1Html).not.toContain("m8-rework-count");
   });
 });

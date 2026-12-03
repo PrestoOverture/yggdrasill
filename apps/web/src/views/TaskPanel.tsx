@@ -51,6 +51,7 @@ import {
   HostCheckRunningPill,
   HostCheckStatusPill,
   LandConfirmationBox,
+  ReviewVerdictLine,
 } from "./CheckEvidence.js";
 import {
   ConversationCardView,
@@ -416,6 +417,11 @@ export function TaskPanel({
             </span>
           )}
         </div>
+
+        <ReviewVerdictLine
+          verdict={workItem.reviewVerdict}
+          reworkCount={workItem.reworkCount}
+        />
 
         <div className="m8-task-panel-actions">
           {actions.canRebaseRetest && actions.rebaseCandidateSha && (
@@ -813,6 +819,12 @@ export function TaskPanel({
                 <p className="muted-note">{STRINGS.task.landNotReadyNote(workItem.state)}</p>
               )}
 
+              {actions.needsUnreviewedConfirm && (
+                <p className="muted-note" data-reviewing-land-note="true">
+                  {STRINGS.task.landReviewingNote}
+                </p>
+              )}
+
               {actions.canLand && actions.landCandidateSha && (
                 <div className="m8-land-actions">
                   <button
@@ -826,6 +838,7 @@ export function TaskPanel({
                         actions.landCandidateSha!,
                         workItemDiffFlags,
                         workItem.hostCheck,
+                        workItem.state,
                       );
                       if (initialConfirm) {
                         setPendingLandConfirm({
@@ -948,7 +961,11 @@ export function TaskPanel({
           )}
 
           {actions.clearsCandidateOnMessage && (
-            <div className="m8-ready-followup-note">{STRINGS.task.readyFollowupNote}</div>
+            <div className="m8-ready-followup-note">
+              {workItem.state === "reviewing"
+                ? STRINGS.task.reviewingFollowupNote
+                : STRINGS.task.readyFollowupNote}
+            </div>
           )}
 
           <div className="prompt-box">

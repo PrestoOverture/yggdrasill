@@ -8,6 +8,7 @@ import type {
   WorkItemCheckFailureKind,
   WorkItemCheckSetup,
   WorkItemHostCheck,
+  WorkItemReviewVerdict,
 } from "@ygg/protocol";
 import type { LandConfirmationRequired } from "../api/m8-client.js";
 import { STRINGS } from "../i18n/strings.js";
@@ -36,6 +37,7 @@ export type FailedCheckInfo = {
 export type LandConfirmOptions = {
   confirmChecksUnavailable?: true;
   confirmPartialChecks?: true;
+  confirmUnreviewed?: true;
 };
 
 export type LandActionResult =
@@ -67,6 +69,12 @@ export type PendingLandConfirmation =
       candidateSha: string;
       skippedCount: number;
       diffFlags?: WorkItemCandidateDiffFlags;
+      source: "local" | "server";
+      originCandidateSha: string;
+    }
+  | {
+      kind: "unreviewed";
+      candidateSha: string;
       source: "local" | "server";
       originCandidateSha: string;
     };
@@ -206,7 +214,12 @@ export function getWorkItemDiffFlags(
   workItem: WorkItem | undefined,
 ): WorkItemCandidateDiffFlags | undefined {
   if (!workItem) return undefined;
-  if (workItem.state === "ready" || workItem.state === "landing" || workItem.state === "landed") {
+  if (
+    workItem.state === "reviewing" ||
+    workItem.state === "ready" ||
+    workItem.state === "landing" ||
+    workItem.state === "landed"
+  ) {
     return workItem.diffFlags;
   }
   return undefined;
@@ -258,9 +271,9 @@ export function getInitialLandConfirmation(
   candidateSha: string,
   diffFlags?: WorkItemCandidateDiffFlags,
   hostCheck?: WorkItemHostCheck,
+  workItemState?: WorkItem["state"],
 ): PendingLandConfirmation | null {
-  if (!checks) return null;
-  if (checks.outcome === "unavailable") {
+  if (checks?.outcome === "unavailable") {
     return {
       kind: "unavailable",
       candidateSha,
@@ -268,7 +281,7 @@ export function getInitialLandConfirmation(
       originCandidateSha: candidateSha,
     };
   }
-  if (checks.outcome === "partial") {
+  if (checks?.outcome === "partial") {
     if (hasPassedHostCheck(hostCheck, candidateSha)) {
       return null;
     }
@@ -277,6 +290,14 @@ export function getInitialLandConfirmation(
       candidateSha,
       skippedCount: checks.counts.skipped,
       ...(diffFlags ? { diffFlags } : {}),
+      source: "local",
+      originCandidateSha: candidateSha,
+    };
+  }
+  if (workItemState === "reviewing") {
+    return {
+      kind: "unreviewed",
+      candidateSha,
       source: "local",
       originCandidateSha: candidateSha,
     };
@@ -293,7 +314,8 @@ export function getLandConfirmationFromResponse(
   if (confirmation.code === "partial_checks_confirmation_required") {
     const liveDiffFlags =
       liveWorkItem &&
-      (liveWorkItem.state === "ready" ||
+      (liveWorkItem.state === "reviewing" ||
+        liveWorkItem.state === "ready" ||
         liveWorkItem.state === "landing" ||
         liveWorkItem.state === "landed") &&
       liveWorkItem.candidateSha === confirmation.candidateSha
@@ -313,6 +335,15 @@ export function getLandConfirmationFromResponse(
     };
   }
 
+  if (confirmation.code === "unreviewed_confirmation_required") {
+    return {
+      kind: "unreviewed",
+      candidateSha: confirmation.candidateSha,
+      source: "server",
+      originCandidateSha,
+    };
+  }
+
   return {
     kind: "unavailable",
     candidateSha: confirmation.candidateSha,
@@ -325,11 +356,14 @@ export function buildConfirmLandOptions(pending: PendingLandConfirmation): LandC
   if (pending.kind === "partial") {
     return { confirmPartialChecks: true };
   }
+  if (pending.kind === "unreviewed") {
+    return { confirmUnreviewed: true };
+  }
   return { confirmChecksUnavailable: true };
 }
 
 /**
- * Validates that an open Land confirmation still applies to the current ready Task
+ * Validates that an open Land confirmation still applies to the current ready or reviewing Task
  * and enriches partial confirmations with live diffFlags when the SHA matches.
  */
 export function resolveVisibleLandConfirmation(
@@ -342,9 +376,13 @@ export function resolveVisibleLandConfirmation(
     options?.isCardSettled ||
     !pending ||
     !workItem ||
-    workItem.state !== "ready" ||
+    (workItem.state !== "ready" && workItem.state !== "reviewing") ||
     workItem.hostCheckRunning
   ) {
+    return null;
+  }
+
+  if (pending.kind === "unreviewed" && pending.source === "local" && workItem.state !== "reviewing") {
     return null;
   }
 
@@ -374,8 +412,9 @@ export function resolveVisibleLandConfirmation(
 
 /**
  * Starts a Land click: opens local confirmation immediately for unavailable/partial checks
- * without hitting the server (unless a host check passed for the same SHA), or sends Land and
- * turns a 409 confirmation response into a confirmation bound to the SHA from that response.
+ * or unreviewed reviewing Tasks without hitting the server (unless a host check passed for
+ * the same SHA), or sends Land and turns a 409 confirmation response into a confirmation
+ * bound to the SHA from that response.
  */
 export async function executeLandAttempt(params: {
   workItemId: string;
@@ -392,6 +431,7 @@ export async function executeLandAttempt(params: {
     params.candidateSha,
     params.diffFlags,
     effectiveHostCheck,
+    params.liveWorkItem?.state,
   );
   if (initial) {
     return { pendingConfirmation: initial };
@@ -509,4 +549,40 @@ export function buildFalsificationViewModel(
     casesSummary:
       cases.length > 0 ? STRINGS.checks.falsification.casesSummary(cases.length) : null,
   };
+}
+
+export type ReviewVerdictTone = "quiet" | "warning" | "muted";
+
+export type ReviewVerdictViewModel = {
+  outcome: WorkItemReviewVerdict["outcome"];
+  label: string;
+  summary: string;
+  tone: ReviewVerdictTone;
+};
+
+export function buildReviewVerdictViewModel(
+  verdict: WorkItemReviewVerdict | undefined,
+): ReviewVerdictViewModel | null {
+  if (!verdict) return null;
+  const summary = verdict.summary.trim();
+  if (!summary) return null;
+  const tone: ReviewVerdictTone =
+    verdict.outcome === "approved"
+      ? "quiet"
+      : verdict.outcome === "concern"
+        ? "warning"
+        : "muted";
+  return {
+    outcome: verdict.outcome,
+    label: STRINGS.checks.review.outcomes[verdict.outcome],
+    summary,
+    tone,
+  };
+}
+
+export function formatReworkCount(reworkCount: number | undefined): string | null {
+  if (reworkCount === undefined || !Number.isFinite(reworkCount) || reworkCount <= 0) {
+    return null;
+  }
+  return STRINGS.checks.review.reworkRounds(Math.floor(reworkCount));
 }

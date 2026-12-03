@@ -122,6 +122,7 @@ const ROUTABLE_REASSIGN_STATES = new Set<WorkItem["state"]>([
   "queued",
   "working",
   "waiting",
+  "reviewing",
   "ready",
   "interrupted",
 ]);
@@ -439,7 +440,7 @@ export function deriveCardActions(
       if (card.failure?.kind === "land_refused") {
         const stillRelevant = Boolean(
           workItem &&
-            workItem.state === "ready" &&
+            (workItem.state === "ready" || workItem.state === "reviewing") &&
             workItem.candidateSha === card.failure.candidateSha,
         );
         return {

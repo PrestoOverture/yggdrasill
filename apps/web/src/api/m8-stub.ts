@@ -97,6 +97,10 @@ const SHA_9 = "9".repeat(40);
 const SHA_0 = "0".repeat(40);
 const SHA_22 = "22".repeat(20);
 const SHA_23 = "23".repeat(20);
+const SHA_24 = "24".repeat(20);
+const SHA_25 = "25".repeat(20);
+const SHA_26 = "26".repeat(20);
+const SHA_27 = "27".repeat(20);
 
 function makeSeedBoardView(): BoardView {
   return {
@@ -1419,6 +1423,216 @@ export function createM8StubRuntime(): M8StubRuntime {
         cases: [],
       },
     },
+    {
+      id: "task-24",
+      projectId: "records",
+      number: 24,
+      title: "Add prefix fallback to lookup",
+      brief: "Fall back to unique prefix matches when an exact record ID is not found.",
+      profileId: "default:codex",
+      branch: "ygg/task-24",
+      targetBranch: "main",
+      featureIds: ["lookup"],
+      dependsOn: [],
+      overlappingWorkItemIds: [],
+      createdAt: "2026-12-04T09:00:00.000Z",
+      updatedAt: "2026-12-04T09:01:00.000Z",
+      state: "reviewing",
+      sessionId: "worker-24",
+      effectiveMode: { id: "workspace-write", name: "Workspace write" },
+      worktreeId: "tree-24",
+      baseSha: SHA_A,
+      lastActivityAt: "2026-12-04T09:01:00.000Z",
+      tipSha: SHA_B,
+      targetSha: SHA_C,
+      candidateSha: SHA_24,
+      diffStat:
+        " src/records.ts | 14 +++++++++++++-\n test/records.test.ts | 10 ++++++++++\n 2 files changed, 23 insertions(+), 1 deletion(-)",
+      diffFlags: {
+        testsChanged: true,
+        existingTestsModified: false,
+        testEntryPointsChanged: false,
+        dependencyFilesChanged: false,
+      },
+      checks: {
+        outcome: "passed",
+        candidateSha: SHA_24,
+        command: "bun test",
+        cwd: ".",
+        timeoutSec: 900,
+        exitCode: 0,
+        finishedAt: "2026-12-04T09:00:55.000Z",
+        counts: {
+          passed: 42,
+          failed: 0,
+          skipped: 0,
+        },
+        setup: {
+          outcome: "skipped",
+        },
+      },
+    },
+    {
+      id: "task-25",
+      projectId: "records",
+      number: 25,
+      title: "Trim record search input",
+      brief: "Ignore leading and trailing spaces in exact record ID lookup.",
+      profileId: "default:codex",
+      branch: "ygg/task-25",
+      targetBranch: "main",
+      featureIds: ["lookup"],
+      dependsOn: [],
+      overlappingWorkItemIds: [],
+      createdAt: "2026-12-04T09:01:10.000Z",
+      updatedAt: "2026-12-04T09:02:00.000Z",
+      state: "ready",
+      sessionId: "worker-25",
+      effectiveMode: { id: "workspace-write", name: "Workspace write" },
+      worktreeId: "tree-25",
+      baseSha: SHA_A,
+      lastActivityAt: "2026-12-04T09:02:00.000Z",
+      tipSha: SHA_B,
+      targetSha: SHA_C,
+      candidateSha: SHA_25,
+      diffStat:
+        " src/records.ts | 4 ++--\n test/records.test.ts | 8 ++++++++\n 2 files changed, 10 insertions(+), 2 deletions(-)",
+      diffFlags: {
+        testsChanged: true,
+        existingTestsModified: false,
+        testEntryPointsChanged: false,
+        dependencyFilesChanged: false,
+      },
+      checks: {
+        outcome: "passed",
+        candidateSha: SHA_25,
+        command: "bun test",
+        cwd: ".",
+        timeoutSec: 900,
+        exitCode: 0,
+        finishedAt: "2026-12-04T09:01:45.000Z",
+        counts: {
+          passed: 43,
+          failed: 0,
+          skipped: 0,
+        },
+        setup: {
+          outcome: "skipped",
+        },
+      },
+      reviewVerdict: {
+        outcome: "approved",
+        summary: "Matches the brief and covers empty-query edge cases without unrelated edits.",
+      },
+      reworkCount: 0,
+    },
+    {
+      id: "task-26",
+      projectId: "records",
+      number: 26,
+      title: "Preserve case-insensitive lookup aliases",
+      brief: "Support case-insensitive alias matching without changing canonical slugs.",
+      profileId: "default:codex",
+      branch: "ygg/task-26",
+      targetBranch: "main",
+      featureIds: ["links"],
+      dependsOn: [],
+      overlappingWorkItemIds: [],
+      createdAt: "2026-12-04T09:02:10.000Z",
+      updatedAt: "2026-12-04T09:04:00.000Z",
+      state: "ready",
+      sessionId: "worker-26",
+      effectiveMode: { id: "workspace-write", name: "Workspace write" },
+      worktreeId: "tree-26",
+      baseSha: SHA_A,
+      lastActivityAt: "2026-12-04T09:04:00.000Z",
+      tipSha: SHA_B,
+      targetSha: SHA_C,
+      candidateSha: SHA_26,
+      diffStat:
+        " src/links.ts | 9 +++++++--\n test/records.test.ts | 6 ++++++\n 2 files changed, 13 insertions(+), 2 deletions(-)",
+      diffFlags: {
+        testsChanged: true,
+        existingTestsModified: false,
+        testEntryPointsChanged: false,
+        dependencyFilesChanged: false,
+      },
+      checks: {
+        outcome: "passed",
+        candidateSha: SHA_26,
+        command: "bun test",
+        cwd: ".",
+        timeoutSec: 900,
+        exitCode: 0,
+        finishedAt: "2026-12-04T09:03:50.000Z",
+        counts: {
+          passed: 44,
+          failed: 0,
+          skipped: 0,
+        },
+        setup: {
+          outcome: "skipped",
+        },
+      },
+      reviewVerdict: {
+        outcome: "concern",
+        summary: "Rework produced no diff; trailing whitespace alias normalization still needs a test.",
+      },
+      reworkCount: 2,
+    },
+    {
+      id: "task-27",
+      projectId: "records",
+      number: 27,
+      title: "Format CSV timestamp headers",
+      brief: "Include ISO timestamps in CSV export headers.",
+      profileId: "default:claude",
+      branch: "ygg/task-27",
+      targetBranch: "main",
+      featureIds: ["summary"],
+      dependsOn: [],
+      overlappingWorkItemIds: [],
+      createdAt: "2026-12-04T09:04:10.000Z",
+      updatedAt: "2026-12-04T09:05:00.000Z",
+      state: "ready",
+      sessionId: "worker-27",
+      effectiveMode: { id: "default", name: "Manual" },
+      worktreeId: "tree-27",
+      baseSha: SHA_A,
+      lastActivityAt: "2026-12-04T09:05:00.000Z",
+      tipSha: SHA_B,
+      targetSha: SHA_C,
+      candidateSha: SHA_27,
+      diffStat:
+        " src/export.ts | 6 +++++-\n test/export.test.ts | 5 +++++\n 2 files changed, 10 insertions(+), 1 deletion(-)",
+      diffFlags: {
+        testsChanged: true,
+        existingTestsModified: false,
+        testEntryPointsChanged: false,
+        dependencyFilesChanged: false,
+      },
+      checks: {
+        outcome: "passed",
+        candidateSha: SHA_27,
+        command: "bun test",
+        cwd: ".",
+        timeoutSec: 900,
+        exitCode: 0,
+        finishedAt: "2026-12-04T09:04:50.000Z",
+        counts: {
+          passed: 45,
+          failed: 0,
+          skipped: 0,
+        },
+        setup: {
+          outcome: "skipped",
+        },
+      },
+      reviewVerdict: {
+        outcome: "not_reviewed",
+        summary: "Coordinator session ended before returning a verdict.",
+      },
+    },
   ].map(item => workItemSchema.parse(item));
 
   const workItemsByProject = new Map<string, WorkItem[]>([
@@ -2252,6 +2466,164 @@ export function createM8StubRuntime(): M8StubRuntime {
         },
       },
     },
+    {
+      id: "created-reviewing",
+      projectId: "records",
+      seq: 29,
+      createdAt: "2026-12-04T09:00:00.000Z",
+      kind: "card",
+      card: {
+        kind: "task_created",
+        workItemId: "task-24",
+        taskNumber: 24,
+        title: "Add prefix fallback to lookup",
+        overlappingWorkItemIds: [],
+      },
+    },
+    {
+      id: "ready-review-approved",
+      projectId: "records",
+      seq: 30,
+      createdAt: "2026-12-04T09:02:00.000Z",
+      kind: "card",
+      card: {
+        kind: "task_ready",
+        workItemId: "task-25",
+        taskNumber: 25,
+        candidate: {
+          baseSha: SHA_A,
+          tipSha: SHA_B,
+          targetSha: SHA_C,
+          candidateSha: SHA_25,
+          diffStat:
+            " src/records.ts | 4 ++--\n test/records.test.ts | 8 ++++++++\n 2 files changed, 10 insertions(+), 2 deletions(-)",
+          diffFlags: {
+            testsChanged: true,
+            existingTestsModified: false,
+            testEntryPointsChanged: false,
+            dependencyFilesChanged: false,
+          },
+          checks: {
+            outcome: "passed",
+            candidateSha: SHA_25,
+            command: "bun test",
+            cwd: ".",
+            timeoutSec: 900,
+            exitCode: 0,
+            finishedAt: "2026-12-04T09:01:45.000Z",
+            counts: {
+              passed: 43,
+              failed: 0,
+              skipped: 0,
+            },
+            setup: {
+              outcome: "skipped",
+            },
+          },
+          reviewVerdict: {
+            outcome: "approved",
+            summary: "Matches the brief and covers empty-query edge cases without unrelated edits.",
+          },
+          reworkCount: 0,
+        },
+      },
+    },
+    {
+      id: "ready-review-concern",
+      projectId: "records",
+      seq: 31,
+      createdAt: "2026-12-04T09:04:00.000Z",
+      kind: "card",
+      card: {
+        kind: "task_ready",
+        workItemId: "task-26",
+        taskNumber: 26,
+        candidate: {
+          baseSha: SHA_A,
+          tipSha: SHA_B,
+          targetSha: SHA_C,
+          candidateSha: SHA_26,
+          diffStat:
+            " src/links.ts | 9 +++++++--\n test/records.test.ts | 6 ++++++\n 2 files changed, 13 insertions(+), 2 deletions(-)",
+          diffFlags: {
+            testsChanged: true,
+            existingTestsModified: false,
+            testEntryPointsChanged: false,
+            dependencyFilesChanged: false,
+          },
+          checks: {
+            outcome: "passed",
+            candidateSha: SHA_26,
+            command: "bun test",
+            cwd: ".",
+            timeoutSec: 900,
+            exitCode: 0,
+            finishedAt: "2026-12-04T09:03:50.000Z",
+            counts: {
+              passed: 44,
+              failed: 0,
+              skipped: 0,
+            },
+            setup: {
+              outcome: "skipped",
+            },
+          },
+          reviewVerdict: {
+            outcome: "concern",
+            summary:
+              "Rework produced no diff; trailing whitespace alias normalization still needs a test.",
+          },
+          reworkCount: 2,
+        },
+      },
+    },
+    {
+      id: "ready-review-not-reviewed",
+      projectId: "records",
+      seq: 32,
+      createdAt: "2026-12-04T09:05:00.000Z",
+      kind: "card",
+      card: {
+        kind: "task_ready",
+        workItemId: "task-27",
+        taskNumber: 27,
+        candidate: {
+          baseSha: SHA_A,
+          tipSha: SHA_B,
+          targetSha: SHA_C,
+          candidateSha: SHA_27,
+          diffStat:
+            " src/export.ts | 6 +++++-\n test/export.test.ts | 5 +++++\n 2 files changed, 10 insertions(+), 1 deletion(-)",
+          diffFlags: {
+            testsChanged: true,
+            existingTestsModified: false,
+            testEntryPointsChanged: false,
+            dependencyFilesChanged: false,
+          },
+          checks: {
+            outcome: "passed",
+            candidateSha: SHA_27,
+            command: "bun test",
+            cwd: ".",
+            timeoutSec: 900,
+            exitCode: 0,
+            finishedAt: "2026-12-04T09:04:50.000Z",
+            counts: {
+              passed: 45,
+              failed: 0,
+              skipped: 0,
+            },
+            setup: {
+              outcome: "skipped",
+            },
+          },
+          reviewVerdict: {
+            outcome: "not_reviewed",
+            summary: "Coordinator session ended before returning a verdict.",
+          },
+        },
+      },
+    },
   ].map(entry => conversationEntrySchema.parse(entry));
 
   const entriesByProject = new Map<string, ConversationEntry[]>([
@@ -3025,7 +3397,7 @@ export function createM8StubRuntime(): M8StubRuntime {
       list.push(message);
       taskMessagesByTaskId.set(taskId, list);
 
-      if (task.state === "ready") {
+      if (task.state === "ready" || task.state === "reviewing") {
         const {
           candidateSha: _c,
           targetSha: _t,
@@ -3035,6 +3407,8 @@ export function createM8StubRuntime(): M8StubRuntime {
           checks: _chk,
           hostCheck: _hc,
           hostCheckRunning: _hcr,
+          falsification: _f,
+          reviewVerdict: _rv,
           baseBehindBy: _bb,
           ...rest
         } = task;
@@ -3330,7 +3704,10 @@ export function createM8StubRuntime(): M8StubRuntime {
       const items = getProjectWorkItems(projectId);
       const task = items.find(item => item.id === taskId);
       if (!task) throw new Error(`Task ${taskId} not found`);
-      if (task.state !== "ready" || task.candidateSha !== payload.candidateSha) {
+      if (
+        (task.state !== "ready" && task.state !== "reviewing") ||
+        task.candidateSha !== payload.candidateSha
+      ) {
         return {
           status: "candidate_changed",
           error: {
@@ -3362,6 +3739,16 @@ export function createM8StubRuntime(): M8StubRuntime {
             code: "partial_checks_confirmation_required",
             candidateSha: task.candidateSha,
             skippedCount: task.checks.counts.skipped,
+          },
+        };
+      }
+      if (task.state === "reviewing" && !payload.confirmUnreviewed) {
+        return {
+          status: "confirmation_required",
+          confirmation: {
+            error: "Confirm landing before coordinator review",
+            code: "unreviewed_confirmation_required",
+            candidateSha: task.candidateSha,
           },
         };
       }
