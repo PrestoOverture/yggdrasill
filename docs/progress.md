@@ -568,3 +568,7 @@ Findings:
 - Coordinator approval cards for read-only shell commands (git log / show / grep) are frequent; Claude approved them during the run.
 
 Verdict: M9.2 works end to end through Verify and decay; the Task → Land → solid green path needs 15.7 (findings a, b, d, g) and a re-run of steps 1 and 2. 15.8 takes f and i. M9.3 waits for the person.
+
+| Task | Worker | Result |
+|---|---|---|
+| 15.8 Server: merge-conflict repair names the target branch and full SHA, lists the files and says how to resolve inside the sandbox (`git show <sha>:<file>`, no merge/rebase/checkout); a repeated conflict wakes the coordinator with the same guidance. Queued coordinator wakes drop Ready signals whose Task is no longer ready at that candidate; a host check posts a Ready card only for the current ready candidate (`d8efe1e`) | Codex (T3 worktree) | Cause of (i): the durable coordinator queue held the Ready wake while the coordinator was busy (here at an approval card) and delivered it after Land without rechecking. Claude re-ran all checks in the worktree (456), scope `apps/server` + architecture, and checked that a wake is only run on a connected session (otherwise `pump` re-establishes and briefs). Review fix on merge: the wake detail lost its 300-character cap; capped at 2000 so a long conflict list cannot flood the prompt. Merged; main 456, typecheck, build green |
