@@ -29,7 +29,7 @@ export async function removeIntegration(project: Project, attempt: string) {
 }
 
 export class IntegrationConflict extends Error {
-  constructor(readonly files: string[]) {
+  constructor(readonly targetSha: string, readonly files: string[]) {
     super("The worker changes conflict with the target branch");
   }
 }
@@ -137,7 +137,7 @@ export async function buildCandidate(project: Project, item: WorkItem, attempt: 
       "--no-autostash", "--no-overwrite-ignore", tipSha);
   } catch (error) {
     const files = gitFields(await git(path, "diff", "--name-only", "--diff-filter=U", "-z"));
-    if (files.length) throw new IntegrationConflict(files);
+    if (files.length) throw new IntegrationConflict(targetSha, files);
     throw error;
   }
 

@@ -23,7 +23,8 @@ import { advanceCandidate, candidateLanded, restorePreparedCheckout } from "./la
 import type { Ledger, LedgerWrite } from "./ledger.js";
 import { boardOverlap, ensureTaskWorktree, finishTaskWorktree, openTaskWorktree, targetBranch, taskDiff, taskRef, verifyTaskBase } from "./task-git.js";
 
-export type TaskSignal = (tx: LedgerWrite, record: TaskRecord, detail: string, report?: string) => void;
+export type TaskSignal = (tx: LedgerWrite, record: TaskRecord, detail: string, report?: string, readyCandidateSha?: string) => void;
+export const readyToLandDetail = "Worker finished. Integration is ready to land";
 
 const closedStates = new Set(["cancelled", "discarded", "landed", "failed", "landing"]);
 const cancellable = new Set(["queued", "working", "waiting", "interrupted"]);
@@ -383,7 +384,8 @@ export function createTasks(store: Store, ledger: Ledger, sessions: SessionManag
         tx.card({ kind: "task_failed", ...cardFields(record.item), detail, ...(failure && { failure }) });
         if (messageId) tx.delivery({
           id: messageId, workItemId: taskId, source: "coordinator", delivery: "queued", createdAt: date(),
-          text: `Integration of your committed work failed. Fix the issue in your worker worktree.\n\n${detail}`,
+          text: caughtBy === "merge_conflict" ? detail :
+            `Integration of your committed work failed. Fix the issue in your worker worktree.\n\n${detail}`,
         });
         const rejected = update({
           ...record, workerFinished: false, integrationReport: undefined, integrationBlocked: paused || undefined,
@@ -396,8 +398,10 @@ export function createTasks(store: Store, ledger: Ledger, sessions: SessionManag
         tx.task(rejected);
         db.outcomes.append(rejected, date(), "failed", caughtBy);
         if (paused) {
-          wake(tx, record, canRepair ? "Integration still needs attention after a worker retry" :
-            "The integration check needs attention before the Task can continue", detail);
+          const summary = canRepair ? "Integration still needs attention after a worker retry" :
+            "The integration check needs attention before the Task can continue";
+          if (caughtBy === "merge_conflict") wake(tx, record, `${summary}\n${detail}`);
+          else wake(tx, record, summary, detail);
           refreshDependents(tx, rejected.item);
         }
       });
@@ -457,7 +461,7 @@ export function createTasks(store: Store, ledger: Ledger, sessions: SessionManag
             db.outcomes.append(ready, date(), "ready");
             tx.card({ kind: "task_ready", ...cardFields(item), candidate: evidence });
             if (baseBehindBy) postBehind(tx, item, head, baseBehindBy);
-            wake(tx, record, "Worker finished. Integration is ready to land", record.integrationReport);
+            wake(tx, ready, readyToLandDetail, record.integrationReport, evidence.candidateSha);
           });
         }, true);
       } catch (error) {
@@ -467,7 +471,14 @@ export function createTasks(store: Store, ledger: Ledger, sessions: SessionManag
           integrationFailed("conflict_markers", `Unresolved conflict markers in:\n${files.join("\n")}`,
             undefined, true, { kind: "conflict_markers", tipSha, files });
         } else if (error instanceof IntegrationConflict) {
-          integrationFailed("merge_conflict", `Merge conflicts in:\n${error.files.join("\n")}`);
+          const { targetSha, files } = error;
+          integrationFailed("merge_conflict", [
+            `Merge conflicts with ${JSON.stringify(current().item.targetBranch)} at ${targetSha}.`,
+            `Read each listed file's target version with git show ${targetSha}:<file> (quote the argument if needed).`,
+            "Edit the files in your worktree to include the target version plus your Task's changes. Keep both sides' intent and account for any files deleted on the target.",
+            "Do not use git merge, git rebase, or git checkout of other refs. Finish the turn as usual. The server commits your edits.",
+            "Conflicting files:", ...files.map(file => JSON.stringify(file)),
+          ].join("\n"));
         } else {
           const detail = error instanceof BoardError || error instanceof WorktreeError ? error.message : "Could not build the integration candidate";
           integrationFailed("runner", detail);
@@ -532,7 +543,9 @@ export function createTasks(store: Store, ledger: Ledger, sessions: SessionManag
           hostCheckRunning: undefined,
           ...(latest.item.candidateSha === sha && { hostCheck }),
         }));
-        tx.card({ kind: "task_ready", ...cardFields(latest.item), candidate: { ...candidate, hostCheck } });
+        if (latest.item.state === "ready" && latest.item.candidateSha === sha) {
+          tx.card({ kind: "task_ready", ...cardFields(latest.item), candidate: { ...candidate, hostCheck } });
+        }
       });
     }).finally(() => hostChecks.delete(taskId));
     hostChecks.set(taskId, { controller, done });
