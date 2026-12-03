@@ -68,7 +68,6 @@ import {
   getStatusVisual,
   getTreeNodeActivationIntent,
   getTreeNodeLabelXOffsetPx,
-  hasBoundTestForSample,
   initialBoardNav,
   layoutBoardScene,
   mergeBoardViewportMeasurement,
@@ -739,6 +738,12 @@ describe("BoardScene v3 layout conformance (§3, §4.2, §5, §8)", () => {
             const sampleScene = makeSampleScene({
               featureId: feature.featureId,
               id: sample.id,
+              verifyIntent: {
+                code: "verify_sample",
+                params: { featureId: feature.featureId, sampleId: sample.id },
+                enabled: true,
+                disabledReason: null,
+              },
               intents: [
                 {
                   code: "zoom_to_feature",
@@ -2798,9 +2803,12 @@ describe("M9.2 solid green, counts split, L2 verification provenance, Verify, an
     expect(branch.sampleCounts.find(item => item.code === "passed_unfalsified")?.count).toBe(
       branch.sampleCountTotals.passed_unfalsified,
     );
-    expect(branch.statusLine).toBe(
-      scene.rail.branches.find(b => b.branchId === branchId)!.statusLine,
-    );
+    const branchStatusLine = scene.rail.branches.find(b => b.branchId === branchId)!.statusLine;
+    expect(branchStatusLine).toContain("verified");
+    expect(branchStatusLine).toContain("unfalsified");
+    expect(branch.statusLine).toBe(branchStatusLine);
+    const branchNode = buildBranchNodeViewModels(scene, "all").find(b => b.branchId === branchId)!;
+    expect(branchNode.statusLine).toBe(branchStatusLine);
   });
 
   test("L2 verification provenance formats all 6 verification states and absent", () => {
@@ -2924,85 +2932,185 @@ describe("M9.2 solid green, counts split, L2 verification provenance, Verify, an
     });
   });
 
-  test("L2 Verify control handles bound/unbound, running, disabled, 400/409 server errors, and WS refresh", async () => {
-    const boundSample = makeSampleScene({
+  test("L2 Verify control is driven entirely by sampleScene.verifyIntent and scene/sample runningVerify", () => {
+    const shaHead = "e".repeat(40);
+    const shaBase = "c".repeat(40);
+
+    // Absent verifyIntent and no runningVerify => no Verify control
+    const legacySample = makeSampleScene({
       featureId: "lookup",
       id: "exact-match",
       boundBy: "test/records.test.ts :: matches exact record ID",
     });
-    const unboundSample = makeSampleScene({
-      featureId: "csv",
-      id: "csv-row",
-      boundBy: null,
-      reasons: [{ code: "no_test_bound", text: "No test is bound to this sample." }],
-      source: { code: "not_found", text: "Source not found." },
+    expect(deriveL2VerifyControl(legacySample)).toBeNull();
+
+    // Enabled verifyIntent => idle & enabled, carrying the scene intent verbatim
+    const enabledIntent = {
+      code: "verify_sample" as const,
+      params: { featureId: "lookup", sampleId: "exact-match" },
+      enabled: true as const,
+      disabledReason: null,
+    };
+    const enabledSample = makeSampleScene({
+      featureId: "lookup",
+      id: "exact-match",
+      verifyIntent: enabledIntent,
     });
-
-    expect(hasBoundTestForSample(boundSample)).toBe(true);
-    expect(hasBoundTestForSample(unboundSample)).toBe(false);
-    expect(deriveL2VerifyControl(unboundSample)).toBeNull();
-
-    expect(deriveL2VerifyControl(boundSample)).toEqual({
+    expect(deriveL2VerifyControl(enabledSample)).toEqual({
       state: "idle",
       enabled: true,
       label: "Verify",
       disabledReason: null,
       statusNote: null,
       error: null,
+      intent: enabledIntent,
     });
 
-    const shaHead = "e".repeat(40);
-    const shaBase = "c".repeat(40);
+    // Disabled verifyIntent => disabled button with scene's disabledReason (no web-side rules)
+    const noCommandIntent = {
+      code: "verify_sample" as const,
+      params: { featureId: "lookup", sampleId: "exact-match" },
+      enabled: false as const,
+      disabledReason: "Board has no test command",
+    };
+    const noCommandSample = makeSampleScene({
+      featureId: "lookup",
+      id: "exact-match",
+      boundBy: "test/records.test.ts :: matches exact record ID",
+      verifyIntent: noCommandIntent,
+    });
+    expect(deriveL2VerifyControl(noCommandSample)).toEqual({
+      state: "disabled",
+      enabled: false,
+      label: "Verify",
+      disabledReason: "Board has no test command",
+      statusNote: "Board has no test command",
+      error: null,
+      intent: noCommandIntent,
+    });
+
+    const unboundIntent = {
+      code: "verify_sample" as const,
+      params: { featureId: "csv", sampleId: "csv-row" },
+      enabled: false as const,
+      disabledReason: "The sample has no bound test",
+    };
+    const unboundSample = makeSampleScene({
+      featureId: "csv",
+      id: "csv-row",
+      boundBy: null,
+      reasons: [{ code: "no_test_bound", text: "No test is bound to this sample." }],
+      source: { code: "not_found", text: "Source not found." },
+      verifyIntent: unboundIntent,
+    });
+    expect(deriveL2VerifyControl(unboundSample)).toEqual({
+      state: "disabled",
+      enabled: false,
+      label: "Verify",
+      disabledReason: "The sample has no bound test",
+      statusNote: "The sample has no bound test",
+      error: null,
+      intent: unboundIntent,
+    });
+
+    // While Verify runs on this sample (from sampleScene.runningVerify)
+    const runningVerify = {
+      id: "v1",
+      startedAt: "2026-12-03T10:00:00Z",
+      featureId: "lookup",
+      sampleId: "exact-match",
+      head: shaHead,
+      baseSha: shaBase,
+    };
+    const busyIntent = {
+      code: "verify_sample" as const,
+      params: { featureId: "lookup", sampleId: "exact-match" },
+      enabled: false as const,
+      disabledReason: "Board verification is already running",
+    };
+    const runningSample = makeSampleScene({
+      featureId: "lookup",
+      id: "exact-match",
+      runningVerify,
+      verifyIntent: busyIntent,
+    });
+    expect(deriveL2VerifyControl(runningSample)).toEqual({
+      state: "running",
+      enabled: false,
+      label: "Verifying…",
+      disabledReason: "Board verification is already running",
+      statusNote: "Verifying @eeeeeee against @ccccccc…",
+      error: null,
+      intent: busyIntent,
+    });
+
+    // While Verify runs on this sample (from scene.hud.runningVerify fallback)
+    const viewWithVerify: BoardView = {
+      ...structuredClone(loadGoldenView("twelve")),
+      runningVerify,
+    };
+    const sceneWithVerify = compileBoardScene(viewWithVerify);
+    expect(sceneWithVerify.hud.runningVerify).toEqual(runningVerify);
     expect(
-      deriveL2VerifyControl(boundSample, {
-        runningVerify: {
-          id: "v1",
-          startedAt: "2026-12-03T10:00:00Z",
+      deriveL2VerifyControl(
+        makeSampleScene({
           featureId: "lookup",
-          sampleId: "exact-match",
-          head: shaHead,
-          baseSha: shaBase,
-        },
-      }),
+          id: "exact-match",
+          verifyIntent: busyIntent,
+        }),
+        sceneWithVerify,
+      ),
     ).toEqual({
       state: "running",
       enabled: false,
       label: "Verifying…",
-      disabledReason: "Verification is running for this sample.",
+      disabledReason: "Board verification is already running",
       statusNote: "Verifying @eeeeeee against @ccccccc…",
       error: null,
+      intent: busyIntent,
     });
 
-    expect(
-      deriveL2VerifyControl(boundSample, {
-        runningVerify: {
-          id: "v1",
-          startedAt: "2026-12-03T10:00:00Z",
-          featureId: "edit",
-          sampleId: "save-title",
-          head: shaHead,
-          baseSha: shaBase,
-        },
-      }),
-    ).toMatchObject({
+    // While Verify runs on a DIFFERENT sample, selected sample uses verifyIntent.disabledReason
+    const otherBusyIntent = {
+      code: "verify_sample" as const,
+      params: { featureId: "edit", sampleId: "save-title" },
+      enabled: false as const,
+      disabledReason: "Board verification is already running",
+    };
+    const otherSample = makeSampleScene({
+      featureId: "edit",
+      id: "save-title",
+      runningVerify,
+      verifyIntent: otherBusyIntent,
+    });
+    expect(deriveL2VerifyControl(otherSample, sceneWithVerify)).toEqual({
       state: "disabled",
       enabled: false,
       label: "Verify",
-      disabledReason: "Another verification is already running.",
+      disabledReason: "Board verification is already running",
+      statusNote: "Board verification is already running",
+      error: null,
+      intent: otherBusyIntent,
     });
 
-    expect(
-      deriveL2VerifyControl(boundSample, {
-        runningRun: { id: "r1", startedAt: "2026-12-03T10:00:00Z" },
-      }),
-    ).toMatchObject({
-      state: "disabled",
-      enabled: false,
-      label: "Verify",
-      disabledReason: "Board tests are currently running.",
-    });
+    // While Verify runs, HUD and L1 Run tests are disabled with the scene's reason
+    const hud = buildHudViewModel(sceneWithVerify, "all");
+    expect(hud.running).toBe(true);
+    expect(hud.runningVerify).toEqual(runningVerify);
+    const hudRunTests = hud.actionControls.find(c => c.intent.code === "run_tests")!;
+    expect(hudRunTests.label).toBe("Run tests");
+    expect(hudRunTests.intent.enabled).toBe(false);
+    expect(hudRunTests.intent.disabledReason).toBe("Board verification is already running.");
 
-    // Mocked fetch checks for POST /api/projects/:id/board/verify (no real network)
+    const firstFeatureId = sceneWithVerify.rail.features[0]!.featureId;
+    const l1 = buildL1RailViewModel(sceneWithVerify, firstFeatureId)!;
+    const l1RunTests = l1.header.actionControls.find(c => c.intent.code === "run_tests")!;
+    expect(l1RunTests.label).toBe("Run tests");
+    expect(l1RunTests.intent.enabled).toBe(false);
+    expect(l1RunTests.intent.disabledReason).toBe("Board verification is already running.");
+  });
+
+  test("refused Verify (409 conflict and 400) reports server message then refetches scene, and WS board broadcast refetches", async () => {
     const originalFetch = globalThis.fetch;
     const calls: { url: string; method?: string; body?: string }[] = [];
     let nextResponse: () => Response = () =>
@@ -3020,9 +3128,12 @@ describe("M9.2 solid green, counts split, L2 verification provenance, Verify, an
 
     try {
       const client = createApiClient("tok");
-      let refetchCount = 0;
+      const events: string[] = [];
       const refetchScene = async () => {
-        refetchCount += 1;
+        events.push("refetch");
+      };
+      const onError = (message: string) => {
+        events.push(`error:${message}`);
       };
 
       const started = await executeBoardSampleVerify({
@@ -3031,15 +3142,18 @@ describe("M9.2 solid green, counts split, L2 verification provenance, Verify, an
         sampleId: "exact-match",
         api: client,
         refetchScene,
+        onError,
       });
       expect(started).toEqual({ ok: true, verifyId: "verify-123" });
-      expect(refetchCount).toBe(1);
+      expect(events).toEqual(["refetch"]);
       expect(calls[0]).toEqual({
         url: "/api/projects/proj-1/board/verify",
         method: "POST",
         body: JSON.stringify({ featureId: "lookup", sampleId: "exact-match" }),
       });
 
+      // 400 with { error } => shows server message then refetches scene
+      events.length = 0;
       nextResponse = () =>
         Response.json(
           { error: "No first-parent base for this feature. Provide a base commit" },
@@ -3051,13 +3165,68 @@ describe("M9.2 solid green, counts split, L2 verification provenance, Verify, an
         sampleId: "exact-match",
         api: client,
         refetchScene,
+        onError,
       });
       expect(badReq).toEqual({
         ok: false,
         error: "No first-parent base for this feature. Provide a base commit",
       });
-      expect(refetchCount).toBe(1);
+      expect(events).toEqual([
+        "error:No first-parent base for this feature. Provide a base commit",
+        "refetch",
+      ]);
 
+      // 400 with { message } => shows server message then refetches scene
+      events.length = 0;
+      nextResponse = () =>
+        Response.json(
+          { message: "Committed Board has no bound test for this sample" },
+          { status: 400 },
+        );
+      const badReqMessage = await executeBoardSampleVerify({
+        projectId: "proj-1",
+        featureId: "lookup",
+        sampleId: "exact-match",
+        api: client,
+        refetchScene,
+        onError,
+      });
+      expect(badReqMessage).toEqual({
+        ok: false,
+        error: "Committed Board has no bound test for this sample",
+      });
+      expect(events).toEqual([
+        "error:Committed Board has no bound test for this sample",
+        "refetch",
+      ]);
+
+      // 409 verify conflict with server message => shows server message then refetches scene
+      events.length = 0;
+      nextResponse = () =>
+        Response.json(
+          { verifyId: "v-busy", message: "Verification already in progress on another sample" },
+          { status: 409 },
+        );
+      const verifyConflictCustom = await executeBoardSampleVerify({
+        projectId: "proj-1",
+        featureId: "lookup",
+        sampleId: "exact-match",
+        api: client,
+        refetchScene,
+        onError,
+      });
+      expect(verifyConflictCustom).toEqual({
+        ok: false,
+        conflict: true,
+        error: "Verification already in progress on another sample",
+      });
+      expect(events).toEqual([
+        "error:Verification already in progress on another sample",
+        "refetch",
+      ]);
+
+      // 409 verify conflict with { verifyId } only => shows conflict message then refetches scene
+      events.length = 0;
       nextResponse = () => Response.json({ verifyId: "v-busy" }, { status: 409 });
       const verifyConflict = await executeBoardSampleVerify({
         projectId: "proj-1",
@@ -3065,14 +3234,20 @@ describe("M9.2 solid green, counts split, L2 verification provenance, Verify, an
         sampleId: "exact-match",
         api: client,
         refetchScene,
+        onError,
       });
       expect(verifyConflict).toEqual({
         ok: false,
         conflict: true,
         error: "Board verification is already running.",
       });
-      expect(refetchCount).toBe(2);
+      expect(events).toEqual([
+        "error:Board verification is already running.",
+        "refetch",
+      ]);
 
+      // 409 test run conflict with { runId } => shows conflict message then refetches scene
+      events.length = 0;
       nextResponse = () => Response.json({ runId: "r-busy" }, { status: 409 });
       const runConflict = await executeBoardSampleVerify({
         projectId: "proj-1",
@@ -3080,13 +3255,17 @@ describe("M9.2 solid green, counts split, L2 verification provenance, Verify, an
         sampleId: "exact-match",
         api: client,
         refetchScene,
+        onError,
       });
       expect(runConflict).toEqual({
         ok: false,
         conflict: true,
         error: "Board tests are already running.",
       });
-      expect(refetchCount).toBe(3);
+      expect(events).toEqual([
+        "error:Board tests are already running.",
+        "refetch",
+      ]);
     } finally {
       globalThis.fetch = originalFetch;
     }
@@ -3109,5 +3288,54 @@ describe("M9.2 solid green, counts split, L2 verification provenance, Verify, an
     expect(scheduled).toHaveLength(1);
     scheduled[0]!();
     expect(refetchedProjects).toEqual(["proj-1"]);
+  });
+
+  test("card and node rects are identical with and without a running Verify across tree and graph layouts", () => {
+    const baseView: BoardView = structuredClone(loadGoldenView("twelve"));
+    delete baseView.runningVerify;
+    const firstFeature = baseView.features[0]!;
+    const firstSample = firstFeature.samples[0]!;
+    const runningView: BoardView = {
+      ...structuredClone(baseView),
+      runningVerify: {
+        id: "verify-rect-check",
+        startedAt: "2026-12-03T10:15:00.000Z",
+        featureId: firstFeature.id,
+        sampleId: firstSample.id,
+        head: "e".repeat(40),
+        baseSha: "c".repeat(40),
+      },
+    };
+
+    const idleScene = compileBoardScene(baseView);
+    const runningScene = compileBoardScene(runningView);
+    expect(idleScene.hud.runningVerify).toBeUndefined();
+    expect(runningScene.hud.runningVerify).toEqual(runningView.runningVerify);
+
+    const levels: readonly BoardLevel[] = ["L0", "branch", "L1", "L2"];
+    const lenses: readonly BoardLens[] = ["all", "attention"];
+    for (const level of levels) {
+      for (const lens of lenses) {
+        const idleLayout = layoutBoardScene(idleScene, 1280, level, lens, {
+          mapClientWidthPx: 925,
+        });
+        const runningLayout = layoutBoardScene(runningScene, 1280, level, lens, {
+          mapClientWidthPx: 925,
+        });
+
+        expect(runningLayout.canvas).toEqual(idleLayout.canvas);
+        expect(runningLayout.trunkNode).toEqual(idleLayout.trunkNode);
+        expect(runningLayout.branches).toEqual(idleLayout.branches);
+        expect(runningLayout.features).toEqual(idleLayout.features);
+        expect(runningLayout.freePlaces).toEqual(idleLayout.freePlaces);
+      }
+    }
+
+    const idleGraph = layoutBoardGraph(idleScene.graph, 925);
+    const runningGraph = layoutBoardGraph(runningScene.graph, 925);
+    expect(runningGraph.canvas).toEqual(idleGraph.canvas);
+    expect(runningGraph.nodes.map(n => ({ featureId: n.featureId, rect: n.rect, pxRect: n.pxRect }))).toEqual(
+      idleGraph.nodes.map(n => ({ featureId: n.featureId, rect: n.rect, pxRect: n.pxRect })),
+    );
   });
 });

@@ -3522,11 +3522,6 @@ export function createM8StubRuntime(): M8StubRuntime {
     async getSessionEvents(sessionId) {
       return [...(sessionEvents.get(sessionId) ?? [])];
     },
-    async getBoardView(projectId) {
-      const view = boardViewByProject.get(projectId);
-      if (!view) return { status: "not_found", message: "No board found for this project." };
-      return { status: "ok", view: structuredClone(view) };
-    },
     async getBoardScene(projectId) {
       const scene = buildBoardSceneForProject(projectId);
       if (!scene) return { status: "not_found", message: "No board found for this project." };
@@ -3546,6 +3541,26 @@ export function createM8StubRuntime(): M8StubRuntime {
           : sample.status === "passed_unfalsified"
             ? "passed · not falsified"
             : sample.status;
+      const verifyDisabledReason = view.runningRun
+        ? "Board tests are already running"
+        : view.runningVerify
+          ? "Board verification is already running"
+          : !sample.test
+            ? "The sample has no bound test"
+            : null;
+      const verifyIntent = verifyDisabledReason === null
+        ? {
+            code: "verify_sample" as const,
+            params: { featureId, sampleId },
+            enabled: true as const,
+            disabledReason: null,
+          }
+        : {
+            code: "verify_sample" as const,
+            params: { featureId, sampleId },
+            enabled: false as const,
+            disabledReason: verifyDisabledReason,
+          };
       const samplePayload = boardSampleSceneSchema.safeParse({
         version: 1,
         featureId,
@@ -3570,6 +3585,8 @@ export function createM8StubRuntime(): M8StubRuntime {
           ? { failureKind: result.failureKind }
           : {}),
         ...(sample.verification ? { verification: sample.verification } : {}),
+        ...(view.runningVerify ? { runningVerify: structuredClone(view.runningVerify) } : {}),
+        verifyIntent,
         source: sample.test
           ? {
               code: "found",

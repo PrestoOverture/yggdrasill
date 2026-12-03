@@ -4044,13 +4044,14 @@ describe("M9.2 falsification block, autoFalsify settings, and demo fixtures (15.
     expect(rollbackResult.error).toBe("Conflict");
   });
 
-  it("demo stub exposes M9.2 Board verification states, runningVerify, falsified/declined tasks, and verifyBoardSample", async () => {
+  it("demo stub exposes M9.2 Board verification states, scene runningVerify, verifyIntent, falsified/declined tasks, and verifyBoardSample", async () => {
     const stub = createM8StubRuntime();
 
-    const boardRes = await stub.api.getBoardView("records");
-    expect(boardRes.status).toBe("ok");
-    if (boardRes.status !== "ok") return;
-    expect(boardRes.view.runningVerify).toEqual({
+    const sceneRes = await stub.api.getBoardScene("records");
+    expect(sceneRes.status).toBe("ok");
+    if (sceneRes.status !== "ok") return;
+    expect(sceneRes.scene.hud.running).toBe(true);
+    expect(sceneRes.scene.hud.runningVerify).toEqual({
       id: "verify-demo-1",
       startedAt: "2026-12-03T09:10:00.000Z",
       featureId: "edit",
@@ -4058,25 +4059,54 @@ describe("M9.2 falsification block, autoFalsify settings, and demo fixtures (15.
       head: expect.any(String),
       baseSha: expect.any(String),
     });
+    const recordsBranch = sceneRes.scene.map.branches.find(b => b.branchId === "records");
+    expect(recordsBranch?.statusLine).toContain("verified");
+    expect(recordsBranch?.statusLine).toContain("unfalsified");
 
-    const lookupFeature = boardRes.view.features.find(f => f.id === "lookup");
-    const summaryFeature = boardRes.view.features.find(f => f.id === "summary");
-    const linksFeature = boardRes.view.features.find(f => f.id === "links");
-    expect(lookupFeature?.samples.find(s => s.id === "exact-match")?.verification?.state).toBe(
-      "verified",
-    );
-    expect(lookupFeature?.samples.find(s => s.id === "prefix-miss")?.verification?.state).toBe(
-      "changed_since",
-    );
-    expect(linksFeature?.samples.find(s => s.id === "format-permalink")?.status).toBe(
-      "passed_verified",
-    );
-    expect(summaryFeature?.samples.find(s => s.id === "header-fields")?.verification?.state).toBe(
-      "unfalsified",
-    );
-    expect(summaryFeature?.samples.find(s => s.id === "empty-export")?.verification?.state).toBe(
-      "error",
-    );
+    const [
+      exactMatchRes,
+      prefixMissRes,
+      permalinkRes,
+      headerFieldsRes,
+      emptyExportRes,
+      runningSaveTitleRes,
+    ] = await Promise.all([
+      stub.api.getBoardSampleScene("records", "lookup", "exact-match"),
+      stub.api.getBoardSampleScene("records", "lookup", "prefix-miss"),
+      stub.api.getBoardSampleScene("records", "links", "format-permalink"),
+      stub.api.getBoardSampleScene("records", "summary", "header-fields"),
+      stub.api.getBoardSampleScene("records", "summary", "empty-export"),
+      stub.api.getBoardSampleScene("records", "edit", "save-title"),
+    ]);
+    expect(exactMatchRes.status).toBe("ok");
+    expect(prefixMissRes.status).toBe("ok");
+    expect(permalinkRes.status).toBe("ok");
+    expect(headerFieldsRes.status).toBe("ok");
+    expect(emptyExportRes.status).toBe("ok");
+    expect(runningSaveTitleRes.status).toBe("ok");
+    if (
+      exactMatchRes.status !== "ok" ||
+      prefixMissRes.status !== "ok" ||
+      permalinkRes.status !== "ok" ||
+      headerFieldsRes.status !== "ok" ||
+      emptyExportRes.status !== "ok" ||
+      runningSaveTitleRes.status !== "ok"
+    ) {
+      return;
+    }
+
+    expect(exactMatchRes.sample.verification?.state).toBe("verified");
+    expect(prefixMissRes.sample.verification?.state).toBe("changed_since");
+    expect(permalinkRes.sample.status.code).toBe("passed_verified");
+    expect(headerFieldsRes.sample.verification?.state).toBe("unfalsified");
+    expect(emptyExportRes.sample.verification?.state).toBe("error");
+    expect(runningSaveTitleRes.sample.runningVerify).toEqual(sceneRes.scene.hud.runningVerify);
+    expect(runningSaveTitleRes.sample.verifyIntent).toEqual({
+      code: "verify_sample",
+      params: { featureId: "edit", sampleId: "save-title" },
+      enabled: false,
+      disabledReason: "Board verification is already running",
+    });
 
     const conflictVerify = await stub.api.verifyBoardSample("records", {
       featureId: "summary",

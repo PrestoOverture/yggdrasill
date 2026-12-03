@@ -18,8 +18,6 @@ import type {
   Profile,
   Project,
   PublicProfile,
-  RunningBoardRun,
-  RunningBoardVerify,
   SampleStatus,
   WorkItem,
 } from "@ygg/protocol";
@@ -1103,7 +1101,13 @@ export function L2SampleRail({
                 data-verify-state={rail.verify.state}
                 disabled={!rail.verify.enabled}
                 title={rail.verify.disabledReason ?? "Run revert falsification for this sample"}
-                onClick={() => onVerifySample?.(rail.featureId, rail.sampleId)}
+                onClick={() => {
+                  const params = rail.verify?.intent?.params ?? {
+                    featureId: rail.featureId,
+                    sampleId: rail.sampleId,
+                  };
+                  onVerifySample?.(params.featureId, params.sampleId);
+                }}
               >
                 {rail.verify.label}
               </button>
@@ -1309,10 +1313,6 @@ export function BoardView({
 }: BoardViewProps) {
   const [sceneState, setSceneState] = useState<SceneLoadState>({ kind: "idle" });
   const [sampleState, setSampleState] = useState<SampleLoadState>({ kind: "idle" });
-  const [boardRunState, setBoardRunState] = useState<{
-    runningRun?: RunningBoardRun;
-    runningVerify?: RunningBoardVerify;
-  }>({});
   const [verifySubmittingKey, setVerifySubmittingKey] = useState<string | null>(null);
   const [verifyErrorBySample, setVerifyErrorBySample] = useState<Readonly<Record<string, string>>>({});
   const [nav, dispatchNav] = useReducer(reduceBoardNav, initialBoardNav);
@@ -1416,20 +1416,9 @@ export function BoardView({
       if (showLoading) {
         setSceneState({ kind: "loading" });
       }
-      const [result, viewResult] = await Promise.all([
-        api.getBoardScene(id),
-        api.getBoardView(id),
-      ]);
+      const result = await api.getBoardScene(id);
       if (projectIdRef.current !== id || requestToken !== sceneFetchTokenRef.current) {
         return;
-      }
-      if (viewResult.status === "ok") {
-        setBoardRunState({
-          runningRun: viewResult.view.runningRun,
-          runningVerify: viewResult.view.runningVerify,
-        });
-      } else if (viewResult.status === "not_found") {
-        setBoardRunState({});
       }
       if (result.status === "ok") {
         setSceneState(prev => ({
@@ -1504,7 +1493,6 @@ export function BoardView({
     setTreeHasFocus(false);
     setRovingNode({ kind: "trunk" });
     setSampleState({ kind: "idle" });
-    setBoardRunState({});
     setVerifySubmittingKey(null);
     setVerifyErrorBySample({});
     refetcherRef.current.cancel();
@@ -1624,16 +1612,11 @@ export function BoardView({
     const sampleKey = sampleNodeKey(nav.featureId, nav.sampleId);
     return buildL2RailViewModel(activeSampleScene, scene, undefined, {
       taskNumberById,
-      runningVerify: boardRunState.runningVerify ?? null,
-      runningRun: boardRunState.runningRun ?? null,
-      sceneRunning: scene?.hud.running ?? false,
       verifySubmitting: verifySubmittingKey === sampleKey,
       verifyError: verifyErrorBySample[sampleKey] ?? null,
     });
   }, [
     activeSampleScene,
-    boardRunState.runningRun,
-    boardRunState.runningVerify,
     nav,
     scene,
     taskNumberById,
@@ -1853,17 +1836,17 @@ export function BoardView({
       return next;
     });
     try {
-      const outcome = await executeBoardSampleVerify({
+      await executeBoardSampleVerify({
         projectId,
         featureId,
         sampleId,
         api,
         refetchScene: () => fetchScene(projectId, false),
+        onError: message => {
+          if (projectIdRef.current !== projectId) return;
+          setVerifyErrorBySample(prev => ({ ...prev, [sampleKey]: message }));
+        },
       });
-      if (projectIdRef.current !== projectId) return;
-      if (!outcome.ok) {
-        setVerifyErrorBySample(prev => ({ ...prev, [sampleKey]: outcome.error }));
-      }
     } finally {
       if (projectIdRef.current === projectId) {
         setVerifySubmittingKey(prev => (prev === sampleKey ? null : prev));
@@ -2174,7 +2157,7 @@ export function BoardView({
             </span>
             {hudVm.running && (
               <span className="board-meta-item">
-                {boardRunState.runningVerify ? "Verifying sample…" : "Running tests…"}
+                {hudVm.runningVerify ? "Verifying sample…" : "Running tests…"}
               </span>
             )}
             {hudVm.lastRun ? (

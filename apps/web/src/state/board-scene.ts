@@ -8,7 +8,6 @@ import {
   type BoardView,
   type Layer,
   type MarkBoardSeenRequest,
-  type RunningBoardRun,
   type RunningBoardVerify,
   type SampleStatus,
   type SampleVerification,
@@ -201,6 +200,7 @@ export type HudViewModel = {
   counts: readonly HudCountItem[];
   head: string;
   running: boolean;
+  runningVerify: RunningBoardVerify | null;
   coverageGap: number;
   lastRun: { text: string; startedAt: string; isFailure: boolean } | null;
   lensControls: readonly HudLensControl[];
@@ -506,6 +506,8 @@ export type L2VerificationViewModel = {
   detail: string | null;
 };
 
+export type BoardVerifyIntent = NonNullable<BoardSampleScene["verifyIntent"]>;
+
 export type L2VerifyState = "idle" | "running" | "disabled";
 
 export type L2VerifyControlViewModel = {
@@ -515,13 +517,11 @@ export type L2VerifyControlViewModel = {
   disabledReason: string | null;
   statusNote: string | null;
   error: string | null;
+  intent: BoardVerifyIntent | null;
 };
 
 export type L2RailOptions = {
   taskNumberById?: ReadonlyMap<string, number>;
-  runningVerify?: RunningBoardVerify | null;
-  runningRun?: RunningBoardRun | null;
-  sceneRunning?: boolean;
   verifySubmitting?: boolean;
   verifyError?: string | null;
 };
@@ -972,8 +972,10 @@ export function buildHudViewModel(
     });
   }
 
+  const runningVerify = scene.hud.runningVerify ?? null;
+  const runningTests = scene.hud.running && !runningVerify;
   const actionControls: HudActionControl[] = scene.hud.intents.map(intent => {
-    const formatted = formatHudActionLabel(intent, scene.hud.running);
+    const formatted = formatHudActionLabel(intent, runningTests);
     return { ...formatted, intent };
   });
 
@@ -997,6 +999,7 @@ export function buildHudViewModel(
     counts,
     head: scene.hud.head,
     running: scene.hud.running,
+    runningVerify,
     coverageGap: scene.hud.coverageGap,
     lastRun,
     lensControls,
@@ -1476,9 +1479,10 @@ export function buildL1RailViewModel(
 
   const backIntent = feature.intents.find(intent => intent.code === "zoom_to_map") ?? null;
   const zoomOutIntent = feature.intents.find(intent => intent.code === "zoom_out") ?? null;
+  const runningTests = scene.hud.running && !scene.hud.runningVerify;
   const actionControls = feature.intents
     .filter(intent => intent.code !== "zoom_out" && intent.code !== "zoom_to_map")
-    .map(intent => formatL1Action(intent, scene.hud.running));
+    .map(intent => formatL1Action(intent, runningTests));
 
   const summary = feature.summary?.trim()
     ? feature.summary.trim().replace(/\s+/gu, " ")
@@ -1688,38 +1692,34 @@ export function describeL2Verification(
   }
 }
 
-export function hasBoundTestForSample(
-  sample: Pick<BoardSampleScene, "boundBy" | "source" | "reasons">,
-): boolean {
-  if (sample.reasons.some(reason => reason.code === "no_test_bound")) {
-    return false;
-  }
-  return sample.boundBy !== null || sample.source.code === "found";
-}
-
 export function deriveL2VerifyControl(
-  sample: Pick<BoardSampleScene, "featureId" | "id" | "boundBy" | "source" | "reasons">,
+  sample: Pick<BoardSampleScene, "featureId" | "id" | "verifyIntent" | "runningVerify">,
+  scene: Pick<BoardScene, "hud"> | null = null,
   options: L2RailOptions = {},
 ): L2VerifyControlViewModel | null {
-  if (!hasBoundTestForSample(sample)) {
-    return null;
-  }
+  const runningVerify = sample.runningVerify ?? scene?.hud.runningVerify ?? null;
+  const verifyIntent = sample.verifyIntent ?? null;
   const error = options.verifyError?.trim() || null;
 
   if (
-    options.runningVerify &&
-    options.runningVerify.featureId === sample.featureId &&
-    options.runningVerify.sampleId === sample.id
+    runningVerify !== null &&
+    runningVerify.featureId === sample.featureId &&
+    runningVerify.sampleId === sample.id
   ) {
-    const statusNote = `Verifying @${options.runningVerify.head.slice(0, 7)} against @${options.runningVerify.baseSha.slice(0, 7)}…`;
+    const statusNote = `Verifying @${runningVerify.head.slice(0, 7)} against @${runningVerify.baseSha.slice(0, 7)}…`;
     return {
       state: "running",
       enabled: false,
       label: "Verifying…",
-      disabledReason: "Verification is running for this sample.",
+      disabledReason: verifyIntent?.disabledReason ?? "Board verification is already running.",
       statusNote,
       error,
+      intent: verifyIntent,
     };
+  }
+
+  if (!verifyIntent) {
+    return null;
   }
 
   if (options.verifySubmitting) {
@@ -1730,42 +1730,19 @@ export function deriveL2VerifyControl(
       disabledReason: "Starting verification…",
       statusNote: "Starting verification…",
       error,
+      intent: verifyIntent,
     };
   }
 
-  if (options.runningVerify) {
-    const msg = "Another verification is already running.";
+  if (!verifyIntent.enabled) {
     return {
       state: "disabled",
       enabled: false,
       label: "Verify",
-      disabledReason: msg,
-      statusNote: msg,
+      disabledReason: verifyIntent.disabledReason,
+      statusNote: verifyIntent.disabledReason,
       error,
-    };
-  }
-
-  if (options.runningRun) {
-    const msg = "Board tests are currently running.";
-    return {
-      state: "disabled",
-      enabled: false,
-      label: "Verify",
-      disabledReason: msg,
-      statusNote: msg,
-      error,
-    };
-  }
-
-  if (options.sceneRunning) {
-    const msg = "Board tests or verification are currently running.";
-    return {
-      state: "disabled",
-      enabled: false,
-      label: "Verify",
-      disabledReason: msg,
-      statusNote: msg,
-      error,
+      intent: verifyIntent,
     };
   }
 
@@ -1776,6 +1753,7 @@ export function deriveL2VerifyControl(
     disabledReason: null,
     statusNote: null,
     error,
+    intent: verifyIntent,
   };
 }
 
@@ -1814,10 +1792,7 @@ export function buildL2RailViewModel(
   const failureKind =
     sample.status.code === "failed" ? describeL2FailureKind(sample.failureKind) : null;
   const verification = describeL2Verification(sample.verification, options.taskNumberById);
-  const verify = deriveL2VerifyControl(sample, {
-    ...options,
-    sceneRunning: options.sceneRunning ?? scene?.hud.running ?? false,
-  });
+  const verify = deriveL2VerifyControl(sample, scene, options);
 
   return {
     level: "L2",
@@ -2128,6 +2103,7 @@ export async function executeBoardSampleVerify(params: {
   sampleId: string;
   api: BoardVerifyApi;
   refetchScene: () => Promise<void>;
+  onError?: (message: string) => void;
 }): Promise<BoardVerifyDispatchResult> {
   const result = await params.api.verifyBoardSample(params.projectId, {
     featureId: params.featureId,
@@ -2137,8 +2113,9 @@ export async function executeBoardSampleVerify(params: {
     await params.refetchScene();
     return { ok: true, verifyId: result.verifyId };
   }
+  params.onError?.(result.message);
+  await params.refetchScene();
   if (result.status === "conflict") {
-    await params.refetchScene();
     return { ok: false, conflict: true, error: result.message };
   }
   return { ok: false, error: result.message };
@@ -2342,11 +2319,13 @@ export async function dispatchBoardIntent(
   }
 }
 
+export type AnyBoardIntent = BoardIntent | BoardVerifyIntent;
+
 export function collectAllSceneIntents(
   scene: BoardScene,
   sampleScene?: BoardSampleScene | null,
-): readonly BoardIntent[] {
-  const intents: BoardIntent[] = [
+): readonly AnyBoardIntent[] {
+  const intents: AnyBoardIntent[] = [
     ...scene.hud.intents,
     ...scene.map.intents,
     ...scene.graph.intents,
@@ -2381,6 +2360,9 @@ export function collectAllSceneIntents(
   }
   if (sampleScene) {
     intents.push(...sampleScene.intents);
+    if (sampleScene.verifyIntent) {
+      intents.push(sampleScene.verifyIntent);
+    }
   }
   return intents;
 }
@@ -2391,7 +2373,7 @@ export function collectRenderedControlIntents(
   lens: BoardLens,
   sampleScene?: BoardSampleScene | null,
   projectName?: string | null,
-): readonly BoardIntent[] {
+): readonly AnyBoardIntent[] {
   const header = buildBoardHeaderViewModel(scene, nav, lens, sampleScene);
   const hud = header.hud;
   const trunkNode = buildTrunkNodeViewModel(scene, lens, projectName);
@@ -2399,7 +2381,7 @@ export function collectRenderedControlIntents(
   const features = buildFeatureNodeViewModels(scene, lens);
   const rail = buildRailViewModel(scene, nav, sampleScene);
 
-  const intents: BoardIntent[] = [
+  const intents: AnyBoardIntent[] = [
     ...header.breadcrumbs.flatMap(crumb => (crumb.intent ? [crumb.intent] : [])),
     ...scene.map.intents.filter(intent => intent.code === "set_view"),
     ...hud.lensControls.map(control => control.intent),
@@ -2456,6 +2438,7 @@ export function collectRenderedControlIntents(
     if (rail.backIntent) intents.push(rail.backIntent);
     if (rail.zoomOutIntent) intents.push(rail.zoomOutIntent);
     if (rail.askAgentIntent) intents.push(rail.askAgentIntent);
+    if (rail.verify?.intent) intents.push(rail.verify.intent);
   }
 
   return intents;
