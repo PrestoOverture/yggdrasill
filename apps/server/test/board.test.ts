@@ -1,18 +1,21 @@
-import { expect, test } from "bun:test";
+import { expect, spyOn, test } from "bun:test";
 import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import {
-  boardSampleSceneSchema, boardSceneSchema, boardStateSchema, boardTestRunResponseSchema, boardViewSchema,
+  boardSampleSceneSchema, boardSceneSchema, boardStateSchema, boardTestRunResponseSchema, boardViewSchema, resolveGraphPlaces,
   type Board, type BoardRun, type Sample,
 } from "@ygg/protocol";
 import { bodyHash } from "../src/board/body-hash.js";
 import { loadBoard } from "../src/board/files.js";
-import { gitLine, openRepository, parsePorcelainDirtyFiles } from "../src/board/git.js";
+import { gitLine, gitProcessLimit, openRepository, parsePorcelainDirtyFiles } from "../src/board/git.js";
 import { parseJUnit } from "../src/board/junit.js";
 import { runBoardTests } from "../src/board/run.js";
 import { boardStatePath, readBoardState, updateBoardState } from "../src/board/state.js";
+import type { BoardVerificationRecord } from "../src/board/verification.js";
+import { createBoardView } from "../src/board/view.js";
 import { createRequestHandler } from "../src/http/handler.js";
+import { testCaseKey } from "../src/m8/falsification.js";
 import { openStore } from "../src/store/index.js";
 
 const origin = "http://127.0.0.1:4317";
@@ -83,6 +86,108 @@ async function withRepository(run: (fixture: {
     await rm(folder, { recursive: true, force: true });
   }
 }
+
+function observeGitSpawns(root: string) {
+  const spawn = Bun.spawn;
+  const commands: string[][] = [];
+  const active = new Set<Promise<number>>();
+  let peak = 0;
+  // Bun 1.4 uses Bun.spawn for node:child_process as well as direct calls.
+  const trackSpawn: typeof Bun.spawn = <In extends Bun.SpawnOptions.Writable, Out extends Bun.SpawnOptions.Readable,
+    Err extends Bun.SpawnOptions.Readable>(
+    input: string[] | (Bun.SpawnOptions.SpawnOptions<In, Out, Err> & { cmd: string[] }),
+    options?: Bun.SpawnOptions.SpawnOptions<In, Out, Err>,
+  ) => {
+    const child = Array.isArray(input) ? spawn(input, options) : spawn(input);
+    const command = Array.isArray(input) ? input : input.cmd;
+    if (command[0] === "git" && command[1] === "-C" && command[2] === root) {
+      commands.push(command.slice(3));
+      const exited = child.exited;
+      active.add(exited);
+      peak = Math.max(peak, active.size);
+      void exited.then(() => active.delete(exited), () => active.delete(exited));
+    }
+    return child;
+  };
+  const spy = spyOn(Bun, "spawn").mockImplementation(trackSpawn);
+  return { commands, get peak() { return peak; }, restore: () => spy.mockRestore() };
+}
+
+test("Board view shares git reads across 800 samples while preserving results and verification", async () => {
+  await withRepository(async ({ root }) => {
+    const names = Array.from({ length: 20 }, (_, index) => `check ${index}`);
+    const source = names.map(name => `test(${JSON.stringify(name)}, () => {});`).join("\n");
+    await write(root, testFile, source);
+    await write(root, "src/feature.ts", "export const feature = true;\n");
+    const runCommit = await commit(root, "Commit passing tests");
+    await write(root, "unrelated.txt", "unrelated\n");
+    const head = await commit(root, "Change an unrelated file");
+    const paths = [":(glob)src/**"];
+    const samples = names.map((name, index) => ({
+      id: `sample-${index}`, text: name, layer: "fact" as const,
+      test: { file: testFile, name, bodyHash: bodyHash(testFile, source, name) },
+    }));
+    const features = Array.from({ length: 40 }, (_, index) => ({
+      id: `feature-${index}`, title: `Feature ${index}`, paths, behaviours: [], samples,
+    }));
+    const board: Board = { version: 1, rev: 1, rowSpans: {}, features };
+    const results = names.map(name => ({ file: testFile, name, status: "passed" as const }));
+    const run: BoardRun = { id: "latest", commit: runCommit, dirty: false,
+      startedAt: "2026-01-01T00:00:00.000Z", exitCode: 0, results };
+    const provenance = { source: "revert" as const, commit: runCommit, candidateSha: runCommit, workItemId: "task" };
+    const cases = samples.map(({ test }) => ({ ...test, verdict: "falsified" as const }));
+    const record: BoardVerificationRecord = {
+      ...provenance, id: run.id, outcome: "completed", finishedAt: run.startedAt,
+      counts: { falsified: cases.length, unfalsified: 0, missing: 0, error: 0 }, cases,
+      observations: features.flatMap(({ id: featureId }) => samples.map(({ id: sampleId, test }) => ({
+        featureId, sampleId, test, paths, bodyHash: test.bodyHash,
+        cases: [{ key: testCaseKey(test), verdict: "falsified" }],
+      }))),
+    };
+
+    const trace = observeGitSpawns(root);
+    try {
+      const view = await createBoardView(root, board, { runs: [run] }, new Map(), undefined, [record]);
+      expect(view).toEqual({
+        head, boardRev: board.rev, trunk: "", language: "en", branches: [], rowSpans: {},
+        graphPlaces: resolveGraphPlaces(board), relations: [], unlinked: { files: [], commits: [] }, sinceLastSeen: null,
+        coverageGap: { count: 2, paths: [testFile, "unrelated.txt"] },
+        lastRun: { id: run.id, commit: runCommit, startedAt: run.startedAt, exitCode: 0, resultCount: results.length },
+        features: features.map(feature => ({
+          ...feature, status: "passed_verified", active: false, changedSinceSeen: false,
+          samples: samples.map((sample, index) => ({ ...sample, status: "passed_verified", reasons: [],
+            result: results[index], runCommit, verification: { ...provenance, state: "verified" } })),
+        })),
+      });
+      expect(trace.commands.length).toBeLessThan(20);
+      expect(trace.commands.filter(([command]) => command === "cat-file")).toEqual([["cat-file", "blob", `${runCommit}:${testFile}`]]);
+      expect(trace.commands.filter(([command]) => command === "diff")).toHaveLength(2);
+      expect(trace.commands.filter(([command]) => command === "update-index")).toHaveLength(1);
+    } finally { trace.restore(); }
+  });
+});
+
+test("concurrent Board views share the git process limit, including temporary index reads", async () => {
+  await withRepository(async ({ root }) => {
+    const head = await commit(root, "Commit fixture tests");
+    const features = Array.from({ length: 20 }, (_, index) => ({
+      id: `feature-${index}`, title: `Feature ${index}`, paths: [`:(literal)src/feature-${index}.ts`],
+      behaviours: [], samples: [],
+    }));
+    const board: Board = { version: 1, rev: 1, features };
+    const run: BoardRun = { id: "latest", commit: head, dirty: true, dirtyFiles: [testFile],
+      startedAt: "2026-01-01T00:00:00.000Z", exitCode: 0, results: [] };
+
+    const trace = observeGitSpawns(root);
+    try {
+      const view = () => createBoardView(root, board, { runs: [run] }, new Map());
+      await Promise.all([view(), view()]);
+      expect(trace.commands.filter(([command]) => command === "update-index")).toHaveLength(2);
+      expect(trace.commands.filter(([command]) => command === "ls-files")).toHaveLength(82);
+      expect(trace.peak).toBe(gitProcessLimit);
+    } finally { trace.restore(); }
+  });
+});
 
 function boardApi(store: ReturnType<typeof openStore>, root: string) {
   const { project } = store.addProject(root);

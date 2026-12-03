@@ -4,6 +4,24 @@ import { promisify } from "node:util";
 
 const exec = promisify(execFile);
 
+export const gitProcessLimit = 4;
+let activeGitProcesses = 0;
+const waitingForGit: (() => void)[] = [];
+
+export async function withGitProcess<T>(run: () => Promise<T>): Promise<T> {
+  if (activeGitProcesses < gitProcessLimit) activeGitProcesses++;
+  else await new Promise<void>(resolve => waitingForGit.push(resolve));
+
+  try {
+    return await run();
+  } finally {
+    // Hand off the slot before a new caller can take it.
+    const next = waitingForGit.shift();
+    if (next) next();
+    else activeGitProcesses--;
+  }
+}
+
 export function repositoryEnv() {
   // The server may have been started from a different Git worktree.
   return Object.fromEntries(
@@ -12,9 +30,9 @@ export function repositoryEnv() {
 }
 
 export async function gitBytes(root: string, ...args: string[]): Promise<Buffer> {
-  const { stdout } = await exec("git", ["-C", root, ...args], {
+  const { stdout } = await withGitProcess(() => exec("git", ["-C", root, ...args], {
     env: repositoryEnv(), maxBuffer: 16 * 1024 * 1024, encoding: "buffer",
-  });
+  }));
   return stdout;
 }
 
@@ -24,6 +42,19 @@ export async function git(root: string, ...args: string[]): Promise<string> {
 
 export async function gitLine(root: string, ...args: string[]): Promise<string> {
   return (await git(root, ...args)).replace(/\n$/, "");
+}
+
+export function createGitReader(root: string) {
+  const reads = new Map<string, Promise<string>>();
+  return (...args: string[]): Promise<string> => {
+    const key = JSON.stringify(args);
+    let read = reads.get(key);
+    if (!read) {
+      read = git(root, ...args);
+      reads.set(key, read);
+    }
+    return read;
+  };
 }
 
 export function gitFields(output: string): string[] {

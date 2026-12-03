@@ -2345,8 +2345,12 @@ for (const [kind, outcome, verdict, status, state] of [
 
 sandboxTest("M9 Verify pins committed HEAD and the first-parent base and locks out other Board runs", async () => {
   const h = await harness();
+  const repo = await openRepository(h.root);
+  const manualRelease = join(h.dir, "release-manual");
+  const verifyRelease = join(h.dir, "release-verify");
   try {
-    const command = `sleep 0.4; ${m9Bun}`;
+    const command = `if [ "$PWD" = ${shellQuote(h.root)} ]; then release=${shellQuote(manualRelease)}; ` +
+      `else release=${shellQuote(verifyRelease)}; fi; while [ ! -f "$release" ]; do sleep 0.02; done; ${m9Bun}`;
     const baseSha = await configureFalsification(h, command);
     await writeFile(join(h.root, "tracked.txt"), "new behaviour\n");
     const featureCommit = await commitFiles(h.root, "Implement the feature by hand");
@@ -2363,18 +2367,20 @@ sandboxTest("M9 Verify pins committed HEAD and the first-parent base and locks o
     expect(await h.api("POST", endpoint, 400, { ...m9Anchor, baseSha: nonAncestor })).toMatchObject({
       error: "The base must be an ancestor of HEAD",
     });
+    const frames = h.connect();
+    const boardFrames = () => frames.filter(frame => frame.type === "board" && frame.projectId === h.project.id);
+    await until("Board subscriber", () => frames.find(frame => frame.type === "snapshot"));
     const { runId } = await h.api("POST", `${h.base}/board/test-run`, 202);
     expect(await h.api("POST", endpoint, 409, m9Anchor)).toEqual({ runId });
-    const repo = await openRepository(h.root);
-    await until("manual Board run finish", () => getRunningBoardRun(repo) ? undefined : true);
-    const frames = h.connect();
-    await until("Board subscriber", () => frames.find(frame => frame.type === "snapshot"));
+    await writeFile(manualRelease, "");
+    await until("manual Board run refresh", () => boardFrames().length === 1 || undefined);
     await writeFile(join(h.root, "staged.txt"), "unrelated local changes");
     const { verifyId } = boardVerifyResponseSchema.parse(await h.api("POST", endpoint, 202, m9Anchor));
     expect((await readFalsificationBoard(h)).runningVerify).toMatchObject({ ...m9Anchor, id: verifyId, head, baseSha });
     expect(featureCommit).not.toBe(baseSha);
     expect(await h.api("POST", endpoint, 409, m9Anchor)).toEqual({ verifyId });
     expect(await h.api("POST", `${h.base}/board/test-run`, 409)).toEqual({ verifyId });
+    await writeFile(verifyRelease, "");
     const board = await until("Verify completion", async () => {
       const board = await readFalsificationBoard(h);
       return board.runningVerify ? undefined : board;
@@ -2384,10 +2390,16 @@ sandboxTest("M9 Verify pins committed HEAD and the first-parent base and locks o
       status: "passed_verified", verification: { state: "verified", commit: head, source: "revert" },
     });
     expect(board.features[0].samples[0].verification?.workItemId).toBeUndefined();
-    await until("Verify Board refresh", () => frames.filter(frame => frame.type === "board" && frame.projectId === h.project.id)
-      .length === 2 || undefined);
+    await until("two Verify Board refreshes", () => boardFrames().length === 3 || undefined);
     expect(await readFile(join(h.root, "staged.txt"), "utf8")).toBe("unrelated local changes");
-  } finally { await h.close(); }
+  } finally {
+    try {
+      if (getRunningBoardRun(repo)) {
+        await writeFile(manualRelease, "");
+        await until("manual Board run cleanup", () => getRunningBoardRun(repo) ? undefined : true);
+      }
+    } finally { await h.close(); }
+  }
 }, testTimeout);
 
 sandboxTest("M9 verification decays on relevant commits, body changes and later failures", async () => {
