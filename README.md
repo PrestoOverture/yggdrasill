@@ -27,6 +27,18 @@ Working changes merged into `main` go on top; every minute spent understanding r
 
 You appear only at the three amber steps: say what you want, review the ready card, and click Land.
 
+## Two modes, one switch
+
+Switch between Conversation and Board at the top right. Both show the same project and the same Tasks.
+
+| | Conversation | Board |
+| --- | --- | --- |
+| What it is | The chat you know: talk to the coordinator, progress arrives as cards | A map of the project: features, tests and where agents are working, at a glance |
+| Best for | Asking, following up, answering questions | Understanding what agents did and are doing |
+| What you can do | Send messages, `#n` to a Task, approve and Land from cards | Instruct right from a feature card; open a Task to approve, reply or Land; confirm cards agents drafted |
+
+![Board mode with a Task open: approve, reply and Land without leaving the map](docs/images/board-with-task.png)
+
 ## What it looks like
 
 Fixed-layout Board tree: failures light up, and the right rail lists what needs you.
