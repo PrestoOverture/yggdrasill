@@ -514,3 +514,14 @@ At the person's request:
 - a "two modes" section (Conversation / Board) was added after checking the code: on the Board you can instruct from a feature card, confirm drafted cards, and open a Task to approve, reply or Land.
 
 Status at session end: main has all work pushed, and 412 tests are green. Autonomous workers with default-deny writes are qualified for Claude Code (probe 8/8) and Codex (7/8; check 7 not observed because the model declined to run the script). Paused by the person until their other project is done. Next steps are in `roadmap.md` → Next.
+
+## 2026-12-03 — Project resumed: Yggdrasill takes over from c2c (M9 roundtable started)
+
+c2c 0.5.0 shipped (npm `claude2codex` 0.5.0, hidden acceptance packages). c2c was the "other project" behind the pause. The c2c agent's handoff proposed sending Yggdrasill's Codex tasks through c2c with a hidden acceptance package each. The person decided otherwise:
+- Yggdrasill is meant to replace c2c for every ACP agent, with its own agent-to-agent communication. Dispatch stays as in `CLAUDE.md`: T3 `delegate_task` to Codex and Antigravity.
+- c2c stays a separate repository and a lab for automated-testing experiments. Yggdrasill copies and adapts the proven parts, with no runtime dependency on c2c. c2c is not added as the second daily-use project.
+- Commit and push without asking (unchanged).
+
+Startup check: this session has no c2c MCP (`~/.claude_personal` has no MCP servers). The default config's entry is the unpinned `npx -y claude2codex`, and the npx cache holds 0.3.7. No longer needed for Yggdrasill. For the c2c list: the README should recommend a pinned version.
+
+The person asked to bring over the dependency queue, stall detection, the safety mechanisms and the automated testing. Comparison by Claude: the first three already exist in M8 (`dependsOn` + `maxConcurrentTasks` + slot release; the token-free watchdog; Seatbelt confinement, default-deny writes, no-push Git, confined checks), in most respects stronger than c2c. The gap is automated testing: falsification, hidden acceptance packages, per-hunk probe, the outcome log (`caught_by`), and a "pre-existing test edited" flag. Roundtable for M9 (solid green, roadmap Next 5) started, all three seats: `docs/m9-roundtable/`.

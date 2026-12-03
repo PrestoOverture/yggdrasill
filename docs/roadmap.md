@@ -116,11 +116,15 @@ Roundtable 2026-12-03 (`progress.md`, `docs/m8-roundtable/`), contract in `archi
 
 All verified live (see `progress.md`). Approval flow now live-tested on Claude and Codex.
 
-## Next (waiting on the user)
+## M9 — Take over c2c's automated testing (roundtable 2026-12-03, in progress)
 
-The project is paused (2026-12-03) while the user finishes another project. It resumes with daily use there.
+The person (2026-12-03): Yggdrasill replaces c2c for every agent; c2c stays a separate lab. Queue, stall detection and safety already exist in M8; M9 brings solid green (falsification) and the c2c test gates. Brief and positions: `docs/m9-roundtable/`. Tasks follow the roundtable.
 
-1. **Daily use on a second project**: the user brings in the other project when it is done.
+## Next
+
+Resumed 2026-12-03 (the paused-for project was c2c, now released). Item 5 is M9.
+
+1. **Daily use on a second project**: still open; c2c is not it (it stays a separate lab).
 2. **Board mode, from the README discussion:** approve directly on Board cards (today approvals happen in the Task panel opened over the Board, not on the feature card), and show on the Board what agents are about to change (today it shows only what they are changing now and the Task brief).
 3. **Decisions deferred by the user:** whether workers keep the person's own MCP connectors and personal Claude settings. Probe Antigravity and Gemini CLI later; until then they are not autonomous workers.
 4. **Small leftovers:**
