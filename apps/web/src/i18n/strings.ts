@@ -24,6 +24,7 @@ export const STRINGS = {
     openSettings: "Settings",
     openTaskPanel: "Task panel",
     closeRightPanel: "Close panel",
+    retry: "Retry",
   },
   sidebar: {
     projectsHeading: "Projects",
@@ -68,6 +69,7 @@ export const STRINGS = {
   conversation: {
     loadEarlier: "Load earlier messages",
     loadingEarlier: "Loading earlier…",
+    loadEarlierFailed: "Failed to load earlier messages",
     emptyTitle: "Conversation ready",
     emptyBody:
       "Ask the coordinator to explore the codebase, update the Board, or spin up background Tasks.",
@@ -320,12 +322,12 @@ export const STRINGS = {
     workerAutonomyAutonomousLabel: "Autonomous",
     workerAutonomyAutonomousBody:
       "Workers run local commands and network without approval cards.",
-    workerAutonomyStillProtectedLabel: "Still protected:",
+    workerAutonomyStillProtectedLabel: "Still protected (both modes):",
     workerAutonomyStillProtectedBody:
-      "workers cannot push or publish; cannot write your checkout, .git or other worktrees; cannot read ~/.ssh, ~/.aws, ~/.npmrc and similar credential files; cannot change shell startup files or login items. Land stays your click.",
+      "Land stays your action; workers' Git cannot push (a guardrail in their Git environment, not an absolute guarantee); credential files such as ~/.ssh, ~/.aws, ~/.npmrc and the GitHub CLI config cannot be read; workers can write only to their worktree, their temp folder and their agent's own state, never to your agent settings.",
     workerAutonomyNotProtectedLabel: "Not protected:",
     workerAutonomyNotProtectedBody:
-      "a worker can reach any website and can write elsewhere in your home folder.",
+      "commands run without asking; any website is reachable; files not on the deny list can be read, including Keychain items that command-line tools store.",
     workerAutonomyMacOsNote: "Requires macOS.",
     invalidMaxConcurrent: "Max concurrent Tasks must be a positive integer.",
     savedNotice: "Project settings saved.",

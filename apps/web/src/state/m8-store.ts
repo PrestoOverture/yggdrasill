@@ -1,4 +1,5 @@
 import type {
+  AgentEvent,
   ConversationEntry,
   M8ServerUpdate,
   ProjectConversation,
@@ -6,8 +7,10 @@ import type {
   ProjectSettings,
   ProjectSettingsResponse,
   WorkItem,
+  WorkItemDetailResponse,
   WorkItemListResponse,
 } from "@ygg/protocol";
+import { ApiClientError } from "../api/client.js";
 
 export type M8ProjectState = {
   projectId: string;
@@ -21,14 +24,21 @@ export type M8ProjectState = {
   settingsSnapshotRev: number;
   settingsRev: number;
   workItemsSnapshotRev: number;
+  workItemsRev: number;
   entryRevisions: ReadonlyMap<string, number>;
   workItemRevisions: ReadonlyMap<string, number>;
+  activeSyncId: number;
   syncing: {
     conversation: boolean;
     settings: boolean;
     workItems: boolean;
   };
   bufferedFrames: readonly M8ServerUpdate[];
+};
+
+export type M8SnapshotApplyOptions = {
+  syncId?: number;
+  onlyWhenNotSyncing?: boolean;
 };
 
 export function createInitialM8ProjectState(projectId: string): M8ProjectState {
@@ -44,8 +54,10 @@ export function createInitialM8ProjectState(projectId: string): M8ProjectState {
     settingsSnapshotRev: -1,
     settingsRev: -1,
     workItemsSnapshotRev: -1,
+    workItemsRev: -1,
     entryRevisions: new Map(),
     workItemRevisions: new Map(),
+    activeSyncId: 0,
     syncing: {
       conversation: false,
       settings: false,
@@ -53,6 +65,34 @@ export function createInitialM8ProjectState(projectId: string): M8ProjectState {
     },
     bufferedFrames: [],
   };
+}
+
+function maxRevisionInMap(revisions: ReadonlyMap<string, number>): number {
+  let max = -1;
+  for (const rev of revisions.values()) {
+    if (rev > max) max = rev;
+  }
+  return max;
+}
+
+function getConversationMaxRev(state: M8ProjectState): number {
+  return Math.max(
+    state.conversationSnapshotRev,
+    state.conversationMetaRev,
+    maxRevisionInMap(state.entryRevisions),
+  );
+}
+
+function getSettingsMaxRev(state: M8ProjectState): number {
+  return Math.max(state.settingsSnapshotRev, state.settingsRev);
+}
+
+function getWorkItemsMaxRev(state: M8ProjectState): number {
+  return Math.max(
+    state.workItemsSnapshotRev,
+    state.workItemsRev,
+    maxRevisionInMap(state.workItemRevisions),
+  );
 }
 
 function upsertEntrySorted(
@@ -98,16 +138,57 @@ function frameProjectId(frame: M8ServerUpdate): string | null {
  * Starts a fresh REST sync cycle (e.g. on `m8_ready` or project switch) so incoming
  * M8 WebSocket frames are buffered until the corresponding REST snapshot resolves.
  */
-export function beginM8Sync(state: M8ProjectState): M8ProjectState {
+export function beginM8Sync(state: M8ProjectState, syncId?: number): M8ProjectState {
+  if (syncId !== undefined && syncId < state.activeSyncId) {
+    return state;
+  }
+  const nextSyncId = syncId ?? state.activeSyncId + 1;
+  const alreadySyncing =
+    state.syncing.conversation || state.syncing.settings || state.syncing.workItems;
   return {
     ...state,
+    activeSyncId: nextSyncId,
     syncing: {
       conversation: true,
       settings: true,
       workItems: true,
     },
+    bufferedFrames: alreadySyncing ? state.bufferedFrames : [],
+  };
+}
+
+/**
+ * Clears syncing flags after a failed REST sync so live WebSocket frames are never
+ * silently trapped in `bufferedFrames`. Buffered frames for resources that already
+ * have a loaded snapshot are replayed; frames for unloaded resources are dropped.
+ */
+export function abortM8Sync(state: M8ProjectState, syncId?: number): M8ProjectState {
+  if (syncId !== undefined && syncId !== state.activeSyncId) {
+    return state;
+  }
+  const frames = state.bufferedFrames;
+  let nextState: M8ProjectState = {
+    ...state,
+    syncing: {
+      conversation: false,
+      settings: false,
+      workItems: false,
+    },
     bufferedFrames: [],
   };
+  for (const frame of frames) {
+    if (
+      (frame.type === "m8_conversation" || frame.type === "m8_conversation_entry") &&
+      nextState.conversationSnapshotRev >= 0
+    ) {
+      nextState = applyM8Frame(nextState, frame);
+    } else if (frame.type === "m8_project_settings" && nextState.settingsSnapshotRev >= 0) {
+      nextState = applyM8Frame(nextState, frame);
+    } else if (frame.type === "m8_work_item" && nextState.workItemsSnapshotRev >= 0) {
+      nextState = applyM8Frame(nextState, frame);
+    }
+  }
+  return nextState;
 }
 
 /**
@@ -193,6 +274,7 @@ export function applyM8Frame(state: M8ProjectState, frame: M8ServerUpdate): M8Pr
       return {
         ...state,
         workItems: upsertWorkItemSorted(state.workItems, frame.workItem),
+        workItemsRev: Math.max(state.workItemsRev, frame.revision),
         workItemRevisions: nextRevisions,
       };
     }
@@ -202,13 +284,49 @@ export function applyM8Frame(state: M8ProjectState, frame: M8ServerUpdate): M8Pr
 /**
  * Replaces conversation entries with the newest REST snapshot page and flushes
  * buffered `m8_conversation` / `m8_conversation_entry` frames newer than `response.revision`.
+ * Guards against out-of-order older revisions and superseded sync requests.
  */
 export function applyConversationSnapshot(
   state: M8ProjectState,
   response: ProjectConversationResponse,
+  options?: M8SnapshotApplyOptions,
 ): M8ProjectState {
   if (response.conversation.projectId !== state.projectId) {
     return state;
+  }
+  if (options?.syncId !== undefined && options.syncId !== state.activeSyncId) {
+    return state;
+  }
+  if (options?.onlyWhenNotSyncing && state.syncing.conversation) {
+    return state;
+  }
+
+  const maxConvRev = getConversationMaxRev(state);
+  if (response.revision < maxConvRev) {
+    if (!state.syncing.conversation) {
+      return state;
+    }
+    const convFrames: M8ServerUpdate[] = [];
+    const remainingBuffered: M8ServerUpdate[] = [];
+    for (const frame of state.bufferedFrames) {
+      if (frame.type === "m8_conversation" || frame.type === "m8_conversation_entry") {
+        convFrames.push(frame);
+      } else {
+        remainingBuffered.push(frame);
+      }
+    }
+    let nextState: M8ProjectState = {
+      ...state,
+      syncing: {
+        ...state.syncing,
+        conversation: false,
+      },
+      bufferedFrames: remainingBuffered,
+    };
+    for (const frame of convFrames) {
+      nextState = applyM8Frame(nextState, frame);
+    }
+    return nextState;
   }
 
   const byId = new Map<string, ConversationEntry>();
@@ -248,6 +366,58 @@ export function applyConversationSnapshot(
     nextState = applyM8Frame(nextState, frame);
   }
   return nextState;
+}
+
+/**
+ * Merges the latest REST conversation page into existing entries without wiping
+ * earlier pages loaded via "Load earlier messages" and without rolling back
+ * newer live revisions.
+ */
+export function applyConversationRefresh(
+  state: M8ProjectState,
+  response: ProjectConversationResponse,
+): M8ProjectState {
+  if (response.conversation.projectId !== state.projectId) {
+    return state;
+  }
+  if (state.syncing.conversation) {
+    return state;
+  }
+  const maxConvRev = getConversationMaxRev(state);
+  if (response.revision < maxConvRev) {
+    return state;
+  }
+
+  const byId = new Map<string, ConversationEntry>();
+  for (const entry of state.entries) {
+    byId.set(entry.id, entry);
+  }
+  const nextRevisions = new Map(state.entryRevisions);
+
+  for (const entry of response.entries) {
+    const existingRev = nextRevisions.get(entry.id) ?? -1;
+    if (response.revision >= existingRev) {
+      byId.set(entry.id, entry);
+      nextRevisions.set(entry.id, response.revision);
+    }
+  }
+
+  const nextBeforeSeq =
+    state.conversationSnapshotRev < 0
+      ? response.nextBeforeSeq
+      : state.nextBeforeSeq === null || response.nextBeforeSeq === null
+        ? null
+        : Math.min(state.nextBeforeSeq, response.nextBeforeSeq);
+
+  return {
+    ...state,
+    conversation: response.conversation,
+    entries: [...byId.values()].sort((a, b) => a.seq - b.seq),
+    nextBeforeSeq,
+    conversationSnapshotRev: Math.max(state.conversationSnapshotRev, response.revision),
+    conversationMetaRev: Math.max(state.conversationMetaRev, response.revision),
+    entryRevisions: nextRevisions,
+  };
 }
 
 /**
@@ -298,12 +468,44 @@ export function applyConversationOlderPage(
 export function applySettingsSnapshot(
   state: M8ProjectState,
   response: ProjectSettingsResponse,
+  options?: M8SnapshotApplyOptions,
 ): M8ProjectState {
   if (response.settings.projectId !== state.projectId) {
     return state;
   }
-  if (!state.syncing.settings && response.revision < state.settingsRev) {
+  if (options?.syncId !== undefined && options.syncId !== state.activeSyncId) {
     return state;
+  }
+  if (options?.onlyWhenNotSyncing && state.syncing.settings) {
+    return state;
+  }
+
+  const maxSettingsRev = getSettingsMaxRev(state);
+  if (response.revision < maxSettingsRev) {
+    if (!state.syncing.settings) {
+      return state;
+    }
+    const settingsFrames: M8ServerUpdate[] = [];
+    const remainingBuffered: M8ServerUpdate[] = [];
+    for (const frame of state.bufferedFrames) {
+      if (frame.type === "m8_project_settings") {
+        settingsFrames.push(frame);
+      } else {
+        remainingBuffered.push(frame);
+      }
+    }
+    let nextState: M8ProjectState = {
+      ...state,
+      syncing: {
+        ...state.syncing,
+        settings: false,
+      },
+      bufferedFrames: remainingBuffered,
+    };
+    for (const frame of settingsFrames) {
+      nextState = applyM8Frame(nextState, frame);
+    }
+    return nextState;
   }
 
   const settingsFrames: M8ServerUpdate[] = [];
@@ -336,11 +538,48 @@ export function applySettingsSnapshot(
 
 /**
  * Applies the REST work items list snapshot and flushes buffered `m8_work_item` frames.
+ * Guards against out-of-order older revisions and superseded sync requests.
  */
 export function applyWorkItemsSnapshot(
   state: M8ProjectState,
   response: WorkItemListResponse,
+  options?: M8SnapshotApplyOptions,
 ): M8ProjectState {
+  if (options?.syncId !== undefined && options.syncId !== state.activeSyncId) {
+    return state;
+  }
+  if (options?.onlyWhenNotSyncing && state.syncing.workItems) {
+    return state;
+  }
+
+  const maxWorkItemsRev = getWorkItemsMaxRev(state);
+  if (response.revision < maxWorkItemsRev) {
+    if (!state.syncing.workItems) {
+      return state;
+    }
+    const workItemFrames: M8ServerUpdate[] = [];
+    const remainingBuffered: M8ServerUpdate[] = [];
+    for (const frame of state.bufferedFrames) {
+      if (frame.type === "m8_work_item") {
+        workItemFrames.push(frame);
+      } else {
+        remainingBuffered.push(frame);
+      }
+    }
+    let nextState: M8ProjectState = {
+      ...state,
+      syncing: {
+        ...state.syncing,
+        workItems: false,
+      },
+      bufferedFrames: remainingBuffered,
+    };
+    for (const frame of workItemFrames) {
+      nextState = applyM8Frame(nextState, frame);
+    }
+    return nextState;
+  }
+
   const workItemFrames: M8ServerUpdate[] = [];
   const remainingBuffered: M8ServerUpdate[] = [];
   for (const frame of state.bufferedFrames) {
@@ -363,6 +602,7 @@ export function applyWorkItemsSnapshot(
     ...state,
     workItems: [...byId.values()].sort((a, b) => a.number - b.number),
     workItemsSnapshotRev: response.revision,
+    workItemsRev: response.revision,
     workItemRevisions,
     syncing: {
       ...state.syncing,
@@ -398,17 +638,25 @@ export function applyRestConversationEntry(
 }
 
 /**
- * Applies a REST-returned WorkItem immediately without overwriting a newer live WS update.
+ * Applies a REST-returned WorkItem immediately without overwriting a newer live WS update
+ * or newer snapshot revision.
  */
 export function applyRestWorkItem(
   state: M8ProjectState,
   workItem: WorkItem,
+  revision?: number,
 ): M8ProjectState {
   if (workItem.projectId !== state.projectId) return state;
   const liveWsRev = state.workItemRevisions.get(workItem.id);
-  const hasNewerWs = liveWsRev !== undefined && liveWsRev > state.workItemsSnapshotRev;
-  if (hasNewerWs) {
-    return state;
+  if (revision !== undefined) {
+    if (revision < Math.max(state.workItemsSnapshotRev, liveWsRev ?? -1)) {
+      return state;
+    }
+  } else {
+    const hasNewerWs = liveWsRev !== undefined && liveWsRev > state.workItemsSnapshotRev;
+    if (hasNewerWs) {
+      return state;
+    }
   }
   return {
     ...state,
@@ -439,5 +687,259 @@ export function shouldRefetchWorkItemDetail(
     case "m8_project_settings":
     case "m8_conversation":
       return false;
+  }
+}
+
+export type M8ProjectSyncSnapshots = {
+  conversation: ProjectConversationResponse;
+  settings: ProjectSettingsResponse;
+  workItems: WorkItemListResponse;
+};
+
+/**
+ * Orchestrates a full project M8 REST sync with a monotonic request-id guard and
+ * failure cleanup so `state.syncing` never freezes and overlapping syncs never race.
+ */
+export async function executeM8ProjectSync(params: {
+  projectId: string;
+  syncId: number;
+  isCurrentSync: (projectId: string, syncId: number) => boolean;
+  fetchSnapshots: (projectId: string) => Promise<M8ProjectSyncSnapshots>;
+  updateState: (projectId: string, updater: (prev: M8ProjectState) => M8ProjectState) => void;
+  setLoading: (projectId: string, loading: boolean) => void;
+  setUnavailable: (projectId: string, unavailable: boolean) => void;
+  setError: (projectId: string, error: string | null) => void;
+}): Promise<void> {
+  const {
+    projectId,
+    syncId,
+    isCurrentSync,
+    fetchSnapshots,
+    updateState,
+    setLoading,
+    setUnavailable,
+    setError,
+  } = params;
+
+  setLoading(projectId, true);
+  setError(projectId, null);
+  updateState(projectId, state => beginM8Sync(state, syncId));
+
+  try {
+    const { conversation, settings, workItems } = await fetchSnapshots(projectId);
+    if (!isCurrentSync(projectId, syncId)) return;
+
+    setUnavailable(projectId, false);
+    updateState(projectId, state => {
+      let next = applyConversationSnapshot(state, conversation, { syncId });
+      next = applySettingsSnapshot(next, settings, { syncId });
+      next = applyWorkItemsSnapshot(next, workItems, { syncId });
+      return next;
+    });
+  } catch (err) {
+    if (!isCurrentSync(projectId, syncId)) return;
+    updateState(projectId, state => abortM8Sync(state, syncId));
+    if (err instanceof ApiClientError && (err.status === 404 || err.status === 501)) {
+      setUnavailable(projectId, true);
+    } else {
+      setError(
+        projectId,
+        err instanceof Error ? err.message : "Failed to load project conversation",
+      );
+    }
+  } finally {
+    if (isCurrentSync(projectId, syncId)) {
+      setLoading(projectId, false);
+    }
+  }
+}
+
+export function makeTaskDetailKey(projectId: string, taskId: string): string {
+  return `${projectId}:${taskId}`;
+}
+
+export type TaskDetailState = {
+  selectedTaskKey: string | null;
+  detailsByTaskKey: ReadonlyMap<string, WorkItemDetailResponse>;
+  latestRequestIdByTaskKey: ReadonlyMap<string, number>;
+  loading: boolean;
+  error: string | null;
+};
+
+export function createInitialTaskDetailState(): TaskDetailState {
+  return {
+    selectedTaskKey: null,
+    detailsByTaskKey: new Map(),
+    latestRequestIdByTaskKey: new Map(),
+    loading: false,
+    error: null,
+  };
+}
+
+export function selectTaskDetail(
+  state: TaskDetailState,
+  projectId: string | null,
+  taskId: string | null,
+): TaskDetailState {
+  const nextKey = projectId && taskId ? makeTaskDetailKey(projectId, taskId) : null;
+  if (nextKey === state.selectedTaskKey) {
+    return state;
+  }
+  return {
+    ...state,
+    selectedTaskKey: nextKey,
+    loading: false,
+    error: null,
+  };
+}
+
+export function beginTaskDetailLoad(
+  state: TaskDetailState,
+  projectId: string,
+  taskId: string,
+  requestId: number,
+  showLoading: boolean,
+): TaskDetailState {
+  const key = makeTaskDetailKey(projectId, taskId);
+  const prevReqId = state.latestRequestIdByTaskKey.get(key) ?? 0;
+  const latestRequestIdByTaskKey = new Map(state.latestRequestIdByTaskKey);
+  latestRequestIdByTaskKey.set(key, Math.max(prevReqId, requestId));
+
+  if (state.selectedTaskKey === key && showLoading) {
+    return {
+      ...state,
+      latestRequestIdByTaskKey,
+      loading: true,
+      error: null,
+    };
+  }
+  return {
+    ...state,
+    latestRequestIdByTaskKey,
+  };
+}
+
+export function applyTaskDetailSuccess(
+  state: TaskDetailState,
+  projectId: string,
+  taskId: string,
+  requestId: number,
+  detail: WorkItemDetailResponse,
+): { state: TaskDetailState; acceptedDetail: boolean } {
+  if (detail.workItem.projectId !== projectId || detail.workItem.id !== taskId) {
+    return { state, acceptedDetail: false };
+  }
+  const key = makeTaskDetailKey(projectId, taskId);
+  const existing = state.detailsByTaskKey.get(key);
+  const acceptedDetail = existing === undefined || detail.revision >= existing.revision;
+  const latestReqId = state.latestRequestIdByTaskKey.get(key);
+  const isLatestRequest = latestReqId === undefined || requestId >= latestReqId;
+
+  let detailsByTaskKey = state.detailsByTaskKey;
+  if (acceptedDetail) {
+    const nextMap = new Map(state.detailsByTaskKey);
+    nextMap.set(key, detail);
+    detailsByTaskKey = nextMap;
+  }
+
+  const isSelected = state.selectedTaskKey === key;
+  return {
+    acceptedDetail,
+    state: {
+      ...state,
+      detailsByTaskKey,
+      ...(isSelected && isLatestRequest ? { loading: false, error: null } : {}),
+    },
+  };
+}
+
+export function applyTaskDetailError(
+  state: TaskDetailState,
+  projectId: string,
+  taskId: string,
+  requestId: number,
+  errorMessage: string,
+): TaskDetailState {
+  const key = makeTaskDetailKey(projectId, taskId);
+  const latestReqId = state.latestRequestIdByTaskKey.get(key);
+  const isLatestRequest = latestReqId === undefined || requestId >= latestReqId;
+  if (state.selectedTaskKey !== key || !isLatestRequest) {
+    return state;
+  }
+  return {
+    ...state,
+    loading: false,
+    error: errorMessage,
+  };
+}
+
+/**
+ * Orchestrates loading a Task's detail + optional worker session events with
+ * monotonic revision, request-id, and selected-task guards.
+ */
+export async function executeTaskDetailLoad(params: {
+  projectId: string;
+  taskId: string;
+  requestId: number;
+  showLoading: boolean;
+  isLatestRequest: (key: string, requestId: number) => boolean;
+  getAcceptedRevision?: (key: string) => number;
+  recordAcceptedRevision?: (key: string, revision: number) => void;
+  fetchDetail: (projectId: string, taskId: string) => Promise<WorkItemDetailResponse>;
+  fetchSessionEvents?: (sessionId: string) => Promise<readonly AgentEvent[]>;
+  updateDetailState: (updater: (prev: TaskDetailState) => TaskDetailState) => void;
+  onWorkItem: (projectId: string, workItem: WorkItem, revision: number) => void;
+  onSessionEvents?: (sessionId: string, events: readonly AgentEvent[]) => void;
+}): Promise<void> {
+  const {
+    projectId,
+    taskId,
+    requestId,
+    showLoading,
+    isLatestRequest,
+    getAcceptedRevision,
+    recordAcceptedRevision,
+    fetchDetail,
+    fetchSessionEvents,
+    updateDetailState,
+    onWorkItem,
+    onSessionEvents,
+  } = params;
+  const key = makeTaskDetailKey(projectId, taskId);
+
+  updateDetailState(prev => beginTaskDetailLoad(prev, projectId, taskId, requestId, showLoading));
+
+  try {
+    const detail = await fetchDetail(projectId, taskId);
+    updateDetailState(
+      prev => applyTaskDetailSuccess(prev, projectId, taskId, requestId, detail).state,
+    );
+
+    const prevRev = getAcceptedRevision ? getAcceptedRevision(key) : -1;
+    if (detail.revision < prevRev) {
+      return;
+    }
+    recordAcceptedRevision?.(key, detail.revision);
+
+    onWorkItem(projectId, detail.workItem, detail.revision);
+
+    if (detail.workItem.sessionId && fetchSessionEvents && onSessionEvents) {
+      try {
+        const events = await fetchSessionEvents(detail.workItem.sessionId);
+        if (isLatestRequest(key, requestId)) {
+          onSessionEvents(detail.workItem.sessionId, events);
+        }
+      } catch {
+        // Optional legacy session event replay; Task still renders durable messages and cards.
+      }
+    }
+  } catch (err) {
+    const message =
+      err instanceof ApiClientError && (err.status === 404 || err.status === 501)
+        ? "Task detail endpoint not available on server yet."
+        : err instanceof Error
+          ? err.message
+          : "Failed to load task details";
+    updateDetailState(prev => applyTaskDetailError(prev, projectId, taskId, requestId, message));
   }
 }

@@ -5,6 +5,7 @@ import {
   useReducer,
   useRef,
   useState,
+  type ReactElement,
   type ReactNode,
 } from "react";
 import type {
@@ -19,15 +20,17 @@ import type {
   SendConversationMessageRequest,
   UpdateProfileRequest,
   UpdateProjectSettingsRequest,
-  WorkItemDetailResponse,
 } from "@ygg/protocol";
-import { ApiClientError, createApiClient } from "./api/client.js";
+import { createApiClient } from "./api/client.js";
 import { createHttpM8Client } from "./api/m8-client.js";
 import { createM8StubRuntime, type DemoConfig } from "./api/m8-stub.js";
 import { connectSocket, type ConnectionStatus } from "./api/socket.js";
 import { STRINGS } from "./i18n/strings.js";
 import type { BoardAnchorSelection } from "./state/board.js";
-import type { CoordinatorAgentInfo } from "./state/m8-coordinator.js";
+import type {
+  CoordinatorAgentInfo,
+  SelectCoordinatorOutcome,
+} from "./state/m8-coordinator.js";
 import {
   addComposerAnchor,
   buildConversationMessagePayload,
@@ -37,16 +40,21 @@ import {
 import { computeShellLayout } from "./state/m8-layout.js";
 import {
   applyConversationOlderPage,
-  applyConversationSnapshot,
+  applyConversationRefresh,
   applyM8Frame,
   applyRestConversationEntry,
   applyRestWorkItem,
   applySettingsSnapshot,
   applyWorkItemsSnapshot,
-  beginM8Sync,
   createInitialM8ProjectState,
+  createInitialTaskDetailState,
+  executeM8ProjectSync,
+  executeTaskDetailLoad,
+  makeTaskDetailKey,
+  selectTaskDetail,
   shouldRefetchWorkItemDetail,
   type M8ProjectState,
+  type TaskDetailState,
 } from "./state/m8-store.js";
 import { groupWorkItemsForSidebar } from "./state/m8-tasks.js";
 import { deriveProjectRuns } from "./state/orchestration.js";
@@ -71,7 +79,15 @@ import { FilePreviewPanel } from "./views/FilePreviewPanel.js";
 import { MiddleHeader } from "./views/MiddleHeader.js";
 import { ProjectSettingsDialog, type SettingsTab } from "./views/ProjectSettingsDialog.js";
 import { Sidebar } from "./views/Sidebar.js";
-import { TaskPanel } from "./views/TaskPanel.js";
+import { TaskPanel, type TaskPanelProps } from "./views/TaskPanel.js";
+
+/**
+ * Renders the TaskPanel keyed by `workItem.id` so local draft, error, nudge, and busy state
+ * reset cleanly whenever the user switches to a different Task.
+ */
+export function renderTaskPanelElement(props: TaskPanelProps): ReactElement {
+  return <TaskPanel key={props.workItem.id} {...props} />;
+}
 
 function readBrowserStorage() {
   return typeof window !== "undefined" ? window.localStorage : undefined;
@@ -147,15 +163,16 @@ export function App({
   const [loadingOlderByProject, setLoadingOlderByProject] = useState<
     Readonly<Record<string, boolean>>
   >({});
+  const [historyErrorByProject, setHistoryErrorByProject] = useState<
+    Readonly<Record<string, string | null>>
+  >({});
 
   const [rightPanel, setRightPanel] = useState<RightPanelSelection>(() =>
     demoConfig?.taskId ? { kind: "task", taskId: demoConfig.taskId, tab: "thread" } : null,
   );
-  const [taskDetails, setTaskDetails] = useState<ReadonlyMap<string, WorkItemDetailResponse>>(
-    () => new Map(),
+  const [taskDetailState, setTaskDetailState] = useState<TaskDetailState>(
+    createInitialTaskDetailState,
   );
-  const [taskDetailLoading, setTaskDetailLoading] = useState(false);
-  const [taskDetailError, setTaskDetailError] = useState<string | null>(null);
   const [fetchedWorkerEvents, setFetchedWorkerEvents] = useState<
     ReadonlyMap<string, readonly AgentEvent[]>
   >(() => new Map());
@@ -206,6 +223,11 @@ export function App({
   const rightPanelRef = useRef<RightPanelSelection>(rightPanel);
   rightPanelRef.current = rightPanel;
   const lastRequestedTaskKeyRef = useRef<string | null>(null);
+  const syncSeqRef = useRef(0);
+  const activeSyncIdByProjectRef = useRef<Map<string, number>>(new Map());
+  const taskDetailReqSeqRef = useRef(0);
+  const taskDetailLatestReqRef = useRef<Map<string, number>>(new Map());
+  const taskDetailAcceptedRevRef = useRef<Map<string, number>>(new Map());
 
   useEffect(() => {
     savePreferences(readBrowserStorage(), preferences);
@@ -233,46 +255,38 @@ export function App({
   const loadTaskDetail = useCallback(
     async (projectId: string, taskId: string, showLoading: boolean) => {
       if (!m8 || !api) return;
-      lastRequestedTaskKeyRef.current = `${projectId}:${taskId}`;
-      if (showLoading) {
-        setTaskDetailLoading(true);
-        setTaskDetailError(null);
-      }
-      try {
-        const detail = await m8.getWorkItemDetail(projectId, taskId);
-        setTaskDetails(prev => {
-          const next = new Map(prev);
-          next.set(taskId, detail);
-          return next;
-        });
-        updateProjectM8State(projectId, state => applyRestWorkItem(state, detail.workItem));
+      const key = makeTaskDetailKey(projectId, taskId);
+      const requestId = ++taskDetailReqSeqRef.current;
+      taskDetailLatestReqRef.current.set(key, requestId);
+      lastRequestedTaskKeyRef.current = key;
 
-        if (detail.workItem.sessionId) {
-          try {
-            const envelopes = await api.getSessionEvents(detail.workItem.sessionId);
-            setFetchedWorkerEvents(prev => {
-              const next = new Map(prev);
-              next.set(
-                detail.workItem.sessionId!,
-                envelopes.map(envelope => envelope.event),
-              );
-              return next;
-            });
-          } catch {
-            // Optional legacy session event replay; Task still renders durable messages and cards.
-          }
-        }
-      } catch (err) {
-        if (err instanceof ApiClientError && (err.status === 404 || err.status === 501)) {
-          setTaskDetailError("Task detail endpoint not available on server yet.");
-        } else {
-          setTaskDetailError(err instanceof Error ? err.message : "Failed to load task details");
-        }
-      } finally {
-        if (showLoading) {
-          setTaskDetailLoading(false);
-        }
-      }
+      await executeTaskDetailLoad({
+        projectId,
+        taskId,
+        requestId,
+        showLoading,
+        isLatestRequest: (taskKey, reqId) => taskDetailLatestReqRef.current.get(taskKey) === reqId,
+        getAcceptedRevision: taskKey => taskDetailAcceptedRevRef.current.get(taskKey) ?? -1,
+        recordAcceptedRevision: (taskKey, revision) => {
+          taskDetailAcceptedRevRef.current.set(taskKey, revision);
+        },
+        fetchDetail: (projId, id) => m8.getWorkItemDetail(projId, id),
+        fetchSessionEvents: async sessionId => {
+          const envelopes = await api.getSessionEvents(sessionId);
+          return envelopes.map(envelope => envelope.event);
+        },
+        updateDetailState: updater => setTaskDetailState(updater),
+        onWorkItem: (projId, workItem, revision) => {
+          updateProjectM8State(projId, state => applyRestWorkItem(state, workItem, revision));
+        },
+        onSessionEvents: (sessionId, events) => {
+          setFetchedWorkerEvents(prev => {
+            const next = new Map(prev);
+            next.set(sessionId, events);
+            return next;
+          });
+        },
+      });
     },
     [api, m8, updateProjectM8State],
   );
@@ -280,36 +294,29 @@ export function App({
   const syncProjectM8 = useCallback(
     async (projectId: string) => {
       if (!m8) return;
-      setM8LoadingByProject(prev => ({ ...prev, [projectId]: true }));
-      setM8ErrorByProject(prev => ({ ...prev, [projectId]: null }));
-      updateProjectM8State(projectId, beginM8Sync);
+      const syncId = ++syncSeqRef.current;
+      activeSyncIdByProjectRef.current.set(projectId, syncId);
+      setHistoryErrorByProject(prev => ({ ...prev, [projectId]: null }));
 
-      try {
-        const [convRes, settingsRes, workItemsRes] = await Promise.all([
-          m8.getConversation(projectId),
-          m8.getProjectSettings(projectId),
-          m8.listWorkItems(projectId),
-        ]);
-
-        setM8UnavailableByProject(prev => ({ ...prev, [projectId]: false }));
-        updateProjectM8State(projectId, state => {
-          let next = applyConversationSnapshot(state, convRes);
-          next = applySettingsSnapshot(next, settingsRes);
-          next = applyWorkItemsSnapshot(next, workItemsRes);
-          return next;
-        });
-      } catch (err) {
-        if (err instanceof ApiClientError && (err.status === 404 || err.status === 501)) {
-          setM8UnavailableByProject(prev => ({ ...prev, [projectId]: true }));
-        } else {
-          setM8ErrorByProject(prev => ({
-            ...prev,
-            [projectId]: err instanceof Error ? err.message : "Failed to load project conversation",
-          }));
-        }
-      } finally {
-        setM8LoadingByProject(prev => ({ ...prev, [projectId]: false }));
-      }
+      await executeM8ProjectSync({
+        projectId,
+        syncId,
+        isCurrentSync: (projId, id) => activeSyncIdByProjectRef.current.get(projId) === id,
+        fetchSnapshots: async projId => {
+          const [conversation, settings, workItems] = await Promise.all([
+            m8.getConversation(projId),
+            m8.getProjectSettings(projId),
+            m8.listWorkItems(projId),
+          ]);
+          return { conversation, settings, workItems };
+        },
+        updateState: updateProjectM8State,
+        setLoading: (projId, loading) =>
+          setM8LoadingByProject(prev => ({ ...prev, [projId]: loading })),
+        setUnavailable: (projId, unavailable) =>
+          setM8UnavailableByProject(prev => ({ ...prev, [projId]: unavailable })),
+        setError: (projId, error) => setM8ErrorByProject(prev => ({ ...prev, [projId]: error })),
+      });
     },
     [m8, updateProjectM8State],
   );
@@ -397,15 +404,20 @@ export function App({
   useEffect(() => {
     if (!selectedProjectId || !m8 || rightPanel?.kind !== "task") {
       lastRequestedTaskKeyRef.current = null;
+      setTaskDetailState(prev => selectTaskDetail(prev, null, null));
       return;
     }
-    const requestKey = `${selectedProjectId}:${rightPanel.taskId}`;
-    if (taskDetails.has(rightPanel.taskId) || lastRequestedTaskKeyRef.current === requestKey) {
+    setTaskDetailState(prev => selectTaskDetail(prev, selectedProjectId, rightPanel.taskId));
+    const requestKey = makeTaskDetailKey(selectedProjectId, rightPanel.taskId);
+    if (
+      taskDetailState.detailsByTaskKey.has(requestKey) ||
+      lastRequestedTaskKeyRef.current === requestKey
+    ) {
       return;
     }
     lastRequestedTaskKeyRef.current = requestKey;
     void loadTaskDetail(selectedProjectId, rightPanel.taskId, true);
-  }, [loadTaskDetail, m8, rightPanel, selectedProjectId, taskDetails]);
+  }, [loadTaskDetail, m8, rightPanel, selectedProjectId, taskDetailState.detailsByTaskKey]);
 
   const activeM8State = selectedProjectId
     ? (m8States.get(selectedProjectId) ?? createInitialM8ProjectState(selectedProjectId))
@@ -453,6 +465,7 @@ export function App({
   function handleSelectProject(projectId: string) {
     setPreferences(prev => ({ ...prev, selectedProjectId: projectId || null }));
     setRightPanel(null);
+    setTaskDetailState(prev => selectTaskDetail(prev, null, null));
     setPendingProviderChange(null);
     setCoordinatorError(null);
   }
@@ -464,6 +477,7 @@ export function App({
   function handleOpenTask(taskId: string, tab: TaskPanelTab = "thread") {
     setRightPanel({ kind: "task", taskId, tab });
     if (selectedProjectId) {
+      setTaskDetailState(prev => selectTaskDetail(prev, selectedProjectId, taskId));
       void loadTaskDetail(selectedProjectId, taskId, true);
     }
   }
@@ -480,8 +494,11 @@ export function App({
     setRightPanel(null);
   }
 
-  async function handleSelectCoordinator(profileId: string, confirmationToken?: string) {
-    if (!m8 || !selectedProjectId) return;
+  async function handleSelectCoordinator(
+    profileId: string,
+    confirmationToken?: string,
+  ): Promise<SelectCoordinatorOutcome> {
+    if (!m8 || !selectedProjectId) return "noop";
     setCoordinatorBusy(true);
     setCoordinatorError(null);
     try {
@@ -493,7 +510,7 @@ export function App({
         setPendingProviderChange(res.confirmation);
         setSettingsInitialTab("coordinator");
         setSettingsOpen(true);
-        return;
+        return "confirmation_required";
       }
       setPendingProviderChange(null);
       updateProjectM8State(selectedProjectId, state => {
@@ -508,6 +525,7 @@ export function App({
         };
         return next;
       });
+      return "updated";
     } catch (err) {
       const msg = err instanceof Error ? err.message : "Failed to select coordinator";
       setCoordinatorError(msg);
@@ -545,14 +563,21 @@ export function App({
 
   async function handleLoadEarlier() {
     if (!m8 || !selectedProjectId || !activeM8State?.nextBeforeSeq) return;
-    setLoadingOlderByProject(prev => ({ ...prev, [selectedProjectId]: true }));
+    const projectId = selectedProjectId;
+    const beforeSeq = activeM8State.nextBeforeSeq;
+    setLoadingOlderByProject(prev => ({ ...prev, [projectId]: true }));
+    setHistoryErrorByProject(prev => ({ ...prev, [projectId]: null }));
     try {
-      const page = await m8.getConversation(selectedProjectId, {
-        beforeSeq: activeM8State.nextBeforeSeq,
-      });
-      updateProjectM8State(selectedProjectId, state => applyConversationOlderPage(state, page));
+      const page = await m8.getConversation(projectId, { beforeSeq });
+      updateProjectM8State(projectId, state => applyConversationOlderPage(state, page));
+    } catch (err) {
+      setHistoryErrorByProject(prev => ({
+        ...prev,
+        [projectId]:
+          err instanceof Error ? err.message : STRINGS.conversation.loadEarlierFailed,
+      }));
     } finally {
-      setLoadingOlderByProject(prev => ({ ...prev, [selectedProjectId]: false }));
+      setLoadingOlderByProject(prev => ({ ...prev, [projectId]: false }));
     }
   }
 
@@ -584,13 +609,27 @@ export function App({
 
     async onAnswerQuestion(cardId, text) {
       if (!m8 || !selectedProjectId) return;
-      const answerEntry = await m8.answerQuestionCard(selectedProjectId, cardId, { text });
-      updateProjectM8State(selectedProjectId, state =>
-        applyRestConversationEntry(state, answerEntry),
-      );
-      await syncProjectM8(selectedProjectId);
+      const projectId = selectedProjectId;
+      const answerEntry = await m8.answerQuestionCard(projectId, cardId, { text });
+      updateProjectM8State(projectId, state => applyRestConversationEntry(state, answerEntry));
+      try {
+        const [convRes, workItemsRes] = await Promise.all([
+          m8.getConversation(projectId),
+          m8.listWorkItems(projectId),
+        ]);
+        updateProjectM8State(projectId, state => {
+          let next = applyConversationRefresh(state, convRes);
+          next = applyWorkItemsSnapshot(next, workItemsRes, { onlyWhenNotSyncing: true });
+          return next;
+        });
+      } catch (err) {
+        setM8ErrorByProject(prev => ({
+          ...prev,
+          [projectId]: err instanceof Error ? err.message : "Failed to load project conversation",
+        }));
+      }
       if (rightPanel?.kind === "task") {
-        void loadTaskDetail(selectedProjectId, rightPanel.taskId, false);
+        void loadTaskDetail(projectId, rightPanel.taskId, false);
       }
     },
 
@@ -619,9 +658,14 @@ export function App({
       });
       if (res.status === "confirmation_required") {
         if (res.confirmation.candidateSha !== candidateSha) {
-          void m8.listWorkItems(selectedProjectId).then(list =>
-            updateProjectM8State(selectedProjectId, state => applyWorkItemsSnapshot(state, list)),
-          );
+          void m8
+            .listWorkItems(selectedProjectId)
+            .then(list =>
+              updateProjectM8State(selectedProjectId, state =>
+                applyWorkItemsSnapshot(state, list, { onlyWhenNotSyncing: true }),
+              ),
+            )
+            .catch(() => {});
           if (rightPanel?.kind === "task" && rightPanel.taskId === taskId) {
             void loadTaskDetail(selectedProjectId, taskId, false);
           }
@@ -630,7 +674,9 @@ export function App({
       }
       if (res.status === "candidate_changed") {
         const list = await m8.listWorkItems(selectedProjectId);
-        updateProjectM8State(selectedProjectId, state => applyWorkItemsSnapshot(state, list));
+        updateProjectM8State(selectedProjectId, state =>
+          applyWorkItemsSnapshot(state, list, { onlyWhenNotSyncing: true }),
+        );
         if (rightPanel?.kind === "task" && rightPanel.taskId === taskId) {
           void loadTaskDetail(selectedProjectId, taskId, false);
         }
@@ -650,7 +696,9 @@ export function App({
       const res = await m8.runHostCheckWorkItem(selectedProjectId, taskId, { candidateSha });
       if (res.status === "candidate_changed") {
         const list = await m8.listWorkItems(selectedProjectId);
-        updateProjectM8State(selectedProjectId, state => applyWorkItemsSnapshot(state, list));
+        updateProjectM8State(selectedProjectId, state =>
+          applyWorkItemsSnapshot(state, list, { onlyWhenNotSyncing: true }),
+        );
         if (rightPanel?.kind === "task" && rightPanel.taskId === taskId) {
           void loadTaskDetail(selectedProjectId, taskId, false);
         }
@@ -667,7 +715,9 @@ export function App({
       const res = await m8.rebaseRetestWorkItem(selectedProjectId, taskId, { candidateSha });
       if (res.status === "candidate_changed") {
         const list = await m8.listWorkItems(selectedProjectId);
-        updateProjectM8State(selectedProjectId, state => applyWorkItemsSnapshot(state, list));
+        updateProjectM8State(selectedProjectId, state =>
+          applyWorkItemsSnapshot(state, list, { onlyWhenNotSyncing: true }),
+        );
         if (rightPanel?.kind === "task" && rightPanel.taskId === taskId) {
           void loadTaskDetail(selectedProjectId, taskId, false);
         }
@@ -704,7 +754,9 @@ export function App({
     await Promise.all([
       loadTaskDetail(selectedProjectId, taskId, false),
       m8.listWorkItems(selectedProjectId).then(res =>
-        updateProjectM8State(selectedProjectId, state => applyWorkItemsSnapshot(state, res)),
+        updateProjectM8State(selectedProjectId, state =>
+          applyWorkItemsSnapshot(state, res, { onlyWhenNotSyncing: true }),
+        ),
       ),
     ]);
   }
@@ -760,27 +812,26 @@ export function App({
     const workerEvents =
       liveEvents && liveEvents.length > 0 ? liveEvents : (initialEvents ?? []);
 
-    return (
-      <TaskPanel
-        workItem={workItem}
-        detail={taskDetails.get(workItem.id) ?? null}
-        detailLoading={taskDetailLoading}
-        detailError={taskDetailError}
-        workerEvents={workerEvents}
-        workItems={activeM8State?.workItems ?? []}
-        activeTab={rightPanel.tab}
-        onChangeTab={tab => setRightPanel({ kind: "task", taskId: workItem.id, tab })}
-        onBoardMode={onBoardMode}
-        onClose={() => setRightPanel(null)}
-        onSendMessage={handleMessageTask}
-        onCancel={cardCallbacks.onCancelTask}
-        onDiscard={cardCallbacks.onDiscardTask}
-        onRebaseRetest={cardCallbacks.onRebaseRetestTask}
-        onLand={cardCallbacks.onLandTask}
-        onRunHostCheck={cardCallbacks.onRunHostCheckTask}
-        cardCallbacks={cardCallbacks}
-      />
-    );
+    const detailKey = makeTaskDetailKey(workItem.projectId, workItem.id);
+    return renderTaskPanelElement({
+      workItem,
+      detail: taskDetailState.detailsByTaskKey.get(detailKey) ?? null,
+      detailLoading: taskDetailState.loading,
+      detailError: taskDetailState.error,
+      workerEvents,
+      workItems: activeM8State?.workItems ?? [],
+      activeTab: rightPanel.tab,
+      onChangeTab: tab => setRightPanel({ kind: "task", taskId: workItem.id, tab }),
+      onBoardMode,
+      onClose: () => setRightPanel(null),
+      onSendMessage: handleMessageTask,
+      onCancel: cardCallbacks.onCancelTask,
+      onDiscard: cardCallbacks.onDiscardTask,
+      onRebaseRetest: cardCallbacks.onRebaseRetestTask,
+      onLand: cardCallbacks.onLandTask,
+      onRunHostCheck: cardCallbacks.onRunHostCheckTask,
+      cardCallbacks,
+    });
   }
 
   if (!token && !demoEnabled) {
@@ -814,6 +865,9 @@ export function App({
     ? Boolean(m8UnavailableByProject[selectedProjectId])
     : false;
   const m8LoadError = selectedProjectId ? (m8ErrorByProject[selectedProjectId] ?? null) : null;
+  const historyLoadError = selectedProjectId
+    ? (historyErrorByProject[selectedProjectId] ?? null)
+    : null;
   const standaloneRightPanel = mode === "chat" ? renderRightPanelContent(false) : null;
 
   return (
@@ -941,7 +995,8 @@ export function App({
                   </button>
                 </div>
               </div>
-            ) : m8LoadError && !activeM8State?.conversation ? (
+            ) : m8LoadError &&
+              (!activeM8State?.conversation || activeM8State.conversationSnapshotRev === -1) ? (
               <div className="m8-empty-state">
                 <h2>Could not load project conversation</h2>
                 <p>{m8LoadError}</p>
@@ -953,7 +1008,7 @@ export function App({
                       if (selectedProjectId) void syncProjectM8(selectedProjectId);
                     }}
                   >
-                    Retry
+                    {STRINGS.shell.retry}
                   </button>
                 </div>
               </div>
@@ -969,6 +1024,11 @@ export function App({
                 loadingHistory={
                   selectedProjectId ? Boolean(loadingOlderByProject[selectedProjectId]) : false
                 }
+                historyError={historyLoadError}
+                syncError={m8LoadError}
+                onRetrySync={() => {
+                  if (selectedProjectId) void syncProjectM8(selectedProjectId);
+                }}
                 workItems={activeM8State?.workItems ?? []}
                 boardScene={activeBoardScene}
                 profiles={profiles}
@@ -976,7 +1036,9 @@ export function App({
                 composerAnchors={activeAnchors}
                 coordinatorBusy={coordinatorBusy}
                 coordinatorError={coordinatorError}
-                onSelectCoordinator={profileId => handleSelectCoordinator(profileId)}
+                onSelectCoordinator={async profileId => {
+                  await handleSelectCoordinator(profileId);
+                }}
                 onOpenProfilesSettings={() => {
                   setSettingsInitialTab("profiles");
                   setSettingsOpen(true);

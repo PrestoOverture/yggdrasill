@@ -2,7 +2,12 @@ import { useState, type FormEvent } from "react";
 import type { ConversationCardEntry, WorkItem } from "@ygg/protocol";
 import { STRINGS } from "../i18n/strings.js";
 import { formatBoardTimestamp, formatShortSha } from "../state/board.js";
-import { deriveCardActions, isLandRefusedCard } from "../state/m8-cards.js";
+import {
+  deriveCardActions,
+  isLandRefusedCard,
+  resolveReassignTargetId,
+  type DeriveCardActionsOptions,
+} from "../state/m8-cards.js";
 import {
   createHostCheckConfirmation,
   executeLandAttempt,
@@ -45,20 +50,27 @@ export function ConversationCardView({
   entry,
   workItemsById,
   latestReadyCardIdByWorkItem,
+  cardSuperseding,
   highlighted = false,
   callbacks,
 }: {
   entry: ConversationCardEntry;
   workItemsById: ReadonlyMap<string, WorkItem>;
   latestReadyCardIdByWorkItem?: ReadonlyMap<string, string>;
+  cardSuperseding?: DeriveCardActionsOptions;
   highlighted?: boolean;
   callbacks: CardActionCallbacks;
 }) {
-  const actions = deriveCardActions(
-    entry,
-    workItemsById,
-    latestReadyCardIdByWorkItem ? { latestReadyCardIdByWorkItem } : undefined,
-  );
+  const mergedSuperseding: DeriveCardActionsOptions | undefined =
+    cardSuperseding || latestReadyCardIdByWorkItem
+      ? {
+          ...cardSuperseding,
+          ...(latestReadyCardIdByWorkItem && !cardSuperseding?.latestReadyCardIdByWorkItem
+            ? { latestReadyCardIdByWorkItem }
+            : {}),
+        }
+      : undefined;
+  const actions = deriveCardActions(entry, workItemsById, mergedSuperseding);
   const { card } = entry;
 
   const [busy, setBusy] = useState(false);
@@ -76,25 +88,31 @@ export function ConversationCardView({
     "workItemId" in card && card.workItemId ? workItemsById.get(card.workItemId) : undefined;
   const landRefused = isLandRefusedCard(card);
   const activeLandConfirm =
-    card.kind === "task_ready"
+    card.kind === "task_ready" && !actions.isSettled
       ? resolveVisibleLandConfirmation(
           pendingLandConfirm,
           liveWorkItem,
           card.candidate.candidateSha,
+          { isCardSettled: actions.isSettled },
         )
       : null;
   const activeHostCheckConfirm =
-    card.kind === "task_ready"
+    card.kind === "task_ready" && !actions.isSettled
       ? resolveVisibleHostCheckConfirmation(
           pendingHostCheckConfirm,
           liveWorkItem,
           card.candidate.candidateSha,
+          { isCardSettled: actions.isSettled },
         )
       : null;
   const failedCheckInfo =
-    card.kind === "task_failed" && !landRefused
+    card.kind === "task_failed" && !landRefused && !actions.isSettled
       ? getFailedCheckInfo(workItemsById.get(card.workItemId)?.checks)
       : null;
+  const effectiveReassignTargetId =
+    actions.kind === "task_routed"
+      ? resolveReassignTargetId(reassignTargetId, actions.reassignTargets)
+      : "";
 
   const taskNumberById = (workItemId: string): number | string =>
     workItemsById.get(workItemId)?.number ?? workItemId;
@@ -214,7 +232,7 @@ export function ConversationCardView({
               <select
                 id={`reassign-${entry.id}`}
                 className="select"
-                value={reassignTargetId}
+                value={effectiveReassignTargetId}
                 onChange={event => setReassignTargetId(event.target.value)}
               >
                 {actions.reassignTargets.map(target => (
@@ -226,10 +244,15 @@ export function ConversationCardView({
               <button
                 type="button"
                 className="btn btn-sm btn-primary"
-                disabled={busy || !reassignTargetId}
+                disabled={busy || !effectiveReassignTargetId}
                 onClick={() =>
                   void runBusy(async () => {
-                    await callbacks.onReassignRoute(card.workItemId, entry.id, reassignTargetId);
+                    if (!effectiveReassignTargetId) return;
+                    await callbacks.onReassignRoute(
+                      card.workItemId,
+                      entry.id,
+                      effectiveReassignTargetId,
+                    );
                     setReassignOpen(false);
                   })
                 }
