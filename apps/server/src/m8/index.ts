@@ -263,6 +263,9 @@ export function createM8Engine(store: Store, sessions: SessionManager, hub: Retu
     list(current: Project) {
       return { revision: db.project(current.id).revision, workItems: tasks.records(current.id).map(({ item }) => item) };
     },
+    outcomes(current: Project) {
+      return { outcomes: db.outcomes.list(current.id, store.projectIds(current.id)) };
+    },
     send, answer,
     async approve(current: Project, cardId: string, optionId: string) {
       const { id } = current;
@@ -286,7 +289,7 @@ export function createM8Engine(store: Store, sessions: SessionManager, hub: Retu
             const turn = activeCoordinator(current, sessionId);
             const conversationMessageId = turn.conversationMessageId;
             const routed = ledger.write(id, tx => tasks.queue(tx, tasks.check(id, taskId), sessions.redact(sessionId, text), "coordinator",
-              { conversationMessageId, route: Boolean(conversationMessageId) }));
+              { conversationMessageId, route: Boolean(conversationMessageId), resume: true }));
             tasks.pump(current);
             return routed;
           },
@@ -314,7 +317,7 @@ export function createM8Engine(store: Store, sessions: SessionManager, hub: Retu
       }
     },
     direct(current: Project, taskId: string, text: string) {
-      const message = ledger.write(current.id, tx => tasks.queue(tx, tasks.check(current.id, taskId), text, "user"));
+      const message = ledger.write(current.id, tx => tasks.queue(tx, tasks.check(current.id, taskId), text, "user", { resume: true }));
       tasks.pump(current);
       return message;
     },

@@ -509,12 +509,29 @@ test("JUnit parses nested suites, inherited and overriding file attributes, and 
     </testsuites>`, root);
   expect(results).toEqual([
     { file: "tests/a.test.ts", name: "Outer > Inner > passes & returns", status: "passed", durationMs: 10 },
-    { file: "tests/b.test.ts", name: "Outer > Inner > fails", status: "failed", message: "Expected <2>" },
+    { file: "tests/b.test.ts", name: "Outer > Inner > fails", status: "failed", failureKind: "assertion", message: "Expected <2>" },
     { file: "tests/a.test.ts", name: "Outer > Inner > skips", status: "skipped" },
-    { file: "tests/a.test.ts", name: "Outer > Inner > errors", status: "failed", message: "runner error" },
+    { file: "tests/a.test.ts", name: "Outer > Inner > errors", status: "failed", failureKind: "error", message: "runner error" },
     { file: "tests/c.test.ts", name: "Flat > class file", status: "passed" },
   ]);
   expect(() => parseJUnit("<testsuite><testcase></testsuite>", root)).toThrow();
+});
+
+test("manual Board runs retain assertion and error kinds in state.json", async () => {
+  await withRepository(async ({ root, board, store }) => {
+    const report = `<testsuite file="${testFile}"><testcase name="assertion"><failure/></testcase><testcase name="error"><error/></testcase></testsuite>`;
+    await write(root, ".yggdrasill/board.json", JSON.stringify({
+      ...board, testCommand: `printf '%s' '${report}' > "$YGG_JUNIT_PATH"; exit 1`,
+    }));
+    await commit(root, "Configure a fixture JUnit report");
+    const run = await boardApi(store, root).run();
+    const statePath = await boardStatePath(await openRepository(root));
+    expect(readBoardState(statePath).runs).toEqual([run]);
+    expect(run.results).toEqual([
+      { file: testFile, name: "assertion", status: "failed", failureKind: "assertion" },
+      { file: testFile, name: "error", status: "failed", failureKind: "error" },
+    ]);
+  });
 });
 
 test("JS and TS body hashes use the balanced call and handle comments and delimiters inside literals", () => {

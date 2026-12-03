@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import { boardDir, boardFile, boardPath, within } from "../board/files.js";
 import { BoardError, git, gitFields, gitLine, openRepository } from "../board/git.js";
-import { countJUnitCases } from "../board/junit.js";
+import { parseJUnitReport, type JUnitCase } from "../board/junit.js";
 import { readChangedReport, reportStamp, runCommand } from "../board/run.js";
 import { ApiError } from "../http/errors.js";
 import { createIntegrationWorktree, discardSnapshotWorktree } from "../orchestration/worktrees.js";
@@ -31,6 +31,58 @@ export class IntegrationConflict extends Error {
   constructor(readonly files: string[]) {
     super("The worker changes conflict with the target branch");
   }
+}
+
+export class IntegrationConflictMarkers extends Error {
+  constructor(readonly tipSha: string, readonly files: string[]) {
+    super("The worker tip adds unresolved conflict markers");
+  }
+}
+
+const markerPattern = "^(<<<<<<<|>>>>>>>)( |\r?$)";
+const isMarker = new RegExp(markerPattern);
+const markerDiffOptions = ["--no-renames", "--no-ext-diff", "--no-textconv", "--no-color"];
+
+async function addedMarkerLines(root: string, from: string, tipSha: string, path: string) {
+  const patch = await git(root, "--literal-pathspecs", "diff", ...markerDiffOptions, "--unified=0",
+    "--output-indicator-new=+", from, tipSha, "--", path);
+  const lines = new Set<number>();
+  let tipLine: number | undefined;
+  for (const line of patch.split("\n")) {
+    const hunk = /^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@/.exec(line);
+    if (hunk) tipLine = Number(hunk[1]);
+    else if (line.startsWith("diff --git ")) tipLine = undefined;
+    else if (tipLine !== undefined && line.startsWith("+")) {
+      if (isMarker.test(line.slice(1))) lines.add(tipLine);
+      tipLine++;
+    } else if (tipLine !== undefined && line.startsWith(" ")) {
+      tipLine++;
+    }
+  }
+  return lines;
+}
+
+async function conflictMarkerFiles(root: string, targetSha: string, baseSha: string, tipSha: string) {
+  // Pickaxe narrows this to text paths where the worker changed a marker line.
+  const changed = gitFields(await git(root, "diff", ...markerDiffOptions, "--raw", "-z",
+    `-G${markerPattern}`, baseSha, tipSha, "--"));
+  const files: string[] = [];
+  for (let index = 0; index < changed.length && files.length < 50; index += 2) {
+    if (!/^:\d{6} 100(?:644|755) /.test(changed[index])) continue;
+    const path = changed[index + 1];
+    const workerLines = await addedMarkerLines(root, baseSha, tipSha, path);
+    if (!workerLines.size) continue;
+    // A moved target may already contain this line, or may have deleted a marker
+    // the worker merely inherited. The same tip line has to be added in both diffs.
+    const targetLines = targetSha === baseSha ? workerLines : await addedMarkerLines(root, targetSha, tipSha, path);
+    if ([...workerLines].some(line => targetLines.has(line))) {
+      // Escape filenames whose literal spelling would be interpreted as a Windows path.
+      files.push(/^(?:\\|[a-z]:)|(?:^|[\\/])\.\.(?:[\\/]|$)/i.test(path)
+        ? path.replaceAll("%", "%25").replaceAll("\\", "%5C").replace(/^[a-z]:/i, prefix => `${prefix[0]}%3A`)
+        : path);
+    }
+  }
+  return files;
 }
 
 async function pinnedCheck(project: Project, targetSha: string) {
@@ -59,6 +111,8 @@ export async function buildCandidate(project: Project, item: WorkItem, attempt: 
   const { baseSha, tipSha } = item;
   if (!baseSha || !tipSha) throw new Error("Missing committed worker evidence");
   const targetSha = await targetTip(project, item);
+  const markers = await conflictMarkerFiles(project.path, targetSha, baseSha, tipSha);
+  if (markers.length) throw new IntegrationConflictMarkers(tipSha, markers);
   const check = await pinnedCheck(project, targetSha);
   const { path } = await createIntegrationWorktree(project.path, attempt, targetSha);
   try {
@@ -111,12 +165,13 @@ async function dependencySetup(path: string, directory: string, candidateSha: st
 }
 
 export function checkCandidate(project: Project, candidate: Awaited<ReturnType<typeof buildCandidate>>,
-  dataDir: string, attempt: string, signal: AbortSignal, date: () => string, redact: (text: string) => string): Promise<WorkItemCheck> {
+  dataDir: string, attempt: string, signal: AbortSignal, date: () => string, redact: (text: string) => string,
+  onReport?: (cases: JUnitCase[]) => void): Promise<WorkItemCheck> {
   return runCandidateCheck(candidate.path, candidate.evidence.candidateSha, candidate.check, signal, date, async () => {
     const boundary = await confine("integration-check", candidate.path, project.path, dataDir, attempt);
     if (!boundary?.setupLauncher) throw new Error("Missing integration filesystem sandbox");
     return { ...boundary, launcher: boundary };
-  }, redact);
+  }, redact, onReport);
 }
 
 async function hostCheckScratch(attempt: string) {
@@ -128,7 +183,7 @@ export async function removeHostCheck(attempt: string) {
 }
 
 export async function checkHostCandidate(project: Project, candidate: WorkItemCandidate, attempt: string,
-  signal: AbortSignal, date: () => string): Promise<WorkItemHostCheck> {
+  signal: AbortSignal, date: () => string, onReport?: (cases: JUnitCase[]) => void): Promise<WorkItemHostCheck> {
   const { candidateSha, targetSha, checks } = candidate;
   if (checks.outcome === "unavailable") return { outcome: "unavailable", candidateSha, boundary: "host" };
   try {
@@ -149,7 +204,7 @@ export async function checkHostCandidate(project: Project, candidate: WorkItemCa
     await git(path, "-c", "protocol.file.allow=always", "fetch", "--no-tags", "--no-recurse-submodules", "--", project.path, candidateSha);
     await git(path, ...gitOptions, "checkout", "--detach", candidateSha);
     const result = await runCandidateCheck(path, candidateSha, check, signal, date,
-      async () => ({ env: await scratchEnvironment(scratch) }));
+      async () => ({ env: await scratchEnvironment(scratch) }), undefined, onReport);
     return { ...result, boundary: "host" };
   } catch {
     const { command, cwd, timeoutSec } = checks;
@@ -170,7 +225,7 @@ type CheckRuntime = {
 
 async function runCandidateCheck(path: string, candidateSha: string, check: Awaited<ReturnType<typeof pinnedCheck>>,
   signal: AbortSignal, date: () => string, prepare: () => Promise<CheckRuntime>,
-  redact?: (text: string) => string): Promise<WorkItemCheck> {
+  redact?: (text: string) => string, onReport?: (cases: JUnitCase[]) => void): Promise<WorkItemCheck> {
   if (!check) return { outcome: "unavailable", candidateSha };
   const { command, cwd, timeoutSec, junitPath } = check;
   const fields = { candidateSha, command, cwd, timeoutSec };
@@ -233,10 +288,12 @@ async function runCandidateCheck(path: string, candidateSha: string, check: Awai
     const result = await runCommand(command, directory, report, timeoutSec * 1000, {
       env, launcher: runtime.launcher, signal, output,
     });
-    const counts = await boardPath(reportRoot, reportName)
+    const junit = await boardPath(reportRoot, reportName)
       .then(safeReport => readChangedReport(safeReport, before))
-      .then(xml => xml === undefined ? undefined : countJUnitCases(xml))
+      .then(xml => xml === undefined ? undefined : parseJUnitReport(xml, path, { testCwd: relative(path, directory) }))
       .catch(() => undefined);
+    if (junit) onReport?.(junit.cases);
+    const counts = junit?.counts;
     const finished = { ...fields, finishedAt: date(), setup: setupEvidence, ...(counts && { counts }) };
     const failed = counts?.failed ?? 0;
     if (result.exitCode === 0 && failed === 0) {

@@ -10,6 +10,8 @@ export type ParseJUnitOptions = {
   sampleFiles?: readonly string[];
 };
 
+export type JUnitCase = Omit<TestResult, "file" | "name"> & Partial<Pick<TestResult, "file" | "name">>;
+
 function junitParser() {
   const parser = new SaxesParser();
   let hasRoot = false;
@@ -22,32 +24,11 @@ function junitParser() {
   return parser;
 }
 
-export function countJUnitCases(xml: string): WorkItemCheckCounts {
-  const counts = { passed: 0, failed: 0, skipped: 0 };
-  const tags: string[] = [];
-  let status: keyof WorkItemCheckCounts | undefined;
-  const parser = junitParser();
-  parser.on("opentag", ({ name }) => {
-    const parent = tags.at(-1);
-    if (name === "testcase" && parent === "testsuite") status = "passed";
-    if (parent === "testcase" && status) {
-      if (name === "failure" || name === "error") status = "failed";
-      else if (name === "skipped" && status !== "failed") status = "skipped";
-    }
-    tags.push(name);
-  });
-  parser.on("closetag", ({ name }) => {
-    tags.pop();
-    if (name === "testcase" && tags.at(-1) === "testsuite" && status) {
-      counts[status]++;
-      status = undefined;
-    }
-  });
-  parser.write(xml).close();
-  return counts;
+export function parseJUnit(xml: string, root: string, options: ParseJUnitOptions = {}): TestResult[] {
+  return parseJUnitReport(xml, root, options).cases.filter((result): result is TestResult => Boolean(result.file && result.name));
 }
 
-export function parseJUnit(xml: string, root: string, options: ParseJUnitOptions = {}): TestResult[] {
+export function parseJUnitReport(xml: string, root: string, options: ParseJUnitOptions = {}) {
   const cwd = options.testCwd ? resolve(root, options.testCwd) : root;
   if (!within(root, cwd)) throw new Error("testCwd must stay inside the repository");
   const sampleFiles = [...new Set(
@@ -85,22 +66,25 @@ export function parseJUnit(xml: string, root: string, options: ParseJUnitOptions
     return candidate;
   }
 
-  const results: TestResult[] = [];
+  const cases: JUnitCase[] = [];
+  const counts: WorkItemCheckCounts = { passed: 0, failed: 0, skipped: 0 };
   const suites: { name?: string; file?: string }[] = [];
+  const tags: string[] = [];
   const parser = junitParser();
-  let current: TestResult | undefined;
+  let current: JUnitCase | undefined;
   let failure: { message?: string; text: string } | undefined;
 
   parser.on("opentag", ({ name, attributes }) => {
+    const parent = tags.at(-1);
+    tags.push(name);
     if (name === "testsuite") {
       suites.push({ name: attributes.name, file: attributes.file || suites.at(-1)?.file });
-    } else if (name === "testcase") {
+    } else if (name === "testcase" && parent === "testsuite") {
       const className = attributes.classname;
       const classFile = className && /[\\/]|\.[cm]?[jt]sx?$/.test(className) ? className : undefined;
       const suiteFile = suites.at(-1)?.file;
       const rawFile = attributes.file || suiteFile || classFile;
-      const file = rawFile && resolveFile(rawFile);
-      if (!file || !attributes.name) return;
+      const file = rawFile ? resolveFile(rawFile) : undefined;
 
       const parents = suites.flatMap(suite => {
         // Bun wraps each file's tests in a suite named after that file.
@@ -108,16 +92,20 @@ export function parseJUnit(xml: string, root: string, options: ParseJUnitOptions
         return suite.name && resolveFile(suite.name) !== suitePath ? [suite.name] : [];
       });
       if (!parents.length && className && !classFile) parents.push(className);
-      const fullName = [...parents, attributes.name].join(" > ");
+      const fullName = attributes.name ? [...parents, attributes.name].join(" > ") : undefined;
       const duration = Number(attributes.time);
       current = { file, name: fullName, status: "passed" };
       // Preserve the boundary when an expanded case contains the suite separator.
-      if (attributes.name.includes(" > ")) current.caseName = attributes.name;
+      if (attributes.name?.includes(" > ")) current.caseName = attributes.name;
       if (Number.isFinite(duration) && duration >= 0) current.durationMs = duration * 1000;
-    } else if (current && (name === "failure" || name === "error")) {
+    } else if (current && parent === "testcase" && (name === "failure" || name === "error")) {
       current.status = "failed";
-      failure = { message: attributes.message, text: "" };
-    } else if (current && name === "skipped" && current.status !== "failed") {
+      // An error takes precedence when the same case reports both kinds.
+      if (current.failureKind !== "error" || name === "error") {
+        current.failureKind = name === "failure" ? "assertion" : "error";
+        failure = { message: attributes.message, text: "" };
+      }
+    } else if (current && parent === "testcase" && name === "skipped" && current.status !== "failed") {
       current.status = "skipped";
     }
   });
@@ -128,19 +116,22 @@ export function parseJUnit(xml: string, root: string, options: ParseJUnitOptions
   parser.on("text", appendFailureText);
   parser.on("cdata", appendFailureText);
   parser.on("closetag", ({ name }) => {
+    tags.pop();
     if (name === "testsuite") suites.pop();
-    if (current && failure && (name === "failure" || name === "error")) {
+    if (current && failure && tags.at(-1) === "testcase" && (name === "failure" || name === "error")) {
       const message = failure.message || failure.text.trim();
       if (message) current.message = message;
+      else delete current.message;
       failure = undefined;
     }
-    if (name === "testcase" && current) {
-      results.push(current);
+    if (name === "testcase" && tags.at(-1) === "testsuite" && current) {
+      counts[current.status]++;
+      cases.push(current);
       current = undefined;
     }
   });
   parser.write(xml).close();
-  return results;
+  return { counts, cases };
 }
 
 const SUITE_SEPARATOR = " > ";
@@ -203,6 +194,7 @@ export function boundTestResult(
   const durations = cases.flatMap(result => result.durationMs === undefined ? [] : [result.durationMs]);
   return {
     ...test, status: representative.status,
+    ...(representative.failureKind !== undefined && { failureKind: representative.failureKind }),
     ...(representative.message !== undefined && { message: representative.message }),
     ...(durations.length > 0 && { durationMs: durations.reduce((total, ms) => total + ms, 0) }),
   };

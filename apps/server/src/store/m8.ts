@@ -1,9 +1,11 @@
-import { randomBytes } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import type { Database } from "bun:sqlite";
 import {
   DEFAULT_MAX_CONCURRENT_TASKS, DEFAULT_WORKER_AUTONOMY, type ConversationEntry, type CreateWorkItemRequest,
-  type ProjectConversation, type ProjectSettings, type WorkItem, type WorkItemMessage,
+  type ProjectConversation, type ProjectSettings, type TaskOutcome, type TaskOutcomeCaughtBy,
+  type WorkItem, type WorkItemCandidateDiffFlags, type WorkItemMessage,
 } from "@ygg/protocol";
+import type { JUnitCase } from "../board/junit.js";
 
 export type CoordinatorTurn = {
   id: string;
@@ -27,15 +29,18 @@ export type ProjectLedger = {
 };
 
 export type TaskRecord = {
-  item: WorkItem;
+  item: WorkItem & { diffFlags?: WorkItemCandidateDiffFlags };
   chainId: string;
   relatedChainIds?: string[];
   started?: boolean;
+  restarting?: boolean;
   activeDelivery?: string;
   workerFinished?: boolean;
   pendingFinish?: { report: string };
   integrationReport?: string;
   integrationId?: string;
+  integrationAttempt?: number;
+  integrationBlocked?: boolean;
   hostCheckId?: string;
   integrationRepairSent?: boolean;
   integrationRepairMessageId?: string;
@@ -84,6 +89,28 @@ export function openM8Store(db: Database) {
     `);
   }
   db.exec(`CREATE INDEX IF NOT EXISTS m8_entries_by_seq ON m8_entries(project, json_extract(body, '$.seq'))`);
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS m9_check_results (
+      task TEXT NOT NULL, candidate_sha TEXT NOT NULL, attempt_id TEXT NOT NULL,
+      attempt INTEGER NOT NULL, boundary TEXT NOT NULL, body TEXT NOT NULL,
+      PRIMARY KEY (task, candidate_sha, attempt_id)
+    );
+    CREATE TABLE IF NOT EXISTS m9_task_outcomes (
+      seq INTEGER PRIMARY KEY, project TEXT NOT NULL, body TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS m9_task_outcomes_by_project ON m9_task_outcomes(project, seq);
+  `);
+  const insertResults = db.query(`
+    INSERT INTO m9_check_results (task, candidate_sha, attempt_id, attempt, boundary, body)
+    VALUES (?, ?, ?, ?, ?, ?)
+  `);
+  const selectResults = db.query<{ body: string }, [string, string, string]>(`
+    SELECT body FROM m9_check_results WHERE task = ? AND candidate_sha = ? AND attempt_id = ?
+  `);
+  const appendOutcome = db.query("INSERT INTO m9_task_outcomes (project, body) VALUES (?, ?)");
+  const listOutcomes = db.query<{ body: string }, [string]>(`
+    SELECT body FROM m9_task_outcomes WHERE project IN (SELECT value FROM json_each(?)) ORDER BY seq
+  `);
   const page = db.query<{ body: string }, [string, number, number]>(`
     SELECT body FROM m8_entries
     WHERE project = ? AND json_extract(body, '$.seq') < ?
@@ -150,6 +177,35 @@ export function openM8Store(db: Database) {
     },
     saveProject: (ledger: ProjectLedger) => projects.set(ledger.settings.projectId, ledger.settings.projectId, ledger),
     entries, tasks, messages, turns, decisions,
+    checkResults: {
+      save(record: TaskRecord, candidateSha: string, attemptId: string, boundary: "confined" | "host", cases: JUnitCase[]) {
+        // Test output belongs to the runner diagnostic. The result identities and statuses are evidence.
+        const results = cases.map(({ message, ...result }) => result);
+        insertResults.run(record.item.id, candidateSha, attemptId, record.integrationAttempt ?? 1, boundary, JSON.stringify(results));
+      },
+      get(taskId: string, candidateSha: string, attemptId: string): JUnitCase[] | undefined {
+        const row = selectResults.get(taskId, candidateSha, attemptId);
+        return row ? JSON.parse(row.body) : undefined;
+      },
+    },
+    outcomes: {
+      append(record: TaskRecord, at: string, event: TaskOutcome["event"], caughtBy?: TaskOutcomeCaughtBy) {
+        const { projectId, id: workItemId, number: taskNumber, candidateSha, checks, diffFlags } = record.item;
+        const outcome: TaskOutcome = {
+          id: randomUUID(), projectId, workItemId, taskNumber, attempt: record.integrationAttempt ?? 1, at,
+          event, caughtBy, candidateSha, diffFlags,
+          check: checks && {
+            outcome: checks.outcome, counts: "counts" in checks ? checks.counts : undefined,
+            failureKind: "failureKind" in checks ? checks.failureKind : undefined,
+          },
+        };
+        appendOutcome.run(projectId, JSON.stringify(outcome));
+      },
+      list(projectId: string, aliases: string[]): TaskOutcome[] {
+        // Keep the original rows when legacy project IDs are consolidated.
+        return listOutcomes.all(JSON.stringify(aliases)).map(({ body }) => ({ ...JSON.parse(body), projectId }));
+      },
+    },
     history: (id: string, before: number | undefined, limit: number): ConversationEntry[] =>
       page.all(id, before ?? Number.MAX_SAFE_INTEGER, limit).reverse().map(row => JSON.parse(row.body)),
     recentMessages: (id: string, limit: number): ConversationEntry[] =>

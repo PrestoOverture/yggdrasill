@@ -2,7 +2,7 @@ import {
   answerQuestionCardRequestSchema, conversationHistoryQuerySchema, landWorkItemRequestSchema,
   messageWorkItemRequestSchema, reassignWorkItemRequestSchema, rebaseWorkItemRequestSchema,
   resolveApprovalCardRequestSchema, selectCoordinatorRequestSchema, sendConversationMessageRequestSchema,
-  runWorkItemHostCheckRequestSchema,
+  runWorkItemHostCheckRequestSchema, taskOutcomesResponseSchema,
   updateProjectSettingsRequestSchema, type Project,
 } from "@ygg/protocol";
 import type { M8Engine } from "../m8/index.js";
@@ -48,6 +48,7 @@ export function m8Routes(engine: M8Engine) {
     route("PATCH", "/settings", async (req, project) =>
       Response.json(engine.settings(project, await readRequestBody(req, updateProjectSettingsRequestSchema)))),
     route("GET", "/tasks", (_, project) => Response.json(engine.list(project))),
+    route("GET", "/task-outcomes", (_, project) => Response.json(taskOutcomesResponseSchema.parse(engine.outcomes(project)))),
     route("GET", "/tasks/:taskId", async (_, project, taskId) =>
       Response.json(await engine.tasks.detail(project, taskId))),
     route("POST", "/tasks/:taskId/message", async (req, project, taskId) =>
