@@ -575,12 +575,26 @@ export function FalsificationEvidence({
   falsification,
   isLanded = false,
   compact = false,
+  changedFiles,
+  diff,
+  diffStat,
+  diffFlags,
 }: {
   falsification: FalsificationSummary | undefined;
   isLanded?: boolean;
   compact?: boolean;
+  changedFiles?: readonly string[];
+  diff?: string | null;
+  diffStat?: string | null;
+  diffFlags?: WorkItemCandidateDiffFlags;
 }) {
-  const vm = buildFalsificationViewModel(falsification, { isLanded });
+  const vm = buildFalsificationViewModel(falsification, {
+    isLanded,
+    changedFiles,
+    diff,
+    diffStat,
+    diffFlags,
+  });
   if (!vm) return null;
 
   return (
@@ -588,6 +602,7 @@ export function FalsificationEvidence({
       className={`m8-falsification-block ${compact ? "is-compact" : ""}`}
       data-falsification-outcome={vm.outcome}
       data-provisional={vm.isProvisional ? "true" : "false"}
+      data-scoped-to-task={vm.scopedToTask ? "true" : "false"}
     >
       <div className="m8-card-meta-row">
         <span className="m8-inline-label">{STRINGS.checks.falsification.heading}</span>
@@ -608,7 +623,61 @@ export function FalsificationEvidence({
         <div className="m8-falsification-provisional">{vm.provisionalLabel}</div>
       )}
       {vm.reason && <div className="m8-falsification-reason">{vm.reason}</div>}
-      <div className="m8-falsification-counts">{vm.countsSummary}</div>
+      {vm.scopedToTask && vm.taskHeadline ? (
+        <>
+          <div className="m8-falsification-headline">{vm.taskHeadline}</div>
+          <ul className="m8-falsification-task-cases">
+            {vm.visibleTaskCases.map(entry => (
+              <li
+                key={entry.key}
+                className="m8-falsification-case-item"
+                data-falsification-verdict={entry.verdict}
+                title={entry.file}
+              >
+                <span
+                  className="m8-falsification-verdict"
+                  data-falsification-verdict={entry.verdict}
+                  title={entry.verdictExplanation}
+                >
+                  {entry.verdictLabel}
+                </span>
+                {vm.taskCasesShowFile && (
+                  <code className="m8-falsification-case-file">{entry.file}</code>
+                )}
+                <span className="m8-falsification-case-name">
+                  {entry.caseName && entry.caseName !== entry.name
+                    ? `${entry.name} (${entry.caseName})`
+                    : entry.name}
+                </span>
+              </li>
+            ))}
+            {vm.hiddenTaskCaseCount > 0 && (
+              <li className="m8-falsification-case-more muted-note">
+                {STRINGS.checks.falsification.moreTaskCasesNote(vm.hiddenTaskCaseCount)}
+              </li>
+            )}
+          </ul>
+          {vm.taskVerdictNotes.length > 0 && (
+            <div className="m8-falsification-verdict-notes">
+              {vm.taskVerdictNotes.map(note => (
+                <span
+                  key={note.verdict}
+                  className="m8-falsification-verdict-note"
+                  data-falsification-verdict={note.verdict}
+                >
+                  <span className="m8-falsification-verdict-note-label">{note.label}:</span>{" "}
+                  <span>{note.explanation}</span>
+                </span>
+              ))}
+            </div>
+          )}
+          {vm.otherSummary && (
+            <div className="m8-falsification-other-summary muted-note">{vm.otherSummary}</div>
+          )}
+        </>
+      ) : (
+        <div className="m8-falsification-counts">{vm.countsSummary}</div>
+      )}
       {vm.cases.length > 0 && vm.casesSummary && (
         <details className="m8-falsification-cases">
           <summary>{vm.casesSummary}</summary>
@@ -622,6 +691,7 @@ export function FalsificationEvidence({
                 <span
                   className="m8-falsification-verdict"
                   data-falsification-verdict={entry.verdict}
+                  title={entry.verdictExplanation}
                 >
                   {entry.verdictLabel}
                 </span>

@@ -20,6 +20,7 @@ import type {
   SendConversationMessageRequest,
   UpdateProfileRequest,
   UpdateProjectSettingsRequest,
+  WorkItemDetailResponse,
 } from "@ygg/protocol";
 import { createApiClient } from "./api/client.js";
 import { createHttpM8Client } from "./api/m8-client.js";
@@ -37,6 +38,7 @@ import {
   removeComposerAnchor,
   type ComposerAnchorChip,
 } from "./state/m8-anchors.js";
+import { findWorkItemIdsNeedingFalsificationDiff } from "./state/m8-checks.js";
 import { computeShellLayout } from "./state/m8-layout.js";
 import {
   applyConversationOlderPage,
@@ -45,6 +47,7 @@ import {
   applyRestConversationEntry,
   applyRestWorkItem,
   applySettingsSnapshot,
+  applyTaskDetailSuccess,
   applyWorkItemsSnapshot,
   createInitialM8ProjectState,
   createInitialTaskDetailState,
@@ -228,6 +231,7 @@ export function App({
   const taskDetailReqSeqRef = useRef(0);
   const taskDetailLatestReqRef = useRef<Map<string, number>>(new Map());
   const taskDetailAcceptedRevRef = useRef<Map<string, number>>(new Map());
+  const prefetchedFalsificationKeysRef = useRef<Set<string>>(new Set());
 
   useEffect(() => {
     savePreferences(readBrowserStorage(), preferences);
@@ -422,6 +426,56 @@ export function App({
   const activeM8State = selectedProjectId
     ? (m8States.get(selectedProjectId) ?? createInitialM8ProjectState(selectedProjectId))
     : null;
+
+  const projectTaskDetailsByWorkItemId = useMemo(() => {
+    const map = new Map<string, WorkItemDetailResponse>();
+    if (!selectedProjectId) return map;
+    for (const detail of taskDetailState.detailsByTaskKey.values()) {
+      if (detail.workItem.projectId === selectedProjectId) {
+        map.set(detail.workItem.id, detail);
+      }
+    }
+    return map;
+  }, [selectedProjectId, taskDetailState.detailsByTaskKey]);
+
+  useEffect(() => {
+    if (!selectedProjectId || !m8 || !activeM8State) return;
+    const needed = findWorkItemIdsNeedingFalsificationDiff({
+      projectId: selectedProjectId,
+      entries: activeM8State.entries,
+      workItems: activeM8State.workItems,
+      detailsByTaskKey: taskDetailState.detailsByTaskKey,
+      openTaskId: rightPanel?.kind === "task" ? rightPanel.taskId : null,
+    });
+    if (needed.length === 0) return;
+
+    let cancelled = false;
+    for (const { workItemId, candidateSha } of needed) {
+      const fetchKey = `${selectedProjectId}:${workItemId}:${candidateSha}`;
+      if (prefetchedFalsificationKeysRef.current.has(fetchKey)) continue;
+      prefetchedFalsificationKeysRef.current.add(fetchKey);
+      void m8
+        .getWorkItemDetail(selectedProjectId, workItemId)
+        .then(detail => {
+          if (cancelled) return;
+          setTaskDetailState(
+            prev => applyTaskDetailSuccess(prev, selectedProjectId, workItemId, 0, detail).state,
+          );
+        })
+        .catch(() => {
+          // Best-effort background diff lookup for Task-scoped Ready card falsification.
+        });
+    }
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    activeM8State,
+    m8,
+    rightPanel,
+    selectedProjectId,
+    taskDetailState.detailsByTaskKey,
+  ]);
 
   const taskGroups = useMemo(
     () => groupWorkItemsForSidebar(activeM8State?.workItems ?? []),
@@ -1033,6 +1087,7 @@ export function App({
                   if (selectedProjectId) void syncProjectM8(selectedProjectId);
                 }}
                 workItems={activeM8State?.workItems ?? []}
+                taskDetailsByWorkItemId={projectTaskDetailsByWorkItemId}
                 boardScene={activeBoardScene}
                 profiles={profiles}
                 agents={agents}

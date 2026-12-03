@@ -284,6 +284,12 @@ export function TaskPanel({
     () => new Map(workItems.map(item => [item.id, item])),
     [workItems],
   );
+  const taskDetailsByWorkItemId = useMemo(
+    () => (detail ? new Map([[detail.workItem.id, detail]]) : undefined),
+    [detail],
+  );
+  const matchingCandidateDiff =
+    detail && detail.workItem.candidateSha === workItem.candidateSha ? detail.diff : null;
 
   const taskCards = detail?.cards ?? [];
   const taskMessages = detail?.messages ?? [];
@@ -547,6 +553,7 @@ export function TaskPanel({
                     key={cardEntry.id}
                     entry={cardEntry}
                     workItemsById={workItemsById}
+                    taskDetailsByWorkItemId={taskDetailsByWorkItemId}
                     cardSuperseding={cardSuperseding}
                     callbacks={cardCallbacks}
                   />
@@ -617,6 +624,9 @@ export function TaskPanel({
                 <FalsificationEvidence
                   falsification={workItem.falsification}
                   isLanded={workItem.state === "landed"}
+                  diff={matchingCandidateDiff}
+                  diffStat={workItem.diffStat}
+                  diffFlags={workItemDiffFlags}
                 />
 
                 {workItem.hostCheckRunning ? (
@@ -700,6 +710,9 @@ export function TaskPanel({
               <FalsificationEvidence
                 falsification={workItem.falsification}
                 isLanded={workItem.state === "landed"}
+                diff={matchingCandidateDiff}
+                diffStat={workItem.diffStat}
+                diffFlags={workItemDiffFlags}
               />
             )}
           </div>

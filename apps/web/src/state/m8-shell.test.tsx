@@ -3566,4 +3566,185 @@ describe("M8 Web Shell SSR rendering against stubbed runtime", () => {
     expect(renderPanelTab(detail16.workItem, "checks")).not.toContain("data-host-check-detail");
     expect(renderPanelTab(detail16.workItem, "land")).not.toContain("data-host-check-detail");
   });
+
+  it("renders Task-scoped falsification on Ready card & TaskPanel, preserves no-test-change view, shows all verdict explanations, and renders demo task-28 (16.9)", async () => {
+    const stub = createM8StubRuntime();
+    const [tasksRes, convRes, detail28] = await Promise.all([
+      stub.m8.listWorkItems("records"),
+      stub.m8.getConversation("records"),
+      stub.m8.getWorkItemDetail("records", "task-28"),
+    ]);
+    const workItemsById = new Map<string, WorkItem>(
+      tasksRes.workItems.map(item => [item.id, item]),
+    );
+
+    // 1. Cases from changed test files + many other files: headline & inline list show only Task's cases,
+    //    other count appears as one line, and full list remains reachable behind <details>
+    const m10Cases = [
+      { file: "test/format-bytes.test.ts", name: "formats zero bytes", verdict: "missing" as const },
+      { file: "test/format-bytes.test.ts", name: "formats kilobytes", verdict: "missing" as const },
+      { file: "test/format-bytes.test.ts", name: "formats megabytes", verdict: "missing" as const },
+      {
+        file: "test/format-bytes.test.ts",
+        name: "rejects negative byte sizes",
+        verdict: "missing" as const,
+      },
+      ...Array.from({ length: 196 }, (_, idx) => ({
+        file: `test/suite-${idx % 8}.test.ts`,
+        name: `unrelated suite case ${idx}`,
+        verdict: "unfalsified" as const,
+      })),
+    ];
+    const scopedHtml = renderToStaticMarkup(
+      <FalsificationEvidence
+        falsification={{
+          outcome: "completed",
+          counts: { falsified: 0, unfalsified: 404, error: 0, missing: 4 },
+          finishedAt: "2026-12-04T09:07:00.000Z",
+          cases: m10Cases,
+        }}
+        diff={[
+          "diff --git a/src/format-bytes.ts b/src/format-bytes.ts",
+          "--- /dev/null",
+          "+++ b/src/format-bytes.ts",
+          "diff --git a/test/format-bytes.test.ts b/test/format-bytes.test.ts",
+          "--- /dev/null",
+          "+++ b/test/format-bytes.test.ts",
+        ].join("\n")}
+      />,
+    );
+    expect(scopedHtml).toContain('data-scoped-to-task="true"');
+    expect(scopedHtml).toContain(
+      "Your 4 tests: 4 missing on the control — their module does not exist without the change",
+    );
+    expect(scopedHtml).toContain("404 other tests unaffected");
+    expect(scopedHtml).not.toContain('class="m8-falsification-counts"');
+
+    // Task's inline list shows only the 4 Task cases (none of the unrelated suite cases)
+    const taskListMatch = scopedHtml.match(
+      /<ul class="m8-falsification-task-cases">([\s\S]*?)<\/ul>/,
+    );
+    expect(taskListMatch).not.toBeNull();
+    expect(taskListMatch![1]).toContain("formats zero bytes");
+    expect(taskListMatch![1]).toContain("formats kilobytes");
+    expect(taskListMatch![1]).toContain("formats megabytes");
+    expect(taskListMatch![1]).toContain("rejects negative byte sizes");
+    expect(taskListMatch![1]).not.toContain("unrelated suite case 0");
+
+    // Full list is still reachable behind the existing closed <details> disclosure
+    expect(scopedHtml).toContain('<details class="m8-falsification-cases">');
+    expect(scopedHtml).toContain("<summary>All 200 cases</summary>");
+    const fullListMatch = scopedHtml.match(
+      /<ul class="m8-falsification-case-list">([\s\S]*?)<\/ul>/,
+    );
+    expect(fullListMatch).not.toBeNull();
+    expect(fullListMatch![1]).toContain("unrelated suite case 0");
+    expect(fullListMatch![1]).toContain("formats zero bytes");
+
+    // 2. No changed test files → existing rendering unchanged
+    const noChangedTestsHtml = renderToStaticMarkup(
+      <FalsificationEvidence
+        falsification={{
+          outcome: "completed",
+          counts: { falsified: 1, unfalsified: 12, error: 0, missing: 0 },
+          finishedAt: "2026-12-04T09:08:00.000Z",
+          cases: [
+            { file: "test/records.test.ts", name: "matches exact record ID", verdict: "falsified" },
+            { file: "test/export.test.ts", name: "writes CSV header", verdict: "unfalsified" },
+          ],
+        }}
+        diff="diff --git a/src/records.ts b/src/records.ts\n--- a/src/records.ts\n+++ b/src/records.ts\n"
+        diffFlags={{
+          testsChanged: false,
+          testEntryPointsChanged: false,
+          dependencyFilesChanged: false,
+        }}
+      />,
+    );
+    expect(noChangedTestsHtml).toContain('data-scoped-to-task="false"');
+    expect(noChangedTestsHtml).toContain(
+      '<div class="m8-falsification-counts">1 falsified · 12 still passing · 0 errored · 0 missing</div>',
+    );
+    expect(noChangedTestsHtml).toContain("<summary>2 cases</summary>");
+    expect(noChangedTestsHtml).not.toContain("m8-falsification-headline");
+    expect(noChangedTestsHtml).not.toContain("m8-falsification-task-cases");
+    expect(noChangedTestsHtml).not.toContain("m8-falsification-other-summary");
+
+    // 3. Verdict explanations render visibly for each verdict
+    const allVerdictsHtml = renderToStaticMarkup(
+      <FalsificationEvidence
+        falsification={{
+          outcome: "completed",
+          counts: { falsified: 1, unfalsified: 1, error: 1, missing: 1 },
+          finishedAt: "2026-12-04T09:09:00.000Z",
+          cases: [
+            { file: "test/all.test.ts", name: "case falsified", verdict: "falsified" },
+            { file: "test/all.test.ts", name: "case unfalsified", verdict: "unfalsified" },
+            { file: "test/all.test.ts", name: "case missing", verdict: "missing" },
+            { file: "test/all.test.ts", name: "case errored", verdict: "error" },
+          ],
+        }}
+        changedFiles={["test/all.test.ts"]}
+      />,
+    );
+    expect(allVerdictsHtml).toContain(STRINGS.checks.falsification.verdictExplanations.falsified);
+    expect(allVerdictsHtml).toContain(STRINGS.checks.falsification.verdictExplanations.unfalsified);
+    expect(allVerdictsHtml).toContain(STRINGS.checks.falsification.verdictExplanations.missing);
+    expect(allVerdictsHtml).toContain(STRINGS.checks.falsification.verdictExplanations.error);
+
+    // 4. Demo state renders task-28 (all new tests missing) on Ready card and TaskPanel Checks tab
+    const ready28Entry = convRes.entries.find(
+      entry =>
+        entry.kind === "card" &&
+        entry.card.kind === "task_ready" &&
+        entry.card.workItemId === "task-28",
+    );
+    expect(ready28Entry).toBeDefined();
+    if (ready28Entry && ready28Entry.kind === "card") {
+      const readyCardHtml = renderToStaticMarkup(
+        <ConversationCardView
+          entry={ready28Entry}
+          workItemsById={workItemsById}
+          taskDetailsByWorkItemId={new Map([["task-28", detail28]])}
+          callbacks={noopCallbacks}
+        />,
+      );
+      expect(readyCardHtml).toContain('data-scoped-to-task="true"');
+      expect(readyCardHtml).toContain(
+        "Your 4 tests: 4 missing on the control — their module does not exist without the change",
+      );
+      expect(readyCardHtml).toContain("formats zero bytes");
+      expect(readyCardHtml).toContain("404 other tests unaffected");
+      expect(readyCardHtml).toContain(STRINGS.checks.falsification.verdictExplanations.missing);
+      expect(readyCardHtml).toContain('<details class="m8-falsification-cases">');
+    }
+
+    const panel28Html = renderToStaticMarkup(
+      <TaskPanel
+        workItem={detail28.workItem}
+        detail={detail28}
+        detailLoading={false}
+        detailError={null}
+        workerEvents={[]}
+        workItems={tasksRes.workItems}
+        activeTab="checks"
+        onChangeTab={() => {}}
+        onBoardMode={false}
+        onClose={() => {}}
+        onSendMessage={async () => {}}
+        onCancel={async () => {}}
+        onDiscard={async () => {}}
+        onRebaseRetest={async () => {}}
+        onLand={async () => ({ status: "accepted" })}
+        cardCallbacks={noopCallbacks}
+      />,
+    );
+    expect(panel28Html).toContain('data-scoped-to-task="true"');
+    expect(panel28Html).toContain(
+      "Your 4 tests: 4 missing on the control — their module does not exist without the change",
+    );
+    expect(panel28Html).toContain("404 other tests unaffected");
+    expect(panel28Html).toContain("rejects negative byte sizes");
+    expect(panel28Html).toContain('<details class="m8-falsification-cases">');
+  });
 });

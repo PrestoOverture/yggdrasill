@@ -7,6 +7,7 @@ import type {
   PublicProfile,
   SendConversationMessageRequest,
   WorkItem,
+  WorkItemDetailResponse,
 } from "@ygg/protocol";
 import { STRINGS } from "../i18n/strings.js";
 import { formatBoardTimestamp } from "../state/board.js";
@@ -93,6 +94,7 @@ type ConversationViewProps = {
   syncError?: string | null;
   onRetrySync?: () => void;
   workItems: readonly WorkItem[];
+  taskDetailsByWorkItemId?: ReadonlyMap<string, WorkItemDetailResponse>;
   boardScene: BoardScene | null;
   profiles: readonly (Profile | PublicProfile)[];
   agents: readonly CoordinatorAgentInfo[];
@@ -117,6 +119,7 @@ export function ConversationView({
   syncError = null,
   onRetrySync,
   workItems,
+  taskDetailsByWorkItemId,
   boardScene,
   profiles,
   agents,
@@ -303,6 +306,7 @@ export function ConversationView({
                     key={entry.id}
                     entry={entry}
                     workItemsById={workItemsById}
+                    taskDetailsByWorkItemId={taskDetailsByWorkItemId}
                     cardSuperseding={cardSuperseding}
                     highlighted={highlightedCardId === entry.id}
                     callbacks={cardCallbacks}
