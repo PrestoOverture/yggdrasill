@@ -119,7 +119,7 @@ export function openStore(filename: string) {
         "SELECT * FROM projects WHERE path = ?",
       ).get(path);
       if (!existing) throw new Error("Could not read the added project");
-      return { project: identity.resolve(existing), created: false };
+      return { project: identity.resolve(existing, commonDir), created: false };
     },
 
     listProfiles(): Profile[] {

@@ -698,8 +698,7 @@ export function createSessionManager({
       runtime?.mcpAccess?.revoke();
       if (runtime) finishTurn(id, runtime, "cancelled");
       transition(session, "closed");
-      await runtime?.connection.close();
-      await runtime?.dispose?.();
+      if (runtime) await runtime.connection.close().finally(() => runtime.dispose?.());
     },
     list: projectId => store.listSessions(projectId),
     listPendingApprovals,

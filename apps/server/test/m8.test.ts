@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
 import { randomUUID } from "node:crypto";
-import { access, link, mkdir, mkdtemp, readFile, realpath, rename, rm, symlink, writeFile } from "node:fs/promises";
+import { access, link, mkdir, mkdtemp, readdir, readFile, realpath, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -33,6 +33,7 @@ function sandboxTest(name: string, run: () => Promise<void>, timeout: number) {
   else test(name, run, timeout);
 }
 const checkoutBoard = ".yggdrasill/board.json";
+const shellQuote = (value: string) => "'" + value.replaceAll("'", "'\\''") + "'";
 
 async function fakeBun(dir: string, script: string) {
   const bin = join(dir, "bin");
@@ -44,6 +45,25 @@ async function fakeBun(dir: string, script: string) {
     if (path === undefined) delete process.env.PATH;
     else process.env.PATH = path;
   };
+}
+
+async function traceGit(dir: string, script: string) {
+  const git = Bun.which("git");
+  if (!git) throw new Error("Git is required for this test");
+  const bin = join(dir, "git-bin");
+  await mkdir(bin);
+  await writeFile(join(bin, "git"), `#!/bin/sh\nset -eu\nfixture=${shellQuote(dir)}\n${script}\nexec ${shellQuote(git)} "$@"\n`, { mode: 0o755 });
+  const path = process.env.PATH;
+  process.env.PATH = path ? `${bin}:${path}` : bin;
+  return () => {
+    if (path === undefined) delete process.env.PATH;
+    else process.env.PATH = path;
+  };
+}
+
+async function workerScratch(sessionId: string) {
+  const root = await realpath(tmpdir());
+  return (await readdir(root)).filter(name => name.startsWith(`ygg-${sessionId}-`)).map(name => join(root, name));
 }
 
 async function until<T>(name: string, read: () => T | undefined | Promise<T | undefined>, timeoutMs = 5000): Promise<T> {
@@ -818,10 +838,13 @@ sandboxTest("can send a failed Task reference verbatim to the coordinator", asyn
   try {
     const { conversation } = await h.select();
     await h.create({ title: "First", brief: "hold" }, { title: "Second", brief: "quick" });
-    await h.ready(2);
+    const ready = await h.ready(2);
+    expect(await workerScratch(ready.sessionId!)).toHaveLength(1);
     const workerText = "#2 fail this fixture turn";
     const routed = await h.send(workerText);
     const failed = await h.item(2, item => item.state === "failed");
+    expect(h.store.getSession(failed.sessionId!)?.status).toBe("closed");
+    await until("failed worker scratch disposal", async () => !(await workerScratch(failed.sessionId!)).length || undefined);
     const { messages } = await h.detail(failed);
     expect(messages).toEqual([expect.objectContaining({
       text: workerText, source: "user", delivery: "delivered", conversationMessageId: routed.id,
@@ -842,6 +865,43 @@ sandboxTest("can send a failed Task reference verbatim to the coordinator", asyn
     expect(entries.some(entry => entry.kind === "card" && entry.card.kind === "task_routed" && entry.card.messageId === sent.id))
       .toBeFalse();
     expect((await h.detail(failed)).messages).toEqual(messages);
+  } finally { await h.close(); }
+}, testTimeout);
+
+sandboxTest("reassigning a queued follow-up leaves the ready source candidate landable", async () => {
+  const h = await harness();
+  try {
+    await h.select();
+    await h.api("PATCH", `${h.base}/settings`, 200, { maxConcurrentTasks: 1 });
+    await h.create({ title: "Ready source", brief: "quick" });
+    const source = await h.ready(1);
+    await h.create({ title: "Busy destination", brief: "hold" });
+    const target = await h.item(2, item => item.state === "working" && Boolean(item.sessionId));
+    const sent = await h.send("#1 This belongs to Task two");
+    const route = await h.card("task_routed", card => card.kind === "task_routed" && card.messageId === sent.id);
+    await h.api("POST", `${h.taskPath(source)}/reassign`, 200, { routeCardId: route.id, targetWorkItemId: target.id });
+    expect(await h.item(1)).toEqual(source);
+    expect((await h.detail(source)).messages).toEqual([]);
+    expect((await h.detail(target)).messages).toMatchObject([{ conversationMessageId: sent.id, delivery: "queued" }]);
+    await h.land(source, true);
+    expect((await h.item(1, item => item.state === "landed")).candidateSha).toBe(source.candidateSha);
+  } finally { await h.close(); }
+}, testTimeout);
+
+sandboxTest("landing closes the worker and disposes its scratch while retaining History", async () => {
+  const h = await harness();
+  try {
+    await h.select();
+    await h.create({ title: "Landing worker", brief: "quick" });
+    const ready = await h.ready(1);
+    const sessionId = ready.sessionId!;
+    expect(await workerScratch(sessionId)).toHaveLength(1);
+    await h.land(ready, true);
+    const landed = await h.item(1, item => item.state === "landed");
+    expect(landed.sessionId).toBe(sessionId);
+    expect(h.store.getSession(sessionId)?.status).toBe("closed");
+    await until("landed worker scratch disposal", async () => !(await workerScratch(sessionId)).length || undefined);
+    expect(h.store.replayEvents(0, sessionId).some(({ event }) => event.kind === "agent_message")).toBeTrue();
   } finally { await h.close(); }
 }, testTimeout);
 
@@ -1403,6 +1463,63 @@ sandboxTest("landing marks other ready Tasks base behind and retest preserves th
   } finally { await h.close(); }
 }, testTimeout);
 
+sandboxTest("an integration rebuild waits for another Task's Land to release the worktree lock", async () => {
+  const h = await harness();
+  let restoreGit: (() => void) | undefined;
+  const release = join(h.dir, "finish-land");
+  try {
+    await h.select();
+    await h.create({ title: "Alpha", brief: "file:alpha.txt" }, { title: "Beta", brief: "file:beta.txt" });
+    const [alpha, beta] = await Promise.all([h.ready(1), h.ready(2)]);
+    restoreGit = await traceGit(h.dir, `
+      case " $* " in
+        *" read-tree -m -u "*)
+          touch "$fixture/land-holds-lock"
+          while [ ! -f "$fixture/finish-land" ]; do sleep 0.02; done
+          ;;
+        *" rev-parse --path-format=absolute --git-common-dir "*)
+          if [ -f "$fixture/land-holds-lock" ]; then touch "$fixture/integration-opened-repo"; fi
+          ;;
+      esac`);
+    const marked = (name: string) => access(join(h.dir, name)).then(() => true, () => undefined);
+    await h.land(alpha, true);
+    await until("Land holding the worktree lock", () => marked("land-holds-lock"));
+    await h.api("POST", `${h.taskPath(beta)}/rebase-retest`, 202, { candidateSha: beta.candidateSha });
+    await until("integration opening the same repository", () => marked("integration-opened-repo"));
+    expect((await h.item(1)).state).toBe("landing");
+    await writeFile(release, "");
+    await h.item(1, item => item.state === "landed");
+    const rebuilt = await h.ready(2, item => item.candidateSha !== beta.candidateSha);
+    expect(rebuilt.targetSha).toBe(alpha.candidateSha);
+    expect((await h.history()).entries.some(entry => entry.kind === "card" && entry.card.kind === "task_failed")).toBeFalse();
+  } finally {
+    await writeFile(release, "");
+    restoreGit?.();
+    await h.close();
+  }
+}, testTimeout);
+
+sandboxTest("legacy worktree discard cannot remove an in-flight integration checkout", async () => {
+  const h = await harness();
+  try {
+    const release = join(h.dir, "finish-check");
+    await h.configureChecks(`while [ ! -f ${shellQuote(release)} ]; do sleep 0.02; done`, ".", 10);
+    await h.select();
+    await h.create({ title: "Protected candidate", brief: "quick" });
+    const task = await h.item(1, item => item.state === "working" && Boolean(item.candidateSha));
+    const id = `integration-${h.store.m8.tasks.get(h.project.id, task.id)!.integrationId}`;
+    const gitFile = join(h.root, ".git", "yggdrasill", "worktrees", id, ".git");
+    expect(await Bun.file(gitFile).exists()).toBeTrue();
+    await h.api("POST", `/worktrees/${id}/discard`, 409);
+    expect(await Bun.file(gitFile).exists()).toBeTrue();
+    await writeFile(release, "");
+    const ready = await h.ready(1);
+    expect(ready.checks.outcome).toBe("passed");
+    await h.api("POST", `${h.taskPath(ready)}/discard`, 200);
+    expect(await Bun.file(gitFile).exists()).toBeFalse();
+  } finally { await h.close(); }
+}, testTimeout);
+
 sandboxTest("confined and host checks install and run from the target's pinned settings after a candidate Board edit", async () => {
   const h = await harness();
   const hostAttempt = randomUUID();
@@ -1800,6 +1917,34 @@ sandboxTest("interrupts active turns and delivers a queued route exactly once af
     await h.select();
     await h.reply("Recent conversation turns");
   } finally { await h.close(); }
+}, testTimeout);
+
+test("missing legacy checkouts do not launch Git and failed identity probes are cached", async () => {
+  const dir = await realpath(await mkdtemp(join(tmpdir(), "ygg-project-identity-")));
+  const filename = join(dir, "ygg.db");
+  const absent = join(dir, "missing");
+  const nonRepo = join(dir, "no-git-directory");
+  await mkdir(nonRepo);
+  openStore(filename).close();
+  const db = new Database(filename);
+  for (const [id, path] of [["missing", absent], ["not-a-repo", nonRepo]] as const) {
+    db.run("INSERT INTO projects VALUES (?, ?, ?, ?)", [id, id, path, "2026-12-03T00:00:00.000Z"]);
+  }
+  db.close();
+  const restoreGit = await traceGit(dir, 'printf "%s\\n" "$2" >> "$fixture/git-trace"');
+  const store = openStore(filename);
+  try {
+    for (let i = 0; i < 5; i++) {
+      expect(store.getProject("missing")?.path).toBe(absent);
+      expect(store.getProject("not-a-repo")?.path).toBe(nonRepo);
+      expect(store.listProjects()).toHaveLength(2);
+    }
+    expect((await readFile(join(dir, "git-trace"), "utf8")).trim().split("\n")).toEqual([nonRepo]);
+  } finally {
+    store.close();
+    restoreGit();
+    await rm(dir, { recursive: true, force: true });
+  }
 }, testTimeout);
 
 test("canonicalizes linked checkouts and migrates legacy IDs without rewriting History", async () => {
