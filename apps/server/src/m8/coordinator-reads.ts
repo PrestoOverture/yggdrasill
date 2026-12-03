@@ -11,8 +11,8 @@ export const coordinatorReadEnvironment = {
 };
 
 const exec = promisify(execFile);
-const token = /^[A-Za-z0-9_./:@~+=,-]+$/;
-const relativePath = /^[A-Za-z0-9_./-]+$/;
+const unquotedCharacter = /[A-Za-z0-9_./:@+=,-]/;
+const relativePath = /^[A-Za-z0-9_./ -]+$/;
 const revision = /^(?:HEAD|[a-f0-9]{7,64})(?:~[0-9]{1,5})?$/;
 const gitFlags: Readonly<Record<string, ReadonlySet<string>>> = {
   diff: new Set(["--cached", "--staged", "--stat", "--shortstat", "--name-only", "--name-status",
@@ -21,9 +21,46 @@ const gitFlags: Readonly<Record<string, ReadonlySet<string>>> = {
     "--no-ext-diff", "--no-textconv", "--no-color", "--no-show-signature"]),
   log: new Set(["--oneline", "--stat", "--name-only", "--name-status", "--no-color", "--no-show-signature"]),
 };
-const rgFlags = new Set(["--files", "--no-config", "--fixed-strings", "--line-number", "--ignore-case", "-F", "-n", "-i", "-l"]);
+const rgFlags = new Set(["--files", "--no-config", "--fixed-strings", "--line-number", "--ignore-case", "--word-regexp",
+  "--smart-case", "-F", "-n", "-i", "-l", "-w", "-S"]);
 // These settings can start helpers, read a different tree, or change the usual diff behavior.
 const unsafeGitConfig = /^(?:fsmonitor\.|extensions\.partialclone$|remote\..*\.promisor$|submodule\.|mailmap\.|gpg\.|core\.(?:fsmonitor|worktree)$|diff\.(?:external|submodule|.+\.(?:command|textconv))$|log\.showsignature$)/i;
+
+type ShellWord = { value: string; quoted: boolean };
+
+function shellWords(command: string): ShellWord[] | undefined {
+  if (command.length > 4096 || /[\x00-\x08\x0b-\x1f\x7f]/.test(command)) return;
+  const words: ShellWord[] = [];
+  const blank = (char: string) => char === " " || char === "\t";
+  for (let i = 0; i < command.length;) {
+    if (blank(command[i])) {
+      i++;
+      continue;
+    }
+    if (words.length === 64) return;
+    let value = "";
+    let quoted = false;
+    while (i < command.length && !blank(command[i])) {
+      const char = command[i++];
+      if (char === "'" || char === '"') {
+        const end = command.indexOf(char, i);
+        if (end === -1) return;
+        const literal = command.slice(i, end);
+        // An escaped backslash is the only permitted escape inside double quotes.
+        if (char === '"' && !/^(?:[^$`\\]|\\\\)*$/.test(literal)) return;
+        value += char === '"' ? literal.replaceAll("\\\\", "\\") : literal;
+        quoted = true;
+        i = end + 1;
+      } else {
+        if (!unquotedCharacter.test(char) ||
+            (char === "=" && !quoted && /^(?:[A-Za-z_][A-Za-z0-9_]*)?$/.test(value))) return;
+        value += char;
+      }
+    }
+    words.push({ value, quoted });
+  }
+  return words;
+}
 
 function pathToken(path: string): boolean {
   return relativePath.test(path) && !isAbsolute(path) && !path.startsWith("-") &&
@@ -43,6 +80,38 @@ function gitOperand(command: string, value: string) {
   if (to !== undefined) return command !== "show" && !rest.length && revision.test(from) && revision.test(to);
   const [ref, path, ...other] = value.split(":");
   return revision.test(ref) && (path === undefined || (command === "show" && !other.length && pathToken(path)));
+}
+
+function rgPaths(words: ShellWord[]): string[] | undefined {
+  const operands: string[] = [];
+  let files = false;
+  for (let i = 0; i < words.length; i++) {
+    const { value: arg } = words[i];
+    if (!arg.startsWith("-")) {
+      operands.push(arg);
+    } else if (rgFlags.has(arg)) {
+      if (arg === "--files") files = true;
+    } else {
+      const argument = words[++i];
+      if (!argument) return;
+      if (arg === "--glob" || arg === "-g") {
+        const glob = argument.value.replace(/^!/, "");
+        // Globs only filter paths walked from the validated operands. Accept
+        // project-relative patterns with no parent segments or glob escapes.
+        if (!argument.quoted || !/^[A-Za-z0-9_./*?\[\]{}, -]+$/.test(glob) ||
+            isAbsolute(glob) || glob.startsWith("-") ||
+            glob.split(/[/{},]/).some(part => part === ".." || part.toLowerCase() === ".git")) return;
+      } else if (arg === "--type" || arg === "-t") {
+        if (!/^[A-Za-z0-9][A-Za-z0-9_-]*$/.test(argument.value)) return;
+      } else if (["-C", "-A", "-B", "--max-count", "-m"].includes(arg)) {
+        if (!/^[0-9]+$/.test(argument.value)) return;
+      } else {
+        return;
+      }
+    }
+  }
+  if (!files && operands.shift() === undefined) return;
+  return operands;
 }
 
 async function quietGit(exe: string, root: string, args: string[], env: NodeJS.ProcessEnv) {
@@ -82,13 +151,9 @@ async function quietGit(exe: string, root: string, args: string[], env: NodeJS.P
 export async function isQuietCoordinatorRead(shell: ShellPermission, root: string, repoCommon: string, env: NodeJS.ProcessEnv) {
   const { command, cwd } = shell;
   if (cwd !== undefined && cwd !== root) return false;
-  if (command.length > 4096) return false;
-  const words = command.trim().split(/ +/);
-  // Match the entire original string too, including its edges. No quotes, shell
-  // operators, expansions, assignments, escapes or alternate whitespace.
-  if (/[^A-Za-z0-9_./:@~+=, -]/.test(command) ||
-      words.length > 64 || words.some(word => !token.test(word) || word.startsWith("~"))) return false;
-  const [name, ...args] = words;
+  const words = shellWords(command);
+  if (!words?.length) return false;
+  const [{ value: name }, ...operands] = words;
   if (name !== "git" && name !== "rg" && name !== "ls" && name !== "cat") return false;
   if (!env.PATH?.split(":").every(isAbsolute)) return false;
   try {
@@ -96,16 +161,17 @@ export async function isQuietCoordinatorRead(shell: ShellPermission, root: strin
     if (!executable) return false;
     const exe = await realpath(executable);
     if ([root, repoCommon].some(path => within(path, executable) || within(path, exe))) return false;
+    if (name === "rg") {
+      const paths = rgPaths(operands);
+      return paths !== undefined && (await Promise.all(paths.map(path => localPath(root, path, false)))).every(Boolean);
+    }
+    const args = operands.map(({ value }) => value);
     if (name === "git") return await quietGit(exe, root, args, env);
-    if ((name === "cat" || name === "ls") && exe !== `/bin/${name}`) return false;
+    if (exe !== `/bin/${name}`) return false;
     const positionals = args.filter(arg => !arg.startsWith("-"));
     const flags = args.filter(arg => arg.startsWith("-"));
     if (name === "ls" && flags.some(flag => !/^-[1aAdn]+$/.test(flag))) return false;
     if (name === "cat" && (flags.some(flag => !/^-[bn]+$/.test(flag)) || !positionals.length)) return false;
-    if (name === "rg") {
-      if (flags.some(flag => !rgFlags.has(flag))) return false;
-      if (!flags.includes("--files") && !positionals.shift()) return false;
-    }
     return (await Promise.all(positionals.map(path => localPath(root, path, name === "cat")))).every(Boolean);
   } catch {
     return false;

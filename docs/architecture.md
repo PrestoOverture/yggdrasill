@@ -558,6 +558,8 @@ Record: `docs/m9-roundtable/` (brief, two rounds, three seats). Yggdrasill takes
 
 Record: `docs/m9-3-roundtable/` (brief, two rounds, three seats; consensus). The person asked whether Yggdrasill was drifting toward deterministic if/else gates; the answer is: code produces facts, agents make judgements, gates protect only safety and integrity, and nothing may leave a Task stuck.
 
+The current review eligibility and quiet-read rules are specified in [16.7](#m10-review-eligibility-and-quoted-quiet-reads-167).
+
 - **Gates** (hard, unchanged): confined integration check (partial / unavailable checks stay overridable confirmations), conflict-marker check, dependency blocker at dispatch, Land's Git integrity refusals (exact tested SHA, clean checkout, moved target).
 - **Signals only** (never block Land): existing-tests-modified, revert falsification / solid green, Verify, watchdog.
 - **Hidden acceptance packages (M9.3): deferred.** Revisit only when the review pilot or daily use shows recurring misses that a private assertion would catch; then one opt-in package, the isolation probe first (workers and candidate code), and a failed hidden gate may be overridden at Land (person, 2026-12-03).
@@ -581,6 +583,12 @@ Record: `docs/m9-3-roundtable/` (brief, two rounds, three seats; consensus). The
 - The verdict tools require the same Task, candidate SHA, and integration attempt. A rework request records the findings, queues them for the worker, and writes an outcome with `caughtBy: "review"`. If the worker finishes on the same tip, the server reuses the checked candidate. If a fresh candidate has the same Git tree, the server uses the fresh check evidence and skips the next review. Both cases publish the latest findings as a concern.
 - Approval and no-progress concerns run the eligible control before publishing Ready. The pending verdict and checked attempt survive restart so the control can resume against that exact candidate. With no coordinator, the server keeps the usual eligible control and publishes a reason. If the coordinator is lost, interrupted, errors, or twice leaves review without a verdict, the watchdog releases the checked candidate to Ready with a reason. The watchdog uses the existing activity threshold, requests cancellation of a stalled review turn, and queues one reminder. It also releases the candidate if that stalled turn prevents the reminder from starting. Startup reconciles reviews against the coordinator session available in the new server process.
 - The Task and Ready candidate expose optional `reviewVerdict` fields with `outcome` (`approved`, `concern`, or `not_reviewed`) and a one-line `summary`. `reworkCount` counts delivered or queued rework rounds. A follow-up supersedes review when it is queued. Land during review requires `confirmUnreviewed: true` for the exact SHA. If the usual Git guards allow Land, the landed outcome records `override: "unreviewed"`.
+
+### M10 review eligibility and quoted quiet reads (16.7)
+
+- Passed, partial, and unavailable confined checks all enter the same coordinator review flow. The review wake includes the check outcome, and the existing verdict, progress, and liveness rules apply. Failed checks follow the integration failure path. Land still requires its existing partial or unavailable confirmation even after coordinator approval.
+- Quiet reads validate the argument vector of a single command. Single-quoted segments are literal, and adjacent segments form one word. Inside double quotes, a doubled backslash yields one literal backslash. Dollar signs, backticks, and other backslash sequences inside double quotes require approval. Assignments and unquoted shell syntax, including operators, globbing, substitutions, redirects, and newlines, require approval. The command, flags, project-local operands, and Git configuration still go through the allowlist.
+- Ripgrep supports word and smart-case matching, context counts, file types, match counts, and quoted globs with `--glob` or `-g`. Globs filter the project-local search and must be relative with no parent traversal or glob escapes.
 
 ## Board upkeep (M3)
 
