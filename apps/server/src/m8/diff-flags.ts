@@ -1,8 +1,9 @@
 import { basename } from "node:path/posix";
 import { isDeepStrictEqual } from "node:util";
 import type { WorkItemCandidateDiffFlags } from "@ygg/protocol";
+import { testBodies } from "../board/body-hash.js";
 import { boardFile } from "../board/files.js";
-import { git, gitFields } from "../board/git.js";
+import { git, gitFields, readCommittedSource } from "../board/git.js";
 
 const testDirectory = /(?:^|\/)(?:tests?|__tests__|__mocks__|specs?|__snapshots__)(?:\/|$)/;
 const testFilename = /(?:^test_.+\.[^.]+$|[._-](?:tests?|specs?)\.[^.]+$|\.snap$)/;
@@ -39,6 +40,18 @@ async function packageScripts(root: string, sha: string, path: string): Promise<
   }
 }
 
+async function modifiesExistingTests(root: string, targetSha: string, candidateSha: string, file: string) {
+  const [before, after] = await Promise.all([
+    readCommittedSource(root, targetSha, file),
+    readCommittedSource(root, candidateSha, file),
+  ]);
+  const previous = before === undefined ? undefined : testBodies(file, before);
+  const current = after === undefined ? undefined : testBodies(file, after);
+  // Keep the file-level flag when the parser cannot identify the tests.
+  if (!previous || !current) return true;
+  return [...previous].some(([key, count]) => (current.get(key) ?? 0) < count);
+}
+
 export async function candidateDiffFlags(root: string, targetSha: string, candidateSha: string,
   { boardIsEntryPoint = true } = {}): Promise<WorkItemCandidateDiffFlags> {
   // List both paths of renames as deletions and additions so a move out of a test path still flags it.
@@ -51,7 +64,9 @@ export async function candidateDiffFlags(root: string, targetSha: string, candid
     paths.push(path);
     if (isTestPath(path)) {
       testsChanged = true;
-      if (status !== "A") existingTestsModified = true;
+      if (status !== "A" && !existingTestsModified) {
+        existingTestsModified = status !== "M" || await modifiesExistingTests(root, targetSha, candidateSha, path);
+      }
     }
   }
   const names = paths.map(path => basename(path));

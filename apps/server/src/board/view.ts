@@ -159,7 +159,7 @@ export async function createBoardView(
       const file = test && reportFile(root, test.file);
       if (!test) return { ...sample, status: "untested", reasons: ["no_test_bound"] };
       const results = file ? resultsByFile.get(file) : undefined;
-      const matcher = file && results ? await boundTestMatcher(test, () => readSource(file)) : undefined;
+      const matcher = file && (results || verifications.length) ? await boundTestMatcher(test, () => readSource(file)) : undefined;
       const result = file && results && boundTestResult(results, { file, name: test.name }, matcher);
       const changes = file && run && (result || verifications.length)
         ? await bodyChanges(readGit, () => readSource(file), file, test, run.commit) : undefined;

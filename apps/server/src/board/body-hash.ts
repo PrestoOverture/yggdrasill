@@ -86,6 +86,19 @@ function testDeclarations(tree: ts.SourceFile) {
   return { declarations, complete };
 }
 
+export function testBodies(file: string, source: string) {
+  const tree = parseTestSource(file, source);
+  if (!tree) return;
+  const { declarations, complete } = testDeclarations(tree);
+  if (!complete || !declarations.length) return;
+  const bodies = new Map<string, number>();
+  for (const { name, node } of declarations) {
+    const key = JSON.stringify([name, node.getText(tree)]);
+    bodies.set(key, (bodies.get(key) ?? 0) + 1);
+  }
+  return bodies;
+}
+
 export function testDeclaration(file: string, source: string, name: string) {
   const tree = parseTestSource(file, source);
   if (!tree) return;

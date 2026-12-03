@@ -18,7 +18,7 @@ import {
   buildCandidate, changedPaths, checkCandidate, checkHostCandidate, IntegrationConflict, IntegrationConflictMarkers,
   removeHostCheck, removeIntegration, targetTip,
 } from "./integration.js";
-import { falsifyCandidate, identifiedCases } from "./falsification.js";
+import { falsifyCandidate, identifiedCases, summarizeFalsification } from "./falsification.js";
 import { advanceCandidate, candidateLanded, restorePreparedCheckout } from "./land.js";
 import type { Ledger, LedgerWrite } from "./ledger.js";
 import { boardOverlap, ensureTaskWorktree, finishTaskWorktree, openTaskWorktree, targetBranch, taskDiff, taskRef, verifyTaskBase } from "./task-git.js";
@@ -442,7 +442,7 @@ export function createTasks(store: Store, ledger: Ledger, sessions: SessionManag
           .catch(() => console.error("Could not remove the falsification checkout"));
         if (!allowed()) return;
         const evidence: WorkItemCandidate = { ...candidate.evidence, checks,
-          falsification: { ...falsification, cases: falsification.cases.slice(0, 200) } };
+          falsification: summarizeFalsification(falsification) };
         await mutateWorktrees(project.path, async () => {
           if (!allowed()) return;
           const head = await targetTip(project, current().item);

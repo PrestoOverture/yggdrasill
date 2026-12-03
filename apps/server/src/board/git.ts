@@ -44,6 +44,12 @@ export async function gitLine(root: string, ...args: string[]): Promise<string> 
   return (await git(root, ...args)).replace(/\n$/, "");
 }
 
+export async function readCommittedSource(root: string, commit: string, file: string): Promise<string | undefined> {
+  const entry = await git(root, "--literal-pathspecs", "ls-tree", "-z", commit, "--", file);
+  const blob = /^100(?:644|755) blob ([a-f0-9]+)\t/.exec(entry)?.[1];
+  if (blob) return git(root, "cat-file", "blob", blob);
+}
+
 export function createGitReader(root: string) {
   const reads = new Map<string, Promise<string>>();
   return (...args: string[]): Promise<string> => {
