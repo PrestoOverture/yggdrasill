@@ -207,13 +207,29 @@ export async function removeHostCheck(attempt: string) {
   await rm(await hostCheckScratch(attempt), { recursive: true, force: true });
 }
 
+function hostCheckDetail(reason: string, next: string) {
+  return `${reason} The Task is still ready and the candidate is still unlanded. ${next}`;
+}
+
+function hostTestCases(count: number, status: "failing" | "skipped") {
+  return `${count} ${status} test ${count === 1 ? "case" : "cases"}`;
+}
+
 export async function checkHostCandidate(project: Project, candidate: WorkItemCandidate, attempt: string,
   signal: AbortSignal, date: () => string, onReport?: (cases: JUnitCase[]) => void): Promise<WorkItemHostCheck> {
   const { candidateSha, targetSha, checks } = candidate;
-  if (checks.outcome === "unavailable") return { outcome: "unavailable", candidateSha, boundary: "host" };
+  const rebuild = "Use Rebase & retest to build a new candidate after updating the Board test settings.";
+  if (checks.outcome === "unavailable") {
+    return { outcome: "unavailable", candidateSha, boundary: "host", detail: hostCheckDetail(
+      "This candidate has no Board test command, so the host check did not run.", rebuild,
+    ) };
+  }
+  let preparationDetail = hostCheckDetail("The host check could not read the Board test settings for this candidate.", rebuild);
   try {
     const check = boardCheck(await committedBoard(project.path, targetSha));
     if (!check) throw new Error("Missing pinned check");
+    preparationDetail = hostCheckDetail("The server could not prepare a temporary checkout for the host check. The test command never started.",
+      "Check that the temporary directory is writable, has free space and is outside the repository, then try again. Use Rebase & retest if the candidate needs to be rebuilt.");
     const scratch = await hostCheckScratch(attempt);
     const { root, commonDir } = await openRepository(project.path);
     if (within(root, scratch) || within(commonDir, scratch)) {
@@ -230,12 +246,39 @@ export async function checkHostCandidate(project: Project, candidate: WorkItemCa
     await git(path, ...gitOptions, "checkout", "--detach", candidateSha);
     const result = await runCandidateCheck(path, candidateSha, check, signal, date,
       async () => ({ env: await scratchEnvironment(scratch) }), undefined, onReport);
-    return { ...result, boundary: "host" };
+    if (result.outcome === "passed" || result.outcome === "unavailable") return { ...result, boundary: "host" };
+    if (result.outcome === "partial") {
+      return { ...result, boundary: "host", detail: hostCheckDetail(
+        `The host check finished with ${hostTestCases(result.counts.skipped, "skipped")}.`,
+        "Review the skipped cases, or fix the conditions that caused them and run the host check again.",
+      ) };
+    }
+
+    let detail: string;
+    if (result.failureKind === "setup") {
+      detail = hostCheckDetail(`${result.detail ?? "Dependency setup failed"}. The host check stopped before running the tests.`,
+        "Check that the package manager and dependencies are available, then try again. Use Rebase & retest after fixing the lockfile.");
+    } else if (result.outcome === "timed_out") {
+      const failures = result.counts?.failed ? ` It recorded ${hostTestCases(result.counts.failed, "failing")}.` : "";
+      detail = hostCheckDetail(`The host test command timed out after ${result.timeoutSec} seconds.${failures}`,
+        "Check for slow or stuck tests before retrying. If you change the Board timeout, use Rebase & retest first.");
+    } else if (result.failureKind === "tests") {
+      detail = hostCheckDetail(`The host check reported ${hostTestCases(result.counts?.failed ?? 0, "failing")}.`,
+        "Review the failures and send the Task a follow-up with what needs fixing. Run the host check again if the failure was temporary.");
+    } else if (result.outcome === "failed") {
+      detail = hostCheckDetail(`The host test command exited with code ${result.exitCode}. The report did not identify a failing test case.`,
+        "Check the test command and required tools. Retry after fixing the host environment, or use Rebase & retest after changing the Board command.");
+    } else {
+      const reason = result.detail?.replace(/\.$/, "") ?? "The host could not complete the Board test command";
+      detail = hostCheckDetail(`${reason}.`,
+        `Check the command, working directory and required tools, then retry. ${rebuild}`);
+    }
+    return { ...result, boundary: "host", detail };
   } catch {
     const { command, cwd, timeoutSec } = checks;
     return {
       boundary: "host", candidateSha, command, cwd, timeoutSec, outcome: "error",
-      exitCode: null, finishedAt: date(), failureKind: "runner", detail: "Could not prepare the host check checkout",
+      exitCode: null, finishedAt: date(), failureKind: "runner", detail: preparationDetail,
     };
   }
 }

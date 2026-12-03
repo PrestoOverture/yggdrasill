@@ -90,7 +90,9 @@ export const workItemCheckSchema = z.discriminatedUnion("outcome", [
   }),
 ]);
 
-export const workItemHostCheckSchema = workItemCheckSchema.and(z.object({ boundary: z.literal("host") }));
+export const workItemHostCheckSchema = workItemCheckSchema.and(z.object({
+  boundary: z.literal("host"), detail: z.string().optional(),
+}));
 
 const candidateFields = {
   baseSha: gitShaSchema,

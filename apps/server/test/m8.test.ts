@@ -1043,10 +1043,19 @@ sandboxTest("reassigning a queued follow-up leaves the ready source candidate la
     const target = await h.item(2, item => item.state === "working" && Boolean(item.sessionId));
     const sent = await h.send("#1 This belongs to Task two");
     const route = await h.card("task_routed", card => card.kind === "task_routed" && card.messageId === sent.id);
+    expect(await h.api("POST", `${h.taskPath(source)}/host-check`, 409, { candidateSha: source.candidateSha })).toEqual({
+      error: "The host check did not start because a follow-up is queued. Let the follow-up finish, then review the next ready candidate and try again.",
+    });
     await h.api("POST", `${h.taskPath(source)}/reassign`, 200, { routeCardId: route.id, targetWorkItemId: target.id });
     expect(await h.item(1)).toEqual(source);
     expect((await h.detail(source)).messages).toEqual([]);
     expect((await h.detail(target)).messages).toMatchObject([{ conversationMessageId: sent.id, delivery: "queued" }]);
+    await h.api("POST", `${h.taskPath(source)}/host-check`, 202, { candidateSha: source.candidateSha });
+    const hostCard = await h.card("task_ready", card => card.kind === "task_ready" && card.candidate.hostCheck?.outcome === "unavailable");
+    expect(hostCard.card).toMatchObject({ candidate: { hostCheck: {
+      outcome: "unavailable", candidateSha: source.candidateSha,
+      detail: "This candidate has no Board test command, so the host check did not run. The Task is still ready and the candidate is still unlanded. Use Rebase & retest to build a new candidate after updating the Board test settings.",
+    } } });
     await h.land(source, true);
     expect((await h.item(1, item => item.state === "landed")).candidateSha).toBe(source.candidateSha);
   } finally { await h.close(); }
@@ -1376,7 +1385,10 @@ sandboxTest("a test failure sends one repair turn with the output tail and candi
     await h.select();
     await h.create({ title: "Broken worker", brief: "quick" });
     const failed = await h.card("task_failed");
-    expect(failed.card).toMatchObject({ detail: expect.stringContaining("check stderr") });
+    expect(failed.card).toMatchObject({ detail: expect.stringContaining("check stderr"), checks: {
+      candidateSha: expect.stringMatching(/^[a-f0-9]{40}$/), outcome: "failed", exitCode: 17, failureKind: "tests",
+      counts: { passed: 2, failed: 2, skipped: 1 },
+    } });
     const paused = await h.item(1, item => item.state === "interrupted" && item.checks?.outcome === "failed");
     expect(paused.checks).toMatchObject({
       candidateSha: paused.candidateSha, outcome: "failed", exitCode: 17, failureKind: "tests",
@@ -1410,6 +1422,21 @@ sandboxTest("a test failure sends one repair turn with the output tail and candi
     ]);
     expect(h.store.replayEvents(0, paused.sessionId!).some(({ event }) => event.kind === "user_message" &&
       event.text.includes("check stderr") && event.text.includes("Check exited with code 17"))).toBeTrue();
+
+    await h.configureChecks("exit 0");
+    await h.api("POST", `${h.taskPath(paused)}/message`, 202, { text: "Retry with the updated target check" });
+    const ready = await h.ready(1);
+    expect(ready.candidateSha).not.toBe(paused.candidateSha);
+    expect(ready.checks.outcome).toBe("passed");
+    expect((await h.detail(ready)).cards.find(entry => entry.id === failed.id)).toEqual(failed);
+    expect((await h.history()).entries.find(entry => entry.id === failed.id)).toEqual(failed);
+    await h.call({ name: "get_task", args: { workItemId: ready.id } });
+    const reply = await h.reply('"failedCheckCards":');
+    if (reply.kind !== "message") throw new Error("Expected an MCP reply");
+    expect(JSON.parse(reply.message.text).outputs[0].structuredContent).toMatchObject({
+      checks: { outcome: "passed", candidateSha: ready.candidateSha }, failedCheckCards: [failed,
+        expect.objectContaining({ card: expect.objectContaining({ checks: paused.checks }) })],
+    });
   } finally { await h.close(); }
 }, testTimeout);
 
@@ -1429,7 +1456,9 @@ sandboxTest("a nonzero check with no failed test cases pauses without using the 
       counts: { passed: 1, failed: 0, skipped: 0 },
     });
     expect(paused.detail).toContain("compiler unavailable");
-    expect((await h.card("task_failed")).card).toMatchObject({ detail: expect.stringContaining("compiler unavailable") });
+    expect((await h.card("task_failed")).card).toMatchObject({
+      detail: expect.stringContaining("compiler unavailable"), checks: paused.checks,
+    });
     expect((await h.detail(paused)).messages).toEqual([]);
     expect(h.store.m8.tasks.get(h.project.id, paused.id)?.integrationRepairSent).toBeFalsy();
     expect(h.store.replayEvents(0, paused.sessionId!).filter(({ event }) => event.kind === "user_message")).toHaveLength(1);
@@ -1728,9 +1757,20 @@ sandboxTest("a deliberate host check uses the pinned check in a fresh checkout a
     expect(names.filter(name => name.includes("host"))).toEqual([]);
 
     const stale = "f".repeat(40);
-    expect(workItemCandidateChangedSchema.parse(await h.api("POST", path, 409, { candidateSha: stale })).candidateSha).toBe(candidateSha);
+    expect(await h.api("POST", `${h.base}/tasks/${randomUUID()}/host-check`, 404, { candidateSha })).toEqual({
+      error: "The host check did not start because this Task could not be found. Open a Task from the project and try again.",
+    });
+    expect(workItemCandidateChangedSchema.parse(await h.api("POST", path, 409, { candidateSha: stale }))).toEqual({
+      code: "candidate_changed", candidateSha,
+      error: "The candidate changed before the host check could start. Open the Task, review the current candidate, and try again.",
+    });
     expect(workItemSchema.parse(await h.api("POST", path, 202, { candidateSha }))).toMatchObject({ state: "ready", hostCheckRunning: true });
-    expect(apiErrorSchema.parse(await h.api("POST", path, 409, { candidateSha })).error).toMatch(/already running/i);
+    const running = { error: "A host check is already running for this Task. This request left it running. Wait for the result, then try again." };
+    expect(await h.api("POST", path, 409, { candidateSha })).toEqual(running);
+    expect(await h.api("POST", `${taskPath}/rebase-retest`, 409, { candidateSha })).toEqual(running);
+    expect(await h.api("POST", `${taskPath}/land`, 409, { candidateSha })).toEqual(running);
+    expect(await h.api("POST", `${taskPath}/discard`, 409)).toEqual(running);
+    expect(await h.api("POST", `${taskPath}/message`, 409, { text: "Wait for the check" })).toEqual(running);
     await until("host checkout marker", async () => await Bun.file(started).exists() || undefined);
     const [cwd, sha, gitDir] = (await readFile(started, "utf8")).trim().split("\n");
     const integration = h.store.m8.tasks.get(h.project.id, ready.id)!.integrationId!;
@@ -1766,10 +1806,22 @@ sandboxTest("a deliberate host check uses the pinned check in a fresh checkout a
         { boundary: "host", results: [{ status: "passed" }, { status: "passed" }] },
       ]);
     } finally { db.close(); }
+    await rm(release);
+    await h.api("POST", path, 202, { candidateSha });
+    await h.restart();
+    expect((await h.detail(ready)).workItem).toMatchObject({
+      state: "ready", candidateSha, hostCheck, detail: "The server restarted before saving a host check result. The Task is still ready. Review the candidate and run the host check again.",
+    });
+    expect((await h.detail(ready)).workItem.hostCheckRunning).toBeUndefined();
+    await writeFile(release, "");
+    expect(await h.api("POST", path, 202, { candidateSha })).not.toHaveProperty("detail");
+    await h.ready(1, item => !item.hostCheckRunning && item.hostCheck?.outcome === "passed");
     await h.land(ready);
     await h.card("task_landed");
     expect(await gitLine(h.root, "rev-parse", "HEAD")).toBe(candidateSha);
-    expect(apiErrorSchema.parse(await h.api("POST", path, 409, { candidateSha })).error).toMatch(/not ready/i);
+    expect(await h.api("POST", path, 409, { candidateSha })).toEqual({
+      error: "The host check did not start because the Task is not ready. Open the Task to see its current state and try again once it is ready.",
+    });
   } finally {
     restorePath();
     await h.close();
@@ -1780,11 +1832,13 @@ sandboxTest("host test failures leave the Task ready and a rebase requires fresh
   const h = await harness();
   try {
     const failHost = join(h.dir, "fail-host");
-    await writeFile(failHost, "");
+    const hostOutput = "synthetic host output must stay out of History";
+    await writeFile(failHost, hostOutput);
     await h.configureChecks(`
       if test "$YGG_CONFINED" = 1; then
         printf '%s' '<testsuite><testcase><skipped/></testcase></testsuite>'
       elif test -f '${failHost}'; then
+        cat '${failHost}' >&2
         printf '%s' '<testsuite><testcase><failure/></testcase></testsuite>'
       else
         printf '%s' '<testsuite><testcase/></testsuite>'
@@ -1798,8 +1852,13 @@ sandboxTest("host test failures leave the Task ready and a rebase requires fresh
     const path = `${taskPath}/host-check`;
     await h.api("POST", path, 202, { candidateSha });
     const failed = await h.ready(1, item => !item.hostCheckRunning && item.hostCheck?.outcome === "failed");
-    expect(failed.hostCheck).toMatchObject({ boundary: "host", failureKind: "tests", counts: { failed: 1 } });
+    expect(failed.hostCheck).toMatchObject({ boundary: "host", failureKind: "tests", counts: { failed: 1 },
+      detail: "The host check reported 1 failing test case. The Task is still ready and the candidate is still unlanded. Review the failures and send the Task a follow-up with what needs fixing. Run the host check again if the failure was temporary.",
+    });
     const detail = await h.detail(failed);
+    const card = await h.card("task_ready", card => card.kind === "task_ready" && card.candidate.hostCheck?.outcome === "failed");
+    expect(card.card).toMatchObject({ candidate: { candidateSha, hostCheck: failed.hostCheck } });
+    expect(JSON.stringify(detail)).not.toContain(hostOutput);
     expect(detail.messages).toHaveLength(0);
     expect(detail.cards.some(entry => entry.card.kind === "task_failed")).toBe(false);
     expect(h.store.replayEvents(0, failed.sessionId).filter(({ event }) => event.kind === "user_message")).toHaveLength(1);
@@ -1822,6 +1881,72 @@ sandboxTest("host test failures leave the Task ready and a rebase requires fresh
       card.candidate.hostCheck.candidateSha === candidateSha)).toBe(true);
   } finally { await h.close(); }
 }, testTimeout);
+
+sandboxTest("host check cards explain preparation, setup, runner, timeout and skipped results", async () => {
+  const h = await harness();
+  const modePath = join(h.dir, "host-mode");
+  const modeFile = shellQuote(modePath);
+  await writeFile(modePath, "success");
+  const restoreGit = await traceGit(h.dir, `
+    if [ "$(cat ${modeFile})" = pinned ] && [ "$3" = ls-tree ]; then exit 1; fi
+    if [ "$(cat ${modeFile})" = checkout ] && [ "$3" = init ]; then
+      case "$2" in */ygg-host-check-*/checkout) exit 1 ;; esac
+    fi
+  `);
+  const restoreBun = await fakeBun(h.dir, `
+    if [ "\${YGG_CONFINED-}" = 1 ]; then exit 0; fi
+    case "$(cat ${modeFile})" in
+      setup) exit 23 ;;
+      report-path) touch "$TMPDIR/elsewhere.xml"; ln -s "$TMPDIR/elsewhere.xml" host-report.xml ;;
+    esac
+  `);
+  try {
+    await writeFile(join(h.root, "bun.lock"), "{}");
+    await h.configureChecks(`
+      if [ "\${YGG_CONFINED-}" = 1 ]; then exit 0; fi
+      case "$(cat ${modeFile})" in
+        runner) exit 19 ;;
+        timeout) sleep 60 ;;
+        partial) printf '%s' '<testsuite><testcase><skipped/></testcase></testsuite>' > "$YGG_JUNIT_PATH" ;;
+      esac
+    `.trim(), ".", 10, "host-report.xml");
+    await h.select();
+    await h.create({ title: "Host check diagnostics", brief: "file:worker.txt" });
+    const ready = await h.item(1, item => item.state === "ready" || item.state === "interrupted" || item.state === "failed");
+    if (ready.state !== "ready") throw new Error(`Expected a ready candidate. ${ready.detail}`);
+    const { candidateSha } = ready;
+    for (const [mode, outcome, failureKind, reason, next] of [
+      ["pinned", "error", "runner", "could not read the Board test settings", "Use Rebase & retest"],
+      ["checkout", "error", "runner", "could not prepare a temporary checkout", "Check that the temporary directory is writable"],
+      ["setup", "failed", "setup", "Dependency setup with bun exited with code 23", "Check that the package manager and dependencies are available"],
+      ["report-path", "error", "runner", "Board path escapes the repository", "Check the command, working directory and required tools"],
+      ["runner", "failed", "runner", "The host test command exited with code 19", "Check the test command and required tools"],
+      ["timeout", "timed_out", "runner", "The host test command timed out after 10 seconds", "Check for slow or stuck tests"],
+      ["partial", "partial", undefined, "The host check finished with 1 skipped test case", "Review the skipped cases"],
+    ] as const) {
+      await writeFile(modePath, mode);
+      await h.api("POST", `${h.taskPath(ready)}/host-check`, 202, { candidateSha });
+      const result = await until(`host check ${mode}`, async () => {
+        const { workItem } = await h.detail(ready);
+        const { hostCheck } = workItem;
+        if (workItem.state === "ready" && !workItem.hostCheckRunning && hostCheck?.detail?.includes(reason)) return workItem;
+      }, 15_000);
+      const check = result.hostCheck;
+      expect(check?.detail).toContain("The Task is still ready and the candidate is still unlanded.");
+      expect(check?.detail).toContain(next);
+      expect(check).toMatchObject({ candidateSha, boundary: "host", outcome, ...(failureKind && { failureKind }) });
+      expect(result.checks).toEqual(ready.checks);
+      const card = await h.card("task_ready", card => card.kind === "task_ready" &&
+        Boolean(card.candidate.hostCheck?.detail?.includes(reason)));
+      expect(card.card).toMatchObject({ candidate: { candidateSha, hostCheck: check } });
+    }
+    expect(await gitLine(h.root, "rev-parse", "HEAD")).toBe(ready.targetSha);
+  } finally {
+    restoreBun();
+    restoreGit();
+    await h.close();
+  }
+}, 30_000);
 
 test("candidate diff flags distinguish test paths, entry points and dependency files", async () => {
   const dir = await realpath(await mkdtemp(join(tmpdir(), "ygg-diff-flags-")));

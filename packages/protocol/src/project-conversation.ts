@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { approvalOptionSchema, sessionStatusSchema } from "./events.js";
 import {
-  gitShaSchema, workItemCandidateSchema, workItemMessageDeliverySchema, workItemSchema,
+  gitShaSchema, workItemCandidateSchema, workItemCheckSchema, workItemMessageDeliverySchema, workItemSchema,
 } from "./work-items.js";
 
 export const DEFAULT_MAX_CONCURRENT_TASKS = 2;
@@ -129,6 +129,7 @@ export const conversationCardSchema = z.discriminatedUnion("kind", [
   taskCard.extend({
     kind: z.literal("task_failed"), detail: z.string().min(1),
     failure: taskFailureSchema.optional(),
+    checks: workItemCheckSchema.optional(),
   }),
   taskCard.extend({
     kind: z.literal("task_stalled"),

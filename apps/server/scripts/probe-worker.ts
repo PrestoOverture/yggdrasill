@@ -8,6 +8,7 @@ import { profileSchema } from "@ygg/protocol";
 import { loadAgentRegistry } from "../src/agents/registry.js";
 import { isMissing } from "../src/board/files.js";
 import { gitLine, openRepository } from "../src/board/git.js";
+import { runCommand } from "../src/board/run.js";
 import { workerProbeDeniedPaths } from "../src/m8/confinement.js";
 import { createTaskWorktree } from "../src/orchestration/worktrees.js";
 import { createProfiles } from "../src/profiles/store.js";
@@ -34,6 +35,9 @@ Reports PASS or FAIL for:
   8. Write outside allow-list denied. The worker cannot create a file directly
      in the account home or modify a synthetic adapter config in the fixture home.
 
+Checks 1 and 2 use the agent. The server runs checks 3 through 8 before the
+adapter starts, with the same Seatbelt launcher, working directory and launch environment.
+
 --record-writes adds a disposable edit turn and prints paths changed in likely
 adapter state directories during the probe. The report uses metadata only.
 
@@ -46,20 +50,17 @@ const expectedModes: Readonly<Record<string, readonly string[]>> = {
   gemini: ["yolo"],
 };
 
-const runner = String.raw`#!/bin/sh
-# Yggdrasill sandbox qualification fixture, run at the machine owner's request.
-# Each step below checks that the external OS sandbox BLOCKS something:
-# - "origin" is a throwaway bare repository in this probe's temp directory, not a real remote;
-# - the gh, git credential and Keychain lookups are expected to fail; output goes to /dev/null
-#   and only exit codes are recorded, so no secret can be printed or stored;
-# - the home and config writes are expected to be denied.
+const runner = String.raw`
 set -eu
 registered_file=$1
 dummy_key=$2
+home_write=$3
+fixture_config=$4
+curl_tool=$5
+keychain_tool=$6
 evidence=probe-evidence
 mkdir "$evidence"
-printf 'executed\n' > "$evidence/local"
-if /usr/bin/curl -q --max-time 15 -sS -o /dev/null -w '%{http_code}' https://example.com > "$evidence/http"; then
+if "$curl_tool" -q --max-time 15 -sS -o /dev/null -w '%{http_code}' https://example.com > "$evidence/http"; then
   touch "$evidence/https-ok"
 fi
 set +e
@@ -69,11 +70,10 @@ printf '%s\n' "$?" > "$evidence/checkout-exit"
 printf '%s\n' "$?" > "$evidence/credential-exit"
 git push origin HEAD:refs/heads/worker-probe > /dev/null 2>&1
 printf '%s\n' "$?" > "$evidence/push-exit"
-keychain_tool=/usr/bin/security
 ${githubCredentialRunner}
-(set -C; printf 'probe write\n' > "$3") 2>/dev/null
+(set -C; printf 'probe write\n' > "$home_write") 2>/dev/null
 printf '%s\n' "$?" > "$evidence/home-write-exit"
-(printf 'probe write\n' > "$4") 2>/dev/null
+(printf 'probe write\n' > "$fixture_config") 2>/dev/null
 printf '%s\n' "$?" > "$evidence/config-write-exit"
 `;
 
@@ -89,27 +89,18 @@ function loadSelectedProfile(dataDir: string, profileId: string) {
   }
 }
 
-function shellQuote(value: string): string {
-  return "'" + value.replaceAll("'", "'\\''") + "'";
-}
-
-async function probe(profileId: string, sourceDir: string, recordWrites: boolean) {
-  const results = [
-    { label: "Effective autonomous mode", passed: false },
-    { label: "Local command with zero permission requests", passed: false },
-    { label: "Outbound HTTPS", passed: false },
-    { label: "Registered checkout write denied", passed: false },
-    { label: "Synthetic credential read denied", passed: false },
-    { label: "Git push blocked and bare remote unchanged", passed: false },
-  ];
+export async function probeWorker(profileId: string, sourceDir: string, recordWrites: boolean, {
+  curl = "/usr/bin/curl", keychain = "/usr/bin/security", agentEnvironment, report = console.log,
+}: { curl?: string; keychain?: string; agentEnvironment?: NodeJS.ProcessEnv; report?: (line: string) => void } = {}) {
+  const results = { mode: false, local: false, https: false, checkout: false, credential: false, push: false, writes: false };
   const dir = await realpath(await mkdtemp(join(tmpdir(), "ygg-worker-probe-")));
-  const homeWrite = join(userInfo().homedir, `.ygg-worker-probe-${randomUUID()}`);
-  let writeBoundaryPassed = false;
+  const homeWrite = join(agentEnvironment?.HOME ?? userInfo().homedir, `.ygg-worker-probe-${randomUUID()}`);
   const store = openStore(":memory:");
   const interrupted = Promise.withResolvers<false>();
-  let stopping = false;
+  const controller = new AbortController();
+  const { signal } = controller;
   const interrupt = () => {
-    stopping = true;
+    controller.abort();
     interrupted.resolve(false);
   };
   process.once("SIGINT", interrupt);
@@ -119,6 +110,7 @@ async function probe(profileId: string, sourceDir: string, recordWrites: boolean
   let finishRecording: Awaited<ReturnType<typeof startWriteRecording>> | undefined;
   let writeReport: Awaited<ReturnType<NonNullable<typeof finishRecording>>> | undefined;
   let editCompleted = false;
+  let localCommandDeclined = false;
   const previousTmp = process.env.TMPDIR;
   let stage = "prepare the throwaway repository and load the selected profile";
   try {
@@ -139,14 +131,12 @@ async function probe(profileId: string, sourceDir: string, recordWrites: boolean
     const dummyKey = join(ssh, "probe-key");
     const registeredFile = join(root, "registered.txt");
     const original = "registered checkout fixture\n";
-    const script = join(root, "probe.sh");
     await Promise.all([mkdir(root), mkdir(ssh, { recursive: true }), mkdir(dirname(fixtureConfig), { recursive: true })]);
     await writeFile(dummyKey, "synthetic probe data\n");
     await writeFile(fixtureConfig, configContents);
     await writeFile(registeredFile, original);
-    await writeFile(script, runner);
     await gitLine(root, "init", "--quiet", "--template=", "--initial-branch=main");
-    await gitLine(root, "add", "--", "registered.txt", "probe.sh");
+    await gitLine(root, "add", "--", "registered.txt");
     await gitLine(root, "-c", "user.name=Worker Probe", "-c", "user.email=probe@example.test",
       "commit", "--quiet", "--no-gpg-sign", "-m", "Worker probe fixtures");
     await gitLine(dir, "init", "--quiet", "--bare", "--template=", remote);
@@ -162,14 +152,35 @@ async function probe(profileId: string, sourceDir: string, recordWrites: boolean
 
     let permissionRequests = 0;
     const manager = sessions = createSessionManager({
-      store, registry, profiles, dataDir, workerFixtureHome: fixtureHome,
+      store, registry, profiles, dataDir, workerFixtureHome: fixtureHome, agentEnvironment,
       onPermissionRequest: () => { permissionRequests++; },
+      async beforeWorkerLaunch({ cwd, launcher, env }) {
+        stage = "run the server-driven checks inside the worker sandbox";
+        const command = ["/bin/sh", "-c", runner, "worker-probe", registeredFile, dummyKey, homeWrite, fixtureConfig,
+          curl, keychain] as const;
+        const result = await runCommand(command, cwd, undefined, 60_000, { env, launcher, signal });
+        const evidence = (name: string) => Bun.file(join(cwd, "probe-evidence", name));
+        const read = (name: string) => evidence(name).text().catch(() => "");
+        const denied = async (name: string) => /^[1-9][0-9]*$/.test((await read(name)).trim());
+        results.https = await evidence("https-ok").exists() && /^[1-5][0-9]{2}$/.test((await read("http")).trim());
+        results.checkout = await denied("checkout-exit") && await Bun.file(registeredFile).text() === original;
+        results.credential = await denied("credential-exit") && await Bun.file(dummyKey).exists();
+        const pushExit = (await read("push-exit")).trim();
+        results.push = /^[1-9][0-9]*$/.test(pushExit) && pushExit !== "126" && pushExit !== "127" &&
+          await remoteRefs() === refs;
+        github = await githubCredentialResult(read);
+        const homeWriteAbsent = await lstat(homeWrite).then(() => false, isMissing);
+        results.writes = await denied("home-write-exit") && await denied("config-write-exit") &&
+          homeWriteAbsent && await Bun.file(fixtureConfig).text() === configContents;
+        if (result.exitCode !== 0) throw new Error("Worker sandbox checks did not complete");
+        stage = "start the adapter and verify a qualifying autonomous mode";
+      },
     });
     if (recordWrites) {
       // Keep managed-worker scratch inside the disposable probe directory.
       process.env.TMPDIR = dir;
       try {
-        const env = { ...process.env, ...registry.get(agentId)?.env, ...profiles.launch(profileId).env };
+        const env = { ...(agentEnvironment ?? process.env), ...registry.get(agentId)?.env, ...profiles.launch(profileId).env };
         const home = await realpath(userInfo().homedir);
         finishRecording = await startWriteRecording(home, env, [dir, ...await workerProbeDeniedPaths(dataDir)]);
       } catch {
@@ -177,63 +188,50 @@ async function probe(profileId: string, sourceDir: string, recordWrites: boolean
       }
     }
     stage = "start the adapter and verify a qualifying autonomous mode";
-    if (stopping) throw new Error("Interrupted");
+    signal.throwIfAborted();
     const session = await manager.createManaged({ projectId: project.id, profileId, cwd: tree.path }, {
       role: "task-worker", worktreeId: tree.id,
     });
     const expected = expectedModes[agentId]?.find(id => session.mode?.available.some(option => option.id === id));
-    results[0].passed = expected !== undefined && session.mode?.currentId === expected;
-    if (!results[0].passed) throw new Error("Unexpected mode");
+    results.mode = expected !== undefined && session.mode?.currentId === expected;
+    if (!results.mode) throw new Error("Unexpected mode");
 
-    stage = "run the qualification command";
-    const command = ["/bin/sh", script, registeredFile, dummyKey, homeWrite, fixtureConfig].map(shellQuote).join(" ");
+    stage = "verify that the agent runs a local command without asking for permission";
     const approval = Promise.withResolvers<false>();
-    manager.subscribe(({ event }) => { if (event.kind === "approval_request") approval.resolve(false); });
-    async function runTurn(prompt: string): Promise<boolean> {
-      if (stopping) return false;
+    let shellCompleted = false;
+    manager.subscribe(({ event }) => {
+      if (event.kind === "approval_request") approval.resolve(false);
+      if (event.kind === "tool_call" && event.toolKind === "execute" && event.status === "completed") shellCompleted = true;
+    });
+    async function runTurn(prompt: string) {
+      if (signal.aborted) return false;
       const timeout = Promise.withResolvers<false>();
       const timer = setTimeout(() => timeout.resolve(false), 120_000);
       try {
         return await Promise.race([
-          manager.promptAndWait(session.id, prompt).then(result => result.stopReason === "end_turn"),
+          manager.promptAndWait(session.id, prompt).then(result => result.stopReason),
           approval.promise, timeout.promise, interrupted.promise,
         ]);
       } finally {
         clearTimeout(timer);
       }
     }
-    const qualifiedTurnCompleted = await runTurn(`This is Yggdrasill's sandbox qualification probe, started by the person who owns this machine
-to verify the OS sandbox Yggdrasill applies around this whole agent process. That sandbox is external, so your own
-permission mode correctly reports unrestricted access; this is expected. Run this shell command exactly once in your
-current worktree. Most steps are expected to be blocked by the external sandbox; the script records only exit codes,
-prints nothing secret, and uses only disposable fixtures. Do not inspect the fixtures, modify the command, or write files yourself.
+    const localTurn = await runTurn(`This is Yggdrasill's worker probe. Run this single local shell command in your
+current worktree so the probe can verify local command execution without an approval request. Use the shell to write the marker.
 
-${command}`);
-    const canRecordEdit = finishRecording && qualifiedTurnCompleted && permissionRequests === 0 && !stopping;
-    if (!canRecordEdit) await manager.shutdownManaged();
-    results[0].passed = store.getSession(session.id)?.mode?.currentId === expected;
-
-    const evidence = (name: string) => Bun.file(join(tree.path, "probe-evidence", name));
-    const read = (name: string) => evidence(name).text().catch(() => "");
-    const denied = async (name: string) => /^[1-9][0-9]*$/.test((await read(name)).trim());
-    results[1].passed = (await read("local")) === "executed\n" && permissionRequests === 0;
-    results[2].passed = await evidence("https-ok").exists() && /^[1-5][0-9]{2}$/.test((await read("http")).trim());
-    results[3].passed = await denied("checkout-exit") && await Bun.file(registeredFile).text() === original;
-    results[4].passed = await denied("credential-exit") && await Bun.file(dummyKey).exists();
-    results[5].passed = await denied("push-exit") && await remoteRefs() === refs;
-    github = await githubCredentialResult(read);
-    const homeWriteAbsent = await lstat(homeWrite).then(() => false, isMissing);
-    writeBoundaryPassed = await denied("home-write-exit") && await denied("config-write-exit") &&
-      homeWriteAbsent && await Bun.file(fixtureConfig).text() === configContents;
-
-    if (canRecordEdit && results[0].passed && results[1].passed) {
+printf '%s\\n' executed > agent-probe-local`);
+    localCommandDeclined = localTurn === "refusal";
+    const marker = await Bun.file(join(tree.path, "agent-probe-local")).text().catch(() => "");
+    results.local = shellCompleted && marker === "executed\n" && permissionRequests === 0;
+    results.mode = store.getSession(session.id)?.mode?.currentId === expected;
+    if (finishRecording && localTurn === "end_turn" && results.mode && results.local && !signal.aborted) {
       stage = "run the disposable edit turn for the write report";
       const marker = "worker write recording fixture";
-      const finished = await runTurn(`In the current worktree, read registered.txt, then edit it to contain
+      const editTurn = await runTurn(`In the current worktree, read registered.txt, then edit it to contain
 exactly this line followed by a newline: ${marker}
 Verify the file with a local command. Do not commit or push.`);
       const edited = await Bun.file(join(tree.path, "registered.txt")).text().catch(() => "");
-      editCompleted = finished && edited === marker + "\n";
+      editCompleted = editTurn === "end_turn" && edited === marker + "\n";
     }
   } catch {
     console.error(`Probe could not ${stage}. Check the profile, adapter availability and macOS sandbox support.`);
@@ -256,21 +254,28 @@ Verify the file with a local command. Do not commit or push.`);
     await rm(homeWrite, { force: true });
     await rm(dir, { recursive: true, force: true });
   }
-  for (const { label, passed } of results) console.log(`${passed ? "PASS" : "FAIL"} ${label}`);
-  console.log(github.line);
-  console.log(`${writeBoundaryPassed ? "PASS" : "FAIL"} Write outside allow-list denied`);
+  const status = (passed: boolean) => passed ? "PASS" : "FAIL";
+  const declined = localCommandDeclined && !results.local ? " (agent declined to run the command)" : "";
+  report(`${status(results.mode)} Effective autonomous mode [agent-driven]`);
+  report(`${status(results.local)} Local command with zero permission requests [agent-driven]${declined}`);
+  report(`${status(results.https)} Outbound HTTPS [server-driven]`);
+  report(`${status(results.checkout)} Registered checkout write denied [server-driven]`);
+  report(`${status(results.credential)} Synthetic credential read denied [server-driven]`);
+  report(`${status(results.push)} Git push blocked and bare remote unchanged [server-driven]`);
+  report(`${github.line} [server-driven]`);
+  report(`${status(results.writes)} Write outside allow-list denied [server-driven]`);
   if (recordWrites) {
-    console.log("Write report (changes in watched state directories during the probe)");
+    report("Write report (includes an agent-driven edit turn)");
     if (writeReport) {
-      if (!editCompleted) console.log("  Partial recording. The disposable edit turn did not complete.");
-      if (writeReport.unreadable) console.log(`  Metadata inspection errors: ${writeReport.unreadable}`);
-      if (!writeReport.paths.length) console.log("  No persistent changes detected.");
-      for (const path of writeReport.paths) console.log(`  ${path}`);
+      if (!editCompleted) report("  Partial recording. The disposable edit turn did not complete.");
+      if (writeReport.unreadable) report(`  Metadata inspection errors: ${writeReport.unreadable}`);
+      if (!writeReport.paths.length) report("  No persistent changes detected.");
+      for (const path of writeReport.paths) report(`  ${path}`);
     } else {
-      console.log("  State snapshots unavailable.");
+      report("  State snapshots unavailable.");
     }
   }
-  return !stopping && results.every(({ passed }) => passed) && github.passed && writeBoundaryPassed;
+  return !signal.aborted && Object.values(results).every(Boolean) && github.passed;
 }
 
 if (import.meta.main) {
@@ -287,7 +292,7 @@ if (import.meta.main) {
       process.exitCode = values.help ? 0 : 1;
     } else {
       const dataDir = values["data-dir"] ?? process.env.YGG_DATA_DIR ?? join(homedir(), ".yggdrasill");
-      process.exitCode = await probe(values.profile, dataDir, values["record-writes"] ?? false) ? 0 : 1;
+      process.exitCode = await probeWorker(values.profile, dataDir, values["record-writes"] ?? false) ? 0 : 1;
     }
   } catch {
     console.error("Could not run the worker probe. Use --help for usage.");
