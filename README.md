@@ -1,122 +1,127 @@
 # Yggdrasill
 
-Yggdrasill is a local web app for running multiple coding-agent sessions in one window through the Agent Client Protocol (ACP) and tracking each Git repository on a persistent feature board. Instead of rereading prose transcripts after every run, you can switch between live multi-agent chat panes and a spatial board of features, behaviours, and test-bound samples.
+**English** · [中文](README.zh-CN.md)
+
+**Solve the most problems with the least human attention.**
+
+Coding agents are now fast and cheap, and they can run in parallel. The scarce resource is the person who has to understand what the agents did and decide what happens next. Yggdrasill is a local app that runs many coding agents on your own repositories. Every part of it is designed around one objective.
+
+## The objective
+
+$$
+\max \; \frac{N_{\text{solved}}}{A_{\text{human}}}
+\qquad
+A_{\text{human}} \;=\; \sum_{k=1}^{K} \Big( T_{\text{understand}}^{(k)} + T_{\text{instruct}}^{(k)} \Big)
+$$
+
+- $N_{\text{solved}}$: problems that end up correctly solved and merged.
+- $A_{\text{human}}$: the attention you spend getting there.
+- $K$: the number of times the work needs you.
+- $T_{\text{understand}}$: the time it takes to see what happened and whether it is right.
+- $T_{\text{instruct}}$: the time it takes to say what should happen next.
+
+There are four ways to improve the ratio:
+
+1. **Shrink $K$.** Only interrupt the person when a decision really is theirs.
+2. **Shrink $T_{\text{understand}}$.** Show facts in a picture the person already knows, instead of new prose every time.
+3. **Shrink $T_{\text{instruct}}$.** Let the person point at something instead of describing it.
+4. **Grow $N_{\text{solved}}$ without growing $A_{\text{human}}$.** Run work in parallel, and never let a mistake come back as extra attention later.
+
+Hiding information is not the goal. A screen can carry a lot as long as it is structured, visual and stable. The goal is to put attention only where it is needed.
+
+## Where attention goes today, and what Yggdrasill does instead
+
+| Attention sink in a chat-only workflow | Term | How Yggdrasill removes it |
+|---|---|---|
+| Approving every shell command, babysitting each agent window, relaying status between windows | $K$ | **One conversation per project.** A read-only coordinator splits your request into Tasks and routes follow-ups (`#3 …`). **Workers run autonomously** inside an OS sandbox, so a command needs no click. The **server, not an agent**, commits work, runs checks and posts cards. You are asked only for a real decision: a question card, a critical approval, or **Land**. |
+| Checking whether each change broke something | $K$ | Each finished Task is merged onto the **latest main** as a candidate and checked by code: dependencies are installed and tests run with the network off. A failed check goes back to the worker for repair before you ever see it. A Task that waits too long raises a *stalled* card instead of waiting silently. |
+| Reading long prose to learn what an agent did | $T_{\text{understand}}$ | **Cards instead of essays.** Each card shows the diff stat, the candidate SHA, check counts (passed / failed / skipped) and what is still unverified. **Facts come only from scripts** (git, test runs). Anything an agent wrote is labelled as inference until verified. |
+| Every explanation is a new picture you have to learn again | $T_{\text{understand}}$ | **A persistent Board.** Features sit in **fixed positions**, like a map you learn once: a tree of branches, and a relation graph. Each sample is bound to a real test. Positions never move, so one glance shows what changed since you last looked. An **Attention** lens and a "needs you" rail bring failures and blocked work forward and let stable parts go quiet. |
+| Typing context the agent should already have | $T_{\text{instruct}}$ | **Point instead of describe.** Start from a Board card or test (the anchor travels with your message), or address a Task with `#n`. Delegation patterns (solo, lead + workers, roundtable) are **presets**, not paragraphs you rewrite each time. |
+| Waiting on one agent at a time | $N_{\text{solved}}$ | **Parallel workers**, each in its **own git worktree** and branch. Many agents speak one protocol (ACP): Claude Code, Codex, Gemini and others. When another Task lands first, a ready Task is marked *base behind* and can be rebased and retested with one click. |
+| Mistakes that cost attention later: a bad push, a leaked key, false green | constraint | **Zero-click guardrails instead of approval prompts.** Workers cannot push. They cannot read `~/.ssh`, `~/.aws`, `~/.npmrc` or GitHub CLI credentials. They can write only their worktree, their temp folder and their agent's own state, never your agent settings. **Land is always yours**, and it moves `main` to exactly the SHA on the card, or refuses. A passing test shows as *passed, not falsified*, never solid green. |
+
+## How one round of work flows
+
+![Workflow: you appear only at the amber steps](docs/images/workflow.en.svg)
+
+Steps 2, 3, 4 and 7 run without you. In a normal round you spend attention three times: one sentence, one glance at a card, one click.
+
+## What it looks like
+
+**The Board: a stable map of the project.** Positions never change. A failing behaviour lights up, and the "needs attention" rail lists exactly what to look at.
+
+![Board tree with one failing feature highlighted](docs/images/board-tree.png)
+
+**Relations: what to check after a change.** Arrows point at the features that rely on the one you changed.
+
+![Board relation graph](docs/images/board-graph.png)
+
+**One conversation, with cards posted by code.** Task created, approval needed, stalled. Each card has only the buttons that apply right now.
+
+![Project conversation with task, approval and stalled cards](docs/images/conversation-cards.png)
+
+**Ready to land.** Candidate SHA, check counts, diff, and an optional full check on the host for tests the sandbox cannot run.
+
+![Ready-to-land card with a host check confirmation](docs/images/ready-to-land.png)
+
+**Evidence on demand.** The Task panel keeps the thread, the diff and every check run (sandboxed and on the host), so you only open it when a card is not enough.
+
+![Task panel showing confined and host check evidence](docs/images/task-panel.png)
 
 ## Quick start
 
-Prerequisites: **Bun 1.4** and **Git**. To run Claude Code or Codex, make sure `npx` is on your `PATH` and authenticate with each agent CLI (`claude` should also be on `PATH` so the Claude ACP adapter can find it).
+Prerequisites: **macOS** (Task workers run inside the macOS Seatbelt sandbox), **Bun 1.4**, **Git**, and `npx` on your `PATH`. Sign in to each agent CLI you want to use, for example `claude` and `codex`.
 
 ```sh
 bun install
 bun run start
 ```
 
-Open the full `http://127.0.0.1:4317/?token=…` URL printed by the server.
+Open the full `http://127.0.0.1:4317/?token=…` URL that the server prints.
 
-1. Click **+ Project** and enter the absolute path to a local Git repository.
-2. Click **+ New session** (or **New run** for multi-agent orchestration), choose a profile, and send a prompt.
-3. Toggle **Chat ⇄ Board** in the top bar to view or draft the repository's `.yggdrasill/board.json`.
+1. Add a project: the absolute path to a local Git repository.
+2. Pick a coordinator agent for that project.
+3. Say what you want in the conversation. Tasks, cards and the Board follow from there.
+4. Optional: in **Settings → Project → Task workers**, choose **Autonomous** so workers run commands and use the network without approval cards. The default is **Ask**.
 
-For local development with Vite hot reload:
+To develop with hot reload, run `bun run dev` and open the printed Vite URL. Options:
 
-```sh
-bun run dev
-```
-
-Open the printed Vite URL (`http://127.0.0.1:5173/?token=…`). Configuration flags and environment variables:
-
-- `--port <port>` or `YGG_PORT` — API server port (default `4317`).
-- `--data-dir <dir>` or `YGG_DATA_DIR` — local data directory (default `~/.yggdrasill`), storing `ygg.db`, `secrets.json`, and optional `agents.json`.
+- `--port <port>` or `YGG_PORT` sets the port (default `4317`).
+- `--data-dir <dir>` or `YGG_DATA_DIR` sets the data directory (default `~/.yggdrasill`).
 
 ## Agents and profiles
 
-### Built-in agents and `<dataDir>/agents.json`
+The built-in ACP registry covers:
 
-Yggdrasill includes a built-in ACP registry for Claude Code, Codex, Antigravity (Gemini), Gemini CLI, Qwen Code, Kimi Code, MiMo Code, DeepSeek Harness, MiniMax Code, OpenCode, Cursor CLI, and Grok Build. At startup, the server checks whether each agent's command is on `PATH` without spawning it (`npx`-based agents check for `npx`).
+- Claude Code
+- Codex
+- Antigravity (Gemini)
+- Gemini CLI
+- Qwen Code
+- Kimi Code
+- MiMo Code
+- DeepSeek Harness
+- MiniMax Code
+- OpenCode
+- Cursor CLI
+- Grok Build
 
-To override a built-in agent's launch command/arguments or register your own ACP agent, create `<dataDir>/agents.json` containing a JSON array keyed by `id`:
+Every available agent gets a default profile. Under **Profiles** you can combine an agent, an endpoint and a model, for example Claude Code against an Anthropic-compatible endpoint from DeepSeek, Kimi, GLM, MiniMax or Qwen. Values marked **Secret** are stored in `<dataDir>/secrets.json` (mode `0600`) and are never sent to the browser. Override or add agents in `<dataDir>/agents.json`.
 
-```json
-[
-  {
-    "id": "mimo",
-    "command": "mimo",
-    "args": ["acp"]
-  },
-  {
-    "id": "my-agent",
-    "name": "My ACP Agent",
-    "command": "/usr/local/bin/my-agent",
-    "args": ["--acp"],
-    "modelArg": "--model"
-  }
-]
-```
+Workers qualify as autonomous only after the real adapter passes `bun run probe:worker -- --profile <id>`. It runs eight sandbox checks: mode, no approval prompts, network, protected checkout, credential files, push, GitHub token and writes. Claude Code and Codex qualify today.
 
-Overrides for built-in IDs merge over the built-in definition; new IDs supply a full agent definition (`id`, `name`, `command`, `args`, plus optional `env`, `modelEnv`, `modelArg`, `docsUrl`, `notes`).
+## Security model
 
-### Profiles and Anthropic-compatible endpoints
+- **Local only.** The server binds to `127.0.0.1`. It generates a new token each time it starts, and every request must carry it. Requests from other origins are rejected.
+- **Coordinator:** read-only, manual mode, and only Yggdrasill's own tools.
+- **Workers:** a macOS Seatbelt profile with a default-deny write policy (worktree, scratch and named agent-state paths only), read denies on credential files, a Git environment that cannot push, and no access to other checkouts, the Board file or server data.
+- **Checks:** the candidate runs confined, with the network off during tests. Running it on the host is an explicit button you press after reviewing the diff.
+- **Known residuals** (documented, not hidden): Keychain items stored by command-line tools stay readable, so adapter logins keep working. In Autonomous mode, files that are not on the deny list can be read.
 
-Every available agent automatically gets a read-only default profile (`<Agent> · default`). Open **Profiles** in the top bar to create custom **agent × endpoint/env × model** profiles.
+## Learn more
 
-You can use the **Template: Anthropic-compatible endpoint** button to run Claude Code against compatible endpoints with a write-only `ANTHROPIC_AUTH_TOKEN` and `ANTHROPIC_BASE_URL`:
-
-| Provider | `ANTHROPIC_BASE_URL` | Example model |
-| --- | --- | --- |
-| DeepSeek | `https://api.deepseek.com/anthropic` | `deepseek-chat` |
-| Kimi | `https://api.kimi.com/coding/` | `kimi-for-coding` |
-| GLM (Z.ai) | `https://api.z.ai/api/anthropic` | `glm-4.7` |
-| MiniMax | `https://api.minimax.io/anthropic` | `MiniMax-M2.1` |
-| Qwen (DashScope) | `https://dashscope.aliyuncs.com/apps/anthropic` | `qwen3-coder-plus` |
-
-Profile environment entries marked **Secret** are stored in `<dataDir>/secrets.json` (mode `0600`) and are never returned to the browser (`"••••"` + `hasValue` only).
-
-### Sessions
-
-- **Permission mode** — each pane shows the agent's current ACP mode and a dropdown of the modes it offers (Claude: `default` / `acceptEdits` / `plan` / `auto` / `bypassPermissions`; Codex: `read-only` / `workspace-write` / `agent` / `agent-full-access`). Profiles can set a **Default mode** applied to every new session.
-- **Resume** — after a server restart, sessions left running become *interrupted*; **Resume** (also offered for errored sessions) re-spawns the agent and restores context with ACP `loadSession` when the agent supports it. Prompting an idle session whose agent is no longer running resumes it automatically.
-- **Subagents** — Claude's native subagents appear as collapsible groups inside the parent pane, with their title and state. Activity after a turn ends (e.g. background subagents finishing) shows as *running · background* until it settles.
-
-## Orchestration presets
-
-Click **New run** to launch a structured multi-agent run from a preset (or create/edit custom presets with per-run profile, round, or concurrency overrides):
-
-- **Solo** — Starts one session per configured participant in the repository and sends the prompt to each.
-- **Lead–workers** — Starts a lead session with built-in MCP delegation tools (`delegate`, `wait_worker`, `list_workers`). Each delegated worker runs in an isolated Git worktree (`<git-common-dir>/yggdrasill/worktrees/<id>`, branch `ygg/<id>`). From the run view you can **Merge** (`git merge --no-ff` into your current branch, aborting cleanly with conflict paths if needed) or **Discard** a worker's worktree.
-- **Roundtable** — Runs 2+ participants and a synthesizer in separate detached, read-only snapshot worktrees for `K` rounds (1–5). Non-read permission requests outside `read`, `search`, `think`, and `fetch` are automatically rejected, and read-only sessions do not receive board write tools. Each round after the first shows participants the other participants' previous answers; the synthesizer's final reply becomes the run result, and snapshot worktrees are cleaned up automatically.
-
-## The board
-
-The board is stored in `<repo>/.yggdrasill/board.json` (tracked in Git) alongside local test-run and read-baseline state in `<git-common-dir>/yggdrasill/state.json` (shared across worktrees, never committed).
-
-### Zoom levels (L0 / L1 / L2)
-
-- **L0 (Map)** — Fixed-slot grid of feature cards showing worst sample status, draft badges, changed-since-seen markers, and live activity pulses when a session or unmerged worktree is touching a feature's paths. Drag cards to empty or occupied slots to reposition or swap them.
-- **L1 (Feature)** — Behaviours, samples (styled by layer: fact, inference, hypothesis, verdict), mapped Git pathspecs, and commits since last seen touching those paths.
-- **L2 (Sample)** — Bound test file and full test name (`suite > test`), run commit, formatted duration, failure message, and **Ask an agent**, which switches to Chat with `@feature @sample` prefilled.
-
-### Sample statuses
-
-- **Failed** (red) — Bound test failed in the latest run on `HEAD` (or an older clean run with no relevant change since).
-- **Passed (unfalsified)** (dashed green) — Bound test passed in a clean run on `HEAD` (or an older clean run with no relevant change since) with a matching test body hash. Passing tests are deliberately dashed rather than solid green because no falsification runs in the MVP.
-- **Stale** (yellow) — Run was dirty, or commits / edits since the run touched the test file, test body, or any mapped feature path.
-- **Untested** (orange) — Sample has no linked test, was skipped, or did not appear in the latest test run.
-
-### Draft, confirm, and mark as read
-
-- **Draft with agent** (`POST /api/projects/:id/board/draft`) — Starts a "Draft board" session for an MCP-capable agent to inspect the repo and propose user-visible features through validated MCP board tools (`upsert_feature`, `set_mapping`, `bind_sample`, `no_semantic_change`). Drafted features arrive as `confirmed: false` and never overwrite layout slots or human verdicts.
-- **Confirm / Reject / Move** — Humans confirm drafts (individually or via **Confirm all drafts**), reject/delete features, or drag cards to move/swap slots. All verdict endpoints check `expectedRev` and return `409` with the latest board on conflict.
-- **Mark as read** — Records the current commit and event sequence in `state.json` so subsequent commits and unlinked files surface under "since last seen".
-
-## Security
-
-- **Localhost only**: the server binds exclusively to `127.0.0.1`.
-- **Per-launch token**: every server start generates a random 32-byte hex token. REST requests require `Authorization: Bearer <token>`, and WebSocket connections require `?token=<token>`.
-- **Origin enforcement**: requests with a foreign `Origin` header are rejected with `403` (allowing only the server's own origin, plus `http://127.0.0.1:5173` / `http://localhost:5173` in `--dev` mode), preventing other browser tabs from driving local agents.
-- **Write-only secrets & path containment**: profile secrets are stored in `secrets.json` with mode `0600`, redacted from agent error output and never sent to clients; project/cwd paths are `realpath`-validated and board file reads cannot escape the repository root.
-
-## Known limitations
-
-- **Approvals depend on the agent's permission mode**: Yggdrasill surfaces and resolves ACP `session/request_permission` prompts, but whether an agent asks is up to its mode. Pick a mode in the session pane or set a profile's **Default mode** (e.g. Claude `default`, Codex `read-only`). Claude also honours the repository's `.claude/settings.json` `permissions.defaultMode`; with nothing set, claude-agent-acp starts in `auto`. MCP tool calls (board tools) ask for approval even in Claude's `acceptEdits`.
-- **Agents need their own login**: Qwen (`qwen` → `/auth`), Kimi (`kimi` → `/login`), MiniMax (`mcode login`), OpenCode (`opencode auth login`) and MiMo (first-run OAuth) must be signed in through their own CLI; DeepSeek Harness needs `DEEPSEEK_API_KEY` (store it as a profile secret). An unsigned agent typically ends the turn with no output, shown as “Agent returned nothing — it may need login”.
-- **No falsification yet**: passing samples render as **Passed (unfalsified)** (dashed green); automated falsification / contract evidence is planned beyond the MVP.
+- [`docs/prd.md`](docs/prd.md): the problem and the principles.
+- [`docs/board-vision.md`](docs/board-vision.md): the long-term Board concept, and how to prove it saves attention.
+- [`docs/architecture.md`](docs/architecture.md): contracts, sandbox and decisions.
+- [`docs/roadmap.md`](docs/roadmap.md) and [`docs/progress.md`](docs/progress.md): status.
