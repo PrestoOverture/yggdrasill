@@ -147,11 +147,11 @@ Replaces M9.3 for now (hidden packages deferred). Design: `architecture.md` → 
 |---|---|---|---|
 | 15.11 Web: Verify from BoardScene | Gemini | 15.10 | `apps/web` |
 | 16.1 Coordinator sees the work: `get_task_diff`, quiet read-only coordinator commands | Codex | — | `packages/protocol`, `apps/server` |
-| 16.2 Review before Ready: `reviewing`, `approve_candidate` / `request_rework`, cap 2, deadline, Land during review, message preemption, revert run after approval | Codex | 16.1 | `packages/protocol`, `apps/server` |
+| 16.2 Review before Ready: `reviewing`, `approve_candidate` / `request_rework`, progress watchdog (no fixed deadline or cap), Land during review, message preemption, revert run after approval | Codex | 16.1 | `packages/protocol`, `apps/server` |
 | 16.3 Web: reviewing state, verdict line on the ready card, Land-unreviewed confirmation | Gemini | 16.2 | `apps/web` |
 | 16.4 Small leftovers before dogfooding: failed-card check snapshot, host-check wording, worker probe independent of the model | Codex | 16.2 | `apps/server` |
 
-**Real Test M10:** on a clone of this repo with a fresh data dir: (A) a clean Task reaches Ready with a review verdict and lands with zero approval cards from the coordinator; (B) a Task whose brief has two requirements and whose worker omits one, with tests still passing, is sent back by the coordinator and lands corrected without the person; (C) a worker that keeps the defect stops after 2 reworks and shows Ready with the concern, and Land still works; a review deadline expiry shows "Not reviewed". Record turns, suite runs and latency.
+**Real Test M10:** on a clone of this repo with a fresh data dir: (A) a clean Task reaches Ready with a review verdict and lands with zero approval cards from the coordinator; (B) a Task whose brief has two requirements and whose worker omits one, with tests still passing, is sent back by the coordinator and lands corrected without the person; (C) a worker that keeps the defect is stopped by the coordinator's judgement or the no-progress rule and shows Ready with the concern, and Land still works; a coordinator that goes away mid-review leaves the Task Ready with "Not reviewed". Record turns, suite runs and latency.
 
 ## Next
 
