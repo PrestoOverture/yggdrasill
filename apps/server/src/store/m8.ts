@@ -33,7 +33,6 @@ export type TaskRecord = {
   chainId: string;
   relatedChainIds?: string[];
   started?: boolean;
-  restarting?: boolean;
   activeDelivery?: string;
   workerFinished?: boolean;
   pendingFinish?: { report: string };

@@ -289,7 +289,7 @@ export function createM8Engine(store: Store, sessions: SessionManager, hub: Retu
             const turn = activeCoordinator(current, sessionId);
             const conversationMessageId = turn.conversationMessageId;
             const routed = ledger.write(id, tx => tasks.queue(tx, tasks.check(id, taskId), sessions.redact(sessionId, text), "coordinator",
-              { conversationMessageId, route: Boolean(conversationMessageId), resume: true }));
+              { conversationMessageId, route: Boolean(conversationMessageId) }));
             tasks.pump(current);
             return routed;
           },
@@ -317,7 +317,7 @@ export function createM8Engine(store: Store, sessions: SessionManager, hub: Retu
       }
     },
     direct(current: Project, taskId: string, text: string) {
-      const message = ledger.write(current.id, tx => tasks.queue(tx, tasks.check(current.id, taskId), text, "user", { resume: true }));
+      const message = ledger.write(current.id, tx => tasks.queue(tx, tasks.check(current.id, taskId), text, "user"));
       tasks.pump(current);
       return message;
     },

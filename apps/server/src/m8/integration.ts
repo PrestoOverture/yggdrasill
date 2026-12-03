@@ -39,8 +39,8 @@ export class IntegrationConflictMarkers extends Error {
   }
 }
 
-const markerPattern = "^(<<<<<<<|>>>>>>>)( |\r?$)";
-const isMarker = new RegExp(markerPattern);
+const markerPrefix = "^(<<<<<<<|>>>>>>>)";
+const isMarker = /^(<<<<<<<|>>>>>>>)( |\r?$)/;
 const markerDiffOptions = ["--no-renames", "--no-ext-diff", "--no-textconv", "--no-color"];
 
 async function addedMarkerLines(root: string, from: string, tipSha: string, path: string) {
@@ -63,9 +63,9 @@ async function addedMarkerLines(root: string, from: string, tipSha: string, path
 }
 
 async function conflictMarkerFiles(root: string, targetSha: string, baseSha: string, tipSha: string) {
-  // Pickaxe narrows this to text paths where the worker changed a marker line.
+  // Pickaxe matches the prefix only. The patch scan checks the suffix, including CRLF.
   const changed = gitFields(await git(root, "diff", ...markerDiffOptions, "--raw", "-z",
-    `-G${markerPattern}`, baseSha, tipSha, "--"));
+    `-G${markerPrefix}`, baseSha, tipSha, "--"));
   const files: string[] = [];
   for (let index = 0; index < changed.length && files.length < 50; index += 2) {
     if (!/^:\d{6} 100(?:644|755) /.test(changed[index])) continue;

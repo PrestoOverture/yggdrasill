@@ -143,31 +143,19 @@ export function createTasks(store: Store, ledger: Ledger, sessions: SessionManag
     };
   }
 
-  function acceptsMessages(record: TaskRecord, restart = false) {
+  function acceptsMessages(record: TaskRecord) {
     requireNoHostCheck(record.item.id);
     if (record.recoveryBlocked) throw new ApiError(409, "Repair the Task worktree and restart the server before continuing");
-    if ((!restart && closedStates.has(record.item.state)) || stopping.has(record.item.id)) {
+    if (closedStates.has(record.item.state) || stopping.has(record.item.id)) {
       throw new ApiError(409, "Task cannot accept messages in its current state");
     }
   }
 
   function queue(tx: LedgerWrite, record: TaskRecord, text: string, source: WorkItemMessage["source"], opts: {
-    conversationMessageId?: string; questionCardId?: string; route?: boolean; resume?: boolean;
+    conversationMessageId?: string; questionCardId?: string; route?: boolean;
   } = {}) {
     const { item } = record;
-    const restart = opts.resume === true && (item.state === "failed" || item.state === "cancelled");
-    acceptsMessages(record, restart);
-    if (restart) {
-      const wait = dependencyWait(item.projectId, item.dependsOn);
-      tx.task(update({
-        ...record, restarting: true, workerFinished: false, integrationBlocked: undefined, integrationRepairSent: undefined,
-      }, {
-        ...clearCandidate, sessionId: undefined, effectiveMode: undefined, detail: undefined,
-        ...(wait ? { state: "waiting", wait } : { state: "queued" }),
-      }));
-      if (wait?.blocker) wake(tx, record, wait.detail);
-      refreshDependents(tx, item);
-    }
+    acceptsMessages(record);
     const message: WorkItemMessage = {
       id: randomUUID(), workItemId: item.id, text, source, delivery: "queued", createdAt: date(),
       conversationMessageId: opts.conversationMessageId, questionCardId: opts.questionCardId,
@@ -312,10 +300,9 @@ export function createTasks(store: Store, ledger: Ledger, sessions: SessionManag
         if (!followUp && record.item.state !== "waiting") ledger.write(id, tx => tx.task(update(record, { state: "queued" })));
         return;
       }
-      const next = record.started || record.restarting ? queuedMessages(id, taskId)[0] : undefined;
-      const prompt = record.started && !record.restarting ? next?.text :
-        `Task #${record.item.number}: ${record.item.title}\n\n${next?.text ?? record.item.brief}\n\nWork only in the Task worktree. Use get_board to read the Board and ask_question for decisions from the person. The server commits your finished changes.` +
-        (record.restarting && next ? `\n\nOriginal Task brief for context:\n${record.item.brief}` : "");
+      const next = record.started ? queuedMessages(id, taskId)[0] : undefined;
+      const prompt = record.started ? next?.text :
+        `Task #${record.item.number}: ${record.item.title}\n\n${record.item.brief}\n\nWork only in the Task worktree. Use get_board to read the Board and ask_question for decisions from the person. The server commits your finished changes.`;
       if (!prompt) {
         ledger.write(id, tx => tx.task(update(current(), { state: "interrupted", detail: "Send a message to continue the interrupted worker turn" })));
         return;
@@ -333,7 +320,7 @@ export function createTasks(store: Store, ledger: Ledger, sessions: SessionManag
           const integrationRepairSent = queued && queued.id !== latest.integrationRepairMessageId ? false : latest.integrationRepairSent;
           tx.task(update({
             ...latest, workerFinished: false, readyAt: undefined, integrationRepairSent, started: true, activeDelivery: queued?.id ?? taskId,
-            restarting: undefined, integrationBlocked: undefined,
+            integrationBlocked: undefined,
           }, { ...clearCandidate, state: "working", lastActivityAt: date(), detail: undefined }));
           if (latest.integrationBlocked) refreshDependents(tx, latest.item);
           if (queued) tx.delivery({ ...queued, delivery: "delivered" });
@@ -895,10 +882,8 @@ export function createTasks(store: Store, ledger: Ledger, sessions: SessionManag
     resume(project: Project, record: TaskRecord) {
       if (record.item.state !== "interrupted") throw new ApiError(409, "Task is not interrupted");
       acceptsMessages(record);
-      ledger.write(project.id, tx => {
-        const item = tx.task(update({ ...record, workerFinished: false, integrationBlocked: undefined }, { state: "queued", detail: undefined }));
-        if (record.integrationBlocked) refreshDependents(tx, item);
-      });
+      if (record.integrationBlocked) throw new ApiError(409, "Send a message to continue after the integration failure");
+      ledger.write(project.id, tx => tx.task(update({ ...record, workerFinished: false }, { state: "queued", detail: undefined })));
       pump(project);
     },
   };

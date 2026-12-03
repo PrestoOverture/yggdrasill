@@ -853,6 +853,8 @@ sandboxTest("can send a failed Task reference verbatim to the coordinator", asyn
     expect((await h.detail(dependent)).workItem).toMatchObject({
       wait: { blocker: { workItemId: ready.id, taskNumber: 2, state: "failed" }, owner: { kind: "coordinator" } },
     });
+    h.advance(2_000);
+    await h.reply("Task #3: Waiting for #2 to land. Prerequisite #2 failed");
     expect(h.store.getSession(failed.sessionId!)?.status).toBe("closed");
     await until("failed worker scratch disposal", async () => !(await workerScratch(failed.sessionId!)).length || undefined);
     const { messages } = await h.detail(failed);
@@ -862,7 +864,12 @@ sandboxTest("can send a failed Task reference verbatim to the coordinator", asyn
 
     const text = "  #2 What caused the failure?\nPlease summarize.  ";
     const path = `${h.conversation}/messages`;
-    expect(await h.api("POST", path, 409, { text })).toEqual({ error: "Task cannot accept messages in its current state" });
+    const sessionIds = h.store.listSessions(h.project.id).map(session => session.id);
+    const refusal = { error: "Task cannot accept messages in its current state" };
+    expect(await h.api("POST", path, 409, { text })).toEqual(refusal);
+    expect(await h.api("POST", `${h.taskPath(failed)}/message`, 409, { text })).toEqual(refusal);
+    expect(h.store.listSessions(h.project.id).map(session => session.id)).toEqual(sessionIds);
+    expect(await h.item(2)).toEqual(failed);
     const sent = conversationMessageEntrySchema.parse(await h.api("POST", path, 202, { text, route: "coordinator" }));
     expect(sent.message).toEqual({ role: "user", text, anchors: [] });
     const reply = await h.reply(`Coordinator received ${text}`);
@@ -875,10 +882,9 @@ sandboxTest("can send a failed Task reference verbatim to the coordinator", asyn
     expect(entries.some(entry => entry.kind === "card" && entry.card.kind === "task_routed" && entry.card.messageId === sent.id))
       .toBeFalse();
     expect((await h.detail(failed)).messages).toEqual(messages);
-    await h.api("POST", `${h.taskPath(failed)}/message`, 202, { text: "resume the failed fixture Task" });
-    const resumed = await h.ready(2);
-    expect(resumed.sessionId).not.toBe(failed.sessionId);
-    expect((await h.detail(dependent)).workItem).not.toHaveProperty("wait.blocker");
+    expect((await h.detail(dependent)).workItem).toMatchObject({
+      wait: { blocker: { workItemId: failed.id, taskNumber: 2, state: "failed" } },
+    });
   } finally { await h.close(); }
 }, testTimeout);
 
@@ -937,7 +943,7 @@ sandboxTest("waits for a dependency to land, then pins the new target tip at dis
   } finally { await h.close(); }
 }, testTimeout);
 
-sandboxTest("cancelled prerequisites wake the coordinator within the batch and their dependents wait again on resume", async () => {
+sandboxTest("cancelled and discarded prerequisites wake the coordinator within one batch for each transition", async () => {
   const h = await harness();
   try {
     await h.select();
@@ -946,7 +952,7 @@ sandboxTest("cancelled prerequisites wake the coordinator within the batch and t
     await h.create({ title: "Dependent", brief: "quick", dependsOn: [prerequisite.id] });
     const dependent = await h.item(2);
     const cancel = () => h.api("POST", `${h.taskPath(prerequisite)}/cancel`, 200);
-    await cancel();
+    const cancelled = await cancel();
     await cancel();
 
     const detail = "Waiting for #1 to land. Prerequisite #1 cancelled";
@@ -959,9 +965,73 @@ sandboxTest("cancelled prerequisites wake the coordinator within the batch and t
     await h.reply(`Task #2: ${detail}`);
     expect((await h.detail(dependent)).cards.some(entry => entry.card.kind === "task_stalled")).toBeFalse();
 
-    await h.api("POST", `${h.taskPath(prerequisite)}/message`, 202, { text: "continue with the fixture change" });
+    const sessionIds = h.store.listSessions(h.project.id).map(session => session.id);
+    const text = "#1 continue with the fixture change";
+    const refusal = { error: "Task cannot accept messages in its current state" };
+    expect(await h.api("POST", `${h.conversation}/messages`, 409, { text })).toEqual(refusal);
+    expect(await h.api("POST", `${h.taskPath(prerequisite)}/message`, 409, { text })).toEqual(refusal);
+    expect(h.store.listSessions(h.project.id).map(session => session.id)).toEqual(sessionIds);
+    expect(await h.item(1)).toEqual(workItemSchema.parse(cancelled));
+    expect((await h.detail(prerequisite)).messages).toEqual([]);
+    expect((await h.detail(dependent)).workItem).toHaveProperty("wait.blocker.state", "cancelled");
+
+    const discard = () => h.api("POST", `${h.taskPath(prerequisite)}/discard`, 200);
+    await discard();
+    await discard();
+    const discardedDetail = "Waiting for #1 to land. Prerequisite #1 discarded";
+    expect((await h.detail(dependent)).workItem).toMatchObject({
+      wait: { owner: { kind: "coordinator" }, detail: discardedDetail,
+        blocker: { workItemId: prerequisite.id, taskNumber: 1, state: "discarded" } },
+    });
+    h.advance(2_000);
+    await h.reply(`Task #2: ${discardedDetail}`);
+    const outcomes = await h.outcomes();
+    expect(outcomes).toMatchObject([
+      { workItemId: prerequisite.id, event: "cancelled", attempt: 1 },
+      { workItemId: prerequisite.id, event: "discarded", attempt: 1 },
+    ]);
+    await h.restart();
+    expect(await h.outcomes()).toEqual(outcomes);
+  } finally { await h.close(); }
+}, testTimeout);
+
+sandboxTest("an integration-parked prerequisite wakes the coordinator and clears its blocker on message continuation", async () => {
+  const h = await harness();
+  try {
+    const report = '<testsuite><testcase name="fixture"><failure/></testcase></testsuite>';
+    await h.configureChecks(`printf '%s' '${report}' > "$YGG_JUNIT_PATH"; exit 1`);
+    await h.select();
+    await h.create({ title: "Prerequisite", brief: "gate:worker.txt" });
+    const prerequisite = await h.item(1, item => Boolean(item.sessionId));
+    await h.create({ title: "Dependent", brief: "quick", dependsOn: [prerequisite.id] });
+    const dependent = await h.item(2);
+    expect(dependent).toMatchObject({ state: "waiting", wait: { owner: { kind: "work_item", workItemId: prerequisite.id } } });
+    await writeFile(h.root + ".release", "");
+
+    const parked = await h.item(1, item => item.state === "interrupted");
+    const failures = await h.outcomes();
+    expect(failures).toMatchObject([
+      { workItemId: parked.id, event: "failed", attempt: 1, caughtBy: "tests" },
+      { workItemId: parked.id, event: "failed", attempt: 2, caughtBy: "tests" },
+    ]);
+    const detail = "Waiting for #1 to land. Prerequisite #1 failed";
+    const blocked = (await h.detail(dependent)).workItem;
+    expect(blocked).toMatchObject({
+      state: "waiting", wait: { reason: "dependency", owner: { kind: "coordinator" }, detail,
+        blocker: { workItemId: prerequisite.id, taskNumber: 1, state: "failed" } },
+    });
+    h.advance(2_000);
+    await h.reply(`Task #2: ${detail}`);
+    expect((await h.detail(dependent)).cards.some(entry => entry.card.kind === "task_stalled")).toBeFalse();
+    await h.api("POST", `/sessions/${parked.sessionId}/resume`, 409);
+    expect((await h.detail(dependent)).workItem).toEqual(blocked);
+
+    await h.configureChecks("true");
+    const text = "Continue with the corrected target checks";
+    const message = workItemMessageSchema.parse(await h.api("POST", `${h.taskPath(parked)}/message`, 202, { text }));
     const ready = await h.ready(1);
-    expect(ready.sessionId).not.toBe(prerequisite.sessionId);
+    expect(ready.sessionId).toBe(prerequisite.sessionId);
+    expect((await h.detail(ready)).messages).toContainEqual(expect.objectContaining({ id: message.id, delivery: "delivered" }));
     const waiting = (await h.detail(dependent)).workItem;
     expect(waiting).toMatchObject({
       state: "waiting", wait: { reason: "dependency", owner: { kind: "work_item", workItemId: prerequisite.id } },
@@ -969,28 +1039,15 @@ sandboxTest("cancelled prerequisites wake the coordinator within the batch and t
     expect(waiting).not.toHaveProperty("wait.blocker");
     expect(waiting.baseSha).toBeUndefined();
 
-    await h.land(ready, true);
-    const dependentReady = await h.ready(2);
-    expect(dependentReady.baseSha).toBe(ready.candidateSha);
-    await h.create({ title: "Downstream dependent", brief: "quick", dependsOn: [dependent.id] });
-    const downstream = await h.item(3);
-    const discard = () => h.api("POST", `${h.taskPath(dependent)}/discard`, 200);
-    await discard();
-    await discard();
-    expect((await h.detail(downstream)).workItem).toMatchObject({
-      wait: { owner: { kind: "coordinator" }, blocker: { workItemId: dependent.id, taskNumber: 2, state: "discarded" } },
-    });
-    const outcomes = await h.outcomes();
-    expect(outcomes).toMatchObject([
-      { workItemId: prerequisite.id, event: "cancelled", attempt: 1 },
-      { workItemId: prerequisite.id, event: "ready", attempt: 1, candidateSha: ready.candidateSha,
-        check: { outcome: "unavailable" }, diffFlags: { existingTestsModified: false } },
-      { workItemId: prerequisite.id, event: "landed", attempt: 1, candidateSha: ready.candidateSha },
+    await h.land(ready);
+    expect((await h.ready(2)).baseSha).toBe(ready.candidateSha);
+    expect(await h.outcomes()).toMatchObject([
+      ...failures,
+      { workItemId: prerequisite.id, event: "ready", attempt: 3, candidateSha: ready.candidateSha,
+        check: { outcome: "passed" }, diffFlags: { existingTestsModified: false } },
+      { workItemId: prerequisite.id, event: "landed", attempt: 3, candidateSha: ready.candidateSha },
       { workItemId: dependent.id, event: "ready", attempt: 1 },
-      { workItemId: dependent.id, event: "discarded", attempt: 1, candidateSha: dependentReady.candidateSha },
     ]);
-    await h.restart();
-    expect(await h.outcomes()).toEqual(outcomes);
   } finally { await h.close(); }
 }, testTimeout);
 
@@ -1280,6 +1337,7 @@ sandboxTest("a conflict returns the conflicting paths to the worker without a ca
 sandboxTest("worker-added conflict markers stop integration before checks while committed marker lines are allowed", async () => {
   const h = await harness();
   try {
+    await gitLine(h.root, "config", "core.autocrlf", "false");
     const targetFile = "docs.txt";
     const existing = "<<<<<<< Example already in the target\n";
     await writeFile(join(h.root, targetFile), existing);
@@ -1301,17 +1359,20 @@ sandboxTest("worker-added conflict markers stop integration before checks while 
     await h.create({ title: "Introduce a marker", brief: "gate:extra.txt" });
     const broken = await h.item(2, item => Boolean(item.sessionId));
     const brokenCwd = h.store.getSession(broken.sessionId!)!.cwd;
+    const bare = "bare-opening-marker.txt";
     const file = "unresolved [example].txt";
     const closing = "closing-marker.txt";
+    await writeFile(join(brokenCwd, bare), "<<<<<<<\r\n");
     await writeFile(join(brokenCwd, file), "<<<<<<< ours\nworker change\n");
     await writeFile(join(brokenCwd, closing), ">>>>>>>\r\n");
     await writeFile(release, "");
     const failure = await h.card("task_failed", card => card.kind === "task_failed" && card.workItemId === broken.id);
     const finished = await h.card("task_worker_finished", card => card.kind === "task_worker_finished" && card.workItemId === broken.id);
     if (finished.card.kind !== "task_worker_finished") throw new Error("Expected committed worker evidence");
+    expect(await gitBytes(h.root, "show", `${finished.card.tipSha}:${bare}`)).toEqual(Buffer.from("<<<<<<<\r\n"));
     expect(failure.card).toMatchObject({
       detail: expect.stringContaining(file),
-      failure: { kind: "conflict_markers", tipSha: finished.card.tipSha, files: [closing, file] },
+      failure: { kind: "conflict_markers", tipSha: finished.card.tipSha, files: [bare, closing, file] },
     });
     const paused = await h.item(2, item => item.state === "interrupted");
     expect(paused).not.toHaveProperty("candidateSha");
