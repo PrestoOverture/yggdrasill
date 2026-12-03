@@ -2340,7 +2340,7 @@ for (const [kind, name, changeFeature, status, state] of [
   ["falsified", "case", false, "passed_verified", "verified"],
   ["falsified", "case", true, "stale", "changed_since"],
   ["template", "case %i > detail", false, "passed_verified", "verified"],
-  ["mixed-template", "case %i > detail", false, "passed_unfalsified", undefined],
+  ["mixed-template", "case %i > detail", false, "passed_unfalsified", "unfalsified"],
 ] as const) {
   sandboxTest(`M9 binds a sample after exact-SHA Land: ${changeFeature ? "changed feature" : kind}`, async () => {
     const h = await harness();
@@ -2372,16 +2372,16 @@ for (const [kind, name, changeFeature, status, state] of [
       const statePath = await boardStatePath(await openRepository(h.root));
       const runs = readBoardState(statePath).runs;
       expect(runs).toHaveLength(1);
-      if (state) {
-        expect(sample.verification).toMatchObject({
-          source: "revert", state, commit: item.candidateSha, workItemId: item.id, candidateSha: item.candidateSha,
-        });
-      } else {
-        expect(sample.verification).toBeUndefined();
+      expect(sample.verification).toMatchObject({
+        source: "revert", state, commit: item.candidateSha, workItemId: item.id, candidateSha: item.candidateSha,
+      });
+      if (kind === "mixed-template") {
         // A later passing report that omits the unfalsified expansion cannot upgrade the proof.
         appendBoardRun(statePath, { ...runs[0], source: undefined, id: "one-expansion",
           results: runs[0].results.filter(result => result.caseName === "case 1 > detail") });
-        expect((await readFalsificationBoard(h)).features[0].samples[0].status).toBe("passed_unfalsified");
+        expect((await readFalsificationBoard(h)).features[0].samples[0]).toMatchObject({
+          status: "passed_unfalsified", verification: { state: "unfalsified" },
+        });
       }
       if (kind === "falsified" && !changeFeature) {
         const head = await gitLine(h.root, "rev-parse", "HEAD");
@@ -2399,6 +2399,46 @@ for (const [kind, name, changeFeature, status, state] of [
 
 async function readFalsificationBoard(h: Awaited<ReturnType<typeof harness>>) {
   return boardViewSchema.parse(await h.api("GET", `${h.base}/board`, 200));
+}
+
+for (const [kind, outcome, verdict, state, reason] of [
+  ["unfalsified", "completed", "unfalsified", "unfalsified", "A bound case still passed on the control"],
+  ["error", "completed", "error", "error", "A bound case errored on the control"],
+  ["missing", "completed", "missing", "missing", "A bound case did not have comparable candidate and control results"],
+  ["declined", "declined", undefined, "declined", "The candidate changes test entry points or runner configuration"],
+  ["test-only", "skipped", undefined, "unfalsified", "The candidate changes no production paths"],
+  ["runner-error", "error", undefined, "error", "The control check did not write a fresh JUnit report"],
+] as const) {
+  sandboxTest(`M9 explains a sample bound after Land: ${kind}`, async () => {
+    const h = await harness();
+    try {
+      const command = kind === "runner-error" ? `grep -qx 'new behaviour' tracked.txt || exit 4; ${m9Bun}` : m9Bun;
+      await configureFalsification(h, command, null);
+      await h.select();
+      await h.create({ title: "Check behaviour before binding", brief: `m9:${kind === "runner-error" ? "falsified" : kind}` });
+      const item = await h.ready(1);
+      expect(item.falsification?.outcome).toBe(outcome);
+      await h.land(item);
+      await h.card("task_landed");
+      const [record] = h.store.m8.verifications.list(h.project.id);
+      expect(record.observations).toEqual([]);
+      expect(record.cases).toEqual(verdict ? [{ file: m9File, name: "case", verdict }] : []);
+      const unbound = await readFalsificationBoard(h);
+      expect(unbound.features[0].samples[0].verification).toBeUndefined();
+      expect(unbound.lastRun).toMatchObject({ id: record.id, source: "land", commit: item.candidateSha });
+      await h.call({ name: "bind_sample", args: { ...m9Anchor, expectedRev: unbound.boardRev, test: { file: m9File, name: "case" } } });
+      await until("the coordinator's binding commit", async () =>
+        (await gitLine(h.root, "log", "-1", "--format=%s")).startsWith("ygg board: bind sample") || undefined);
+
+      const verification = {
+        source: "revert" as const, state, reason, commit: item.candidateSha, workItemId: item.id, candidateSha: item.candidateSha,
+      };
+      const board = await readFalsificationBoard(h);
+      expect(board.features[0].samples[0]).toMatchObject({ status: "passed_unfalsified", verification });
+      const detail = boardSampleSceneSchema.parse(await h.api("GET", `${h.base}/board/scene/samples/one/sample`, 200));
+      expect(detail.verification).toEqual(verification);
+    } finally { await h.close(); }
+  }, testTimeout);
 }
 
 sandboxTest("M9 compares a nonzero control report per case and prioritizes findings beyond 200 cases", async () => {

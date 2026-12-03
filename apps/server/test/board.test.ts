@@ -15,7 +15,7 @@ import { boardStatePath, readBoardState, updateBoardState } from "../src/board/s
 import type { BoardVerificationRecord } from "../src/board/verification.js";
 import { createBoardView } from "../src/board/view.js";
 import { createRequestHandler } from "../src/http/handler.js";
-import { testCaseKey } from "../src/m8/falsification.js";
+import { falsificationRecord, testCaseKey } from "../src/m8/falsification.js";
 import { openStore } from "../src/store/index.js";
 
 const origin = "http://127.0.0.1:4317";
@@ -164,6 +164,63 @@ test("Board view shares git reads across 800 samples while preserving results an
       expect(trace.commands.filter(([command]) => command === "diff")).toHaveLength(2);
       expect(trace.commands.filter(([command]) => command === "update-index")).toHaveLength(1);
     } finally { trace.restore(); }
+  });
+});
+
+test("late-bound verification selects matching Board history and preserves older proof", async () => {
+  await withRepository(async ({ root, board }) => {
+    const boardPath = ".yggdrasill/board.json";
+    const feature = board.features[0];
+    board.features = [feature];
+    feature.samples = [{ ...bound, test: undefined }];
+    await write(root, boardPath, JSON.stringify(board));
+    const firstCommit = await commit(root, "Board without a binding");
+    await write(root, "notes.txt", "unrelated");
+    const secondCommit = await commit(root, "Unrelated change before binding");
+    feature.samples = [bound];
+    await write(root, boardPath, JSON.stringify(board));
+    await commit(root, "Bind sample after both reports");
+
+    const binding = bound.test!;
+    const firstRun: BoardRun = { id: "first", commit: firstCommit, dirty: false, source: "land",
+      startedAt: "2026-01-01T00:00:00.000Z", exitCode: 0, results: [{ ...binding, status: "passed" }] };
+    const secondRun: BoardRun = { ...firstRun, id: "second", commit: secondCommit };
+    const first: BoardVerificationRecord = {
+      ...falsificationRecord(() => firstRun.startedAt, "completed", undefined, [{ ...binding, verdict: "missing" }]),
+      id: firstRun.id, source: "revert", commit: firstCommit, candidateSha: firstCommit, workItemId: "first-task", observations: [],
+    };
+    const second: BoardVerificationRecord = {
+      ...first,
+      ...falsificationRecord(() => secondRun.startedAt, "completed", undefined, [{ ...binding, verdict: "error" }]),
+      id: secondRun.id, source: "revert", commit: secondCommit, candidateSha: secondCommit, workItemId: "second-task", observations: [],
+    };
+    const sample = async (records: BoardVerificationRecord[], runs = [firstRun, secondRun]) =>
+      (await createBoardView(root, board, { runs }, new Map(), undefined, records)).features[0].samples[0];
+
+    expect(await sample([first, second])).toMatchObject({ verification: { state: "error", workItemId: "second-task" } });
+    expect(await sample([first, second], [firstRun])).toMatchObject({ verification: { state: "missing", workItemId: "first-task" } });
+    const otherCase = { ...second, cases: [{ ...binding, caseName: "another case key", verdict: "error" as const }] };
+    expect(await sample([first, otherCase])).toMatchObject({ verification: { state: "missing", workItemId: "first-task" } });
+    const proof: BoardVerificationRecord = { ...first, cases: [{ ...binding, verdict: "falsified",
+      bodyHash: bodyHash(testFile, probe(1), testName) }] };
+    expect(await sample([proof, second])).toMatchObject({ status: "passed_verified", verification: { state: "verified", workItemId: "first-task" } });
+
+    const tree = await gitLine(root, "rev-parse", `${secondCommit}^{tree}`);
+    const outside = await gitLine(root, "commit-tree", tree, "-p", firstCommit, "-m", "Outside current history");
+    const outsideRecord = { ...second, commit: outside, candidateSha: outside };
+    expect(await sample([outsideRecord], [{ ...secondRun, commit: outside }])).toMatchObject({ verification: {
+      commit: outside, state: "changed_since", reason: "The verification commit is outside the current history",
+    } });
+
+    feature.samples = [{ ...bound, test: { file: testFile, name: "Outer > Inner > skipped" } }];
+    await write(root, boardPath, JSON.stringify(board));
+    await commit(root, "Change binding");
+    feature.samples = [bound];
+    await write(root, boardPath, JSON.stringify(board));
+    await commit(root, "Restore binding");
+    expect(await sample([first, second])).toMatchObject({ verification: {
+      state: "changed_since", reason: "The test binding or feature paths changed", commit: secondCommit,
+    } });
   });
 });
 
