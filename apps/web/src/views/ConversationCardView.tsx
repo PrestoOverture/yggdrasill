@@ -29,6 +29,7 @@ import {
   ConflictMarkersEvidence,
   DiffFlagChips,
   FailureKindPill,
+  FalsificationEvidence,
   HostCheckConfirmationBox,
   HostCheckRunningPill,
   HostCheckStatusPill,
@@ -300,6 +301,14 @@ export function ConversationCardView({
               </div>
             )}
           <DiffFlagChips diffFlags={card.candidate.diffFlags} />
+          <FalsificationEvidence
+            falsification={card.candidate.falsification}
+            isLanded={
+              liveWorkItem?.state === "landed" &&
+              liveWorkItem.candidateSha === card.candidate.candidateSha
+            }
+            compact
+          />
           {card.candidate.diffStat && (
             <pre className="m8-diffstat-box">{card.candidate.diffStat}</pre>
           )}

@@ -319,6 +319,30 @@ export const STRINGS = {
       error: "Error",
     },
     setupExitCode: (code: number) => `exit ${code}`,
+    falsification: {
+      heading: "Falsification",
+      provisionalLabel: "Provisional — becomes Board proof when landed",
+      outcomes: {
+        completed: "Completed",
+        declined: "Declined",
+        skipped: "Skipped",
+        error: "Error",
+      },
+      verdicts: {
+        falsified: "Falsified",
+        unfalsified: "Still passing",
+        error: "Errored",
+        missing: "Missing",
+      },
+      countsSummary: (counts: {
+        falsified: number;
+        unfalsified: number;
+        error: number;
+        missing: number;
+      }) =>
+        `${counts.falsified} falsified · ${counts.unfalsified} still passing · ${counts.error} errored · ${counts.missing} missing`,
+      casesSummary: (count: number) => `${count} ${count === 1 ? "case" : "cases"}`,
+    },
   },
   settings: {
     title: "Project settings",
@@ -350,6 +374,8 @@ export const STRINGS = {
     workerAutonomyNotProtectedBody:
       "commands run without asking; any website is reachable; files not on the deny list can be read, including Keychain items that command-line tools store.",
     workerAutonomyMacOsNote: "Requires macOS.",
+    autoFalsifyLabel: "Automatic revert falsification",
+    autoFalsifyHint: "Adds one confined test run per Task that changes production code.",
     invalidMaxConcurrent: "Max concurrent Tasks must be a positive integer.",
     savedNotice: "Project settings saved.",
     saveFailedFallback: "Failed to save settings",

@@ -50,8 +50,11 @@ import {
   createDebouncedBoardRefetcher,
   decideBoardRefetch,
   deriveDraftEligibleProfiles,
+  deriveL2VerifyControl,
   describeL2FailureKind,
+  describeL2Verification,
   dispatchBoardIntent,
+  executeBoardSampleVerify,
   findDraftSession,
   formatBoardTimestamp,
   formatDurationMs,
@@ -65,12 +68,12 @@ import {
   getStatusVisual,
   getTreeNodeActivationIntent,
   getTreeNodeLabelXOffsetPx,
+  hasBoundTestForSample,
   initialBoardNav,
   layoutBoardScene,
   mergeBoardViewportMeasurement,
   moveDialogFocus,
   moveTreeFocus,
-  parseBoardSampleScenePayload,
   parseBoardTestRunResponse,
   parseBoardWsMessage,
   readBoardViewportMeasurement,
@@ -95,6 +98,7 @@ import {
   type StatusVisual,
   type TreeNodeId,
 } from "./board.js";
+import { layoutBoardGraph } from "./board-graph.js";
 import type { AgentCatalogEntry } from "./catalog.js";
 
 const FIXTURE_NAMES = [
@@ -1820,9 +1824,12 @@ describe("Restored scene v3 coverage from main (Finding 7)", () => {
     const failedScene = GOLDEN_SCENES.get("failed")!;
     const failedHud = buildHudViewModel(failedScene, "all", { timeZone: "UTC" });
     const failed = failedHud.counts.find(c => c.key === "failed");
-    const passed = failedHud.counts.find(c => c.key === "passed");
+    const verified = failedHud.counts.find(c => c.key === "passed_verified");
+    const unfalsified = failedHud.counts.find(c => c.key === "passed_unfalsified");
     expect(failed?.emphasized).toBe(true);
-    expect(passed?.emphasized).toBe(false);
+    expect(verified?.emphasized).toBe(false);
+    expect(unfalsified?.emphasized).toBe(false);
+    expect(failedHud.counts.some(c => c.key === "passed")).toBe(false);
     expect(failedHud.lastRun?.isFailure).toBe(true);
     expect(failedHud.lastRun?.startedAt).toBe("2026-11-26T04:00:00.000Z");
     expect(failedHud.lastRun?.text).toBe(
@@ -2591,7 +2598,7 @@ describe("Restored scene v3 coverage from main (Finding 7)", () => {
     expect(legacyVm.history[0]?.result).toEqual({ code: "failed", text: "failed" });
 
     // 2. failureKind: "assertion"
-    const assertionSample = parseBoardSampleScenePayload({
+    const assertionSample = boardSampleSceneSchema.parse({
       ...baseSample,
       failureKind: "assertion",
       history: [
@@ -2601,8 +2608,7 @@ describe("Restored scene v3 coverage from main (Finding 7)", () => {
         },
       ],
     });
-    expect(assertionSample).not.toBeNull();
-    const assertionVm = buildL2RailViewModel(assertionSample!, GOLDEN_SCENES.get("failed")!);
+    const assertionVm = buildL2RailViewModel(assertionSample, GOLDEN_SCENES.get("failed")!);
     expect(assertionVm.failureKind?.kind).toBe("assertion");
     expect(assertionVm.failureKind?.label).toBe("Assertion failure");
     expect(assertionVm.history[0]?.result).toEqual({
@@ -2612,7 +2618,7 @@ describe("Restored scene v3 coverage from main (Finding 7)", () => {
     });
 
     // 3. failureKind: "error"
-    const errorSample = parseBoardSampleScenePayload({
+    const errorSample = boardSampleSceneSchema.parse({
       ...baseSample,
       failureKind: "error",
       failureMessage: "TypeError: Cannot read properties of undefined",
@@ -2623,8 +2629,7 @@ describe("Restored scene v3 coverage from main (Finding 7)", () => {
         },
       ],
     });
-    expect(errorSample).not.toBeNull();
-    const errorVm = buildL2RailViewModel(errorSample!, GOLDEN_SCENES.get("failed")!);
+    const errorVm = buildL2RailViewModel(errorSample, GOLDEN_SCENES.get("failed")!);
     expect(errorVm.failureKind?.kind).toBe("error");
     expect(errorVm.failureKind?.label).toBe("Error (did not reach assertion)");
     expect(errorVm.failureKind?.description).toContain("did not reach its assertion");
@@ -2635,7 +2640,7 @@ describe("Restored scene v3 coverage from main (Finding 7)", () => {
     });
 
     // 4. Non-failed samples ignore any failureKind
-    const passedSample = parseBoardSampleScenePayload({
+    const passedSample = boardSampleSceneSchema.parse({
       ...baseSample,
       status: { code: "passed_unfalsified", text: "passed · not falsified" },
       failureKind: "error",
@@ -2647,9 +2652,462 @@ describe("Restored scene v3 coverage from main (Finding 7)", () => {
         },
       ],
     });
-    expect(passedSample).not.toBeNull();
-    const passedVm = buildL2RailViewModel(passedSample!, GOLDEN_SCENES.get("failed")!);
+    const passedVm = buildL2RailViewModel(passedSample, GOLDEN_SCENES.get("failed")!);
     expect(passedVm.failureKind).toBeNull();
     expect(passedVm.history[0]?.result).toEqual({ code: "passed", text: "passed" });
+  });
+});
+
+describe("M9.2 solid green, counts split, L2 verification provenance, Verify, and layout invariance (15.5)", () => {
+  test("promoting passed_unfalsified to passed_verified changes no Tree, Graph, header, or dot rect/size while switching visual tokens", () => {
+    const baseView = loadGoldenView("calm");
+    const promotedView: BoardView = structuredClone(baseView);
+    for (const feature of promotedView.features) {
+      feature.status = "passed_verified";
+      for (const sample of feature.samples) {
+        sample.status = "passed_verified";
+        sample.verification = {
+          state: "verified",
+          source: "revert",
+          commit: promotedView.head,
+          candidateSha: promotedView.head,
+        };
+      }
+    }
+
+    const baseScene = compileBoardScene(baseView);
+    const verifiedScene = compileBoardScene(promotedView);
+    expect(baseScene.map.trunkNode.status.code).toBe("passed_unfalsified");
+    expect(verifiedScene.map.trunkNode.status.code).toBe("passed_verified");
+
+    const levels: BoardNavState[] = [
+      { level: "L0" },
+      { level: "branch", branchId: baseScene.map.branches[0]!.branchId },
+      { level: "L1", featureId: baseScene.map.features[0]!.featureId },
+      {
+        level: "L2",
+        featureId: baseScene.map.features[0]!.featureId,
+        sampleId: baseScene.map.features[0]!.samples[0]!.sampleId,
+      },
+    ];
+    for (const level of levels) {
+      for (const lens of ["all", "attention"] as const) {
+        const beforeLayout = layoutBoardScene(baseScene, 1280, level.level, lens, {
+          mapClientWidthPx: 925,
+        });
+        const afterLayout = layoutBoardScene(verifiedScene, 1280, level.level, lens, {
+          mapClientWidthPx: 925,
+        });
+        expect(afterLayout).toEqual(beforeLayout);
+      }
+    }
+
+    expect(layoutBoardGraph(verifiedScene.graph, 925)).toEqual(
+      layoutBoardGraph(baseScene.graph, 925),
+    );
+    expect(
+      getTreeNodeLabelXOffsetPx("feature", "passed_verified"),
+    ).toBe(getTreeNodeLabelXOffsetPx("feature", "passed_unfalsified"));
+    expect(getSampleDotVisual("passed_verified").sizePx).toBe(
+      getSampleDotVisual("passed_unfalsified").sizePx,
+    );
+    expect(buildBoardHeaderViewModel(verifiedScene, { level: "L0" }, "all").heightPx).toBe(
+      BOARD_HEADER_HEIGHT_PX,
+    );
+
+    const unfalsifiedVisual = getStatusVisual("passed_unfalsified");
+    const verifiedVisual = getStatusVisual("passed_verified");
+    expect(unfalsifiedVisual).toEqual({
+      code: "passed_unfalsified",
+      tone: "positive",
+      symbol: "hollow-tick",
+      filled: false,
+      borderStyle: "dashed",
+    });
+    expect(verifiedVisual).toEqual({
+      code: "passed_verified",
+      tone: "positive",
+      symbol: "solid-tick",
+      filled: true,
+      borderStyle: "solid",
+    });
+    expect(getSampleDotVisual("passed_unfalsified")).toMatchObject({
+      shape: "hollow-ring-tick",
+      filled: false,
+    });
+    expect(getSampleDotVisual("passed_verified")).toMatchObject({
+      shape: "solid-ring-tick",
+      filled: true,
+    });
+  });
+
+  test("HUD, L1, and branch rails count verified and unfalsified passed samples separately", () => {
+    const view: BoardView = structuredClone(loadGoldenView("twelve"));
+    const firstFeature = view.features[0]!;
+    const secondFeature = view.features[1]!;
+    firstFeature.samples[0]!.status = "passed_verified";
+    firstFeature.samples[1]!.status = "passed_unfalsified";
+    firstFeature.status = "passed_unfalsified";
+    for (const s of secondFeature.samples) {
+      s.status = "passed_verified";
+    }
+    secondFeature.status = "passed_verified";
+
+    const scene = compileBoardScene(view);
+    const hud = buildHudViewModel(scene, "all");
+    const verifiedHud = hud.counts.find(c => c.key === "passed_verified");
+    const unfalsifiedHud = hud.counts.find(c => c.key === "passed_unfalsified");
+    expect(verifiedHud).toEqual({
+      key: "passed_verified",
+      label: "Verified",
+      count: scene.hud.counts.passed_verified ?? 0,
+      emphasized: false,
+      statusCode: "passed_verified",
+    });
+    expect(unfalsifiedHud).toEqual({
+      key: "passed_unfalsified",
+      label: "Unfalsified",
+      count: scene.hud.counts.passed_unfalsified ?? 0,
+      emphasized: false,
+      statusCode: "passed_unfalsified",
+    });
+    expect(hud.counts.some(c => c.key === "passed")).toBe(false);
+
+    // Fallback when older/synthetic scenes omit passed_verified / passed_unfalsified
+    const legacyScene = structuredClone(scene);
+    delete legacyScene.hud.counts.passed_verified;
+    delete legacyScene.hud.counts.passed_unfalsified;
+    legacyScene.hud.counts.passed = 5;
+    const legacyHud = buildHudViewModel(legacyScene, "all");
+    expect(legacyHud.counts.find(c => c.key === "passed_verified")?.count).toBe(0);
+    expect(legacyHud.counts.find(c => c.key === "passed_unfalsified")?.count).toBe(5);
+
+    const l1 = buildL1RailViewModel(scene, firstFeature.id)!;
+    expect(l1.header.sampleCounts.map(item => [item.code, item.count])).toEqual([
+      ["passed_verified", 1],
+      ["passed_unfalsified", l1.header.sampleCountTotals.passed_unfalsified],
+    ]);
+
+    const branchId = scene.map.features.find(f => f.featureId === firstFeature.id)!.branchId;
+    const branch = buildBranchRailViewModel(scene, branchId)!;
+    expect(branch.sampleCountTotals.passed_verified).toBeGreaterThan(0);
+    expect(branch.sampleCountTotals.passed_unfalsified).toBeGreaterThan(0);
+    expect(branch.sampleCounts.find(item => item.code === "passed_verified")?.count).toBe(
+      branch.sampleCountTotals.passed_verified,
+    );
+    expect(branch.sampleCounts.find(item => item.code === "passed_unfalsified")?.count).toBe(
+      branch.sampleCountTotals.passed_unfalsified,
+    );
+    expect(branch.statusLine).toBe(
+      scene.rail.branches.find(b => b.branchId === branchId)!.statusLine,
+    );
+  });
+
+  test("L2 verification provenance formats all 6 verification states and absent", () => {
+    const shaA = "a".repeat(40);
+    const shaB = "b".repeat(40);
+    const taskNumbers = new Map<string, number>([["task-8", 8]]);
+
+    expect(describeL2Verification(undefined, taskNumbers)).toBeNull();
+
+    expect(
+      describeL2Verification(
+        { state: "verified", source: "revert", commit: shaA, candidateSha: shaA, workItemId: "task-8" },
+        taskNumbers,
+      ),
+    ).toEqual({
+      state: "verified",
+      headline: "Revert-falsified @aaaaaaa",
+      taskNumber: 8,
+      taskLabel: "via Task #8",
+      workItemId: "task-8",
+      fullText: "Revert-falsified @aaaaaaa via Task #8",
+      detail: null,
+    });
+
+    expect(
+      describeL2Verification(
+        { state: "verified", source: "revert", commit: shaA, workItemId: "unknown-task" },
+        taskNumbers,
+      ),
+    ).toEqual({
+      state: "verified",
+      headline: "Revert-falsified @aaaaaaa",
+      taskNumber: null,
+      taskLabel: null,
+      workItemId: null,
+      fullText: "Revert-falsified @aaaaaaa",
+      detail: null,
+    });
+
+    expect(
+      describeL2Verification(
+        { state: "unfalsified", source: "revert", commit: shaB, reason: "A bound case still passed on the control" },
+        taskNumbers,
+      ),
+    ).toEqual({
+      state: "unfalsified",
+      headline: "Still passes without the change @bbbbbbb",
+      taskNumber: null,
+      taskLabel: null,
+      workItemId: null,
+      fullText: "Still passes without the change @bbbbbbb",
+      detail: "A bound case still passed on the control",
+    });
+
+    expect(
+      describeL2Verification({
+        state: "error",
+        source: "revert",
+        commit: shaB,
+        reason: "The confined control check timed out",
+      }),
+    ).toEqual({
+      state: "error",
+      headline: "Errored without the change (not counted)",
+      taskNumber: null,
+      taskLabel: null,
+      workItemId: null,
+      fullText: "Errored without the change (not counted)",
+      detail: "The confined control check timed out",
+    });
+
+    expect(
+      describeL2Verification({
+        state: "missing",
+        source: "revert",
+        commit: shaB,
+        reason: "A bound case did not have comparable candidate and control results",
+      }),
+    ).toEqual({
+      state: "missing",
+      headline: "Not found without the change (not counted)",
+      taskNumber: null,
+      taskLabel: null,
+      workItemId: null,
+      fullText: "Not found without the change (not counted)",
+      detail: "A bound case did not have comparable candidate and control results",
+    });
+
+    expect(
+      describeL2Verification({
+        state: "declined",
+        source: "revert",
+        commit: shaB,
+        reason: "The verification range changes test entry points or runner configuration",
+      }),
+    ).toEqual({
+      state: "declined",
+      headline: "The verification range changes test entry points or runner configuration",
+      taskNumber: null,
+      taskLabel: null,
+      workItemId: null,
+      fullText: "The verification range changes test entry points or runner configuration",
+      detail: null,
+    });
+
+    expect(
+      describeL2Verification({
+        state: "changed_since",
+        source: "revert",
+        commit: shaB,
+        reason: "The feature paths or bound test file changed",
+      }),
+    ).toEqual({
+      state: "changed_since",
+      headline: "Changed since verification @bbbbbbb",
+      taskNumber: null,
+      taskLabel: null,
+      workItemId: null,
+      fullText: "Changed since verification @bbbbbbb",
+      detail: "The feature paths or bound test file changed",
+    });
+  });
+
+  test("L2 Verify control handles bound/unbound, running, disabled, 400/409 server errors, and WS refresh", async () => {
+    const boundSample = makeSampleScene({
+      featureId: "lookup",
+      id: "exact-match",
+      boundBy: "test/records.test.ts :: matches exact record ID",
+    });
+    const unboundSample = makeSampleScene({
+      featureId: "csv",
+      id: "csv-row",
+      boundBy: null,
+      reasons: [{ code: "no_test_bound", text: "No test is bound to this sample." }],
+      source: { code: "not_found", text: "Source not found." },
+    });
+
+    expect(hasBoundTestForSample(boundSample)).toBe(true);
+    expect(hasBoundTestForSample(unboundSample)).toBe(false);
+    expect(deriveL2VerifyControl(unboundSample)).toBeNull();
+
+    expect(deriveL2VerifyControl(boundSample)).toEqual({
+      state: "idle",
+      enabled: true,
+      label: "Verify",
+      disabledReason: null,
+      statusNote: null,
+      error: null,
+    });
+
+    const shaHead = "e".repeat(40);
+    const shaBase = "c".repeat(40);
+    expect(
+      deriveL2VerifyControl(boundSample, {
+        runningVerify: {
+          id: "v1",
+          startedAt: "2026-12-03T10:00:00Z",
+          featureId: "lookup",
+          sampleId: "exact-match",
+          head: shaHead,
+          baseSha: shaBase,
+        },
+      }),
+    ).toEqual({
+      state: "running",
+      enabled: false,
+      label: "Verifying…",
+      disabledReason: "Verification is running for this sample.",
+      statusNote: "Verifying @eeeeeee against @ccccccc…",
+      error: null,
+    });
+
+    expect(
+      deriveL2VerifyControl(boundSample, {
+        runningVerify: {
+          id: "v1",
+          startedAt: "2026-12-03T10:00:00Z",
+          featureId: "edit",
+          sampleId: "save-title",
+          head: shaHead,
+          baseSha: shaBase,
+        },
+      }),
+    ).toMatchObject({
+      state: "disabled",
+      enabled: false,
+      label: "Verify",
+      disabledReason: "Another verification is already running.",
+    });
+
+    expect(
+      deriveL2VerifyControl(boundSample, {
+        runningRun: { id: "r1", startedAt: "2026-12-03T10:00:00Z" },
+      }),
+    ).toMatchObject({
+      state: "disabled",
+      enabled: false,
+      label: "Verify",
+      disabledReason: "Board tests are currently running.",
+    });
+
+    // Mocked fetch checks for POST /api/projects/:id/board/verify (no real network)
+    const originalFetch = globalThis.fetch;
+    const calls: { url: string; method?: string; body?: string }[] = [];
+    let nextResponse: () => Response = () =>
+      Response.json({ verifyId: "verify-123" }, { status: 202 });
+
+    globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+      calls.push({
+        url,
+        method: init?.method,
+        body: typeof init?.body === "string" ? init.body : undefined,
+      });
+      return nextResponse();
+    }) as typeof fetch;
+
+    try {
+      const client = createApiClient("tok");
+      let refetchCount = 0;
+      const refetchScene = async () => {
+        refetchCount += 1;
+      };
+
+      const started = await executeBoardSampleVerify({
+        projectId: "proj-1",
+        featureId: "lookup",
+        sampleId: "exact-match",
+        api: client,
+        refetchScene,
+      });
+      expect(started).toEqual({ ok: true, verifyId: "verify-123" });
+      expect(refetchCount).toBe(1);
+      expect(calls[0]).toEqual({
+        url: "/api/projects/proj-1/board/verify",
+        method: "POST",
+        body: JSON.stringify({ featureId: "lookup", sampleId: "exact-match" }),
+      });
+
+      nextResponse = () =>
+        Response.json(
+          { error: "No first-parent base for this feature. Provide a base commit" },
+          { status: 400 },
+        );
+      const badReq = await executeBoardSampleVerify({
+        projectId: "proj-1",
+        featureId: "lookup",
+        sampleId: "exact-match",
+        api: client,
+        refetchScene,
+      });
+      expect(badReq).toEqual({
+        ok: false,
+        error: "No first-parent base for this feature. Provide a base commit",
+      });
+      expect(refetchCount).toBe(1);
+
+      nextResponse = () => Response.json({ verifyId: "v-busy" }, { status: 409 });
+      const verifyConflict = await executeBoardSampleVerify({
+        projectId: "proj-1",
+        featureId: "lookup",
+        sampleId: "exact-match",
+        api: client,
+        refetchScene,
+      });
+      expect(verifyConflict).toEqual({
+        ok: false,
+        conflict: true,
+        error: "Board verification is already running.",
+      });
+      expect(refetchCount).toBe(2);
+
+      nextResponse = () => Response.json({ runId: "r-busy" }, { status: 409 });
+      const runConflict = await executeBoardSampleVerify({
+        projectId: "proj-1",
+        featureId: "lookup",
+        sampleId: "exact-match",
+        api: client,
+        refetchScene,
+      });
+      expect(runConflict).toEqual({
+        ok: false,
+        conflict: true,
+        error: "Board tests are already running.",
+      });
+      expect(refetchCount).toBe(3);
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+
+    // Board broadcast triggers refetch on completion
+    const refetchedProjects: string[] = [];
+    const scheduled: (() => void)[] = [];
+    const refetcher = createDebouncedBoardRefetcher<number>(
+      pid => refetchedProjects.push(pid),
+      300,
+      {
+        schedule: cb => {
+          scheduled.push(cb);
+          return scheduled.length;
+        },
+        cancel: () => {},
+      },
+    );
+    refetcher.onWsMessage({ type: "board", projectId: "proj-1", rev: 9 }, "proj-1");
+    expect(scheduled).toHaveLength(1);
+    scheduled[0]!();
+    expect(refetchedProjects).toEqual(["proj-1"]);
   });
 });

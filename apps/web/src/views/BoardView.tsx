@@ -13,10 +13,15 @@ import {
 } from "react";
 import type {
   BoardIntent,
+  BoardSampleScene,
   BoardScene,
   Profile,
   Project,
   PublicProfile,
+  RunningBoardRun,
+  RunningBoardVerify,
+  SampleStatus,
+  WorkItem,
 } from "@ygg/protocol";
 import type { ApiClient } from "../api/client.js";
 import {
@@ -38,9 +43,11 @@ import {
   computeTreeTabIndices,
   createDebouncedBoardRefetcher,
   dispatchBoardIntent,
+  executeBoardSampleVerify,
   findDraftSession,
   formatShortSha,
   getSelectedTreeNode,
+  getStatusVisual,
   getTreeNodeActivationIntent,
   initialBoardNav,
   layoutBoardScene,
@@ -59,7 +66,6 @@ import {
   type BoardIntentContext,
   type BoardLens,
   type BoardNavState,
-  type BoardSampleSceneWithFailureKind,
   type BoardSlot,
   type BoardViewportMeasurement,
   type BranchNodeViewModel,
@@ -83,6 +89,7 @@ import type { BoardViewMode } from "../state/preferences.js";
 import { BoardGraph } from "./BoardGraph.js";
 import { BoardRelationRail } from "./BoardRelationRail.js";
 import { FeatureName, FeatureSignal, SampleDotGlyph, StatusIcon, StatusTokenBadge, TreeStatusGlyph } from "./BoardNodeContent.js";
+import type { TaskPanelTab } from "./ConversationCardView.js";
 import { DraftBoardDialog } from "./DraftBoardDialog.js";
 import { MoveFeatureDialog } from "./MoveFeatureDialog.js";
 
@@ -98,11 +105,13 @@ type BoardViewProps = {
   catalogError: string | null;
   onRefreshCatalog: () => void;
   sessions: readonly SessionViewModel[];
+  workItems?: readonly WorkItem[];
   boardSignal: BoardSignal | null;
   modalOpen: boolean;
   onOpenAddProject: () => void;
   onAskAgent: (promptText: string, anchor?: BoardAnchorSelection) => void;
   onJumpToSession: (sessionId: string) => void;
+  onOpenTask?: (taskId: string, tab?: TaskPanelTab) => void;
   rightPanelOverride?: ReactNode;
   targetAnchor?: { featureId: string; sampleId?: string; nonce: number } | null;
   onSceneLoaded?: (scene: BoardScene | null) => void;
@@ -120,7 +129,22 @@ type SampleLoadState =
   | { kind: "loading"; featureId: string; sampleId: string }
   | { kind: "not_found"; featureId: string; sampleId: string; message: string }
   | { kind: "error"; featureId: string; sampleId: string; message: string }
-  | { kind: "ready"; sample: BoardSampleSceneWithFailureKind };
+  | { kind: "ready"; sample: BoardSampleScene };
+
+function sampleCountLabel(code: SampleStatus): string {
+  switch (code) {
+    case "failed":
+      return "Failed";
+    case "stale":
+      return "Stale";
+    case "untested":
+      return "Untested";
+    case "passed_verified":
+      return "Verified";
+    case "passed_unfalsified":
+      return "Unfalsified";
+  }
+}
 
 function getLatestDraftActivity(session: SessionViewModel | null): string {
   if (!session) return "Starting board draft session…";
@@ -578,7 +602,7 @@ function L0AttentionRail({
   );
 }
 
-function BranchRail({
+export function BranchRail({
   rail,
   onDispatchIntent,
 }: {
@@ -620,6 +644,23 @@ function BranchRail({
         </div>
 
         {rail.summary && <p className="board-rail-summary">{rail.summary}</p>}
+        {rail.sampleCounts.length > 0 && (
+          <div className="board-l1-samples-row">
+            <div className="board-card-samples" aria-label="Branch sample counts">
+              {rail.sampleCounts.map(item => (
+                <span
+                  key={item.code}
+                  className="board-sample-count"
+                  data-board-status={item.code}
+                  title={`${sampleCountLabel(item.code)}: ${item.count}`}
+                >
+                  <StatusIcon visual={item.visual} />
+                  {item.count}
+                </span>
+              ))}
+            </div>
+          </div>
+        )}
         <p className="board-status-sentence">{rail.statusLine}</p>
       </div>
 
@@ -656,7 +697,7 @@ function BranchRail({
   );
 }
 
-function L1FeatureRail({
+export function L1FeatureRail({
   rail,
   mutationBusy,
   onDispatchIntent,
@@ -727,6 +768,7 @@ function L1FeatureRail({
                     key={item.code}
                     className="board-sample-count"
                     data-board-status={item.code}
+                    title={`${sampleCountLabel(item.code)}: ${item.count}`}
                   >
                     <StatusIcon visual={item.visual} />
                     {item.count}
@@ -992,9 +1034,13 @@ function L1FeatureRail({
 
 export function L2SampleRail({
   rail,
+  onVerifySample,
+  onOpenTask,
   onDispatchIntent,
 }: {
   rail: L2RailViewModel;
+  onVerifySample?: (featureId: string, sampleId: string) => void;
+  onOpenTask?: (taskId: string, tab?: TaskPanelTab) => void;
   onDispatchIntent: (intent: BoardIntent) => void;
 }) {
   return (
@@ -1036,17 +1082,44 @@ export function L2SampleRail({
           {rail.boundBy && <span className="board-bound-by">{rail.boundBy}</span>}
         </div>
 
-        {rail.askAgentIntent && (
+        {(rail.askAgentIntent || rail.verify) && (
           <div className="board-rail-actions">
-            <button
-              type="button"
-              className="btn btn-sm btn-primary"
-              disabled={!rail.askAgentIntent.enabled}
-              title={rail.askAgentIntent.disabledReason ?? undefined}
-              onClick={() => onDispatchIntent(rail.askAgentIntent!)}
-            >
-              Ask an agent
-            </button>
+            {rail.askAgentIntent && (
+              <button
+                type="button"
+                className="btn btn-sm btn-primary"
+                disabled={!rail.askAgentIntent.enabled}
+                title={rail.askAgentIntent.disabledReason ?? undefined}
+                onClick={() => onDispatchIntent(rail.askAgentIntent!)}
+              >
+                Ask an agent
+              </button>
+            )}
+            {rail.verify && (
+              <button
+                type="button"
+                className="btn btn-sm btn-subtle"
+                data-action="verify-sample"
+                data-verify-state={rail.verify.state}
+                disabled={!rail.verify.enabled}
+                title={rail.verify.disabledReason ?? "Run revert falsification for this sample"}
+                onClick={() => onVerifySample?.(rail.featureId, rail.sampleId)}
+              >
+                {rail.verify.label}
+              </button>
+            )}
+          </div>
+        )}
+
+        {rail.verify?.statusNote && (
+          <p className="board-verify-note" data-verify-state={rail.verify.state} role="status">
+            {rail.verify.statusNote}
+          </p>
+        )}
+
+        {rail.verify?.error && (
+          <div className="inline-error board-verify-error" role="alert">
+            {rail.verify.error}
           </div>
         )}
       </div>
@@ -1087,6 +1160,41 @@ export function L2SampleRail({
                 </li>
               ))}
             </ul>
+          </section>
+        )}
+
+        {rail.verification && (
+          <section
+            className="board-section board-verification-section"
+            aria-label="Verification"
+            data-verification-state={rail.verification.state}
+          >
+            <h3 className="board-section-title">Verification</h3>
+            <div
+              className="board-verification-card"
+              data-verification-state={rail.verification.state}
+            >
+              <div className="board-verification-summary">
+                <span>{rail.verification.headline}</span>
+                {rail.verification.taskLabel &&
+                  (rail.verification.workItemId && onOpenTask ? (
+                    <button
+                      type="button"
+                      className="board-verification-task-link"
+                      onClick={() => onOpenTask(rail.verification!.workItemId!, "checks")}
+                    >
+                      {rail.verification.taskLabel}
+                    </button>
+                  ) : (
+                    <span className="board-verification-task-label">
+                      {rail.verification.taskLabel}
+                    </span>
+                  ))}
+              </div>
+              {rail.verification.detail && (
+                <p className="board-verification-detail">{rail.verification.detail}</p>
+              )}
+            </div>
           </section>
         )}
 
@@ -1188,17 +1296,25 @@ export function BoardView({
   catalogError,
   onRefreshCatalog,
   sessions,
+  workItems,
   boardSignal,
   modalOpen,
   onOpenAddProject,
   onAskAgent,
   onJumpToSession,
+  onOpenTask,
   rightPanelOverride,
   targetAnchor,
   onSceneLoaded,
 }: BoardViewProps) {
   const [sceneState, setSceneState] = useState<SceneLoadState>({ kind: "idle" });
   const [sampleState, setSampleState] = useState<SampleLoadState>({ kind: "idle" });
+  const [boardRunState, setBoardRunState] = useState<{
+    runningRun?: RunningBoardRun;
+    runningVerify?: RunningBoardVerify;
+  }>({});
+  const [verifySubmittingKey, setVerifySubmittingKey] = useState<string | null>(null);
+  const [verifyErrorBySample, setVerifyErrorBySample] = useState<Readonly<Record<string, string>>>({});
   const [nav, dispatchNav] = useReducer(reduceBoardNav, initialBoardNav);
   const [lens, setLens] = useState<BoardLens>("all");
   const [actionBusy, setActionBusy] = useState(false);
@@ -1300,9 +1416,20 @@ export function BoardView({
       if (showLoading) {
         setSceneState({ kind: "loading" });
       }
-      const result = await api.getBoardScene(id);
+      const [result, viewResult] = await Promise.all([
+        api.getBoardScene(id),
+        api.getBoardView(id),
+      ]);
       if (projectIdRef.current !== id || requestToken !== sceneFetchTokenRef.current) {
         return;
+      }
+      if (viewResult.status === "ok") {
+        setBoardRunState({
+          runningRun: viewResult.view.runningRun,
+          runningVerify: viewResult.view.runningVerify,
+        });
+      } else if (viewResult.status === "not_found") {
+        setBoardRunState({});
       }
       if (result.status === "ok") {
         setSceneState(prev => ({
@@ -1377,6 +1504,9 @@ export function BoardView({
     setTreeHasFocus(false);
     setRovingNode({ kind: "trunk" });
     setSampleState({ kind: "idle" });
+    setBoardRunState({});
+    setVerifySubmittingKey(null);
+    setVerifyErrorBySample({});
     refetcherRef.current.cancel();
     dispatchNav({ type: "go_to_board" });
 
@@ -1471,6 +1601,10 @@ export function BoardView({
     () => (scene && nav.level === "branch" ? buildBranchRailViewModel(scene, nav.branchId) : null),
     [scene, nav],
   );
+  const taskNumberById = useMemo(
+    () => new Map((workItems ?? []).map(item => [item.id, item.number])),
+    [workItems],
+  );
   const l1RailVm = useMemo(
     () =>
       scene && (nav.level === "L1" || nav.level === "L2")
@@ -1478,16 +1612,34 @@ export function BoardView({
         : null,
     [scene, nav],
   );
-  const l2RailVm = useMemo(
-    () =>
-      nav.level === "L2" &&
-      activeSampleScene &&
-      activeSampleScene.featureId === nav.featureId &&
-      activeSampleScene.id === nav.sampleId
-        ? buildL2RailViewModel(activeSampleScene, scene)
-        : null,
-    [activeSampleScene, nav, scene],
-  );
+  const l2RailVm = useMemo(() => {
+    if (
+      nav.level !== "L2" ||
+      !activeSampleScene ||
+      activeSampleScene.featureId !== nav.featureId ||
+      activeSampleScene.id !== nav.sampleId
+    ) {
+      return null;
+    }
+    const sampleKey = sampleNodeKey(nav.featureId, nav.sampleId);
+    return buildL2RailViewModel(activeSampleScene, scene, undefined, {
+      taskNumberById,
+      runningVerify: boardRunState.runningVerify ?? null,
+      runningRun: boardRunState.runningRun ?? null,
+      sceneRunning: scene?.hud.running ?? false,
+      verifySubmitting: verifySubmittingKey === sampleKey,
+      verifyError: verifyErrorBySample[sampleKey] ?? null,
+    });
+  }, [
+    activeSampleScene,
+    boardRunState.runningRun,
+    boardRunState.runningVerify,
+    nav,
+    scene,
+    taskNumberById,
+    verifyErrorBySample,
+    verifySubmittingKey,
+  ]);
 
   const effectiveRovingNode = useMemo(
     () => reconcileTreeFocus(rovingNode, scene),
@@ -1688,6 +1840,35 @@ export function BoardView({
       delete next[projectId];
       return next;
     });
+  }
+
+  async function handleVerifySample(featureId: string, sampleId: string) {
+    if (!projectId) return;
+    const sampleKey = sampleNodeKey(featureId, sampleId);
+    setVerifySubmittingKey(sampleKey);
+    setVerifyErrorBySample(prev => {
+      if (!(sampleKey in prev)) return prev;
+      const next = { ...prev };
+      delete next[sampleKey];
+      return next;
+    });
+    try {
+      const outcome = await executeBoardSampleVerify({
+        projectId,
+        featureId,
+        sampleId,
+        api,
+        refetchScene: () => fetchScene(projectId, false),
+      });
+      if (projectIdRef.current !== projectId) return;
+      if (!outcome.ok) {
+        setVerifyErrorBySample(prev => ({ ...prev, [sampleKey]: outcome.error }));
+      }
+    } finally {
+      if (projectIdRef.current === projectId) {
+        setVerifySubmittingKey(prev => (prev === sampleKey ? null : prev));
+      }
+    }
   }
 
   function handleSlotDragOver(targetKey: string, event: DragEvent) {
@@ -1974,6 +2155,9 @@ export function BoardView({
                 data-count-key={item.key}
                 data-board-status={item.statusCode ?? undefined}
               >
+                {(item.statusCode === "passed_verified" || item.statusCode === "passed_unfalsified") && (
+                  <StatusIcon visual={getStatusVisual(item.statusCode)} />
+                )}
                 {item.label} <strong>{item.count}</strong>
               </span>
             ))}
@@ -1988,7 +2172,11 @@ export function BoardView({
             <span className="board-meta-item" title={`HEAD ${hudVm.head}`}>
               HEAD <code>{formatShortSha(hudVm.head)}</code>
             </span>
-            {hudVm.running && <span className="board-meta-item">Running tests…</span>}
+            {hudVm.running && (
+              <span className="board-meta-item">
+                {boardRunState.runningVerify ? "Verifying sample…" : "Running tests…"}
+              </span>
+            )}
             {hudVm.lastRun ? (
               <span
                 className={`board-meta-item is-last-run ${
@@ -2486,6 +2674,8 @@ export function BoardView({
                 <L2SampleRail
                   key={`L2:${l2RailVm.featureId}:${l2RailVm.sampleId}`}
                   rail={l2RailVm}
+                  onVerifySample={(featureId, sampleId) => void handleVerifySample(featureId, sampleId)}
+                  onOpenTask={onOpenTask}
                   onDispatchIntent={intent => void dispatchIntent(intent)}
                 />
               ) : sampleState.kind === "error" || sampleState.kind === "not_found" ? (

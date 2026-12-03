@@ -46,6 +46,7 @@ import {
   CheckStatusPill,
   ConflictMarkersEvidence,
   DiffFlagChips,
+  FalsificationEvidence,
   HostCheckConfirmationBox,
   HostCheckRunningPill,
   HostCheckStatusPill,
@@ -589,9 +590,10 @@ export function TaskPanel({
                 />
               </div>
             )}
-            {!workItem.checks ? (
-              !activeConflictMarkers && <p className="muted-note">{STRINGS.task.checksEmpty}</p>
-            ) : (
+            {!workItem.checks && !activeConflictMarkers && !workItem.falsification && (
+              <p className="muted-note">{STRINGS.task.checksEmpty}</p>
+            )}
+            {workItem.checks && (
               <>
                 <CheckDetailsCard
                   check={workItem.checks}
@@ -603,6 +605,11 @@ export function TaskPanel({
                       workItem.checks.outcome === "partial",
                   )}
                   diffFlags={workItemDiffFlags}
+                />
+
+                <FalsificationEvidence
+                  falsification={workItem.falsification}
+                  isLanded={workItem.state === "landed"}
                 />
 
                 {workItem.hostCheckRunning ? (
@@ -681,6 +688,12 @@ export function TaskPanel({
                   />
                 )}
               </>
+            )}
+            {!workItem.checks && workItem.falsification && (
+              <FalsificationEvidence
+                falsification={workItem.falsification}
+                isLanded={workItem.state === "landed"}
+              />
             )}
           </div>
         )}

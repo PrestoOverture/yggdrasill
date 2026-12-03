@@ -1,4 +1,6 @@
 import {
+  boardSampleSceneSchema,
+  boardVerifyRequestSchema,
   compileBoardScene,
   conversationEntrySchema,
   projectConversationSchema,
@@ -26,7 +28,6 @@ import {
   type WorkItemMessage,
 } from "@ygg/protocol";
 import type { CoordinatorAgentInfo } from "../state/m8-coordinator.js";
-import { parseBoardSampleScenePayload } from "../state/board.js";
 import {
   extractExplicitTaskNumber,
   isAffirmativeApprovalText,
@@ -94,6 +95,8 @@ const SHA_7 = "7".repeat(40);
 const SHA_8 = "8".repeat(40);
 const SHA_9 = "9".repeat(40);
 const SHA_0 = "0".repeat(40);
+const SHA_22 = "22".repeat(20);
+const SHA_23 = "23".repeat(20);
 
 function makeSeedBoardView(): BoardView {
   return {
@@ -106,13 +109,15 @@ function makeSeedBoardView(): BoardView {
       { id: "export", name: "Export", summary: "Export filtered views for reporting." },
     ],
     rowSpans: {
-      records: [1, 1],
-      export: [1],
+      records: [1, 1, 1],
+      export: [1, 1],
     },
     graphPlaces: {
       lookup: { col: 0, row: 0 },
       edit: { col: 1, row: 0 },
       csv: { col: 2, row: 0 },
+      links: { col: 0, row: 1 },
+      summary: { col: 2, row: 1 },
     },
     features: [
       {
@@ -135,9 +140,16 @@ function makeSeedBoardView(): BoardView {
             output: "Record #42",
             layer: "intent",
             place: 0,
-            status: "passed_unfalsified",
+            status: "passed_verified",
             reasons: [],
             test: { file: "test/records.test.ts", name: "matches exact record ID" },
+            verification: {
+              state: "verified",
+              source: "revert",
+              commit: SHA_E,
+              candidateSha: SHA_E,
+              workItemId: "task-8",
+            },
           },
           {
             id: "prefix-miss",
@@ -149,6 +161,14 @@ function makeSeedBoardView(): BoardView {
             status: "stale",
             reasons: ["feature_code_changed_since_run"],
             test: { file: "test/records.test.ts", name: "returns null for missing ID" },
+            verification: {
+              state: "changed_since",
+              source: "revert",
+              commit: SHA_C,
+              candidateSha: SHA_C,
+              workItemId: "task-8",
+              reason: "The feature paths or bound test file changed",
+            },
           },
         ],
         status: "stale",
@@ -215,6 +235,37 @@ function makeSeedBoardView(): BoardView {
         active: false,
       },
       {
+        id: "links",
+        title: "Record permalink formatter",
+        shortName: "Permalinks",
+        summary: "Builds deterministic shareable URLs for records.",
+        branchId: "records",
+        place: 2,
+        paths: ["src/links.ts"],
+        behaviours: [{ id: "b5", text: "Preserves canonical record slugs", layer: "fact" }],
+        samples: [
+          {
+            id: "format-permalink",
+            text: "Formats canonical permalink for record ID",
+            layer: "fact",
+            place: 0,
+            status: "passed_verified",
+            reasons: [],
+            test: { file: "test/records.test.ts", name: "formats stable record permalinks" },
+            verification: {
+              state: "verified",
+              source: "revert",
+              commit: SHA_E,
+              candidateSha: SHA_E,
+              workItemId: "task-8",
+            },
+          },
+        ],
+        status: "passed_verified",
+        changedSinceSeen: false,
+        active: false,
+      },
+      {
         id: "csv",
         title: "CSV export summary",
         shortName: "CSV export",
@@ -234,6 +285,53 @@ function makeSeedBoardView(): BoardView {
           },
         ],
         status: "untested",
+        changedSinceSeen: false,
+        active: false,
+      },
+      {
+        id: "summary",
+        title: "Export summary headers",
+        shortName: "Export headers",
+        summary: "Include header metadata and handle empty exports cleanly.",
+        branchId: "export",
+        place: 1,
+        paths: ["src/export.ts"],
+        behaviours: [{ id: "b6", text: "Writes header columns on empty exports", layer: "intent" }],
+        samples: [
+          {
+            id: "header-fields",
+            text: "Includes export header metadata",
+            layer: "intent",
+            place: 0,
+            status: "passed_unfalsified",
+            reasons: [],
+            test: { file: "test/export.test.ts", name: "includes export header metadata" },
+            verification: {
+              state: "unfalsified",
+              source: "revert",
+              commit: SHA_C,
+              candidateSha: SHA_C,
+              reason: "A bound case still passed on the control",
+            },
+          },
+          {
+            id: "empty-export",
+            text: "Handles empty export cleanly",
+            layer: "intent",
+            place: 1,
+            status: "passed_unfalsified",
+            reasons: [],
+            test: { file: "test/export.test.ts", name: "handles empty export cleanly" },
+            verification: {
+              state: "error",
+              source: "revert",
+              commit: SHA_C,
+              candidateSha: SHA_C,
+              reason: "The confined control check timed out",
+            },
+          },
+        ],
+        status: "passed_unfalsified",
         changedSinceSeen: false,
         active: false,
       },
@@ -272,7 +370,15 @@ function makeSeedBoardView(): BoardView {
       commit: SHA_C,
       startedAt: "2026-12-03T08:58:00.000Z",
       exitCode: 0,
-      resultCount: 2,
+      resultCount: 5,
+    },
+    runningVerify: {
+      id: "verify-demo-1",
+      startedAt: "2026-12-03T09:10:00.000Z",
+      featureId: "edit",
+      sampleId: "save-title",
+      head: SHA_E,
+      baseSha: SHA_C,
     },
   };
 }
@@ -361,6 +467,7 @@ export function createM8StubRuntime(): M8StubRuntime {
         decisions: "Keep lookup on the existing page.\nAvoid changing public URL slugs.",
         maxConcurrentTasks: 2,
         workerAutonomy: "ask",
+        autoFalsify: true,
       }),
     ],
     [
@@ -1172,6 +1279,146 @@ export function createM8StubRuntime(): M8StubRuntime {
         },
       },
     },
+    {
+      id: "task-22",
+      projectId: "records",
+      number: 22,
+      title: "Harden permalink normalization",
+      brief: "Normalize record slugs and verify revert falsification covers both lookup and permalink cases.",
+      profileId: "default:codex",
+      branch: "ygg/task-22",
+      targetBranch: "main",
+      featureIds: ["links"],
+      dependsOn: [],
+      overlappingWorkItemIds: [],
+      createdAt: "2026-12-03T09:09:20.000Z",
+      updatedAt: "2026-12-03T09:10:00.000Z",
+      state: "ready",
+      sessionId: "worker-22",
+      effectiveMode: { id: "workspace-write", name: "Workspace write" },
+      worktreeId: "tree-22",
+      baseSha: SHA_A,
+      lastActivityAt: "2026-12-03T09:10:00.000Z",
+      tipSha: SHA_B,
+      targetSha: SHA_C,
+      candidateSha: SHA_22,
+      diffStat:
+        " src/links.ts | 12 ++++++++++--\n test/records.test.ts | 9 +++++++++\n 2 files changed, 19 insertions(+), 2 deletions(-)",
+      diffFlags: {
+        testsChanged: true,
+        existingTestsModified: false,
+        testEntryPointsChanged: false,
+        dependencyFilesChanged: false,
+      },
+      checks: {
+        outcome: "passed",
+        candidateSha: SHA_22,
+        command: "bun test",
+        cwd: ".",
+        timeoutSec: 900,
+        exitCode: 0,
+        finishedAt: "2026-12-03T09:09:50.000Z",
+        counts: {
+          passed: 40,
+          failed: 0,
+          skipped: 0,
+        },
+        setup: {
+          outcome: "skipped",
+        },
+      },
+      falsification: {
+        outcome: "completed",
+        counts: {
+          falsified: 2,
+          unfalsified: 1,
+          error: 0,
+          missing: 0,
+        },
+        finishedAt: "2026-12-03T09:10:00.000Z",
+        cases: [
+          {
+            file: "test/records.test.ts",
+            name: "formats stable record permalinks",
+            verdict: "falsified",
+          },
+          {
+            file: "test/records.test.ts",
+            name: "normalizes uppercase record slugs",
+            verdict: "falsified",
+          },
+          {
+            file: "test/records.test.ts",
+            name: "handles trailing slash aliases",
+            verdict: "unfalsified",
+          },
+        ],
+      },
+    },
+    {
+      id: "task-23",
+      projectId: "records",
+      number: 23,
+      title: "Update test runner config",
+      brief: "Adjust runner setup and confirm integration check reports declined falsification cleanly.",
+      profileId: "default:claude",
+      branch: "ygg/task-23",
+      targetBranch: "main",
+      featureIds: ["edit"],
+      dependsOn: [],
+      overlappingWorkItemIds: [],
+      createdAt: "2026-12-03T09:09:30.000Z",
+      updatedAt: "2026-12-03T09:10:15.000Z",
+      state: "ready",
+      sessionId: "worker-23",
+      effectiveMode: { id: "default", name: "Manual" },
+      worktreeId: "tree-23",
+      baseSha: SHA_A,
+      lastActivityAt: "2026-12-03T09:10:15.000Z",
+      tipSha: SHA_B,
+      targetSha: SHA_C,
+      candidateSha: SHA_23,
+      diffStat:
+        " src/edit.ts | 4 ++--\n package.json | 2 +-\n 2 files changed, 3 insertions(+), 3 deletions(-)",
+      diffFlags: {
+        testsChanged: false,
+        existingTestsModified: false,
+        testEntryPointsChanged: true,
+        dependencyFilesChanged: true,
+      },
+      checks: {
+        outcome: "passed",
+        candidateSha: SHA_23,
+        command: "bun test",
+        cwd: ".",
+        timeoutSec: 900,
+        exitCode: 0,
+        finishedAt: "2026-12-03T09:10:05.000Z",
+        counts: {
+          passed: 40,
+          failed: 0,
+          skipped: 0,
+        },
+        setup: {
+          outcome: "passed",
+          command: "bun install --frozen-lockfile --ignore-scripts",
+          durationMs: 740,
+          exitCode: 0,
+        },
+      },
+      falsification: {
+        outcome: "declined",
+        reason: "The candidate changes test entry points or runner configuration",
+        counts: {
+          falsified: 0,
+          unfalsified: 0,
+          error: 0,
+          missing: 0,
+        },
+        finishedAt: "2026-12-03T09:10:15.000Z",
+        cases: [],
+      },
+    },
   ].map(item => workItemSchema.parse(item));
 
   const workItemsByProject = new Map<string, WorkItem[]>([
@@ -1877,6 +2124,134 @@ export function createM8StubRuntime(): M8StubRuntime {
         },
       },
     },
+    {
+      id: "ready-falsification-completed",
+      projectId: "records",
+      seq: 27,
+      createdAt: "2026-12-03T09:10:00.000Z",
+      kind: "card",
+      card: {
+        kind: "task_ready",
+        workItemId: "task-22",
+        taskNumber: 22,
+        candidate: {
+          baseSha: SHA_A,
+          tipSha: SHA_B,
+          targetSha: SHA_C,
+          candidateSha: SHA_22,
+          diffStat:
+            " src/links.ts | 12 ++++++++++--\n test/records.test.ts | 9 +++++++++\n 2 files changed, 19 insertions(+), 2 deletions(-)",
+          diffFlags: {
+            testsChanged: true,
+            existingTestsModified: false,
+            testEntryPointsChanged: false,
+            dependencyFilesChanged: false,
+          },
+          checks: {
+            outcome: "passed",
+            candidateSha: SHA_22,
+            command: "bun test",
+            cwd: ".",
+            timeoutSec: 900,
+            exitCode: 0,
+            finishedAt: "2026-12-03T09:09:50.000Z",
+            counts: {
+              passed: 40,
+              failed: 0,
+              skipped: 0,
+            },
+            setup: {
+              outcome: "skipped",
+            },
+          },
+          falsification: {
+            outcome: "completed",
+            counts: {
+              falsified: 2,
+              unfalsified: 1,
+              error: 0,
+              missing: 0,
+            },
+            finishedAt: "2026-12-03T09:10:00.000Z",
+            cases: [
+              {
+                file: "test/records.test.ts",
+                name: "formats stable record permalinks",
+                verdict: "falsified",
+              },
+              {
+                file: "test/records.test.ts",
+                name: "normalizes uppercase record slugs",
+                verdict: "falsified",
+              },
+              {
+                file: "test/records.test.ts",
+                name: "handles trailing slash aliases",
+                verdict: "unfalsified",
+              },
+            ],
+          },
+        },
+      },
+    },
+    {
+      id: "ready-falsification-declined",
+      projectId: "records",
+      seq: 28,
+      createdAt: "2026-12-03T09:10:15.000Z",
+      kind: "card",
+        card: {
+        kind: "task_ready",
+        workItemId: "task-23",
+        taskNumber: 23,
+        candidate: {
+          baseSha: SHA_A,
+          tipSha: SHA_B,
+          targetSha: SHA_C,
+          candidateSha: SHA_23,
+          diffStat:
+            " src/edit.ts | 4 ++--\n package.json | 2 +-\n 2 files changed, 3 insertions(+), 3 deletions(-)",
+          diffFlags: {
+            testsChanged: false,
+            existingTestsModified: false,
+            testEntryPointsChanged: true,
+            dependencyFilesChanged: true,
+          },
+          checks: {
+            outcome: "passed",
+            candidateSha: SHA_23,
+            command: "bun test",
+            cwd: ".",
+            timeoutSec: 900,
+            exitCode: 0,
+            finishedAt: "2026-12-03T09:10:05.000Z",
+            counts: {
+              passed: 40,
+              failed: 0,
+              skipped: 0,
+            },
+            setup: {
+              outcome: "passed",
+              command: "bun install --frozen-lockfile --ignore-scripts",
+              durationMs: 740,
+              exitCode: 0,
+            },
+          },
+          falsification: {
+            outcome: "declined",
+            reason: "The candidate changes test entry points or runner configuration",
+            counts: {
+              falsified: 0,
+              unfalsified: 0,
+              error: 0,
+              missing: 0,
+            },
+            finishedAt: "2026-12-03T09:10:15.000Z",
+            cases: [],
+          },
+        },
+      },
+    },
   ].map(entry => conversationEntrySchema.parse(entry));
 
   const entriesByProject = new Map<string, ConversationEntry[]>([
@@ -2033,6 +2408,31 @@ export function createM8StubRuntime(): M8StubRuntime {
         "+=======",
         "+export function filterRecordsByTag(items: readonly RecordItem[], tag: string) {",
         "+>>>>>>> ygg/task-20",
+      ].join("\n"),
+    ],
+    [
+      "task-22",
+      [
+        "diff --git a/src/links.ts b/src/links.ts",
+        "--- a/src/links.ts",
+        "+++ b/src/links.ts",
+        "@@ -1,4 +1,6 @@",
+        " export function formatPermalink(slug: string): string {",
+        "-  return `/records/${slug}`;",
+        "+  const normalized = slug.trim().toLowerCase();",
+        "+  return `/records/${encodeURIComponent(normalized)}`;",
+        " }",
+      ].join("\n"),
+    ],
+    [
+      "task-23",
+      [
+        "diff --git a/package.json b/package.json",
+        "--- a/package.json",
+        "+++ b/package.json",
+        "@@ -4,3 +4,3 @@",
+        "-  \"test\": \"bun test\"",
+        "+  \"test\": \"bun test --timeout 15000\"",
       ].join("\n"),
     ],
   ]);
@@ -2783,7 +3183,7 @@ export function createM8StubRuntime(): M8StubRuntime {
       }
       const rev = nextRev(projectId);
       const now = new Date().toISOString();
-      const { baseBehindBy: _bb, hostCheck: _hc, hostCheckRunning: _hcr, ...rest } = task;
+      const { baseBehindBy: _bb, hostCheck: _hc, hostCheckRunning: _hcr, falsification: _f, ...rest } = task;
       const nextCandidate = SHA_3;
       const updated = workItemSchema.parse({
         ...rest,
@@ -3122,6 +3522,11 @@ export function createM8StubRuntime(): M8StubRuntime {
     async getSessionEvents(sessionId) {
       return [...(sessionEvents.get(sessionId) ?? [])];
     },
+    async getBoardView(projectId) {
+      const view = boardViewByProject.get(projectId);
+      if (!view) return { status: "not_found", message: "No board found for this project." };
+      return { status: "ok", view: structuredClone(view) };
+    },
     async getBoardScene(projectId) {
       const scene = buildBoardSceneForProject(projectId);
       if (!scene) return { status: "not_found", message: "No board found for this project." };
@@ -3135,7 +3540,13 @@ export function createM8StubRuntime(): M8StubRuntime {
         return { status: "not_found", message: "Sample not found" };
       }
       const result = sample.result;
-      const samplePayload = parseBoardSampleScenePayload({
+      const statusText =
+        sample.status === "passed_verified"
+          ? "passed · verified"
+          : sample.status === "passed_unfalsified"
+            ? "passed · not falsified"
+            : sample.status;
+      const samplePayload = boardSampleSceneSchema.safeParse({
         version: 1,
         featureId,
         id: sample.id,
@@ -3145,7 +3556,7 @@ export function createM8StubRuntime(): M8StubRuntime {
         output: sample.output,
         status: {
           code: sample.status,
-          text: sample.status === "passed_unfalsified" ? "passed · not falsified" : sample.status,
+          text: statusText,
         },
         reasons: sample.reasons.map(code => ({
           code,
@@ -3158,6 +3569,7 @@ export function createM8StubRuntime(): M8StubRuntime {
         ...(sample.status === "failed" && result?.failureKind
           ? { failureKind: result.failureKind }
           : {}),
+        ...(sample.verification ? { verification: sample.verification } : {}),
         source: sample.test
           ? {
               code: "found",
@@ -3193,13 +3605,56 @@ export function createM8StubRuntime(): M8StubRuntime {
           },
         ],
       });
-      if (!samplePayload) {
+      if (!samplePayload.success) {
         return { status: "error", message: "Invalid demo sample scene payload" };
       }
       return {
         status: "ok",
-        sample: samplePayload,
+        sample: samplePayload.data,
       };
+    },
+    async verifyBoardSample(projectId, payload) {
+      const parsed = boardVerifyRequestSchema.parse(payload);
+      const view = boardViewByProject.get(projectId);
+      if (!view) {
+        return { status: "error", httpStatus: 404, message: "Board not found" };
+      }
+      if (view.runningRun) {
+        return {
+          status: "conflict",
+          kind: "run",
+          runId: view.runningRun.id,
+          message: "Board tests are already running.",
+        };
+      }
+      if (view.runningVerify) {
+        return {
+          status: "conflict",
+          kind: "verify",
+          verifyId: view.runningVerify.id,
+          message: "Board verification is already running.",
+        };
+      }
+      const feature = view.features.find(f => f.id === parsed.featureId);
+      const sample = feature?.samples.find(s => s.id === parsed.sampleId);
+      if (!feature || !sample) {
+        return { status: "error", httpStatus: 404, message: "Sample not found in the committed Board" };
+      }
+      if (!sample.test) {
+        return { status: "error", httpStatus: 400, message: "The sample has no bound test" };
+      }
+      const verifyId = `verify-${++nextIdCounter}`;
+      view.runningVerify = {
+        id: verifyId,
+        startedAt: new Date().toISOString(),
+        featureId: parsed.featureId,
+        sampleId: parsed.sampleId,
+        head: view.head,
+        baseSha: parsed.baseSha ?? SHA_C,
+      };
+      view.boardRev += 1;
+      emit({ type: "board", projectId, rev: view.boardRev });
+      return { status: "started", verifyId };
     },
     async runBoardTests(projectId) {
       const view = boardViewByProject.get(projectId);

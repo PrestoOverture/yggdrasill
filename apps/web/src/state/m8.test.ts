@@ -57,16 +57,20 @@ import {
   applyProjectSettingsSaveResult,
   buildProjectSettingsPatch,
   createProjectSettingsFormState,
+  DEFAULT_AUTO_FALSIFY,
   executeProjectSettingsSave,
+  resolveAutoFalsify,
   resolveWorkerAutonomy,
 } from "./m8-settings.js";
 import {
+  buildFalsificationViewModel,
   canRunHostCheckForWorkItem,
   createHostCheckConfirmation,
   executeHostCheckConfirmation,
   executeLandAttempt,
   executeLandConfirmation,
   formatCheckCounts,
+  formatFalsificationCounts,
   formatSetupDuration,
   getActiveDiffFlags,
   getCheckFailureKind,
@@ -3869,5 +3873,227 @@ describe("M9.1 Task evidence (15.3)", () => {
     const grouped = groupWorkItemsForSidebar(listRes.workItems);
     expect(grouped.needsYou.some(item => item.id === "task-21")).toBe(true);
     expect(grouped.working.some(item => item.id === "task-21")).toBe(false);
+  });
+});
+
+describe("M9.2 falsification block, autoFalsify settings, and demo fixtures (15.5)", () => {
+  it("buildFalsificationViewModel handles absent, completed, mixed, declined, skipped, error, and landed state", () => {
+    expect(buildFalsificationViewModel(undefined)).toBeNull();
+
+    const completedPositive = buildFalsificationViewModel({
+      outcome: "completed",
+      counts: { falsified: 2, unfalsified: 0, error: 0, missing: 0 },
+      finishedAt: "2026-12-03T10:00:00.000Z",
+      cases: [
+        {
+          file: "test/links.test.ts",
+          name: "formats stable record permalinks",
+          verdict: "falsified",
+        },
+        {
+          file: "test/lookup.test.ts",
+          name: "matches exact record ID",
+          caseName: "exact match",
+          verdict: "falsified",
+        },
+      ],
+    });
+    expect(completedPositive).not.toBeNull();
+    expect(completedPositive!.tone).toBe("positive");
+    expect(completedPositive!.isProvisional).toBe(true);
+    expect(completedPositive!.provisionalLabel).toBe("Provisional — becomes Board proof when landed");
+    expect(completedPositive!.countsSummary).toBe(
+      "2 falsified · 0 still passing · 0 errored · 0 missing",
+    );
+    expect(completedPositive!.casesSummary).toBe("2 cases");
+    expect(completedPositive!.cases).toHaveLength(2);
+
+    const completedMixed = buildFalsificationViewModel({
+      outcome: "completed",
+      counts: { falsified: 1, unfalsified: 1, error: 1, missing: 1 },
+      finishedAt: "2026-12-03T10:05:00.000Z",
+      cases: [
+        {
+          file: "test/export.test.ts",
+          name: "includes export header metadata",
+          verdict: "unfalsified",
+        },
+      ],
+    });
+    expect(completedMixed!.tone).toBe("warning");
+    expect(completedMixed!.casesSummary).toBe("1 case");
+    expect(completedMixed!.countsSummary).toBe(
+      formatFalsificationCounts({ falsified: 1, unfalsified: 1, error: 1, missing: 1 }),
+    );
+
+    const declined = buildFalsificationViewModel({
+      outcome: "declined",
+      reason: "Working tree has multiple candidate base commits",
+      counts: { falsified: 0, unfalsified: 0, error: 0, missing: 0 },
+      finishedAt: "2026-12-03T10:06:00.000Z",
+      cases: [],
+    });
+    expect(declined!.tone).toBe("warning");
+    expect(declined!.reason).toBe("Working tree has multiple candidate base commits");
+    expect(declined!.casesSummary).toBeNull();
+
+    const skipped = buildFalsificationViewModel({
+      outcome: "skipped",
+      reason: "autoFalsify disabled in project settings",
+      counts: { falsified: 0, unfalsified: 0, error: 0, missing: 0 },
+      finishedAt: "2026-12-03T10:07:00.000Z",
+      cases: [],
+    });
+    expect(skipped!.tone).toBe("neutral");
+
+    const errored = buildFalsificationViewModel(
+      {
+        outcome: "error",
+        reason: "Confined base worktree failed to boot",
+        counts: { falsified: 0, unfalsified: 0, error: 2, missing: 0 },
+        finishedAt: "2026-12-03T10:08:00.000Z",
+        cases: [],
+      },
+      { isLanded: true },
+    );
+    expect(errored!.tone).toBe("danger");
+    expect(errored!.isProvisional).toBe(false);
+    expect(errored!.provisionalLabel).toBeNull();
+  });
+
+  it("autoFalsify settings default to true when absent and round-trip through PATCH and rollback", async () => {
+    expect(DEFAULT_AUTO_FALSIFY).toBe(true);
+    expect(resolveAutoFalsify(undefined)).toBe(true);
+    expect(resolveAutoFalsify({})).toBe(true);
+    expect(resolveAutoFalsify({ autoFalsify: false })).toBe(false);
+
+    const stub = createM8StubRuntime();
+    const emptyProjRes = await stub.m8.getProjectSettings("empty-repo");
+    expect(emptyProjRes.settings.autoFalsify).toBeUndefined();
+
+    const emptyForm = createProjectSettingsFormState(emptyProjRes.settings);
+    expect(emptyForm.autoFalsify).toBe(true);
+    expect(
+      buildProjectSettingsPatch(emptyProjRes.settings, { ...emptyForm, autoFalsify: false }),
+    ).toEqual({ ok: true, patch: { autoFalsify: false } });
+
+    const recordsRes = await stub.m8.getProjectSettings("records");
+    expect(recordsRes.settings.autoFalsify).toBe(true);
+
+    const recordsForm = createProjectSettingsFormState(recordsRes.settings);
+    const patchOff = buildProjectSettingsPatch(recordsRes.settings, {
+      ...recordsForm,
+      autoFalsify: false,
+    });
+    expect(patchOff).toEqual({ ok: true, patch: { autoFalsify: false } });
+
+    const events: string[] = [];
+    const sentPayloads: Record<string, unknown>[] = [];
+    const disconnect = stub.connect(
+      event => {
+        if (event.type === "m8_project_settings") {
+          events.push(`${event.settings.projectId}:${String(event.settings.autoFalsify)}`);
+        }
+      },
+      () => {},
+    );
+    try {
+      const savedOff = await executeProjectSettingsSave({
+        current: recordsRes.settings,
+        draft: { ...recordsForm, autoFalsify: false },
+        onUpdateSettings: async payload => {
+          sentPayloads.push(payload);
+          await stub.m8.updateProjectSettings("records", payload);
+        },
+      });
+      expect(savedOff.ok).toBe(true);
+      expect(sentPayloads[0]).toEqual({ autoFalsify: false });
+      expect(events).toContain("records:false");
+
+      const afterSave = await stub.m8.getProjectSettings("records");
+      expect(afterSave.settings.autoFalsify).toBe(false);
+
+      const savedOn = await executeProjectSettingsSave({
+        current: afterSave.settings,
+        draft: { ...createProjectSettingsFormState(afterSave.settings), autoFalsify: true },
+        onUpdateSettings: async payload => {
+          sentPayloads.push(payload);
+          await stub.m8.updateProjectSettings("records", payload);
+        },
+      });
+      expect(savedOn.ok).toBe(true);
+      expect(sentPayloads[1]).toEqual({ autoFalsify: true });
+      expect(events).toContain("records:true");
+
+      const afterRestore = await stub.m8.getProjectSettings("records");
+      expect(afterRestore.settings.autoFalsify).toBe(true);
+    } finally {
+      disconnect();
+    }
+
+    const rollbackResult = applyProjectSettingsSaveResult(
+      { ...recordsForm, autoFalsify: false },
+      {
+        ok: false,
+        error: "Conflict",
+        previousWorkerAutonomy: "ask",
+        previousAutoFalsify: true,
+      },
+    );
+    expect(rollbackResult.autoFalsify).toBe(true);
+    expect(rollbackResult.error).toBe("Conflict");
+  });
+
+  it("demo stub exposes M9.2 Board verification states, runningVerify, falsified/declined tasks, and verifyBoardSample", async () => {
+    const stub = createM8StubRuntime();
+
+    const boardRes = await stub.api.getBoardView("records");
+    expect(boardRes.status).toBe("ok");
+    if (boardRes.status !== "ok") return;
+    expect(boardRes.view.runningVerify).toEqual({
+      id: "verify-demo-1",
+      startedAt: "2026-12-03T09:10:00.000Z",
+      featureId: "edit",
+      sampleId: "save-title",
+      head: expect.any(String),
+      baseSha: expect.any(String),
+    });
+
+    const lookupFeature = boardRes.view.features.find(f => f.id === "lookup");
+    const summaryFeature = boardRes.view.features.find(f => f.id === "summary");
+    const linksFeature = boardRes.view.features.find(f => f.id === "links");
+    expect(lookupFeature?.samples.find(s => s.id === "exact-match")?.verification?.state).toBe(
+      "verified",
+    );
+    expect(lookupFeature?.samples.find(s => s.id === "prefix-miss")?.verification?.state).toBe(
+      "changed_since",
+    );
+    expect(linksFeature?.samples.find(s => s.id === "format-permalink")?.status).toBe(
+      "passed_verified",
+    );
+    expect(summaryFeature?.samples.find(s => s.id === "header-fields")?.verification?.state).toBe(
+      "unfalsified",
+    );
+    expect(summaryFeature?.samples.find(s => s.id === "empty-export")?.verification?.state).toBe(
+      "error",
+    );
+
+    const conflictVerify = await stub.api.verifyBoardSample("records", {
+      featureId: "summary",
+      sampleId: "header-fields",
+    });
+    expect(conflictVerify.status).toBe("conflict");
+    if (conflictVerify.status === "conflict") {
+      expect(conflictVerify.kind).toBe("verify");
+      expect(conflictVerify.verifyId).toBe("verify-demo-1");
+    }
+
+    const detail22 = await stub.m8.getWorkItemDetail("records", "task-22");
+    expect(detail22.workItem.falsification?.outcome).toBe("completed");
+    expect(detail22.workItem.falsification?.cases.length).toBeGreaterThanOrEqual(2);
+
+    const detail23 = await stub.m8.getWorkItemDetail("records", "task-23");
+    expect(detail23.workItem.falsification?.outcome).toBe("declined");
+    expect(detail23.workItem.falsification?.reason).toBeTruthy();
   });
 });
