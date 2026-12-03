@@ -73,11 +73,6 @@ export type BoardSceneFetchResult =
   | { status: "not_found"; message: string }
   | { status: "error"; message: string };
 
-export type BoardViewFetchResult =
-  | { status: "ok"; view: BoardView }
-  | { status: "not_found"; message: string }
-  | { status: "error"; message: string };
-
 export type BoardSampleSceneFetchResult =
   | { status: "ok"; sample: BoardSampleScene }
   | { status: "not_found"; message: string }
@@ -123,6 +118,21 @@ function parseBoardRev(raw: unknown): number | null {
   if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return null;
   const rev = (raw as Record<string, unknown>).boardRev;
   return typeof rev === "number" && Number.isFinite(rev) ? rev : null;
+}
+
+function extractServerErrorMessage(raw: unknown): string | undefined {
+  const parsedError = apiErrorSchema.safeParse(raw);
+  if (parsedError.success) return parsedError.data.error;
+  if (
+    typeof raw === "object" &&
+    raw !== null &&
+    !Array.isArray(raw) &&
+    typeof (raw as Record<string, unknown>).message === "string" &&
+    ((raw as Record<string, unknown>).message as string).trim().length > 0
+  ) {
+    return (raw as Record<string, unknown>).message as string;
+  }
+  return undefined;
 }
 
 async function readErrorMessage(response: Response): Promise<string> {
@@ -455,29 +465,6 @@ export function createApiClient(token: string) {
       });
     },
 
-    async getBoardView(projectId: string): Promise<BoardViewFetchResult> {
-      try {
-        const response = await request(`/api/projects/${encodeURIComponent(projectId)}/board`);
-        if (response.status === 404) {
-          return { status: "not_found", message: await readErrorMessage(response) };
-        }
-        if (!response.ok) {
-          return { status: "error", message: await readErrorMessage(response) };
-        }
-        const raw: unknown = await response.json();
-        const parsed = boardViewSchema.safeParse(raw);
-        if (!parsed.success) {
-          return { status: "error", message: "Invalid board view payload returned by server" };
-        }
-        return { status: "ok", view: parsed.data };
-      } catch (error) {
-        return {
-          status: "error",
-          message: error instanceof Error ? error.message : "Network error",
-        };
-      }
-    },
-
     async getBoardScene(projectId: string): Promise<BoardSceneFetchResult> {
       try {
         const response = await request(`/api/projects/${encodeURIComponent(projectId)}/board/scene`);
@@ -549,8 +536,7 @@ export function createApiClient(token: string) {
         }
 
         if (response.status === 409) {
-          const parsedError = apiErrorSchema.safeParse(raw);
-          const serverError = parsedError.success ? parsedError.data.error : undefined;
+          const serverError = extractServerErrorMessage(raw);
           const verifyParsed = boardVerifyResponseSchema.safeParse(raw);
           if (verifyParsed.success) {
             return {
@@ -587,11 +573,11 @@ export function createApiClient(token: string) {
               message: details ? `${invalid.data.error} (${details})` : invalid.data.error,
             };
           }
-          const parsedError = apiErrorSchema.safeParse(raw);
+          const serverError = extractServerErrorMessage(raw);
           return {
             status: "error",
             httpStatus: response.status,
-            message: parsedError.success ? parsedError.data.error : `Request failed (${response.status})`,
+            message: serverError ?? `Request failed (${response.status})`,
           };
         }
 

@@ -2423,7 +2423,6 @@ describe("M8 Web Shell SSR rendering against stubbed runtime", () => {
     const stub = createM8StubRuntime();
     const [
       boardSceneRes,
-      boardViewRes,
       projectsRes,
       recordsSettingsRes,
       emptySettingsRes,
@@ -2437,7 +2436,6 @@ describe("M8 Web Shell SSR rendering against stubbed runtime", () => {
       detail1Res,
     ] = await Promise.all([
       stub.api.getBoardScene("records"),
-      stub.api.getBoardView("records"),
       stub.api.listProjects(),
       stub.m8.getProjectSettings("records"),
       stub.m8.getProjectSettings("empty-repo"),
@@ -2452,27 +2450,33 @@ describe("M8 Web Shell SSR rendering against stubbed runtime", () => {
     ]);
 
     expect(boardSceneRes.status).toBe("ok");
-    expect(boardViewRes.status).toBe("ok");
-    if (boardSceneRes.status !== "ok" || boardViewRes.status !== "ok") {
+    if (boardSceneRes.status !== "ok") {
       return;
     }
 
     const scene = boardSceneRes.scene;
-    const boardView = boardViewRes.view;
+    expect(scene.hud.runningVerify).toMatchObject({
+      id: "verify-demo-1",
+      featureId: "edit",
+      sampleId: "save-title",
+    });
     const taskNumberById = new Map<string, number>();
     for (const task of tasksRes.workItems) {
       taskNumberById.set(task.id, task.number);
     }
 
-    // 1. Branch & L1 rails separate Verified from Unfalsified counts
+    // 1. Branch & L1 rails separate Verified from Unfalsified counts and preserve scene statusLine verbatim
     const recordsBranch = buildBranchRailViewModel(scene, "records");
     expect(recordsBranch).not.toBeNull();
+    expect(recordsBranch!.statusLine).toContain("verified");
+    expect(recordsBranch!.statusLine).toContain("unfalsified");
     const branchHtml = renderToStaticMarkup(
       <BranchRail rail={recordsBranch!} onDispatchIntent={() => {}} />,
     );
     expect(branchHtml).toContain("Branch sample counts");
     expect(branchHtml).toContain(`data-board-status="passed_verified"`);
     expect(branchHtml).toContain(`data-board-status="passed_unfalsified"`);
+    expect(branchHtml).toContain(recordsBranch!.statusLine);
 
     const lookupL1 = buildL1RailViewModel(scene, "lookup");
     const summaryL1 = buildL1RailViewModel(scene, "summary");
@@ -2487,6 +2491,8 @@ describe("M8 Web Shell SSR rendering against stubbed runtime", () => {
       />,
     );
     expect(lookupL1Html).toContain(`data-board-status="passed_verified"`);
+    expect(lookupL1Html).toContain(`title="Board verification is already running."`);
+    expect(lookupL1Html).toContain("Run tests");
 
     const summaryL1Html = renderToStaticMarkup(
       <L1FeatureRail
@@ -2531,16 +2537,12 @@ describe("M8 Web Shell SSR rendering against stubbed runtime", () => {
       return;
     }
 
-    const l2Options = {
-      taskNumberById,
-      runningVerify: boardView.runningVerify ?? null,
-      runningRun: boardView.runningRun ?? null,
-    };
+    const l2Options = { taskNumberById };
     const verifiedL2Html = renderToStaticMarkup(
       <L2SampleRail
         rail={buildL2RailViewModel(verifiedSampleRes.sample, scene, undefined, {
           ...l2Options,
-          verifyError: "Already running",
+          verifyError: "Board verification is already running.",
         })}
         onVerifySample={() => {}}
         onOpenTask={() => {}}
@@ -2551,8 +2553,10 @@ describe("M8 Web Shell SSR rendering against stubbed runtime", () => {
     expect(verifiedL2Html).toContain("via Task #8");
     expect(verifiedL2Html).toContain('data-action="verify-sample"');
     expect(verifiedL2Html).toContain('data-verify-state="disabled"');
+    expect(verifiedL2Html).toContain('title="Board verification is already running"');
     expect(verifiedL2Html).toContain("disabled");
-    expect(verifiedL2Html).toContain("Already running");
+    expect(verifiedL2Html).toContain("board-verify-error");
+    expect(verifiedL2Html).toContain("Board verification is already running.");
 
     const runningL2Html = renderToStaticMarkup(
       <L2SampleRail
@@ -2565,20 +2569,38 @@ describe("M8 Web Shell SSR rendering against stubbed runtime", () => {
     expect(runningL2Html).toContain("Verifying…");
     expect(runningL2Html).toContain("Verifying @eeeeeee against @ccccccc…");
 
+    const idleUnfalsifiedSample = boardSampleSceneSchema.parse({
+      ...unfalsifiedSampleRes.sample,
+      runningVerify: undefined,
+      verifyIntent: {
+        code: "verify_sample",
+        params: { featureId: "summary", sampleId: "header-fields" },
+        enabled: true,
+        disabledReason: null,
+      },
+    });
     const unfalsifiedL2Html = renderToStaticMarkup(
       <L2SampleRail
-        rail={buildL2RailViewModel(unfalsifiedSampleRes.sample, scene, undefined, {
-          taskNumberById,
-          runningVerify: null,
-          runningRun: null,
-          sceneRunning: false,
-        })}
+        rail={buildL2RailViewModel(idleUnfalsifiedSample, null, undefined, l2Options)}
         onVerifySample={() => {}}
         onDispatchIntent={() => {}}
       />,
     );
     expect(unfalsifiedL2Html).toContain("Still passes without the change @ccccccc");
     expect(unfalsifiedL2Html).toContain('data-verify-state="idle"');
+
+    const badRequestL2Html = renderToStaticMarkup(
+      <L2SampleRail
+        rail={buildL2RailViewModel(idleUnfalsifiedSample, null, undefined, {
+          ...l2Options,
+          verifyError: "No first-parent base for this feature. Provide a base commit",
+        })}
+        onVerifySample={() => {}}
+        onDispatchIntent={() => {}}
+      />,
+    );
+    expect(badRequestL2Html).toContain("board-verify-error");
+    expect(badRequestL2Html).toContain("No first-parent base for this feature. Provide a base commit");
 
     const errorL2Html = renderToStaticMarkup(
       <L2SampleRail
@@ -2596,14 +2618,42 @@ describe("M8 Web Shell SSR rendering against stubbed runtime", () => {
     );
     expect(changedL2Html).toContain("Changed since verification @ccccccc");
 
+    // Disabled verifyIntent disables the button with the scene's reason
+    const unboundDisabledSample = boardSampleSceneSchema.parse({
+      ...unboundSampleRes.sample,
+      runningVerify: undefined,
+      verifyIntent: {
+        code: "verify_sample",
+        params: { featureId: "csv", sampleId: "csv-row" },
+        enabled: false,
+        disabledReason: "The sample has no bound test",
+      },
+    });
     const unboundL2Html = renderToStaticMarkup(
       <L2SampleRail
-        rail={buildL2RailViewModel(unboundSampleRes.sample, scene, undefined, l2Options)}
+        rail={buildL2RailViewModel(unboundDisabledSample, null, undefined, l2Options)}
         onDispatchIntent={() => {}}
       />,
     );
-    expect(unboundL2Html).not.toContain('data-action="verify-sample"');
+    expect(unboundL2Html).toContain('data-action="verify-sample"');
+    expect(unboundL2Html).toContain('data-verify-state="disabled"');
+    expect(unboundL2Html).toContain('title="The sample has no bound test"');
+    expect(unboundL2Html).toContain("The sample has no bound test");
     expect(unboundL2Html).not.toContain("board-verification-section");
+
+    // Sample scene without verifyIntent omits the Verify button
+    const noIntentSample = boardSampleSceneSchema.parse({
+      ...unboundSampleRes.sample,
+      runningVerify: undefined,
+      verifyIntent: undefined,
+    });
+    const noIntentL2Html = renderToStaticMarkup(
+      <L2SampleRail
+        rail={buildL2RailViewModel(noIntentSample, null, undefined, l2Options)}
+        onDispatchIntent={() => {}}
+      />,
+    );
+    expect(noIntentL2Html).not.toContain('data-action="verify-sample"');
 
     const missingSample = boardSampleSceneSchema.parse({
       ...unfalsifiedSampleRes.sample,
