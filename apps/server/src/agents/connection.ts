@@ -1,6 +1,7 @@
 import type { AgentCapabilities, AgentEvent, PermissionRequest, SessionMode } from "@ygg/protocol";
 
 export type McpToolIdentity = { server: string; tool: string };
+export type ShellPermission = { command: string; cwd?: string };
 
 export interface AgentConnection<McpServerSpec> {
   capabilities: AgentCapabilities;
@@ -18,7 +19,7 @@ export interface AgentConnection<McpServerSpec> {
   onActivity(callback: () => void): void;
   onEvent(callback: (agentSessionId: string, event: AgentEvent) => void): void;
   onPermission(
-    callback: (agentSessionId: string, request: PermissionRequest, locations: string[], mcpTool?: McpToolIdentity) =>
+    callback: (agentSessionId: string, request: PermissionRequest, locations: string[], mcpTool?: McpToolIdentity, shell?: ShellPermission) =>
       Promise<string | null>,
   ): void;
   close(): Promise<void>;

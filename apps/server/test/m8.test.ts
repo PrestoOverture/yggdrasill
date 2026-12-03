@@ -21,6 +21,7 @@ import { startServer } from "../src/index.js";
 import { confine } from "../src/m8/confinement.js";
 import { candidateDiffFlags } from "../src/m8/diff-flags.js";
 import { buildCandidate, checkCandidate, checkHostCandidate, removeHostCheck } from "../src/m8/integration.js";
+import { candidatePatch, taskDiffLimit } from "../src/m8/task-git.js";
 import { createTaskWorktree } from "../src/orchestration/worktrees.js";
 import { openStore } from "../src/store/index.js";
 import { testAgentEnvironment } from "./fixtures/server-env.js";
@@ -332,7 +333,133 @@ sandboxTest("selects an MCP coordinator, binds provider confirmation and briefs 
   } finally { await h.close(); }
 }, testTimeout);
 
+sandboxTest("get_task_diff returns exact candidate evidence to the project's coordinator only", async () => {
+  const h = await harness();
+  try {
+    const secret = "fixture-secret-for-review";
+    const worker = await h.api("POST", "/profiles", 201, {
+      agentId: h.workerProfileId.slice("default:".length), name: "Task review fixture",
+      env: [{ key: "FAKE_REVIEW_SECRET", value: secret, secret: true }],
+    });
+    await writeFile(join(h.root, "existing.test.ts"), 'test("existing", () => expect(true).toBe(true));\n');
+    const targetSha = await h.configureChecks(
+      `printf '%s' '<testsuite><testcase file="existing.test.ts" name="existing"/></testsuite>' > "$YGG_JUNIT_PATH"`,
+      undefined, 10, "review.xml");
+    await h.select();
+    await h.call({ name: "create_task", args: { title: "Check review evidence", brief: "review patch", profileId: worker.id } });
+    const ready = await h.ready(1);
+    const { integrationId } = h.store.m8.tasks.get(h.project.id, ready.id)!;
+    const otherRoot = join(h.dir, "another-project");
+    await repository(otherRoot);
+    const other = projectSchema.parse(await h.api("POST", "/projects", 201, { path: otherRoot }));
+    const otherTaskId = randomUUID();
+    h.store.m8.tasks.set(other.id, otherTaskId, { item: { ...ready, id: otherTaskId, projectId: other.id }, chainId: randomUUID() });
+    await writeFile(join(h.root, "tracked.txt"), "not in the candidate\n");
+    await commitFiles(h.root, "Move the target after Ready");
+
+    await h.call(
+      { name: "get_task_diff", args: { workItemId: ready.id } },
+      { name: "get_task_diff", args: { workItemId: otherTaskId } });
+    const entry = await h.reply('"attemptId":');
+    if (entry.kind !== "message") throw new Error("Expected an MCP result");
+    const { outputs } = JSON.parse(entry.message.text);
+    const [own, foreign] = outputs;
+    expect(own.structuredContent).toMatchObject({
+      workItemId: ready.id, candidateSha: ready.candidateSha, targetSha, attempt: 1, attemptId: integrationId, truncated: false,
+      diffFlags: { testsChanged: true, existingTestsModified: true, testEntryPointsChanged: false, dependencyFilesChanged: false },
+      checks: { outcome: "passed", counts: { passed: 1, failed: 0, skipped: 0 } },
+      caseFailureKinds: { assertion: 0, error: 0, unknown: 0 },
+      falsification: { outcome: "completed", counts: { unfalsified: 1 } },
+    });
+    expect(own.structuredContent.patch).toContain("-main checkout\n+worker candidate");
+    expect(own.structuredContent.patch).toContain("+••••");
+    expect(own.structuredContent.patch).not.toContain("not in the candidate");
+    expect(own.content[0].text.match(/<\/untrusted_worker_data>/g)).toHaveLength(1);
+    expect(own.content[0].text).toContain("\\u003c/untrusted_worker_data\\u003e");
+    expect(JSON.stringify(own)).not.toContain(secret);
+    expect(foreign).toMatchObject({ isError: true, content: [{ text: "Task not found" }] });
+
+    await h.create({ title: "Check worker scope", brief: `inspect diff ${ready.id}` });
+    const probing = await h.item(2, item => Boolean(item.sessionId));
+    await until("worker's refused MCP call", () => h.store.replayEvents(0, probing.sessionId!).find(({ event }) =>
+      event.kind === "agent_message" && event.text.includes("Worker diff denied: true")));
+  } finally { await h.close(); }
+}, testTimeout);
+
+sandboxTest("get_task_diff bounds a UTF-8 patch and reports truncation", async () => {
+  const h = await harness();
+  try {
+    await h.select();
+    await h.create({ title: "Truncate candidate evidence", brief: "large review patch" });
+    const ready = await h.ready(1);
+    await h.call({ name: "get_task_diff", args: { workItemId: ready.id } });
+    const entry = await h.reply('"truncated":true');
+    if (entry.kind !== "message") throw new Error("Expected an MCP result");
+    const { outputs: [{ structuredContent: evidence }] } = JSON.parse(entry.message.text);
+    expect(evidence).toMatchObject({ ...taskDiffLimit, candidateSha: ready.candidateSha, truncated: true });
+    expect(Buffer.byteLength(evidence.patch)).toBeGreaterThan(taskDiffLimit.maxBytes - 4);
+    expect(Buffer.byteLength(evidence.patch)).toBeLessThanOrEqual(taskDiffLimit.maxBytes);
+    expect(evidence.patch).toContain("diff --git a/large.txt b/large.txt");
+    expect(evidence.patch).not.toContain("end of candidate");
+    expect(evidence.patch).not.toContain("\ufffd");
+  } finally { await h.close(); }
+}, testTimeout);
+
+test("candidate patch stops before the first omitted file", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "ygg-task-patch-"));
+  try {
+    const base = await repository(dir);
+    for (let i = 0; i <= taskDiffLimit.maxFiles; i++) {
+      await writeFile(join(dir, `file-${String(i).padStart(3, "0")}.txt`), "change\n");
+    }
+    const sha = await commitFiles(dir, "Add many files");
+    const result = await candidatePatch({ id: "project", name: "Project", path: dir, addedAt: new Date().toISOString() },
+      base, sha, text => text);
+    expect(result.truncated).toBe(true);
+    expect(Buffer.byteLength(result.patch)).toBeLessThan(taskDiffLimit.maxBytes);
+    expect(result.patch.match(/^diff --git /gm)).toHaveLength(taskDiffLimit.maxFiles);
+    expect(result.patch).not.toContain(`file-${taskDiffLimit.maxFiles}.txt`);
+  } finally { await rm(dir, { force: true, recursive: true }); }
+}, testTimeout);
+
 for (const swapAgents of [false, true]) {
+  sandboxTest(`only vetted coordinator reads skip the ${swapAgents ? "Codex" : "Claude"} approval card`, async () => {
+    const h = await harness({ swapAgents });
+    try {
+      const selected = await h.select();
+      const sessionId = selected.conversation.coordinator!.sessionId!;
+      await symlink(join(h.dataDir, "ygg.db"), join(h.root, "outside.txt"));
+      const reads = ["git diff", "git show HEAD", "git log -5 --oneline", "ls -a", "cat tracked.txt",
+        ...(Bun.which("rg") ? ["rg needle ."] : [])];
+      const manual = ["touch created.txt", "curl https://example.invalid", "git diff; touch created.txt",
+        "git diff | cat", "git diff --output=created.txt", "cat ../data/ygg.db", "cat outside.txt",
+        "rg --pre=touch needle .", "ls > created.txt", "ls $(touch created.txt)"];
+      // Presentation text alone never qualifies a request.
+      const extra = [{ title: "git diff", command: "touch created.txt" },
+        ...(swapAgents ? [
+          { title: "Git outside project", command: "git diff", cwd: h.dir },
+          { title: "Git network retry", command: "git diff", extraInput: { url: "https://example.invalid" } },
+        ] : [{ title: "Unconfined Bash request", command: "git diff", extraInput: { dangerouslyDisableSandbox: true } }])];
+      const commands = [...[...reads, ...manual].map(command => ({ title: command, command })), ...extra];
+      await h.send("Review shell " + JSON.stringify(commands));
+      for (const { title } of commands.slice(reads.length)) {
+        const entry = await h.card("approval", card => card.kind === "approval" && card.title === title && !card.resolution);
+        await h.api("POST", `${h.conversation}/cards/${entry.id}/approval`, 200, { optionId: "reject-current" });
+      }
+      const result = await h.reply(`${extra.at(-1)!.title}: reject-current`);
+      if (result.kind !== "message") throw new Error("Expected shell results");
+      for (const command of reads) expect(result.message.text).toContain(`${command}: allow-current`);
+      expect(h.store.replayEvents(0, sessionId).flatMap(({ event }) =>
+        event.kind === "approval_request" ? [event.title] : [])).toEqual([...manual, ...extra.map(({ title }) => title)]);
+
+      await gitLine(h.root, "config", "diff.external", "false");
+      await h.send('Review shell [{"title":"Uses a configured helper","command":"git diff"}]');
+      const helper = await h.card("approval", card => card.kind === "approval" && card.title === "Uses a configured helper");
+      await h.api("POST", `${h.conversation}/cards/${helper.id}/approval`, 200, { optionId: "reject-current" });
+      await h.reply("Uses a configured helper: reject-current");
+    } finally { await h.close(); }
+  }, testTimeout);
+
   const coordinatorMode = swapAgents ? "read-only" : "default";
   const workerMode = swapAgents ? "default" : "workspace-write";
   sandboxTest(`sets the ${coordinatorMode} coordinator and ${workerMode} worker modes before prompting and scopes MCP approvals`, async () => {

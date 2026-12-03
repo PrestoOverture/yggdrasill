@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { workItemCandidateSchema } from "@ygg/protocol";
 import type {
   AgentEvent, BoardRun, CreateWorkItemRequest, LandWorkItemRequest, Project, SessionMode, TaskFailure, TaskOutcomeCaughtBy,
-  TaskRoutedCard, WorkItem, WorkItemCandidate, WorkItemMessage, WorkItemWait,
+  TaskRoutedCard, WorkItem, WorkItemCandidate, WorkItemCheck, WorkItemMessage, WorkItemWait,
 } from "@ygg/protocol";
 import { BoardError, gitLine, openRepository } from "../board/git.js";
 import { committedBoard } from "../board/files.js";
@@ -21,7 +21,10 @@ import {
 import { falsifyCandidate, identifiedCases, summarizeFalsification } from "./falsification.js";
 import { advanceCandidate, candidateLanded, restorePreparedCheckout } from "./land.js";
 import type { Ledger, LedgerWrite } from "./ledger.js";
-import { boardOverlap, ensureTaskWorktree, finishTaskWorktree, openTaskWorktree, targetBranch, taskDiff, taskRef, verifyTaskBase } from "./task-git.js";
+import {
+  boardOverlap, candidatePatch, ensureTaskWorktree, finishTaskWorktree, openTaskWorktree,
+  targetBranch, taskDiff, taskDiffLimit, taskRef, verifyTaskBase,
+} from "./task-git.js";
 
 export type TaskSignal = (tx: LedgerWrite, record: TaskRecord, detail: string, report?: string, readyCandidateSha?: string) => void;
 export const readyToLandDetail = "Worker finished. Integration is ready to land";
@@ -35,6 +38,16 @@ const clearCandidate = {
   falsification: undefined,
 };
 type Landable = Extract<WorkItem, { state: "ready" | "landing" }>;
+
+function checkSummary(check: WorkItemCheck | undefined, candidateSha: string) {
+  if (check?.candidateSha !== candidateSha) return null;
+  if (check.outcome === "unavailable") return { outcome: check.outcome };
+  return {
+    outcome: check.outcome, counts: check.counts, finishedAt: check.finishedAt,
+    failureKind: "failureKind" in check ? check.failureKind : undefined,
+    setupOutcome: check.setup?.outcome,
+  };
+}
 
 class CandidateActionError extends ApiError {
   constructor(message: string,
@@ -929,6 +942,28 @@ export function createTasks(store: Store, ledger: Ledger, sessions: SessionManag
       return Promise.allSettled([...active.values(), ...landings.values(), ...checks.map(run => run.done)]);
     },
     fromSession: (id: string, sessionId: string) => db.tasks.byField(id, "$.item.sessionId", sessionId)[0],
+    async candidateDiff(project: Project, taskId: string) {
+      const { item, integrationAttempt, integrationId } = check(project.id, taskId);
+      const { candidateSha, targetSha, diffFlags, checks, hostCheck, falsification } = item;
+      if (!candidateSha || !targetSha) throw new ApiError(409, "Task has no integration candidate");
+      const cases = integrationId && db.checkResults.get(taskId, candidateSha, integrationId);
+      const caseFailureKinds = cases ? { assertion: 0, error: 0, unknown: 0 } : undefined;
+      if (cases && caseFailureKinds) {
+        for (const result of cases) {
+          if (result.status === "failed") caseFailureKinds[result.failureKind ?? "unknown"]++;
+        }
+      }
+      return {
+        workItemId: taskId, candidateSha, targetSha, attempt: integrationAttempt ?? 1, attemptId: integrationId ?? null,
+        ...taskDiffLimit, ...await candidatePatch(project, targetSha, candidateSha, sessions.redactTaskPatch),
+        diffFlags: diffFlags ?? null,
+        checks: checkSummary(checks, candidateSha), caseFailureKinds,
+        hostCheck: checkSummary(hostCheck, candidateSha),
+        falsification: falsification ? {
+          outcome: falsification.outcome, counts: falsification.counts, finishedAt: falsification.finishedAt,
+        } : null,
+      };
+    },
     async detail(project: Project, taskId: string) {
       const { id } = project;
       const { revision } = db.project(id);

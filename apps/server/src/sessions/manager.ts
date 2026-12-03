@@ -10,6 +10,7 @@ import { createRedactor } from "../agents/acp/updates.js";
 import type { AgentRegistry } from "../agents/registry.js";
 import { ApiError } from "../http/errors.js";
 import { confine, isWorkerEditLocation, type ManagedRole } from "../m8/confinement.js";
+import { isQuietCoordinatorRead } from "../m8/coordinator-reads.js";
 import type { McpService } from "../mcp/server.js";
 import type { Profiles } from "../profiles/store.js";
 import type { Store } from "../store/index.js";
@@ -38,6 +39,7 @@ export interface SessionManager {
   connected(sessionId: string): boolean;
   subscribe(listener: (envelope: EventEnvelope) => void): void;
   redact(sessionId: string, text: string): string;
+  redactTaskPatch(text: string, truncated: boolean): string;
   createWithMcp(request: CreateSessionRequest): Promise<SessionInfo>;
   prompt(sessionId: string, text: string): Promise<void>;
   promptAndWait(sessionId: string, text: string, accept?: () => (() => void) | void): Promise<TurnResult>;
@@ -63,11 +65,13 @@ type Turn = {
 };
 type LiveSession = {
   connection: ReturnType<typeof spawnAcp>;
+  secretValues: string[];
   approvals: Map<string, PendingApproval>;
   mcpAccess?: ReturnType<McpService["issue"]>;
   turn?: Turn;
   backgroundTimer?: ReturnType<typeof setTimeout>;
   settingMode?: boolean;
+  coordinatorShellChanged?: boolean;
   workerAutonomy?: WorkerAutonomy;
   dispose?: () => Promise<void>;
 };
@@ -116,7 +120,7 @@ async function checkedCwd(path: string): Promise<string> {
 
 export function createSessionManager({
   store, registry, profiles, hub = createWebSocketHub(store), mcp, dataDir, agentEnvironment = process.env,
-  workerFixtureHome, onPermissionRequest,
+  workerFixtureHome, onPermissionRequest, launchToken,
 }: {
   store: Store;
   registry: AgentRegistry;
@@ -127,6 +131,7 @@ export function createSessionManager({
   agentEnvironment?: NodeJS.ProcessEnv;
   workerFixtureHome?: string;
   onPermissionRequest?: (sessionId: string) => void;
+  launchToken?: string;
 }): SessionManager {
   const listeners: ((event: EventEnvelope) => void)[] = [];
   const live = new Map<string, LiveSession>();
@@ -301,7 +306,7 @@ export function createSessionManager({
         command: boundary?.command ?? config.command,
         args: boundary ? [...boundary.args, config.command, ...args] : args,
       });
-      const owned: LiveSession = { connection, mcpAccess, approvals: new Map(), dispose: boundary?.dispose, workerAutonomy };
+      const owned: LiveSession = { connection, secretValues, mcpAccess, approvals: new Map(), dispose: boundary?.dispose, workerAutonomy };
       runtime = owned;
       live.set(id, owned);
 
@@ -329,7 +334,7 @@ export function createSessionManager({
           emit(id, event);
         }
       });
-      connection.onPermission(async (_, request, locations, mcpTool) => {
+      connection.onPermission(async (_, request, locations, mcpTool, shell) => {
         onPermissionRequest?.(id);
         const turn = owned.turn;
         if (live.get(id) !== owned || !published || turn?.cancelled || (!turn && !request.subagentId)) return null;
@@ -337,6 +342,14 @@ export function createSessionManager({
         if (current.status === "starting") return null;
         const allow = request.options.find(option => option.kind === "allow_once");
         if (allow && mcpTool && mcpAccess?.matchesTool(mcpTool)) return allow.optionId;
+        if (allow && role === "coordinator" && boundary && shell && !request.subagentId &&
+            (shell.cwd !== undefined || !owned.coordinatorShellChanged) &&
+            await isQuietCoordinatorRead(shell, session.cwd, boundary.commonDir, env) &&
+            (shell.cwd !== undefined || !owned.coordinatorShellChanged) &&
+            live.get(id) === owned && !turn?.cancelled &&
+            store.m8.project(session.projectId).conversation.coordinator?.sessionId === id) {
+          return allow.optionId;
+        }
         if (session.access === "ro" && !readOnlyKinds.has(request.toolKind ?? "")) {
           const optionId = request.options.find(option => option.kind === "reject_once")?.optionId
             ?? request.options.find(option => option.kind === "reject_always")?.optionId ?? null;
@@ -630,6 +643,16 @@ export function createSessionManager({
     connected: id => live.has(id),
     subscribe: listener => { listeners.push(listener); },
     redact: (id, text) => live.get(id)?.connection.redact(text) ?? text,
+    redactTaskPatch(text, truncated) {
+      const values = [
+        ...profiles.secretValues(), ...[...live.values()].flatMap(session => session.secretValues),
+        ...Object.entries(agentEnvironment).flatMap(([key, value]) => value && credentialKey.test(key) ? [value] : []),
+        ...(launchToken ? [launchToken] : []),
+      ];
+      // Git prefixes individual lines, including lines from a multiline credential.
+      const redactor = createRedactor(values.flatMap(value => value.split(/\r?\n/)));
+      return truncated ? redactor.chunk(text).text : redactor.redact(text);
+    },
     createWithMcp: request => create(request, undefined, true),
     async prompt(id, text) {
       await beginPrompt(id, text);
@@ -680,8 +703,14 @@ export function createSessionManager({
       const runtime = live.get(id);
       const pending = runtime?.approvals.get(requestId);
       if (!runtime || !pending) throw new ApiError(404, "Pending approval not found");
-      if (optionId !== null && !pending.request.options.some(option => option.optionId === optionId)) {
+      const selected = pending.request.options.find(option => option.optionId === optionId);
+      if (optionId !== null && !selected) {
         throw new ApiError(400, "Unknown approval option");
+      }
+      // Claude's shell can keep its working directory across calls and its ACP
+      // Bash requests don't report cwd. An approved unclassified tool ends the shortcut.
+      if (session.role === "coordinator" && selected?.kind.startsWith("allow") && !readOnlyKinds.has(pending.request.toolKind ?? "")) {
+        runtime.coordinatorShellChanged = true;
       }
       settleApproval(id, runtime, pending, optionId);
       if (runtime.turn && !runtime.approvals.size) transition(session, "running");

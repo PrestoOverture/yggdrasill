@@ -1,7 +1,7 @@
 import { posix } from "node:path";
 import type { Feature, Project, WorkItem } from "@ygg/protocol";
 import { loadBoard } from "../board/files.js";
-import { git, gitFields, gitLine } from "../board/git.js";
+import { git, gitFields, gitLine, isCommitId, repositoryEnv, withGitProcess } from "../board/git.js";
 import { ApiError } from "../http/errors.js";
 import { createTaskWorktree, findTaskWorktree, finishWorkerWorktree, WorktreeError } from "../orchestration/worktrees.js";
 
@@ -45,11 +45,61 @@ export async function finishTaskWorktree(project: Project, item: WorkItem) {
   return { diffStat, tipSha };
 }
 
+const taskDiffArgs = ["diff", "--no-ext-diff", "--no-textconv"];
+
 export async function taskDiff(project: Project, item: WorkItem) {
   const from = item.candidateSha ? item.targetSha : item.baseSha;
   const to = item.candidateSha ?? item.tipSha;
   if (!from || !to) return null;
-  return git(project.path, "diff", "--no-ext-diff", "--no-textconv", from, to, "--").catch(() => null);
+  return git(project.path, ...taskDiffArgs, from, to, "--").catch(() => null);
+}
+
+export const taskDiffLimit = { maxBytes: 64 * 1024, maxFiles: 100 };
+
+export async function candidatePatch(project: Project, from: string, to: string,
+  redact: (text: string, truncated: boolean) => string) {
+  if (!isCommitId(from) || !isCommitId(to)) throw new ApiError(409, "Candidate commits are unavailable");
+  return withGitProcess(async () => {
+    const child = Bun.spawn(["git", "-C", project.path, "--no-pager", "--no-replace-objects", "-c", "core.fsmonitor=false",
+      ...taskDiffArgs, "--patch", "--no-color", "--submodule=short",
+      "--ignore-submodules=none", "--output-indicator-context= ", "--output-indicator-old=-",
+      "--output-indicator-new=+", `${from}^{commit}`, `${to}^{commit}`, "--"], {
+      env: { ...repositoryEnv(), GIT_OPTIONAL_LOCKS: "0", GIT_NO_LAZY_FETCH: "1", GIT_ALLOW_PROTOCOL: "" },
+      stdin: "ignore", stdout: "pipe", stderr: "ignore",
+    });
+    const chunks: Uint8Array[] = [];
+    let bytes = 0;
+    let truncated = false;
+    try {
+      for await (const chunk of child.stdout) {
+        const remaining = taskDiffLimit.maxBytes - bytes;
+        chunks.push(chunk.subarray(0, remaining));
+        bytes += Math.min(chunk.length, remaining);
+        if (chunk.length > remaining) {
+          truncated = true;
+          break;
+        }
+      }
+    } finally {
+      if (truncated) child.kill();
+      if (await child.exited && !truncated) throw new ApiError(409, "Candidate patch is unavailable");
+    }
+    let patch = new TextDecoder().decode(Buffer.concat(chunks, bytes), { stream: truncated });
+    let files = 0;
+    for (const header of patch.matchAll(/(?:^|\n)(?=diff --git )/g)) {
+      if (++files > taskDiffLimit.maxFiles) {
+        patch = patch.slice(0, header.index + header[0].length);
+        truncated = true;
+        break;
+      }
+    }
+    patch = redact(patch, truncated);
+    const encoded = Buffer.from(patch);
+    if (encoded.length > taskDiffLimit.maxBytes) {
+      return { patch: new TextDecoder().decode(encoded.subarray(0, taskDiffLimit.maxBytes), { stream: true }), truncated: true };
+    }
+    return { patch, truncated };
+  });
 }
 
 export async function boardOverlap(project: Project) {
