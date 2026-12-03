@@ -3,6 +3,8 @@ import { falsificationSummarySchema, testTimeoutSecSchema } from "./board.js";
 
 export const gitShaSchema = z.string().regex(/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/);
 
+export const MAX_CHANGED_TEST_FILES = 100;
+
 export const workItemStateSchema = z.enum([
   "queued", "working", "waiting", "reviewing", "ready", "landing", "landed",
   "failed", "interrupted", "cancelled", "discarded",
@@ -118,6 +120,7 @@ export const workItemCandidateSchema = z.object({
   ...candidateFields,
   checks: z.discriminatedUnion("outcome", readyCheckSchemas),
   diffFlags: workItemCandidateDiffFlagsSchema.optional(),
+  changedTestFiles: z.array(z.string().min(1)).max(MAX_CHANGED_TEST_FILES).optional(),
   hostCheck: workItemHostCheckSchema.optional(),
   falsification: falsificationSummarySchema.optional(),
   reviewVerdict: workItemReviewVerdictSchema.optional(),
@@ -155,6 +158,7 @@ const workItemFields = z.object({
   targetSha: gitShaSchema.optional(),
   candidateSha: gitShaSchema.optional(),
   diffStat: z.string().optional(),
+  changedTestFiles: workItemCandidateSchema.shape.changedTestFiles,
   checks: workItemCheckSchema.optional(),
   hostCheck: workItemCandidateSchema.shape.hostCheck,
   falsification: workItemCandidateSchema.shape.falsification,

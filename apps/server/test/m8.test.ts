@@ -21,7 +21,8 @@ import { updateBoard } from "../src/board/write.js";
 import { startServer } from "../src/index.js";
 import { confine } from "../src/m8/confinement.js";
 import { isQuietCoordinatorRead } from "../src/m8/coordinator-reads.js";
-import { candidateDiffFlags } from "../src/m8/diff-flags.js";
+import { candidateDiffEvidence, candidateDiffFlags } from "../src/m8/diff-flags.js";
+import { falsificationRecord, summarizeFalsification } from "../src/m8/falsification.js";
 import { buildCandidate, checkCandidate, checkHostCandidate, removeHostCheck } from "../src/m8/integration.js";
 import { candidatePatch, taskDiffLimit } from "../src/m8/task-git.js";
 import { createTaskWorktree } from "../src/orchestration/worktrees.js";
@@ -2061,15 +2062,23 @@ test("candidate diff flags distinguish test paths, entry points and dependency f
     ]) {
       await writeFile(join(dir, file), contents);
       const after = await commitFiles(dir, `Change ${file}`);
-      expect(await candidateDiffFlags(dir, before, after)).toEqual({ ...none, ...flags });
+      expect(await candidateDiffEvidence(dir, before, after)).toEqual({
+        diffFlags: { ...none, ...flags },
+        changedTestFiles: flags.testsChanged ? [file] : [],
+      });
       before = after;
     }
     await rm(join(dir, "deleted.spec.ts"));
     const deleted = await commitFiles(dir, "Delete a pre-existing test");
-    expect(await candidateDiffFlags(dir, before, deleted)).toEqual({ ...none, testsChanged: true, existingTestsModified: true });
+    const removedTestFlags = { ...none, testsChanged: true, existingTestsModified: true };
+    expect(await candidateDiffEvidence(dir, before, deleted)).toEqual({
+      diffFlags: removedTestFlags, changedTestFiles: ["deleted.spec.ts"],
+    });
     await rename(join(dir, "suite.test.ts"), join(dir, "helper.ts"));
     const after = await commitFiles(dir, "Rename test file");
-    expect(await candidateDiffFlags(dir, deleted, after)).toEqual({ ...none, testsChanged: true, existingTestsModified: true });
+    expect(await candidateDiffEvidence(dir, deleted, after)).toEqual({
+      diffFlags: removedTestFlags, changedTestFiles: ["suite.test.ts"],
+    });
   } finally { await rm(dir, { recursive: true, force: true }); }
 }, testTimeout);
 
@@ -2788,6 +2797,32 @@ for (const [kind, outcome, verdict, state, reason] of [
   }, testTimeout);
 }
 
+test("falsification retains changed-file cases past the 200-case cap", () => {
+  const unchangedCases = Array.from({ length: 300 }, (_, i) => ({
+    file: "existing.test.ts", name: `existing ${i}`, verdict: "unfalsified" as const,
+  }));
+  const taskCases = Array.from({ length: 3 }, (_, i) => ({
+    file: m9File, name: `task ${i}`, verdict: "unfalsified" as const,
+  }));
+  const record = falsificationRecord(() => "2026-12-04T00:00:00.000Z", "completed", undefined, [...unchangedCases, ...taskCases]);
+  const summary = summarizeFalsification(record, [m9File]);
+  expect(summary.cases).toEqual([...taskCases, ...unchangedCases.slice(0, 197)]);
+  expect(summary.counts).toEqual({ falsified: 0, unfalsified: 303, error: 0, missing: 0 });
+  expect(record.cases).toEqual([...unchangedCases, ...taskCases]);
+});
+
+test("falsification uses verdict priority within each changed-file group", () => {
+  const existing = "existing.test.ts";
+  const record = falsificationRecord(() => "2026-12-04T00:00:00.000Z", "completed", undefined, [
+    { file: existing, name: "existing pass", verdict: "unfalsified" },
+    { file: m9File, name: "task pass", verdict: "unfalsified" },
+    { file: existing, name: "existing assertion", verdict: "falsified" },
+    { file: m9File, name: "task error", verdict: "error" },
+  ]);
+  expect(summarizeFalsification(record, [m9File]).cases.map(result => result.name))
+    .toEqual(["task error", "task pass", "existing assertion", "existing pass"]);
+});
+
 sandboxTest("M9 compares a nonzero control report per case and prioritizes findings beyond 200 cases", async () => {
   const h = await harness();
   try {
@@ -2797,6 +2832,9 @@ sandboxTest("M9 compares a nonzero control report per case and prioritizes findi
     await h.select();
     await h.create({ title: "Add a large suite with one file that cannot load on the control", brief: "m9:large" });
     const item = await h.ready(1);
+    const changedTestFiles = [m9File, "unloadable.test.ts"];
+    expect(item.changedTestFiles).toEqual(changedTestFiles);
+    expect((await h.detail(item)).workItem.changedTestFiles).toEqual(changedTestFiles);
     const summary = item.falsification!;
     expect(summary.outcome).toBe("completed");
     expect(summary.counts).toEqual({ falsified: 1, unfalsified: 205, error: 1, missing: 2 });
@@ -2809,7 +2847,7 @@ sandboxTest("M9 compares a nonzero control report per case and prioritizes findi
       { file: m9File, name: "passing 0", verdict: "unfalsified" },
     ]);
     const ready = await h.card("task_ready");
-    expect(ready.card).toMatchObject({ candidate: { falsification: summary } });
+    expect(ready.card).toMatchObject({ candidate: { changedTestFiles, falsification: summary } });
     await h.land(item);
     await h.card("task_landed");
     const landProof = h.store.m8.verifications.list(h.project.id)[0];
