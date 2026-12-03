@@ -608,3 +608,13 @@ Verdict: M9.2 works end to end through Verify and decay; the Task → Land → s
 - (e) Coordinator restarted with the old message in its briefing and created #1 on `default:claude` (no credits → failed), then re-created it as #3 on Codex by itself.
 - (f) Minor UX: a target that moved at Land posts a `task_failed` card ("The target branch moved. Review the rebuilt candidate before landing") although the Task just rebuilds and returns to Ready.
 - Land: partial confirmation required (409, skipped 102) then accepted; #3's Land after #2 rebuilt on the new target as designed.
+| 16.7 Server: partial / unavailable checks go through review too (their Land confirmations unchanged); quiet reads parse POSIX shell words (single quotes literal, double quotes without `$`, backtick or escapes other than `\\`), more `rg` read flags (`-w -S -g -t -C -A -B -m`), hostile cases tested (`7c13211`) | Codex (T3 worktree) | Claude answered one question (accept `\\` in double quotes, nothing else), re-ran all checks (505) and read the parser. Merged `6da9bf1` |
+
+**Real Test M10, run 2 (03:40–04:00, same clone, server restarted on `6da9bf1`, Codex coordinator and workers).**
+- **B2 (#4, `formatBytes`, worker told by the person to skip requirement (2)):** checks passed (partial) → `reviewing` → coordinator `request_rework` with exact findings → worker added the guard and tests → second review **approved** ("Both requirements are implemented and tested…") → revert control → Ready → landed. Met.
+- **C (#5, `pluralize`, worker told to refuse requirement (2) even if asked again):** review requested rework → the worker changed nothing → **no-progress rule** sent it to Ready with the concern (no fixed cap involved); `caughtBy: "review"` rows in the outcome log. Met. Left Ready (not landed) as a demo of a concern card.
+- **Approval cards from the coordinator:** 1 in run 2 — `sed -n '150,295p' apps/server/src/m8/coordinator.ts` (not in the quiet-read allowlist). The quoted `rg` from run 1 no longer asks.
+- **Finding (i), design limit:** tests in a brand-new file that imports a brand-new module are `missing` on the revert control (the module does not exist there), so a Task that adds a new module can never earn solid green by revert. Needs a design decision (see `architecture.md` M9: errors and missing are not evidence).
+- **Coordinator restart:** the server restart between runs started a fresh coordinator session from the briefing; it picked up run 2 normally.
+
+**Real Test M10: passed** for A (clean, run 1), B (drift caught by review and fixed, run 2), C (stubborn worker stopped by the no-progress rule, run 2), never-stuck paths covered by tests. Same-provider review (Codex reviewing Codex) because Claude was out of credits.
