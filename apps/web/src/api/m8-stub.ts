@@ -1123,7 +1123,8 @@ export function createM8StubRuntime(): M8StubRuntime {
         exitCode: 1,
         finishedAt: "2026-12-03T09:08:00.000Z",
         failureKind: "tests",
-        detail: "Host sandbox boundary test failed on macOS.",
+        detail:
+          "The host check reported 1 failing test case. The Task is still ready and the candidate is still unlanded. Review the failures and send the Task a follow-up with what needs fixing. Run the host check again if the failure was temporary.",
         counts: {
           passed: 35,
           failed: 1,
@@ -1772,6 +1773,25 @@ export function createM8StubRuntime(): M8StubRuntime {
         workItemId: "task-9",
         taskNumber: 9,
         detail: "Integration checks failed.",
+        checks: {
+          outcome: "failed",
+          candidateSha: SHA_B,
+          command: "bun test",
+          cwd: ".",
+          timeoutSec: 900,
+          exitCode: 1,
+          finishedAt: "2026-12-03T09:00:00.000Z",
+          detail: "Lookup ordering test failed.",
+          failureKind: "tests",
+          counts: {
+            passed: 31,
+            failed: 1,
+            skipped: 0,
+          },
+          setup: {
+            outcome: "skipped",
+          },
+        },
       },
     },
     {
@@ -2204,7 +2224,8 @@ export function createM8StubRuntime(): M8StubRuntime {
             exitCode: 1,
             finishedAt: "2026-12-03T09:08:00.000Z",
             failureKind: "tests",
-            detail: "Host sandbox boundary test failed on macOS.",
+            detail:
+              "The host check reported 1 failing test case. The Task is still ready and the candidate is still unlanded. Review the failures and send the Task a follow-up with what needs fixing. Run the host check again if the failure was temporary.",
             counts: {
               passed: 35,
               failed: 1,
@@ -2620,6 +2641,40 @@ export function createM8StubRuntime(): M8StubRuntime {
           reviewVerdict: {
             outcome: "not_reviewed",
             summary: "Coordinator session ended before returning a verdict.",
+          },
+        },
+      },
+    },
+    {
+      id: "failed-history-snapshot",
+      projectId: "records",
+      seq: 33,
+      createdAt: "2026-12-04T09:06:00.000Z",
+      kind: "card",
+      card: {
+        kind: "task_failed",
+        workItemId: "task-12",
+        taskNumber: 12,
+        detail: "Integration checks timed out after 900s before the Task was discarded.",
+        checks: {
+          outcome: "timed_out",
+          candidateSha: SHA_9,
+          command: "bun test",
+          cwd: ".",
+          timeoutSec: 900,
+          exitCode: null,
+          finishedAt: "2026-12-04T09:05:55.000Z",
+          failureKind: "runner",
+          counts: {
+            passed: 14,
+            failed: 1,
+            skipped: 2,
+          },
+          setup: {
+            outcome: "passed",
+            command: "bun install --frozen-lockfile --ignore-scripts",
+            durationMs: 840,
+            exitCode: 0,
           },
         },
       },

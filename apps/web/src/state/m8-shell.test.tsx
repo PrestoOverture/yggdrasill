@@ -3151,4 +3151,400 @@ describe("M8 Web Shell SSR rendering against stubbed runtime", () => {
     expect(panelTask1Html).not.toContain("m8-review-verdict-row");
     expect(panelTask1Html).not.toContain("m8-rework-count");
   });
+
+  it("renders task_failed check snapshots (live and historical) and hostCheck.detail on Ready cards and TaskPanel (16.6)", async () => {
+    const baseTime = "2026-12-04T09:00:00.000Z";
+    const attempt1Sha = "1234567890abcdef1234567890abcdef12345678";
+    const attempt2Sha = "fedcba0987654321fedcba0987654321fedcba09";
+    const baseSha = "a".repeat(40);
+    const targetSha = "c".repeat(40);
+
+    // 1. Live task_failed card WITH checks renders short SHA, counts, and failure kind from card.checks
+    const failedWorkItem = workItemSchema.parse({
+      id: "t-16-6-fail",
+      projectId: "records",
+      number: 60,
+      title: "Fix retry backoff",
+      brief: "Retry on transient errors",
+      profileId: "default:codex",
+      branch: "ygg/t-16-6-fail",
+      targetBranch: "main",
+      featureIds: [],
+      dependsOn: [],
+      overlappingWorkItemIds: [],
+      createdAt: baseTime,
+      updatedAt: baseTime,
+      state: "failed",
+      candidateSha: attempt2Sha,
+      detail: "Second attempt failed.",
+      checks: {
+        outcome: "timed_out",
+        candidateSha: attempt2Sha,
+        command: "bun test",
+        cwd: ".",
+        timeoutSec: 900,
+        exitCode: null,
+        finishedAt: baseTime,
+        failureKind: "runner",
+        counts: { passed: 20, failed: 0, skipped: 1 },
+      },
+    });
+
+    const cardWithSnapshot = conversationEntrySchema.parse({
+      id: "fail-snap-1",
+      projectId: "records",
+      seq: 1,
+      createdAt: baseTime,
+      kind: "card",
+      card: {
+        kind: "task_failed",
+        workItemId: failedWorkItem.id,
+        taskNumber: 60,
+        detail: "First attempt failed unit tests.",
+        checks: {
+          outcome: "failed",
+          candidateSha: attempt1Sha,
+          command: "bun test",
+          cwd: ".",
+          timeoutSec: 900,
+          exitCode: 1,
+          finishedAt: baseTime,
+          failureKind: "tests",
+          counts: { passed: 9, failed: 2, skipped: 1 },
+        },
+      },
+    }) as ConversationCardEntry;
+
+    const cardWithoutSnapshot = conversationEntrySchema.parse({
+      id: "fail-no-snap-2",
+      projectId: "records",
+      seq: 2,
+      createdAt: baseTime,
+      kind: "card",
+      card: {
+        kind: "task_failed",
+        workItemId: failedWorkItem.id,
+        taskNumber: 60,
+        detail: "Second attempt failed.",
+      },
+    }) as ConversationCardEntry;
+
+    const workItemsById = new Map<string, WorkItem>([[failedWorkItem.id, failedWorkItem]]);
+
+    // Live (not superseded): cardWithSnapshot renders its OWN snapshot (attempt1Sha, Tests failed, 9/2/1)
+    const liveWithSnapHtml = renderToStaticMarkup(
+      <ConversationCardView
+        entry={cardWithSnapshot}
+        workItemsById={workItemsById}
+        callbacks={noopCallbacks}
+      />,
+    );
+    expect(liveWithSnapHtml).toContain('data-check-snapshot="card"');
+    expect(liveWithSnapHtml).toContain("1234567");
+    expect(liveWithSnapHtml).toContain(`title="${attempt1Sha}"`);
+    expect(liveWithSnapHtml).toContain(STRINGS.checks.failureKindBadges.tests);
+    expect(liveWithSnapHtml).toContain("9 passed · 2 failed · 1 skipped");
+    expect(liveWithSnapHtml).not.toContain("fedcba0");
+    expect(liveWithSnapHtml).not.toContain(STRINGS.checks.failureKindBadges.runner);
+
+    // Settled/historical (superseded by seq 2): cardWithSnapshot STILL renders its attempt1 snapshot
+    const superseding = deriveCardSupersedingMaps([cardWithSnapshot, cardWithoutSnapshot]);
+    const settledWithSnapHtml = renderToStaticMarkup(
+      <ConversationCardView
+        entry={cardWithSnapshot}
+        workItemsById={workItemsById}
+        cardSuperseding={superseding}
+        callbacks={noopCallbacks}
+      />,
+    );
+    expect(settledWithSnapHtml).toContain('data-settled="true"');
+    expect(settledWithSnapHtml).toContain('data-check-snapshot="card"');
+    expect(settledWithSnapHtml).toContain("1234567");
+    expect(settledWithSnapHtml).toContain(STRINGS.checks.failureKindBadges.tests);
+    expect(settledWithSnapHtml).toContain("9 passed · 2 failed · 1 skipped");
+    expect(settledWithSnapHtml).not.toContain(STRINGS.checks.failureKindBadges.runner);
+    expect(settledWithSnapHtml).not.toContain(STRINGS.cards.discardButton);
+
+    // Settled/historical when Task is not even in workItemsById (e.g. History view): still renders snapshot
+    const historyOnlyHtml = renderToStaticMarkup(
+      <ConversationCardView
+        entry={cardWithSnapshot}
+        workItemsById={new Map()}
+        callbacks={noopCallbacks}
+      />,
+    );
+    expect(historyOnlyHtml).toContain('data-settled="true"');
+    expect(historyOnlyHtml).toContain("1234567");
+    expect(historyOnlyHtml).toContain(STRINGS.checks.failureKindBadges.tests);
+    expect(historyOnlyHtml).toContain("9 passed · 2 failed · 1 skipped");
+
+    // Without card.checks: live card renders as today (live failureKind + counts, no card snapshot SHA)
+    const liveWithoutSnapHtml = renderToStaticMarkup(
+      <ConversationCardView
+        entry={cardWithoutSnapshot}
+        workItemsById={workItemsById}
+        cardSuperseding={superseding}
+        callbacks={noopCallbacks}
+      />,
+    );
+    expect(liveWithoutSnapHtml).not.toContain('data-check-snapshot="card"');
+    expect(liveWithoutSnapHtml).not.toContain("board-sha");
+    expect(liveWithoutSnapHtml).toContain(STRINGS.checks.failureKindBadges.runner);
+    expect(liveWithoutSnapHtml).toContain("20 passed · 0 failed · 1 skipped");
+
+    // 2. hostCheck.detail on Ready card and TaskPanel (Checks tab + Land tab) — present vs absent
+    const hostDetailText =
+      "The host test command timed out after 900 seconds. The Task is still ready and the candidate is still unlanded. Check for slow or stuck tests before retrying.";
+    const readyWithHostDetail = workItemSchema.parse({
+      id: "t-16-6-host",
+      projectId: "records",
+      number: 61,
+      title: "Host check timeout task",
+      brief: "Run host check",
+      profileId: "default:codex",
+      branch: "ygg/t-16-6-host",
+      targetBranch: "main",
+      featureIds: [],
+      dependsOn: [],
+      overlappingWorkItemIds: [],
+      createdAt: baseTime,
+      updatedAt: baseTime,
+      state: "ready",
+      baseSha,
+      tipSha: attempt1Sha,
+      targetSha,
+      candidateSha: attempt1Sha,
+      diffStat: " src/a.ts | 2 ++",
+      checks: {
+        outcome: "partial",
+        candidateSha: attempt1Sha,
+        command: "bun test",
+        cwd: ".",
+        timeoutSec: 900,
+        exitCode: 0,
+        finishedAt: baseTime,
+        counts: { passed: 10, failed: 0, skipped: 2 },
+      },
+      hostCheck: {
+        boundary: "host",
+        outcome: "timed_out",
+        candidateSha: attempt1Sha,
+        command: "bun test",
+        cwd: ".",
+        timeoutSec: 900,
+        exitCode: null,
+        finishedAt: baseTime,
+        failureKind: "runner",
+        detail: hostDetailText,
+      },
+    });
+    const readyCardWithHostDetail = conversationEntrySchema.parse({
+      id: "ready-16-6-host",
+      projectId: "records",
+      seq: 10,
+      createdAt: baseTime,
+      kind: "card",
+      card: {
+        kind: "task_ready",
+        workItemId: readyWithHostDetail.id,
+        taskNumber: 61,
+        candidate: {
+          baseSha,
+          tipSha: attempt1Sha,
+          targetSha,
+          candidateSha: attempt1Sha,
+          diffStat: " src/a.ts | 2 ++",
+          checks: readyWithHostDetail.checks,
+          hostCheck: readyWithHostDetail.hostCheck,
+        },
+      },
+    }) as ConversationCardEntry;
+
+    const readyCardDetailHtml = renderToStaticMarkup(
+      <ConversationCardView
+        entry={readyCardWithHostDetail}
+        workItemsById={new Map([[readyWithHostDetail.id, readyWithHostDetail]])}
+        callbacks={noopCallbacks}
+      />,
+    );
+    expect(readyCardDetailHtml).toContain('data-host-check-detail="true"');
+    expect(readyCardDetailHtml).toContain(hostDetailText);
+
+    const renderPanelTab = (item: WorkItem, tab: "checks" | "land") =>
+      renderToStaticMarkup(
+        <TaskPanel
+          workItem={item}
+          detail={null}
+          detailLoading={false}
+          detailError={null}
+          workerEvents={[]}
+          workItems={[item]}
+          activeTab={tab}
+          onChangeTab={() => {}}
+          onBoardMode={false}
+          onClose={() => {}}
+          onSendMessage={async () => {}}
+          onCancel={async () => {}}
+          onDiscard={async () => {}}
+          onRebaseRetest={async () => {}}
+          onLand={async () => ({ status: "accepted" })}
+          cardCallbacks={noopCallbacks}
+        />,
+      );
+
+    const checksTabDetailHtml = renderPanelTab(readyWithHostDetail, "checks");
+    expect(checksTabDetailHtml).toContain('data-host-check-detail="true"');
+    expect(checksTabDetailHtml).toContain(hostDetailText);
+    // Host detail renders as plain-language block, not raw <pre class="board-failure-box">
+    expect(checksTabDetailHtml).not.toContain("board-failure-box");
+
+    const landTabDetailHtml = renderPanelTab(readyWithHostDetail, "land");
+    expect(landTabDetailHtml).toContain('data-host-check-detail="true"');
+    expect(landTabDetailHtml).toContain(hostDetailText);
+
+    // Unavailable host check with detail also renders hostCheck.detail on Ready card and TaskPanel
+    const unavailableHostDetail =
+      "This candidate has no Board test command, so the host check did not run. The Task is still ready and the candidate is still unlanded.";
+    const readyUnavailableHost = workItemSchema.parse({
+      ...readyWithHostDetail,
+      id: "t-16-6-unavail",
+      number: 62,
+      checks: { outcome: "unavailable", candidateSha: attempt1Sha },
+      hostCheck: {
+        boundary: "host",
+        outcome: "unavailable",
+        candidateSha: attempt1Sha,
+        detail: unavailableHostDetail,
+      },
+    });
+    const unavailChecksHtml = renderPanelTab(readyUnavailableHost, "checks");
+    expect(unavailChecksHtml).toContain('data-host-check-detail="true"');
+    expect(unavailChecksHtml).toContain(unavailableHostDetail);
+    const unavailLandHtml = renderPanelTab(readyUnavailableHost, "land");
+    expect(unavailLandHtml).toContain('data-host-check-detail="true"');
+    expect(unavailLandHtml).toContain(unavailableHostDetail);
+
+    // Absent hostCheck.detail renders unchanged (no host-check-detail element)
+    const readyNoHostDetail = workItemSchema.parse({
+      ...readyWithHostDetail,
+      id: "t-16-6-nodetail",
+      number: 63,
+      hostCheck: {
+        boundary: "host",
+        outcome: "passed",
+        candidateSha: attempt1Sha,
+        command: "bun test",
+        cwd: ".",
+        timeoutSec: 900,
+        exitCode: 0,
+        finishedAt: baseTime,
+        counts: { passed: 12, failed: 0, skipped: 0 },
+      },
+    });
+    const readyCardNoDetail = conversationEntrySchema.parse({
+      id: "ready-16-6-nodetail",
+      projectId: "records",
+      seq: 11,
+      createdAt: baseTime,
+      kind: "card",
+      card: {
+        kind: "task_ready",
+        workItemId: readyNoHostDetail.id,
+        taskNumber: 63,
+        candidate: {
+          baseSha,
+          tipSha: attempt1Sha,
+          targetSha,
+          candidateSha: attempt1Sha,
+          diffStat: " src/a.ts | 2 ++",
+          checks: readyNoHostDetail.checks,
+          hostCheck: readyNoHostDetail.hostCheck,
+        },
+      },
+    }) as ConversationCardEntry;
+
+    expect(
+      renderToStaticMarkup(
+        <ConversationCardView
+          entry={readyCardNoDetail}
+          workItemsById={new Map([[readyNoHostDetail.id, readyNoHostDetail]])}
+          callbacks={noopCallbacks}
+        />,
+      ),
+    ).not.toContain("data-host-check-detail");
+    expect(renderPanelTab(readyNoHostDetail, "checks")).not.toContain("data-host-check-detail");
+    expect(renderPanelTab(readyNoHostDetail, "land")).not.toContain("data-host-check-detail");
+
+    // 3. ?demo=m8 stub renders both failed-card checks snapshots (live + historical) and hostCheck.detail
+    const stub = createM8StubRuntime();
+    const [convRes, itemsRes, detail17, detail16] = await Promise.all([
+      stub.m8.getConversation("records"),
+      stub.m8.listWorkItems("records"),
+      stub.m8.getWorkItemDetail("records", "task-17"),
+      stub.m8.getWorkItemDetail("records", "task-16"),
+    ]);
+    const stubItemsById = new Map(itemsRes.workItems.map(item => [item.id, item]));
+    const stubSuperseding = deriveCardSupersedingMaps(convRes.entries);
+    const stubCardById = (id: string) =>
+      convRes.entries.find((e): e is ConversationCardEntry => e.kind === "card" && e.id === id)!;
+
+    // Live demo failed card (#9) has checks snapshot
+    const demoFailedHtml = renderToStaticMarkup(
+      <ConversationCardView
+        entry={stubCardById("failed")}
+        workItemsById={stubItemsById}
+        cardSuperseding={stubSuperseding}
+        callbacks={noopCallbacks}
+      />,
+    );
+    expect(demoFailedHtml).toContain('data-check-snapshot="card"');
+    expect(demoFailedHtml).toContain("bbbbbbb");
+    expect(demoFailedHtml).toContain(STRINGS.checks.failureKindBadges.tests);
+    expect(demoFailedHtml).toContain("31 passed · 1 failed · 0 skipped");
+
+    // Historical/settled demo failed card (#12 discarded) preserves checks snapshot
+    const demoHistoricalFailedHtml = renderToStaticMarkup(
+      <ConversationCardView
+        entry={stubCardById("failed-history-snapshot")}
+        workItemsById={stubItemsById}
+        cardSuperseding={stubSuperseding}
+        callbacks={noopCallbacks}
+      />,
+    );
+    expect(demoHistoricalFailedHtml).toContain('data-settled="true"');
+    expect(demoHistoricalFailedHtml).toContain('data-check-snapshot="card"');
+    expect(demoHistoricalFailedHtml).toContain("9999999");
+    expect(demoHistoricalFailedHtml).toContain(STRINGS.checks.failureKindBadges.runner);
+    expect(demoHistoricalFailedHtml).toContain("14 passed · 1 failed · 2 skipped");
+
+    // Demo host check with plain-language detail (#17) on Ready card + TaskPanel Checks & Land tabs
+    const demoHostDetail = detail17.workItem.hostCheck!.detail!;
+    expect(demoHostDetail).toContain("The Task is still ready and the candidate is still unlanded.");
+
+    const demoReadyHostFailedHtml = renderToStaticMarkup(
+      <ConversationCardView
+        entry={stubCardById("ready-host-failed")}
+        workItemsById={stubItemsById}
+        cardSuperseding={stubSuperseding}
+        callbacks={noopCallbacks}
+      />,
+    );
+    expect(demoReadyHostFailedHtml).toContain('data-host-check-detail="true"');
+    expect(demoReadyHostFailedHtml).toContain(demoHostDetail);
+    expect(renderPanelTab(detail17.workItem, "checks")).toContain(demoHostDetail);
+    expect(renderPanelTab(detail17.workItem, "land")).toContain(demoHostDetail);
+
+    // Demo host check without detail (#16) renders no detail block
+    const demoReadyHostPassedHtml = renderToStaticMarkup(
+      <ConversationCardView
+        entry={stubCardById("ready-host-passed")}
+        workItemsById={stubItemsById}
+        cardSuperseding={stubSuperseding}
+        callbacks={noopCallbacks}
+      />,
+    );
+    expect(demoReadyHostPassedHtml).not.toContain("data-host-check-detail");
+    expect(renderPanelTab(detail16.workItem, "checks")).not.toContain("data-host-check-detail");
+    expect(renderPanelTab(detail16.workItem, "land")).not.toContain("data-host-check-detail");
+  });
 });

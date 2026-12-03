@@ -48,6 +48,7 @@ import {
   DiffFlagChips,
   FalsificationEvidence,
   HostCheckConfirmationBox,
+  HostCheckDetailBlock,
   HostCheckRunningPill,
   HostCheckStatusPill,
   LandConfirmationBox,
@@ -740,6 +741,10 @@ export function TaskPanel({
                   </div>
                 )}
               </div>
+
+              {!workItem.hostCheckRunning && matchingHostCheck && (
+                <HostCheckDetailBlock hostCheck={matchingHostCheck} />
+              )}
 
               <DiffFlagChips diffFlags={workItemDiffFlags} />
 
