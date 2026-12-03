@@ -11,6 +11,20 @@ export type CoordinatorProfileChoice = ProfileChoice & {
   incompatibleReason?: string;
 };
 
+export type SelectCoordinatorOutcome = "updated" | "confirmation_required" | "noop";
+
+/**
+ * Returns the success notice for a coordinator selection only when the server
+ * actually updated the coordinator (never when confirmation is still required).
+ */
+export function resolveCoordinatorSuccessNotice(
+  outcome: SelectCoordinatorOutcome | void,
+  mode: "update" | "switch",
+): string | null {
+  if (outcome !== "updated") return null;
+  return mode === "switch" ? "Coordinator provider switched." : "Coordinator updated.";
+}
+
 /**
  * Derives coordinator profile choices from profiles + agent registry,
  * disabling profiles whose backing agent is unavailable or lacks MCP support.

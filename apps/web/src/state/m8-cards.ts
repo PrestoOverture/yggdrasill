@@ -141,6 +141,18 @@ export type DeriveCardActionsOptions = {
    * the Task's candidateSha still matches (e.g. after a host-check result card).
    */
   latestReadyCardIdByWorkItem?: ReadonlyMap<string, string>;
+  /**
+   * Map of `workItemId -> latest outcome card entry ID` (by highest `seq`) across
+   * `task_ready`, `task_landed`, and non-`land_refused` `task_failed` cards.
+   * Earlier `task_failed` cards superseded by a later outcome card are settled.
+   */
+  latestOutcomeCardIdByWorkItem?: ReadonlyMap<string, string>;
+  /**
+   * Map of `workItemId -> latest base-behind/ready/landed card entry ID` (by highest `seq`).
+   * Earlier `task_base_behind` cards superseded by a newer base-behind, ready, or landed card
+   * stay settled and never revive after a later land.
+   */
+  latestBaseBehindCardIdByWorkItem?: ReadonlyMap<string, string>;
 };
 
 /**
@@ -158,6 +170,83 @@ export function getLatestReadyCardIdByWorkItem(
     }
   }
   return new Map([...latest.entries()].map(([workItemId, info]) => [workItemId, info.id]));
+}
+
+/**
+ * Finds the newest outcome card entry ID (by highest `seq`) for each `workItemId`
+ * among `task_ready`, `task_landed`, and non-`land_refused` `task_failed` cards.
+ */
+export function getLatestOutcomeCardIdByWorkItem(
+  entries: readonly ConversationEntry[],
+): ReadonlyMap<string, string> {
+  const latest = new Map<string, { id: string; seq: number }>();
+  for (const entry of entries) {
+    if (entry.kind !== "card") continue;
+    const { card } = entry;
+    const isOutcome =
+      card.kind === "task_ready" ||
+      card.kind === "task_landed" ||
+      (card.kind === "task_failed" && !isLandRefusedCard(card));
+    if (!isOutcome) continue;
+    const prev = latest.get(card.workItemId);
+    if (!prev || entry.seq > prev.seq) {
+      latest.set(card.workItemId, { id: entry.id, seq: entry.seq });
+    }
+  }
+  return new Map([...latest.entries()].map(([workItemId, info]) => [workItemId, info.id]));
+}
+
+/**
+ * Finds the newest `task_base_behind`, `task_ready`, or `task_landed` card entry ID
+ * (by highest `seq`) for each `workItemId`.
+ */
+export function getLatestBaseBehindCardIdByWorkItem(
+  entries: readonly ConversationEntry[],
+): ReadonlyMap<string, string> {
+  const latest = new Map<string, { id: string; seq: number }>();
+  for (const entry of entries) {
+    if (entry.kind !== "card") continue;
+    const { card } = entry;
+    if (
+      card.kind !== "task_base_behind" &&
+      card.kind !== "task_ready" &&
+      card.kind !== "task_landed"
+    ) {
+      continue;
+    }
+    const prev = latest.get(card.workItemId);
+    if (!prev || entry.seq > prev.seq) {
+      latest.set(card.workItemId, { id: entry.id, seq: entry.seq });
+    }
+  }
+  return new Map([...latest.entries()].map(([workItemId, info]) => [workItemId, info.id]));
+}
+
+/**
+ * Computes all card superseding maps from a transcript or Task card list.
+ */
+export function deriveCardSupersedingMaps(
+  entries: readonly ConversationEntry[],
+): DeriveCardActionsOptions {
+  return {
+    latestReadyCardIdByWorkItem: getLatestReadyCardIdByWorkItem(entries),
+    latestOutcomeCardIdByWorkItem: getLatestOutcomeCardIdByWorkItem(entries),
+    latestBaseBehindCardIdByWorkItem: getLatestBaseBehindCardIdByWorkItem(entries),
+  };
+}
+
+/**
+ * Resolves the currently selected reassign target against the live eligible target list,
+ * falling back to the first eligible target so an open select can never submit a stale ID.
+ */
+export function resolveReassignTargetId(
+  selectedTargetId: string,
+  reassignTargets: readonly WorkItem[],
+): string {
+  if (reassignTargets.some(target => target.id === selectedTargetId)) {
+    return selectedTargetId;
+  }
+  return reassignTargets[0]?.id ?? "";
 }
 
 /**
@@ -181,7 +270,12 @@ export function deriveCardActions(
 
     case "task_routed": {
       const reassignTargets = [...workItemsById.values()]
-        .filter(item => item.id !== card.workItemId && ROUTABLE_REASSIGN_STATES.has(item.state))
+        .filter(
+          item =>
+            item.id !== card.workItemId &&
+            !item.hostCheckRunning &&
+            ROUTABLE_REASSIGN_STATES.has(item.state),
+        )
         .sort((a, b) => a.number - b.number);
       const isQueued = card.delivery === "queued";
       return {
@@ -281,10 +375,19 @@ export function deriveCardActions(
           canInspectLand: workItemsById.has(card.workItemId),
         };
       }
-      const canDiscard = Boolean(workItem && getWorkItemActions(workItem).canDiscard);
+      const latestOutcomeCardId = options?.latestOutcomeCardIdByWorkItem?.get(card.workItemId);
+      const supersededByNewerCard = Boolean(
+        latestOutcomeCardId !== undefined && latestOutcomeCardId !== entry.id,
+      );
+      const isCurrentFailure = Boolean(
+        !supersededByNewerCard && workItem && workItem.state === "failed",
+      );
+      const canDiscard = Boolean(
+        isCurrentFailure && workItem && getWorkItemActions(workItem).canDiscard,
+      );
       return {
         kind: "task_failed",
-        isSettled: !canDiscard && workItem?.state !== "failed",
+        isSettled: !isCurrentFailure,
         canDiscard,
         isLandRefused: false,
         candidateSha: null,
@@ -296,17 +399,27 @@ export function deriveCardActions(
       const cleared = card.clearedAt !== undefined;
       const workItem = workItemsById.get(card.workItemId);
       const canCancel = !cleared && Boolean(workItem && getWorkItemActions(workItem).canCancel);
+      const stillActive =
+        !cleared &&
+        Boolean(card.reason === "ready_overdue" ? workItem?.state === "ready" : canCancel);
       return {
         kind: "task_stalled",
-        isSettled: cleared || !canCancel,
+        isSettled: !stillActive,
         canCancel,
       };
     }
 
     case "task_base_behind": {
       const workItem = workItemsById.get(card.workItemId);
+      const latestBaseBehindCardId = options?.latestBaseBehindCardIdByWorkItem?.get(
+        card.workItemId,
+      );
+      const supersededByNewerCard = Boolean(
+        latestBaseBehindCardId !== undefined && latestBaseBehindCardId !== entry.id,
+      );
       const canRebaseRetest = Boolean(
-        workItem &&
+        !supersededByNewerCard &&
+          workItem &&
           workItem.state === "ready" &&
           !workItem.hostCheckRunning &&
           (workItem.baseBehindBy ?? 0) > 0,

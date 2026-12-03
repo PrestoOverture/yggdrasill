@@ -136,8 +136,15 @@ export function resolveVisibleHostCheckConfirmation(
   pending: PendingHostCheckConfirmation | null,
   workItem: WorkItem | undefined,
   cardCandidateSha?: string,
+  options?: { isCardSettled?: boolean },
 ): PendingHostCheckConfirmation | null {
-  if (!pending || !canRunHostCheckForWorkItem(workItem) || !workItem || workItem.state !== "ready") {
+  if (
+    options?.isCardSettled ||
+    !pending ||
+    !canRunHostCheckForWorkItem(workItem) ||
+    !workItem ||
+    workItem.state !== "ready"
+  ) {
     return null;
   }
   if (workItem.candidateSha !== pending.candidateSha) return null;
@@ -299,8 +306,15 @@ export function resolveVisibleLandConfirmation(
   pending: PendingLandConfirmation | null,
   workItem: WorkItem | undefined,
   cardCandidateSha?: string,
+  options?: { isCardSettled?: boolean },
 ): PendingLandConfirmation | null {
-  if (!pending || !workItem || workItem.state !== "ready" || workItem.hostCheckRunning) {
+  if (
+    options?.isCardSettled ||
+    !pending ||
+    !workItem ||
+    workItem.state !== "ready" ||
+    workItem.hostCheckRunning
+  ) {
     return null;
   }
 

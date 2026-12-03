@@ -35,14 +35,18 @@ import {
   applyComposerSubmitResult,
   buildClosedTaskOfferFromError,
   deriveCardActions,
+  deriveCardSupersedingMaps,
   evaluateComposerSubmission,
   executeComposerSubmit,
   extractExplicitTaskNumber,
+  getLatestBaseBehindCardIdByWorkItem,
+  getLatestOutcomeCardIdByWorkItem,
   getLatestReadyCardIdByWorkItem,
   getPendingApprovalCardIds,
   isAffirmativeApprovalText,
   isLandRefusedCard,
   keepEditingClosedTaskOffer,
+  resolveReassignTargetId,
   type ComposerDraftState,
 } from "./m8-cards.js";
 import {
@@ -74,11 +78,14 @@ import {
 } from "./m8-checks.js";
 import {
   deriveCoordinatorProfileChoices,
+  resolveCoordinatorSuccessNotice,
   type CoordinatorAgentInfo,
 } from "./m8-coordinator.js";
 import { computeShellLayout } from "./m8-layout.js";
 import {
+  abortM8Sync,
   applyConversationOlderPage,
+  applyConversationRefresh,
   applyConversationSnapshot,
   applyM8Frame,
   applyRestConversationEntry,
@@ -87,7 +94,14 @@ import {
   applyWorkItemsSnapshot,
   beginM8Sync,
   createInitialM8ProjectState,
+  createInitialTaskDetailState,
+  executeM8ProjectSync,
+  executeTaskDetailLoad,
+  makeTaskDetailKey,
+  selectTaskDetail,
   shouldRefetchWorkItemDetail,
+  type M8ProjectSyncSnapshots,
+  type TaskDetailState,
 } from "./m8-store.js";
 import {
   classifyWorkItemGroup,
@@ -2815,5 +2829,781 @@ describe("M8 host checks, Land refusals, setup evidence, and effective mode (13.
       expect(newerActions.hostCheckPassedForCandidate).toBe(true);
       expect(newerActions.disabledReason).toBeNull();
     }
+  });
+});
+
+describe("Task 14.6 M8 web review defect regressions", () => {
+  const baseConversation: ProjectConversation = projectConversationSchema.parse({
+    projectId: "proj-1",
+    coordinator: { profileId: "default:claude", sessionId: "coord-1", status: "idle" },
+  });
+  const baseSettings: ProjectSettings = projectSettingsSchema.parse({
+    projectId: "proj-1",
+    coordinatorProfileId: "default:claude",
+    instructions: "Keep changes concise.",
+    decisions: "",
+    maxConcurrentTasks: 2,
+  });
+  const makeMsg = (id: string, seq: number, text: string): ConversationMessageEntry =>
+    conversationEntrySchema.parse({
+      id,
+      projectId: "proj-1",
+      seq,
+      createdAt: BASE_TIME,
+      kind: "message",
+      message: { role: "user", text, anchors: [] },
+    }) as ConversationMessageEntry;
+
+  it("Item 1: sync failure clears syncing, replays/drops buffered frames so WS updates never freeze, and answer-question refresh keeps earlier pages", async () => {
+    // 1a. Already-loaded project: reconnect sync fails while a live WS frame arrives
+    let state = createInitialM8ProjectState("proj-1");
+    state = beginM8Sync(state, 1);
+    state = applyConversationSnapshot(
+      state,
+      {
+        revision: 5,
+        conversation: baseConversation,
+        entries: [makeMsg("e2", 2, "second")],
+        nextBeforeSeq: 2,
+      },
+      { syncId: 1 },
+    );
+    state = applySettingsSnapshot(state, { revision: 5, settings: baseSettings }, { syncId: 1 });
+    state = applyWorkItemsSnapshot(
+      state,
+      {
+        revision: 5,
+        workItems: [makeWorkItem({ id: "t1", number: 1, state: "queued" })],
+      },
+      { syncId: 1 },
+    );
+
+    // Load an earlier page before answering a question
+    state = applyConversationOlderPage(state, {
+      revision: 5,
+      conversation: baseConversation,
+      entries: [makeMsg("e1", 1, "first-earlier")],
+      nextBeforeSeq: null,
+    });
+    expect(state.entries.map(e => e.id)).toEqual(["e1", "e2"]);
+    expect(state.nextBeforeSeq).toBeNull();
+
+    // Non-destructive refresh after answering a question preserves earlier loaded page + nextBeforeSeq
+    state = applyConversationRefresh(state, {
+      revision: 6,
+      conversation: baseConversation,
+      entries: [makeMsg("e2", 2, "second"), makeMsg("e3", 3, "answer-msg")],
+      nextBeforeSeq: 2,
+    });
+    expect(state.entries.map(e => e.id)).toEqual(["e1", "e2", "e3"]);
+    expect(state.nextBeforeSeq).toBeNull();
+
+    // Reconnect sync fails mid-flight after a rev 7 WS frame is buffered
+    let lastError: string | null = null;
+    let loading = false;
+    let activeSyncId = 2;
+    let rejectSync!: (err: Error) => void;
+    const syncPromise = executeM8ProjectSync({
+      projectId: "proj-1",
+      syncId: 2,
+      isCurrentSync: (_pid, id) => id === activeSyncId,
+      fetchSnapshots: () =>
+        new Promise<M8ProjectSyncSnapshots>((_resolve, reject) => {
+          rejectSync = reject;
+        }),
+      updateState: (_pid, updater) => {
+        state = updater(state);
+      },
+      setLoading: (_pid, nextLoading) => {
+        loading = nextLoading;
+      },
+      setUnavailable: () => {},
+      setError: (_pid, err) => {
+        lastError = err;
+      },
+    });
+
+    expect(state.syncing).toEqual({ conversation: true, settings: true, workItems: true });
+    state = applyM8Frame(state, {
+      type: "m8_work_item",
+      revision: 7,
+      workItem: makeWorkItem({ id: "t1", number: 1, state: "working" }),
+    });
+    expect(state.bufferedFrames).toHaveLength(1);
+
+    rejectSync(new Error("Backend 500"));
+    await syncPromise;
+
+    expect(loading).toBe(false);
+    expect(lastError as string | null).toBe("Backend 500");
+    expect(state.syncing).toEqual({ conversation: false, settings: false, workItems: false });
+    expect(state.bufferedFrames).toHaveLength(0);
+    // Buffered rev 7 frame was replayed
+    expect(state.workItems[0]?.state).toBe("working");
+
+    // Subsequent live WS frame at rev 8 applies immediately (not frozen/dropped)
+    state = applyM8Frame(state, {
+      type: "m8_work_item",
+      revision: 8,
+      workItem: makeWorkItem({ id: "t1", number: 1, state: "ready" }),
+    });
+    expect(state.workItems[0]?.state).toBe("ready");
+
+    // 1b. Initial unloaded project sync failure clears syncing and drops buffered frames (no ghost state)
+    let fresh = createInitialM8ProjectState("proj-1");
+    fresh = beginM8Sync(fresh, 1);
+    fresh = applyM8Frame(fresh, {
+      type: "m8_conversation",
+      revision: 3,
+      conversation: baseConversation,
+    });
+    expect(fresh.bufferedFrames).toHaveLength(1);
+    fresh = abortM8Sync(fresh, 1);
+    expect(fresh.syncing).toEqual({ conversation: false, settings: false, workItems: false });
+    expect(fresh.bufferedFrames).toHaveLength(0);
+    expect(fresh.conversation).toBeNull();
+  });
+
+  it("Item 2: monotonic revision guards prevent REST snapshots from rolling back newer WS frames, and overlapping syncs never race", async () => {
+    let state = createInitialM8ProjectState("proj-1");
+    state = applyConversationSnapshot(state, {
+      revision: 5,
+      conversation: baseConversation,
+      entries: [makeMsg("e1", 1, "initial")],
+      nextBeforeSeq: null,
+    });
+    state = applyWorkItemsSnapshot(state, {
+      revision: 5,
+      workItems: [makeWorkItem({ id: "t1", number: 1, state: "queued" })],
+    });
+
+    // Live WS advances workItem to working (rev 6) and conversation to running + e2 (rev 6)
+    state = applyM8Frame(state, {
+      type: "m8_work_item",
+      revision: 6,
+      workItem: makeWorkItem({ id: "t1", number: 1, state: "working" }),
+    });
+    state = applyM8Frame(state, {
+      type: "m8_conversation",
+      revision: 6,
+      conversation: {
+        projectId: "proj-1",
+        coordinator: { profileId: "default:claude", sessionId: "coord-1", status: "running" },
+      },
+    });
+    state = applyM8Frame(state, {
+      type: "m8_conversation_entry",
+      revision: 6,
+      entry: makeMsg("e2", 2, "live-ws-entry"),
+    });
+    expect(state.workItems[0]?.state).toBe("working");
+    expect(state.conversation?.coordinator?.status).toBe("running");
+
+    // Older REST snapshots at rev 5 must NOT roll back working -> queued or drop e2
+    state = applyWorkItemsSnapshot(state, {
+      revision: 5,
+      workItems: [makeWorkItem({ id: "t1", number: 1, state: "queued" })],
+    });
+    state = applyConversationSnapshot(state, {
+      revision: 5,
+      conversation: baseConversation,
+      entries: [makeMsg("e1", 1, "initial")],
+      nextBeforeSeq: null,
+    });
+    expect(state.workItems[0]?.state).toBe("working");
+    expect(state.conversation?.coordinator?.status).toBe("running");
+    expect(state.entries.map(e => e.id)).toEqual(["e1", "e2"]);
+
+    // Overlapping executeM8ProjectSync calls: sync #1 resolves late with older state after sync #2 wins
+    let activeSyncId = 0;
+    let error: string | null = null;
+    let resolveSync1!: (val: M8ProjectSyncSnapshots) => void;
+    let resolveSync2!: (val: M8ProjectSyncSnapshots) => void;
+
+    activeSyncId = 10;
+    const sync1 = executeM8ProjectSync({
+      projectId: "proj-1",
+      syncId: 10,
+      isCurrentSync: (_pid, id) => id === activeSyncId,
+      fetchSnapshots: () =>
+        new Promise<M8ProjectSyncSnapshots>(resolve => {
+          resolveSync1 = resolve;
+        }),
+      updateState: (_pid, updater) => {
+        state = updater(state);
+      },
+      setLoading: () => {},
+      setUnavailable: () => {},
+      setError: (_pid, err) => {
+        error = err;
+      },
+    });
+
+    activeSyncId = 11;
+    const sync2 = executeM8ProjectSync({
+      projectId: "proj-1",
+      syncId: 11,
+      isCurrentSync: (_pid, id) => id === activeSyncId,
+      fetchSnapshots: () =>
+        new Promise<M8ProjectSyncSnapshots>(resolve => {
+          resolveSync2 = resolve;
+        }),
+      updateState: (_pid, updater) => {
+        state = updater(state);
+      },
+      setLoading: () => {},
+      setUnavailable: () => {},
+      setError: (_pid, err) => {
+        error = err;
+      },
+    });
+
+    resolveSync2({
+      conversation: {
+        revision: 12,
+        conversation: {
+          projectId: "proj-1",
+          coordinator: { profileId: "default:claude", sessionId: "coord-1", status: "idle" },
+        },
+        entries: [makeMsg("e1", 1, "initial"), makeMsg("e2", 2, "live-ws-entry")],
+        nextBeforeSeq: null,
+      },
+      settings: { revision: 12, settings: { ...baseSettings, instructions: "rev-12" } },
+      workItems: {
+        revision: 12,
+        workItems: [makeWorkItem({ id: "t1", number: 1, state: "ready" })],
+      },
+    });
+    await sync2;
+    expect(state.workItems[0]?.state).toBe("ready");
+    expect(state.settings?.instructions).toBe("rev-12");
+
+    // Stale sync #1 resolves late (even with a bogus higher/lower rev) — request-id guard ignores it
+    resolveSync1({
+      conversation: {
+        revision: 9,
+        conversation: baseConversation,
+        entries: [makeMsg("e1", 1, "initial")],
+        nextBeforeSeq: null,
+      },
+      settings: { revision: 9, settings: { ...baseSettings, instructions: "stale-rev-9" } },
+      workItems: {
+        revision: 9,
+        workItems: [makeWorkItem({ id: "t1", number: 1, state: "queued" })],
+      },
+    });
+    await sync1;
+    expect(state.workItems[0]?.state).toBe("ready");
+    expect(state.settings?.instructions).toBe("rev-12");
+    expect(error).toBeNull();
+  });
+
+  it("Item 4: historical task_failed cards settle when superseded by a later ready/landed/failed card or when the Task is no longer failed", () => {
+    const sha = makeSha("d");
+    const failedCard1 = conversationEntrySchema.parse({
+      id: "fail-1",
+      projectId: "proj-1",
+      seq: 10,
+      createdAt: BASE_TIME,
+      kind: "card",
+      card: {
+        kind: "task_failed",
+        workItemId: "t1",
+        taskNumber: 1,
+        detail: "First attempt failed during setup.",
+      },
+    }) as ConversationCardEntry;
+
+    // 4a. Task recovered to ready (even without a newer card in view): failed card is settled & Discard is inactive
+    const recoveredReadyTask = makeWorkItem({ id: "t1", number: 1, state: "ready", candidateSha: sha });
+    const afterRecovery = deriveCardActions(
+      failedCard1,
+      new Map([[recoveredReadyTask.id, recoveredReadyTask]]),
+    );
+    expect(afterRecovery.kind).toBe("task_failed");
+    if (afterRecovery.kind === "task_failed") {
+      expect(afterRecovery.isSettled).toBe(true);
+      expect(afterRecovery.canDiscard).toBe(false);
+    }
+
+    // 4b. Task failed a second time: earlier task_failed card is superseded and settled; latest stays active
+    const failedCard2 = conversationEntrySchema.parse({
+      id: "fail-2",
+      projectId: "proj-1",
+      seq: 14,
+      createdAt: BASE_TIME,
+      kind: "card",
+      card: {
+        kind: "task_failed",
+        workItemId: "t1",
+        taskNumber: 1,
+        detail: "Second attempt failed tests.",
+      },
+    }) as ConversationCardEntry;
+    const stillFailedTask = makeWorkItem({ id: "t1", number: 1, state: "failed" });
+    const mapsTwoFailures = deriveCardSupersedingMaps([failedCard1, failedCard2]);
+    expect(getLatestOutcomeCardIdByWorkItem([failedCard1, failedCard2]).get("t1")).toBe("fail-2");
+
+    const earlierFailActions = deriveCardActions(
+      failedCard1,
+      new Map([[stillFailedTask.id, stillFailedTask]]),
+      mapsTwoFailures,
+    );
+    expect(earlierFailActions.kind).toBe("task_failed");
+    if (earlierFailActions.kind === "task_failed") {
+      expect(earlierFailActions.isSettled).toBe(true);
+      expect(earlierFailActions.canDiscard).toBe(false);
+    }
+
+    const latestFailActions = deriveCardActions(
+      failedCard2,
+      new Map([[stillFailedTask.id, stillFailedTask]]),
+      mapsTwoFailures,
+    );
+    expect(latestFailActions.kind).toBe("task_failed");
+    if (latestFailActions.kind === "task_failed") {
+      expect(latestFailActions.isSettled).toBe(false);
+      expect(latestFailActions.canDiscard).toBe(true);
+    }
+
+    // 4c. Superseded by a later task_landed card
+    const landedCard = conversationEntrySchema.parse({
+      id: "landed-1",
+      projectId: "proj-1",
+      seq: 20,
+      createdAt: BASE_TIME,
+      kind: "card",
+      card: {
+        kind: "task_landed",
+        workItemId: "t1",
+        taskNumber: 1,
+        candidateSha: sha,
+        targetBranch: "main",
+      },
+    }) as ConversationCardEntry;
+    const mapsLanded = deriveCardSupersedingMaps([failedCard1, landedCard]);
+    const supersededByLanded = deriveCardActions(
+      failedCard1,
+      new Map([[stillFailedTask.id, stillFailedTask]]),
+      mapsLanded,
+    );
+    expect(supersededByLanded.isSettled).toBe(true);
+    expect(supersededByLanded.kind === "task_failed" && supersededByLanded.canDiscard).toBe(false);
+  });
+
+  it("Item 5: historical task_base_behind cards are superseded by later ready/base-behind cards and never revive after a later land", () => {
+    const sha1 = makeSha("a");
+    const sha2 = makeSha("b");
+    const readyCard1 = conversationEntrySchema.parse({
+      id: "ready-1",
+      projectId: "proj-1",
+      seq: 10,
+      createdAt: BASE_TIME,
+      kind: "card",
+      card: {
+        kind: "task_ready",
+        workItemId: "t1",
+        taskNumber: 1,
+        candidate: {
+          baseSha: makeSha("1"),
+          tipSha: sha1,
+          targetSha: makeSha("2"),
+          candidateSha: sha1,
+          diffStat: " a.ts | 1 +",
+          checks: { outcome: "unavailable", candidateSha: sha1 },
+        },
+      },
+    }) as ConversationCardEntry;
+    const baseBehind1 = conversationEntrySchema.parse({
+      id: "behind-1",
+      projectId: "proj-1",
+      seq: 11,
+      createdAt: BASE_TIME,
+      kind: "card",
+      card: {
+        kind: "task_base_behind",
+        workItemId: "t1",
+        taskNumber: 1,
+        targetBranch: "main",
+        targetSha: makeSha("3"),
+        commitsBehind: 1,
+      },
+    }) as ConversationCardEntry;
+    const readyCard2 = conversationEntrySchema.parse({
+      id: "ready-2",
+      projectId: "proj-1",
+      seq: 12,
+      createdAt: BASE_TIME,
+      kind: "card",
+      card: {
+        kind: "task_ready",
+        workItemId: "t1",
+        taskNumber: 1,
+        candidate: {
+          baseSha: makeSha("1"),
+          tipSha: sha2,
+          targetSha: makeSha("3"),
+          candidateSha: sha2,
+          diffStat: " a.ts | 1 +",
+          checks: { outcome: "unavailable", candidateSha: sha2 },
+        },
+      },
+    }) as ConversationCardEntry;
+    const baseBehind2 = conversationEntrySchema.parse({
+      id: "behind-2",
+      projectId: "proj-1",
+      seq: 13,
+      createdAt: BASE_TIME,
+      kind: "card",
+      card: {
+        kind: "task_base_behind",
+        workItemId: "t1",
+        taskNumber: 1,
+        targetBranch: "main",
+        targetSha: makeSha("4"),
+        commitsBehind: 2,
+      },
+    }) as ConversationCardEntry;
+
+    // Task #1 is ready and baseBehindBy = 2 after a later land
+    const taskBehindAgain = makeWorkItem({
+      id: "t1",
+      number: 1,
+      state: "ready",
+      candidateSha: sha2,
+      baseBehindBy: 2,
+    });
+    const byId = new Map([[taskBehindAgain.id, taskBehindAgain]]);
+
+    // Even before behind-2 arrives, ready-2 superseded behind-1 so behind-1 does NOT revive
+    const mapsBeforeSecondBehind = deriveCardSupersedingMaps([readyCard1, baseBehind1, readyCard2]);
+    expect(getLatestBaseBehindCardIdByWorkItem([readyCard1, baseBehind1, readyCard2]).get("t1")).toBe(
+      "ready-2",
+    );
+    const oldBehindBefore = deriveCardActions(baseBehind1, byId, mapsBeforeSecondBehind);
+    expect(oldBehindBefore.isSettled).toBe(true);
+    expect(oldBehindBefore.kind === "task_base_behind" && oldBehindBefore.canRebaseRetest).toBe(
+      false,
+    );
+
+    // Once behind-2 arrives, behind-1 stays settled and only behind-2 is active
+    const mapsWithSecondBehind = deriveCardSupersedingMaps([
+      readyCard1,
+      baseBehind1,
+      readyCard2,
+      baseBehind2,
+    ]);
+    const oldBehindAfter = deriveCardActions(baseBehind1, byId, mapsWithSecondBehind);
+    expect(oldBehindAfter.isSettled).toBe(true);
+    expect(oldBehindAfter.kind === "task_base_behind" && oldBehindAfter.canRebaseRetest).toBe(
+      false,
+    );
+
+    const latestBehind = deriveCardActions(baseBehind2, byId, mapsWithSecondBehind);
+    expect(latestBehind.isSettled).toBe(false);
+    expect(latestBehind.kind === "task_base_behind" && latestBehind.canRebaseRetest).toBe(true);
+  });
+
+  it("Item 6: coordinator success notice is shown only on actual update, never on confirmation_required", () => {
+    expect(resolveCoordinatorSuccessNotice("confirmation_required", "update")).toBeNull();
+    expect(resolveCoordinatorSuccessNotice("confirmation_required", "switch")).toBeNull();
+    expect(resolveCoordinatorSuccessNotice("noop", "update")).toBeNull();
+    expect(resolveCoordinatorSuccessNotice(undefined, "update")).toBeNull();
+    expect(resolveCoordinatorSuccessNotice("updated", "update")).toBe("Coordinator updated.");
+    expect(resolveCoordinatorSuccessNotice("updated", "switch")).toBe(
+      "Coordinator provider switched.",
+    );
+  });
+
+  it("Item 7: TaskDetailState guards revisions, clears errors on background refresh success, and drops late failures from other Tasks", async () => {
+    const taskA = makeWorkItem({ id: "task-a", number: 1, state: "working", title: "Task A" });
+    const taskB = makeWorkItem({ id: "task-b", number: 2, state: "ready", title: "Task B" });
+
+    let detailState: TaskDetailState = createInitialTaskDetailState();
+    const latestReq = new Map<string, number>();
+    const acceptedRev = new Map<string, number>();
+
+    // Open Task A
+    detailState = selectTaskDetail(detailState, "proj-1", "task-a");
+
+    // 7a. Older response (rev 4, req 1) resolves AFTER newer response (rev 6, req 2) -> must NOT overwrite rev 6
+    let resolveReq1!: (val: {
+      revision: number;
+      workItem: WorkItem;
+      messages: [];
+      cards: [];
+      diff: string;
+    }) => void;
+    let resolveReq2!: (val: {
+      revision: number;
+      workItem: WorkItem;
+      messages: [];
+      cards: [];
+      diff: string;
+    }) => void;
+
+    latestReq.set(makeTaskDetailKey("proj-1", "task-a"), 1);
+    const req1 = executeTaskDetailLoad({
+      projectId: "proj-1",
+      taskId: "task-a",
+      requestId: 1,
+      showLoading: true,
+      isLatestRequest: (k, id) => latestReq.get(k) === id,
+      getAcceptedRevision: k => acceptedRev.get(k) ?? -1,
+      recordAcceptedRevision: (k, rev) => {
+        acceptedRev.set(k, rev);
+      },
+      fetchDetail: () => new Promise(resolve => { resolveReq1 = resolve; }),
+      updateDetailState: updater => {
+        detailState = updater(detailState);
+      },
+      onWorkItem: () => {},
+    });
+
+    latestReq.set(makeTaskDetailKey("proj-1", "task-a"), 2);
+    const req2 = executeTaskDetailLoad({
+      projectId: "proj-1",
+      taskId: "task-a",
+      requestId: 2,
+      showLoading: false,
+      isLatestRequest: (k, id) => latestReq.get(k) === id,
+      getAcceptedRevision: k => acceptedRev.get(k) ?? -1,
+      recordAcceptedRevision: (k, rev) => {
+        acceptedRev.set(k, rev);
+      },
+      fetchDetail: () => new Promise(resolve => { resolveReq2 = resolve; }),
+      updateDetailState: updater => {
+        detailState = updater(detailState);
+      },
+      onWorkItem: () => {},
+    });
+
+    resolveReq2({ revision: 6, workItem: taskA, messages: [], cards: [], diff: "diff-rev-6" });
+    await req2;
+    expect(detailState.detailsByTaskKey.get("proj-1:task-a")?.diff).toBe("diff-rev-6");
+
+    resolveReq1({ revision: 4, workItem: taskA, messages: [], cards: [], diff: "stale-diff-rev-4" });
+    await req1;
+    expect(detailState.detailsByTaskKey.get("proj-1:task-a")?.diff).toBe("diff-rev-6");
+
+    // 7b. A foreground error is cleared when a subsequent background refresh (showLoading: false) succeeds
+    latestReq.set(makeTaskDetailKey("proj-1", "task-a"), 3);
+    await executeTaskDetailLoad({
+      projectId: "proj-1",
+      taskId: "task-a",
+      requestId: 3,
+      showLoading: true,
+      isLatestRequest: (k, id) => latestReq.get(k) === id,
+      fetchDetail: async () => {
+        throw new Error("Temporary failure");
+      },
+      updateDetailState: updater => {
+        detailState = updater(detailState);
+      },
+      onWorkItem: () => {},
+    });
+    expect(detailState.error).toBe("Temporary failure");
+
+    latestReq.set(makeTaskDetailKey("proj-1", "task-a"), 4);
+    await executeTaskDetailLoad({
+      projectId: "proj-1",
+      taskId: "task-a",
+      requestId: 4,
+      showLoading: false,
+      isLatestRequest: (k, id) => latestReq.get(k) === id,
+      fetchDetail: async () => ({
+        revision: 7,
+        workItem: taskA,
+        messages: [],
+        cards: [],
+        diff: "diff-rev-7",
+      }),
+      updateDetailState: updater => {
+        detailState = updater(detailState);
+      },
+      onWorkItem: () => {},
+    });
+    expect(detailState.error).toBeNull();
+    expect(detailState.detailsByTaskKey.get("proj-1:task-a")?.diff).toBe("diff-rev-7");
+
+    // 7c. Late failure from Task A after switching to Task B must NOT land on Task B
+    let rejectTaskALate!: (err: Error) => void;
+    latestReq.set(makeTaskDetailKey("proj-1", "task-a"), 5);
+    const lateA = executeTaskDetailLoad({
+      projectId: "proj-1",
+      taskId: "task-a",
+      requestId: 5,
+      showLoading: false,
+      isLatestRequest: (k, id) => latestReq.get(k) === id,
+      fetchDetail: () => new Promise((_resolve, reject) => { rejectTaskALate = reject; }),
+      updateDetailState: updater => {
+        detailState = updater(detailState);
+      },
+      onWorkItem: () => {},
+    });
+
+    // User switches to Task B and loads it cleanly
+    detailState = selectTaskDetail(detailState, "proj-1", "task-b");
+    latestReq.set(makeTaskDetailKey("proj-1", "task-b"), 6);
+    await executeTaskDetailLoad({
+      projectId: "proj-1",
+      taskId: "task-b",
+      requestId: 6,
+      showLoading: true,
+      isLatestRequest: (k, id) => latestReq.get(k) === id,
+      fetchDetail: async () => ({
+        revision: 8,
+        workItem: taskB,
+        messages: [],
+        cards: [],
+        diff: "diff-task-b",
+      }),
+      updateDetailState: updater => {
+        detailState = updater(detailState);
+      },
+      onWorkItem: () => {},
+    });
+    expect(detailState.error).toBeNull();
+
+    // Task A's in-flight request fails late -> Task B remains error-free
+    rejectTaskALate(new Error("Task A blew up"));
+    await lateA;
+    expect(detailState.selectedTaskKey).toBe("proj-1:task-b");
+    expect(detailState.error).toBeNull();
+  });
+
+  it("Item 9: reassignTargets excludes Tasks with hostCheckRunning and open select resolves away stale targets", () => {
+    const task1 = makeWorkItem({ id: "t1", number: 1, state: "working" });
+    const task2HostRunning = makeWorkItem({
+      id: "t2",
+      number: 2,
+      state: "ready",
+      hostCheckRunning: true,
+    });
+    const task3Ready = makeWorkItem({ id: "t3", number: 3, state: "ready" });
+
+    const routeCard = conversationEntrySchema.parse({
+      id: "route-1",
+      projectId: "proj-1",
+      seq: 5,
+      createdAt: BASE_TIME,
+      kind: "card",
+      card: {
+        kind: "task_routed",
+        workItemId: "t1",
+        taskNumber: 1,
+        messageId: "m1",
+        workItemMessageId: "wm1",
+        delivery: "queued",
+      },
+    }) as ConversationCardEntry;
+
+    // Only t2 (hostCheckRunning) is available -> cannot reassign
+    const onlyHostRunning = deriveCardActions(
+      routeCard,
+      new Map([
+        [task1.id, task1],
+        [task2HostRunning.id, task2HostRunning],
+      ]),
+    );
+    expect(onlyHostRunning.kind).toBe("task_routed");
+    if (onlyHostRunning.kind === "task_routed") {
+      expect(onlyHostRunning.reassignTargets).toHaveLength(0);
+      expect(onlyHostRunning.canReassign).toBe(false);
+    }
+
+    // With t2 (hostCheckRunning) and t3 (eligible) -> only t3 appears
+    const withEligible = deriveCardActions(
+      routeCard,
+      new Map([
+        [task1.id, task1],
+        [task2HostRunning.id, task2HostRunning],
+        [task3Ready.id, task3Ready],
+      ]),
+    );
+    expect(withEligible.kind).toBe("task_routed");
+    if (withEligible.kind === "task_routed") {
+      expect(withEligible.reassignTargets.map(t => t.id)).toEqual(["t3"]);
+      expect(resolveReassignTargetId("t2", withEligible.reassignTargets)).toBe("t3");
+      expect(resolveReassignTargetId("t3", withEligible.reassignTargets)).toBe("t3");
+      expect(resolveReassignTargetId("t2", [])).toBe("");
+    }
+  });
+
+  it("Item 10: uncleared ready_overdue stall card stays unsettled and superseded task_ready confirmation boxes close", () => {
+    const sha = makeSha("e");
+    const readyPartialTask = makeWorkItem({
+      id: "t1",
+      number: 1,
+      state: "ready",
+      candidateSha: sha,
+      checks: {
+        outcome: "partial",
+        candidateSha: sha,
+        command: "bun test",
+        cwd: ".",
+        timeoutSec: 900,
+        exitCode: 0,
+        finishedAt: BASE_TIME,
+        counts: { passed: 10, failed: 0, skipped: 2 },
+      },
+    });
+    const stallCard = conversationEntrySchema.parse({
+      id: "stall-ready",
+      projectId: "proj-1",
+      seq: 15,
+      createdAt: BASE_TIME,
+      kind: "card",
+      card: {
+        kind: "task_stalled",
+        workItemId: "t1",
+        taskNumber: 1,
+        reason: "ready_overdue",
+        since: BASE_TIME,
+      },
+    }) as ConversationCardEntry;
+
+    // Uncleared ready_overdue on a ready Task is NOT settled
+    const activeStall = deriveCardActions(
+      stallCard,
+      new Map([[readyPartialTask.id, readyPartialTask]]),
+    );
+    expect(activeStall.kind).toBe("task_stalled");
+    expect(activeStall.isSettled).toBe(false);
+
+    // Cleared ready_overdue IS settled
+    const clearedStall = deriveCardActions(
+      {
+        ...stallCard,
+        card: {
+          ...(stallCard.card as Extract<ConversationCardEntry["card"], { kind: "task_stalled" }>),
+          clearedAt: BASE_TIME,
+        },
+      },
+      new Map([[readyPartialTask.id, readyPartialTask]]),
+    );
+    expect(clearedStall.isSettled).toBe(true);
+
+    // Land & host-check confirmation boxes close when the ready card is settled/superseded
+    const pendingLand = getInitialLandConfirmation(readyPartialTask.checks, sha);
+    const pendingHost = createHostCheckConfirmation(readyPartialTask, sha);
+    expect(pendingLand).not.toBeNull();
+    expect(pendingHost).not.toBeNull();
+    expect(
+      resolveVisibleLandConfirmation(pendingLand, readyPartialTask, sha, { isCardSettled: false }),
+    ).not.toBeNull();
+    expect(
+      resolveVisibleHostCheckConfirmation(pendingHost, readyPartialTask, sha, {
+        isCardSettled: false,
+      }),
+    ).not.toBeNull();
+    expect(
+      resolveVisibleLandConfirmation(pendingLand, readyPartialTask, sha, { isCardSettled: true }),
+    ).toBeNull();
+    expect(
+      resolveVisibleHostCheckConfirmation(pendingHost, readyPartialTask, sha, {
+        isCardSettled: true,
+      }),
+    ).toBeNull();
   });
 });

@@ -28,10 +28,12 @@ export function CoordinatorPicker({
     [profiles, agents],
   );
   const [selectedProfileId, setSelectedProfileId] = useState<string>("");
+  const [submitError, setSubmitError] = useState<string | null>(null);
 
   const hasCompatible = choices.some(choice => choice.compatible);
   const selectedChoice = choices.find(choice => choice.profile.id === selectedProfileId);
   const canSubmit = Boolean(selectedChoice?.compatible && !busy);
+  const displayedError = error ?? submitError;
 
   return (
     <section className="m8-coordinator-picker" aria-label={STRINGS.coordinator.pickerTitle}>
@@ -61,7 +63,10 @@ export function CoordinatorPicker({
                   value={choice.profile.id}
                   checked={isSelected}
                   disabled={!choice.compatible || busy}
-                  onChange={() => setSelectedProfileId(choice.profile.id)}
+                  onChange={() => {
+                    setSelectedProfileId(choice.profile.id);
+                    setSubmitError(null);
+                  }}
                 />
                 <div className="m8-picker-option-body">
                   <div className="m8-picker-option-title">
@@ -80,9 +85,9 @@ export function CoordinatorPicker({
           })}
         </div>
 
-        {error && (
+        {displayedError && (
           <div className="inline-error" role="alert">
-            {error}
+            {displayedError}
           </div>
         )}
 
@@ -95,7 +100,13 @@ export function CoordinatorPicker({
             className="btn btn-primary"
             disabled={!canSubmit}
             onClick={() => {
-              if (canSubmit) void onSelectProfile(selectedProfileId);
+              if (!canSubmit) return;
+              setSubmitError(null);
+              void onSelectProfile(selectedProfileId).catch(err => {
+                setSubmitError(
+                  err instanceof Error ? err.message : "Failed to select coordinator",
+                );
+              });
             }}
           >
             {busy ? STRINGS.coordinator.startingCoordinator : STRINGS.coordinator.startCoordinator}

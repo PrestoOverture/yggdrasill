@@ -14,9 +14,10 @@ import {
   type WorkItemCheckFailureKind,
 } from "@ygg/protocol";
 import { createM8StubRuntime } from "../api/m8-stub.js";
+import { renderTaskPanelElement } from "../App.js";
 import { STRINGS } from "../i18n/strings.js";
 import { createAnchorChipFromBoard } from "./m8-anchors.js";
-import { getLatestReadyCardIdByWorkItem } from "./m8-cards.js";
+import { deriveCardSupersedingMaps, getLatestReadyCardIdByWorkItem } from "./m8-cards.js";
 import {
   getInitialLandConfirmation,
   getLandConfirmationFromResponse,
@@ -1702,12 +1703,46 @@ describe("M8 Web Shell SSR rendering against stubbed runtime", () => {
     expect(findRadioInput(omittedHtml, "autonomous")).not.toContain('checked=""');
     expect(omittedHtml).toContain(STRINGS.settings.workerAutonomyTimingNote.replaceAll("'", "&#x27;"));
 
-    // Autonomous option shows exact Still protected, Not protected, and macOS copy
+    // Task workers section shows updated Still protected (both modes), Not protected (Autonomous), and single Requires macOS badge
+    const escapeHtml = (s: string) => s.replaceAll("'", "&#x27;");
     expect(omittedHtml).toContain(STRINGS.settings.workerAutonomyStillProtectedLabel);
-    expect(omittedHtml).toContain(STRINGS.settings.workerAutonomyStillProtectedBody);
+    expect(omittedHtml).toContain(escapeHtml(STRINGS.settings.workerAutonomyStillProtectedBody));
     expect(omittedHtml).toContain(STRINGS.settings.workerAutonomyNotProtectedLabel);
-    expect(omittedHtml).toContain(STRINGS.settings.workerAutonomyNotProtectedBody);
+    expect(omittedHtml).toContain(escapeHtml(STRINGS.settings.workerAutonomyNotProtectedBody));
     expect(omittedHtml).toContain(STRINGS.settings.workerAutonomyMacOsNote);
+
+    // Must no longer claim workers can write elsewhere in the home folder
+    expect(STRINGS.settings.workerAutonomyNotProtectedBody.toLowerCase()).not.toContain(
+      "home folder",
+    );
+    expect(STRINGS.settings.workerAutonomyNotProtectedBody.toLowerCase()).not.toContain(
+      "write elsewhere",
+    );
+    expect(omittedHtml.toLowerCase()).not.toContain("write elsewhere in your home folder");
+
+    // Verify 14.4 accuracy in copy
+    expect(STRINGS.settings.workerAutonomyStillProtectedBody).toContain(
+      "guardrail in their Git environment, not an absolute guarantee",
+    );
+    expect(STRINGS.settings.workerAutonomyStillProtectedBody).toContain("GitHub CLI config");
+    expect(STRINGS.settings.workerAutonomyStillProtectedBody).toContain(
+      "write only to their worktree, their temp folder and their agent's own state, never to your agent settings",
+    );
+    expect(STRINGS.settings.workerAutonomyNotProtectedBody).toContain("commands run without asking");
+    expect(STRINGS.settings.workerAutonomyNotProtectedBody).toContain("any website is reachable");
+    expect(STRINGS.settings.workerAutonomyNotProtectedBody).toContain(
+      "Keychain items that command-line tools store",
+    );
+
+    // "Requires macOS." is shown once at the Task workers legend level, not inside Autonomous
+    const macOsMatches = omittedHtml.match(/Requires macOS\./g) ?? [];
+    expect(macOsMatches).toHaveLength(1);
+    const autonomousOptionHtml =
+      omittedHtml.match(/<label[^>]*data-autonomy-option="autonomous"[\s\S]*?<\/label>/)?.[0] ??
+      "";
+    expect(autonomousOptionHtml).not.toContain(STRINGS.settings.workerAutonomyMacOsNote);
+    expect(autonomousOptionHtml).not.toContain(STRINGS.settings.workerAutonomyStillProtectedLabel);
+    expect(autonomousOptionHtml).toContain(STRINGS.settings.workerAutonomyNotProtectedLabel);
 
     // Explicit ask selects Ask
     const askSettings = projectSettingsSchema.parse({
@@ -1826,5 +1861,177 @@ describe("M8 Web Shell SSR rendering against stubbed runtime", () => {
     const readyPartialChecksHtml = renderChecksTab(readyPartialDetail.workItem);
     expect(readyPartialChecksHtml).toContain('data-outcome="partial"');
     expect(readyPartialChecksHtml).toContain("Review the omissions before landing");
+  });
+
+  it("Task 14.6 SSR regressions: visible retryable sync/history errors, historical task_failed omits live checks & Discard, and TaskPanel is keyed by workItem.id", async () => {
+    const stub = createM8StubRuntime();
+    const [conv, itemsRes, profilesRes, agentsRes, detail1, detail2] = await Promise.all([
+      stub.m8.getConversation("records"),
+      stub.m8.listWorkItems("records"),
+      stub.api.listProfiles(),
+      stub.api.listAgents(),
+      stub.m8.getWorkItemDetail("records", "task-1"),
+      stub.m8.getWorkItemDetail("records", "task-2"),
+    ]);
+
+    // Item 1 & 11: visible retryable sync error & history error even when conversation is already loaded
+    const convWithErrorsHtml = renderToStaticMarkup(
+      <ConversationView
+        conversation={conv.conversation}
+        entries={conv.entries}
+        nextBeforeSeq={5}
+        loadingHistory={false}
+        syncError="Reconnect sync returned 500"
+        onRetrySync={() => {}}
+        historyError="Failed to load earlier messages"
+        workItems={itemsRes.workItems}
+        boardScene={null}
+        profiles={profilesRes.data}
+        agents={agentsRes.data}
+        composerAnchors={[]}
+        coordinatorBusy={false}
+        coordinatorError={null}
+        onSelectCoordinator={async () => {}}
+        onOpenProfilesSettings={() => {}}
+        onLoadEarlier={async () => {}}
+        onSendMessage={async () => {}}
+        onRemoveAnchor={() => {}}
+        onOpenBoardAnchor={() => {}}
+        cardCallbacks={noopCallbacks}
+      />,
+    );
+    expect(convWithErrorsHtml).toContain("m8-sync-error-banner");
+    expect(convWithErrorsHtml).toContain("Reconnect sync returned 500");
+    expect(convWithErrorsHtml).toContain(STRINGS.shell.retry);
+    expect(convWithErrorsHtml).toContain("m8-load-more-error");
+    expect(convWithErrorsHtml).toContain("Failed to load earlier messages");
+
+    // Item 4: superseded historical task_failed card shows only its own detail, never live Task checks or Discard
+    const baseTime = "2026-12-03T09:05:00.000Z";
+    const sha = "f".repeat(40);
+    const failedTwiceTask = workItemSchema.parse({
+      id: "t-fail-hist",
+      projectId: "records",
+      number: 50,
+      title: "Recovered then failed differently",
+      brief: "Test historical failure rendering",
+      profileId: "default:codex",
+      branch: "ygg/t-fail-hist",
+      targetBranch: "main",
+      featureIds: [],
+      dependsOn: [],
+      overlappingWorkItemIds: [],
+      createdAt: baseTime,
+      updatedAt: baseTime,
+      state: "failed",
+      candidateSha: sha,
+      detail: "Second failure: tests failed",
+      checks: {
+        outcome: "failed",
+        candidateSha: sha,
+        command: "bun test",
+        cwd: ".",
+        timeoutSec: 900,
+        exitCode: 1,
+        finishedAt: baseTime,
+        failureKind: "tests",
+        counts: { passed: 10, failed: 2, skipped: 0 },
+      },
+    });
+    const oldFailCard = conversationEntrySchema.parse({
+      id: "fail-old",
+      projectId: "records",
+      seq: 50,
+      createdAt: baseTime,
+      kind: "card",
+      card: {
+        kind: "task_failed",
+        workItemId: failedTwiceTask.id,
+        taskNumber: 50,
+        detail: "First failure: setup lockfile mismatch",
+      },
+    }) as ConversationCardEntry;
+    const newFailCard = conversationEntrySchema.parse({
+      id: "fail-new",
+      projectId: "records",
+      seq: 52,
+      createdAt: baseTime,
+      kind: "card",
+      card: {
+        kind: "task_failed",
+        workItemId: failedTwiceTask.id,
+        taskNumber: 50,
+        detail: "Second failure: tests failed",
+      },
+    }) as ConversationCardEntry;
+    const superseding = deriveCardSupersedingMaps([oldFailCard, newFailCard]);
+    const workItemsById = new Map([[failedTwiceTask.id, failedTwiceTask]]);
+
+    const oldFailHtml = renderToStaticMarkup(
+      <ConversationCardView
+        entry={oldFailCard}
+        workItemsById={workItemsById}
+        cardSuperseding={superseding}
+        callbacks={noopCallbacks}
+      />,
+    );
+    expect(oldFailHtml).toContain('data-settled="true"');
+    expect(oldFailHtml).toContain("First failure: setup lockfile mismatch");
+    expect(oldFailHtml).not.toContain(STRINGS.cards.discardButton);
+    expect(oldFailHtml).not.toContain(STRINGS.checks.failureKindBadges.tests);
+    expect(oldFailHtml).not.toContain("10 passed · 2 failed · 0 skipped");
+
+    const newFailHtml = renderToStaticMarkup(
+      <ConversationCardView
+        entry={newFailCard}
+        workItemsById={workItemsById}
+        cardSuperseding={superseding}
+        callbacks={noopCallbacks}
+      />,
+    );
+    expect(newFailHtml).toContain('data-settled="false"');
+    expect(newFailHtml).toContain("Second failure: tests failed");
+    expect(newFailHtml).toContain(STRINGS.cards.discardButton);
+
+    // Item 8: renderTaskPanelElement keys TaskPanel by workItem.id so switching Tasks resets local state
+    const panel1 = renderTaskPanelElement({
+      workItem: detail1.workItem,
+      detail: detail1,
+      detailLoading: false,
+      detailError: null,
+      workerEvents: [],
+      workItems: itemsRes.workItems,
+      activeTab: "thread",
+      onChangeTab: () => {},
+      onBoardMode: false,
+      onClose: () => {},
+      onSendMessage: async () => {},
+      onCancel: async () => {},
+      onDiscard: async () => {},
+      onRebaseRetest: async () => {},
+      onLand: async () => ({ status: "accepted" }),
+      cardCallbacks: noopCallbacks,
+    });
+    const panel2 = renderTaskPanelElement({
+      workItem: detail2.workItem,
+      detail: detail2,
+      detailLoading: false,
+      detailError: null,
+      workerEvents: [],
+      workItems: itemsRes.workItems,
+      activeTab: "thread",
+      onChangeTab: () => {},
+      onBoardMode: false,
+      onClose: () => {},
+      onSendMessage: async () => {},
+      onCancel: async () => {},
+      onDiscard: async () => {},
+      onRebaseRetest: async () => {},
+      onLand: async () => ({ status: "accepted" }),
+      cardCallbacks: noopCallbacks,
+    });
+    expect(panel1.key).toBe(detail1.workItem.id);
+    expect(panel2.key).toBe(detail2.workItem.id);
+    expect(panel1.key).not.toBe(panel2.key);
   });
 });

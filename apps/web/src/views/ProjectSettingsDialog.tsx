@@ -16,7 +16,9 @@ import type {
 import { STRINGS } from "../i18n/strings.js";
 import {
   deriveCoordinatorProfileChoices,
+  resolveCoordinatorSuccessNotice,
   type CoordinatorAgentInfo,
+  type SelectCoordinatorOutcome,
 } from "../state/m8-coordinator.js";
 import {
   applyProjectSettingsSaveResult,
@@ -45,7 +47,10 @@ type ProjectSettingsDialogProps = {
   timelines: ReadonlyMap<string, readonly AgentEvent[]>;
   pendingProviderChange: ProviderChangeConfirmationRequired | null;
   onRefreshCatalog: () => void;
-  onSelectCoordinator: (profileId: string, confirmationToken?: string) => Promise<void>;
+  onSelectCoordinator: (
+    profileId: string,
+    confirmationToken?: string,
+  ) => Promise<SelectCoordinatorOutcome | void>;
   onCancelProviderChange: () => void;
   onUpdateSettings: (payload: UpdateProjectSettingsRequest) => Promise<void>;
   onCreateProfile: (payload: CreateProfileRequest) => Promise<Profile | PublicProfile>;
@@ -133,8 +138,11 @@ export function ProjectSettingsDialog({
     setError(null);
     setNotice(null);
     try {
-      await onSelectCoordinator(coordinatorProfileId);
-      setNotice("Coordinator updated.");
+      const outcome = await onSelectCoordinator(coordinatorProfileId);
+      const nextNotice = resolveCoordinatorSuccessNotice(outcome, "update");
+      if (nextNotice) {
+        setNotice(nextNotice);
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to update coordinator");
     } finally {
@@ -148,11 +156,14 @@ export function ProjectSettingsDialog({
     setError(null);
     setNotice(null);
     try {
-      await onSelectCoordinator(
+      const outcome = await onSelectCoordinator(
         pendingProviderChange.toProfileId,
         pendingProviderChange.confirmationToken,
       );
-      setNotice("Coordinator provider switched.");
+      const nextNotice = resolveCoordinatorSuccessNotice(outcome, "switch");
+      if (nextNotice) {
+        setNotice(nextNotice);
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to switch coordinator provider");
     } finally {
@@ -378,7 +389,10 @@ export function ProjectSettingsDialog({
                     className="field m8-autonomy-fieldset"
                     data-worker-autonomy={workerAutonomy}
                   >
-                    <legend>{STRINGS.settings.workerAutonomyLabel}</legend>
+                    <legend className="m8-autonomy-legend">
+                      <span>{STRINGS.settings.workerAutonomyLabel}</span>
+                      <span className="meta-pill">{STRINGS.settings.workerAutonomyMacOsNote}</span>
+                    </legend>
                     <p className="m8-settings-hint">{STRINGS.settings.workerAutonomyTimingNote}</p>
                     <div className="m8-autonomy-options">
                       <label
@@ -422,18 +436,11 @@ export function ProjectSettingsDialog({
                         <span className="m8-autonomy-option-body">
                           <span className="m8-autonomy-option-title">
                             {STRINGS.settings.workerAutonomyAutonomousLabel}
-                            <span className="meta-pill">
-                              {STRINGS.settings.workerAutonomyMacOsNote}
-                            </span>
                           </span>
                           <span className="m8-autonomy-option-desc">
                             {STRINGS.settings.workerAutonomyAutonomousBody}
                           </span>
                           <span className="m8-autonomy-details">
-                            <span className="m8-autonomy-detail-line">
-                              <strong>{STRINGS.settings.workerAutonomyStillProtectedLabel}</strong>{" "}
-                              {STRINGS.settings.workerAutonomyStillProtectedBody}
-                            </span>
                             <span className="m8-autonomy-detail-line m8-autonomy-not-protected">
                               <strong>{STRINGS.settings.workerAutonomyNotProtectedLabel}</strong>{" "}
                               {STRINGS.settings.workerAutonomyNotProtectedBody}
@@ -442,6 +449,10 @@ export function ProjectSettingsDialog({
                         </span>
                       </label>
                     </div>
+                    <p className="m8-autonomy-shared-details">
+                      <strong>{STRINGS.settings.workerAutonomyStillProtectedLabel}</strong>{" "}
+                      {STRINGS.settings.workerAutonomyStillProtectedBody}
+                    </p>
                   </fieldset>
 
                   <div className="field">

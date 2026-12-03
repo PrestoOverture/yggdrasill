@@ -16,8 +16,8 @@ import {
 } from "../state/m8-anchors.js";
 import {
   applyComposerSubmitResult,
+  deriveCardSupersedingMaps,
   executeComposerSubmit,
-  getLatestReadyCardIdByWorkItem,
   keepEditingClosedTaskOffer,
   type ClosedTaskFallbackOffer,
   type ComposerDraftState,
@@ -89,6 +89,9 @@ type ConversationViewProps = {
   entries: readonly ConversationEntry[];
   nextBeforeSeq: number | null;
   loadingHistory: boolean;
+  historyError?: string | null;
+  syncError?: string | null;
+  onRetrySync?: () => void;
   workItems: readonly WorkItem[];
   boardScene: BoardScene | null;
   profiles: readonly (Profile | PublicProfile)[];
@@ -110,6 +113,9 @@ export function ConversationView({
   entries,
   nextBeforeSeq,
   loadingHistory,
+  historyError = null,
+  syncError = null,
+  onRetrySync,
   workItems,
   boardScene,
   profiles,
@@ -147,10 +153,7 @@ export function ConversationView({
     () => new Map(workItems.map(item => [item.id, item])),
     [workItems],
   );
-  const latestReadyCardIdByWorkItem = useMemo(
-    () => getLatestReadyCardIdByWorkItem(entries),
-    [entries],
-  );
+  const cardSuperseding = useMemo(() => deriveCardSupersedingMaps(entries), [entries]);
 
   useEffect(() => {
     const el = streamRef.current;
@@ -223,8 +226,19 @@ export function ConversationView({
     }
   }
 
+  const syncErrorBanner = syncError ? (
+    <div className="inline-error m8-sync-error-banner" role="alert">
+      <span>{syncError}</span>
+      {onRetrySync && (
+        <button type="button" className="btn btn-sm btn-subtle" onClick={onRetrySync}>
+          {STRINGS.shell.retry}
+        </button>
+      )}
+    </div>
+  ) : null;
+
   if (!conversation || conversation.coordinator === null) {
-    return (
+    const picker = (
       <CoordinatorPicker
         profiles={profiles}
         agents={agents}
@@ -234,10 +248,18 @@ export function ConversationView({
         onManageProfiles={onOpenProfilesSettings}
       />
     );
+    if (!syncErrorBanner) return picker;
+    return (
+      <div className="m8-conversation">
+        {syncErrorBanner}
+        {picker}
+      </div>
+    );
   }
 
   return (
     <div className="m8-conversation">
+      {syncErrorBanner}
       <div
         ref={streamRef}
         className="m8-transcript"
@@ -247,16 +269,23 @@ export function ConversationView({
           stickToBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 48;
         }}
       >
-        {nextBeforeSeq !== null && (
+        {(nextBeforeSeq !== null || historyError) && (
           <div className="m8-load-more-row">
-            <button
-              type="button"
-              className="btn btn-sm btn-subtle"
-              disabled={loadingHistory}
-              onClick={() => void onLoadEarlier()}
-            >
-              {loadingHistory ? STRINGS.conversation.loadingEarlier : STRINGS.conversation.loadEarlier}
-            </button>
+            {nextBeforeSeq !== null && (
+              <button
+                type="button"
+                className="btn btn-sm btn-subtle"
+                disabled={loadingHistory}
+                onClick={() => void onLoadEarlier()}
+              >
+                {loadingHistory ? STRINGS.conversation.loadingEarlier : STRINGS.conversation.loadEarlier}
+              </button>
+            )}
+            {historyError && (
+              <div className="inline-error m8-load-more-error" role="alert">
+                {historyError}
+              </div>
+            )}
           </div>
         )}
 
@@ -274,7 +303,7 @@ export function ConversationView({
                     key={entry.id}
                     entry={entry}
                     workItemsById={workItemsById}
-                    latestReadyCardIdByWorkItem={latestReadyCardIdByWorkItem}
+                    cardSuperseding={cardSuperseding}
                     highlighted={highlightedCardId === entry.id}
                     callbacks={cardCallbacks}
                   />

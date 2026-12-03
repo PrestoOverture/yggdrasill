@@ -8,8 +8,8 @@ import type {
 import { STRINGS } from "../i18n/strings.js";
 import { formatShortSha } from "../state/board.js";
 import {
+  deriveCardSupersedingMaps,
   evaluateComposerSubmission,
-  getLatestReadyCardIdByWorkItem,
 } from "../state/m8-cards.js";
 import {
   createHostCheckConfirmation,
@@ -53,7 +53,7 @@ import {
   type TaskPanelTab,
 } from "./ConversationCardView.js";
 
-type TaskPanelProps = {
+export type TaskPanelProps = {
   workItem: WorkItem;
   detail: WorkItemDetailResponse | null;
   detailLoading: boolean;
@@ -280,10 +280,7 @@ export function TaskPanel({
 
   const taskCards = detail?.cards ?? [];
   const taskMessages = detail?.messages ?? [];
-  const latestReadyCardIdByWorkItem = useMemo(
-    () => getLatestReadyCardIdByWorkItem(taskCards),
-    [taskCards],
-  );
+  const cardSuperseding = useMemo(() => deriveCardSupersedingMaps(taskCards), [taskCards]);
 
   const workerVm = useMemo(() => {
     const filteredEvents = filterWorkerSessionEventsForTaskThread(workerEvents, taskCards);
@@ -510,7 +507,7 @@ export function TaskPanel({
                     key={cardEntry.id}
                     entry={cardEntry}
                     workItemsById={workItemsById}
-                    latestReadyCardIdByWorkItem={latestReadyCardIdByWorkItem}
+                    cardSuperseding={cardSuperseding}
                     callbacks={cardCallbacks}
                   />
                 ))}
