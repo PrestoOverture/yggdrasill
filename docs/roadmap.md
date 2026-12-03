@@ -139,7 +139,7 @@ Run 2026-12-03 (`progress.md`): decay, Verify and error cases met; Task → Land
 
 **M9.2 Real Test passed** 2026-12-03 after 15.7–15.9 (steps 1–2 re-run on a fresh clone). M9.3 waits for the person.
 
-## M10 — Coordinator review, agents correct drift (roundtable 2026-12-04, consensus)
+## M10 — Coordinator review, agents correct drift (roundtable 2026-12-04, consensus; Complete — Real Test PASS 2026-12-04)
 
 Replaces M9.3 for now (hidden packages deferred). Design: `architecture.md` → "Coordinator review instead of hidden gates (M10)".
 
@@ -150,8 +150,16 @@ Replaces M9.3 for now (hidden packages deferred). Design: `architecture.md` → 
 | 16.2 Review before Ready: `reviewing`, `approve_candidate` / `request_rework`, progress watchdog (no fixed deadline or cap), Land during review, message preemption, revert run after approval | Codex | 16.1 | `packages/protocol`, `apps/server` |
 | 16.3 Web: reviewing state, verdict line on the ready card, Land-unreviewed confirmation | Gemini | 16.2 | `apps/web` |
 | 16.4 Small leftovers before dogfooding: failed-card check snapshot, host-check wording, worker probe independent of the model | Codex | 16.2 | `apps/server` |
+| 16.5 Test flake in `get_task_diff … coordinator only` (redactor split) | Codex | 16.4 | `apps/server` |
+| 16.6 Web: failed-card check snapshot, host-check detail | Gemini | 16.4 | `apps/web` |
+| 16.7 Partial checks go through review; quiet reads parse shell words (Real Test run 1) | Codex | 16.2 | `apps/server` |
+| 16.8 Quiet `sed -n` / `head` / `tail`; `task_rebuilding` card for a moved target at Land | Codex | 16.7 | `packages/protocol`, `apps/server` |
+| 16.9 Web: Falsification block leads with the Task's own tests | Gemini | 16.8 | `apps/web` |
+| 16.10 Server: falsification summary keeps the Task's own tests before the cap; candidate carries changed test files | Codex | 16.9 | `packages/protocol`, `apps/server` |
 
 **Real Test M10:** on a clone of this repo with a fresh data dir: (A) a clean Task reaches Ready with a review verdict and lands with zero approval cards from the coordinator; (B) a Task whose brief has two requirements and whose worker omits one, with tests still passing, is sent back by the coordinator and lands corrected without the person; (C) a worker that keeps the defect is stopped by the coordinator's judgement or the no-progress rule and shows Ready with the concern, and Land still works; a coordinator that goes away mid-review leaves the Task Ready with "Not reviewed". Record turns, suite runs and latency.
+
+**Real Test M10 passed** 2026-12-04 (A run 1; B and C run 2; details in `progress.md`). Same-provider review (Codex reviewing Codex) because the Claude account was out of credits. Open design question: a Task that adds a new module cannot earn solid green by revert (finding (i)).
 
 ## Next
 
@@ -160,11 +168,7 @@ Resumed 2026-12-03 (the paused-for project was c2c, now released). Item 5 is M9.
 1. **Daily use on a second project**: still open; c2c is not it (it stays a separate lab).
 2. **Board mode, from the README discussion:** approve directly on Board cards (today approvals happen in the Task panel opened over the Board, not on the feature card), and show on the Board what agents are about to change (today it shows only what they are changing now and the Task brief).
 3. **Decisions deferred by the user:** whether workers keep the person's own MCP connectors and personal Claude settings. Probe Antigravity and Gemini CLI later; until then they are not autonomous workers.
-4. **Small leftovers:**
-   - make the worker probe independent of the model agreeing to run the script (Codex sometimes declines);
-   - keep a per-card check snapshot on `task_failed` (needs an optional protocol field);
-   - warm the setup cache for checks;
-   - reword the host-check error.
+4. **Small leftovers:** warm the setup cache for checks (the others were done in 16.4).
 5. **Falsification integration** (solid green): design with the user, then c2c evidence.
 6. **Other agents live** (last, user 2026-11-29): after the user signs in to Qwen / Kimi / MiniMax / OpenCode / MiMo and adds a DeepSeek key, live-prompt each through Yggdrasill. Gemini CLI is never live-tested on the personal account.
 
