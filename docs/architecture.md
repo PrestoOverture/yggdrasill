@@ -261,6 +261,12 @@ type FeatureView = Board['features'][number] & { status: SampleStatus; changedSi
 
 The board view computes relation freshness from the current working tree. An evidence item is `found` when its literal quote occurs in the specified tracked regular file. Evidence paths stay inside the repository, exclude symlinks, and use exact Git index paths. Reads are limited to 1 MiB per evidence file and reused across relations within the view. Missing and unreadable files produce `found: false`. A relation with all its quotes found is `verified`. A relation with missing evidence reads as a hypothesis and automatically verifies again when its quotes are restored. The board stores neither the layer nor the computed fields.
 
+### BoardScene verification
+
+- The overview scene exposes optional `hud.runningVerify`. The L2 sample scene exposes the same optional record as `runningVerify`. It carries `{id, startedAt, featureId, sampleId, head, baseSha}` while Verify holds the shared repository lock. Renderers match the feature and sample IDs to show “Verifying @head against @base…” on the selected sample. The HUD and feature `run_tests` intents are disabled while the lock is held.
+- Every L2 sample scene includes `verifyIntent` with code `verify_sample` and params `{featureId, sampleId}`. It uses the same preflight as `POST /api/projects/:id/board/verify` with the default base, including the committed Board's binding and test command checks. A disabled intent supplies a human-readable `disabledReason`. Verify can start before the bound case has a passing result because it checks the candidate itself. The POST rechecks availability when invoked.
+- A branch with verified samples appends the verified sample count to its `statusLine` and shows any passing, unfalsified sample count separately. The map node and branch rail share this text.
+
 ## Orchestration (M2)
 
 ```ts

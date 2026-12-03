@@ -8,9 +8,11 @@ import { testSourceBlock } from "./body-hash.js";
 import { boardPath, isMissing, loadBoard, readTestSource, reportFile } from "./files.js";
 import { BoardError, git, type Repository } from "./git.js";
 import { boundTestMatcher, boundTestResult } from "./junit.js";
+import { getRunningBoardVerify } from "./run.js";
 import { boardStatePath, readBoardState } from "./state.js";
 import { createBoardView } from "./view.js";
 import type { BoardVerificationRecord } from "./verification.js";
+import type { BoardVerifier } from "./verify.js";
 
 async function resolveTestFile(root: string, file: string) {
   try {
@@ -49,7 +51,7 @@ function sampleHistory(
 }
 
 export async function createBoardSampleScene(repo: Repository, featureId: string, sampleId: string,
-  verifications?: readonly BoardVerificationRecord[]): Promise<BoardSampleScene> {
+  verifications?: readonly BoardVerificationRecord[], verifier?: BoardVerifier): Promise<BoardSampleScene> {
   // The selected binding is validated below so an unsafe file can render as missing source.
   const board = await loadBoard(repo.root, { checkSamplePaths: false });
   const feature = board.features.find(feature => feature.id === featureId);
@@ -77,6 +79,11 @@ export async function createBoardSampleScene(repo: Repository, featureId: string
 
   const history = test && file ? sampleHistory(runs, { ...test, file: file.identity },
     await boundTestMatcher(test, () => readTestSource(repo.root, file.identity)), text.result) : [];
+  const params = { featureId, sampleId };
+  const { disabledReason, runningVerify } = verifier ? await verifier.availability(repo, params) : {
+    disabledReason: "Board verification service is unavailable",
+    runningVerify: getRunningBoardVerify(repo),
+  };
   return boardSampleSceneSchema.parse({
     ...boardSampleSceneFields(sampleView, board.language),
     version: 1, featureId,
@@ -84,6 +91,8 @@ export async function createBoardSampleScene(repo: Repository, featureId: string
     failureMessage: sampleView.status === "failed" ? sampleView.result?.message ?? null : null,
     ...(sampleView.status === "failed" && sampleView.result?.failureKind && { failureKind: sampleView.result.failureKind }),
     ...(sampleView.verification && { verification: sampleView.verification }),
+    ...(runningVerify && { runningVerify }),
+    verifyIntent: { code: "verify_sample", params, enabled: disabledReason === null, disabledReason },
     source,
     history,
     intents: [

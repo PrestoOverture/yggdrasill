@@ -1,8 +1,8 @@
 import { z } from "zod";
-import { boardPositionSchema } from "./api.js";
+import { boardPositionSchema, boardVerifyRequestSchema } from "./api.js";
 import {
   boardViewSchema, graphCellSchema, GRAPH_COLS, layerSchema, placeBoardFeatures, placeBoardSamples,
-  relationViewSchema, resolveBoardRowSpans, SAMPLES_PER_ROW, sampleStatusSchema, sampleVerificationSchema,
+  relationViewSchema, resolveBoardRowSpans, runningBoardVerifySchema, SAMPLES_PER_ROW, sampleStatusSchema, sampleVerificationSchema,
   testResultFailureKindSchema, testResultSchema,
   UNSORTED_BRANCH_ID, validBoardRelations,
   type Behaviour, type BoardView, type FeatureView, type SampleStatus, type SampleView,
@@ -35,7 +35,7 @@ const branchParams = boardPositionSchema.pick({ branchId: true });
 const sampleParams = featureParams.extend({ sampleId: z.string() });
 const featureWriteParams = featureParams.extend({ expectedRev: z.number() });
 
-export const boardIntentSchema = z.discriminatedUnion("code", [
+const sceneControlCodeSchema = z.discriminatedUnion("code", [
   z.object({ code: z.enum(["zoom_to_map", "zoom_out", "run_tests", "mark_seen"]) }),
   z.object({ code: z.literal("zoom_to_branch"), params: branchParams }),
   z.object({ code: z.literal("zoom_to_feature"), params: featureParams }),
@@ -46,10 +46,17 @@ export const boardIntentSchema = z.discriminatedUnion("code", [
   z.object({ code: z.literal("draft_board"), params: z.object({ profileId: z.string().optional() }) }),
   z.object({ code: z.literal("move_feature"), params: featureWriteParams.extend(boardPositionSchema.shape) }),
   z.object({ code: z.literal("ask_agent"), params: z.object({ anchor: sampleParams.partial({ sampleId: true }) }) }),
-]).and(intentAvailability);
+]);
+const verifySampleCodeSchema = z.object({
+  code: z.literal("verify_sample"), params: boardVerifyRequestSchema.omit({ baseSha: true }),
+});
+const sceneControlIntentSchema = sceneControlCodeSchema.and(intentAvailability);
+const verifySampleIntentSchema = verifySampleCodeSchema.and(intentAvailability);
+export const boardIntentSchema = z.discriminatedUnion("code", [sceneControlCodeSchema, verifySampleCodeSchema])
+  .and(intentAvailability);
 
-const intentsSchema = z.array(boardIntentSchema);
-const intentLinkSchema = z.object({ text: z.string(), intent: boardIntentSchema });
+const intentsSchema = z.array(sceneControlIntentSchema);
+const intentLinkSchema = z.object({ text: z.string(), intent: sceneControlIntentSchema });
 const attentionItemSchema = z.discriminatedUnion("code", [
   intentLinkSchema.extend({ code: z.literal("failed") }),
   intentLinkSchema.extend({ code: z.literal("active"), sessions: z.array(sessionSchema) }),
@@ -77,7 +84,7 @@ const countAndItems = <T extends z.ZodType>(item: T) => z.object({
 });
 const railRelationSchema = featureParams.extend({
   name: z.string(), status: statusTokenSchema, text: z.string(), verified: z.boolean(),
-  recheck: z.string().nullable(), evidence: relationViewSchema.shape.evidence, intent: boardIntentSchema,
+  recheck: z.string().nullable(), evidence: relationViewSchema.shape.evidence, intent: sceneControlIntentSchema,
 });
 const featureDetailSchema = z.object({
   featureId: z.string(), title: z.string(), status: statusTokenSchema, statusSentence: z.string(), intents: intentsSchema,
@@ -89,7 +96,7 @@ const featureDetailSchema = z.object({
     commits: z.array(commitSchema).max(5), remainingCommits: z.number(),
     sampleStatusChanges: z.array(z.object({
       sampleId: z.string(), text: z.string(), before: statusTokenSchema, now: statusTokenSchema,
-      intent: boardIntentSchema,
+      intent: sceneControlIntentSchema,
     })),
   }).nullable(),
   workingNow: z.array(sessionSchema),
@@ -135,6 +142,7 @@ export const boardSceneSchema = z.object({
       passed_verified: z.number().optional(), passed_unfalsified: z.number().optional(),
     }),
     head: z.string(), lastRun: lastRunSchema.nullable(), running: z.boolean(),
+    runningVerify: runningBoardVerifySchema.optional(),
     coverageGap: z.number(), intents: intentsSchema,
   }),
   map: z.object({
@@ -156,7 +164,7 @@ export const boardSceneSchema = z.object({
     empty: z.object({ text: z.string(), lastRunLine: z.string() }).nullable(),
     branches: z.array(branchContentSchema.extend({
       summary: z.string().nullable(),
-      leaves: z.array(leafContentSchema.extend({ line: z.string().nullable(), intent: boardIntentSchema })),
+      leaves: z.array(leafContentSchema.extend({ line: z.string().nullable(), intent: sceneControlIntentSchema })),
       intents: intentsSchema,
     })),
     titles: z.object({
@@ -175,6 +183,8 @@ export const boardSampleSceneSchema = sampleSceneFields.extend({
   failureMessage: z.string().nullable(),
   failureKind: testResultFailureKindSchema.optional(),
   verification: sampleVerificationSchema.optional(),
+  runningVerify: runningBoardVerifySchema.optional(),
+  verifyIntent: verifySampleIntentSchema.optional(),
   source: z.discriminatedUnion("code", [
     z.object({
       code: z.literal("found"), file: z.string(), startLine: z.int().positive(), endLine: z.int().positive(),
@@ -192,7 +202,8 @@ export const boardSampleSceneSchema = sampleSceneFields.extend({
   intents: intentsSchema,
 });
 
-export type BoardIntent = z.infer<typeof boardIntentSchema>;
+/** Intents for shared scene controls. L2 supplies its Verify action through verifyIntent. */
+export type BoardIntent = z.infer<typeof sceneControlIntentSchema>;
 export type BoardScene = z.infer<typeof boardSceneSchema>;
 export type BoardSampleScene = z.infer<typeof boardSampleSceneSchema>;
 type Signal = z.infer<typeof signalSchema>;
@@ -237,7 +248,8 @@ const TEXT = {
     reasonUnavailable: "The reason is unavailable.",
     unsorted: "Unsorted",
     featureCount: (count: number) => `${count} ${count === 1 ? "feature" : "features"}`,
-    statusCount: (count: number, status: SampleStatus) => `${count} ${status}`,
+    statusCount: (count: number, status: SampleStatus) =>
+      `${count} ${status === "passed_verified" ? "verified" : status === "passed_unfalsified" ? "unfalsified" : status}`,
     noSamples: "No samples yet.",
     statusSentence: (count: number, total: number, status: SampleStatus, explanation?: string) => {
       const phrase = status === "passed_unfalsified" ? `passed and ${count === 1 ? "remains" : "remain"} unfalsified`
@@ -259,6 +271,7 @@ const TEXT = {
     failedSinceSeen: "Failed since you last looked",
     testFailed: "The test failed.",
     testsRunning: "Tests are already running.",
+    verifyRunning: "Board verification is already running.",
     noTestCommand: "No test command is configured.",
     noCommit: "There is no project commit to mark.",
     nothingNeedsYou: "Nothing needs you.",
@@ -292,7 +305,7 @@ const TEXT = {
     unsorted: "未分类",
     featureCount: (count: number) => `${count} 项`,
     statusCount: (count: number, status: SampleStatus) =>
-      `${count} 项${({ failed: "失败", stale: "已过期", untested: "没测", passed_unfalsified: "通过", passed_verified: "已验证" })[status]}`,
+      `${count} 项${({ failed: "失败", stale: "已过期", untested: "没测", passed_unfalsified: "通过且未证伪", passed_verified: "已验证" })[status]}`,
     noSamples: "暂无样例。",
     statusSentence: (count: number, total: number, status: SampleStatus, explanation?: string) => {
       const outcome = ({ failed: "失败", stale: "已过期", untested: "没测", passed_unfalsified: "通过且未证伪", passed_verified: "通过且已验证" })[status];
@@ -310,6 +323,7 @@ const TEXT = {
     failedSinceSeen: "上次查看后失败",
     testFailed: "测试失败。",
     testsRunning: "测试正在运行。",
+    verifyRunning: "看板验证正在运行。",
     noTestCommand: "未配置测试命令。",
     noCommit: "项目暂无可标记的提交。",
     nothingNeedsYou: "暂无需要关注的事项。",
@@ -478,12 +492,16 @@ function mapTree(view: BoardView, rowSpans: Record<string, number[]>, byBranch: 
     const ordered: MapFeature[] = [];
     let rows = 0;
     let sampleCount = 0;
+    let verified = 0, unfalsified = 0;
     for (let place = 0; place <= spans.length; place++) {
       const rowTop = top + ROW_H * rows;
       const feature = branchFeatures.get(place);
       if (feature) {
         counts[feature.status.code]++;
         sampleCount += feature.sampleCount;
+        const { sampleCounts } = detailsById.get(feature.featureId)!;
+        verified += sampleCounts.passed_verified ?? 0;
+        unfalsified += sampleCounts.passed_unfalsified;
         ordered.push(positionMapFeature(feature, rowTop));
       } else {
         freePlaces.push({ branchId, place, rect: nodeRect(FEATURE_X, rowTop, FEATURE_W) });
@@ -497,6 +515,8 @@ function mapTree(view: BoardView, rowSpans: Record<string, number[]>, byBranch: 
       text.featureCount(ordered.length),
       ...(["failed", "stale", "untested"] as const).flatMap(status =>
         counts[status] ? [text.statusCount(counts[status], status)] : []),
+      ...(verified ? [text.statusCount(verified, "passed_verified")] : []),
+      ...(verified && unfalsified ? [text.statusCount(unfalsified, "passed_unfalsified")] : []),
     ].join(" · ");
     const content = { branchId, name, statusLine, status: statusToken(worst, text) };
     branches.push({ ...content, name: nodeName(name, 8, 24),
@@ -616,7 +636,8 @@ export function compileBoardScene(view: BoardView, opts: BoardSceneOptions = {})
   const running = Boolean(view.runningRun || view.runningVerify);
   const runTests = {
     code: "run_tests" as const,
-    ...availability(running ? text.testsRunning : opts.hasTestCommand === false ? text.noTestCommand : undefined),
+    ...availability(view.runningRun ? text.testsRunning : view.runningVerify ? text.verifyRunning
+      : opts.hasTestCommand === false ? text.noTestCommand : undefined),
   };
   const changedIds = new Set(view.sinceLastSeen?.changedFeatureIds);
   const changesByFeature = new Map<string, NonNullable<NonNullable<BoardView["sinceLastSeen"]>["sampleStatusChanges"]>>();
@@ -737,6 +758,7 @@ export function compileBoardScene(view: BoardView, opts: BoardSceneOptions = {})
     version: 4,
     hud: {
       counts, head: view.head, lastRun, running, coverageGap: view.coverageGap.count,
+      ...(view.runningVerify && { runningVerify: runningBoardVerifySchema.parse(view.runningVerify) }),
       intents: [
         runTests,
         { code: "mark_seen", ...availability(view.head ? undefined : text.noCommit) },

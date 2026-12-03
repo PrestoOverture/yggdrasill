@@ -3,16 +3,17 @@ import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from "node
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import {
-  boardSampleSceneSchema, boardSceneSchema, boardStateSchema, boardTestRunResponseSchema, boardViewSchema, resolveGraphPlaces,
+  boardIntentSchema, boardSampleSceneSchema, boardSceneSchema, boardStateSchema, boardTestRunResponseSchema, boardViewSchema, resolveGraphPlaces,
   type Board, type BoardRun, type Sample,
 } from "@ygg/protocol";
 import { bodyHash } from "../src/board/body-hash.js";
 import { loadBoard } from "../src/board/files.js";
 import { gitLine, gitProcessLimit, openRepository, parsePorcelainDirtyFiles } from "../src/board/git.js";
 import { parseJUnit } from "../src/board/junit.js";
-import { runBoardTests } from "../src/board/run.js";
+import { claimBoardVerify, runBoardTests } from "../src/board/run.js";
 import { boardStatePath, readBoardState, updateBoardState } from "../src/board/state.js";
 import type { BoardVerificationRecord } from "../src/board/verification.js";
+import { createBoardVerifier, type BoardVerifier } from "../src/board/verify.js";
 import { createBoardView } from "../src/board/view.js";
 import { createRequestHandler } from "../src/http/handler.js";
 import { falsificationRecord, testCaseKey } from "../src/m8/falsification.js";
@@ -246,9 +247,9 @@ test("concurrent Board views share the git process limit, including temporary in
   });
 });
 
-function boardApi(store: ReturnType<typeof openStore>, root: string) {
+function boardApi(store: ReturnType<typeof openStore>, root: string, verifier?: BoardVerifier) {
   const { project } = store.addProject(root);
-  const handle = createRequestHandler({ store, token, webRoot: "" });
+  const handle = createRequestHandler({ store, token, webRoot: "", verifier });
   const connection = { origin, upgrade: () => false };
   async function request(suffix = "", init?: RequestInit) {
     return (await handle(new Request(`${origin}/api/projects/${project.id}/board${suffix}`, {
@@ -337,6 +338,61 @@ test("board scene routes require authorization and report unknown features and s
     const unknownSample = await request("/scene/samples/owned/unknown");
     expect(unknownSample.status).toBe(404);
     expect(await unknownSample.json()).toEqual({ error: "Sample not found" });
+  });
+});
+
+test("board scene routes expose Verify availability from the committed Board and active repository lock", async () => {
+  await withRepository(async ({ root, folder, board, store }) => {
+    await write(root, ".yggdrasill/board.json", JSON.stringify(board));
+    await write(root, "src/probe.ts", "export const probe = 1;");
+    const baseSha = await commit(root, "Add Board and feature");
+    const { request } = boardApi(store, root, createBoardVerifier(store, folder));
+    const params = { featureId: "owned", sampleId: "bound" };
+    const detail = async ({ featureId, sampleId } = params) => {
+      const response = await request(`/scene/samples/${featureId}/${sampleId}`);
+      expect(response.status).toBe(200);
+      return boardSampleSceneSchema.parse(await response.json());
+    };
+    const verify = (anchor = params) => request("/verify", { method: "POST", body: JSON.stringify(anchor) });
+    const expectRejected = async (reason: string, anchor = params) => {
+      expect((await detail(anchor)).verifyIntent).toEqual({
+        code: "verify_sample", params: anchor, enabled: false, disabledReason: reason,
+      });
+      const response = await verify(anchor);
+      expect(response.status).toBe(400);
+      expect(await response.json()).toEqual({ error: reason });
+    };
+    await expectRejected("No first-parent base for this feature. Provide a base commit");
+    await expectRejected("The sample has no bound test", { featureId: "mixed", sampleId: "unbound" });
+
+    await write(root, "src/probe.ts", "export const probe = 2;");
+    const head = await commit(root, "Change the feature");
+    const idle = await detail();
+    expect(idle.status.code).toBe("untested");
+    expect(idle).not.toHaveProperty("runningVerify");
+    expect(boardIntentSchema.parse(idle.verifyIntent)).toEqual({ code: "verify_sample", params, enabled: true, disabledReason: null });
+
+    const runningVerify = { id: "active-verify", startedAt: "2026-12-03T10:00:00Z", ...params, head, baseSha };
+    const release = claimBoardVerify(await openRepository(root), runningVerify);
+    try {
+      const overview = await request("/scene");
+      expect(overview.status).toBe(200);
+      expect(boardSceneSchema.parse(await overview.json()).hud).toMatchObject({ running: true, runningVerify });
+      expect((await detail()).runningVerify).toEqual(runningVerify);
+      const other = { featureId: "mixed", sampleId: "bound" };
+      expect((await detail(other)).verifyIntent).toEqual({
+        code: "verify_sample", params: other, enabled: false, disabledReason: "Board verification is already running",
+      });
+      const conflict = await verify(other);
+      expect(conflict.status).toBe(409);
+      expect(await conflict.json()).toEqual({ verifyId: runningVerify.id });
+    } finally { release(); }
+
+    delete board.testCommand;
+    await write(root, ".yggdrasill/board.json", JSON.stringify(board));
+    expect((await detail()).verifyIntent).toEqual({ code: "verify_sample", params, enabled: true, disabledReason: null });
+    await commit(root, "Remove the test command");
+    await expectRejected("Board has no test command");
   });
 });
 
