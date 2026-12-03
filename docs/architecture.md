@@ -488,6 +488,8 @@ Land with `partial` checks requires `confirmPartialChecks: true` for the selecte
 A completed host check with outcome `passed` for the selected SHA waives the partial-check confirmation. Rebase & retest and a rebuild on a moved target clear current host evidence. Earlier host evidence remains in the conversation cards for its original SHA. Land still requires explicit confirmation for unavailable confined checks.
 The server posts a Land refusal to the conversation and Task thread when the selected candidate is stale, the target moves and triggers a rebuild, or Git refuses the checkout advance. Requests for check confirmation use the normal confirmation responses.
 
+Starting in 16.8, a moved target that triggers a rebuild produces an integration-pending notice in the conversation and Task thread. [Land rebuild notices and line reads](#m10-land-rebuild-notices-and-line-reads-168)
+
 ### M8 WebSocket
 
 Use the same authenticated `/ws`. An M8 client sends `M8ClientMessage {type:"hello", afterSeq?, m8:true}`. It receives the existing snapshot and missed session events, then `m8_ready`, followed by live legacy and M8 frames. `m8_ready` signals that the M8 subscription is active. The existing hello and server message schemas remain available for History-only clients. `M8ServerMessage` parses both sets.
@@ -589,6 +591,11 @@ The current review eligibility and quiet-read rules are specified in [16.7](#m10
 - Passed, partial, and unavailable confined checks all enter the same coordinator review flow. The review wake includes the check outcome, and the existing verdict, progress, and liveness rules apply. Failed checks follow the integration failure path. Land still requires its existing partial or unavailable confirmation even after coordinator approval.
 - Quiet reads validate the argument vector of a single command. Single-quoted segments are literal, and adjacent segments form one word. Inside double quotes, a doubled backslash yields one literal backslash. Dollar signs, backticks, and other backslash sequences inside double quotes require approval. Assignments and unquoted shell syntax, including operators, globbing, substitutions, redirects, and newlines, require approval. The command, flags, project-local operands, and Git configuration still go through the allowlist.
 - Ripgrep supports word and smart-case matching, context counts, file types, match counts, and quoted globs with `--glob` or `-g`. Globs filter the project-local search and must be relative with no parent traversal or glob escapes.
+
+### M10 Land rebuild notices and line reads (16.8)
+
+- When Land detects a moved target, the server posts the existing `task_worker_finished` integration-pending card with the original worker base and tip. The card's display text (`diffStat`) says that the target moved and the server is rebuilding and retesting. When the Task returns to Ready, `task_ready` names the rebuilt candidate for fresh Land approval. Stale candidate requests and Git refusals still post `task_failed` with `failure.kind: "land_refused"`. Build and check failures use the ordinary integration failure path.
+- Quiet reads additionally accept `sed -n 'Ap' FILE…`, `sed -n 'A,Bp' FILE…`, `head -n N FILE…`, `head -N FILE…`, and `tail -n N FILE…`. The shell-words parser handles quoting. Line addresses and counts use decimal digits. Each form requires at least one regular project-local file and uses the same symlink and hard-link restrictions as `cat`. Both the executable selected through `PATH` and its resolved path must be the named binary in `/usr/bin` or `/bin`. Other scripts, flags, and operand forms require approval.
 
 ## Board upkeep (M3)
 

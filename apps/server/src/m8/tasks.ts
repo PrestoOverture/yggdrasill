@@ -644,13 +644,17 @@ export function createTasks(store: Store, ledger: Ledger, sessions: SessionManag
     void done.catch(error => console.error("Task Ready preparation failed", error));
   }
 
-  function rebuild(project: Project, record: TaskRecord, refusedCandidateSha?: string) {
+  function rebuild(project: Project, record: TaskRecord, movedTarget = false) {
     return ledger.write(project.id, tx => {
-      if (refusedCandidateSha) {
-        postLandRefusal(tx, record.item, refusedCandidateSha,
-          "The target branch moved. Review the rebuilt candidate before landing");
+      const { item } = record;
+      if (movedTarget && item.state === "landing") {
+        // The integration-pending card renders this text while the new diff is being built.
+        tx.card({
+          kind: "task_worker_finished", ...cardFields(item), baseSha: item.baseSha, tipSha: item.tipSha,
+          diffStat: "The target branch moved. Rebuilding and retesting on the new target.",
+        });
       }
-      clearStalls(tx, record.item);
+      clearStalls(tx, item);
       return tx.task(update({
         ...record, workerFinished: true, readyAt: undefined, checkoutPrepared: undefined, review: undefined, pendingReady: undefined,
       }, {
@@ -825,7 +829,7 @@ export function createTasks(store: Store, ledger: Ledger, sessions: SessionManag
           if (head && await candidateLanded(project, landing.item, head)) {
             await finishLanding(project, landing, head);
           } else if (head && head !== landing.item.targetSha) {
-            rebuild(project, landing, landing.item.candidateSha);
+            rebuild(project, landing, true);
           } else {
             if (check(project.id, taskId).checkoutPrepared) await restorePreparedCheckout(project, landing.item).catch(() => {});
             const detail = error instanceof ApiError ? error.message : "Could not land the candidate. Check the registered checkout and target branch";
@@ -837,7 +841,7 @@ export function createTasks(store: Store, ledger: Ledger, sessions: SessionManag
           return;
         }
         if (stopped) return;
-        if (result === "moved") rebuild(project, landing, landing.item.candidateSha);
+        if (result === "moved") rebuild(project, landing, true);
         else await finishLanding(project, landing, landing.item.candidateSha);
       }, true);
       if (check(project.id, taskId).item.state === "landed") {

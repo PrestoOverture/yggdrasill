@@ -20,6 +20,7 @@ import { appendBoardRun, boardStatePath, readBoardState } from "../src/board/sta
 import { updateBoard } from "../src/board/write.js";
 import { startServer } from "../src/index.js";
 import { confine } from "../src/m8/confinement.js";
+import { isQuietCoordinatorRead } from "../src/m8/coordinator-reads.js";
 import { candidateDiffFlags } from "../src/m8/diff-flags.js";
 import { buildCandidate, checkCandidate, checkHostCandidate, removeHostCheck } from "../src/m8/integration.js";
 import { candidatePatch, taskDiffLimit } from "../src/m8/task-git.js";
@@ -463,6 +464,23 @@ test("candidate patch stops before the first omitted file", async () => {
   } finally { await rm(dir, { force: true, recursive: true }); }
 }, testTimeout);
 
+test("quiet line reads reject tools shadowed earlier in PATH", async () => {
+  const dir = await realpath(await mkdtemp(join(tmpdir(), "ygg-line-reads-")));
+  try {
+    const root = join(dir, "project");
+    const bin = join(dir, "bin");
+    await Promise.all([mkdir(root), mkdir(bin)]);
+    await writeFile(join(root, "tracked.txt"), "contents\n");
+    await writeFile(join(bin, "sed"), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+    await symlink("/usr/bin/head", join(bin, "head"));
+    const check = (command: string, PATH: string) => isQuietCoordinatorRead({ command, cwd: root }, root, join(root, ".git"), { PATH });
+    for (const command of ["sed -n '1p' tracked.txt", "head -n 1 tracked.txt"]) {
+      expect(await check(command, "/usr/bin:/bin")).toBeTrue();
+      expect(await check(command, `${bin}:/usr/bin:/bin`)).toBeFalse();
+    }
+  } finally { await rm(dir, { force: true, recursive: true }); }
+});
+
 for (const swapAgents of [false, true]) {
   sandboxTest(`only vetted coordinator reads skip the ${swapAgents ? "Codex" : "Claude"} approval card`, async () => {
     const h = await harness({ swapAgents, rgFixture: true });
@@ -471,15 +489,22 @@ for (const swapAgents of [false, true]) {
       const sessionId = selected.conversation.coordinator!.sessionId!;
       await mkdir(join(h.root, "docs"));
       await mkdir(join(h.root, "apps/web/src/state"), { recursive: true });
+      await mkdir(join(h.root, "apps/server/src/m8"), { recursive: true });
+      await writeFile(join(h.root, "apps/server/src/m8/coordinator.ts"), "");
       await writeFile(join(h.root, "docs/architecture.md"), "");
       await writeFile(join(h.root, "quoted path.txt"), "");
       await symlink(join(h.dataDir, "ygg.db"), join(h.root, "outside.txt"));
+      await symlink(join(h.root, "tracked.txt"), join(h.root, "inside.txt"));
+      await symlink(h.dataDir, join(h.root, "outside-dir"));
       const reads = ["git diff", "git show 'HEAD:tracked.txt'", "git log -5 --oneline", "ls -a",
         `cat "quoted path.txt"`, "cat tracked.txt", "rg needle .",
         String.raw`rg -n "formatDuration|validateProfileDraft|describe\\(|"'^## |create_task' docs/architecture.md apps/web/src/state`,
         `rg -n -i -l -F -w -S -C 2 -A 1 -B 0 --type ts --max-count 5 '$(x); a|b > c & d' .`,
         `rg -t ts -m 5 -g '*.ts' --glob '!**/*.test.ts' 'literal $HOME' apps`,
-        `rg --files --glob 'apps/**/*.{ts,tsx}' .`, "rg -F 'first\nsecond' ."];
+        `rg --files --glob 'apps/**/*.{ts,tsx}' .`, "rg -F 'first\nsecond' .",
+        "sed -n '150,295p' apps/server/src/m8/coordinator.ts", 'sed -n "12p" "quoted path.txt" tracked.txt',
+        "sed -n 1,9p tracked.txt", "head -n 40 tracked.txt", 'head -40 "quoted path.txt" tracked.txt',
+        "tail -n 2 tracked.txt"];
       const manual = ["touch created.txt", "curl https://example.invalid", "git diff; touch created.txt",
         "git diff | cat", "git diff --output=created.txt", "cat ../data/ygg.db", "cat outside.txt",
         "git -c core.pager=touch diff", "git --exec-path", "ls > created.txt", "ls $(touch created.txt)",
@@ -488,7 +513,16 @@ for (const swapAgents of [false, true]) {
         "rg --pre=touch needle .", "rg '--pre' touch needle .", "rg -z needle .", "rg --search-zip needle .",
         "rg --files /", "rg --files '../'", "rg needle 'outside.txt'", "rg -g ../*.ts needle .",
         "rg -g '../*.ts' needle .", "rg --glob '/tmp/*.ts' needle .", "rg -g --pre needle .", "rg -C -z needle .",
-        "RG_CONFIG=whatever rg needle .", "rg needle ~", "rg needle *.ts", "rg needle .\nls"];
+        "RG_CONFIG=whatever rg needle .", "rg needle ~", "rg needle *.ts", "rg needle .\nls",
+        "sed -i -n '1p' tracked.txt", "sed -n 's/x/y/' tracked.txt", "sed -n 'w /tmp/x' tracked.txt",
+        "sed -n 'r /tmp/x' tracked.txt", "sed -n 'e' tracked.txt", "sed -n '1e date' tracked.txt",
+        "sed -n -f script tracked.txt", "sed -n -e '1p' tracked.txt", "sed --expression '1p' tracked.txt",
+        "sed -n '1p;1p' tracked.txt", "sed -n '1p\n' tracked.txt", "sed -n '1p'",
+        "sed -n '1p' tracked.txt outside.txt", "sed -n '1p' ../data/ygg.db",
+        "head -n 40 inside.txt", "head -n 40 tracked.txt -v", "head -n 40 docs", "head -40",
+        "head -c 99999999999 tracked.txt", "head -n 40 -", `head -n 40 ${shellQuote(join(h.dataDir, "ygg.db"))}`,
+        "tail -f tracked.txt", "tail -n 2 -f tracked.txt", "tail -2 tracked.txt", "tail -n 2 outside.txt",
+        "tail -c 99999999999 tracked.txt", "tail -n 2 ../data/ygg.db", "tail -n 2 outside-dir/ygg.db"];
       // Presentation text alone never qualifies a request.
       const extra = [{ title: "git diff", command: "touch created.txt" },
         ...(swapAgents ? [
@@ -1724,10 +1758,20 @@ sandboxTest("Land requires partial-check confirmation for each rebuilt candidate
     const command = `test -f worker.txt && test -f newtarget.txt && ${writeReport}`;
     const target = await h.configureChecks(command);
     await h.api("POST", landPath, 202, { candidateSha: original.candidateSha, confirmPartialChecks: true });
-    const moved = await h.card("task_failed", card => card.kind === "task_failed" && card.failure?.candidateSha === original.candidateSha);
-    expect(moved.card).toMatchObject({ detail: expect.stringContaining("The target branch moved"), failure: { kind: "land_refused" } });
+    const moved = await h.card("task_worker_finished", card => card.kind === "task_worker_finished" &&
+      card.workItemId === original.id && card.diffStat.includes("The target branch moved"));
+    expect(moved.card).toMatchObject({
+      baseSha: original.baseSha, tipSha: original.tipSha,
+      diffStat: "The target branch moved. Rebuilding and retesting on the new target.",
+    });
     const fresh = await h.ready(1, task => task.candidateSha !== original.candidateSha);
+    const { cards } = await h.detail(fresh);
+    expect(cards).toContainEqual(moved);
+    const { entries } = await h.history();
+    expect(entries.some(entry => entry.kind === "card" && entry.card.kind === "task_failed" &&
+      entry.card.workItemId === original.id)).toBeFalse();
     const readyCard = await h.card("task_ready", card => card.kind === "task_ready" && card.candidate.candidateSha === fresh.candidateSha);
+    expect(moved.seq).toBeLessThan(readyCard.seq);
     expect(readyCard.card).toMatchObject({ candidate: { checks: fresh.checks, diffFlags: fresh.diffFlags } });
     expect(fresh).toMatchObject({
       targetSha: target, tipSha: original.tipSha, checks: { outcome: "partial", command },

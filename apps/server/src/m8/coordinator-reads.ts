@@ -23,6 +23,7 @@ const gitFlags: Readonly<Record<string, ReadonlySet<string>>> = {
 };
 const rgFlags = new Set(["--files", "--no-config", "--fixed-strings", "--line-number", "--ignore-case", "--word-regexp",
   "--smart-case", "-F", "-n", "-i", "-l", "-w", "-S"]);
+const lineReaders = new Set(["sed", "head", "tail"]);
 // These settings can start helpers, read a different tree, or change the usual diff behavior.
 const unsafeGitConfig = /^(?:fsmonitor\.|extensions\.partialclone$|remote\..*\.promisor$|submodule\.|mailmap\.|gpg\.|core\.(?:fsmonitor|worktree)$|diff\.(?:external|submodule|.+\.(?:command|textconv))$|log\.showsignature$)/i;
 
@@ -114,6 +115,14 @@ function rgPaths(words: ShellWord[]): string[] | undefined {
   return operands;
 }
 
+function lineReaderPaths(name: string, args: string[]): string[] | undefined {
+  const [flag, value, ...paths] = args;
+  if (name === "head" && /^-[0-9]+$/.test(flag)) return args.slice(1);
+  if (flag !== "-n" || value === undefined) return;
+  const operand = name === "sed" ? /^[0-9]+(?:,[0-9]+)?p$/ : /^[0-9]+$/;
+  if (operand.test(value)) return paths;
+}
+
 async function quietGit(exe: string, root: string, args: string[], env: NodeJS.ProcessEnv) {
   if (Object.keys(env).some(key => key.startsWith("GIT_") && !Object.hasOwn(coordinatorReadEnvironment, key))) return false;
   const [command, ...operands] = args;
@@ -154,7 +163,8 @@ export async function isQuietCoordinatorRead(shell: ShellPermission, root: strin
   const words = shellWords(command);
   if (!words?.length) return false;
   const [{ value: name }, ...operands] = words;
-  if (name !== "git" && name !== "rg" && name !== "ls" && name !== "cat") return false;
+  const lineReader = lineReaders.has(name);
+  if (!lineReader && name !== "git" && name !== "rg" && name !== "ls" && name !== "cat") return false;
   if (!env.PATH?.split(":").every(isAbsolute)) return false;
   try {
     const executable = Bun.which(name, { PATH: env.PATH, cwd: root });
@@ -167,6 +177,12 @@ export async function isQuietCoordinatorRead(shell: ShellPermission, root: strin
     }
     const args = operands.map(({ value }) => value);
     if (name === "git") return await quietGit(exe, root, args, env);
+    if (lineReader) {
+      const systemPaths = [`/bin/${name}`, `/usr/bin/${name}`];
+      if (!systemPaths.includes(executable) || !systemPaths.includes(exe)) return false;
+      const paths = lineReaderPaths(name, args);
+      return Boolean(paths?.length && (await Promise.all(paths.map(path => localPath(root, path, true)))).every(Boolean));
+    }
     if (exe !== `/bin/${name}`) return false;
     const positionals = args.filter(arg => !arg.startsWith("-"));
     const flags = args.filter(arg => arg.startsWith("-"));
