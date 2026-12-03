@@ -98,6 +98,8 @@ async function setMode(method: string, id: string, modeId: string) {
 let loaded = false;
 let mcpServer: McpServer | undefined;
 let finishCancellation: (() => void) | undefined;
+let conflictTarget: string | undefined;
+const conflictFiles = ["tracked.txt", "staged.txt"];
 const connection = new AgentApp()
   .onRequest("initialize", ({ params }) => {
     const { fs, terminal, subagents } = params.clientCapabilities ?? {};
@@ -295,6 +297,31 @@ const connection = new AgentApp()
         await message("Holding the worker turn");
         await hold();
         return { stopReason: "cancelled" };
+      }
+      if (brief === "conflict repair") {
+        const marker = `${process.env.FAKE_M8_CHECKOUT}.release`;
+        while (!(await Bun.file(marker).exists())) await Bun.sleep(10);
+        for (const file of conflictFiles) {
+          const before = await readFile(file, "utf8");
+          await writeFile(file, before.replace(/^.*\n/, `worker change to ${file}\n`));
+        }
+        await message("Worker edited both files");
+        return { stopReason: "end_turn" };
+      }
+      if (prompt.text.startsWith("Merge conflicts with ")) {
+        conflictTarget = /git show ([0-9a-f]+):<file>/.exec(prompt.text)?.[1];
+        await message("Worker received the conflict guidance but did not resolve it yet");
+        return { stopReason: "end_turn" };
+      }
+      if (prompt.text === "Apply the repair guidance") {
+        if (!conflictTarget) throw new Error("Expected the conflict target SHA in the repair prompt");
+        for (const file of conflictFiles) {
+          const target = Bun.spawnSync(["git", "show", `${conflictTarget}:${file}`]);
+          if (target.exitCode !== 0) throw new Error(`Could not read ${file} from the target`);
+          await writeFile(file, target.stdout.toString() + `worker change to ${file}\n`);
+        }
+        await message("Worker rewrote both files using the target versions");
+        return { stopReason: "end_turn" };
       }
       const fileTask = /^(file|gate):([a-z]+\.txt)$/.exec(brief ?? "");
       if (fileTask) {

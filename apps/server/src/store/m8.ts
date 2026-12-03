@@ -18,7 +18,7 @@ export type CoordinatorTurn = {
   state: "queued" | "running" | "complete" | "interrupted";
   availableAt: number;
   conversationMessageId?: string;
-  signals?: { taskNumber: number; detail: string; report?: string }[];
+  signals?: { taskNumber: number; detail: string; report?: string; readyCandidateSha?: string }[];
 };
 
 export type ProjectLedger = {

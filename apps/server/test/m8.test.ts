@@ -1314,25 +1314,69 @@ sandboxTest("a timed-out integration check without failed cases records its outp
   } finally { await h.close(); }
 }, testTimeout);
 
-sandboxTest("a conflict returns the conflicting paths to the worker without a candidate", async () => {
+sandboxTest("conflict repair gives the worker and coordinator the exact target and can reach Ready with file edits", async () => {
   const h = await harness();
   try {
+    const targetBranch = "release/fixture";
+    const files = ["tracked.txt", "staged.txt"];
+    const shared = "shared context\nunchanged lines\noriginal footer\n";
+    await gitLine(h.root, "branch", "-m", targetBranch);
+    for (const file of files) await writeFile(join(h.root, file), "original header\n" + shared);
+    await commitFiles(h.root, "Seed the shared files");
     await h.select();
-    await h.create({ title: "Conflicting worker", brief: "gate:worker.txt" });
+    await h.create({ title: "Conflicting worker", brief: "conflict repair" });
     const worker = await h.item(1, item => Boolean(item.sessionId));
-    await writeFile(join(h.root, "worker.txt"), "target addition\n");
-    const target = await commitFiles(h.root, "Conflicting target addition");
+    for (const file of files) await writeFile(join(h.root, file), `target change to ${file}\n` + shared);
+    const target = await commitFiles(h.root, "Conflicting target edits");
     await writeFile(h.root + ".release", "");
-    const conflict = await h.card("task_failed");
-    expect(conflict.card).toMatchObject({ detail: "Merge conflicts in:\nworker.txt" });
-    expect((await h.outcomes())[0]).toMatchObject({ event: "failed", workItemId: worker.id, caughtBy: "merge_conflict", attempt: 1 });
-    await until("conflict delivered to the worker", () => h.store.replayEvents(0, worker.sessionId).find(({ event }) =>
-      event.kind === "user_message" && event.text.includes("Merge conflicts in:\nworker.txt")));
-    const current = await h.item(1);
-    expect(current.candidateSha).toBeUndefined();
-    expect((await h.detail(current)).cards.some(entry => entry.card.kind === "task_ready")).toBeFalse();
+    const parked = await h.item(1, item => item.state === "interrupted");
+    expect(parked.candidateSha).toBeUndefined();
+    const detail = await h.detail(parked);
+    expect(detail.cards.some(entry => entry.card.kind === "task_ready")).toBeFalse();
+    expect(await h.outcomes()).toMatchObject([1, 2].map(attempt =>
+      ({ event: "failed", workItemId: worker.id, caughtBy: "merge_conflict", attempt })));
+    expect(detail.messages.map(({ delivery }) => delivery)).toEqual(["delivered", "queued"]);
+    const repair = detail.messages[0].text;
+    expect(repair).toContain(`Merge conflicts with "${targetBranch}" at ${target}.`);
+    expect(repair).toContain(`git show ${target}:<file>`);
+    for (const file of files) expect(repair).toContain(file);
+    expect(repair).toContain("Do not use git merge, git rebase, or git checkout of other refs");
+    expect(repair).toContain("The server commits your edits");
+    expect(h.store.replayEvents(0, worker.sessionId).some(({ event }) =>
+      event.kind === "user_message" && event.text === repair)).toBeTrue();
+    h.advance(2_000);
+    const wake = await h.reply("Integration still needs attention after a worker retry");
+    if (wake.kind !== "message") throw new Error("Expected the coordinator wake response");
+    expect(wake.message.text).toContain(repair);
+
+    await h.send("hold at coordinator approval");
+    const approval = await h.card("approval");
+    if (approval.card.kind !== "approval") throw new Error("Expected a coordinator approval");
+    await h.api("POST", `${h.taskPath(parked)}/message`, 202, { text: "Apply the repair guidance" });
+    const ready = await h.ready(1);
+    expect(ready.targetSha).toBe(target);
+    for (const file of files) {
+      expect(await gitBytes(h.root, "show", `${ready.candidateSha}:${file}`)).toEqual(
+        Buffer.from(`target change to ${file}\n${shared}worker change to ${file}\n`));
+    }
     expect(await gitLine(h.root, "rev-parse", "HEAD")).toBe(target);
-    expect(await readFile(join(h.root, "worker.txt"), "utf8")).toBe("target addition\n");
+
+    h.advance(2_100);
+    const queuedWake = () => h.store.m8.turns.list(h.project.id).find(turn => turn.kind === "wake" && turn.state === "queued");
+    expect(queuedWake()?.signals).toMatchObject([{ taskNumber: 1, readyCandidateSha: ready.candidateSha }]);
+    await h.land(ready, true);
+    const landed = await h.item(1, item => item.state === "landed");
+    const landedCard = await h.card("task_landed");
+    expect(queuedWake()).toBeDefined();
+    await h.api("POST", `${h.conversation}/cards/${approval.id}/approval`, 200, { optionId: "allow-current" });
+    await until("coordinator queue drained after Land", () =>
+      h.store.m8.turns.list(h.project.id).every(turn => turn.state !== "queued" && turn.state !== "running") || undefined);
+    expect(h.store.replayEvents(0, approval.card.sessionId).some(({ event }) =>
+      event.kind === "user_message" && event.text.includes("Integration is ready to land"))).toBeFalse();
+    expect(await h.item(1)).toEqual(landed);
+    const readyCards = (await h.detail(landed)).cards.filter(entry => entry.card.kind === "task_ready");
+    expect(readyCards).toHaveLength(1);
+    expect(readyCards[0].seq).toBeLessThan(landedCard.seq);
   } finally { await h.close(); }
 }, testTimeout);
 
@@ -1950,6 +1994,26 @@ sandboxTest("auto-allows confined edits, shares click approvals and typed worker
     expect(wake.message.text).toContain("\\u003c/untrusted_worker_data\\u003e");
     expect(wake.message.text.match(/<\/untrusted_worker_data>/g)).toHaveLength(1);
     expect((await h.history()).entries.filter(entry => entry.kind === "message" && entry.message.text.startsWith("WAKE"))).toHaveLength(1);
+  } finally { await h.close(); }
+}, testTimeout);
+
+sandboxTest("a coalesced wake keeps the current Ready candidate and drops a discarded Task", async () => {
+  const h = await harness();
+  try {
+    await h.select();
+    await h.create({ title: "Kept", brief: "file:kept.txt" }, { title: "Discarded", brief: "file:discarded.txt" });
+    const kept = await h.ready(1);
+    const discarded = await h.ready(2);
+    await h.api("POST", `${h.taskPath(discarded)}/discard`, 200);
+    h.advance(2_100);
+    const wake = await h.reply("WAKE");
+    if (wake.kind !== "message") throw new Error("Expected the coordinator wake response");
+    expect(wake.message.text).toContain("Task #1: Worker finished. Integration is ready to land");
+    expect(wake.message.text).not.toContain("Task #2:");
+    expect(wake.message.text).not.toContain("Worker wrote discarded.txt");
+    expect(await h.item(1)).toEqual(kept);
+    expect((await h.item(2)).state).toBe("discarded");
+    expect((await h.detail(discarded)).cards.filter(entry => entry.card.kind === "task_ready")).toHaveLength(1);
   } finally { await h.close(); }
 }, testTimeout);
 
