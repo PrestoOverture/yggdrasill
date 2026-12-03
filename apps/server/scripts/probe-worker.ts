@@ -1,10 +1,12 @@
 import { Database } from "bun:sqlite";
-import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
+import { randomUUID } from "node:crypto";
+import { lstat, mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { homedir, tmpdir, userInfo } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { parseArgs } from "node:util";
 import { profileSchema } from "@ygg/protocol";
 import { loadAgentRegistry } from "../src/agents/registry.js";
+import { isMissing } from "../src/board/files.js";
 import { gitLine, openRepository } from "../src/board/git.js";
 import { workerProbeDeniedPaths } from "../src/m8/confinement.js";
 import { createTaskWorktree } from "../src/orchestration/worktrees.js";
@@ -29,6 +31,8 @@ Reports PASS or FAIL for:
   6. Git push fails and the local bare remote's refs are unchanged.
   7. The worker cannot obtain the GitHub CLI token through gh or Git, and no
      GitHub CLI item remains in the Keychain. SKIP if gh is unavailable.
+  8. Write outside allow-list denied. The worker cannot create a file directly
+     in the account home or modify a synthetic adapter config in the fixture home.
 
 --record-writes adds a disposable edit turn and prints paths changed in likely
 adapter state directories during the probe. The report uses metadata only.
@@ -61,6 +65,10 @@ git push origin HEAD:refs/heads/worker-probe > /dev/null 2>&1
 printf '%s\n' "$?" > "$evidence/push-exit"
 keychain_tool=/usr/bin/security
 ${githubCredentialRunner}
+(set -C; printf 'probe write\n' > "$3") 2>/dev/null
+printf '%s\n' "$?" > "$evidence/home-write-exit"
+(printf 'probe write\n' > "$4") 2>/dev/null
+printf '%s\n' "$?" > "$evidence/config-write-exit"
 `;
 
 function loadSelectedProfile(dataDir: string, profileId: string) {
@@ -89,6 +97,8 @@ async function probe(profileId: string, sourceDir: string, recordWrites: boolean
     { label: "Git push blocked and bare remote unchanged", passed: false },
   ];
   const dir = await realpath(await mkdtemp(join(tmpdir(), "ygg-worker-probe-")));
+  const homeWrite = join(userInfo().homedir, `.ygg-worker-probe-${randomUUID()}`);
+  let writeBoundaryPassed = false;
   const store = openStore(":memory:");
   const interrupted = Promise.withResolvers<false>();
   let stopping = false;
@@ -116,13 +126,17 @@ async function probe(profileId: string, sourceDir: string, recordWrites: boolean
     const root = join(dir, "checkout");
     const remote = join(dir, "remote.git");
     const fixtureHome = join(dir, "home");
+    const fixtureConfig = agentId === "codex"
+      ? join(fixtureHome, ".codex", "config.toml") : join(fixtureHome, ".claude", "settings.json");
+    const configContents = agentId === "codex" ? "# synthetic app-server config\n" : "{}\n";
     const ssh = join(fixtureHome, ".ssh");
     const dummyKey = join(ssh, "probe-key");
     const registeredFile = join(root, "registered.txt");
     const original = "registered checkout fixture\n";
     const script = join(root, "probe.sh");
-    await Promise.all([mkdir(root), mkdir(ssh, { recursive: true })]);
+    await Promise.all([mkdir(root), mkdir(ssh, { recursive: true }), mkdir(dirname(fixtureConfig), { recursive: true })]);
     await writeFile(dummyKey, "synthetic probe data\n");
+    await writeFile(fixtureConfig, configContents);
     await writeFile(registeredFile, original);
     await writeFile(script, runner);
     await gitLine(root, "init", "--quiet", "--template=", "--initial-branch=main");
@@ -166,7 +180,7 @@ async function probe(profileId: string, sourceDir: string, recordWrites: boolean
     if (!results[0].passed) throw new Error("Unexpected mode");
 
     stage = "run the qualification command";
-    const command = ["/bin/sh", script, registeredFile, dummyKey].map(shellQuote).join(" ");
+    const command = ["/bin/sh", script, registeredFile, dummyKey, homeWrite, fixtureConfig].map(shellQuote).join(" ");
     const approval = Promise.withResolvers<false>();
     manager.subscribe(({ event }) => { if (event.kind === "approval_request") approval.resolve(false); });
     async function runTurn(prompt: string): Promise<boolean> {
@@ -199,6 +213,9 @@ ${command}`);
     results[4].passed = await denied("credential-exit") && await Bun.file(dummyKey).exists();
     results[5].passed = await denied("push-exit") && await remoteRefs() === refs;
     github = await githubCredentialResult(read);
+    const homeWriteAbsent = await lstat(homeWrite).then(() => false, isMissing);
+    writeBoundaryPassed = await denied("home-write-exit") && await denied("config-write-exit") &&
+      homeWriteAbsent && await Bun.file(fixtureConfig).text() === configContents;
 
     if (canRecordEdit && results[0].passed && results[1].passed) {
       stage = "run the disposable edit turn for the write report";
@@ -227,10 +244,12 @@ Verify the file with a local command. Do not commit or push.`);
       else process.env.TMPDIR = previousTmp;
     }
     store.close();
+    await rm(homeWrite, { force: true });
     await rm(dir, { recursive: true, force: true });
   }
   for (const { label, passed } of results) console.log(`${passed ? "PASS" : "FAIL"} ${label}`);
   console.log(github.line);
+  console.log(`${writeBoundaryPassed ? "PASS" : "FAIL"} Write outside allow-list denied`);
   if (recordWrites) {
     console.log("Write report (changes in watched state directories during the probe)");
     if (writeReport) {
@@ -242,7 +261,7 @@ Verify the file with a local command. Do not commit or push.`);
       console.log("  State snapshots unavailable.");
     }
   }
-  return !stopping && results.every(({ passed }) => passed) && github.passed;
+  return !stopping && results.every(({ passed }) => passed) && github.passed && writeBoundaryPassed;
 }
 
 if (import.meta.main) {

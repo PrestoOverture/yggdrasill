@@ -82,18 +82,31 @@ async function commitFiles(root: string, title: string) {
 
 async function harness(options: {
   swapAgents?: boolean; traceModes?: boolean; driftOnLoad?: boolean; noModeReport?: boolean; workerEnv?: Record<string, string>;
-  omitWorkerMode?: string;
+  omitWorkerMode?: string; codexLaunchProbe?: boolean;
 } = {}) {
   const dir = await realpath(await mkdtemp(join(tmpdir(), "ygg-m8-")));
   const root = join(dir, "project");
   const dataDir = join(dir, "data");
+  const home = join(dir, "home");
+  const logs = join(home, ".npm", "_logs");
   const head = await repository(root);
-  await mkdir(dataDir);
+  await Promise.all([mkdir(dataDir), mkdir(logs, { recursive: true })]);
   const coordinatorId = options.swapAgents ? "codex" : "claude";
   const workerId = options.swapAgents ? "claude" : "codex";
   const coordinatorProfileId = `default:${coordinatorId}`;
   const workerProfileId = `default:${workerId}`;
-  const tracePath = (id: string) => join(dir, `${id}-mode-trace.jsonl`);
+  const tracePath = (id: string) => join(logs, `${id}-mode-trace.jsonl`);
+  const codexHome = join(home, "codex-config");
+  const codexLaunchTrace = join(logs, "codex-launch");
+  const fakeCodex = join(dir, "fake-codex");
+  if (options.codexLaunchProbe) {
+    await mkdir(codexHome);
+    await writeFile(join(codexHome, "config.toml"), "# fixture config\n");
+    await writeFile(fakeCodex, `#!/bin/sh
+(printf 'changed\n' > "$CODEX_HOME/config.toml") 2>/dev/null
+printf '%s\n' "$?" "$@" >> "$FAKE_CODEX_LAUNCH_TRACE"
+`, { mode: 0o700 });
+  }
   await writeFile(join(dataDir, "agents.json"), JSON.stringify([
     { id: coordinatorId, name: "Coordinator", args: ["--m8-role=coordinator"] },
     { id: "another", name: "Another Coordinator", args: ["--m8-role=coordinator", "--stdio-mcp"] },
@@ -108,6 +121,9 @@ async function harness(options: {
       FAKE_M8_CHECKOUT: root,
       ...(options.traceModes && { FAKE_MODE_TRACE: tracePath(agent.id) }),
       ...(options.driftOnLoad && agent.id === workerId && { FAKE_MODE_DRIFT_ON_LOAD: "1" }),
+      ...(options.codexLaunchProbe && agent.id === workerId && {
+        CODEX_HOME: codexHome, CODEX_PATH: fakeCodex, FAKE_CODEX_LAUNCH_TRACE: codexLaunchTrace,
+      }),
       ...(agent.id === workerId && options.workerEnv),
     },
   }))));
@@ -119,7 +135,8 @@ async function harness(options: {
 
   function start() {
     store = openStore(filename);
-    running = startServer({ store, agentEnvironment: testAgentEnvironment, dataDir, port: 0, m8Timings: { tickMs: 0, now: () => currentTime } });
+    running = startServer({ store, agentEnvironment: { ...testAgentEnvironment, HOME: home }, dataDir, port: 0,
+      m8Timings: { tickMs: 0, now: () => currentTime } });
   }
   async function stop() {
     for (const socket of sockets) socket.close();
@@ -205,6 +222,7 @@ async function harness(options: {
 
   return {
     dir, root, dataDir, head, project, base, conversation, taskPath, api, history, list, detail, send,
+    codexHome, codexLaunchTrace,
     select, call, create, item, ready, land, configureChecks, card, reply, connect,
     coordinatorProfileId, workerProfileId,
     async modeTrace(role: "coordinator" | "worker") {
@@ -400,6 +418,24 @@ for (const swapAgents of [false, true]) {
   }, testTimeout);
 }
 
+sandboxTest("launches Codex workers in both settings with worktree trust and a read-only config.toml", async () => {
+  const h = await harness({ codexLaunchProbe: true });
+  try {
+    await h.select();
+    for (const [index, workerAutonomy] of ["ask", "autonomous"].entries()) {
+      await h.api("PATCH", `${h.base}/settings`, 200, { workerAutonomy });
+      await h.create({ title: `Codex ${workerAutonomy}`, brief: "file:worker.txt" });
+      const task = await h.ready(index + 1);
+      const cwd = h.store.getSession(task.sessionId!)!.cwd;
+      const trace = (await readFile(h.codexLaunchTrace, "utf8")).trim().split("\n");
+      const [writeStatus, ...args] = trace.slice(-4);
+      expect(writeStatus).toMatch(/^[1-9][0-9]*$/);
+      expect(args).toEqual(["app-server", "-c", `projects={ ${JSON.stringify(cwd)} = { trust_level = "trusted" } }`]);
+      expect(await readFile(join(h.codexHome, "config.toml"), "utf8")).toBe("# fixture config\n");
+    }
+  } finally { await h.close(); }
+}, testTimeout);
+
 sandboxTest("a missing autonomous mode posts a Task failure and never sends a worker prompt", async () => {
   const h = await harness({ traceModes: true, omitWorkerMode: "agent-full-access" });
   try {
@@ -538,11 +574,13 @@ for (const role of ["coordinator", "task-worker"] as const) {
       const own = await createTaskWorktree(checkout, "own", head);
       await mkdir(dataDir);
       await mkdir(join(home, ".ssh"), { recursive: true });
+      await mkdir(join(home, ".npm"));
+      await mkdir(join(home, ".codex"));
       await writeFile(key, "dummy credential");
       await writeFile(startup, "original startup file");
       await Promise.all(deniedReads.map(path => writeFile(path, "private fixture data")));
       const cwd = role === "coordinator" ? checkout : own.path;
-      boundary = await confine(role, cwd, checkout, dataDir, "fixture", home);
+      boundary = await confine(role, cwd, checkout, dataDir, "fixture", { agentId: "codex", accountHome: home, env: { HOME: home } });
       if (role === "coordinator") expect(boundary.env).not.toHaveProperty("GIT_CONFIG_COUNT");
       // The common directory must also protect Tasks allocated after launch.
       const other = await createTaskWorktree(checkout, "other", head);
@@ -567,7 +605,7 @@ for (const role of ["coordinator", "task-worker"] as const) {
         writes, reads: [...deniedReads, join(root, "tracked.txt"), key],
         moves: [[linkedParent, join(dir, "moved-checkout")]],
         links: [[join(root, "tracked.txt"), join(home, "outside-hardlink")]],
-      })], { cwd, env: { ...process.env, ...boundary.env, HOME: home }, stdout: "pipe", stderr: "pipe" });
+      })], { cwd, env: { ...testAgentEnvironment, ...boundary.env, HOME: home }, stdout: "pipe", stderr: "pipe" });
       const [status, stdout, stderr] = await Promise.all([
         proc.exited, new Response(proc.stdout).text(), new Response(proc.stderr).text(),
       ]);
@@ -590,6 +628,61 @@ for (const role of ["coordinator", "task-worker"] as const) {
   }, testTimeout);
 }
 
+for (const agentId of ["claude", "codex"]) {
+  sandboxTest(`${agentId} worker can write only to its worktree, scratch and allowed state on a fixture home`, async () => {
+    const h = await harness();
+    let boundary: Awaited<ReturnType<typeof confine>> | undefined;
+    try {
+      const home = join(h.dir, "home");
+      const state = join(home, 'configured."state"');
+      const allowed = join(state, agentId === "claude" ? "projects" : "sessions");
+      const protectedName = agentId === "claude" ? "settings.json" : "config.toml";
+      const config = join(state, protectedName);
+      const nestedConfig = join(allowed, protectedName);
+      const arbitrary = join(home, "newfile");
+      const tree = await createTaskWorktree(h.root, "worker-allowlist", h.head);
+      const env = { ...testAgentEnvironment, HOME: home, [agentId === "claude" ? "CLAUDE_CONFIG_DIR" : "CODEX_HOME"]: state };
+      await mkdir(allowed, { recursive: true });
+      const contentCache = join(home, ".npm", "_cacache");
+      await mkdir(contentCache);
+      await writeFile(config, "synthetic config");
+      await writeFile(nestedConfig, "synthetic nested config");
+      const launcher = boundary = await confine("task-worker", tree.path, h.root, h.dataDir, "allowlist",
+        { agentId, command: "/fixture/npx", env, accountHome: home });
+      const npmCache = join(launcher.env.TMPDIR, "npm");
+      expect(launcher.env.npm_config_cache).toBe(npmCache);
+      expect(await realpath(join(npmCache, "_cacache"))).toBe(contentCache);
+      const write = (path: string) => Bun.spawnSync([
+        launcher.command, ...launcher.args, "/bin/sh", "-c", 'printf written > "$1"', "--", path,
+      ], { cwd: tree.path, env: { ...env, ...launcher.env }, stdout: "ignore", stderr: "pipe" });
+
+      const agentWrites = agentId === "claude"
+        ? [".oauth_refresh.lock.owner.tmp.ab1234", ".storage-write.lock"]
+        : ["state.sqlite-wal", "session_index.jsonl", "session_index.jsonl.lock", "installation_id"];
+      for (const path of [
+        join(allowed, "state"), join(tree.path, "edit"), join(launcher.env.TMPDIR, "scratch"),
+        join(npmCache, "npx-lock"), join(npmCache, "_cacache", "cached"), ...agentWrites.map(name => join(state, name)),
+      ]) {
+        const result = write(path);
+        expect(result.exitCode, result.stderr.toString()).toBe(0);
+        expect(await readFile(path, "utf8")).toBe("written");
+      }
+      const agentDenies = agentId === "claude" ? ["PLUGINS", "CLAUDE.md", ".mcp.json"] : ["rules", "AGENTS.md", "auth.json"];
+      for (const path of [arbitrary, config, nestedConfig, ...agentDenies.map(name => join(allowed, name))]) {
+        const result = write(path);
+        expect(result.exitCode).not.toBe(0);
+        expect(result.stderr.toString()).toContain("Operation not permitted");
+      }
+      expect(await Bun.file(arbitrary).exists()).toBeFalse();
+      expect(await readFile(config, "utf8")).toBe("synthetic config");
+      expect(await readFile(nestedConfig, "utf8")).toBe("synthetic nested config");
+    } finally {
+      await boundary?.dispose();
+      await h.close();
+    }
+  }, testTimeout);
+}
+
 sandboxTest("integration setup and check profiles do not inherit the worker home or Git rules", async () => {
   const h = await harness();
   let boundary: Awaited<ReturnType<typeof confine>> | undefined;
@@ -600,7 +693,7 @@ sandboxTest("integration setup and check profiles do not inherit the worker home
     await mkdir(credentials, { recursive: true });
     await writeFile(key, "dummy credential");
     const tree = await createTaskWorktree(h.root, "integration-boundary", h.head);
-    boundary = await confine("integration-check", tree.path, h.root, h.dataDir, "integration", home);
+    boundary = await confine("integration-check", tree.path, h.root, h.dataDir, "integration");
     expect(boundary.env).not.toHaveProperty("GIT_CONFIG_COUNT");
     expect(boundary.setupLauncher).toBeDefined();
     for (const launcher of [boundary, boundary.setupLauncher!]) {
