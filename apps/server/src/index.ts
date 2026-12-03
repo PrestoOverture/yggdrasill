@@ -38,6 +38,7 @@ export function startServer(options: {
   });
   const sessions = createSessionManager({
     store: options.store, registry, profiles, hub, mcp, dataDir: options.dataDir, agentEnvironment: options.agentEnvironment,
+    launchToken: token,
   });
   const runs = createRunEngine({ store: options.store, sessions, hub });
   registerRunTools(mcp, runs);
