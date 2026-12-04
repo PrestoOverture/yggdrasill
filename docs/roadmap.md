@@ -161,6 +161,27 @@ Replaces M9.3 for now (hidden packages deferred). Design: `architecture.md` → 
 
 **Real Test M10 passed** 2026-12-04 (A run 1; B and C run 2; details in `progress.md`). Same-provider review (Codex reviewing Codex) because the Claude account was out of credits. Open design question: a Task that adds a new module cannot earn solid green by revert (finding (i)).
 
+## M11 — Solid green from hidden acceptance packages (roundtable 2026-12-04, consensus + person)
+
+The person corrected what falsification means (c2c 0.5.0): solid green comes from the coordinator's hidden acceptance package, not from the implementer's tests on revert. Design: `architecture.md` → "Solid green from hidden acceptance packages (M11)". Status definitions: `board-format.md` §5.1.
+
+| Task | Who | Depends on | Scope |
+|---|---|---|---|
+| 17.1 Protocol (additive) for M11, `ContainerEngine` (Docker + fake), isolation probe and worker read-deny for the Docker socket and data dir | Codex | — | `packages/protocol`, `apps/server` |
+| 17.2 Package store, inline freeze / status / revise / cancel MCP tools, 2× base check, watchdog, wake, leak guards | Codex | 17.1 | `apps/server` |
+| 17.3 Lifecycle (acceptance before review, revision re-gate, Land confirmation and override, moved target), Board `source: "acceptance"`, mapping, forced-Land concern | Codex | 17.2 | `apps/server` |
+| 17.4 Web: acceptance block on Ready and Task panel, Land confirmation, L2 provenance, amber feature marker and rail item, settings | Gemini | 17.1 | `apps/web` |
+| 17.5 Real Test M11, then revert becomes reference only | Claude | 17.3, 17.4 | — |
+
+**Real Test M11** (clone of this repo, live Docker, no person):
+1. The isolation probe passes.
+2. A package whose `new` test passes on base is rejected; the coordinator re-freezes it by itself.
+3. A clean packaged Task lands, and its sample turns solid green with `source: "acceptance"`, with no exposure.
+4. A wrong package is revised and re-gates with zero worker turns.
+5. A drifting worker is sent back by the coordinator and lands green.
+6. A moved target reports `overlap`, and a later commit to the feature turns it dashed.
+7. A forced Land gives no solid green; the amber marker and the rail item show, and Mark seen clears the emphasis only.
+
 ## Next
 
 Resumed 2026-12-03 (the paused-for project was c2c, now released). Item 5 is M9.
