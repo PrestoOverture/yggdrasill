@@ -1,5 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { BoardRun, BoardVerifyRequest, Feature, Project } from "@ygg/protocol";
+import { acceptanceLandHistory, mappedOutcome, withAcceptanceSamples } from "../acceptance/board-evidence.js";
+import type { createAcceptancePackages } from "../acceptance/packages.js";
 import { candidateDiffFlags, isTestPath } from "../m8/diff-flags.js";
 import { falsificationRecord, falsifyCommit, finishedWithReport, identifiedCases } from "../m8/falsification.js";
 import { boardCheck, checkConfinedCommit, removeIntegration } from "../m8/integration.js";
@@ -49,7 +51,7 @@ async function prepareBoardVerify(repo: Repository, request: BoardVerifyRequest)
   return { board, check, head, baseSha, statePath: await boardStatePath(repo) };
 }
 
-export function createBoardVerifier(store: Store, dataDir: string) {
+export function createBoardVerifier(store: Store, dataDir: string, acceptance?: ReturnType<typeof createAcceptancePackages>) {
   const active = new Map<string, { controller: AbortController; done: Promise<void> }>();
   let stopped = false;
   const date = () => new Date().toISOString();
@@ -57,11 +59,34 @@ export function createBoardVerifier(store: Store, dataDir: string) {
     if (stopped) throw new BoardError(503, "Board verification is shutting down");
   }
 
+  async function prepare(projectId: string | undefined, repo: Repository, request: BoardVerifyRequest) {
+    assertBoardTestIdle(repo);
+    if (projectId) {
+      const records = store.m8.verifications.listAll(projectId);
+      if (records.some(record => record.source === "acceptance" && record.kind === "land")) {
+        const head = await gitLine(repo.root, "rev-parse", "--verify", "HEAD");
+        const board = await committedBoard(repo.root, head);
+        const lands = await acceptanceLandHistory(repo.root, head, records);
+        const feature = board?.features.find(feature => feature.id === request.featureId);
+        if (board && feature && withAcceptanceSamples(feature, lands).samples.some(sample => sample.id === request.sampleId)) {
+          for (const land of [...lands].reverse()) {
+            const anchor = land.anchors.find(anchor => anchor.featureId === request.featureId && anchor.sampleId === request.sampleId);
+            if (!anchor) continue;
+            const version = acceptance?.version(projectId, land);
+            if (!version) throw new BoardError(409, "The frozen acceptance package is unavailable");
+            return { board, head, baseSha: land.targetSha, diagnostic: { land, anchor, version } };
+          }
+        }
+      }
+    }
+    return { ...await prepareBoardVerify(repo, request), diagnostic: undefined };
+  }
+
   return {
-    async availability(repo: Repository, request: BoardVerifyRequest) {
+    async availability(repo: Repository, request: BoardVerifyRequest, projectId?: string) {
       let disabledReason: string | null = null;
       try {
-        await prepareBoardVerify(repo, request);
+        await prepare(projectId, repo, request);
         assertAcceptingRequests();
         assertBoardTestIdle(repo);
       } catch (error) {
@@ -70,7 +95,8 @@ export function createBoardVerifier(store: Store, dataDir: string) {
       return { disabledReason, runningVerify: getRunningBoardVerify(repo) };
     },
     async start(project: Project, repo: Repository, request: BoardVerifyRequest, publish: (rev: number) => void) {
-      const { board, check, head, baseSha, statePath } = await prepareBoardVerify(repo, request);
+      const prepared = await prepare(project.id, repo, request);
+      const { board, head, baseSha, diagnostic } = prepared;
       assertAcceptingRequests();
       const { featureId, sampleId } = request;
       const id = randomUUID();
@@ -79,6 +105,16 @@ export function createBoardVerifier(store: Store, dataDir: string) {
       const controller = new AbortController();
       const { signal } = controller;
       const done = Promise.resolve().then(async () => {
+        if (diagnostic) {
+          const { land, anchor, version } = diagnostic;
+          const report = await acceptance!.run(project, version, head, { signal });
+          if (!signal.aborted) store.m8.verifications.set(project.id, id, {
+            id, source: "acceptance", kind: "diagnostic", landId: land.id,
+            featureId, sampleId, commit: head, at: startedAt, outcome: mappedOutcome(report, anchor.cases),
+          });
+          return;
+        }
+        const { check, statePath } = prepared;
         let results: JUnitCase[] | undefined;
         let run: BoardRun | undefined;
         let falsification;
@@ -110,7 +146,7 @@ export function createBoardVerifier(store: Store, dataDir: string) {
         store.m8.verifications.set(project.id, id, evidence);
         if (run) appendBoardRun(statePath, run);
       }).catch(() => console.error(`Could not save Board verification ${id}`)).finally(async () => {
-        await removeIntegration(project, id).catch(() => console.error(`Could not remove Board verification checkout ${id}`));
+        if (!diagnostic) await removeIntegration(project, id).catch(() => console.error(`Could not remove Board verification checkout ${id}`));
         active.delete(id);
         release();
         const latest = await gitLine(repo.root, "rev-parse", "--verify", "HEAD")

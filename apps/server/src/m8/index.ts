@@ -41,7 +41,10 @@ export function createM8Engine(store: Store, sessions: SessionManager, hub: Retu
   const ledger = createLedger(store, hub.publishM8, timings.now);
   const { db, date, now } = ledger;
   const coordinator = createCoordinator(store, ledger, sessions, timings.wakeMs, reviewProgress);
-  const acceptance = createAcceptancePackages(store, engine, dataDir, coordinator.acceptanceWake, acceptanceOptions);
+  const acceptance = createAcceptancePackages(store, engine, dataDir, (project, signal, chainId) => {
+    coordinator.acceptanceWake(project, signal, chainId);
+    queueMicrotask(() => { void ready.then(() => tasks.pump(project)); });
+  }, acceptanceOptions);
   const tasks = createTasks(store, ledger, sessions, coordinator, timings.waitingMs, dataDir, hub.publishBoard, acceptance);
   let stopped = false;
 
@@ -251,7 +254,7 @@ export function createM8Engine(store: Store, sessions: SessionManager, hub: Retu
   }
 
   return {
-    ready, boardRecovery, tick, tasks, project, coordinator,
+    ready, boardRecovery, tick, tasks, project, coordinator, acceptance,
     async shutdown() {
       stopped = true;
       clearInterval(timer);
@@ -316,7 +319,9 @@ export function createM8Engine(store: Store, sessions: SessionManager, hub: Retu
             },
             status: (packageId: string) => acceptance.status(id, packageId),
             revise(input: Parameters<typeof acceptance.revise>[1]) {
-              return acceptance.revise(current, input, activeCoordinator(current, sessionId).chainId);
+              requireActiveReviewCoordinator(current, sessionId);
+              return acceptance.revise(current, input, activeCoordinator(current, sessionId).chainId,
+                version => tasks.stageRevision(current, input.packageId, version));
             },
             cancel(input: Parameters<typeof acceptance.cancel>[1]) {
               return acceptance.cancel(current, input, activeCoordinator(current, sessionId).chainId);
@@ -346,6 +351,10 @@ export function createM8Engine(store: Store, sessions: SessionManager, hub: Retu
           approveCandidate(taskId: string, sha: string, attempt: number, summary: string) {
             requireActiveReviewCoordinator(current, sessionId);
             return tasks.approveCandidate(current, taskId, sha, attempt, sessions.redactTaskPatch(summary, false).trim());
+          },
+          decideAcceptance(taskId: string, sha: string, attempt: number, decision: "rerun" | "keep") {
+            requireActiveReviewCoordinator(current, sessionId);
+            return tasks.decideAcceptance(current, taskId, sha, attempt, decision);
           },
           requestRework(taskId: string, sha: string, attempt: number, findings: string) {
             requireActiveReviewCoordinator(current, sessionId);

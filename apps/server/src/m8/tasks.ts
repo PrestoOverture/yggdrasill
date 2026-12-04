@@ -4,7 +4,9 @@ import type {
   AgentEvent, BoardRun, CreateWorkItemRequest, LandWorkItemRequest, Project, SessionMode, TaskFailure, TaskOutcomeCaughtBy,
   TaskRoutedCard, WorkItem, WorkItemCandidate, WorkItemCheck, WorkItemMessage, WorkItemReviewVerdict, WorkItemWait,
 } from "@ygg/protocol";
+import { makeAcceptanceLand } from "../acceptance/board-evidence.js";
 import { exposesPackage, type createAcceptancePackages } from "../acceptance/packages.js";
+import { acceptanceFailed, acceptanceFailingCount, acceptanceSummary } from "../acceptance/task-evidence.js";
 import { BoardError, gitLine, openRepository } from "../board/git.js";
 import { committedBoard } from "../board/files.js";
 import type { JUnitCase } from "../board/junit.js";
@@ -59,7 +61,7 @@ export function checkSummary(check: WorkItemCheck | undefined, candidateSha: str
 class CandidateActionError extends ApiError {
   constructor(message: string,
     readonly code: "candidate_changed" | "checks_unavailable_confirmation_required" | "partial_checks_confirmation_required" |
-      "unreviewed_confirmation_required",
+      "unreviewed_confirmation_required" | "acceptance_failed_confirmation_required",
     readonly candidateSha: string | null, readonly skippedCount?: number) {
     super(409, message);
   }
@@ -114,6 +116,12 @@ export function createTasks(store: Store, ledger: Ledger, sessions: SessionManag
   function update(record: TaskRecord, patch: Partial<WorkItem>): TaskRecord {
     const item = { ...record.item, ...patch, updatedAt: date() } as WorkItem;
     if (item.state !== "waiting" && "wait" in item) delete (item as Partial<typeof item>).wait;
+    // Attached packages stay private until the candidate pipeline publishes its first summary.
+    if (record.acceptance && (item.acceptance || record.integrationAttempt)) {
+      item.acceptance = acceptanceSummary({ ...record, item }, acceptance.version(item.projectId, {
+        ...record.acceptance, version: record.pendingAcceptance?.revision ?? record.acceptance.version,
+      }));
+    }
     return { ...record, item };
   }
 
@@ -180,14 +188,14 @@ export function createTasks(store: Store, ledger: Ledger, sessions: SessionManag
         createdAt: date(), updatedAt: date(),
       };
       const item: WorkItem = wait ? { ...base, state: "waiting", wait } : { ...base, state: "queued" };
-      const record = { item, chainId, relatedChainIds, acceptance: attachment() };
+      const record = update({ item, chainId, relatedChainIds, acceptance: attachment() }, {});
       tx.task(record);
       if (wait?.blocker) wake(tx, record, wait.detail);
       for (const other of overlapping) {
         tx.task(update(other, { overlappingWorkItemIds: [...other.item.overlappingWorkItemIds, taskId] }));
       }
       tx.card({ kind: "task_created", ...cardFields(item), title: item.title, overlappingWorkItemIds: item.overlappingWorkItemIds });
-      return item;
+      return record.item;
     };
   }
 
@@ -222,14 +230,16 @@ export function createTasks(store: Store, ledger: Ledger, sessions: SessionManag
   }
 
   function guardWorkerText(record: TaskRecord, text: string) {
-    acceptance.guard(record.item.projectId, record.acceptance, [text]);
+    acceptance.guard(record.item.projectId, record.acceptance, [text],
+      record.acceptanceResult?.report.tests.map(({ test }) => test));
   }
 
   function supersedeReview(record: TaskRecord) {
     if (record.item.state !== "reviewing") return record;
     // Void the exact candidate in the same transaction as the incoming message,
     // even when the worker has to wait for an available slot.
-    return update({ ...record, review: undefined, workerFinished: true, integrationReport: undefined }, {
+    return update({ ...record, review: undefined, workerFinished: true, integrationReport: undefined,
+      acceptanceResult: undefined, acceptanceRebuild: undefined }, {
       ...clearCandidate, state: "working", detail: "A follow-up superseded candidate review",
     });
   }
@@ -406,6 +416,7 @@ export function createTasks(store: Store, ledger: Ledger, sessions: SessionManag
           const integrationRepairSent = queued && queued.id !== latest.integrationRepairMessageId ? false : latest.integrationRepairSent;
           tx.task(update({
             ...latest, workerFinished: false, readyAt: undefined, pendingReady: undefined,
+            pendingAcceptance: undefined, acceptanceResult: undefined, acceptanceRebuild: undefined,
             integrationRepairSent, started: true, activeDelivery: queued?.id ?? taskId,
             integrationBlocked: undefined,
           }, { ...clearCandidate, state: "working", lastActivityAt: date(), detail: undefined }));
@@ -525,7 +536,14 @@ export function createTasks(store: Store, ledger: Ledger, sessions: SessionManag
           integrationFailed(checks.failureKind ?? "runner", checks.detail ?? "Integration checks failed", { checks }, canRepair);
           return;
         }
-        enterReview(project, update(current(), { checks, reworkCount: checking.item.reworkCount ?? 0 }), candidate.tree);
+        const checked = update(current(), { checks, reworkCount: checking.item.reworkCount ?? 0 });
+        if (checked.acceptance && (!checked.acceptanceRebuild || checked.acceptanceRebuild.targetSha === checked.item.targetSha)) {
+          ledger.write(id, tx => tx.task(queueAcceptance({
+            ...checked, acceptanceRebuild: undefined, acceptanceResult: undefined,
+          }, candidate.tree)));
+        } else {
+          enterReview(project, checked, candidate.tree);
+        }
       } catch (error) {
         if (!allowed()) return;
         if (error instanceof IntegrationConflictMarkers) {
@@ -565,8 +583,11 @@ export function createTasks(store: Store, ledger: Ledger, sessions: SessionManag
   });
 
   function scheduleReady(tx: LedgerWrite, record: TaskRecord, verdict: WorkItemReviewVerdict, falsify: boolean) {
+    if (acceptanceFailed(record)) verdict = { outcome: "concern", summary: `acceptance failing: ${acceptanceFailingCount(record)}` };
     return tx.task(update({
-      ...record, review: undefined, reworkFrom: undefined, pendingReady: { verdict, falsify },
+      ...record, review: undefined, reworkFrom: undefined,
+      acceptanceRebuild: record.acceptanceRebuild && { ...record.acceptanceRebuild, decision: record.acceptanceRebuild.decision ?? "keep" },
+      pendingReady: { verdict, falsify: record.acceptance ? true : falsify },
     }, { state: "working", detail: "Preparing the Ready card" }));
   }
 
@@ -588,6 +609,96 @@ export function createTasks(store: Store, ledger: Ledger, sessions: SessionManag
     });
   }
 
+  function queueAcceptance(record: TaskRecord, tree: string, revision?: number) {
+    return update({ ...record, review: undefined, pendingAcceptance: { tree, revision } }, {
+      state: "working", detail: revision ? "Checking an acceptance revision on the base" : "Running acceptance on the candidate",
+      acceptance: record.item.acceptance && { ...record.item.acceptance, stalled: undefined },
+    });
+  }
+
+  function stageRevision(project: Project, packageId: string, version: number) {
+    const reviewing = records(project.id).filter(record => record.review && record.item.state === "reviewing" &&
+      record.acceptance?.packageId === packageId);
+    if (!reviewing.length) return;
+    return ledger.stage(project.id, tx => {
+      for (const record of reviewing) {
+        tx.task(queueAcceptance({ ...record, integrationAttempt: record.integrationAttempt! + 1 }, record.review!.tree, version));
+      }
+    }).publish;
+  }
+
+  function decideAcceptance(project: Project, taskId: string, sha: string, attempt: number, decision: "rerun" | "keep") {
+    const record = reviewCandidate(project, taskId, sha, attempt);
+    if (!record.acceptanceRebuild || record.acceptanceRebuild.decision) {
+      throw new ApiError(409, "This candidate has no pending acceptance rebuild decision");
+    }
+    const decided = { ...record, acceptanceRebuild: { ...record.acceptanceRebuild, decision } };
+    const item = ledger.write(project.id, tx => tx.task(decision === "rerun"
+      ? queueAcceptance({ ...decided, integrationAttempt: record.integrationAttempt! + 1 }, record.review.tree)
+      : update(decided, {})));
+    pump(project);
+    return item;
+  }
+
+  function startAcceptance(project: Project, record: TaskRecord) {
+    const { id } = record.item;
+    const { candidateSha, targetSha } = workItemCandidateSchema.parse(record.item);
+    const { integrationId, pendingAcceptance } = record;
+    const attachment = record.acceptance!;
+    const tree = pendingAcceptance!.tree;
+    const revision = pendingAcceptance!.revision === undefined ? undefined :
+      acceptance.version(project.id, { ...attachment, version: pendingAcceptance!.revision });
+    if (revision?.state === "checking") {
+      if (record.item.acceptance?.stalled !== (revision.stalled || undefined)) {
+        ledger.write(project.id, tx => tx.task(update(record, {
+          acceptance: { ...record.item.acceptance!, stalled: revision.stalled || undefined },
+        })));
+      }
+      return;
+    }
+    if (pendingAcceptance!.revision !== undefined && revision?.state !== "frozen") {
+      enterReview(project, update({ ...record, pendingAcceptance: undefined }, {
+        acceptance: { ...record.item.acceptance!, stalled: undefined },
+      }), tree);
+      return;
+    }
+    const version = revision ?? acceptance.version(project.id, attachment);
+    if (!version || !integrationId) throw new Error("Missing frozen package or checked candidate");
+    const controller = new AbortController();
+    const { signal } = controller;
+    const current = () => check(project.id, id);
+    const allowed = () => !stopped && !signal.aborted && current().item.state === "working" &&
+      current().integrationId === integrationId && current().pendingAcceptance !== undefined;
+    if (revision) {
+      record = { ...record, acceptance: { ...attachment, version: version.version }, acceptanceResult: undefined,
+        acceptanceRebuild: record.acceptanceRebuild && { ...record.acceptanceRebuild, decision: "rerun" } };
+      ledger.write(project.id, tx => tx.task(queueAcceptance(record, tree)));
+    }
+    const onStalled = (stalled: boolean) => {
+      if (allowed()) ledger.write(project.id, tx => {
+        const latest = current();
+        tx.task(update(latest, { acceptance: { ...latest.item.acceptance!, stalled: stalled || undefined } }));
+      });
+    };
+    const done = Promise.resolve().then(async () => {
+      const report = await acceptance.run(project, version, candidateSha, { signal, onStalled });
+      if (!allowed()) return;
+      const movedBase = targetSha !== version.baseSha
+        ? await acceptance.run(project, version, targetSha, { signal, onStalled }) : undefined;
+      if (!allowed()) return;
+      const overlap = movedBase?.tests.filter(test => test.kind === "new" && test.outcome === "pass").map(test => test.test);
+      const latest = current();
+      enterReview(project, update({ ...latest, pendingAcceptance: undefined,
+        acceptanceResult: { candidateSha, targetSha, integrationId, version: version.version, report, movedBase, overlap },
+      }, { acceptance: { ...latest.item.acceptance!, stalled: undefined } }), tree);
+    }).finally(() => {
+      integrations.delete(id);
+      pump(project);
+    });
+    integrations.set(id, { controller, done });
+    void done.catch(() => console.error("Could not complete candidate acceptance"));
+  }
+
   function reviewCandidate(project: Project, taskId: string, candidateSha: string, attempt: number) {
     const record = check(project.id, taskId);
     if (record.item.state !== "reviewing" || !record.review ||
@@ -602,6 +713,11 @@ export function createTasks(store: Store, ledger: Ledger, sessions: SessionManag
 
   function approveCandidate(project: Project, taskId: string, sha: string, attempt: number, summary: string) {
     const record = reviewCandidate(project, taskId, sha, attempt);
+    if (record.acceptanceRebuild && !record.acceptanceRebuild.decision) {
+      throw new ApiError(409, "Choose whether to re-run acceptance on the rebuilt candidate first");
+    }
+    if (acceptanceFailed(record)) throw new ApiError(409, "Acceptance failed. Request rework or revise the package");
+    if (record.acceptance) guardWorkerText(record, summary);
     const item = ledger.write(project.id, tx => scheduleReady(tx, record, { outcome: "approved", summary: oneLine(summary) }, true));
     pump(project);
     return item;
@@ -610,13 +726,18 @@ export function createTasks(store: Store, ledger: Ledger, sessions: SessionManag
   function requestRework(project: Project, taskId: string, sha: string, attempt: number, findings: string) {
     const record = reviewCandidate(project, taskId, sha, attempt);
     guardWorkerText(record, findings);
+    if (record.acceptance && record.reworkFindings?.some(previous => oneLine(previous) === oneLine(findings))) {
+      const item = ledger.write(project.id, tx => scheduleReady(tx, record, { outcome: "concern", summary: oneLine(findings) }, true));
+      pump(project);
+      return item;
+    }
     const candidate = workItemCandidateSchema.parse(record.item);
     const item = ledger.write(project.id, tx => {
       const reworkFindings = [...(record.reworkFindings ?? []), findings];
       const revised = update({
         ...supersedeReview(record), reworkFindings, reworkTree: record.review.tree, reworkFrom: candidate,
       }, { reworkCount: reworkFindings.length, detail: "Coordinator requested rework" });
-      db.outcomes.append(record, date(), "failed", "review");
+      db.outcomes.append(record, date(), "failed", acceptanceFailed(record) ? "acceptance" : "review");
       const item = tx.task(revised);
       queue(tx, revised, `Coordinator review of candidate ${sha} (attempt ${attempt}) requested rework. Address these findings against the Task brief:\n\n${findings}`, "coordinator");
       return item;
@@ -671,7 +792,7 @@ export function createTasks(store: Store, ledger: Ledger, sessions: SessionManag
           if (falsification) db.falsifications.save(id, candidateSha, targetSha, integrationId, falsification);
           const item = tx.task(ready);
           db.outcomes.append(ready, date(), "ready");
-          tx.card({ kind: "task_ready", ...cardFields(item), candidate: evidence });
+          tx.card({ kind: "task_ready", ...cardFields(item), candidate: { ...evidence, acceptance: item.acceptance } });
           if (head && baseBehindBy) postBehind(tx, item, head, baseBehindBy);
           if (candidate.checks.outcome !== "passed") {
             wake(tx, ready, readyToLandDetail, latest.integrationReport, candidateSha);
@@ -703,8 +824,12 @@ export function createTasks(store: Store, ledger: Ledger, sessions: SessionManag
         });
       }
       clearStalls(tx, item);
+      const acceptanceRebuild = record.acceptance && item.candidateSha && item.targetSha && record.acceptanceResult
+        ? { candidateSha: item.candidateSha, targetSha: item.targetSha, previous: record.acceptanceResult }
+        : undefined;
       return tx.task(update({
         ...record, workerFinished: true, readyAt: undefined, checkoutPrepared: undefined, review: undefined, pendingReady: undefined,
+        pendingAcceptance: undefined, acceptanceRebuild, landOverride: undefined, suppressAcceptanceProof: undefined,
       }, {
         ...clearCandidate, state: "working", detail: "Rebuilding and checking on the current target",
       }));
@@ -786,17 +911,23 @@ export function createTasks(store: Store, ledger: Ledger, sessions: SessionManag
     const behind = await Promise.all(others.map(async ({ item: other }) =>
       behindBy(project, other.targetSha!, head)));
     if (stopped) return;
-    const boardRev = await promoteCheck(project, record).catch(() => {
+    if (record.acceptance) await closeWorker(item);
+    if (stopped) return;
+    record = { ...record, packageExposed: check(project.id, item.id).packageExposed };
+    const board = await prepareBoardEvidence(project, record).catch(() => {
       console.warn(`Could not promote Board evidence for Task ${item.id}`);
     });
     if (stopped) return;
     ledger.write(project.id, tx => {
+      for (const evidence of board?.evidence ?? []) db.verifications.set(project.id, evidence.id, evidence);
       clearStalls(tx, item);
       const landed = update({ ...record, checkoutPrepared: undefined, review: undefined }, {
-        state: "landed", landedAt: date(), detail: undefined, baseBehindBy: undefined,
+        state: "landed", landedAt: date(), detail: record.packageExposed ? "Acceptance package exposed" : undefined,
+        baseBehindBy: undefined,
       });
       tx.task(landed);
-      db.outcomes.append(landed, date(), "landed", undefined, record.review ? "unreviewed" : undefined);
+      const override = record.landOverride ?? (record.review ? "unreviewed" : undefined);
+      db.outcomes.append(landed, date(), "landed", override === "acceptance_failed" ? "acceptance" : undefined, override);
       tx.card({ kind: "task_landed", ...cardFields(item), candidateSha: item.candidateSha, targetBranch: item.targetBranch });
       for (const [index, { item: other }] of others.entries()) {
         const latest = check(project.id, other.id);
@@ -806,8 +937,8 @@ export function createTasks(store: Store, ledger: Ledger, sessions: SessionManag
         if (commitsBehind) postBehind(tx, latest.item, head, commitsBehind);
       }
     });
-    if (boardRev !== undefined) publishBoard(project.id, boardRev);
-    await closeWorker(item);
+    if (board) publishBoard(project.id, board.rev);
+    if (!record.acceptance) await closeWorker(item);
   }
 
   async function cleanupLandedWorker(project: Project, item: WorkItem) {
@@ -821,29 +952,30 @@ export function createTasks(store: Store, ledger: Ledger, sessions: SessionManag
     }
   }
 
-  async function promoteCheck(project: Project, { item, integrationId }: TaskRecord & { item: Landable }) {
+  async function prepareBoardEvidence(project: Project, record: TaskRecord & { item: Landable }) {
+    const { item, integrationId } = record;
     const { id, candidateSha, targetSha, checks } = item;
     const repo = await openRepository(project.path);
     const board = await committedBoard(repo.root, candidateSha);
-    if (!board || !integrationId || checks.outcome === "unavailable") return board?.rev;
-    const cases = db.checkResults.get(id, candidateSha, integrationId);
-    if (!cases) return board.rev;
-    const run: BoardRun = {
+    if (!board) return;
+    const cases = integrationId && db.checkResults.get(id, candidateSha, integrationId);
+    const run: BoardRun | undefined = cases && checks.outcome !== "unavailable" ? {
       id: `land-${integrationId}`, commit: candidateSha, source: "land", dirty: false,
-      startedAt: new Date().toISOString(), exitCode: checks.exitCode, results: identifiedCases(cases),
-    };
-    const statePath = await boardStatePath(repo);
-    const falsification = db.falsifications.get(id, candidateSha, targetSha, integrationId);
-    if (falsification && !db.verifications.get(project.id, run.id)) {
-      const [base, paths] = await Promise.all([
-        committedBoard(repo.root, targetSha),
-        changedPaths(repo.root, targetSha, candidateSha),
-      ]);
-      const evidence = await makeBoardVerification(repo.root, board, base, paths, run, falsification, id);
-      db.verifications.set(project.id, run.id, evidence);
+      startedAt: record.acceptance ? item.updatedAt : new Date().toISOString(),
+      exitCode: checks.exitCode, results: identifiedCases(cases),
+    } : undefined;
+    const version = record.acceptance && acceptance.version(project.id, record.acceptance);
+    const falsification = run && integrationId && !record.packageExposed && !record.suppressAcceptanceProof
+      ? db.falsifications.get(id, candidateSha, targetSha, integrationId) : undefined;
+    const evidence = [];
+    const paths = version || falsification ? await changedPaths(repo.root, targetSha, candidateSha) : [];
+    if (version) evidence.push(await makeAcceptanceLand(repo.root, board, record, version, paths, run));
+    if (run && falsification) {
+      const base = await committedBoard(repo.root, targetSha);
+      evidence.push(await makeBoardVerification(repo.root, board, base, paths, run, falsification, id));
     }
-    appendBoardRun(statePath, run);
-    return board.rev;
+    if (run) appendBoardRun(await boardStatePath(repo), run);
+    return { rev: board.rev, evidence };
   }
 
   function land(project: Project, taskId: string, request: LandWorkItemRequest) {
@@ -858,6 +990,13 @@ export function createTasks(store: Store, ledger: Ledger, sessions: SessionManag
       throw error;
     }
     requireNoHostCheck(taskId);
+    if (record.acceptanceRebuild && !record.acceptanceRebuild.decision) {
+      throw new ApiError(409, "Acceptance decision is pending for the rebuilt candidate");
+    }
+    const failed = acceptanceFailed(record);
+    if (failed && !request.confirmAcceptanceFailed) {
+      throw new CandidateActionError("Confirm landing with failed acceptance", "acceptance_failed_confirmation_required", request.candidateSha);
+    }
     if (record.item.checks.outcome === "unavailable" && !request.confirmChecksUnavailable) {
       throw new CandidateActionError("Confirm landing with checks unavailable", "checks_unavailable_confirmation_required", request.candidateSha);
     }
@@ -872,8 +1011,12 @@ export function createTasks(store: Store, ledger: Ledger, sessions: SessionManag
     if (reviewing && !request.confirmUnreviewed) {
       throw new CandidateActionError("Confirm landing before coordinator review", "unreviewed_confirmation_required", request.candidateSha);
     }
-    const item = ledger.write(project.id, tx => tx.task(update(record, { state: "landing", detail: undefined })));
-    const landing = { ...record, item: item as Landable };
+    const prepared = update({
+      ...record, landOverride: failed ? "acceptance_failed" : reviewing ? "unreviewed" : undefined,
+      suppressAcceptanceProof: record.acceptance ? failed || reviewing : undefined,
+    }, { state: "landing", detail: undefined });
+    const item = ledger.write(project.id, tx => tx.task(prepared));
+    const landing = { ...prepared, item: item as Landable };
     const done = Promise.resolve().then(async () => {
       await mutateWorktrees(project.path, async () => {
         if (stopped) return;
@@ -938,7 +1081,8 @@ export function createTasks(store: Store, ledger: Ledger, sessions: SessionManag
         continue;
       }
       if (item.state === "working" && record.workerFinished && !record.recoveryBlocked && !hasFollowUp(record)) {
-        if (record.pendingReady) startReady(project, record);
+        if (record.pendingAcceptance) startAcceptance(project, record);
+        else if (record.pendingReady) startReady(project, record);
         else startIntegration(project, item.id);
         continue;
       }
@@ -1074,16 +1218,16 @@ export function createTasks(store: Store, ledger: Ledger, sessions: SessionManag
       if (event.kind === "agent_message" && event.final) workerEventTails.delete(id);
       else workerEventTails.set(id, { id: event.messageId, text: text.slice(-4096) });
     }
-    if (!exposed) return record;
+    if (!exposed || !record.acceptance) return record;
     workerEventTails.delete(id);
-    const updated = { ...check(projectId, id), packageExposed: true };
-    db.tasks.set(projectId, id, updated);
+    const updated = update({ ...check(projectId, id), packageExposed: true }, {});
+    ledger.write(projectId, tx => tx.task(updated));
     return updated;
   }
 
   function refreshWait(tx: LedgerWrite, record: TaskRecord) {
     const { item } = record;
-    if (closedStates.has(item.state) || item.state === "reviewing" || record.pendingReady) return;
+    if (closedStates.has(item.state) || item.state === "reviewing" || record.pendingReady || record.pendingAcceptance) return;
     const open = ledger.cards(item.projectId, item.id).filter(entry =>
       (entry.card.kind === "approval" || entry.card.kind === "question") && !entry.card.resolution);
     const pending = open.find(entry => entry.card.kind === "approval") ?? open[0];
@@ -1155,6 +1299,17 @@ export function createTasks(store: Store, ledger: Ledger, sessions: SessionManag
           detail: "Task worktree verified. Resume or send a message to continue",
         });
         ledger.write(project.id, tx => tx.task(record));
+      }
+      if (record.acceptance && !record.acceptanceResult && (item.state === "ready" || item.state === "reviewing")) {
+        // Tasks already checked by 17.2 have no acceptance report yet.
+        const tree = await gitLine(project.path, "rev-parse", "--verify", `${item.candidateSha}^{tree}`).catch(() => undefined);
+        if (tree && record.integrationId) {
+          const next = { ...record, workerFinished: true, integrationAttempt: (record.integrationAttempt ?? 1) + 1 };
+          ledger.write(project.id, tx => tx.task(queueAcceptance(next, tree)));
+        } else {
+          rebuild(project, record);
+        }
+        continue;
       }
       if (record.pendingReady?.falsify && record.integrationId) {
         await discardSnapshotWorktree(project.path, `integration-${record.integrationId}-control`)
@@ -1234,7 +1389,7 @@ export function createTasks(store: Store, ledger: Ledger, sessions: SessionManag
 
   return {
     check, records, occupied, prepare, queue, reassign, cancel, discard, rebaseRetest, land, activity, refreshWait, reconcile, watchdog, pump,
-    runHostCheck, approveCandidate, requestRework, watchReviews, guardWorkerText, scanWorkerEvent,
+    runHostCheck, approveCandidate, requestRework, decideAcceptance, stageRevision, watchReviews, guardWorkerText, scanWorkerEvent,
     stop() {
       stopped = true;
       const checks = [...integrations.values(), ...hostChecks.values()];

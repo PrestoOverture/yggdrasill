@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { acceptanceConcernSchema } from "./acceptance.js";
+import { acceptanceConcernSchema, type AcceptanceConcern } from "./acceptance.js";
 import { boardPositionSchema, boardVerifyRequestSchema } from "./api.js";
 import {
   boardViewSchema, graphCellSchema, GRAPH_COLS, layerSchema, placeBoardFeatures, placeBoardSamples,
@@ -223,6 +223,7 @@ export type BoardSceneOptions = {
   hasTestCommand?: boolean;
   /** Git pathspec matches, keyed by feature ID. The view alone supports literal path and directory mappings. */
   commitShasByFeature?: ReadonlyMap<string, readonly string[]>;
+  acceptanceConcerns?: ReadonlyMap<string, { concern: AcceptanceConcern; unseen: boolean }>;
 };
 
 const TEXT = {
@@ -529,8 +530,8 @@ function mapTree(view: BoardView, rowSpans: Record<string, number[]>, byBranch: 
       rect: nodeRect(BRANCH_X, top + (height - NODE_H) / 2, BRANCH_W),
       salience: maxSalience(ordered), sampleCount, intents: [zoomToBranch(branchId)] });
     railBranches.push({ ...content, summary: summary ?? null,
-      leaves: ordered.map(({ featureId, name, status, signal }) => ({
-        featureId, name, status,
+      leaves: ordered.map(({ featureId, name, status, signal, concern }) => ({
+        featureId, name, status, ...(concern && { concern }),
         line: signal?.text ?? detailsById.get(featureId)?.primaryReason?.text ?? null,
         intent: zoomToFeature(featureId),
       })),
@@ -605,12 +606,12 @@ function compileGraph(
   }
 
   const branchNames = new Map(details.map(({ featureId, branch }) => [featureId, branch.text]));
-  const nodes = features.map(({ featureId }) => {
+  const nodes = features.map(({ featureId, concern }) => {
     const { col, row } = places[featureId];
     return {
       featureId, cell: { col, row },
       rect: { x: col * GRAPH_CELL_W, y: row * GRAPH_CELL_H, w: GRAPH_NODE_W, h: GRAPH_NODE_H },
-      branchName: branchNames.get(featureId)!, checkNext: checkNext.has(featureId),
+      branchName: branchNames.get(featureId)!, checkNext: checkNext.has(featureId), ...(concern && { concern }),
     };
   });
   const rows = nodes.reduce((max, { cell }) => Math.max(max, cell.row + 1), 1);
@@ -658,14 +659,20 @@ export function compileBoardScene(view: BoardView, opts: BoardSceneOptions = {})
   branchNames.set(UNSORTED_BRANCH_ID, text.unsorted);
   const features: FeatureDetailDraft[] = [];
   const changedOrFailed = new Set<string>();
-  const failures: AttentionItem[] = [], active: AttentionItem[] = [], changed: AttentionItem[] = [];
+  const failures: AttentionItem[] = [], concerns: AttentionItem[] = [], active: AttentionItem[] = [], changed: AttentionItem[] = [];
   const positioned = placeBoardFeatures(view.features, view.branches).map(feature => ({
     ...feature, samples: placeBoardSamples(feature.samples),
   }));
   const rowSpans = resolveBoardRowSpans({ ...view, features: positioned });
   for (const feature of positioned) {
     const { id: featureId, title, status, branchId, place } = feature;
+    const concern = opts.acceptanceConcerns?.get(featureId)?.concern;
     const zoom = zoomToFeature(featureId);
+    if (concern && opts.acceptanceConcerns?.get(featureId)?.unseen) {
+      const label = view.language === "zh" ? `任务 #${concern.taskNumber} 验收失败后强制合并` :
+        `Task #${concern.taskNumber} landed with failed acceptance`;
+      concerns.push({ ...concern, featureId, text: `${title} · ${label}`, intent: zoom });
+    }
     const params = { featureId, branchId, place, expectedRev: view.boardRev };
     const sampleCounts = { failed: 0, stale: 0, untested: 0, passed_unfalsified: 0, passed_verified: 0 };
     const samples = feature.samples.map(sample => {
@@ -720,6 +727,7 @@ export function compileBoardScene(view: BoardView, opts: BoardSceneOptions = {})
     const branchFeatures = byBranch.get(branchId) ?? [];
     branchFeatures.push({
       featureId, branchId, place, name: nodeName(feature.shortName?.trim() || title, 6, 20), status: token, signal,
+      ...(concern && { concern }),
       salience: status === "failed" ? "urgent" : feature.active ? "active"
         : changedSinceSeen || changedSampleIds.size ? "changed" : "normal",
       sampleCount: samples.length, samples: mapSamples,
@@ -727,7 +735,7 @@ export function compileBoardScene(view: BoardView, opts: BoardSceneOptions = {})
     });
     byBranch.set(branchId, branchFeatures);
     features.push({
-      featureId, title, status: token,
+      featureId, title, status: token, ...(concern && { concern }),
       statusSentence: samples.length
         ? text.statusSentence(sampleCounts[status], samples.length, status, primaryReason?.text) : text.noSamples,
       branch: { text: branchNames.get(branchId)!, intent: zoomToBranch(branchId) },
@@ -757,7 +765,7 @@ export function compileBoardScene(view: BoardView, opts: BoardSceneOptions = {})
     }
   }
 
-  const attention = [...failures, ...active, ...changed];
+  const attention = [...failures, ...concerns, ...active, ...changed];
   const { railBranches, ...map } = mapTree(view, rowSpans, byBranch, features, text);
   const { graph, features: railFeatures } = compileGraph(view, map.features, features, changedOrFailed, text);
   return {

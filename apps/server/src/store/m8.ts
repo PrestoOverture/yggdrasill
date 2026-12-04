@@ -1,7 +1,7 @@
 import { randomBytes, randomUUID } from "node:crypto";
 import type { Database } from "bun:sqlite";
 import {
-  DEFAULT_MAX_CONCURRENT_TASKS, DEFAULT_WORKER_AUTONOMY, type ConversationEntry, type CreateWorkItemRequest,
+  DEFAULT_MAX_CONCURRENT_TASKS, DEFAULT_WORKER_AUTONOMY, type AcceptanceRunReport, type ConversationEntry, type CreateWorkItemRequest,
   type ProjectConversation, type ProjectSettings, type TaskOutcome, type TaskOutcomeCaughtBy,
   type WorkItem, type WorkItemCandidate, type WorkItemCandidateDiffFlags, type WorkItemMessage, type WorkItemReviewVerdict,
 } from "@ygg/protocol";
@@ -46,6 +46,16 @@ export type TaskRecord = {
   item: WorkItem & { diffFlags?: WorkItemCandidateDiffFlags };
   acceptance?: PackageAttachment;
   packageExposed?: boolean;
+  pendingAcceptance?: { tree: string; revision?: number };
+  acceptanceResult?: CandidateAcceptance;
+  acceptanceRebuild?: {
+    candidateSha: string;
+    targetSha: string;
+    previous?: CandidateAcceptance;
+    decision?: "rerun" | "keep";
+  };
+  landOverride?: TaskOutcome["override"];
+  suppressAcceptanceProof?: boolean;
   chainId: string;
   relatedChainIds?: string[];
   started?: boolean;
@@ -67,6 +77,16 @@ export type TaskRecord = {
   reworkTree?: string;
   reworkFrom?: WorkItemCandidate;
   pendingReady?: { verdict: WorkItemReviewVerdict; falsify: boolean };
+};
+
+type CandidateAcceptance = {
+  integrationId: string;
+  version: number;
+  candidateSha: string;
+  targetSha: string;
+  report: AcceptanceRunReport;
+  movedBase?: AcceptanceRunReport;
+  overlap?: string[];
 };
 
 export type FanoutDecision = {
@@ -218,7 +238,11 @@ export function openM8Store(db: Database) {
     },
     saveProject: (ledger: ProjectLedger) => projects.set(ledger.settings.projectId, ledger.settings.projectId, ledger),
     entries, tasks, messages, turns, decisions, acceptance,
-    verifications,
+    verifications: {
+      ...verifications,
+      list: (projectId: string) => verifications.list(projectId).filter(record => record.source === "revert"),
+      listAll: verifications.list,
+    },
     falsifications: {
       save(task: string, candidate: string, target: string, attempt: string, record: FalsificationRecord) {
         putFalsification.run(task, candidate, target, attempt, JSON.stringify(record));

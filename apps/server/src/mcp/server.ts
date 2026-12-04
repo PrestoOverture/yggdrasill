@@ -42,7 +42,7 @@ export function createMcpService(options: {
     }
 
     const context = { sessionId, projectId, projectPath, role, authorize };
-    registerBoardReadTool(server, projectPath, authorize, () => options.store.m8.verifications.list(projectId));
+    registerBoardReadTool(server, projectPath, authorize, () => options.store.m8.verifications.listAll(projectId));
     if (role === "coordinator" || (role !== "task-worker" && session.access !== "ro")) {
       registerBoardTools(server, {
         ...context, onBoardWrite: rev => options.publishBoard?.(projectId, rev),

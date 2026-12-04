@@ -6,7 +6,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
-  acceptanceFreezeOutputSchema, apiErrorSchema, boardSampleSceneSchema, boardVerifyResponseSchema, boardViewSchema, checksUnavailableConfirmationRequiredSchema, conversationMessageEntrySchema, m8InvalidRequestBodySchema,
+  acceptanceFreezeOutputSchema, acceptanceFailedConfirmationRequiredSchema, apiErrorSchema, boardSampleSceneSchema,
+  boardSceneSchema, boardVerifyResponseSchema, boardViewSchema, checksUnavailableConfirmationRequiredSchema, conversationMessageEntrySchema, m8InvalidRequestBodySchema,
   MAX_MESSAGE_TEXT_LENGTH, m8ServerMessageSchema, projectConversationResponseSchema, projectSchema, projectSettingsResponseSchema,
   partialChecksConfirmationRequiredSchema, providerChangeConfirmationRequiredSchema, reassignWorkItemResponseSchema, resolveApprovalCardResponseSchema,
   selectCoordinatorResponseSchema, sessionInfoSchema, taskOutcomesResponseSchema, unreviewedConfirmationRequiredSchema,
@@ -14,6 +15,8 @@ import {
   workItemMessageSchema, workItemSchema, type ConversationCard, type ConversationCardEntry, type M8ServerMessage, type WorkItem,
 } from "@ygg/protocol";
 import { beginBoardCommit } from "../src/board/commit.js";
+import { DockerCli, DockerContainerEngine } from "../src/acceptance/docker.js";
+import type { ContainerEngine } from "../src/acceptance/runner.js";
 import { BoardError, gitBytes, gitLine, openRepository } from "../src/board/git.js";
 import { getRunningBoardRun } from "../src/board/run.js";
 import { appendBoardRun, boardStatePath, readBoardState } from "../src/board/state.js";
@@ -110,7 +113,7 @@ async function harness(options: {
   swapAgents?: boolean; traceModes?: boolean; driftOnLoad?: boolean; noModeReport?: boolean; workerEnv?: Record<string, string>;
   omitWorkerMode?: string; codexLaunchProbe?: boolean; rgFixture?: boolean;
   reviewMode?: "scripted" | "idle" | "stall" | "exit" | "error";
-  containerEngine?: FakePackageEngine;
+  containerEngine?: ContainerEngine;
 } = {}) {
   const dir = await realpath(await mkdtemp(join(tmpdir(), "ygg-m8-")));
   const root = join(dir, "project");
@@ -290,16 +293,25 @@ printf '%s\n' "$?" "$@" >> "$FAKE_CODEX_LAUNCH_TRACE"
     select, call, callResults, create, item, ready, land, configureChecks, card, reply, workerMessages, connect,
     coordinatorProfileId, workerProfileId,
     async scriptReview(item: WorkItem, ...calls: { name: string; args?: Record<string, unknown> }[]) {
-      const attempt = store.m8.turns.list(project.id).find(turn => turn.review?.candidateSha === item.candidateSha)!.review!.attempt;
+      const attempt = store.m8.turns.list(project.id).reverse().find(turn =>
+        turn.review?.workItemId === item.id && turn.review.candidateSha === item.candidateSha)!.review!.attempt;
       const path = join(logs, `review-${item.id}-${attempt}.json`);
       await writeFile(path + ".tmp", JSON.stringify(calls));
       await rename(path + ".tmp", path);
-      const prefix = `Review results for ${item.candidateSha}: `;
+      const prefix = `Review results for ${item.candidateSha} (attempt ${attempt}): `;
       const result = await reply(prefix);
       if (result.kind !== "message") throw new Error("Expected review tool results");
       return JSON.parse(result.message.text.slice(result.message.text.indexOf(prefix) + prefix.length)) as {
         isError?: boolean; content: { text: string }[]; structuredContent?: unknown;
       }[];
+    },
+    async reviewPrompt(item: WorkItem) {
+      const attempt = store.m8.tasks.get(project.id, item.id)!.integrationAttempt!;
+      const path = join(logs, `review-prompt-${item.id}-${attempt}.txt`);
+      return until("review prompt in the fake ACP process", () => readFile(path, "utf8").catch(error => {
+        if (error.code !== "ENOENT") throw error;
+        return undefined;
+      }));
     },
     async modeTrace(role: "coordinator" | "worker") {
       const file = Bun.file(tracePath(role === "coordinator" ? coordinatorId : workerId));
@@ -3703,3 +3715,344 @@ sandboxTest("worker exposure is recorded from live events and rework cannot copy
     expect(JSON.stringify(h.store.replayEvents(0, reviewing.sessionId!))).not.toContain(packageId);
   } finally { await h.close(); }
 }, testTimeout);
+
+const acceptanceGreen = { ...newRed, outcome: "pass" as const };
+const acceptanceCheck = `printf '%s' '<testsuite><testcase name="smoke"/></testsuite>' > "$YGG_JUNIT_PATH"`;
+
+async function freezeForTask(h: ReviewHarness, options: {
+  image?: string; run?: string; bindings?: Record<string, { featureId: string; sampleId?: string }>;
+} = {}) {
+  const { outputs } = await h.callResults({ name: "acceptance_freeze", args: {
+    image: options.image ?? "fixture-image", isolation: "separated", network: "none",
+    files: { "run.sh": options.run ?? "exit 0" }, bindings: options.bindings ?? { [newRed.test]: { featureId: "one" } },
+  } });
+  const { packageId } = acceptanceFreezeOutputSchema.parse(outputs[0].structuredContent);
+  await until("acceptance freeze", () => {
+    const version = h.store.m8.acceptance.get(h.project.id, packageId)?.versions[0];
+    if (version?.state === "checking" || !version) return;
+    expect(version).toMatchObject({ state: "frozen" });
+    return version;
+  }, 15_000);
+  return packageId;
+}
+
+async function packagedTask(h: ReviewHarness, packageId: string, brief = "quick") {
+  const { outputs } = await h.callResults({ name: "create_task", args: {
+    profileId: h.workerProfileId, title: "Implement the acceptance contract", brief, featureIds: ["one"], acceptancePackageId: packageId,
+  } });
+  return workItemSchema.parse(outputs[0].structuredContent);
+}
+
+async function acceptanceBoard(h: ReviewHarness) {
+  return boardViewSchema.parse(await h.api("GET", `${h.base}/board`, 200));
+}
+
+const proofRecords = (h: ReviewHarness) => h.store.m8.verifications.listAll(h.project.id);
+
+sandboxTest("M11 lands exact checked acceptance evidence, then decays and diagnoses without restoring proof", async () => {
+  const engine = new FakePackageEngine();
+  engine.reports.push([newRed], [newRed], [acceptanceGreen], [acceptanceGreen]);
+  const h = await harness({ containerEngine: engine, reviewMode: "scripted" });
+  try {
+    await configureFalsification(h);
+    await h.select();
+    const packageId = await freezeForTask(h, { bindings: { [newRed.test]: m9Anchor } });
+    const task = await packagedTask(h, packageId, "m9:falsified");
+    const reviewing = await h.item(task.number, item => item.state === "reviewing");
+    expect(reviewing.checks?.outcome).toBe("passed");
+    expect(reviewing.acceptance).toMatchObject({ packageId, version: 1, isolation: "separated",
+      base: { counts: { fail: 1 } }, patch: { outcome: "pass", counts: { pass: 1 } } });
+    expect((await approveReview(h, reviewing))[0].isError).toBeUndefined();
+    const ready = await h.ready(task.number);
+    expect(ready.falsification?.counts.falsified).toBe(1);
+    await h.land(ready);
+    const landed = await h.item(task.number, item => item.state === "landed");
+    expect(landed.acceptance?.merged?.outcome).toBe("pass");
+    expect(engine.runs).toHaveLength(3);
+    expect(proofRecords(h)).toContainEqual(expect.objectContaining({
+      source: "acceptance", version: 1, isolation: "separated", workItemId: task.id, commit: ready.candidateSha,
+    }));
+    const sample = (await acceptanceBoard(h)).features[0].samples[0];
+    expect(sample).toMatchObject({ status: "passed_verified", verification: {
+      state: "verified", source: "acceptance", isolation: "separated", workItemId: task.id, commit: ready.candidateSha,
+    } });
+    await writeFile(join(h.root, "tracked.txt"), "later feature change\n");
+    const head = await commitFiles(h.root, "Change the feature");
+    expect((await acceptanceBoard(h)).features[0].samples[0]).toMatchObject({
+      status: "stale", verification: { state: "changed_since", source: "acceptance" },
+    });
+    const { verifyId } = boardVerifyResponseSchema.parse(await h.api("POST", `${h.base}/board/verify`, 202, m9Anchor));
+    await until("acceptance Verify", () => proofRecords(h).find(proof => proof.id === verifyId));
+    expect(proofRecords(h).find(proof => proof.id === verifyId)).toMatchObject({ kind: "diagnostic", commit: head, outcome: "pass" });
+    expect(engine.runs).toHaveLength(4);
+    expect((await acceptanceBoard(h)).features[0].samples[0].status).toBe("stale");
+  } finally { await h.close(); }
+}, testTimeout);
+
+sandboxTest("M11 failing acceptance blocks approval, guards findings and re-gates a frozen revision without worker delivery", async () => {
+  const engine = new FakePackageEngine();
+  const red = { ...newRed, detail: "Private assertion diagnostic" };
+  engine.reports.push([newRed], [newRed], [red], [newRed], [newRed], [acceptanceGreen]);
+  const h = await harness({ containerEngine: engine, reviewMode: "scripted" });
+  try {
+    await h.configureChecks(acceptanceCheck);
+    const { conversation } = await h.select();
+    const packageId = await freezeForTask(h);
+    const task = await packagedTask(h, packageId);
+    const reviewing = await h.item(task.number, item => item.state === "reviewing");
+    const exact = reviewTarget(h, reviewing);
+    const trace = await h.reviewPrompt(reviewing);
+    expect(trace).toContain(newRed.test);
+    expect(trace).toContain(red.detail);
+    expect(JSON.stringify(await h.detail(reviewing))).not.toContain(newRed.test);
+    const sessions = () => h.store.replayEvents(0, conversation.coordinator!.sessionId!);
+    expect(sessions().some(({ event }) => event.kind === "user_message" && event.text.includes(red.detail))).toBeFalse();
+    const workerDeliveries = () => h.store.replayEvents(0, reviewing.sessionId!)
+      .filter(({ event }) => event.kind === "user_message").length;
+    const deliveries = workerDeliveries();
+    const [refusal, guard, revision] = await h.scriptReview(reviewing,
+      { name: "approve_candidate", args: { ...exact, summary: "Ready" } },
+      { name: "request_rework", args: { ...exact, findings: `Address (${newRed.test})` } },
+      { name: "acceptance_revise", args: { packageId, reason: "Align with the contract", files: { "run.sh": "# revision" } } });
+    expect(refusal.content[0].text).toContain("Acceptance failed");
+    expect(refusal.isError).toBeTrue();
+    expect(guard.content[0].text).toContain("private acceptance data");
+    expect(guard.isError).toBeTrue();
+    expect(revision.structuredContent).toMatchObject({ version: 2 });
+    const revised = await h.item(task.number, item => item.state === "reviewing" && item.acceptance?.version === 2);
+    expect(revised.candidateSha).toBe(exact.candidateSha);
+    expect(reviewTarget(h, revised).attempt).toBeGreaterThan(exact.attempt);
+    expect(revised.acceptance?.patch?.outcome).toBe("pass");
+    expect((await approveReview(h, revised))[0].isError).toBeUndefined();
+    await h.land(await h.ready(task.number));
+    await h.item(task.number, item => item.state === "landed");
+    expect(workerDeliveries()).toBe(deliveries);
+    expect((await acceptanceBoard(h)).features[0].samples).toMatchObject([{
+      id: "acceptance", status: "passed_verified", verification: { source: "acceptance", workItemId: task.id },
+    }]);
+    const sampleScene = boardSampleSceneSchema.parse(await h.api("GET", `${h.base}/board/scene/samples/one/acceptance`, 200));
+    expect(sampleScene.verifyIntent?.enabled).toBeTrue();
+    expect(JSON.stringify(sampleScene)).not.toContain(newRed.test);
+  } finally { await h.close(); }
+}, testTimeout);
+
+sandboxTest("M11 no-progress failure reaches Ready, and force Land marks concern until a qualifying Land", async () => {
+  const engine = new FakePackageEngine();
+  engine.reports.push([newRed], [newRed], [newRed], [newRed], [newRed], [acceptanceGreen]);
+  const h = await harness({ containerEngine: engine, reviewMode: "idle" });
+  const scene = async () => boardSceneSchema.parse(await h.api("GET", `${h.base}/board/scene`, 200));
+  try {
+    await configureFalsification(h);
+    await h.select();
+    const bindings = { [newRed.test]: m9Anchor };
+    const task = await packagedTask(h, await freezeForTask(h, { bindings }), "m9:falsified");
+    const ready = await h.ready(task.number);
+    expect(ready.reviewVerdict).toEqual({ outcome: "concern", summary: "acceptance failing: 1" });
+    expect(ready.falsification?.counts.falsified).toBe(1);
+    const path = `${h.taskPath(ready)}/land`;
+    expect(acceptanceFailedConfirmationRequiredSchema.parse(await h.api("POST", path, 409, { candidateSha: ready.candidateSha })))
+      .toMatchObject({ candidateSha: ready.candidateSha });
+    await h.api("POST", path, 202, { candidateSha: ready.candidateSha, confirmAcceptanceFailed: true });
+    await h.item(task.number, item => item.state === "landed");
+    const concern = { code: "acceptance_overridden" as const, taskNumber: task.number, workItemId: task.id, failingCount: 1 };
+    expect(await h.outcomes()).toContainEqual(expect.objectContaining({ event: "landed", override: "acceptance_failed", caughtBy: "acceptance" }));
+    expect((await scene()).rail.attention).toContainEqual(expect.objectContaining({ ...concern, featureId: "one" }));
+    expect((await scene()).graph.nodes[0].concern).toEqual(concern);
+    expect((await scene()).hud.counts.passed_verified).toBe(0);
+    await h.api("POST", `${h.base}/board/seen`, 204, { eventSeq: 0, commit: ready.candidateSha });
+    expect((await scene()).rail.attention.some(item => item.code === "acceptance_overridden")).toBeFalse();
+    expect((await scene()).map.features[0].concern).toEqual(concern);
+    const fixed = await packagedTask(h, await freezeForTask(h, { bindings }), "file:staged.txt");
+    const fixedReady = await h.ready(fixed.number);
+    await h.land(fixedReady);
+    await h.item(fixed.number, item => item.state === "landed");
+    expect((await scene()).map.features[0].concern).toBeUndefined();
+    expect((await scene()).hud.counts.passed_verified).toBe(1);
+    expect((await h.outcomes()).filter(outcome => outcome.override === "acceptance_failed")).toHaveLength(1);
+  } finally { await h.close(); }
+}, testTimeout);
+
+for (const decision of ["rerun", "keep"] as const) {
+  sandboxTest(`M11 coordinator chooses ${decision} after Land rebuilds on a moved target`, async () => {
+    const engine = new FakePackageEngine();
+    engine.reports.push([newRed], [newRed], [acceptanceGreen], [acceptanceGreen], [acceptanceGreen]);
+    const h = await harness({ containerEngine: engine, reviewMode: "scripted" });
+    try {
+      await h.configureChecks(acceptanceCheck);
+      await h.select();
+      const task = await packagedTask(h, await freezeForTask(h), "file:staged.txt");
+      const reviewing = await h.item(task.number, item => item.state === "reviewing");
+      expect((await approveReview(h, reviewing))[0].isError).toBeUndefined();
+      const ready = await h.ready(task.number);
+      await writeFile(join(h.root, "tracked.txt"), "target independently implements behaviour\n");
+      const target = await commitFiles(h.root, "Move the integration target");
+      await h.land(ready);
+      expect((await h.card("task_rebuilding")).card).toMatchObject({ newTargetSha: target, refusedCandidateSha: ready.candidateSha });
+      const rebuilt = await h.item(task.number, item => item.state === "reviewing" && item.targetSha === target);
+      expect(await h.reviewPrompt(rebuilt)).toContain("The target moved");
+      expect(engine.runs).toHaveLength(3);
+      const exact = reviewTarget(h, rebuilt);
+      const choice = { name: "acceptance_rebuild_decision", args: { ...exact, decision } };
+      const approval = { name: "approve_candidate", args: { ...exact, summary: "Matches the contract" } };
+      const [premature, chosen, afterKeep] = await h.scriptReview(rebuilt, approval, choice, ...(decision === "keep" ? [approval] : []));
+      expect(premature.isError).toBeTrue();
+      expect(chosen.isError).toBeUndefined();
+      if (decision === "rerun") {
+        const retested = await h.item(task.number, item => item.state === "reviewing" && item.acceptance?.overlapCount === 1);
+        expect(retested.acceptance?.merged?.outcome).toBe("pass");
+        expect(await h.reviewPrompt(retested)).toContain(`"overlap":["${newRed.test}"]`);
+        expect((await approveReview(h, retested))[0].isError).toBeUndefined();
+      } else {
+        expect(afterKeep.isError).toBeUndefined();
+      }
+      await h.land(await h.ready(task.number));
+      await h.item(task.number, item => item.state === "landed");
+      expect(engine.runs).toHaveLength(decision === "rerun" ? 5 : 3);
+      const proof = proofRecords(h).find(proof => proof.source === "acceptance");
+      expect(proof).toMatchObject({ candidateSha: rebuilt.candidateSha, targetSha: target, anchors: [{ proof: false }] });
+      expect((await acceptanceBoard(h)).features[0].samples[0].status).not.toBe("passed_verified");
+    } finally { await h.close(); }
+  }, testTimeout);
+}
+
+sandboxTest("M11 exposed acceptance cannot promote even with passing results", async () => {
+  const engine = new FakePackageEngine();
+  engine.reports.push([newRed], [newRed], [acceptanceGreen]);
+  const h = await harness({ containerEngine: engine });
+  try {
+    await h.configureChecks(acceptanceCheck);
+    await h.select();
+    const task = await packagedTask(h, await freezeForTask(h), "acceptance event fixture");
+    const ready = await h.ready(task.number);
+    expect(ready.acceptance).toMatchObject({ packageExposed: true, patch: { outcome: "pass" } });
+    await h.land(ready);
+    const landed = await h.item(task.number, item => item.state === "landed");
+    expect(landed.detail).toBe("Acceptance package exposed");
+    expect(proofRecords(h)).toMatchObject([{ source: "acceptance", withheld: "Acceptance package exposed", anchors: [{ proof: false }] }]);
+    expect((await acceptanceBoard(h)).features[0].samples[0].status).not.toBe("passed_verified");
+  } finally { await h.close(); }
+}, testTimeout);
+
+sandboxTest("M11 a missing fresh public pass blocks proof, and a later public failure expires it", async () => {
+  const engine = new FakePackageEngine();
+  engine.reports.push([newRed], [newRed], [acceptanceGreen], [newRed], [newRed], [acceptanceGreen]);
+  const h = await harness({ containerEngine: engine });
+  try {
+    const report = '<testsuite><testcase file="behaviour.test.ts" name="case"><skipped/></testcase></testsuite>';
+    await configureFalsification(h, `printf '%s' '${report}' > "$YGG_JUNIT_PATH"`);
+    await h.select();
+    const bindings = { [newRed.test]: m9Anchor };
+    const first = await packagedTask(h, await freezeForTask(h, { bindings }), "m9:falsified");
+    const firstReady = await h.ready(first.number);
+    expect(firstReady.checks.outcome).toBe("partial");
+    await h.api("POST", `${h.taskPath(firstReady)}/land`, 202, {
+      candidateSha: firstReady.candidateSha, confirmPartialChecks: true,
+    });
+    await h.item(first.number, item => item.state === "landed");
+    expect((await acceptanceBoard(h)).features[0].samples[0].status).toBe("untested");
+    expect(proofRecords(h)).toContainEqual(expect.objectContaining({ source: "acceptance", anchors: [expect.objectContaining({ proof: false })] }));
+
+    await h.configureChecks(m9Bun);
+    const second = await packagedTask(h, await freezeForTask(h, { bindings }), "file:staged.txt");
+    const secondReady = await h.ready(second.number);
+    await h.land(secondReady);
+    await h.item(second.number, item => item.state === "landed");
+    expect((await acceptanceBoard(h)).features[0].samples[0].status).toBe("passed_verified");
+    appendBoardRun(await boardStatePath(await openRepository(h.root)), {
+      id: randomUUID(), commit: secondReady.candidateSha, startedAt: new Date().toISOString(),
+      exitCode: 1, dirty: false,
+      results: [{ file: m9File, name: "case", status: "failed", failureKind: "assertion" }],
+    });
+    const sample = (await acceptanceBoard(h)).features[0].samples[0];
+    expect(sample).toMatchObject({ status: "failed", verification: { source: "acceptance", state: "changed_since" } });
+  } finally { await h.close(); }
+}, testTimeout);
+
+sandboxTest("M11 restoring the affected paths clears a forced concern and keeps the override in History", async () => {
+  const engine = new FakePackageEngine();
+  const h = await harness({ containerEngine: engine, reviewMode: "idle" });
+  const concern = async () => boardSceneSchema.parse(await h.api("GET", `${h.base}/board/scene`, 200)).map.features[0].concern;
+  try {
+    await h.configureChecks(acceptanceCheck);
+    await h.select();
+    const task = await packagedTask(h, await freezeForTask(h), "file:tracked.txt");
+    const ready = await h.ready(task.number);
+    await h.api("POST", `${h.taskPath(ready)}/land`, 202, { candidateSha: ready.candidateSha, confirmAcceptanceFailed: true });
+    await h.item(task.number, item => item.state === "landed");
+    expect((await concern())?.workItemId).toBe(task.id);
+    await writeFile(join(h.root, "tracked.txt"), "main checkout\n");
+    await commitFiles(h.root, "Restore the pre-Land feature");
+    expect(await concern()).toBeUndefined();
+    expect((await h.outcomes()).at(-1)).toMatchObject({ override: "acceptance_failed", caughtBy: "acceptance" });
+  } finally { await h.close(); }
+}, testTimeout);
+
+for (const revision of [false, true]) {
+  sandboxTest(`M11 restart resumes the exact ${revision ? "revision re-gate" : "candidate acceptance run"}`, async () => {
+    const engine = new FakePackageEngine();
+    engine.reports.push([newRed], [newRed], ...(revision ? [[newRed], [newRed], [newRed]] : []), [acceptanceGreen]);
+    const h = await harness({ containerEngine: engine, reviewMode: "scripted" });
+    const hold = Promise.withResolvers<void>();
+    try {
+      await h.configureChecks(acceptanceCheck);
+      await h.select();
+      const packageId = await freezeForTask(h);
+      if (!revision) engine.holdRun = () => hold.promise;
+      const task = await packagedTask(h, packageId);
+      if (revision) {
+        const reviewing = await h.item(task.number, item => item.state === "reviewing");
+        engine.holdRun = () => engine.runs.length >= 6 ? hold.promise : undefined;
+        const [revised] = await h.scriptReview(reviewing, { name: "acceptance_revise", args: {
+          packageId, reason: "Clarify the assertion", files: { "run.sh": "# revised fixture" },
+        } });
+        expect(revised.structuredContent).toMatchObject({ version: 2, state: "checking" });
+      }
+      await until("in-flight acceptance container", () => engine.runs.length >= (revision ? 6 : 3) ? engine.running : undefined);
+      const current = h.store.m8.tasks.get(h.project.id, task.id)!;
+      const deliveries = () => h.store.replayEvents(0, current.item.sessionId!)
+        .filter(({ event }) => event.kind === "user_message").length;
+      const before = deliveries();
+      engine.holdRun = undefined;
+      await h.restart();
+      const ready = await h.ready(task.number);
+      expect(ready.candidateSha).toBe(current.item.candidateSha!);
+      expect(h.store.m8.tasks.get(h.project.id, task.id)?.integrationId).toBe(current.integrationId);
+      expect(ready.acceptance).toMatchObject({ version: revision ? 2 : 1, patch: { outcome: "pass" } });
+      expect(engine.runs).toHaveLength(revision ? 7 : 4);
+      expect(deliveries()).toBe(before);
+    } finally {
+      hold.resolve();
+      await h.close();
+    }
+  }, testTimeout);
+}
+
+if (process.env.YGG_LIVE_DOCKER === "1") {
+  sandboxTest("M11 live Docker and fake ACP land a packaged Task solid green", async () => {
+    const engine = new DockerContainerEngine(new DockerCli(), "never");
+    const h = await harness({ containerEngine: engine });
+    let packageId: string | undefined;
+    try {
+      await h.configureChecks(acceptanceCheck);
+      await h.select();
+      const run = [
+        'outcome=fail',
+        '/usr/local/bin/ygg-candidate grep -qx "worker file: tracked.txt" /work/tracked.txt && outcome=pass',
+        `printf '{"test":"${newRed.test}","kind":"new","outcome":"%s"}\\n' "$outcome" > "$YGG_OUT/results.jsonl"`,
+      ].join("\n");
+      packageId = await freezeForTask(h, { image: "alpine:3.20", run });
+      const task = await packagedTask(h, packageId, "file:tracked.txt");
+      const ready = await h.ready(task.number);
+      await h.land(ready);
+      await h.item(task.number, item => item.state === "landed");
+      expect((await acceptanceBoard(h)).features[0].samples[0]).toMatchObject({
+        status: "passed_verified", verification: { source: "acceptance", isolation: "separated", workItemId: task.id },
+      });
+    } finally {
+      await h.close();
+      if (packageId) await engine.removePackage(`ygg-acc-${packageId}-v1`);
+    }
+  }, 60_000);
+} else {
+  test.skip("M11 live Docker and fake ACP land a packaged Task solid green", () => {});
+}

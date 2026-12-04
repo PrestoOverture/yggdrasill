@@ -1,7 +1,8 @@
 import {
   boardVerifyRequestSchema, compileBoardScene, draftBoardRequestSchema, markBoardSeenRequestSchema,
-  moveBoardFeatureRequestSchema, rearrangeBoardGraphRequestSchema, type Board, type BoardPosition,
+  moveBoardFeatureRequestSchema, rearrangeBoardGraphRequestSchema, type Board, type BoardPosition, type BoardState,
 } from "@ygg/protocol";
+import { acceptanceSceneConcerns } from "../acceptance/board-evidence.js";
 import { readBoardActivity } from "../board/activity.js";
 import { draftBoardPrompt } from "../board/draft-prompt.js";
 import { loadBoard } from "../board/files.js";
@@ -43,9 +44,9 @@ export async function handleBoard(
 
     const repo = await openRepository(project.path);
     const publish = (rev: number) => publishBoard?.(projectId, rev);
-    const verifications = () => store.m8.verifications.list(projectId);
-    async function view(board: Board) {
-      const state = readBoardState(await boardStatePath(repo));
+    const verifications = () => store.m8.verifications.listAll(projectId);
+    async function view(board: Board, state?: BoardState) {
+      state ??= readBoardState(await boardStatePath(repo));
       const activity = await readBoardActivity(repo, board.features, store, projectId);
       return createBoardView(repo.root, board, state, activity, getRunningBoardRun(repo), verifications(), getRunningBoardVerify(repo));
     }
@@ -70,7 +71,7 @@ export async function handleBoard(
     if (action === "sampleScene") {
       if (!featureId || !sampleId) throw new ApiError(404, "Sample not found");
       return Response.json(await createBoardSampleScene(
-        repo, decodeURIComponent(featureId), decodeURIComponent(sampleId), verifications(), verifier,
+        repo, decodeURIComponent(featureId), decodeURIComponent(sampleId), verifications(), verifier, projectId,
       ));
     }
 
@@ -85,7 +86,8 @@ export async function handleBoard(
     const board = await loadBoard(repo.root);
     if (action === "view") return Response.json(await view(board));
     if (action === "scene") {
-      const facts = await view(board);
+      const state = readBoardState(await boardStatePath(repo));
+      const facts = await view(board, state);
       const commitShasByFeature = new Map<string, string[]>();
       const changed = new Set(facts.sinceLastSeen?.changedFeatureIds);
       const features = facts.features.filter(feature => changed.has(feature.id));
@@ -96,7 +98,10 @@ export async function handleBoard(
           commitShasByFeature.set(id, shas);
         }
       }
-      return Response.json(compileBoardScene(facts, { hasTestCommand: Boolean(board.testCommand?.trim()), commitShasByFeature }));
+      const acceptanceConcerns = await acceptanceSceneConcerns(repo.root, facts.head, facts.features, verifications(), state.lastSeen?.commit);
+      return Response.json(compileBoardScene(facts, {
+        hasTestCommand: Boolean(board.testCommand?.trim()), commitShasByFeature, acceptanceConcerns,
+      }));
     }
     if (action === "run") {
       const started = await startBoardTestRun(repo, board, {
