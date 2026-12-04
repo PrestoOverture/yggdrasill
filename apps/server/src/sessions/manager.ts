@@ -42,7 +42,7 @@ export interface SessionManager {
   redactTaskPatch(text: string, truncated: boolean): string;
   createWithMcp(request: CreateSessionRequest): Promise<SessionInfo>;
   prompt(sessionId: string, text: string): Promise<void>;
-  promptAndWait(sessionId: string, text: string, accept?: () => (() => void) | void): Promise<TurnResult>;
+  promptAndWait(sessionId: string, text: string, accept?: () => (() => void) | void, transcriptText?: string): Promise<TurnResult>;
   cancel(sessionId: string): Promise<void>;
   setMode(sessionId: string, modeId: string): Promise<void>;
   resolveApproval(sessionId: string, request: ResolveApprovalRequest): Promise<void>;
@@ -311,6 +311,7 @@ export function createSessionManager({
       if (published && get(id).status !== "starting") throw new ApiError(409, "Session was closed");
       const connection = spawnAcp({
         ...config, cwd: session.cwd, secretValues, env,
+        privateAcceptance: role === "coordinator",
         command: boundary?.command ?? config.command,
         args: boundary ? [...boundary.args, config.command, ...args] : args,
       });
@@ -592,7 +593,7 @@ export function createSessionManager({
     }
   }
 
-  async function beginPrompt(id: string, text: string, accept?: () => (() => void) | void) {
+  async function beginPrompt(id: string, text: string, accept?: () => (() => void) | void, transcriptText = text) {
     let session = get(id);
     if (session.status !== "idle" || resumingForPrompt.has(id)) {
       throw new ApiError(409, "Session is not ready for a prompt");
@@ -618,7 +619,7 @@ export function createSessionManager({
     const turn: Turn = { cancelled: false, hasOutput: false, finalMessage: "", complete: resolve };
     const { envelope, publish } = store.transaction(() => {
       const publish = accept?.();
-      const envelope = store.appendEvent(id, { kind: "user_message", text: runtime.connection.redact(text) });
+      const envelope = store.appendEvent(id, { kind: "user_message", text: runtime.connection.redact(transcriptText) });
       return { envelope, publish };
     });
     runtime.turn = turn;
@@ -665,8 +666,8 @@ export function createSessionManager({
     async prompt(id, text) {
       await beginPrompt(id, text);
     },
-    async promptAndWait(id, text, accept) {
-      return (await beginPrompt(id, text, accept)).completion;
+    async promptAndWait(id, text, accept, transcriptText) {
+      return (await beginPrompt(id, text, accept, transcriptText)).completion;
     },
     async cancel(id) {
       const session = get(id);

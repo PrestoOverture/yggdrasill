@@ -7,7 +7,7 @@ type DockerOptions = {
   capture?: boolean;
   signal?: AbortSignal;
   onOutput?: () => void;
-  input?: string;
+  input?: string | Uint8Array;
 };
 
 export class DockerCli {
@@ -75,6 +75,31 @@ WRAPPER
 
 export class DockerContainerEngine implements ContainerEngine {
   constructor(private readonly docker = new DockerCli(), private readonly pull: "missing" | "never" = "missing") {}
+
+  async writePackage(volume: string, image: string, files: Record<string, string>, signal?: AbortSignal) {
+    const name = `${volume}-upload`;
+    const packageId = volume.slice("ygg-acc-".length, volume.lastIndexOf("-v"));
+    const archive = await new Bun.Archive(files).bytes();
+    await this.docker.require(["volume", "create", volume], { signal });
+    try {
+      await this.docker.require([
+        "container", "create", "--pull", this.pull, "--name", name,
+        "--label", `${acceptanceRunLabel}=${packageId}`, "--label", `${acceptanceOwnerLabel}=${process.pid}`,
+        "--network", "none", "--user", "0:0", "--no-healthcheck", "--security-opt", "no-new-privileges",
+        "--cap-drop", "ALL", ...mountArgs("type=volume", `source=${volume}`, "target=/dst", "volume-nocopy"),
+        "--entrypoint", "/bin/sh", image, "-ec", "chmod 700 /dst",
+      ], { signal });
+      await this.docker.require(["cp", "-", `${name}:/dst`], { input: archive, signal });
+      await this.docker.require(["container", "start", "--attach", name], { signal });
+    } finally {
+      await this.remove(name);
+    }
+  }
+
+  async removePackage(volume: string) {
+    const result = await this.docker.run(["volume", "rm", volume]);
+    if (result.exitCode !== 0 && !result.stderr.includes("no such volume")) throw new Error("Docker volume cleanup failed");
+  }
 
   async start(run: ContainerRun, signal?: AbortSignal) {
     const { image, name, network, ownerPid, packageId, snapshot, volume } = run;

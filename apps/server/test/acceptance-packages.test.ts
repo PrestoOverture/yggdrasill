@@ -1,0 +1,162 @@
+import { expect, test } from "bun:test";
+import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { createAcceptancePackages, exposesPackage, type PackageWake } from "../src/acceptance/packages.js";
+import { git } from "../src/board/git.js";
+import { openStore } from "../src/store/index.js";
+import { FakePackageEngine, keepGreen, newRed } from "./fixtures/fake-package-engine.js";
+
+async function fixture() {
+  const root = await realpath(await mkdtemp(join(tmpdir(), "ygg-package-store-")));
+  const repo = join(root, "repo");
+  const data = join(root, "data");
+  const cache = join(root, "cache");
+  await Promise.all([mkdir(repo), mkdir(data), mkdir(cache)]);
+  await git(repo, "init", "--quiet", "--template=");
+  await git(repo, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.test",
+    "commit", "--allow-empty", "--quiet", "--no-gpg-sign", "-m", "Base");
+  const store = openStore(join(data, "state.db"));
+  const project = store.addProject(repo).project;
+  const ledger = store.m8.project(project.id);
+  ledger.settings.acceptance = { image: "project-image", setupCommands: ["project setup"], network: "bridge",
+    cacheMounts: [{ hostPath: cache, containerPath: "/cache" }] };
+  store.m8.saveProject(ledger);
+  const engine = new FakePackageEngine();
+  const wakes: PackageWake[] = [];
+  const service = () => createAcceptancePackages(store, engine, data, (_project, signal) => { wakes.push(signal); },
+    { minFreeGb: 0, watchMs: 10, stallMs: 20 });
+  const packages = service();
+  const files = { "run.sh": "# Sensitive script marker\n", "fixtures/private-label.txt": "Sensitive data marker\n" };
+  const freeze = (override: Partial<Parameters<typeof packages.freeze>[1]> = {}) =>
+    packages.freeze(project, { files, ...override }, "fixture-chain", () => {});
+  const status = ({ packageId }: { packageId: string }) => packages.status(project.id, packageId);
+  return {
+    root, data, cache, store, project, engine, packages, files, freeze, status, wakes, service,
+    async close() {
+      await packages.stop();
+      store.close();
+      await rm(root, { recursive: true, force: true });
+    },
+  };
+}
+
+async function until<T>(find: () => T | undefined | false): Promise<T> {
+  for (;;) {
+    const value = find();
+    if (value) return value;
+    await Bun.sleep(5);
+  }
+}
+
+test("streams inline bytes to a volume, records two reports, and wakes on freeze", async () => {
+  const f = await fixture();
+  const gate = Promise.withResolvers<void>();
+  try {
+    f.engine.hold = gate.promise;
+    const ref = await f.freeze({ image: "override", network: "none", setupCommands: ["package setup"] });
+    expect(f.status(ref)).toMatchObject({ state: "checking" });
+    await until(() => f.status(ref).stalled);
+    expect(f.status(ref)).toMatchObject({ state: "checking", step: "test", stalled: true });
+    gate.resolve();
+    await until(() => f.wakes[0]);
+    const status = f.status(ref);
+    expect(status).toMatchObject({ state: "frozen", baseRuns: [{ tests: [keepGreen, newRed] }, { tests: [keepGreen, newRed] }] });
+    expect(status.stalled).toBeUndefined();
+    expect(f.wakes).toEqual([{ ...ref, state: "frozen", infraError: undefined, problems: [] }]);
+    const volume = `ygg-acc-${ref.packageId}-v1`;
+    expect(f.engine.uploads).toEqual([{ volume, image: "override", files: f.files }]);
+    expect(f.engine.runs).toHaveLength(2);
+    expect(f.engine.runs[0]).toMatchObject({ image: "override", network: "none",
+      cacheMounts: [{ hostPath: f.cache, containerPath: "/cache" }] });
+    expect(f.engine.setups).toEqual(["package setup", "package setup"]);
+    expect(f.engine.runs[0].snapshot).not.toBe(f.engine.runs[1].snapshot);
+    const hostFiles = await Array.fromAsync(new Bun.Glob("**/*").scan({ cwd: f.root, absolute: true, dot: true }));
+    for (const file of hostFiles) {
+      const data = await Bun.file(file).text();
+      expect(data).not.toContain("Sensitive script marker");
+      expect(data).not.toContain("Sensitive data marker");
+      expect(data).not.toContain("fixtures/private-label.txt");
+    }
+    await expect(f.freeze({ cacheMounts: [] })).rejects.toThrow("set in project settings");
+  } finally {
+    gate.resolve();
+    await f.close();
+  }
+});
+
+for (const [code, runs] of [
+  ["new_passes_on_base", [[{ ...newRed, outcome: "pass" }], [{ ...newRed, outcome: "pass" }]]],
+  ["new_error_on_base", [[{ ...newRed, outcome: "error" }], [{ ...newRed, outcome: "error" }]]],
+  ["keep_not_passing_on_base", [[newRed, { ...keepGreen, outcome: "fail" }], [newRed, { ...keepGreen, outcome: "fail" }]]],
+  ["unstable", [[newRed], [{ ...newRed, outcome: "pass" }]]],
+  ["test_set_changed", [[newRed], [{ ...newRed, test: "changed" }]]],
+  ["no_new_tests", [[keepGreen], [keepGreen]]],
+] satisfies [NonNullable<PackageWake["problems"]>[number], FakePackageEngine["reports"]][]) {
+  test(`base check rejects ${code}`, async () => {
+    const f = await fixture();
+    try {
+      f.engine.reports = runs;
+      const ref = await f.freeze();
+      await until(() => f.wakes[0]);
+      expect(f.status(ref)).toMatchObject({ state: "rejected", problems: expect.arrayContaining([expect.objectContaining({ code })]) });
+      expect(f.wakes[0].problems).toContain(code);
+      expect(f.engine.volumes.size).toBe(0);
+    } finally { await f.close(); }
+  });
+}
+
+test("an infrastructure error takes precedence over a base test rejection", async () => {
+  const f = await fixture();
+  try {
+    f.engine.reports = [[{ ...newRed, outcome: "pass" }], "infra"];
+    const ref = await f.freeze();
+    await until(() => f.wakes[0]);
+    expect(f.status(ref)).toMatchObject({ state: "infra_error", infraError: "Acceptance results.jsonl is missing or invalid" });
+    expect(f.wakes[0]).toMatchObject({ state: "infra_error" });
+  } finally { await f.close(); }
+});
+
+test("revision keeps the existing frozen version active and cancellation aborts only the selected check", async () => {
+  const f = await fixture();
+  const gate = Promise.withResolvers<void>();
+  try {
+    const ref = await f.freeze();
+    await until(() => f.wakes[0]);
+    const { packageId } = ref;
+    const { baseSha } = f.status(ref);
+    f.engine.hold = gate.promise;
+    const revise = () => f.packages.revise(f.project, { packageId, files: f.files, reason: "Clarify the check" }, "chain");
+    expect(revise()).toEqual({ packageId, version: 2, state: "checking" });
+    expect(f.packages.attach(f.project.id, packageId, baseSha).version).toBe(1);
+    expect(() => revise()).toThrow("still running");
+    gate.resolve();
+    await until(() => f.wakes[1]);
+    expect(f.packages.attach(f.project.id, packageId, baseSha).version).toBe(2);
+
+    const hold = Promise.withResolvers<void>();
+    f.engine.hold = hold.promise;
+    expect(revise().version).toBe(3);
+    await until(() => f.status(ref).stalled);
+    expect(f.packages.cancel(f.project, { packageId, version: 2 }, "chain")).toMatchObject({ state: "frozen", cancelled: false });
+    expect(f.packages.cancel(f.project, { packageId }, "chain")).toEqual({ packageId, version: 3, state: "infra_error", cancelled: true });
+    expect(f.status(ref)).toMatchObject({ state: "infra_error", infraError: "cancelled" });
+    expect(f.wakes[2]).toMatchObject({ version: 3, state: "infra_error", infraError: "cancelled" });
+    expect(f.packages.attach(f.project.id, packageId, baseSha).version).toBe(2);
+    await until(() => f.engine.volumes.size === 2);
+  } finally {
+    gate.resolve();
+    await f.close();
+  }
+});
+
+test.each([
+  "acc_93a70848-137f-4998-bb6a-fbfabf79078a",
+  "/name/ygg-acc-hidden",
+  "docker volume ls",
+  "docker cp example:/tmp/first .",
+  "docker run --rm -vfoo:/test example",
+  "docker run --rm --volume foo:/test example",
+])("recognizes package exposure in worker events containing %s", text => {
+  expect(exposesPackage(text)).toBeTrue();
+});

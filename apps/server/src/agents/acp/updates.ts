@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { SessionUpdate, ToolCallUpdate } from "@agentclientprotocol/sdk";
 import type { AgentEvent } from "@ygg/protocol";
 import type { McpToolIdentity } from "../connection.js";
-import { codexStartedTool } from "./mcp-permission.js";
+import { claudePermissionTool, codexStartedTool } from "./mcp-permission.js";
 
 type ToolEvent = Extract<AgentEvent, { kind: "tool_call" }>;
 type UpdateEvent = Extract<AgentEvent, { kind: "agent_message" | "agent_thought" | "tool_call" | "plan" }>;
@@ -49,6 +49,7 @@ export function createRedactor(values: string[]) {
 export function createUpdateMapper(
   emit: (event: UpdateEvent) => void,
   { redact, chunk }: ReturnType<typeof createRedactor>,
+  privateAcceptance = false,
 ) {
   const tools = new Map<string, ToolEvent>();
   const rawToolLocations = new Map<string, string[]>();
@@ -83,6 +84,19 @@ export function createUpdateMapper(
   function updateTool(update: ToolCallUpdate): void {
     const id = toolId(update.toolCallId);
     const prior = tools.get(id);
+    if (privateAcceptance) {
+      const identity = claudePermissionTool(update) ?? codexMcpTools.get(id);
+      const privateTool = /(?:^|[^a-z0-9])acceptance_(?:freeze|status|revise|cancel)\b/i;
+      if (prior?.title === "Private acceptance tool" || privateTool.test(identity?.tool ?? update.title ?? "")) {
+        const event: ToolEvent = {
+          kind: "tool_call", toolCallId: id, title: "Private acceptance tool",
+          status: update.status ?? prior?.status ?? "pending", toolKind: update.kind ?? prior?.toolKind,
+        };
+        tools.set(id, event);
+        emit(event);
+        return;
+      }
+    }
     if (update.locations) rawToolLocations.set(id, update.locations.map(({ path }) => path));
     const text = update.content?.flatMap(item =>
       item.type === "content" && item.content.type === "text" ? [item.content.text] : [],

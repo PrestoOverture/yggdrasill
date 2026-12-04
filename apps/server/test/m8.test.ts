@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
-  apiErrorSchema, boardSampleSceneSchema, boardVerifyResponseSchema, boardViewSchema, checksUnavailableConfirmationRequiredSchema, conversationMessageEntrySchema, m8InvalidRequestBodySchema,
+  acceptanceFreezeOutputSchema, apiErrorSchema, boardSampleSceneSchema, boardVerifyResponseSchema, boardViewSchema, checksUnavailableConfirmationRequiredSchema, conversationMessageEntrySchema, m8InvalidRequestBodySchema,
   MAX_MESSAGE_TEXT_LENGTH, m8ServerMessageSchema, projectConversationResponseSchema, projectSchema, projectSettingsResponseSchema,
   partialChecksConfirmationRequiredSchema, providerChangeConfirmationRequiredSchema, reassignWorkItemResponseSchema, resolveApprovalCardResponseSchema,
   selectCoordinatorResponseSchema, sessionInfoSchema, taskOutcomesResponseSchema, unreviewedConfirmationRequiredSchema,
@@ -28,6 +28,7 @@ import { candidatePatch, taskDiffLimit } from "../src/m8/task-git.js";
 import { createTaskWorktree } from "../src/orchestration/worktrees.js";
 import { openStore } from "../src/store/index.js";
 import { testAgentEnvironment } from "./fixtures/server-env.js";
+import { FakePackageEngine, newRed } from "./fixtures/fake-package-engine.js";
 
 const fixture = fileURLToPath(new URL("./fixtures/fake-acp-agent.ts", import.meta.url));
 const testTimeout = 20_000;
@@ -109,6 +110,7 @@ async function harness(options: {
   swapAgents?: boolean; traceModes?: boolean; driftOnLoad?: boolean; noModeReport?: boolean; workerEnv?: Record<string, string>;
   omitWorkerMode?: string; codexLaunchProbe?: boolean; rgFixture?: boolean;
   reviewMode?: "scripted" | "idle" | "stall" | "exit" | "error";
+  containerEngine?: FakePackageEngine;
 } = {}) {
   const dir = await realpath(await mkdtemp(join(tmpdir(), "ygg-m8-")));
   const root = join(dir, "project");
@@ -170,6 +172,7 @@ printf '%s\n' "$?" "$@" >> "$FAKE_CODEX_LAUNCH_TRACE"
   function start() {
     store = openStore(filename);
     running = startServer({ store, agentEnvironment: { ...testAgentEnvironment, HOME: home }, dataDir, port: 0,
+      containerEngine: options.containerEngine, acceptanceOptions: { minFreeGb: 0 },
       m8Timings: { tickMs: 0, now: () => currentTime } });
   }
   async function stop() {
@@ -241,6 +244,16 @@ printf '%s\n' "$?" "$@" >> "$FAKE_CODEX_LAUNCH_TRACE"
   }
 
   const call = (...calls: { name: string; args?: Record<string, unknown> }[]) => send("M8 " + JSON.stringify(calls));
+  async function callResults(...calls: Parameters<typeof call>) {
+    const sent = await call(...calls);
+    const entry = await until("MCP results", async () => (await history()).entries.find(entry =>
+      entry.seq > sent.seq && entry.kind === "message" && entry.message.role === "coordinator" &&
+      entry.message.status === "complete" && entry.message.text.startsWith('{"names":')));
+    if (entry?.kind !== "message") throw new Error("Expected MCP results");
+    return JSON.parse(entry.message.text) as { names: string[]; outputs: {
+      isError?: boolean; structuredContent?: unknown; content: { text: string }[];
+    }[] };
+  }
   const create = (...args: { title: string; brief: string; featureIds?: string[]; dependsOn?: string[] }[]) =>
     call(...args.map(input => ({ name: "create_task", args: { ...input, profileId: workerProfileId } })));
   const item = (number: number, predicate: (item: WorkItem) => boolean = () => true) =>
@@ -274,7 +287,7 @@ printf '%s\n' "$?" "$@" >> "$FAKE_CODEX_LAUNCH_TRACE"
   return {
     dir, root, dataDir, head, project, base, conversation, taskPath, api, history, list, detail, send, outcomes,
     codexHome, codexLaunchTrace,
-    select, call, create, item, ready, land, configureChecks, card, reply, workerMessages, connect,
+    select, call, callResults, create, item, ready, land, configureChecks, card, reply, workerMessages, connect,
     coordinatorProfileId, workerProfileId,
     async scriptReview(item: WorkItem, ...calls: { name: string; args?: Record<string, unknown> }[]) {
       const attempt = store.m8.turns.list(project.id).find(turn => turn.review?.candidateSha === item.candidateSha)!.review!.attempt;
@@ -987,14 +1000,14 @@ sandboxTest("integration setup and check profiles do not inherit the worker home
   }
 }, testTimeout);
 
-sandboxTest("a create_task acceptance reference cannot dispatch without package validation", async () => {
+sandboxTest("a create_task acceptance reference must identify an existing package", async () => {
   const h = await harness();
   try {
     await h.select();
     await h.call({ name: "create_task", args: {
       title: "Packaged Task", brief: "Requires acceptance", profileId: h.workerProfileId, acceptancePackageId: "package-1",
     } });
-    await h.reply("This server cannot validate acceptance packages for Tasks yet");
+    await h.reply("Acceptance package not found in this project");
     expect((await h.list()).workItems).toEqual([]);
   } finally {
     await h.close();
@@ -3559,5 +3572,134 @@ sandboxTest("M10 a person's routed message reaches the worker and voids the pend
     expect(late.isError).toBeTrue();
     expect((await approveReview(h, fresh))[0].isError).toBeUndefined();
     expect(await h.ready(1)).toMatchObject({ candidateSha: fresh.candidateSha, reviewVerdict: { outcome: "approved" } });
+  } finally { await h.close(); }
+}, testTimeout);
+
+sandboxTest("acceptance MCP checks wake the coordinator and only attach a frozen package for the dispatch base", async () => {
+  const engine = new FakePackageEngine();
+  const gate = Promise.withResolvers<void>();
+  engine.hold = gate.promise;
+  const h = await harness({ containerEngine: engine });
+  try {
+    await h.api("PATCH", `${h.base}/settings`, 200, { acceptance: { image: "fixture-image" } });
+    await h.select();
+    const freeze = { name: "acceptance_freeze", args: { files: { "run.sh": "exit 0" } } };
+    const { names, outputs } = await h.callResults(freeze);
+    expect(names).toEqual(expect.arrayContaining(["acceptance_freeze", "acceptance_status", "acceptance_revise", "acceptance_cancel"]));
+    const ref = acceptanceFreezeOutputSchema.parse(outputs[0].structuredContent);
+    const { packageId } = ref;
+    const create = (acceptancePackageId: string, brief = "question", title = "Set the colour") => ({
+      name: "create_task", args: { profileId: h.workerProfileId, title, brief, acceptancePackageId },
+    });
+    const status = { name: "acceptance_status", args: { packageId } };
+    const pending = (await h.callResults(status, create(packageId))).outputs;
+    expect(pending[0].structuredContent).toMatchObject(ref);
+    expect(pending[1]).toMatchObject({ isError: true, content: [{ text: expect.stringContaining("no frozen version") }] });
+    gate.resolve();
+    await until("frozen in SQLite", () => h.store.m8.acceptance.get(h.project.id, packageId)?.activeVersion === 1 || undefined);
+    h.advance(2100);
+    const wake = await h.reply('"state":"frozen"');
+    expect(wake?.kind === "message" && wake.message.text).toContain("Private acceptance base checks completed");
+    expect((await h.callResults(status)).outputs[0].structuredContent).toMatchObject({ state: "frozen", baseSha: h.head });
+
+    const sibling = h.store.addProject(join(h.dir, "another-project")).project;
+    const stored = h.store.m8.acceptance.get(h.project.id, packageId)!;
+    const otherId = `acc_${randomUUID()}`;
+    h.store.m8.acceptance.set(sibling.id, otherId, { ...stored, packageId: otherId });
+    const denied = (await h.callResults(create(otherId),
+      create(packageId, `mention ${packageId}`),
+      create(packageId, "mention ygg-acc-volume"),
+      create(packageId, "question", `Inspect (${newRed.test})`))).outputs;
+    expect(denied[0]).toMatchObject({ isError: true, content: [{ text: expect.stringContaining("not found in this project") }] });
+    for (const output of denied.slice(1)) {
+      expect(output).toMatchObject({ isError: true, content: [{ text: expect.stringContaining("private acceptance data") }] });
+    }
+    expect((await h.list()).workItems).toHaveLength(0);
+
+    const item = workItemSchema.parse((await h.callResults(create(packageId))).outputs[0].structuredContent);
+    const card = await h.card("question", card => card.kind === "question" && card.workItemId === item.id);
+    const worker = await h.item(1, item => item.state === "waiting" && !!item.sessionId);
+    await until("worker tool list", () =>
+      h.workerMessages(worker.sessionId!).includes("Worker tools: ask_question, get_board") || undefined);
+    expect(h.store.m8.tasks.get(h.project.id, item.id)?.acceptance).toEqual({ packageId, version: 1, baseSha: h.head });
+    expect(worker.baseSha).toBe(h.head);
+    expect(JSON.stringify(await h.detail(worker))).not.toContain(packageId);
+    const events = () => JSON.stringify(h.store.replayEvents(0, worker.sessionId!));
+    expect(events()).not.toContain(packageId);
+
+    const send = (text: string) => ({ name: "message_task", args: { workItemId: item.id, text } });
+    for (const output of (await h.callResults(send(packageId), send("use ygg-acc-volume"), send(`use (${newRed.test})`))).outputs) {
+      expect(output).toMatchObject({ isError: true, content: [{ text: expect.stringContaining("private acceptance data") }] });
+    }
+    await h.api("POST", `${h.taskPath(item)}/message`, 409, { text: newRed.test });
+    await h.api("POST", `${h.conversation}/messages`, 409, { text: `#1 use ${newRed.test}` });
+    await h.api("POST", `${h.conversation}/cards/${card!.id}/answer`, 409, { text: "ygg-acc-volume" });
+    const safe = (await h.callResults(send(`Use x${newRed.test}Suffix as the label`))).outputs[0];
+    expect(safe.isError).toBeUndefined();
+    expect(events()).not.toContain(packageId);
+
+    await writeFile(join(h.root, "target.txt"), "new base\n");
+    await commitFiles(h.root, "Advance the base");
+    expect((await h.callResults(create(packageId))).outputs[0]).toMatchObject({
+      isError: true, content: [{ text: expect.stringContaining("does not match the Task dispatch base") }],
+    });
+    const revision = (await h.callResults({ name: "acceptance_revise", args: {
+      packageId, files: { "run.sh": "exit 0" }, reason: "Improve coverage",
+    } })).outputs[0];
+    expect(revision.structuredContent).toMatchObject({ packageId, version: 2, state: "checking" });
+    expect((await h.callResults({ name: "acceptance_cancel", args: { packageId, version: 1 } })).outputs[0].structuredContent)
+      .toMatchObject({ packageId, version: 1, state: "frozen", cancelled: false });
+  } finally {
+    gate.resolve();
+    await h.close();
+  }
+}, testTimeout);
+
+sandboxTest("restart turns orphaned acceptance checks into infra errors and coalesces their wakes", async () => {
+  const h = await harness({ containerEngine: new FakePackageEngine() });
+  try {
+    await h.select();
+    const refs = Array.from({ length: 2 }, () => ({ packageId: `acc_${randomUUID()}`, version: 1, state: "checking" as const }));
+    for (const ref of refs) {
+      h.store.m8.acceptance.set(h.project.id, ref.packageId, { packageId: ref.packageId, versions: [{
+        ...ref, baseSha: h.head, settings: { image: "fixture" }, isolation: "in-process", digest: "0".repeat(64),
+        volume: `ygg-acc-${ref.packageId}-v1`, step: "test", stalled: true, privateReport: {},
+      }] });
+    }
+    await h.restart();
+    h.advance(2100);
+    const wake = await h.reply('"infraError":"interrupted"');
+    for (const ref of refs) {
+      const status = h.store.m8.acceptance.get(h.project.id, ref.packageId)?.versions[0];
+      expect(status).toMatchObject({ state: "infra_error", infraError: "interrupted" });
+      expect(status?.stalled).toBeUndefined();
+      expect(wake?.kind === "message" && wake.message.text).toContain(ref.packageId);
+    }
+  } finally { await h.close(); }
+}, testTimeout);
+
+sandboxTest("worker exposure is recorded from live events and rework cannot copy package references", async () => {
+  const h = await harness({ containerEngine: new FakePackageEngine(), reviewMode: "scripted" });
+  try {
+    await h.select();
+    const { outputs } = await h.callResults({ name: "acceptance_freeze",
+      args: { image: "fixture-image", files: { "run.sh": "exit 0" } } });
+    const { packageId } = acceptanceFreezeOutputSchema.parse(outputs[0].structuredContent);
+    await until("frozen package", () => h.store.m8.acceptance.get(h.project.id, packageId)?.activeVersion);
+    const task = (await h.callResults({ name: "create_task", args: {
+      title: "Implement colour", brief: "acceptance event fixture", profileId: h.workerProfileId, acceptancePackageId: packageId,
+    } })).outputs[0];
+    const item = workItemSchema.parse(task.structuredContent);
+    const reviewing = await h.item(item.number, item => item.state === "reviewing");
+    expect(h.store.m8.tasks.get(h.project.id, item.id)).toMatchObject({ packageExposed: true });
+    const attempt = h.store.m8.turns.list(h.project.id).find(turn => turn.review?.candidateSha === reviewing.candidateSha)!.review!.attempt;
+    const review = await h.scriptReview(reviewing, ...[packageId, "ygg-acc-volume", newRed.test].map(findings => ({
+      name: "request_rework", args: { workItemId: item.id, candidateSha: reviewing.candidateSha, attempt, findings },
+    })));
+    for (const output of review) {
+      expect(output).toMatchObject({ isError: true, content: [{ text: expect.stringContaining("private acceptance data") }] });
+    }
+    expect((await h.detail(reviewing)).messages).toHaveLength(0);
+    expect(JSON.stringify(h.store.replayEvents(0, reviewing.sessionId!))).not.toContain(packageId);
   } finally { await h.close(); }
 }, testTimeout);
