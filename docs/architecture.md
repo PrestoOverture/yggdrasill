@@ -558,6 +558,8 @@ Record: `docs/m9-roundtable/` (brief, two rounds, three seats). Yggdrasill takes
 
 - When a sample has no applicable binding observation or valid proof, the Board can explain its result from the latest matching verification record in the current history. A completed record must have a Board run and a stored verdict for every case matched by the binding in that run. Case keys suffice for summaries. A control error takes precedence over a control pass, followed by missing comparable results. A declined, skipped, or errored control uses its recorded reason when its Board run contains a matching case. The summary retains the record's provenance and follows the late-binding drift and history rules. A valid proof still takes precedence over a later summary.
 
+- **What falsification means (the person, 2026-12-04).** The question is whether the *feature* disappears when its code is removed, not whether one test fails. Revert falsification is one way to show that, not the definition, and it cannot cover everything: a Task that adds a brand-new module gives `missing` on the revert control (the import fails), so it never earns solid green. Accepted: such Tasks rely on the coordinator review (below); no extra machinery.
+
 ## Coordinator review instead of hidden gates (M10, roundtable 2026-12-04)
 
 Record: `docs/m9-3-roundtable/` (brief, two rounds, three seats; consensus). The person asked whether Yggdrasill was drifting toward deterministic if/else gates; the answer is: code produces facts, agents make judgements, gates protect only safety and integrity, and nothing may leave a Task stuck.
