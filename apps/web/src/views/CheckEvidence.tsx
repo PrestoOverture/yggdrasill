@@ -1,4 +1,5 @@
 import type {
+  AcceptanceSummary,
   FalsificationSummary,
   WorkItemCandidateDiffFlags,
   WorkItemCheck,
@@ -9,6 +10,7 @@ import type {
 } from "@ygg/protocol";
 import { STRINGS } from "../i18n/strings.js";
 import { formatBoardTimestamp, formatShortSha } from "../state/board.js";
+import { describeAcceptance } from "../state/m8-acceptance.js";
 import type { ConflictMarkersSummary } from "../state/m8-cards.js";
 import {
   buildFalsificationViewModel,
@@ -441,6 +443,27 @@ export function HostCheckConfirmationBox({
   );
 }
 
+export function AcceptanceEvidence({ acceptance, checking }: {
+  acceptance?: AcceptanceSummary;
+  checking?: boolean;
+}) {
+  const { status, label, isolation, base } = describeAcceptance(acceptance, checking);
+  return (
+    <div className="m8-acceptance" data-acceptance-status={status}>
+      <div className="m8-acceptance-line">
+        <span>{STRINGS.acceptance.label} · <strong>{label}</strong></span>
+        {isolation && <span className="m8-acceptance-isolation">{isolation}</span>}
+      </div>
+      {base && (
+        <details>
+          <summary>{STRINGS.acceptance.base}</summary>
+          <div>{STRINGS.acceptance.counts(base.pass, base.fail, base.error)}</div>
+        </details>
+      )}
+    </div>
+  );
+}
+
 export function LandConfirmationBox({
   confirmation,
   busy,
@@ -453,6 +476,29 @@ export function LandConfirmationBox({
   onCancel: () => void;
 }) {
   const shortSha = formatShortSha(confirmation.candidateSha);
+
+  if (confirmation.kind === "acceptance") {
+    return (
+      <div
+        className="m8-confirm-box"
+        role="region"
+        data-confirm-kind="acceptance"
+        data-candidate-sha={confirmation.candidateSha}
+        aria-label={STRINGS.acceptance.label}
+      >
+        <p>{STRINGS.acceptance.confirm(confirmation.failingCount)}</p>
+        <code className="board-sha" title={confirmation.candidateSha}>{shortSha}</code>
+        <div className="m8-card-actions">
+          <button type="button" className="btn btn-sm btn-primary" disabled={busy} onClick={onConfirm}>
+            {STRINGS.acceptance.landAnyway}
+          </button>
+          <button type="button" className="btn btn-sm btn-subtle" disabled={busy} onClick={onCancel}>
+            {STRINGS.task.landConfirmCancel}
+          </button>
+        </div>
+      </div>
+    );
+  }
 
   if (confirmation.kind === "partial") {
     return (

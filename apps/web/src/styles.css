@@ -23,6 +23,7 @@
   --board-failed-bg: rgba(220, 38, 38, 0.1);
   --board-passed: #15803d;
   --board-passed-bg: rgba(21, 128, 61, 0.09);
+  --board-concern: #965622;
   --board-stale: #a16207;
   --board-stale-bg: rgba(234, 179, 8, 0.16);
   --board-untested: #c2410c;
@@ -62,6 +63,7 @@
     --board-failed-bg: rgba(248, 113, 113, 0.14);
     --board-passed: #4ade80;
     --board-passed-bg: rgba(74, 222, 128, 0.12);
+    --board-concern: #efad73;
     --board-stale: #facc15;
     --board-stale-bg: rgba(250, 204, 21, 0.14);
     --board-untested: #fb923c;
@@ -2240,6 +2242,32 @@ pre {
   border-color: var(--accent);
   background: var(--accent-bg);
   color: var(--accent);
+}
+
+.board-attention-tag[data-attention-code="acceptance_overridden"] {
+  display: inline-flex;
+  color: var(--board-concern);
+  border-color: var(--board-concern);
+}
+
+.board-concern-marker {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 3px;
+  border-radius: var(--radius-sm);
+  color: var(--board-concern);
+  font-size: 12px;
+}
+
+.board-concern-marker[data-emphasized="true"] {
+  background: color-mix(in srgb, var(--board-concern) 15%, transparent);
+}
+
+.board-concern-icon {
+  width: 14px;
+  height: 14px;
+  flex: 0 0 14px;
 }
 
 .board-attention-text {

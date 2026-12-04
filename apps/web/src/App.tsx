@@ -9,6 +9,7 @@ import {
   type ReactNode,
 } from "react";
 import type {
+  TaskOutcome,
   AgentEvent,
   BoardScene,
   CreateProfileRequest,
@@ -550,6 +551,28 @@ export function App({
     ? (m8States.get(selectedProjectId) ?? createInitialM8ProjectState(selectedProjectId))
     : null;
 
+  const latestLandedSeq = activeM8State?.entries.reduce((latest, entry) =>
+    entry.kind === "card" && entry.card.kind === "task_landed" ? Math.max(latest, entry.seq) : latest,
+    0,
+  );
+  const landedTaskCount = activeM8State?.workItems.filter(item => item.state === "landed").length ?? 0;
+  const [outcomeSnapshot, setOutcomeSnapshot] = useState<{
+    projectId: string;
+    outcomes: TaskOutcome[];
+  } | null>(null);
+  const taskOutcomes = outcomeSnapshot?.projectId === selectedProjectId
+    ? outcomeSnapshot.outcomes
+    : undefined;
+  useEffect(() => {
+    if (!m8 || !selectedProjectId || (!latestLandedSeq && !landedTaskCount)) return;
+    if (isConnectionDisconnected(connectionStatus, demoEnabled)) return;
+    let ignore = false;
+    void m8.listTaskOutcomes(selectedProjectId).then(outcomes => {
+      if (!ignore) setOutcomeSnapshot({ projectId: selectedProjectId, outcomes });
+    }).catch(() => {});
+    return () => { ignore = true; };
+  }, [m8, selectedProjectId, latestLandedSeq, landedTaskCount, connectionStatus, demoEnabled]);
+
   const projectTaskDetailsByWorkItemId = useMemo(() => {
     const map = new Map<string, WorkItemDetailResponse>();
     if (!selectedProjectId) return map;
@@ -833,6 +856,7 @@ export function App({
         ...(confirm?.confirmChecksUnavailable ? { confirmChecksUnavailable: true } : {}),
         ...(confirm?.confirmPartialChecks ? { confirmPartialChecks: true } : {}),
         ...(confirm?.confirmUnreviewed ? { confirmUnreviewed: true } : {}),
+        ...(confirm?.confirmAcceptanceFailed ? { confirmAcceptanceFailed: true } : {}),
       });
       if (res.status === "confirmation_required") {
         if (res.confirmation.candidateSha !== candidateSha) {
@@ -993,6 +1017,7 @@ export function App({
     const detailKey = makeTaskDetailKey(workItem.projectId, workItem.id);
     return renderTaskPanelElement({
       workItem,
+      taskOutcomes,
       detail: taskDetailState.detailsByTaskKey.get(detailKey) ?? null,
       detailLoading: taskDetailState.loading,
       detailError: taskDetailState.error,
@@ -1227,6 +1252,7 @@ export function App({
                 isDemoMode={demoEnabled}
                 workItems={activeM8State?.workItems ?? []}
                 taskDetailsByWorkItemId={projectTaskDetailsByWorkItemId}
+                taskOutcomes={taskOutcomes}
                 boardScene={activeBoardScene}
                 profiles={profiles}
                 agents={agents}

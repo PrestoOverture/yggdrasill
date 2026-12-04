@@ -1,4 +1,6 @@
 import {
+  acceptanceSettingsSchema,
+  type AcceptanceSettings,
   DEFAULT_MAX_CONCURRENT_TASKS,
   DEFAULT_WORKER_AUTONOMY,
   type ProjectSettings,
@@ -9,7 +11,26 @@ import { STRINGS } from "../i18n/strings.js";
 
 export const DEFAULT_AUTO_FALSIFY = true;
 
+export type AcceptanceSettingsDraft = {
+  image: string;
+  setupCommands: string[];
+  network: NonNullable<AcceptanceSettings["network"]>;
+  cacheMounts: NonNullable<AcceptanceSettings["cacheMounts"]>;
+};
+
+export function createAcceptanceSettingsDraft(settings?: AcceptanceSettings): AcceptanceSettingsDraft {
+  return {
+    image: settings?.image ?? "",
+    setupCommands: [...(settings?.setupCommands ?? [])],
+    network: settings?.network ?? "bridge",
+    cacheMounts: (settings?.cacheMounts ?? []).map(({ hostPath, containerPath }) => ({
+      hostPath, containerPath,
+    })),
+  };
+}
+
 export type ProjectSettingsDraft = {
+  acceptance?: AcceptanceSettingsDraft;
   instructions: string;
   decisions: string;
   maxConcurrentTasks: string;
@@ -84,6 +105,27 @@ export function buildProjectSettingsPatch(
   }
 
   const patch: UpdateProjectSettingsRequest = {};
+  if (draft.acceptance) {
+    const { image, network } = draft.acceptance;
+    const setupCommands = draft.acceptance.setupCommands.filter(command => command !== "");
+    const cacheMounts = draft.acceptance.cacheMounts.filter(mount => mount.hostPath || mount.containerPath);
+    const parsed = acceptanceSettingsSchema.safeParse({
+      ...(image.trim() && { image: image.trim() }),
+      ...(network !== "bridge" || current.acceptance?.network !== undefined ? { network } : {}),
+      ...(setupCommands.length > 0 && { setupCommands }),
+      ...(cacheMounts.length > 0 && { cacheMounts }),
+    });
+    if (!parsed.success) {
+      const error = parsed.error.issues[0]?.path[0] === "image"
+        ? STRINGS.acceptance.invalidImage
+        : STRINGS.acceptance.invalidMount;
+      return { ok: false, error };
+    }
+    if (JSON.stringify(createAcceptanceSettingsDraft(parsed.data)) !==
+        JSON.stringify(createAcceptanceSettingsDraft(current.acceptance))) {
+      patch.acceptance = parsed.data;
+    }
+  }
   if (draft.instructions !== current.instructions) {
     patch.instructions = draft.instructions;
   }

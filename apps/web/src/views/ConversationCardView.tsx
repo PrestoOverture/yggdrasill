@@ -1,5 +1,6 @@
 import { useState, type FormEvent } from "react";
-import type { ConversationCardEntry, WorkItem, WorkItemDetailResponse } from "@ygg/protocol";
+import type { ConversationCardEntry, TaskOutcome, WorkItem, WorkItemDetailResponse } from "@ygg/protocol";
+import { wasForceLanded } from "../state/m8-acceptance.js";
 import { STRINGS } from "../i18n/strings.js";
 import { formatBoardTimestamp, formatShortSha } from "../state/board.js";
 import {
@@ -24,6 +25,7 @@ import {
   type RunHostCheckFn,
 } from "../state/m8-checks.js";
 import {
+  AcceptanceEvidence,
   CheckStatusPill,
   ConflictMarkersEvidence,
   DiffFlagChips,
@@ -54,6 +56,8 @@ export type CardActionCallbacks = {
 export function ConversationCardView({
   entry,
   workItemsById,
+  taskOutcomes = [],
+  showAcceptance = true,
   taskDetailsByWorkItemId,
   latestReadyCardIdByWorkItem,
   cardSuperseding,
@@ -63,6 +67,8 @@ export function ConversationCardView({
 }: {
   entry: ConversationCardEntry;
   workItemsById: ReadonlyMap<string, WorkItem>;
+  taskOutcomes?: readonly TaskOutcome[];
+  showAcceptance?: boolean;
   taskDetailsByWorkItemId?: ReadonlyMap<string, WorkItemDetailResponse>;
   latestReadyCardIdByWorkItem?: ReadonlyMap<string, string>;
   cardSuperseding?: DeriveCardActionsOptions;
@@ -96,6 +102,11 @@ export function ConversationCardView({
 
   const liveWorkItem =
     "workItemId" in card && card.workItemId ? workItemsById.get(card.workItemId) : undefined;
+  const readyAcceptance = card.kind === "task_ready"
+    ? (liveWorkItem?.candidateSha === card.candidate.candidateSha
+      ? liveWorkItem.acceptance ?? card.candidate.acceptance
+      : card.candidate.acceptance)
+    : undefined;
   const landRefused = isLandRefusedCard(card);
   const conflictMarkers = isConflictMarkersCard(card);
   const activeLandConfirm =
@@ -320,6 +331,7 @@ export function ConversationCardView({
             verdict={card.candidate.reviewVerdict}
             reworkCount={card.candidate.reworkCount}
           />
+          {showAcceptance && <AcceptanceEvidence acceptance={readyAcceptance} />}
           <DiffFlagChips diffFlags={card.candidate.diffFlags} />
           <FalsificationEvidence
             falsification={card.candidate.falsification}
@@ -359,6 +371,7 @@ export function ConversationCardView({
                   card.candidate.diffFlags,
                   effectiveHostCheck,
                   liveWorkItem?.state,
+                  readyAcceptance,
                 );
                 if (initialConfirm) {
                   setPendingLandConfirm(initialConfirm);
@@ -371,6 +384,7 @@ export function ConversationCardView({
                     checks: card.candidate.checks,
                     diffFlags: card.candidate.diffFlags,
                     hostCheck: effectiveHostCheck,
+                    acceptance: readyAcceptance,
                     liveWorkItem,
                     onLand: callbacks.onLandTask,
                   });
@@ -457,6 +471,7 @@ export function ConversationCardView({
                     pending: activeLandConfirm,
                     liveWorkItem,
                     fallbackDiffFlags: card.candidate.diffFlags,
+                    fallbackAcceptance: readyAcceptance,
                     onLand: callbacks.onLandTask,
                   });
                   setPendingLandConfirm(pendingConfirmation);
@@ -710,6 +725,9 @@ export function ConversationCardView({
         <div className="m8-card-body">
           <div className="m8-card-meta-row">
             <span>{STRINGS.cards.landedSummary(card.targetBranch)}</span>
+            {wasForceLanded(card, taskOutcomes) && (
+              <span className="m8-force-landed">{STRINGS.acceptance.forceLanded}</span>
+            )}
             <code className="board-sha" title={card.candidateSha}>
               {formatShortSha(card.candidateSha)}
             </code>

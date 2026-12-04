@@ -3,7 +3,41 @@ import {
   type SampleDotVisual,
   type StatusVisual,
 } from "../state/board-tree.js";
+import type { BoardConcernViewModel } from "../state/board-scene.js";
 import type { BoardScene } from "@ygg/protocol";
+
+export function ConcernIcon() {
+  return (
+    <svg className="board-concern-icon" viewBox="0 0 16 16" aria-hidden="true">
+      <path d="M8 1.5L14.5 8 8 14.5 1.5 8Z" fill="none" stroke="currentColor" strokeWidth="1.4" />
+      <path d="M8 4.7V8.4" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
+      <circle cx="8" cy="10.7" r=".8" fill="currentColor" />
+    </svg>
+  );
+}
+
+export function ConcernMarker({
+  concern,
+  showLabel = false,
+}: {
+  concern?: BoardConcernViewModel;
+  showLabel?: boolean;
+}) {
+  if (!concern) return null;
+  return (
+    <span
+      className="board-concern-marker"
+      data-concern={concern.code}
+      data-emphasized={concern.emphasized}
+      role={showLabel ? undefined : "img"}
+      aria-label={showLabel ? undefined : concern.label}
+      title={showLabel ? undefined : concern.label}
+    >
+      <ConcernIcon />
+      {showLabel && concern.label}
+    </span>
+  );
+}
 
 export function StatusIcon({ visual }: { visual: StatusVisual }) {
   switch (visual.symbol) {
