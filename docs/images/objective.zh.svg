@@ -33,7 +33,7 @@
   <text x="492" y="199" text-anchor="middle" font-size="18" font-weight="600" fill="#57606a">+</text>
 
   <rect x="510" y="174" width="168" height="38" rx="6" fill="#fffbea" stroke="#d4a72c" stroke-width="1.2"/>
-  <text x="594" y="198" text-anchor="middle" font-size="15" font-weight="600" fill="#24292f">说清下一步的时间</text>
+  <text x="594" y="198" text-anchor="middle" font-size="15" font-weight="600" fill="#24292f">下达指令的时间</text>
   <text x="594" y="232" text-anchor="middle" font-size="12" fill="#57606a">指明接下来做什么</text>
 
   <text x="694" y="201" text-anchor="middle" font-size="28" fill="#8c959f">)</text>

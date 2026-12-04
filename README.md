@@ -2,6 +2,10 @@
 
 **English** · [中文](README.zh-CN.md)
 
+![Yggdrasill as a tree: the coordinator agent is the root, worker agents are the branches, one Task each](docs/images/tree.en.svg)
+
+One root, many branches: you talk only to the coordinator agent, and worker agents each take a Task and work in parallel.
+
 Since models like Claude Opus 5.5, agents understand what we ask and get the task done. We can hand work to them with confidence.
 
 So the bottleneck has moved: from whether agents understand us, to whether we can understand what the agents did. Yggdrasill is built for that: solving the most problems with the least attention.
@@ -10,22 +14,27 @@ So the bottleneck has moved: from whether agents understand us, to whether we ca
 
 ![Objective: maximize problems solved divided by human attention, where human attention is the sum across each interruption of time to understand plus time to instruct](docs/images/objective.en.svg)
 
-Working changes merged into `main` go on top; every minute spent understanding results or steering agents goes on the bottom.
+So there are only two problems to solve:
+
+1. Understand agent output in the least time.
+2. Instruct agents in the least time.
 
 ## How we save attention
 
+![Four levers, each shrinking one term of the objective: fewer interruptions, faster understanding, faster instruction, one conversation per project](docs/images/levers.en.svg)
+
 | Lever | The pain | What Yggdrasill does |
 | --- | --- | --- |
-| Fewer interruptions | Constant command approvals, babysitting, and relaying between windows. | Only pings you for decisions only you can make: a question, a critical approval, or Land. Agents decide everything else. |
+| Fewer interruptions | Constant command approvals, babysitting, and relaying between windows. | Only pings you for decisions only you can make: a question, a critical approval, or Merge. Agents decide everything else. |
 | Faster understanding | Reading long agent prose, and every explanation looks different. | Vision is our native language: a picture lands in an instant, text takes much longer. So results show up on a stable visual Board and short cards. |
 | Faster instruction | Retyping context and writing out how agents should split the work. | Point at a card or test on the Board, use `#n` to talk to a Task, or pick a preset. |
-| Parallel work | Running one agent is slow; juggling many windows turns into cleanup work. | One project, one conversation. Many agents work in parallel without you managing windows; mistakes are blocked before they reach you. |
+| One conversation per project | Running one agent is slow; juggling many windows turns into cleanup work. | One project, one conversation. The coordinator decides how many agents run underneath, so you never manage windows; mistakes are blocked before they reach you. |
 
 ## One round of work
 
 ![Workflow: you appear only at the amber steps](docs/images/workflow.en.svg)
 
-You appear only at the three amber steps: say what you want, review the ready card, and click Land.
+You appear only at the three amber steps: say what you want, review the ready card, and click Merge.
 
 ## Two modes, one switch
 
@@ -35,9 +44,9 @@ Switch between Conversation and Board at the top right. Both show the same proje
 | --- | --- | --- |
 | What it is | The chat you know: talk to the coordinator, progress arrives as cards | A map of the project: features, tests and where agents are working, at a glance |
 | Best for | Asking, following up, answering questions | Understanding what agents did and are doing |
-| What you can do | Send messages, `#n` to a Task, approve and Land from cards | Instruct right from a feature card; open a Task to approve, reply or Land; confirm cards agents drafted |
+| What you can do | Send messages, `#n` to a Task, approve and Merge from cards | Instruct right from a feature card; open a Task to approve, reply or Merge; confirm cards agents drafted |
 
-![Board mode with a Task open: approve, reply and Land without leaving the map](docs/images/board-with-task.png)
+![Board mode with a Task open: approve, reply and Merge without leaving the map](docs/images/board-with-task.png)
 
 ## What it looks like
 
@@ -53,9 +62,9 @@ One conversation per project: code-posted cards with only the actions that apply
 
 ![Project conversation with task, approval and stalled cards](docs/images/conversation-cards.png)
 
-Ready-to-land card: candidate SHA, check counts, diff, and an optional host check.
+Ready-to-merge card: candidate SHA, check counts, diff, and an optional host check.
 
-![Ready-to-land card with a host check confirmation](docs/images/ready-to-land.png)
+![Ready-to-merge card with a host check confirmation](docs/images/ready-to-land.png)
 
 Task panel: full thread, diff, and confined/host check runs when a card is not enough.
 

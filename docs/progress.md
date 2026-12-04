@@ -668,3 +668,14 @@ Verdict: M9.2 works end to end through Verify and decay; the Task → Land → s
 | 16.13 Server browser auth, copying T3 Code (`597e746`): one-time pairing link (`/pair#token=`, hashed, single atomic consume), persisted cookie sessions (`HttpOnly; SameSite=Lax`, per-port name, hashed tokens, 30 days sliding), revoke closes live sockets, Origin checked on cookie requests, failed-exchange backoff; bearer token still works | Codex (T3 worktree) | Claude merged main and re-ran all checks (540). **Held off main**: the server now prints only the pairing link, while the web still needs the token URL. It merges together with 16.14 (Gemini, which merges `49a9e2d` first). 17.2 (Codex) and 17.4 (Gemini) dispatched in parallel |
 
 **17.2 waiting for Codex (2026-12-04 13:56).** The first run failed immediately on Codex's usage limit (it resets at 16:30) and changed nothing. Re-dispatch to Codex is scheduled for 16:35. The person's rule: seats are fixed; when a seat runs out of quota, wait for it and never substitute another model, including as the in-product coordinator in Real Tests.
+
+## 2026-12-04 — README visuals (Claude alone; Codex and Gemini out of quota)
+
+The person reviewed every image before the push. Changes:
+- **Tree at the top** (`docs/images/tree.*.svg`, from `tree.py`): a mythic world tree; the Coordinator is the glowing root, Tasks are orbs on the branches. One line under it: one root, many branches.
+- **Objective**: the formula image stays; the text is now only the two problems — understand agent output in the least time, instruct agents in the least time.
+- **How we save attention**: new image `docs/images/levers.*.svg` (from `levers.py`), one before → after row per lever, each tied to a term of the objective; readable without its captions. The old table stays for now.
+- **Wording**: "Land" → "Merge" / 合并 in the READMEs and workflow images; the fourth lever is now "One conversation per project" / 一个项目一个对话 (the coordinator decides how many agents run); Chinese "说清下一步" → "下达指令", "说需求" → "提需求" (not everyone uses voice).
+- **Roundtable**: exists in protocol and server (`/api/runs`, preset `claude-codex-roundtable`) but has no UI since M8, so the README does not show it. The person will look at it.
+
+**Open (Gemini, when quota returns):** rename Land → Merge in the UI (`apps/web/src/i18n/strings.ts`, statuses such as "Ready to land"), then retake the README screenshots that show Land.
