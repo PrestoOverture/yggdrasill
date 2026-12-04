@@ -353,9 +353,13 @@ const connection = new AgentApp()
         }
       } else if (prompt.text.startsWith("Server Task update.")) {
         await message(`WAKE\n${prompt.text}`);
-      } else if (prompt.text.includes("This is your briefing.")) {
-        // Report the exact briefing for tests of bounds, history and provider selection.
-        await message(`BRIEFING\n${prompt.text}`);
+      } else if (prompt.text.startsWith("You are this project's coordinator.")) {
+        if (agentArgs.includes("--hold-briefing")) {
+          await message("Acknowledging the briefing\n");
+          await hold();
+        } else {
+          await message("Acknowledged");
+        }
       } else {
         await message(`Coordinator received ${prompt.text}`);
       }

@@ -1,6 +1,7 @@
 import type {
   AgentEvent,
   ApprovalOption,
+  CoordinatorTurnKind,
   SessionInfo,
   SessionStatus,
 } from "@ygg/protocol";
@@ -43,7 +44,7 @@ type SubagentItem = {
 };
 
 export type TimelineItem =
-  | { kind: "user_message"; key: string; text: string }
+  | { kind: "user_message"; key: string; text: string; coordinatorTurnKind?: CoordinatorTurnKind }
   | { kind: "agent_message"; key: string; messageId: string; text: string; final: boolean }
   | { kind: "agent_thought"; key: string; messageId: string; text: string }
   | {
@@ -249,7 +250,7 @@ export function deriveSessionViewModel(
     }
     switch (event.kind) {
       case "user_message":
-        timeline.push({ kind: "user_message", key: `u-${index}`, text: event.text });
+        timeline.push({ ...event, key: `u-${index}` });
         break;
       case "agent_message":
         timeline.push({
@@ -496,15 +497,13 @@ export function partitionHistorySessions(
   return { managedSessions, legacySessions };
 }
 
-/**
- * Detects the server's internal startup briefing prompt sent to an M8 coordinator session.
- */
-export function isCoordinatorBriefingText(text: string): boolean {
-  const trimmed = text.trimStart();
-  return (
-    trimmed.startsWith("You are this project's coordinator.") ||
-    trimmed.includes("This is your briefing.")
-  );
+function legacyCoordinatorTurnKind(text: string, role: ManagedM8SessionRole | null): CoordinatorTurnKind | undefined {
+  if (text.startsWith("You are this project's coordinator.") || text.includes("This is your briefing.")) {
+    return "briefing";
+  }
+  if (role !== "coordinator") return;
+  if (text.startsWith("Server candidate review for Task #")) return "review_wake";
+  if (text.startsWith("Server Task update.")) return "wake";
 }
 
 /**
@@ -520,25 +519,13 @@ export function getHistoryEventPresentation(
 
   if (item.kind === "user_message") {
     const trimmed = item.text.trimStart();
-    if (role === "coordinator" || isCoordinatorBriefingText(trimmed)) {
-      if (isCoordinatorBriefingText(trimmed)) {
-        return {
-          kindCode: "system_briefing",
-          label: STRINGS.settings.historyEventSystemBriefing,
-        };
-      }
-      if (trimmed.startsWith("Server candidate review for Task #")) {
-        return {
-          kindCode: "review_wake",
-          label: STRINGS.settings.historyEventReviewWake,
-        };
-      }
-      if (trimmed.startsWith("Server Task update.")) {
-        return {
-          kindCode: "server_wake",
-          label: STRINGS.settings.historyEventServerWake,
-        };
-      }
+    switch (item.coordinatorTurnKind ?? legacyCoordinatorTurnKind(trimmed, role)) {
+      case "briefing":
+        return { kindCode: "system_briefing", label: STRINGS.settings.historyEventSystemBriefing };
+      case "review_wake":
+        return { kindCode: "review_wake", label: STRINGS.settings.historyEventReviewWake };
+      case "wake":
+        return { kindCode: "server_wake", label: STRINGS.settings.historyEventServerWake };
     }
     if (role === "task-worker") {
       if (trimmed.startsWith("Coordinator review of candidate ")) {
