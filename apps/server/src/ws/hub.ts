@@ -9,6 +9,7 @@ import {
 import type { Store } from "../store/index.js";
 
 type Peer = {
+  data?: { browserSessionId: string };
   send(message: string): unknown;
   close(code: number, reason: string): void;
 };
@@ -16,6 +17,13 @@ type Peer = {
 export function createWebSocketHub(store: Store) {
   const livePeers = new Set<Peer>();
   const m8Peers = new Set<Peer>();
+  const browserPeers = new Map<Peer, string>();
+
+  function removePeer(peer: Peer): void {
+    livePeers.delete(peer);
+    m8Peers.delete(peer);
+    browserPeers.delete(peer);
+  }
 
   function broadcast(message: ServerMessage): void {
     const encoded = JSON.stringify(message);
@@ -26,8 +34,18 @@ export function createWebSocketHub(store: Store) {
     websocket: {
       closeOnBackpressureLimit: true,
 
+      open(peer: Peer): void {
+        const id = peer.data?.browserSessionId;
+        if (!id) return;
+        if (!store.browserAuth.sessionIsActive(id, Date.now())) {
+          peer.close(1008, "Browser session ended");
+          return;
+        }
+        browserPeers.set(peer, id);
+      },
+
       message(peer: Peer, raw: string | Buffer): void {
-        if (livePeers.has(peer)) return;
+        if (livePeers.has(peer) || (peer.data?.browserSessionId && !browserPeers.has(peer))) return;
         let json: unknown;
         try {
           if (typeof raw === "string") json = JSON.parse(raw);
@@ -58,10 +76,15 @@ export function createWebSocketHub(store: Store) {
         livePeers.add(peer);
       },
 
-      close(peer: Peer): void {
-        livePeers.delete(peer);
-        m8Peers.delete(peer);
-      },
+      close: removePeer,
+    },
+
+    closeBrowserSession(id: string): void {
+      for (const [peer, sessionId] of browserPeers) {
+        if (sessionId !== id) continue;
+        removePeer(peer);
+        peer.close(1008, "Browser session ended");
+      }
     },
 
     appendEvent(sessionId: string, event: AgentEvent): EventEnvelope {

@@ -12,3 +12,4 @@ export * from "./sessions.js";
 export * from "./m8-api.js";
 export * from "./project-conversation.js";
 export * from "./work-items.js";
+export * from "./browser-auth.js";

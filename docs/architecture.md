@@ -9,8 +9,8 @@ package.json            bun workspaces: packages/*, apps/*
 tsconfig.base.json
 packages/protocol/      @ygg/protocol — shared types + zod schemas (events, sessions, agents, profiles, presets, board, API)
 apps/server/            @ygg/server — Bun HTTP + WS server
-  src/index.ts          entry: parse args/env, open store, start server, print URL with token
-  src/http/             routing, auth (token + Origin), static web assets
+  src/index.ts          entry: parse args/env, open store, start server, print one-time pairing URL
+  src/http/             routing, browser and bearer auth, Origin checks, static web assets
   src/ws/               WS hub: snapshot, event fan-out, replay from seq
   src/store/            SQLite store (bun:sqlite)
   src/agents/           agent registry, detection, AgentAdapter interface, acp/ adapter
@@ -31,11 +31,19 @@ docs/                   prd, architecture, roadmap, tech_stack, progress, board-
 ## Process model and security
 
 - One server process per user: `bun run apps/server/src/index.ts [--port 4317] [--data-dir ~/.yggdrasill]`.
-- Binds **127.0.0.1** only. On start it creates a random **launch token** (32 bytes, hex) and prints `http://127.0.0.1:<port>/?token=<token>`.
-- Every REST call needs header `Authorization: Bearer <token>`; the WS upgrade needs `?token=`. Requests whose `Origin` header is present and is not the server's own origin (or the Vite dev origin `http://127.0.0.1:5173` / `http://localhost:5173` in dev mode) are rejected with 403. This blocks other web pages from driving local agents.
+- Binds **127.0.0.1** only. REST and WebSocket requests use a persisted browser session cookie or the per-launch bearer token. The one-time browser pairing exchange is also available before sign-in.
+- The existing Origin check applies before routing, including pairing and WebSocket upgrades. An absent header, the server's origin, and its same-port `localhost` alias are allowed. Dev mode also allows `http://127.0.0.1:5173` and `http://localhost:5173`. Other origins get 403.
 - Data dir (default `~/.yggdrasill`): `ygg.db` (SQLite), `secrets.json` (mode 0600; profile env values marked secret), `agents.json` (optional user overrides of the agent registry).
 - Secrets are never sent to the web client: API returns `"••••"` plus a `hasValue` flag.
 - Paths received from the client (project paths, cwd) must be absolute, must exist, and are resolved with `realpath`; board file reads stay inside the project root (no `..` escape).
+
+### Browser pairing and sessions (16.13)
+
+- Startup prints one `<origin>/pair#token=<credential>` link to the terminal. Dev mode prints the Vite origin. The startup link works once during that launch. Additional links minted by an authenticated client work once within five minutes and expire on restart. Each pairing credential has 12 characters sampled with rejection from `23456789ABCDEFGHJKLMNPQRSTUVWXYZ`. An atomic conditional update consumes the link in the same SQLite transaction that creates the browser session.
+- `ygg.db` stores only SHA-256 hashes of pairing credentials and browser session tokens. The browser receives a 32-byte random session token in a host-only `HttpOnly; Path=/; SameSite=Lax` cookie. Its name derives from the canonical database path to keep sessions for different data dirs distinct. Both the cookie lifetime and the SQLite expiry renew to 30 days on authenticated HTTP requests and WebSocket upgrades. Each request or upgrade checks SQLite. Revocation and logout also immediately close that session's live WebSockets with code 1008.
+- The server prints the startup pairing URL as terminal output and serves `/pair` as the SPA entry point. The SPA reads the fragment locally, removes it from browser history, posts the credential as JSON, and navigates to `/` after the exchange. Browser API requests and WebSockets use the same origin so the browser sends the cookie automatically. Each loopback hostname keeps its own cookies.
+- The server still generates a fresh 32-byte hex bearer token at each launch. Existing REST clients can use `Authorization: Bearer <token>` and WebSocket clients can use `/ws?token=<token>`. Bearer comparisons use constant time. MCP keeps its existing agent-scoped authentication.
+- Pairing follows T3 Code's one-time grants, atomic consumption, and cookie sessions, with hashed storage, sliding expiry, and per-launch backoff after failed exchanges. [T3 Code pairing grants](https://github.com/pingdotgg/t3code/blob/9719d0ad/apps/server/src/auth/PairingGrantStore.ts) · [T3 Code atomic consumption](https://github.com/pingdotgg/t3code/blob/9719d0ad/apps/server/src/persistence/AuthPairingLinks.ts#L209-L227) · [T3 Code cookie exchange](https://github.com/pingdotgg/t3code/blob/9719d0ad/apps/server/src/auth/http.ts#L308-L347)
 
 ## Normalized event model (`@ygg/protocol`)
 
@@ -153,7 +161,18 @@ ACP initialization, session creation, reload and mode requests use a liveness wa
 
 ## API
 
-REST (JSON, all need the token):
+REST uses JSON with browser cookie or launch bearer authentication. The browser pairing routes use these shapes from `@ygg/protocol`.
+
+| Method and path | Request | Success |
+|---|---|---|
+| POST `/api/auth/browser-session` | `{credential}` | 200 `{session}` and sets the cookie |
+| GET `/api/auth/session` | Browser cookie | 200 `{session}`, or 401 without a valid session |
+| POST `/api/auth/pairing-links` | Cookie or bearer, no body | 201 `{url, expiresAt}` |
+| GET `/api/auth/sessions` | Cookie or bearer | 200 `{sessions}` with active browser sessions |
+| POST `/api/auth/sessions/:id/revoke` | Cookie or bearer, no body | 204, clears the cookie when revoking the caller's session |
+| POST `/api/auth/logout` | Browser cookie, no body | 204, revokes the caller's session and clears its cookie |
+
+Session metadata includes `id`, `createdAt`, `lastUsedAt`, `expiresAt`, and nullable `userAgent`. Times are ISO 8601 strings. Auth responses use `Cache-Control: no-store`. A rejected exchange returns 401 with `{error, reason}`, where `reason` is `invalid`, `consumed`, `expired`, or `revoked`. After three failed exchanges the server starts a backoff at 250 ms, doubling to a maximum of four seconds. During the backoff it responds with 429, `{error, reason: "rate_limited"}`, and `Retry-After` in whole seconds. A successful exchange or a new launch resets the backoff.
 
 HTTP 400 responses with `error: "Invalid request body"` include an `issues` array of dot-separated field paths and validation messages. Each issue has a `path` and `message`.
 
@@ -182,7 +201,7 @@ Authenticated REST and HTTP MCP bodies are limited to 8 MiB. The server checks t
 | POST | /api/projects/:id/board/features/:featureId/move | `{branchId, place, expectedRev}` move a feature or swap two occupied places |
 | POST | /api/projects/:id/board/graph/rearrange | `{expectedRev}` replace Graph cells; returns the BoardView on success (200) or revision conflict (409), or 400 when there are no relations |
 
-WS `/ws?token=`: client sends `{type:"hello", afterSeq?: number}`; server replies `{type:"snapshot", sessions, projects}` then every missed envelope with `seq > afterSeq`, then live `{type:"event", envelope}` and `{type:"session", session}` (info changes). Client keeps the max seq and reconnects with it.
+The client connects to `/ws` with the browser cookie or `/ws?token=` with the launch bearer. It sends `{type:"hello", afterSeq?: number}`. The server replies with `{type:"snapshot", sessions, projects}` and each missed envelope with `seq > afterSeq`, followed by live `{type:"event", envelope}` and `{type:"session", session}` updates. The client keeps the max seq and reconnects with it.
 
 ## Board (`apps/server/src/board`)
 

@@ -22,7 +22,11 @@ import type {
   UpdateProjectSettingsRequest,
   WorkItemDetailResponse,
 } from "@ygg/protocol";
-import { createApiClient } from "./api/client.js";
+import {
+  createApiClient,
+  exchangePairingCredential,
+  fetchBrowserSession,
+} from "./api/client.js";
 import { createHttpM8Client } from "./api/m8-client.js";
 import { createM8StubRuntime, type DemoConfig } from "./api/m8-stub.js";
 import {
@@ -32,6 +36,11 @@ import {
 } from "./api/socket.js";
 import { STRINGS } from "./i18n/strings.js";
 import type { BoardAnchorSelection } from "./state/board.js";
+import {
+  executePairingExchange,
+  resolveStartupAuth,
+  type AuthState,
+} from "./state/browser-auth.js";
 import { isConnectionDisconnected } from "./state/reconnect.js";
 import type {
   CoordinatorAgentInfo,
@@ -80,6 +89,12 @@ import {
 import { deriveProjectSessions } from "./state/viewModels.js";
 import { initialWorkspace, reduceWorkspace } from "./state/workspace.js";
 import { AddProjectDialog } from "./views/AddProjectDialog.js";
+import {
+  CheckingSessionScreen,
+  PairingScreen,
+  ServerUnreachableScreen,
+  SignInScreen,
+} from "./views/AuthScreen.js";
 import { BoardView } from "./views/BoardView.js";
 import { ConnectionBanner } from "./views/ConnectionBanner.js";
 import type { CardActionCallbacks, TaskPanelTab } from "./views/ConversationCardView.js";
@@ -122,12 +137,25 @@ function isM8ServerUpdate(message: unknown): message is M8ServerUpdate {
 export function App({
   token,
   demoConfig = null,
+  initialPairMode = false,
+  initialPairingCredential = null,
 }: {
   token: string | null;
   demoConfig?: DemoConfig | null;
+  initialPairMode?: boolean;
+  initialPairingCredential?: string | null;
 }) {
   const [demoEnabled, setDemoEnabled] = useState(Boolean(demoConfig));
   const stubRuntime = useMemo(() => (demoEnabled ? createM8StubRuntime() : null), [demoEnabled]);
+  const [authState, setAuthState] = useState<AuthState>(() => {
+    if (demoConfig) {
+      return { kind: "authenticated", session: null, authMode: "cookie" };
+    }
+    if (initialPairMode) {
+      return { kind: "pairing" };
+    }
+    return { kind: "checking" };
+  });
 
   const [workspace, dispatch] = useReducer(reduceWorkspace, initialWorkspace);
   const [connectionStatus, setConnectionStatus] = useState<ConnectionStatus>(
@@ -212,23 +240,87 @@ export function App({
     socketControllerRef.current?.notifyUnauthorized();
   }, []);
 
+  const handleSignedOut = useCallback(() => {
+    socketControllerRef.current?.stop();
+    socketControllerRef.current = null;
+    setSettingsOpen(false);
+    setPendingProviderChange(null);
+    setConnectionStatus("Connecting");
+    setAuthState({ kind: "signed_out" });
+  }, []);
+
+  const pairAttemptedRef = useRef(false);
+  useEffect(() => {
+    if (demoEnabled || !initialPairMode || pairAttemptedRef.current) return;
+    pairAttemptedRef.current = true;
+    let cancelled = false;
+    void executePairingExchange({
+      credential: initialPairingCredential,
+      exchange: exchangePairingCredential,
+      onSuccessNavigate: () => {
+        if (typeof window !== "undefined") {
+          window.history.replaceState(null, "", "/");
+        }
+      },
+    }).then(result => {
+      if (cancelled) return;
+      if (result.status === "ok") {
+        setAuthState({ kind: "authenticated", session: result.session, authMode: "cookie" });
+      } else {
+        setAuthState({ kind: "pair_failed", failure: result.failure });
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [demoEnabled, initialPairMode, initialPairingCredential]);
+
+  const checkStartupSession = useCallback(async () => {
+    setAuthState({ kind: "checking" });
+    const next = await resolveStartupAuth({
+      checkSession: fetchBrowserSession,
+      legacyToken: token,
+    });
+    setAuthState(next);
+  }, [token]);
+
+  const startupCheckedRef = useRef(false);
+  useEffect(() => {
+    if (demoEnabled || initialPairMode || startupCheckedRef.current) return;
+    startupCheckedRef.current = true;
+    void checkStartupSession();
+  }, [checkStartupSession, demoEnabled, initialPairMode]);
+
+  useEffect(() => {
+    if (demoEnabled || authState.kind !== "unreachable") return;
+    const timer = setTimeout(() => {
+      void checkStartupSession();
+    }, 2000);
+    return () => clearTimeout(timer);
+  }, [authState.kind, checkStartupSession, demoEnabled]);
+
+  const isAuthenticated = demoEnabled || authState.kind === "authenticated";
+  const currentBrowserSession = authState.kind === "authenticated" ? authState.session : null;
+  const effectiveBearerToken =
+    authState.kind === "authenticated" && authState.authMode === "legacy_token" ? token : null;
+
   const api = useMemo(
     () =>
       stubRuntime
         ? stubRuntime.api
-        : token
-          ? createApiClient(token, { onUnauthorized: handleUnauthorized })
+        : isAuthenticated
+          ? createApiClient(effectiveBearerToken, { onUnauthorized: handleUnauthorized })
           : null,
-    [handleUnauthorized, stubRuntime, token],
+    [effectiveBearerToken, handleUnauthorized, isAuthenticated, stubRuntime],
   );
   const m8 = useMemo(
     () =>
       stubRuntime
         ? stubRuntime.m8
-        : token
-          ? createHttpM8Client(token, { onUnauthorized: handleUnauthorized })
+        : isAuthenticated
+          ? createHttpM8Client(effectiveBearerToken, { onUnauthorized: handleUnauthorized })
           : null,
-    [handleUnauthorized, stubRuntime, token],
+    [effectiveBearerToken, handleUnauthorized, isAuthenticated, stubRuntime],
   );
 
   const selectedProjectId = useMemo(
@@ -418,8 +510,8 @@ export function App({
       socketControllerRef.current = null;
       return stubRuntime.connect(handleMessage, status => setConnectionStatus(status));
     }
-    if (!token) return;
-    const controller = connectSocketController(token, handleMessage, status =>
+    if (!isAuthenticated) return;
+    const controller = connectSocketController(effectiveBearerToken, handleMessage, status =>
       setConnectionStatus(status),
     );
     socketControllerRef.current = controller;
@@ -429,7 +521,7 @@ export function App({
       }
       controller.stop();
     };
-  }, [loadTaskDetail, stubRuntime, syncProjectM8, token, updateProjectM8State]);
+  }, [effectiveBearerToken, isAuthenticated, loadTaskDetail, stubRuntime, syncProjectM8, updateProjectM8State]);
 
   useEffect(() => {
     if (!selectedProjectId || !m8) return;
@@ -922,24 +1014,27 @@ export function App({
     });
   }
 
-  if (!token && !demoEnabled) {
-    return (
-      <div className="m8-app-shell">
-        <div className="m8-empty-state">
-          <h2>{STRINGS.shell.launchTokenTitle}</h2>
-          <p>{STRINGS.shell.launchTokenBody}</p>
-          <div className="m8-empty-actions">
-            <button
-              type="button"
-              className="btn btn-primary"
-              onClick={() => setDemoEnabled(true)}
-            >
-              {STRINGS.shell.openDemoPreview}
-            </button>
-          </div>
-        </div>
-      </div>
-    );
+  if (!demoEnabled) {
+    if (authState.kind === "checking") {
+      return <CheckingSessionScreen />;
+    }
+    if (authState.kind === "pairing") {
+      return <PairingScreen failure={null} />;
+    }
+    if (authState.kind === "pair_failed") {
+      return <PairingScreen failure={authState.failure} />;
+    }
+    if (authState.kind === "unreachable") {
+      return (
+        <ServerUnreachableScreen
+          detail={authState.message}
+          onRetry={() => void checkStartupSession()}
+        />
+      );
+    }
+    if (authState.kind === "signed_out") {
+      return <SignInScreen onOpenDemo={() => setDemoEnabled(true)} />;
+    }
   }
 
   const activeBoardScene = selectedProjectId ? (boardScenesByProject[selectedProjectId] ?? null) : null;
@@ -1186,6 +1281,12 @@ export function App({
           timelines={workspace.timelines}
           workItems={activeM8State?.workItems ?? []}
           pendingProviderChange={pendingProviderChange}
+          currentBrowserSessionId={currentBrowserSession?.id ?? null}
+          onListBrowserSessions={api ? () => api.listBrowserSessions() : undefined}
+          onRevokeBrowserSession={api ? id => api.revokeBrowserSession(id) : undefined}
+          onSignOutBrowser={api ? () => api.logoutBrowserSession() : undefined}
+          onCreatePairingLink={api ? () => api.createPairingLink() : undefined}
+          onSignedOut={handleSignedOut}
           onRefreshCatalog={() => void refreshCatalog()}
           onSelectCoordinator={handleSelectCoordinator}
           onCancelProviderChange={() => setPendingProviderChange(null)}

@@ -3779,9 +3779,7 @@ describe("M8 Web Shell SSR rendering against stubbed runtime", () => {
     const restartedBanner = renderToStaticMarkup(
       <ConnectionBanner connectionStatus="Restarted" />,
     );
-    expect(restartedBanner).toContain(
-      "The server restarted. Open the new link printed in the terminal.",
-    );
+    expect(restartedBanner).toContain("Signed out. Open the link printed in the terminal.");
     expect(restartedBanner).toContain('data-connection-banner="restarted"');
 
     // Disconnected Sidebar & TaskPanel do not show stale Working state as live

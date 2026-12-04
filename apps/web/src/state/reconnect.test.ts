@@ -94,7 +94,7 @@ describe("reconnect bookkeeping", () => {
     expect(getConnectionBanner(state.status)).toEqual({
       kind: "restarted",
       tone: "danger",
-      text: "The server restarted. Open the new link printed in the terminal.",
+      text: "Signed out. Open the link printed in the terminal.",
     });
 
     // Demo mode suppresses disconnected banners
