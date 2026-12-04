@@ -20,7 +20,8 @@ import { createWebSocketHub } from "./ws/hub.js";
 const webRoot = fileURLToPath(new URL("../../web/dist", import.meta.url));
 const boardTestRun = new URLPattern({ pathname: "/api/projects/:id/board/test-run" });
 const cancelRun = new URLPattern({ pathname: "/api/runs/:id/cancel" });
-const sessionPrompt = new URLPattern({ pathname: "/api/sessions/:id/prompt" });
+const sessionAction = new URLPattern({ pathname: "/api/sessions/:id/:action(prompt|resume|mode)" });
+const boardDraft = new URLPattern({ pathname: "/api/projects/:id/board/draft" });
 
 export function startServer(options: {
   store: Store; dataDir: string; port: number; dev?: boolean; m8Timings?: Partial<M8Timings>; agentEnvironment?: NodeJS.ProcessEnv;
@@ -53,15 +54,16 @@ export function startServer(options: {
     hostname: "127.0.0.1",
     port: options.port,
     development: false,
+    // Keep Bun's transport limit above the application limit so the handler can
+    // send JSON for oversized bodies, including headers sent with Expect.
+    maxRequestBodySize: Number.MAX_SAFE_INTEGER,
     fetch(request): Response | Promise<Response> | undefined {
       if (request.method === "POST" && (boardTestRun.test(request.url) || cancelRun.test(request.url) ||
-          new URL(request.url).pathname.startsWith("/mcp/"))) {
-        // Board tests, worker waits, and run cancellation can outlast the default HTTP timeout.
+          sessionAction.test(request.url) || boardDraft.test(request.url) ||
+          new URL(request.url).pathname === "/api/sessions" || new URL(request.url).pathname.startsWith("/mcp/")) ||
+          request.method === "PUT" && new URL(request.url).pathname.endsWith("/conversation/coordinator")) {
+        // Tests, worker waits and ACP startup have their own liveness handling.
         server.timeout(request, 0);
-      } else if ((request.method === "POST" && sessionPrompt.test(request.url)) ||
-          (request.method === "PUT" && new URL(request.url).pathname.endsWith("/conversation/coordinator"))) {
-        // ACP initialization and session loading can each take up to 30 seconds.
-        server.timeout(request, 75);
       }
       return handle(request, {
         origin: server.url.origin,

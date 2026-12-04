@@ -1,16 +1,33 @@
 import { randomUUID } from "node:crypto";
 import {
   ClientApp, ndJsonStream, PROTOCOL_VERSION, RequestError, type McpServer,
-  type LoadSessionResponse, type SessionConfigOption,
+  type AgentRequestParamsByMethod, type AgentRequestResponsesByMethod, type LoadSessionResponse, type SessionConfigOption,
 } from "@agentclientprotocol/sdk";
 import type { AgentCapabilities, AgentEvent, PermissionRequest, SessionMode } from "@ygg/protocol";
 import type { AgentConnection, McpToolIdentity, ShellPermission } from "../connection.js";
 import { claudePermissionTool } from "./mcp-permission.js";
 import { shellPermission } from "./shell-permission.js";
+import { processTreeCpu } from "./startup-liveness.js";
 import { createRedactor, createUpdateMapper, mapSubagentUpdate } from "./updates.js";
 
 type Launch = {
   agentId: string; command: string; args: string[]; cwd: string; env: NodeJS.ProcessEnv; secretValues: string[];
+};
+
+type StartupWatch = {
+  now: () => number;
+  intervalMs: number;
+  idleMs: number;
+  sampleCpu: typeof processTreeCpu;
+};
+
+type StartupOperation = "initialize" | "session/new" | "session/load" | "session/set_mode" | "session/set_config_option";
+
+const defaultStartupWatch: StartupWatch = {
+  now: () => performance.now(),
+  intervalMs: 2_000,
+  idleMs: 60_000,
+  sampleCpu: processTreeCpu,
 };
 
 export const PROMPT_ERROR_PREFIX = "Agent prompt failed";
@@ -106,7 +123,7 @@ function extractAcpError(error: unknown): { reason: string; fallback: string } {
   return { reason: "", fallback: "" };
 }
 
-export function spawnAcp({ agentId, command, args, cwd, env, secretValues }: Launch) {
+export function spawnAcp({ agentId, command, args, cwd, env, secretValues }: Launch, watch: StartupWatch = defaultStartupWatch) {
   const child = Bun.spawn([command, ...args], {
     cwd, env, stdin: "pipe", stdout: "pipe", stderr: "pipe",
   });
@@ -124,6 +141,15 @@ export function spawnAcp({ agentId, command, args, cwd, env, secretValues }: Lau
   let loading = false;
   let stopping = false;
   let disposed: Promise<void> | undefined;
+  let lastOutputAt = watch.now();
+  function observeOutput<Chunk>() {
+    return new TransformStream<Chunk, Chunk>({
+      transform(chunk, controller) {
+        lastOutputAt = watch.now();
+        controller.enqueue(chunk);
+      },
+    });
+  }
   const updates = createUpdateMapper(event => eventHandler(sessionId, event), redactor);
   const subagents = new Map<string, ReturnType<typeof createUpdateMapper>>();
 
@@ -223,7 +249,7 @@ export function spawnAcp({ agentId, command, args, cwd, env, secretValues }: Lau
         mcpTool = mapper.codexMcpTool(toolCallId);
       }
       const selected = await permissionHandler(sessionId, request, locations, mcpTool,
-        mcpTool ? undefined : shellPermission(agentId, params.toolCall));
+        mcpTool ? undefined : shellPermission(agentId, params.toolCall, mapper.toolKind(toolCallId)));
       const optionId = selected === null ? undefined : optionIds.get(selected);
       return { outcome: optionId === undefined ? { outcome: "cancelled" } : { outcome: "selected", optionId } };
     });
@@ -233,12 +259,12 @@ export function spawnAcp({ agentId, command, args, cwd, env, secretValues }: Lau
       child.stdin.write(chunk);
       await child.stdin.flush();
     },
-  }), child.stdout));
+  }), child.stdout.pipeThrough(observeOutput<Uint8Array>())));
 
   let stderr = "";
   let pendingStderr = "";
   const stderrAbort = new AbortController();
-  const stderrRead = child.stderr.pipeThrough(new TextDecoderStream()).pipeTo(new WritableStream({
+  const stderrRead = child.stderr.pipeThrough(observeOutput<BufferSource>()).pipeThrough(new TextDecoderStream()).pipeTo(new WritableStream({
     write(text) {
       const result = redactor.chunk(pendingStderr + text);
       pendingStderr = result.pending;
@@ -248,6 +274,11 @@ export function spawnAcp({ agentId, command, args, cwd, env, secretValues }: Lau
 
   function stderrTail(trailing = ""): string {
     return (stderr + trailing).slice(-4096).trim();
+  }
+
+  function exitDetail(code: number | null): string {
+    const tail = stderrTail(stderrAbort.signal.aborted ? "" : pendingStderr);
+    return `Agent process exited (${child.signalCode ?? code})${tail ? `: ${tail}` : ""}`;
   }
 
   function stopProcess(): Promise<void> {
@@ -279,9 +310,7 @@ export function spawnAcp({ agentId, command, args, cwd, env, secretValues }: Lau
     if (stopping) return;
     connection.close();
     flush();
-    const tail = stderrTail(stderrAbort.signal.aborted ? "" : pendingStderr);
-    const detail = `Agent process exited (${child.signalCode ?? code})${tail ? `: ${tail}` : ""}`;
-    eventHandler(sessionId, { kind: "status", status: "error", detail });
+    eventHandler(sessionId, { kind: "status", status: "error", detail: exitDetail(code) });
   });
   void disconnected.catch(() => {});
 
@@ -298,9 +327,48 @@ export function spawnAcp({ agentId, command, args, cwd, env, secretValues }: Lau
     approvals: false, cancel: false, loadSession: false, mcpHttp: false, mcpStdio: false, usage: false,
   };
   const agent = connection.agent;
-  const startupOptions = () => ({
-    cancellationSignal: AbortSignal.timeout(30_000), stopWaitingOnCancel: true,
-  });
+
+  async function startupRequest<Method extends StartupOperation>(operation: Method, params: AgentRequestParamsByMethod[Method]):
+    Promise<AgentRequestResponsesByMethod[Method]> {
+    const cancel = new AbortController();
+    let lastProgressAt = watch.now();
+    let previousCpu = new Map<number, number>();
+    let sampling = false;
+    let waiting = true;
+    let stalled: Error | undefined;
+    const interval = setInterval(async () => {
+      if (sampling) return;
+      sampling = true;
+      try {
+        const cpu = await watch.sampleCpu(child.pid).catch(() => undefined);
+        if (!waiting) return;
+        if (cpu) {
+          if ([...cpu].some(([pid, time]) => time > (previousCpu.get(pid) ?? 0))) lastProgressAt = watch.now();
+          previousCpu = cpu;
+        }
+        if (watch.now() - Math.max(lastOutputAt, lastProgressAt) >= watch.idleMs &&
+            child.exitCode === null && child.signalCode === null) {
+          stalled = new Error(`Agent startup stalled during ${operation}: no stdout, stderr, or process CPU progress`);
+          cancel.abort();
+        }
+      } finally {
+        sampling = false;
+      }
+    }, watch.intervalMs);
+    try {
+      return await request(agent.request(operation, params, { cancellationSignal: cancel.signal, stopWaitingOnCancel: true }));
+    } catch (error) {
+      if (stalled) throw stalled;
+      if (!stopping && (child.exitCode !== null || child.signalCode !== null)) {
+        await disconnected;
+        throw new Error(exitDetail(child.exitCode));
+      }
+      throw error;
+    } finally {
+      waiting = false;
+      clearInterval(interval);
+    }
+  }
 
   const adapter: AgentConnection<McpServer> & {
     initialize(): Promise<void>;
@@ -341,10 +409,10 @@ export function spawnAcp({ agentId, command, args, cwd, env, secretValues }: Lau
       return truncateStart(redactor.redact(fallback).trim(), MAX_REASON_CHARS);
     },
     async initialize() {
-      const init = await request(agent.request("initialize", {
+      const init = await startupRequest("initialize", {
         protocolVersion: PROTOCOL_VERSION,
         clientCapabilities: { subagents: {} },
-      }, startupOptions()));
+      });
       if (init.protocolVersion !== PROTOCOL_VERSION) throw new Error("Unsupported ACP protocol version");
       authDescriptions = (init.authMethods ?? []).flatMap(({ description }) =>
         description?.trim() ? [redactor.redact(description.trim())] : []);
@@ -358,7 +426,7 @@ export function spawnAcp({ agentId, command, args, cwd, env, secretValues }: Lau
       });
     },
     async newSession(options) {
-      const session = await request(agent.request("session/new", { ...options }, startupOptions()));
+      const session = await startupRequest("session/new", options);
       if (!session.sessionId || redactor.redact(session.sessionId) !== session.sessionId) {
         throw new Error("Invalid ACP session ID");
       }
@@ -371,7 +439,7 @@ export function spawnAcp({ agentId, command, args, cwd, env, secretValues }: Lau
       loading = true;
       try {
         sessionId = id;
-        const response = await request(agent.request("session/load", { sessionId: id, cwd, mcpServers }, startupOptions()));
+        const response = await startupRequest("session/load", { sessionId: id, cwd, mcpServers });
         captureMode(response);
       } finally {
         loading = false;
@@ -379,13 +447,13 @@ export function spawnAcp({ agentId, command, args, cwd, env, secretValues }: Lau
     },
     async setMode(id, modeId, verify = false) {
       if (modeConfigId !== undefined) {
-        const response = await request(agent.request("session/set_config_option", {
+        const response = await startupRequest("session/set_config_option", {
           sessionId: id, configId: modeConfigId, value: modeId,
-        }, startupOptions()));
+        });
         updateConfigMode(response.configOptions);
       } else {
         const previousReport = modeReports;
-        await request(agent.request("session/set_mode", { sessionId: id, modeId }, startupOptions()));
+        await startupRequest("session/set_mode", { sessionId: id, modeId });
         if (modeReports !== previousReport) return;
         // The legacy reply is empty. Managed sessions require an agent report.
         if (verify) throw new Error("Agent did not report an effective mode after session/set_mode");

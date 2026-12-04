@@ -5,6 +5,7 @@ import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/
 import type { AgentCapabilities, SessionInfo } from "@ygg/protocol";
 import type { McpToolIdentity } from "../agents/connection.js";
 import { BoardError } from "../board/git.js";
+import { limitRequestBody } from "../http/errors.js";
 import type { Store } from "../store/index.js";
 import { registerBoardReadTool, registerBoardTools } from "./board-tools.js";
 
@@ -91,18 +92,20 @@ export function createMcpService(options: {
       // The tool server does not send standalone SSE messages.
       if (request.method === "GET") return new Response(null, { status: 405, headers: { Allow: "POST, DELETE" } });
 
-      // Each HTTP request is independent. The URL credential supplies the agent session context.
-      const transport = new WebStandardStreamableHTTPServerTransport({ enableJsonResponse: true });
-      const server = new ScopedMcpServer({ name: "yggdrasill", version: "1.0.0" });
-      try {
-        registerSessionTools(server, session, project);
-        await server.connect(transport);
-        return await transport.handleRequest(request);
-      } catch {
-        return Response.json({ error: "MCP request failed" }, { status: 500 });
-      } finally {
-        await server.close();
-      }
+      return limitRequestBody(request, async req => {
+        // Each HTTP request is independent. The URL credential supplies the agent session context.
+        const transport = new WebStandardStreamableHTTPServerTransport({ enableJsonResponse: true });
+        const server = new ScopedMcpServer({ name: "yggdrasill", version: "1.0.0" });
+        try {
+          registerSessionTools(server, session, project);
+          await server.connect(transport);
+          return await transport.handleRequest(req);
+        } catch {
+          return Response.json({ error: "MCP request failed" }, { status: 500 });
+        } finally {
+          await server.close();
+        }
+      });
     },
   };
 }

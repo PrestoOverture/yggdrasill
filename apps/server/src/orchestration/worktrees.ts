@@ -317,6 +317,45 @@ export function discardWorktree(projectPath: string, id: string, wait = false): 
   }, wait);
 }
 
+export function removeLandedWorktree(projectPath: string, id: string, tip: string, candidate: string): Promise<void> {
+  return mutateWorktrees(projectPath, async repo => {
+    const path = await managedPath(repo, id);
+    const branch = `refs/heads/ygg/${id}`;
+    const worktrees = await listWorktrees(repo);
+    const registered = worktrees.slice(1).find(entry => entry.path === path);
+    if (worktrees.some(entry => entry.branch === branch && entry.path !== path)) {
+      throw new WorktreeError(409, "The worker branch is checked out elsewhere");
+    }
+    const entry = await statIfPresent(path);
+    if ((registered && (registered.branch !== branch || !entry?.isDirectory() ||
+        await realpath(path) !== path || (await openRepository(path)).commonDir !== repo.commonDir ||
+        await gitLine(path, "symbolic-ref", "--quiet", "HEAD") !== branch)) || (!registered && entry)) {
+      throw new WorktreeError(409, "The worker checkout could not be verified");
+    }
+    const current = await gitLine(repo.root, "rev-parse", "--verify", "--quiet", branch).catch(error => {
+      if (error.code !== 1) throw error;
+    });
+    if (!registered && !current) return;
+    if (current !== tip) throw new WorktreeError(409, "The worker branch moved after the candidate was built");
+    await gitLine(repo.root, "--no-replace-objects", "merge-base", "--is-ancestor", tip, candidate).catch(error => {
+      if (error.code !== 1) throw error;
+      throw new WorktreeError(409, "The landed candidate does not contain the worker tip");
+    });
+    if (registered) {
+      if (await git(path, "--no-optional-locks", "-c", "core.fsmonitor=false", "status", "--porcelain=v1",
+          "--untracked-files=all", "--ignored", "--ignore-submodules=none")) {
+        throw new WorktreeError(409, "The worker checkout contains uncommitted files or changes");
+      }
+      const index = gitFields(await git(path, "ls-files", "-v", "-z"));
+      if (index.some(file => /^[a-zS] /.test(file))) {
+        throw new WorktreeError(409, "The worker index can hide local changes");
+      }
+      await git(repo.root, "worktree", "remove", "--", path);
+    }
+    await gitLine(repo.root, "update-ref", "-d", branch, tip);
+  }, true);
+}
+
 export function discardSnapshotWorktree(projectPath: string, id: string): Promise<void> {
   return mutateWorktrees(projectPath, async repo => {
     const worktree = await requireManagedWorktree(repo, await listWorktrees(repo), id).catch(error => {

@@ -10,7 +10,7 @@ import type { JUnitCase } from "../board/junit.js";
 import { appendBoardRun, boardStatePath } from "../board/state.js";
 import { makeBoardVerification } from "../board/verification.js";
 import { ApiError } from "../http/errors.js";
-import { discardSnapshotWorktree, discardWorktree, mutateWorktrees, WorktreeError } from "../orchestration/worktrees.js";
+import { discardSnapshotWorktree, discardWorktree, mutateWorktrees, removeLandedWorktree, WorktreeError } from "../orchestration/worktrees.js";
 import type { SessionManager } from "../sessions/manager.js";
 import type { Store } from "../store/index.js";
 import type { TaskRecord } from "../store/m8.js";
@@ -93,6 +93,10 @@ export function createTasks(store: Store, ledger: Ledger, sessions: SessionManag
   };
   const messages = (id: string, taskId: string) => db.messages.byField(id, "$.workItemId", taskId);
   const queuedMessages = (id: string, taskId: string) => messages(id, taskId).filter(message => message.delivery === "queued");
+  const nextMessage = (id: string, taskId: string) => {
+    const queued = queuedMessages(id, taskId);
+    return queued.find(message => message.questionCardId) ?? queued[0];
+  };
   const canDispatchFollowUp = ({ item, workerFinished, recoveryBlocked }: TaskRecord) => !recoveryBlocked &&
     (item.state === "ready" || item.state === "reviewing" || item.state === "interrupted" ||
       (item.state === "working" && workerFinished === true));
@@ -354,7 +358,7 @@ export function createTasks(store: Store, ledger: Ledger, sessions: SessionManag
         if (!followUp && record.item.state !== "waiting") ledger.write(id, tx => tx.task(update(record, { state: "queued" })));
         return;
       }
-      const next = record.started ? queuedMessages(id, taskId)[0] : undefined;
+      const next = record.started ? nextMessage(id, taskId) : undefined;
       const prompt = record.started ? next?.text :
         `Task #${record.item.number}: ${record.item.title}\n\n${record.item.brief}\n\nWork only in the Task worktree. Use get_board to read the Board and ask_question for decisions from the person. The server commits your finished changes.`;
       if (!prompt) {
@@ -366,7 +370,8 @@ export function createTasks(store: Store, ledger: Ledger, sessions: SessionManag
         const queued = next && db.messages.get(id, next.id);
         // Reassignment can race startup. Change the candidate only after revalidating the delivery.
         const latest = current();
-        if ((next && (queued?.workItemId !== taskId || queued.delivery !== "queued")) || (followUp && !hasFollowUp(latest))) {
+        if ((next && (queued?.workItemId !== taskId || queued.delivery !== "queued" ||
+            nextMessage(id, taskId)?.id !== next.id)) || (followUp && !hasFollowUp(latest))) {
           throw new ApiError(409, "Queued delivery changed");
         }
         return ledger.stage(id, tx => {
@@ -768,6 +773,17 @@ export function createTasks(store: Store, ledger: Ledger, sessions: SessionManag
     await closeWorker(item);
   }
 
+  async function cleanupLandedWorker(project: Project, item: WorkItem) {
+    if (!item.tipSha || !item.candidateSha) return;
+    try {
+      if (item.sessionId && sessions.connected(item.sessionId)) throw new WorktreeError(409, "The worker session is still open");
+      await removeLandedWorktree(project.path, item.id, item.tipSha, item.candidateSha);
+    } catch (error) {
+      const reason = error instanceof WorktreeError ? error.message : "Git could not verify or remove it";
+      console.warn(`Kept landed Task ${item.id} worker checkout or branch: ${reason}`);
+    }
+  }
+
   async function promoteCheck(project: Project, { item, integrationId }: TaskRecord & { item: Landable }) {
     const { id, candidateSha, targetSha, checks } = item;
     const repo = await openRepository(project.path);
@@ -850,7 +866,9 @@ export function createTasks(store: Store, ledger: Ledger, sessions: SessionManag
         if (result.kind === "moved") rebuild(project, landing, result.targetSha);
         else await finishLanding(project, landing, landing.item.candidateSha);
       }, true);
-      if (check(project.id, taskId).item.state === "landed") {
+      const latest = check(project.id, taskId).item;
+      if (latest.state === "landed") {
+        await cleanupLandedWorker(project, latest);
         await cleanupIntegration(project, record.integrationId);
       }
     }).finally(() => {
@@ -1041,6 +1059,8 @@ export function createTasks(store: Store, ledger: Ledger, sessions: SessionManag
         const head = await targetTip(project, landing.item).catch(() => undefined);
         if (head && await candidateLanded(project, landing.item, head)) {
           await finishLanding(project, landing, head);
+          if (stopped) return;
+          await cleanupLandedWorker(project, landing.item);
           await cleanupIntegration(project, record.integrationId).catch(() => {});
           continue;
         }
@@ -1055,6 +1075,7 @@ export function createTasks(store: Store, ledger: Ledger, sessions: SessionManag
         await cleanupIntegration(project, record.integrationId).catch(() => {});
       }
       if (item.state === "landed" || item.state === "failed") await closeWorker(item);
+      if (item.state === "landed") await cleanupLandedWorker(project, item);
       if (closedStates.has(item.state)) continue;
       if (item.worktreeId) {
         try {
@@ -1191,7 +1212,7 @@ export function createTasks(store: Store, ledger: Ledger, sessions: SessionManag
       const { item: workItem } = check(id, taskId);
       const cards = ledger.cards(id, taskId);
       const thread = messages(id, taskId);
-      const diff = await taskDiff(project, workItem);
+      const diff = await taskDiff(project, workItem, sessions.redactTaskPatch);
       return { revision, workItem, cards, messages: thread, diff };
     },
     resume(project: Project, record: TaskRecord) {

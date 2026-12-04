@@ -4,11 +4,38 @@ import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { projectSchema } from "@ygg/protocol";
 import { allowsOrigin } from "../src/http/auth.js";
+import { MAX_REQUEST_BODY_BYTES } from "../src/http/errors.js";
 import { createRequestHandler } from "../src/http/handler.js";
 import { openStore } from "../src/store/index.js";
 
 const origin = "http://127.0.0.1:4317";
 const token = "test-token";
+
+test("oversized declared and streamed REST bodies return a JSON 413", async () => {
+  const store = openStore(":memory:");
+  try {
+    const handler = createRequestHandler({ store, token, webRoot: "" });
+    const post = (request: RequestInit) => handler(new Request(`${origin}/api/projects`, {
+      method: "POST", ...request, headers: { Authorization: `Bearer ${token}`, ...request.headers },
+    }), { origin, upgrade: () => false });
+    const declared = await post({ headers: { "Content-Length": "268435456", Expect: "100-continue" } });
+    const chunk = new Uint8Array(MAX_REQUEST_BODY_BYTES);
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(chunk);
+        controller.enqueue(Uint8Array.of(0));
+        controller.close();
+      },
+    });
+    const streamed = await post({ body });
+    for (const response of [declared, streamed]) {
+      expect(response?.status).toBe(413);
+      expect(await response?.json()).toEqual({ error: `Request body exceeds ${MAX_REQUEST_BODY_BYTES} bytes` });
+    }
+  } finally {
+    store.close();
+  }
+});
 
 test("project REST requests require both a bearer token and an allowed Origin", async () => {
   const store = openStore(":memory:");

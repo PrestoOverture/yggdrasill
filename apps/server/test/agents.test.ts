@@ -8,6 +8,7 @@ import {
   type AgentDef, type AgentEvent, type ServerMessage, type SessionInfo,
 } from "@ygg/protocol";
 import { loadAgentRegistry } from "../src/agents/registry.js";
+import { spawnAcp } from "../src/agents/acp/adapter.js";
 import type { AgentServices } from "../src/http/agent-routes.js";
 import { createRequestHandler } from "../src/http/handler.js";
 import { createProfiles } from "../src/profiles/store.js";
@@ -20,6 +21,59 @@ const origin = "http://127.0.0.1:4317";
 const token = "test-token";
 const fixture = fileURLToPath(new URL("./fixtures/fake-acp-agent.ts", import.meta.url));
 const fakeAgent = { id: "fake", name: "Fake ACP", command: process.execPath, args: [fixture] };
+
+test("ACP startup allows continued output beyond 30 seconds and detects a silent hang", async () => {
+  const watch = {
+    now: () => performance.now() * 80,
+    intervalMs: 10,
+    idleMs: 34_000,
+    sampleCpu: async () => new Map<number, number>(),
+  };
+  const connect = (flag: string) => spawnAcp({
+    agentId: fakeAgent.id, command: fakeAgent.command, args: [fixture, flag],
+    cwd: tmpdir(), env: testAgentEnvironment, secretValues: [],
+  }, watch);
+  const progressing = connect("--startup-progress");
+  const startedAt = watch.now();
+  try {
+    await progressing.initialize();
+    expect(watch.now() - startedAt).toBeGreaterThan(30_000);
+    expect(progressing.capabilities.loadSession).toBeTrue();
+  } finally {
+    await progressing.close();
+  }
+
+  const hanging = connect("--hang-on-start");
+  try {
+    await expect(hanging.initialize()).rejects.toThrow("Agent startup stalled during initialize");
+  } finally {
+    await hanging.close();
+  }
+});
+
+test("ACP startup treats increasing descendant CPU time as progress", async () => {
+  let now = 0;
+  let cpu = 0;
+  const adapter = spawnAcp({
+    agentId: fakeAgent.id, command: fakeAgent.command, args: [fixture, "--hang-on-start"],
+    cwd: tmpdir(), env: testAgentEnvironment, secretValues: [],
+  }, {
+    now: () => now,
+    intervalMs: 5,
+    idleMs: 60_000,
+    sampleCpu: async pid => {
+      now += 20_000;
+      if (now <= 100_000) cpu++;
+      return new Map([[pid, 0], [pid + 1, cpu]]);
+    },
+  });
+  try {
+    await expect(adapter.initialize()).rejects.toThrow("Agent startup stalled during initialize");
+    expect(now).toBe(160_000);
+  } finally {
+    await adapter.close();
+  }
+});
 
 function createApi(store: Store, agents: AgentServices) {
   const handle = createRequestHandler({ store, token, webRoot: "", agents });

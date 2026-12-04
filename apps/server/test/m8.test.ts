@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   apiErrorSchema, boardSampleSceneSchema, boardVerifyResponseSchema, boardViewSchema, checksUnavailableConfirmationRequiredSchema, conversationMessageEntrySchema, m8InvalidRequestBodySchema,
-  m8ServerMessageSchema, projectConversationResponseSchema, projectSchema, projectSettingsResponseSchema,
+  MAX_MESSAGE_TEXT_LENGTH, m8ServerMessageSchema, projectConversationResponseSchema, projectSchema, projectSettingsResponseSchema,
   partialChecksConfirmationRequiredSchema, providerChangeConfirmationRequiredSchema, reassignWorkItemResponseSchema, resolveApprovalCardResponseSchema,
   selectCoordinatorResponseSchema, sessionInfoSchema, taskOutcomesResponseSchema, unreviewedConfirmationRequiredSchema,
   workItemCandidateChangedSchema, workItemDetailResponseSchema, workItemListResponseSchema,
@@ -414,6 +414,9 @@ sandboxTest("get_task_diff returns exact candidate evidence to the project's coo
     expect(own.structuredContent.patch).toContain("-main checkout\n+worker candidate");
     expect(own.structuredContent.patch).toContain("+••••");
     expect(own.structuredContent.patch).not.toContain("not in the candidate");
+    const detail = await h.detail(ready);
+    expect(detail.diff).toBe(own.structuredContent.patch);
+    expect(JSON.stringify(detail)).not.toContain(secret);
     expect(own.content[0].text.match(/<\/untrusted_worker_data>/g)).toHaveLength(1);
     expect(own.content[0].text).toContain("\\u003c/untrusted_worker_data\\u003e");
     expect(JSON.stringify(own)).not.toContain(secret);
@@ -507,6 +510,8 @@ for (const swapAgents of [false, true]) {
         "sed -n 1,9p tracked.txt", "head -n 40 tracked.txt", 'head -40 "quoted path.txt" tracked.txt',
         "tail -n 2 tracked.txt"];
       const manual = ["touch created.txt", "curl https://example.invalid", "git diff; touch created.txt",
+        "rg x; rm -rf .", 'rg "$(printf x)" .', "rg `printf x` .", "rg x > proposed.txt",
+        "head -n 5 ../outside.txt", "sed -i 's/x/y/' tracked.txt", "git -c core.pager=cat log",
         "git diff | cat", "git diff --output=created.txt", "cat ../data/ygg.db", "cat outside.txt",
         "git -c core.pager=touch diff", "git --exec-path", "ls > created.txt", "ls $(touch created.txt)",
         'rg "$HOME" .', 'rg `x` .', 'rg "`x`" .', `rg 'a'"$(x)" .`, "rg 'unclosed .",
@@ -524,21 +529,32 @@ for (const swapAgents of [false, true]) {
         "head -c 99999999999 tracked.txt", "head -n 40 -", `head -n 40 ${shellQuote(join(h.dataDir, "ygg.db"))}`,
         "tail -f tracked.txt", "tail -n 2 -f tracked.txt", "tail -2 tracked.txt", "tail -n 2 outside.txt",
         "tail -c 99999999999 tracked.txt", "tail -n 2 ../data/ygg.db", "tail -n 2 outside-dir/ygg.db"];
+      // codex-acp 2.13.0 leaves shlex's three adjacent quoted chunks in rawInput.command.
+      const codexSearch = {
+        title: "Search for '^#{1,4} ' in architecture.md",
+        command: `"rg -n '"'^#{1,4} '"' docs/architecture.md"`,
+        codexSearchPath: "docs/architecture.md",
+      };
       // Presentation text alone never qualifies a request.
       const extra = [{ title: "git diff", command: "touch created.txt" },
         ...(swapAgents ? [
           { title: "Git outside project", command: "git diff", cwd: h.dir },
           { title: "Git network retry", command: "git diff", extraInput: { url: "https://example.invalid" } },
+          { ...codexSearch, title: "Search needing additional permissions", extraInput: { additionalPermissions: {} } },
+          { ...codexSearch, title: "Search followed by another command", command: codexSearch.command.slice(0, -1) + '; touch created.txt"' },
+          { ...codexSearch, title: "Search with a redirect", command: codexSearch.command.slice(0, -1) + ' > proposed.txt"' },
+          { title: "Search with no matching start", command: codexSearch.command },
         ] : [{ title: "Unconfined Bash request", command: "git diff", extraInput: { dangerouslyDisableSandbox: true } }])];
-      const commands = [...[...reads, ...manual].map(command => ({ title: command, command })), ...extra];
+      const allowed = [...reads.map(command => ({ title: command, command })), ...(swapAgents ? [codexSearch] : [])];
+      const commands = [...allowed, ...manual.map(command => ({ title: command, command })), ...extra];
       await h.send("Review shell " + JSON.stringify(commands));
-      for (const { title } of commands.slice(reads.length)) {
+      for (const { title } of commands.slice(allowed.length)) {
         const entry = await h.card("approval", card => card.kind === "approval" && card.title === title && !card.resolution);
         await h.api("POST", `${h.conversation}/cards/${entry.id}/approval`, 200, { optionId: "reject-current" });
       }
       const result = await h.reply(`${extra.at(-1)!.title}: reject-current`);
       if (result.kind !== "message") throw new Error("Expected shell results");
-      for (const command of reads) expect(result.message.text).toContain(`${command}: allow-current`);
+      for (const { title } of allowed) expect(result.message.text).toContain(`${title}: allow-current`);
       expect(h.store.replayEvents(0, sessionId).flatMap(({ event }) =>
         event.kind === "approval_request" ? [event.title] : [])).toEqual([...manual, ...extra.map(({ title }) => title)]);
 
@@ -1308,7 +1324,8 @@ sandboxTest("checks the merged target with pinned cwd and timeout while the manu
     const integrationId = h.store.m8.tasks.get(h.project.id, worker.id)!.integrationId!;
     const integration = join(repo.commonDir, "yggdrasill", "worktrees", `integration-${integrationId}`);
     expect(await gitLine(integration, "rev-parse", "HEAD")).toBe(ready.candidateSha);
-    expect(h.store.getSession(worker.sessionId!)?.cwd).not.toBe(integration);
+    const workerPath = h.store.getSession(worker.sessionId!)!.cwd;
+    expect(workerPath).not.toBe(integration);
     const card = await h.card("task_ready");
     expect(card.card).toMatchObject({ candidate: { candidateSha: ready.candidateSha, checks: ready.checks } });
     expect(card.seq).toBeGreaterThan((await h.card("task_worker_finished")).seq);
@@ -1319,6 +1336,13 @@ sandboxTest("checks the merged target with pinned cwd and timeout while the manu
     expect(await readFile(join(h.root, "worker.txt"), "utf8")).toBe("worker file: worker.txt\n");
     expect(await gitLine(h.root, "rev-parse", `refs/yggdrasill/tasks/${ready.id}`)).toBe(ready.tipSha);
     await until("integration worktree cleanup", async () => await access(integration).then(() => undefined, () => true));
+    await expect(access(workerPath)).rejects.toMatchObject({ code: "ENOENT" });
+    expect(await gitLine(h.root, "branch", "--list", ready.branch)).toBe("");
+    expect(await gitLine(h.root, "rev-parse", `refs/yggdrasill/candidates/${ready.id}/${ready.candidateSha}`)).toBe(ready.candidateSha);
+    expect((await h.detail(ready)).diff).toContain("+worker file: worker.txt");
+    const events = await h.api("GET", `/sessions/${worker.sessionId}/events`, 200);
+    expect(events.some(({ event }: { event: { kind: string; status?: string } }) =>
+      event.kind === "status" && event.status === "closed")).toBeTrue();
   } finally {
     await writeFile(manualRelease, "");
     await until("manual Board run cleanup", () => getRunningBoardRun(repo) ? undefined : true).finally(h.close);
@@ -2297,6 +2321,53 @@ sandboxTest("restart rebuilds interrupted integration and Land attempts, and rec
     expect((await h.history()).entries.filter(entry => entry.kind === "card" && entry.card.kind === "task_landed")).toEqual([card]);
     expect(await gitLine(h.root, "rev-parse", "HEAD")).toBe(restored.candidateSha);
     expect(await gitLine(h.root, "status", "--porcelain")).toBe("");
+  } finally { await h.close(); }
+}, testTimeout);
+
+sandboxTest("Land and restart preserve a dirty worker checkout, then restart removes the clean leftover", async () => {
+  const h = await harness();
+  try {
+    await h.select();
+    await h.create({ title: "Land with a local edit", brief: "file:worker.txt" });
+    const ready = await h.ready(1);
+    const cwd = h.store.getSession(ready.sessionId!)!.cwd;
+    const local = join(cwd, "uncommitted.txt");
+    await writeFile(local, "Keep this edit\n");
+    await h.land(ready, true);
+    const landed = await h.card("task_landed");
+    await h.restart();
+    expect(await readFile(local, "utf8")).toBe("Keep this edit\n");
+    expect(await gitLine(h.root, "rev-parse", ready.branch)).toBe(ready.tipSha);
+    await rm(local);
+    await h.restart();
+    await expect(access(cwd)).rejects.toMatchObject({ code: "ENOENT" });
+    expect(await gitLine(h.root, "branch", "--list", ready.branch)).toBe("");
+    expect(await h.card("task_landed")).toEqual(landed);
+    expect((await h.detail(ready)).diff).toContain("+worker file: worker.txt");
+  } finally { await h.close(); }
+}, testTimeout);
+
+sandboxTest("delivers a question answer before earlier queued Task messages and rejects oversized text", async () => {
+  const h = await harness();
+  try {
+    await h.select();
+    await h.create({ title: "Ask", brief: "question" });
+    const question = await h.card("question", card => card.kind === "question" && Boolean(card.workItemId));
+    const waiting = await h.item(1, item => item.state === "waiting");
+    const answerPath = `${h.conversation}/cards/${question.id}/answer`;
+    const oversized = "a".repeat(MAX_MESSAGE_TEXT_LENGTH + 1);
+    for (const path of [`${h.conversation}/messages`, `${h.taskPath(waiting)}/message`, answerPath]) {
+      const response = m8InvalidRequestBodySchema.parse(await h.api("POST", path, 400, { text: oversized }));
+      expect(response.issues).toEqual([{ path: "text", message: `Message must be at most ${MAX_MESSAGE_TEXT_LENGTH} characters` }]);
+    }
+    await h.send("#1 first queued message");
+    await h.send("#1 second queued message");
+    expect((await h.detail(waiting)).messages.map(message => message.delivery)).toEqual(["queued", "queued"]);
+    await h.api("POST", answerPath, 202, { text: "blue" });
+    const ready = await h.ready(1);
+    expect((await h.detail(ready)).messages.map(message => message.delivery)).toEqual(["delivered", "delivered", "delivered"]);
+    const prompts = h.store.replayEvents(0, ready.sessionId!).flatMap(({ event }) => event.kind === "user_message" ? [event.text] : []);
+    expect(prompts.slice(1)).toEqual(["blue", "#1 first queued message", "#1 second queued message"]);
   } finally { await h.close(); }
 }, testTimeout);
 

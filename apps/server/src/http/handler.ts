@@ -7,6 +7,7 @@ import { allowsOrigin, hasToken } from "./auth.js";
 import type { M8Engine } from "../m8/index.js";
 import type { BoardVerifier } from "../board/verify.js";
 import { createRoutes } from "./routes.js";
+import { limitRequestBody } from "./errors.js";
 
 type Connection = {
   origin: string;
@@ -50,7 +51,7 @@ export function createRequestHandler(options: {
       if (!hasToken(token, options.token)) {
         return Response.json({ error: "Unauthorized" }, { status: 401 });
       }
-      return options.m8 ? options.m8.boardRecovery.then(() => route(request)) : route(request);
+      return limitRequestBody(request, req => options.m8 ? options.m8.boardRecovery.then(() => route(req)) : route(req));
     }
 
     if (request.method === "GET") return serveWebAsset(options.webRoot, url.pathname);
