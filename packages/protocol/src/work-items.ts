@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { acceptanceSummarySchema } from "./acceptance.js";
 import { falsificationSummarySchema, testTimeoutSecSchema } from "./board.js";
 
 export const gitShaSchema = z.string().regex(/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/);
@@ -125,6 +126,7 @@ export const workItemCandidateSchema = z.object({
   falsification: falsificationSummarySchema.optional(),
   reviewVerdict: workItemReviewVerdictSchema.optional(),
   reworkCount: z.int().nonnegative().optional(),
+  acceptance: acceptanceSummarySchema.optional(),
 }).refine(candidate => candidate.checks.candidateSha === candidate.candidateSha, {
   path: ["checks", "candidateSha"],
   message: "Checks must refer to this candidate",
@@ -164,6 +166,7 @@ const workItemFields = z.object({
   falsification: workItemCandidateSchema.shape.falsification,
   reviewVerdict: workItemCandidateSchema.shape.reviewVerdict,
   reworkCount: workItemCandidateSchema.shape.reworkCount,
+  acceptance: workItemCandidateSchema.shape.acceptance,
   hostCheckRunning: z.literal(true).optional(),
 });
 
@@ -188,7 +191,7 @@ export const workItemSchema = z.discriminatedUnion("state", [
 });
 
 export const taskOutcomeCaughtBySchema = z.enum([
-  "merge_conflict", "conflict_markers", "setup", "runner", "tests", "worker_error", "review",
+  "merge_conflict", "conflict_markers", "setup", "runner", "tests", "worker_error", "review", "acceptance",
 ]);
 
 export const taskOutcomeSchema = z.object({
@@ -200,7 +203,7 @@ export const taskOutcomeSchema = z.object({
   at: z.iso.datetime(),
   event: z.enum(["ready", "failed", "landed", "cancelled", "discarded"]),
   caughtBy: taskOutcomeCaughtBySchema.optional(),
-  override: z.literal("unreviewed").optional(),
+  override: z.enum(["unreviewed", "acceptance_failed"]).optional(),
   candidateSha: gitShaSchema.optional(),
   check: z.object({
     outcome: z.union(workItemCheckSchema.options.map(check => check.shape.outcome)),
@@ -208,9 +211,10 @@ export const taskOutcomeSchema = z.object({
     counts: workItemCheckCountsSchema.optional(),
   }).optional(),
   diffFlags: workItemCandidateDiffFlagsSchema.optional(),
-}).refine(outcome => outcome.caughtBy === undefined || outcome.event === "failed", {
+}).refine(outcome => outcome.caughtBy === undefined || outcome.event === "failed" ||
+  (outcome.caughtBy === "acceptance" && outcome.event === "landed" && outcome.override === "acceptance_failed"), {
   path: ["caughtBy"],
-  message: "Only failed Task outcomes can include a gate",
+  message: "A gate requires a failed Task outcome or an acceptance override at Land",
 });
 
 export const workItemMessageDeliverySchema = z.enum(["queued", "delivered", "cancelled", "failed"]);

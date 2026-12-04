@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { acceptanceSettingsSchema } from "./acceptance.js";
 import { approvalOptionSchema, sessionStatusSchema } from "./events.js";
 import {
   gitShaSchema, workItemCandidateSchema, workItemCheckSchema, workItemMessageDeliverySchema, workItemSchema,
@@ -17,6 +18,7 @@ export const projectSettingsSchema = z.object({
   maxConcurrentTasks: z.int().positive(),
   workerAutonomy: workerAutonomySchema.optional(),
   autoFalsify: z.boolean().optional(),
+  acceptance: acceptanceSettingsSchema.optional(),
 });
 
 export const projectCoordinatorSchema = z.object({

@@ -4,6 +4,8 @@ import { homedir } from "node:os";
 import { extname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
+import { DockerContainerEngine } from "./acceptance/docker.js";
+import { cleanUpAcceptanceContainers } from "./acceptance/runner.js";
 import { loadAgentRegistry } from "./agents/registry.js";
 import { createBoardVerifier } from "./board/verify.js";
 import { createRequestHandler } from "./http/handler.js";
@@ -98,6 +100,9 @@ if (import.meta.main) {
   mkdirSync(dataDir, { recursive: true, mode: 0o700 });
   const store = openStore(join(dataDir, "ygg.db"));
 
+  void cleanUpAcceptanceContainers(new DockerContainerEngine()).catch(() => {
+    // Docker is optional until an acceptance package is used.
+  });
   const { server, token } = startServer({ store, dataDir, port, dev: values.dev });
   console.log(`${server.url.origin}/?token=${token}`);
   if (values.dev) console.log(`Vite: http://127.0.0.1:5173/?token=${token}`);

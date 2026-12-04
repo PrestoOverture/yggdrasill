@@ -150,6 +150,7 @@ export function createTasks(store: Store, ledger: Ledger, sessions: SessionManag
   }
 
   async function prepare(project: Project, request: CreateWorkItemRequest) {
+    if (request.acceptancePackageId) throw new ApiError(409, "This server cannot validate acceptance packages for Tasks yet");
     sessions.providerFingerprint(request.profileId, db.providerKey);
     const [branch, overlaps] = await Promise.all([targetBranch(project), boardOverlap(project)]);
     const id = project.id;
