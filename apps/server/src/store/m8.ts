@@ -46,7 +46,7 @@ export type TaskRecord = {
   item: WorkItem & { diffFlags?: WorkItemCandidateDiffFlags };
   acceptance?: PackageAttachment;
   packageExposed?: boolean;
-  pendingAcceptance?: { tree: string; revision?: number };
+  pendingAcceptance?: { tree?: string; revision?: number };
   acceptanceResult?: CandidateAcceptance;
   acceptanceRebuild?: {
     candidateSha: string;

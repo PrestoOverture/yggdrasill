@@ -47,11 +47,11 @@ export function registerTaskTools(mcp: McpService, engine: M8Engine) {
       inputSchema: acceptanceFreezeInputSchema.omit({ cacheMounts: true }), outputSchema: acceptanceFreezeOutputSchema,
     }, input => result(() => tools.acceptance.freeze(input)));
     server.registerTool("acceptance_status", {
-      description: "Read the latest version's private acceptance status, progress and base check reports.",
+      description: "Read the latest version's private acceptance status, progress, base reports and binding problems.",
       inputSchema: acceptanceStatusInputSchema, outputSchema: acceptanceStatusOutputSchema, annotations: { readOnlyHint: true },
     }, ({ packageId }) => result(() => tools.acceptance.status(packageId)));
     server.registerTool("acceptance_revise", {
-      description: "Submit replacement files for a frozen package. A successful freeze re-gates reviewing candidates without a worker turn.",
+      description: "Submit replacement files for a frozen package. A successful freeze re-gates checked candidates, including Ready Tasks, without a worker turn.",
       inputSchema: acceptanceReviseInputSchema, outputSchema: acceptanceReviseOutputSchema,
     }, input => result(() => tools.acceptance.revise(input)));
     server.registerTool("acceptance_cancel", {

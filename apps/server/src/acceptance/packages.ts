@@ -1,10 +1,11 @@
 import { createHash, randomUUID } from "node:crypto";
-import type { Project, AcceptanceRunReport } from "@ygg/protocol";
+import type { Board, Project, AcceptanceRunReport } from "@ygg/protocol";
 import type {
   acceptanceCancelInputSchema, acceptanceFreezeInputSchema, acceptanceFreezeOutputSchema,
   acceptanceReviseInputSchema, acceptanceStatusOutputSchema, AcceptanceSettings,
 } from "@ygg/protocol";
 import type { z } from "zod";
+import { committedBoard } from "../board/files.js";
 import { gitLine } from "../board/git.js";
 import { ApiError } from "../http/errors.js";
 import type { Store } from "../store/index.js";
@@ -52,6 +53,20 @@ function checkBase([first, second]: AcceptanceRunReport[]): Problem[] {
     for (const code of codes) problems.push({ code, test });
   }
   if ([first, second].some(run => !run.tests.some(test => test.kind === "new"))) problems.push({ code: "no_new_tests" });
+  return problems;
+}
+
+function checkBindings(bindings: NonNullable<Freeze["bindings"]>, baseRuns: AcceptanceRunReport[], board: Board | undefined) {
+  const problems: Problem[] = [];
+  const newNames = baseRuns.map(run => new Set(run.tests.filter(test => test.kind === "new").map(test => test.test)));
+  for (const [test, binding] of Object.entries(bindings)) {
+    if (!newNames.every(names => names.has(test))) problems.push({ code: "binding_not_new_test", test, ...binding });
+    const feature = board?.features.find(feature => feature.id === binding.featureId);
+    if (!feature) problems.push({ code: "binding_unknown_feature", test, ...binding });
+    else if (binding.sampleId !== undefined && !feature.samples.some(sample => sample.id === binding.sampleId)) {
+      problems.push({ code: "binding_unknown_sample", test, ...binding });
+    }
+  }
   return problems;
 }
 
@@ -133,7 +148,19 @@ export function createAcceptancePackages(store: Store, engine: ContainerEngine, 
       } catch {
         infraError = "Could not write or run the acceptance package";
       }
-      const problems = !signal.aborted && !infraError ? checkBase(baseRuns) : undefined;
+      let problems: Problem[] | undefined;
+      if (!signal.aborted && !infraError) {
+        problems = checkBase(baseRuns);
+        const bindings = initial.privateReport.bindings;
+        if (bindings && Object.keys(bindings).length) {
+          try {
+            const board = await committedBoard(project.path, initial.baseSha);
+            problems.push(...checkBindings(bindings, baseRuns, board));
+          } catch {
+            infraError = "Could not read the Board at the acceptance base";
+          }
+        }
+      }
       if (signal.aborted || infraError || problems?.length) {
         try {
           await engine.removePackage(volume);
@@ -159,6 +186,14 @@ export function createAcceptancePackages(store: Store, engine: ContainerEngine, 
     version(projectId: string, { packageId, version }: Pick<PackageAttachment, "packageId" | "version">) {
       const record = db.acceptance.get(projectId, packageId);
       return record?.versions[version - 1];
+    },
+
+    replacement(projectId: string, attachment: PackageAttachment) {
+      const record = db.acceptance.get(projectId, attachment.packageId);
+      const latest = record?.versions.at(-1);
+      const replacement = record?.activeVersion && record.activeVersion > attachment.version
+        ? record.versions[record.activeVersion - 1] : latest?.state === "checking" ? latest : undefined;
+      if (replacement && replacement.version > attachment.version) return replacement;
     },
 
     async run(project: Project, version: PackageVersion, commit: string, options: AcceptanceRunOptions) {

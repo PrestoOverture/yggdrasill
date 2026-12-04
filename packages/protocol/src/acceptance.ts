@@ -110,8 +110,13 @@ export const acceptanceStatusOutputSchema = packageRef.extend({
   stalled: z.boolean().optional(),
   baseRuns: z.array(acceptanceRunReportSchema).max(2).optional(),
   problems: z.array(z.object({
-    code: z.enum(["new_passes_on_base", "new_error_on_base", "keep_not_passing_on_base", "unstable", "test_set_changed", "no_new_tests"]),
+    code: z.enum([
+      "new_passes_on_base", "new_error_on_base", "keep_not_passing_on_base", "unstable", "test_set_changed", "no_new_tests",
+      "binding_unknown_feature", "binding_unknown_sample", "binding_not_new_test",
+    ]),
     test: z.string().optional(),
+    featureId: id.optional(),
+    sampleId: id.optional(),
   })).optional(),
   infraError: z.string().min(1).optional(),
 });

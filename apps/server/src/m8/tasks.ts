@@ -595,7 +595,10 @@ export function createTasks(store: Store, ledger: Ledger, sessions: SessionManag
     ledger.write(project.id, tx => {
       const { item, reworkFrom, reworkTree } = record;
       const coordinator = tx.project.conversation.coordinator;
-      if (reworkFrom && reworkTree === tree) {
+      const replacement = record.acceptance && acceptance.replacement(project.id, record.acceptance);
+      if (replacement) {
+        queueRevision(tx, record, replacement.version, tree);
+      } else if (reworkFrom && reworkTree === tree) {
         scheduleReady(tx, record, concern(record), true);
       } else if (!coordinator?.sessionId) {
         scheduleReady(tx, record, notReviewed("no coordinator"), true);
@@ -609,21 +612,35 @@ export function createTasks(store: Store, ledger: Ledger, sessions: SessionManag
     });
   }
 
-  function queueAcceptance(record: TaskRecord, tree: string, revision?: number) {
+  function queueAcceptance(record: TaskRecord, tree: string | undefined, revision?: number) {
     return update({ ...record, review: undefined, pendingAcceptance: { tree, revision } }, {
       state: "working", detail: revision ? "Checking an acceptance revision on the base" : "Running acceptance on the candidate",
+      ...(revision !== undefined && { reviewVerdict: undefined }),
       acceptance: record.item.acceptance && { ...record.item.acceptance, stalled: undefined },
     });
   }
 
+  const canStageRevision = (record: TaskRecord) => !record.recoveryBlocked &&
+    record.item.candidateSha !== undefined && record.integrationId !== undefined &&
+    (record.item.state === "reviewing" || record.item.state === "ready" ||
+      (record.item.state === "working" && record.pendingReady !== undefined));
+
+  function queueRevision(tx: LedgerWrite, record: TaskRecord, revision: number, tree = record.review?.tree) {
+    clearStalls(tx, record.item);
+    const pending = queueAcceptance({
+      ...record, workerFinished: true, readyAt: undefined, pendingReady: undefined, reworkFrom: undefined,
+      integrationAttempt: (record.integrationAttempt ?? 1) + 1,
+    }, tree, revision);
+    tx.task(pending);
+    return pending;
+  }
+
   function stageRevision(project: Project, packageId: string, version: number) {
-    const reviewing = records(project.id).filter(record => record.review && record.item.state === "reviewing" &&
-      record.acceptance?.packageId === packageId);
-    if (!reviewing.length) return;
+    const candidates = records(project.id).filter(record => record.acceptance?.packageId === packageId &&
+      !active.has(record.item.id) && !stopping.has(record.item.id) && canStageRevision(record));
+    if (!candidates.length) return;
     return ledger.stage(project.id, tx => {
-      for (const record of reviewing) {
-        tx.task(queueAcceptance({ ...record, integrationAttempt: record.integrationAttempt! + 1 }, record.review!.tree, version));
-      }
+      for (const record of candidates) queueRevision(tx, record, version);
     }).publish;
   }
 
@@ -644,10 +661,11 @@ export function createTasks(store: Store, ledger: Ledger, sessions: SessionManag
     const { id } = record.item;
     const { candidateSha, targetSha } = workItemCandidateSchema.parse(record.item);
     const { integrationId, pendingAcceptance } = record;
+    if (!pendingAcceptance || !integrationId) throw new Error("Missing checked candidate evidence");
     const attachment = record.acceptance!;
-    const tree = pendingAcceptance!.tree;
-    const revision = pendingAcceptance!.revision === undefined ? undefined :
-      acceptance.version(project.id, { ...attachment, version: pendingAcceptance!.revision });
+    const tree = pendingAcceptance.tree;
+    const revision = pendingAcceptance.revision === undefined ? undefined :
+      acceptance.version(project.id, { ...attachment, version: pendingAcceptance.revision });
     if (revision?.state === "checking") {
       if (record.item.acceptance?.stalled !== (revision.stalled || undefined)) {
         ledger.write(project.id, tx => tx.task(update(record, {
@@ -656,20 +674,16 @@ export function createTasks(store: Store, ledger: Ledger, sessions: SessionManag
       }
       return;
     }
-    if (pendingAcceptance!.revision !== undefined && revision?.state !== "frozen") {
-      enterReview(project, update({ ...record, pendingAcceptance: undefined }, {
-        acceptance: { ...record.item.acceptance!, stalled: undefined },
-      }), tree);
-      return;
-    }
-    const version = revision ?? acceptance.version(project.id, attachment);
-    if (!version || !integrationId) throw new Error("Missing frozen package or checked candidate");
+    const replacement = revision?.state === "frozen" ? revision : undefined;
+    const version = replacement ?? acceptance.version(project.id, attachment);
+    if (!version) throw new Error("Missing frozen package");
     const controller = new AbortController();
     const { signal } = controller;
     const current = () => check(project.id, id);
     const allowed = () => !stopped && !signal.aborted && current().item.state === "working" &&
       current().integrationId === integrationId && current().pendingAcceptance !== undefined;
-    if (revision) {
+    const restoreReview = pendingAcceptance.revision !== undefined && !replacement && record.acceptanceResult !== undefined;
+    if (replacement || (pendingAcceptance.revision !== undefined && !restoreReview)) {
       record = { ...record, acceptance: { ...attachment, version: version.version }, acceptanceResult: undefined,
         acceptanceRebuild: record.acceptanceRebuild && { ...record.acceptanceRebuild, decision: "rerun" } };
       ledger.write(project.id, tx => tx.task(queueAcceptance(record, tree)));
@@ -681,6 +695,22 @@ export function createTasks(store: Store, ledger: Ledger, sessions: SessionManag
       });
     };
     const done = Promise.resolve().then(async () => {
+      // Ready records no longer have the review tree. Recover it from the checked commit.
+      const candidateTree = tree ?? await gitLine(project.path, "rev-parse", "--verify", `${candidateSha}^{tree}`).catch(() => undefined);
+      if (!allowed()) return;
+      if (!candidateTree) {
+        ledger.write(project.id, tx => tx.task(update({ ...current(), pendingAcceptance: undefined }, {
+          state: "interrupted", detail: "Could not verify the candidate tree for acceptance",
+        })));
+        return;
+      }
+      if (restoreReview) {
+        const latest = current();
+        enterReview(project, update({ ...latest, pendingAcceptance: undefined }, {
+          acceptance: { ...latest.item.acceptance!, stalled: undefined },
+        }), candidateTree);
+        return;
+      }
       const report = await acceptance.run(project, version, candidateSha, { signal, onStalled });
       if (!allowed()) return;
       const movedBase = targetSha !== version.baseSha
@@ -690,7 +720,7 @@ export function createTasks(store: Store, ledger: Ledger, sessions: SessionManag
       const latest = current();
       enterReview(project, update({ ...latest, pendingAcceptance: undefined,
         acceptanceResult: { candidateSha, targetSha, integrationId, version: version.version, report, movedBase, overlap },
-      }, { acceptance: { ...latest.item.acceptance!, stalled: undefined } }), tree);
+      }, { acceptance: { ...latest.item.acceptance!, stalled: undefined } }), candidateTree);
     }).finally(() => {
       integrations.delete(id);
       pump(project);
@@ -887,7 +917,8 @@ export function createTasks(store: Store, ledger: Ledger, sessions: SessionManag
           ...(latest.item.candidateSha === sha && { hostCheck }),
         }));
         if (latest.item.state === "ready" && latest.item.candidateSha === sha) {
-          tx.card({ kind: "task_ready", ...cardFields(latest.item), candidate: { ...candidate, hostCheck } });
+          tx.card({ kind: "task_ready", ...cardFields(latest.item),
+            candidate: { ...workItemCandidateSchema.parse(latest.item), hostCheck } });
         }
       });
     }).finally(() => hostChecks.delete(taskId));
@@ -937,7 +968,7 @@ export function createTasks(store: Store, ledger: Ledger, sessions: SessionManag
         if (commitsBehind) postBehind(tx, latest.item, head, commitsBehind);
       }
     });
-    if (board) publishBoard(project.id, board.rev);
+    if (board?.rev !== undefined) publishBoard(project.id, board.rev);
     if (!record.acceptance) await closeWorker(item);
   }
 
@@ -956,26 +987,29 @@ export function createTasks(store: Store, ledger: Ledger, sessions: SessionManag
     const { item, integrationId } = record;
     const { id, candidateSha, targetSha, checks } = item;
     const repo = await openRepository(project.path);
-    const board = await committedBoard(repo.root, candidateSha);
-    if (!board) return;
+    const version = record.acceptance && acceptance.version(project.id, record.acceptance);
+    const board = await committedBoard(repo.root, candidateSha).catch(error => {
+      if (version && error instanceof BoardError) return null;
+      throw error;
+    });
+    if (!board && !version) return;
     const cases = integrationId && db.checkResults.get(id, candidateSha, integrationId);
     const run: BoardRun | undefined = cases && checks.outcome !== "unavailable" ? {
       id: `land-${integrationId}`, commit: candidateSha, source: "land", dirty: false,
       startedAt: record.acceptance ? item.updatedAt : new Date().toISOString(),
       exitCode: checks.exitCode, results: identifiedCases(cases),
     } : undefined;
-    const version = record.acceptance && acceptance.version(project.id, record.acceptance);
     const falsification = run && integrationId && !record.packageExposed && !record.suppressAcceptanceProof
       ? db.falsifications.get(id, candidateSha, targetSha, integrationId) : undefined;
     const evidence = [];
     const paths = version || falsification ? await changedPaths(repo.root, targetSha, candidateSha) : [];
     if (version) evidence.push(await makeAcceptanceLand(repo.root, board, record, version, paths, run));
-    if (run && falsification) {
+    if (board && run && falsification) {
       const base = await committedBoard(repo.root, targetSha);
       evidence.push(await makeBoardVerification(repo.root, board, base, paths, run, falsification, id));
     }
-    if (run) appendBoardRun(await boardStatePath(repo), run);
-    return { rev: board.rev, evidence };
+    if (board && run) appendBoardRun(await boardStatePath(repo), run);
+    return { rev: board?.rev, evidence };
   }
 
   function land(project: Project, taskId: string, request: LandWorkItemRequest) {
@@ -1072,10 +1106,20 @@ export function createTasks(store: Store, ledger: Ledger, sessions: SessionManag
     const max = db.project(id).settings.maxConcurrentTasks;
     let slots = max - occupied(id);
     for (let record of tasks) {
+      const taskId = record.item.id;
+      if (active.has(taskId) || stopping.has(taskId) || landings.has(taskId)) continue;
+      const gating = record.item.state === "working" && !record.recoveryBlocked && record.pendingAcceptance?.revision === undefined
+        ? record.pendingAcceptance : undefined;
+      const replacement = record.acceptance && (gating || canStageRevision(record))
+        ? acceptance.replacement(id, record.acceptance) : undefined;
+      const integration = integrations.get(taskId);
+      if (replacement && (!gating || replacement.state === "frozen")) {
+        // Persist the replacement before stopping the older run so restart can resume it.
+        record = ledger.write(id, tx => queueRevision(tx, record, replacement.version, gating?.tree));
+        if (gating) integration?.controller.abort();
+      }
       const { item } = record;
-      if (active.has(item.id) || stopping.has(item.id) || landings.has(item.id)) continue;
       const followUp = slots > 0 && canDispatchFollowUp(record) && hasFollowUp(record);
-      const integration = integrations.get(item.id);
       if (integration) {
         if (followUp || item.state === "queued" || item.state === "cancelled") integration.controller.abort();
         continue;

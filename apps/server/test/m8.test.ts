@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
-  acceptanceFreezeOutputSchema, acceptanceFailedConfirmationRequiredSchema, apiErrorSchema, boardSampleSceneSchema,
+  acceptanceFreezeOutputSchema, acceptanceFailedConfirmationRequiredSchema, acceptanceStatusOutputSchema, apiErrorSchema, boardSampleSceneSchema,
   boardSceneSchema, boardVerifyResponseSchema, boardViewSchema, checksUnavailableConfirmationRequiredSchema, conversationMessageEntrySchema,
   eventEnvelopeSchema, m8InvalidRequestBodySchema,
   MAX_MESSAGE_TEXT_LENGTH, m8ServerMessageSchema, projectConversationResponseSchema, projectSchema, projectSettingsResponseSchema,
@@ -32,7 +32,7 @@ import { candidatePatch, taskDiffLimit } from "../src/m8/task-git.js";
 import { createTaskWorktree } from "../src/orchestration/worktrees.js";
 import { openStore } from "../src/store/index.js";
 import { testAgentEnvironment } from "./fixtures/server-env.js";
-import { FakePackageEngine, newRed } from "./fixtures/fake-package-engine.js";
+import { FakePackageEngine, keepGreen, newRed } from "./fixtures/fake-package-engine.js";
 
 const fixture = fileURLToPath(new URL("./fixtures/fake-acp-agent.ts", import.meta.url));
 const testTimeout = 20_000;
@@ -3808,6 +3808,75 @@ async function acceptanceBoard(h: ReviewHarness) {
 
 const proofRecords = (h: ReviewHarness) => h.store.m8.verifications.listAll(h.project.id);
 
+sandboxTest("M11 coordinator status rejects each invalid acceptance binding against the committed base", async () => {
+  const engine = new FakePackageEngine();
+  const h = await harness({ containerEngine: engine });
+  try {
+    await configureFalsification(h, acceptanceCheck);
+    await h.select();
+    const cases = [
+      { test: newRed.test, featureId: "missing", code: "binding_unknown_feature" },
+      { test: newRed.test, featureId: "one", sampleId: "missing", code: "binding_unknown_sample" },
+      { test: keepGreen.test, ...m9Anchor, code: "binding_not_new_test" },
+      { test: "absent test", ...m9Anchor, code: "binding_not_new_test" },
+    ];
+    for (const { code, test, ...binding } of cases) {
+      const { outputs } = await h.callResults({ name: "acceptance_freeze", args: {
+        image: "fixture-image", files: { "run.sh": "exit 0" }, bindings: { [test]: binding },
+      } });
+      const { packageId } = acceptanceFreezeOutputSchema.parse(outputs[0].structuredContent);
+      await until("binding rejection", () => h.store.m8.acceptance.get(h.project.id, packageId)?.versions[0].state === "rejected" || undefined);
+      const status = await h.callResults({ name: "acceptance_status", args: { packageId } });
+      expect(acceptanceStatusOutputSchema.parse(status.outputs[0].structuredContent)).toMatchObject({
+        packageId, state: "rejected", problems: [{ code, test, ...binding }],
+      });
+      h.advance(2_001);
+      const wake = await until("binding rejection wake", async () => (await h.history()).entries.find(entry =>
+        entry.kind === "message" && entry.message.text.startsWith("WAKE") && entry.message.text.includes(packageId)));
+      expect(wake).toMatchObject({ message: { text: expect.stringContaining(code) } });
+    }
+    expect(engine.volumes.size).toBe(0);
+  } finally { await h.close(); }
+}, testTimeout);
+
+sandboxTest("M11 groups feature-only cases into a verified synthetic scene sample alongside public samples", async () => {
+  const engine = new FakePackageEngine();
+  const second = { ...newRed, test: "private second feature check" };
+  const red = [newRed, second];
+  engine.reports.push(red, red, [acceptanceGreen, { ...second, outcome: "pass" }]);
+  const h = await harness({ containerEngine: engine, reviewMode: "scripted" });
+  try {
+    await configureFalsification(h, acceptanceCheck);
+    await h.select();
+    const bindings = { [newRed.test]: { featureId: "one" }, [second.test]: { featureId: "one" } };
+    const task = await packagedTask(h, await freezeForTask(h, { bindings }), "file:formatBytes.ts");
+    const reviewing = await h.item(task.number, item => item.state === "reviewing");
+    expect((await approveReview(h, reviewing))[0].isError).toBeUndefined();
+    await h.land(await h.ready(task.number));
+    await h.item(task.number, item => item.state === "landed");
+    expect(proofRecords(h)).toContainEqual(expect.objectContaining({
+      source: "acceptance", kind: "land", anchors: [expect.objectContaining({
+        featureId: "one", sampleId: "acceptance", synthetic: true, cases: [newRed.test, second.test], proof: true,
+      })],
+    }));
+    const board = await acceptanceBoard(h);
+    expect(board.features[0].samples).toMatchObject([
+      { id: "sample", test: { file: m9File }, status: "untested" },
+      { id: "acceptance", status: "passed_verified", verification: { source: "acceptance" } },
+    ]);
+    const scene = boardSceneSchema.parse(await h.api("GET", `${h.base}/board/scene`, 200));
+    expect(scene.map.features[0].samples).toMatchObject([
+      { sampleId: "sample", status: { code: "untested" } },
+      { sampleId: "acceptance", status: { code: "passed_verified" } },
+    ]);
+    const detail = boardSampleSceneSchema.parse(await h.api("GET", `${h.base}/board/scene/samples/one/acceptance`, 200));
+    expect(detail.verification).toMatchObject({ source: "acceptance", state: "verified" });
+    const publicScene = JSON.stringify([scene, detail]);
+    expect(publicScene).not.toContain(newRed.test);
+    expect(publicScene).not.toContain(second.test);
+  } finally { await h.close(); }
+}, testTimeout);
+
 sandboxTest("M11 lands exact checked acceptance evidence, then decays and diagnoses without restoring proof", async () => {
   const engine = new FakePackageEngine();
   engine.reports.push([newRed], [newRed], [acceptanceGreen], [acceptanceGreen]);
@@ -3895,6 +3964,96 @@ sandboxTest("M11 failing acceptance blocks approval, guards findings and re-gate
   } finally { await h.close(); }
 }, testTimeout);
 
+for (const reviseFromReady of [false, true]) {
+  sandboxTest(`M11 re-gates an infrastructure failure when revised from ${reviseFromReady ? "Ready" : "review"}`, async () => {
+    const engine = new FakePackageEngine();
+    engine.reports.push([newRed], [newRed], "infra", [newRed], [newRed], [acceptanceGreen]);
+    const h = await harness({ containerEngine: engine, reviewMode: "scripted" });
+    const baseGate = Promise.withResolvers<void>();
+    const candidateGate = Promise.withResolvers<void>();
+    try {
+      await h.configureChecks(acceptanceCheck);
+      await h.select();
+      const files = { "run.sh": "exit 0" };
+      const packageId = await freezeForTask(h, { run: files["run.sh"] });
+      const task = await packagedTask(h, packageId);
+      const reviewing = await h.item(task.number, item => item.state === "reviewing");
+      expect(reviewing.acceptance).toMatchObject({ version: 1, patch: { outcome: "infra_error" } });
+      const exact = reviewTarget(h, reviewing);
+      const workerDeliveries = () => h.store.replayEvents(0, reviewing.sessionId!)
+        .filter(({ event }) => event.kind === "user_message").length;
+      const deliveries = workerDeliveries();
+      const originalIntegration = h.store.m8.tasks.get(h.project.id, task.id)?.integrationId;
+      engine.holdRun = run => run.volume.endsWith("-v2")
+        ? (engine.runs.length <= 5 ? baseGate.promise : candidateGate.promise) : undefined;
+      const revise = { name: "acceptance_revise", args: { packageId, reason: "Retry after an infrastructure error", files } };
+      if (reviseFromReady) {
+        await h.scriptReview(reviewing);
+        expect((await h.ready(task.number)).reviewVerdict).toMatchObject({ outcome: "concern", summary: "acceptance failing: 0" });
+      }
+      const [revision] = reviseFromReady ? (await h.callResults(revise)).outputs : await h.scriptReview(reviewing, revise);
+      expect(revision.structuredContent).toMatchObject({ version: 2, state: "checking" });
+      await until("revision base container", () => engine.running?.volume.endsWith("-v2") || undefined);
+      for (let i = 0; i < 2; i++) h.advance(3 * 60_000 + 1);
+      expect((await h.item(task.number))).toMatchObject({
+        state: "working", candidateSha: exact.candidateSha, acceptance: { version: 2, state: "checking" },
+      });
+      baseGate.resolve();
+      await until("revision candidate container", () => engine.runs.length === 6 && engine.running || undefined);
+      for (let i = 0; i < 2; i++) h.advance(3 * 60_000 + 1);
+      expect((await h.item(task.number))).toMatchObject({
+        state: "working", candidateSha: exact.candidateSha, acceptance: { version: 2, state: "frozen" },
+      });
+      candidateGate.resolve();
+      const revised = await h.item(task.number, item => item.state === "reviewing");
+      expect(revised.acceptance).toMatchObject({ version: 2, patch: { outcome: "pass" } });
+      expect(reviewTarget(h, revised)).toMatchObject({ candidateSha: exact.candidateSha, attempt: exact.attempt + 1 });
+      expect(h.store.m8.tasks.get(h.project.id, task.id)?.integrationId).toBe(originalIntegration);
+      expect((await approveReview(h, revised))[0].isError).toBeUndefined();
+      await h.land(await h.ready(task.number));
+      await h.item(task.number, item => item.state === "landed");
+      expect(workerDeliveries()).toBe(deliveries);
+      expect((await acceptanceBoard(h)).features[0].samples[0]).toMatchObject({
+        status: "passed_verified", verification: { source: "acceptance", workItemId: task.id, commit: exact.candidateSha },
+      });
+    } finally {
+      baseGate.resolve();
+      candidateGate.resolve();
+      await h.close();
+    }
+  }, testTimeout);
+}
+
+sandboxTest("M11 a frozen revision supersedes an in-flight gate for the same candidate", async () => {
+  const engine = new FakePackageEngine();
+  engine.reports.push([newRed], [newRed], [newRed], [newRed], [acceptanceGreen]);
+  const h = await harness({ containerEngine: engine, reviewMode: "scripted" });
+  const hold = Promise.withResolvers<void>();
+  try {
+    await h.configureChecks(acceptanceCheck);
+    await h.select();
+    const packageId = await freezeForTask(h);
+    engine.holdRun = run => run.volume.endsWith("-v1") ? hold.promise : undefined;
+    const task = await packagedTask(h, packageId);
+    const oldRun = await until("original gate container", () => engine.running);
+    const current = await h.item(task.number);
+    const { outputs } = await h.callResults({ name: "acceptance_revise", args: {
+      packageId, reason: "Replace the running gate", files: { "run.sh": "# revision" },
+    } });
+    expect(outputs[0].structuredContent).toMatchObject({ version: 2, state: "checking" });
+    const revised = await h.item(task.number, item => item.state === "reviewing");
+    expect(revised).toMatchObject({ candidateSha: current.candidateSha, acceptance: { version: 2, patch: { outcome: "pass" } } });
+    expect(engine.removed).toContain(oldRun.name);
+    expect((await approveReview(h, revised))[0].isError).toBeUndefined();
+    await h.land(await h.ready(task.number));
+    await h.item(task.number, item => item.state === "landed");
+    expect((await acceptanceBoard(h)).features[0].samples[0].status).toBe("passed_verified");
+  } finally {
+    hold.resolve();
+    await h.close();
+  }
+}, testTimeout);
+
 sandboxTest("M11 no-progress failure reaches Ready, and force Land marks concern until a qualifying Land", async () => {
   const engine = new FakePackageEngine();
   engine.reports.push([newRed], [newRed], [newRed], [newRed], [newRed], [acceptanceGreen]);
@@ -3973,6 +4132,38 @@ for (const decision of ["rerun", "keep"] as const) {
     } finally { await h.close(); }
   }, testTimeout);
 }
+
+sandboxTest("M11 Land records why a binding to a removed explicit sample has no anchor", async () => {
+  const engine = new FakePackageEngine();
+  engine.reports.push([newRed], [newRed], [acceptanceGreen], [acceptanceGreen], [newRed]);
+  const h = await harness({ containerEngine: engine, reviewMode: "scripted" });
+  try {
+    await configureFalsification(h, acceptanceCheck);
+    await h.select();
+    const task = await packagedTask(h, await freezeForTask(h, { bindings: { [newRed.test]: m9Anchor } }));
+    const reviewing = await h.item(task.number, item => item.state === "reviewing");
+    expect((await approveReview(h, reviewing))[0].isError).toBeUndefined();
+    const ready = await h.ready(task.number);
+    const path = join(h.root, checkoutBoard);
+    const board = JSON.parse(await readFile(path, "utf8"));
+    board.features[0].samples = [];
+    await writeFile(path, JSON.stringify(board));
+    const target = await commitFiles(h.root, "Remove the explicit Board sample");
+    await h.land(ready);
+    const rebuilt = await h.item(task.number, item => item.state === "reviewing" && item.targetSha === target);
+    const [choice] = await h.scriptReview(rebuilt, { name: "acceptance_rebuild_decision",
+      args: { ...reviewTarget(h, rebuilt), decision: "rerun" } });
+    expect(choice.isError).toBeUndefined();
+    const retested = await h.item(task.number, item => item.state === "reviewing" && item.acceptance?.merged?.outcome === "pass");
+    expect((await approveReview(h, retested))[0].isError).toBeUndefined();
+    await h.land(await h.ready(task.number));
+    await h.item(task.number, item => item.state === "landed");
+    expect(proofRecords(h)).toContainEqual(expect.objectContaining({
+      source: "acceptance", anchors: [], unanchored: [{ test: newRed.test, ...m9Anchor, reason: "binding_unknown_sample" }],
+    }));
+    expect((await acceptanceBoard(h)).features[0].samples).toHaveLength(0);
+  } finally { await h.close(); }
+}, testTimeout);
 
 sandboxTest("M11 exposed acceptance cannot promote even with passing results", async () => {
   const engine = new FakePackageEngine();
@@ -4085,6 +4276,38 @@ for (const revision of [false, true]) {
     }
   }, testTimeout);
 }
+
+sandboxTest("M11 restart restores the earlier gate after interrupting a revision from Ready", async () => {
+  const engine = new FakePackageEngine();
+  engine.reports.push([newRed], [newRed], "infra");
+  const h = await harness({ containerEngine: engine, reviewMode: "idle" });
+  const hold = Promise.withResolvers<void>();
+  try {
+    await h.configureChecks(acceptanceCheck);
+    await h.select();
+    const packageId = await freezeForTask(h);
+    const task = await packagedTask(h, packageId);
+    const ready = await h.ready(task.number);
+    engine.hold = hold.promise;
+    const { outputs } = await h.callResults({ name: "acceptance_revise", args: {
+      packageId, reason: "Retry the infrastructure failure", files: { "run.sh": "exit 0" },
+    } });
+    expect(outputs[0].structuredContent).toMatchObject({ state: "checking", version: 2 });
+    await until("in-flight revision base check", () => engine.running?.volume.endsWith("-v2") || undefined);
+    await h.restart();
+    const restored = await h.ready(task.number);
+    expect(restored).toMatchObject({
+      candidateSha: ready.candidateSha, acceptance: { version: 1, patch: { outcome: "infra_error" } },
+      reviewVerdict: { outcome: "concern", summary: "acceptance failing: 0" },
+    });
+    expect(h.store.m8.acceptance.get(h.project.id, packageId)).toMatchObject({ activeVersion: 1, versions: [
+      { state: "frozen" }, { state: "infra_error", infraError: "interrupted" },
+    ] });
+  } finally {
+    hold.resolve();
+    await h.close();
+  }
+}, testTimeout);
 
 if (process.env.YGG_LIVE_DOCKER === "1") {
   sandboxTest("M11 live Docker and fake ACP land a packaged Task solid green", async () => {
