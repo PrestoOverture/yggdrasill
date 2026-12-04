@@ -22,6 +22,7 @@ import type {
   WorkItem,
 } from "@ygg/protocol";
 import type { ApiClient } from "../api/client.js";
+import { STRINGS } from "../i18n/strings.js";
 import {
   BOARD_REFETCH_DEBOUNCE_MS,
   BOARD_TWIG_STROKE_WIDTH_PX,
@@ -1048,6 +1049,7 @@ export function L2SampleRail({
   onDispatchIntent: (intent: BoardIntent) => void;
 }) {
   const verification = rail.verification;
+  const verificationLabel = verification?.referenceLabel ?? STRINGS.boardEvidence.verification;
   const taskId = verification?.workItemId;
   const taskLabel = verification?.taskLabel;
   const taskLink = taskLabel && (
@@ -1123,7 +1125,7 @@ export function L2SampleRail({
                 data-action="verify-sample"
                 data-verify-state={rail.verify.state}
                 disabled={!rail.verify.enabled}
-                title={rail.verify.disabledReason ?? "Run revert falsification for this sample"}
+                title={rail.verify.disabledReason ?? STRINGS.boardEvidence.verifyHint}
                 onClick={() => {
                   const params = rail.verify?.intent?.params ?? {
                     featureId: rail.featureId,
@@ -1193,11 +1195,12 @@ export function L2SampleRail({
         {verification && (
           <section
             className="board-section board-verification-section"
-            aria-label="Verification"
+            aria-label={verificationLabel}
             data-verification-state={verification.state}
           >
-            <h3 className="board-section-title">Verification</h3>
-            <div className="board-verification-card" data-verification-state={verification.state}>
+            <h3 className="board-section-title">{verificationLabel}</h3>
+            <div className="board-verification-card" data-verification-state={verification.state}
+              data-reference-only={verification.referenceLabel !== undefined || undefined}>
               <div className="board-verification-summary">
                 {verification.acceptance ? (
                   <>

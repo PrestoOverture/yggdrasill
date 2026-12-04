@@ -226,13 +226,13 @@ export function openM8Store(db: Database) {
       const existing = projects.get(projectId, projectId);
       if (existing) {
         existing.settings.workerAutonomy ??= DEFAULT_WORKER_AUTONOMY;
-        existing.settings.autoFalsify ??= true;
+        existing.settings.autoFalsify ??= false;
         return existing;
       }
       return {
         revision: 0, seq: 0,
         settings: { projectId, coordinatorProfileId: null, instructions: "", decisions: "",
-          maxConcurrentTasks: DEFAULT_MAX_CONCURRENT_TASKS, workerAutonomy: DEFAULT_WORKER_AUTONOMY, autoFalsify: true },
+          maxConcurrentTasks: DEFAULT_MAX_CONCURRENT_TASKS, workerAutonomy: DEFAULT_WORKER_AUTONOMY, autoFalsify: false },
         conversation: { projectId, coordinator: null },
       };
     },

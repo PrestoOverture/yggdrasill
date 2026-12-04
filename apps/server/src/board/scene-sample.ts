@@ -92,7 +92,7 @@ export async function createBoardSampleScene(repo: Repository, featureId: string
   };
   return boardSampleSceneSchema.parse({
     ...boardSampleSceneFields(sampleView, board.language),
-    version: 1, featureId,
+    version: 1, featureId, language: board.language,
     boundBy: test ? text.bindingAuthor : null,
     failureMessage: sampleView.status === "failed" ? sampleView.result?.message ?? null : null,
     ...(sampleView.status === "failed" && sampleView.result?.failureKind && { failureKind: sampleView.result.failureKind }),

@@ -146,7 +146,7 @@ test("L2 describes acceptance proof and isolation while keeping revert provenanc
   expect(describeL2Verification({ ...verdict, candidateSha: sha }, undefined, tasks)?.fullText)
     .toBe("Acceptance-verified @aaaaaaa (Task #29) · in-process");
   expect(describeL2Verification({ ...verdict, source: "revert" }, new Map([[workItem.id, 29]]))?.fullText)
-    .toBe("Revert-falsified @eeeeeee via Task #29");
+    .toBe("Revert-checked @eeeeeee (reference only) via Task #29");
 
   const result = await stub.api.getBoardSampleScene("records", "links", "encoded-permalink");
   if (result.status !== "ok") throw new Error("Missing demo acceptance sample");

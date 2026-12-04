@@ -2688,7 +2688,7 @@ pre {
   font-size: 12px;
 }
 
-.board-verification-card[data-verification-state="verified"] {
+.board-verification-card[data-verification-state="verified"]:not([data-reference-only]) {
   border-color: var(--board-passed);
   background: var(--board-passed-bg);
 }

@@ -350,7 +350,7 @@ test("worker autonomy is local to project settings, survives restart, and defaul
       db.run("UPDATE m8_projects SET body = json_remove(body, '$.settings.workerAutonomy', '$.settings.autoFalsify') WHERE project = ?", [h.project.id]);
     } finally { db.close(); }
     expect((await get()).settings.workerAutonomy).toBe("ask");
-    expect((await get()).settings.autoFalsify).toBeTrue();
+    expect((await get()).settings.autoFalsify).toBeFalse();
     expect(await readFile(join(h.root, checkoutBoard), "utf8")).toBe(before);
   } finally { await h.close(); }
 }, testTimeout);
@@ -362,7 +362,7 @@ sandboxTest("selects an MCP coordinator, binds provider confirmation and briefs 
     expect(initial.conversation.coordinator).toBeNull();
     expect(projectSettingsResponseSchema.parse(await h.api("GET", `${h.base}/settings`, 200)).settings)
       .toEqual({ projectId: h.project.id, coordinatorProfileId: null, instructions: "", decisions: "",
-        maxConcurrentTasks: 2, workerAutonomy: "ask", autoFalsify: true });
+        maxConcurrentTasks: 2, workerAutonomy: "ask", autoFalsify: false });
     expect(apiErrorSchema.parse(await h.api("POST", `${h.conversation}/messages`, 409, { text: "hello" })).error).toMatch(/select/i);
     expect(apiErrorSchema.parse(await h.api("PUT", `${h.conversation}/coordinator`, 409, { profileId: "default:no-mcp" })).error).toMatch(/MCP/);
     const instructions = "Use the project terminology. " + "x".repeat(5000);
@@ -463,6 +463,7 @@ sandboxTest("get_task_diff returns exact candidate evidence to the project's coo
     const targetSha = await h.configureChecks(
       `printf '%s' '<testsuite><testcase file="existing.test.ts" name="existing"/></testsuite>' > "$YGG_JUNIT_PATH"`,
       undefined, 10, "review.xml");
+    await enableRevertControl(h);
     await h.select();
     await h.call({ name: "create_task", args: { title: "Check review evidence", brief: "review patch", profileId: worker.id } });
     const ready = await h.ready(1);
@@ -2856,6 +2857,10 @@ const m9File = "behaviour.test.ts";
 const m9Anchor = { featureId: "one", sampleId: "sample" };
 const m9Bun = `${shellQuote(process.execPath)} test ${m9File} --reporter=junit --reporter-outfile="$YGG_JUNIT_PATH"`;
 
+async function enableRevertControl(h: Awaited<ReturnType<typeof harness>>) {
+  await h.api("PATCH", `${h.base}/settings`, 200, { autoFalsify: true });
+}
+
 async function configureFalsification(h: Awaited<ReturnType<typeof harness>>, command = m9Bun,
   name: string | null = "case", coverageIgnore?: string[]) {
   const path = join(h.root, checkoutBoard);
@@ -2867,15 +2872,16 @@ async function configureFalsification(h: Awaited<ReturnType<typeof harness>>, co
 }
 
 for (const [kind, name, changeFeature, status, state] of [
-  ["falsified", "case", false, "passed_verified", "verified"],
+  ["falsified", "case", false, "passed_unfalsified", "verified"],
   ["falsified", "case", true, "stale", "changed_since"],
-  ["template", "case %i > detail", false, "passed_verified", "verified"],
+  ["template", "case %i > detail", false, "passed_unfalsified", "verified"],
   ["mixed-template", "case %i > detail", false, "passed_unfalsified", "unfalsified"],
 ] as const) {
   sandboxTest(`M9 binds a sample after exact-SHA Land: ${changeFeature ? "changed feature" : kind}`, async () => {
     const h = await harness();
     try {
       await configureFalsification(h, m9Bun, null);
+      await enableRevertControl(h);
       await h.select();
       await h.create({ title: "Add behaviour and tests before binding", brief: `m9:${kind}`, featureIds: [m9Anchor.featureId] });
       const item = await h.ready(1);
@@ -2944,6 +2950,7 @@ for (const [kind, outcome, verdict, state, reason] of [
     try {
       const command = kind === "runner-error" ? `grep -qx 'new behaviour' tracked.txt || exit 4; ${m9Bun}` : m9Bun;
       await configureFalsification(h, command, null);
+      await enableRevertControl(h);
       await h.select();
       await h.create({ title: "Check behaviour before binding", brief: `m9:${kind === "runner-error" ? "falsified" : kind}` });
       const item = await h.ready(1);
@@ -3003,6 +3010,7 @@ sandboxTest("M9 compares a nonzero control report per case and prioritizes findi
     await writeFile(join(h.root, "exports.ts"), "export const base = true;\n");
     const command = m9Bun.replace(m9File, `${m9File} unloadable.test.ts`);
     const baseSha = await configureFalsification(h, command);
+    await enableRevertControl(h);
     await h.select();
     await h.create({ title: "Add a large suite with one file that cannot load on the control", brief: "m9:large" });
     const item = await h.ready(1);
@@ -3034,19 +3042,19 @@ sandboxTest("M9 compares a nonzero control report per case and prioritizes findi
   } finally { await h.close(); }
 }, testTimeout);
 
-for (const [kind, outcome, verdict, status, state] of [
-  ["falsified", "completed", "falsified", "passed_verified", "verified"],
-  ["unfalsified", "completed", "unfalsified", "passed_unfalsified", "unfalsified"],
-  ["error", "completed", "error", "passed_unfalsified", "error"],
-  ["missing", "completed", "missing", "passed_unfalsified", "missing"],
-  ["test-only", "skipped", undefined, "passed_unfalsified", "unfalsified"],
-  ["declined", "declined", undefined, "passed_unfalsified", "declined"],
-  ["disabled", "skipped", undefined, "passed_unfalsified", "unfalsified"],
-  ["ignored", "skipped", undefined, "passed_unfalsified", "unfalsified"],
-  ["runner-error", "error", undefined, "passed_unfalsified", "error"],
-  ["control-timeout", "error", undefined, "passed_unfalsified", "error"],
-  ["template", "completed", "falsified", "passed_verified", "verified"],
-  ["mixed-template", "completed", "falsified", "passed_unfalsified", "unfalsified"],
+for (const [kind, outcome, verdict, state] of [
+  ["falsified", "completed", "falsified", "verified"],
+  ["unfalsified", "completed", "unfalsified", "unfalsified"],
+  ["error", "completed", "error", "error"],
+  ["missing", "completed", "missing", "missing"],
+  ["test-only", "skipped", undefined, "unfalsified"],
+  ["declined", "declined", undefined, "declined"],
+  ["disabled", "skipped", undefined, "unfalsified"],
+  ["ignored", "skipped", undefined, "unfalsified"],
+  ["runner-error", "error", undefined, "error"],
+  ["control-timeout", "error", undefined, "error"],
+  ["template", "completed", "falsified", "verified"],
+  ["mixed-template", "completed", "falsified", "unfalsified"],
 ] as const) {
   sandboxTest(`M9 Task falsification and exact-SHA Land: ${kind}`, async () => {
     const h = await harness();
@@ -3058,12 +3066,14 @@ for (const [kind, outcome, verdict, status, state] of [
       await configureFalsification(h, command, kind.endsWith("template") ? "case %i > detail" : "case",
         kind === "ignored" ? ["tracked.txt"] : undefined);
       const settingsPath = `${h.base}/settings`;
-      expect(projectSettingsResponseSchema.parse(await h.api("GET", settingsPath, 200)).settings.autoFalsify).toBeTrue();
+      expect(projectSettingsResponseSchema.parse(await h.api("GET", settingsPath, 200)).settings.autoFalsify).toBeFalse();
       if (kind === "disabled") {
         await h.api("PATCH", settingsPath, 200, { autoFalsify: false });
         await h.restart();
         expect(projectSettingsResponseSchema.parse(await h.api("GET", settingsPath, 200)).settings.autoFalsify).toBeFalse();
         expect(JSON.parse(await readFile(join(h.root, checkoutBoard), "utf8")).autoFalsify).toBeUndefined();
+      } else {
+        await enableRevertControl(h);
       }
       await h.select();
       const brief = ["disabled", "ignored", "runner-error", "control-timeout"].includes(kind) ? "falsified" : kind;
@@ -3098,7 +3108,7 @@ for (const [kind, outcome, verdict, status, state] of [
       if (frames) await until("Land Board refresh", () => frames.find(frame => frame.type === "board" && frame.projectId === h.project.id));
       const view = await readFalsificationBoard(h);
       expect(view.lastRun).toMatchObject({ source: "land", commit: item.candidateSha });
-      expect(view.features[0].samples[0]).toMatchObject({ status, verification: {
+      expect(view.features[0].samples[0]).toMatchObject({ status: "passed_unfalsified", verification: {
         source: "revert", state, commit: item.candidateSha, workItemId: item.id, candidateSha: item.candidateSha,
       } });
       const local = h.store.m8.verifications.list(h.project.id)[0];
@@ -3153,9 +3163,12 @@ sandboxTest("M9 Verify pins committed HEAD and the first-parent base and locks o
     });
     expect(board.lastRun).toMatchObject({ id: verifyId, commit: head, source: "verify" });
     expect(board.features[0].samples[0]).toMatchObject({
-      status: "passed_verified", verification: { state: "verified", commit: head, source: "revert" },
+      status: "passed_unfalsified", verification: { state: "verified", commit: head, source: "revert" },
     });
     expect(board.features[0].samples[0].verification?.workItemId).toBeUndefined();
+    const scene = boardSceneSchema.parse(await h.api("GET", `${h.base}/board/scene`, 200));
+    expect(scene.hud.counts).toMatchObject({ passed: 1, passed_unfalsified: 1, passed_verified: 0 });
+    expect(scene.map.features[0].samples[0].status.code).toBe("passed_unfalsified");
     await until("two Verify Board refreshes", () => boardFrames().length === 3 || undefined);
     expect(await readFile(join(h.root, "staged.txt"), "utf8")).toBe("unrelated local changes");
   } finally {
@@ -3174,22 +3187,23 @@ sandboxTest("M9 verification decays on relevant commits, body changes and later 
     const forcedResult = '<testsuite file="behaviour.test.ts"><testcase name="case"><error message="later runtime error"/></testcase></testsuite>';
     const command = `if test -f .yggdrasill/force-error; then printf '%s' '${forcedResult}' > "$YGG_JUNIT_PATH"; exit 1; fi; ${m9Bun}`;
     const target = await configureFalsification(h, command);
+    await enableRevertControl(h);
     await h.select();
     await h.create({ title: "Add verified behaviour", brief: "m9:falsified" });
     const ready = await h.ready(1);
     await h.land(ready);
     await h.card("task_landed");
     const sample = async () => (await readFalsificationBoard(h)).features[0].samples[0];
-    expect((await sample()).status).toBe("passed_verified");
+    expect((await sample()).status).toBe("passed_unfalsified");
     await writeFile(join(h.root, "unrelated.txt"), "unrelated\n");
     await commitFiles(h.root, "Unrelated code");
-    expect((await sample()).status).toBe("passed_verified");
+    expect((await sample()).status).toBe("passed_unfalsified");
     const boardPath = join(h.root, checkoutBoard);
     const board = JSON.parse(await readFile(boardPath, "utf8"));
     board.features[0].title = "New label";
     await writeFile(boardPath, JSON.stringify(board));
     const labelCommit = await commitFiles(h.root, "ygg board: rename feature");
-    expect((await sample()).status).toBe("passed_verified");
+    expect((await sample()).status).toBe("passed_unfalsified");
 
     board.features[0].samples[0].test.name = "another case";
     await writeFile(boardPath, JSON.stringify(board));
@@ -3207,7 +3221,7 @@ sandboxTest("M9 verification decays on relevant commits, body changes and later 
     await writeFile(filename, source.replace("expect(changed)", "expect(Boolean(changed))"));
     expect(await sample()).toMatchObject({ status: "stale", verification: { state: "changed_since", reason: "The bound test body changed" } });
     await writeFile(filename, source);
-    expect((await sample()).status).toBe("passed_verified");
+    expect((await sample()).status).toBe("passed_unfalsified");
 
     await writeFile(filename, "// same test body, changed file\n" + source);
     await commitFiles(h.root, "Touch the bound test file");
@@ -3243,8 +3257,10 @@ sandboxTest("M9 verification decays on relevant commits, body changes and later 
     await rm(marker);
     await runBoard();
     expect(await sample()).toMatchObject({ status: "passed_unfalsified", verification: { state: "changed_since" } });
-    await h.api("POST", `${h.base}/board/verify`, 202, { ...m9Anchor, baseSha: target });
-    await until("renewed verification", async () => (await sample()).status === "passed_verified" || undefined);
+    const { verifyId } = boardVerifyResponseSchema.parse(await h.api("POST", `${h.base}/board/verify`, 202,
+      { ...m9Anchor, baseSha: target }));
+    await until("renewed revert evidence", () => h.store.m8.verifications.list(h.project.id).find(record => record.id === verifyId));
+    expect(await sample()).toMatchObject({ status: "passed_unfalsified", verification: { state: "verified", source: "revert" } });
   } finally { await h.close(); }
 }, testTimeout);
 
@@ -3252,6 +3268,7 @@ sandboxTest("M9 Land after target movement uses the rebuilt candidate's own fals
   const h = await harness();
   try {
     await configureFalsification(h);
+    await enableRevertControl(h);
     await h.select();
     await h.create({ title: "Add verified behaviour", brief: "m9:falsified" });
     const old = await h.ready(1);
@@ -3277,6 +3294,7 @@ sandboxTest("M9 cancellation stops a control and restart resumes it for the appr
   const h = await harness();
   try {
     await configureFalsification(h, `if ! grep -qx 'new behaviour' tracked.txt; then sleep 0.9; fi; ${m9Bun}`);
+    await enableRevertControl(h);
     await h.select();
     await h.create({ title: "Cancel the first control", brief: "m9:falsified" });
     const checking = await h.item(1, item => item.detail === "Checking falsification");
@@ -3363,12 +3381,30 @@ for (const outcome of ["partial", "unavailable"] as const) {
   }, testTimeout);
 }
 
-sandboxTest("M10 checks, exact coordinator approval, and then falsification before Ready", async () => {
+sandboxTest("M11 coordinator approval reaches Ready with the default revert control skipped", async () => {
+  const h = await harness({ reviewMode: "scripted" });
+  try {
+    await configureFalsification(h);
+    await h.select();
+    await h.create({ title: "Implement the requested behaviour", brief: "m9:falsified" });
+    const reviewing = await h.item(1, item => item.state === "reviewing");
+    expect(reviewing.checks?.outcome).toBe("passed");
+    expect((await approveReview(h, reviewing))[0].isError).toBeUndefined();
+    const ready = await h.ready(1);
+    expect(ready).toMatchObject({
+      state: "ready", candidateSha: reviewing.candidateSha, reviewVerdict: { outcome: "approved" },
+      falsification: { outcome: "skipped", reason: "Automatic falsification is disabled", cases: [] },
+    });
+  } finally { await h.close(); }
+}, testTimeout);
+
+sandboxTest("M10 checks, exact coordinator approval, and then opted-in revert control before Ready", async () => {
   const secret = "fixture-secret-copied-into-a-review";
   const h = await harness({ reviewMode: "scripted", workerEnv: { FAKE_REVIEW_SECRET: secret } });
   try {
     const release = join(h.dir, "release-control");
     await configureFalsification(h, `if ! grep -qx 'new behaviour' tracked.txt; then while [ ! -f ${shellQuote(release)} ]; do sleep 0.02; done; fi; ${m9Bun}`);
+    await enableRevertControl(h);
     const coordinator = await h.select();
     await h.create({ title: "Implement the requested behaviour", brief: "m9:falsified" });
     const reviewing = await h.item(1, item => item.state === "reviewing");
@@ -3408,6 +3444,7 @@ sandboxTest("M10 re-reviews three changed candidates and logs each set of findin
   const h = await harness({ reviewMode: "scripted" });
   try {
     await configureFalsification(h);
+    await enableRevertControl(h);
     const coordinator = await h.select();
     await h.create({ title: "Iterate against the brief", brief: "m9:falsified" });
     let reviewing = await h.item(1, item => item.state === "reviewing");
@@ -3448,6 +3485,7 @@ for (const findings of ["Keep the same tree", "Make no changes"]) {
     const h = await harness({ reviewMode: "scripted" });
     try {
       await configureFalsification(h);
+      await enableRevertControl(h);
       await h.select();
       await h.create({ title: "Review a worker that cannot fix the concern", brief: "m9:falsified" });
       let reviewing = await h.item(1, item => item.state === "reviewing");
@@ -3883,6 +3921,7 @@ sandboxTest("M11 lands exact checked acceptance evidence, then decays and diagno
   const h = await harness({ containerEngine: engine, reviewMode: "scripted" });
   try {
     await configureFalsification(h);
+    await enableRevertControl(h);
     await h.select();
     const packageId = await freezeForTask(h, { bindings: { [newRed.test]: m9Anchor } });
     const task = await packagedTask(h, packageId, "m9:falsified");
@@ -4061,6 +4100,7 @@ sandboxTest("M11 no-progress failure reaches Ready, and force Land marks concern
   const scene = async () => boardSceneSchema.parse(await h.api("GET", `${h.base}/board/scene`, 200));
   try {
     await configureFalsification(h);
+    await enableRevertControl(h);
     await h.select();
     const bindings = { [newRed.test]: m9Anchor };
     const task = await packagedTask(h, await freezeForTask(h, { bindings }), "m9:falsified");

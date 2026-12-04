@@ -185,6 +185,7 @@ export const boardSceneSchema = z.object({
 export const boardSampleSceneSchema = sampleSceneFields.extend({
   version: z.literal(1),
   featureId: z.string(),
+  language: z.string().optional(),
   boundBy: z.string().nullable(),
   failureMessage: z.string().nullable(),
   failureKind: testResultFailureKindSchema.optional(),

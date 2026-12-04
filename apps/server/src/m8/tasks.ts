@@ -790,7 +790,7 @@ export function createTasks(store: Store, ledger: Ledger, sessions: SessionManag
       const candidate = workItemCandidateSchema.parse(record.item);
       const { candidateSha, targetSha } = candidate;
       const falsification = pendingReady.falsify && await falsifyCandidate(project, candidate,
-        db.project(projectId).settings.autoFalsify ?? true, integrationId,
+        db.project(projectId).settings.autoFalsify === true, integrationId,
         db.checkResults.get(id, candidateSha, integrationId), dataDir, signal, date, () => {
           if (allowed()) ledger.write(projectId, tx => tx.task(update(current(), { detail: "Checking falsification" })));
         });

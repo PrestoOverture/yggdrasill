@@ -9,7 +9,7 @@ import {
 } from "@ygg/protocol";
 import { STRINGS } from "../i18n/strings.js";
 
-export const DEFAULT_AUTO_FALSIFY = true;
+export const DEFAULT_AUTO_FALSIFY = false;
 
 export type AcceptanceSettingsDraft = {
   image: string;

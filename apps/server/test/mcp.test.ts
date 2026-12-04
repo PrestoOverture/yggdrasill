@@ -1227,7 +1227,7 @@ test("MCP over HTTP lists tools, commits board changes, and returns the current 
   }
 });
 
-test("get_board counts a verified sample in the summary", async () => {
+test("get_board counts a sample with stored revert evidence as passed_unfalsified in the summary", async () => {
   const h = await harness();
   try {
     const board = structuredClone(initialBoard);
@@ -1249,8 +1249,8 @@ test("get_board counts a verified sample in the summary", async () => {
 
     const client = await h.connect(new StreamableHTTPClientTransport(httpURL((await h.startAgent("http")).servers)));
     const summary = await client.callTool({ name: "get_board", arguments: { detail: "summary", featureId: feature.id } });
-    expect(summary.structuredContent).toMatchObject({ features: [{ status: "passed_verified", attentionSamples: [],
-      sampleCounts: { failed: 0, passed_verified: 1, passed_unfalsified: 0, stale: 0, untested: 0 } }] });
+    expect(summary.structuredContent).toMatchObject({ features: [{ status: "passed_unfalsified", attentionSamples: [],
+      sampleCounts: { failed: 0, passed_verified: 0, passed_unfalsified: 1, stale: 0, untested: 0 } }] });
   } finally {
     await h.close();
   }
