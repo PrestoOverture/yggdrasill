@@ -7,7 +7,8 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   acceptanceFreezeOutputSchema, acceptanceFailedConfirmationRequiredSchema, apiErrorSchema, boardSampleSceneSchema,
-  boardSceneSchema, boardVerifyResponseSchema, boardViewSchema, checksUnavailableConfirmationRequiredSchema, conversationMessageEntrySchema, m8InvalidRequestBodySchema,
+  boardSceneSchema, boardVerifyResponseSchema, boardViewSchema, checksUnavailableConfirmationRequiredSchema, conversationMessageEntrySchema,
+  eventEnvelopeSchema, m8InvalidRequestBodySchema,
   MAX_MESSAGE_TEXT_LENGTH, m8ServerMessageSchema, projectConversationResponseSchema, projectSchema, projectSettingsResponseSchema,
   partialChecksConfirmationRequiredSchema, providerChangeConfirmationRequiredSchema, reassignWorkItemResponseSchema, resolveApprovalCardResponseSchema,
   selectCoordinatorResponseSchema, sessionInfoSchema, taskOutcomesResponseSchema, unreviewedConfirmationRequiredSchema,
@@ -112,6 +113,7 @@ async function commitFiles(root: string, title: string) {
 async function harness(options: {
   swapAgents?: boolean; traceModes?: boolean; driftOnLoad?: boolean; noModeReport?: boolean; workerEnv?: Record<string, string>;
   omitWorkerMode?: string; codexLaunchProbe?: boolean; rgFixture?: boolean;
+  holdBriefing?: boolean;
   reviewMode?: "scripted" | "idle" | "stall" | "exit" | "error";
   containerEngine?: ContainerEngine;
 } = {}) {
@@ -153,6 +155,7 @@ printf '%s\n' "$?" "$@" >> "$FAKE_CODEX_LAUNCH_TRACE"
     ...agent, command: process.execPath,
     args: [fixture, ...agent.args, ...(agent.id === "codex" ? ["--config-modes", "--codex-modes"] : ["--modes"]),
       ...(options.noModeReport ? ["--no-mode-report"] : []),
+      ...(agent.id === coordinatorId && options.holdBriefing ? ["--hold-briefing"] : []),
       ...(agent.id === workerId && options.omitWorkerMode ? [`--omit-mode=${options.omitWorkerMode}`] : [])],
     env: {
       FAKE_M8_CHECKOUT: root,
@@ -202,6 +205,7 @@ printf '%s\n' "$?" "$@" >> "$FAKE_CODEX_LAUNCH_TRACE"
   const conversation = `${base}/conversation`;
   const taskPath = (item: WorkItem) => `${base}/tasks/${item.id}`;
   const history = async (query = "") => projectConversationResponseSchema.parse(await api("GET", conversation + query, 200));
+  const sessionEvents = async (id: string) => eventEnvelopeSchema.array().parse(await api("GET", `/sessions/${id}/events`, 200));
   const list = async () => workItemListResponseSchema.parse(await api("GET", `${base}/tasks`, 200));
   const detail = async (item: WorkItem) => workItemDetailResponseSchema.parse(await api("GET", taskPath(item), 200));
   const outcomes = async () => taskOutcomesResponseSchema.parse(await api("GET", `${base}/task-outcomes`, 200)).outcomes;
@@ -234,14 +238,15 @@ printf '%s\n' "$?" "$@" >> "$FAKE_CODEX_LAUNCH_TRACE"
     return completed;
   }
 
+  const startCoordinator = async (profileId = coordinatorProfileId, token?: string) =>
+    selectCoordinatorResponseSchema.parse(await api("PUT", `${conversation}/coordinator`, 200, {
+      profileId, providerChangeConfirmation: token,
+    }));
   async function select(profileId = coordinatorProfileId, token?: string) {
-    const result = selectCoordinatorResponseSchema.parse(await api("PUT", `${conversation}/coordinator`, 200, { profileId, providerChangeConfirmation: token }));
-    await until("coordinator briefing", async () => {
-      const snapshot = await history();
-      if (snapshot.conversation.coordinator?.status !== "idle") return;
-      if (snapshot.entries.some(entry => entry.kind === "message" && entry.message.role === "coordinator" &&
-          entry.message.sessionId === result.conversation.coordinator?.sessionId && entry.message.text.startsWith("BRIEFING") &&
-          entry.message.status === "complete")) return snapshot;
+    const result = await startCoordinator(profileId, token);
+    await until("coordinator briefing completion", () => {
+      const briefing = store.m8.turns.list(project.id).reverse().find(turn => turn.kind === "briefing");
+      return briefing?.state === "complete" || undefined;
     });
     return result;
   }
@@ -288,9 +293,9 @@ printf '%s\n' "$?" "$@" >> "$FAKE_CODEX_LAUNCH_TRACE"
   }
 
   return {
-    dir, root, dataDir, head, project, base, conversation, taskPath, api, history, list, detail, send, outcomes,
+    dir, root, dataDir, head, project, base, conversation, taskPath, api, history, sessionEvents, list, detail, send, outcomes,
     codexHome, codexLaunchTrace,
-    select, call, callResults, create, item, ready, land, configureChecks, card, reply, workerMessages, connect,
+    startCoordinator, select, call, callResults, create, item, ready, land, configureChecks, card, reply, workerMessages, connect,
     coordinatorProfileId, workerProfileId,
     async scriptReview(item: WorkItem, ...calls: { name: string; args?: Record<string, unknown> }[]) {
       const attempt = store.m8.turns.list(project.id).reverse().find(turn =>
@@ -363,12 +368,13 @@ sandboxTest("selects an MCP coordinator, binds provider confirmation and briefs 
     const instructions = "Use the project terminology. " + "x".repeat(5000);
     projectSettingsResponseSchema.parse(await h.api("PATCH", `${h.base}/settings`, 200, { instructions, decisions: "Keep the existing colour" }));
     const first = await h.select();
-    const brief = (await h.reply("Project decisions (Markdown)"))!;
-    if (brief.kind !== "message") throw new Error("Expected a briefing message");
-    expect(brief.message.text).toContain("Keep the existing colour");
-    expect(brief.message.text).toContain("get_board summary");
-    expect(brief.message.text).toContain('"rev":1');
-    expect(brief.message.text).not.toContain("x".repeat(2500));
+    const brief = (await h.sessionEvents(first.conversation.coordinator!.sessionId!))
+      .map(({ event }) => event).find(event => event.kind === "user_message");
+    expect(brief?.coordinatorTurnKind).toBe("briefing");
+    expect(brief?.text).toContain("Keep the existing colour");
+    expect(brief?.text).toContain("get_board summary");
+    expect(brief?.text).toContain('"rev":1');
+    expect(brief?.text).not.toContain("x".repeat(2500));
     const same = await h.select();
     expect(same.conversation.coordinator?.sessionId).toBe(first.conversation.coordinator?.sessionId);
 
@@ -395,6 +401,53 @@ sandboxTest("selects an MCP coordinator, binds provider confirmation and briefs 
     expect(current.confirmationToken).not.toBe(expired.confirmationToken);
     const third = await h.select(profile.id, current.confirmationToken);
     expect(third.conversation.coordinator?.sessionId).not.toBe(second.conversation.coordinator?.sessionId);
+  } finally { await h.close(); }
+}, testTimeout);
+
+sandboxTest("coordinator briefing replies stay in History and user replies reach the conversation", async () => {
+  const h = await harness();
+  try {
+    const frames = h.connect(true);
+    await until("M8 subscription", () => frames.find(frame => frame.type === "m8_ready"));
+    const { conversation } = await h.select();
+    const sessionId = conversation.coordinator!.sessionId!;
+    expect((await h.history()).entries).toEqual([]);
+    const events = (await h.sessionEvents(sessionId)).map(({ event }) => event);
+    expect(events.find(event => event.kind === "user_message")).toMatchObject({ coordinatorTurnKind: "briefing" });
+    expect(events.filter(event => event.kind === "agent_message").map(event => event.text).join("")).toBe("Acknowledged");
+    await until("briefing prompt over WebSocket", () => frames.find(frame => frame.type === "event" &&
+      frame.envelope.sessionId === sessionId && frame.envelope.event.kind === "user_message" &&
+      frame.envelope.event.coordinatorTurnKind === "briefing"));
+    expect(frames.some(frame => frame.type === "m8_conversation_entry")).toBeFalse();
+
+    const sent = await h.send("Hello coordinator");
+    const reply = await h.reply("Coordinator received Hello coordinator");
+    expect((await h.history()).entries).toEqual([sent, reply]);
+    expect((await h.sessionEvents(sessionId)).map(({ event }) => event)).toContainEqual({
+      kind: "user_message", text: "Hello coordinator", coordinatorTurnKind: "user",
+    });
+    await until("user reply over WebSocket", () => frames.find(frame => frame.type === "m8_conversation_entry" &&
+      frame.entry.id === reply.id && frame.entry.kind === "message" && frame.entry.message.role === "coordinator" &&
+      frame.entry.message.status === "complete"));
+  } finally { await h.close(); }
+}, testTimeout);
+
+sandboxTest("restart during a coordinator briefing retains partial output only in History", async () => {
+  const h = await harness({ holdBriefing: true });
+  try {
+    const { conversation } = await h.startCoordinator();
+    const sessionId = conversation.coordinator!.sessionId!;
+    const chunk = await until("briefing reply chunk", async () => (await h.sessionEvents(sessionId))
+      .find(({ event }) => event.kind === "agent_message" && !event.final));
+    expect(chunk.event).toMatchObject({ text: "Acknowledging the briefing\n" });
+    expect((await h.history()).entries).toEqual([]);
+
+    await h.restart();
+    const snapshot = await h.history();
+    expect(snapshot.conversation.coordinator).toMatchObject({ sessionId, status: "interrupted" });
+    expect(snapshot.entries).toEqual([]);
+    expect(h.store.m8.turns.list(h.project.id)).toMatchObject([{ kind: "briefing", state: "interrupted" }]);
+    expect(await h.sessionEvents(sessionId)).toContainEqual(chunk);
   } finally { await h.close(); }
 }, testTimeout);
 
@@ -2478,7 +2531,7 @@ sandboxTest("auto-allows confined edits, shares click approvals and typed worker
 sandboxTest("a coalesced wake keeps the current Ready candidate and drops a discarded Task", async () => {
   const h = await harness();
   try {
-    await h.select();
+    const { conversation } = await h.select();
     await h.create({ title: "Kept", brief: "file:kept.txt" }, { title: "Discarded", brief: "file:discarded.txt" });
     const kept = await h.ready(1);
     const discarded = await h.ready(2);
@@ -2489,6 +2542,8 @@ sandboxTest("a coalesced wake keeps the current Ready candidate and drops a disc
     expect(wake.message.text).toContain("Task #1: Worker finished. Integration is ready to land");
     expect(wake.message.text).not.toContain("Task #2:");
     expect(wake.message.text).not.toContain("Worker wrote discarded.txt");
+    expect((await h.sessionEvents(conversation.coordinator!.sessionId!)).map(({ event }) => event))
+      .toContainEqual(expect.objectContaining({ kind: "user_message", coordinatorTurnKind: "wake" }));
     expect(await h.item(1)).toEqual(kept);
     expect((await h.item(2)).state).toBe("discarded");
     expect((await h.detail(discarded)).cards.filter(entry => entry.card.kind === "task_ready")).toHaveLength(1);
@@ -2697,8 +2752,11 @@ sandboxTest("interrupts active turns and delivers a queued route exactly once af
     expect((await h.detail(worker)).messages).toHaveLength(1);
     expect(h.store.replayEvents(0, worker.sessionId).filter(({ event }) =>
       event.kind === "user_message" && event.text === "#1 resume text")).toHaveLength(1);
-    await h.select();
-    await h.reply("Recent conversation turns");
+    const { conversation } = await h.select();
+    const brief = (await h.sessionEvents(conversation.coordinator!.sessionId!))
+      .map(({ event }) => event).find(event => event.kind === "user_message");
+    expect(brief?.text).toContain("Recent conversation turns");
+    expect(brief?.text).toContain("hold coordinator");
   } finally { await h.close(); }
 }, testTimeout);
 
@@ -3324,6 +3382,7 @@ sandboxTest("M10 checks, exact coordinator approval, and then falsification befo
     const prompt = await until("coordinator review context", () => h.store.replayEvents(0, coordinator.conversation.coordinator!.sessionId!)
       .map(({ event }) => event).find(event => event.kind === "user_message" && event.text.startsWith("Server candidate review")));
     if (prompt.kind !== "user_message") throw new Error("Expected the coordinator's review prompt");
+    expect(prompt.coordinatorTurnKind).toBe("review_wake");
     expect(prompt.text).toContain("get_task_diff");
     expect(prompt.text).toContain('"brief":"m9:falsified"');
     expect(prompt.text).toContain('"checks":{"outcome":"passed"');

@@ -67,6 +67,11 @@ export function openStore(filename: string) {
     return project && identity.resolve(project);
   }
 
+  function getSession(id: string): SessionInfo | undefined {
+    const row = db.query<{ info: string }, [string]>("SELECT info FROM sessions WHERE id = ?").get(id);
+    return row ? sessionInfoSchema.parse(JSON.parse(row.info)) : undefined;
+  }
+
   function projectIds(id: string): string[] {
     identity.refresh();
     const project = getProject(id);
@@ -191,10 +196,7 @@ export function openStore(filename: string) {
       `, [session.id, session.projectId, JSON.stringify(session)]);
     },
 
-    getSession(id: string): SessionInfo | undefined {
-      const row = db.query<{ info: string }, [string]>("SELECT info FROM sessions WHERE id = ?").get(id);
-      return row ? sessionInfoSchema.parse(JSON.parse(row.info)) : undefined;
-    },
+    getSession,
 
     listSessions(projectId?: string): SessionInfo[] {
       const rows = projectId === undefined
@@ -206,6 +208,16 @@ export function openStore(filename: string) {
     },
 
     appendEvent(sessionId: string, event: AgentEvent): EventEnvelope {
+      if (event.kind === "user_message") {
+        const session = getSession(sessionId);
+        if (session?.role === "coordinator") {
+          // Prompt acceptance stages the active M8 turn in this same transaction.
+          const { turn, conversation } = m8.project(session.projectId);
+          if (turn && conversation.coordinator?.sessionId === sessionId) {
+            event = { ...event, coordinatorTurnKind: turn.review ? "review_wake" : turn.kind };
+          }
+        }
+      }
       const ts = new Date().toISOString();
       const inserted = db.query<{ seq: number }, [string, string, string]>(`
         INSERT INTO events (sessionId, ts, event) VALUES (?, ?, ?) RETURNING seq

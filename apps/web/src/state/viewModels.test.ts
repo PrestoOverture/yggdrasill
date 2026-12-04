@@ -81,7 +81,7 @@ test("partitionHistorySessions separates M8 coordinator and Task worker sessions
   expect(partitioned.legacySessions.map(vm => vm.session.id)).toEqual(["sess-legacy"]);
 });
 
-test("getHistoryEventPresentation labels coordinator briefing and server wakes accurately (never as user message)", () => {
+test("History labels tagged coordinator prompts and falls back for legacy events", () => {
   const coordinatorSession: SessionInfo = {
     id: "sess-coord",
     projectId: "proj-1",
@@ -133,4 +133,17 @@ test("getHistoryEventPresentation labels coordinator briefing and server wakes a
     kindCode: "user_message",
     label: STRINGS.settings.historyEventUserMessage,
   });
+
+  const tagged = deriveSessionViewModel(coordinatorSession, [
+    { kind: "user_message", text: "Startup context", coordinatorTurnKind: "briefing" },
+    { kind: "user_message", text: "Task has finished", coordinatorTurnKind: "wake" },
+    { kind: "user_message", text: "Candidate needs review", coordinatorTurnKind: "review_wake" },
+    { kind: "user_message", text: "You are this project's coordinator. What should we do next?", coordinatorTurnKind: "user" },
+  ]);
+  expect(tagged.items.map(item => getHistoryEventPresentation(coordinatorSession, item))).toEqual([
+    { kindCode: "system_briefing", label: STRINGS.settings.historyEventSystemBriefing },
+    { kindCode: "server_wake", label: STRINGS.settings.historyEventServerWake },
+    { kindCode: "review_wake", label: STRINGS.settings.historyEventReviewWake },
+    { kindCode: "user_message", label: STRINGS.settings.historyEventUserMessage },
+  ]);
 });
