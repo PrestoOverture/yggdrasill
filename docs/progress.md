@@ -654,3 +654,9 @@ Verdict: M9.2 works end to end through Verify and decay; the Task → Land → s
 - History groups coordinator / Task sessions separately and labels the briefing "System briefing";
 - one Verify 409 message;
 - no self "Open Task" | Gemini (T3 worktree) | Claude merged main into the worktree and re-ran all checks (531); only `apps/web`. Merged; main tree identical to the tested tree. The briefing is detected by prompt prefix (no protocol field yet) |
+
+**Decided by the person (2026-12-04): browser auth copies T3 Code (option c).** Prior art first: a Sonnet subagent read `pingdotgg/t3code` (HEAD 9719d0ad).
+- The design: one-time pairing link (`/pair#token=…`, hash not query) → persisted, revocable `HttpOnly; SameSite=Lax` cookie session, with Origin checked on cookie requests.
+- Our improvements: hashed credentials and tokens, sliding expiry, failed-attempt backoff.
+- Split: 16.13 server (Codex, dispatched), then 16.14 web (Gemini).
+- New working rule: when unsure, look at how open-source tools do it first.
