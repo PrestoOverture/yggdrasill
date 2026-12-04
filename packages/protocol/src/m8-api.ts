@@ -61,7 +61,7 @@ export const providerChangeConfirmationRequiredSchema = apiErrorSchema.extend({
 
 export const updateProjectSettingsRequestSchema = z.strictObject(
   projectSettingsSchema.pick({
-    instructions: true, decisions: true, maxConcurrentTasks: true, workerAutonomy: true, autoFalsify: true,
+    instructions: true, decisions: true, maxConcurrentTasks: true, workerAutonomy: true, autoFalsify: true, acceptance: true,
   }).partial().shape,
 );
 
@@ -91,6 +91,12 @@ export const landWorkItemRequestSchema = rebaseWorkItemRequestSchema.extend({
   confirmChecksUnavailable: z.literal(true).optional(),
   confirmPartialChecks: z.literal(true).optional(),
   confirmUnreviewed: z.literal(true).optional(),
+  confirmAcceptanceFailed: z.literal(true).optional(),
+});
+
+export const acceptanceFailedConfirmationRequiredSchema = apiErrorSchema.extend({
+  code: z.literal("acceptance_failed_confirmation_required"),
+  candidateSha: gitShaSchema,
 });
 
 export const unreviewedConfirmationRequiredSchema = apiErrorSchema.extend({
@@ -121,6 +127,7 @@ export const createWorkItemRequestSchema = z.strictObject({
   profileId: id,
   featureIds: z.array(id).optional(),
   dependsOn: z.array(id).optional(),
+  acceptancePackageId: id.optional(),
 });
 
 export const workItemToolTargetSchema = z.strictObject({ workItemId: id });

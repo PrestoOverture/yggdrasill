@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { acceptanceConcernSchema } from "./acceptance.js";
 import { boardPositionSchema, boardVerifyRequestSchema } from "./api.js";
 import {
   boardViewSchema, graphCellSchema, GRAPH_COLS, layerSchema, placeBoardFeatures, placeBoardSamples,
@@ -59,6 +60,7 @@ const intentsSchema = z.array(sceneControlIntentSchema);
 const intentLinkSchema = z.object({ text: z.string(), intent: sceneControlIntentSchema });
 const attentionItemSchema = z.discriminatedUnion("code", [
   intentLinkSchema.extend({ code: z.literal("failed") }),
+  intentLinkSchema.extend({ ...acceptanceConcernSchema.shape, featureId: z.string().min(1) }),
   intentLinkSchema.extend({ code: z.literal("active"), sessions: z.array(sessionSchema) }),
   intentLinkSchema.extend({ code: z.literal("changed_since_seen"), commitCount: z.number() }),
 ]);
@@ -92,6 +94,7 @@ const featureDetailSchema = z.object({
   summary: z.string().nullable(),
   sampleCounts: sampleCountsSchema,
   primaryReason: reasonTokenSchema.nullable(),
+  concern: acceptanceConcernSchema.optional(),
   sinceLastSeen: z.object({
     commits: z.array(commitSchema).max(5), remainingCommits: z.number(),
     sampleStatusChanges: z.array(z.object({
@@ -107,7 +110,9 @@ const featureDetailSchema = z.object({
 });
 
 const branchContentSchema = branchParams.extend({ name: z.string(), statusLine: z.string(), status: statusTokenSchema });
-const leafContentSchema = featureParams.extend({ name: z.string(), status: statusTokenSchema });
+const leafContentSchema = featureParams.extend({
+  name: z.string(), status: statusTokenSchema, concern: acceptanceConcernSchema.optional(),
+});
 const nodeSchema = z.object({ rect: rectSchema, status: statusTokenSchema, salience: salienceSchema, intents: intentsSchema });
 const mapSampleSchema = z.object({
   sampleId: z.string(), place: z.int().nonnegative(), point: pointSchema,
@@ -124,6 +129,7 @@ const graphSchema = z.object({
   bounds: rectSchema,
   nodes: z.array(featureParams.extend({
     cell: graphCellSchema, rect: rectSchema, branchName: z.string(), checkNext: z.boolean(),
+    concern: acceptanceConcernSchema.optional(),
   })),
   edges: z.array(z.object({
     from: z.string(), to: z.string(), points: z.array(pointSchema).min(2),

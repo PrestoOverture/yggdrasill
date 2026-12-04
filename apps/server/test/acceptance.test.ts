@@ -1,0 +1,336 @@
+import { expect, test } from "bun:test";
+import { spawn } from "node:child_process";
+import { createHash, randomUUID } from "node:crypto";
+import { chmod, mkdir, mkdtemp, realpath, rm, stat, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { DockerCli, DockerContainerEngine } from "../src/acceptance/docker.js";
+import {
+  acceptanceDigest, candidateUid, cleanUpAcceptanceContainers, runAcceptance, type ContainerEngine, type ContainerRun,
+} from "../src/acceptance/runner.js";
+import { git, gitLine } from "../src/board/git.js";
+
+const keep = { test: "old behaviour", kind: "keep", outcome: "pass" } as const;
+const missing = { test: "new behaviour", kind: "new", outcome: "fail" } as const;
+const unusable = { test: "crashed check", kind: "new", outcome: "error" } as const;
+const results = (...tests: object[]) => tests.map(value => JSON.stringify(value)).join("\n") + "\n";
+const script = (report: string, exitCode = 0) =>
+  `cat > "$YGG_OUT/results.jsonl" <<'RESULTS'\n${report}RESULTS\nexit ${exitCode}\n`;
+
+function digestFor(run: string) {
+  return acceptanceDigest([{ path: "run.sh", sha256: createHash("sha256").update(run).digest("hex") }]);
+}
+
+async function fixture(run: string) {
+  const root = await realpath(await mkdtemp(join(tmpdir(), "ygg-acceptance-test-")));
+  const repo = join(root, "repo");
+  const volume = join(root, "package");
+  const out = join(root, "out");
+  await Promise.all([mkdir(repo), mkdir(volume), mkdir(out)]);
+  await writeFile(join(volume, "run.sh"), run);
+  await git(repo, "init", "--quiet", "--template=");
+  await writeFile(join(repo, "some.txt"), "committed\n");
+  await git(repo, "add", "some.txt");
+  await git(repo, "-c", "user.name=Acceptance", "-c", "user.email=acceptance@example.test",
+    "-c", "core.hooksPath=/dev/null", "commit", "--quiet", "--no-gpg-sign", "-m", "Snapshot");
+  await writeFile(join(repo, "some.txt"), "uncommitted\n");
+  return {
+    repo, root, volume, out,
+    spec: {
+      projectPath: repo, commit: await gitLine(repo, "rev-parse", "HEAD"), digest: digestFor(run),
+      volume: "fixture-volume", packageId: "fixture-package", isolation: "in-process" as const,
+      settings: { image: "alpine:3.20" },
+    },
+    dispose: () => rm(root, { recursive: true, force: true }),
+  };
+}
+
+type Fixture = Awaited<ReturnType<typeof fixture>>;
+
+class FakeContainerEngine implements ContainerEngine {
+  readonly steps: string[] = [];
+  readonly testStarted = Promise.withResolvers<() => void>();
+  readonly pendingTest = Promise.withResolvers<void>();
+  gated = false;
+  running = false;
+  cpuPercent = 0;
+  outputBytes = 0;
+  network: "bridge" | "none" = "none";
+  layout?: { harnessUid: number; candidateUid: number };
+  listed: Awaited<ReturnType<ContainerEngine["listRuns"]>> = [];
+  run?: ContainerRun;
+
+  constructor(readonly fixture: Fixture) {}
+
+  async start(run: ContainerRun) {
+    this.steps.push("start");
+    this.running = true;
+    this.run = run;
+    this.network = run.network;
+  }
+
+  async prepare(run: ContainerRun) {
+    this.steps.push("prepare");
+    if (run.isolation === "separated") {
+      this.layout = { harnessUid: 0, candidateUid };
+      await Promise.all([chmod(this.fixture.volume, 0o700), chmod(this.fixture.out, 0o700)]);
+    }
+    await mkdir(join(this.fixture.root, "home"));
+  }
+
+  async exec(_name: string, input: string[], opts: Parameters<ContainerEngine["exec"]>[2] = {}) {
+    if (opts.cwd === "/acceptance") this.steps.push("digest");
+    else if (input[1] === "/acceptance/run.sh") {
+      this.steps.push(`test:${this.network}`);
+      this.testStarted.resolve(() => opts.onOutput?.());
+      if (this.gated) {
+        const aborted = Promise.withResolvers<void>();
+        const stop = () => aborted.reject(new Error("Cancelled"));
+        opts.signal?.addEventListener("abort", stop, { once: true });
+        try {
+          opts.signal?.throwIfAborted();
+          await Promise.race([aborted.promise, this.pendingTest.promise]);
+        } finally {
+          opts.signal?.removeEventListener("abort", stop);
+        }
+      }
+    } else if (input[0] === "rm") this.steps.push("clear-results");
+    else if (opts.capture) this.steps.push("results");
+    else this.steps.push(`setup:${this.network}:${opts.candidate ? "candidate" : "harness"}`);
+
+    const args = input.map(value => {
+      if (value === "/acceptance/run.sh") return join(this.fixture.volume, "run.sh");
+      if (value === "/out/results.jsonl") return join(this.fixture.out, "results.jsonl");
+      if (opts.cwd === "/acceptance") return value.replace("sha256sum", Bun.which("sha256sum") ?? "shasum -a 256");
+      return value;
+    });
+    return new Promise<{ exitCode: number | null; stdout: Buffer }>((resolve, reject) => {
+      const child = spawn(args[0], args.slice(1), {
+        cwd: opts.cwd === "/acceptance" ? this.fixture.volume : this.run!.snapshot,
+        env: { YGG_ACCEPTANCE: this.fixture.volume, YGG_OUT: this.fixture.out,
+          HOME: join(this.fixture.root, "home"), TMPDIR: this.fixture.root },
+        signal: opts.signal, stdio: ["ignore", "pipe", "pipe"],
+      });
+      const chunks: Buffer[] = [];
+      child.stdout!.on("data", (chunk: Buffer) => {
+        if (opts.capture) chunks.push(chunk);
+        opts.onOutput?.();
+      });
+      child.stderr!.on("data", () => opts.onOutput?.());
+      child.once("error", reject);
+      child.once("close", exitCode => resolve({ exitCode, stdout: Buffer.concat(chunks) }));
+    });
+  }
+
+  async disableNetwork() {
+    this.steps.push("network-off");
+    this.network = "none";
+  }
+
+  async sample() {
+    return { running: this.running, cpuPercent: this.cpuPercent, outputBytes: this.outputBytes };
+  }
+
+  async remove(name: string) {
+    this.steps.push(`remove:${name === this.run?.name ? "current" : name}`);
+    this.running = false;
+  }
+
+  async listRuns() { return this.listed; }
+}
+
+const freeSpace = { minFreeGb: 0 };
+
+test("acceptance uses one disposed snapshot and runs digest, setup, network-off and test in order", async () => {
+  const f = await fixture('test "$(cat some.txt)" = committed || exit 3\n' + script(results(keep, missing), 17));
+  try {
+    const engine = new FakeContainerEngine(f);
+    const steps: string[] = [];
+    const reply = await runAcceptance(engine, {
+      ...f.spec, settings: { ...f.spec.settings, setupCommands: ["true", "true"] },
+    }, { ...freeSpace, onStep: step => steps.push(step) });
+    expect(steps).toEqual(["disk", "snapshot", "container", "digest", "setup", "network_off", "test", "results", "cleanup"]);
+    expect(engine.steps).toEqual(["start", "digest", "prepare", "setup:bridge:harness", "setup:bridge:harness",
+      "clear-results", "network-off", "test:none", "results", "remove:current"]);
+    expect(reply).toMatchObject({ outcome: "fail", tests: [keep, missing], exitCode: 17 });
+    expect(reply.scratchBytes).toBeGreaterThan(0);
+    expect(await git(f.repo, "worktree", "list", "--porcelain")).not.toContain(engine.run!.snapshot);
+    expect(await Bun.file(join(f.repo, "some.txt")).text()).toBe("uncommitted\n");
+  } finally {
+    await f.dispose();
+  }
+});
+
+test("digest mismatch stops before setup and still disposes the container", async () => {
+  const f = await fixture(script(results(keep)));
+  try {
+    const engine = new FakeContainerEngine(f);
+    const reply = await runAcceptance(engine, { ...f.spec, digest: "0".repeat(64) }, freeSpace);
+    expect(reply).toMatchObject({ outcome: "infra_error", tests: [], infraError: "Acceptance package digest check failed" });
+    expect(engine.steps).toEqual(["start", "digest", "remove:current"]);
+  } finally {
+    await f.dispose();
+  }
+});
+
+test.each([
+  ["missing", "exit 0"],
+  ["empty", 'touch "$YGG_OUT/results.jsonl"'],
+  ["malformed", script("{nope}\n")],
+  ["missing field", script(results({ test: "missing outcome", kind: "keep" }))],
+  ["duplicate", script(results(keep, keep))],
+  ["symlink", 'ln -s /dev/null "$YGG_OUT/results.jsonl"'],
+])("%s results.jsonl is an infrastructure error", async (_, run) => {
+  const f = await fixture(run);
+  try {
+    const reply = await runAcceptance(new FakeContainerEngine(f), f.spec, freeSpace);
+    expect(reply).toMatchObject({ outcome: "infra_error", tests: [], infraError: "Acceptance results.jsonl is missing or invalid" });
+  } finally {
+    await f.dispose();
+  }
+});
+
+test("assertion failures and test execution errors stay distinct", async () => {
+  const result = { ...unusable, detail: "a".repeat(1100) };
+  const f = await fixture(script(results(missing, result)));
+  try {
+    const reply = await runAcceptance(new FakeContainerEngine(f), f.spec, freeSpace);
+    expect(reply.outcome).toBe("error");
+    expect(reply.tests).toEqual([missing, { ...result, detail: "a".repeat(1000) }]);
+    expect(reply.infraError).toBeUndefined();
+  } finally {
+    await f.dispose();
+  }
+});
+
+test("watchdog reports stalls and clears on CPU and output without killing the run", async () => {
+  const f = await fixture(script(results(keep)));
+  const engine = new FakeContainerEngine(f);
+  engine.gated = true;
+  const events: boolean[] = [];
+  let changed = Promise.withResolvers<void>();
+  const next = () => changed.promise;
+  const result = runAcceptance(engine, f.spec, {
+    ...freeSpace, watchMs: 10, stallMs: 40,
+    onStalled(value) {
+      events.push(value);
+      changed.resolve();
+      changed = Promise.withResolvers<void>();
+    },
+  });
+  try {
+    const activity = await engine.testStarted.promise;
+    await next();
+    expect(events).toEqual([true]);
+    expect(engine.running).toBe(true);
+    engine.cpuPercent = 1;
+    await next();
+    expect(events).toEqual([true, false]);
+    engine.cpuPercent = 0;
+    await next();
+    engine.outputBytes = 64;
+    await next();
+    expect(events).toEqual([true, false, true, false]);
+    await next();
+    activity();
+    expect(events).toEqual([true, false, true, false, true, false]);
+  } finally {
+    engine.pendingTest.resolve();
+    await result;
+    await f.dispose();
+  }
+  expect((await result).outcome).toBe("pass");
+});
+
+test("explicit cancel stops a running test and removes its container and snapshot", async () => {
+  const f = await fixture(script(results(keep)));
+  try {
+    const engine = new FakeContainerEngine(f);
+    engine.gated = true;
+    const controller = new AbortController();
+    const result = runAcceptance(engine, f.spec, { ...freeSpace, signal: controller.signal });
+    await engine.testStarted.promise;
+    controller.abort();
+    expect(await result).toMatchObject({ outcome: "infra_error", infraError: "Acceptance cancelled" });
+    expect(engine.steps.at(-1)).toBe("remove:current");
+    expect(await git(f.repo, "worktree", "list", "--porcelain")).not.toContain(engine.run!.snapshot);
+  } finally {
+    await f.dispose();
+  }
+});
+
+test("startup clean-up keeps live or unknown owners and removes dead owners", async () => {
+  const f = await fixture(script(results(keep)));
+  try {
+    const engine = new FakeContainerEngine(f);
+    const dead = Bun.spawn(["/usr/bin/true"]);
+    await dead.exited;
+    engine.listed = [{ name: "live", ownerPid: process.pid }, { name: "unknown", ownerPid: 0 },
+      { name: "leftover", ownerPid: dead.pid }];
+    await cleanUpAcceptanceContainers(engine);
+    expect(engine.steps).toEqual(["remove:leftover"]);
+  } finally {
+    await f.dispose();
+  }
+});
+
+test("separated packages request distinct users, private package and output, and candidate setup", async () => {
+  const f = await fixture(script(results(keep)));
+  try {
+    const engine = new FakeContainerEngine(f);
+    const reply = await runAcceptance(engine, {
+      ...f.spec, isolation: "separated", settings: { ...f.spec.settings, network: "none", setupCommands: ["true"] },
+    }, freeSpace);
+    expect(reply.outcome).toBe("pass");
+    expect(engine.layout).toEqual({ harnessUid: 0, candidateUid: 10001 });
+    expect((await stat(f.volume)).mode & 0o777).toBe(0o700);
+    expect((await stat(f.out)).mode & 0o777).toBe(0o700);
+    expect(engine.steps).toContain("setup:none:candidate");
+    expect(engine.steps).toContain("test:none");
+  } finally {
+    await f.dispose();
+  }
+});
+
+const liveTest = process.env.YGG_LIVE_DOCKER === "1" ? test : test.skip;
+liveTest("live Alpine acceptance reports keep pass/new fail and confines the candidate", async () => {
+  const run = String.raw`set -eu
+test "$(cat some.txt)" = committed
+test "$(id -u)" = 0
+test "$(stat -c '%a' /acceptance)" = 700
+test "$(stat -c '%a' /out)" = 700
+test ! -e /sys/class/net/eth0
+test "$(( $(cat /sys/class/net/lo/flags) & 1 ))" = 1
+test "$(cat /cache/record)" = cached
+if (printf 'write' > /cache/record) 2>/dev/null; then exit 4; fi
+/usr/local/bin/ygg-candidate sh -ec 'test "$(id -u)" = 10001; test ! -r /acceptance/run.sh; test ! -w /out; test ! -w /work/.git'
+` + "\n" + script(results(keep, missing), 17);
+  const f = await fixture(run);
+  const docker = new DockerCli();
+  const volume = `ygg-acceptance-test-${randomUUID()}`;
+  const cache = join(f.root, "download, cache");
+  try {
+    await mkdir(cache);
+    await writeFile(join(cache, "record"), "cached\n");
+    await docker.require(["volume", "create", volume]);
+    await docker.require([
+      "run", "--rm", "--interactive", "--pull", "never", "--network", "none",
+      "--mount", `type=volume,source=${volume},target=/fixture,volume-nocopy`,
+      "alpine:3.20", "sh", "-ec", "cat > /fixture/run.sh; chmod 700 /fixture",
+    ], { input: run });
+    const reply = await runAcceptance(new DockerContainerEngine(docker, "never"), {
+      ...f.spec, volume, isolation: "separated",
+      settings: {
+        ...f.spec.settings, cacheMounts: [{ hostPath: cache, containerPath: "/cache" }],
+        setupCommands: ["test -e /sys/class/net/eth0; test \"$(id -u)\" = 10001; test ! -r /acceptance/run.sh"],
+      },
+    }, freeSpace);
+    expect(reply).toMatchObject({ outcome: "fail", tests: [keep, missing], exitCode: 17 });
+  } finally {
+    try {
+      await docker.require(["volume", "rm", volume]);
+    } finally {
+      await f.dispose();
+    }
+  }
+}, 60_000);

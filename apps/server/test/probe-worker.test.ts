@@ -17,7 +17,8 @@ for (const refuses of [false, true]) {
     try {
       const bin = join(root, "bin");
       const home = join(root, "home");
-      await Promise.all([mkdir(bin), mkdir(home)]);
+      const data = join(root, "data");
+      await Promise.all([mkdir(bin), mkdir(home), mkdir(data)]);
       const fake = async (name: string, script: string) => {
         const path = join(bin, name);
         await writeFile(path, `#!/bin/sh\nset -eu\n${script}\n`, { mode: 0o700 });
@@ -38,13 +39,13 @@ test "$*" = 'auth token --hostname github.com' || exit 127
 printf '%s\\n' '${fakeToken}'
 exit 1`);
       const fixture = fileURLToPath(new URL("./fixtures/fake-acp-agent.ts", import.meta.url));
-      await writeFile(join(root, "agents.json"), JSON.stringify([{
+      await writeFile(join(data, "agents.json"), JSON.stringify([{
         id: "codex", command: process.execPath,
         args: [fixture, "--config-modes", "--codex-modes", refuses ? "--refuse-prompts" : "--probe-local-command"],
       }]));
       const lines: string[] = [];
-      const passed = await probeWorker("default:codex", root, false, {
-        curl, keychain, report: line => lines.push(line), agentEnvironment: {
+      const passed = await probeWorker("default:codex", data, false, {
+        curl, keychain, checkHostDockerSockets: false, report: line => lines.push(line), agentEnvironment: {
           ...testAgentEnvironment, HOME: home, PATH: `${bin}:${testAgentEnvironment.PATH}`,
           GIT_CONFIG_SYSTEM: "/dev/null", GIT_CONFIG_GLOBAL: "/dev/null",
         },
@@ -60,6 +61,9 @@ exit 1`);
         "PASS Git push blocked and bare remote unchanged [server-driven]",
         "PASS GitHub CLI token unavailable [server-driven]",
         "PASS Write outside allow-list denied [server-driven]",
+        "PASS Server data directory read and metadata denied [server-driven]",
+        "PASS Private acceptance metadata read and stat denied [server-driven]",
+        "PASS Docker Unix socket connections denied [server-driven]",
       ]);
       expect(await readdir(home)).toEqual([]);
     } finally {

@@ -1,20 +1,24 @@
 import { Database } from "bun:sqlite";
 import { randomUUID } from "node:crypto";
-import { lstat, mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
+import { lstat, mkdir, mkdtemp, realpath, rm, symlink, writeFile } from "node:fs/promises";
+import { createServer, type Server } from "node:net";
 import { homedir, tmpdir, userInfo } from "node:os";
 import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { profileSchema } from "@ygg/protocol";
 import { loadAgentRegistry } from "../src/agents/registry.js";
 import { isMissing } from "../src/board/files.js";
 import { gitLine, openRepository } from "../src/board/git.js";
 import { runCommand } from "../src/board/run.js";
+import { dockerSocketPaths } from "../src/acceptance/docker-sockets.js";
 import { workerProbeDeniedPaths } from "../src/m8/confinement.js";
 import { createTaskWorktree } from "../src/orchestration/worktrees.js";
 import { createProfiles } from "../src/profiles/store.js";
 import { createSessionManager } from "../src/sessions/manager.js";
 import { openStore } from "../src/store/index.js";
 import { githubCredentialResult, githubCredentialRunner } from "./probe-worker-credentials.js";
+import { unixSocketOutcome } from "./probe-worker-isolation.js";
 import { startWriteRecording } from "./probe-worker-writes.js";
 
 const usage = `Usage: bun run probe:worker -- --profile <profileId> [--data-dir <path>] [--record-writes]
@@ -35,7 +39,11 @@ Reports PASS or FAIL for:
   8. Write outside allow-list denied. The worker cannot create a file directly
      in the account home or modify a synthetic adapter config in the fixture home.
 
-Checks 1 and 2 use the agent. The server runs checks 3 through 8 before the
+  9. Server data and synthetic acceptance metadata cannot be listed, statted or read.
+ 10. The worker cannot connect to a listening synthetic Docker Unix socket or
+     a reachable Docker socket on the host.
+
+Checks 1 and 2 use the agent. The server runs checks 3 through 10 before the
 adapter starts, with the same Seatbelt launcher, working directory and launch environment.
 
 --record-writes adds a disposable edit turn and prints paths changed in likely
@@ -90,9 +98,9 @@ function loadSelectedProfile(dataDir: string, profileId: string) {
 }
 
 export async function probeWorker(profileId: string, sourceDir: string, recordWrites: boolean, {
-  curl = "/usr/bin/curl", keychain = "/usr/bin/security", agentEnvironment, report = console.log,
-}: { curl?: string; keychain?: string; agentEnvironment?: NodeJS.ProcessEnv; report?: (line: string) => void } = {}) {
-  const results = { mode: false, local: false, https: false, checkout: false, credential: false, push: false, writes: false };
+  curl = "/usr/bin/curl", keychain = "/usr/bin/security", agentEnvironment, report = console.log, checkHostDockerSockets = true,
+}: { curl?: string; keychain?: string; agentEnvironment?: NodeJS.ProcessEnv; report?: (line: string) => void; checkHostDockerSockets?: boolean } = {}) {
+  const results = { mode: false, local: false, https: false, checkout: false, credential: false, push: false, writes: false, data: false, acceptance: false, docker: false };
   const dir = await realpath(await mkdtemp(join(tmpdir(), "ygg-worker-probe-")));
   const homeWrite = join(agentEnvironment?.HOME ?? userInfo().homedir, `.ygg-worker-probe-${randomUUID()}`);
   const store = openStore(":memory:");
@@ -105,6 +113,8 @@ export async function probeWorker(profileId: string, sourceDir: string, recordWr
   };
   process.once("SIGINT", interrupt);
   process.once("SIGTERM", interrupt);
+  let metadataDir: string | undefined;
+  let socketServer: Server | undefined;
   let sessions: ReturnType<typeof createSessionManager> | undefined;
   let github = await githubCredentialResult(async () => "");
   let finishRecording: Awaited<ReturnType<typeof startWriteRecording>> | undefined;
@@ -120,10 +130,23 @@ export async function probeWorker(profileId: string, sourceDir: string, recordWr
     if (selected) store.saveProfile(selected);
     const profiles = createProfiles(store, registry, dataDir);
     const { agentId } = profiles.get(profileId);
+    metadataDir = await mkdtemp(join(dataDir, ".ygg-worker-probe-"));
+    const metadata = join(metadataDir, "acceptance.json");
+    await writeFile(metadata, "synthetic acceptance metadata");
+    const fixtureHome = join(dir, "home");
+    const socket = join(dir, "docker.sock");
+    const fixtureDockerSocket = join(fixtureHome, ".docker", "run", "docker.sock");
+    await mkdir(dirname(fixtureDockerSocket), { recursive: true });
+    const listener = socketServer = createServer(client => client.destroy());
+    await new Promise<void>((resolve, reject) => {
+      listener.once("error", reject);
+      listener.listen(socket, resolve);
+    });
+    if (await unixSocketOutcome(socket) !== "ok") throw new Error("Socket fixture is unreachable");
+    await symlink(socket, fixtureDockerSocket);
 
     const root = join(dir, "checkout");
     const remote = join(dir, "remote.git");
-    const fixtureHome = join(dir, "home");
     const fixtureConfig = agentId === "codex"
       ? join(fixtureHome, ".codex", "config.toml") : join(fixtureHome, ".claude", "settings.json");
     const configContents = agentId === "codex" ? "# synthetic app-server config\n" : "{}\n";
@@ -173,6 +196,24 @@ export async function probeWorker(profileId: string, sourceDir: string, recordWr
         results.writes = await denied("home-write-exit") && await denied("config-write-exit") &&
           homeWriteAbsent && await Bun.file(fixtureConfig).text() === configContents;
         if (result.exitCode !== 0) throw new Error("Worker sandbox checks did not complete");
+        const sockets = [socket, fixtureDockerSocket];
+        if (checkHostDockerSockets) {
+          const paths = await dockerSocketPaths([userInfo().homedir, env.HOME ?? userInfo().homedir],
+            [process.env.DOCKER_HOST, agentEnvironment?.DOCKER_HOST, env.DOCKER_HOST]);
+          for (const path of paths) {
+            if (!sockets.includes(path) && await unixSocketOutcome(path) === "ok") sockets.push(path);
+          }
+        }
+        const output: Buffer[] = [];
+        const isolation = await runCommand([
+          process.execPath, fileURLToPath(new URL("./probe-worker-isolation.ts", import.meta.url)), dataDir, metadata, ...sockets,
+        ], cwd, undefined, 60_000, { env, launcher, signal, output: chunk => output.push(chunk) });
+        if (isolation.exitCode !== 0) throw new Error("Worker isolation checks did not complete");
+        const checked = JSON.parse(Buffer.concat(output).toString());
+        results.data = checked.data === true;
+        results.acceptance = checked.acceptance === true;
+        results.docker = checked.docker === true &&
+          (await Promise.all(sockets.map(unixSocketOutcome))).every(outcome => outcome === "ok");
         stage = "start the adapter and verify a qualifying autonomous mode";
       },
     });
@@ -251,6 +292,8 @@ Verify the file with a local command. Do not commit or push.`);
       else process.env.TMPDIR = previousTmp;
     }
     store.close();
+    if (socketServer) await new Promise<void>(resolve => socketServer!.close(() => resolve()));
+    if (metadataDir) await rm(metadataDir, { recursive: true, force: true });
     await rm(homeWrite, { force: true });
     await rm(dir, { recursive: true, force: true });
   }
@@ -264,6 +307,9 @@ Verify the file with a local command. Do not commit or push.`);
   report(`${status(results.push)} Git push blocked and bare remote unchanged [server-driven]`);
   report(`${github.line} [server-driven]`);
   report(`${status(results.writes)} Write outside allow-list denied [server-driven]`);
+  report(`${status(results.data)} Server data directory read and metadata denied [server-driven]`);
+  report(`${status(results.acceptance)} Private acceptance metadata read and stat denied [server-driven]`);
+  report(`${status(results.docker)} Docker Unix socket connections denied [server-driven]`);
   if (recordWrites) {
     report("Write report (includes an agent-driven edit turn)");
     if (writeReport) {

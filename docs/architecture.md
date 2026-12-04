@@ -642,6 +642,100 @@ Record: `docs/m11-roundtable/`. Status definitions: `board-format.md` §5.1. Fol
 - Land does not re-run acceptance when the target is unchanged (the candidate tree is the merged tree). When the target moved, the coordinator decides whether to re-run; there is no fixed rule.
 - Board statuses are defined first (`board-format.md` §5.1). The person accepted the definitions and left the rules that follow from them to the seats. Claude's reading: solid green guards against drift, not deliberate forgery, so **in-process packages may earn solid green**, labelled `isolation: "in-process"` in evidence and L2. This settles the round-2 split (Claude and Gemini for, Codex against until separation exists). Codex's objection is recorded: an in-process candidate could read the package or forge results.
 
+### M11 foundation (17.1)
+
+The Task and Board payloads keep their existing states and versions. New properties are optional on existing records. A public acceptance summary has counts and outcomes only. The foundation rejects a supplied `acceptancePackageId` at dispatch until frozen-package validation is available.
+
+```ts
+type AcceptancePackageState = "checking" | "frozen" | "rejected" | "infra_error";
+type AcceptanceIsolation = "separated" | "in-process";
+type AcceptanceRunOutcome = "pass" | "fail" | "error" | "infra_error";
+type AcceptanceRunSummary = {
+  outcome: AcceptanceRunOutcome;
+  counts: { pass: number; fail: number; error: number };
+};
+
+type AcceptanceSummary = {
+  packageId: string; version: number; state: AcceptancePackageState; isolation: AcceptanceIsolation;
+  base?: AcceptanceRunSummary; patch?: AcceptanceRunSummary; merged?: AcceptanceRunSummary;
+  overlapCount?: number; packageExposed?: boolean; stalled?: boolean;
+};
+// WorkItem and WorkItemCandidate add acceptance?: AcceptanceSummary.
+// create_task adds acceptancePackageId?: string.
+// Land adds confirmAcceptanceFailed?: true.
+// Land HTTP 409: { error: string; code: "acceptance_failed_confirmation_required"; candidateSha: string }.
+// TaskOutcome extends caughtBy with "acceptance" and override with "acceptance_failed".
+// A landed Task may carry caughtBy: "acceptance" with override: "acceptance_failed".
+// SampleVerification adds source: "acceptance" and optional isolation?: AcceptanceIsolation.
+
+type AcceptanceConcern = {
+  code: "acceptance_overridden"; workItemId: string; taskNumber: number; failingCount: number;
+};
+// Scene features in the tree, graph, and rail add concern?: AcceptanceConcern.
+// rail.attention adds AcceptanceConcern & { featureId: string; text: string; intent: SceneControlIntent }.
+
+type AcceptanceSettings = {
+  image?: string;
+  setupCommands?: string[];
+  network?: "bridge" | "none";
+  cacheMounts?: { hostPath: string; containerPath: string }[];
+};
+// ProjectSettings and its PATCH request add acceptance?: AcceptanceSettings.
+```
+
+Coordinator-only MCP shapes for 17.2. Test names, paths, bindings and diagnostics stay in coordinator-only inputs and reports. Package files are UTF-8 strings keyed by relative path. Each submission requires `run.sh` and allows up to 128 files and 4 MiB of file content. Versions and Task numbers are positive integers. Counts and durations are nonnegative integers. Setup defaults to bridge networking, with external connections removed before the test in both network modes.
+
+```ts
+type AcceptancePackageTarget = { packageId: string };
+type AcceptancePackageRef = AcceptancePackageTarget & { version: number; state: AcceptancePackageState };
+type AcceptanceChecking = AcceptancePackageRef & { state: "checking" };
+type AcceptanceFiles = Record<string, string>;
+type AcceptanceBindings = Record<string, { featureId: string; sampleId?: string }>;
+type AcceptanceRunStep = "disk" | "snapshot" | "container" | "digest" | "setup" |
+  "network_off" | "test" | "results" | "cleanup";
+type AcceptanceTestResult = {
+  test: string; item?: string; kind: "new" | "keep"; outcome: "pass" | "fail" | "error"; detail?: string;
+};
+type AcceptanceRunReport = {
+  outcome: AcceptanceRunOutcome; tests: AcceptanceTestResult[]; infraError?: string;
+  setupDurationMs: number; testDurationMs?: number; exitCode?: number | null; scratchBytes: number;
+};
+type AcceptanceBaseProblem = {
+  code: "new_passes_on_base" | "new_error_on_base" | "keep_not_passing_on_base" |
+    "unstable" | "test_set_changed" | "no_new_tests";
+  test?: string;
+};
+
+// acceptance_freeze
+type FreezeInput = AcceptanceSettings & {
+  files: AcceptanceFiles; baseSha?: string; isolation?: AcceptanceIsolation; bindings?: AcceptanceBindings;
+};
+type FreezeOutput = AcceptanceChecking;
+
+// acceptance_status
+type StatusInput = AcceptancePackageTarget;
+type StatusOutput = AcceptancePackageRef & {
+  baseSha: string; isolation: AcceptanceIsolation; step?: AcceptanceRunStep; stalled?: boolean;
+  baseRuns?: AcceptanceRunReport[]; problems?: AcceptanceBaseProblem[]; infraError?: string;
+};
+
+// acceptance_revise
+type ReviseInput = AcceptancePackageTarget & { files: AcceptanceFiles; reason: string; bindings?: AcceptanceBindings };
+type ReviseOutput = AcceptanceChecking;
+
+// acceptance_cancel
+type CancelInput = AcceptancePackageTarget & { version?: number };
+type CancelOutput = AcceptancePackageRef & { cancelled: boolean };
+```
+
+`runAcceptance` uses one disposable Docker container per run. The engine mounts the named package volume read-only and copies a detached Git snapshot into private container scratch at `/work`. It verifies the SHA-256 digest over byte-sorted checksum entries, runs setup, disconnects the bridge if attached, then runs `sh /acceptance/run.sh` with loopback available. The runner supplies `YGG_ACCEPTANCE=/acceptance`, `YGG_OUT=/out`, `HOME=/tmp/home` and `TMPDIR=/tmp` in a cleared environment. Cache mounts are read-only, resolve to existing directories and must stay separate from the repo, run scratch, server data and Docker sockets.
+
+A separated package requires a root-owned mode-700 volume root. The trusted harness runs as container UID 0 and owns `/acceptance` and `/out`. Setup and black-box candidate commands run as unprivileged UID 10001. The harness launches a candidate command with `/usr/local/bin/ygg-candidate <command> [args...]`. The candidate receives its own empty `HOME=/tmp/candidate`. The image supplies Linux `sh`, `find`, `sha256sum`, and `su` for separated packages. In-process packages share the harness identity, so candidate code in that mode can read the package or change the report.
+
+`results.jsonl` must be a nonempty regular file with one valid result per line and unique test names. Diagnostic details are truncated to 1,000 characters. The exit status is recorded independently of assertion failures and test execution errors. A missing or malformed result, digest mismatch, setup failure, container failure or explicit cancellation is an infrastructure error. The watchdog samples container state, CPU and output growth, and records `stalled` until activity resumes. It never kills a run. The CLI server startup reaps containers labelled `ygg.acceptance` whose `ygg.acceptance.owner_pid` has exited.
+
+Worker Seatbelt profiles deny `file-read*` on the server data directory and acceptance metadata, including canonical aliases. They deny Unix connections to the Docker Desktop and system sockets and Unix endpoints from `DOCKER_HOST`. The worker probe uses a listening socket fixture and synthetic private metadata to verify the same launcher used by the adapter. The live probe also checks reachable host Docker Unix sockets. Docker integration tests opt in with `YGG_LIVE_DOCKER=1`.
+
 ## Board upkeep (M3)
 
 - **Draft**. `POST /api/projects/:id/board/draft {profileId}` starts a session titled "Draft board" and returns `{sessionId}`, or returns 409 if the profile's agent has no MCP capability. The first prompt asks the agent to read the board when present, use the returned IDs, revision, and coverage gap, and remove stale items and features where permitted. It describes 5–12 features in 3–6 user-visible branches, uses the board’s language for content, writes expected behaviours as `intent`, and binds samples to existing tests with repository-relative paths and full names copied from source. It configures a JUnit reporter when supported, with `testCommand` and optional `testCwd`, and leaves the command unset with an explanation otherwise. The agent submits 1–3 `apply_board_changes` calls, each taking effect immediately.

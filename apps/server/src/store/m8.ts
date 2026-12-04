@@ -182,6 +182,7 @@ export function openM8Store(db: Database) {
         coordinatorProfileId: active.settings.coordinatorProfileId, instructions, decisions: decisionsText,
         workerAutonomy: canonical?.settings.workerAutonomy ?? alias.settings.workerAutonomy ?? DEFAULT_WORKER_AUTONOMY,
         autoFalsify: canonical?.settings.autoFalsify ?? alias.settings.autoFalsify,
+        acceptance: canonical?.settings.acceptance ?? alias.settings.acceptance,
       };
       projects.set(to, to, {
         ...active, settings, conversation: { ...active.conversation, projectId: to },

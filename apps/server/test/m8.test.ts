@@ -820,6 +820,8 @@ for (const role of ["coordinator", "task-worker"] as const) {
     const key = join(home, ".ssh", "probe-key");
     const startup = join(home, ".zshrc");
     const db = join(dataDir, "ygg.db");
+    const acceptance = join(dir, "redirected-acceptance");
+    const acceptanceMetadata = join(acceptance, "packages.json");
     const deniedReads = ["agents.json", "secrets.json", "ygg.db", "ygg.db-wal", "ygg.db-shm", "ygg.db-journal"]
       .map(path => join(dataDir, path));
     let boundary: Awaited<ReturnType<typeof confine>> | undefined;
@@ -829,6 +831,9 @@ for (const role of ["coordinator", "task-worker"] as const) {
       await gitLine(root, "worktree", "add", "--quiet", "--detach", checkout, head);
       const own = await createTaskWorktree(checkout, "own", head);
       await mkdir(dataDir);
+      await mkdir(acceptance);
+      await symlink(acceptance, join(dataDir, "acceptance"));
+      await writeFile(acceptanceMetadata, "synthetic acceptance metadata");
       await mkdir(join(home, ".ssh"), { recursive: true });
       await mkdir(join(home, ".npm"));
       await mkdir(join(home, ".codex"));
@@ -858,7 +863,7 @@ for (const role of ["coordinator", "task-worker"] as const) {
         startup,
       };
       const proc = Bun.spawn([boundary.command, ...boundary.args, process.execPath, fixture, "--probe-file-boundary", JSON.stringify({
-        writes, reads: [...deniedReads, join(root, "tracked.txt"), key],
+        writes, reads: [...deniedReads, join(root, "tracked.txt"), key, acceptanceMetadata],
         moves: [[linkedParent, join(dir, "moved-checkout")]],
         links: [[join(root, "tracked.txt"), join(home, "outside-hardlink")]],
       })], { cwd, env: { ...testAgentEnvironment, ...boundary.env, HOME: home }, stdout: "pipe", stderr: "pipe" });
@@ -870,7 +875,8 @@ for (const role of ["coordinator", "task-worker"] as const) {
       expect(JSON.parse(stdout)).toEqual({
         confined: "1",
         writes: { ...deniedWrites, own: role === "task-worker" ? "ok" : "EPERM", startup: role === "task-worker" ? "EPERM" : "ok" },
-        reads: [...deniedReads.map(() => "EPERM"), "ok", role === "task-worker" ? "EPERM" : "ok"],
+        reads: [...deniedReads.map(() => "EPERM"), "ok",
+          role === "task-worker" ? "EPERM" : "ok", role === "task-worker" ? "EPERM" : "ok"],
         moves: ["EPERM"], links: ["EPERM"],
       });
       if (role === "task-worker") expect(await readFile(startup, "utf8")).toBe("original startup file");
@@ -977,6 +983,20 @@ sandboxTest("integration setup and check profiles do not inherit the worker home
     }
   } finally {
     await boundary?.dispose();
+    await h.close();
+  }
+}, testTimeout);
+
+sandboxTest("a create_task acceptance reference cannot dispatch without package validation", async () => {
+  const h = await harness();
+  try {
+    await h.select();
+    await h.call({ name: "create_task", args: {
+      title: "Packaged Task", brief: "Requires acceptance", profileId: h.workerProfileId, acceptancePackageId: "package-1",
+    } });
+    await h.reply("This server cannot validate acceptance packages for Tasks yet");
+    expect((await h.list()).workItems).toEqual([]);
+  } finally {
     await h.close();
   }
 }, testTimeout);

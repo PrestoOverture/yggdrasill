@@ -1,6 +1,7 @@
 import { lstat, mkdir, mkdtemp, realpath, rm, stat, symlink } from "node:fs/promises";
 import { tmpdir, userInfo } from "node:os";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
+import { dockerSocketPaths } from "../acceptance/docker-sockets.js";
 import { within } from "../board/files.js";
 import { openRepository } from "../board/git.js";
 import { ApiError } from "../http/errors.js";
@@ -27,7 +28,7 @@ type WorkerOptions = {
   agentId?: string; command?: string; env?: NodeJS.ProcessEnv; fixtureHome?: string; accountHome?: string;
 };
 type WorkerPaths = Awaited<ReturnType<typeof workerHomePaths>> &
-  Awaited<ReturnType<typeof workerState>> & { scratch: string };
+  Awaited<ReturnType<typeof workerState>> & { scratch: string; dockerSockets: string[]; acceptancePaths: string[] };
 
 function pathRules(paths: Iterable<string>, predicate: "literal" | "subpath") {
   return [...new Set(paths)].map(path => `(${predicate} ${JSON.stringify(path)})`).join(" ");
@@ -56,7 +57,8 @@ async function privateServerPaths(serverData: string) {
 
 export async function workerProbeDeniedPaths(serverData: string): Promise<string[]> {
   const [home, privateFiles] = await Promise.all([workerHomePaths([userInfo().homedir]), privateServerPaths(serverData)]);
-  return [serverData, ...privateFiles, ...home.readDenied, ...home.writeDenied];
+  return [serverData, ...privateFiles, ...await withCanonicalPaths([join(serverData, "acceptance")]),
+    ...home.readDenied, ...home.writeDenied];
 }
 
 function policy(repositoryPaths: string[], dataDir: string, privateFiles: string[], worktree?: string,
@@ -64,7 +66,7 @@ function policy(repositoryPaths: string[], dataDir: string, privateFiles: string
   // A managed worktree lives inside the common Git directory. Reapply denies
   // below the exception, including any other checkout nested inside it.
   const reserved = [
-    dataDir, ...privateFiles, ...(worker ? [...worker.writeDenied, ...worker.readDenied] : []),
+    dataDir, ...privateFiles, ...(worker ? [...worker.writeDenied, ...worker.readDenied, ...worker.dockerSockets, ...worker.acceptancePaths] : []),
     ...(worktree ? [
       ...(checkScratch ? [".git"] : protectedPaths).map(path => join(worktree, path)),
       ...repositoryPaths.filter(path => within(worktree, path)),
@@ -93,6 +95,8 @@ function policy(repositoryPaths: string[], dataDir: string, privateFiles: string
     `(deny file-read-data ${pathRules(privateFiles, "literal")})`,
     ...(worker ? [
       `(deny file-write* ${regexRules(worker.protectedPatterns)})`,
+      `(deny file-read* ${pathRules([dataDir, ...worker.acceptancePaths], "subpath")} ${pathRules(privateFiles, "literal")} ${pathRules(worker.dockerSockets, "literal")})`,
+      `(deny network-outbound ${worker.dockerSockets.map(path => `(remote unix-socket (path-literal ${JSON.stringify(path)}))`).join(" ")})`,
       `(deny file-read-data ${pathRules(worker.readDenied, "subpath")})`,
       `(deny file-write-unlink ${pathRules(worker.readDenied, "subpath")})`,
     ] : []),
@@ -167,6 +171,8 @@ export async function confine(role: ManagedRole | "integration-check", cwd: stri
       const homePaths = await workerHomePaths(homes);
       workerPaths = {
         ...state, ...homePaths, scratch,
+        acceptancePaths: await withCanonicalPaths([join(serverData, "acceptance")]),
+        dockerSockets: await dockerSocketPaths(homes, [process.env.DOCKER_HOST, launchEnv.DOCKER_HOST]),
         writeDenied: [...homePaths.writeDenied, ...await withCanonicalPaths(state.protectedEntries), hooks],
       };
       workerEnv = await workerGitEnvironment(cwd, hooks);
