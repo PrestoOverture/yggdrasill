@@ -374,9 +374,9 @@ export function createCoordinator(store: Store, ledger: Ledger, sessions: Sessio
 
   function event(project: Project, sessionId: string, event: AgentEvent) {
     const { id } = project;
-    if (isTurnActivity(event)) {
-      const active = db.project(id).turn;
-      const turn = active && db.turns.get(id, active.id);
+    const active = isTurnActivity(event) ? db.project(id).turn : undefined;
+    if (active) {
+      const turn = db.turns.get(id, active.id);
       if (turn?.state === "running" && now() - (turn.lastActivityAt ?? 0) >= 1000) {
         db.turns.set(id, turn.id, { ...turn, lastActivityAt: now() });
       }
@@ -390,6 +390,8 @@ export function createCoordinator(store: Store, ledger: Ledger, sessions: Sessio
       });
       if (event.status === "idle") queueMicrotask(() => pump(project));
     } else if (event.kind === "agent_message" && !event.subagentId) {
+      // Session events already retain these chunks for History, including across a restart.
+      if (active?.kind === "briefing") return;
       const entryId = streams.get(event.messageId);
       ledger.write(id, tx => {
         const previous = entryId && db.entries.get(id, entryId);

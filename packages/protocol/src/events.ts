@@ -12,6 +12,8 @@ export const approvalOptionSchema = z.object({
 
 const subagentTag = { subagentId: z.string().optional() };
 
+const coordinatorTurnKindSchema = z.enum(["user", "briefing", "wake", "review_wake"]);
+
 export const permissionRequestSchema = z.object({
   ...subagentTag,
   requestId: z.string(),
@@ -22,7 +24,12 @@ export const permissionRequestSchema = z.object({
 });
 
 export const agentEventSchema = z.discriminatedUnion("kind", [
-  z.object({ kind: z.literal("user_message"), text: z.string() }),
+  z.object({
+    kind: z.literal("user_message"),
+    text: z.string(),
+    // Present on M8 coordinator prompts, including those initiated by the person.
+    coordinatorTurnKind: coordinatorTurnKindSchema.optional(),
+  }),
   z.object({
     kind: z.literal("agent_message"),
     ...subagentTag,
@@ -91,5 +98,6 @@ export const eventEnvelopeSchema = z.object({
 export type SessionStatus = z.infer<typeof sessionStatusSchema>;
 export type ApprovalOption = z.infer<typeof approvalOptionSchema>;
 export type PermissionRequest = z.infer<typeof permissionRequestSchema>;
+export type CoordinatorTurnKind = z.infer<typeof coordinatorTurnKindSchema>;
 export type AgentEvent = z.infer<typeof agentEventSchema>;
 export type EventEnvelope = z.infer<typeof eventEnvelopeSchema>;
