@@ -1,0 +1,247 @@
+import { createHash, randomUUID } from "node:crypto";
+import type { Project, AcceptanceRunReport } from "@ygg/protocol";
+import type {
+  acceptanceCancelInputSchema, acceptanceFreezeInputSchema, acceptanceFreezeOutputSchema,
+  acceptanceReviseInputSchema, acceptanceStatusOutputSchema, AcceptanceSettings,
+} from "@ygg/protocol";
+import type { z } from "zod";
+import { gitLine } from "../board/git.js";
+import { ApiError } from "../http/errors.js";
+import type { Store } from "../store/index.js";
+import { acceptanceDigest, runAcceptance, type AcceptanceRunOptions, type ContainerEngine } from "./runner.js";
+
+type Freeze = z.infer<typeof acceptanceFreezeInputSchema>;
+type Status = z.infer<typeof acceptanceStatusOutputSchema>;
+type Problem = NonNullable<Status["problems"]>[number];
+type Settings = AcceptanceSettings & { image: string };
+
+export type PackageVersion = Status & {
+  volume: string;
+  digest: string;
+  settings: Settings;
+  chainId?: string;
+  privateReport: { bindings?: Freeze["bindings"]; reason?: string };
+};
+export type PackageRecord = {
+  packageId: string;
+  activeVersion?: number;
+  versions: PackageVersion[];
+};
+export type PackageAttachment = { packageId: string; version: number; baseSha: string };
+export type PackageWake = Pick<Status, "packageId" | "version" | "state" | "infraError"> & { problems?: Problem["code"][] };
+
+export const volumePrefix = "ygg-acc-";
+const packageIdPattern = /acc_[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}/i;
+
+function checkBase([first, second]: AcceptanceRunReport[]): Problem[] {
+  const before = new Map(first.tests.map(test => [test.test, test]));
+  const after = new Map(second.tests.map(test => [test.test, test]));
+  const problems: Problem[] = [];
+  const names = new Set([...before.keys(), ...after.keys()]);
+  for (const test of names) {
+    const a = before.get(test);
+    const b = after.get(test);
+    if (!a || !b || a.kind !== b.kind) problems.push({ code: "test_set_changed", test });
+    if (a && b && a.outcome !== b.outcome) problems.push({ code: "unstable", test });
+    const codes = new Set<Problem["code"]>();
+    for (const result of [a, b]) {
+      if (result?.kind === "new" && result.outcome === "pass") codes.add("new_passes_on_base");
+      if (result?.kind === "new" && result.outcome === "error") codes.add("new_error_on_base");
+      if (result?.kind === "keep" && result.outcome !== "pass") codes.add("keep_not_passing_on_base");
+    }
+    for (const code of codes) problems.push({ code, test });
+  }
+  if ([first, second].some(run => !run.tests.some(test => test.kind === "new"))) problems.push({ code: "no_new_tests" });
+  return problems;
+}
+
+function statusFields({ volume: _volume, digest: _digest, settings: _settings, chainId: _chain, privateReport: _report, ...status }: PackageVersion): Status {
+  return status;
+}
+
+export function createAcceptancePackages(store: Store, engine: ContainerEngine, dataDir: string,
+  wake: (project: Project, signal: PackageWake, chainId: string) => void, runOptions?: AcceptanceRunOptions) {
+  const db = store.m8;
+  const active = new Map<string, { controller: AbortController; done: Promise<void> }>();
+  let stopped = false;
+
+  function get(projectId: string, packageId: string): PackageRecord {
+    const record = db.acceptance.get(projectId, packageId);
+    if (!record) throw new ApiError(404, "Acceptance package not found in this project");
+    return record;
+  }
+
+  function save(projectId: string, record: PackageRecord, version: PackageVersion) {
+    const versions = [...record.versions];
+    versions[version.version - 1] = version;
+    db.acceptance.set(projectId, record.packageId, {
+      ...record, versions, activeVersion: version.state === "frozen" ? version.version : record.activeVersion,
+    });
+  }
+
+  function finish(project: Project, record: PackageRecord, version: PackageVersion, chainId: string) {
+    const { packageId, state, infraError, problems } = version;
+    store.transaction(() => {
+      save(project.id, record, { ...version, step: undefined, stalled: undefined });
+      wake(project, { packageId, version: version.version, state, infraError,
+        problems: problems && [...new Set(problems.map(problem => problem.code))] }, chainId);
+    });
+  }
+
+  function launch(project: Project, record: PackageRecord, input: Omit<PackageVersion, "digest" | "version" | "volume" | "state">,
+    files: Freeze["files"], chainId: string): z.infer<typeof acceptanceFreezeOutputSchema> {
+    if (stopped) throw new ApiError(409, "Server is stopping");
+    const { packageId } = record;
+    const version = record.versions.length + 1;
+    const volume = `${volumePrefix}${packageId}-v${version}`;
+    const digest = acceptanceDigest(Object.entries(files).map(([path, content]) => ({
+      path, sha256: createHash("sha256").update(content).digest("hex"),
+    })));
+    const initial: PackageVersion = { ...input, packageId, version, volume, digest, chainId, state: "checking", step: "container" };
+    save(project.id, record, initial);
+    const controller = new AbortController();
+    const { signal } = controller;
+    const current = () => get(project.id, packageId);
+    const update = (patch: Partial<PackageVersion>) => {
+      const record = current();
+      const existing = record.versions[version - 1];
+      if (existing.state === "checking") save(project.id, record, { ...existing, ...patch });
+    };
+    const done = Promise.resolve().then(async () => {
+      const baseRuns: AcceptanceRunReport[] = [];
+      let infraError: string | undefined;
+      try {
+        await engine.writePackage(volume, initial.settings.image, files, signal);
+        for (let i = 0; i < 2; i++) {
+          signal.throwIfAborted();
+          const report = await runAcceptance(engine, {
+            packageId, volume, digest, projectPath: project.path, commit: initial.baseSha,
+            settings: initial.settings, isolation: initial.isolation, dataDir,
+          }, {
+            ...runOptions, signal, onStep: step => update({ step }), onStalled: stalled => update({ stalled }),
+          });
+          baseRuns.push(report);
+          update({ baseRuns });
+        }
+        const failure = baseRuns.find(run => run.outcome === "infra_error");
+        if (failure) infraError = failure.infraError ?? "Acceptance run failed";
+      } catch {
+        infraError = "Could not write or run the acceptance package";
+      }
+      const problems = !signal.aborted && !infraError ? checkBase(baseRuns) : undefined;
+      if (signal.aborted || infraError || problems?.length) {
+        try {
+          await engine.removePackage(volume);
+        } catch {
+          // Preserve the check outcome even if Docker is unavailable during volume cleanup.
+        }
+      }
+      const record = current();
+      const existing = record.versions[version - 1];
+      if (existing.state !== "checking") return; // Explicit cancellation already recorded its outcome.
+      if (signal.aborted) infraError = "interrupted";
+      finish(project, record, {
+        ...existing, baseRuns, infraError, problems,
+        state: infraError ? "infra_error" : problems?.length ? "rejected" : "frozen",
+      }, chainId);
+    }).finally(() => active.delete(volume));
+    active.set(volume, { controller, done });
+    void done.catch(() => console.error("Could not record acceptance check completion"));
+    return { packageId, version, state: "checking" };
+  }
+
+  return {
+    async freeze(project: Project, input: Freeze, chainId: string, authorize: () => void) {
+      if (input.cacheMounts !== undefined) throw new ApiError(400, "Acceptance cache mounts are set in project settings");
+      const baseSha = await gitLine(project.path, "rev-parse", "--verify", `${input.baseSha ?? "HEAD"}^{commit}`)
+        .catch(() => { throw new ApiError(409, "Acceptance base must be an existing commit"); });
+      if (input.baseSha && input.baseSha !== baseSha) throw new ApiError(409, "Acceptance base must be a commit SHA");
+      authorize();
+      const defaults = db.project(project.id).settings.acceptance;
+      const image = input.image ?? defaults?.image;
+      if (!image) throw new ApiError(400, "Provide an acceptance image or set a project default");
+      const packageId = `acc_${randomUUID()}`;
+      return launch(project, { packageId, versions: [] }, {
+        packageId, baseSha, isolation: input.isolation ?? "in-process", privateReport: { bindings: input.bindings },
+        settings: { image, setupCommands: input.setupCommands ?? defaults?.setupCommands,
+          network: input.network ?? defaults?.network, cacheMounts: defaults?.cacheMounts },
+      }, input.files, chainId);
+    },
+
+    status(projectId: string, packageId: string) {
+      return statusFields(get(projectId, packageId).versions.at(-1)!);
+    },
+
+    revise(project: Project, input: z.infer<typeof acceptanceReviseInputSchema>, chainId: string) {
+      const record = get(project.id, input.packageId);
+      const latest = record.versions.at(-1)!;
+      if (latest.state === "checking") throw new ApiError(409, "An acceptance check is still running");
+      if (!record.activeVersion) throw new ApiError(409, "Only a frozen package can be revised");
+      const original = record.versions[record.activeVersion - 1];
+      const { packageId, baseSha, isolation, settings } = original;
+      return launch(project, record, { packageId, baseSha, isolation,
+        settings: { ...settings, cacheMounts: db.project(project.id).settings.acceptance?.cacheMounts },
+        privateReport: { bindings: input.bindings ?? original.privateReport.bindings, reason: input.reason },
+      }, input.files, chainId);
+    },
+
+    cancel(project: Project, input: z.infer<typeof acceptanceCancelInputSchema>, chainId: string) {
+      const record = get(project.id, input.packageId);
+      const version = input.version ?? record.versions.length;
+      const existing = record.versions[version - 1];
+      if (!existing) throw new ApiError(404, "Acceptance package version not found");
+      if (existing.state !== "checking") return { packageId: input.packageId, version, state: existing.state, cancelled: false };
+      finish(project, record, { ...existing, state: "infra_error", infraError: "cancelled" }, chainId);
+      active.get(existing.volume)?.controller.abort();
+      return { packageId: input.packageId, version, state: "infra_error" as const, cancelled: true };
+    },
+
+    reconcile(project: Project) {
+      for (const record of db.acceptance.list(project.id)) {
+        const latest = record.versions.at(-1)!;
+        if (latest.state !== "checking" || active.has(latest.volume)) continue;
+        finish(project, record, { ...latest, state: "infra_error", infraError: "interrupted" }, latest.chainId ?? randomUUID());
+      }
+    },
+
+    async stop() {
+      stopped = true;
+      const jobs = [...active.values()];
+      for (const job of jobs) job.controller.abort();
+      await Promise.allSettled(jobs.map(job => job.done));
+    },
+
+    attach(projectId: string, packageId: string, baseSha: string): PackageAttachment {
+      const record = get(projectId, packageId);
+      const version = record.activeVersion;
+      if (!version) throw new ApiError(409, "Acceptance package has no frozen version");
+      if (record.versions[version - 1].baseSha !== baseSha) throw new ApiError(409, "Acceptance package does not match the Task dispatch base");
+      return { packageId, version, baseSha };
+    },
+
+    guard(projectId: string, attachment: PackageAttachment | undefined, texts: string[]) {
+      const versions = attachment ? get(projectId, attachment.packageId).versions : [];
+      const names = new Set(versions.flatMap(version => [
+        ...Object.keys(version.privateReport.bindings ?? {}),
+        ...(version.baseRuns?.flatMap(run => run.tests.map(test => test.test)) ?? []),
+      ]));
+      for (const text of texts) {
+        if (packageIdPattern.test(text) || text.toLowerCase().includes(volumePrefix) ||
+            [...names].some(name => name && containsTestName(text, name))) {
+          throw new ApiError(409, "Worker-bound text references private acceptance data");
+        }
+      }
+    },
+  };
+}
+
+function containsTestName(text: string, name: string) {
+  const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return new RegExp(`(?<![\\p{L}\\p{N}_])${escaped}(?![\\p{L}\\p{N}_])`, "u").test(text);
+}
+
+const dockerAccess = /\bdocker\s+(?:(?:volume|cp)\b|run\b[^\r\n;&|]*?\s(?:-v|--volume)(?=\s|=|[^-\s]|$))/i;
+
+export function exposesPackage(text: string) {
+  return packageIdPattern.test(text) || text.toLowerCase().includes(volumePrefix) || dockerAccess.test(text);
+}

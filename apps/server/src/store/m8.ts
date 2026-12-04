@@ -8,6 +8,7 @@ import {
 import type { JUnitCase } from "../board/junit.js";
 import type { BoardVerificationRecord } from "../board/verification.js";
 import type { FalsificationRecord } from "../m8/falsification.js";
+import type { PackageAttachment, PackageRecord, PackageWake } from "../acceptance/packages.js";
 
 export type CoordinatorTurn = {
   id: string;
@@ -19,6 +20,7 @@ export type CoordinatorTurn = {
   availableAt: number;
   conversationMessageId?: string;
   signals?: { taskNumber: number; detail: string; report?: string; readyCandidateSha?: string }[];
+  acceptanceSignals?: PackageWake[];
   review?: { workItemId: string; candidateSha: string; attempt: number; nudge: boolean };
   lastActivityAt?: number;
   stallCancelAt?: number;
@@ -42,6 +44,8 @@ export type ProjectLedger = {
 
 export type TaskRecord = {
   item: WorkItem & { diffFlags?: WorkItemCandidateDiffFlags };
+  acceptance?: PackageAttachment;
+  packageExposed?: boolean;
   chainId: string;
   relatedChainIds?: string[];
   started?: boolean;
@@ -97,7 +101,7 @@ function records<T>(db: Database, table: string) {
 }
 
 export function openM8Store(db: Database) {
-  for (const table of ["m8_projects", "m8_entries", "m8_tasks", "m8_messages", "m8_turns", "m8_decisions"]) {
+  for (const table of ["m8_projects", "m8_entries", "m8_tasks", "m8_messages", "m8_turns", "m8_decisions", "m11_acceptance"]) {
     db.exec(`
       CREATE TABLE IF NOT EXISTS ${table} (
         project TEXT NOT NULL, id TEXT NOT NULL, body TEXT NOT NULL, PRIMARY KEY(project, id)
@@ -149,6 +153,7 @@ export function openM8Store(db: Database) {
   const messages = records<WorkItemMessage>(db, "m8_messages");
   const turns = records<CoordinatorTurn>(db, "m8_turns");
   const decisions = records<FanoutDecision>(db, "m8_decisions");
+  const acceptance = records<PackageRecord>(db, "m11_acceptance");
   const verifications = records<BoardVerificationRecord>(db, "m9_board_verifications");
   const putFalsification = db.query(`
     INSERT INTO m9_falsifications (task, candidate_sha, target_sha, attempt_id, body) VALUES (?, ?, ?, ?, ?)
@@ -193,8 +198,9 @@ export function openM8Store(db: Database) {
       for (const message of messages.list(from)) messages.set(to, message.id, message);
       for (const turn of turns.list(from)) turns.set(to, turn.id, turn);
       for (const decision of decisions.list(from)) decisions.set(to, decision.cardId, decision);
+      for (const record of acceptance.list(from)) acceptance.set(to, record.packageId, record);
       for (const record of verifications.list(from)) verifications.set(to, record.id, record);
-      for (const table of [projects, entries, tasks, messages, turns, decisions, verifications]) table.remove(from);
+      for (const table of [projects, entries, tasks, messages, turns, decisions, verifications, acceptance]) table.remove(from);
     },
     project(projectId: string): ProjectLedger {
       const existing = projects.get(projectId, projectId);
@@ -211,7 +217,7 @@ export function openM8Store(db: Database) {
       };
     },
     saveProject: (ledger: ProjectLedger) => projects.set(ledger.settings.projectId, ledger.settings.projectId, ledger),
-    entries, tasks, messages, turns, decisions,
+    entries, tasks, messages, turns, decisions, acceptance,
     verifications,
     falsifications: {
       save(task: string, candidate: string, target: string, attempt: string, record: FalsificationRecord) {

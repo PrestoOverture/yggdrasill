@@ -1,4 +1,6 @@
 import {
+  acceptanceCancelInputSchema, acceptanceCancelOutputSchema, acceptanceFreezeInputSchema, acceptanceFreezeOutputSchema,
+  acceptanceReviseInputSchema, acceptanceReviseOutputSchema, acceptanceStatusInputSchema, acceptanceStatusOutputSchema,
   approveCandidateRequestSchema, askWorkItemQuestionRequestSchema, createWorkItemRequestSchema, messageWorkItemToolRequestSchema,
   requestReworkRequestSchema, workItemToolTargetSchema,
 } from "@ygg/protocol";
@@ -17,7 +19,7 @@ export function registerTaskTools(mcp: McpService, engine: M8Engine) {
       try {
         authorize();
         const value = await call();
-        if (untrusted) authorize();
+        authorize();
         const payload = JSON.stringify(value) ?? "null";
         return {
           content: [{ type: "text" as const, text: untrusted
@@ -40,8 +42,24 @@ export function registerTaskTools(mcp: McpService, engine: M8Engine) {
       }, ({ text }) => result(() => tools.ask(text)));
       return;
     }
+    server.registerTool("acceptance_freeze", {
+      description: "Submit private acceptance files inline and start two checks on the base commit. Wait for the completion wake.",
+      inputSchema: acceptanceFreezeInputSchema.omit({ cacheMounts: true }), outputSchema: acceptanceFreezeOutputSchema,
+    }, input => result(() => tools.acceptance.freeze(input)));
+    server.registerTool("acceptance_status", {
+      description: "Read the latest version's private acceptance status, progress and base check reports.",
+      inputSchema: acceptanceStatusInputSchema, outputSchema: acceptanceStatusOutputSchema, annotations: { readOnlyHint: true },
+    }, ({ packageId }) => result(() => tools.acceptance.status(packageId)));
+    server.registerTool("acceptance_revise", {
+      description: "Submit replacement files for a frozen package and run the new version on its original base.",
+      inputSchema: acceptanceReviseInputSchema, outputSchema: acceptanceReviseOutputSchema,
+    }, input => result(() => tools.acceptance.revise(input)));
+    server.registerTool("acceptance_cancel", {
+      description: "Cancel a running base check. An omitted version selects the latest version.",
+      inputSchema: acceptanceCancelInputSchema, outputSchema: acceptanceCancelOutputSchema,
+    }, input => result(() => tools.acceptance.cancel(input)));
     server.registerTool("create_task", {
-      description: "Create a Task with its own worker and worktree. A question card means the person must confirm before it can be created.",
+      description: "Create a Task with its own worker and worktree. Optionally attach a frozen acceptancePackageId for the Task's dispatch base. A question card means the person must confirm before it can be created.",
       inputSchema: createWorkItemRequestSchema,
     }, request => result(() => tools.create(request)));
     server.registerTool("message_task", {

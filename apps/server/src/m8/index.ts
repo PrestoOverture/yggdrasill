@@ -4,6 +4,9 @@ import type {
   Project, SendConversationMessageRequest, UpdateProjectSettingsRequest,
 } from "@ygg/protocol";
 import { DEFAULT_CONVERSATION_PAGE_SIZE } from "@ygg/protocol";
+import { DockerContainerEngine } from "../acceptance/docker.js";
+import { createAcceptancePackages } from "../acceptance/packages.js";
+import type { AcceptanceRunOptions, ContainerEngine } from "../acceptance/runner.js";
 import { repairBoardCheckout } from "../board/commit.js";
 import { ApiError } from "../http/errors.js";
 import type { SessionManager } from "../sessions/manager.js";
@@ -32,12 +35,14 @@ const negative = /^(?:no|decline|cancel|deny|不|取消|拒绝)[.!。！]?$/i;
 const approvalReply = /^(?:yes|no|approve|allow|confirm|reject|deny|go ahead|okay|ok|是|同意|允许|确认|拒绝)[.!。！]?$/i;
 
 export function createM8Engine(store: Store, sessions: SessionManager, hub: ReturnType<typeof createWebSocketHub>,
-  dataDir: string, overrides?: Partial<M8Timings>) {
+  dataDir: string, overrides?: Partial<M8Timings>, engine: ContainerEngine = new DockerContainerEngine(),
+  acceptanceOptions?: AcceptanceRunOptions) {
   const timings = { ...defaults, ...overrides };
   const ledger = createLedger(store, hub.publishM8, timings.now);
   const { db, date, now } = ledger;
   const coordinator = createCoordinator(store, ledger, sessions, timings.wakeMs, reviewProgress);
-  const tasks = createTasks(store, ledger, sessions, coordinator, timings.waitingMs, dataDir, hub.publishBoard);
+  const acceptance = createAcceptancePackages(store, engine, dataDir, coordinator.acceptanceWake, acceptanceOptions);
+  const tasks = createTasks(store, ledger, sessions, coordinator, timings.waitingMs, dataDir, hub.publishBoard, acceptance);
   let stopped = false;
 
   function reviewProgress(current: Project) {
@@ -85,7 +90,7 @@ export function createM8Engine(store: Store, sessions: SessionManager, hub: Retu
     if (event.kind === "approval_request" || event.kind === "approval_resolved") {
       approvalEvent(current, sessionId, record?.item.id, event);
     }
-    if (record) tasks.activity(current, record, event, session.mode);
+    if (record) tasks.activity(current, tasks.scanWorkerEvent(record, event), event, session.mode);
     if (isCoordinator) {
       coordinator.event(current, sessionId, event);
       if (event.kind === "status" && ["closed", "error", "interrupted"].includes(event.status)) reviewProgress(current);
@@ -101,11 +106,13 @@ export function createM8Engine(store: Store, sessions: SessionManager, hub: Retu
   const ready = (async () => {
     for (const project of projects) {
       coordinator.reconcile(project);
+      acceptance.reconcile(project);
       // Repair the small gap between the durable session event and its M8 card.
       for (const session of store.listSessions(project.id)) {
         if (session.role !== "coordinator" && session.role !== "task-worker") continue;
-        const record = tasks.fromSession(project.id, session.id);
+        let record = tasks.fromSession(project.id, session.id);
         for (const { event } of store.replayEvents(0, session.id)) {
+          if (record) record = tasks.scanWorkerEvent(record, event);
           if (event.kind === "approval_request" || event.kind === "approval_resolved") {
             approvalEvent(project, session.id, record?.item.id, event);
           }
@@ -188,7 +195,7 @@ export function createM8Engine(store: Store, sessions: SessionManager, hub: Retu
     const id = current.id;
     const turn = activeCoordinator(current, sessionId);
     const request = { ...input, title: sessions.redact(sessionId, input.title), brief: sessions.redact(sessionId, input.brief) };
-    const create = await tasks.prepare(current, request);
+    const create = await tasks.prepare(current, request, input);
     if (activeCoordinator(current, sessionId).id !== turn.id) throw new ApiError(409, "The coordinator turn has ended");
     const result = ledger.write(id, tx => {
       const records = tasks.records(id);
@@ -250,9 +257,11 @@ export function createM8Engine(store: Store, sessions: SessionManager, hub: Retu
       clearInterval(timer);
       const taskDrain = tasks.stop();
       coordinator.stop();
+      const acceptanceDrain = acceptance.stop();
       await boardRecovery;
       await sessions.shutdownManaged();
       await taskDrain;
+      await acceptanceDrain;
       await ready;
     },
     status(current: Project) {
@@ -298,9 +307,25 @@ export function createM8Engine(store: Store, sessions: SessionManager, hub: Retu
       const id = current.id;
       if (role === "coordinator") {
         return { kind: "coordinator" as const,
+          acceptance: {
+            freeze(input: Parameters<typeof acceptance.freeze>[1]) {
+              const turn = activeCoordinator(current, sessionId);
+              return acceptance.freeze(current, input, turn.chainId, () => {
+                if (activeCoordinator(current, sessionId).id !== turn.id) throw new ApiError(409, "The coordinator turn has ended");
+              });
+            },
+            status: (packageId: string) => acceptance.status(id, packageId),
+            revise(input: Parameters<typeof acceptance.revise>[1]) {
+              return acceptance.revise(current, input, activeCoordinator(current, sessionId).chainId);
+            },
+            cancel(input: Parameters<typeof acceptance.cancel>[1]) {
+              return acceptance.cancel(current, input, activeCoordinator(current, sessionId).chainId);
+            },
+          },
           create: (request: CreateWorkItemRequest) => createTask(current, sessionId, request),
           message(taskId: string, text: string) {
             const turn = activeCoordinator(current, sessionId);
+            tasks.guardWorkerText(tasks.check(id, taskId), text);
             const conversationMessageId = turn.conversationMessageId;
             const routed = ledger.write(id, tx => tasks.queue(tx, tasks.check(id, taskId), sessions.redact(sessionId, text), "coordinator",
               { conversationMessageId, route: Boolean(conversationMessageId) }));
@@ -324,6 +349,7 @@ export function createM8Engine(store: Store, sessions: SessionManager, hub: Retu
           },
           requestRework(taskId: string, sha: string, attempt: number, findings: string) {
             requireActiveReviewCoordinator(current, sessionId);
+            tasks.guardWorkerText(tasks.check(id, taskId), findings);
             return tasks.requestRework(current, taskId, sha, attempt, sessions.redactTaskPatch(findings, false).trim());
           },
         };

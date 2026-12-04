@@ -4,6 +4,7 @@ import type {
   AgentEvent, BoardRun, CreateWorkItemRequest, LandWorkItemRequest, Project, SessionMode, TaskFailure, TaskOutcomeCaughtBy,
   TaskRoutedCard, WorkItem, WorkItemCandidate, WorkItemCheck, WorkItemMessage, WorkItemReviewVerdict, WorkItemWait,
 } from "@ygg/protocol";
+import { exposesPackage, type createAcceptancePackages } from "../acceptance/packages.js";
 import { BoardError, gitLine, openRepository } from "../board/git.js";
 import { committedBoard } from "../board/files.js";
 import type { JUnitCase } from "../board/junit.js";
@@ -75,7 +76,8 @@ export function createTasks(store: Store, ledger: Ledger, sessions: SessionManag
   reviewWake: (project: Project, record: TaskRecord, nudge: boolean) => string;
   cancelStalledReview: (project: Project, turnId: string, sessionId: string) => void;
 }, waitingMs: number,
-  dataDir: string, publishBoard: (projectId: string, rev: number) => void) {
+  dataDir: string, publishBoard: (projectId: string, rev: number) => void,
+  acceptance: ReturnType<typeof createAcceptancePackages>) {
   const { db, date, now } = ledger;
   const { wake, reviewWake, cancelStalledReview } = coordinator;
   const active = new Map<string, Promise<void>>();
@@ -83,6 +85,7 @@ export function createTasks(store: Store, ledger: Ledger, sessions: SessionManag
   const hostChecks = new Map<string, { controller: AbortController; done: Promise<void> }>();
   const landings = new Map<string, Promise<void>>();
   const stopping = new Set<string>();
+  const workerEventTails = new Map<string, { id: string; text: string }>();
   let stopped = false;
   const records = (id: string) => db.tasks.list(id);
   const cardFields = (item: WorkItem) => ({ workItemId: item.id, taskNumber: item.number });
@@ -149,11 +152,18 @@ export function createTasks(store: Store, ledger: Ledger, sessions: SessionManag
     }
   }
 
-  async function prepare(project: Project, request: CreateWorkItemRequest) {
-    if (request.acceptancePackageId) throw new ApiError(409, "This server cannot validate acceptance packages for Tasks yet");
+  async function prepare(project: Project, request: CreateWorkItemRequest, original = request) {
     sessions.providerFingerprint(request.profileId, db.providerKey);
     const [branch, overlaps] = await Promise.all([targetBranch(project), boardOverlap(project)]);
     const id = project.id;
+    const baseSha = request.acceptancePackageId && await dispatchBase(project, branch);
+    const attachment = () => {
+      const attached = request.acceptancePackageId && baseSha ? acceptance.attach(id, request.acceptancePackageId, baseSha) : undefined;
+      acceptance.guard(id, attached, [original.title, original.brief, request.title, request.brief,
+        request.profileId, ...(request.featureIds ?? []), ...(request.dependsOn ?? [])]);
+      return attached;
+    };
+    attachment();
     const dependsOn = [...new Set(request.dependsOn)];
     for (const dependency of dependsOn) check(id, dependency);
     const featureIds = [...new Set(request.featureIds)];
@@ -170,7 +180,7 @@ export function createTasks(store: Store, ledger: Ledger, sessions: SessionManag
         createdAt: date(), updatedAt: date(),
       };
       const item: WorkItem = wait ? { ...base, state: "waiting", wait } : { ...base, state: "queued" };
-      const record = { item, chainId, relatedChainIds };
+      const record = { item, chainId, relatedChainIds, acceptance: attachment() };
       tx.task(record);
       if (wait?.blocker) wake(tx, record, wait.detail);
       for (const other of overlapping) {
@@ -194,6 +204,7 @@ export function createTasks(store: Store, ledger: Ledger, sessions: SessionManag
   } = {}) {
     const { item } = record;
     acceptsMessages(record);
+    guardWorkerText(record, text);
     const target = supersedeReview(record);
     if (target !== record) tx.task(target);
     const message: WorkItemMessage = {
@@ -208,6 +219,10 @@ export function createTasks(store: Store, ledger: Ledger, sessions: SessionManag
       });
     }
     return message;
+  }
+
+  function guardWorkerText(record: TaskRecord, text: string) {
+    acceptance.guard(record.item.projectId, record.acceptance, [text]);
   }
 
   function supersedeReview(record: TaskRecord) {
@@ -229,6 +244,7 @@ export function createTasks(store: Store, ledger: Ledger, sessions: SessionManag
     if (!message || message.delivery !== "queued") throw new ApiError(409, "Only queued routes can be reassigned");
     const target = check(id, targetId);
     acceptsMessages(target);
+    guardWorkerText(target, message.text);
     const card: TaskRoutedCard = route.card;
     if (taskId === targetId) return { ...route, card };
     const updated = ledger.write(id, tx => {
@@ -280,6 +296,11 @@ export function createTasks(store: Store, ledger: Ledger, sessions: SessionManag
     }
   }
 
+  function dispatchBase(project: Project, branch: string) {
+    return gitLine(project.path, "rev-parse", "--verify", `refs/heads/${branch}^{commit}`)
+      .catch(() => { throw new ApiError(409, "The target branch has no commit to dispatch from"); });
+  }
+
   async function dispatch(project: Project, taskId: string) {
     const id = project.id;
     const current = () => check(id, taskId);
@@ -318,9 +339,11 @@ export function createTasks(store: Store, ledger: Ledger, sessions: SessionManag
 
     try {
       if (!record.item.baseSha) {
-        const baseSha = await gitLine(project.path, "rev-parse", "--verify", `refs/heads/${record.item.targetBranch}^{commit}`)
-          .catch(() => { throw new ApiError(409, "The target branch has no commit to dispatch from"); });
+        const baseSha = await dispatchBase(project, record.item.targetBranch);
         if (!allowed()) return;
+        if (record.acceptance && record.acceptance.baseSha !== baseSha) {
+          throw new ApiError(409, "The target branch moved before dispatch. Create a Task for the new base");
+        }
         record = update(current(), { baseSha, ...(!followUp && { state: "working", lastActivityAt: date() }) });
         ledger.write(id, tx => tx.task(record));
       }
@@ -339,8 +362,10 @@ export function createTasks(store: Store, ledger: Ledger, sessions: SessionManag
       }
       let session = record.item.sessionId ? store.getSession(record.item.sessionId) : undefined;
       if (!session) {
+        const title = `#${record.item.number} ${record.item.title}`;
+        guardWorkerText(record, title);
         session = await sessions.createManaged({
-          projectId: id, profileId: record.item.profileId, cwd: tree.path, title: `#${record.item.number} ${record.item.title}`,
+          projectId: id, profileId: record.item.profileId, cwd: tree.path, title,
         }, {
           role: "task-worker", worktreeId: tree.id,
           onCreated(created) {
@@ -375,6 +400,7 @@ export function createTasks(store: Store, ledger: Ledger, sessions: SessionManag
             nextMessage(id, taskId)?.id !== next.id)) || (followUp && !hasFollowUp(latest))) {
           throw new ApiError(409, "Queued delivery changed");
         }
+        guardWorkerText(latest, prompt);
         return ledger.stage(id, tx => {
           clearStalls(tx, latest.item);
           const integrationRepairSent = queued && queued.id !== latest.integrationRepairMessageId ? false : latest.integrationRepairSent;
@@ -432,6 +458,16 @@ export function createTasks(store: Store, ledger: Ledger, sessions: SessionManag
     function integrationFailed(caughtBy: TaskOutcomeCaughtBy, detail: string, evidence?: Partial<WorkItem>,
       canRepair = true, failure?: TaskFailure) {
       const record = current();
+      const repairText = caughtBy === "merge_conflict" ? detail :
+        `Integration of your committed work failed. Fix the issue in your worker worktree.\n\n${detail}`;
+      if (canRepair) {
+        try {
+          guardWorkerText(record, repairText);
+        } catch (error) {
+          if (!(error instanceof ApiError)) throw error;
+          canRepair = false;
+        }
+      }
       const messageId = canRepair ? randomUUID() : undefined;
       const paused = !canRepair || record.integrationRepairSent;
       const checks = evidence?.checks;
@@ -439,8 +475,7 @@ export function createTasks(store: Store, ledger: Ledger, sessions: SessionManag
         tx.card({ kind: "task_failed", ...cardFields(record.item), detail, ...(failure && { failure }), ...(checks && { checks }) });
         if (messageId) tx.delivery({
           id: messageId, workItemId: taskId, source: "coordinator", delivery: "queued", createdAt: date(),
-          text: caughtBy === "merge_conflict" ? detail :
-            `Integration of your committed work failed. Fix the issue in your worker worktree.\n\n${detail}`,
+          text: repairText,
         });
         const rejected = update({
           ...record, workerFinished: false, integrationReport: undefined, integrationBlocked: paused || undefined,
@@ -574,6 +609,7 @@ export function createTasks(store: Store, ledger: Ledger, sessions: SessionManag
 
   function requestRework(project: Project, taskId: string, sha: string, attempt: number, findings: string) {
     const record = reviewCandidate(project, taskId, sha, attempt);
+    guardWorkerText(record, findings);
     const candidate = workItemCandidateSchema.parse(record.item);
     const item = ledger.write(project.id, tx => {
       const reworkFindings = [...(record.reworkFindings ?? []), findings];
@@ -1024,6 +1060,27 @@ export function createTasks(store: Store, ledger: Ledger, sessions: SessionManag
     ledger.write(project.id, tx => { clearStalls(tx, item); tx.task(update(record, { lastActivityAt: date() })); });
   }
 
+  function scanWorkerEvent(record: TaskRecord, event: AgentEvent) {
+    const { id, projectId } = record.item;
+    if (record.packageExposed || event.kind === "turn_end" || event.kind === "user_message" || event.kind === "status") {
+      workerEventTails.delete(id);
+    }
+    if (record.packageExposed || event.kind === "user_message") return record;
+    let exposed = Object.values(event).some(value => exposesPackage(typeof value === "string" ? value : JSON.stringify(value) ?? ""));
+    if (!exposed && (event.kind === "agent_message" || event.kind === "agent_thought")) {
+      const prior = workerEventTails.get(id);
+      const text = (prior?.id === event.messageId ? prior.text : "") + event.text;
+      exposed = exposesPackage(text);
+      if (event.kind === "agent_message" && event.final) workerEventTails.delete(id);
+      else workerEventTails.set(id, { id: event.messageId, text: text.slice(-4096) });
+    }
+    if (!exposed) return record;
+    workerEventTails.delete(id);
+    const updated = { ...check(projectId, id), packageExposed: true };
+    db.tasks.set(projectId, id, updated);
+    return updated;
+  }
+
   function refreshWait(tx: LedgerWrite, record: TaskRecord) {
     const { item } = record;
     if (closedStates.has(item.state) || item.state === "reviewing" || record.pendingReady) return;
@@ -1177,7 +1234,7 @@ export function createTasks(store: Store, ledger: Ledger, sessions: SessionManag
 
   return {
     check, records, occupied, prepare, queue, reassign, cancel, discard, rebaseRetest, land, activity, refreshWait, reconcile, watchdog, pump,
-    runHostCheck, approveCandidate, requestRework, watchReviews,
+    runHostCheck, approveCandidate, requestRework, watchReviews, guardWorkerText, scanWorkerEvent,
     stop() {
       stopped = true;
       const checks = [...integrations.values(), ...hostChecks.values()];
