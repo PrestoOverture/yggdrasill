@@ -679,3 +679,4 @@ The person reviewed every image before the push. Changes:
 - **Roundtable**: exists in protocol and server (`/api/runs`, preset `claude-codex-roundtable`) but has no UI since M8, so the README does not show it. The person will look at it.
 
 **Open (Gemini, when quota returns):** rename Land → Merge in the UI (`apps/web/src/i18n/strings.ts`, statuses such as "Ready to land"), then retake the README screenshots that show Land.
+- **Follow-up (same day):** the tree image now carries the opening text itself — a Norse-myth line plus "the coordinator is the root, every worker agent a branch carrying its own Task" — and the README line under it is gone. New `docs/images/modes.*.svg` (from `modes.py`) before the two-modes table: the switch, the conversation's Task cards and the Board showing the same Tasks.

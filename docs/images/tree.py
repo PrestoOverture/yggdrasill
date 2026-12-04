@@ -4,12 +4,16 @@ import random
 import sys
 from html import escape
 
-W, H = 880, 640
+W, H = 880, 696
 SERIF = "'Trajan Pro', Cinzel, Georgia, 'Times New Roman', serif"
 
 L = {
-    "en": dict(task_sub="worker agent", root_title="COORDINATOR", root_sub="the main agent · the root"),
-    "zh": dict(task_sub="子 Agent", root_title="COORDINATOR", root_sub="主 Agent · 树根"),
+    "en": dict(task_sub="worker agent", root_title="COORDINATOR", root_sub="the main agent · the root",
+               motto=["In Norse myth, the world tree Yggdrasill holds the nine worlds in its branches.",
+                      "Here, the coordinator is the root, and every worker agent is a branch carrying its own Task."]),
+    "zh": dict(task_sub="子 Agent", root_title="COORDINATOR", root_sub="主 Agent · 树根",
+               motto=["北欧神话中，世界之树 Yggdrasill 用枝干撑起九个世界。",
+                      "在这里，主 Agent 是树根，每个子 Agent 是一根枝桠，各自撑起一个 Task。"]),
 }
 
 ORBS = [  # (cx, cy, colour light, colour mid, colour dark, banner above?)
@@ -77,6 +81,7 @@ def build(c):
         o.append(f'<path d="M{x},{y-6} L{x+1.2},{y-1.2} L{x+6},{y} L{x+1.2},{y+1.2} L{x},{y+6} '
                  f'L{x-1.2},{y+1.2} L{x-6},{y} L{x-1.2},{y-1.2} Z" fill="#fff6d8" opacity="0.9"/>')
 
+    o.append('<g transform="translate(0,56)">')
     # canopy halo
     o.append('<ellipse cx="440" cy="205" rx="300" ry="150" fill="url(#halo)"/>')
 
@@ -170,11 +175,15 @@ def build(c):
     o.append(f'<circle cx="{rx}" cy="{ry}" r="31" fill="none" stroke="#ffd76a" stroke-width="1" stroke-dasharray="1 4" opacity="0.8"/>')
     o.append(banner(rx, ry + 42, 220, c["root_title"], c["root_sub"], 15))
 
-    # title
-    o.append(f'<text x="440" y="66" text-anchor="middle" font-family="{SERIF}" font-size="40" letter-spacing="12" '
+    o.append("</g>")
+    # title and motto
+    o.append(f'<text x="440" y="60" text-anchor="middle" font-family="{SERIF}" font-size="40" letter-spacing="12" '
              f'fill="#b9a8ff" opacity="0.55" filter="url(#soft)">YGGDRASILL</text>')
-    o.append(f'<text x="440" y="66" text-anchor="middle" font-family="{SERIF}" font-size="40" letter-spacing="12" '
+    o.append(f'<text x="440" y="60" text-anchor="middle" font-family="{SERIF}" font-size="40" letter-spacing="12" '
              f'fill="#d6ccff">YGGDRASILL</text>')
+    for k, (line, col) in enumerate(zip(c["motto"], ("#f1e3b0", "#cfc4f5"))):
+        o.append(f'<text x="440" y="{96 + k*24}" text-anchor="middle" font-family="{SERIF}" font-size="15.5" '
+                 f'font-style="italic" letter-spacing="0.4" fill="{col}">{escape(line)}</text>')
     o.append("</g>")
     o.append(f'<rect x="0.5" y="0.5" width="{W-1}" height="{H-1}" rx="14" fill="none" stroke="#2c2560"/>')
     o.append("</svg>")

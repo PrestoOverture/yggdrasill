@@ -2,9 +2,7 @@
 
 **English** · [中文](README.zh-CN.md)
 
-![Yggdrasill as a tree: the coordinator agent is the root, worker agents are the branches, one Task each](docs/images/tree.en.svg)
-
-One root, many branches: you talk only to the coordinator agent, and worker agents each take a Task and work in parallel.
+![Yggdrasill: in Norse myth the world tree holds the nine worlds in its branches; here the coordinator is the root and every worker agent is a branch carrying its own Task](docs/images/tree.en.svg)
 
 Since models like Claude Opus 5.5, agents understand what we ask and get the task done. We can hand work to them with confidence.
 
@@ -39,6 +37,8 @@ You appear only at the three amber steps: say what you want, review the ready ca
 ## Two modes, one switch
 
 Switch between Conversation and Board at the top right. Both show the same project and the same Tasks.
+
+![Conversation and Board: one switch, the same project and the same Tasks](docs/images/modes.en.svg)
 
 | | Conversation | Board |
 | --- | --- | --- |

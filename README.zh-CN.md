@@ -2,9 +2,7 @@
 
 [English](README.md) · **中文**
 
-![Yggdrasill 是一棵树：主 Agent 是树根，子 Agent 是树枝，每根树枝一个 Task](docs/images/tree.zh.svg)
-
-一个树根，很多树枝：你只和主 Agent 说话，子 Agent 各领一个 Task，并行干活。
+![Yggdrasill：北欧神话中，世界之树用枝干撑起九个世界；在这里，主 Agent 是树根，每个子 Agent 是一根枝桠，各自撑起一个 Task](docs/images/tree.zh.svg)
 
 从 Claude Opus 5.5 这一代模型开始，agent 已经能很好地听懂人的指令，把任务做完，我们可以放心地把任务交给它们。
 
@@ -39,6 +37,8 @@
 ## 两种模式，一键切换
 
 右上角的 Conversation / Board 随时切换，两边是同一个项目、同一批任务。
+
+![对话和看板：一键切换，同一个项目、同一批 Task](docs/images/modes.zh.svg)
 
 | | 对话模式（Conversation） | 看板模式（Board） |
 | --- | --- | --- |
