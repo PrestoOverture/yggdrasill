@@ -696,3 +696,10 @@ The person reviewed every image before the push. Changes:
 - dev mode through Vite | Gemini (T3 worktree) | Claude merged main into the worktree and re-ran all checks (589). Gemini's real-browser check: pair → app, restart → same tab reconnects, revoke → signed out, reused link → "already used". 16.13 + 16.14 merged together; README quick start updated |
 
 **17.4 waiting for Gemini (2026-12-04 ~17:10).** The re-dispatched run stopped on Gemini's quota again; it resets in about 117 h (5 days). Partial, uncommitted work is kept in two worktrees (`t3/acceptance-evidence-ui`, `t3/acceptance-evidence-ui-1`). Per the person's rule we wait for Gemini. 17.3 (Codex) does not depend on 17.4.
+| 17.3 Acceptance lifecycle and Board evidence (`a7a4cfc`):
+- packaged Tasks run acceptance after confined checks and before `reviewing`; on failure, approve is refused and the coordinator reworks or revises (re-gate with zero worker turns);
+- no progress → Ready with the concern;
+- Land without a re-run when the target is unchanged. A moved target wakes the coordinator, which decides via `acceptance_rebuild_decision` (`rerun` / `keep`), and overlap is reported;
+- a qualifying exact-SHA Land stores `source: "acceptance"` proof (public binding must pass fresh, exposure blocks proof);
+- forced Land needs `confirmAcceptanceFailed`, logs the override, gives no solid green, and adds a feature concern and attention item. The concern clears on a later qualifying Land or when the files are restored;
+- Verify is diagnostic only; restart reconciliation | Codex (T3 worktree) | Claude merged main into the worktree and re-ran all checks (600, 3 opt-in skips). Live Docker + fake ACP solid-green Land run by Codex. Protocol change additive (scene `concern` on leaves and graph nodes). Merged. Claude's follow-up fix: the concern label used `language === "zh"` and missed `zh-CN`; it now uses the scene text |
