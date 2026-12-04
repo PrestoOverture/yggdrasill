@@ -646,3 +646,11 @@ Verdict: M9.2 works end to end through Verify and decay; the Task → Land → s
 - **Land rerun.** If the target is unchanged, Land does not re-run acceptance. Otherwise there is no fixed rule: the coordinator decides whether a re-run is needed.
 - **Token.** It stays per-launch (option a). After a restart the web says to reopen the new link (16.12).
 - **Board statuses.** Before settling "can in-process tests earn solid green", define what each Board status promises the person.
+| 16.12 Web fixes from acceptance round 1 (`9e011e7`):
+- connection banner ("Server not reachable — retrying…"; after a 401 following a working connection: "The server restarted. Open the new link printed in the terminal.", retries stop, stale Working states are marked disconnected);
+- readable send failures with "Try again";
+- headers wrap and the Board rail stacks below the map between 360 and 1280 px;
+- approval buttons wrap;
+- History groups coordinator / Task sessions separately and labels the briefing "System briefing";
+- one Verify 409 message;
+- no self "Open Task" | Gemini (T3 worktree) | Claude merged main into the worktree and re-ran all checks (531); only `apps/web`. Merged; main tree identical to the tested tree. The briefing is detected by prompt prefix (no protocol field yet) |
