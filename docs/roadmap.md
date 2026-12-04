@@ -170,7 +170,7 @@ The person corrected what falsification means (c2c 0.5.0): solid green comes fro
 | 17.1 Protocol (additive) for M11, `ContainerEngine` (Docker + fake), isolation probe and worker read-deny for the Docker socket and data dir | Codex | — | `packages/protocol`, `apps/server` |
 | 17.2 Package store, inline freeze / status / revise / cancel MCP tools, 2× base check, watchdog, wake, leak guards | Codex | 17.1 | `apps/server` |
 | 17.3 Lifecycle (acceptance before review, revision re-gate, Land confirmation and override, moved target), Board `source: "acceptance"`, mapping, forced-Land concern | Codex | 17.2 | `apps/server` |
-| 17.4 Web: acceptance block on Ready and Task panel, Land confirmation, L2 provenance, amber feature marker and rail item, settings | Gemini | 17.1 | `apps/web` |
+| 17.4 Web: acceptance block on Ready and Task panel, Land confirmation, L2 provenance, amber feature marker and rail item, settings | Codex (covering; Gemini reviews later) | 17.1 | `apps/web` |
 | 17.5 Real Test M11, then revert becomes reference only | Claude | 17.3, 17.4 | — |
 
 **Real Test M11** (clone of this repo, live Docker, no person):
