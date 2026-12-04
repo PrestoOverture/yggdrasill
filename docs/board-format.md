@@ -133,9 +133,17 @@ Scenes carry **codes plus display text**; renderers map codes to visuals. Render
 | `passed_unfalsified` | passed on HEAD, not falsified | positive hue, **hollow** tick, label "passed · not falsified"; never solid |
 | `stale` | result may not hold for HEAD | warning hue, clock symbol, always with reasons |
 | `untested` | no bound test or no result | neutral, hollow circle, with reason |
-| `passed_verified` | reserved (falsification), not produced | — |
+| `passed_verified` | passed with independent proof (see below) | positive hue, **solid** tick |
 
 Feature status = worst sample status (failed > stale > untested > passed_unfalsified). Branch status = worst feature status.
+
+**What each status promises the person (definitions, the person 2026-12-04; revisable).** Rules for earning a status follow from these, not the other way round.
+- `failed` (red): in the latest run that applies to the current code, this behaviour's test **failed**. Something needs fixing.
+- `stale` (yellow): there was a result, but code or test changed since, so the result **may no longer hold**. Needs a re-run.
+- `untested` (hollow ring): **no test, or no result yet**.
+- `passed_unfalsified` (hollow green): the test **passes** on the current code, but nothing independent shows it really tests this behaviour (for example only the implementer's own tests, or an expired proof).
+- `passed_verified` (solid green): passes **and has independent proof**. A test written and hidden by the question-setter before the work fails without this change and passes with it, and nothing has touched it since. Promise: "this behaviour really exists and this change brought it". Claude's reading, open to the person: it guards against drift (tests and code wrong the same way), not against an implementer deliberately forging results.
+- Forced-Land concern (amber, M11): a forced Land left a doubt here. **This may have a problem; come and look.** It is not a test status and does not change the sample's status.
 
 **Sample dots** (10–12 px): colour and shape carry status only; shape alone must distinguish all four. `failed` = cross (largest); `stale` = triangle; `untested` = small plain hollow ring; `passed_unfalsified` = hollow ring with a tick, never filled. Connectors and twigs are neutral, never branch-coloured; width carries `weightClass` (renderer px: 1.5 / 2.5 / 4 / 6). Selection is an outline, distinct from status.
 

@@ -613,6 +613,35 @@ The current review eligibility and quiet-read rules are specified in [16.7](#m10
 - Codex command approvals use the app server's shell-quoted argument display. In `rawInput.command`, codex-acp 2.13.0 strips the shell prefix but can leave the script encoded as adjacent quoted chunks, as with `rg -n '^#{1,4} ' docs/architecture.md`. For a matching prior Codex search tool call, the server decodes one such literal shell word and applies the existing command and cwd checks to the recovered `rg` command. Extra permission inputs, shell operators, substitutions and escaping paths still require approval. [Codex command rendering](https://github.com/openai/codex/blob/rust-v0.173.0/codex-rs/app-server-protocol/src/protocol/item_builders.rs#L54) · [ACP shell prefix handling](https://github.com/agentclientprotocol/codex-acp/blob/v2.13.0/src/CommandUtils.ts)
 - REST Task detail uses the same redactor as coordinator `get_task_diff` for candidate and worker-tip patches, including stored profile secrets and known launch credentials.
 
+## Solid green from hidden acceptance packages (M11, roundtable 2026-12-04)
+
+Record: `docs/m11-roundtable/`. Status definitions: `board-format.md` §5.1. Follows c2c 0.5.0 (`~/projects/c2c/docs/acceptance-design.md`).
+
+**Consensus**
+- **Authoring.** The coordinator (contract author) submits package files inline through coordinator-only MCP tools (freeze / status / revise / cancel). The server streams them from memory into a Docker volume, with no plaintext on the host, and caps size and count. The base check runs twice; the coordinator is woken on `frozen`, `rejected` or `infra_error`. `create_task` takes an optional `acceptancePackageId` that must be frozen for the project and its dispatch base. Workers never see the id. Briefs, messages and rework findings are refused if they contain package ids or test names. Worker events are scanned (`packageExposed`).
+- **Runner.**
+  - One disposable container per run through a `ContainerEngine` interface (fake in tests, live Docker opt-in).
+  - Setup may use the network; the test phase runs with external network off (loopback kept).
+  - Read-only download caches only. Default image, setup and cache come from project settings in SQLite; the package may override them.
+  - Before activation, an isolation probe must show that workers cannot reach the Docker socket or private package data (`file-read*`).
+  - Black-box packages run the candidate as a separate user from the harness, which owns `/acceptance` and `/out`.
+- **Lifecycle.**
+  - Order: confined checks (old still fine) → acceptance on the candidate, pass or fail → `reviewing`.
+  - The author sees per-test results and either reworks the code (findings in contract terms) or revises the package. A revision re-gates the candidate without a worker turn.
+  - No new Task state; all protocol changes are additive.
+  - Land with a failing package needs `confirmAcceptanceFailed`, is logged as an acceptance override, and earns no solid green.
+- **Board.**
+  - A mapped `new` test proves its own sample. A public binding on that sample must also pass fresh, and a feature without a public sample gets an acceptance sample.
+  - Proof is granted only at a qualifying Land: red on base twice by assertion, green on the candidate, no exposure, not forced.
+  - Decay follows the stale rules. Verify re-runs the package on HEAD for diagnosis only.
+  - A forced Land puts an amber marker on the feature and an item in the attention rail. Mark seen clears the emphasis; the marker clears on a later qualifying Land or a revert. History keeps the override. It never blocks anything.
+- **Transition.** The revert route keeps running, packaged Tasks included, until Real Test M11 passes; then it becomes reference only.
+- **Order.** 17.1 protocol + `ContainerEngine` + isolation probe → 17.2 package store and tools → 17.3 lifecycle and Board (Codex); 17.4 web after 17.1 (Gemini); 17.5 Real Test and the switch (Claude).
+
+**Decided by the person**
+- Land does not re-run acceptance when the target is unchanged (the candidate tree is the merged tree). When the target moved, the coordinator decides whether to re-run; there is no fixed rule.
+- Board statuses are defined first (`board-format.md` §5.1). The person accepted the definitions and left the rules that follow from them to the seats. Claude's reading: solid green guards against drift, not deliberate forgery, so **in-process packages may earn solid green**, labelled `isolation: "in-process"` in evidence and L2. This settles the round-2 split (Claude and Gemini for, Codex against until separation exists). Codex's objection is recorded: an in-process candidate could read the package or forge results.
+
 ## Board upkeep (M3)
 
 - **Draft**. `POST /api/projects/:id/board/draft {profileId}` starts a session titled "Draft board" and returns `{sessionId}`, or returns 409 if the profile's agent has no MCP capability. The first prompt asks the agent to read the board when present, use the returned IDs, revision, and coverage gap, and remove stale items and features where permitted. It describes 5–12 features in 3–6 user-visible branches, uses the board’s language for content, writes expected behaviours as `intent`, and binds samples to existing tests with repository-relative paths and full names copied from source. It configures a JUnit reporter when supported, with `testCommand` and optional `testCwd`, and leaves the command unset with an explanation otherwise. The agent submits 1–3 `apply_board_changes` calls, each taking effect immediately.
