@@ -669,7 +669,7 @@ export function compileBoardScene(view: BoardView, opts: BoardSceneOptions = {})
     const concern = opts.acceptanceConcerns?.get(featureId)?.concern;
     const zoom = zoomToFeature(featureId);
     if (concern && opts.acceptanceConcerns?.get(featureId)?.unseen) {
-      const label = view.language === "zh" ? `任务 #${concern.taskNumber} 验收失败后强制合并` :
+      const label = text === TEXT.zh ? `任务 #${concern.taskNumber} 验收失败后强制合并` :
         `Task #${concern.taskNumber} landed with failed acceptance`;
       concerns.push({ ...concern, featureId, text: `${title} · ${label}`, intent: zoom });
     }
