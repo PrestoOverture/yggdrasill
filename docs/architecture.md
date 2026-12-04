@@ -145,6 +145,8 @@ Transcript updates outside a prompt mark the session `running` with `detail: "ba
 
 M8 coordinators and Task workers use the managed mode selection and verification rules below, including when loading an existing ACP session.
 
+ACP initialization, session creation, reload and mode requests use a liveness watch. Any stdout or stderr bytes refresh activity. The server samples cumulative CPU time with `/bin/ps -axo pid=,ppid=,time=` every two seconds and treats increasing CPU time for the adapter or a descendant as progress. An exited adapter reports its exit status. A live adapter stalls only after 60 seconds with neither output nor observed CPU progress. Continued activity can extend startup indefinitely. HTTP routes that await ACP startup or a mode selection follow the same watch.
+
 ## Projects
 
 `Project = { id, name, path (absolute git repo root), addedAt }`. Added explicitly by path.
@@ -154,6 +156,8 @@ M8 coordinators and Task workers use the managed mode selection and verification
 REST (JSON, all need the token):
 
 HTTP 400 responses with `error: "Invalid request body"` include an `issues` array of dot-separated field paths and validation messages. Each issue has a `path` and `message`.
+
+Authenticated REST and HTTP MCP bodies are limited to 8 MiB. The server checks the declared length before reading and counts streamed bytes. Exceeding the limit returns HTTP 413 with a JSON `error` field. Conversation messages, Task message inputs and question answers have a separate protocol limit of `MAX_MESSAGE_TEXT_LENGTH` (65,536 UTF-16 code units). Exceeding the text limit within the body limit returns HTTP 400 with a message on the `text` field.
 
 | Method | Path | Purpose |
 |---|---|---|
@@ -334,6 +338,7 @@ Roundtable record: `progress.md` (2026-12-03) and `docs/m8-roundtable/`. This se
 - **Board tool subjects.** Each writing Board tool accepts an optional single-line `commitSummary` of up to 120 characters. In its absence the server derives the subject from the tool operation and, for a batch, the operation names. The session redactor masks credentials in the subject before the server creates the commit.
 - **Worker completion.** `task_worker_finished` records the committed worker base, tip and diff stat. The server keeps the worker tip reachable under `refs/yggdrasill/tasks/<id>` for History after discard. A completed worker releases its slot and the Task stays `working` through integration and checks. The Task detail returns the patch for the latest Git evidence.
 - **Legacy project recovery.** History endpoints `GET /api/sessions?projectId=` and `GET /api/runs?projectId=` include legacy alias IDs. When a temporarily unavailable earlier checkout would take over the ID of a project with conversation activity, the server performs that re-keying on startup to keep running turns on a stable ID. Existing session and run IDs, project IDs on those records, and conversation entry IDs are preserved.
+- **Question answer delivery.** The worker receives queued answers before ordinary follow-ups, including messages routed to its Task number while the question was open. Each group follows its original queue order. The ledger retains the original submission order and records delivery when a prompt is accepted.
 
 ### M8 integration and Land (11.3)
 
@@ -343,6 +348,8 @@ Roundtable record: `progress.md` (2026-12-03) and `docs/m8-roundtable/`. This se
 - **Ready delivery.** Ready cards record the candidate that was ready when posted. A host check posts a Ready card only while its candidate is still current and ready. Before sending a queued coordinator wake, the server checks that each Ready signal still refers to the current Ready candidate. Older queued Ready signals without a candidate SHA use the current Task state. A batch with no remaining signals completes without a coordinator prompt.
 - **Advance the checked-out branch.** The registered checkout must be on the recorded target branch, with a clean working tree and index, a full checkout and no merge, rebase or sequencer in progress. Land prepares a Git ref transaction through `HEAD` that requires the exact tested target SHA. With Git's ref locks held, it checks the registered checkout and uses Git's two-tree update to bring the index and files to the candidate, then commits the ref transaction. The server refuses local modifications and ignored files that overlap the candidate. It does not reset, stash or overwrite such files. After landing, other ready Tasks on the same branch receive the number of new commits and a `task_base_behind` card. Their 30-minute watchdog still starts at the time they became ready. Waiting dependencies are eligible to dispatch immediately.
 - **Recovery and History.** The server records the integration attempt and Land intent before mutating Git. Startup starts a fresh attempt for interrupted builds or checks. For an interrupted Land it checks the target tip and the Land reflog entry. A committed advance produces a single landed record and card. Otherwise the server rebuilds and requires a fresh Land click. If the checkout update was journaled before the ref transaction stopped, the server reverses that update only when the target is still at its tested SHA and the checkout still exactly matches the candidate. An unverified or partly updated checkout is left for the person to inspect. Integration worktrees are removed when replaced, landed or discarded. Candidate refs under `refs/yggdrasill/candidates/<id>/<sha>` keep tested patches reachable for History.
+
+- **Landed worker cleanup.** After recording Land and closing the worker, the server verifies the managed worktree and the recorded worker tip's ancestry in the landed candidate. It removes the worker checkout without force and deletes the `ygg/<id>` branch only at the recorded tip. Startup retries cleanup for landed Tasks. Uncommitted or ignored files, unverifiable checkouts, and moved branches are kept with a reason in the server log. Session events and candidate and worker refs retain the evidence for History and Task detail.
 
 ### Integration check boundary (decided 2026-12-02, roundtable)
 
@@ -600,6 +607,11 @@ The current review eligibility and quiet-read rules are specified in [16.7](#m10
 
 - When Land detects a moved target, the server posts a `task_rebuilding` card with the candidate SHA the person tried to land and the target SHA observed at detection. The shell displays its detail as a neutral line in the conversation and Task thread. The notice has no coordinator wake. The existing review and Ready wake rules apply to the fresh candidate, and `task_ready` names that candidate for fresh Land approval. Stale candidate requests and Git refusals still post `task_failed` with `failure.kind: "land_refused"`. Build and check failures use the ordinary integration failure path.
 - Quiet reads additionally accept `sed -n 'Ap' FILE…`, `sed -n 'A,Bp' FILE…`, `head -n N FILE…`, `head -N FILE…`, and `tail -n N FILE…`. The shell-words parser handles quoting. Line addresses and counts use decimal digits. Each form requires at least one regular project-local file and uses the same symlink and hard-link restrictions as `cat`. Both the executable selected through `PATH` and its resolved path must be the named binary in `/usr/bin` or `/bin`. Other scripts, flags, and operand forms require approval.
+
+### M10 acceptance follow-up (16.11)
+
+- Codex command approvals use the app server's shell-quoted argument display. In `rawInput.command`, codex-acp 2.13.0 strips the shell prefix but can leave the script encoded as adjacent quoted chunks, as with `rg -n '^#{1,4} ' docs/architecture.md`. For a matching prior Codex search tool call, the server decodes one such literal shell word and applies the existing command and cwd checks to the recovered `rg` command. Extra permission inputs, shell operators, substitutions and escaping paths still require approval. [Codex command rendering](https://github.com/openai/codex/blob/rust-v0.173.0/codex-rs/app-server-protocol/src/protocol/item_builders.rs#L54) · [ACP shell prefix handling](https://github.com/agentclientprotocol/codex-acp/blob/v2.13.0/src/CommandUtils.ts)
+- REST Task detail uses the same redactor as coordinator `get_task_diff` for candidate and worker-tip patches, including stored profile secrets and known launch credentials.
 
 ## Board upkeep (M3)
 

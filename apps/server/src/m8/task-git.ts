@@ -47,11 +47,11 @@ export async function finishTaskWorktree(project: Project, item: WorkItem) {
 
 const taskDiffArgs = ["diff", "--no-ext-diff", "--no-textconv"];
 
-export async function taskDiff(project: Project, item: WorkItem) {
+export async function taskDiff(project: Project, item: WorkItem, redact: (text: string, truncated: boolean) => string) {
   const from = item.candidateSha ? item.targetSha : item.baseSha;
   const to = item.candidateSha ?? item.tipSha;
   if (!from || !to) return null;
-  return git(project.path, ...taskDiffArgs, from, to, "--").catch(() => null);
+  return git(project.path, ...taskDiffArgs, from, to, "--").then(patch => redact(patch, false)).catch(() => null);
 }
 
 export const taskDiffLimit = { maxBytes: 64 * 1024, maxFiles: 100 };

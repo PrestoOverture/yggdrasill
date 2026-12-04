@@ -8,6 +8,8 @@ import { gitShaSchema, taskOutcomeSchema, workItemMessageSchema, workItemSchema 
 
 const id = z.string().min(1);
 const messageText = z.string().refine(text => text.trim().length > 0, "Enter a message");
+export const MAX_MESSAGE_TEXT_LENGTH = 64 * 1024;
+const boundedMessageText = messageText.max(MAX_MESSAGE_TEXT_LENGTH, `Message must be at most ${MAX_MESSAGE_TEXT_LENGTH} characters`);
 const revision = { revision: z.int().nonnegative() };
 const projectId = projectSettingsSchema.shape.projectId;
 
@@ -34,7 +36,7 @@ export const projectConversationResponseSchema = z.object({
 });
 
 export const sendConversationMessageRequestSchema = z.strictObject({
-  text: messageText,
+  text: boundedMessageText,
   anchors: z.array(boardAnchorSchema).optional(),
   route: z.literal("coordinator").optional(),
 });
@@ -67,7 +69,7 @@ export const projectSettingsResponseSchema = z.object({ ...revision, settings: p
 
 export const resolveApprovalCardRequestSchema = z.strictObject({ optionId: id });
 export const resolveApprovalCardResponseSchema = conversationCardEntrySchema.extend({ card: approvalCardSchema });
-export const answerQuestionCardRequestSchema = z.strictObject({ text: messageText });
+export const answerQuestionCardRequestSchema = z.strictObject({ text: boundedMessageText });
 
 export const workItemListResponseSchema = z.object({ ...revision, workItems: z.array(workItemSchema) });
 export const taskOutcomesResponseSchema = z.object({ outcomes: z.array(taskOutcomeSchema) });
@@ -80,7 +82,7 @@ export const workItemDetailResponseSchema = z.object({
   diff: z.string().nullable(),
 });
 
-export const messageWorkItemRequestSchema = z.strictObject({ text: messageText });
+export const messageWorkItemRequestSchema = z.strictObject({ text: boundedMessageText });
 export const reassignWorkItemRequestSchema = z.strictObject({ routeCardId: id, targetWorkItemId: id });
 export const reassignWorkItemResponseSchema = conversationCardEntrySchema.extend({ card: taskRoutedCardSchema });
 export const rebaseWorkItemRequestSchema = z.strictObject({ candidateSha: gitShaSchema });

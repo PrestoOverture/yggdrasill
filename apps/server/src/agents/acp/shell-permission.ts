@@ -7,7 +7,17 @@ function record(value: unknown): Record<string, unknown> | undefined {
 
 const bashFields = new Set(["command", "description", "timeout", "dangerouslyDisableSandbox", "run_in_background"]);
 
-export function shellPermission(agentId: string, call: ToolCallUpdate): ShellPermission | undefined {
+function codexSearchCommand(command: string): string {
+  // Codex shlex-joins its argv. The adapter removes the shell prefix but leaves
+  // adjacent quoted chunks intact when the script contains a caret inside quotes.
+  // Decode only a single, mixed-quote word of literal chunks, once.
+  if (!command.startsWith('"rg ')) return command;
+  const chunks = command.match(/'[^']*'|"[^"\\$`]*"/g);
+  if (!chunks?.some(chunk => chunk.startsWith("'")) || chunks.join("") !== command) return command;
+  return chunks.map(chunk => chunk.slice(1, -1)).join("");
+}
+
+export function shellPermission(agentId: string, call: ToolCallUpdate, reportedKind?: string): ShellPermission | undefined {
   const input = record(call.rawInput);
   if (!input) return;
   if (agentId === "claude" && call.kind === "execute" && record(call._meta?.claudeCode)?.toolName === "Bash" &&
@@ -20,6 +30,6 @@ export function shellPermission(agentId: string, call: ToolCallUpdate): ShellPer
   if (agentId === "codex" && call.kind === "execute" && !call.content?.length &&
       typeof input.command === "string" && typeof input.cwd === "string" &&
       Object.keys(input).every(key => key === "command" || key === "cwd")) {
-    return { command: input.command, cwd: input.cwd };
+    return { command: reportedKind === "search" ? codexSearchCommand(input.command) : input.command, cwd: input.cwd };
   }
 }

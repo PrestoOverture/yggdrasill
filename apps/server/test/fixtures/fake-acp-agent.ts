@@ -101,7 +101,14 @@ let finishCancellation: (() => void) | undefined;
 let conflictTarget: string | undefined;
 const conflictFiles = ["tracked.txt", "staged.txt"];
 const connection = new AgentApp()
-  .onRequest("initialize", ({ params }) => {
+  .onRequest("initialize", async ({ params }) => {
+    if (agentArgs.includes("--hang-on-start")) await new Promise(() => {});
+    if (agentArgs.includes("--startup-progress")) {
+      for (let step = 0; step < 16; step++) {
+        writeSync(2, "Startup still progressing\n");
+        await Bun.sleep(40);
+      }
+    }
     const { fs, terminal, subagents } = params.clientCapabilities ?? {};
     if (fs?.readTextFile || fs?.writeTextFile || terminal) {
       throw new Error("Unexpected client capability");
@@ -282,12 +289,14 @@ const connection = new AgentApp()
         await exerciseMcpPermissions("get_task", "ask_question");
       } else if (prompt.text.startsWith("Review shell ")) {
         const commands = JSON.parse(prompt.text.slice("Review shell ".length)) as {
-          title: string; command: string; cwd?: string; extraInput?: Record<string, unknown>;
+          title: string; command: string; cwd?: string; extraInput?: Record<string, unknown>; codexSearchPath?: string;
         }[];
-        for (const { title, command, cwd, extraInput } of commands) {
+        for (const { title, command, cwd, extraInput, codexSearchPath } of commands) {
           const toolCallId = crypto.randomUUID();
+          const locations = codexSearchPath ? [{ path: codexSearchPath }] : undefined;
+          if (locations && codexModes) await update({ sessionUpdate: "tool_call", toolCallId, title, kind: "search", status: "in_progress" });
           const option = await requestPermission({
-            toolCallId, title, kind: "execute",
+            toolCallId, title, kind: "execute", status: "pending", locations,
             ...(codexModes ? { rawInput: { command, cwd: cwd ?? process.cwd(), ...extraInput } } :
               { rawInput: { command, ...extraInput }, _meta: { claudeCode: { toolName: "Bash" } } }),
           });
