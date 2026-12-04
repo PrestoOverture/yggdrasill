@@ -680,3 +680,19 @@ The person reviewed every image before the push. Changes:
 
 **Open (Gemini, when quota returns):** rename Land → Merge in the UI (`apps/web/src/i18n/strings.ts`, statuses such as "Ready to land"), then retake the README screenshots that show Land.
 - **Follow-up (same day):** the tree image now carries the opening text itself — a Norse-myth line plus "the coordinator is the root, every worker agent a branch carrying its own Task" — and the README line under it is gone. New `docs/images/modes.*.svg` (from `modes.py`) before the two-modes table: the switch, the conversation's Task cards and the Board showing the same Tasks.
+| 17.2 Acceptance package store and coordinator tools (`8e5d54f`):
+- `acceptance_freeze` / `status` / `revise` / `cancel` (coordinator-only, inline files streamed into Docker volumes);
+- base check twice with c2c's states and problem codes;
+- wakes, and restart turns a check into `infra_error`;
+- versioned revise;
+- `create_task` attachment checked for frozen, project and base;
+- leak guards and the worker event scan (`packageExposed`) | Codex (T3 worktree) | Claude merged main into the worktree and re-ran all checks (569, 2 opt-in skips). Live Docker run by Codex: `new_passes_on_base` rejected, then a good package frozen. Merged `c228112` |
+| 16.14 Web browser sessions (`d95b367`, on top of 16.13):
+- `/pair` exchange that clears the hash, with a message per failure reason;
+- signed-out screen;
+- cookie REST and `/ws` (no token in the URL; legacy `?token=` still works);
+- after a restart the socket reconnects by itself, and "Signed out…" shows only when the session is gone;
+- Settings → Browsers (list, revoke, sign out, link for another browser);
+- dev mode through Vite | Gemini (T3 worktree) | Claude merged main into the worktree and re-ran all checks (589). Gemini's real-browser check: pair → app, restart → same tab reconnects, revoke → signed out, reused link → "already used". 16.13 + 16.14 merged together; README quick start updated |
+
+**17.4 waiting for Gemini (2026-12-04 ~17:10).** The re-dispatched run stopped on Gemini's quota again; it resets in about 117 h (5 days). Partial, uncommitted work is kept in two worktrees (`t3/acceptance-evidence-ui`, `t3/acceptance-evidence-ui-1`). Per the person's rule we wait for Gemini. 17.3 (Codex) does not depend on 17.4.

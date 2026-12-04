@@ -79,7 +79,7 @@ bun install
 bun run start
 ```
 
-打开终端打印的 `http://127.0.0.1:4317/?token=…`，填入本地 Git 仓库的绝对路径添加项目，选一个 coordinator agent 就能开始对话。可选：在 Settings → Project → Task workers 中切换为 Autonomous 模式。
+打开终端打印的一次性链接（`http://127.0.0.1:4317/pair#token=…`），之后浏览器重启服务器也保持登录（Settings → Browsers 可查看和撤销）。填入本地 Git 仓库的绝对路径添加项目，选一个 coordinator agent 就能开始对话。可选：在 Settings → Project → Task workers 中切换为 Autonomous 模式。
 
 开发模式：`bun run dev`（打开打印的 Vite 地址）。选项：`--port` / `YGG_PORT`（`4317`），`--data-dir` / `YGG_DATA_DIR`（`~/.yggdrasill`）。
 
