@@ -1,6 +1,7 @@
 import { Database } from "bun:sqlite";
 import { basename } from "node:path";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
+import { realpathSync } from "node:fs";
 import {
   agentEventSchema,
   presetSchema,
@@ -19,9 +20,15 @@ import { builtInPresets } from "../orchestration/presets.js";
 
 import { projectIdentity } from "./project-identity.js";
 import { openM8Store } from "./m8.js";
+import { openBrowserAuthStore } from "./browser-auth.js";
 
 export function openStore(filename: string) {
   const db = new Database(filename, { strict: true });
+  // Cookies span loopback ports. The canonical database path names this instance across launches.
+  const instanceId = filename === ":memory:" || !filename
+    ? randomUUID()
+    : createHash("sha256").update(realpathSync(filename)).digest("hex").slice(0, 32);
+  const browserAuth = openBrowserAuthStore(db, instanceId);
   db.exec(`
     CREATE TABLE IF NOT EXISTS projects (
       id TEXT PRIMARY KEY,
@@ -85,6 +92,7 @@ export function openStore(filename: string) {
     },
 
     m8,
+    browserAuth,
 
     listProjects(): Project[] {
       identity.refresh();

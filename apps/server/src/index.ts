@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { loadAgentRegistry } from "./agents/registry.js";
 import { createBoardVerifier } from "./board/verify.js";
+import { createBrowserAuth } from "./http/browser-auth.js";
 import { createRequestHandler } from "./http/handler.js";
 import { createMcpService } from "./mcp/server.js";
 import { registerTaskTools } from "./mcp/task-tools.js";
@@ -28,6 +29,7 @@ export function startServer(options: {
 }) {
   const token = randomBytes(32).toString("hex");
   const hub = createWebSocketHub(options.store);
+  const browserAuth = createBrowserAuth(options.store.browserAuth, hub.closeBrowserSession);
   const registry = loadAgentRegistry(options.dataDir);
   const profiles = createProfiles(options.store, registry, options.dataDir);
   const mcp = createMcpService({
@@ -47,7 +49,8 @@ export function startServer(options: {
   const verifier = createBoardVerifier(options.store, options.dataDir);
   registerTaskTools(mcp, m8);
   const handle = createRequestHandler({
-    ...options, token, webRoot, mcp, runs, m8, verifier, agents: { registry, profiles, sessions }, publishBoard: hub.publishBoard,
+    ...options, token, webRoot, mcp, runs, m8, verifier, browserAuth,
+    agents: { registry, profiles, sessions }, publishBoard: hub.publishBoard,
   });
 
   const server = Bun.serve({
@@ -67,7 +70,7 @@ export function startServer(options: {
       }
       return handle(request, {
         origin: server.url.origin,
-        upgrade: wsRequest => server.upgrade(wsRequest),
+        upgrade: (wsRequest, upgradeOptions) => server.upgrade(wsRequest, upgradeOptions ?? { data: undefined }),
       });
     },
     websocket: hub.websocket,
@@ -75,10 +78,11 @@ export function startServer(options: {
 
   const stop = server.stop.bind(server);
   server.stop = async (closeActiveConnections) => {
+    browserAuth.stop();
     await Promise.all([m8.shutdown(), verifier.shutdown()]);
     await stop(closeActiveConnections);
   };
-  return { server, token, hub, m8 };
+  return { server, token, pairingLink: browserAuth.startupLink(server.url.origin), hub, m8 };
 }
 
 if (import.meta.main) {
@@ -98,7 +102,8 @@ if (import.meta.main) {
   mkdirSync(dataDir, { recursive: true, mode: 0o700 });
   const store = openStore(join(dataDir, "ygg.db"));
 
-  const { server, token } = startServer({ store, dataDir, port, dev: values.dev });
-  console.log(`${server.url.origin}/?token=${token}`);
-  if (values.dev) console.log(`Vite: http://127.0.0.1:5173/?token=${token}`);
+  const { pairingLink } = startServer({ store, dataDir, port, dev: values.dev });
+  const openingLink = new URL(pairingLink);
+  if (values.dev) openingLink.port = "5173";
+  process.stdout.write(`${openingLink.href}\n`);
 }
