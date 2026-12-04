@@ -660,3 +660,8 @@ Verdict: M9.2 works end to end through Verify and decay; the Task → Land → s
 - Our improvements: hashed credentials and tokens, sliding expiry, failed-attempt backoff.
 - Split: 16.13 server (Codex, dispatched), then 16.14 web (Gemini).
 - New working rule: when unsure, look at how open-source tools do it first.
+| 17.1 M11 foundation (`d6d008a`):
+- additive protocol: `acceptance` summary on WorkItem / candidate, `acceptancePackageId`, `confirmAcceptanceFailed` + 409, `caughtBy` / `override` values, verification `source: "acceptance"` + `isolation`, feature `concern`, attention fields, `ProjectSettings.acceptance`, coordinator tool schemas;
+- `ContainerEngine` + Docker engine: digest → setup → external network disconnected → `run.sh`, liveness watchdog without timeout, explicit cancel, label cleanup, harness / candidate user separation;
+- worker Seatbelt `file-read*` deny for the data dir, acceptance metadata and Docker sockets;
+- `probe:worker` with 11 checks | Codex (T3 worktree) | Claude merged main into the worktree and re-ran all checks (550, 1 opt-in skip). Live evidence (Codex): Alpine run with `YGG_LIVE_DOCKER=1` (18 tests), `probe:worker` 11/11 with the real Codex adapter. Docker is called with argument arrays only. Merged; main tree identical to the tested tree |
