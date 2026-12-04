@@ -641,3 +641,8 @@ Verdict: M9.2 works end to end through Verify and decay; the Task → Land → s
 - Codex quiet reads decode Codex's shlex-joined search word once (root cause of B10);
 - the REST Task diff is redacted like MCP;
 - JSON 413 above 8 MiB, and message text capped at 65,536 code units | Codex (T3 worktree) | Claude merged main into the worktree and re-ran all checks (521), and read the decode (only `search` kind, literal chunks only, then the existing allowlist). Merged `442e50e`; main tree identical to the tested tree |
+
+**Decided by the person (2026-12-04, M11 follow-ups):**
+- **Land rerun.** If the target is unchanged, Land does not re-run acceptance. Otherwise there is no fixed rule: the coordinator decides whether a re-run is needed.
+- **Token.** It stays per-launch (option a). After a restart the web says to reopen the new link (16.12).
+- **Board statuses.** Before settling "can in-process tests earn solid green", define what each Board status promises the person.
