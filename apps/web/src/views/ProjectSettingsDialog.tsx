@@ -11,6 +11,7 @@ import type {
   Run,
   UpdateProfileRequest,
   UpdateProjectSettingsRequest,
+  WorkItem,
   WorkerAutonomy,
 } from "@ygg/protocol";
 import { STRINGS } from "../i18n/strings.js";
@@ -46,6 +47,7 @@ type ProjectSettingsDialogProps = {
   legacySessions: readonly SessionViewModel[];
   legacyRuns: readonly Run[];
   timelines: ReadonlyMap<string, readonly AgentEvent[]>;
+  workItems?: readonly WorkItem[];
   pendingProviderChange: ProviderChangeConfirmationRequired | null;
   onRefreshCatalog: () => void;
   onSelectCoordinator: (
@@ -74,6 +76,7 @@ export function ProjectSettingsDialog({
   legacySessions,
   legacyRuns,
   timelines,
+  workItems = [],
   pendingProviderChange,
   onRefreshCatalog,
   onSelectCoordinator,
@@ -132,6 +135,16 @@ export function ProjectSettingsDialog({
   const profileNames = useMemo(
     () => new Map(profiles.map(p => [p.id, p.name])),
     [profiles],
+  );
+
+  const workItemSessionIds = useMemo(
+    () =>
+      new Set(
+        workItems
+          .map(item => item.sessionId)
+          .filter((id): id is string => typeof id === "string" && id.length > 0),
+      ),
+    [workItems],
   );
 
   async function handleSaveCoordinator(event: FormEvent) {
@@ -545,6 +558,8 @@ export function ProjectSettingsDialog({
               sessions={legacySessions}
               runs={legacyRuns}
               timelines={timelines}
+              coordinatorSessionId={conversation?.coordinator?.sessionId ?? null}
+              workItemSessionIds={workItemSessionIds}
             />
           )}
         </div>

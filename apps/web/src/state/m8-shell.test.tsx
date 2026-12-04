@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { describe, expect, it } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import {
@@ -22,8 +24,14 @@ import {
   buildBranchRailViewModel,
   buildL1RailViewModel,
   buildL2RailViewModel,
+  computeBoardAreas,
+  isBoardHeaderCompact,
 } from "./board.js";
-import { deriveCardSupersedingMaps, getLatestReadyCardIdByWorkItem } from "./m8-cards.js";
+import {
+  deriveCardActions,
+  deriveCardSupersedingMaps,
+  getLatestReadyCardIdByWorkItem,
+} from "./m8-cards.js";
 import {
   getInitialLandConfirmation,
   getLandConfirmationFromResponse,
@@ -31,9 +39,10 @@ import {
 import type { CoordinatorAgentInfo } from "./m8-coordinator.js";
 import { groupWorkItemsForSidebar } from "./m8-tasks.js";
 import { deriveProjectRuns } from "./orchestration.js";
-import { deriveProjectSessions } from "./viewModels.js";
+import { deriveProjectSessions, deriveSessionViewModel } from "./viewModels.js";
 import { initialWorkspace, reduceWorkspace } from "./workspace.js";
 import { BranchRail, L1FeatureRail, L2SampleRail } from "../views/BoardView.js";
+import { ConnectionBanner } from "../views/ConnectionBanner.js";
 import {
   CheckSetupEvidence,
   DiffFlagChips,
@@ -46,9 +55,15 @@ import {
   ConversationCardView,
   type CardActionCallbacks,
 } from "../views/ConversationCardView.js";
-import { ClosedTaskOfferBanner, ConversationView } from "../views/ConversationView.js";
+import {
+  ClosedTaskOfferBanner,
+  ComposerErrorBanner,
+  ConversationView,
+} from "../views/ConversationView.js";
 import { CoordinatorPicker } from "../views/CoordinatorPicker.js";
 import { FilePreviewPanel } from "../views/FilePreviewPanel.js";
+import { HistoryView } from "../views/HistoryView.js";
+import { MiddleHeader } from "../views/MiddleHeader.js";
 import { ProjectSettingsDialog } from "../views/ProjectSettingsDialog.js";
 import { Sidebar } from "../views/Sidebar.js";
 import { TaskPanel } from "../views/TaskPanel.js";
@@ -3746,5 +3761,396 @@ describe("M8 Web Shell SSR rendering against stubbed runtime", () => {
     expect(panel28Html).toContain("404 other tests unaffected");
     expect(panel28Html).toContain("rejects negative byte sizes");
     expect(panel28Html).toContain('<details class="m8-falsification-cases">');
+  });
+
+  it("renders disconnected and restarted connection banners, marks Working tasks disconnected, and shows readable send failure with retry", () => {
+    // Disconnected & restarted top-of-main-area banners
+    expect(renderToStaticMarkup(<ConnectionBanner connectionStatus="Connected" />)).toBe("");
+    expect(
+      renderToStaticMarkup(<ConnectionBanner connectionStatus="Reconnecting" isDemoMode={true} />),
+    ).toBe("");
+
+    const reconnectingBanner = renderToStaticMarkup(
+      <ConnectionBanner connectionStatus="Reconnecting" />,
+    );
+    expect(reconnectingBanner).toContain("Server not reachable — retrying…");
+    expect(reconnectingBanner).toContain('data-connection-banner="reconnecting"');
+
+    const restartedBanner = renderToStaticMarkup(
+      <ConnectionBanner connectionStatus="Restarted" />,
+    );
+    expect(restartedBanner).toContain(
+      "The server restarted. Open the new link printed in the terminal.",
+    );
+    expect(restartedBanner).toContain('data-connection-banner="restarted"');
+
+    // Disconnected Sidebar & TaskPanel do not show stale Working state as live
+    const workingTask = workItemSchema.parse({
+      id: "task-live-1",
+      projectId: "proj-1",
+      number: 5,
+      title: "Hold during restart",
+      brief: "hold",
+      profileId: "default:codex",
+      branch: "ygg/task-live-1",
+      targetBranch: "main",
+      baseSha: "a".repeat(40),
+      state: "working",
+      dependsOn: [],
+      featureIds: [],
+      overlappingWorkItemIds: [],
+      createdAt: "2026-12-04T10:00:00.000Z",
+      updatedAt: "2026-12-04T10:01:00.000Z",
+    });
+    const groups = groupWorkItemsForSidebar([workingTask]);
+
+    const disconnectedSidebarHtml = renderToStaticMarkup(
+      <Sidebar
+        projects={[]}
+        selectedProjectId="proj-1"
+        taskGroups={groups}
+        selectedTaskId={null}
+        selectedFilePath={null}
+        sidebarMode="expanded"
+        canToggleExpandInPlace={true}
+        onToggleExpandInPlace={() => {}}
+        onSelectProject={() => {}}
+        onOpenAddProject={() => {}}
+        onSelectTask={() => {}}
+        onSelectFile={() => {}}
+        onOpenSettings={() => {}}
+        connectionStatus="Restarted"
+        isDemoMode={false}
+        files={[]}
+      />,
+    );
+    expect(disconnectedSidebarHtml).toContain(STRINGS.shell.disconnectedWorkingGroup);
+    expect(disconnectedSidebarHtml).toContain("Last known: Working");
+    expect(disconnectedSidebarHtml).toContain('data-conn="restarted"');
+
+    const disconnectedRailHtml = renderToStaticMarkup(
+      <Sidebar
+        projects={[]}
+        selectedProjectId="proj-1"
+        taskGroups={groups}
+        selectedTaskId={null}
+        selectedFilePath={null}
+        sidebarMode="rail"
+        canToggleExpandInPlace={false}
+        onToggleExpandInPlace={() => {}}
+        onSelectProject={() => {}}
+        onOpenAddProject={() => {}}
+        onSelectTask={() => {}}
+        onSelectFile={() => {}}
+        onOpenSettings={() => {}}
+        connectionStatus="Restarted"
+        isDemoMode={false}
+        files={[]}
+      />,
+    );
+    expect(disconnectedRailHtml).toContain(STRINGS.shell.disconnectedWorkingGroup);
+    expect(disconnectedRailHtml).not.toContain('m8-rail-badge is-active');
+
+    const disconnectedPanelHtml = renderToStaticMarkup(
+      <TaskPanel
+        workItem={workingTask}
+        detail={null}
+        detailLoading={false}
+        detailError={null}
+        workerEvents={[]}
+        workItems={[workingTask]}
+        activeTab="thread"
+        onChangeTab={() => {}}
+        onBoardMode={false}
+        onClose={() => {}}
+        onSendMessage={async () => {}}
+        onCancel={async () => {}}
+        onDiscard={async () => {}}
+        onRebaseRetest={async () => {}}
+        onLand={async () => ({ status: "accepted" })}
+        cardCallbacks={noopCallbacks}
+        connectionStatus="Restarted"
+        isDemoMode={false}
+      />,
+    );
+    expect(disconnectedPanelHtml).toContain(STRINGS.shell.disconnectedLabel);
+    expect(disconnectedPanelHtml).not.toContain(">Working<");
+
+    // Readable send failure with Try again action (retryable) vs Restarted (no retry button)
+    const retryableErrHtml = renderToStaticMarkup(
+      <ComposerErrorBanner
+        message={STRINGS.conversation.sendFailedUnreachable}
+        canRetry={true}
+        sending={false}
+        onRetry={() => {}}
+        onDismiss={() => {}}
+      />,
+    );
+    expect(retryableErrHtml).toContain(STRINGS.conversation.sendFailedUnreachable);
+    expect(retryableErrHtml).toContain(STRINGS.conversation.retrySend);
+    expect(retryableErrHtml).not.toContain("Failed to fetch");
+
+    const restartedErrHtml = renderToStaticMarkup(
+      <ComposerErrorBanner
+        message={STRINGS.conversation.sendFailedRestarted}
+        canRetry={false}
+        sending={false}
+        onRetry={() => {}}
+        onDismiss={() => {}}
+      />,
+    );
+    expect(restartedErrHtml).toContain(STRINGS.conversation.sendFailedRestarted);
+    expect(restartedErrHtml).not.toContain(STRINGS.conversation.retrySend);
+  });
+
+  it("keeps header actions reachable at 390px and wraps long approval option labels inside their card", () => {
+    // Header & Board narrow-width layout and CSS wrapping/stacking rules
+    const shellCss = readFileSync(resolve(import.meta.dir, "../views/M8Shell.css"), "utf8");
+    const stylesCss = readFileSync(resolve(import.meta.dir, "../styles.css"), "utf8");
+
+    expect(isBoardHeaderCompact(342)).toBe(true); // 390px viewport - 48px icon rail
+    expect(isBoardHeaderCompact(752)).toBe(true); // 800px viewport - 48px icon rail
+    expect(isBoardHeaderCompact(1232)).toBe(false); // 1280px viewport - 48px icon rail
+    expect(computeBoardAreas(342, "L0").stacked).toBe(true);
+    expect(computeBoardAreas(342, "L0").railOverlaysMap).toBe(false);
+
+    // MiddleHeader allows wrapping and renders mode tabs + Task panel button
+    const headerHtml = renderToStaticMarkup(
+      <MiddleHeader
+        project={{ id: "p1", name: "yggdrasill", path: "/repo", addedAt: "2026-12-04T00:00:00Z" }}
+        coordinator={{
+          profileId: "default:codex",
+          sessionId: "s1",
+          status: "idle",
+        }}
+        coordinatorProfileName="Codex · default"
+        mode="chat"
+        onChangeMode={() => {}}
+        onOpenCoordinatorSettings={() => {}}
+        isDemoMode={false}
+        rightPanelOpen={false}
+        onToggleRightPanel={() => {}}
+        canToggleRightPanel={true}
+      />,
+    );
+    expect(headerHtml).toContain(STRINGS.shell.modes.conversation);
+    expect(headerHtml).toContain(STRINGS.shell.modes.board);
+    expect(headerHtml).toContain(STRINGS.shell.openTaskPanel);
+    expect(headerHtml).toContain("m8-coordinator-pill-text");
+
+    expect(shellCss).toMatch(/\.m8-middle-header\s*\{[^}]*flex-wrap:\s*wrap;/su);
+    expect(shellCss).toMatch(/\.board-view\[data-compact-header="true"\]\s+\.board-header-actions[^{]*\{[^}]*flex-wrap:\s*wrap;/su);
+    expect(shellCss).toMatch(/\.board-view\[data-stacked="true"\]\s+\.board-body\s*\{[^}]*flex-direction:\s*column;/su);
+    expect(shellCss).toMatch(/\.board-view\[data-stacked="true"\]\s+\.board-rail-pane\s*\{[^}]*width:\s*100%/su);
+
+    // Long approval option label renders fully in .approval-btn and CSS enforces wrapping inside card
+    const longOptionLabel =
+      "Yes, and don't ask again for commands that start with `rg -n -C 4 \"deriveCardActions|openTaskId\" apps/web/src/views/ConversationCardView.tsx apps/web/src/state/m8-cards.ts`";
+    const approvalEntry = conversationEntrySchema.parse({
+      id: "entry-ap-long",
+      projectId: "proj-1",
+      seq: 10,
+      createdAt: "2026-12-04T10:00:00.000Z",
+      kind: "card",
+      card: {
+        kind: "approval",
+        sessionId: "sess-1",
+        requestId: "req-long",
+        title: "Run search command",
+        options: [
+          { optionId: "allow_once", name: "Allow once", kind: "allow_once" },
+          { optionId: "allow_always", name: longOptionLabel, kind: "allow_always" },
+          { optionId: "reject_once", name: "Reject once", kind: "reject_once" },
+        ],
+        resolution: null,
+      },
+    }) as ConversationCardEntry;
+
+    const approvalHtml = renderToStaticMarkup(
+      <ConversationCardView
+        entry={approvalEntry}
+        workItemsById={new Map()}
+        callbacks={noopCallbacks}
+      />,
+    );
+    expect(approvalHtml).toContain("approval-btn");
+    expect(approvalHtml).toContain("Yes, and don&#x27;t ask again for commands that start with");
+    expect(stylesCss).toMatch(
+      /\.approval-btn\s*\{[^}]*max-width:\s*100%;[^}]*white-space:\s*normal;[^}]*overflow-wrap:\s*anywhere;/su,
+    );
+  });
+
+  it("groups History sessions accurately, shows one Verify 409 message, and omits self Open Task inside TaskPanel", () => {
+    // 1. HistoryView separates M8 coordinator & Task worker sessions from Legacy sessions
+    //    and does not label the coordinator's internal briefing as "user message"
+    const coordSession = {
+      id: "sess-coord",
+      projectId: "proj-1",
+      profileId: "default:codex",
+      agentId: "codex",
+      title: "Project coordinator",
+      cwd: "/repo",
+      status: "idle" as const,
+      role: "coordinator",
+      createdAt: "2026-12-04T10:00:00.000Z",
+    };
+    const workerSession = {
+      id: "sess-worker-1",
+      projectId: "proj-1",
+      profileId: "default:codex",
+      agentId: "codex",
+      title: "#1 Add clamp helper",
+      cwd: "/repo/wt-1",
+      status: "closed" as const,
+      role: "task-worker",
+      createdAt: "2026-12-04T10:01:00.000Z",
+    };
+    const coordEvents = [
+      {
+        kind: "user_message" as const,
+        text: "You are this project's coordinator. Read repository files and use get_board for Board facts.\n\nThis is your briefing. Acknowledge it briefly.",
+      },
+    ];
+    const historyHtml = renderToStaticMarkup(
+      <HistoryView
+        sessions={[
+          deriveSessionViewModel(coordSession, coordEvents),
+          deriveSessionViewModel(workerSession, []),
+        ]}
+        runs={[]}
+        timelines={new Map([[coordSession.id, coordEvents]])}
+        coordinatorSessionId={coordSession.id}
+        workItemSessionIds={new Set([workerSession.id])}
+      />,
+    );
+    expect(historyHtml).toContain("Coordinator &amp; Task sessions (2)");
+    expect(historyHtml).toContain(`${STRINGS.settings.legacySessionsTitle} (0)`);
+    expect(historyHtml).toContain(STRINGS.settings.noLegacySessions);
+    expect(historyHtml).toContain(STRINGS.settings.historyEventSystemBriefing);
+    expect(historyHtml).toContain('data-history-event-kind="system_briefing"');
+    expect(historyHtml).not.toContain(">user message<");
+
+    // 2. Single Verify 409 message in L2SampleRail (no duplicate .board-verify-note + .board-verify-error)
+    const conflictSample = boardSampleSceneSchema.parse({
+      version: 1,
+      featureId: "server-auth",
+      id: "auth-check",
+      text: "Requests without token get 401",
+      layer: { code: "fact", text: "Fact", borderStyle: "solid" },
+      status: {
+        code: "passed_unfalsified",
+        text: "Passed (unfalsified)",
+        symbol: "✓",
+        borderStyle: "dashed",
+      },
+      reasons: [],
+      boundBy: "apps/server/test/http.test.ts :: rejects missing token",
+      failureMessage: null,
+      source: { code: "not_found", text: "Source unavailable" },
+      history: [],
+      intents: [],
+      verifyIntent: {
+        code: "verify_sample",
+        params: { featureId: "server-auth", sampleId: "auth-check" },
+        enabled: false,
+        disabledReason: "Board tests are already running",
+      },
+    });
+    const l2ConflictVm = buildL2RailViewModel(conflictSample, null, undefined, {
+      verifyError: "Board tests are already running.",
+    });
+    const l2ConflictHtml = renderToStaticMarkup(
+      <L2SampleRail rail={l2ConflictVm} onDispatchIntent={() => {}} />,
+    );
+    expect(l2ConflictHtml).toContain('class="inline-error board-verify-error"');
+    expect(l2ConflictHtml).toContain("Board tests are already running.");
+    expect(l2ConflictHtml).not.toContain('class="board-verify-note"');
+
+    // 3. No self "Open Task" button on task_created card inside the already-open TaskPanel
+    const task1 = workItemSchema.parse({
+      id: "task-1",
+      projectId: "proj-1",
+      number: 1,
+      title: "Add clamp helper",
+      brief: "Add clamp helper and unit tests",
+      profileId: "default:codex",
+      branch: "ygg/task-1",
+      targetBranch: "main",
+      baseSha: "a".repeat(40),
+      state: "working",
+      dependsOn: [],
+      featureIds: [],
+      overlappingWorkItemIds: [],
+      createdAt: "2026-12-04T10:00:00.000Z",
+      updatedAt: "2026-12-04T10:01:00.000Z",
+    });
+    const taskCreatedCard = conversationEntrySchema.parse({
+      id: "card-created-1",
+      projectId: "proj-1",
+      seq: 2,
+      createdAt: "2026-12-04T10:00:01.000Z",
+      kind: "card",
+      card: {
+        kind: "task_created",
+        workItemId: "task-1",
+        taskNumber: 1,
+        title: "Add clamp helper",
+        overlappingWorkItemIds: [],
+      },
+    }) as ConversationCardEntry;
+
+    const workItemsById = new Map([[task1.id, task1]]);
+    expect(deriveCardActions(taskCreatedCard, workItemsById)).toEqual({
+      kind: "task_created",
+      isSettled: false,
+      canInspect: true,
+    });
+    expect(
+      deriveCardActions(taskCreatedCard, workItemsById, { openTaskId: task1.id }),
+    ).toEqual({
+      kind: "task_created",
+      isSettled: false,
+      canInspect: false,
+    });
+
+    // In Conversation stream: Open Task button IS offered
+    const conversationCardHtml = renderToStaticMarkup(
+      <ConversationCardView
+        entry={taskCreatedCard}
+        workItemsById={workItemsById}
+        callbacks={noopCallbacks}
+      />,
+    );
+    expect(conversationCardHtml).toContain(STRINGS.cards.inspectTask);
+
+    // Inside Task #1's already-open TaskPanel: Open Task button is NOT offered for Task #1
+    const panelHtml = renderToStaticMarkup(
+      <TaskPanel
+        workItem={task1}
+        detail={{
+          revision: 1,
+          workItem: task1,
+          messages: [],
+          cards: [taskCreatedCard],
+          diff: null,
+        }}
+        detailLoading={false}
+        detailError={null}
+        workerEvents={[]}
+        workItems={[task1]}
+        activeTab="thread"
+        onChangeTab={() => {}}
+        onBoardMode={false}
+        onClose={() => {}}
+        onSendMessage={async () => {}}
+        onCancel={async () => {}}
+        onDiscard={async () => {}}
+        onRebaseRetest={async () => {}}
+        onLand={async () => ({ status: "accepted" })}
+        cardCallbacks={noopCallbacks}
+      />,
+    );
+    expect(panelHtml).toContain("Add clamp helper");
+    expect(panelHtml).not.toContain(`>${STRINGS.cards.inspectTask}<`);
   });
 });

@@ -732,6 +732,8 @@ describe("M8 WS frame + REST page revision merging", () => {
       attempt: 0,
       maxSeq: 42,
       nextDelayMs: null,
+      hasConnected: true,
+      shouldRetry: true,
     };
     expect(createHelloMessage(reconnectState)).toEqual({ type: "hello", afterSeq: 42 });
     expect(createM8HelloMessage(reconnectState)).toEqual({

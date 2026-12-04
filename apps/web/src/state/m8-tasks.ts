@@ -233,8 +233,34 @@ export function groupWorkItemsForSidebar(items: readonly WorkItem[]): TaskSideba
 
 /**
  * Derives human-readable status label, visual tone, and optional sublabel for a WorkItem.
+ * When `options.disconnected` is true, in-flight live states are presented as disconnected
+ * rather than falsely appearing live.
  */
-export function getWorkItemStatusMeta(item: WorkItem): WorkItemStatusMeta {
+export function getWorkItemStatusMeta(
+  item: WorkItem,
+  options?: { disconnected?: boolean },
+): WorkItemStatusMeta {
+  const base = getLiveWorkItemStatusMeta(item);
+  if (!options?.disconnected) return base;
+
+  const isInFlight =
+    item.state === "working" ||
+    item.state === "reviewing" ||
+    item.state === "landing" ||
+    item.state === "queued" ||
+    item.state === "waiting" ||
+    (item.state === "ready" && Boolean(item.hostCheckRunning));
+
+  if (!isInFlight) return base;
+
+  return {
+    label: STRINGS.shell.disconnectedLabel,
+    tone: "muted",
+    sublabel: STRINGS.shell.disconnectedLastKnown(base.label),
+  };
+}
+
+function getLiveWorkItemStatusMeta(item: WorkItem): WorkItemStatusMeta {
   switch (item.state) {
     case "queued":
       return { label: "Queued", tone: "neutral" };

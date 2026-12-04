@@ -4400,6 +4400,8 @@ export function createM8StubRuntime(): M8StubRuntime {
       attempt: 0,
       maxSeq: nextSeq - 1,
       nextDelayMs: null,
+      hasConnected: true,
+      shouldRetry: true,
     };
     onStatus("Connected", connectedState);
     onMessage({

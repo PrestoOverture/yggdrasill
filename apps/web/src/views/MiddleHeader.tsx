@@ -10,6 +10,7 @@ type MiddleHeaderProps = {
   onChangeMode: (mode: ViewMode) => void;
   onOpenCoordinatorSettings: () => void;
   isDemoMode: boolean;
+  disconnected?: boolean;
   rightPanelOpen: boolean;
   onToggleRightPanel: () => void;
   canToggleRightPanel: boolean;
@@ -23,6 +24,7 @@ export function MiddleHeader({
   onChangeMode,
   onOpenCoordinatorSettings,
   isDemoMode,
+  disconnected = false,
   rightPanelOpen,
   onToggleRightPanel,
   canToggleRightPanel,
@@ -38,25 +40,33 @@ export function MiddleHeader({
             type="button"
             className="m8-coordinator-pill"
             onClick={onOpenCoordinatorSettings}
-            title={coordinator ? `${STRINGS.coordinator.statusPrefix}: ${coordinator.status}` : undefined}
+            title={
+              disconnected
+                ? STRINGS.shell.disconnectedCoordinatorTitle
+                : coordinator
+                  ? `${STRINGS.coordinator.statusPrefix}: ${coordinator.status}`
+                  : undefined
+            }
           >
             <span
               className="m8-tone-dot"
               data-tone={
-                !coordinator
-                  ? "neutral"
-                  : coordinator.status === "running"
-                    ? "active"
-                    : coordinator.status === "error"
-                      ? "danger"
-                      : coordinator.status === "awaiting_approval" ||
-                          coordinator.status === "interrupted"
-                        ? "warning"
-                        : "positive"
+                disconnected
+                  ? "muted"
+                  : !coordinator
+                    ? "neutral"
+                    : coordinator.status === "running"
+                      ? "active"
+                      : coordinator.status === "error"
+                        ? "danger"
+                        : coordinator.status === "awaiting_approval" ||
+                            coordinator.status === "interrupted"
+                          ? "warning"
+                          : "positive"
               }
               aria-hidden="true"
             />
-            <span>
+            <span className="m8-coordinator-pill-text">
               {coordinator
                 ? `${STRINGS.coordinator.coordinatorPrefix} ${coordinatorProfileName ?? coordinator.profileId}`
                 : STRINGS.coordinator.noCoordinatorBadge}

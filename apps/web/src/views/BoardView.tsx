@@ -48,6 +48,7 @@ import {
   getStatusVisual,
   getTreeNodeActivationIntent,
   initialBoardNav,
+  isBoardHeaderCompact,
   layoutBoardScene,
   mergeBoardViewportMeasurement,
   moveTreeFocus,
@@ -2032,9 +2033,17 @@ export function BoardView({
   const moveFeature = moveDialogTarget ? featureById.get(moveDialogTarget.featureId) : undefined;
   const draftAction = hudVm.actionControls.find(c => c.intent.code === "draft_board");
   const isMapEmpty = branchNodeVms.length === 0 && featureNodeVms.length === 0;
+  const isStacked = Boolean(layout?.areas.stacked);
+  const isCompactHeader =
+    viewport !== null ? isBoardHeaderCompact(viewport.containerWidthPx) : false;
 
   return (
-    <section className="board-view" aria-label={`Board for ${project.name}`}>
+    <section
+      className="board-view"
+      aria-label={`Board for ${project.name}`}
+      data-stacked={isStacked ? "true" : undefined}
+      data-compact-header={isCompactHeader ? "true" : undefined}
+    >
       <header className="board-header">
         <div className="board-header-row board-header-nav-row">
           <nav className="board-breadcrumbs" aria-label="Board navigation">
@@ -2605,7 +2614,7 @@ export function BoardView({
 
         <aside
           className="board-rail-pane"
-          style={layout ? { width: `${layout.areas.railArea.width}px` } : undefined}
+          style={layout && !isStacked ? { width: `${layout.areas.railArea.width}px` } : undefined}
           aria-label="Board detail rail"
         >
           {rightPanelOverride ? (

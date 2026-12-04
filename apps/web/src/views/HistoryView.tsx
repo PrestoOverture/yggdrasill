@@ -1,85 +1,161 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import type { AgentEvent, Run } from "@ygg/protocol";
 import { STRINGS } from "../i18n/strings.js";
 import { formatBoardTimestamp } from "../state/board.js";
 import { getRunStatusBadge, getTopologyLabel } from "../state/orchestration.js";
-import type { SessionViewModel } from "../state/viewModels.js";
+import {
+  getHistoryEventPresentation,
+  partitionHistorySessions,
+  type ManagedM8SessionRole,
+  type SessionViewModel,
+} from "../state/viewModels.js";
 
 type HistoryViewProps = {
   sessions: readonly SessionViewModel[];
   runs: readonly Run[];
   timelines: ReadonlyMap<string, readonly AgentEvent[]>;
+  coordinatorSessionId?: string | null;
+  workItemSessionIds?: ReadonlySet<string>;
 };
 
-export function HistoryView({ sessions, runs, timelines }: HistoryViewProps) {
+function SessionHistorySplit({
+  entries,
+  timelines,
+}: {
+  entries: readonly { vm: SessionViewModel; managedRole?: ManagedM8SessionRole }[];
+  timelines: ReadonlyMap<string, readonly AgentEvent[]>;
+}) {
   const [selectedSessionId, setSelectedSessionId] = useState<string | null>(
-    sessions[0]?.session.id ?? null,
+    entries[0]?.vm.session.id ?? null,
   );
 
-  const selectedSession =
-    sessions.find(vm => vm.session.id === selectedSessionId) ?? sessions[0] ?? null;
+  const selectedEntry =
+    entries.find(entry => entry.vm.session.id === selectedSessionId) ?? entries[0] ?? null;
+
+  return (
+    <div className="m8-history-split">
+      <ul className="m8-history-list">
+        {entries.map(({ vm, managedRole }) => (
+          <li key={vm.session.id}>
+            <button
+              type="button"
+              className={`m8-history-item ${
+                selectedEntry?.vm.session.id === vm.session.id ? "is-active" : ""
+              }`}
+              onClick={() => setSelectedSessionId(vm.session.id)}
+            >
+              <div className="m8-history-item-title">{vm.title}</div>
+              <div className="m8-history-item-meta">
+                {managedRole && (
+                  <span className="meta-pill" data-managed-role={managedRole}>
+                    {managedRole === "coordinator"
+                      ? STRINGS.settings.managedRoleCoordinator
+                      : STRINGS.settings.managedRoleWorker}
+                  </span>
+                )}
+                <span className="meta-pill">{vm.agentName}</span>
+                <span className="meta-pill">{vm.statusBadge.label}</span>
+                <span>{formatBoardTimestamp(vm.session.createdAt)}</span>
+              </div>
+            </button>
+          </li>
+        ))}
+      </ul>
+
+      {selectedEntry && (
+        <div className="m8-history-detail">
+          <div className="m8-history-detail-head">
+            <strong>{selectedEntry.vm.title}</strong>
+            <span className="meta-pill">{selectedEntry.vm.statusBadge.label}</span>
+          </div>
+          <div className="m8-history-timeline">
+            {selectedEntry.vm.items.length === 0 ? (
+              <p className="muted-note">
+                {(timelines.get(selectedEntry.vm.session.id) ?? []).length === 0
+                  ? "No recorded session events."
+                  : "Session events folded empty."}
+              </p>
+            ) : (
+              selectedEntry.vm.items.map(item => {
+                const presentation = getHistoryEventPresentation(selectedEntry.vm.session, item, {
+                  managedRole: selectedEntry.managedRole ?? null,
+                });
+                return (
+                  <div
+                    key={item.key}
+                    className="m8-history-event"
+                    data-history-event-kind={presentation.kindCode}
+                  >
+                    <span className="meta-pill">{presentation.label}</span>
+                    {"text" in item && <span className="m8-history-event-text">{item.text}</span>}
+                    {"title" in item && item.title && (
+                      <span className="m8-history-event-text">{item.title}</span>
+                    )}
+                    {"message" in item && (
+                      <span className="m8-history-event-text">{item.message}</span>
+                    )}
+                  </div>
+                );
+              })
+            )}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+export function HistoryView({
+  sessions,
+  runs,
+  timelines,
+  coordinatorSessionId = null,
+  workItemSessionIds,
+}: HistoryViewProps) {
+  const { managedSessions, legacySessions } = useMemo(
+    () =>
+      partitionHistorySessions(sessions, {
+        coordinatorSessionId,
+        workItemSessionIds,
+      }),
+    [sessions, coordinatorSessionId, workItemSessionIds],
+  );
+
+  const legacyEntries = useMemo(
+    () => legacySessions.map(vm => ({ vm })),
+    [legacySessions],
+  );
 
   return (
     <div className="m8-history-view">
-      <p className="muted-note">{STRINGS.settings.historyNotice}</p>
-
       <div className="m8-history-grid">
-        <section className="m8-history-section" aria-label={STRINGS.settings.legacySessionsTitle}>
+        {managedSessions.length > 0 && (
+          <section
+            className="m8-history-section"
+            aria-label={STRINGS.settings.managedSessionsTitle}
+            data-history-group="managed"
+          >
+            <h3>
+              {STRINGS.settings.managedSessionsTitle} ({managedSessions.length})
+            </h3>
+            <p className="muted-note">{STRINGS.settings.managedSessionsNotice}</p>
+            <SessionHistorySplit entries={managedSessions} timelines={timelines} />
+          </section>
+        )}
+
+        <section
+          className="m8-history-section"
+          aria-label={STRINGS.settings.legacySessionsTitle}
+          data-history-group="legacy"
+        >
           <h3>
-            {STRINGS.settings.legacySessionsTitle} ({sessions.length})
+            {STRINGS.settings.legacySessionsTitle} ({legacySessions.length})
           </h3>
-          {sessions.length === 0 ? (
+          <p className="muted-note">{STRINGS.settings.historyNotice}</p>
+          {legacySessions.length === 0 ? (
             <p className="muted-note">{STRINGS.settings.noLegacySessions}</p>
           ) : (
-            <div className="m8-history-split">
-              <ul className="m8-history-list">
-                {sessions.map(vm => (
-                  <li key={vm.session.id}>
-                    <button
-                      type="button"
-                      className={`m8-history-item ${
-                        selectedSession?.session.id === vm.session.id ? "is-active" : ""
-                      }`}
-                      onClick={() => setSelectedSessionId(vm.session.id)}
-                    >
-                      <div className="m8-history-item-title">{vm.title}</div>
-                      <div className="m8-history-item-meta">
-                        <span className="meta-pill">{vm.agentName}</span>
-                        <span className="meta-pill">{vm.statusBadge.label}</span>
-                        <span>{formatBoardTimestamp(vm.session.createdAt)}</span>
-                      </div>
-                    </button>
-                  </li>
-                ))}
-              </ul>
-
-              {selectedSession && (
-                <div className="m8-history-detail">
-                  <div className="m8-history-detail-head">
-                    <strong>{selectedSession.title}</strong>
-                    <span className="meta-pill">{selectedSession.statusBadge.label}</span>
-                  </div>
-                  <div className="m8-history-timeline">
-                    {selectedSession.items.length === 0 ? (
-                      <p className="muted-note">
-                        {(timelines.get(selectedSession.session.id) ?? []).length === 0
-                          ? "No recorded session events."
-                          : "Session events folded empty."}
-                      </p>
-                    ) : (
-                      selectedSession.items.map(item => (
-                        <div key={item.key} className="m8-history-event">
-                          <span className="meta-pill">{item.kind.replace("_", " ")}</span>
-                          {"text" in item && <span>{item.text}</span>}
-                          {"title" in item && item.title && <span>{item.title}</span>}
-                          {"message" in item && <span>{item.message}</span>}
-                        </div>
-                      ))
-                    )}
-                  </div>
-                </div>
-              )}
-            </div>
+            <SessionHistorySplit entries={legacyEntries} timelines={timelines} />
           )}
         </section>
 

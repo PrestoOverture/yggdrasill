@@ -1,5 +1,12 @@
 import { expect, test } from "bun:test";
-import { getSessionModeControl } from "./viewModels.js";
+import type { SessionInfo } from "@ygg/protocol";
+import { STRINGS } from "../i18n/strings.js";
+import {
+  deriveSessionViewModel,
+  getHistoryEventPresentation,
+  getSessionModeControl,
+  partitionHistorySessions,
+} from "./viewModels.js";
 
 test("the permission mode control shows the current label and the agent's options", () => {
   const mode = {
@@ -23,5 +30,107 @@ test("the permission mode control is disabled when the agent has no modes", () =
     currentLabel: "No modes",
     options: [],
     disabled: true,
+  });
+});
+
+test("partitionHistorySessions separates M8 coordinator and Task worker sessions from legacy sessions", () => {
+  const coordinatorSession: SessionInfo = {
+    id: "sess-coord",
+    projectId: "proj-1",
+    profileId: "default:codex",
+    agentId: "codex",
+    title: "Project coordinator",
+    cwd: "/repo",
+    status: "idle",
+    role: "coordinator",
+    createdAt: "2026-12-04T10:00:00.000Z",
+  };
+  const workerSession: SessionInfo = {
+    id: "sess-worker",
+    projectId: "proj-1",
+    profileId: "default:codex",
+    agentId: "codex",
+    title: "#1 Add clamp helper",
+    cwd: "/repo/wt-1",
+    status: "closed",
+    role: "task-worker",
+    createdAt: "2026-12-04T10:01:00.000Z",
+  };
+  const legacySession: SessionInfo = {
+    id: "sess-legacy",
+    projectId: "proj-1",
+    profileId: "default:claude",
+    agentId: "claude",
+    title: "Old M2 free chat",
+    cwd: "/repo",
+    status: "closed",
+    createdAt: "2026-12-01T10:00:00.000Z",
+  };
+
+  const vms = [
+    deriveSessionViewModel(coordinatorSession, []),
+    deriveSessionViewModel(workerSession, []),
+    deriveSessionViewModel(legacySession, []),
+  ];
+
+  const partitioned = partitionHistorySessions(vms);
+  expect(partitioned.managedSessions.map(e => ({ id: e.vm.session.id, role: e.managedRole }))).toEqual([
+    { id: "sess-coord", role: "coordinator" },
+    { id: "sess-worker", role: "task-worker" },
+  ]);
+  expect(partitioned.legacySessions.map(vm => vm.session.id)).toEqual(["sess-legacy"]);
+});
+
+test("getHistoryEventPresentation labels coordinator briefing and server wakes accurately (never as user message)", () => {
+  const coordinatorSession: SessionInfo = {
+    id: "sess-coord",
+    projectId: "proj-1",
+    profileId: "default:codex",
+    agentId: "codex",
+    title: "Project coordinator",
+    cwd: "/repo",
+    status: "idle",
+    role: "coordinator",
+    createdAt: "2026-12-04T10:00:00.000Z",
+  };
+
+  const briefing = getHistoryEventPresentation(coordinatorSession, {
+    kind: "user_message",
+    key: "u-0",
+    text: "You are this project's coordinator. Read repository files and use get_board for Board facts.\n\nThis is your briefing. Acknowledge it briefly.",
+  });
+  expect(briefing).toEqual({
+    kindCode: "system_briefing",
+    label: STRINGS.settings.historyEventSystemBriefing,
+  });
+
+  const wake = getHistoryEventPresentation(coordinatorSession, {
+    kind: "user_message",
+    key: "u-1",
+    text: "Server Task update. Use get_task or list_tasks for current facts.",
+  });
+  expect(wake).toEqual({
+    kindCode: "server_wake",
+    label: STRINGS.settings.historyEventServerWake,
+  });
+
+  const reviewWake = getHistoryEventPresentation(coordinatorSession, {
+    kind: "user_message",
+    key: "u-2",
+    text: "Server candidate review for Task #1.",
+  });
+  expect(reviewWake).toEqual({
+    kindCode: "review_wake",
+    label: STRINGS.settings.historyEventReviewWake,
+  });
+
+  const realUser = getHistoryEventPresentation(coordinatorSession, {
+    kind: "user_message",
+    key: "u-3",
+    text: "Start a Task to add clamp()",
+  });
+  expect(realUser).toEqual({
+    kindCode: "user_message",
+    label: STRINGS.settings.historyEventUserMessage,
   });
 });

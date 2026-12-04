@@ -9,6 +9,7 @@ import { STRINGS } from "../i18n/strings.js";
 import type { ComposerAnchorChip } from "./m8-anchors.js";
 import { hasPassedHostCheck } from "./m8-checks.js";
 import { getWorkItemActions } from "./m8-tasks.js";
+import { formatSendError, type ConnectionStatus } from "./reconnect.js";
 
 export type CardActionState =
   | {
@@ -110,11 +111,12 @@ export type ComposerSubmitResult =
   | { status: "sent" }
   | { status: "point_to_approval"; pendingApprovalCardIds: readonly string[]; text: string }
   | { status: "offer_coordinator"; offer: ClosedTaskFallbackOffer }
-  | { status: "error"; message: string };
+  | { status: "error"; message: string; canRetry?: boolean };
 
 export type ComposerDraftState = {
   draft: string;
   sendError: string | null;
+  sendErrorCanRetry?: boolean;
   pendingYesNudge: {
     pendingApprovalCardIds: readonly string[];
     text: string;
@@ -234,6 +236,11 @@ export type DeriveCardActionsOptions = {
    * stay settled and never revive after a later land.
    */
   latestBaseBehindCardIdByWorkItem?: ReadonlyMap<string, string>;
+  /**
+   * When rendered inside an already-open Task panel, the ID of that open Task so
+   * `task_created` cards for the same Task do not offer a redundant "Open Task" action.
+   */
+  openTaskId?: string | null;
 };
 
 /**
@@ -346,7 +353,8 @@ export function deriveCardActions(
       return {
         kind: "task_created",
         isSettled: false,
-        canInspect: workItemsById.has(card.workItemId),
+        canInspect:
+          workItemsById.has(card.workItemId) && options?.openTaskId !== card.workItemId,
       };
 
     case "task_routed": {
@@ -731,9 +739,19 @@ export async function executeComposerSubmit(params: {
   anchors: readonly ComposerAnchorChip[];
   bypassYesGuard?: boolean;
   route?: SendConversationMessageRequest["route"];
+  connectionStatus?: ConnectionStatus;
   onSendMessage: SendConversationMessageFn;
 }): Promise<ComposerSubmitResult> {
-  const { text, entries, workItems, anchors, bypassYesGuard = false, route, onSendMessage } = params;
+  const {
+    text,
+    entries,
+    workItems,
+    anchors,
+    bypassYesGuard = false,
+    route,
+    connectionStatus,
+    onSendMessage,
+  } = params;
 
   if (route !== "coordinator") {
     const decision = evaluateComposerSubmission(text, entries, workItems);
@@ -757,9 +775,11 @@ export async function executeComposerSubmit(params: {
     if (offer) {
       return { status: "offer_coordinator", offer };
     }
+    const formatted = formatSendError(err, connectionStatus);
     return {
       status: "error",
-      message: err instanceof Error ? err.message : "Failed to send message",
+      message: formatted.message,
+      ...(formatted.canRetry ? {} : { canRetry: false }),
     };
   }
 }
@@ -773,6 +793,7 @@ export function applyComposerSubmitResult(
       return {
         draft: "",
         sendError: null,
+        sendErrorCanRetry: false,
         pendingYesNudge: null,
         pendingClosedTaskOffer: null,
       };
@@ -780,6 +801,7 @@ export function applyComposerSubmitResult(
       return {
         ...state,
         sendError: null,
+        sendErrorCanRetry: false,
         pendingYesNudge: null,
         pendingClosedTaskOffer: result.offer,
       };
@@ -787,6 +809,7 @@ export function applyComposerSubmitResult(
       return {
         ...state,
         sendError: null,
+        sendErrorCanRetry: false,
         pendingClosedTaskOffer: null,
         pendingYesNudge: {
           pendingApprovalCardIds: result.pendingApprovalCardIds,
@@ -797,6 +820,7 @@ export function applyComposerSubmitResult(
       return {
         ...state,
         sendError: result.message,
+        sendErrorCanRetry: result.canRetry ?? true,
         pendingClosedTaskOffer: null,
       };
   }

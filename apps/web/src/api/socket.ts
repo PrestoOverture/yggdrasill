@@ -3,9 +3,11 @@ import { parseBoardWsMessage, type BoardWsMessage } from "../state/board.js";
 import {
   createM8HelloMessage,
   initialReconnectState,
+  onAuthRejected,
   onSocketClose,
   onSocketEvent,
   onSocketSnapshot,
+  type BackoffOptions,
   type ConnectionStatus,
   type ReconnectState,
 } from "../state/reconnect.js";
@@ -13,6 +15,44 @@ import type { WebSessionInfo } from "../state/orchestration.js";
 
 export type { ConnectionStatus };
 export type WebServerMessage = M8ServerMessage | BoardWsMessage;
+
+export type AuthProbeResult = "ok" | "unauthorized" | "unreachable";
+
+export type SocketLike = {
+  onopen: (() => void) | null;
+  onmessage: ((event: { data: unknown }) => void) | null;
+  onclose: (() => void) | null;
+  send(data: string): void;
+  close(): void;
+};
+
+export type ConnectSocketOptions = {
+  baseHref?: string;
+  backoff?: BackoffOptions;
+  probeAuth?: (token: string) => Promise<AuthProbeResult>;
+  createWebSocket?: (url: URL) => SocketLike;
+  scheduleTimer?: (fn: () => void, delayMs: number) => ReturnType<typeof setTimeout>;
+  cancelTimer?: (handle: ReturnType<typeof setTimeout>) => void;
+};
+
+export type SocketController = {
+  stop: () => void;
+  notifyUnauthorized: () => void;
+};
+
+async function defaultProbeAuth(token: string): Promise<AuthProbeResult> {
+  try {
+    const response = await fetch("/api/projects", {
+      method: "GET",
+      headers: { Authorization: `Bearer ${token}` },
+      cache: "no-store",
+    });
+    if (response.status === 401) return "unauthorized";
+    return "ok";
+  } catch {
+    return "unreachable";
+  }
+}
 
 function preserveSessionExtras(raw: unknown, parsed: M8ServerMessage): M8ServerMessage {
   if (typeof raw !== "object" || raw === null) return parsed;
@@ -49,28 +89,92 @@ function preserveSessionExtras(raw: unknown, parsed: M8ServerMessage): M8ServerM
   return parsed;
 }
 
-export function connectSocket(
+export function connectSocketController(
   token: string,
   onMessage: (message: WebServerMessage) => void,
   onStatus: (status: ConnectionStatus, reconnect: ReconnectState) => void,
-): () => void {
-  const url = new URL("/ws", window.location.href);
+  options: ConnectSocketOptions = {},
+): SocketController {
+  const baseHref = options.baseHref ?? window.location.href;
+  const url = new URL("/ws", baseHref);
   url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
   url.searchParams.set("token", token);
 
-  let socket: WebSocket;
-  let retry: number | undefined;
+  const probeAuth = options.probeAuth ?? defaultProbeAuth;
+  const createWebSocket: (target: URL) => SocketLike =
+    options.createWebSocket ?? ((target: URL) => new WebSocket(target) as unknown as SocketLike);
+  const scheduleTimer =
+    options.scheduleTimer ?? ((fn: () => void, delayMs: number) => setTimeout(fn, delayMs));
+  const cancelTimer =
+    options.cancelTimer ?? ((handle: ReturnType<typeof setTimeout>) => clearTimeout(handle));
+
+  let socket: SocketLike | null = null;
+  let retry: ReturnType<typeof setTimeout> | undefined;
   let reconnect = initialReconnectState;
   let stopped = false;
 
+  function clearRetry() {
+    if (retry !== undefined) {
+      cancelTimer(retry);
+      retry = undefined;
+    }
+  }
+
+  function rejectAuth() {
+    if (stopped || !reconnect.shouldRetry) return;
+    clearRetry();
+    const activeSocket = socket;
+    socket = null;
+    if (activeSocket) {
+      activeSocket.onopen = null;
+      activeSocket.onmessage = null;
+      activeSocket.onclose = null;
+      try {
+        activeSocket.close();
+      } catch {
+        // Ignore close errors on already-closed sockets.
+      }
+    }
+    reconnect = onAuthRejected(reconnect);
+    onStatus(reconnect.status, reconnect);
+  }
+
+  function scheduleNextAttempt() {
+    if (stopped || !reconnect.shouldRetry || reconnect.nextDelayMs === null) return;
+    clearRetry();
+    retry = scheduleTimer(() => {
+      retry = undefined;
+      void attemptReconnect();
+    }, reconnect.nextDelayMs);
+  }
+
+  async function attemptReconnect() {
+    if (stopped || !reconnect.shouldRetry) return;
+    const result = await probeAuth(token);
+    if (stopped || !reconnect.shouldRetry) return;
+    if (result === "unauthorized") {
+      rejectAuth();
+      return;
+    }
+    if (result === "unreachable") {
+      reconnect = onSocketClose(reconnect, options.backoff);
+      onStatus(reconnect.status, reconnect);
+      scheduleNextAttempt();
+      return;
+    }
+    open();
+  }
+
   function open() {
-    socket = new WebSocket(url);
-    socket.onopen = () => {
-      if (stopped) return;
-      socket.send(JSON.stringify(createM8HelloMessage(reconnect)));
+    if (stopped || !reconnect.shouldRetry) return;
+    const current = createWebSocket(url);
+    socket = current;
+    current.onopen = () => {
+      if (stopped || socket !== current) return;
+      current.send(JSON.stringify(createM8HelloMessage(reconnect)));
     };
-    socket.onmessage = ({ data }) => {
-      if (stopped || typeof data !== "string") return;
+    current.onmessage = ({ data }: { data: unknown }) => {
+      if (stopped || socket !== current || typeof data !== "string") return;
       let json: unknown;
       try {
         json = JSON.parse(data);
@@ -96,19 +200,43 @@ export function connectSocket(
         reconnect = onSocketEvent(reconnect, message.envelope.seq);
       }
     };
-    socket.onclose = () => {
-      if (stopped) return;
-      reconnect = onSocketClose(reconnect);
+    current.onclose = () => {
+      if (stopped || socket !== current) return;
+      socket = null;
+      if (!reconnect.shouldRetry) return;
+      reconnect = onSocketClose(reconnect, options.backoff);
       onStatus(reconnect.status, reconnect);
-      retry = window.setTimeout(open, reconnect.nextDelayMs ?? 1000);
+      scheduleNextAttempt();
     };
   }
 
   onStatus(reconnect.status, reconnect);
   open();
-  return () => {
-    stopped = true;
-    window.clearTimeout(retry);
-    socket.close();
+
+  return {
+    stop() {
+      stopped = true;
+      clearRetry();
+      const activeSocket = socket;
+      socket = null;
+      if (activeSocket) {
+        activeSocket.onopen = null;
+        activeSocket.onmessage = null;
+        activeSocket.onclose = null;
+        activeSocket.close();
+      }
+    },
+    notifyUnauthorized() {
+      rejectAuth();
+    },
   };
+}
+
+export function connectSocket(
+  token: string,
+  onMessage: (message: WebServerMessage) => void,
+  onStatus: (status: ConnectionStatus, reconnect: ReconnectState) => void,
+  options?: ConnectSocketOptions,
+): () => void {
+  return connectSocketController(token, onMessage, onStatus, options).stop;
 }

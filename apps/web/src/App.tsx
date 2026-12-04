@@ -25,9 +25,14 @@ import type {
 import { createApiClient } from "./api/client.js";
 import { createHttpM8Client } from "./api/m8-client.js";
 import { createM8StubRuntime, type DemoConfig } from "./api/m8-stub.js";
-import { connectSocket, type ConnectionStatus } from "./api/socket.js";
+import {
+  connectSocketController,
+  type ConnectionStatus,
+  type SocketController,
+} from "./api/socket.js";
 import { STRINGS } from "./i18n/strings.js";
 import type { BoardAnchorSelection } from "./state/board.js";
+import { isConnectionDisconnected } from "./state/reconnect.js";
 import type {
   CoordinatorAgentInfo,
   SelectCoordinatorOutcome,
@@ -76,6 +81,7 @@ import { deriveProjectSessions } from "./state/viewModels.js";
 import { initialWorkspace, reduceWorkspace } from "./state/workspace.js";
 import { AddProjectDialog } from "./views/AddProjectDialog.js";
 import { BoardView } from "./views/BoardView.js";
+import { ConnectionBanner } from "./views/ConnectionBanner.js";
 import type { CardActionCallbacks, TaskPanelTab } from "./views/ConversationCardView.js";
 import { ConversationView } from "./views/ConversationView.js";
 import { FilePreviewPanel } from "./views/FilePreviewPanel.js";
@@ -201,13 +207,28 @@ export function App({
   const [pendingProviderChange, setPendingProviderChange] =
     useState<ProviderChangeConfirmationRequired | null>(null);
 
+  const socketControllerRef = useRef<SocketController | null>(null);
+  const handleUnauthorized = useCallback(() => {
+    socketControllerRef.current?.notifyUnauthorized();
+  }, []);
+
   const api = useMemo(
-    () => (stubRuntime ? stubRuntime.api : token ? createApiClient(token) : null),
-    [stubRuntime, token],
+    () =>
+      stubRuntime
+        ? stubRuntime.api
+        : token
+          ? createApiClient(token, { onUnauthorized: handleUnauthorized })
+          : null,
+    [handleUnauthorized, stubRuntime, token],
   );
   const m8 = useMemo(
-    () => (stubRuntime ? stubRuntime.m8 : token ? createHttpM8Client(token) : null),
-    [stubRuntime, token],
+    () =>
+      stubRuntime
+        ? stubRuntime.m8
+        : token
+          ? createHttpM8Client(token, { onUnauthorized: handleUnauthorized })
+          : null,
+    [handleUnauthorized, stubRuntime, token],
   );
 
   const selectedProjectId = useMemo(
@@ -394,10 +415,20 @@ export function App({
     };
 
     if (stubRuntime) {
+      socketControllerRef.current = null;
       return stubRuntime.connect(handleMessage, status => setConnectionStatus(status));
     }
     if (!token) return;
-    return connectSocket(token, handleMessage, status => setConnectionStatus(status));
+    const controller = connectSocketController(token, handleMessage, status =>
+      setConnectionStatus(status),
+    );
+    socketControllerRef.current = controller;
+    return () => {
+      if (socketControllerRef.current === controller) {
+        socketControllerRef.current = null;
+      }
+      controller.stop();
+    };
   }, [loadTaskDetail, stubRuntime, syncProjectM8, token, updateProjectM8State]);
 
   useEffect(() => {
@@ -886,6 +917,8 @@ export function App({
       onLand: cardCallbacks.onLandTask,
       onRunHostCheck: cardCallbacks.onRunHostCheckTask,
       cardCallbacks,
+      connectionStatus,
+      isDemoMode: demoEnabled,
     });
   }
 
@@ -924,9 +957,15 @@ export function App({
     ? (historyErrorByProject[selectedProjectId] ?? null)
     : null;
   const standaloneRightPanel = mode === "chat" ? renderRightPanelContent(false) : null;
+  const isDisconnected = isConnectionDisconnected(connectionStatus, demoEnabled);
 
   return (
-    <div className="m8-app-shell" data-mode={mode}>
+    <div
+      className="m8-app-shell"
+      data-mode={mode}
+      data-connection-status={demoEnabled ? "demo" : connectionStatus.toLowerCase()}
+      data-disconnected={isDisconnected ? "true" : "false"}
+    >
       <Sidebar
         projects={workspace.projects}
         selectedProjectId={selectedProjectId}
@@ -963,6 +1002,7 @@ export function App({
             void refreshCatalog();
           }}
           isDemoMode={demoEnabled}
+          disconnected={isDisconnected}
           rightPanelOpen={standaloneRightPanel !== null}
           onToggleRightPanel={() => {
             if (standaloneRightPanel) {
@@ -978,6 +1018,8 @@ export function App({
           }}
           canToggleRightPanel={Boolean(standaloneRightPanel || (activeM8State?.workItems.length ?? 0) > 0)}
         />
+
+        <ConnectionBanner connectionStatus={connectionStatus} isDemoMode={demoEnabled} />
 
         <div className="m8-middle-body">
           <main className="m8-center-pane">
@@ -1086,6 +1128,8 @@ export function App({
                 onRetrySync={() => {
                   if (selectedProjectId) void syncProjectM8(selectedProjectId);
                 }}
+                connectionStatus={connectionStatus}
+                isDemoMode={demoEnabled}
                 workItems={activeM8State?.workItems ?? []}
                 taskDetailsByWorkItemId={projectTaskDetailsByWorkItemId}
                 boardScene={activeBoardScene}
@@ -1140,6 +1184,7 @@ export function App({
           legacySessions={sessionVms}
           legacyRuns={legacyRuns}
           timelines={workspace.timelines}
+          workItems={activeM8State?.workItems ?? []}
           pendingProviderChange={pendingProviderChange}
           onRefreshCatalog={() => void refreshCatalog()}
           onSelectCoordinator={handleSelectCoordinator}
