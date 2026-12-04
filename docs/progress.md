@@ -737,3 +737,4 @@ The person reviewed every image before the push. Changes:
   5. Re-selecting the same coordinator profile after a restart asks for a provider-change confirmation (from == to).
   6. The synthetic sample is titled "Acceptance test" in English on a Chinese Board.
   7. Flaky test identified: "ACP startup allows continued output beyond 30 seconds and detects a silent hang" failed inside Task #3's confined check under load (fix dispatched to Codex).
+| Deflake ACP startup liveness test (`d5f296f`): the startup watch takes an injectable sampler; both startup tests run on a manual clock (100 simulated seconds kept alive by output; a silent start stalls at exactly 60 s); production unchanged (2 s samples, 60 s no progress) | Codex (T3 worktree) | 30/30 runs of `agents.test.ts` alongside a full suite (Codex). Claude merged main into the worktree and re-ran all checks (613 pass, 3 opt-in skips; typecheck; build) and read the seam. Merged; tree identical to the tested tree |
