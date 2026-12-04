@@ -22,54 +22,97 @@ const token = "test-token";
 const fixture = fileURLToPath(new URL("./fixtures/fake-acp-agent.ts", import.meta.url));
 const fakeAgent = { id: "fake", name: "Fake ACP", command: process.execPath, args: [fixture] };
 
-test("ACP startup allows continued output beyond 30 seconds and detects a silent hang", async () => {
-  const watch = {
-    now: () => performance.now() * 80,
-    intervalMs: 10,
-    idleMs: 34_000,
-    sampleCpu: async () => new Map<number, number>(),
+function startupClock(sampleCpu: (pid: number) => Promise<Map<number, number>> = async () => new Map()) {
+  let now = 0;
+  const samples = new Set<() => Promise<void>>();
+  return {
+    now: () => now,
+    sampleCpu,
+    scheduleSample(sample: () => Promise<void>) {
+      samples.add(sample);
+      return () => { samples.delete(sample); };
+    },
+    get watching() { return samples.size > 0; },
+    async advanceTo(time: number) {
+      now = time;
+      for (const sample of samples) await sample();
+      // Let cancellation propagate through the SDK and remove its scheduled check.
+      await new Promise<void>(resolve => setImmediate(resolve));
+    },
   };
-  const connect = (flag: string) => spawnAcp({
-    agentId: fakeAgent.id, command: fakeAgent.command, args: [fixture, flag],
-    cwd: tmpdir(), env: testAgentEnvironment, secretValues: [],
-  }, watch);
-  const progressing = connect("--startup-progress");
-  const startedAt = watch.now();
+}
+
+function connectStartupAgent(clock: ReturnType<typeof startupClock>, args: string[] = [], env = testAgentEnvironment) {
+  return spawnAcp({
+    agentId: fakeAgent.id, command: fakeAgent.command, args: [fixture, ...args],
+    cwd: tmpdir(), env, secretValues: [],
+  }, clock);
+}
+
+test("ACP startup allows continued output beyond 30 seconds and detects a silent hang", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "ygg-startup-"));
+  const progressClock = startupClock();
+  const progressing = connectStartupAgent(progressClock, [], { ...testAgentEnvironment, FAKE_STARTUP_PROGRESS_DIR: dir });
   try {
-    await progressing.initialize();
-    expect(watch.now() - startedAt).toBeGreaterThan(30_000);
+    const initialized = progressing.initialize();
+    void initialized.catch(() => {});
+    for (const [step, time] of [["first", 20_000], ["second", 50_000]] as const) {
+      await progressClock.advanceTo(time);
+      const output = Promise.withResolvers<void>();
+      const now = progressClock.now;
+      // With sampling paused, the next clock read comes from observing the fixture's stderr.
+      const observed = spyOn(progressClock, "now").mockImplementationOnce(() => {
+        output.resolve();
+        return now();
+      });
+      try {
+        await writeFile(join(dir, step), "");
+        await Promise.race([output.promise, initialized]);
+      } finally {
+        observed.mockRestore();
+      }
+    }
+    await progressClock.advanceTo(100_000);
+    expect(progressClock.watching).toBeTrue();
+    await writeFile(join(dir, "finish"), "");
+    await initialized;
     expect(progressing.capabilities.loadSession).toBeTrue();
   } finally {
     await progressing.close();
+    await rm(dir, { recursive: true, force: true });
   }
 
-  const hanging = connect("--hang-on-start");
+  const silentClock = startupClock();
+  const hanging = connectStartupAgent(silentClock, ["--hang-on-start"]);
   try {
-    await expect(hanging.initialize()).rejects.toThrow("Agent startup stalled during initialize");
+    const initialized = hanging.initialize();
+    void initialized.catch(() => {});
+    await silentClock.advanceTo(59_999);
+    expect(silentClock.watching).toBeTrue();
+    await silentClock.advanceTo(60_000);
+    expect(silentClock.watching).toBeFalse();
+    await expect(initialized).rejects.toThrow("Agent startup stalled during initialize");
   } finally {
     await hanging.close();
   }
 });
 
 test("ACP startup treats increasing descendant CPU time as progress", async () => {
-  let now = 0;
   let cpu = 0;
-  const adapter = spawnAcp({
-    agentId: fakeAgent.id, command: fakeAgent.command, args: [fixture, "--hang-on-start"],
-    cwd: tmpdir(), env: testAgentEnvironment, secretValues: [],
-  }, {
-    now: () => now,
-    intervalMs: 5,
-    idleMs: 60_000,
-    sampleCpu: async pid => {
-      now += 20_000;
-      if (now <= 100_000) cpu++;
-      return new Map([[pid, 0], [pid + 1, cpu]]);
-    },
-  });
+  const clock = startupClock(async pid => new Map([[pid, 0], [pid + 1, cpu]]));
+  const adapter = connectStartupAgent(clock, ["--hang-on-start"]);
   try {
-    await expect(adapter.initialize()).rejects.toThrow("Agent startup stalled during initialize");
-    expect(now).toBe(160_000);
+    const initialized = adapter.initialize();
+    void initialized.catch(() => {});
+    for (const time of [20_000, 40_000, 60_000, 80_000, 100_000]) {
+      cpu++;
+      await clock.advanceTo(time);
+    }
+    await clock.advanceTo(159_999);
+    expect(clock.watching).toBeTrue();
+    await clock.advanceTo(160_000);
+    expect(clock.watching).toBeFalse();
+    await expect(initialized).rejects.toThrow("Agent startup stalled during initialize");
   } finally {
     await adapter.close();
   }

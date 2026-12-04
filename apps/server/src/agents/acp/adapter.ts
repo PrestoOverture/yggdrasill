@@ -17,17 +17,19 @@ type Launch = {
 
 type StartupWatch = {
   now: () => number;
-  intervalMs: number;
-  idleMs: number;
+  scheduleSample: (sample: () => Promise<void>) => () => void;
   sampleCpu: typeof processTreeCpu;
 };
 
 type StartupOperation = "initialize" | "session/new" | "session/load" | "session/set_mode" | "session/set_config_option";
 
+const STARTUP_IDLE_MS = 60_000;
 const defaultStartupWatch: StartupWatch = {
   now: () => performance.now(),
-  intervalMs: 2_000,
-  idleMs: 60_000,
+  scheduleSample(sample) {
+    const interval = setInterval(sample, 2_000);
+    return () => clearInterval(interval);
+  },
   sampleCpu: processTreeCpu,
 };
 
@@ -337,7 +339,7 @@ export function spawnAcp({ agentId, command, args, cwd, env, secretValues, priva
     let sampling = false;
     let waiting = true;
     let stalled: Error | undefined;
-    const interval = setInterval(async () => {
+    const stopSampling = watch.scheduleSample(async () => {
       if (sampling) return;
       sampling = true;
       try {
@@ -347,7 +349,7 @@ export function spawnAcp({ agentId, command, args, cwd, env, secretValues, priva
           if ([...cpu].some(([pid, time]) => time > (previousCpu.get(pid) ?? 0))) lastProgressAt = watch.now();
           previousCpu = cpu;
         }
-        if (watch.now() - Math.max(lastOutputAt, lastProgressAt) >= watch.idleMs &&
+        if (watch.now() - Math.max(lastOutputAt, lastProgressAt) >= STARTUP_IDLE_MS &&
             child.exitCode === null && child.signalCode === null) {
           stalled = new Error(`Agent startup stalled during ${operation}: no stdout, stderr, or process CPU progress`);
           cancel.abort();
@@ -355,7 +357,7 @@ export function spawnAcp({ agentId, command, args, cwd, env, secretValues, priva
       } finally {
         sampling = false;
       }
-    }, watch.intervalMs);
+    });
     try {
       return await request(agent.request(operation, params, { cancellationSignal: cancel.signal, stopWaitingOnCancel: true }));
     } catch (error) {
@@ -367,7 +369,7 @@ export function spawnAcp({ agentId, command, args, cwd, env, secretValues, priva
       throw error;
     } finally {
       waiting = false;
-      clearInterval(interval);
+      stopSampling();
     }
   }
 
