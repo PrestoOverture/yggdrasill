@@ -627,3 +627,22 @@ Verdict: M9.2 works end to end through Verify and decay; the Task → Land → s
 **M10 complete (2026-12-04).** Real Test M10 passed (A, B, C). Open for the person: (1) new modules cannot earn solid green by revert (finding (i)); (2) cross-provider review as the default once Claude has credits again; (3) next: daily use on another project, or Board mode (approve on Board cards, show upcoming changes). Real Test server left running on port 4420 (clone of this repo, Task #5 left Ready with a concern as a demo).
 
 **Decided by the person (2026-12-04): falsification follows c2c 0.5.0.** Solid green comes from a hidden acceptance package's `new` tests (red on base twice by assertion at freeze, green on patch and merged tree), written and frozen by the coordinator before the worker starts. Storage, runner and failure handling as in c2c (Docker volume, disposable containers, revise re-gates, leak scan, watchdog). Force Land stays allowed, but a forced Land never earns solid green and the product must tell the person "this may have a problem, come and look". Packages are optional per Task. The revert route stays until the acceptance route works, then becomes reference only. Details go to roundtable M11 (`docs/m11-roundtable/`). Acceptance round 1 (Claude's questions, Codex backend / Gemini frontend testers) is running: `docs/acceptance/round-1.md`.
+
+**Acceptance round 1 (2026-12-04).** Claude wrote the questions (`docs/acceptance/round-1.md`). Codex tested the backend: 7 PASS · 6 FAIL (`round-1-backend.md`). Gemini tested the frontend: 8 PASS · 3 FAIL (`round-1-frontend.md`). Both reports were merged. Claude's checks:
+- B3 (201 on create) was a wrong question.
+- "Ready + not_reviewed lands without confirmation" is by design.
+- The language switcher is out of scope for now.
+- Everything else was confirmed and turned into 16.11 / 16.12. The token-per-launch question (B9 / F8) is open for the person.
+
+| 16.11 Server fixes from acceptance round 1 (`c91ef3b`):
+- ACP startup uses a liveness watch (output or process-tree CPU; fails on exit or 60 s without either) instead of the fixed 30 s cancel;
+- an answer to a question is delivered before messages queued while it was open;
+- after Land the worker worktree and branch are removed (dirty ones kept, with reconciliation on restart);
+- Codex quiet reads decode Codex's shlex-joined search word once (root cause of B10);
+- the REST Task diff is redacted like MCP;
+- JSON 413 above 8 MiB, and message text capped at 65,536 code units | Codex (T3 worktree) | Claude merged main into the worktree and re-ran all checks (521), and read the decode (only `search` kind, literal chunks only, then the existing allowlist). Merged `442e50e`; main tree identical to the tested tree |
+
+**Decided by the person (2026-12-04, M11 follow-ups):**
+- **Land rerun.** If the target is unchanged, Land does not re-run acceptance. Otherwise there is no fixed rule: the coordinator decides whether a re-run is needed.
+- **Token.** It stays per-launch (option a). After a restart the web says to reopen the new link (16.12).
+- **Board statuses.** Before settling "can in-process tests earn solid green", define what each Board status promises the person.
