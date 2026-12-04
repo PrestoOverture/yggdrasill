@@ -100,13 +100,14 @@ let mcpServer: McpServer | undefined;
 let finishCancellation: (() => void) | undefined;
 let conflictTarget: string | undefined;
 const conflictFiles = ["tracked.txt", "staged.txt"];
+const startupProgressDir = process.env.FAKE_STARTUP_PROGRESS_DIR;
 const connection = new AgentApp()
   .onRequest("initialize", async ({ params }) => {
     if (agentArgs.includes("--hang-on-start")) await new Promise(() => {});
-    if (agentArgs.includes("--startup-progress")) {
-      for (let step = 0; step < 16; step++) {
-        writeSync(2, "Startup still progressing\n");
-        await Bun.sleep(40);
+    if (startupProgressDir) {
+      for (const step of ["first", "second", "finish"]) {
+        while (!(await Bun.file(join(startupProgressDir, step)).exists())) await Bun.sleep(10);
+        if (step !== "finish") writeSync(2, `Startup progress: ${step}\n`);
       }
     }
     const { fs, terminal, subagents } = params.clientCapabilities ?? {};
