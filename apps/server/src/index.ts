@@ -5,7 +5,7 @@ import { extname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { DockerContainerEngine } from "./acceptance/docker.js";
-import { cleanUpAcceptanceContainers } from "./acceptance/runner.js";
+import { cleanUpAcceptanceContainers, type AcceptanceRunOptions, type ContainerEngine } from "./acceptance/runner.js";
 import { loadAgentRegistry } from "./agents/registry.js";
 import { createBoardVerifier } from "./board/verify.js";
 import { createBrowserAuth } from "./http/browser-auth.js";
@@ -28,6 +28,7 @@ const boardDraft = new URLPattern({ pathname: "/api/projects/:id/board/draft" })
 
 export function startServer(options: {
   store: Store; dataDir: string; port: number; dev?: boolean; m8Timings?: Partial<M8Timings>; agentEnvironment?: NodeJS.ProcessEnv;
+  containerEngine?: ContainerEngine; acceptanceOptions?: AcceptanceRunOptions;
 }) {
   const token = randomBytes(32).toString("hex");
   const hub = createWebSocketHub(options.store);
@@ -47,7 +48,8 @@ export function startServer(options: {
   });
   const runs = createRunEngine({ store: options.store, sessions, hub });
   registerRunTools(mcp, runs);
-  const m8 = createM8Engine(options.store, sessions, hub, options.dataDir, options.m8Timings);
+  const m8 = createM8Engine(options.store, sessions, hub, options.dataDir, options.m8Timings,
+    options.containerEngine, options.acceptanceOptions);
   const verifier = createBoardVerifier(options.store, options.dataDir);
   registerTaskTools(mcp, m8);
   const handle = createRequestHandler({

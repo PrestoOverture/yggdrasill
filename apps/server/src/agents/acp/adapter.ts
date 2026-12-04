@@ -12,6 +12,7 @@ import { createRedactor, createUpdateMapper, mapSubagentUpdate } from "./updates
 
 type Launch = {
   agentId: string; command: string; args: string[]; cwd: string; env: NodeJS.ProcessEnv; secretValues: string[];
+  privateAcceptance?: boolean;
 };
 
 type StartupWatch = {
@@ -123,7 +124,7 @@ function extractAcpError(error: unknown): { reason: string; fallback: string } {
   return { reason: "", fallback: "" };
 }
 
-export function spawnAcp({ agentId, command, args, cwd, env, secretValues }: Launch, watch: StartupWatch = defaultStartupWatch) {
+export function spawnAcp({ agentId, command, args, cwd, env, secretValues, privateAcceptance }: Launch, watch: StartupWatch = defaultStartupWatch) {
   const child = Bun.spawn([command, ...args], {
     cwd, env, stdin: "pipe", stdout: "pipe", stderr: "pipe",
   });
@@ -150,7 +151,7 @@ export function spawnAcp({ agentId, command, args, cwd, env, secretValues }: Lau
       },
     });
   }
-  const updates = createUpdateMapper(event => eventHandler(sessionId, event), redactor);
+  const updates = createUpdateMapper(event => eventHandler(sessionId, event), redactor, privateAcceptance);
   const subagents = new Map<string, ReturnType<typeof createUpdateMapper>>();
 
   function updatesFor(id: string) {
@@ -208,7 +209,7 @@ export function spawnAcp({ agentId, command, args, cwd, env, secretValues }: Lau
         if (!id || id === sessionId || redactor.redact(id) !== id) return;
         let childUpdates = subagents.get(id);
         if (!childUpdates) {
-          childUpdates = createUpdateMapper(event => eventHandler(sessionId, { ...event, subagentId: id }), redactor);
+          childUpdates = createUpdateMapper(event => eventHandler(sessionId, { ...event, subagentId: id }), redactor, privateAcceptance);
           subagents.set(id, childUpdates);
         }
         if (!loading) {

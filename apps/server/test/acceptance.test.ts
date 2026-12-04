@@ -8,6 +8,8 @@ import { DockerCli, DockerContainerEngine } from "../src/acceptance/docker.js";
 import {
   acceptanceDigest, candidateUid, cleanUpAcceptanceContainers, runAcceptance, type ContainerEngine, type ContainerRun,
 } from "../src/acceptance/runner.js";
+import { createAcceptancePackages, type PackageWake } from "../src/acceptance/packages.js";
+import { openStore } from "../src/store/index.js";
 import { git, gitLine } from "../src/board/git.js";
 
 const keep = { test: "old behaviour", kind: "keep", outcome: "pass" } as const;
@@ -61,6 +63,9 @@ class FakeContainerEngine implements ContainerEngine {
   run?: ContainerRun;
 
   constructor(readonly fixture: Fixture) {}
+
+  async writePackage() { throw new Error("The runner fixture does not upload packages"); }
+  async removePackage() { throw new Error("The runner fixture does not remove packages"); }
 
   async start(run: ContainerRun) {
     this.steps.push("start");
@@ -306,19 +311,14 @@ if (printf 'write' > /cache/record) 2>/dev/null; then exit 4; fi
 /usr/local/bin/ygg-candidate sh -ec 'test "$(id -u)" = 10001; test ! -r /acceptance/run.sh; test ! -w /out; test ! -w /work/.git'
 ` + "\n" + script(results(keep, missing), 17);
   const f = await fixture(run);
-  const docker = new DockerCli();
+  const engine = new DockerContainerEngine(new DockerCli(), "never");
   const volume = `ygg-acceptance-test-${randomUUID()}`;
   const cache = join(f.root, "download, cache");
   try {
     await mkdir(cache);
     await writeFile(join(cache, "record"), "cached\n");
-    await docker.require(["volume", "create", volume]);
-    await docker.require([
-      "run", "--rm", "--interactive", "--pull", "never", "--network", "none",
-      "--mount", `type=volume,source=${volume},target=/fixture,volume-nocopy`,
-      "alpine:3.20", "sh", "-ec", "cat > /fixture/run.sh; chmod 700 /fixture",
-    ], { input: run });
-    const reply = await runAcceptance(new DockerContainerEngine(docker, "never"), {
+    await engine.writePackage(volume, "alpine:3.20", { "run.sh": run });
+    const reply = await runAcceptance(engine, {
       ...f.spec, volume, isolation: "separated",
       settings: {
         ...f.spec.settings, cacheMounts: [{ hostPath: cache, containerPath: "/cache" }],
@@ -328,9 +328,41 @@ if (printf 'write' > /cache/record) 2>/dev/null; then exit 4; fi
     expect(reply).toMatchObject({ outcome: "fail", tests: [keep, missing], exitCode: 17 });
   } finally {
     try {
-      await docker.require(["volume", "rm", volume]);
+      await engine.removePackage(volume);
     } finally {
       await f.dispose();
     }
+  }
+}, 60_000);
+
+liveTest("live inline freeze rejects a green new test and freezes a red new test", async () => {
+  const f = await fixture("# runner fixture\n");
+  const store = openStore(":memory:");
+  const engine = new DockerContainerEngine(new DockerCli(), "never");
+  const project = store.addProject(f.repo).project;
+  const checks = [Promise.withResolvers<PackageWake>(), Promise.withResolvers<PackageWake>()];
+  let completed = 0;
+  const packages = createAcceptancePackages(store, engine, f.root, (_project, wake) =>
+    checks[completed++].resolve(wake), freeSpace);
+  const submit = (outcome: "pass" | "fail") => packages.freeze(project, {
+    image: "alpine:3.20", network: "none", isolation: "separated",
+    files: { "run.sh": 'test "$(cat "$YGG_ACCEPTANCE/fixtures/λ.txt")" = "λ" || exit 42\n' +
+      script(results(keep, { ...missing, outcome })), "fixtures/λ.txt": "λ" },
+  }, "chain", () => {});
+  try {
+    const first = await submit("pass");
+    await expect(checks[0].promise).resolves.toMatchObject({
+      ...first, state: "rejected", problems: ["new_passes_on_base"],
+    });
+    const second = await submit("fail");
+    try {
+      await expect(checks[1].promise).resolves.toMatchObject({ ...second, state: "frozen" });
+    } finally {
+      await engine.removePackage(`ygg-acc-${second.packageId}-v1`);
+    }
+  } finally {
+    await packages.stop();
+    store.close();
+    await f.dispose();
   }
 }, 60_000);

@@ -463,6 +463,10 @@ const connection = new AgentApp()
         await exerciseMcpPermissions("ask_question", "create_task");
         const outcome = await requestPermission({ toolCallId: "execute", title: "Run a command", kind: "execute" });
         await message(`Execute option: ${outcome}`);
+      } else if (brief === "acceptance event fixture") {
+        await update({ sessionUpdate: "tool_call", toolCallId: "synthetic-volume-access",
+          kind: "execute", title: "docker volume ls", status: "completed" });
+        await writeFile("worker.txt", "Worker fixture change\n");
       } else if (brief === "question") {
         await withMcp(async mcp => {
           const names = (await mcp.listTools()).tools.map(tool => tool.name).sort();

@@ -38,6 +38,8 @@ interface ExecOptions {
 }
 
 export interface ContainerEngine {
+  writePackage(volume: string, image: string, files: Record<string, string>, signal?: AbortSignal): Promise<void>;
+  removePackage(volume: string): Promise<void>;
   start(run: ContainerRun, signal?: AbortSignal): Promise<void>;
   exec(name: string, args: string[], options?: ExecOptions): Promise<{ exitCode: number | null; stdout: Buffer }>;
   prepare(run: ContainerRun, options?: ExecOptions): Promise<void>;
