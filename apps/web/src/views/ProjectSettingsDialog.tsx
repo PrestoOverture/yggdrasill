@@ -1,7 +1,9 @@
-import { useEffect, useMemo, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
 import type {
   AgentEvent,
+  BrowserSession,
   CreateProfileRequest,
+  PairingLinkResponse,
   Profile,
   Project,
   ProjectConversation,
@@ -16,6 +18,11 @@ import type {
 } from "@ygg/protocol";
 import { STRINGS } from "../i18n/strings.js";
 import {
+  executeCreatePairingLink,
+  executeRevokeBrowserSession,
+  executeSignOutBrowser,
+} from "../state/browser-auth.js";
+import {
   deriveCoordinatorProfileChoices,
   resolveCoordinatorSuccessNotice,
   type CoordinatorAgentInfo,
@@ -28,10 +35,39 @@ import {
   resolveWorkerAutonomy,
 } from "../state/m8-settings.js";
 import type { SessionViewModel } from "../state/viewModels.js";
+import { BrowserSessionsView } from "./BrowserSessionsView.js";
 import { HistoryView } from "./HistoryView.js";
 import { ProfilesManager } from "./ProfilesManager.js";
 
-export type SettingsTab = "coordinator" | "project" | "profiles" | "history";
+export type SettingsTab = "coordinator" | "project" | "profiles" | "browsers" | "history";
+
+async function copyTextToClipboard(text: string): Promise<boolean> {
+  if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch {
+      // Fall back to execCommand below.
+    }
+  }
+  if (typeof document !== "undefined") {
+    try {
+      const textarea = document.createElement("textarea");
+      textarea.value = text;
+      textarea.setAttribute("readonly", "");
+      textarea.style.position = "fixed";
+      textarea.style.opacity = "0";
+      document.body.appendChild(textarea);
+      textarea.select();
+      const copied = document.execCommand("copy");
+      document.body.removeChild(textarea);
+      return copied;
+    } catch {
+      return false;
+    }
+  }
+  return false;
+}
 
 type ProjectSettingsDialogProps = {
   initialTab?: SettingsTab;
@@ -49,6 +85,13 @@ type ProjectSettingsDialogProps = {
   timelines: ReadonlyMap<string, readonly AgentEvent[]>;
   workItems?: readonly WorkItem[];
   pendingProviderChange: ProviderChangeConfirmationRequired | null;
+  currentBrowserSessionId?: string | null;
+  initialBrowserSessions?: readonly BrowserSession[];
+  onListBrowserSessions?: () => Promise<BrowserSession[]>;
+  onRevokeBrowserSession?: (sessionId: string) => Promise<void>;
+  onSignOutBrowser?: () => Promise<void>;
+  onCreatePairingLink?: () => Promise<PairingLinkResponse>;
+  onSignedOut?: () => void;
   onRefreshCatalog: () => void;
   onSelectCoordinator: (
     profileId: string,
@@ -78,6 +121,13 @@ export function ProjectSettingsDialog({
   timelines,
   workItems = [],
   pendingProviderChange,
+  currentBrowserSessionId = null,
+  initialBrowserSessions = [],
+  onListBrowserSessions,
+  onRevokeBrowserSession,
+  onSignOutBrowser,
+  onCreatePairingLink,
+  onSignedOut,
   onRefreshCatalog,
   onSelectCoordinator,
   onCancelProviderChange,
@@ -103,6 +153,37 @@ export function ProjectSettingsDialog({
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+
+  const [browserSessions, setBrowserSessions] = useState<readonly BrowserSession[]>(
+    () => initialBrowserSessions,
+  );
+  const [browsersLoading, setBrowsersLoading] = useState(false);
+  const [browsersError, setBrowsersError] = useState<string | null>(null);
+  const [revokingId, setRevokingId] = useState<string | null>(null);
+  const [signingOut, setSigningOut] = useState(false);
+  const [creatingLink, setCreatingLink] = useState(false);
+  const [createdLink, setCreatedLink] = useState<PairingLinkResponse | null>(null);
+  const [copiedLink, setCopiedLink] = useState(false);
+
+  const refreshBrowserSessions = useCallback(async () => {
+    if (!onListBrowserSessions) return;
+    setBrowsersLoading(true);
+    setBrowsersError(null);
+    try {
+      const list = await onListBrowserSessions();
+      setBrowserSessions(list);
+    } catch (err) {
+      setBrowsersError(err instanceof Error ? err.message : "Failed to load browser sessions");
+    } finally {
+      setBrowsersLoading(false);
+    }
+  }, [onListBrowserSessions]);
+
+  useEffect(() => {
+    if (tab === "browsers") {
+      void refreshBrowserSessions();
+    }
+  }, [tab, refreshBrowserSessions]);
 
   useEffect(() => {
     setCoordinatorProfileId(settings?.coordinatorProfileId ?? "");
@@ -236,10 +317,64 @@ export function ProjectSettingsDialog({
     URL.revokeObjectURL(url);
   }
 
+  async function handleRevokeBrowser(sessionId: string) {
+    if (!onRevokeBrowserSession || revokingId || signingOut) return;
+    setRevokingId(sessionId);
+    setBrowsersError(null);
+    const result = await executeRevokeBrowserSession({
+      sessionId,
+      currentSessionId: currentBrowserSessionId,
+      revokeSession: onRevokeBrowserSession,
+      onSignedOut,
+    });
+    setRevokingId(null);
+    if (result.status === "error") {
+      setBrowsersError(result.message);
+    } else if (result.status === "revoked") {
+      setBrowserSessions(prev => prev.filter(item => item.id !== sessionId));
+    }
+  }
+
+  async function handleSignOut() {
+    if (!onSignOutBrowser || signingOut) return;
+    setSigningOut(true);
+    setBrowsersError(null);
+    const result = await executeSignOutBrowser({
+      logout: onSignOutBrowser,
+      onSignedOut,
+    });
+    if (result.status === "error") {
+      setSigningOut(false);
+      setBrowsersError(result.message);
+    }
+  }
+
+  async function handleCreateLink() {
+    if (!onCreatePairingLink || creatingLink) return;
+    setCreatingLink(true);
+    setBrowsersError(null);
+    setCopiedLink(false);
+    const result = await executeCreatePairingLink({
+      createPairingLink: onCreatePairingLink,
+    });
+    setCreatingLink(false);
+    if (result.status === "ok") {
+      setCreatedLink(result.link);
+    } else {
+      setBrowsersError(result.message);
+    }
+  }
+
+  async function handleCopyLink(url: string) {
+    const ok = await copyTextToClipboard(url);
+    if (ok) setCopiedLink(true);
+  }
+
   const tabs: { id: SettingsTab; label: string }[] = [
     { id: "coordinator", label: STRINGS.settings.tabs.coordinator },
     { id: "project", label: STRINGS.settings.tabs.project },
     { id: "profiles", label: STRINGS.settings.tabs.profiles },
+    { id: "browsers", label: STRINGS.settings.tabs.browsers },
     { id: "history", label: STRINGS.settings.tabs.history },
   ];
 
@@ -550,6 +685,25 @@ export function ProjectSettingsDialog({
               onCreate={onCreateProfile}
               onUpdate={onUpdateProfile}
               onDelete={onDeleteProfile}
+            />
+          )}
+
+          {tab === "browsers" && (
+            <BrowserSessionsView
+              sessions={browserSessions}
+              currentSessionId={currentBrowserSessionId}
+              loading={browsersLoading}
+              error={browsersError}
+              revokingId={revokingId}
+              signingOut={signingOut}
+              creatingLink={creatingLink}
+              createdLink={createdLink}
+              copiedLink={copiedLink}
+              onRefresh={() => void refreshBrowserSessions()}
+              onRevoke={handleRevokeBrowser}
+              onSignOut={handleSignOut}
+              onCreatePairingLink={handleCreateLink}
+              onCopyPairingLink={handleCopyLink}
             />
           )}
 

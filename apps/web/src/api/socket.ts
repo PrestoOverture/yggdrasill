@@ -29,7 +29,7 @@ export type SocketLike = {
 export type ConnectSocketOptions = {
   baseHref?: string;
   backoff?: BackoffOptions;
-  probeAuth?: (token: string) => Promise<AuthProbeResult>;
+  probeAuth?: (token: string | null) => Promise<AuthProbeResult>;
   createWebSocket?: (url: URL) => SocketLike;
   scheduleTimer?: (fn: () => void, delayMs: number) => ReturnType<typeof setTimeout>;
   cancelTimer?: (handle: ReturnType<typeof setTimeout>) => void;
@@ -40,14 +40,22 @@ export type SocketController = {
   notifyUnauthorized: () => void;
 };
 
-async function defaultProbeAuth(token: string): Promise<AuthProbeResult> {
+async function defaultProbeAuth(token: string | null): Promise<AuthProbeResult> {
   try {
-    const response = await fetch("/api/projects", {
-      method: "GET",
-      headers: { Authorization: `Bearer ${token}` },
-      cache: "no-store",
-    });
+    const response = token
+      ? await fetch("/api/projects", {
+          method: "GET",
+          headers: { Authorization: `Bearer ${token}` },
+          cache: "no-store",
+          credentials: "same-origin",
+        })
+      : await fetch("/api/auth/session", {
+          method: "GET",
+          cache: "no-store",
+          credentials: "same-origin",
+        });
     if (response.status === 401) return "unauthorized";
+    if (response.status >= 500) return "unreachable";
     return "ok";
   } catch {
     return "unreachable";
@@ -90,7 +98,7 @@ function preserveSessionExtras(raw: unknown, parsed: M8ServerMessage): M8ServerM
 }
 
 export function connectSocketController(
-  token: string,
+  token: string | null,
   onMessage: (message: WebServerMessage) => void,
   onStatus: (status: ConnectionStatus, reconnect: ReconnectState) => void,
   options: ConnectSocketOptions = {},
@@ -98,7 +106,9 @@ export function connectSocketController(
   const baseHref = options.baseHref ?? window.location.href;
   const url = new URL("/ws", baseHref);
   url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
-  url.searchParams.set("token", token);
+  if (token) {
+    url.searchParams.set("token", token);
+  }
 
   const probeAuth = options.probeAuth ?? defaultProbeAuth;
   const createWebSocket: (target: URL) => SocketLike =
@@ -233,7 +243,7 @@ export function connectSocketController(
 }
 
 export function connectSocket(
-  token: string,
+  token: string | null,
   onMessage: (message: WebServerMessage) => void,
   onStatus: (status: ConnectionStatus, reconnect: ReconnectState) => void,
   options?: ConnectSocketOptions,

@@ -2340,3 +2340,130 @@
     padding: 8px 10px 10px;
   }
 }
+
+/* Browser Auth & Settings Browsers */
+.m8-auth-screen {
+  max-width: 460px;
+}
+
+.m8-auth-failure-message {
+  width: 100%;
+  text-align: left;
+}
+
+.m8-auth-next-action {
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.m8-browsers-manager {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.m8-browsers-topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.m8-browsers-topbar .muted-note {
+  margin: 0;
+}
+
+.m8-browsers-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.m8-pairing-link-box {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--accent);
+  background: var(--surface-2);
+}
+
+.m8-pairing-link-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: 12px;
+}
+
+.m8-pairing-link-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.m8-pairing-link-input {
+  flex: 1;
+  min-width: 0;
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+
+.m8-browser-session-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.m8-browser-session-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+}
+
+.m8-browser-session-row.is-current {
+  border-color: var(--accent);
+}
+
+.m8-browser-session-info {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.m8-browser-session-title {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.m8-this-browser-badge {
+  border-color: var(--accent);
+  color: var(--text);
+}
+
+.m8-browser-session-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: 11.5px;
+  color: var(--text-muted);
+}

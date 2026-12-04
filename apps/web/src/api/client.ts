@@ -6,8 +6,12 @@ import {
   boardVerifyRequestSchema,
   boardVerifyResponseSchema,
   boardViewSchema,
+  browserSessionResponseSchema,
+  browserSessionsResponseSchema,
   eventEnvelopeSchema,
   m8InvalidRequestBodySchema,
+  pairingFailureResponseSchema,
+  pairingLinkResponseSchema,
   presetSchema,
   profileSchema,
   projectSchema,
@@ -18,11 +22,13 @@ import {
   type BoardScene,
   type BoardVerifyRequest,
   type BoardView,
+  type BrowserSession,
   type CreatePresetRequest,
   type CreateProfileRequest,
   type CreateSessionRequest,
   type EventEnvelope,
   type MarkBoardSeenRequest,
+  type PairingLinkResponse,
   type Preset,
   type Profile,
   type Project,
@@ -31,6 +37,10 @@ import {
   type Run,
   type UpdateProfileRequest,
 } from "@ygg/protocol";
+import type {
+  BrowserSessionCheckResult,
+  PairingExchangeResponse,
+} from "../state/browser-auth.js";
 import {
   BOARD_CONFLICT_NOTICE,
   parseBoardTestRunResponse,
@@ -156,18 +166,142 @@ async function readErrorMessage(response: Response): Promise<string> {
   return fallback;
 }
 
+export async function fetchBrowserSession(): Promise<BrowserSessionCheckResult> {
+  try {
+    const response = await fetch("/api/auth/session", {
+      method: "GET",
+      cache: "no-store",
+      credentials: "same-origin",
+    });
+    if (response.status === 401) {
+      return { status: "unauthorized" };
+    }
+    if (response.status >= 500 || !response.ok) {
+      return {
+        status: "unreachable",
+        message: await readErrorMessage(response),
+      };
+    }
+    const raw: unknown = await response.json();
+    const parsed = browserSessionResponseSchema.safeParse(raw);
+    if (!parsed.success) {
+      return {
+        status: "unreachable",
+        message: "Invalid browser session response from server",
+      };
+    }
+    return { status: "ok", session: parsed.data.session };
+  } catch (error) {
+    return {
+      status: "unreachable",
+      message: error instanceof Error ? error.message : "Network error",
+    };
+  }
+}
+
+export async function exchangePairingCredential(
+  credential: string,
+): Promise<PairingExchangeResponse> {
+  try {
+    const response = await fetch("/api/auth/browser-session", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ credential }),
+      cache: "no-store",
+      credentials: "same-origin",
+    });
+
+    const text = await response.text();
+    let raw: unknown = undefined;
+    try {
+      raw = text ? JSON.parse(text) : undefined;
+    } catch {
+      raw = undefined;
+    }
+
+    if (response.ok) {
+      const parsed = browserSessionResponseSchema.safeParse(raw);
+      if (parsed.success) {
+        return { status: "ok", session: parsed.data.session };
+      }
+      return {
+        status: "error",
+        reason: "unknown",
+        message: "Invalid session response returned by server",
+      };
+    }
+
+    const retryAfterHeader = response.headers.get("Retry-After");
+    const parsedRetryAfter = retryAfterHeader ? Number(retryAfterHeader) : NaN;
+    const retryAfterSeconds =
+      Number.isFinite(parsedRetryAfter) && parsedRetryAfter > 0 ? parsedRetryAfter : undefined;
+
+    const failure = pairingFailureResponseSchema.safeParse(raw);
+    if (failure.success) {
+      return {
+        status: "error",
+        reason: failure.data.reason,
+        message: failure.data.error,
+        ...(retryAfterSeconds !== undefined ? { retryAfterSeconds } : {}),
+      };
+    }
+
+    if (response.status === 429) {
+      return {
+        status: "error",
+        reason: "rate_limited",
+        ...(retryAfterSeconds !== undefined ? { retryAfterSeconds } : {}),
+      };
+    }
+
+    if (response.status === 400 || response.status === 401) {
+      return {
+        status: "error",
+        reason: "invalid",
+        message: extractServerErrorMessage(raw),
+      };
+    }
+
+    if (response.status >= 500) {
+      return {
+        status: "error",
+        reason: "network",
+        message: extractServerErrorMessage(raw),
+      };
+    }
+
+    return {
+      status: "error",
+      reason: "unknown",
+      message: extractServerErrorMessage(raw) ?? `Request failed (${response.status})`,
+    };
+  } catch (error) {
+    return {
+      status: "error",
+      reason: "network",
+      message: error instanceof Error ? error.message : "Network error",
+    };
+  }
+}
+
 export type ApiClientOptions = {
   onUnauthorized?: () => void;
 };
 
-export function createApiClient(token: string, options: ApiClientOptions = {}) {
+export function createApiClient(token: string | null, options: ApiClientOptions = {}) {
   async function request(path: string, init: RequestInit = {}): Promise<Response> {
     const headers = new Headers(init.headers);
-    headers.set("Authorization", `Bearer ${token}`);
+    if (token) {
+      headers.set("Authorization", `Bearer ${token}`);
+    }
     if (init.body !== undefined && !headers.has("Content-Type")) {
       headers.set("Content-Type", "application/json");
     }
-    const response = await fetch(path, { ...init, headers });
+    const response = await fetch(path, {
+      ...init,
+      headers,
+      credentials: "same-origin",
+    });
     if (response.status === 401) {
       options.onUnauthorized?.();
     }
@@ -682,6 +816,36 @@ export function createApiClient(token: string, options: ApiClientOptions = {}) {
           body: JSON.stringify({ ...slot, expectedRev }),
         },
       );
+    },
+
+    async listBrowserSessions(): Promise<BrowserSession[]> {
+      const raw = await requestJson("/api/auth/sessions", {
+        method: "GET",
+        cache: "no-store",
+      });
+      return browserSessionsResponseSchema.parse(raw).sessions;
+    },
+
+    async createPairingLink(): Promise<PairingLinkResponse> {
+      const raw = await requestJson("/api/auth/pairing-links", {
+        method: "POST",
+        cache: "no-store",
+      });
+      return pairingLinkResponseSchema.parse(raw);
+    },
+
+    async revokeBrowserSession(id: string): Promise<void> {
+      await requestJson(`/api/auth/sessions/${encodeURIComponent(id)}/revoke`, {
+        method: "POST",
+        cache: "no-store",
+      });
+    },
+
+    async logoutBrowserSession(): Promise<void> {
+      await requestJson("/api/auth/logout", {
+        method: "POST",
+        cache: "no-store",
+      });
     },
   };
 }

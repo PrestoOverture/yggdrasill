@@ -4388,6 +4388,17 @@ export function createM8StubRuntime(): M8StubRuntime {
       view.boardRev += 1;
       return { status: "ok", boardRev: view.boardRev, boardView: view };
     },
+    async listBrowserSessions() {
+      return [];
+    },
+    async createPairingLink() {
+      return {
+        url: "http://127.0.0.1:4317/pair#token=DEMO23456789",
+        expiresAt: new Date(Date.now() + 5 * 60 * 1000).toISOString(),
+      };
+    },
+    async revokeBrowserSession() {},
+    async logoutBrowserSession() {},
   };
 
   function connect(

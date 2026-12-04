@@ -170,14 +170,20 @@ export type HttpM8ClientOptions = {
   onUnauthorized?: () => void;
 };
 
-export function createHttpM8Client(token: string, options: HttpM8ClientOptions = {}): M8Client {
+export function createHttpM8Client(token: string | null, options: HttpM8ClientOptions = {}): M8Client {
   async function request(path: string, init: RequestInit = {}): Promise<Response> {
     const headers = new Headers(init.headers);
-    headers.set("Authorization", `Bearer ${token}`);
+    if (token) {
+      headers.set("Authorization", `Bearer ${token}`);
+    }
     if (init.body !== undefined && !headers.has("Content-Type")) {
       headers.set("Content-Type", "application/json");
     }
-    const response = await fetch(path, { ...init, headers });
+    const response = await fetch(path, {
+      ...init,
+      headers,
+      credentials: "same-origin",
+    });
     if (response.status === 401) {
       options.onUnauthorized?.();
     }
