@@ -2,7 +2,7 @@
 
 **English** · [中文](README.zh-CN.md)
 
-![Yggdrasill: in Norse myth the world tree holds the nine worlds in its branches; here the coordinator is the root and every worker agent is a branch carrying its own Task](docs/images/tree.en.svg)
+![Yggdrasill: in Norse myth the world tree holds the nine worlds in its branches; here the coordinator is the root and every worker agent is a branch carrying its own Task](docs/images/tree.en.jpg)
 
 Since models like Claude Opus 5.5, agents understand what we ask and get the task done. We can hand work to them with confidence.
 

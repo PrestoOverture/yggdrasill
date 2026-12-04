@@ -2,7 +2,7 @@
 
 [English](README.md) · **中文**
 
-![Yggdrasill：北欧神话中，世界之树用枝干撑起九个世界；在这里，主 Agent 是树根，每个子 Agent 是一根枝桠，各自撑起一个 Task](docs/images/tree.zh.svg)
+![Yggdrasill：北欧神话中，世界之树用枝干撑起九个世界；在这里，主 Agent 是树根，每个子 Agent 是一根枝桠，各自撑起一个 Task](docs/images/tree.zh.jpg)
 
 从 Claude Opus 5.5 这一代模型开始，agent 已经能很好地听懂人的指令，把任务做完，我们可以放心地把任务交给它们。
 
