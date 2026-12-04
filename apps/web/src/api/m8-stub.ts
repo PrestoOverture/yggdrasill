@@ -157,7 +157,7 @@ function makeSeedBoardView(): BoardView {
             output: "Record #42",
             layer: "intent",
             place: 0,
-            status: "passed_verified",
+            status: "passed_unfalsified",
             reasons: [],
             test: { file: "test/records.test.ts", name: "matches exact record ID" },
             verification: {
@@ -266,7 +266,7 @@ function makeSeedBoardView(): BoardView {
             text: "Formats canonical permalink for record ID",
             layer: "fact",
             place: 0,
-            status: "passed_verified",
+            status: "passed_unfalsified",
             reasons: [],
             test: { file: "test/records.test.ts", name: "formats stable record permalinks" },
             verification: {
@@ -278,7 +278,7 @@ function makeSeedBoardView(): BoardView {
             },
           },
         ],
-        status: "passed_verified",
+        status: "passed_unfalsified",
         changedSinceSeen: false,
         active: false,
       },
@@ -4359,6 +4359,7 @@ export function createM8StubRuntime(): M8StubRuntime {
           };
       const samplePayload = boardSampleSceneSchema.safeParse({
         version: 1,
+        language: view.language,
         featureId,
         id: sample.id,
         text: sample.text,

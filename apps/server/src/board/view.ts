@@ -193,8 +193,9 @@ export async function createBoardView(
       if (changedSinceRun || changedFiles.has(file)) reasons.push("test_changed_since_run");
       if (featureChanged) reasons.push("feature_code_changed_since_run");
       if (featureDirty || dirtyFileSet.has(file)) reasons.push("run_had_uncommitted_changes");
+      // The revert verdict is reference evidence. Only an acceptance proof can verify the sample.
       const status = reasons.length ? "stale" : result.status === "failed" ? "failed" :
-        verification?.state === "verified" ? "passed_verified" : "passed_unfalsified";
+        acceptance?.status === "passed_verified" ? "passed_verified" : "passed_unfalsified";
       return { ...evidence, status, reasons };
     }));
 

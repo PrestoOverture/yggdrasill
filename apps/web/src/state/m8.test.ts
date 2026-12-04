@@ -3917,7 +3917,7 @@ describe("M9.2 falsification block, autoFalsify settings, and demo fixtures (15.
     expect(completedPositive).not.toBeNull();
     expect(completedPositive!.tone).toBe("positive");
     expect(completedPositive!.isProvisional).toBe(true);
-    expect(completedPositive!.provisionalLabel).toBe("Provisional — becomes Board proof when landed");
+    expect(completedPositive!.provisionalLabel).toBe("Candidate result");
     expect(completedPositive!.countsSummary).toBe(
       "2 falsified · 0 still passing · 0 errored · 0 missing",
     );
@@ -3977,10 +3977,11 @@ describe("M9.2 falsification block, autoFalsify settings, and demo fixtures (15.
     expect(errored!.provisionalLabel).toBeNull();
   });
 
-  it("autoFalsify settings default to true when absent and round-trip through PATCH and rollback", async () => {
-    expect(DEFAULT_AUTO_FALSIFY).toBe(true);
-    expect(resolveAutoFalsify(undefined)).toBe(true);
-    expect(resolveAutoFalsify({})).toBe(true);
+  it("autoFalsify settings default to false when absent and round-trip through PATCH and rollback", async () => {
+    expect(DEFAULT_AUTO_FALSIFY).toBe(false);
+    expect(resolveAutoFalsify(undefined)).toBe(false);
+    expect(resolveAutoFalsify({})).toBe(false);
+    expect(resolveAutoFalsify({ autoFalsify: true })).toBe(true);
     expect(resolveAutoFalsify({ autoFalsify: false })).toBe(false);
 
     const stub = createM8StubRuntime();
@@ -3988,10 +3989,10 @@ describe("M9.2 falsification block, autoFalsify settings, and demo fixtures (15.
     expect(emptyProjRes.settings.autoFalsify).toBeUndefined();
 
     const emptyForm = createProjectSettingsFormState(emptyProjRes.settings);
-    expect(emptyForm.autoFalsify).toBe(true);
+    expect(emptyForm.autoFalsify).toBe(false);
     expect(
-      buildProjectSettingsPatch(emptyProjRes.settings, { ...emptyForm, autoFalsify: false }),
-    ).toEqual({ ok: true, patch: { autoFalsify: false } });
+      buildProjectSettingsPatch(emptyProjRes.settings, { ...emptyForm, autoFalsify: true }),
+    ).toEqual({ ok: true, patch: { autoFalsify: true } });
 
     const recordsRes = await stub.m8.getProjectSettings("records");
     expect(recordsRes.settings.autoFalsify).toBe(true);
@@ -4113,7 +4114,7 @@ describe("M9.2 falsification block, autoFalsify settings, and demo fixtures (15.
 
     expect(exactMatchRes.sample.verification?.state).toBe("verified");
     expect(prefixMissRes.sample.verification?.state).toBe("changed_since");
-    expect(permalinkRes.sample.status.code).toBe("passed_verified");
+    expect(permalinkRes.sample.status.code).toBe("passed_unfalsified");
     expect(headerFieldsRes.sample.verification?.state).toBe("unfalsified");
     expect(emptyExportRes.sample.verification?.state).toBe("error");
     expect(runningSaveTitleRes.sample.runningVerify).toEqual(sceneRes.scene.hud.runningVerify);
@@ -4723,7 +4724,7 @@ describe("Task-scoped falsification summary and verdict explanations (16.9)", ()
     expect(allFalsified!.taskHeadline).toBe("Your 3 tests: 3 falsified");
     expect(allFalsified!.otherSummary).toBe("404 other tests unaffected");
     expect(allFalsified!.taskVerdictNotes).toEqual([
-      { verdict: "falsified", label: "Falsified", explanation: "proves the test detects the change" },
+      { verdict: "falsified", label: "Falsified", explanation: "failed by assertion without the change" },
     ]);
 
     // All unfalsified Task tests
@@ -4762,7 +4763,7 @@ describe("Task-scoped falsification summary and verdict explanations (16.9)", ()
     expect(allFour!.scopedToTask).toBe(true);
     expect(allFour!.taskCasesShowFile).toBe(true);
     expect(allFour!.taskVerdictNotes).toEqual([
-      { verdict: "falsified", label: "Falsified", explanation: "proves the test detects the change" },
+      { verdict: "falsified", label: "Falsified", explanation: "failed by assertion without the change" },
       { verdict: "unfalsified", label: "Still passing", explanation: "still passes without the change" },
       { verdict: "missing", label: "Missing", explanation: "could not run on the control" },
       { verdict: "error", label: "Errored", explanation: "errored, not evidence" },

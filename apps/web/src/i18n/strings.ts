@@ -1,4 +1,32 @@
 export const STRINGS = {
+  boardEvidence: {
+    verification: "Verification",
+    verifyHint: "Run a diagnostic check (reference only)",
+    revert: {
+      en: {
+        heading: "Revert evidence",
+        headline: (sha: string | null, checked: boolean) =>
+          `${checked ? "Revert-checked" : "Revert check"}${sha ? ` @${sha}` : ""} (reference only)`,
+        passed: "passed · not falsified",
+        unfalsified: "A bound case still passed on the control",
+        error: "The revert check encountered an error",
+        missing: "Comparable test results were missing",
+        declined: "The revert check was declined",
+        changed_since: "Changed since the revert check",
+      },
+      zh: {
+        heading: "回退检查记录",
+        headline: (sha: string | null, checked: boolean) =>
+          `${checked ? "已做回退检查" : "回退检查"}${sha ? ` @${sha}` : ""}（仅供参考）`,
+        passed: "通过 · 未证伪",
+        unfalsified: "有绑定的测试用例在回退后仍通过",
+        error: "回退检查出错",
+        missing: "缺少可比较的测试结果",
+        declined: "未执行回退检查",
+        changed_since: "回退检查后发生了变更",
+      },
+    },
+  },
   acceptance: {
     label: "Acceptance",
     passed: "passed",
@@ -379,8 +407,8 @@ export const STRINGS = {
     },
     setupExitCode: (code: number) => `exit ${code}`,
     falsification: {
-      heading: "Falsification",
-      provisionalLabel: "Provisional — becomes Board proof when landed",
+      heading: "Revert check (reference only)",
+      provisionalLabel: "Candidate result",
       outcomes: {
         completed: "Completed",
         declined: "Declined",
@@ -394,7 +422,7 @@ export const STRINGS = {
         missing: "Missing",
       },
       verdictExplanations: {
-        falsified: "proves the test detects the change",
+        falsified: "failed by assertion without the change",
         unfalsified: "still passes without the change",
         missing: "could not run on the control",
         error: "errored, not evidence",
@@ -500,7 +528,7 @@ export const STRINGS = {
       "commands run without asking; any website is reachable; files not on the deny list can be read, including Keychain items that command-line tools store.",
     workerAutonomyMacOsNote: "Requires macOS.",
     autoFalsifyLabel: "Automatic revert falsification",
-    autoFalsifyHint: "Adds one confined test run per Task that changes production code.",
+    autoFalsifyHint: "Adds a reference-only revert check for eligible Tasks. Off by default.",
     invalidMaxConcurrent: "Max concurrent Tasks must be a positive integer.",
     savedNotice: "Project settings saved.",
     saveFailedFallback: "Failed to save settings",

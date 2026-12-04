@@ -155,8 +155,8 @@ test("Board view shares git reads across 800 samples while preserving results an
         coverageGap: { count: 2, paths: [testFile, "unrelated.txt"] },
         lastRun: { id: run.id, commit: runCommit, startedAt: run.startedAt, exitCode: 0, resultCount: results.length },
         features: features.map(feature => ({
-          ...feature, status: "passed_verified", active: false, changedSinceSeen: false,
-          samples: samples.map((sample, index) => ({ ...sample, status: "passed_verified", reasons: [],
+          ...feature, status: "passed_unfalsified", active: false, changedSinceSeen: false,
+          samples: samples.map((sample, index) => ({ ...sample, status: "passed_unfalsified", reasons: [],
             result: results[index], runCommit, verification: { ...provenance, state: "verified" } })),
         })),
       });
@@ -168,7 +168,7 @@ test("Board view shares git reads across 800 samples while preserving results an
   });
 });
 
-test("late-bound verification selects matching Board history and preserves older proof", async () => {
+test("late-bound revert evidence selects matching Board history and preserves an older assertion result", async () => {
   await withRepository(async ({ root, board }) => {
     const boardPath = ".yggdrasill/board.json";
     const feature = board.features[0];
@@ -204,7 +204,7 @@ test("late-bound verification selects matching Board history and preserves older
     expect(await sample([first, otherCase])).toMatchObject({ verification: { state: "missing", workItemId: "first-task" } });
     const proof: BoardVerificationRecord = { ...first, cases: [{ ...binding, verdict: "falsified",
       bodyHash: bodyHash(testFile, probe(1), testName) }] };
-    expect(await sample([proof, second])).toMatchObject({ status: "passed_verified", verification: { state: "verified", workItemId: "first-task" } });
+    expect(await sample([proof, second])).toMatchObject({ status: "passed_unfalsified", verification: { state: "verified", workItemId: "first-task" } });
 
     const tree = await gitLine(root, "rev-parse", `${secondCommit}^{tree}`);
     const outside = await gitLine(root, "commit-tree", tree, "-p", firstCommit, "-m", "Outside current history");

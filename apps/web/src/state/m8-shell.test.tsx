@@ -2525,7 +2525,7 @@ describe("M8 Web Shell SSR rendering against stubbed runtime", () => {
         onJumpToSession={() => {}}
       />,
     );
-    expect(lookupL1Html).toContain(`data-board-status="passed_verified"`);
+    expect(lookupL1Html).toContain(`data-board-status="passed_unfalsified"`);
     expect(lookupL1Html).toContain(`title="Board verification is already running."`);
     expect(lookupL1Html).toContain("Run tests");
 
@@ -2584,7 +2584,9 @@ describe("M8 Web Shell SSR rendering against stubbed runtime", () => {
         onDispatchIntent={() => {}}
       />,
     );
-    expect(verifiedL2Html).toContain("Revert-falsified @eeeeeee");
+    expect(verifiedL2Html).toContain("Revert-checked @eeeeeee (reference only)");
+    expect(verifiedL2Html).toContain('data-status-symbol="hollow-tick"');
+    expect(verifiedL2Html).not.toContain('data-status-symbol="solid-tick"');
     expect(verifiedL2Html).toContain("via Task #8");
     expect(verifiedL2Html).toContain('data-action="verify-sample"');
     expect(verifiedL2Html).toContain('data-verify-state="disabled"');
@@ -2592,6 +2594,22 @@ describe("M8 Web Shell SSR rendering against stubbed runtime", () => {
     expect(verifiedL2Html).toContain("disabled");
     expect(verifiedL2Html).toContain("board-verify-error");
     expect(verifiedL2Html).toContain("Board verification is already running.");
+
+    const legacySample = boardSampleSceneSchema.parse({
+      ...verifiedSampleRes.sample,
+      language: "zh-CN",
+      status: { code: "passed_verified", text: "通过 · 已验证" },
+      verification: { state: "verified", source: "revert", commit: "e".repeat(40) },
+    });
+    const legacyL2Html = renderToStaticMarkup(
+      <L2SampleRail
+        rail={buildL2RailViewModel(legacySample)}
+        onDispatchIntent={() => {}}
+      />,
+    );
+    expect(legacyL2Html).toContain("已做回退检查 @eeeeeee（仅供参考）");
+    expect(legacyL2Html).toContain('data-status-symbol="hollow-tick"');
+    expect(legacyL2Html).not.toContain('data-status-symbol="solid-tick"');
 
     const runningL2Html = renderToStaticMarkup(
       <L2SampleRail
@@ -2621,7 +2639,9 @@ describe("M8 Web Shell SSR rendering against stubbed runtime", () => {
         onDispatchIntent={() => {}}
       />,
     );
-    expect(unfalsifiedL2Html).toContain("Still passes without the change @ccccccc");
+    expect(unfalsifiedL2Html).toContain("Revert check @ccccccc (reference only)");
+    expect(unfalsifiedL2Html).toContain("A bound case still passed on the control");
+    expect(unfalsifiedL2Html).toContain(`title="${STRINGS.boardEvidence.verifyHint}"`);
     expect(unfalsifiedL2Html).toContain('data-verify-state="idle"');
 
     const badRequestL2Html = renderToStaticMarkup(
@@ -2643,7 +2663,7 @@ describe("M8 Web Shell SSR rendering against stubbed runtime", () => {
         onDispatchIntent={() => {}}
       />,
     );
-    expect(errorL2Html).toContain("Errored without the change (not counted)");
+    expect(errorL2Html).toContain("The confined control check timed out");
 
     const changedL2Html = renderToStaticMarkup(
       <L2SampleRail
@@ -2651,7 +2671,8 @@ describe("M8 Web Shell SSR rendering against stubbed runtime", () => {
         onDispatchIntent={() => {}}
       />,
     );
-    expect(changedL2Html).toContain("Changed since verification @ccccccc");
+    expect(changedL2Html).toContain("Revert check @ccccccc (reference only)");
+    expect(changedL2Html).toContain("The feature paths or bound test file changed");
 
     // Disabled verifyIntent disables the button with the scene's reason
     const unboundDisabledSample = boardSampleSceneSchema.parse({
@@ -2703,7 +2724,8 @@ describe("M8 Web Shell SSR rendering against stubbed runtime", () => {
         onDispatchIntent={() => {}}
       />,
     );
-    expect(missingL2Html).toContain("Not found without the change (not counted)");
+    expect(missingL2Html).toContain("Revert check @ddddddd (reference only)");
+    expect(missingL2Html).toContain("Comparable test results were missing");
 
     const declinedSample = boardSampleSceneSchema.parse({
       ...unfalsifiedSampleRes.sample,
@@ -2883,8 +2905,8 @@ describe("M8 Web Shell SSR rendering against stubbed runtime", () => {
     );
     expect(emptySettingsHtml).toContain(STRINGS.settings.autoFalsifyLabel);
     expect(emptySettingsHtml).toContain(STRINGS.settings.autoFalsifyHint);
-    expect(emptySettingsHtml).toContain('data-auto-falsify="on"');
-    expect(emptySettingsHtml).toMatch(/id="m8-auto-falsify"[^>]*checked/);
+    expect(emptySettingsHtml).toContain('data-auto-falsify="off"');
+    expect(emptySettingsHtml).not.toMatch(/id="m8-auto-falsify"[^>]*checked/);
 
     const disabledSettingsHtml = renderToStaticMarkup(
       <ProjectSettingsDialog

@@ -143,6 +143,7 @@ Feature status = worst sample status (failed > stale > untested > passed_unfalsi
 - `untested` (hollow ring): **no test, or no result yet**.
 - `passed_unfalsified` (hollow green): the test **passes** on the current code, but nothing independent shows it really tests this behaviour (for example only the implementer's own tests, or an expired proof).
 - `passed_verified` (solid green): passes **and has independent proof**. A test written and hidden by the question-setter before the work fails without this change and passes with it, and nothing has touched it since. Promise: "this behaviour really exists and this change brought it". Claude's reading, open to the person: it guards against drift (tests and code wrong the same way), not against an implementer deliberately forging results.
+- Revert evidence is reference only. A fresh pass backed only by a revert check is `passed_unfalsified`.
 - Forced-Land concern (amber, M11): a forced Land left a doubt here. **This may have a problem; come and look.** It is not a test status and does not change the sample's status.
 
 **Sample dots** (10–12 px): colour and shape carry status only; shape alone must distinguish all four. `failed` = cross (largest); `stale` = triangle; `untested` = small plain hollow ring; `passed_unfalsified` = hollow ring with a tick, never filled. Connectors and twigs are neutral, never branch-coloured; width carries `weightClass` (renderer px: 1.5 / 2.5 / 4 / 6). Selection is an outline, distinct from status.

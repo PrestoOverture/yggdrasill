@@ -528,6 +528,7 @@ export type L2FailureKindMeta = {
 export type L2VerificationViewModel = {
   state: SampleVerification["state"];
   acceptance?: { version?: number; inProcess: boolean };
+  referenceLabel?: string;
   headline: string;
   taskNumber: number | null;
   taskLabel: string | null;
@@ -1646,6 +1647,7 @@ export function describeL2Verification(
   verification: SampleVerification | undefined,
   taskNumberById?: ReadonlyMap<string, number>,
   acceptanceTasksById?: ReadonlyMap<string, WorkItem>,
+  language?: string,
 ): L2VerificationViewModel | null {
   if (!verification) return null;
   const sha = verification.commit ?? verification.candidateSha;
@@ -1677,88 +1679,25 @@ export function describeL2Verification(
     };
   }
 
-  switch (verification.state) {
-    case "verified": {
-      const headline = shortSha ? `Revert-falsified @${shortSha}` : "Revert-falsified";
-      const resolvedTaskNumber = verification.workItemId
-        ? (taskNumberById?.get(verification.workItemId) ?? null)
-        : null;
-      const taskLabel = resolvedTaskNumber !== null ? `via Task #${resolvedTaskNumber}` : null;
-      return {
-        state: "verified",
-        headline,
-        taskNumber: resolvedTaskNumber,
-        taskLabel,
-        workItemId: resolvedTaskNumber !== null ? (verification.workItemId ?? null) : null,
-        fullText: taskLabel ? `${headline} ${taskLabel}` : headline,
-        detail: null,
-      };
-    }
-    case "unfalsified": {
-      const headline = shortSha
-        ? `Still passes without the change @${shortSha}`
-        : "Still passes without the change";
-      return {
-        state: "unfalsified",
-        headline,
-        taskNumber: null,
-        taskLabel: null,
-        workItemId: null,
-        fullText: headline,
-        detail: reason,
-      };
-    }
-    case "error": {
-      const headline = "Errored without the change (not counted)";
-      return {
-        state: "error",
-        headline,
-        taskNumber: null,
-        taskLabel: null,
-        workItemId: null,
-        fullText: headline,
-        detail: reason,
-      };
-    }
-    case "missing": {
-      const headline = "Not found without the change (not counted)";
-      return {
-        state: "missing",
-        headline,
-        taskNumber: null,
-        taskLabel: null,
-        workItemId: null,
-        fullText: headline,
-        detail: reason,
-      };
-    }
-    case "declined": {
-      const headline = reason ?? "Verification declined";
-      return {
-        state: "declined",
-        headline,
-        taskNumber: null,
-        taskLabel: null,
-        workItemId: null,
-        fullText: headline,
-        detail: null,
-      };
-    }
-    case "changed_since": {
-      const headline = shortSha
-        ? `Changed since verification @${shortSha}`
-        : "Changed since verification";
-      return {
-        state: "changed_since",
-        headline,
-        taskNumber: null,
-        taskLabel: null,
-        workItemId: null,
-        fullText: headline,
-        detail: reason,
-      };
-    }
-  }
+  const strings = revertEvidenceStrings(language);
+  const { state, workItemId } = verification;
+  const headline = strings.headline(shortSha, state === "verified");
+  const taskNumber = workItemId ? taskNumberById?.get(workItemId) ?? null : null;
+  const taskLabel = taskNumber === null ? null : `via Task #${taskNumber}`;
+  return {
+    state,
+    referenceLabel: strings.heading,
+    headline,
+    taskNumber,
+    taskLabel,
+    workItemId: taskNumber === null ? null : workItemId ?? null,
+    fullText: taskLabel ? `${headline} ${taskLabel}` : headline,
+    detail: reason ?? (state === "verified" ? null : strings[state]),
+  };
+}
+
+function revertEvidenceStrings(language?: string) {
+  return STRINGS.boardEvidence.revert[/^zh(?:-|$)/i.test(language ?? "") ? "zh" : "en"];
 }
 
 export function deriveL2VerifyControl(
@@ -1860,8 +1799,12 @@ export function buildL2RailViewModel(
   const failureKind =
     sample.status.code === "failed" ? describeL2FailureKind(sample.failureKind) : null;
   const verification = describeL2Verification(
-    sample.verification, options.taskNumberById, options.acceptanceTasksById,
+    sample.verification, options.taskNumberById, options.acceptanceTasksById, sample.language,
   );
+  // An older server can still send a solid pass with a revert verdict.
+  const status = verification?.referenceLabel && sample.status.code === "passed_verified"
+    ? { code: "passed_unfalsified" as const, text: revertEvidenceStrings(sample.language).passed }
+    : sample.status;
   const verify = deriveL2VerifyControl(sample, scene, options);
 
   return {
@@ -1875,7 +1818,7 @@ export function buildL2RailViewModel(
     ...(sample.output !== undefined && { output: sample.output }),
     layer: getLayerVisual(sample.layer),
     boundBy: sample.boundBy,
-    status: { token: sample.status, visual: getStatusVisual(sample.status.code) },
+    status: { token: status, visual: getStatusVisual(status.code) },
     reasons: sample.reasons,
     verification,
     verify,

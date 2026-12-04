@@ -2673,7 +2673,7 @@ describe("M9.2 solid green, counts split, L2 verification provenance, Verify, an
         sample.status = "passed_verified";
         sample.verification = {
           state: "verified",
-          source: "revert",
+          source: "acceptance",
           commit: promotedView.head,
           candidateSha: promotedView.head,
         };
@@ -2825,11 +2825,12 @@ describe("M9.2 solid green, counts split, L2 verification provenance, Verify, an
       ),
     ).toEqual({
       state: "verified",
-      headline: "Revert-falsified @aaaaaaa",
+      referenceLabel: "Revert evidence",
+      headline: "Revert-checked @aaaaaaa (reference only)",
       taskNumber: 8,
       taskLabel: "via Task #8",
       workItemId: "task-8",
-      fullText: "Revert-falsified @aaaaaaa via Task #8",
+      fullText: "Revert-checked @aaaaaaa (reference only) via Task #8",
       detail: null,
     });
 
@@ -2840,11 +2841,12 @@ describe("M9.2 solid green, counts split, L2 verification provenance, Verify, an
       ),
     ).toEqual({
       state: "verified",
-      headline: "Revert-falsified @aaaaaaa",
+      referenceLabel: "Revert evidence",
+      headline: "Revert-checked @aaaaaaa (reference only)",
       taskNumber: null,
       taskLabel: null,
       workItemId: null,
-      fullText: "Revert-falsified @aaaaaaa",
+      fullText: "Revert-checked @aaaaaaa (reference only)",
       detail: null,
     });
 
@@ -2855,11 +2857,12 @@ describe("M9.2 solid green, counts split, L2 verification provenance, Verify, an
       ),
     ).toEqual({
       state: "unfalsified",
-      headline: "Still passes without the change @bbbbbbb",
+      referenceLabel: "Revert evidence",
+      headline: "Revert check @bbbbbbb (reference only)",
       taskNumber: null,
       taskLabel: null,
       workItemId: null,
-      fullText: "Still passes without the change @bbbbbbb",
+      fullText: "Revert check @bbbbbbb (reference only)",
       detail: "A bound case still passed on the control",
     });
 
@@ -2872,11 +2875,12 @@ describe("M9.2 solid green, counts split, L2 verification provenance, Verify, an
       }),
     ).toEqual({
       state: "error",
-      headline: "Errored without the change (not counted)",
+      referenceLabel: "Revert evidence",
+      headline: "Revert check @bbbbbbb (reference only)",
       taskNumber: null,
       taskLabel: null,
       workItemId: null,
-      fullText: "Errored without the change (not counted)",
+      fullText: "Revert check @bbbbbbb (reference only)",
       detail: "The confined control check timed out",
     });
 
@@ -2889,11 +2893,12 @@ describe("M9.2 solid green, counts split, L2 verification provenance, Verify, an
       }),
     ).toEqual({
       state: "missing",
-      headline: "Not found without the change (not counted)",
+      referenceLabel: "Revert evidence",
+      headline: "Revert check @bbbbbbb (reference only)",
       taskNumber: null,
       taskLabel: null,
       workItemId: null,
-      fullText: "Not found without the change (not counted)",
+      fullText: "Revert check @bbbbbbb (reference only)",
       detail: "A bound case did not have comparable candidate and control results",
     });
 
@@ -2906,12 +2911,13 @@ describe("M9.2 solid green, counts split, L2 verification provenance, Verify, an
       }),
     ).toEqual({
       state: "declined",
-      headline: "The verification range changes test entry points or runner configuration",
+      referenceLabel: "Revert evidence",
+      headline: "Revert check @bbbbbbb (reference only)",
       taskNumber: null,
       taskLabel: null,
       workItemId: null,
-      fullText: "The verification range changes test entry points or runner configuration",
-      detail: null,
+      fullText: "Revert check @bbbbbbb (reference only)",
+      detail: "The verification range changes test entry points or runner configuration",
     });
 
     expect(
@@ -2923,11 +2929,12 @@ describe("M9.2 solid green, counts split, L2 verification provenance, Verify, an
       }),
     ).toEqual({
       state: "changed_since",
-      headline: "Changed since verification @bbbbbbb",
+      referenceLabel: "Revert evidence",
+      headline: "Revert check @bbbbbbb (reference only)",
       taskNumber: null,
       taskLabel: null,
       workItemId: null,
-      fullText: "Changed since verification @bbbbbbb",
+      fullText: "Revert check @bbbbbbb (reference only)",
       detail: "The feature paths or bound test file changed",
     });
   });
