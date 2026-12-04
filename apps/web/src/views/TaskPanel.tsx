@@ -37,6 +37,11 @@ import {
   getWorkItemStatusMeta,
 } from "../state/m8-tasks.js";
 import {
+  formatSendError,
+  isConnectionDisconnected,
+  type ConnectionStatus,
+} from "../state/reconnect.js";
+import {
   deriveSessionViewModel,
   type PlanEntry,
   type TimelineItem,
@@ -78,6 +83,8 @@ export type TaskPanelProps = {
   onLand: LandTaskFn;
   onRunHostCheck?: RunHostCheckFn;
   cardCallbacks: CardActionCallbacks;
+  connectionStatus?: ConnectionStatus;
+  isDemoMode?: boolean;
 };
 
 function renderDiffLines(diff: string) {
@@ -111,7 +118,13 @@ function planIcon(status: PlanEntry["status"]): string {
   }
 }
 
-function WorkerTimelineItem({ item }: { item: TimelineItem }) {
+function WorkerTimelineItem({
+  item,
+  disconnected = false,
+}: {
+  item: TimelineItem;
+  disconnected?: boolean;
+}) {
   switch (item.kind) {
     case "subagent":
       return (
@@ -123,7 +136,7 @@ function WorkerTimelineItem({ item }: { item: TimelineItem }) {
           <div className="subagent-stream">
             {item.description && <div className="thought-text">{item.description}</div>}
             {item.items.map(child => (
-              <WorkerTimelineItem key={child.key} item={child} />
+              <WorkerTimelineItem key={child.key} item={child} disconnected={disconnected} />
             ))}
           </div>
         </details>
@@ -157,10 +170,10 @@ function WorkerTimelineItem({ item }: { item: TimelineItem }) {
       );
     case "agent_message":
       return (
-        <div className={`msg msg-agent ${item.final ? "" : "is-streaming"}`}>
+        <div className={`msg msg-agent ${item.final || disconnected ? "" : "is-streaming"}`}>
           <div className="msg-text">
             {item.text}
-            {!item.final && <span className="stream-caret" aria-label="Streaming" />}
+            {!item.final && !disconnected && <span className="stream-caret" aria-label="Streaming" />}
           </div>
         </div>
       );
@@ -239,10 +252,13 @@ export function TaskPanel({
   onLand,
   onRunHostCheck,
   cardCallbacks,
+  connectionStatus = "Connected",
+  isDemoMode = false,
 }: TaskPanelProps) {
   const [messageDraft, setMessageDraft] = useState("");
   const [actionBusy, setActionBusy] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
+  const [messageErrorCanRetry, setMessageErrorCanRetry] = useState(false);
   const [pendingLandConfirm, setPendingLandConfirm] = useState<{
     workItemId: string;
     confirmation: PendingLandConfirmation;
@@ -253,9 +269,13 @@ export function TaskPanel({
   } | null>(null);
   const [yesNudge, setYesNudge] = useState(false);
 
+  const disconnected = isConnectionDisconnected(connectionStatus, isDemoMode);
   const runHostCheck = onRunHostCheck ?? cardCallbacks.onRunHostCheckTask;
   const actions = useMemo(() => getWorkItemActions(workItem), [workItem]);
-  const statusMeta = useMemo(() => getWorkItemStatusMeta(workItem), [workItem]);
+  const statusMeta = useMemo(
+    () => getWorkItemStatusMeta(workItem, { disconnected }),
+    [workItem, disconnected],
+  );
   const headerBase = useMemo(() => getWorkItemHeaderBase(workItem), [workItem]);
   const effectiveMode = useMemo(() => getWorkItemEffectiveMode(workItem), [workItem]);
   const workItemDiffFlags = useMemo(() => getWorkItemDiffFlags(workItem), [workItem]);
@@ -327,6 +347,7 @@ export function TaskPanel({
   async function runTaskAction(fn: () => Promise<void>) {
     setActionBusy(true);
     setActionError(null);
+    setMessageErrorCanRetry(false);
     try {
       await fn();
     } catch (err) {
@@ -346,11 +367,20 @@ export function TaskPanel({
         return;
       }
     }
-    await runTaskAction(async () => {
+    setActionBusy(true);
+    setActionError(null);
+    setMessageErrorCanRetry(false);
+    try {
       await onSendMessage(workItem.id, trimmed);
       setMessageDraft("");
       setYesNudge(false);
-    });
+    } catch (err) {
+      const formatted = formatSendError(err, connectionStatus);
+      setActionError(formatted.message);
+      setMessageErrorCanRetry(formatted.canRetry);
+    } finally {
+      setActionBusy(false);
+    }
   }
 
   function handleMessageKeyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
@@ -483,7 +513,17 @@ export function TaskPanel({
 
       {(detailError || actionError) && (
         <div className="inline-error m8-panel-error" role="alert">
-          {actionError ?? detailError}
+          <span>{actionError ?? detailError}</span>
+          {actionError && messageErrorCanRetry && messageDraft.trim() && (
+            <button
+              type="button"
+              className="btn btn-sm btn-subtle"
+              disabled={actionBusy}
+              onClick={() => void submitMessage(false)}
+            >
+              {STRINGS.conversation.retrySend}
+            </button>
+          )}
         </div>
       )}
 
@@ -555,6 +595,7 @@ export function TaskPanel({
                     workItemsById={workItemsById}
                     taskDetailsByWorkItemId={taskDetailsByWorkItemId}
                     cardSuperseding={cardSuperseding}
+                    openTaskId={workItem.id}
                     callbacks={cardCallbacks}
                   />
                 ))}
@@ -564,7 +605,7 @@ export function TaskPanel({
             {workerVm.items.length > 0 && (
               <div className="m8-task-worker-stream">
                 {workerVm.items.map(item => (
-                  <WorkerTimelineItem key={item.key} item={item} />
+                  <WorkerTimelineItem key={item.key} item={item} disconnected={disconnected} />
                 ))}
               </div>
             )}

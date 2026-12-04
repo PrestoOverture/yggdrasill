@@ -5,6 +5,7 @@ import type { ConnectionStatus } from "../api/socket.js";
 import { STRINGS } from "../i18n/strings.js";
 import type { SidebarDisplayMode } from "../state/m8-layout.js";
 import { getWorkItemStatusMeta, type TaskSidebarGroups } from "../state/m8-tasks.js";
+import { isConnectionDisconnected } from "../state/reconnect.js";
 
 type SidebarProps = {
   projects: readonly Project[];
@@ -29,11 +30,13 @@ function TaskGroupList({
   title,
   items,
   selectedTaskId,
+  disconnected,
   onSelectTask,
 }: {
   title: string;
   items: readonly WorkItem[];
   selectedTaskId: string | null;
+  disconnected: boolean;
   onSelectTask: (taskId: string) => void;
 }) {
   if (items.length === 0) return null;
@@ -45,7 +48,7 @@ function TaskGroupList({
       </div>
       <ul className="m8-sidebar-list">
         {items.map(item => {
-          const meta = getWorkItemStatusMeta(item);
+          const meta = getWorkItemStatusMeta(item, { disconnected });
           const active = item.id === selectedTaskId;
           return (
             <li key={item.id}>
@@ -96,6 +99,7 @@ function SidebarContent({
     taskGroups.ready.length +
     taskGroups.done.length;
 
+  const disconnected = isConnectionDisconnected(connectionStatus, isDemoMode);
   const connLabel = isDemoMode
     ? STRINGS.shell.connection.Demo
     : STRINGS.shell.connection[connectionStatus];
@@ -182,18 +186,25 @@ function SidebarContent({
                 title={STRINGS.sidebar.groups.needs_you}
                 items={taskGroups.needsYou}
                 selectedTaskId={selectedTaskId}
+                disconnected={disconnected}
                 onSelectTask={onSelectTask}
               />
               <TaskGroupList
-                title={STRINGS.sidebar.groups.working}
+                title={
+                  disconnected
+                    ? STRINGS.shell.disconnectedWorkingGroup
+                    : STRINGS.sidebar.groups.working
+                }
                 items={taskGroups.working}
                 selectedTaskId={selectedTaskId}
+                disconnected={disconnected}
                 onSelectTask={onSelectTask}
               />
               <TaskGroupList
                 title={STRINGS.sidebar.groups.ready}
                 items={taskGroups.ready}
                 selectedTaskId={selectedTaskId}
+                disconnected={disconnected}
                 onSelectTask={onSelectTask}
               />
               {taskGroups.done.length > 0 && (
@@ -276,6 +287,7 @@ function SidebarContent({
 
 export function Sidebar(props: SidebarProps) {
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const disconnected = isConnectionDisconnected(props.connectionStatus, props.isDemoMode);
   const firstAttentionTask =
     props.taskGroups.needsYou[0] ?? props.taskGroups.working[0] ?? props.taskGroups.ready[0] ?? null;
 
@@ -344,8 +356,14 @@ export function Sidebar(props: SidebarProps) {
         <button
           type="button"
           className="m8-rail-btn"
-          title={`${STRINGS.sidebar.groups.working} (${props.taskGroups.activeCount})`}
-          aria-label={STRINGS.sidebar.groups.working}
+          title={
+            disconnected
+              ? `${STRINGS.shell.disconnectedWorkingGroup} (${props.taskGroups.activeCount})`
+              : `${STRINGS.sidebar.groups.working} (${props.taskGroups.activeCount})`
+          }
+          aria-label={
+            disconnected ? STRINGS.shell.disconnectedWorkingGroup : STRINGS.sidebar.groups.working
+          }
           onClick={() => {
             const working = props.taskGroups.working[0];
             if (working) props.onSelectTask(working.id);
@@ -354,7 +372,9 @@ export function Sidebar(props: SidebarProps) {
         >
           <span>⚡</span>
           {props.taskGroups.activeCount > 0 && (
-            <span className="m8-rail-badge is-active">{props.taskGroups.activeCount}</span>
+            <span className={`m8-rail-badge ${disconnected ? "" : "is-active"}`}>
+              {props.taskGroups.activeCount}
+            </span>
           )}
         </button>
 

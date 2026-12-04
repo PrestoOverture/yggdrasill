@@ -166,14 +166,22 @@ function formatErrorPayload(status: number, raw: unknown): string {
   return `Request failed (${status})`;
 }
 
-export function createHttpM8Client(token: string): M8Client {
+export type HttpM8ClientOptions = {
+  onUnauthorized?: () => void;
+};
+
+export function createHttpM8Client(token: string, options: HttpM8ClientOptions = {}): M8Client {
   async function request(path: string, init: RequestInit = {}): Promise<Response> {
     const headers = new Headers(init.headers);
     headers.set("Authorization", `Bearer ${token}`);
     if (init.body !== undefined && !headers.has("Content-Type")) {
       headers.set("Content-Type", "application/json");
     }
-    return fetch(path, { ...init, headers });
+    const response = await fetch(path, { ...init, headers });
+    if (response.status === 401) {
+      options.onUnauthorized?.();
+    }
+    return response;
   }
 
   async function requestJson(path: string, init: RequestInit = {}): Promise<unknown> {

@@ -156,14 +156,22 @@ async function readErrorMessage(response: Response): Promise<string> {
   return fallback;
 }
 
-export function createApiClient(token: string) {
+export type ApiClientOptions = {
+  onUnauthorized?: () => void;
+};
+
+export function createApiClient(token: string, options: ApiClientOptions = {}) {
   async function request(path: string, init: RequestInit = {}): Promise<Response> {
     const headers = new Headers(init.headers);
     headers.set("Authorization", `Bearer ${token}`);
     if (init.body !== undefined && !headers.has("Content-Type")) {
       headers.set("Content-Type", "application/json");
     }
-    return fetch(path, { ...init, headers });
+    const response = await fetch(path, { ...init, headers });
+    if (response.status === 401) {
+      options.onUnauthorized?.();
+    }
+    return response;
   }
 
   async function requestJson(path: string, init: RequestInit = {}): Promise<unknown> {

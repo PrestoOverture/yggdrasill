@@ -57,6 +57,7 @@ export function ConversationCardView({
   taskDetailsByWorkItemId,
   latestReadyCardIdByWorkItem,
   cardSuperseding,
+  openTaskId = null,
   highlighted = false,
   callbacks,
 }: {
@@ -65,16 +66,18 @@ export function ConversationCardView({
   taskDetailsByWorkItemId?: ReadonlyMap<string, WorkItemDetailResponse>;
   latestReadyCardIdByWorkItem?: ReadonlyMap<string, string>;
   cardSuperseding?: DeriveCardActionsOptions;
+  openTaskId?: string | null;
   highlighted?: boolean;
   callbacks: CardActionCallbacks;
 }) {
   const mergedSuperseding: DeriveCardActionsOptions | undefined =
-    cardSuperseding || latestReadyCardIdByWorkItem
+    cardSuperseding || latestReadyCardIdByWorkItem || openTaskId !== null
       ? {
           ...cardSuperseding,
           ...(latestReadyCardIdByWorkItem && !cardSuperseding?.latestReadyCardIdByWorkItem
             ? { latestReadyCardIdByWorkItem }
             : {}),
+          ...(openTaskId !== null ? { openTaskId } : {}),
         }
       : undefined;
   const actions = deriveCardActions(entry, workItemsById, mergedSuperseding);
@@ -191,16 +194,18 @@ export function ConversationCardView({
               {card.overlappingWorkItemIds.map(id => `#${taskNumberById(id)}`).join(", ")}
             </div>
           )}
-          <div className="m8-card-actions">
-            <button
-              type="button"
-              className="btn btn-sm btn-subtle"
-              disabled={!actions.canInspect}
-              onClick={() => callbacks.onOpenTask(card.workItemId, "thread")}
-            >
-              {STRINGS.cards.inspectTask}
-            </button>
-          </div>
+          {openTaskId !== card.workItemId && (
+            <div className="m8-card-actions">
+              <button
+                type="button"
+                className="btn btn-sm btn-subtle"
+                disabled={!actions.canInspect}
+                onClick={() => callbacks.onOpenTask(card.workItemId, "thread")}
+              >
+                {STRINGS.cards.inspectTask}
+              </button>
+            </div>
+          )}
         </div>
       )}
 

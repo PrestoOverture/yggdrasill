@@ -3338,4 +3338,40 @@ describe("M9.2 solid green, counts split, L2 verification provenance, Verify, an
       idleGraph.nodes.map(n => ({ featureId: n.featureId, rect: n.rect, pxRect: n.pxRect })),
     );
   });
+
+  test("narrow widths stack the Board rail below the map so it never covers the map, and Verify 409 avoids duplicate messages (Task 16.12)", () => {
+    const narrow390 = computeBoardAreas(342, "L0");
+    expect(narrow390.stacked).toBe(true);
+    expect(narrow390.railOverlaysMap).toBe(false);
+    expect(narrow390.mapArea.width).toBe(342);
+    expect(narrow390.railArea.width).toBe(342);
+
+    const narrow800 = computeBoardAreas(752, "L0");
+    expect(narrow800.stacked).toBe(true);
+    expect(narrow800.railOverlaysMap).toBe(false);
+    expect(narrow800.mapArea.width).toBe(752);
+
+    const desktop1280 = computeBoardAreas(1232, "L0");
+    expect(desktop1280.stacked).toBe(false);
+    expect(desktop1280.railArea.width).toBe(BOARD_RAIL_WIDTH_PX);
+    expect(desktop1280.mapArea.width).toBe(1232 - BOARD_RAIL_WIDTH_PX);
+
+    // Verify 409: when scene refreshes with disabledReason alongside verifyError, suppress duplicate statusNote
+    const conflictSample = makeSampleScene({
+      featureId: "lookup",
+      id: "exact-match",
+      verifyIntent: {
+        code: "verify_sample",
+        params: { featureId: "lookup", sampleId: "exact-match" },
+        enabled: false,
+        disabledReason: "Board tests are already running",
+      },
+    });
+    const controlWith409 = deriveL2VerifyControl(conflictSample, null, {
+      verifyError: "Board tests are already running.",
+    });
+    expect(controlWith409?.state).toBe("disabled");
+    expect(controlWith409?.statusNote).toBeNull();
+    expect(controlWith409?.error).toBe("Board tests are already running.");
+  });
 });

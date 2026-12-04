@@ -4,6 +4,7 @@ import type {
   SessionInfo,
   SessionStatus,
 } from "@ygg/protocol";
+import { STRINGS } from "../i18n/strings.js";
 import type { WorkspaceState } from "./workspace.js";
 
 export type PlanEntry = {
@@ -432,4 +433,133 @@ export function deriveApprovalsInbox(
   });
 
   return inbox;
+}
+
+export type ManagedM8SessionRole = "coordinator" | "task-worker";
+
+export type HistoryManagedSession = {
+  vm: SessionViewModel;
+  managedRole: ManagedM8SessionRole;
+};
+
+export type HistorySessionPartition = {
+  managedSessions: readonly HistoryManagedSession[];
+  legacySessions: readonly SessionViewModel[];
+};
+
+export type HistoryPartitionOptions = {
+  coordinatorSessionId?: string | null;
+  workItemSessionIds?: ReadonlySet<string>;
+};
+
+export type HistoryEventPresentation = {
+  kindCode: string;
+  label: string;
+};
+
+/**
+ * Classifies whether a session belongs to the M8 project coordinator or a Task worker,
+ * rather than being a legacy M1–M7 free or orchestration run session.
+ */
+export function getManagedM8SessionRole(
+  session: SessionInfo,
+  options?: HistoryPartitionOptions,
+): ManagedM8SessionRole | null {
+  if (session.role === "coordinator" || session.id === options?.coordinatorSessionId) {
+    return "coordinator";
+  }
+  if (session.role === "task-worker" || options?.workItemSessionIds?.has(session.id)) {
+    return "task-worker";
+  }
+  return null;
+}
+
+/**
+ * Separates M8 coordinator & Task worker sessions from legacy M1–M7 sessions for Settings → History.
+ */
+export function partitionHistorySessions(
+  sessions: readonly SessionViewModel[],
+  options?: HistoryPartitionOptions,
+): HistorySessionPartition {
+  const managedSessions: HistoryManagedSession[] = [];
+  const legacySessions: SessionViewModel[] = [];
+
+  for (const vm of sessions) {
+    const managedRole = getManagedM8SessionRole(vm.session, options);
+    if (managedRole) {
+      managedSessions.push({ vm, managedRole });
+    } else {
+      legacySessions.push(vm);
+    }
+  }
+
+  return { managedSessions, legacySessions };
+}
+
+/**
+ * Detects the server's internal startup briefing prompt sent to an M8 coordinator session.
+ */
+export function isCoordinatorBriefingText(text: string): boolean {
+  const trimmed = text.trimStart();
+  return (
+    trimmed.startsWith("You are this project's coordinator.") ||
+    trimmed.includes("This is your briefing.")
+  );
+}
+
+/**
+ * Derives a human-readable event label for Settings → History timelines so server-injected
+ * coordinator briefings and wakes are never mislabelled as the person's "user message".
+ */
+export function getHistoryEventPresentation(
+  session: SessionInfo,
+  item: TimelineItem,
+  options?: { managedRole?: ManagedM8SessionRole | null },
+): HistoryEventPresentation {
+  const role = options?.managedRole ?? getManagedM8SessionRole(session);
+
+  if (item.kind === "user_message") {
+    const trimmed = item.text.trimStart();
+    if (role === "coordinator" || isCoordinatorBriefingText(trimmed)) {
+      if (isCoordinatorBriefingText(trimmed)) {
+        return {
+          kindCode: "system_briefing",
+          label: STRINGS.settings.historyEventSystemBriefing,
+        };
+      }
+      if (trimmed.startsWith("Server candidate review for Task #")) {
+        return {
+          kindCode: "review_wake",
+          label: STRINGS.settings.historyEventReviewWake,
+        };
+      }
+      if (trimmed.startsWith("Server Task update.")) {
+        return {
+          kindCode: "server_wake",
+          label: STRINGS.settings.historyEventServerWake,
+        };
+      }
+    }
+    if (role === "task-worker") {
+      if (trimmed.startsWith("Coordinator review of candidate ")) {
+        return {
+          kindCode: "review_rework",
+          label: STRINGS.settings.historyEventReviewRework,
+        };
+      }
+      return {
+        kindCode: "task_prompt",
+        label: STRINGS.settings.historyEventTaskPrompt,
+      };
+    }
+    return {
+      kindCode: "user_message",
+      label: STRINGS.settings.historyEventUserMessage,
+    };
+  }
+
+  return {
+    kindCode: item.kind,
+    label: item.kind.replace("_", " "),
+  };
 }

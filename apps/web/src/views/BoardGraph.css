@@ -283,6 +283,21 @@
   margin-top: 4px;
 }
 
+@media (max-width: 760px) {
+  .board-graph-toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px 10px;
+    padding: 6px 8px;
+  }
+
+  .board-graph-edge-sentence-fallback {
+    position: static;
+    transform: none;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .board-graph-node[data-salience="active"] .board-tree-status-mark {
     animation: none;

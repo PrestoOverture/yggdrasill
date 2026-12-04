@@ -39,6 +39,8 @@ export type BoardLens = "all" | "attention";
 export type BoardSlot = BoardPosition;
 
 export const BOARD_RAIL_WIDTH_PX = 340;
+export const BOARD_STACK_MAX_WIDTH_PX = 820;
+export const BOARD_COMPACT_HEADER_MAX_WIDTH_PX = 1080;
 export const BOARD_MAP_PADDING_X_PX = 12;
 export const BOARD_MAP_PADDING_Y_PX = 10;
 export const BOARD_TRUNK_LINE_HEIGHT_PX = 28;
@@ -75,6 +77,7 @@ export type BoardAreasLayout = {
   railArea: BoardAreaRect;
   railVisible: true;
   railOverlaysMap: false;
+  stacked: boolean;
 };
 
 export type LayoutBoardSceneOptions = {
@@ -656,8 +659,13 @@ function formatDuration(durationMs: number): string {
   return remSeconds === 0 ? `${minutes}m` : `${minutes}m ${remSeconds}s`;
 }
 
+export function isBoardHeaderCompact(containerWidthPx: number): boolean {
+  return containerWidthPx > 0 && Math.floor(containerWidthPx) <= BOARD_COMPACT_HEADER_MAX_WIDTH_PX;
+}
+
 /**
- * Computes the fixed two-area split (§3.1): map on the left, rail on the right.
+ * Computes the fixed two-area split (§3.1): map on the left, rail on the right at desktop widths,
+ * and stacked vertically (map above rail) at narrow widths so the rail never covers the map.
  * Both header height and rail width stay constant across L0, branch, L1, and L2.
  */
 export function computeBoardAreas(
@@ -666,8 +674,9 @@ export function computeBoardAreas(
   options: LayoutBoardSceneOptions = {},
 ): BoardAreasLayout {
   const safeWidth = Math.max(0, Math.floor(containerWidthPx));
-  const railWidth = Math.min(BOARD_RAIL_WIDTH_PX, Math.floor(safeWidth / 2));
-  const mapWidth = Math.max(0, safeWidth - railWidth);
+  const stacked = safeWidth > 0 && safeWidth <= BOARD_STACK_MAX_WIDTH_PX;
+  const railWidth = stacked ? safeWidth : Math.min(BOARD_RAIL_WIDTH_PX, Math.floor(safeWidth / 2));
+  const mapWidth = stacked ? safeWidth : Math.max(0, safeWidth - railWidth);
   const gutterPx = Math.max(0, Math.floor(options.scrollbarGutterPx ?? 0));
   const clientWidth =
     options.mapClientWidthPx !== undefined
@@ -676,9 +685,10 @@ export function computeBoardAreas(
   return {
     headerArea: { x: 0, y: 0, width: safeWidth, height: BOARD_HEADER_HEIGHT_PX },
     mapArea: { x: 0, y: BOARD_HEADER_HEIGHT_PX, width: mapWidth, clientWidth },
-    railArea: { x: mapWidth, y: BOARD_HEADER_HEIGHT_PX, width: railWidth },
+    railArea: { x: stacked ? 0 : mapWidth, y: BOARD_HEADER_HEIGHT_PX, width: railWidth },
     railVisible: true,
     railOverlaysMap: false,
+    stacked,
   };
 }
 
@@ -1740,7 +1750,7 @@ export function deriveL2VerifyControl(
       enabled: false,
       label: "Verify",
       disabledReason: verifyIntent.disabledReason,
-      statusNote: verifyIntent.disabledReason,
+      statusNote: error ? null : verifyIntent.disabledReason,
       error,
       intent: verifyIntent,
     };

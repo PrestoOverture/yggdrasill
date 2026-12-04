@@ -26,6 +26,10 @@ import {
 } from "../state/m8-cards.js";
 import type { CoordinatorAgentInfo } from "../state/m8-coordinator.js";
 import {
+  isConnectionDisconnected,
+  type ConnectionStatus,
+} from "../state/reconnect.js";
+import {
   ConversationCardView,
   type CardActionCallbacks,
 } from "./ConversationCardView.js";
@@ -78,9 +82,50 @@ export function ClosedTaskOfferBanner({
   );
 }
 
+export function ComposerErrorBanner({
+  message,
+  canRetry,
+  sending,
+  onRetry,
+  onDismiss,
+}: {
+  message: string;
+  canRetry: boolean;
+  sending: boolean;
+  onRetry?: () => void;
+  onDismiss: () => void;
+}) {
+  return (
+    <div className="inline-error m8-composer-error" role="alert">
+      <span className="m8-composer-error-text">{message}</span>
+      <div className="m8-composer-error-actions">
+        {canRetry && onRetry && (
+          <button
+            type="button"
+            className="btn btn-sm btn-subtle"
+            disabled={sending}
+            onClick={onRetry}
+          >
+            {STRINGS.conversation.retrySend}
+          </button>
+        )}
+        <button
+          type="button"
+          className="btn-icon"
+          onClick={onDismiss}
+          aria-label="Dismiss error"
+        >
+          ×
+        </button>
+      </div>
+    </div>
+  );
+}
+
 const INITIAL_COMPOSER_STATE: ComposerDraftState = {
   draft: "",
   sendError: null,
+  sendErrorCanRetry: false,
   pendingYesNudge: null,
   pendingClosedTaskOffer: null,
 };
@@ -93,6 +138,8 @@ type ConversationViewProps = {
   historyError?: string | null;
   syncError?: string | null;
   onRetrySync?: () => void;
+  connectionStatus?: ConnectionStatus;
+  isDemoMode?: boolean;
   workItems: readonly WorkItem[];
   taskDetailsByWorkItemId?: ReadonlyMap<string, WorkItemDetailResponse>;
   boardScene: BoardScene | null;
@@ -118,6 +165,8 @@ export function ConversationView({
   historyError = null,
   syncError = null,
   onRetrySync,
+  connectionStatus = "Connected",
+  isDemoMode = false,
   workItems,
   taskDetailsByWorkItemId,
   boardScene,
@@ -142,11 +191,13 @@ export function ConversationView({
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const stickToBottomRef = useRef(true);
 
+  const disconnected = isConnectionDisconnected(connectionStatus, isDemoMode);
   const projectId = conversation?.projectId ?? null;
   useEffect(() => {
     setComposer(prev => ({
       ...prev,
       sendError: null,
+      sendErrorCanRetry: false,
       pendingYesNudge: null,
       pendingClosedTaskOffer: null,
     }));
@@ -193,6 +244,7 @@ export function ConversationView({
         anchors: composerAnchors,
         bypassYesGuard: opts.bypassYesGuard,
         route: opts.route,
+        connectionStatus,
         onSendMessage,
       });
       setComposer(prev => applyComposerSubmitResult(prev, result));
@@ -390,7 +442,7 @@ export function ConversationView({
                 <div
                   key={entry.id}
                   className={`msg msg-agent m8-msg-coordinator ${
-                    message.status === "streaming" ? "is-streaming" : ""
+                    message.status === "streaming" && !disconnected ? "is-streaming" : ""
                   }`}
                 >
                   <div className="m8-msg-header">
@@ -398,13 +450,18 @@ export function ConversationView({
                     {message.status === "interrupted" && (
                       <span className="meta-pill">{STRINGS.conversation.interruptedLabel}</span>
                     )}
+                    {message.status === "streaming" && disconnected && (
+                      <span className="meta-pill">
+                        {STRINGS.conversation.disconnectedStreamingLabel}
+                      </span>
+                    )}
                     <span className="m8-card-time" title={entry.createdAt}>
                       {formatBoardTimestamp(entry.createdAt)}
                     </span>
                   </div>
                   <div className="msg-text">
                     {message.text}
-                    {message.status === "streaming" && (
+                    {message.status === "streaming" && !disconnected && (
                       <span
                         className="stream-caret"
                         aria-label={STRINGS.conversation.streamingLabel}
@@ -464,17 +521,15 @@ export function ConversationView({
         )}
 
         {composer.sendError && (
-          <div className="inline-error m8-composer-error" role="alert">
-            <span>{composer.sendError}</span>
-            <button
-              type="button"
-              className="btn-icon"
-              onClick={() => setComposer(prev => ({ ...prev, sendError: null }))}
-              aria-label="Dismiss error"
-            >
-              ×
-            </button>
-          </div>
+          <ComposerErrorBanner
+            message={composer.sendError}
+            canRetry={Boolean(composer.sendErrorCanRetry && composer.draft.trim())}
+            sending={sending}
+            onRetry={() => void handleSubmit(false)}
+            onDismiss={() =>
+              setComposer(prev => ({ ...prev, sendError: null, sendErrorCanRetry: false }))
+            }
+          />
         )}
 
         {composerAnchors.length > 0 && (
