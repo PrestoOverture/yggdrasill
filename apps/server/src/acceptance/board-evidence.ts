@@ -37,6 +37,12 @@ export type AcceptanceLandRecord = {
   isolation: AcceptanceIsolation;
   at: string;
   anchors: Anchor[];
+  unanchored?: {
+    test: string;
+    featureId: string;
+    sampleId?: string;
+    reason: "binding_not_new_test" | "binding_unknown_feature" | "binding_unknown_sample" | "binding_board_unavailable";
+  }[];
   withheld?: string;
   concern?: AcceptanceConcern;
   affectedPaths: Record<string, string[]>;
@@ -62,7 +68,7 @@ export function mappedOutcome(report: AcceptanceRunReport, names: string[]): Anc
   return outcomes.every(outcome => outcome === "pass") ? "pass" : "missing";
 }
 
-export async function makeAcceptanceLand(root: string, board: Board, record: TaskRecord, version: PackageVersion,
+export async function makeAcceptanceLand(root: string, board: Board | undefined | null, record: TaskRecord, version: PackageVersion,
   changed: string[], run?: BoardRun): Promise<AcceptanceLandRecord> {
   const { item, integrationId, acceptanceResult: result } = record;
   const commit = item.candidateSha!;
@@ -77,19 +83,31 @@ export async function makeAcceptanceLand(root: string, board: Board, record: Tas
     !exact ? "Kept acceptance from the earlier candidate" :
     result.report.outcome !== "pass" ? "Acceptance did not pass" : undefined;
   const anchors: Anchor[] = [];
+  const unanchored: NonNullable<AcceptanceLandRecord["unanchored"]> = [];
+  const features = board?.features ?? [];
   const mappedFeatures = new Set<string>();
-  for (const [name, { featureId, sampleId }] of Object.entries(version.privateReport.bindings ?? {})) {
-    if (!newNames.has(name)) continue;
-    const feature = board.features.find(feature => feature.id === featureId);
-    if (!feature) continue;
+  for (const [name, binding] of Object.entries(version.privateReport.bindings ?? {})) {
+    const { featureId, sampleId } = binding;
+    if (!newNames.has(name)) {
+      unanchored.push({ test: name, ...binding, reason: "binding_not_new_test" });
+      continue;
+    }
+    const feature = features.find(feature => feature.id === featureId);
+    if (!feature) {
+      unanchored.push({ test: name, ...binding, reason: board === null ? "binding_board_unavailable" : "binding_unknown_feature" });
+      continue;
+    }
     mappedFeatures.add(featureId);
     const sample = feature.samples.find(sample => sample.id === sampleId);
-    if (!sample && feature.samples.some(sample => sample.test)) continue;
-    const syntheticId = sampleId ?? availableAcceptanceSampleId(feature);
-    const anchor = anchors.find(anchor => anchor.featureId === featureId && anchor.sampleId === syntheticId);
+    if (sampleId !== undefined && !sample) {
+      unanchored.push({ test: name, ...binding, reason: "binding_unknown_sample" });
+      continue;
+    }
+    const anchorId = sampleId ?? availableAcceptanceSampleId(feature);
+    const anchor = anchors.find(anchor => anchor.featureId === featureId && anchor.sampleId === anchorId);
     if (anchor) anchor.cases.push(name);
     else anchors.push({
-      featureId, sampleId: syntheticId, synthetic: sample === undefined, paths: feature.paths,
+      featureId, sampleId: anchorId, synthetic: sample === undefined, paths: feature.paths,
       cases: [name], test: sample?.test, outcome: "missing", proof: false,
     });
   }
@@ -125,7 +143,7 @@ export async function makeAcceptanceLand(root: string, board: Board, record: Tas
     code: "acceptance_overridden", workItemId: item.id, taskNumber: item.number, failingCount: acceptanceFailingCount(record),
   } : undefined;
   const paths = changed.filter(path => !isBoardMetadataPath(path));
-  const affected = await Promise.all(board.features.map(async feature => {
+  const affected = await Promise.all(features.map(async feature => {
     if (!withheld) return;
     const related = item.featureIds.includes(feature.id) || mappedFeatures.has(feature.id);
     const matches = [...await matchPaths(root, paths, feature.paths, commit)];
@@ -136,6 +154,7 @@ export async function makeAcceptanceLand(root: string, board: Board, record: Tas
     id: `acceptance-land-${integrationId}`, source: "acceptance", kind: "land", commit, candidateSha: commit,
     targetSha, workItemId: item.id, packageId: version.packageId, version: version.version,
     isolation: version.isolation, at: item.updatedAt, anchors, concern, affectedPaths, withheld,
+    ...(unanchored.length && { unanchored }),
   };
 }
 
@@ -148,12 +167,10 @@ function availableAcceptanceSampleId(feature: Feature) {
 export function acceptanceAnchorMatches(feature: Pick<Feature, "samples" | "paths">, anchor: Anchor) {
   if (!isDeepStrictEqual(feature.paths, anchor.paths)) return false;
   const sample = feature.samples.find(sample => sample.id === anchor.sampleId);
-  return anchor.synthetic ? !sample && !feature.samples.some(sample => sample.test) :
-    !!sample && isDeepStrictEqual(sample.test, anchor.test);
+  return anchor.synthetic ? !sample : !!sample && isDeepStrictEqual(sample.test, anchor.test);
 }
 
 export function withAcceptanceSamples<T extends Feature>(feature: T, lands: AcceptanceLandRecord[], language?: string): T {
-  if (feature.samples.some(sample => sample.test)) return feature;
   const ids = new Set(feature.samples.map(sample => sample.id));
   const samples = [...feature.samples];
   for (const { anchors } of lands) {
