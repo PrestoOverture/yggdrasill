@@ -2,10 +2,12 @@ import { useMemo, useState, type KeyboardEvent } from "react";
 import type {
   AgentEvent,
   SessionInfo,
+  TaskOutcome,
   WorkItem,
   WorkItemDetailResponse,
 } from "@ygg/protocol";
 import { STRINGS } from "../i18n/strings.js";
+import { isCheckingAcceptance } from "../state/m8-acceptance.js";
 import { formatShortSha } from "../state/board.js";
 import {
   deriveCardSupersedingMaps,
@@ -54,6 +56,7 @@ import {
   FalsificationEvidence,
   HostCheckConfirmationBox,
   HostCheckDetailBlock,
+  AcceptanceEvidence,
   HostCheckRunningPill,
   HostCheckStatusPill,
   LandConfirmationBox,
@@ -67,6 +70,7 @@ import {
 
 export type TaskPanelProps = {
   workItem: WorkItem;
+  taskOutcomes?: readonly TaskOutcome[];
   detail: WorkItemDetailResponse | null;
   detailLoading: boolean;
   detailError: string | null;
@@ -252,6 +256,7 @@ export function TaskPanel({
   onLand,
   onRunHostCheck,
   cardCallbacks,
+  taskOutcomes,
   connectionStatus = "Connected",
   isDemoMode = false,
 }: TaskPanelProps) {
@@ -460,6 +465,8 @@ export function TaskPanel({
           reworkCount={workItem.reworkCount}
         />
 
+        <AcceptanceEvidence acceptance={workItem.acceptance} checking={isCheckingAcceptance(workItem)} />
+
         <div className="m8-task-panel-actions">
           {actions.canRebaseRetest && actions.rebaseCandidateSha && (
             <button
@@ -592,6 +599,9 @@ export function TaskPanel({
                   <ConversationCardView
                     key={cardEntry.id}
                     entry={cardEntry}
+                    taskOutcomes={taskOutcomes}
+                    showAcceptance={cardEntry.card.kind !== "task_ready" ||
+                      cardEntry.card.candidate.candidateSha !== workItem.candidateSha}
                     workItemsById={workItemsById}
                     taskDetailsByWorkItemId={taskDetailsByWorkItemId}
                     cardSuperseding={cardSuperseding}
@@ -898,6 +908,7 @@ export function TaskPanel({
                         workItemDiffFlags,
                         workItem.hostCheck,
                         workItem.state,
+                        workItem.acceptance,
                       );
                       if (initialConfirm) {
                         setPendingLandConfirm({

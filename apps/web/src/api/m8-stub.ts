@@ -6,7 +6,10 @@ import {
   projectConversationSchema,
   projectSettingsSchema,
   updateProjectSettingsRequestSchema,
+  workItemCandidateSchema,
   workItemMessageSchema,
+  type AcceptanceConcern,
+  type TaskOutcome,
   workItemSchema,
   type AgentEvent,
   type BoardScene,
@@ -33,6 +36,7 @@ import {
   isAffirmativeApprovalText,
   isTaskClosedForMessages,
 } from "../state/m8-cards.js";
+import { acceptanceFailingCount, acceptanceResult } from "../state/m8-acceptance.js";
 import { hasPassedHostCheck } from "../state/m8-checks.js";
 import type { WebSessionInfo } from "../state/orchestration.js";
 import type { ViewMode } from "../state/preferences.js";
@@ -102,6 +106,14 @@ const SHA_25 = "25".repeat(20);
 const SHA_26 = "26".repeat(20);
 const SHA_27 = "27".repeat(20);
 const SHA_28 = "28".repeat(20);
+
+const DEMO_ACCEPTANCE_TASKS = [
+  { number: 29, title: "Preserve encoded permalinks", featureId: "links", pass: true, landed: true },
+  { number: 30, title: "Preserve UTF-8 in CSV exports", featureId: "csv", pass: false, landed: true },
+  { number: 31, title: "Preserve titles when saving edits", featureId: "edit", pass: false, landed: false },
+] as const;
+const ACCEPTANCE_DEMO_DATE = "2026-12-04T09:10:00.000Z";
+
 
 function makeSeedBoardView(): BoardView {
   return {
@@ -473,6 +485,12 @@ export function createM8StubRuntime(): M8StubRuntime {
         maxConcurrentTasks: 2,
         workerAutonomy: "ask",
         autoFalsify: true,
+        acceptance: {
+          image: "oven/bun:1",
+          setupCommands: ["bun install --frozen-lockfile"],
+          network: "bridge",
+          cacheMounts: [{ hostPath: "/workspace/cache/bun", containerPath: "/cache/bun" }],
+        },
       }),
     ],
     [
@@ -1742,6 +1760,59 @@ export function createM8StubRuntime(): M8StubRuntime {
     },
   ].map(item => workItemSchema.parse(item));
 
+  const demoAcceptanceItems = DEMO_ACCEPTANCE_TASKS.map(({ number, title, featureId, pass, landed }) => {
+    const candidateSha = pass ? SHA_E : String(number).repeat(20);
+    const report = { outcome: pass ? "pass" : "fail", counts: { pass: pass ? 3 : 1, fail: pass ? 0 : 2, error: 0 } };
+    return workItemSchema.parse({
+      id: `task-${number}`, projectId: "records", number, title, brief: title,
+      profileId: "default:codex", branch: `ygg/task-${number}`, targetBranch: "main",
+      featureIds: [featureId], dependsOn: [], overlappingWorkItemIds: [],
+      createdAt: ACCEPTANCE_DEMO_DATE, updatedAt: ACCEPTANCE_DEMO_DATE,
+      state: landed ? "landed" : "ready", landedAt: landed ? ACCEPTANCE_DEMO_DATE : undefined,
+      baseSha: SHA_A, tipSha: SHA_B, targetSha: SHA_C, candidateSha,
+      diffStat: "",
+      checks: {
+        outcome: "passed", candidateSha, command: "bun test", cwd: ".", timeoutSec: 900,
+        exitCode: 0, finishedAt: ACCEPTANCE_DEMO_DATE, counts: { passed: 12, failed: 0, skipped: 0 },
+      },
+      acceptance: {
+        packageId: `demo-acceptance-${number}`, version: pass ? 2 : 1, state: "frozen",
+        isolation: pass ? "in-process" : "separated",
+        base: { outcome: "fail", counts: { pass: 1, fail: 2, error: 0 } },
+        patch: report, ...(landed && { merged: report }),
+      },
+    });
+  });
+  seedWorkItems.push(...demoAcceptanceItems);
+
+  const forcedAcceptanceOutcomes = new Map<string, TaskOutcome[]>();
+  const acceptanceConcerns = new Map<string, { concern: AcceptanceConcern; unseen: boolean }>();
+
+  function recordForcedAcceptance(projectId: string, task: WorkItem, at: string) {
+    if (!task.acceptance || !task.candidateSha) return;
+    const rows = forcedAcceptanceOutcomes.get(projectId) ?? [];
+    rows.push({
+      id: `forced-${task.id}`, projectId, workItemId: task.id, taskNumber: task.number, attempt: 1,
+      at, event: "landed", caughtBy: "acceptance", override: "acceptance_failed", candidateSha: task.candidateSha,
+    });
+    forcedAcceptanceOutcomes.set(projectId, rows);
+    for (const featureId of task.featureIds) {
+      acceptanceConcerns.set(featureId, {
+        unseen: true,
+        concern: {
+          code: "acceptance_overridden", workItemId: task.id,
+          taskNumber: task.number, failingCount: acceptanceFailingCount(task.acceptance),
+        },
+      });
+    }
+  }
+
+  for (const task of demoAcceptanceItems) {
+    if (task.state === "landed" && acceptanceResult(task.acceptance)?.outcome === "fail") {
+      recordForcedAcceptance(task.projectId, task, ACCEPTANCE_DEMO_DATE);
+    }
+  }
+
   const workItemsByProject = new Map<string, WorkItem[]>([
     ["records", seedWorkItems],
     ["empty-repo", []],
@@ -2886,6 +2957,22 @@ export function createM8StubRuntime(): M8StubRuntime {
     },
   ].map(entry => conversationEntrySchema.parse(entry));
 
+  for (const task of demoAcceptanceItems) {
+    const cardFields = { workItemId: task.id, taskNumber: task.number };
+    seedEntries.push({
+      id: `ready-acceptance-${task.number}`, projectId: task.projectId,
+      seq: (seedEntries.at(-1)?.seq ?? 0) + 1, createdAt: ACCEPTANCE_DEMO_DATE, kind: "card",
+      card: { ...cardFields, kind: "task_ready", candidate: workItemCandidateSchema.parse(task) },
+    });
+    if (task.state === "landed") {
+      seedEntries.push({
+        id: `landed-acceptance-${task.number}`, projectId: task.projectId,
+        seq: (seedEntries.at(-1)?.seq ?? 0) + 1, createdAt: ACCEPTANCE_DEMO_DATE, kind: "card",
+        card: { ...cardFields, kind: "task_landed", candidateSha: task.candidateSha, targetBranch: task.targetBranch },
+      });
+    }
+  }
+
   const entriesByProject = new Map<string, ConversationEntry[]>([
     ["records", seedEntries],
     ["empty-repo", []],
@@ -3102,9 +3189,16 @@ export function createM8StubRuntime(): M8StubRuntime {
     ],
   ]);
 
-  const boardViewByProject = new Map<string, BoardView>([
-    ["records", makeSeedBoardView()],
-  ]);
+  const seedBoard = makeSeedBoardView();
+  seedBoard.features.find(feature => feature.id === "links")!.samples.push({
+    id: "encoded-permalink", text: "Acceptance test", layer: "intent", place: 1,
+    status: "passed_verified", reasons: [],
+    verification: {
+      state: "verified", source: "acceptance", isolation: "in-process",
+      commit: SHA_E, candidateSha: SHA_E, workItemId: "task-29",
+    },
+  });
+  const boardViewByProject = new Map<string, BoardView>([["records", seedBoard]]);
 
   const legacySessions: WebSessionInfo[] = [
     {
@@ -3307,7 +3401,9 @@ export function createM8StubRuntime(): M8StubRuntime {
 
   function buildBoardSceneForProject(projectId: string): BoardScene | null {
     const view = boardViewByProject.get(projectId);
-    return view ? compileBoardScene(view) : null;
+    return view ? compileBoardScene(view, {
+      acceptanceConcerns: projectId === "records" ? acceptanceConcerns : undefined,
+    }) : null;
   }
 
   const m8: M8Client = {
@@ -3639,6 +3735,10 @@ export function createM8StubRuntime(): M8StubRuntime {
       settingsByProject.set(projectId, updated);
       emit({ type: "m8_project_settings", revision: rev, settings: updated });
       return { revision: rev, settings: updated };
+    },
+
+    async listTaskOutcomes(projectId) {
+      return [...(forcedAcceptanceOutcomes.get(projectId) ?? [])];
     },
 
     async listWorkItems(projectId) {
@@ -4013,6 +4113,17 @@ export function createM8StubRuntime(): M8StubRuntime {
       if (task.hostCheckRunning) {
         throw new ApiClientError(409, "A host check is already running for this Task");
       }
+      const failed = Boolean(task.acceptance && acceptanceResult(task.acceptance)?.outcome !== "pass");
+      if (failed && !payload.confirmAcceptanceFailed) {
+        return {
+          status: "confirmation_required",
+          confirmation: {
+            error: "Confirm landing with failed acceptance",
+            code: "acceptance_failed_confirmation_required",
+            candidateSha: task.candidateSha,
+          },
+        };
+      }
       if (task.checks.outcome === "unavailable" && !payload.confirmChecksUnavailable) {
         return {
           status: "confirmation_required",
@@ -4054,6 +4165,11 @@ export function createM8StubRuntime(): M8StubRuntime {
         landedAt: now,
         updatedAt: now,
       });
+      if (failed) {
+        recordForcedAcceptance(projectId, landed, now);
+        const view = boardViewByProject.get(projectId);
+        if (view) emit({ type: "board", projectId, rev: ++view.boardRev });
+      }
       updateWorkItem(landed, rev);
 
       const entries = getProjectEntries(projectId);
@@ -4225,7 +4341,7 @@ export function createM8StubRuntime(): M8StubRuntime {
         ? "Board tests are already running"
         : view.runningVerify
           ? "Board verification is already running"
-          : !sample.test
+          : !sample.test && sample.verification?.source !== "acceptance"
             ? "The sample has no bound test"
             : null;
       const verifyIntent = verifyDisabledReason === null
@@ -4277,7 +4393,7 @@ export function createM8StubRuntime(): M8StubRuntime {
               text: `test("${sample.test.name}", () => {\n  expect(lookupRecordById(records, "rec-42")?.id).toBe("rec-42");\n});`,
             }
           : { code: "not_found", text: "Source not found." },
-        history: [
+        history: sample.test ? [
           {
             commit: SHA_C,
             startedAt: "2026-12-03T08:58:00.000Z",
@@ -4290,7 +4406,7 @@ export function createM8StubRuntime(): M8StubRuntime {
             },
             durationMs: result?.durationMs ?? 14.2,
           },
-        ],
+        ] : [],
         intents: [
           { code: "zoom_to_feature", params: { featureId }, enabled: true, disabledReason: null },
           { code: "zoom_out", enabled: true, disabledReason: null },
@@ -4337,7 +4453,7 @@ export function createM8StubRuntime(): M8StubRuntime {
       if (!feature || !sample) {
         return { status: "error", httpStatus: 404, message: "Sample not found in the committed Board" };
       }
-      if (!sample.test) {
+      if (!sample.test && sample.verification?.source !== "acceptance") {
         return { status: "error", httpStatus: 400, message: "The sample has no bound test" };
       }
       const verifyId = `verify-${++nextIdCounter}`;
@@ -4365,6 +4481,9 @@ export function createM8StubRuntime(): M8StubRuntime {
       const view = boardViewByProject.get(projectId);
       if (view) {
         view.sinceLastSeen = null;
+        if (projectId === "records") {
+          for (const entry of acceptanceConcerns.values()) entry.unseen = false;
+        }
         view.boardRev += 1;
         emit({ type: "board", projectId, rev: view.boardRev });
       }

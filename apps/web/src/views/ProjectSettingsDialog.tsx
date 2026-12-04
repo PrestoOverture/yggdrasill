@@ -31,10 +31,12 @@ import {
 import {
   applyProjectSettingsSaveResult,
   executeProjectSettingsSave,
+  createAcceptanceSettingsDraft,
   resolveAutoFalsify,
   resolveWorkerAutonomy,
 } from "../state/m8-settings.js";
 import type { SessionViewModel } from "../state/viewModels.js";
+import { AcceptanceSettingsFields } from "./AcceptanceSettingsFields.js";
 import { BrowserSessionsView } from "./BrowserSessionsView.js";
 import { HistoryView } from "./HistoryView.js";
 import { ProfilesManager } from "./ProfilesManager.js";
@@ -150,6 +152,7 @@ export function ProjectSettingsDialog({
     resolveWorkerAutonomy(settings),
   );
   const [autoFalsify, setAutoFalsify] = useState<boolean>(() => resolveAutoFalsify(settings));
+  const [acceptance, setAcceptance] = useState(() => createAcceptanceSettingsDraft(settings?.acceptance));
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -192,6 +195,7 @@ export function ProjectSettingsDialog({
     setMaxConcurrentTasks(String(settings?.maxConcurrentTasks ?? 2));
     setWorkerAutonomy(resolveWorkerAutonomy(settings));
     setAutoFalsify(resolveAutoFalsify(settings));
+    setAcceptance(createAcceptanceSettingsDraft(settings?.acceptance));
   }, [settings]);
 
   useEffect(() => {
@@ -282,6 +286,7 @@ export function ProjectSettingsDialog({
         maxConcurrentTasks,
         workerAutonomy,
         autoFalsify,
+        acceptance,
       },
       onUpdateSettings,
     });
@@ -659,6 +664,8 @@ export function ProjectSettingsDialog({
                       onChange={event => setDecisions(event.target.value)}
                     />
                   </div>
+
+                  <AcceptanceSettingsFields draft={acceptance} onChange={setAcceptance} disabled={saving} />
 
                   <div className="modal-footer modal-footer-split">
                     <button type="button" className="btn btn-subtle" onClick={handleExportJson}>

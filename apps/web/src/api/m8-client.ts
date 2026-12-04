@@ -1,4 +1,7 @@
 import {
+  acceptanceFailedConfirmationRequiredSchema,
+  taskOutcomesResponseSchema,
+  type TaskOutcome,
   answerQuestionCardRequestSchema,
   apiErrorSchema,
   checksUnavailableConfirmationRequiredSchema,
@@ -72,7 +75,8 @@ export type UnreviewedConfirmationRequired = ReturnType<
 export type LandConfirmationRequired =
   | ChecksUnavailableConfirmationRequired
   | PartialChecksConfirmationRequired
-  | UnreviewedConfirmationRequired;
+  | UnreviewedConfirmationRequired
+  | ReturnType<typeof acceptanceFailedConfirmationRequiredSchema.parse>;
 
 export type LandWorkItemResult =
   | { status: "accepted"; workItem: WorkItem }
@@ -107,6 +111,7 @@ export interface M8Client {
     projectId: string,
     payload: UpdateProjectSettingsRequest,
   ): Promise<ProjectSettingsResponse>;
+  listTaskOutcomes(projectId: string): Promise<TaskOutcome[]>;
   listWorkItems(projectId: string): Promise<WorkItemListResponse>;
   getWorkItemDetail(projectId: string, taskId: string): Promise<WorkItemDetailResponse>;
   messageWorkItem(
@@ -279,6 +284,12 @@ export function createHttpM8Client(token: string | null, options: HttpM8ClientOp
       return projectSettingsResponseSchema.parse(raw);
     },
 
+    async listTaskOutcomes(projectId) {
+      return taskOutcomesResponseSchema.parse(
+        await requestJson(`${projectBase(projectId)}/task-outcomes`),
+      ).outcomes;
+    },
+
     async listWorkItems(projectId) {
       const raw = await requestJson(`${projectBase(projectId)}/tasks`);
       return workItemListResponseSchema.parse(raw);
@@ -393,6 +404,10 @@ export function createHttpM8Client(token: string | null, options: HttpM8ClientOp
         const partialConfirmation = partialChecksConfirmationRequiredSchema.safeParse(raw);
         if (partialConfirmation.success) {
           return { status: "confirmation_required", confirmation: partialConfirmation.data };
+        }
+        const acceptanceConfirmation = acceptanceFailedConfirmationRequiredSchema.safeParse(raw);
+        if (acceptanceConfirmation.success) {
+          return { status: "confirmation_required", confirmation: acceptanceConfirmation.data };
         }
         const unreviewedConfirmation = unreviewedConfirmationRequiredSchema.safeParse(raw);
         if (unreviewedConfirmation.success) {

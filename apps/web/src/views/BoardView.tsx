@@ -87,7 +87,7 @@ import type { BoardSignal } from "../state/workspace.js";
 import type { BoardViewMode } from "../state/preferences.js";
 import { BoardGraph } from "./BoardGraph.js";
 import { BoardRelationRail } from "./BoardRelationRail.js";
-import { FeatureName, FeatureSignal, SampleDotGlyph, StatusIcon, StatusTokenBadge, TreeStatusGlyph } from "./BoardNodeContent.js";
+import { ConcernIcon, ConcernMarker, FeatureName, FeatureSignal, SampleDotGlyph, StatusIcon, StatusTokenBadge, TreeStatusGlyph } from "./BoardNodeContent.js";
 import type { TaskPanelTab } from "./ConversationCardView.js";
 import { DraftBoardDialog } from "./DraftBoardDialog.js";
 import { MoveFeatureDialog } from "./MoveFeatureDialog.js";
@@ -515,6 +515,7 @@ function FeatureNode({
               <TreeStatusGlyph visual={line1.status.dotVisual} />
             </span>
             <FeatureName className="board-tree-feature-name" fullTitle={feature.fullTitle} name={line1.title} />
+            <ConcernMarker concern={feature.concern} />
             {feature.hasOutgoingTwig && (
               <span
                 className={`board-tree-leader ${leaderHighlighted ? "is-path-highlighted" : ""}`}
@@ -588,7 +589,8 @@ function L0AttentionRail({
                   onClick={() => onDispatchIntent(item.intent)}
                 >
                   <span className="board-attention-tag" data-attention-code={item.code}>
-                    {item.code === "changed_since_seen" ? "changed" : item.code}
+                    {item.code === "acceptance_overridden" ? <ConcernIcon /> :
+                      item.code === "changed_since_seen" ? "changed" : item.code}
                   </span>
                   <span className="board-attention-text">{item.text}</span>
                 </button>
@@ -679,6 +681,7 @@ export function BranchRail({
                 >
                   <div className="board-branch-leaf-top">
                     <span className="board-branch-leaf-name">{leaf.name}</span>
+                    <ConcernMarker concern={leaf.concern} />
                     <StatusTokenBadge
                       token={leaf.status.token}
                       visual={leaf.status.visual}
@@ -755,6 +758,8 @@ export function L1FeatureRail({
             visual={rail.header.status.visual}
           />
         </div>
+
+        {rail.header.concern && <p><ConcernMarker concern={rail.header.concern} showLabel /></p>}
 
         {rail.header.summary && <p className="board-rail-summary">{rail.header.summary}</p>}
 
@@ -1042,6 +1047,22 @@ export function L2SampleRail({
   onOpenTask?: (taskId: string, tab?: TaskPanelTab) => void;
   onDispatchIntent: (intent: BoardIntent) => void;
 }) {
+  const verification = rail.verification;
+  const taskId = verification?.workItemId;
+  const taskLabel = verification?.taskLabel;
+  const taskLink = taskLabel && (
+    taskId && onOpenTask ? (
+      <button
+        type="button"
+        className="board-verification-task-link"
+        onClick={() => onOpenTask(taskId, "checks")}
+      >
+        {taskLabel}
+      </button>
+    ) : <span className="board-verification-task-label">{taskLabel}</span>
+  );
+  const acceptanceOnly = verification?.acceptance && !rail.boundBy && rail.source.code === "not_found";
+
   return (
     <div className="board-rail-content" data-rail-level="L2">
       <div className="board-rail-header">
@@ -1079,6 +1100,7 @@ export function L2SampleRail({
           <StatusTokenBadge token={rail.status.token} visual={rail.status.visual} />
           <LayerTag layer={rail.layer} />
           {rail.boundBy && <span className="board-bound-by">{rail.boundBy}</span>}
+          <ConcernMarker concern={rail.concern} showLabel />
         </div>
 
         {(rail.askAgentIntent || rail.verify) && (
@@ -1168,36 +1190,37 @@ export function L2SampleRail({
           </section>
         )}
 
-        {rail.verification && (
+        {verification && (
           <section
             className="board-section board-verification-section"
             aria-label="Verification"
-            data-verification-state={rail.verification.state}
+            data-verification-state={verification.state}
           >
             <h3 className="board-section-title">Verification</h3>
-            <div
-              className="board-verification-card"
-              data-verification-state={rail.verification.state}
-            >
+            <div className="board-verification-card" data-verification-state={verification.state}>
               <div className="board-verification-summary">
-                <span>{rail.verification.headline}</span>
-                {rail.verification.taskLabel &&
-                  (rail.verification.workItemId && onOpenTask ? (
-                    <button
-                      type="button"
-                      className="board-verification-task-link"
-                      onClick={() => onOpenTask(rail.verification!.workItemId!, "checks")}
-                    >
-                      {rail.verification.taskLabel}
-                    </button>
-                  ) : (
-                    <span className="board-verification-task-label">
-                      {rail.verification.taskLabel}
+                {verification.acceptance ? (
+                  <>
+                    <span>
+                      {verification.headline}
+                      {taskLink && (
+                        <>
+                          {" ("}{taskLink}
+                          {verification.acceptance.version !== undefined && `, v${verification.acceptance.version}`}
+                          {")"}
+                        </>
+                      )}
                     </span>
-                  ))}
+                    {verification.acceptance.inProcess && (
+                      <span className="m8-acceptance-isolation">in-process</span>
+                    )}
+                  </>
+                ) : (
+                  <><span>{verification.headline}</span>{taskLink}</>
+                )}
               </div>
-              {rail.verification.detail && (
-                <p className="board-verification-detail">{rail.verification.detail}</p>
+              {verification.detail && (
+                <p className="board-verification-detail">{verification.detail}</p>
               )}
             </div>
           </section>
@@ -1225,65 +1248,69 @@ export function L2SampleRail({
           </section>
         )}
 
-        <section className="board-section" aria-label="Test source">
-          <h3 className="board-section-title">Test source</h3>
-          {rail.source.code === "found" ? (
-            <div className="board-source-card">
-              <div className="board-source-meta">
-                <code className="board-source-file">{rail.source.file}</code>
-                <span className="board-source-range">
-                  L{rail.source.startLine}
-                  {rail.source.endLine !== rail.source.startLine
-                    ? `–${rail.source.endLine}`
-                    : ""}
-                </span>
-                <code className="board-sha" title={rail.source.commit}>
-                  {formatShortSha(rail.source.commit)}
-                </code>
-              </div>
-              <div className="board-source-lines" role="region" aria-label="Test source code">
-                {rail.source.lines.map(line => (
-                  <div key={line.lineNumber} className="board-source-line">
-                    <span className="board-source-gutter" aria-hidden="true">
-                      {line.lineNumber}
-                    </span>
-                    <code className="board-source-code">{line.text || " "}</code>
-                  </div>
-                ))}
-              </div>
-            </div>
-          ) : (
-            <p className="muted-note">{rail.source.text}</p>
-          )}
-        </section>
-
-        <section className="board-section" aria-label="Run history">
-          <h3 className="board-section-title">History ({rail.history.length})</h3>
-          {rail.history.length === 0 ? (
-            <p className="muted-note">No run history recorded for this sample.</p>
-          ) : (
-            <ul className="board-history-list">
-              {rail.history.map((entry, idx) => (
-                <li key={`${entry.commit}-${entry.startedAt}-${idx}`} className="board-history-item">
-                  <span
-                    className="board-history-result"
-                    data-result-code={entry.result.code}
-                    data-failure-kind={entry.result.failureKind}
-                  >
-                    {entry.result.text}
+        {!acceptanceOnly && (
+          <section className="board-section" aria-label="Test source">
+            <h3 className="board-section-title">Test source</h3>
+            {rail.source.code === "found" ? (
+              <div className="board-source-card">
+                <div className="board-source-meta">
+                  <code className="board-source-file">{rail.source.file}</code>
+                  <span className="board-source-range">
+                    L{rail.source.startLine}
+                    {rail.source.endLine !== rail.source.startLine
+                      ? `–${rail.source.endLine}`
+                      : ""}
                   </span>
-                  <code className="board-sha" title={entry.commit}>
-                    {formatShortSha(entry.commit)}
+                  <code className="board-sha" title={rail.source.commit}>
+                    {formatShortSha(rail.source.commit)}
                   </code>
-                  <span className="board-history-time" title={entry.startedAt}>
-                    {entry.startedAtLabel}
-                  </span>
-                  <code className="board-history-duration">{entry.durationLabel}</code>
-                </li>
-              ))}
-            </ul>
-          )}
-        </section>
+                </div>
+                <div className="board-source-lines" role="region" aria-label="Test source code">
+                  {rail.source.lines.map(line => (
+                    <div key={line.lineNumber} className="board-source-line">
+                      <span className="board-source-gutter" aria-hidden="true">
+                        {line.lineNumber}
+                      </span>
+                      <code className="board-source-code">{line.text || " "}</code>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            ) : (
+              <p className="muted-note">{rail.source.text}</p>
+            )}
+          </section>
+        )}
+
+        {(!acceptanceOnly || rail.history.length > 0) && (
+          <section className="board-section" aria-label="Run history">
+            <h3 className="board-section-title">History ({rail.history.length})</h3>
+            {rail.history.length === 0 ? (
+              <p className="muted-note">No run history recorded for this sample.</p>
+            ) : (
+              <ul className="board-history-list">
+                {rail.history.map((entry, idx) => (
+                  <li key={`${entry.commit}-${entry.startedAt}-${idx}`} className="board-history-item">
+                    <span
+                      className="board-history-result"
+                      data-result-code={entry.result.code}
+                      data-failure-kind={entry.result.failureKind}
+                    >
+                      {entry.result.text}
+                    </span>
+                    <code className="board-sha" title={entry.commit}>
+                      {formatShortSha(entry.commit)}
+                    </code>
+                    <span className="board-history-time" title={entry.startedAt}>
+                      {entry.startedAtLabel}
+                    </span>
+                    <code className="board-history-duration">{entry.durationLabel}</code>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
+        )}
       </div>
     </div>
   );
@@ -1594,6 +1621,10 @@ export function BoardView({
     () => new Map((workItems ?? []).map(item => [item.id, item.number])),
     [workItems],
   );
+  const acceptanceTasksById = useMemo(
+    () => new Map((workItems ?? []).filter(item => item.acceptance).map(item => [item.id, item])),
+    [workItems],
+  );
   const l1RailVm = useMemo(
     () =>
       scene && (nav.level === "L1" || nav.level === "L2")
@@ -1613,10 +1644,12 @@ export function BoardView({
     const sampleKey = sampleNodeKey(nav.featureId, nav.sampleId);
     return buildL2RailViewModel(activeSampleScene, scene, undefined, {
       taskNumberById,
+      acceptanceTasksById,
       verifySubmitting: verifySubmittingKey === sampleKey,
       verifyError: verifyErrorBySample[sampleKey] ?? null,
     });
   }, [
+    acceptanceTasksById,
     activeSampleScene,
     nav,
     scene,

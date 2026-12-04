@@ -1,4 +1,5 @@
 import type {
+  AcceptanceSummary,
   ConversationEntry,
   FalsificationCase,
   FalsificationSummary,
@@ -14,6 +15,8 @@ import type {
 } from "@ygg/protocol";
 import type { LandConfirmationRequired } from "../api/m8-client.js";
 import { STRINGS } from "../i18n/strings.js";
+
+import { acceptanceFailingCount, acceptanceResult } from "./m8-acceptance.js";
 
 export type DiffFlagChipKey =
   | "existingTestsModified"
@@ -48,6 +51,7 @@ export type LandConfirmOptions = {
   confirmChecksUnavailable?: true;
   confirmPartialChecks?: true;
   confirmUnreviewed?: true;
+  confirmAcceptanceFailed?: true;
 };
 
 export type LandActionResult =
@@ -67,27 +71,18 @@ export type PendingHostCheckConfirmation = {
   diffFlags?: WorkItemCandidateDiffFlags;
 };
 
-export type PendingLandConfirmation =
-  | {
-      kind: "unavailable";
-      candidateSha: string;
-      source: "local" | "server";
-      originCandidateSha: string;
-    }
-  | {
-      kind: "partial";
-      candidateSha: string;
-      skippedCount: number;
-      diffFlags?: WorkItemCandidateDiffFlags;
-      source: "local" | "server";
-      originCandidateSha: string;
-    }
-  | {
-      kind: "unreviewed";
-      candidateSha: string;
-      source: "local" | "server";
-      originCandidateSha: string;
-    };
+export type PendingLandConfirmation = {
+  candidateSha: string;
+  source: "local" | "server";
+  originCandidateSha: string;
+  confirmed?: LandConfirmOptions;
+  confirmedAcceptanceVersion?: number;
+} & (
+  | { kind: "acceptance"; failingCount?: number; version?: number }
+  | { kind: "unavailable" }
+  | { kind: "partial"; skippedCount: number; diffFlags?: WorkItemCandidateDiffFlags }
+  | { kind: "unreviewed" }
+);
 
 export function getCheckOutcomeLabel(outcome: WorkItemCheck["outcome"]): string {
   return STRINGS.checks.outcomes[outcome];
@@ -314,7 +309,19 @@ export function getInitialLandConfirmation(
   diffFlags?: WorkItemCandidateDiffFlags,
   hostCheck?: WorkItemHostCheck,
   workItemState?: WorkItem["state"],
+  acceptance?: AcceptanceSummary,
 ): PendingLandConfirmation | null {
+  const result = acceptanceResult(acceptance);
+  if (result && result.outcome !== "pass") {
+    return {
+      kind: "acceptance",
+      candidateSha,
+      failingCount: acceptanceFailingCount(acceptance),
+      version: acceptance?.version,
+      source: "local",
+      originCandidateSha: candidateSha,
+    };
+  }
   if (checks?.outcome === "unavailable") {
     return {
       kind: "unavailable",
@@ -352,7 +359,22 @@ export function getLandConfirmationFromResponse(
   originCandidateSha: string,
   liveWorkItem?: WorkItem,
   fallbackDiffFlags?: WorkItemCandidateDiffFlags,
+  fallbackAcceptance?: AcceptanceSummary,
 ): PendingLandConfirmation {
+  if (confirmation.code === "acceptance_failed_confirmation_required") {
+    const acceptance = (liveWorkItem?.candidateSha === confirmation.candidateSha
+      ? liveWorkItem.acceptance
+      : undefined) ?? (originCandidateSha === confirmation.candidateSha ? fallbackAcceptance : undefined);
+    const result = acceptanceResult(acceptance);
+    return {
+      kind: "acceptance",
+      candidateSha: confirmation.candidateSha,
+      failingCount: acceptance && result?.outcome !== "pass" ? acceptanceFailingCount(acceptance) : undefined,
+      version: acceptance?.version,
+      source: "server",
+      originCandidateSha,
+    };
+  }
   if (confirmation.code === "partial_checks_confirmation_required") {
     const liveDiffFlags =
       liveWorkItem &&
@@ -395,13 +417,16 @@ export function getLandConfirmationFromResponse(
 }
 
 export function buildConfirmLandOptions(pending: PendingLandConfirmation): LandConfirmOptions {
+  if (pending.kind === "acceptance") {
+    return { ...pending.confirmed, confirmAcceptanceFailed: true };
+  }
   if (pending.kind === "partial") {
-    return { confirmPartialChecks: true };
+    return { ...pending.confirmed, confirmPartialChecks: true };
   }
   if (pending.kind === "unreviewed") {
-    return { confirmUnreviewed: true };
+    return { ...pending.confirmed, confirmUnreviewed: true };
   }
-  return { confirmChecksUnavailable: true };
+  return { ...pending.confirmed, confirmChecksUnavailable: true };
 }
 
 /**
@@ -437,6 +462,13 @@ export function resolveVisibleLandConfirmation(
     if (!matchesServerSha && !matchesOriginSha) return null;
   }
 
+  if (workItem.candidateSha === pending.candidateSha) {
+    if (pending.kind === "acceptance" && pending.version !== undefined &&
+        workItem.acceptance?.version !== pending.version) return null;
+    if (pending.confirmed?.confirmAcceptanceFailed && pending.confirmedAcceptanceVersion !== undefined &&
+        workItem.acceptance?.version !== pending.confirmedAcceptanceVersion) return null;
+  }
+
   if (pending.kind === "partial" && hasPassedHostCheck(workItem.hostCheck, pending.candidateSha)) {
     return null;
   }
@@ -453,10 +485,8 @@ export function resolveVisibleLandConfirmation(
 }
 
 /**
- * Starts a Land click: opens local confirmation immediately for unavailable/partial checks
- * or unreviewed reviewing Tasks without hitting the server (unless a host check passed for
- * the same SHA), or sends Land and turns a 409 confirmation response into a confirmation
- * bound to the SHA from that response.
+ * Opens confirmation for the known gate or sends Land and handles a confirmation
+ * request for the SHA returned by the server.
  */
 export async function executeLandAttempt(params: {
   workItemId: string;
@@ -464,16 +494,21 @@ export async function executeLandAttempt(params: {
   checks: WorkItemCheck | undefined;
   diffFlags?: WorkItemCandidateDiffFlags;
   hostCheck?: WorkItemHostCheck;
+  acceptance?: AcceptanceSummary;
   liveWorkItem?: WorkItem;
   onLand: LandTaskFn;
 }): Promise<{ pendingConfirmation: PendingLandConfirmation | null }> {
   const effectiveHostCheck = params.hostCheck ?? params.liveWorkItem?.hostCheck;
+  const acceptance = params.acceptance ?? (params.liveWorkItem?.candidateSha === params.candidateSha
+    ? params.liveWorkItem.acceptance
+    : undefined);
   const initial = getInitialLandConfirmation(
     params.checks,
     params.candidateSha,
     params.diffFlags,
     effectiveHostCheck,
     params.liveWorkItem?.state,
+    acceptance,
   );
   if (initial) {
     return { pendingConfirmation: initial };
@@ -486,6 +521,7 @@ export async function executeLandAttempt(params: {
         params.candidateSha,
         params.liveWorkItem,
         params.diffFlags,
+        acceptance,
       ),
     };
   }
@@ -500,22 +536,26 @@ export async function executeLandConfirmation(params: {
   pending: PendingLandConfirmation;
   liveWorkItem?: WorkItem;
   fallbackDiffFlags?: WorkItemCandidateDiffFlags;
+  fallbackAcceptance?: AcceptanceSummary;
   onLand: LandTaskFn;
 }): Promise<{ pendingConfirmation: PendingLandConfirmation | null }> {
-  const result = await params.onLand(
-    params.workItemId,
-    params.pending.candidateSha,
-    buildConfirmLandOptions(params.pending),
-  );
+  const confirmed = buildConfirmLandOptions(params.pending);
+  const result = await params.onLand(params.workItemId, params.pending.candidateSha, confirmed);
   if (result.status === "confirmation_required") {
-    return {
-      pendingConfirmation: getLandConfirmationFromResponse(
-        result.confirmation,
-        params.pending.candidateSha,
-        params.liveWorkItem,
-        params.fallbackDiffFlags,
-      ),
-    };
+    const next = getLandConfirmationFromResponse(
+      result.confirmation,
+      params.pending.candidateSha,
+      params.liveWorkItem,
+      params.fallbackDiffFlags,
+      params.fallbackAcceptance,
+    );
+    if (next.candidateSha === params.pending.candidateSha) {
+      next.confirmed = confirmed;
+      next.confirmedAcceptanceVersion = params.pending.kind === "acceptance"
+        ? params.pending.version
+        : params.pending.confirmedAcceptanceVersion;
+    }
+    return { pendingConfirmation: next };
   }
   return { pendingConfirmation: null };
 }

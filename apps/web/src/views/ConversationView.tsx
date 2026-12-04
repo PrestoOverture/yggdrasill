@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import type {
   BoardScene,
+  TaskOutcome,
   ConversationEntry,
   Profile,
   ProjectConversation,
@@ -141,6 +142,7 @@ type ConversationViewProps = {
   connectionStatus?: ConnectionStatus;
   isDemoMode?: boolean;
   workItems: readonly WorkItem[];
+  taskOutcomes?: readonly TaskOutcome[];
   taskDetailsByWorkItemId?: ReadonlyMap<string, WorkItemDetailResponse>;
   boardScene: BoardScene | null;
   profiles: readonly (Profile | PublicProfile)[];
@@ -169,6 +171,7 @@ export function ConversationView({
   isDemoMode = false,
   workItems,
   taskDetailsByWorkItemId,
+  taskOutcomes,
   boardScene,
   profiles,
   agents,
@@ -357,6 +360,7 @@ export function ConversationView({
                   <ConversationCardView
                     key={entry.id}
                     entry={entry}
+                    taskOutcomes={taskOutcomes}
                     workItemsById={workItemsById}
                     taskDetailsByWorkItemId={taskDetailsByWorkItemId}
                     cardSuperseding={cardSuperseding}

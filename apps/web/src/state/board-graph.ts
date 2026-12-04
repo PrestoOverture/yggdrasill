@@ -1,5 +1,6 @@
 import type { BoardScene } from "@ygg/protocol";
 import {
+  getBoardConcern,
   getSampleDotVisual,
   projectBoardGeometry,
   resolveSalience,
@@ -87,8 +88,11 @@ export function buildGraphViewModel(
     const feature = features.get(node.featureId)!;
     const title = titles.get(node.featureId) ?? feature.name;
     const related = neighbours.has(node.featureId);
+    const concern = getBoardConcern(scene.rail.attention, node.featureId, node.concern);
     let salience = resolveSalience(feature.salience, lens);
-    if (lens === "attention" && node.checkNext && salience === "quiet") salience = "normal";
+    if (lens === "attention" && (node.checkNext || concern?.emphasized) && salience === "quiet") {
+      salience = "normal";
+    }
     if (nav.level === "branch" ? feature.branchId !== nav.branchId : focus && focus !== node.featureId && !related) {
       salience = "quiet";
     }
@@ -99,6 +103,7 @@ export function buildGraphViewModel(
       status: feature.status,
       dotVisual: getSampleDotVisual(feature.status.code),
       signal: feature.signal,
+      concern,
       branchName: node.branchName,
       salience,
       selected: selectedId === node.featureId,

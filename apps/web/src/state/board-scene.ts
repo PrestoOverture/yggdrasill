@@ -1,5 +1,6 @@
 import {
   compileBoardScene,
+  type AcceptanceConcern,
   type BoardIntent,
   type BoardPosition,
   type BoardSampleScene,
@@ -12,6 +13,7 @@ import {
   type SampleStatus,
   type SampleVerification,
   type TestResultFailureKind,
+  type WorkItem,
 } from "@ygg/protocol";
 import {
   BOARD_MAX_PX_PER_GU,
@@ -30,6 +32,8 @@ import {
 
 import type { BoardViewMode } from "./preferences.js";
 import { createAnchorChipFromBoard, type ComposerAnchorChip } from "./m8-anchors.js";
+
+import { STRINGS } from "../i18n/strings.js";
 
 export * from "./board-tree.js";
 export type BoardAnchorSelection = ComposerAnchorChip;
@@ -326,7 +330,27 @@ export type FeatureNodeControl = {
   intent: BoardIntent;
 };
 
+export type BoardConcernViewModel = {
+  code: AcceptanceConcern["code"];
+  label: string;
+  emphasized: boolean;
+};
+
+export function getBoardConcern(
+  attention: BoardScene["rail"]["attention"],
+  featureId: string,
+  concern?: AcceptanceConcern,
+): BoardConcernViewModel | undefined {
+  if (!concern) return;
+  return {
+    code: concern.code,
+    label: STRINGS.acceptance.concern(concern.taskNumber, concern.failingCount),
+    emphasized: attention.some(item => item.code === concern.code && item.featureId === featureId),
+  };
+}
+
 export type FeatureNodeViewModel = {
+  concern?: BoardConcernViewModel;
   featureId: string;
   branchId: string;
   place: number;
@@ -368,6 +392,7 @@ export type L0RailViewModel = {
 };
 
 export type BranchRailLeafViewModel = {
+  concern?: BoardConcernViewModel;
   featureId: string;
   name: string;
   place: number;
@@ -444,6 +469,7 @@ export type L1RailViewModel = {
   titles: BoardScene["rail"]["titles"];
   header: {
     title: string;
+    concern?: BoardConcernViewModel;
     branch: { text: string; intent: BoardIntent };
     summary: string | null;
     status: { token: { code: SceneStatusCode; text: string }; visual: StatusVisual };
@@ -501,6 +527,7 @@ export type L2FailureKindMeta = {
 
 export type L2VerificationViewModel = {
   state: SampleVerification["state"];
+  acceptance?: { version?: number; inProcess: boolean };
   headline: string;
   taskNumber: number | null;
   taskLabel: string | null;
@@ -525,6 +552,7 @@ export type L2VerifyControlViewModel = {
 
 export type L2RailOptions = {
   taskNumberById?: ReadonlyMap<string, number>;
+  acceptanceTasksById?: ReadonlyMap<string, WorkItem>;
   verifySubmitting?: boolean;
   verifyError?: string | null;
 };
@@ -546,6 +574,7 @@ export type L2RailViewModel = {
   featureId: string;
   sampleId: string;
   featureTitle: string;
+  concern?: BoardConcernViewModel;
   text: string;
   input?: string;
   output?: string;
@@ -1327,9 +1356,10 @@ export function buildFeatureNodeViewModels(
     });
 
     const fullTitle = railTitles.get(feature.featureId) ?? feature.name;
-    const ariaLabel = feature.signal
-      ? `${fullTitle} — ${feature.status.text} — ${feature.signal.text}`
-      : `${fullTitle} — ${feature.status.text}`;
+    const concern = getBoardConcern(scene.rail.attention, feature.featureId, feature.concern);
+    const salience = resolveSalience(feature.salience, lens);
+    const ariaLabel = [fullTitle, feature.status.text, concern?.label, feature.signal?.text]
+      .filter(Boolean).join(" — ");
 
     return {
       featureId: feature.featureId,
@@ -1340,8 +1370,9 @@ export function buildFeatureNodeViewModels(
       sampleCount: feature.sampleCount,
       hasOutgoingTwig: feature.twigs.length > 0,
       rawSalience: feature.salience,
-      effectiveSalience: resolveSalience(feature.salience, lens),
+      effectiveSalience: concern?.emphasized && salience === "quiet" ? "normal" : salience,
       visibleLines,
+      concern,
       signal: feature.signal,
       samples,
       selectIntent,
@@ -1419,6 +1450,7 @@ export function buildBranchRailViewModel(
     .map(({ leaf, place }) => ({
       featureId: leaf.featureId,
       name: leaf.name,
+      concern: getBoardConcern(scene.rail.attention, leaf.featureId, leaf.concern),
       place,
       status: { token: leaf.status, visual: getStatusVisual(leaf.status.code) },
       line: leaf.line,
@@ -1530,6 +1562,7 @@ export function buildL1RailViewModel(
     titles: scene.rail.titles,
     header: {
       title: feature.title,
+      concern: getBoardConcern(scene.rail.attention, feature.featureId, feature.concern),
       branch: feature.branch,
       summary,
       status: { token: feature.status, visual: getStatusVisual(feature.status.code) },
@@ -1612,11 +1645,37 @@ export function formatL2HistoryResultText(
 export function describeL2Verification(
   verification: SampleVerification | undefined,
   taskNumberById?: ReadonlyMap<string, number>,
+  acceptanceTasksById?: ReadonlyMap<string, WorkItem>,
 ): L2VerificationViewModel | null {
   if (!verification) return null;
   const sha = verification.commit ?? verification.candidateSha;
   const shortSha = sha ? sha.slice(0, 7) : null;
   const reason = verification.reason?.trim() || null;
+
+  if (verification.source === "acceptance") {
+    const verified = verification.state === "verified";
+    const label = verified ? STRINGS.acceptance.provenance : STRINGS.acceptance.noProof;
+    const headline = shortSha ? `${label} @${shortSha}` : label;
+    const id = verification.workItemId;
+    const task = id ? acceptanceTasksById?.get(id) : undefined;
+    const taskNumber = id ? task?.number ?? taskNumberById?.get(id) ?? null : null;
+    const taskLabel = taskNumber === null ? null : `Task #${taskNumber}`;
+    const version = task?.state === "landed" && task.candidateSha === (verification.candidateSha ?? verification.commit)
+      ? task.acceptance?.version
+      : undefined;
+    const inProcess = verification.isolation === "in-process";
+    const context = taskLabel ? ` (${taskLabel}${version === undefined ? "" : `, v${version}`})` : "";
+    return {
+      state: verification.state,
+      acceptance: { version, inProcess },
+      headline,
+      taskNumber,
+      taskLabel,
+      workItemId: taskNumber === null ? null : id ?? null,
+      fullText: `${headline}${context}${inProcess ? " · in-process" : ""}`,
+      detail: reason,
+    };
+  }
 
   switch (verification.state) {
     case "verified": {
@@ -1773,9 +1832,8 @@ export function buildL2RailViewModel(
   timestampOptions?: FormatBoardTimestampOptions,
   options: L2RailOptions = {},
 ): L2RailViewModel {
-  const featureTitle =
-    scene?.rail.features.find(feature => feature.featureId === sample.featureId)?.title ??
-    sample.featureId;
+  const feature = scene?.rail.features.find(feature => feature.featureId === sample.featureId);
+  const featureTitle = feature?.title ?? sample.featureId;
   const backIntent = sample.intents.find(intent => intent.code === "zoom_to_feature") ?? null;
   const zoomOutIntent = sample.intents.find(intent => intent.code === "zoom_out") ?? null;
   const askAgentIntent = sample.intents.find(intent => intent.code === "ask_agent") ?? null;
@@ -1801,7 +1859,9 @@ export function buildL2RailViewModel(
 
   const failureKind =
     sample.status.code === "failed" ? describeL2FailureKind(sample.failureKind) : null;
-  const verification = describeL2Verification(sample.verification, options.taskNumberById);
+  const verification = describeL2Verification(
+    sample.verification, options.taskNumberById, options.acceptanceTasksById,
+  );
   const verify = deriveL2VerifyControl(sample, scene, options);
 
   return {
@@ -1809,6 +1869,7 @@ export function buildL2RailViewModel(
     featureId: sample.featureId,
     sampleId: sample.id,
     featureTitle,
+    concern: scene ? getBoardConcern(scene.rail.attention, sample.featureId, feature?.concern) : undefined,
     text: sample.text,
     ...(sample.input !== undefined && { input: sample.input }),
     ...(sample.output !== undefined && { output: sample.output }),

@@ -1,4 +1,39 @@
 export const STRINGS = {
+  acceptance: {
+    label: "Acceptance",
+    passed: "passed",
+    failing: (count: number) => `failing (${count})`,
+    notRun: "not run",
+    checking: "checking",
+    stalled: "stalled",
+    exposed: "exposed",
+    base: "Base report",
+    counts: (pass: number, fail: number, error: number) =>
+      `${pass} passed · ${fail} failed · ${error} errors`,
+    confirm: (count?: number) =>
+      `Acceptance failing${count === undefined ? "" : ` (${count})`}. Land anyway? This will not be verified and the affected features will be flagged.`,
+    landAnyway: "Land anyway",
+    forceLanded: "Force-landed · acceptance failing",
+    provenance: "Acceptance-verified",
+    noProof: "Acceptance verification withheld",
+    concern: (number: number, count: number) =>
+      `Task #${number} force-landed · acceptance failing (${count})`,
+    defaultImage: "Default image",
+    setupCommands: "Setup commands",
+    setupCommand: "Setup command",
+    addCommand: "Add setup command",
+    removeCommand: "Remove setup command",
+    network: "Setup network",
+    bridge: "Bridge",
+    none: "None",
+    cacheMounts: "Read-only cache mounts",
+    hostPath: "Host path",
+    containerPath: "Container path",
+    addMount: "Add cache mount",
+    removeMount: "Remove cache mount",
+    invalidImage: "Enter a valid acceptance image name.",
+    invalidMount: "Enter absolute host and container paths for each cache mount.",
+  },
   shell: {
     brand: "Yggdrasill",
     modes: {
