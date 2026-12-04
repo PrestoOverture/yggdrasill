@@ -327,8 +327,14 @@ const connection = new AgentApp()
         } else if (mode === "exit") process.exit(1);
         else if (mode === "error") throw new RequestError(-32000, "Fixture coordinator review failed");
         else if (mode === "scripted") {
+          const logs = join(process.env.HOME!, ".npm", "_logs");
+          if (prompt.text.includes("Private acceptance diagnostics")) {
+            const trace = join(logs, `review-prompt-${workItemId}-${attempt}.txt`);
+            await writeFile(trace + ".tmp", prompt.text);
+            await rename(trace + ".tmp", trace);
+          }
           await message("Waiting for candidate review script");
-          const script = join(process.env.HOME!, ".npm", "_logs", `review-${workItemId}-${attempt}.json`);
+          const script = join(logs, `review-${workItemId}-${attempt}.json`);
           while (!(await Bun.file(script).exists())) await Bun.sleep(10);
           const calls: { name: string; args?: Record<string, unknown> }[] = JSON.parse(await readFile(script, "utf8"));
           const outputs = await withMcp(async mcp => {
@@ -336,7 +342,7 @@ const connection = new AgentApp()
             for (const { name, args } of calls) outputs.push(await mcp.callTool({ name, arguments: args }));
             return outputs;
           });
-          await message(`Review results for ${candidateSha}: ${JSON.stringify(outputs)}`);
+          await message(`Review results for ${candidateSha} (attempt ${attempt}): ${JSON.stringify(outputs)}`);
         } else {
           await withMcp(async mcp => {
             const verdict = await mcp.callTool({ name: "approve_candidate", arguments: {

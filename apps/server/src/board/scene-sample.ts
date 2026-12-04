@@ -4,9 +4,10 @@ import {
   boardSampleSceneFields, boardSampleSceneSchema, boardSampleSceneText,
   type BoardRun, type BoardSampleScene, type TestIdentity, type TestResult,
 } from "@ygg/protocol";
+import { acceptanceLandHistory, withAcceptanceSamples } from "../acceptance/board-evidence.js";
 import { testSourceBlock } from "./body-hash.js";
 import { boardPath, isMissing, loadBoard, readTestSource, reportFile } from "./files.js";
-import { BoardError, git, type Repository } from "./git.js";
+import { BoardError, git, gitLine, type Repository } from "./git.js";
 import { boundTestMatcher, boundTestResult } from "./junit.js";
 import { getRunningBoardVerify } from "./run.js";
 import { boardStatePath, readBoardState } from "./state.js";
@@ -51,21 +52,26 @@ function sampleHistory(
 }
 
 export async function createBoardSampleScene(repo: Repository, featureId: string, sampleId: string,
-  verifications?: readonly BoardVerificationRecord[], verifier?: BoardVerifier): Promise<BoardSampleScene> {
+  verifications: readonly BoardVerificationRecord[] = [], verifier?: BoardVerifier, projectId?: string): Promise<BoardSampleScene> {
   // The selected binding is validated below so an unsafe file can render as missing source.
   const board = await loadBoard(repo.root, { checkSamplePaths: false });
   const feature = board.features.find(feature => feature.id === featureId);
   if (!feature) throw new BoardError(404, "Feature not found");
-  const sample = feature.samples.find(sample => sample.id === sampleId);
+  const head = await gitLine(repo.root, "rev-parse", "--verify", "HEAD");
+  const lands = await acceptanceLandHistory(repo.root, head, verifications);
+  const sample = withAcceptanceSamples(feature, lands, board.language).samples.find(sample => sample.id === sampleId);
   if (!sample) throw new BoardError(404, "Sample not found");
 
   const { runs } = readBoardState(await boardStatePath(repo));
   const test = sample.test;
   const file = test ? await resolveTestFile(repo.root, test.file) : undefined;
+  const committedSample = feature.samples.some(candidate => candidate.id === sampleId);
   const viewSample = test && !file ? { ...sample, test: { ...test, file: "" } } : sample;
-  const view = await createBoardView(repo.root, { ...board, features: [{ ...feature, samples: [viewSample] }] },
+  const safeFeature = { ...feature, samples: committedSample ? [viewSample] : [] };
+  const view = await createBoardView(repo.root, { ...board, features: [safeFeature] },
     { runs }, new Map(), undefined, verifications);
-  const sampleView = view.features[0].samples[0];
+  const sampleView = view.features[0].samples.find(sample => sample.id === sampleId);
+  if (!sampleView) throw new BoardError(404, "Sample not found");
   const text = boardSampleSceneText(board.language);
   let source: BoardSampleScene["source"] = { code: "not_found", text: text.sourceMissing };
   if (test && file?.exists) {
@@ -80,7 +86,7 @@ export async function createBoardSampleScene(repo: Repository, featureId: string
   const history = test && file ? sampleHistory(runs, { ...test, file: file.identity },
     await boundTestMatcher(test, () => readTestSource(repo.root, file.identity)), text.result) : [];
   const params = { featureId, sampleId };
-  const { disabledReason, runningVerify } = verifier ? await verifier.availability(repo, params) : {
+  const { disabledReason, runningVerify } = verifier ? await verifier.availability(repo, params, projectId) : {
     disabledReason: "Board verification service is unavailable",
     runningVerify: getRunningBoardVerify(repo),
   };

@@ -1,0 +1,209 @@
+import { isDeepStrictEqual } from "node:util";
+import type { AcceptanceConcern, AcceptanceIsolation, AcceptanceRunReport, Board, BoardRun, Feature, Sample } from "@ygg/protocol";
+import { bodyHash } from "../board/body-hash.js";
+import { reportFile } from "../board/files.js";
+import { git, gitLine, isBoardMetadataPath, readCommittedSource } from "../board/git.js";
+import { boundTestMatcher } from "../board/junit.js";
+import { matchPaths } from "../board/pathspecs.js";
+import type { BoardVerificationRecord } from "../board/verification.js";
+import { testCaseKey } from "../m8/falsification.js";
+import type { TaskRecord } from "../store/m8.js";
+import type { PackageVersion } from "./packages.js";
+import { acceptanceFailingCount } from "./task-evidence.js";
+
+type Anchor = {
+  featureId: string;
+  sampleId: string;
+  synthetic: boolean;
+  paths: string[];
+  cases: string[];
+  test?: Sample["test"];
+  bodyHash?: string;
+  publicKeys?: string[];
+  outcome: "pass" | "fail" | "error" | "missing";
+  proof: boolean;
+};
+
+export type AcceptanceLandRecord = {
+  id: string;
+  source: "acceptance";
+  kind: "land";
+  commit: string;
+  candidateSha: string;
+  targetSha: string;
+  workItemId: string;
+  packageId: string;
+  version: number;
+  isolation: AcceptanceIsolation;
+  at: string;
+  anchors: Anchor[];
+  withheld?: string;
+  concern?: AcceptanceConcern;
+  affectedPaths: Record<string, string[]>;
+};
+
+export type AcceptanceDiagnosticRecord = {
+  id: string;
+  source: "acceptance";
+  kind: "diagnostic";
+  landId: string;
+  featureId: string;
+  sampleId: string;
+  commit: string;
+  at: string;
+  outcome: Anchor["outcome"];
+};
+
+export function mappedOutcome(report: AcceptanceRunReport, names: string[]): Anchor["outcome"] {
+  if (report.outcome === "infra_error" || report.infraError) return "error";
+  const outcomes = names.map(name => report.tests.find(test => test.test === name && test.kind === "new")?.outcome);
+  if (outcomes.includes("fail")) return "fail";
+  if (outcomes.includes("error")) return "error";
+  return outcomes.every(outcome => outcome === "pass") ? "pass" : "missing";
+}
+
+export async function makeAcceptanceLand(root: string, board: Board, record: TaskRecord, version: PackageVersion,
+  changed: string[], run?: BoardRun): Promise<AcceptanceLandRecord> {
+  const { item, integrationId, acceptanceResult: result } = record;
+  const commit = item.candidateSha!;
+  const targetSha = item.targetSha!;
+  const exact = result?.candidateSha === commit && result.targetSha === targetSha &&
+    result.version === version.version && result.integrationId === integrationId;
+  const frozenNew = version.baseRuns?.[0]?.tests.filter(test => test.kind === "new") ?? [];
+  const newNames = new Set(frozenNew.map(test => test.test));
+  const frozenRuns = version.baseRuns ?? [];
+  const withheld = record.packageExposed ? "Acceptance package exposed" :
+    record.suppressAcceptanceProof ? "Land used an override" :
+    !exact ? "Kept acceptance from the earlier candidate" :
+    result.report.outcome !== "pass" ? "Acceptance did not pass" : undefined;
+  const anchors: Anchor[] = [];
+  const mappedFeatures = new Set<string>();
+  for (const [name, { featureId, sampleId }] of Object.entries(version.privateReport.bindings ?? {})) {
+    if (!newNames.has(name)) continue;
+    const feature = board.features.find(feature => feature.id === featureId);
+    if (!feature) continue;
+    mappedFeatures.add(featureId);
+    const sample = feature.samples.find(sample => sample.id === sampleId);
+    if (!sample && feature.samples.some(sample => sample.test)) continue;
+    const syntheticId = sampleId ?? availableAcceptanceSampleId(feature);
+    const anchor = anchors.find(anchor => anchor.featureId === featureId && anchor.sampleId === syntheticId);
+    if (anchor) anchor.cases.push(name);
+    else anchors.push({
+      featureId, sampleId: syntheticId, synthetic: sample === undefined, paths: feature.paths,
+      cases: [name], test: sample?.test, outcome: "missing", proof: false,
+    });
+  }
+
+  for (const anchor of anchors) {
+    if (exact && !record.packageExposed) anchor.outcome = mappedOutcome(result.report, anchor.cases);
+    if (withheld || anchor.outcome !== "pass") continue;
+    const redOn = (report: AcceptanceRunReport, name: string) =>
+      report.outcome !== "infra_error" && !report.infraError &&
+      report.tests.some(test => test.test === name && test.kind === "new" && test.outcome === "fail");
+    if (frozenRuns.length !== 2 || !anchor.cases.every(name =>
+      frozenRuns.every(run => redOn(run, name)) &&
+      (targetSha === version.baseSha || (result!.movedBase && redOn(result!.movedBase, name))))) continue;
+    const test = anchor.test;
+    if (test) {
+      const file = reportFile(root, test.file);
+      if (!file || !run) continue;
+      const source = await readCommittedSource(root, commit, file);
+      if (source === undefined) continue;
+      const matcher = await boundTestMatcher(test, async () => source);
+      const cases = run.results.filter(result => result.file === file &&
+        (matcher ? matcher(result) : result.name === test.name));
+      const hash = bodyHash(file, source, test.name);
+      if (!hash || (test.bodyHash !== undefined && test.bodyHash !== hash) ||
+          !cases.length || cases.some(test => test.status !== "passed")) continue;
+      anchor.bodyHash = hash;
+      anchor.publicKeys = cases.map(testCaseKey);
+    }
+    anchor.proof = true;
+  }
+
+  const concern: AcceptanceConcern | undefined = record.landOverride === "acceptance_failed" ? {
+    code: "acceptance_overridden", workItemId: item.id, taskNumber: item.number, failingCount: acceptanceFailingCount(record),
+  } : undefined;
+  const paths = changed.filter(path => !isBoardMetadataPath(path));
+  const affected = await Promise.all(board.features.map(async feature => {
+    if (!withheld) return;
+    const related = item.featureIds.includes(feature.id) || mappedFeatures.has(feature.id);
+    const matches = [...await matchPaths(root, paths, feature.paths, commit)];
+    if (matches.length || related) return [feature.id, matches.length ? matches : paths] as const;
+  }));
+  const affectedPaths = Object.fromEntries(affected.filter(entry => entry !== undefined));
+  return {
+    id: `acceptance-land-${integrationId}`, source: "acceptance", kind: "land", commit, candidateSha: commit,
+    targetSha, workItemId: item.id, packageId: version.packageId, version: version.version,
+    isolation: version.isolation, at: item.updatedAt, anchors, concern, affectedPaths, withheld,
+  };
+}
+
+function availableAcceptanceSampleId(feature: Feature) {
+  let id = "acceptance";
+  while (feature.samples.some(sample => sample.id === id)) id += "-sample";
+  return id;
+}
+
+export function acceptanceAnchorMatches(feature: Pick<Feature, "samples" | "paths">, anchor: Anchor) {
+  if (!isDeepStrictEqual(feature.paths, anchor.paths)) return false;
+  const sample = feature.samples.find(sample => sample.id === anchor.sampleId);
+  return anchor.synthetic ? !sample && !feature.samples.some(sample => sample.test) :
+    !!sample && isDeepStrictEqual(sample.test, anchor.test);
+}
+
+export function withAcceptanceSamples<T extends Feature>(feature: T, lands: AcceptanceLandRecord[], language?: string): T {
+  if (feature.samples.some(sample => sample.test)) return feature;
+  const ids = new Set(feature.samples.map(sample => sample.id));
+  const samples = [...feature.samples];
+  for (const { anchors } of lands) {
+    for (const anchor of anchors) {
+      if (anchor.featureId !== feature.id || !anchor.synthetic || ids.has(anchor.sampleId)) continue;
+      ids.add(anchor.sampleId);
+      samples.push({ id: anchor.sampleId, text: language === "zh" ? "验收测试" : "Acceptance test", layer: "intent" });
+    }
+  }
+  return { ...feature, samples };
+}
+
+export async function acceptanceLandHistory(root: string, head: string, records: readonly BoardVerificationRecord[]) {
+  const lands = records.filter(record => record.source === "acceptance" && record.kind === "land");
+  const applicable = await Promise.all(lands.map(land => land.commit === head ||
+    git(root, "merge-base", "--is-ancestor", land.commit, head).then(() => true, () => false)));
+  return lands.filter((_, index) => applicable[index]);
+}
+
+async function findAcceptanceConcern(root: string, head: string, featureId: string, lands: AcceptanceLandRecord[]) {
+  for (const land of [...lands].reverse()) {
+    if (land.anchors.some(anchor => anchor.featureId === featureId && anchor.proof)) return;
+    if (!land.concern || !Object.hasOwn(land.affectedPaths, featureId)) continue;
+    const paths = land.affectedPaths[featureId];
+    if (paths.length && land.commit !== head) {
+      const literalPaths = paths.map(path => `:(literal)${path}`);
+      const touched = await gitLine(root, "log", "--first-parent", "--format=%H", `${land.commit}..${head}`, "--", ...literalPaths);
+      const reverted = await Promise.all(touched.split("\n").filter(Boolean).map(commit =>
+        git(root, "diff", "--quiet", land.targetSha, commit, "--", ...literalPaths).then(() => true, () => false)));
+      if (reverted.includes(true)) continue;
+    }
+    return { commit: land.commit, concern: land.concern };
+  }
+}
+
+export async function acceptanceSceneConcerns(root: string, head: string, features: readonly Pick<Feature, "id">[],
+  records: readonly BoardVerificationRecord[], seenCommit?: string) {
+  const concerns = new Map<string, { concern: AcceptanceConcern; unseen: boolean }>();
+  if (!records.some(record => record.source === "acceptance" && record.kind === "land" && record.concern)) return concerns;
+  const lands = await acceptanceLandHistory(root, head, records);
+  const seen = new Map<string, Promise<boolean>>();
+  await Promise.all(features.map(async ({ id }) => {
+    const active = await findAcceptanceConcern(root, head, id, lands);
+    if (!active) return;
+    let wasSeen = seen.get(active.commit);
+    if (!wasSeen && seenCommit) {
+      wasSeen = git(root, "merge-base", "--is-ancestor", active.commit, seenCommit).then(() => true, () => false);
+      seen.set(active.commit, wasSeen);
+    }
+    concerns.set(id, { concern: active.concern, unseen: !await wasSeen });
+  }));
+  return concerns;
+}

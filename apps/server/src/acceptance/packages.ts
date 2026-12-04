@@ -89,7 +89,8 @@ export function createAcceptancePackages(store: Store, engine: ContainerEngine, 
   }
 
   function launch(project: Project, record: PackageRecord, input: Omit<PackageVersion, "digest" | "version" | "volume" | "state">,
-    files: Freeze["files"], chainId: string): z.infer<typeof acceptanceFreezeOutputSchema> {
+    files: Freeze["files"], chainId: string, onChecking?: (version: number) => (() => void) | undefined):
+      z.infer<typeof acceptanceFreezeOutputSchema> {
     if (stopped) throw new ApiError(409, "Server is stopping");
     const { packageId } = record;
     const version = record.versions.length + 1;
@@ -98,7 +99,11 @@ export function createAcceptancePackages(store: Store, engine: ContainerEngine, 
       path, sha256: createHash("sha256").update(content).digest("hex"),
     })));
     const initial: PackageVersion = { ...input, packageId, version, volume, digest, chainId, state: "checking", step: "container" };
-    save(project.id, record, initial);
+    const publish = store.transaction(() => {
+      save(project.id, record, initial);
+      return onChecking?.(version);
+    });
+    publish?.();
     const controller = new AbortController();
     const { signal } = controller;
     const current = () => get(project.id, packageId);
@@ -151,6 +156,24 @@ export function createAcceptancePackages(store: Store, engine: ContainerEngine, 
   }
 
   return {
+    version(projectId: string, { packageId, version }: Pick<PackageAttachment, "packageId" | "version">) {
+      const record = db.acceptance.get(projectId, packageId);
+      return record?.versions[version - 1];
+    },
+
+    async run(project: Project, version: PackageVersion, commit: string, options: AcceptanceRunOptions) {
+      const report = await runAcceptance(engine, {
+        packageId: version.packageId, volume: version.volume, digest: version.digest, projectPath: project.path,
+        commit, settings: version.settings, isolation: version.isolation, dataDir,
+      }, { ...runOptions, ...options });
+      if (report.outcome === "infra_error") return report;
+      const expected = new Map(version.baseRuns?.[0]?.tests.map(({ test, kind }) => [test, kind]));
+      if (report.tests.length !== expected.size || report.tests.some(({ test, kind }) => expected.get(test) !== kind)) {
+        return { ...report, outcome: "error" as const, infraError: "The reported test set differs from the frozen package" };
+      }
+      return report;
+    },
+
     async freeze(project: Project, input: Freeze, chainId: string, authorize: () => void) {
       if (input.cacheMounts !== undefined) throw new ApiError(400, "Acceptance cache mounts are set in project settings");
       const baseSha = await gitLine(project.path, "rev-parse", "--verify", `${input.baseSha ?? "HEAD"}^{commit}`)
@@ -172,7 +195,8 @@ export function createAcceptancePackages(store: Store, engine: ContainerEngine, 
       return statusFields(get(projectId, packageId).versions.at(-1)!);
     },
 
-    revise(project: Project, input: z.infer<typeof acceptanceReviseInputSchema>, chainId: string) {
+    revise(project: Project, input: z.infer<typeof acceptanceReviseInputSchema>, chainId: string,
+      onChecking?: (version: number) => (() => void) | undefined) {
       const record = get(project.id, input.packageId);
       const latest = record.versions.at(-1)!;
       if (latest.state === "checking") throw new ApiError(409, "An acceptance check is still running");
@@ -182,7 +206,7 @@ export function createAcceptancePackages(store: Store, engine: ContainerEngine, 
       return launch(project, record, { packageId, baseSha, isolation,
         settings: { ...settings, cacheMounts: db.project(project.id).settings.acceptance?.cacheMounts },
         privateReport: { bindings: input.bindings ?? original.privateReport.bindings, reason: input.reason },
-      }, input.files, chainId);
+      }, input.files, chainId, onChecking);
     },
 
     cancel(project: Project, input: z.infer<typeof acceptanceCancelInputSchema>, chainId: string) {
@@ -219,12 +243,12 @@ export function createAcceptancePackages(store: Store, engine: ContainerEngine, 
       return { packageId, version, baseSha };
     },
 
-    guard(projectId: string, attachment: PackageAttachment | undefined, texts: string[]) {
+    guard(projectId: string, attachment: PackageAttachment | undefined, texts: string[], additionalNames: string[] = []) {
       const versions = attachment ? get(projectId, attachment.packageId).versions : [];
-      const names = new Set(versions.flatMap(version => [
+      const names = new Set([...additionalNames, ...versions.flatMap(version => [
         ...Object.keys(version.privateReport.bindings ?? {}),
         ...(version.baseRuns?.flatMap(run => run.tests.map(test => test.test)) ?? []),
-      ]));
+      ])]);
       for (const text of texts) {
         if (packageIdPattern.test(text) || text.toLowerCase().includes(volumePrefix) ||
             [...names].some(name => name && containsTestName(text, name))) {

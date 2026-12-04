@@ -3,6 +3,7 @@ import {
   resolveGraphPlaces, type Board, type BoardState, type BoardView, type FeatureView, type RunningBoardRun, type RunningBoardVerify,
   type Sample, type SampleStatus, type SampleView, type TestResult,
 } from "@ygg/protocol";
+import { acceptanceLandHistory, withAcceptanceSamples } from "../acceptance/board-evidence.js";
 import { bodyHash } from "./body-hash.js";
 import { readTestSource, reportFile } from "./files.js";
 import { createGitReader, gitFields, gitLine, isBoardMetadataPath, isCommitId } from "./git.js";
@@ -125,7 +126,8 @@ export async function createBoardView(
   const diffPaths = (range: string, paths: string[] = []) =>
     readGit("diff", "--name-only", "-z", "--no-renames", range, "--", ...paths).then(gitFields);
   const run = state.runs.at(-1);
-  const readVerification = boardVerificationReader(root, head, state.runs, verifications);
+  const lands = await acceptanceLandHistory(root, head, verifications);
+  const { readAcceptance, readRevert } = boardVerificationReader(root, head, state.runs, verifications, lands);
   if (run && !isCommitId(run.commit)) throw new Error("Invalid board run commit");
   const range = run && run.commit !== head ? `${run.commit}..${head}` : undefined;
   const changedFiles = new Set(range ? await diffPaths(range) : []);
@@ -154,19 +156,27 @@ export async function createBoardView(
     const featureDirty = dirtyEverywhere || dirtyFeatures.has(feature.id);
     const featureChanged = !!(range && changedFiles.size && feature.paths.length
       && (await diffPaths(range, feature.paths)).some(path => !isBoardMetadataPath(path)));
-    const samples: SampleView[] = await Promise.all(feature.samples.map(async sample => {
+    const placed = withAcceptanceSamples(feature, lands, board.language);
+    const samples: SampleView[] = await Promise.all(placed.samples.map(async sample => {
       const test = sample.test;
       const file = test && reportFile(root, test.file);
-      if (!test) return { ...sample, status: "untested", reasons: ["no_test_bound"] };
+      if (!test) {
+        const acceptance = await readAcceptance(feature, sample.id);
+        return acceptance ? { ...sample, ...acceptance } : { ...sample, status: "untested", reasons: ["no_test_bound"] };
+      }
       const results = file ? resultsByFile.get(file) : undefined;
       const matcher = file && (results || verifications.length) ? await boundTestMatcher(test, () => readSource(file)) : undefined;
       const result = file && results && boundTestResult(results, { file, name: test.name }, matcher);
       const changes = file && run && (result || verifications.length)
         ? await bodyChanges(readGit, () => readSource(file), file, test, run.commit) : undefined;
       const matches = matchesBinding({ file: file ?? "", name: test.name }, matcher);
-      const verification = await readVerification({ featureId: feature.id, sampleId: sample.id }, test, file, feature.paths,
-        changes?.current, results?.filter(matches) ?? [], matches);
+      const boundResults = results?.filter(matches) ?? [];
+      const acceptance = await readAcceptance(feature, sample.id, file, changes?.current, boundResults, matches);
+      const revert = acceptance?.verification.state === "verified" ? undefined :
+        await readRevert({ featureId: feature.id, sampleId: sample.id }, test, file, feature.paths, changes?.current, boundResults, matches);
+      const verification = revert?.state === "verified" ? revert : acceptance?.verification ?? revert;
       const bound = { ...sample, ...(verification && { verification }) };
+      if (acceptance?.status === "failed") return { ...bound, ...acceptance };
       if (!run || !result || !changes || !file) {
         return { ...bound, status: "untested", reasons: [run ? "not_in_last_run" : "no_run_yet"] };
       }

@@ -51,13 +51,18 @@ export function registerTaskTools(mcp: McpService, engine: M8Engine) {
       inputSchema: acceptanceStatusInputSchema, outputSchema: acceptanceStatusOutputSchema, annotations: { readOnlyHint: true },
     }, ({ packageId }) => result(() => tools.acceptance.status(packageId)));
     server.registerTool("acceptance_revise", {
-      description: "Submit replacement files for a frozen package and run the new version on its original base.",
+      description: "Submit replacement files for a frozen package. A successful freeze re-gates reviewing candidates without a worker turn.",
       inputSchema: acceptanceReviseInputSchema, outputSchema: acceptanceReviseOutputSchema,
     }, input => result(() => tools.acceptance.revise(input)));
     server.registerTool("acceptance_cancel", {
       description: "Cancel a running base check. An omitted version selects the latest version.",
       inputSchema: acceptanceCancelInputSchema, outputSchema: acceptanceCancelOutputSchema,
     }, input => result(() => tools.acceptance.cancel(input)));
+    server.registerTool("acceptance_rebuild_decision", {
+      description: "For an exact rebuilt candidate, re-run acceptance on the candidate and its new target (rerun), or keep the earlier result (keep).",
+      inputSchema: approveCandidateRequestSchema.omit({ summary: true }).extend({ decision: z.enum(["rerun", "keep"]) }),
+    }, ({ workItemId, candidateSha, attempt, decision }) =>
+      result(() => tools.decideAcceptance(workItemId, candidateSha, attempt, decision)));
     server.registerTool("create_task", {
       description: "Create a Task with its own worker and worktree. Optionally attach a frozen acceptancePackageId for the Task's dispatch base. A question card means the person must confirm before it can be created.",
       inputSchema: createWorkItemRequestSchema,
