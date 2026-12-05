@@ -189,7 +189,7 @@ Resumed 2026-12-03 (the paused-for project was c2c, now released). Item 5 is M9.
 1. **Daily use on a second project**: still open; c2c is not it (it stays a separate lab).
 2. **Board mode, from the README discussion:** approve directly on Board cards (today approvals happen in the Task panel opened over the Board, not on the feature card), and show on the Board what agents are about to change (today it shows only what they are changing now and the Task brief).
 3. **Decisions deferred by the user:** whether workers keep the person's own MCP connectors and personal Claude settings. Probe Antigravity and Gemini CLI later; until then they are not autonomous workers.
-4. **Small leftovers:** warm the setup cache for checks (the others were done in 16.4).
+4. **Small leftovers:** done (warm setup cache 2026-12-05; the others in 16.4).
 5. **Falsification integration** (solid green): design with the user, then c2c evidence.
 6. **Other agents live** (last, user 2026-11-29): after the user signs in to Qwen / Kimi / MiniMax / OpenCode / MiMo and adds a DeepSeek key, live-prompt each through Yggdrasill. Gemini CLI is never live-tested on the personal account.
 
