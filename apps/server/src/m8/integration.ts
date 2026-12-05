@@ -13,6 +13,8 @@ import { ApiError } from "../http/errors.js";
 import { createIntegrationWorktree, discardSnapshotWorktree } from "../orchestration/worktrees.js";
 import { confine, scratchEnvironment } from "./confinement.js";
 import { candidateDiffEvidence, isTestPath } from "./diff-flags.js";
+import { setupCache, type SetupCacheOptions } from "./setup-cache.js";
+import { checkoutLayout, dependencyKey } from "./setup-inputs.js";
 
 const gitOptions = ["-c", "core.hooksPath=/dev/null", "-c", "commit.gpgsign=false",
   "-c", "core.sparseCheckout=false", "-c", "user.name=Yggdrasill", "-c", "user.email=ygg@localhost"];
@@ -180,7 +182,10 @@ async function dependencySetup(path: string, directory: string, candidateSha: st
   const entries = gitFields(await git(path, "--literal-pathspecs", "ls-tree", "-z", "--full-tree", candidateSha, "--", ...names));
   const committed = new Set(entries.filter(entry => /^100(?:644|755) blob /.test(entry))
     .map(entry => entry.slice(entry.indexOf("\t") + 1)));
-  return setupCommands.find(({ lockfiles }) => lockfiles.some(name => committed.has(fromRoot(name))));
+  for (const setup of setupCommands) {
+    const lockfile = setup.lockfiles.find(name => committed.has(fromRoot(name)));
+    if (lockfile) return { ...setup, lockfile };
+  }
 }
 
 export function checkCandidate(project: Project, candidate: Awaited<ReturnType<typeof buildCandidate>>,
@@ -192,11 +197,12 @@ export function checkCandidate(project: Project, candidate: Awaited<ReturnType<t
 
 export function checkConfinedCommit(project: Project, path: string, sha: string, check: ReturnType<typeof boardCheck>,
   dataDir: string, attempt: string, signal: AbortSignal, date: () => string,
-  onReport: (cases: JUnitCase[]) => void = () => {}, redact?: (text: string) => string): Promise<WorkItemCheck> {
+  onReport: (cases: JUnitCase[]) => void = () => {}, redact?: (text: string) => string,
+  cacheOptions?: SetupCacheOptions): Promise<WorkItemCheck> {
   return runCandidateCheck(path, sha, check, signal, date, async () => {
     const boundary = await confine("integration-check", path, project.path, dataDir, attempt);
     if (!boundary?.setupLauncher) throw new Error("Missing integration filesystem sandbox");
-    return { ...boundary, launcher: boundary };
+    return { ...boundary, launcher: boundary, cache: setupCache(boundary.serverData, project, path, cacheOptions) };
   }, redact, onReport);
 }
 
@@ -289,8 +295,28 @@ type CheckRuntime = {
   env: Awaited<ReturnType<typeof scratchEnvironment>>;
   launcher?: Launcher;
   setupLauncher?: Launcher;
+  versionLauncher?: Launcher;
+  cache?: ReturnType<typeof setupCache>;
   dispose?: () => Promise<void>;
 };
+
+async function packageManagerVersion(executable: string, path: string, cwd: string, timeoutMs: number,
+  env: NodeJS.ProcessEnv, launcher: Launcher | undefined, signal: AbortSignal) {
+  const resolved = Bun.which(executable, { PATH: env.PATH, cwd });
+  if (!resolved) return;
+  const canonical = await realpath(resolved);
+  if (within(path, resolved) || within(path, canonical)) return;
+  let version = "";
+  const result = await runCommand([resolved, "--version"], cwd, undefined, timeoutMs, {
+    env, launcher, signal, output: chunk => {
+      if (version.length < 256) version += chunk.toString("utf8").slice(0, 256);
+    },
+  });
+  version = version.trim();
+  if (result.exitCode === 0 && /^\d+\.\d+\.\d+(?:[-+][\w.+-]+)?$/.test(version)) {
+    return { executable: canonical, version };
+  }
+}
 
 async function runCandidateCheck(path: string, candidateSha: string, check: ReturnType<typeof boardCheck>,
   signal: AbortSignal, date: () => string, prepare: () => Promise<CheckRuntime>,
@@ -313,11 +339,9 @@ async function runCandidateCheck(path: string, candidateSha: string, check: Retu
     const directory = await boardDir(path, cwd);
     runtime = await prepare();
     // Keep the toolchain and locale available without passing server credential variables.
-    const env = {
-      ...Object.fromEntries(Object.entries(process.env).filter(([key]) =>
-        /^(?:PATH|HOME|USER|LOGNAME|SHELL|LANG|LANGUAGE|LC_[A-Z_]+|TERM|CI|SystemRoot|ComSpec)$/i.test(key))),
-      ...runtime.env,
-    };
+    const stableEnv = Object.fromEntries(Object.entries(process.env).filter(([key]) =>
+      /^(?:PATH|HOME|USER|LOGNAME|SHELL|LANG|LANGUAGE|LC_[A-Z_]+|TERM|CI|SystemRoot|ComSpec)$/i.test(key)));
+    const env = { ...stableEnv, ...runtime.env };
     phase = "setup";
     const setup = await dependencySetup(path, directory, candidateSha);
     if (setup) {
@@ -325,14 +349,44 @@ async function runCandidateCheck(path: string, candidateSha: string, check: Retu
       signal.throwIfAborted();
       const started = performance.now();
       let result: Awaited<ReturnType<typeof runCommand>> | undefined;
+      let cacheEvidence: Extract<WorkItemCheckSetup, { command: string }>["cache"];
       try {
-        result = await runCommand([executable, ...args, ...setup.cacheArgs(runtime.env.XDG_CACHE_HOME)], directory,
-          undefined, timeoutSec * 1000, { env, launcher: runtime.setupLauncher, signal, output });
+        let layout: ReturnType<typeof checkoutLayout> | undefined;
+        let key: string | undefined;
+        if (runtime.cache) {
+          let fallbackReason = "Could not determine the package manager version";
+          try {
+            layout = checkoutLayout(path);
+            const manager = await packageManagerVersion(executable, path, directory, timeoutSec * 1000,
+              env, runtime.versionLauncher, signal);
+            if (manager) {
+              key = dependencyKey(path, directory, cwd, layout, [...setup.command, ...setup.cacheArgs("<scratch>")],
+                setup.lockfile, manager.executable, manager.version, stableEnv);
+              fallbackReason = "Install inputs are outside the supported layout";
+            }
+          } catch {
+            fallbackReason = "Could not verify the dependency inputs";
+          }
+          signal.throwIfAborted();
+          cacheEvidence = await runtime.cache.restore(key, fallbackReason);
+        }
+        signal.throwIfAborted();
+        if (cacheEvidence?.mode === "warm") {
+          result = { exitCode: 0, timedOut: false };
+        } else {
+          result = await runCommand([executable, ...args, ...setup.cacheArgs(runtime.env.XDG_CACHE_HOME)], directory,
+            undefined, timeoutSec * 1000, { env, launcher: runtime.setupLauncher, signal, output });
+          if (result.exitCode === 0 && !signal.aborted && runtime.cache && key && layout) {
+            const reason = await runtime.cache.save(key, layout);
+            if (reason && cacheEvidence?.mode === "cold") cacheEvidence = { mode: "fallback", reason };
+          }
+        }
       } finally {
         const exitCode = result?.exitCode ?? null;
         setupEvidence = {
           command: setup.command.join(" "), durationMs: Math.round(performance.now() - started), exitCode,
           outcome: result?.timedOut ? "timed_out" : exitCode === null ? "error" : exitCode === 0 ? "passed" : "failed",
+          ...(cacheEvidence && { cache: cacheEvidence }),
         };
       }
       if (result.exitCode !== 0) {

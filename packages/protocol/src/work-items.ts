@@ -51,6 +51,10 @@ export const workItemCheckSetupSchema = z.discriminatedUnion("outcome", [
     command: z.string().min(1),
     durationMs: z.int().nonnegative(),
     exitCode: z.int().nullable(),
+    cache: z.object({
+      mode: z.enum(["cold", "warm", "fallback"]),
+      reason: z.string().min(1),
+    }).optional(),
   }),
 ]);
 
