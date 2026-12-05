@@ -114,6 +114,7 @@ async function harness(options: {
   swapAgents?: boolean; traceModes?: boolean; driftOnLoad?: boolean; noModeReport?: boolean; workerEnv?: Record<string, string>;
   omitWorkerMode?: string; codexLaunchProbe?: boolean; rgFixture?: boolean;
   holdBriefing?: boolean;
+  gateCoordinatorStartup?: boolean;
   reviewMode?: "scripted" | "idle" | "stall" | "exit" | "error";
   containerEngine?: ContainerEngine;
 } = {}) {
@@ -122,6 +123,7 @@ async function harness(options: {
   const dataDir = join(dir, "data");
   const home = join(dir, "home");
   const logs = join(home, ".npm", "_logs");
+  const coordinatorStartup = join(logs, "coordinator-startup");
   const head = await repository(root);
   await Promise.all([mkdir(dataDir), mkdir(logs, { recursive: true })]);
   const readBin = join(dir, "read-bin");
@@ -161,6 +163,7 @@ printf '%s\n' "$?" "$@" >> "$FAKE_CODEX_LAUNCH_TRACE"
       FAKE_M8_CHECKOUT: root,
       ...(agent.id === coordinatorId && options.rgFixture && { PATH: [readBin, testAgentEnvironment.PATH].filter(Boolean).join(":") }),
       ...(agent.id === coordinatorId && options.reviewMode && { FAKE_M8_REVIEW_MODE: options.reviewMode }),
+      ...(agent.id === coordinatorId && options.gateCoordinatorStartup && { FAKE_COORDINATOR_STARTUP_GATE: coordinatorStartup }),
       ...(options.traceModes && { FAKE_MODE_TRACE: tracePath(agent.id) }),
       ...(options.driftOnLoad && agent.id === workerId && { FAKE_MODE_DRIFT_ON_LOAD: "1" }),
       ...(options.codexLaunchProbe && agent.id === workerId && {
@@ -294,7 +297,7 @@ printf '%s\n' "$?" "$@" >> "$FAKE_CODEX_LAUNCH_TRACE"
 
   return {
     dir, root, dataDir, head, project, base, conversation, taskPath, api, history, sessionEvents, list, detail, send, outcomes,
-    codexHome, codexLaunchTrace,
+    codexHome, codexLaunchTrace, coordinatorStartup,
     startCoordinator, select, call, callResults, create, item, ready, land, configureChecks, card, reply, workerMessages, connect,
     coordinatorProfileId, workerProfileId,
     async scriptReview(item: WorkItem, ...calls: { name: string; args?: Record<string, unknown> }[]) {
@@ -385,22 +388,36 @@ sandboxTest("selects an MCP coordinator, binds provider confirmation and briefs 
     const challenge = providerChangeConfirmationRequiredSchema.parse(await h.api("PUT", `${h.conversation}/coordinator`, 409, { profileId: profile.id }));
     expect(challenge.fromProfileId).toBe(h.coordinatorProfileId);
     expect(challenge.toProfileId).toBe(profile.id);
-    const second = await h.select(profile.id, challenge.confirmationToken);
-    expect(second.conversation.coordinator?.sessionId).not.toBe(first.conversation.coordinator?.sessionId);
-    expect(h.store.getSession(second.conversation.coordinator!.sessionId!)?.mode?.currentId).toBe("plan");
-    await h.api("PATCH", `/profiles/${profile.id}`, 200, { env: [{ key: "TEST_BASE_URL", value: "https://second.invalid", secret: false }] });
-    await h.api("POST", `${h.conversation}/messages`, 409, { text: "Hold project context" });
+    h.advance(5 * 60_000);
     const expired = providerChangeConfirmationRequiredSchema.parse(await h.api("PUT", `${h.conversation}/coordinator`, 409, {
       profileId: profile.id, providerChangeConfirmation: challenge.confirmationToken,
     }));
-    expect(expired.fromProfileId).toBe(profile.id);
-    h.advance(5 * 60_000);
+    expect(expired.confirmationToken).not.toBe(challenge.confirmationToken);
+    await h.api("PATCH", `/profiles/${profile.id}`, 200, { env: [{ key: "TEST_BASE_URL", value: "https://second.invalid", secret: false }] });
     const current = providerChangeConfirmationRequiredSchema.parse(await h.api("PUT", `${h.conversation}/coordinator`, 409, {
       profileId: profile.id, providerChangeConfirmation: expired.confirmationToken,
     }));
     expect(current.confirmationToken).not.toBe(expired.confirmationToken);
-    const third = await h.select(profile.id, current.confirmationToken);
-    expect(third.conversation.coordinator?.sessionId).not.toBe(second.conversation.coordinator?.sessionId);
+    const second = await h.select(profile.id, current.confirmationToken);
+    expect(second.conversation.coordinator?.sessionId).not.toBe(first.conversation.coordinator?.sessionId);
+    expect(h.store.getSession(second.conversation.coordinator!.sessionId!)?.mode?.currentId).toBe("plan");
+    await h.api("PATCH", `/profiles/${profile.id}`, 200, { env: [{ key: "TEST_BASE_URL", value: "https://third.invalid", secret: false }] });
+    await h.api("POST", `${h.conversation}/messages`, 409, { text: "Hold project context" });
+  } finally { await h.close(); }
+}, testTimeout);
+
+sandboxTest("M11 re-selects the same coordinator profile after restart without a provider confirmation", async () => {
+  const h = await harness();
+  try {
+    const first = await h.select();
+    const project = h.store.m8.project(h.project.id);
+    h.store.m8.saveProject({ ...project, provider: "previous-launch-fingerprint" });
+    await h.restart();
+    const replacement = await h.select();
+    expect(replacement.settings.coordinatorProfileId).toBe(h.coordinatorProfileId);
+    expect(replacement.conversation.coordinator?.sessionId).not.toBe(first.conversation.coordinator?.sessionId);
+    await h.send("Confirm the re-selected coordinator is live");
+    await h.reply("Coordinator received Confirm the re-selected coordinator is live");
   } finally { await h.close(); }
 }, testTimeout);
 
@@ -818,21 +835,25 @@ sandboxTest("worker Git pushes fail while the server commits and lands the worke
 sandboxTest("reapplies the worker mode on ACP reload and sets the fresh coordinator mode after restart", async () => {
   const h = await harness({ traceModes: true });
   try {
-    await h.select();
+    const first = await h.select();
     await h.create({ title: "Reload mode", brief: "file:worker.txt" });
     const worker = await h.ready(1);
     await h.restart();
     await h.api("POST", `${h.taskPath(worker)}/message`, 202, { text: "Continue after reload" });
-    await h.ready(1, item => item.candidateSha !== worker.candidateSha);
+    const reviewed = await h.ready(1, item => item.candidateSha !== worker.candidateSha);
     expect((await h.modeTrace("worker")).slice(3)).toEqual([
       { method: "session/load", mode: "agent-full-access" },
       { method: "session/set_config_option", mode: "workspace-write" },
       { method: "session/prompt", mode: "workspace-write" },
     ]);
-    await h.select();
-    expect((await h.modeTrace("coordinator")).slice(-3)).toEqual([
+    expect(reviewed.reviewVerdict?.outcome).toBe("approved");
+    const replacement = (await h.history()).conversation.coordinator?.sessionId;
+    expect(replacement).not.toBe(first.conversation.coordinator?.sessionId);
+    expect((await h.select()).conversation.coordinator?.sessionId).toBe(replacement);
+    expect((await h.modeTrace("coordinator")).slice(-4)).toEqual([
       { method: "session/new", mode: "auto" },
       { method: "session/set_mode", mode: "default" },
+      { method: "session/prompt", mode: "default" },
       { method: "session/prompt", mode: "default" },
     ]);
   } finally { await h.close(); }
@@ -3595,6 +3616,80 @@ sandboxTest("M10 restart reconciles an interrupted review for the same checked S
   } finally { await h.close(); }
 }, testTimeout);
 
+sandboxTest("M11 restart delivers a queued review once the coordinator starts", async () => {
+  const h = await harness({ reviewMode: "scripted", gateCoordinatorStartup: true });
+  try {
+    await h.configureChecks(acceptanceCheck);
+    const { conversation } = await h.select();
+    const oldSessionId = conversation.coordinator!.sessionId!;
+    await h.create({ title: "Queue review while the coordinator is busy", brief: "gate:worker.txt" });
+    await h.item(1, item => item.state === "working" && Boolean(item.sessionId));
+    await h.send("hold coordinator");
+    await until("coordinator busy", () => h.store.replayEvents(0, oldSessionId).find(({ event }) =>
+      event.kind === "agent_message" && event.text === "Coordinator is still working"));
+    await writeFile(h.root + ".release", "");
+    const candidate = await h.item(1, item => item.state === "reviewing");
+    expect(reviewTurns(h, candidate)).toMatchObject([{ state: "queued" }]);
+    await writeFile(h.coordinatorStartup + ".hold", "");
+
+    await h.restart();
+    await until("replacement coordinator startup", async () => await Bun.file(h.coordinatorStartup + ".entered").exists() || undefined);
+    h.advance(3 * 60_000 + 1);
+    expect(await h.item(1)).toMatchObject({ state: "reviewing", candidateSha: candidate.candidateSha });
+    expect(reviewTurns(h, candidate)).toMatchObject([{ state: "queued", review: { nudge: false } }]);
+    await rm(h.coordinatorStartup + ".entered");
+    await h.restart();
+    await until("coordinator startup after the second restart", async () =>
+      await Bun.file(h.coordinatorStartup + ".entered").exists() || undefined);
+    await rm(h.coordinatorStartup + ".hold");
+
+    expect((await approveReview(h, candidate))[0].isError).toBeUndefined();
+    const ready = await h.ready(1);
+    expect(ready.reviewVerdict?.outcome).toBe("approved");
+    const newSessionId = (await h.history()).conversation.coordinator!.sessionId!;
+    expect(newSessionId).not.toBe(oldSessionId);
+    const reviews = (await h.sessionEvents(newSessionId)).filter(({ event }) =>
+      event.kind === "user_message" && event.coordinatorTurnKind === "review_wake");
+    expect(reviews).toHaveLength(1);
+    expect(reviewTarget(h, ready)).toMatchObject({ candidateSha: candidate.candidateSha, attempt: 1 });
+  } finally { await h.close(); }
+}, testTimeout);
+
+sandboxTest("M11 releases a review due after restart when the replacement coordinator fails startup", async () => {
+  const engine = new FakePackageEngine();
+  engine.reports.push([newRed], [newRed], [acceptanceGreen]);
+  const h = await harness({ containerEngine: engine, reviewMode: "scripted", gateCoordinatorStartup: true });
+  const hold = Promise.withResolvers<void>();
+  try {
+    await h.configureChecks(acceptanceCheck);
+    await h.select();
+    const packageId = await freezeForTask(h);
+    engine.holdRun = () => hold.promise;
+    const task = await packagedTask(h, packageId);
+    await until("pending acceptance result", () => engine.running);
+    engine.holdRun = undefined;
+    await writeFile(h.coordinatorStartup + ".hold", "");
+    await h.restart();
+
+    await until("replacement coordinator startup", async () => await Bun.file(h.coordinatorStartup + ".entered").exists() || undefined);
+    const candidate = await h.item(task.number, item => item.state === "reviewing");
+    expect(candidate.acceptance?.patch?.outcome).toBe("pass");
+    await writeFile(h.coordinatorStartup + ".fail", "");
+    await rm(h.coordinatorStartup + ".hold");
+
+    const ready = await h.ready(task.number);
+    expect(ready).toMatchObject({
+      candidateSha: candidate.candidateSha,
+      reviewVerdict: { outcome: "not_reviewed", summary: "the coordinator errored or could not start a turn" },
+    });
+    expect((await h.history()).conversation.coordinator?.status).toBe("error");
+    expect(reviewTurns(h, ready).some(turn => turn.state === "running")).toBeFalse();
+  } finally {
+    hold.resolve();
+    await h.close();
+  }
+}, testTimeout);
+
 sandboxTest("M10 releases the candidate when the coordinator cannot start the review wake", async () => {
   const h = await harness();
   try {
@@ -3694,7 +3789,9 @@ sandboxTest("acceptance MCP checks wake the coordinator and only attach a frozen
     await h.select();
     const freeze = { name: "acceptance_freeze", args: { files: { "run.sh": "exit 0" } } };
     const { names, outputs } = await h.callResults(freeze);
-    expect(names).toEqual(expect.arrayContaining(["acceptance_freeze", "acceptance_status", "acceptance_revise", "acceptance_cancel"]));
+    expect(names).toEqual(expect.arrayContaining([
+      "acceptance_freeze", "acceptance_status", "acceptance_revise", "acceptance_cancel", "acceptance_retry", "acceptance_retire",
+    ]));
     const ref = acceptanceFreezeOutputSchema.parse(outputs[0].structuredContent);
     const { packageId } = ref;
     const create = (acceptancePackageId: string, brief = "question", title = "Set the colour") => ({
@@ -3846,6 +3943,144 @@ async function acceptanceBoard(h: ReviewHarness) {
 
 const proofRecords = (h: ReviewHarness) => h.store.m8.verifications.listAll(h.project.id);
 
+for (const fromReady of [false, true]) {
+  sandboxTest(`M11 retries an infrastructure error on the same candidate and version from ${fromReady ? "Ready" : "review"}`, async () => {
+    const engine = new FakePackageEngine();
+    engine.reports.push([newRed], [newRed], "infra", [acceptanceGreen]);
+    const h = await harness({ containerEngine: engine, reviewMode: "scripted" });
+    try {
+      await h.configureChecks(acceptanceCheck);
+      await h.select();
+      const packageId = await freezeForTask(h);
+      const task = await packagedTask(h, packageId);
+      const reviewing = await h.item(task.number, item => item.state === "reviewing");
+      const target = reviewTarget(h, reviewing);
+      expect(reviewing.acceptance?.patch?.outcome).toBe("infra_error");
+      const record = h.store.m8.tasks.get(h.project.id, task.id)!;
+      if (fromReady) {
+        await h.scriptReview(reviewing);
+        await h.ready(task.number);
+      }
+      const retry = { name: "acceptance_retry", args: target };
+      const stale = { ...retry, args: { ...target, attempt: target.attempt + 1 } };
+      const [staleResult, retried, duplicate] = fromReady
+        ? (await h.callResults(stale, retry, retry)).outputs
+        : await h.scriptReview(reviewing, stale, retry, retry);
+      expect(staleResult).toMatchObject({ isError: true, content: [{ text: expect.stringContaining("SHA or attempt changed") }] });
+      expect(retried.structuredContent).toMatchObject({ candidateSha: target.candidateSha, acceptance: { packageId, version: 1 } });
+      expect(duplicate.isError).toBeTrue();
+
+      const reviewed = await h.item(task.number, item => item.state === "reviewing" && item.acceptance?.patch?.outcome === "pass");
+      expect(reviewTarget(h, reviewed)).toEqual({ ...target, attempt: target.attempt + 1 });
+      expect(h.store.m8.tasks.get(h.project.id, task.id)?.integrationId).toBe(record.integrationId);
+      expect(engine.uploads).toHaveLength(1);
+      expect(engine.runs).toHaveLength(4);
+      expect(engine.runs[2].volume).toBe(engine.runs[3].volume);
+      expect(h.store.replayEvents(0, reviewed.sessionId!).filter(({ event }) => event.kind === "user_message")).toHaveLength(1);
+      expect((await approveReview(h, reviewed))[0].isError).toBeUndefined();
+      expect((await h.ready(task.number)).reviewVerdict?.outcome).toBe("approved");
+    } finally { await h.close(); }
+  }, testTimeout);
+}
+
+sandboxTest("M11 retires inactive frozen packages, preserves their history, and refuses active Task attachments", async () => {
+  const engine = new FakePackageEngine();
+  engine.reports.push([newRed], [newRed], [acceptanceGreen], [acceptanceGreen]);
+  const h = await harness({ containerEngine: engine, reviewMode: "scripted" });
+  try {
+    await h.configureChecks(acceptanceCheck);
+    await h.select();
+    const packageId = await freezeForTask(h);
+    const status = { name: "acceptance_status", args: { packageId } };
+    const retire = { name: "acceptance_retire", args: { packageId } };
+    const task = await packagedTask(h, packageId, "file:proof.txt");
+    const reviewing = await h.item(task.number, item => item.state === "reviewing");
+    const [refused, active] = await h.scriptReview(reviewing, retire, status, {
+      name: "approve_candidate", args: { ...reviewTarget(h, reviewing), summary: "Contract passes" },
+    });
+    expect(refused).toMatchObject({ isError: true, content: [{ text: expect.stringContaining("non-terminal Task") }] });
+    expect(active.structuredContent).toMatchObject({ activeVersion: 1 });
+    await h.land(await h.ready(task.number));
+    await h.item(task.number, item => item.state === "landed");
+
+    const [retired, after] = (await h.callResults(retire, status)).outputs;
+    expect(retired.structuredContent).toEqual({ packageId, retired: true });
+    expect(acceptanceStatusOutputSchema.parse(after.structuredContent)).toMatchObject({ state: "frozen", retired: true });
+    expect(acceptanceStatusOutputSchema.parse(after.structuredContent).activeVersion).toBeUndefined();
+    await h.restart();
+    const [persisted, refusedAttachment, refusedRevision] = (await h.callResults(status, { name: "create_task", args: {
+      profileId: h.workerProfileId, title: "Try retired package", brief: "quick", acceptancePackageId: packageId,
+    } }, { name: "acceptance_revise", args: { packageId, reason: "Try retired package", files: { "run.sh": "exit 0" } } })).outputs;
+    expect(persisted.structuredContent).toEqual(after.structuredContent);
+    expect(refusedAttachment.content[0].text).toContain("no frozen version");
+    expect(refusedRevision.isError).toBeTrue();
+    const { verifyId } = boardVerifyResponseSchema.parse(await h.api("POST", `${h.base}/board/verify`, 202,
+      { featureId: "one", sampleId: `acceptance-${task.number}` }));
+    await until("historical acceptance Verify", () => proofRecords(h).find(proof => proof.id === verifyId));
+    expect((await acceptanceBoard(h)).features[0].samples[0].status).toBe("passed_verified");
+  } finally { await h.close(); }
+}, testTimeout);
+
+sandboxTest("M11 keeps the failing acceptance report and count after no-change rework", async () => {
+  const engine = new FakePackageEngine();
+  engine.reports.push([newRed], [newRed], [newRed]);
+  const h = await harness({ containerEngine: engine, reviewMode: "scripted" });
+  try {
+    await h.configureChecks(acceptanceCheck);
+    await h.select();
+    const task = await packagedTask(h, await freezeForTask(h));
+    const reviewing = await h.item(task.number, item => item.state === "reviewing");
+    const [response] = await h.scriptReview(reviewing, {
+      name: "request_rework", args: { ...reviewTarget(h, reviewing), findings: "Make no changes" },
+    });
+    expect(response.isError).toBeUndefined();
+    const ready = await h.ready(task.number);
+    const acceptance = { patch: { outcome: "fail", counts: { fail: 1 } } };
+    const reviewVerdict = { outcome: "concern", summary: "acceptance failing: 1" };
+    expect(ready).toMatchObject({ candidateSha: reviewing.candidateSha, acceptance, reviewVerdict });
+    expect((await h.card("task_ready")).card).toMatchObject({ candidate: { acceptance, reviewVerdict } });
+    expect(engine.runs).toHaveLength(3);
+
+    await h.api("POST", `${h.taskPath(ready)}/land`, 202, { candidateSha: ready.candidateSha, confirmAcceptanceFailed: true });
+    await h.item(task.number, item => item.state === "landed");
+    const scene = boardSceneSchema.parse(await h.api("GET", `${h.base}/board/scene`, 200));
+    expect(scene.rail.attention).toContainEqual(expect.objectContaining({
+      code: "acceptance_overridden", workItemId: task.id, failingCount: 1,
+    }));
+    expect((await acceptanceBoard(h)).features[0].samples[0].status).toBe("failed");
+  } finally { await h.close(); }
+}, testTimeout);
+
+sandboxTest("M11 keeps earlier feature-only acceptance proof after another package is forced to Land", async () => {
+  const engine = new FakePackageEngine();
+  engine.reports.push([newRed], [newRed], [acceptanceGreen], [newRed], [newRed], [newRed]);
+  const h = await harness({ containerEngine: engine, reviewMode: "idle" });
+  try {
+    await h.configureChecks(acceptanceCheck);
+    await h.select();
+    const first = await packagedTask(h, await freezeForTask(h), "file:first.txt");
+    await h.land(await h.ready(first.number));
+    await h.item(first.number, item => item.state === "landed");
+    const proof = (await acceptanceBoard(h)).features[0].samples[0];
+    expect(proof.status).toBe("passed_verified");
+
+    const second = await packagedTask(h, await freezeForTask(h), "file:second.txt");
+    const ready = await h.ready(second.number);
+    await h.api("POST", `${h.taskPath(ready)}/land`, 202, { candidateSha: ready.candidateSha, confirmAcceptanceFailed: true });
+    await h.item(second.number, item => item.state === "landed");
+    const samples = (await acceptanceBoard(h)).features[0].samples;
+    expect(samples).toMatchObject([
+      { id: proof.id, status: "passed_verified", verification: { workItemId: first.id } },
+      { id: `acceptance-${second.number}`, status: "failed", verification: { workItemId: second.id } },
+    ]);
+    const { outputs } = await h.callResults({ name: "get_board", args: { detail: "summary", featureId: "one" } });
+    expect(outputs[0].structuredContent).toMatchObject({ features: [{ sampleCounts: { passed_verified: 1, failed: 1 } }] });
+    const scene = boardSceneSchema.parse(await h.api("GET", `${h.base}/board/scene`, 200));
+    expect(scene.hud.counts.passed_verified).toBe(1);
+    expect(scene.map.features[0].concern).toMatchObject({ workItemId: second.id, failingCount: 1 });
+  } finally { await h.close(); }
+}, testTimeout);
+
 sandboxTest("M11 coordinator status rejects each invalid acceptance binding against the committed base", async () => {
   const engine = new FakePackageEngine();
   const h = await harness({ containerEngine: engine });
@@ -3894,20 +4129,20 @@ sandboxTest("M11 groups feature-only cases into a verified synthetic scene sampl
     await h.item(task.number, item => item.state === "landed");
     expect(proofRecords(h)).toContainEqual(expect.objectContaining({
       source: "acceptance", kind: "land", anchors: [expect.objectContaining({
-        featureId: "one", sampleId: "acceptance", synthetic: true, cases: [newRed.test, second.test], proof: true,
+        featureId: "one", sampleId: `acceptance-${task.number}`, synthetic: true, cases: [newRed.test, second.test], proof: true,
       })],
     }));
     const board = await acceptanceBoard(h);
     expect(board.features[0].samples).toMatchObject([
       { id: "sample", test: { file: m9File }, status: "untested" },
-      { id: "acceptance", status: "passed_verified", verification: { source: "acceptance" } },
+      { id: `acceptance-${task.number}`, status: "passed_verified", verification: { source: "acceptance" } },
     ]);
     const scene = boardSceneSchema.parse(await h.api("GET", `${h.base}/board/scene`, 200));
     expect(scene.map.features[0].samples).toMatchObject([
       { sampleId: "sample", status: { code: "untested" } },
-      { sampleId: "acceptance", status: { code: "passed_verified" } },
+      { sampleId: `acceptance-${task.number}`, status: { code: "passed_verified" } },
     ]);
-    const detail = boardSampleSceneSchema.parse(await h.api("GET", `${h.base}/board/scene/samples/one/acceptance`, 200));
+    const detail = boardSampleSceneSchema.parse(await h.api("GET", `${h.base}/board/scene/samples/one/acceptance-${task.number}`, 200));
     expect(detail.verification).toMatchObject({ source: "acceptance", state: "verified" });
     const publicScene = JSON.stringify([scene, detail]);
     expect(publicScene).not.toContain(newRed.test);
@@ -3995,9 +4230,9 @@ sandboxTest("M11 failing acceptance blocks approval, guards findings and re-gate
     await h.item(task.number, item => item.state === "landed");
     expect(workerDeliveries()).toBe(deliveries);
     expect((await acceptanceBoard(h)).features[0].samples).toMatchObject([{
-      id: "acceptance", status: "passed_verified", verification: { source: "acceptance", workItemId: task.id },
+      id: `acceptance-${task.number}`, status: "passed_verified", verification: { source: "acceptance", workItemId: task.id },
     }]);
-    const sampleScene = boardSampleSceneSchema.parse(await h.api("GET", `${h.base}/board/scene/samples/one/acceptance`, 200));
+    const sampleScene = boardSampleSceneSchema.parse(await h.api("GET", `${h.base}/board/scene/samples/one/acceptance-${task.number}`, 200));
     expect(sampleScene.verifyIntent?.enabled).toBeTrue();
     expect(JSON.stringify(sampleScene)).not.toContain(newRed.test);
   } finally { await h.close(); }
@@ -4304,6 +4539,8 @@ for (const revision of [false, true]) {
       const before = deliveries();
       engine.holdRun = undefined;
       await h.restart();
+      const resumed = await h.item(task.number, item => item.state === "reviewing");
+      expect((await approveReview(h, resumed))[0].isError).toBeUndefined();
       const ready = await h.ready(task.number);
       expect(ready.candidateSha).toBe(current.item.candidateSha!);
       expect(h.store.m8.tasks.get(h.project.id, task.id)?.integrationId).toBe(current.integrationId);

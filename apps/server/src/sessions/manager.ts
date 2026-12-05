@@ -65,6 +65,7 @@ type Turn = {
 };
 type LiveSession = {
   connection: ReturnType<typeof spawnAcp>;
+  managedRole?: ManagedRole;
   secretValues: string[];
   approvals: Map<string, PendingApproval>;
   mcpAccess?: ReturnType<McpService["issue"]>;
@@ -140,6 +141,7 @@ export function createSessionManager({
   const listeners: ((event: EventEnvelope) => void)[] = [];
   const live = new Map<string, LiveSession>();
   const resumingForPrompt = new Set<string>();
+  let managedStopping = false;
 
   function get(id: string): SessionInfo {
     const session = store.getSession(id);
@@ -308,6 +310,7 @@ export function createSessionManager({
         const launcher = { command: boundary.command, args: boundary.args };
         await beforeWorkerLaunch({ cwd: session.cwd, launcher, env });
       }
+      if (role && managedStopping) throw new ApiError(409, "Server is stopping");
       if (published && get(id).status !== "starting") throw new ApiError(409, "Session was closed");
       const connection = spawnAcp({
         ...config, cwd: session.cwd, secretValues, env,
@@ -315,7 +318,9 @@ export function createSessionManager({
         command: boundary?.command ?? config.command,
         args: boundary ? [...boundary.args, config.command, ...args] : args,
       });
-      const owned: LiveSession = { connection, secretValues, mcpAccess, approvals: new Map(), dispose: boundary?.dispose, workerAutonomy };
+      const owned: LiveSession = {
+        connection, managedRole: role, secretValues, mcpAccess, approvals: new Map(), dispose: boundary?.dispose, workerAutonomy,
+      };
       runtime = owned;
       live.set(id, owned);
 
@@ -465,14 +470,14 @@ export function createSessionManager({
       if (!runtime || live.get(id) === runtime) {
         clearTimeout(runtime?.backgroundTimer);
         live.delete(id);
-        if (published && get(id).status !== "closed") {
+        if (published && !(role && managedStopping) && get(id).status !== "closed") {
           const current = get(id);
           transition(role && runtime ? { ...current, agentSessionId, mode: runtime.connection.mode } : current, "error", failure.message);
         }
         await runtime?.connection.close().catch(() => {});
         await boundary?.dispose();
       }
-      if (published && get(id).status === "closed") throw new ApiError(409, "Session was closed");
+      if (published && !(role && managedStopping) && get(id).status === "closed") throw new ApiError(409, "Session was closed");
       throw failure;
     }
   }
@@ -535,6 +540,7 @@ export function createSessionManager({
     const project = store.getProject(request.projectId);
     if (!project) throw new ApiError(404, "Project not found");
     const cwd = await checkedCwd(request.cwd ?? project.path);
+    if (managed && managedStopping) throw new ApiError(409, "Server is stopping");
     run?.signal.throwIfAborted();
     const config = launch(request.profileId);
     const confirmed = managed?.confirmedProvider;
@@ -636,10 +642,10 @@ export function createSessionManager({
     createManaged: (request, options) => create(request, undefined, options.role === "coordinator", options),
     providerFingerprint: (profileId, key) => fingerprint(launch(profileId), key),
     async shutdownManaged() {
+      managedStopping = true;
       const pending: Promise<unknown>[] = [];
       for (const [id, runtime] of live) {
-        const role = get(id).role;
-        if (role !== "coordinator" && role !== "task-worker") continue;
+        if (!runtime.managedRole) continue;
         live.delete(id);
         clearTimeout(runtime.backgroundTimer);
         runtime.mcpAccess?.revoke();

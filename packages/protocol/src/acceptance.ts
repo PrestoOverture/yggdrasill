@@ -104,6 +104,8 @@ export const acceptanceFreezeOutputSchema = packageRef.extend({ state: z.literal
 
 export const acceptanceStatusInputSchema = packageTarget;
 export const acceptanceStatusOutputSchema = packageRef.extend({
+  activeVersion: version.optional(),
+  retired: z.literal(true).optional(),
   baseSha,
   isolation: acceptanceIsolationSchema,
   step: acceptanceRunStepSchema.optional(),
@@ -130,6 +132,9 @@ export const acceptanceReviseOutputSchema = acceptanceFreezeOutputSchema;
 
 export const acceptanceCancelInputSchema = packageTarget.extend({ version: version.optional() });
 export const acceptanceCancelOutputSchema = packageRef.extend({ cancelled: z.boolean() });
+
+export const acceptanceRetireInputSchema = packageTarget;
+export const acceptanceRetireOutputSchema = packageTarget.extend({ retired: z.literal(true) });
 
 export type AcceptancePackageState = z.infer<typeof acceptancePackageStateSchema>;
 export type AcceptanceIsolation = z.infer<typeof acceptanceIsolationSchema>;

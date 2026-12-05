@@ -103,7 +103,7 @@ export async function makeAcceptanceLand(root: string, board: Board | undefined 
       unanchored.push({ test: name, ...binding, reason: "binding_unknown_sample" });
       continue;
     }
-    const anchorId = sampleId ?? availableAcceptanceSampleId(feature);
+    const anchorId = sampleId ?? availableAcceptanceSampleId(feature, item.number);
     const anchor = anchors.find(anchor => anchor.featureId === featureId && anchor.sampleId === anchorId);
     if (anchor) anchor.cases.push(name);
     else anchors.push({
@@ -158,8 +158,8 @@ export async function makeAcceptanceLand(root: string, board: Board | undefined 
   };
 }
 
-function availableAcceptanceSampleId(feature: Feature) {
-  let id = "acceptance";
+function availableAcceptanceSampleId(feature: Feature, taskNumber: number) {
+  let id = `acceptance-${taskNumber}`;
   while (feature.samples.some(sample => sample.id === id)) id += "-sample";
   return id;
 }
@@ -177,7 +177,7 @@ export function withAcceptanceSamples<T extends Feature>(feature: T, lands: Acce
     for (const anchor of anchors) {
       if (anchor.featureId !== feature.id || !anchor.synthetic || ids.has(anchor.sampleId)) continue;
       ids.add(anchor.sampleId);
-      samples.push({ id: anchor.sampleId, text: language === "zh" ? "验收测试" : "Acceptance test", layer: "intent" });
+      samples.push({ id: anchor.sampleId, text: /^zh(?:-|$)/i.test(language ?? "") ? "验收测试" : "Acceptance test", layer: "intent" });
     }
   }
   return { ...feature, samples };

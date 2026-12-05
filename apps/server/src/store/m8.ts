@@ -27,7 +27,8 @@ export type CoordinatorTurn = {
 };
 
 export type PendingReview = {
-  sessionId: string;
+  // A queued wake awaiting coordinator startup is bound once the session is live.
+  sessionId?: string;
   turnId: string;
   tree: string;
   nudged: boolean;
@@ -76,6 +77,7 @@ export type TaskRecord = {
   reworkFindings?: string[];
   reworkTree?: string;
   reworkFrom?: WorkItemCandidate;
+  reworkAcceptance?: { result?: CandidateAcceptance; rebuild?: TaskRecord["acceptanceRebuild"] };
   pendingReady?: { verdict: WorkItemReviewVerdict; falsify: boolean };
 };
 

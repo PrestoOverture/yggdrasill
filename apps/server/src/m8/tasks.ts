@@ -76,12 +76,13 @@ class CandidateActionError extends ApiError {
 export function createTasks(store: Store, ledger: Ledger, sessions: SessionManager, coordinator: {
   wake: TaskSignal;
   reviewWake: (project: Project, record: TaskRecord, nudge: boolean) => string;
+  reviewStartPending: (projectId: string) => boolean;
   cancelStalledReview: (project: Project, turnId: string, sessionId: string) => void;
 }, waitingMs: number,
   dataDir: string, publishBoard: (projectId: string, rev: number) => void,
   acceptance: ReturnType<typeof createAcceptancePackages>) {
   const { db, date, now } = ledger;
-  const { wake, reviewWake, cancelStalledReview } = coordinator;
+  const { wake, reviewWake, cancelStalledReview, reviewStartPending } = coordinator;
   const active = new Map<string, Promise<void>>();
   const integrations = new Map<string, { controller: AbortController; done: Promise<void> }>();
   const hostChecks = new Map<string, { controller: AbortController; done: Promise<void> }>();
@@ -328,7 +329,10 @@ export function createTasks(store: Store, ledger: Ledger, sessions: SessionManag
         const hasQueued = queuedMessages(id, taskId).length > 0;
         const { reworkFrom } = latest;
         if (!hasQueued && reworkFrom?.tipSha === evidence.tipSha) {
-          scheduleReady(tx, update({ ...latest, workerFinished: true, pendingFinish: undefined }, {
+          scheduleReady(tx, update({
+            ...latest, workerFinished: true, pendingFinish: undefined,
+            acceptanceResult: latest.reworkAcceptance?.result, acceptanceRebuild: latest.reworkAcceptance?.rebuild,
+          }, {
             ...reworkFrom, reworkCount: latest.item.reworkCount,
           }),
             concern(latest), true);
@@ -585,7 +589,7 @@ export function createTasks(store: Store, ledger: Ledger, sessions: SessionManag
   function scheduleReady(tx: LedgerWrite, record: TaskRecord, verdict: WorkItemReviewVerdict, falsify: boolean) {
     if (acceptanceFailed(record)) verdict = { outcome: "concern", summary: `acceptance failing: ${acceptanceFailingCount(record)}` };
     return tx.task(update({
-      ...record, review: undefined, reworkFrom: undefined,
+      ...record, review: undefined, reworkFrom: undefined, reworkAcceptance: undefined,
       acceptanceRebuild: record.acceptanceRebuild && { ...record.acceptanceRebuild, decision: record.acceptanceRebuild.decision ?? "keep" },
       pendingReady: { verdict, falsify: record.acceptance ? true : falsify },
     }, { state: "working", detail: "Preparing the Ready card" }));
@@ -595,19 +599,21 @@ export function createTasks(store: Store, ledger: Ledger, sessions: SessionManag
     ledger.write(project.id, tx => {
       const { item, reworkFrom, reworkTree } = record;
       const coordinator = tx.project.conversation.coordinator;
+      const starting = reviewStartPending(project.id);
       const replacement = record.acceptance && acceptance.replacement(project.id, record.acceptance);
       if (replacement) {
         queueRevision(tx, record, replacement.version, tree);
       } else if (reworkFrom && reworkTree === tree) {
         scheduleReady(tx, record, concern(record), true);
-      } else if (!coordinator?.sessionId) {
+      } else if (!starting && !coordinator?.sessionId) {
         scheduleReady(tx, record, notReviewed("no coordinator"), true);
-      } else if (!sessions.connected(coordinator.sessionId) || ["error", "interrupted", "closed"].includes(coordinator.status)) {
+      } else if (!starting && coordinator?.sessionId &&
+          (!sessions.connected(coordinator.sessionId) || ["error", "interrupted", "closed"].includes(coordinator.status))) {
         scheduleReady(tx, record, notReviewed("the coordinator session is unavailable"), false);
       } else {
-        const reviewing = update({ ...record, reworkFrom: undefined }, { state: "reviewing", detail: undefined });
+        const reviewing = update({ ...record, reworkFrom: undefined, reworkAcceptance: undefined }, { state: "reviewing", detail: undefined });
         const turnId = reviewWake(project, reviewing, false);
-        tx.task({ ...reviewing, review: { sessionId: coordinator.sessionId, turnId, tree, nudged: false } });
+        tx.task({ ...reviewing, review: { sessionId: starting ? undefined : coordinator?.sessionId ?? undefined, turnId, tree, nudged: false } });
       }
     });
   }
@@ -628,7 +634,7 @@ export function createTasks(store: Store, ledger: Ledger, sessions: SessionManag
   function queueRevision(tx: LedgerWrite, record: TaskRecord, revision: number, tree = record.review?.tree) {
     clearStalls(tx, record.item);
     const pending = queueAcceptance({
-      ...record, workerFinished: true, readyAt: undefined, pendingReady: undefined, reworkFrom: undefined,
+      ...record, workerFinished: true, readyAt: undefined, pendingReady: undefined, reworkFrom: undefined, reworkAcceptance: undefined,
       integrationAttempt: (record.integrationAttempt ?? 1) + 1,
     }, tree, revision);
     tx.task(pending);
@@ -655,6 +661,33 @@ export function createTasks(store: Store, ledger: Ledger, sessions: SessionManag
       : update(decided, {})));
     pump(project);
     return item;
+  }
+
+  function retryAcceptance(project: Project, taskId: string, candidateSha: string, attempt: number) {
+    const record = check(project.id, taskId);
+    const { item, acceptance: attachment, acceptanceResult: result } = record;
+    if (item.candidateSha !== candidateSha || record.integrationAttempt !== attempt) {
+      throw new ApiError(409, "The candidate SHA or attempt changed");
+    }
+    if ((item.state !== "reviewing" && item.state !== "ready") || record.recoveryBlocked ||
+        active.has(taskId) || stopping.has(taskId) || hasFollowUp(record)) {
+      throw new ApiError(409, "The Task is no longer reviewing or ready for this candidate");
+    }
+    if (!attachment || !result || result.version !== attachment.version ||
+        result.candidateSha !== candidateSha || result.targetSha !== item.targetSha || result.integrationId !== record.integrationId ||
+        (result.report.outcome !== "infra_error" && result.movedBase?.outcome !== "infra_error")) {
+      throw new ApiError(409, "This candidate has no acceptance infrastructure error to retry");
+    }
+    if (acceptance.replacement(project.id, attachment)) throw new ApiError(409, "An acceptance revision is pending");
+    const pending = queueAcceptance({
+      ...record, readyAt: undefined, acceptanceResult: undefined, integrationAttempt: attempt + 1,
+    }, record.review?.tree);
+    const queued = ledger.write(project.id, tx => {
+      clearStalls(tx, item);
+      return tx.task(update(pending, { reviewVerdict: undefined }));
+    });
+    pump(project);
+    return queued;
   }
 
   function startAcceptance(project: Project, record: TaskRecord) {
@@ -746,7 +779,7 @@ export function createTasks(store: Store, ledger: Ledger, sessions: SessionManag
     if (record.acceptanceRebuild && !record.acceptanceRebuild.decision) {
       throw new ApiError(409, "Choose whether to re-run acceptance on the rebuilt candidate first");
     }
-    if (acceptanceFailed(record)) throw new ApiError(409, "Acceptance failed. Request rework or revise the package");
+    if (acceptanceFailed(record)) throw new ApiError(409, "Acceptance failed. Request rework, revise the package, or retry an infrastructure error");
     if (record.acceptance) guardWorkerText(record, summary);
     const item = ledger.write(project.id, tx => scheduleReady(tx, record, { outcome: "approved", summary: oneLine(summary) }, true));
     pump(project);
@@ -766,6 +799,7 @@ export function createTasks(store: Store, ledger: Ledger, sessions: SessionManag
       const reworkFindings = [...(record.reworkFindings ?? []), findings];
       const revised = update({
         ...supersedeReview(record), reworkFindings, reworkTree: record.review.tree, reworkFrom: candidate,
+        reworkAcceptance: record.acceptance && { result: record.acceptanceResult, rebuild: record.acceptanceRebuild },
       }, { reworkCount: reworkFindings.length, detail: "Coordinator requested rework" });
       db.outcomes.append(record, date(), "failed", acceptanceFailed(record) ? "acceptance" : "review");
       const item = tx.task(revised);
@@ -1373,20 +1407,27 @@ export function createTasks(store: Store, ledger: Ledger, sessions: SessionManag
     const id = project.id;
     const { conversation, turn: activeTurn } = db.project(id);
     const selected = conversation.coordinator;
-    for (const record of records(id)) {
+    for (let record of records(id)) {
       if (record.item.state !== "reviewing") continue;
-      const { review } = record;
+      let { review } = record;
       const finish = (reason: string) => ledger.write(id, tx => scheduleReady(tx, record, notReviewed(reason), false));
+      if (review && !review.sessionId && coordinator.reviewStartPending(id)) continue;
+      if (review && !review.sessionId && selected?.sessionId && sessions.connected(selected.sessionId) &&
+          !["error", "interrupted", "closed"].includes(selected.status)) {
+        review = { ...review, sessionId: selected.sessionId };
+        record = { ...record, review };
+        db.tasks.set(id, record.item.id, record);
+      }
       if (selected?.status === "interrupted" && selected.sessionId === review?.sessionId) {
         finish("the coordinator was interrupted");
         continue;
       }
-      if (!review || selected?.sessionId !== review.sessionId || !sessions.connected(review.sessionId)) {
-        finish("the coordinator session is unavailable");
+      if (selected?.status === "error" && (!review?.sessionId || selected.sessionId === review.sessionId)) {
+        finish("the coordinator errored or could not start a turn");
         continue;
       }
-      if (selected.status === "error") {
-        finish("the coordinator errored or could not start a turn");
+      if (!review?.sessionId || selected?.sessionId !== review.sessionId || !sessions.connected(review.sessionId)) {
+        finish("the coordinator session is unavailable");
         continue;
       }
       const turn = db.turns.get(id, review.turnId);
@@ -1433,7 +1474,7 @@ export function createTasks(store: Store, ledger: Ledger, sessions: SessionManag
 
   return {
     check, records, occupied, prepare, queue, reassign, cancel, discard, rebaseRetest, land, activity, refreshWait, reconcile, watchdog, pump,
-    runHostCheck, approveCandidate, requestRework, decideAcceptance, stageRevision, watchReviews, guardWorkerText, scanWorkerEvent,
+    runHostCheck, approveCandidate, requestRework, decideAcceptance, retryAcceptance, stageRevision, watchReviews, guardWorkerText, scanWorkerEvent,
     stop() {
       stopped = true;
       const checks = [...integrations.values(), ...hostChecks.values()];

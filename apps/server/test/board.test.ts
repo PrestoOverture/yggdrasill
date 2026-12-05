@@ -17,6 +17,7 @@ import { createBoardVerifier, type BoardVerifier } from "../src/board/verify.js"
 import { createBoardView } from "../src/board/view.js";
 import { createRequestHandler } from "../src/http/handler.js";
 import { falsificationRecord, testCaseKey } from "../src/m8/falsification.js";
+import { readBoardTool } from "../src/mcp/board-tools.js";
 import { openStore } from "../src/store/index.js";
 
 const origin = "http://127.0.0.1:4317";
@@ -288,6 +289,61 @@ function boardApi(store: ReturnType<typeof openStore>, root: string, verifier?: 
     },
   };
 }
+
+async function storeAcceptanceProofs(root: string, store: ReturnType<typeof openStore>, board: Board, sampleIds: string[]) {
+  await write(root, ".yggdrasill/board.json", JSON.stringify(board));
+  const targetSha = await commit(root, "Acceptance base");
+  await write(root, "unrelated.txt", "landed");
+  const commitSha = await commit(root, "Acceptance Land");
+  const { project } = store.addProject(root);
+  const feature = board.features[1];
+  for (const sampleId of sampleIds) {
+    const id = `land-${sampleId}`;
+    store.m8.verifications.set(project.id, id, {
+      id, source: "acceptance", kind: "land", commit: commitSha, candidateSha: commitSha, targetSha,
+      workItemId: id, packageId: `package-${sampleId}`, version: 1, isolation: "separated",
+      at: "2026-12-04T22:00:00Z", affectedPaths: {},
+      anchors: [{ featureId: feature.id, sampleId, synthetic: true, paths: feature.paths, cases: ["private case"], outcome: "pass", proof: true }],
+    });
+  }
+  return { commitSha, project };
+}
+
+test.each([["zh", "验收测试"], ["zh-Hant", "验收测试"], ["en", "Acceptance test"]])(
+  "localizes the stored acceptance sample for board language %s",
+  async (language, text) => {
+    await withRepository(async ({ root, board, store }) => {
+      board.language = language;
+      const { commitSha } = await storeAcceptanceProofs(root, store, board, ["acceptance"]);
+      const path = await boardStatePath(await openRepository(root));
+      const lastSeen = { commit: commitSha, eventSeq: 0, ts: "2026-12-04T22:01:00Z",
+        sampleStatuses: [{ featureId: "mixed", sampleId: "acceptance", status: "passed_verified" as const }] };
+      await mkdir(dirname(path), { recursive: true });
+      await writeFile(path, JSON.stringify({ runs: [], lastSeen }));
+      const { get, request } = boardApi(store, root);
+      expect((await get()).features[1].samples.find(sample => sample.id === "acceptance"))
+        .toMatchObject({ text, status: "passed_verified" });
+      const response = await request("/scene/samples/mixed/acceptance");
+      expect(response.status).toBe(200);
+      expect(boardSampleSceneSchema.parse(await response.json())).toMatchObject({
+        id: "acceptance", text, status: { code: "passed_verified" }, verification: { source: "acceptance", state: "verified" },
+      });
+      expect(readBoardState(path).lastSeen).toEqual(lastSeen);
+    });
+  },
+);
+
+test("HUD and MCP summaries count verified acceptance samples on a mixed-status feature", async () => {
+  await withRepository(async ({ root, board, store }) => {
+    const { project } = await storeAcceptanceProofs(root, store, board, ["acceptance", "acceptance-2"]);
+    const { request } = boardApi(store, root);
+    const scene = boardSceneSchema.parse(await (await request("/scene")).json());
+    const summary = await readBoardTool(root, "summary", undefined, undefined, store.m8.verifications.listAll(project.id));
+    expect(scene.map.features.find(feature => feature.featureId === "mixed")?.status.code).toBe("untested");
+    expect(summary.features.find(feature => feature.id === "mixed")).toMatchObject({ sampleCounts: { passed_verified: 2 } });
+    expect(scene.hud.counts.passed_verified).toBe(2);
+  });
+});
 
 test("board scene routes require authorization and report unknown features and samples", async () => {
   await withRepository(async ({ root, board, store }) => {
