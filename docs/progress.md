@@ -771,3 +771,24 @@ The person reviewed every image before the push. Changes:
 - Cleanup: live server stopped, live data and volumes removed; disk 90 % (20 GiB free).
 
 **Session state (2026-12-05, later).** Approved plan done (follow-ups merged, live check passed, warm cache merged). Waiting: Gemini review of Codex's `apps/web` work (~12-09); Board-mode milestone needs a roundtable with Gemini; second-project daily use and other agents live need the person.
+
+**Exam run (2026-12-06, Claude sets the questions).** A purpose-built repo `ledger-lite` (money, CSV, slug modules with planted defects), fresh data dir, Claude Opus 5.5 coordinator and workers (profile pinned), live Docker `oven/bun:1.4.0`. For each question Claude wrote an independent answer-key test suite the product never saw, checked it against its own reference implementation, then compared the product's solid green with the answer key on the candidate and on `main`.
+
+| Question | Product | Answer key | Agree |
+|---|---|---|---|
+| Q1 `parseDuration` (grammar with `m`/`ms` prefix, order, spacing) | acceptance 6/6 (base red), landed, solid green | 22/22 | yes |
+| Q2 CSV RFC 4180 bug fix (quotes, CRLF, blank lines, empty quoted row, SyntaxError) | 9/9, landed | 43/43 | yes |
+| Q3 `applyRate` banker's rounding, exact decimals (float trap) | 10/10; rebuilt after Q1 landed, coordinator chose re-run, landed | 15/15 incl. 5000 random exact cases | yes |
+| Q4 vague request ("support non-English slugs") | coordinator asked first with options A/B/C + examples; after the answer 8/8, landed | 47/47 | yes |
+| Q5 pure refactor (move `parseCsvRecords`) | 7/7 (4 structural `new` tests red on base, behaviour as `keep`), landed; `csv`/`entry` proofs touched by it turned stale | all answer keys via `index` 58/58 on `main` | yes |
+
+No false green. Workers raised two edge cases outside the spec (huge digit runs; Unicode joiners); the coordinator relayed both as questions.
+
+Findings:
+1. The package contract (`run.sh`, `$YGG_OUT/results.jsonl` line format, `new`/`keep`, candidate path) is in no coordinator-facing text (tool description, schema or briefing). The coordinator's first two packages failed with no results file; it then read Yggdrasill's own source, which works only because the source is on this machine.
+2. Acceptance containers run under `env -i` with no `PATH` (`acceptance/docker.ts`), so `bun` is not found in `oven/bun`; the coordinator hard-coded `/usr/local/bin/bun`.
+3. The coordinator cannot discover worker profiles: no tool or briefing line lists them, so a custom profile's id was unknown until the person pasted it.
+4. Any `#n` anywhere in a conversation message routes it to Task n (`m8/index.ts` `send`): "I landed #4." was refused with 409 because #4 was landing, and the message never reached the coordinator.
+5. Definition question for the person: Q5's solid green on `csv`/`records` comes from structural `new` tests (file moved, old file no longer defines the function). Whether source-structure checks may earn solid green is not settled in `board-format.md` §5.1.
+
+Notes: a `keep` test bound to a feature is rejected at freeze (correct; learned by failure). The coordinator held Board edits while a Task was Ready to avoid a rebuild.
