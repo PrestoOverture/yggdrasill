@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createAcceptancePackages, exposesPackage, type PackageWake } from "../src/acceptance/packages.js";
-import { git } from "../src/board/git.js";
+import { git, gitLine } from "../src/board/git.js";
 import { openStore } from "../src/store/index.js";
 import { FakePackageEngine, keepGreen, newRed } from "./fixtures/fake-package-engine.js";
 
@@ -148,6 +148,33 @@ test("revision keeps the existing frozen version active and cancellation aborts 
     gate.resolve();
     await f.close();
   }
+});
+
+test("legacy SQLite project settings and package metadata reopen unchanged", async () => {
+  const f = await fixture();
+  try {
+    const { id } = f.project;
+    const ledger = f.store.m8.project(id);
+    const baseSha = await gitLine(f.project.path, "rev-parse", "HEAD");
+    const packageId = "acc_93a70848-137f-4998-bb6a-fbfabf79078a";
+    const report = { outcome: "fail" as const, tests: [newRed], setupDurationMs: 0, scratchBytes: 0 };
+    const record = { packageId, activeVersion: 1, versions: [{
+      packageId, version: 1, state: "frozen" as const, baseSha, isolation: "in-process" as const,
+      volume: `ygg-acc-${packageId}-v1`, digest: "fixture", settings: { image: "project-image" },
+      baseRuns: [report, report], privateReport: {},
+    }] };
+    f.store.m8.acceptance.set(id, packageId, record);
+    const reopened = openStore(join(f.data, "state.db"));
+    try {
+      expect(reopened.getProject(id)).toEqual(f.project);
+      expect(reopened.m8.project(id)).toEqual(ledger);
+      expect(reopened.m8.acceptance.get(id, packageId)).toEqual(record);
+      const packages = createAcceptancePackages(reopened, f.engine, f.data, () => {});
+      expect(packages.attach(id, packageId, baseSha)).toEqual({ packageId, version: 1, baseSha });
+      expect(packages.status(id, packageId).retired).toBeUndefined();
+      await packages.stop();
+    } finally { reopened.close(); }
+  } finally { await f.close(); }
 });
 
 test.each([

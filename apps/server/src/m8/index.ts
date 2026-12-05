@@ -43,7 +43,10 @@ export function createM8Engine(store: Store, sessions: SessionManager, hub: Retu
   const coordinator = createCoordinator(store, ledger, sessions, timings.wakeMs, reviewProgress);
   const acceptance = createAcceptancePackages(store, engine, dataDir, (project, signal, chainId) => {
     coordinator.acceptanceWake(project, signal, chainId);
-    queueMicrotask(() => { void ready.then(() => tasks.pump(project)); });
+    queueMicrotask(() => { void ready.then(() => {
+      tasks.pump(project);
+      coordinator.pump(project);
+    }); });
   }, acceptanceOptions);
   const tasks = createTasks(store, ledger, sessions, coordinator, timings.waitingMs, dataDir, hub.publishBoard, acceptance);
   let stopped = false;
@@ -124,6 +127,7 @@ export function createM8Engine(store: Store, sessions: SessionManager, hub: Retu
     }
     await boardRecovery;
     if (!stopped) await Promise.all(projects.map(current => tasks.reconcile(current, timings.activityMs)));
+    if (!stopped) for (const project of projects) coordinator.pump(project);
   })();
 
   function tick() {
@@ -325,6 +329,14 @@ export function createM8Engine(store: Store, sessions: SessionManager, hub: Retu
             },
             cancel(input: Parameters<typeof acceptance.cancel>[1]) {
               return acceptance.cancel(current, input, activeCoordinator(current, sessionId).chainId);
+            },
+            retire(packageId: string) {
+              activeCoordinator(current, sessionId);
+              return acceptance.retire(id, packageId);
+            },
+            retry(taskId: string, sha: string, attempt: number) {
+              requireActiveReviewCoordinator(current, sessionId);
+              return tasks.retryAcceptance(current, taskId, sha, attempt);
             },
           },
           create: (request: CreateWorkItemRequest) => createTask(current, sessionId, request),

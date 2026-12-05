@@ -103,6 +103,12 @@ const conflictFiles = ["tracked.txt", "staged.txt"];
 const startupProgressDir = process.env.FAKE_STARTUP_PROGRESS_DIR;
 const connection = new AgentApp()
   .onRequest("initialize", async ({ params }) => {
+    const startup = process.env.FAKE_COORDINATOR_STARTUP_GATE;
+    if (startup && await Bun.file(`${startup}.hold`).exists()) {
+      await writeFile(`${startup}.entered`, "");
+      while (await Bun.file(`${startup}.hold`).exists()) await Bun.sleep(10);
+      if (await Bun.file(`${startup}.fail`).exists()) throw new Error("Fixture coordinator startup failed");
+    }
     if (agentArgs.includes("--hang-on-start")) await new Promise(() => {});
     if (startupProgressDir) {
       for (const step of ["first", "second", "finish"]) {

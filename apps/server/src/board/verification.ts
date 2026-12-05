@@ -257,7 +257,6 @@ export function boardVerificationReader(root: string, head: string, runs: BoardR
       verification: { ...provenance, state: "unfalsified", reason: "A mapped acceptance case failed" },
       status: "failed", reasons: [], runCommit,
     } satisfies Observation;
-    const blockedByLand = await proofBlockedByLand(feature.id, land.commit, land.id);
     const failedDiagnostic = applicableDiagnostics.some(record => record.outcome === "fail" || record.outcome === "error");
     let failedPublic = false;
     if (anchor.test && matches) {
@@ -275,10 +274,10 @@ export function boardVerificationReader(root: string, head: string, runs: BoardR
     const keys = new Set(anchor.publicKeys);
     const publicPass = !anchor.test || (results.length > 0 &&
       results.every(result => result.status === "passed" && keys.has(testCaseKey(result))));
-    const proof = anchor.proof && !changed && !blockedByLand && !failedDiagnostic && !failedPublic && publicPass;
+    const proof = anchor.proof && !changed && !failedDiagnostic && !failedPublic && publicPass;
     const reason = proof ? undefined : latest?.outcome === "error" ? "Acceptance Verify could not obtain a result" :
       changed ? "The feature paths or bound test file changed" : failedDiagnostic || failedPublic ? "A later applicable run failed" :
-      blockedByLand ? "A later Land withheld verification" : land.withheld ??
+      land.withheld ??
       "The mapped acceptance case or its public binding lacks passing Land evidence";
     return {
       verification: { ...provenance, state: proof ? "verified" : outcome === "error" ? "error" :
@@ -288,9 +287,9 @@ export function boardVerificationReader(root: string, head: string, runs: BoardR
     } satisfies Observation;
   }
 
-  async function proofBlockedByLand(featureId: string, commit: string, ownId?: string) {
+  async function proofBlockedByLand(featureId: string, commit: string) {
     for (const land of lands) {
-      if (land.id !== ownId && land.withheld && Object.hasOwn(land.affectedPaths, featureId) &&
+      if (land.withheld && Object.hasOwn(land.affectedPaths, featureId) &&
           await isAncestor(commit, land.commit)) return true;
     }
     return false;

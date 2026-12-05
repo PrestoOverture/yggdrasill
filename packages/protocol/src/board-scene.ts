@@ -767,6 +767,8 @@ export function compileBoardScene(view: BoardView, opts: BoardSceneOptions = {})
   }
 
   const attention = [...failures, ...concerns, ...active, ...changed];
+  // A verified sample still counts when a different sample sets the feature's status.
+  counts.passed_verified = features.reduce((total, feature) => total + (feature.sampleCounts.passed_verified ?? 0), 0);
   const { railBranches, ...map } = mapTree(view, rowSpans, byBranch, features, text);
   const { graph, features: railFeatures } = compileGraph(view, map.features, features, changedOrFailed, text);
   return {

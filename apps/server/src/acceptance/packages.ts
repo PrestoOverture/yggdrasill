@@ -16,7 +16,7 @@ type Status = z.infer<typeof acceptanceStatusOutputSchema>;
 type Problem = NonNullable<Status["problems"]>[number];
 type Settings = AcceptanceSettings & { image: string };
 
-export type PackageVersion = Status & {
+export type PackageVersion = Omit<Status, "activeVersion" | "retired"> & {
   volume: string;
   digest: string;
   settings: Settings;
@@ -26,6 +26,7 @@ export type PackageVersion = Status & {
 export type PackageRecord = {
   packageId: string;
   activeVersion?: number;
+  retired?: true;
   versions: PackageVersion[];
 };
 export type PackageAttachment = { packageId: string; version: number; baseSha: string };
@@ -227,7 +228,21 @@ export function createAcceptancePackages(store: Store, engine: ContainerEngine, 
     },
 
     status(projectId: string, packageId: string) {
-      return statusFields(get(projectId, packageId).versions.at(-1)!);
+      const { versions, activeVersion, retired } = get(projectId, packageId);
+      return { ...statusFields(versions.at(-1)!), activeVersion, retired };
+    },
+
+    retire(projectId: string, packageId: string) {
+      const record = get(projectId, packageId);
+      if (!record.retired) {
+        if (!record.activeVersion) throw new ApiError(409, "Only a frozen package can be retired");
+        if (record.versions.at(-1)?.state === "checking") throw new ApiError(409, "An acceptance check is still running");
+        const attached = db.tasks.list(projectId).some(({ acceptance, item }) =>
+          acceptance?.packageId === packageId && !["landed", "cancelled", "discarded", "failed"].includes(item.state));
+        if (attached) throw new ApiError(409, "The acceptance package is attached to a non-terminal Task");
+        db.acceptance.set(projectId, packageId, { ...record, activeVersion: undefined, retired: true });
+      }
+      return { packageId, retired: true as const };
     },
 
     revise(project: Project, input: z.infer<typeof acceptanceReviseInputSchema>, chainId: string,

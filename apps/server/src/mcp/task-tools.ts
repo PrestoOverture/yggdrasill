@@ -1,5 +1,6 @@
 import {
   acceptanceCancelInputSchema, acceptanceCancelOutputSchema, acceptanceFreezeInputSchema, acceptanceFreezeOutputSchema,
+  acceptanceRetireInputSchema, acceptanceRetireOutputSchema,
   acceptanceReviseInputSchema, acceptanceReviseOutputSchema, acceptanceStatusInputSchema, acceptanceStatusOutputSchema,
   approveCandidateRequestSchema, askWorkItemQuestionRequestSchema, createWorkItemRequestSchema, messageWorkItemToolRequestSchema,
   requestReworkRequestSchema, workItemToolTargetSchema,
@@ -47,7 +48,7 @@ export function registerTaskTools(mcp: McpService, engine: M8Engine) {
       inputSchema: acceptanceFreezeInputSchema.omit({ cacheMounts: true }), outputSchema: acceptanceFreezeOutputSchema,
     }, input => result(() => tools.acceptance.freeze(input)));
     server.registerTool("acceptance_status", {
-      description: "Read the latest version's private acceptance status, progress, base reports and binding problems.",
+      description: "Read the latest version's private acceptance report, progress, active version and retirement status.",
       inputSchema: acceptanceStatusInputSchema, outputSchema: acceptanceStatusOutputSchema, annotations: { readOnlyHint: true },
     }, ({ packageId }) => result(() => tools.acceptance.status(packageId)));
     server.registerTool("acceptance_revise", {
@@ -58,6 +59,15 @@ export function registerTaskTools(mcp: McpService, engine: M8Engine) {
       description: "Cancel a running base check. An omitted version selects the latest version.",
       inputSchema: acceptanceCancelInputSchema, outputSchema: acceptanceCancelOutputSchema,
     }, input => result(() => tools.acceptance.cancel(input)));
+    server.registerTool("acceptance_retry", {
+      description: "Retry the same frozen acceptance version after an infrastructure error on an exact Reviewing or Ready candidate. Use the current SHA and attempt.",
+      inputSchema: approveCandidateRequestSchema.omit({ summary: true }),
+    }, ({ workItemId, candidateSha, attempt }) =>
+      result(() => tools.acceptance.retry(workItemId, candidateSha, attempt)));
+    server.registerTool("acceptance_retire", {
+      description: "Retire a frozen acceptance package after all attached Tasks are terminal. Historical evidence remains available.",
+      inputSchema: acceptanceRetireInputSchema, outputSchema: acceptanceRetireOutputSchema,
+    }, ({ packageId }) => result(() => tools.acceptance.retire(packageId)));
     server.registerTool("acceptance_rebuild_decision", {
       description: "For an exact rebuilt candidate, re-run acceptance on the candidate and its new target (rerun), or keep the earlier result (keep).",
       inputSchema: approveCandidateRequestSchema.omit({ summary: true }).extend({ decision: z.enum(["rerun", "keep"]) }),
