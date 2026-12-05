@@ -750,3 +750,8 @@ The person reviewed every image before the push. Changes:
   12. `confirmPartialChecks` was needed on every Land because 125 tests skip inside the confined check (nested Seatbelt); expected, but noisy.
 
 **Real Test M11 passed (2026-12-05 07:50).** All seven steps, with a Claude (Opus 5.5) coordinator, Codex workers and live Docker. Two server bugs found on the way were fixed and merged during the run (feature-only bindings; re-gate after Ready), plus the flaky ACP test. Next: revert route becomes reference only (Codex), then the bug batch from findings 3, 5, 8–11; findings 1, 2 and the Claude default-model issue go to the person.
+
+| Task | Owner | Review |
+|---|---|---|
+| Revert route becomes reference only (M11 switch, `7394e21`): only acceptance evidence earns `passed_verified`; `autoFalsify` defaults to off when unset (a stored `true` still runs the control, reference only); revert / Land-promoted / Verify evidence renders hollow with "Revert-checked @sha (reference only)" / "已做回退检查 @sha（仅供参考）", including legacy payloads; HUD and MCP counts treat revert-only passes as `passed_unfalsified`; protocol: optional `BoardSampleScene.language` only | Codex (T3 worktree; covering web, Gemini reviews later) | Claude re-ran all checks in the worktree (614 pass, 3 opt-in skips; typecheck; build) and read the diff (server status rule, settings default, web L2, docs). Merged (`cc4292a`); checks re-run on main, same result |
+| M11 follow-up bug batch (findings 3, 5, 6, 8, 9, 10, 11) | Codex (T3 worktree) | In progress |
