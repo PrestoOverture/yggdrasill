@@ -52,7 +52,7 @@ export function registerTaskTools(mcp: McpService, engine: M8Engine) {
       inputSchema: acceptanceStatusInputSchema, outputSchema: acceptanceStatusOutputSchema, annotations: { readOnlyHint: true },
     }, ({ packageId }) => result(() => tools.acceptance.status(packageId)));
     server.registerTool("acceptance_revise", {
-      description: "Submit replacement files for a frozen package. A successful freeze re-gates checked candidates, including Ready Tasks, without a worker turn.",
+      description: "Submit a full set of replacement files, or set fromVersion to copy an earlier frozen version of this package. With fromVersion, files adds or replaces named files and deleteFiles removes named files. Omit both to re-run unchanged files. A successful freeze re-gates checked candidates, including Ready Tasks, without a worker turn.",
       inputSchema: acceptanceReviseInputSchema, outputSchema: acceptanceReviseOutputSchema,
     }, input => result(() => tools.acceptance.revise(input)));
     server.registerTool("acceptance_cancel", {

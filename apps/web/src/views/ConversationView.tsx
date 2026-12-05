@@ -35,6 +35,7 @@ import {
   type CardActionCallbacks,
 } from "./ConversationCardView.js";
 import { CoordinatorPicker } from "./CoordinatorPicker.js";
+import { AgentQuotaHint } from "./AgentQuotaHint.js";
 
 export function ClosedTaskOfferBanner({
   offer,
@@ -318,6 +319,12 @@ export function ConversationView({
   return (
     <div className="m8-conversation">
       {syncErrorBanner}
+      {conversation.coordinator.status === "error" && conversation.coordinator.quotaError && (
+        <div className="inline-error m8-sync-error-banner" role="alert">
+          <strong>Coordinator quota exhausted</strong>
+          <AgentQuotaHint {...conversation.coordinator.quotaError} />
+        </div>
+      )}
       <div
         ref={streamRef}
         className="m8-transcript"

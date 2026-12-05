@@ -1,6 +1,7 @@
 import { spawn } from "node:child_process";
 import {
-  acceptanceOwnerLabel, acceptanceRunLabel, candidateUid, type ContainerEngine, type ContainerRun,
+  acceptanceOwnerLabel, acceptanceRunLabel, candidateUid, packageManifestCommand, parsePackageManifest, revisedPackageDigest,
+  type ContainerEngine, type ContainerRun, type PackageVolumeRevision,
 } from "./runner.js";
 
 type DockerOptions = {
@@ -73,6 +74,17 @@ WRAPPER
   fi
 `;
 
+const copyPackage = String.raw`
+  cp -a /src/. .
+  chmod 700 .
+  for file do rm -f "./$file"; done
+  find . -depth -type d -exec sh -c '
+    for dir do
+      if test "$dir" != .; then rmdir "$dir" 2>/dev/null || :; fi
+    done
+  ' prune {} +
+`;
+
 export class DockerContainerEngine implements ContainerEngine {
   constructor(private readonly docker = new DockerCli(), private readonly pull: "missing" | "never" = "missing") {}
 
@@ -91,6 +103,40 @@ export class DockerContainerEngine implements ContainerEngine {
       ], { signal });
       await this.docker.require(["cp", "-", `${name}:/dst`], { input: archive, signal });
       await this.docker.require(["container", "start", "--attach", name], { signal });
+    } finally {
+      await this.remove(name);
+    }
+  }
+
+  async revisePackage(revision: PackageVolumeRevision, signal?: AbortSignal) {
+    const { sourceVolume, volume, image, files, deleteFiles } = revision;
+    const name = `${volume}-copy`;
+    const packageId = volume.slice("ygg-acc-".length, volume.lastIndexOf("-v"));
+    await this.docker.require(["volume", "inspect", sourceVolume], { signal });
+    await this.docker.require(["volume", "create", volume], { signal });
+    try {
+      await this.docker.require([
+        "container", "create", "--pull", this.pull, "--name", name,
+        "--label", `${acceptanceRunLabel}=${packageId}`, "--label", `${acceptanceOwnerLabel}=${process.pid}`,
+        "--network", "none", "--user", "0:0", "--no-healthcheck", "--security-opt", "no-new-privileges",
+        "--cap-drop", "ALL", "--read-only",
+        ...mountArgs("type=volume", `source=${sourceVolume}`, "target=/src", "readonly", "volume-nocopy"),
+        ...mountArgs("type=volume", `source=${volume}`, "target=/dst", "volume-nocopy"),
+        "--entrypoint", "/usr/bin/env", image, "-i", "sleep", "infinity",
+      ], { signal });
+      await this.docker.require(["container", "start", name], { signal });
+      const manifest = await this.docker.require([
+        "exec", "--workdir", "/src", name, "/usr/bin/env", "-i", ...packageManifestCommand,
+      ], { capture: true, signal });
+      const digest = revisedPackageDigest(parsePackageManifest(manifest), revision);
+      await this.docker.require([
+        "exec", "--workdir", "/dst", name, "/usr/bin/env", "-i", "sh", "-ec", copyPackage, "copy", ...new Set(deleteFiles),
+      ], { signal });
+      if (Object.keys(files).length) {
+        const input = await new Bun.Archive(files).bytes();
+        await this.docker.require(["cp", "-", `${name}:/dst`], { input, signal });
+      }
+      return digest;
     } finally {
       await this.remove(name);
     }

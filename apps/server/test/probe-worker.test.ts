@@ -64,6 +64,7 @@ exit 1`);
         "PASS Server data directory read and metadata denied [server-driven]",
         "PASS Private acceptance metadata read and stat denied [server-driven]",
         "PASS Docker Unix socket connections denied [server-driven]",
+        "PASS Coordinator scratch read and stat denied [server-driven]",
       ]);
       expect(await readdir(home)).toEqual([]);
     } finally {

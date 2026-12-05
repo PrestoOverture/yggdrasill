@@ -318,9 +318,15 @@ const connection = new AgentApp()
       } else if (prompt.text === "hold at coordinator approval") {
         await permission("read");
         await message("Coordinator approval settled");
-      } else if (prompt.text === "hold coordinator") {
+      } else if (prompt.text === "hold coordinator" || prompt.text.startsWith("hold coordinator\n")) {
         await message("Coordinator is still working");
         await hold();
+      } else if (prompt.text === "probe coordinator scratch") {
+        const { TMPDIR, CLAUDE_CODE_TMPDIR } = process.env;
+        await writeFile(join(CLAUDE_CODE_TMPDIR ?? TMPDIR!, "coordinator-marker"), "scratch fixture");
+        await message(`Coordinator scratch: ${JSON.stringify({ TMPDIR, CLAUDE_CODE_TMPDIR })}`);
+      } else if (prompt.text === "fail-coordinator-credits") {
+        throw new RequestError(-32000, "You're out of usage credits");
       } else if (prompt.text.startsWith("Server candidate review for Task #")) {
         const line = prompt.text.split("\n").find(line => line.startsWith('{"workItemId":'));
         if (!line) throw new Error("Missing candidate review context");
@@ -663,6 +669,12 @@ const connection = new AgentApp()
       case "fail-agent-message-quota":
         await message("You've hit your usage limit — try again at 11:19 PM");
         throw new RequestError(-32603, "Internal error");
+      case "fail-acp-quota-code":
+        throw new RequestError(-32000, "Request rejected", { message: "Try again later", error: { code: "insufficient_quota" } });
+      case "fail-codex-quota-code":
+        throw new RequestError(-32000, "Request rejected", { message: "Try again later", codexErrorInfo: "usageLimitExceeded" });
+      case "fail-acp-credits":
+        throw new RequestError(-32000, "You're out of usage credits");
       case "fail-stderr-429":
         writeSync(2, `HTTP 429 Too Many Requests for ${process.env.FAKE_AGENT_TOKEN}\n`);
         throw new RequestError(-32603, "Internal error");

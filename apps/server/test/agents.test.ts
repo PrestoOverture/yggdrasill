@@ -876,31 +876,54 @@ test.each([
     "fail-acp-quota",
     "Agent prompt failed: You've hit your usage limit — try again at 11:19 PM",
     "quota",
+    undefined,
   ],
   [
     "fail-agent-message-quota",
     "Agent prompt failed: You've hit your usage limit — try again at 11:19 PM",
     "quota",
+    undefined,
   ],
   [
     "fail-stderr-429",
     "Agent prompt failed: HTTP 429 Too Many Requests for ••••",
     "quota",
+    undefined,
+  ],
+  [
+    "fail-acp-credits",
+    "Agent prompt failed: You're out of usage credits",
+    "quota",
+    "fixture-selected-model",
+  ],
+  [
+    "fail-acp-quota-code",
+    "Agent prompt failed: Request rejected: Try again later",
+    "quota",
+    undefined,
+  ],
+  [
+    "fail-codex-quota-code",
+    "Agent prompt failed: Request rejected: Try again later",
+    "quota",
+    undefined,
   ],
   [
     "fail-secret",
     "Agent prompt failed: Upstream auth error with ••••",
     undefined,
+    undefined,
   ],
 ] as const)(
-  "prompt failure %s surfaces redacted reason and quota status detail",
-  async (promptText, expectedError, expectedDetail) => {
+  "prompt failure %s surfaces a redacted reason and model guidance only for quota errors",
+  async (promptText, expectedError, expectedDetail, model) => {
     const h = await harness();
     try {
       const secret = "prompt-secret-value-12345";
       const profileResponse = await h.api("POST", "/profiles", {
         agentId: "fake",
         name: "Prompt failure profile",
+        model,
         env: [{ key: "FAKE_AGENT_TOKEN", value: secret, secret: true }],
       });
       expect(profileResponse.status).toBe(201);
@@ -915,7 +938,10 @@ test.each([
 
       const events = h.store.replayEvents(0, session.id).map(({ event }) => event);
       expect(JSON.stringify(events)).not.toContain(secret);
-      expect(events).toContainEqual({ kind: "error", message: expectedError });
+      expect(events).toContainEqual({
+        kind: "error", message: expectedError,
+        ...(expectedDetail && { quota: { model: model ?? "agent default", hint: "Choose another model in the profile" } }),
+      });
       expect(events).toContainEqual({ kind: "turn_end", stopReason: "error" });
       expect(events.at(-1)).toEqual(
         expectedDetail

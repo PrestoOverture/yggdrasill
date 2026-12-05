@@ -1,6 +1,5 @@
-import { createHash } from "node:crypto";
 import type { AcceptanceTestResult } from "@ygg/protocol";
-import type { ContainerEngine, ContainerRun } from "../../src/acceptance/runner.js";
+import { packageFileEntries, revisedPackageDigest, type ContainerEngine, type ContainerRun, type PackageVolumeRevision } from "../../src/acceptance/runner.js";
 
 export const newRed = { test: "private feature check", kind: "new", outcome: "fail" } as const;
 export const keepGreen = { test: "existing behavior", kind: "keep", outcome: "pass" } as const;
@@ -8,6 +7,7 @@ export const keepGreen = { test: "existing behavior", kind: "keep", outcome: "pa
 export class FakePackageEngine implements ContainerEngine {
   readonly volumes = new Map<string, Record<string, string>>();
   readonly uploads: { volume: string; image: string; files: Record<string, string> }[] = [];
+  readonly copies: PackageVolumeRevision[] = [];
   readonly runs: ContainerRun[] = [];
   readonly setups: string[] = [];
   readonly removed: string[] = [];
@@ -24,6 +24,18 @@ export class FakePackageEngine implements ContainerEngine {
     this.volumes.set(volume, { ...files });
   }
 
+  async revisePackage(revision: PackageVolumeRevision, signal?: AbortSignal) {
+    signal?.throwIfAborted();
+    const source = this.volumes.get(revision.sourceVolume);
+    if (!source) throw new Error("Fixture source volume does not exist");
+    this.copies.push(revision);
+    const digest = revisedPackageDigest(packageFileEntries(source), revision);
+    const files = { ...source };
+    for (const path of revision.deleteFiles) delete files[path];
+    this.volumes.set(revision.volume, { ...files, ...revision.files });
+    return digest;
+  }
+
   async removePackage(volume: string) {
     this.volumes.delete(volume);
   }
@@ -38,8 +50,8 @@ export class FakePackageEngine implements ContainerEngine {
     const run = this.active.get(name)!;
     let text = "";
     if (opts.cwd === "/acceptance") {
-      text = Object.entries(this.volumes.get(run.volume)!).map(([path, bytes]) =>
-        `${createHash("sha256").update(bytes).digest("hex")}\0./${path}\0`).join("");
+      text = packageFileEntries(this.volumes.get(run.volume)!).map(({ path, sha256, bytes }) =>
+        `${sha256}\0./${path}\0${bytes}\0`).join("");
     } else if (args[1] === "/acceptance/run.sh") {
       const hold = this.holdRun?.(run) ?? this.hold;
       if (hold) {
