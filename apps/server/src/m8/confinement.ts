@@ -36,6 +36,11 @@ function privateScratchPaths(serverData: string) {
   return withCanonicalPaths([join(serverData, coordinatorScratchDir), "/tmp/claude", `/tmp/claude-${userInfo().uid}`]);
 }
 
+// A scratch root that holds the repository itself (for example a clone in Claude's scratchpad) cannot be denied.
+function outsideRepository(paths: string[], repositoryPaths: string[]) {
+  return paths.filter(path => !repositoryPaths.some(repository => within(path, repository)));
+}
+
 async function workerPrivatePaths(serverData: string) {
   return [...await privateScratchPaths(serverData), ...await withCanonicalPaths([join(serverData, "acceptance")])];
 }
@@ -187,7 +192,7 @@ export async function confine(role: ManagedRole | "integration-check", cwd: stri
       const homePaths = await workerHomePaths(homes);
       workerPaths = {
         ...state, ...homePaths, scratch,
-        privatePaths: await workerPrivatePaths(serverData),
+        privatePaths: outsideRepository(await workerPrivatePaths(serverData), repositoryPaths),
         dockerSockets: await dockerSocketPaths(homes, [process.env.DOCKER_HOST, launchEnv.DOCKER_HOST]),
         writeDenied: [...homePaths.writeDenied, ...await withCanonicalPaths(state.protectedEntries), hooks],
       };
@@ -203,7 +208,7 @@ export async function confine(role: ManagedRole | "integration-check", cwd: stri
     }
     const filesystemPolicy = policy(repositoryPaths, serverData, privateFiles, worker,
       integration ? scratch : undefined, workerPaths, coordinator ? scratch : undefined,
-      integration ? await privateScratchPaths(serverData) : undefined);
+      integration ? outsideRepository(await privateScratchPaths(serverData), repositoryPaths) : undefined);
     const launchEnv: typeof env & NodeJS.ProcessEnv = {
       ...env, ...workerEnv, ...(coordinator && coordinatorReadEnvironment),
       // Claude's macOS scratchpad and shell files use /tmp unless overridden separately.
