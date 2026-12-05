@@ -36,10 +36,31 @@ const defaultStartupWatch: StartupWatch = {
 export const PROMPT_ERROR_PREFIX = "Agent prompt failed";
 const MAX_PROMPT_ERROR_CHARS = 500;
 const MAX_REASON_CHARS = MAX_PROMPT_ERROR_CHARS - `${PROMPT_ERROR_PREFIX}: `.length;
-const quotaPattern = /usage[\s_-]*limit|rate[\s_-]*limit|quota|\bhttp(?:\/[\d.]+)?\s*429\b|\bstatus(?:\s*code|code)?["']?\s*[:=]?\s*429\b|\b429\s+too\s+many\s+requests\b/i;
+const quotaPatterns = [
+  /\b(?:usage|rate|credit)[\s_-]*limits?(?:\b|_)|(?:\b|_)quota(?:\b|_)/i,
+  /\b(?:out of|insufficient|not enough|no remaining)\s+(?:usage\s+)?credits\b/i,
+  /\bcredit balance\b.*\b(?:too low|exhausted|depleted)\b/i,
+  /\b(?:http(?:\/[\d.]+)?\s*|status(?:\s*code)?["']?\s*[:=]?\s*)429\b|\b429\s+too\s+many\s+requests\b/i,
+];
+const quotaCode = /^(?:429|insufficient_quota|quota_(?:exceeded|exhausted)|resource_exhausted|credit_balance_too_low|billing_hard_limit_reached|(?:rate|usage)_?limit(?:_?exceeded|_?reached|ed)?)$/i;
 
-export function isQuotaFailure(reason: string): boolean {
-  return quotaPattern.test(reason);
+function hasQuotaCode(value: unknown) {
+  if (typeof value === "string" || typeof value === "number") return quotaCode.test(String(value));
+  if (!value || typeof value !== "object") return false;
+  const { code, status, statusCode, httpStatusCode, type, errorKind } = value as Record<string, unknown>;
+  return [code, status, statusCode, httpStatusCode, type, errorKind].some(code =>
+    (typeof code === "string" || typeof code === "number") && quotaCode.test(String(code)));
+}
+
+export function isQuotaFailure(reason: string, error?: unknown): boolean {
+  if (quotaPatterns.some(pattern => pattern.test(reason)) || quotaCode.test(reason.trim())) return true;
+  if (!(error instanceof RequestError)) return false;
+  const data = error.data;
+  if (hasQuotaCode(error.code) || hasQuotaCode(data)) return true;
+  if (!data || typeof data !== "object") return false;
+  const { error: providerError, codexErrorInfo } = data as Record<string, unknown>;
+  return hasQuotaCode(providerError) || hasQuotaCode(codexErrorInfo) ||
+    (typeof codexErrorInfo === "object" && codexErrorInfo !== null && Object.values(codexErrorInfo).some(hasQuotaCode));
 }
 
 type AcpMode = {
@@ -377,7 +398,7 @@ export function spawnAcp({ agentId, command, args, cwd, env, secretValues, priva
     initialize(): Promise<void>;
     redact(text: string): string;
     startupFailure(error: unknown): string;
-    promptFailure(error: unknown, lastAgentMessage?: string): Promise<string>;
+    promptFailure(error: unknown, lastAgentMessage?: string): Promise<{ reason: string; quota: boolean }>;
   } = {
     capabilities,
     get mode() { return mode; },
@@ -398,18 +419,21 @@ export function spawnAcp({ agentId, command, args, cwd, env, secretValues, priva
     },
     async promptFailure(error, lastAgentMessage = "") {
       const { reason: acpReason, fallback } = extractAcpError(error);
-      const fromAcp = truncateStart(redactor.redact(acpReason).trim(), MAX_REASON_CHARS);
-      if (fromAcp) return fromAcp;
-      const fromMessage = truncateStart(redactor.redact(lastAgentMessage).trim(), MAX_REASON_CHARS);
-      if (fromMessage) return fromMessage;
+      const fromAcp = redactor.redact(acpReason).trim();
+      const fromMessage = redactor.redact(lastAgentMessage).trim();
+      const failure = (diagnostic: string, truncate = truncateStart) => ({
+        reason: truncate(diagnostic, MAX_REASON_CHARS),
+        quota: isQuotaFailure(diagnostic, error),
+      });
+      if (fromAcp) return failure(fromAcp);
+      if (fromMessage) return failure(fromMessage);
       let tail = redactor.redact(stderr + pendingStderr).trim();
       if (!tail && child.exitCode === null && child.signalCode === null) {
         await Bun.sleep(20);
         tail = redactor.redact(stderr + pendingStderr).trim();
       }
-      const fromStderr = truncateEnd(tail, MAX_REASON_CHARS);
-      if (fromStderr) return fromStderr;
-      return truncateStart(redactor.redact(fallback).trim(), MAX_REASON_CHARS);
+      if (tail) return failure(tail, truncateEnd);
+      return failure(redactor.redact(fallback).trim());
     },
     async initialize() {
       const init = await startupRequest("initialize", {

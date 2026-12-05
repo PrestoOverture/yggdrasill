@@ -65,6 +65,7 @@ type Turn = {
 };
 type LiveSession = {
   connection: ReturnType<typeof spawnAcp>;
+  model: string;
   managedRole?: ManagedRole;
   secretValues: string[];
   approvals: Map<string, PendingApproval>;
@@ -79,6 +80,7 @@ type LiveSession = {
 type TurnEnd = Extract<AgentEvent, { kind: "turn_end" }>;
 const readOnlyKinds = new Set(["read", "search", "think", "fetch"]);
 const BACKGROUND_QUIET_MS = 3_000;
+const quotaDetails = (model: string) => ({ model, hint: "Choose another model in the profile" });
 const credentialKey = /(?:^|_)(?:API_KEY|ACCESS_KEY|TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIALS?|PRIVATE_KEY)(?:_|$)/i;
 
 function managedRole(session: SessionInfo): ManagedRole | undefined {
@@ -255,7 +257,7 @@ export function createSessionManager({
       if (value && credentialKey.test(key)) secretValues.push(value);
     }
     return {
-      agentId: agent.id, profileName: profile.name,
+      agentId: agent.id, profileName: profile.name, model: profile.model ?? "agent default",
       command: agent.resolvedCommand, args, env: agentEnv, effectiveEnv, secretValues, ignoredModel,
       defaultMode: profile.defaultMode,
     };
@@ -319,7 +321,8 @@ export function createSessionManager({
         args: boundary ? [...boundary.args, config.command, ...args] : args,
       });
       const owned: LiveSession = {
-        connection, managedRole: role, secretValues, mcpAccess, approvals: new Map(), dispose: boundary?.dispose, workerAutonomy,
+        connection, model: connection.redact(config.model), managedRole: role, secretValues, mcpAccess, approvals: new Map(),
+        dispose: boundary?.dispose, workerAutonomy,
       };
       runtime = owned;
       live.set(id, owned);
@@ -335,8 +338,10 @@ export function createSessionManager({
           live.delete(id);
           mcpAccess?.revoke();
           void owned.dispose?.();
+          const quota = isQuotaFailure(exitDetail ?? "");
+          if (published && quota && exitDetail) emit(id, { kind: "error", message: exitDetail, quota: quotaDetails(owned.model) });
           finishTurn(id, owned, "error", event.detail);
-          if (published) transition(get(id), "error", event.detail);
+          if (published) transition(get(id), "error", quota ? "quota" : exitDetail);
         } else if (published) {
           const turn = owned.turn;
           if (turn && (event.kind === "agent_message" || event.kind === "tool_call")) turn.hasOutput = true;
@@ -472,7 +477,10 @@ export function createSessionManager({
         live.delete(id);
         if (published && !(role && managedStopping) && get(id).status !== "closed") {
           const current = get(id);
-          transition(role && runtime ? { ...current, agentSessionId, mode: runtime.connection.mode } : current, "error", failure.message);
+          const quota = runtime && isQuotaFailure(failure.message, error);
+          if (quota && runtime) emit(id, { kind: "error", message: failure.message, quota: quotaDetails(runtime.model) });
+          transition(role && runtime ? { ...current, agentSessionId, mode: runtime.connection.mode } : current,
+            "error", quota ? "quota" : failure.message);
         }
         await runtime?.connection.close().catch(() => {});
         await boundary?.dispose();
@@ -485,15 +493,19 @@ export function createSessionManager({
   async function runTurn(id: string, agentSessionId: string, runtime: LiveSession, turn: Turn, text: string) {
     let stopReason: TurnEnd["stopReason"] = "error";
     let failureReason: string | undefined;
+    let quotaFailure = false;
 
     async function recordFailure(error: unknown) {
       if (live.get(id) !== runtime || turn.cancelled) return;
       runtime.connection.flush();
-      const reason = await runtime.connection.promptFailure(error, turn.finalMessage);
+      const { reason, quota } = await runtime.connection.promptFailure(error, turn.finalMessage);
+      if (live.get(id) !== runtime || turn.cancelled) return;
       failureReason = reason || PROMPT_ERROR_PREFIX;
+      quotaFailure = quota;
       emit(id, {
         kind: "error",
         message: reason ? `${PROMPT_ERROR_PREFIX}: ${reason}` : PROMPT_ERROR_PREFIX,
+        ...(quota && { quota: quotaDetails(runtime.model) }),
       });
     }
 
@@ -523,7 +535,7 @@ export function createSessionManager({
     const isError = !turn.cancelled && stopReason === "error";
     finishTurn(id, runtime, effectiveStop, isError ? failureReason : undefined);
     const noOutput = effectiveStop === "end_turn" && !turn.hasOutput;
-    const detail = noOutput ? "no_output" : isError && failureReason && isQuotaFailure(failureReason) ? "quota" : undefined;
+    const detail = noOutput ? "no_output" : isError && quotaFailure ? "quota" : undefined;
     if (runtime.approvals.size) {
       transition(get(id), "awaiting_approval", noOutput ? detail : "background");
       noteBackgroundActivity(id, runtime);

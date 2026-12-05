@@ -14,6 +14,7 @@ import { workerGitEnvironment } from "./worker-git.js";
 
 const sandbox = "/usr/bin/sandbox-exec";
 const protectedPaths = [".git", ".yggdrasill"];
+const coordinatorScratchDir = "coordinator-scratch";
 const testNetworkPolicy = [
   "(deny network-outbound)",
   '(allow network-outbound (remote ip "localhost:*") (remote unix-socket))',
@@ -29,7 +30,21 @@ type WorkerOptions = {
   agentId?: string; command?: string; env?: NodeJS.ProcessEnv; fixtureHome?: string; accountHome?: string;
 };
 type WorkerPaths = Awaited<ReturnType<typeof workerHomePaths>> &
-  Awaited<ReturnType<typeof workerState>> & { scratch: string; dockerSockets: string[]; acceptancePaths: string[] };
+  Awaited<ReturnType<typeof workerState>> & { scratch: string; dockerSockets: string[]; privatePaths: string[] };
+
+function privateScratchPaths(serverData: string) {
+  // Cover scratch left at Claude's default locations by an older coordinator.
+  return withCanonicalPaths([join(serverData, coordinatorScratchDir), "/tmp/claude", `/tmp/claude-${userInfo().uid}`]);
+}
+
+// A scratch root that holds the repository itself (for example a clone in Claude's scratchpad) cannot be denied.
+function outsideRepository(paths: string[], repositoryPaths: string[]) {
+  return paths.filter(path => !repositoryPaths.some(repository => within(path, repository)));
+}
+
+async function workerPrivatePaths(serverData: string) {
+  return [...await privateScratchPaths(serverData), ...await withCanonicalPaths([join(serverData, "acceptance")])];
+}
 
 function pathRules(paths: Iterable<string>, predicate: "literal" | "subpath") {
   return [...new Set(paths)].map(path => `(${predicate} ${JSON.stringify(path)})`).join(" ");
@@ -58,23 +73,23 @@ async function privateServerPaths(serverData: string) {
 
 export async function workerProbeDeniedPaths(serverData: string): Promise<string[]> {
   const [home, privateFiles] = await Promise.all([workerHomePaths([userInfo().homedir]), privateServerPaths(serverData)]);
-  return [serverData, ...privateFiles, ...await withCanonicalPaths([join(serverData, "acceptance")]),
+  return [serverData, ...privateFiles, ...await workerPrivatePaths(serverData),
     ...home.readDenied, ...home.writeDenied];
 }
 
 function policy(repositoryPaths: string[], dataDir: string, privateFiles: string[], worktree?: string,
-  checkScratch?: string, worker?: WorkerPaths): string {
+  checkScratch?: string, worker?: WorkerPaths, coordinatorScratch?: string, checkReadDenied: string[] = []): string {
   // A managed worktree lives inside the common Git directory. Reapply denies
   // below the exception, including any other checkout nested inside it.
   const reserved = [
-    dataDir, ...privateFiles, ...(worker ? [...worker.writeDenied, ...worker.readDenied, ...worker.dockerSockets, ...worker.acceptancePaths] : []),
+    dataDir, ...privateFiles, ...(worker ? [...worker.writeDenied, ...worker.readDenied, ...worker.dockerSockets, ...worker.privatePaths] : []),
     ...(worktree ? [
       ...(checkScratch ? [".git"] : protectedPaths).map(path => join(worktree, path)),
       ...repositoryPaths.filter(path => within(worktree, path)),
     ] : []),
   ];
   const parents = new Set<string>();
-  for (const path of [...repositoryPaths, ...reserved, ...(worker?.readDenied ?? [])]) {
+  for (const path of [...repositoryPaths, ...reserved, ...(coordinatorScratch ? [coordinatorScratch] : [])]) {
     // Moving an ancestor would otherwise move protected files out of the policy.
     for (let parent = dirname(path); parent !== dirname(parent); parent = dirname(parent)) parents.add(parent);
   }
@@ -92,12 +107,14 @@ function policy(repositoryPaths: string[], dataDir: string, privateFiles: string
     `(deny file-write* ${pathRules(repositoryPaths, "subpath")})`,
     ...(worktree ? [`(allow file-write* ${pathRules([worktree], "subpath")})`] : []),
     `(deny file-write* ${pathRules(reserved, "subpath")})`,
+    ...(coordinatorScratch ? [`(allow file-write* ${pathRules([coordinatorScratch], "subpath")})`] : []),
     `(deny file-write-unlink ${pathRules(parents, "literal")})`,
     `(deny file-read-data ${pathRules(privateFiles, "literal")})`,
     ...(checkScratch ? [`(deny file-read* (subpath ${JSON.stringify(join(dataDir, setupCacheDirectory))}))`] : []),
+    ...(checkReadDenied.length ? [`(deny file-read* ${pathRules(checkReadDenied, "subpath")})`] : []),
     ...(worker ? [
       `(deny file-write* ${regexRules(worker.protectedPatterns)})`,
-      `(deny file-read* ${pathRules([dataDir, ...worker.acceptancePaths], "subpath")} ${pathRules(privateFiles, "literal")} ${pathRules(worker.dockerSockets, "literal")})`,
+      `(deny file-read* ${pathRules([dataDir, ...worker.privatePaths], "subpath")} ${pathRules(privateFiles, "literal")} ${pathRules(worker.dockerSockets, "literal")})`,
       `(deny network-outbound ${worker.dockerSockets.map(path => `(remote unix-socket (path-literal ${JSON.stringify(path)}))`).join(" ")})`,
       `(deny file-read-data ${pathRules(worker.readDenied, "subpath")})`,
       `(deny file-write-unlink ${pathRules(worker.readDenied, "subpath")})`,
@@ -152,11 +169,15 @@ export async function confine(role: ManagedRole | "integration-check", cwd: stri
   }
   const repositoryPaths = [repo.root, repo.commonDir, ...checkoutPaths.filter(path => path !== worker)];
   const privateFiles = await privateServerPaths(serverData);
-  const tempRoot = await realpath(tmpdir());
-  if ([...repositoryPaths, serverData].some(path => within(path, tempRoot))) {
+  const coordinator = role === "coordinator";
+  const tempRoot = coordinator ? join(serverData, coordinatorScratchDir) : await realpath(tmpdir());
+  if (coordinator) {
+    await mkdir(tempRoot, { recursive: true, mode: 0o700 });
+    if (await realpath(tempRoot) !== tempRoot) throw new ApiError(409, "Coordinator scratch must be inside server data");
+  } else if ([...repositoryPaths, serverData].some(path => within(path, tempRoot))) {
     throw new ApiError(409, "The agent needs a temporary directory outside the repository and server data");
   }
-  const scratch = await mkdtemp(join(tempRoot, `ygg-${sessionId}-`));
+  const scratch = await mkdtemp(join(tempRoot, coordinator ? "session-" : `ygg-${sessionId}-`));
   const dispose = () => rm(scratch, { recursive: true, force: true }).catch(() => {});
   try {
     const env = await scratchEnvironment(scratch);
@@ -173,17 +194,13 @@ export async function confine(role: ManagedRole | "integration-check", cwd: stri
       const homePaths = await workerHomePaths(homes);
       workerPaths = {
         ...state, ...homePaths, scratch,
-        acceptancePaths: await withCanonicalPaths([join(serverData, "acceptance")]),
+        privatePaths: outsideRepository(await workerPrivatePaths(serverData), repositoryPaths),
         dockerSockets: await dockerSocketPaths(homes, [process.env.DOCKER_HOST, launchEnv.DOCKER_HOST]),
         writeDenied: [...homePaths.writeDenied, ...await withCanonicalPaths(state.protectedEntries), hooks],
       };
       workerEnv = await workerGitEnvironment(cwd, hooks);
       if (options.command && basename(options.command) === "npx") {
         Object.assign(workerEnv, await workerNpxEnvironment(scratch, state.home, state.subpaths));
-      }
-      if (options.agentId === "claude") {
-        // On macOS the bundled Claude Code uses /tmp for shell files unless this is set.
-        workerEnv.CLAUDE_CODE_TMPDIR = scratch;
       }
       if (options.agentId === "codex") {
         const codex = await workerCodexLaunch(cwd, scratch, launchEnv);
@@ -192,9 +209,13 @@ export async function confine(role: ManagedRole | "integration-check", cwd: stri
       }
     }
     const filesystemPolicy = policy(repositoryPaths, serverData, privateFiles, worker,
-      integration ? scratch : undefined, workerPaths);
+      integration ? scratch : undefined, workerPaths, coordinator ? scratch : undefined,
+      integration ? outsideRepository(await privateScratchPaths(serverData), repositoryPaths) : undefined);
     const launchEnv: typeof env & NodeJS.ProcessEnv = {
-      ...env, ...workerEnv, ...(role === "coordinator" && coordinatorReadEnvironment), YGG_CONFINED: "1",
+      ...env, ...workerEnv, ...(coordinator && coordinatorReadEnvironment),
+      // Claude's macOS scratchpad and shell files use /tmp unless overridden separately.
+      ...(!integration && options.agentId === "claude" && { CLAUDE_CODE_TMPDIR: scratch }),
+      YGG_CONFINED: "1",
     };
     return {
       command: sandbox,

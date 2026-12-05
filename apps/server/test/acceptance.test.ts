@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DockerCli, DockerContainerEngine } from "../src/acceptance/docker.js";
 import {
-  acceptanceDigest, candidateUid, cleanUpAcceptanceContainers, runAcceptance, type ContainerEngine, type ContainerRun,
+  acceptanceDigest, candidateUid, cleanUpAcceptanceContainers, packageFileEntries, runAcceptance, type ContainerEngine, type ContainerRun,
 } from "../src/acceptance/runner.js";
 import { createAcceptancePackages, type PackageWake } from "../src/acceptance/packages.js";
 import { openStore } from "../src/store/index.js";
@@ -65,6 +65,7 @@ class FakeContainerEngine implements ContainerEngine {
   constructor(readonly fixture: Fixture) {}
 
   async writePackage() { throw new Error("The runner fixture does not upload packages"); }
+  async revisePackage(): Promise<never> { throw new Error("The runner fixture does not revise packages"); }
   async removePackage() { throw new Error("The runner fixture does not remove packages"); }
 
   async start(run: ContainerRun) {
@@ -295,6 +296,41 @@ test("separated packages request distinct users, private package and output, and
   } finally {
     await f.dispose();
   }
+});
+
+test("Docker revision mounts only named volumes and streams only the inline overlay", async () => {
+  const original = { "run.sh": "private original", "keep.txt": "private fixture", "delete.txt": "private deletion" };
+  const files = { "run.sh": "replacement" };
+  const source = packageFileEntries(original);
+  const manifest = source.map(({ sha256, path, bytes }) => `${sha256}\0./${path}\0${bytes}\0`).join("");
+  const calls: { args: string[]; input?: string | Uint8Array }[] = [];
+  const sourceVolume = "ygg-acc-fixture-v1";
+  const volume = "ygg-acc-fixture-v2";
+  const docker = new class extends DockerCli {
+    override async run(args: string[], { input, capture }: Parameters<DockerCli["run"]>[1] = {}) {
+      calls.push({ args, input });
+      return { exitCode: 0, stdout: Buffer.from(capture ? manifest : ""), stderr: "" };
+    }
+  }();
+  const engine = new DockerContainerEngine(docker, "never");
+  const digest = await engine.revisePackage({
+    sourceVolume, sourceDigest: acceptanceDigest(source), volume, image: "fixture-image", files, deleteFiles: ["delete.txt"],
+  });
+  expect(digest).toBe(acceptanceDigest(packageFileEntries({ ...files, "keep.txt": original["keep.txt"] })));
+  const create = calls.find(({ args }) => args[0] === "container" && args[1] === "create")!.args;
+  expect(create.filter((_, index) => create[index - 1] === "--mount")).toEqual([
+    `type=volume,source=${sourceVolume},target=/src,readonly,volume-nocopy`,
+    `type=volume,source=${volume},target=/dst,volume-nocopy`,
+  ]);
+  expect(calls.find(({ args }) => args[0] === "exec" && args[2] === "/dst")!.args.at(-1)).toBe("delete.txt");
+  const uploads = calls.filter(({ input }) => input !== undefined);
+  expect(uploads).toHaveLength(1);
+  expect(uploads[0].args).toEqual(["cp", "-", `${volume}-copy:/dst`]);
+  const archive = uploads[0].input;
+  if (!(archive instanceof Uint8Array)) throw new Error("Expected an in-memory archive");
+  const uploaded = await new Bun.Archive(archive).files();
+  expect([...uploaded.keys()]).toEqual(["run.sh"]);
+  expect(await uploaded.get("run.sh")?.text()).toBe(files["run.sh"]);
 });
 
 const liveTest = process.env.YGG_LIVE_DOCKER === "1" ? test : test.skip;

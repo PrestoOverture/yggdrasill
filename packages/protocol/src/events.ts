@@ -13,6 +13,8 @@ export const approvalOptionSchema = z.object({
 const subagentTag = { subagentId: z.string().optional() };
 
 const coordinatorTurnKindSchema = z.enum(["user", "briefing", "wake", "review_wake"]);
+export const agentQuotaErrorSchema = z.object({ model: z.string(), hint: z.string() });
+export type AgentQuotaError = z.infer<typeof agentQuotaErrorSchema>;
 
 export const permissionRequestSchema = z.object({
   ...subagentTag,
@@ -76,7 +78,7 @@ export const agentEventSchema = z.discriminatedUnion("kind", [
     kind: z.literal("status"), status: sessionStatusSchema, detail: z.string().optional(),
     authDescriptions: z.array(z.string()).optional(),
   }),
-  z.object({ kind: z.literal("error"), message: z.string() }),
+  z.object({ kind: z.literal("error"), message: z.string(), quota: agentQuotaErrorSchema.optional() }),
   z.object({
     kind: z.literal("subagent"),
     subagentId: z.string(),

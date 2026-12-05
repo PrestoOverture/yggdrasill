@@ -81,6 +81,37 @@ const noopCallbacks: CardActionCallbacks = {
 };
 
 describe("M8 Web Shell SSR rendering against stubbed runtime", () => {
+  it("renders model guidance on coordinator quota errors while generic errors keep their existing presentation", async () => {
+    const stub = createM8StubRuntime();
+    const { conversation } = await stub.m8.getConversation("records");
+    const coordinator = conversation.coordinator!;
+    const quota = { model: "fixture-coordinator-model", hint: "Choose another model in the profile" };
+    const render = (quotaError?: typeof quota) => renderToStaticMarkup(
+      <ConversationView
+        conversation={{ ...conversation, coordinator: { ...coordinator, status: "error", quotaError } }}
+        entries={[]}
+        nextBeforeSeq={null}
+        loadingHistory={false}
+        workItems={[]}
+        boardScene={null}
+        profiles={[]}
+        agents={[]}
+        composerAnchors={[]}
+        coordinatorBusy={false}
+        coordinatorError={null}
+        onSelectCoordinator={async () => {}}
+        onOpenProfilesSettings={() => {}}
+        onLoadEarlier={async () => {}}
+        onSendMessage={async () => {}}
+        onRemoveAnchor={() => {}}
+        onOpenBoardAnchor={() => {}}
+        cardCallbacks={noopCallbacks}
+      />,
+    );
+    expect(render(quota)).toContain('<strong>Coordinator quota exhausted</strong><div><div>Model: <strong>fixture-coordinator-model</strong></div><div>Choose another model in the profile</div>');
+    expect(render()).not.toContain(quota.hint);
+  });
+
   it("renders expanded Sidebar groups + collapsed Done/Files placeholder and narrow 48px icon rail", async () => {
     const stub = createM8StubRuntime();
     const [projectsRes, itemsRes] = await Promise.all([

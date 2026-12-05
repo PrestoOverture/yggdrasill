@@ -5,6 +5,7 @@ import { tmpdir, userInfo } from "node:os";
 import { isAbsolute, join, posix } from "node:path";
 import {
   acceptanceResultDetailLimit, acceptanceSettingsSchema, acceptanceTestResultSchema, gitShaSchema,
+  MAX_ACCEPTANCE_FILES, MAX_ACCEPTANCE_FILE_BYTES,
   type AcceptanceCacheMount, type AcceptanceIsolation, type AcceptanceRunReport,
   type AcceptanceRunStep, type AcceptanceSettings, type AcceptanceTestResult,
 } from "@ygg/protocol";
@@ -40,6 +41,7 @@ interface ExecOptions {
 
 export interface ContainerEngine {
   writePackage(volume: string, image: string, files: Record<string, string>, signal?: AbortSignal): Promise<void>;
+  revisePackage(revision: PackageVolumeRevision, signal?: AbortSignal): Promise<string>;
   removePackage(volume: string): Promise<void>;
   start(run: ContainerRun, signal?: AbortSignal): Promise<void>;
   exec(name: string, args: string[], options?: ExecOptions): Promise<{ exitCode: number | null; stdout: Buffer }>;
@@ -48,6 +50,15 @@ export interface ContainerEngine {
   sample(name: string): Promise<{ running: boolean; cpuPercent?: number; outputBytes?: number }>;
   remove(name: string): Promise<void>;
   listRuns(): Promise<{ name: string; ownerPid: number }[]>;
+}
+
+export interface PackageVolumeRevision {
+  sourceVolume: string;
+  sourceDigest: string;
+  volume: string;
+  image: string;
+  files: Record<string, string>;
+  deleteFiles: string[];
 }
 
 export interface AcceptanceRunSpec {
@@ -75,24 +86,54 @@ export function acceptanceDigest(entries: { path: string; sha256: string }[]): s
   return createHash("sha256").update(sorted.map(({ path, sha256 }) => `${sha256}  ./${path}\n`).join("")).digest("hex");
 }
 
-const digestCommand = ["find", ".", "!", "-type", "d", "-exec", "sh", "-ec", String.raw`
+export const packageManifestCommand = ["find", ".", "!", "-type", "d", "-exec", "sh", "-ec", String.raw`
   for file do
     test -f "$file" && test ! -L "$file" || exit 1
     sum=$(sha256sum < "$file")
-    printf '%.64s\0%s\0' "$sum" "$file"
+    size=$(wc -c < "$file")
+    printf '%.64s\0%s\0%d\0' "$sum" "$file" "$((size))"
   done
 `, "digest", "{}", "+"];
 
-function matchingDigest(stdout: Buffer, expected: string) {
-  const fields = stdout.toString().split("\0");
-  if (fields.pop() !== "" || fields.length % 2 !== 0) return false;
-  const entries: { path: string; sha256: string }[] = [];
-  for (let i = 0; i < fields.length; i += 2) {
-    const [sha256, path] = [fields[i], fields[i + 1]];
-    if (!/^[a-f0-9]{64}$/.test(sha256) || !path.startsWith("./") || /[\r\n]/.test(path)) return false;
-    entries.push({ path: path.slice(2), sha256 });
+type PackageFileEntry = { path: string; sha256: string; bytes: number };
+
+export function packageFileEntries(files: Record<string, string>): PackageFileEntry[] {
+  return Object.entries(files).map(([path, content]) => ({
+    path, sha256: createHash("sha256").update(content).digest("hex"), bytes: Buffer.byteLength(content),
+  }));
+}
+
+export function parsePackageManifest(stdout: Buffer): PackageFileEntry[] {
+  const fields = new TextDecoder("utf-8", { fatal: true }).decode(stdout).split("\0");
+  if (fields.pop() !== "" || fields.length % 3 !== 0) throw new Error("Invalid package manifest");
+  const entries: PackageFileEntry[] = [];
+  for (let i = 0; i < fields.length; i += 3) {
+    const [sha256, path, size] = fields.slice(i, i + 3);
+    const bytes = Number(size);
+    if (!/^[a-f0-9]{64}$/.test(sha256) || !path.startsWith("./") || /[\r\n]/.test(path) ||
+        !/^\d+$/.test(size) || !Number.isSafeInteger(bytes)) throw new Error("Invalid package manifest");
+    entries.push({ path: path.slice(2), sha256, bytes });
   }
-  return entries.some(entry => entry.path === "run.sh") && acceptanceDigest(entries) === expected;
+  return entries;
+}
+
+export function revisedPackageDigest(source: PackageFileEntry[], { sourceDigest, files, deleteFiles }: PackageVolumeRevision): string {
+  if (acceptanceDigest(source) !== sourceDigest) throw new Error("Invalid source package digest");
+  const entries = new Map(source.map(entry => [entry.path, entry]));
+  for (const path of new Set(deleteFiles)) {
+    if (!entries.delete(path)) throw new Error("Package file to delete was absent from the source");
+  }
+  for (const entry of packageFileEntries(files)) entries.set(entry.path, entry);
+  if (!entries.has("run.sh") || entries.size > MAX_ACCEPTANCE_FILES ||
+      [...entries.values()].reduce((total, entry) => total + entry.bytes, 0) > MAX_ACCEPTANCE_FILE_BYTES) {
+    throw new Error("Invalid revised package size or entry point");
+  }
+  for (const path of entries.keys()) {
+    for (let split = path.lastIndexOf("/"); split > 0; split = path.lastIndexOf("/", split - 1)) {
+      if (entries.has(path.slice(0, split))) throw new Error("A package file cannot also be a directory");
+    }
+  }
+  return acceptanceDigest([...entries.values()]);
 }
 
 export function parseAcceptanceResults(results: Buffer): AcceptanceTestResult[] {
@@ -271,8 +312,10 @@ export async function runAcceptance(engine: ContainerEngine, spec: AcceptanceRun
     watchdog = watchRun(engine, name, options);
 
     advance("digest");
-    const digest = await exec(digestCommand, { cwd: "/acceptance", capture: true });
-    if (digest.exitCode !== 0 || !matchingDigest(digest.stdout, spec.digest)) throw new Error();
+    const digest = await exec(packageManifestCommand, { cwd: "/acceptance", capture: true });
+    if (digest.exitCode !== 0) throw new Error();
+    const entries = parsePackageManifest(digest.stdout);
+    if (!entries.some(entry => entry.path === "run.sh") || acceptanceDigest(entries) !== spec.digest) throw new Error();
 
     advance("setup");
     const setupStarted = performance.now();

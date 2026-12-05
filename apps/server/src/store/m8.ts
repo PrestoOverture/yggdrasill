@@ -1,7 +1,8 @@
 import { randomBytes, randomUUID } from "node:crypto";
 import type { Database } from "bun:sqlite";
 import {
-  DEFAULT_MAX_CONCURRENT_TASKS, DEFAULT_WORKER_AUTONOMY, type AcceptanceRunReport, type ConversationEntry, type CreateWorkItemRequest,
+  DEFAULT_MAX_CONCURRENT_TASKS, DEFAULT_WORKER_AUTONOMY, type AcceptanceRunReport, type ConversationEntry,
+  type ConversationMessageEntry, type CreateWorkItemRequest,
   type ProjectConversation, type ProjectSettings, type TaskOutcome, type TaskOutcomeCaughtBy,
   type WorkItem, type WorkItemCandidate, type WorkItemCandidateDiffFlags, type WorkItemMessage, type WorkItemReviewVerdict,
 } from "@ygg/protocol";
@@ -37,6 +38,7 @@ export type PendingReview = {
 export type ProjectLedger = {
   revision: number;
   seq: number;
+  lastCoordinatorReplySeq?: number;
   settings: ProjectSettings;
   conversation: ProjectConversation;
   provider?: string;
@@ -169,6 +171,17 @@ export function openM8Store(db: Database) {
     SELECT body FROM m8_entries WHERE project = ? AND json_extract(body, '$.kind') = 'message'
     ORDER BY json_extract(body, '$.seq') DESC LIMIT ?
   `);
+  const lastCoordinatorReply = db.query<{ seq: number | null }, [string]>(`
+    SELECT max(json_extract(body, '$.seq')) AS seq FROM m8_entries
+    WHERE project = ? AND json_extract(body, '$.message.role') = 'coordinator'
+      AND json_extract(body, '$.message.status') = 'complete'
+  `);
+  const unanswered = db.query<{ body: string }, [string, number]>(`
+    SELECT body FROM m8_entries
+    WHERE project = ? AND json_extract(body, '$.message.role') = 'user'
+      AND json_extract(body, '$.seq') > ?
+    ORDER BY json_extract(body, '$.seq') DESC
+  `);
   const projects = records<ProjectLedger>(db, "m8_projects");
   const entries = records<ConversationEntry>(db, "m8_entries");
   const tasks = records<TaskRecord>(db, "m8_tasks");
@@ -288,5 +301,9 @@ export function openM8Store(db: Database) {
       page.all(id, before ?? Number.MAX_SAFE_INTEGER, limit).reverse().map(row => JSON.parse(row.body)),
     recentMessages: (id: string, limit: number): ConversationEntry[] =>
       recent.all(id, limit).reverse().map(row => JSON.parse(row.body)),
+    lastCoordinatorReplySeq: (id: string): number => lastCoordinatorReply.get(id)?.seq ?? 0,
+    *unansweredMessages(id: string, after: number) {
+      for (const row of unanswered.iterate(id, after)) yield JSON.parse(row.body) as ConversationMessageEntry;
+    },
   };
 }

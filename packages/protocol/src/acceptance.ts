@@ -76,14 +76,13 @@ export const MAX_ACCEPTANCE_FILE_BYTES = 4 * 1024 * 1024;
 const packagePath = z.string().max(1024).refine(path =>
   !/[\\\u0000-\u001f\u007f]/.test(path) && path.split("/").every(part => part !== "" && part !== "." && part !== ".."),
 "Expected a relative package file path");
-const packageFiles = z.record(packagePath, z.string()).superRefine((files, ctx) => {
+const packageFileUpdates = z.record(packagePath, z.string()).superRefine((files, ctx) => {
   const paths = Object.keys(files);
   const utf8 = new TextEncoder();
   const bytes = Object.values(files).reduce((total, content) => total + utf8.encode(content).byteLength, 0);
   if (paths.length > MAX_ACCEPTANCE_FILES || bytes > MAX_ACCEPTANCE_FILE_BYTES) {
     ctx.addIssue({ code: "custom", message: "Acceptance package exceeds its file count or byte limit" });
   }
-  if (!Object.hasOwn(files, "run.sh")) ctx.addIssue({ code: "custom", message: "Acceptance package needs run.sh" });
   for (const path of paths) {
     for (let split = path.lastIndexOf("/"); split > 0; split = path.lastIndexOf("/", split - 1)) {
       if (!Object.hasOwn(files, path.slice(0, split))) continue;
@@ -92,6 +91,7 @@ const packageFiles = z.record(packagePath, z.string()).superRefine((files, ctx) 
     }
   }
 });
+const packageFiles = packageFileUpdates.refine(files => Object.hasOwn(files, "run.sh"), "Acceptance package needs run.sh");
 const bindings = z.record(id, z.strictObject({ featureId: id, sampleId: id.optional() }));
 const baseSha = z.string().regex(/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/);
 export const acceptanceFreezeInputSchema = acceptanceSettingsSchema.extend({
@@ -124,9 +124,20 @@ export const acceptanceStatusOutputSchema = packageRef.extend({
 });
 
 export const acceptanceReviseInputSchema = packageTarget.extend({
-  files: packageFiles,
+  files: packageFileUpdates.optional(),
   reason: id,
   bindings: bindings.optional(),
+  fromVersion: version.optional(),
+  deleteFiles: z.array(packagePath).max(MAX_ACCEPTANCE_FILES).optional(),
+}).superRefine(({ fromVersion, files, deleteFiles }, ctx) => {
+  if (fromVersion === undefined) {
+    if (!files || !Object.hasOwn(files, "run.sh")) {
+      ctx.addIssue({ code: "custom", path: ["files"], message: "Acceptance package needs run.sh" });
+    }
+    if (deleteFiles !== undefined) {
+      ctx.addIssue({ code: "custom", path: ["deleteFiles"], message: "Deleting files requires fromVersion" });
+    }
+  }
 });
 export const acceptanceReviseOutputSchema = acceptanceFreezeOutputSchema;
 

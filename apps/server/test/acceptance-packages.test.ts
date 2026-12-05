@@ -150,6 +150,45 @@ test("revision keeps the existing frozen version active and cancellation aborts 
   }
 });
 
+test("revision copies an earlier frozen volume, applies only named edits, and checks the base twice without host files", async () => {
+  const f = await fixture();
+  try {
+    const { packageId } = await f.freeze();
+    await until(() => f.wakes[0]);
+    const volume = (version: number) => `ygg-acc-${packageId}-v${version}`;
+    const replace = { "run.sh": "Sensitive revised script marker\n" };
+    const revise = (input: Omit<Parameters<typeof f.packages.revise>[1], "packageId" | "reason">) =>
+      f.packages.revise(f.project, { packageId, reason: "Review the previous checks", ...input }, "chain");
+    expect(revise({ fromVersion: 1, files: replace })).toEqual({ packageId, version: 2, state: "checking" });
+    await until(() => f.wakes[1]);
+    expect(f.status({ packageId })).toMatchObject({ version: 2, state: "frozen", baseRuns: [{}, {}] });
+    expect(f.engine.volumes.get(volume(1))).toEqual(f.files);
+    expect(f.engine.volumes.get(volume(2))).toEqual({ ...f.files, ...replace });
+
+    const added = { "fixtures/new.txt": "Sensitive addition marker\n" };
+    expect(revise({ fromVersion: 1, files: added, deleteFiles: ["fixtures/private-label.txt"] }).version).toBe(3);
+    await until(() => f.wakes[2]);
+    expect(f.engine.volumes.get(volume(3))).toEqual({ "run.sh": f.files["run.sh"], ...added });
+    expect(f.engine.uploads).toHaveLength(1);
+    expect(f.engine.copies.map(({ sourceVolume, volume, files, deleteFiles }) => ({ sourceVolume, volume, files, deleteFiles }))).toEqual([
+      { sourceVolume: volume(1), volume: volume(2), files: replace, deleteFiles: [] },
+      { sourceVolume: volume(1), volume: volume(3), files: added, deleteFiles: ["fixtures/private-label.txt"] },
+    ]);
+    expect(f.engine.runs.map(run => run.volume)).toEqual([volume(1), volume(1), volume(2), volume(2), volume(3), volume(3)]);
+    for (const file of await Array.fromAsync(new Bun.Glob("**/*").scan({ cwd: f.root, absolute: true, dot: true }))) {
+      expect(await Bun.file(file).text()).not.toContain("Sensitive");
+    }
+
+    f.engine.reports = [[{ ...newRed, outcome: "pass" }], [{ ...newRed, outcome: "pass" }]];
+    expect(revise({ fromVersion: 3 }).version).toBe(4);
+    await until(() => f.wakes[3]);
+    expect(f.status({ packageId })).toMatchObject({ state: "rejected", activeVersion: 3,
+      problems: [{ code: "new_passes_on_base", test: newRed.test }] });
+    expect(f.engine.volumes.has(volume(4))).toBeFalse();
+    expect(() => revise({ fromVersion: 4 })).toThrow("Choose a frozen version");
+  } finally { await f.close(); }
+});
+
 test("legacy SQLite project settings and package metadata reopen unchanged", async () => {
   const f = await fixture();
   try {
