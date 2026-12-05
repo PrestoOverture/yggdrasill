@@ -468,6 +468,58 @@ sandboxTest("restart during a coordinator briefing retains partial output only i
   } finally { await h.close(); }
 }, testTimeout);
 
+sandboxTest("restart briefings preserve whole unanswered requests after the last completed coordinator reply", async () => {
+  const h = await harness();
+  try {
+    const first = (await h.select()).conversation.coordinator!.sessionId!;
+    const answered = `Earlier request ${"already considered ".repeat(60)}answered tail`;
+    await h.send(answered);
+    await h.reply("answered tail");
+    const interruptedText = `hold coordinator\n${"Long requirement with details. ".repeat(60)}\nInterrupted request tail.`;
+    await h.send(interruptedText);
+    await until("partial coordinator reply", async () => (await h.sessionEvents(first))
+      .find(({ event }) => event.kind === "agent_message" && event.text === "Coordinator is still working"));
+    for (let i = 0; i < 10; i++) await h.send(`Queued follow-up ${i}`);
+    const queuedText = `Next request\n${"Keep this entire paragraph. ".repeat(60)}\nQueued request tail.`;
+    await h.send(queuedText);
+    await h.restart();
+    const text = await until("fresh coordinator briefing", async () => {
+      const id = (await h.history()).conversation.coordinator?.sessionId;
+      if (!id || id === first) return;
+      for (const { event } of await h.sessionEvents(id)) {
+        if (event.kind === "user_message" && event.coordinatorTurnKind === "briefing") return event.text;
+      }
+    });
+    const full = text.split("Unanswered person messages:\n")[1];
+    expect(full).toContain(interruptedText);
+    expect(full).toContain(queuedText);
+    expect(full).toContain("Queued follow-up 0");
+    expect(full).not.toContain("Earlier request");
+    expect(text).toContain("Send package files only inline to acceptance_freeze or acceptance_revise");
+    expect((await h.history()).entries.some(entry => entry.kind === "message" && entry.message.text === "Acknowledged")).toBeFalse();
+  } finally { await h.close(); }
+}, testTimeout);
+
+sandboxTest("a coordinator credits error stores the selected model and profile hint in the conversation", async () => {
+  const h = await harness();
+  try {
+    const { id } = await h.api("POST", "/profiles", 201, {
+      agentId: "claude", name: "Credits fixture", model: "fixture-coordinator-model", env: [],
+    }) as { id: string };
+    const sessionId = (await h.select(id)).conversation.coordinator!.sessionId!;
+    await h.send("fail-coordinator-credits");
+    const coordinator = await until("coordinator credits error", async () => {
+      const coordinator = (await h.history()).conversation.coordinator;
+      return coordinator?.status === "error" ? coordinator : undefined;
+    });
+    const quota = { model: "fixture-coordinator-model", hint: "Choose another model in the profile" };
+    expect(coordinator).toMatchObject({ detail: "quota", quotaError: quota });
+    expect(h.store.replayEvents(0, sessionId).map(({ event }) => event)).toContainEqual({
+      kind: "error", message: "Agent prompt failed: You're out of usage credits", quota,
+    });
+  } finally { await h.close(); }
+}, testTimeout);
+
 sandboxTest("get_task_diff returns exact candidate evidence to the project's coordinator only", async () => {
   const h = await harness();
   try {
@@ -1060,6 +1112,38 @@ sandboxTest("Claude worker launches with its shell temp root in session scratch"
     await h.close();
   }
 }, testTimeout);
+
+for (const agentId of ["claude", "codex"]) {
+  sandboxTest(`${agentId} coordinator launches with scratch denied to workers and host checks`, async () => {
+    const h = await harness({ swapAgents: agentId === "codex" });
+    let worker: Awaited<ReturnType<typeof confine>> | undefined;
+    let check: Awaited<ReturnType<typeof confine>> | undefined;
+    try {
+      await h.select();
+      await h.send("probe coordinator scratch");
+      const reply = await h.reply("Coordinator scratch: ");
+      if (reply.kind !== "message") throw new Error("Expected coordinator scratch environment");
+      const { TMPDIR, CLAUDE_CODE_TMPDIR } = JSON.parse(reply.message.text.slice("Coordinator scratch: ".length));
+      expect(TMPDIR).toStartWith(join(h.dataDir, "coordinator-scratch") + "/");
+      if (agentId === "claude") expect(CLAUDE_CODE_TMPDIR).toBe(TMPDIR);
+      const marker = join(TMPDIR, "coordinator-marker");
+      expect(await readFile(marker, "utf8")).toBe("scratch fixture");
+      const tree = await createTaskWorktree(h.root, "scratch-denial", h.head);
+      worker = await confine("task-worker", tree.path, h.root, h.dataDir, "scratch-denial", { agentId: "codex" });
+      check = await confine("integration-check", tree.path, h.root, h.dataDir, "scratch-check-denial");
+      for (const boundary of [worker, check, check.setupLauncher!]) {
+        expect(boundary.args[1]).toContain(`(subpath ${JSON.stringify(join(h.dataDir, "coordinator-scratch"))})`);
+        const read = Bun.spawnSync([boundary.command, ...boundary.args, "/bin/cat", marker], { stderr: "pipe" });
+        expect(read.exitCode).not.toBe(0);
+        expect(read.stderr.toString()).toContain("Operation not permitted");
+      }
+    } finally {
+      await worker?.dispose();
+      await check?.dispose();
+      await h.close();
+    }
+  }, testTimeout);
+}
 
 sandboxTest("integration setup and check profiles do not inherit the worker home or Git rules", async () => {
   const h = await harness();
@@ -3850,7 +3934,7 @@ sandboxTest("acceptance MCP checks wake the coordinator and only attach a frozen
       isError: true, content: [{ text: expect.stringContaining("does not match the Task dispatch base") }],
     });
     const revision = (await h.callResults({ name: "acceptance_revise", args: {
-      packageId, files: { "run.sh": "exit 0" }, reason: "Improve coverage",
+      packageId, fromVersion: 1, reason: "Re-run the frozen files",
     } })).outputs[0];
     expect(revision.structuredContent).toMatchObject({ packageId, version: 2, state: "checking" });
     expect((await h.callResults({ name: "acceptance_cancel", args: { packageId, version: 1 } })).outputs[0].structuredContent)

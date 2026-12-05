@@ -24,14 +24,15 @@ async function accessOutcome(action: () => Promise<unknown>) {
 }
 
 if (import.meta.main) {
-  const [dataDir, metadata, ...sockets] = Bun.argv.slice(2);
-  const [data, acceptance, docker] = await Promise.all([
+  const [dataDir, metadata, scratchFile, ...sockets] = Bun.argv.slice(2);
+  const [data, acceptance, scratch, docker] = await Promise.all([
     Promise.all([accessOutcome(() => lstat(dataDir)), accessOutcome(() => readdir(dataDir))]),
     Promise.all([accessOutcome(() => lstat(metadata)), accessOutcome(() => readFile(metadata))]),
+    Promise.all([accessOutcome(() => lstat(scratchFile)), accessOutcome(() => readFile(scratchFile))]),
     Promise.all(sockets.map(unixSocketOutcome)),
   ]);
   console.log(JSON.stringify({
-    data: data.every(denied), acceptance: acceptance.every(denied),
+    data: data.every(denied), acceptance: acceptance.every(denied), scratch: scratch.every(denied),
     // Seatbelt can report a denied Unix connect as ECONNREFUSED.
     docker: docker.length > 0 && docker.every(result => denied(result) || result === "ECONNREFUSED"),
   }));

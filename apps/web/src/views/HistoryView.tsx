@@ -9,6 +9,7 @@ import {
   type ManagedM8SessionRole,
   type SessionViewModel,
 } from "../state/viewModels.js";
+import { AgentQuotaHint } from "./AgentQuotaHint.js";
 
 type HistoryViewProps = {
   sessions: readonly SessionViewModel[];
@@ -92,7 +93,10 @@ function SessionHistorySplit({
                       <span className="m8-history-event-text">{item.title}</span>
                     )}
                     {"message" in item && (
-                      <span className="m8-history-event-text">{item.message}</span>
+                      <div className="m8-history-event-text">
+                        {item.message}
+                        {item.quota && <AgentQuotaHint {...item.quota} />}
+                      </div>
                     )}
                   </div>
                 );

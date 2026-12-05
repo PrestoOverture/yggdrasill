@@ -1,7 +1,7 @@
 import type {
   AgentEvent,
   ApprovalOption,
-  CoordinatorTurnKind,
+  CoordinatorTurnKind, AgentQuotaError,
   SessionInfo,
   SessionStatus,
 } from "@ygg/protocol";
@@ -77,7 +77,7 @@ export type TimelineItem =
   | { kind: "status_notice"; key: string; status: SessionStatus; detail: string }
   | { kind: "plan"; key: string; entries: readonly PlanEntry[] }
   | SubagentItem
-  | { kind: "error"; key: string; message: string };
+  | { kind: "error"; key: string; message: string; quota?: AgentQuotaError };
 
 export type StatusBadgeMeta = {
   status: SessionStatus;
@@ -338,7 +338,7 @@ export function deriveSessionViewModel(
         }
         break;
       case "error":
-        timeline.push({ kind: "error", key: `err-${index}`, message: event.message });
+        timeline.push({ kind: "error", key: `err-${index}`, message: event.message, ...(event.quota && { quota: event.quota }) });
         break;
       case "plan":
         if (event.subagentId) timeline.push({ kind: "plan", key: `plan-${index}`, entries: event.entries });

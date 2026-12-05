@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { acceptanceSettingsSchema } from "./acceptance.js";
-import { approvalOptionSchema, sessionStatusSchema } from "./events.js";
+import { agentQuotaErrorSchema, approvalOptionSchema, sessionStatusSchema } from "./events.js";
 import {
   gitShaSchema, workItemCandidateSchema, workItemCheckSchema, workItemMessageDeliverySchema, workItemSchema,
 } from "./work-items.js";
@@ -26,6 +26,7 @@ export const projectCoordinatorSchema = z.object({
   sessionId: z.string().min(1).nullable(),
   status: sessionStatusSchema,
   detail: z.string().optional(),
+  quotaError: agentQuotaErrorSchema.optional(),
 });
 
 export const projectConversationSchema = z.object({

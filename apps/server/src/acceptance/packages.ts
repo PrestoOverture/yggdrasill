@@ -1,4 +1,4 @@
-import { createHash, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import type { Board, Project, AcceptanceRunReport } from "@ygg/protocol";
 import type {
   acceptanceCancelInputSchema, acceptanceFreezeInputSchema, acceptanceFreezeOutputSchema,
@@ -9,7 +9,7 @@ import { committedBoard } from "../board/files.js";
 import { gitLine } from "../board/git.js";
 import { ApiError } from "../http/errors.js";
 import type { Store } from "../store/index.js";
-import { acceptanceDigest, runAcceptance, type AcceptanceRunOptions, type ContainerEngine } from "./runner.js";
+import { acceptanceDigest, packageFileEntries, runAcceptance, type AcceptanceRunOptions, type ContainerEngine } from "./runner.js";
 
 type Freeze = z.infer<typeof acceptanceFreezeInputSchema>;
 type Status = z.infer<typeof acceptanceStatusOutputSchema>;
@@ -105,16 +105,14 @@ export function createAcceptancePackages(store: Store, engine: ContainerEngine, 
   }
 
   function launch(project: Project, record: PackageRecord, input: Omit<PackageVersion, "digest" | "version" | "volume" | "state">,
-    files: Freeze["files"], chainId: string, onChecking?: (version: number) => (() => void) | undefined):
+    files: Freeze["files"], chainId: string, onChecking?: (version: number) => (() => void) | undefined,
+    copy?: { source: PackageVersion; deleteFiles: string[] }):
       z.infer<typeof acceptanceFreezeOutputSchema> {
     if (stopped) throw new ApiError(409, "Server is stopping");
     const { packageId } = record;
     const version = record.versions.length + 1;
     const volume = `${volumePrefix}${packageId}-v${version}`;
-    const digest = acceptanceDigest(Object.entries(files).map(([path, content]) => ({
-      path, sha256: createHash("sha256").update(content).digest("hex"),
-    })));
-    const initial: PackageVersion = { ...input, packageId, version, volume, digest, chainId, state: "checking", step: "container" };
+    const initial: PackageVersion = { ...input, packageId, version, volume, digest: "", chainId, state: "checking", step: "container" };
     const publish = store.transaction(() => {
       save(project.id, record, initial);
       return onChecking?.(version);
@@ -132,7 +130,16 @@ export function createAcceptancePackages(store: Store, engine: ContainerEngine, 
       const baseRuns: AcceptanceRunReport[] = [];
       let infraError: string | undefined;
       try {
-        await engine.writePackage(volume, initial.settings.image, files, signal);
+        const { image } = initial.settings;
+        let digest: string;
+        if (copy) {
+          digest = await engine.revisePackage({ volume, image, files, deleteFiles: copy.deleteFiles,
+            sourceVolume: copy.source.volume, sourceDigest: copy.source.digest }, signal);
+        } else {
+          digest = acceptanceDigest(packageFileEntries(files));
+          await engine.writePackage(volume, image, files, signal);
+        }
+        update({ digest });
         for (let i = 0; i < 2; i++) {
           signal.throwIfAborted();
           const report = await runAcceptance(engine, {
@@ -251,12 +258,14 @@ export function createAcceptancePackages(store: Store, engine: ContainerEngine, 
       const latest = record.versions.at(-1)!;
       if (latest.state === "checking") throw new ApiError(409, "An acceptance check is still running");
       if (!record.activeVersion) throw new ApiError(409, "Only a frozen package can be revised");
-      const original = record.versions[record.activeVersion - 1];
+      const original = record.versions[(input.fromVersion ?? record.activeVersion) - 1];
+      if (original?.state !== "frozen") throw new ApiError(409, "Choose a frozen version of this acceptance package");
       const { packageId, baseSha, isolation, settings } = original;
       return launch(project, record, { packageId, baseSha, isolation,
         settings: { ...settings, cacheMounts: db.project(project.id).settings.acceptance?.cacheMounts },
         privateReport: { bindings: input.bindings ?? original.privateReport.bindings, reason: input.reason },
-      }, input.files, chainId, onChecking);
+      }, input.files ?? {}, chainId, onChecking,
+      input.fromVersion === undefined ? undefined : { source: original, deleteFiles: input.deleteFiles ?? [] });
     },
 
     cancel(project: Project, input: z.infer<typeof acceptanceCancelInputSchema>, chainId: string) {

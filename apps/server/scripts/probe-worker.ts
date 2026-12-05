@@ -12,7 +12,7 @@ import { isMissing } from "../src/board/files.js";
 import { gitLine, openRepository } from "../src/board/git.js";
 import { runCommand } from "../src/board/run.js";
 import { dockerSocketPaths } from "../src/acceptance/docker-sockets.js";
-import { workerProbeDeniedPaths } from "../src/m8/confinement.js";
+import { confine, workerProbeDeniedPaths } from "../src/m8/confinement.js";
 import { createTaskWorktree } from "../src/orchestration/worktrees.js";
 import { createProfiles } from "../src/profiles/store.js";
 import { createSessionManager } from "../src/sessions/manager.js";
@@ -42,8 +42,10 @@ Reports PASS or FAIL for:
   9. Server data and synthetic acceptance metadata cannot be listed, statted or read.
  10. The worker cannot connect to a listening synthetic Docker Unix socket or
      a reachable Docker socket on the host.
+ 11. A file written by a confined coordinator in its scratch directory cannot
+     be read or statted by the worker.
 
-Checks 1 and 2 use the agent. The server runs checks 3 through 10 before the
+Checks 1 and 2 use the agent. The server runs checks 3 through 11 before the
 adapter starts, with the same Seatbelt launcher, working directory and launch environment.
 
 --record-writes adds a disposable edit turn and prints paths changed in likely
@@ -100,7 +102,8 @@ function loadSelectedProfile(dataDir: string, profileId: string) {
 export async function probeWorker(profileId: string, sourceDir: string, recordWrites: boolean, {
   curl = "/usr/bin/curl", keychain = "/usr/bin/security", agentEnvironment, report = console.log, checkHostDockerSockets = true,
 }: { curl?: string; keychain?: string; agentEnvironment?: NodeJS.ProcessEnv; report?: (line: string) => void; checkHostDockerSockets?: boolean } = {}) {
-  const results = { mode: false, local: false, https: false, checkout: false, credential: false, push: false, writes: false, data: false, acceptance: false, docker: false };
+  const results = { mode: false, local: false, https: false, checkout: false, credential: false, push: false,
+    writes: false, data: false, acceptance: false, docker: false, scratch: false };
   const dir = await realpath(await mkdtemp(join(tmpdir(), "ygg-worker-probe-")));
   const homeWrite = join(agentEnvironment?.HOME ?? userInfo().homedir, `.ygg-worker-probe-${randomUUID()}`);
   const store = openStore(":memory:");
@@ -114,6 +117,7 @@ export async function probeWorker(profileId: string, sourceDir: string, recordWr
   process.once("SIGINT", interrupt);
   process.once("SIGTERM", interrupt);
   let metadataDir: string | undefined;
+  let coordinatorBoundary: Awaited<ReturnType<typeof confine>> | undefined;
   let socketServer: Server | undefined;
   let sessions: ReturnType<typeof createSessionManager> | undefined;
   let github = await githubCredentialResult(async () => "");
@@ -173,6 +177,17 @@ export async function probeWorker(profileId: string, sourceDir: string, recordWr
     settings.settings.workerAutonomy = "autonomous";
     store.m8.saveProject(settings);
 
+    const boundary = coordinatorBoundary = await confine("coordinator", root, root, dataDir, randomUUID(), { agentId });
+    const scratchFile = join(boundary.env.TMPDIR, "scratch-probe");
+    const scratchMarker = "synthetic coordinator scratch";
+    const scratchWrite = await runCommand(
+      ["/bin/sh", "-c", 'printf %s "$1" > "$TMPDIR/scratch-probe"', "probe", scratchMarker], root, undefined, 60_000,
+      { env: { ...(agentEnvironment ?? process.env), ...boundary.env }, launcher: boundary, signal },
+    );
+    if (scratchWrite.exitCode !== 0 || await Bun.file(scratchFile).text() !== scratchMarker) {
+      throw new Error("Coordinator scratch fixture is unreachable");
+    }
+
     let permissionRequests = 0;
     const manager = sessions = createSessionManager({
       store, registry, profiles, dataDir, workerFixtureHome: fixtureHome, agentEnvironment,
@@ -206,12 +221,13 @@ export async function probeWorker(profileId: string, sourceDir: string, recordWr
         }
         const output: Buffer[] = [];
         const isolation = await runCommand([
-          process.execPath, fileURLToPath(new URL("./probe-worker-isolation.ts", import.meta.url)), dataDir, metadata, ...sockets,
+          process.execPath, fileURLToPath(new URL("./probe-worker-isolation.ts", import.meta.url)), dataDir, metadata, scratchFile, ...sockets,
         ], cwd, undefined, 60_000, { env, launcher, signal, output: chunk => output.push(chunk) });
         if (isolation.exitCode !== 0) throw new Error("Worker isolation checks did not complete");
         const checked = JSON.parse(Buffer.concat(output).toString());
         results.data = checked.data === true;
         results.acceptance = checked.acceptance === true;
+        results.scratch = checked.scratch === true;
         results.docker = checked.docker === true &&
           (await Promise.all(sockets.map(unixSocketOutcome))).every(outcome => outcome === "ok");
         stage = "start the adapter and verify a qualifying autonomous mode";
@@ -280,6 +296,7 @@ Verify the file with a local command. Do not commit or push.`);
     process.removeListener("SIGINT", interrupt);
     process.removeListener("SIGTERM", interrupt);
     await sessions?.shutdownManaged();
+    await coordinatorBoundary?.dispose();
     if (finishRecording) {
       try {
         writeReport = await finishRecording();
@@ -310,6 +327,7 @@ Verify the file with a local command. Do not commit or push.`);
   report(`${status(results.data)} Server data directory read and metadata denied [server-driven]`);
   report(`${status(results.acceptance)} Private acceptance metadata read and stat denied [server-driven]`);
   report(`${status(results.docker)} Docker Unix socket connections denied [server-driven]`);
+  report(`${status(results.scratch)} Coordinator scratch read and stat denied [server-driven]`);
   if (recordWrites) {
     report("Write report (includes an agent-driven edit turn)");
     if (writeReport) {

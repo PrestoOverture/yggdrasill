@@ -7,6 +7,7 @@ import type {
   WorkItemDetailResponse,
 } from "@ygg/protocol";
 import { STRINGS } from "../i18n/strings.js";
+import { AgentQuotaHint } from "./AgentQuotaHint.js";
 import { isCheckingAcceptance } from "../state/m8-acceptance.js";
 import { formatShortSha } from "../state/board.js";
 import {
@@ -224,6 +225,7 @@ function WorkerTimelineItem({
       return (
         <div className="event-error" role="alert">
           {item.message}
+          {item.quota && <AgentQuotaHint {...item.quota} />}
         </div>
       );
     case "turn_end":
