@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
-import { lstat, mkdtemp, readdir, realpath, rm, stat, statfs } from "node:fs/promises";
+import { lstat, mkdtemp, readdir, realpath, rm, stat } from "node:fs/promises";
+import { hasMinimumFreeSpace } from "../disk-space.js";
 import { tmpdir, userInfo } from "node:os";
 import { isAbsolute, join, posix } from "node:path";
 import {
@@ -240,9 +241,7 @@ export async function runAcceptance(engine: ContainerEngine, spec: AcceptanceRun
   try {
     advance("disk");
     const tempRoot = await realpath(tmpdir());
-    const minimum = options.minFreeGb ?? Number(process.env.YGG_ACCEPTANCE_MIN_FREE_GB ?? 10);
-    const space = await statfs(tempRoot);
-    if (!Number.isFinite(minimum) || minimum < 0 || space.bavail * space.bsize < minimum * 1024 ** 3) throw new Error();
+    if (!await hasMinimumFreeSpace(tempRoot, options.minFreeGb)) throw new Error();
     advance("snapshot");
     gitShaSchema.parse(spec.commit);
     const settings = acceptanceSettingsSchema.parse(spec.settings);

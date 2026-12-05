@@ -7,6 +7,7 @@ import { openRepository } from "../board/git.js";
 import { ApiError } from "../http/errors.js";
 import { listWorktrees } from "../orchestration/worktrees.js";
 import { coordinatorReadEnvironment } from "./coordinator-reads.js";
+import { setupCacheDirectory } from "./setup-cache.js";
 import { workerCodexLaunch } from "./worker-codex.js";
 import { canonicalPath, workerState } from "./worker-state.js";
 import { workerGitEnvironment } from "./worker-git.js";
@@ -93,6 +94,7 @@ function policy(repositoryPaths: string[], dataDir: string, privateFiles: string
     `(deny file-write* ${pathRules(reserved, "subpath")})`,
     `(deny file-write-unlink ${pathRules(parents, "literal")})`,
     `(deny file-read-data ${pathRules(privateFiles, "literal")})`,
+    ...(checkScratch ? [`(deny file-read* (subpath ${JSON.stringify(join(dataDir, setupCacheDirectory))}))`] : []),
     ...(worker ? [
       `(deny file-write* ${regexRules(worker.protectedPatterns)})`,
       `(deny file-read* ${pathRules([dataDir, ...worker.acceptancePaths], "subpath")} ${pathRules(privateFiles, "literal")} ${pathRules(worker.dockerSockets, "literal")})`,
@@ -198,7 +200,11 @@ export async function confine(role: ManagedRole | "integration-check", cwd: stri
       command: sandbox,
       args: ["-p", integration ? `${filesystemPolicy}\n${testNetworkPolicy}` : filesystemPolicy],
       setupLauncher: integration ? { command: sandbox, args: ["-p", filesystemPolicy] } : undefined,
+      versionLauncher: integration ? { command: sandbox, args: ["-p", [
+        filesystemPolicy, testNetworkPolicy, "(deny file-write*)",
+      ].join("\n")] } : undefined,
       commonDir: repo.commonDir,
+      serverData,
       env: launchEnv,
       dispose,
     };
