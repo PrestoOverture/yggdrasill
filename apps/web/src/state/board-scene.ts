@@ -344,7 +344,10 @@ export function getBoardConcern(
   if (!concern) return;
   return {
     code: concern.code,
-    label: STRINGS.acceptance.concern(concern.taskNumber, concern.failingCount),
+    label: STRINGS.acceptance.concern(
+      concern.taskNumber,
+      concern.failingCount > 0 ? concern.failingCount : undefined,
+    ),
     emphasized: attention.some(item => item.code === concern.code && item.featureId === featureId),
   };
 }
@@ -1374,7 +1377,8 @@ export function buildFeatureNodeViewModels(
       sampleCount: feature.sampleCount,
       hasOutgoingTwig: feature.twigs.length > 0,
       rawSalience: feature.salience,
-      effectiveSalience: concern?.emphasized && salience === "quiet" ? "normal" : salience,
+      effectiveSalience:
+        lens === "attention" && concern?.emphasized && salience === "quiet" ? "normal" : salience,
       visibleLines,
       concern,
       signal: feature.signal,
@@ -1664,7 +1668,7 @@ export function describeL2Verification(
     const id = verification.workItemId;
     const task = id ? acceptanceTasksById?.get(id) : undefined;
     const taskNumber = id ? task?.number ?? taskNumberById?.get(id) ?? null : null;
-    const taskLabel = taskNumber === null ? null : `Task #${taskNumber}`;
+    const taskLabel = taskNumber === null ? null : STRINGS.boardEvidence.taskRef(taskNumber);
     const version = task?.state === "landed" && task.candidateSha === (verification.candidateSha ?? verification.commit)
       ? task.acceptance?.version
       : undefined;
@@ -1677,7 +1681,7 @@ export function describeL2Verification(
       taskNumber,
       taskLabel,
       workItemId: taskNumber === null ? null : id ?? null,
-      fullText: `${headline}${context}${inProcess ? " · in-process" : ""}`,
+      fullText: `${headline}${context}${inProcess ? ` · ${STRINGS.acceptance.isolation["in-process"]}` : ""}`,
       detail: reason,
     };
   }
@@ -1686,10 +1690,10 @@ export function describeL2Verification(
   const { state, workItemId } = verification;
   const headline = strings.headline(shortSha, state === "verified");
   const taskNumber = workItemId ? taskNumberById?.get(workItemId) ?? null : null;
-  const taskLabel = taskNumber === null ? null : `via Task #${taskNumber}`;
+  const taskLabel = taskNumber === null ? null : STRINGS.boardEvidence.viaTaskRef(taskNumber);
   return {
     state,
-    referenceLabel: strings.heading,
+    referenceLabel: STRINGS.boardEvidence.revertHeading,
     headline,
     taskNumber,
     taskLabel,
@@ -1804,10 +1808,6 @@ export function buildL2RailViewModel(
   const verification = describeL2Verification(
     sample.verification, options.taskNumberById, options.acceptanceTasksById, sample.language,
   );
-  // An older server can still send a solid pass with a revert verdict.
-  const status = verification?.referenceLabel && sample.status.code === "passed_verified"
-    ? { code: "passed_unfalsified" as const, text: revertEvidenceStrings(sample.language).passed }
-    : sample.status;
   const verify = deriveL2VerifyControl(sample, scene, options);
 
   return {
@@ -1821,7 +1821,7 @@ export function buildL2RailViewModel(
     ...(sample.output !== undefined && { output: sample.output }),
     layer: getLayerVisual(sample.layer),
     boundBy: sample.boundBy,
-    status: { token: status, visual: getStatusVisual(status.code) },
+    status: { token: sample.status, visual: getStatusVisual(sample.status.code) },
     reasons: sample.reasons,
     verification,
     verify,

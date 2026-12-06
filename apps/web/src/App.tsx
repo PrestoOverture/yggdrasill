@@ -24,6 +24,7 @@ import type {
   WorkItemDetailResponse,
 } from "@ygg/protocol";
 import {
+  ApiClientError,
   createApiClient,
   exchangePairingCredential,
   fetchBrowserSession,
@@ -68,8 +69,10 @@ import {
   createInitialTaskDetailState,
   executeM8ProjectSync,
   executeTaskDetailLoad,
+  executeTaskOutcomesRefresh,
   makeTaskDetailKey,
   selectTaskDetail,
+  shouldRefetchTaskOutcomes,
   shouldRefetchWorkItemDetail,
   type M8ProjectState,
   type TaskDetailState,
@@ -345,6 +348,8 @@ export function App({
   const taskDetailReqSeqRef = useRef(0);
   const taskDetailLatestReqRef = useRef<Map<string, number>>(new Map());
   const taskDetailAcceptedRevRef = useRef<Map<string, number>>(new Map());
+  const taskOutcomesReqSeqRef = useRef(0);
+  const taskOutcomesLatestReqRef = useRef<Map<string, number>>(new Map());
   const prefetchedFalsificationKeysRef = useRef<Set<string>>(new Set());
 
   useEffect(() => {
@@ -409,11 +414,31 @@ export function App({
     [api, m8, updateProjectM8State],
   );
 
+  const refreshTaskOutcomes = useCallback(
+    async (projectId: string) => {
+      if (!m8) return;
+      const requestId = ++taskOutcomesReqSeqRef.current;
+      taskOutcomesLatestReqRef.current.set(projectId, requestId);
+
+      await executeTaskOutcomesRefresh({
+        projectId,
+        requestId,
+        isLatestRequest: (projId, reqId) => taskOutcomesLatestReqRef.current.get(projId) === reqId,
+        fetchOutcomes: projId => m8.listTaskOutcomes(projId),
+        updateState: updateProjectM8State,
+        onSuccess: projId => setM8ErrorByProject(prev => ({ ...prev, [projId]: null })),
+        onError: (projId, error) => setM8ErrorByProject(prev => ({ ...prev, [projId]: error })),
+      });
+    },
+    [m8, updateProjectM8State],
+  );
+
   const syncProjectM8 = useCallback(
     async (projectId: string) => {
       if (!m8) return;
       const syncId = ++syncSeqRef.current;
       activeSyncIdByProjectRef.current.set(projectId, syncId);
+      taskOutcomesLatestReqRef.current.set(projectId, ++taskOutcomesReqSeqRef.current);
       setHistoryErrorByProject(prev => ({ ...prev, [projectId]: null }));
 
       await executeM8ProjectSync({
@@ -421,12 +446,18 @@ export function App({
         syncId,
         isCurrentSync: (projId, id) => activeSyncIdByProjectRef.current.get(projId) === id,
         fetchSnapshots: async projId => {
-          const [conversation, settings, workItems] = await Promise.all([
+          const [conversation, settings, workItems, taskOutcomes] = await Promise.all([
             m8.getConversation(projId),
             m8.getProjectSettings(projId),
             m8.listWorkItems(projId),
+            m8.listTaskOutcomes(projId).catch(err => {
+              if (err instanceof ApiClientError && (err.status === 404 || err.status === 501)) {
+                return [] as TaskOutcome[];
+              }
+              throw err;
+            }),
           ]);
-          return { conversation, settings, workItems };
+          return { conversation, settings, workItems, taskOutcomes };
         },
         updateState: updateProjectM8State,
         setLoading: (projId, loading) =>
@@ -493,6 +524,10 @@ export function App({
 
         updateProjectM8State(frameProjectId, state => applyM8Frame(state, message));
 
+        if (frameProjectId === selectedProjectIdRef.current && shouldRefetchTaskOutcomes(message)) {
+          void refreshTaskOutcomes(frameProjectId);
+        }
+
         const openPanel = rightPanelRef.current;
         if (
           frameProjectId === selectedProjectIdRef.current &&
@@ -522,7 +557,7 @@ export function App({
       }
       controller.stop();
     };
-  }, [effectiveBearerToken, isAuthenticated, loadTaskDetail, stubRuntime, syncProjectM8, updateProjectM8State]);
+  }, [effectiveBearerToken, isAuthenticated, loadTaskDetail, refreshTaskOutcomes, stubRuntime, syncProjectM8, updateProjectM8State]);
 
   useEffect(() => {
     if (!selectedProjectId || !m8) return;
@@ -550,28 +585,7 @@ export function App({
   const activeM8State = selectedProjectId
     ? (m8States.get(selectedProjectId) ?? createInitialM8ProjectState(selectedProjectId))
     : null;
-
-  const latestLandedSeq = activeM8State?.entries.reduce((latest, entry) =>
-    entry.kind === "card" && entry.card.kind === "task_landed" ? Math.max(latest, entry.seq) : latest,
-    0,
-  );
-  const landedTaskCount = activeM8State?.workItems.filter(item => item.state === "landed").length ?? 0;
-  const [outcomeSnapshot, setOutcomeSnapshot] = useState<{
-    projectId: string;
-    outcomes: TaskOutcome[];
-  } | null>(null);
-  const taskOutcomes = outcomeSnapshot?.projectId === selectedProjectId
-    ? outcomeSnapshot.outcomes
-    : undefined;
-  useEffect(() => {
-    if (!m8 || !selectedProjectId || (!latestLandedSeq && !landedTaskCount)) return;
-    if (isConnectionDisconnected(connectionStatus, demoEnabled)) return;
-    let ignore = false;
-    void m8.listTaskOutcomes(selectedProjectId).then(outcomes => {
-      if (!ignore) setOutcomeSnapshot({ projectId: selectedProjectId, outcomes });
-    }).catch(() => {});
-    return () => { ignore = true; };
-  }, [m8, selectedProjectId, latestLandedSeq, landedTaskCount, connectionStatus, demoEnabled]);
+  const taskOutcomes = activeM8State?.taskOutcomes;
 
   const projectTaskDetailsByWorkItemId = useMemo(() => {
     const map = new Map<string, WorkItemDetailResponse>();

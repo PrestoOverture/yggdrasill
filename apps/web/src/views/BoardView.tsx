@@ -760,7 +760,11 @@ export function L1FeatureRail({
           />
         </div>
 
-        {rail.header.concern && <p><ConcernMarker concern={rail.header.concern} showLabel /></p>}
+        {rail.header.concern && (
+          <div className="board-rail-concern">
+            <ConcernMarker concern={rail.header.concern} showLabel />
+          </div>
+        )}
 
         {rail.header.summary && <p className="board-rail-summary">{rail.header.summary}</p>}
 
@@ -1215,7 +1219,9 @@ export function L2SampleRail({
                       )}
                     </span>
                     {verification.acceptance.inProcess && (
-                      <span className="m8-acceptance-isolation">in-process</span>
+                      <span className="m8-acceptance-isolation" data-isolation="in-process">
+                        {STRINGS.acceptance.isolation["in-process"]}
+                      </span>
                     )}
                   </>
                 ) : (

@@ -64,7 +64,7 @@ export function resolveWorkerAutonomy(
 }
 
 /**
- * Resolves a project's automatic revert falsification setting, treating an omitted value as enabled.
+ * Resolves a project's automatic revert falsification setting, treating an omitted value as disabled.
  */
 export function resolveAutoFalsify(
   settings: Pick<ProjectSettings, "autoFalsify"> | null | undefined,
@@ -107,8 +107,10 @@ export function buildProjectSettingsPatch(
   const patch: UpdateProjectSettingsRequest = {};
   if (draft.acceptance) {
     const { image, network } = draft.acceptance;
-    const setupCommands = draft.acceptance.setupCommands.filter(command => command !== "");
-    const cacheMounts = draft.acceptance.cacheMounts.filter(mount => mount.hostPath || mount.containerPath);
+    const setupCommands = draft.acceptance.setupCommands.filter(command => command.trim() !== "");
+    const cacheMounts = draft.acceptance.cacheMounts.filter(
+      mount => mount.hostPath.trim() !== "" || mount.containerPath.trim() !== "",
+    );
     const parsed = acceptanceSettingsSchema.safeParse({
       ...(image.trim() && { image: image.trim() }),
       ...(network !== "bridge" || current.acceptance?.network !== undefined ? { network } : {}),

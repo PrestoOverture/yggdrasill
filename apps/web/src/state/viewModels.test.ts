@@ -147,3 +147,41 @@ test("History labels tagged coordinator prompts and falls back for legacy events
     { kindCode: "user_message", label: STRINGS.settings.historyEventUserMessage },
   ]);
 });
+
+test("deriveSessionViewModel preserves quota details on error events and omits quota when absent", () => {
+  const session: SessionInfo = {
+    id: "sess-err",
+    projectId: "proj-1",
+    profileId: "default:claude",
+    agentId: "claude",
+    title: "Coordinator",
+    cwd: "/repo",
+    status: "error",
+    createdAt: "2026-12-05T10:00:00.000Z",
+  };
+  const quota = { model: "claude-sonnet-4", hint: "Choose another model in the profile" };
+
+  const withQuota = deriveSessionViewModel(session, [
+    { kind: "status", status: "error", detail: "quota" },
+    { kind: "error", message: "Quota exhausted", quota },
+  ]);
+  expect(withQuota.statusBadge).toEqual({ status: "error", label: "Quota exhausted", tone: "danger" });
+  const quotaItem = withQuota.items.find(item => item.kind === "error");
+  expect(quotaItem).toEqual({
+    kind: "error",
+    key: "err-1",
+    message: "Quota exhausted",
+    quota,
+  });
+
+  const withoutQuota = deriveSessionViewModel(session, [
+    { kind: "error", message: "Adapter crashed" },
+  ]);
+  const plainErrorItem = withoutQuota.items.find(item => item.kind === "error");
+  expect(plainErrorItem).toEqual({
+    kind: "error",
+    key: "err-0",
+    message: "Adapter crashed",
+  });
+  expect("quota" in plainErrorItem!).toBe(false);
+});

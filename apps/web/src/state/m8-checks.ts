@@ -78,7 +78,7 @@ export type PendingLandConfirmation = {
   confirmed?: LandConfirmOptions;
   confirmedAcceptanceVersion?: number;
 } & (
-  | { kind: "acceptance"; failingCount?: number; version?: number }
+  | { kind: "acceptance"; failingCount?: number; infraError?: true; version?: number }
   | { kind: "unavailable" }
   | { kind: "partial"; skippedCount: number; diffFlags?: WorkItemCandidateDiffFlags }
   | { kind: "unreviewed" }
@@ -312,11 +312,14 @@ export function getInitialLandConfirmation(
   acceptance?: AcceptanceSummary,
 ): PendingLandConfirmation | null {
   const result = acceptanceResult(acceptance);
-  if (result && result.outcome !== "pass") {
+  const isInfraError = result?.outcome === "infra_error" || (!result && acceptance?.state === "infra_error");
+  if ((result && result.outcome !== "pass") || isInfraError) {
+    const failingCount = result && result.outcome !== "pass" ? acceptanceFailingCount(acceptance) : 0;
     return {
       kind: "acceptance",
       candidateSha,
-      failingCount: acceptanceFailingCount(acceptance),
+      ...(failingCount > 0 ? { failingCount } : {}),
+      ...(isInfraError ? { infraError: true as const } : {}),
       version: acceptance?.version,
       source: "local",
       originCandidateSha: candidateSha,
@@ -366,10 +369,13 @@ export function getLandConfirmationFromResponse(
       ? liveWorkItem.acceptance
       : undefined) ?? (originCandidateSha === confirmation.candidateSha ? fallbackAcceptance : undefined);
     const result = acceptanceResult(acceptance);
+    const failingCount = result && result.outcome !== "pass" ? acceptanceFailingCount(acceptance) : 0;
+    const isInfraError = result?.outcome === "infra_error" || (!result && acceptance?.state === "infra_error");
     return {
       kind: "acceptance",
       candidateSha: confirmation.candidateSha,
-      failingCount: acceptance && result?.outcome !== "pass" ? acceptanceFailingCount(acceptance) : undefined,
+      ...(failingCount > 0 ? { failingCount } : {}),
+      ...(isInfraError ? { infraError: true as const } : {}),
       version: acceptance?.version,
       source: "server",
       originCandidateSha,
@@ -463,10 +469,22 @@ export function resolveVisibleLandConfirmation(
   }
 
   if (workItem.candidateSha === pending.candidateSha) {
-    if (pending.kind === "acceptance" && pending.version !== undefined &&
-        workItem.acceptance?.version !== pending.version) return null;
-    if (pending.confirmed?.confirmAcceptanceFailed && pending.confirmedAcceptanceVersion !== undefined &&
-        workItem.acceptance?.version !== pending.confirmedAcceptanceVersion) return null;
+    const liveAcceptancePassed = acceptanceResult(workItem.acceptance)?.outcome === "pass";
+    if (pending.kind === "acceptance") {
+      if (liveAcceptancePassed) return null;
+      if (pending.version !== undefined && workItem.acceptance?.version !== pending.version) {
+        return null;
+      }
+    }
+    if (pending.confirmed?.confirmAcceptanceFailed) {
+      if (liveAcceptancePassed) return null;
+      if (
+        pending.confirmedAcceptanceVersion !== undefined &&
+        workItem.acceptance?.version !== pending.confirmedAcceptanceVersion
+      ) {
+        return null;
+      }
+    }
   }
 
   if (pending.kind === "partial" && hasPassedHostCheck(workItem.hostCheck, pending.candidateSha)) {
