@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "rev": 20,
+  "rev": 21,
   "testCommand": "bun test --reporter=junit --reporter-outfile=\"$YGG_JUNIT_PATH\"",
   "testTimeoutSec": 900,
   "coverageIgnore": [
@@ -58,6 +58,11 @@
       "id": "tasks",
       "name": "任务与合并",
       "summary": "协调者把每项代码改动交给 Task：工作者在自己的工作树里完成，服务器检查、协调者评审，再由我合并。"
+    },
+    {
+      "id": "board-mode",
+      "name": "看板模式",
+      "summary": "在看板上直接看到并处理等我决定的事，以及即将开始的工作。"
     }
   ],
   "rowSpans": {
@@ -90,6 +95,9 @@
     "tasks": [
       1,
       1,
+      1
+    ],
+    "board-mode": [
       1
     ],
     "_unsorted": []
@@ -3253,6 +3261,8 @@
         "apps/server/src/m8/worker-git.ts",
         "apps/server/src/m8/worker-codex.ts",
         "apps/server/src/m8/worker-state.ts",
+        "apps/server/src/m8/worker-temp.ts",
+        "apps/server/src/m8/worker-adapter.ts",
         "apps/server/src/m8/confinement.ts",
         "apps/server/src/mcp/task-tools.ts",
         "packages/protocol/src/work-items.ts",
@@ -3261,6 +3271,7 @@
         "apps/web/src/views/Sidebar.tsx",
         "apps/web/src/views/FilePreviewPanel.tsx",
         "apps/server/test/m8.test.ts",
+        "apps/server/test/worker-temp.test.ts",
         "apps/web/src/state/m8.test.ts",
         "apps/web/src/state/m8-shell.test.tsx"
       ],
@@ -3737,38 +3748,212 @@
           "id": "structure-needs-keeps",
           "text": "只靠结构测试的样例：有 keep 且全通过才得到结构类实绿；没有 keep 或有 keep 失败都不算。",
           "layer": "inference",
-          "place": 9,
           "test": {
             "file": "apps/server/test/board.test.ts",
             "name": "Merge evidence for %s",
             "bodyHash": "a25fbccc310d"
-          }
+          },
+          "place": 9
         },
         {
           "id": "check-kind-frozen",
           "text": "两次基线运行里同一测试的 check 分类不同，冻结以 test_set_changed 拒绝。",
           "layer": "inference",
-          "place": 10,
           "test": {
             "file": "apps/server/test/acceptance-packages.test.ts",
             "name": "freeze rejects a change in check classification between base runs",
             "bodyHash": "0f6e3b19d8fd"
-          }
+          },
+          "place": 10
         },
         {
           "id": "check-kind-match",
           "text": "候选的 check 分类必须和冻结时一致，省略等同于 behaviour；改成 structure 报基础设施错误。",
           "layer": "inference",
-          "place": 11,
           "test": {
             "file": "apps/server/test/acceptance-packages.test.ts",
             "name": "candidate checks must match freeze, with an omitted check equivalent to behaviour",
             "bodyHash": "67ac57dc186e"
-          }
+          },
+          "place": 11
         }
       ],
       "branchId": "evidence",
       "place": 2
+    },
+    {
+      "id": "board-decisions",
+      "paths": [
+        "packages/protocol/src/board-m8.ts",
+        "packages/protocol/test/board-m8.test.ts",
+        "apps/server/src/m8/board-snapshot.ts",
+        "apps/server/src/board/scene-cache.ts",
+        "apps/web/src/state/board-m8.ts",
+        "apps/web/src/state/board-m8.test.tsx",
+        "apps/web/src/views/BoardM8Cards.tsx",
+        "apps/web/src/views/M8DecisionControls.tsx",
+        "apps/server/test/m8.test.ts"
+      ],
+      "behaviours": [
+        {
+          "id": "signal-only",
+          "text": "地图节点只显示信号：待我决定显示一个 needs-you 标记，即将开始显示安静的虚线标记；节点不放按钮，矩形位置从不变化。",
+          "layer": "inference"
+        },
+        {
+          "id": "rail-actions",
+          "text": "L0 关注栏和 L1 侧栏可直接点审批选项、简短回答问题、合并就绪 Task（内联确认）；变基、停滞、失败、取消等只链接到 Task 面板。",
+          "layer": "inference"
+        },
+        {
+          "id": "dedup",
+          "text": "每张审批或问题卡在 L0 只出现一次，并出现在所关联每个特性的 L1 里；任何地方处理后处处清除。无范围的卡只出现在 L0。",
+          "layer": "inference"
+        },
+        {
+          "id": "attention-rank",
+          "text": "待决定排在失败和强制合并顾虑之后、活跃之前，不算紧急，也不会在注意力视角下变暗；就绪 Task 单独成平静的“就绪合并”组。",
+          "layer": "inference"
+        },
+        {
+          "id": "upcoming",
+          "text": "排队或等待依赖且声明了特性的 Task 是即将开始：没有显著度，不进注意力视角，在 L1 “即将开始”列表里列出。",
+          "layer": "inference"
+        },
+        {
+          "id": "server-compiled",
+          "text": "M8 部分由服务器从 SQLite 编译；只有 Task 变化时复用缓存的基础场景只刷新 M8 部分，客户端丢弃旧的修订。",
+          "layer": "inference"
+        }
+      ],
+      "samples": [
+        {
+          "id": "no-rect-change",
+          "text": "加入 M8 输入不改变任何矩形、点、状态或样例显著度。",
+          "layer": "inference",
+          "place": 0,
+          "test": {
+            "file": "packages/protocol/test/board-m8.test.ts",
+            "name": "M8 input changes no rect, point, status or sample salience",
+            "bodyHash": "fc19e2ae9517"
+          }
+        },
+        {
+          "id": "multi-feature-card",
+          "text": "关联两个特性的审批在 L0 是一条，两个特性上都有标记和 L1 条目。",
+          "layer": "inference",
+          "place": 1,
+          "test": {
+            "file": "packages/protocol/test/board-m8.test.ts",
+            "name": "a multi-feature approval is one L0 entry with a marker and an L1 entry on each feature",
+            "bodyHash": "aaded5b178c5"
+          }
+        },
+        {
+          "id": "unscoped-l0",
+          "text": "无范围的协调者问题只在 L0；已处理的卡和协调者 shell 审批从不出现。",
+          "layer": "inference",
+          "place": 2,
+          "test": {
+            "file": "packages/protocol/test/board-m8.test.ts",
+            "name": "an unscoped coordinator question appears in L0 only; resolved cards and coordinator shell approvals never do",
+            "bodyHash": "286ef9671334"
+          }
+        },
+        {
+          "id": "decision-rank",
+          "text": "待决定排在失败之后、活跃之前，就绪 Task 不是关注项。",
+          "layer": "inference",
+          "place": 3,
+          "test": {
+            "file": "packages/protocol/test/board-m8.test.ts",
+            "name": "pending decisions rank after failed and before active, and Ready Tasks are not attention items",
+            "bodyHash": "7d6d523b458e"
+          }
+        },
+        {
+          "id": "ready-group",
+          "text": "就绪 Task 在平静组里，带落后、超时、所需确认和合并意图。",
+          "layer": "inference",
+          "place": 4,
+          "test": {
+            "file": "packages/protocol/test/board-m8.test.ts",
+            "name": "a Ready Task sits in the calm group with base-behind, overdue, confirmations and a Merge intent",
+            "bodyHash": "f28f3a9630b9"
+          }
+        },
+        {
+          "id": "upcoming-marker",
+          "text": "排队和等待依赖的 Task 显示即将开始标记和 L1 列表，无显著度、不进关注。",
+          "layer": "inference",
+          "place": 5,
+          "test": {
+            "file": "packages/protocol/test/board-m8.test.ts",
+            "name": "queued and dependency-waiting Tasks are upcoming: marker and L1 list, no salience, not attention",
+            "bodyHash": "5ded5574ac20"
+          }
+        },
+        {
+          "id": "server-approval",
+          "text": "服务器上工作者的一次审批在两个 Task 特性上是一条看板决策，处理后清除。",
+          "layer": "inference",
+          "place": 6,
+          "test": {
+            "file": "apps/server/test/m8.test.ts",
+            "name": "M12 a worker approval is one Board decision on both Task features and clears once resolved",
+            "bodyHash": "fc1c3dd87689"
+          }
+        },
+        {
+          "id": "worker-active",
+          "text": "Task 工作者在工作树里未提交的编辑让其特性变为活跃。",
+          "layer": "inference",
+          "place": 7,
+          "test": {
+            "file": "apps/server/test/m8.test.ts",
+            "name": "M12 a Task worker's uncommitted worktree edit makes its Board features active",
+            "bodyHash": "99ef09233b27"
+          }
+        },
+        {
+          "id": "m8-refresh",
+          "text": "只有 Task 变化时，在缓存的基础场景上刷新看板的 M8 部分。",
+          "layer": "inference",
+          "place": 8,
+          "test": {
+            "file": "apps/server/test/m8.test.ts",
+            "name": "M12 a Task-only change refreshes the Board's M8 section on the cached base scene",
+            "bodyHash": "2f5850c95068"
+          }
+        },
+        {
+          "id": "web-intents",
+          "text": "看板意图映射到已有的客户端调用，参数确切，并强制内联合并确认。",
+          "layer": "inference",
+          "place": 9,
+          "test": {
+            "file": "apps/web/src/state/board-m8.test.tsx",
+            "name": "M12 Board state (18.3) > SC3: intents map to existing client calls with exact params and enforce inline Merge confirmations",
+            "bodyHash": "0e2a98291fce"
+          }
+        },
+        {
+          "id": "stale-click",
+          "text": "看板审批、回答或合并收到 409 时保留内联错误，并立即刷新一次 M8 场景。",
+          "layer": "inference",
+          "place": 10,
+          "test": {
+            "file": "apps/web/src/state/board-m8.test.tsx",
+            "name": "M12 Board rail UI fixes (m1–m3) > SC1 (m1): a 409 from Board approval, question answer, or Merge triggers exactly one immediate /board/scene/m8 call while keeping the inline error",
+            "bodyHash": "f6bbae06d554"
+          }
+        }
+      ],
+      "branchId": "board-mode",
+      "place": 0,
+      "title": "在看板上处理待我决定的事并看到即将开始的工作",
+      "summary": "需要我的审批、问题和就绪合并在树和关系图上标出，并可在看板侧栏直接审批、回答或合并，排队的 Task 显示为即将开始。",
+      "shortName": "看板决策"
     }
   ],
   "relations": [
@@ -4163,6 +4348,54 @@
           "quote": "const response = browserAuth.route(request, url, linkOrigin, bearer);"
         }
       ]
+    },
+    {
+      "featureId": "board-decisions",
+      "reliesOn": "board-map",
+      "text": "M8 部分叠加在树状地图的基础场景上，不改变其几何。",
+      "evidence": [
+        {
+          "path": "apps/server/src/board/scene-cache.ts",
+          "quote": "applyBoardSceneM8, compileBoardScene, compileBoardSceneM8, type Board, type BoardM8Snapshot, type BoardM8TaskContext,"
+        }
+      ]
+    },
+    {
+      "featureId": "board-decisions",
+      "reliesOn": "task-worktrees",
+      "text": "决策、就绪和即将开始都从持久的 Task 记录编译。",
+      "evidence": [
+        {
+          "path": "apps/server/src/m8/board-snapshot.ts",
+          "quote": "const records = store.m8.tasks.list(projectId);"
+        }
+      ]
+    },
+    {
+      "featureId": "board-decisions",
+      "reliesOn": "project-conversation",
+      "text": "看板上的审批和问题卡就是对话里待处理的卡，从 SQLite 读取。",
+      "evidence": [
+        {
+          "path": "apps/server/src/m8/board-snapshot.ts",
+          "quote": "const cards = store.m8.pendingDecisionCards(projectId).filter(({ card }) =>"
+        }
+      ]
+    },
+    {
+      "featureId": "board-decisions",
+      "reliesOn": "confined-merge",
+      "text": "看板上的合并沿用受限合并的确认选项。",
+      "evidence": [
+        {
+          "path": "apps/web/src/state/board-m8.ts",
+          "quote": "import type { LandConfirmOptions } from \"./m8-checks.js\";"
+        },
+        {
+          "path": "packages/protocol/src/board-m8.ts",
+          "quote": "/** Merge confirmations a Ready Task can require on the Board. `confirmUnreviewed` stays in the Task panel. */"
+        }
+      ]
     }
   ],
   "graphPlaces": {
@@ -4241,6 +4474,10 @@
     "solid-green": {
       "col": 2,
       "row": 3
+    },
+    "board-decisions": {
+      "col": 1,
+      "row": 4
     }
   }
 }
