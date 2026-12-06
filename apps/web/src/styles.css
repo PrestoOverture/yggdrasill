@@ -4187,6 +4187,11 @@ pre {
   line-height: 1.35;
 }
 
+.board-m8-question-text {
+  white-space: pre-line;
+  overflow-wrap: break-word;
+}
+
 .board-m8-feature-row {
   display: flex;
   align-items: center;

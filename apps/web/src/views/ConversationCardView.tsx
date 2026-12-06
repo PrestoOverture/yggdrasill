@@ -7,8 +7,10 @@ import { formatBoardTimestamp, formatShortSha } from "../state/board.js";
 import {
   deriveCardActions,
   formatConflictMarkersFailure,
+  getQuestionResolutionLabel,
   isConflictMarkersCard,
   isLandRefusedCard,
+  isSupersededCoordinatorQuestion,
   resolveReassignTargetId,
   type DeriveCardActionsOptions,
 } from "../state/m8-cards.js";
@@ -657,13 +659,16 @@ export function ConversationCardView({
 
       {card.kind === "question" && actions.kind === "question" && (
         <div className="m8-card-body">
-          <div className="m8-card-main-text">{card.text}</div>
+          <div className="m8-card-main-text m8-question-text">{card.text}</div>
           {card.resolution ? (
             <div className="m8-card-resolved">
-              <span className="meta-pill">
-                {card.resolution.status === "answered"
-                  ? STRINGS.cards.questionAnswered
-                  : STRINGS.cards.questionCancelled}
+              <span
+                className="meta-pill"
+                data-question-resolution={
+                  isSupersededCoordinatorQuestion(card) ? "superseded" : card.resolution.status
+                }
+              >
+                {getQuestionResolutionLabel(card)}
               </span>
             </div>
           ) : (
