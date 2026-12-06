@@ -219,6 +219,18 @@ const connection = new AgentApp()
       return outcome.outcome === "selected" ? outcome.optionId : null;
     }
 
+    async function alwaysPermission() {
+      const { outcome } = await client.request<RequestPermissionResponse>("session/request_permission", {
+        sessionId, toolCall: { toolCallId: "always-option", title: "Run with an always option", kind: "execute" },
+        options: [
+          { optionId: "allow-current", name: "Allow", kind: "allow_once" },
+          { optionId: "allow-always", name: "Always allow", kind: "allow_always" },
+          { optionId: "reject-current", name: "Reject", kind: "reject_once" },
+        ],
+      });
+      return outcome.outcome === "selected" ? outcome.optionId : null;
+    }
+
     function permission(kind: "read" | "edit" | "execute" | undefined, reject = true, id = sessionId, paths?: string[]) {
       return requestPermission({
         toolCallId: kind ?? "tool-approval", title: "Write a file", kind, locations: paths?.map(path => ({ path })),
@@ -315,6 +327,8 @@ const connection = new AgentApp()
         const results = await Promise.all(paths.map(path =>
           writeFile(path, "coordinator changed it\n").then(() => "wrote", () => "denied")));
         await message(`Direct writes: ${results.join(", ")}`);
+      } else if (prompt.text === "always option approval") {
+        await message(`Always option: ${await alwaysPermission()}`);
       } else if (prompt.text === "hold at coordinator approval") {
         await permission("read");
         await message("Coordinator approval settled");
@@ -491,6 +505,8 @@ const connection = new AgentApp()
         await message("Edited tracked.txt and holding");
         await hold();
         return { stopReason: "cancelled" };
+      } else if (brief === "always option approval") {
+        await message(`Always option: ${await alwaysPermission()}`);
       } else if (brief === "approval and hold") {
         const outcome = await requestPermission({ toolCallId: "execute", title: "Run a command", kind: "execute" });
         await message(`Execute option: ${outcome}`);

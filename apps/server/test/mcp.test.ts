@@ -287,7 +287,9 @@ test("the first relation batch arranges its final board and later writes keep Gr
     await call("upsert_feature", 18, { featureId: "alpha", title: "Alpha", branchId: "release" });
     expect((await stored()).graphPlaces).toMatchObject({ ...graphPlaces, zeta });
   });
-});
+  // Twelve Board writes, each a real Git commit of about ten process rounds (~1.7 s in all on an idle machine).
+  // Spawn latency multiplies while other suites run, so the 5 s default is too tight for this test.
+}, 20_000);
 
 test("hand-edited Graph cells repair in board and ID order, and clients cannot set positions via MCP", async () => {
   await withRelationBoard(async ({ client, boardFile, scene }) => {

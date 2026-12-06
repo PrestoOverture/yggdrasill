@@ -514,7 +514,72 @@ sandboxTest("restart briefings preserve whole unanswered requests after the last
     expect(text).toContain("Send package files only inline to acceptance_freeze or acceptance_revise");
     expect(text).toContain('The optional field "check" defaults to "behaviour"');
     expect(text).toContain('the candidate run includes at least one "keep" test and all "keep" tests pass');
-    expect((await h.history()).entries.some(entry => entry.kind === "message" && entry.message.text === "Acknowledged")).toBeFalse();
+    // This briefing carries unanswered messages, so its reply answers them in the conversation.
+    await until("briefing reply in the conversation", async () => (await h.history()).entries
+      .find(entry => entry.kind === "message" && entry.message.role === "coordinator" &&
+        entry.message.text === "Acknowledged" && entry.message.status === "complete"));
+  } finally { await h.close(); }
+}, testTimeout);
+
+sandboxTest("a person message carried by a restart briefing is not delivered again afterwards", async () => {
+  const h = await harness();
+  try {
+    const first = (await h.select()).conversation.coordinator!.sessionId!;
+    await h.send("hold coordinator");
+    await until("partial coordinator reply", async () => (await h.sessionEvents(first))
+      .find(({ event }) => event.kind === "agent_message" && event.text === "Coordinator is still working"));
+    const down = await h.send("Sent while the coordinator is down");
+    await h.restart();
+    const second = await until("fresh coordinator", async () => {
+      const id = (await h.history()).conversation.coordinator?.sessionId;
+      return id && id !== first ? id : undefined;
+    });
+    await until("restart briefing and every queued turn settled", () => {
+      const turns = h.store.m8.turns.list(h.project.id);
+      const briefing = turns.filter(turn => turn.kind === "briefing").at(-1);
+      return briefing?.state === "complete" && turns.every(turn => turn.state !== "queued" && turn.state !== "running") || undefined;
+    });
+    await until("idle coordinator", async () => (await h.history()).conversation.coordinator?.status === "idle" || undefined);
+    const prompts = (await h.sessionEvents(second)).flatMap(({ event }) => event.kind === "user_message" ? [event] : []);
+    expect(prompts.map(prompt => prompt.coordinatorTurnKind)).toEqual(["briefing"]);
+    expect(prompts[0]!.text).toContain(`Person message ${down.seq}\nSent while the coordinator is down`);
+    expect(prompts[0]!.text).toContain("They are delivered only here and will not be sent again");
+    const carried = h.store.m8.turns.list(h.project.id).find(turn => turn.kind === "briefing" && turn.carried);
+    expect(carried?.carried?.messageIds).toContain(down.id);
+    const userTurn = h.store.m8.turns.list(h.project.id).find(turn => turn.conversationMessageId === down.id);
+    expect(userTurn).toMatchObject({ state: "complete" });
+    // Tasks started while answering it join the message's request chain, as in its own user turn.
+    expect(carried?.chainId).toBe(userTurn!.chainId);
+    const entries = (await h.history()).entries;
+    const reply = entries.find(entry => entry.kind === "message" && entry.message.role === "coordinator" &&
+      entry.message.sessionId === second);
+    expect(reply).toMatchObject({ message: { text: "Acknowledged", status: "complete" } });
+    expect(h.store.m8.project(h.project.id).lastCoordinatorReplySeq).toBeGreaterThanOrEqual(down.seq);
+  } finally { await h.close(); }
+}, testTimeout);
+
+sandboxTest("a confined Claude coordinator's approval card drops the unsavable always option; a worker card keeps it", async () => {
+  const h = await harness();
+  try {
+    await h.select();
+    await h.send("always option approval");
+    const coordinatorCard = await h.card("approval", card => card.kind === "approval" && !card.workItemId &&
+      card.title === "Run with an always option");
+    if (coordinatorCard.card.kind !== "approval") throw new Error("Expected an approval card");
+    expect(coordinatorCard.card.options.map(option => option.kind)).toEqual(["allow_once", "reject_once"]);
+    await h.api("POST", `${h.conversation}/cards/${coordinatorCard.id}/approval`, 400, { optionId: "allow-always" });
+    await h.api("POST", `${h.conversation}/cards/${coordinatorCard.id}/approval`, 200, { optionId: "allow-current" });
+    await h.reply("Always option: allow-current");
+
+    await h.create({ title: "Worker always option", brief: "always option approval" });
+    const workerCard = await h.card("approval", card => card.kind === "approval" && Boolean(card.workItemId) &&
+      card.title === "Run with an always option");
+    if (workerCard.card.kind !== "approval") throw new Error("Expected an approval card");
+    expect(workerCard.card.options).toEqual([
+      { optionId: "allow-current", name: "Allow", kind: "allow_once" },
+      { optionId: "allow-always", name: "Always allow", kind: "allow_always" },
+      { optionId: "reject-current", name: "Reject", kind: "reject_once" },
+    ]);
   } finally { await h.close(); }
 }, testTimeout);
 
@@ -4195,6 +4260,10 @@ sandboxTest("M11 retires inactive frozen packages, preserves their history, and 
     expect(acceptanceStatusOutputSchema.parse(after.structuredContent)).toMatchObject({ state: "frozen", retired: true });
     expect(acceptanceStatusOutputSchema.parse(after.structuredContent).activeVersion).toBeUndefined();
     await h.restart();
+    // The first message after a restart is carried by the restart briefing, so the tool calls follow it.
+    const back = await h.send("Back after the restart");
+    await until("restart briefing carrying the first message", () => h.store.m8.turns.list(h.project.id).find(turn =>
+      turn.kind === "briefing" && turn.state === "complete" && turn.carried?.messageIds.includes(back.id)));
     const [persisted, refusedAttachment, refusedRevision] = (await h.callResults(status, { name: "create_task", args: {
       profileId: h.workerProfileId, title: "Try retired package", brief: "quick", acceptancePackageId: packageId,
     } }, { name: "acceptance_revise", args: { packageId, reason: "Try retired package", files: { "run.sh": "exit 0" } } })).outputs;

@@ -9,7 +9,7 @@ import {
 import { makeAcceptanceLand } from "../src/acceptance/board-evidence.js";
 import type { PackageVersion } from "../src/acceptance/packages.js";
 import { acceptanceFailed } from "../src/acceptance/task-evidence.js";
-import { bodyHash } from "../src/board/body-hash.js";
+import { bodyHash, inspectTestBinding, testBodies } from "../src/board/body-hash.js";
 import { loadBoard } from "../src/board/files.js";
 import { gitLine, gitProcessLimit, openRepository, parsePorcelainDirtyFiles } from "../src/board/git.js";
 import { parseJUnit } from "../src/board/junit.js";
@@ -756,6 +756,62 @@ test.each([
     }
     expect((await boardApi(store, root).get()).features[0].samples[0]).toMatchObject({
       status: "stale", reasons: [reason],
+    });
+  });
+});
+
+const wrapperFile = "tests/wrapped.test.ts";
+const wrapped = (body: string) => [
+  'import { expect, test } from "bun:test";',
+  'import { confinedTest } from "./helpers";',
+  'const skipReason = process.env.YGG_CONFINED === "1" ? "nested sandbox" : undefined;',
+  "function sandboxTest(name: string, run: () => Promise<void>, timeout: number) {",
+  "  if (skipReason) test.skip(`${name} (${skipReason})`, run, timeout);",
+  "  else test(name, run, timeout);",
+  "}",
+  "const liveTest = process.env.LIVE === \"1\" ? test : test.skip;",
+  `sandboxTest("x", async () => { expect(${body}).toBe(1); }, 20_000);`,
+  'confinedTest("imported", async () => {});',
+  'liveTest("aliased", () => {});',
+  "",
+].join("\n");
+
+test("tests declared through local, aliased and imported wrappers are found and hashed", () => {
+  const source = wrapped("1");
+  for (const name of ["x", "imported", "aliased"]) {
+    expect(inspectTestBinding(wrapperFile, source, name)).toEqual({ verified: true, bodyHash: bodyHash(wrapperFile, source, name) });
+    expect(bodyHash(wrapperFile, source, name)).toMatch(/^[0-9a-f]{12}$/);
+  }
+  expect(bodyHash(wrapperFile, wrapped("2 - 1"), "x")).not.toBe(bodyHash(wrapperFile, source, "x"));
+  expect(bodyHash(wrapperFile, wrapped("2 - 1"), "imported")).toBe(bodyHash(wrapperFile, source, "imported"));
+  // The wrapper's own forwarding calls are its definition, so the file stays completely parsed.
+  expect([...testBodies(wrapperFile, source)!.keys()].map(key => JSON.parse(key)[0])).toEqual(["x", "imported", "aliased"]);
+  // A helper ending in Test that is neither imported nor forwarding a name is not a test.
+  expect(bodyHash("plain.test.ts", 'function makeTest(n: number) { return n; }\nmakeTest("y", () => {});', "y")).toBeUndefined();
+});
+
+test("a sample bound to a wrapped test turns stale when that test body changes", async () => {
+  await withRepository(async ({ root, board, store }) => {
+    const source = wrapped("1");
+    await write(root, wrapperFile, source);
+    const binding = inspectTestBinding(wrapperFile, source, "x");
+    if ("suggestions" in binding) throw new Error("Expected the wrapped test to be found");
+    expect(binding.bodyHash).toMatch(/^[0-9a-f]{12}$/);
+    board.features[0].paths = ["src/owned.ts"];
+    board.features[0].samples = [{ ...bound, test: { file: wrapperFile, name: "x", bodyHash: binding.bodyHash } }];
+    await write(root, ".yggdrasill/board.json", JSON.stringify(board));
+    const initial = await commit(root, "Bind a wrapped test");
+    updateBoardState(await boardStatePath(await openRepository(root)), state => {
+      state.runs.push({
+        id: "run", commit: initial, dirty: false, dirtyFiles: [], startedAt: new Date().toISOString(), exitCode: 0,
+        results: [{ file: wrapperFile, name: "x", status: "passed" }],
+      });
+    });
+    expect((await boardApi(store, root).get()).features[0].samples[0]).toMatchObject({ status: "passed_unfalsified", reasons: [] });
+    await write(root, wrapperFile, wrapped("2 - 1"));
+    await commit(root, "Change the wrapped test body");
+    expect((await boardApi(store, root).get()).features[0].samples[0]).toMatchObject({
+      status: "stale", reasons: ["test_changed_since_binding", "test_changed_since_run"],
     });
   });
 });
