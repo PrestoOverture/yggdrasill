@@ -1,7 +1,7 @@
 import { lstat, mkdir, readdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import type { Stats } from "node:fs";
 import { tmpdir } from "node:os";
-import { basename, isAbsolute, join, resolve } from "node:path";
+import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 
 /**
  * Task worker and integration-check temp directories live directly under the OS temp directory as
@@ -90,6 +90,8 @@ export async function sweepWorkerTemp(dataDir: string, sweep: WorkerTempSweep): 
   for (const [path, record] of candidates) {
     const owner = workerTempOwner(basename(path))!;
     if (live.has(path) || !sweep.removable(owner)) continue;
+    // A registry record may only name a directory directly under the temp root being swept.
+    if (await realpath(dirname(path)).catch(() => undefined) !== tempRoot) continue;
     let entry: Stats | undefined;
     try {
       entry = await lstat(path);
