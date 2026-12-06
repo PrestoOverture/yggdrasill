@@ -40,6 +40,7 @@ export function ApprovalOptionButtons({
 
 export function QuestionAnswerForm({
   ariaLabel,
+  ariaLabelledBy,
   busy,
   canAnswer = true,
   placeholder = STRINGS.cards.questionPlaceholder,
@@ -48,7 +49,8 @@ export function QuestionAnswerForm({
   disabledReason,
   onSubmitAnswer,
 }: {
-  ariaLabel: string;
+  ariaLabel?: string;
+  ariaLabelledBy?: string;
   busy: boolean;
   canAnswer?: boolean;
   placeholder?: string;
@@ -78,6 +80,7 @@ export function QuestionAnswerForm({
         disabled={busy || !canAnswer}
         placeholder={placeholder}
         aria-label={ariaLabel}
+        aria-labelledby={ariaLabelledBy}
         title={!canAnswer ? disabledReason : undefined}
         onChange={event => setQuestionText(event.target.value)}
       />

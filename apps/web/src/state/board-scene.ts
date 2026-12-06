@@ -405,6 +405,7 @@ export type EdgeViewModel = {
 export type L0RailViewModel = {
   level: "L0";
   title: string;
+  m8Titles: NonNullable<BoardScene["m8"]>["titles"] | null;
   attention: Readonly<BoardScene["rail"]["attention"]>;
   attentionEntries: readonly L0AttentionEntry[];
   readyToMerge: L0ReadyGroupViewModel | null;
@@ -1455,6 +1456,7 @@ export function buildL0RailViewModel(
   return {
     level: "L0",
     title: scene.rail.titles.attention,
+    m8Titles: scene.m8?.titles ?? null,
     attention: scene.rail.attention,
     attentionEntries: buildL0AttentionEntries(scene),
     readyToMerge: buildL0ReadyGroup(scene),

@@ -4181,12 +4181,6 @@ pre {
   line-height: 1.35;
 }
 
-.board-m8-card-subtitle {
-  font-size: 12px;
-  color: var(--text-muted);
-  line-height: 1.35;
-}
-
 .board-m8-feature-row {
   display: flex;
   align-items: center;

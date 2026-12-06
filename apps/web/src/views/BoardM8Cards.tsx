@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import type { BoardIntent, BoardM8Decision, BoardM8Intent, BoardM8Ready } from "@ygg/protocol";
 import { STRINGS } from "../i18n/strings.js";
 import {
@@ -100,6 +100,7 @@ export function BoardM8DecisionCard({
   decision,
   features,
   featurePrefix,
+  needsYouTitle,
   showUnscoped = false,
   mutationBusy,
   onDispatchIntent,
@@ -108,11 +109,13 @@ export function BoardM8DecisionCard({
   decision: BoardM8Decision;
   features: readonly BoardFeatureLinkViewModel[];
   featurePrefix?: string;
+  needsYouTitle?: string;
   showUnscoped?: boolean;
   mutationBusy: boolean;
   onDispatchIntent: (intent: BoardIntent) => void;
   onDispatchM8: BoardM8DispatchFn;
 }) {
+  const headlineId = useId();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -153,6 +156,7 @@ export function BoardM8DecisionCard({
   }
 
   const headline = decision.kind === "approval" ? decision.title : decision.question;
+  const badgeLabel = needsYouTitle ?? STRINGS.board.attentionTags.pending_decision;
 
   return (
     <article
@@ -163,7 +167,7 @@ export function BoardM8DecisionCard({
     >
       <div className="board-m8-card-top">
         <span className="board-attention-tag" data-attention-code="pending_decision">
-          {STRINGS.board.attentionTags.pending_decision}
+          {badgeLabel}
         </span>
         {decision.task && (
           <BoardM8TaskRefLink
@@ -181,10 +185,9 @@ export function BoardM8DecisionCard({
         onDispatchIntent={onDispatchIntent}
       />
 
-      <div className="board-m8-card-title">{headline}</div>
-      {decision.text && decision.text !== headline && (
-        <div className="board-m8-card-subtitle">{decision.text}</div>
-      )}
+      <div id={headlineId} className="board-m8-card-title">
+        {headline}
+      </div>
 
       {decision.kind === "approval" ? (
         <ApprovalOptionButtons
@@ -201,7 +204,7 @@ export function BoardM8DecisionCard({
         />
       ) : (
         <QuestionAnswerForm
-          ariaLabel={decision.question}
+          ariaLabelledBy={headlineId}
           busy={disabledAll}
           canAnswer={decision.intent.enabled}
           disabledReason={decision.intent.disabledReason ?? undefined}
@@ -450,7 +453,7 @@ export function BoardM8ComingUpSection({
             {item.otherFeatures.length > 0 && (
               <BoardM8FeatureChips
                 features={item.otherFeatures}
-                prefix={alsoAffectsTitle}
+                prefix={alsoAffectsTitle ?? comingUp.alsoAffectsTitle}
                 onDispatchIntent={onDispatchIntent}
               />
             )}

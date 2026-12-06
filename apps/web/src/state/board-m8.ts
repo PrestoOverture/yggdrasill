@@ -17,9 +17,19 @@ import {
   type WorkItemCandidateChanged,
 } from "@ygg/protocol";
 import { STRINGS } from "../i18n/strings.js";
-import type { BoardSceneFetchResult, BoardSceneM8RefreshResult } from "../api/client.js";
+import {
+  ApiClientError,
+  type BoardSceneFetchResult,
+  type BoardSceneM8RefreshResult,
+} from "../api/client.js";
 import type { LandConfirmationRequired, M8Client } from "../api/m8-client.js";
 import type { LandConfirmOptions } from "./m8-checks.js";
+import { computeBackoffMs } from "./reconnect.js";
+
+export const BOARD_M8_RETRY_BASE_DELAY_MS = 1_000;
+export const BOARD_M8_RETRY_MAX_DELAY_MS = 15_000;
+export const BOARD_M8_RETRY_FACTOR = 2;
+export const BOARD_M8_MAX_RETRY_ATTEMPTS = 5;
 
 export type BoardM8MergeIntent = Extract<BoardM8Intent, { code: "merge_task" }>;
 export type BoardM8OpenTaskIntent = Extract<BoardM8Intent, { code: "open_task" }>;
@@ -73,6 +83,7 @@ export type L1WaitingForYouEntryViewModel =
 
 export type L1WaitingForYouViewModel = {
   title: string;
+  needsYouTitle: string;
   alsoAffectsTitle: string;
   items: readonly L1WaitingForYouEntryViewModel[];
   decisions: readonly L1WaitingDecisionViewModel[];
@@ -85,6 +96,7 @@ export type L1ComingUpItemViewModel = BoardM8Upcoming & {
 
 export type L1ComingUpViewModel = {
   title: string;
+  alsoAffectsTitle: string;
   items: readonly L1ComingUpItemViewModel[];
 };
 
@@ -128,12 +140,26 @@ export type BoardSceneSyncCallbacks = {
   onError: (projectId: string, message: string) => void;
 };
 
+export type BoardSceneSyncTimers<Handle = ReturnType<typeof setTimeout>> = {
+  schedule: (cb: () => void, delayMs: number) => Handle;
+  cancel: (handle: Handle) => void;
+};
+
+export type BoardSceneSyncOptions<Handle = ReturnType<typeof setTimeout>> = {
+  retryBaseDelayMs?: number;
+  retryMaxDelayMs?: number;
+  retryFactor?: number;
+  maxRetryAttempts?: number;
+  timers?: BoardSceneSyncTimers<Handle>;
+};
+
 export type BoardSceneSyncController = {
   getState: () => BoardSceneM8State | null;
   setActiveProject: (projectId: string | null) => void;
   applyLocalScene: (projectId: string, scene: BoardScene) => void;
   fetchFullScene: (projectId: string, options?: { showLoading?: boolean }) => Promise<void>;
   refreshM8: (projectId: string, options?: { fresh?: boolean }) => Promise<void>;
+  cancelRetry: () => void;
   handleWsMessage: (message: { type: string; projectId?: string }) => Promise<BoardWsRefreshKind>;
 };
 
@@ -167,6 +193,7 @@ export type DispatchBoardM8IntentResult =
   | {
       ok: false;
       error: string;
+      conflict?: boolean;
       confirmation?: LandConfirmationRequired;
       candidateChanged?: WorkItemCandidateChanged;
     };
@@ -354,6 +381,7 @@ export function buildL1WaitingForYou(
   if (items.length === 0) return null;
   return {
     title: refs.title || m8.titles.waitingForYou,
+    needsYouTitle: m8.titles.needsYou,
     alsoAffectsTitle: m8.titles.alsoAffects,
     items,
     decisions,
@@ -388,6 +416,7 @@ export function buildL1ComingUp(
   if (items.length === 0) return null;
   return {
     title: refs.title || m8.titles.comingUp,
+    alsoAffectsTitle: m8.titles.alsoAffects,
     items,
   };
 }
@@ -548,19 +577,62 @@ export function classifyBoardWsRefresh(
 
 /**
  * Headless Board scene sync controller coordinating full `/board/scene` loads,
- * cheap `/board/scene/m8` refreshes, and server-identity staleness checks.
+ * cheap `/board/scene/m8` refreshes, server-identity staleness checks, and
+ * bounded backoff retries after failed `/board/scene/m8` refreshes.
  */
-export function createBoardSceneSyncController(
+export function createBoardSceneSyncController<Handle = ReturnType<typeof setTimeout>>(
   api: BoardSceneSyncApi,
   callbacks: BoardSceneSyncCallbacks,
+  options: BoardSceneSyncOptions<Handle> = {},
 ): BoardSceneSyncController {
+  const retryBaseDelayMs = options.retryBaseDelayMs ?? BOARD_M8_RETRY_BASE_DELAY_MS;
+  const retryMaxDelayMs = options.retryMaxDelayMs ?? BOARD_M8_RETRY_MAX_DELAY_MS;
+  const retryFactor = options.retryFactor ?? BOARD_M8_RETRY_FACTOR;
+  const maxRetryAttempts = options.maxRetryAttempts ?? BOARD_M8_MAX_RETRY_ATTEMPTS;
+  const timers: BoardSceneSyncTimers<Handle> = options.timers ?? {
+    schedule: (cb, ms) => setTimeout(cb, ms) as unknown as Handle,
+    cancel: handle => clearTimeout(handle as unknown as ReturnType<typeof setTimeout>),
+  };
+
   let activeProjectId: string | null = null;
   let heldState: BoardSceneM8State | null = null;
   let fullFetchToken = 0;
   let m8RefreshToken = 0;
+  let retryTimer: Handle | null = null;
+  let retryAttempt = 0;
+
+  function clearRetryTimerOnly() {
+    if (retryTimer !== null) {
+      timers.cancel(retryTimer);
+      retryTimer = null;
+    }
+  }
+
+  function cancelRetry() {
+    clearRetryTimerOnly();
+    retryAttempt = 0;
+  }
+
+  function scheduleRetry(projectId: string, refreshOpts?: { fresh?: boolean }) {
+    if (activeProjectId !== projectId) return;
+    if (retryAttempt >= maxRetryAttempts) return;
+    clearRetryTimerOnly();
+    retryAttempt += 1;
+    const delayMs = computeBackoffMs(retryAttempt, {
+      baseDelayMs: retryBaseDelayMs,
+      maxDelayMs: retryMaxDelayMs,
+      factor: retryFactor,
+    });
+    retryTimer = timers.schedule(() => {
+      retryTimer = null;
+      if (activeProjectId !== projectId) return;
+      void runRefreshM8(projectId, refreshOpts, true);
+    }, delayMs);
+  }
 
   function setActiveProject(projectId: string | null) {
     if (projectId === activeProjectId) return;
+    cancelRetry();
     activeProjectId = projectId;
     heldState = null;
     fullFetchToken += 1;
@@ -575,12 +647,12 @@ export function createBoardSceneSyncController(
     callbacks.onState(projectId, next, { baseChanged: didBoardSceneBaseChange(prev, next) });
   }
 
-  async function fetchFullScene(projectId: string, options?: { showLoading?: boolean }) {
+  async function fetchFullScene(projectId: string, fetchOptions?: { showLoading?: boolean }) {
     if (activeProjectId !== projectId) {
       setActiveProject(projectId);
     }
     const token = ++fullFetchToken;
-    if (options?.showLoading) {
+    if (fetchOptions?.showLoading) {
       callbacks.onLoading?.(projectId);
     }
     const result = await api.getBoardScene(projectId);
@@ -588,6 +660,7 @@ export function createBoardSceneSyncController(
       return;
     }
     if (result.status === "ok") {
+      cancelRetry();
       const prev = heldState;
       const next = applyBoardSceneM8Refresh(prev, {
         kind: "full_scene",
@@ -600,6 +673,7 @@ export function createBoardSceneSyncController(
       heldState = next;
       callbacks.onState(projectId, next, { baseChanged: true });
     } else if (result.status === "not_found") {
+      cancelRetry();
       heldState = null;
       callbacks.onNotFound(projectId, result.message);
     } else {
@@ -608,14 +682,32 @@ export function createBoardSceneSyncController(
     }
   }
 
-  async function refreshM8(projectId: string, options?: { fresh?: boolean }) {
+  async function runRefreshM8(
+    projectId: string,
+    refreshOptions: { fresh?: boolean } | undefined,
+    isRetry: boolean,
+  ) {
     if (activeProjectId !== projectId) return;
+    if (isRetry) {
+      clearRetryTimerOnly();
+    } else {
+      cancelRetry();
+    }
     const token = ++m8RefreshToken;
-    const result = await api.getBoardSceneM8(projectId, options);
+    let result: BoardSceneM8RefreshResult;
+    try {
+      result = await api.getBoardSceneM8(projectId, refreshOptions);
+    } catch (err) {
+      result = {
+        status: "error",
+        message: err instanceof Error ? err.message : "Network error",
+      };
+    }
     if (activeProjectId !== projectId || token !== m8RefreshToken) {
       return;
     }
     if (result.status === "ok") {
+      cancelRetry();
       const prev = heldState;
       const next = applyBoardSceneM8Refresh(prev, {
         kind: "m8_refresh",
@@ -627,10 +719,18 @@ export function createBoardSceneSyncController(
       heldState = next;
       callbacks.onState(projectId, next, { baseChanged: didBoardSceneBaseChange(prev, next) });
     } else if (result.status === "not_found") {
+      cancelRetry();
       heldState = null;
       callbacks.onNotFound(projectId, result.message);
+    } else {
+      // On "unavailable" (503) or transient "error", keep the currently held scene intact
+      // and retry with bounded exponential backoff until success, next board_m8, or reconnect.
+      scheduleRetry(projectId, refreshOptions);
     }
-    // On "unavailable" (503) or transient "error", keep the currently held scene intact.
+  }
+
+  function refreshM8(projectId: string, refreshOptions?: { fresh?: boolean }) {
+    return runRefreshM8(projectId, refreshOptions, false);
   }
 
   async function handleWsMessage(message: {
@@ -653,6 +753,7 @@ export function createBoardSceneSyncController(
     applyLocalScene,
     fetchFullScene,
     refreshM8,
+    cancelRetry,
     handleWsMessage,
   };
 }
@@ -718,6 +819,16 @@ export function createBoardM8IntentHandlersFromClient(
   };
 }
 
+export function isHttpConflictError(err: unknown): boolean {
+  if (err instanceof ApiClientError) {
+    return err.status === 409;
+  }
+  if (typeof err === "object" && err !== null) {
+    return (err as { status?: unknown }).status === 409;
+  }
+  return false;
+}
+
 export async function dispatchBoardM8Intent(opts: {
   projectId: string;
   intent: BoardM8Intent;
@@ -726,8 +837,9 @@ export async function dispatchBoardM8Intent(opts: {
   acceptedConfirmations?: Partial<Record<BoardM8ConfirmationFlag, boolean>>;
   requiredConfirmations?: readonly BoardM8Ready["requiredConfirmations"][number][];
   extraConfirm?: LandConfirmOptions;
+  onRefreshM8?: (projectId: string) => void | Promise<void>;
 }): Promise<DispatchBoardM8IntentResult> {
-  const { projectId, intent, handlers } = opts;
+  const { projectId, intent, handlers, onRefreshM8 } = opts;
   if (!intent.enabled) {
     return {
       ok: false,
@@ -739,6 +851,7 @@ export async function dispatchBoardM8Intent(opts: {
     switch (intent.code) {
       case "resolve_approval": {
         await handlers.resolveApproval(projectId, intent.params.cardId, intent.params.optionId);
+        void onRefreshM8?.(projectId);
         return { ok: true, kind: "resolved" };
       }
       case "answer_question": {
@@ -747,6 +860,7 @@ export async function dispatchBoardM8Intent(opts: {
           return { ok: false, error: STRINGS.board.m8.emptyAnswerError };
         }
         await handlers.answerQuestion(projectId, intent.params.cardId, trimmed);
+        void onRefreshM8?.(projectId);
         return { ok: true, kind: "answered" };
       }
       case "merge_task": {
@@ -771,18 +885,23 @@ export async function dispatchBoardM8Intent(opts: {
           confirm,
         );
         if (result.status === "accepted") {
+          void onRefreshM8?.(projectId);
           return { ok: true, kind: "merged" };
         }
         if (result.status === "confirmation_required") {
+          void onRefreshM8?.(projectId);
           return {
             ok: false,
             error: result.confirmation.error,
+            conflict: true,
             confirmation: result.confirmation,
           };
         }
+        void onRefreshM8?.(projectId);
         return {
           ok: false,
           error: result.error.error,
+          conflict: true,
           candidateChanged: result.error,
         };
       }
@@ -792,9 +911,14 @@ export async function dispatchBoardM8Intent(opts: {
       }
     }
   } catch (err) {
+    const conflict = isHttpConflictError(err);
+    if (conflict) {
+      void onRefreshM8?.(projectId);
+    }
     return {
       ok: false,
       error: err instanceof Error ? err.message : STRINGS.board.m8.actionFailedFallback,
+      ...(conflict ? { conflict: true } : {}),
     };
   }
 }
