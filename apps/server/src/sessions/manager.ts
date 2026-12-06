@@ -302,8 +302,9 @@ export function createSessionManager({
     let boundary: Awaited<ReturnType<typeof confine>> | undefined;
     let agentSessionId = session.agentSessionId;
     try {
-      if (role === "task-worker" && !autonomousModes.length) {
-        throw new ApiError(409, "Task workers require an adapter with personal MCP and connector isolation");
+      // Only adapters that can exclude personal MCP servers and connectors may skip approvals.
+      if (role === "task-worker" && autonomous && !autonomousModes.length) {
+        throw ineligible("Autonomous Task workers require an adapter with personal MCP and connector isolation (Claude or Codex).");
       }
       if (role && dataDir) boundary = await confine(role, session.cwd, store.getProject(session.projectId)!.path, dataDir, id, {
         agentId: session.agentId, command: config.command, env: config.effectiveEnv, fixtureHome: workerFixtureHome,

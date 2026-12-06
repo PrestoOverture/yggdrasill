@@ -1066,10 +1066,11 @@ sandboxTest("launches a Codex coordinator with its original arguments and config
   } finally { await h.close(); }
 }, testTimeout);
 
-sandboxTest("a Task cannot launch an adapter without personal MCP isolation", async () => {
+sandboxTest("an autonomous Task cannot launch an adapter without personal MCP isolation", async () => {
   const h = await harness();
   try {
     await h.select();
+    await h.api("PATCH", `${h.base}/settings`, 200, { workerAutonomy: "autonomous" });
     const profile = await h.api("POST", "/profiles", 201, {
       agentId: "another", name: "Unqualified adapter", env: [], defaultMode: "default",
     }) as { id: string };
