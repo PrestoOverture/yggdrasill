@@ -1,6 +1,8 @@
 import {
+  BOARD_SCENE_BASE_SEQ_HEADER,
   apiErrorSchema,
   boardSampleSceneSchema,
+  boardSceneM8RefreshResponseSchema,
   boardSceneSchema,
   boardTestRunResponseSchema,
   boardVerifyRequestSchema,
@@ -20,6 +22,7 @@ import {
   sessionInfoSchema,
   type BoardSampleScene,
   type BoardScene,
+  type BoardSceneM8RefreshResponse,
   type BoardVerifyRequest,
   type BoardView,
   type BrowserSession,
@@ -79,9 +82,24 @@ export type ListResult<T> = {
 };
 
 export type BoardSceneFetchResult =
-  | { status: "ok"; scene: BoardScene }
+  | { status: "ok"; scene: BoardScene; baseSeq: number | null }
   | { status: "not_found"; message: string }
   | { status: "error"; message: string };
+
+export type BoardSceneM8RefreshResult =
+  | { status: "ok"; data: BoardSceneM8RefreshResponse }
+  | { status: "not_found"; message: string }
+  | { status: "unavailable"; message: string }
+  | { status: "error"; message: string };
+
+export function parseBoardSceneBaseSeqHeader(headers: Headers): number | null {
+  const raw = headers.get(BOARD_SCENE_BASE_SEQ_HEADER);
+  if (raw === null) return null;
+  const trimmed = raw.trim();
+  if (!/^\d+$/.test(trimmed)) return null;
+  const parsed = Number(trimmed);
+  return Number.isSafeInteger(parsed) && parsed >= 0 ? parsed : null;
+}
 
 export type BoardSampleSceneFetchResult =
   | { status: "ok"; sample: BoardSampleScene }
@@ -616,12 +634,48 @@ export function createApiClient(token: string | null, options: ApiClientOptions 
         if (!response.ok) {
           return { status: "error", message: await readErrorMessage(response) };
         }
+        const baseSeq = parseBoardSceneBaseSeqHeader(response.headers);
         const raw: unknown = await response.json();
         const parsed = boardSceneSchema.safeParse(raw);
         if (!parsed.success) {
           return { status: "error", message: "Invalid board scene payload returned by server" };
         }
-        return { status: "ok", scene: parsed.data };
+        return { status: "ok", scene: parsed.data, baseSeq };
+      } catch (error) {
+        return {
+          status: "error",
+          message: error instanceof Error ? error.message : "Network error",
+        };
+      }
+    },
+
+    async getBoardSceneM8(
+      projectId: string,
+      options?: { fresh?: boolean },
+    ): Promise<BoardSceneM8RefreshResult> {
+      try {
+        const suffix = options?.fresh ? "?fresh=1" : "";
+        const response = await request(
+          `/api/projects/${encodeURIComponent(projectId)}/board/scene/m8${suffix}`,
+        );
+        if (response.status === 404) {
+          return { status: "not_found", message: await readErrorMessage(response) };
+        }
+        if (response.status === 503) {
+          return { status: "unavailable", message: await readErrorMessage(response) };
+        }
+        if (!response.ok) {
+          return { status: "error", message: await readErrorMessage(response) };
+        }
+        const raw: unknown = await response.json();
+        const parsed = boardSceneM8RefreshResponseSchema.safeParse(raw);
+        if (!parsed.success) {
+          return {
+            status: "error",
+            message: "Invalid board M8 refresh payload returned by server",
+          };
+        }
+        return { status: "ok", data: parsed.data };
       } catch (error) {
         return {
           status: "error",

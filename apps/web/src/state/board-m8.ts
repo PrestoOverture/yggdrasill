@@ -1,13 +1,15 @@
 import {
-  applyBoardSceneM8,
+  boardM8SignalSchema,
   type BoardIntent,
   type BoardM8Decision,
   type BoardM8Intent,
   type BoardM8Markers,
   type BoardM8Ready,
+  type BoardM8Signal,
   type BoardM8Upcoming,
   type BoardScene,
-  type BoardSceneM8,
+  type BoardSceneBase,
+  type BoardSceneM8RefreshResponse,
   type ConversationMessageEntry,
   type M8ServerUpdate,
   type ResolveApprovalCardResponse,
@@ -15,6 +17,7 @@ import {
   type WorkItemCandidateChanged,
 } from "@ygg/protocol";
 import { STRINGS } from "../i18n/strings.js";
+import type { BoardSceneFetchResult, BoardSceneM8RefreshResult } from "../api/client.js";
 import type { LandConfirmationRequired, M8Client } from "../api/m8-client.js";
 import type { LandConfirmOptions } from "./m8-checks.js";
 
@@ -86,25 +89,53 @@ export type L1ComingUpViewModel = {
 };
 
 export type BoardSceneM8State = {
-  baseScene: BoardScene;
   scene: BoardScene;
-  baseKey: string;
+  /** Server-provided base compile sequence (`Ygg-Board-Base-Seq` header or `/board/scene/m8` `base.seq`). */
+  baseSeq: number | null;
+  /** Server-provided M8 revision (`response.revision` or `scene.m8?.revision`). */
   m8Revision: number | null;
+  /** Full server base identity when last refreshed via `/board/scene/m8`. */
+  base?: BoardSceneBase;
+  /** Client-derived fallback key used only when no server `baseSeq` is available (e.g. demo stub or local preview). */
+  fallbackBaseKey: string;
 };
 
 export type BoardSceneM8RefreshPayload =
   | {
-      kind: "m8_section";
-      baseKey: string;
-      m8: BoardSceneM8;
+      kind: "full_scene";
+      scene: BoardScene;
+      baseSeq?: number | null;
     }
   | {
-      kind: "scene";
-      scene: BoardScene;
-      baseKey?: string;
-      /** True when a refresh endpoint returns a full scene scoped to the current base snapshot. */
-      requireMatchingBase?: boolean;
+      kind: "m8_refresh";
+      response: BoardSceneM8RefreshResponse;
     };
+
+export type BoardWsRefreshKind = "full" | "m8" | "none";
+
+export type BoardSceneSyncApi = {
+  getBoardScene: (projectId: string) => Promise<BoardSceneFetchResult>;
+  getBoardSceneM8: (
+    projectId: string,
+    options?: { fresh?: boolean },
+  ) => Promise<BoardSceneM8RefreshResult>;
+};
+
+export type BoardSceneSyncCallbacks = {
+  onLoading?: (projectId: string) => void;
+  onState: (projectId: string, state: BoardSceneM8State, meta: { baseChanged: boolean }) => void;
+  onNotFound: (projectId: string, message: string) => void;
+  onError: (projectId: string, message: string) => void;
+};
+
+export type BoardSceneSyncController = {
+  getState: () => BoardSceneM8State | null;
+  setActiveProject: (projectId: string | null) => void;
+  applyLocalScene: (projectId: string, scene: BoardScene) => void;
+  fetchFullScene: (projectId: string, options?: { showLoading?: boolean }) => Promise<void>;
+  refreshM8: (projectId: string, options?: { fresh?: boolean }) => Promise<void>;
+  handleWsMessage: (message: { type: string; projectId?: string }) => Promise<BoardWsRefreshKind>;
+};
 
 export type BoardM8LandResult =
   | { status: "accepted"; workItem: WorkItem }
@@ -361,9 +392,20 @@ export function buildL1ComingUp(
   };
 }
 
-/** Derive a stable base-scene identity invariant across `scene.m8` refreshes when no server baseKey is passed. */
-export function deriveBoardSceneBaseKey(scene: BoardScene, explicitBaseKey?: string): string {
-  if (explicitBaseKey) return explicitBaseKey;
+/**
+ * Parse a coalesced WS `{ type: "board_m8", projectId, revision }` signal using the protocol schema.
+ * Kept separate from `serverMessageSchema` / `m8ServerUpdateSchema` by protocol design (18.2).
+ */
+export function parseBoardM8Signal(raw: unknown): BoardM8Signal | null {
+  const parsed = boardM8SignalSchema.safeParse(raw);
+  return parsed.success ? parsed.data : null;
+}
+
+/**
+ * Fallback base-scene identity derived from scene content.
+ * Used only when a server `base.seq` / `Ygg-Board-Base-Seq` header is absent (e.g. demo stub or local preview).
+ */
+export function deriveBoardSceneBaseKey(scene: BoardScene): string {
   const branchSig = scene.map.branches.map(b => `${b.branchId}:${b.name}`).join(",");
   const featureSig = scene.map.features
     .map(f => `${f.featureId}@${f.branchId}#${f.place}:${f.status.code}`)
@@ -373,169 +415,246 @@ export function deriveBoardSceneBaseKey(scene: BoardScene, explicitBaseKey?: str
   return `${scene.version}|${scene.map.trunk}|${branchSig}|${featureSig}|${countSig}`;
 }
 
-const SALIENCE_RANK: Record<BoardScene["map"]["trunkNode"]["salience"], number> = {
-  urgent: 5,
-  active: 4,
-  changed: 3,
-  needs_you: 2,
-  normal: 1,
-  quiet: 0,
-};
-
-function maxSalience(
-  nodes: readonly { salience: BoardScene["map"]["trunkNode"]["salience"] }[],
-): BoardScene["map"]["trunkNode"]["salience"] {
-  let best: BoardScene["map"]["trunkNode"]["salience"] = "quiet";
-  for (const node of nodes) {
-    if (SALIENCE_RANK[node.salience] > SALIENCE_RANK[best]) {
-      best = node.salience;
-    }
-  }
-  return best;
-}
-
-/**
- * Remove an applied `m8` overlay cleanly so subsequent `applyBoardSceneM8` calls
- * re-compile markers, `needs_you` salience, L0/L1 entries, and branches from a clean base.
- */
-export function stripBoardSceneM8(scene: BoardScene): BoardScene {
-  const stripped = structuredClone(scene);
-  delete stripped.m8;
-
-  const hasUrgentActiveChanged = stripped.map.features.some(
-    f => f.salience === "urgent" || f.salience === "active" || f.salience === "changed",
-  );
-  for (const feature of stripped.map.features) {
-    delete feature.markers;
-    if (feature.salience === "needs_you") {
-      const isPassed =
-        feature.status.code === "passed_unfalsified" || feature.status.code === "passed_verified";
-      feature.salience = hasUrgentActiveChanged && isPassed ? "quiet" : "normal";
-    }
-  }
-  for (const node of stripped.graph.nodes) {
-    delete node.markers;
-  }
-
-  const featureById = new Map(stripped.map.features.map(f => [f.featureId, f] as const));
-  for (const branch of stripped.map.branches) {
-    branch.salience = maxSalience(
-      stripped.map.features.filter(feature => feature.branchId === branch.branchId),
-    );
-  }
-  stripped.map.trunkNode.salience = maxSalience(stripped.map.features);
-  const branchById = new Map(stripped.map.branches.map(b => [b.branchId, b] as const));
-  for (const edge of stripped.map.edges) {
-    edge.salience =
-      edge.kind === "branch_feature"
-        ? featureById.get(edge.featureId)!.salience
-        : branchById.get(edge.branchId)!.salience;
-  }
-
-  stripped.rail.attention = stripped.rail.attention.filter(
-    item => item.code !== "pending_decision",
-  );
-  for (const detail of stripped.rail.features) {
-    delete detail.waitingForYou;
-    delete detail.comingUp;
-  }
-
-  return stripped;
-}
-
 export function createBoardSceneM8State(
   scene: BoardScene,
-  explicitBaseKey?: string,
-  explicitBaseScene?: BoardScene,
+  baseSeq: number | null = null,
+  base?: BoardSceneBase,
 ): BoardSceneM8State {
-  const baseScene = explicitBaseScene ?? (scene.m8 ? stripBoardSceneM8(scene) : scene);
+  const effectiveBaseSeq = base?.seq ?? baseSeq;
   return {
-    baseScene,
     scene,
-    baseKey: deriveBoardSceneBaseKey(scene, explicitBaseKey),
+    baseSeq: effectiveBaseSeq,
     m8Revision: scene.m8?.revision ?? null,
+    ...(base ? { base } : {}),
+    fallbackBaseKey: deriveBoardSceneBaseKey(scene),
   };
 }
 
 /**
- * Apply either a cheap `m8_section` update or a full `scene` reload while
- * dropping responses for a mismatched base or an older `m8.revision`.
+ * Apply either a full `/board/scene` response (with optional `Ygg-Board-Base-Seq`) or a cheap
+ * `/board/scene/m8` response (`{ base, revision, scene }`), dropping any response whose `base.seq`
+ * or `revision` is lower than what is currently held.
  */
 export function applyBoardSceneM8Refresh(
   current: BoardSceneM8State | null,
   payload: BoardSceneM8RefreshPayload,
-): BoardSceneM8State | null {
-  if (payload.kind === "m8_section") {
-    if (!current) return null;
-    if (payload.baseKey !== current.baseKey) return current;
-    if (current.m8Revision !== null && payload.m8.revision <= current.m8Revision) {
-      return current;
+): BoardSceneM8State {
+  if (payload.kind === "m8_refresh") {
+    const { base, revision, scene } = payload.response;
+    if (current) {
+      if (current.baseSeq !== null && base.seq < current.baseSeq) {
+        return current;
+      }
+      if (current.m8Revision !== null && revision < current.m8Revision) {
+        return current;
+      }
     }
-    const nextScene = applyBoardSceneM8(current.baseScene, payload.m8);
     return {
-      baseScene: current.baseScene,
-      scene: nextScene,
-      baseKey: current.baseKey,
-      m8Revision: payload.m8.revision,
+      scene,
+      baseSeq: base.seq,
+      m8Revision: revision,
+      base,
+      fallbackBaseKey: deriveBoardSceneBaseKey(scene),
     };
   }
 
-  const nextBaseKey = deriveBoardSceneBaseKey(payload.scene, payload.baseKey);
+  const nextBaseSeq = payload.baseSeq ?? null;
   const nextM8Revision = payload.scene.m8?.revision ?? null;
+  const nextFallbackBaseKey = deriveBoardSceneBaseKey(payload.scene);
 
-  if (payload.requireMatchingBase) {
-    if (!current) return null;
-    if (nextBaseKey !== current.baseKey) return current;
-    if (
+  if (current) {
+    if (current.baseSeq !== null && nextBaseSeq !== null) {
+      if (nextBaseSeq < current.baseSeq) {
+        return current;
+      }
+      if (
+        current.m8Revision !== null &&
+        nextM8Revision !== null &&
+        nextM8Revision < current.m8Revision
+      ) {
+        return current;
+      }
+    } else if (
+      nextFallbackBaseKey === current.fallbackBaseKey &&
       current.m8Revision !== null &&
-      (nextM8Revision === null || nextM8Revision <= current.m8Revision)
+      nextM8Revision !== null &&
+      nextM8Revision < current.m8Revision
     ) {
       return current;
     }
-    return {
-      baseScene: payload.scene.m8 ? stripBoardSceneM8(payload.scene) : payload.scene,
-      scene: payload.scene,
-      baseKey: nextBaseKey,
-      m8Revision: nextM8Revision,
-    };
-  }
-
-  if (
-    current &&
-    nextBaseKey === current.baseKey &&
-    current.m8Revision !== null &&
-    nextM8Revision !== null &&
-    nextM8Revision < current.m8Revision
-  ) {
-    return current;
   }
 
   return {
-    baseScene: payload.scene.m8 ? stripBoardSceneM8(payload.scene) : payload.scene,
     scene: payload.scene,
-    baseKey: nextBaseKey,
+    baseSeq: nextBaseSeq,
     m8Revision: nextM8Revision,
+    fallbackBaseKey: nextFallbackBaseKey,
   };
 }
 
-/** True when a WebSocket M8 update affects Board decisions, Ready Tasks, or upcoming work. */
+/** True when two held Board scene states represent different compiled base scenes. */
+export function didBoardSceneBaseChange(
+  prev: BoardSceneM8State | null,
+  next: BoardSceneM8State,
+): boolean {
+  if (!prev) return true;
+  if (prev.baseSeq !== null && next.baseSeq !== null) {
+    return next.baseSeq !== prev.baseSeq;
+  }
+  return next.fallbackBaseKey !== prev.fallbackBaseKey;
+}
+
+/**
+ * True when a WebSocket M8 frame or `board_m8` signal should trigger a cheap
+ * `GET /api/projects/:id/board/scene/m8` refresh.
+ * Ordinary `m8_work_item` / `m8_conversation_entry` / `m8_conversation` frames do not
+ * trigger a Board refetch — the server coalesces relevant changes into `board_m8`.
+ */
 export function shouldRefreshBoardForM8Update(
-  message: M8ServerUpdate,
+  message: M8ServerUpdate | BoardM8Signal,
   activeProjectId: string | null,
 ): boolean {
   if (!activeProjectId) return false;
   switch (message.type) {
     case "m8_ready":
       return true;
+    case "board_m8":
+      return message.projectId === activeProjectId;
     case "m8_conversation":
-      return message.conversation.projectId === activeProjectId;
     case "m8_conversation_entry":
-      return message.entry.projectId === activeProjectId;
     case "m8_work_item":
-      return message.workItem.projectId === activeProjectId;
     case "m8_project_settings":
       return false;
   }
+}
+
+/** Classify any incoming WS frame into a full `/board/scene` refetch, cheap `/board/scene/m8` refresh, or no-op. */
+export function classifyBoardWsRefresh(
+  message: { type: string; projectId?: string },
+  activeProjectId: string | null,
+): BoardWsRefreshKind {
+  if (!activeProjectId) return "none";
+  if (message.type === "board") {
+    return message.projectId === activeProjectId ? "full" : "none";
+  }
+  if (message.type === "board_m8") {
+    return message.projectId === activeProjectId ? "m8" : "none";
+  }
+  if (message.type === "m8_ready") {
+    return "m8";
+  }
+  return "none";
+}
+
+/**
+ * Headless Board scene sync controller coordinating full `/board/scene` loads,
+ * cheap `/board/scene/m8` refreshes, and server-identity staleness checks.
+ */
+export function createBoardSceneSyncController(
+  api: BoardSceneSyncApi,
+  callbacks: BoardSceneSyncCallbacks,
+): BoardSceneSyncController {
+  let activeProjectId: string | null = null;
+  let heldState: BoardSceneM8State | null = null;
+  let fullFetchToken = 0;
+  let m8RefreshToken = 0;
+
+  function setActiveProject(projectId: string | null) {
+    if (projectId === activeProjectId) return;
+    activeProjectId = projectId;
+    heldState = null;
+    fullFetchToken += 1;
+    m8RefreshToken += 1;
+  }
+
+  function applyLocalScene(projectId: string, scene: BoardScene) {
+    if (activeProjectId !== projectId) return;
+    const prev = heldState;
+    const next = createBoardSceneM8State(scene, null);
+    heldState = next;
+    callbacks.onState(projectId, next, { baseChanged: didBoardSceneBaseChange(prev, next) });
+  }
+
+  async function fetchFullScene(projectId: string, options?: { showLoading?: boolean }) {
+    if (activeProjectId !== projectId) {
+      setActiveProject(projectId);
+    }
+    const token = ++fullFetchToken;
+    if (options?.showLoading) {
+      callbacks.onLoading?.(projectId);
+    }
+    const result = await api.getBoardScene(projectId);
+    if (activeProjectId !== projectId || token !== fullFetchToken) {
+      return;
+    }
+    if (result.status === "ok") {
+      const prev = heldState;
+      const next = applyBoardSceneM8Refresh(prev, {
+        kind: "full_scene",
+        scene: result.scene,
+        baseSeq: result.baseSeq,
+      });
+      if (prev && next === prev) {
+        return;
+      }
+      heldState = next;
+      callbacks.onState(projectId, next, { baseChanged: true });
+    } else if (result.status === "not_found") {
+      heldState = null;
+      callbacks.onNotFound(projectId, result.message);
+    } else {
+      heldState = null;
+      callbacks.onError(projectId, result.message);
+    }
+  }
+
+  async function refreshM8(projectId: string, options?: { fresh?: boolean }) {
+    if (activeProjectId !== projectId) return;
+    const token = ++m8RefreshToken;
+    const result = await api.getBoardSceneM8(projectId, options);
+    if (activeProjectId !== projectId || token !== m8RefreshToken) {
+      return;
+    }
+    if (result.status === "ok") {
+      const prev = heldState;
+      const next = applyBoardSceneM8Refresh(prev, {
+        kind: "m8_refresh",
+        response: result.data,
+      });
+      if (prev && next === prev) {
+        return;
+      }
+      heldState = next;
+      callbacks.onState(projectId, next, { baseChanged: didBoardSceneBaseChange(prev, next) });
+    } else if (result.status === "not_found") {
+      heldState = null;
+      callbacks.onNotFound(projectId, result.message);
+    }
+    // On "unavailable" (503) or transient "error", keep the currently held scene intact.
+  }
+
+  async function handleWsMessage(message: {
+    type: string;
+    projectId?: string;
+  }): Promise<BoardWsRefreshKind> {
+    const kind = classifyBoardWsRefresh(message, activeProjectId);
+    if (!activeProjectId || kind === "none") return "none";
+    if (kind === "full") {
+      await fetchFullScene(activeProjectId, { showLoading: false });
+    } else {
+      await refreshM8(activeProjectId);
+    }
+    return kind;
+  }
+
+  return {
+    getState: () => heldState,
+    setActiveProject,
+    applyLocalScene,
+    fetchFullScene,
+    refreshM8,
+    handleWsMessage,
+  };
 }
 
 export function hasAcceptedAllBoardConfirmations(

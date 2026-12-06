@@ -1,7 +1,10 @@
 import {
+  applyBoardSceneM8,
   boardSampleSceneSchema,
+  boardSceneM8RefreshResponseSchema,
   boardVerifyRequestSchema,
   compileBoardScene,
+  compileBoardSceneM8,
   conversationEntrySchema,
   projectConversationSchema,
   projectSettingsSchema,
@@ -14,6 +17,8 @@ import {
   workItemSchema,
   type AgentEvent,
   type BoardScene,
+  type BoardSceneBase,
+  type BoardSceneM8RefreshResponse,
   type BoardView,
   type ConversationCardEntry,
   type ConversationEntry,
@@ -3402,10 +3407,28 @@ export function createM8StubRuntime(): M8StubRuntime {
     return entries;
   }
 
+  const lastEmittedBoardM8Rev = new Map<string, number>();
+  const seenCommitByProject = new Map<string, string | null>([["records", SHA_C]]);
+  const boardBaseCache = new Map<
+    string,
+    { key: string; base: BoardSceneBase; baseScene: BoardScene; language?: string }
+  >();
+  let nextBoardBaseSeq = 1;
+
+  function emitBoardM8(projectId: string, rev: number) {
+    if (!boardViewByProject.has(projectId)) return;
+    if ((lastEmittedBoardM8Rev.get(projectId) ?? -1) >= rev) return;
+    lastEmittedBoardM8Rev.set(projectId, rev);
+    emit({ type: "board_m8", projectId, revision: rev });
+  }
+
   function appendEntry(projectId: string, entry: ConversationEntry, rev: number) {
     const entries = getProjectEntries(projectId);
     entries.push(entry);
     emit({ type: "m8_conversation_entry", revision: rev, entry });
+    if (entry.kind === "card") {
+      emitBoardM8(projectId, rev);
+    }
   }
 
   function updateWorkItem(item: WorkItem, rev: number) {
@@ -3414,14 +3437,51 @@ export function createM8StubRuntime(): M8StubRuntime {
     if (idx >= 0) items[idx] = item;
     else items.push(item);
     emit({ type: "m8_work_item", revision: rev, workItem: item });
+    emitBoardM8(item.projectId, rev);
   }
 
-  function buildBoardSceneForProject(projectId: string): BoardScene | null {
+  function buildBoardSceneWithBase(
+    projectId: string,
+    fresh: boolean,
+  ): BoardSceneM8RefreshResponse | null {
     const view = boardViewByProject.get(projectId);
     if (!view) return null;
+    const seenCommit = seenCommitByProject.get(projectId) ?? null;
+    const runId = view.runningRun?.id ?? view.lastRun?.id ?? null;
+    const concernsKey =
+      projectId === "records"
+        ? [...acceptanceConcerns.entries()]
+            .map(([fid, entry]) => `${fid}:${entry.unseen ? 1 : 0}`)
+            .join(",")
+        : "";
+    const cacheKey = JSON.stringify([
+      view.head,
+      view.boardRev,
+      runId,
+      view.runningVerify?.id ?? null,
+      seenCommit,
+      concernsKey,
+    ]);
+
+    let entry = boardBaseCache.get(projectId);
+    if (fresh || !entry || entry.key !== cacheKey) {
+      const baseScene = compileBoardScene(view, {
+        acceptanceConcerns: projectId === "records" ? acceptanceConcerns : undefined,
+      });
+      const base: BoardSceneBase = {
+        seq: nextBoardBaseSeq++,
+        head: view.head,
+        boardRev: view.boardRev,
+        runId,
+        seenCommit,
+      };
+      entry = { key: cacheKey, base, baseScene, language: view.language };
+      boardBaseCache.set(projectId, entry);
+    }
+
     const workItems = getProjectWorkItems(projectId);
     const cards = getProjectEntries(projectId).filter(
-      (entry): entry is ConversationCardEntry => entry.kind === "card",
+      (item): item is ConversationCardEntry => item.kind === "card",
     );
     const tasks = new Map<string, BoardM8TaskContext>();
     for (const item of workItems) {
@@ -3429,14 +3489,17 @@ export function createM8StubRuntime(): M8StubRuntime {
         tasks.set(item.id, { acceptanceFailed: true });
       }
     }
-    return compileBoardScene(view, {
-      acceptanceConcerns: projectId === "records" ? acceptanceConcerns : undefined,
-      m8: {
-        revision: projectRevisions.get(projectId) ?? 0,
-        workItems,
-        cards,
-        tasks,
-      },
+    const revision = projectRevisions.get(projectId) ?? 0;
+    const section = compileBoardSceneM8(
+      entry.baseScene,
+      { revision, workItems, cards, tasks },
+      entry.language,
+    );
+    const scene = applyBoardSceneM8(entry.baseScene, section);
+    return boardSceneM8RefreshResponseSchema.parse({
+      base: entry.base,
+      revision: section.revision,
+      scene,
     });
   }
 
@@ -3682,6 +3745,7 @@ export function createM8StubRuntime(): M8StubRuntime {
           updateWorkItem({ ...rest, state: "working", updatedAt: now, lastActivityAt: now }, rev);
         }
       }
+      emitBoardM8(projectId, rev);
 
       return updatedEntry;
     },
@@ -3733,6 +3797,7 @@ export function createM8StubRuntime(): M8StubRuntime {
           updateWorkItem({ ...rest, state: "working", updatedAt: now, lastActivityAt: now }, rev);
         }
       }
+      emitBoardM8(projectId, rev);
 
       return answerEntry;
     },
@@ -4353,9 +4418,14 @@ export function createM8StubRuntime(): M8StubRuntime {
       return [...(sessionEvents.get(sessionId) ?? [])];
     },
     async getBoardScene(projectId) {
-      const scene = buildBoardSceneForProject(projectId);
-      if (!scene) return { status: "not_found", message: "No board found for this project." };
-      return { status: "ok", scene };
+      const result = buildBoardSceneWithBase(projectId, true);
+      if (!result) return { status: "not_found", message: "No board found for this project." };
+      return { status: "ok", scene: result.scene, baseSeq: result.base.seq };
+    },
+    async getBoardSceneM8(projectId, options) {
+      const result = buildBoardSceneWithBase(projectId, Boolean(options?.fresh));
+      if (!result) return { status: "not_found", message: "No board found for this project." };
+      return { status: "ok", data: result };
     },
     async getBoardSampleScene(projectId, featureId, sampleId) {
       const view = boardViewByProject.get(projectId);
@@ -4512,9 +4582,10 @@ export function createM8StubRuntime(): M8StubRuntime {
       }
       return { status: "started", runId: `board-run-${++nextIdCounter}` };
     },
-    async markBoardSeen(projectId) {
+    async markBoardSeen(projectId, payload) {
       const view = boardViewByProject.get(projectId);
       if (view) {
+        seenCommitByProject.set(projectId, payload.commit);
         view.sinceLastSeen = null;
         if (projectId === "records") {
           for (const entry of acceptanceConcerns.values()) entry.unseen = false;

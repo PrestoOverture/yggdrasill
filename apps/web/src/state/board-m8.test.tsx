@@ -3,22 +3,34 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { renderToStaticMarkup } from "react-dom/server";
 import {
+  BOARD_SCENE_BASE_SEQ_HEADER,
+  boardM8SignalSchema,
+  boardSceneM8RefreshResponseSchema,
   boardSceneSchema,
   boardViewSchema,
   compileBoardScene,
   conversationCardEntrySchema,
   workItemSchema,
   type BoardIntent,
+  type BoardM8Signal,
   type BoardM8Snapshot,
   type BoardScene,
+  type BoardSceneBase,
+  type BoardSceneM8RefreshResponse,
   type BoardView,
   type ConversationCardEntry,
   type ConversationMessageEntry,
   type ResolveApprovalCardResponse,
   type WorkItem,
 } from "@ygg/protocol";
+import { createApiClient, parseBoardSceneBaseSeqHeader } from "../api/client.js";
 import { createM8StubRuntime } from "../api/m8-stub.js";
 import type { M8Client } from "../api/m8-client.js";
+import {
+  connectSocketController,
+  type SocketLike,
+  type WebServerMessage,
+} from "../api/socket.js";
 import { setUiLocale, STRINGS } from "../i18n/strings.js";
 import { BoardGraph } from "../views/BoardGraph.js";
 import { BoardNodeMarkers, ConcernMarker } from "../views/BoardNodeContent.js";
@@ -33,14 +45,17 @@ import {
   buildL1ComingUp,
   buildL1RailViewModel,
   buildL1WaitingForYou,
+  classifyBoardWsRefresh,
   collectAllSceneIntents,
   collectRenderedControlIntents,
   createBoardM8IntentHandlersFromClient,
   createBoardSceneM8State,
-  deriveBoardSceneBaseKey,
+  createBoardSceneSyncController,
+  didBoardSceneBaseChange,
   dispatchBoardM8Intent,
   buildFeatureNodeViewModels,
   layoutBoardScene,
+  parseBoardM8Signal,
   resolveSalience,
   shouldRefreshBoardForM8Update,
   type BoardViewportMeasurement,
@@ -220,51 +235,74 @@ describe("M12 Board state (18.3)", () => {
     }
   });
 
-  test("SC1: M8 refresh state applies newer revisions on matching base, clears resolved state cleanly, and drops stale/mismatched responses", () => {
-    const baseScene = compileBoardScene(loadFailedView());
+  test("SC1: M8 refresh state uses server base.seq and revision to apply newer scenes and drop stale responses", () => {
+    const view = loadFailedView();
     const initialM8 = loadM8Snapshot();
-    const sceneRev1 = compileBoardScene(loadFailedView(), { m8: initialM8 });
-    const baseKey = deriveBoardSceneBaseKey(baseScene);
+    const sceneRev1 = compileBoardScene(view, { m8: initialM8 });
+    const clearedM8Snapshot: BoardM8Snapshot = {
+      revision: initialM8.revision + 1,
+      workItems: [],
+      cards: [],
+    };
+    const sceneRev2 = compileBoardScene(view, { m8: clearedM8Snapshot });
 
-    const state1 = createBoardSceneM8State(sceneRev1, baseKey);
+    const makeBase = (seq: number): BoardSceneBase => ({
+      seq,
+      head: view.head,
+      boardRev: view.boardRev,
+      runId: view.lastRun?.id ?? null,
+      seenCommit: null,
+    });
+
+    const state1 = createBoardSceneM8State(sceneRev1, 100);
+    expect(state1.baseSeq).toBe(100);
     expect(state1.m8Revision).toBe(initialM8.revision);
 
-    // Stale (older) and duplicate (equal) M8-only section refreshes are dropped without mutation.
-    const olderSection = applyBoardSceneM8Refresh(state1, {
-      kind: "m8_section",
-      baseKey,
-      m8: { ...sceneRev1.m8!, revision: initialM8.revision - 1 },
+    // Lower revision is dropped even on same or higher base.seq.
+    const lowerRevSameBase = applyBoardSceneM8Refresh(state1, {
+      kind: "m8_refresh",
+      response: {
+        base: makeBase(100),
+        revision: initialM8.revision - 1,
+        scene: sceneRev1,
+      },
     });
-    expect(olderSection).toBe(state1);
+    expect(lowerRevSameBase).toBe(state1);
 
-    const equalSection = applyBoardSceneM8Refresh(state1, {
-      kind: "m8_section",
-      baseKey,
-      m8: { ...sceneRev1.m8!, revision: initialM8.revision },
+    const lowerRevHigherBase = applyBoardSceneM8Refresh(state1, {
+      kind: "m8_refresh",
+      response: {
+        base: makeBase(105),
+        revision: initialM8.revision - 1,
+        scene: sceneRev1,
+      },
     });
-    expect(equalSection).toBe(state1);
+    expect(lowerRevHigherBase).toBe(state1);
 
-    // Different baseKey is dropped even with higher M8 revision.
-    const mismatchedBase = applyBoardSceneM8Refresh(state1, {
-      kind: "m8_section",
-      baseKey: `${baseKey}:other-rev`,
-      m8: { ...sceneRev1.m8!, revision: initialM8.revision + 5 },
+    // Lower base.seq is dropped even with higher M8 revision.
+    const lowerBaseHigherRev = applyBoardSceneM8Refresh(state1, {
+      kind: "m8_refresh",
+      response: {
+        base: makeBase(99),
+        revision: initialM8.revision + 5,
+        scene: sceneRev2,
+      },
     });
-    expect(mismatchedBase).toBe(state1);
+    expect(lowerBaseHigherRev).toBe(state1);
 
-    // Matching base with higher M8 revision clearing all decisions and ready tasks updates markers, salience, & L0/L1 cleanly.
-    const clearedM8 = {
-      ...sceneRev1.m8!,
-      revision: initialM8.revision + 1,
-      decisions: [],
-      ready: [],
-    };
+    // Same base.seq with higher revision replaces the scene cleanly without changing base.
     const state2 = applyBoardSceneM8Refresh(state1, {
-      kind: "m8_section",
-      baseKey,
-      m8: clearedM8,
-    })!;
-    expect(state2.m8Revision).toBe(initialM8.revision + 1);
+      kind: "m8_refresh",
+      response: {
+        base: makeBase(100),
+        revision: clearedM8Snapshot.revision,
+        scene: sceneRev2,
+      },
+    });
+    expect(state2).not.toBe(state1);
+    expect(state2.baseSeq).toBe(100);
+    expect(state2.m8Revision).toBe(clearedM8Snapshot.revision);
+    expect(didBoardSceneBaseChange(state1, state2)).toBe(false);
     expect(state2.scene.m8?.decisions).toEqual([]);
     expect(
       state2.scene.rail.attention.some(item => item.code === "pending_decision"),
@@ -272,25 +310,51 @@ describe("M12 Board state (18.3)", () => {
     expect(state2.scene.map.features.some(f => f.salience === "needs_you")).toBe(false);
     expect(state2.scene.map.features.every(f => !f.markers?.needsYou)).toBe(true);
 
-    // Full scene reload with requireMatchingBase drops different base or older m8.revision.
-    expect(
-      applyBoardSceneM8Refresh(state2, {
-        kind: "scene",
-        scene: sceneRev1,
-        baseKey,
-        requireMatchingBase: true,
-      }),
-    ).toBe(state2);
-    expect(
-      applyBoardSceneM8Refresh(state2, {
-        kind: "scene",
-        scene: sceneRev1,
-        baseKey: "other-base",
-        requireMatchingBase: true,
-      }),
-    ).toBe(state2);
+    // Newer base.seq with equal revision replaces the scene and marks baseChanged.
+    const state3 = applyBoardSceneM8Refresh(state2, {
+      kind: "m8_refresh",
+      response: {
+        base: makeBase(101),
+        revision: clearedM8Snapshot.revision,
+        scene: sceneRev2,
+      },
+    });
+    expect(state3.baseSeq).toBe(101);
+    expect(didBoardSceneBaseChange(state2, state3)).toBe(true);
 
-    // WS M8 update filter triggers only for active project's task/conversation updates.
+    // Full scene reload with lower baseSeq is dropped; newer baseSeq updates held baseSeq.
+    expect(
+      applyBoardSceneM8Refresh(state3, {
+        kind: "full_scene",
+        scene: sceneRev2,
+        baseSeq: 100,
+      }),
+    ).toBe(state3);
+    const state4 = applyBoardSceneM8Refresh(state3, {
+      kind: "full_scene",
+      scene: sceneRev2,
+      baseSeq: 110,
+    });
+    expect(state4.baseSeq).toBe(110);
+
+    // Fallback when no server baseSeq is present still drops lower m8.revision on same base.
+    const fallbackState = createBoardSceneM8State(sceneRev2, null);
+    expect(fallbackState.baseSeq).toBeNull();
+    expect(
+      applyBoardSceneM8Refresh(fallbackState, {
+        kind: "full_scene",
+        scene: sceneRev1,
+        baseSeq: null,
+      }),
+    ).toBe(fallbackState);
+
+    // WS M8 refresh filter: board_m8 for active project + m8_ready only; ordinary M8 frames do not refetch.
+    expect(
+      shouldRefreshBoardForM8Update({ type: "board_m8", projectId: "records", revision: 5 }, "records"),
+    ).toBe(true);
+    expect(
+      shouldRefreshBoardForM8Update({ type: "board_m8", projectId: "other", revision: 5 }, "records"),
+    ).toBe(false);
     expect(shouldRefreshBoardForM8Update({ type: "m8_ready" }, "records")).toBe(true);
     expect(shouldRefreshBoardForM8Update({ type: "m8_ready" }, null)).toBe(false);
     expect(
@@ -318,15 +382,15 @@ describe("M12 Board state (18.3)", () => {
         },
         initialM8.workItems[0]!.projectId,
       ),
-    ).toBe(true);
+    ).toBe(false);
     expect(
       shouldRefreshBoardForM8Update(
         {
-          type: "m8_work_item",
-          revision: 3,
-          workItem: initialM8.workItems[0]!,
+          type: "m8_conversation_entry",
+          revision: 4,
+          entry: initialM8.cards[0]!,
         },
-        "other-project",
+        initialM8.cards[0]!.projectId,
       ),
     ).toBe(false);
   });
@@ -795,12 +859,36 @@ describe("M12 Board state (18.3)", () => {
       initial.scene.map.features.find(f => f.featureId === "summary")?.markers?.upcoming?.count,
     ).toBeGreaterThan(0);
 
-    // 5. Resolving the approval via M8 API removes it from both conversation & Board scene
+    // 5. Resolving the approval via M8 API emits board_m8 and removes it from both conversation & Board scene
+    const initialM8Refresh = await stub.api.getBoardSceneM8("records");
+    expect(initialM8Refresh.status).toBe("ok");
+    if (initialM8Refresh.status !== "ok") return;
+    expect(boardSceneM8RefreshResponseSchema.parse(initialM8Refresh.data)).toEqual(
+      initialM8Refresh.data,
+    );
+    expect(initial.baseSeq).toBe(initialM8Refresh.data.base.seq);
+
+    const emittedSignals: BoardM8Signal[] = [];
+    const disconnect = stub.connect(
+      msg => {
+        if (msg.type === "board_m8") emittedSignals.push(msg);
+      },
+      () => {},
+    );
+
     const resolvedOptionId =
       multiApproval!.kind === "approval" ? multiApproval!.options[0]!.optionId : "allow";
-    await stub.m8.resolveApprovalCard("records", multiApproval!.cardId, {
-      optionId: resolvedOptionId,
-    });
+    try {
+      await stub.m8.resolveApprovalCard("records", multiApproval!.cardId, {
+        optionId: resolvedOptionId,
+      });
+    } finally {
+      disconnect();
+    }
+
+    expect(emittedSignals.length).toBe(1);
+    expect(emittedSignals[0]!.projectId).toBe("records");
+    expect(emittedSignals[0]!.revision).toBeGreaterThan(initialM8Refresh.data.revision);
 
     const conv = await stub.m8.getConversation("records");
     const convCard = conv.entries.find(
@@ -811,12 +899,420 @@ describe("M12 Board state (18.3)", () => {
       resolvedOptionId,
     );
 
+    const afterM8 = await stub.api.getBoardSceneM8("records");
+    expect(afterM8.status).toBe("ok");
+    if (afterM8.status === "ok") {
+      expect(afterM8.data.base.seq).toBe(initialM8Refresh.data.base.seq);
+      expect(afterM8.data.revision).toBeGreaterThan(initialM8Refresh.data.revision);
+      expect(
+        afterM8.data.scene.m8!.decisions.some(d => d.cardId === multiApproval!.cardId),
+      ).toBe(false);
+    }
+
     const after = await stub.api.getBoardScene("records");
     expect(after.status).toBe("ok");
     if (after.status === "ok") {
+      expect(after.baseSeq).toBeGreaterThan(initialM8Refresh.data.base.seq);
       expect(
         after.scene.m8!.decisions.some(d => d.cardId === multiApproval!.cardId),
       ).toBe(false);
+    }
+  });
+});
+
+describe("M12 Board server feed refresh (18.3b)", () => {
+  test("SC1: board_m8 parses with boardM8SignalSchema in socket layer and triggers exactly one /board/scene/m8 call for active project while ignoring other projects", async () => {
+    const view = loadFailedView();
+    const initialM8 = loadM8Snapshot();
+    const sceneRev1 = compileBoardScene(view, { m8: initialM8 });
+    const sceneRev2 = compileBoardScene(view, {
+      m8: { revision: initialM8.revision + 1, workItems: [], cards: [] },
+    });
+
+    const validFrame = { type: "board_m8", projectId: "proj-1", revision: initialM8.revision + 1 };
+    expect(parseBoardM8Signal(validFrame)).toEqual(boardM8SignalSchema.parse(validFrame));
+    expect(parseBoardM8Signal({ type: "board_m8", projectId: "", revision: 1 })).toBeNull();
+    expect(parseBoardM8Signal({ type: "board_m8", projectId: "proj-1", revision: -1 })).toBeNull();
+    expect(parseBoardM8Signal({ type: "board_m8", projectId: "proj-1", revision: 1.5 })).toBeNull();
+
+    const requestedUrls: string[] = [];
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      requestedUrls.push(url);
+      if (url === "/api/projects/proj-1/board/scene/m8") {
+        const body: BoardSceneM8RefreshResponse = {
+          base: {
+            seq: 500,
+            head: view.head,
+            boardRev: view.boardRev,
+            runId: view.lastRun?.id ?? null,
+            seenCommit: null,
+          },
+          revision: initialM8.revision + 1,
+          scene: sceneRev2,
+        };
+        return new Response(JSON.stringify(body), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      if (url === "/api/projects/proj-1/board/scene") {
+        return new Response(JSON.stringify(sceneRev1), {
+          status: 200,
+          headers: {
+            "Content-Type": "application/json",
+            [BOARD_SCENE_BASE_SEQ_HEADER]: "500",
+          },
+        });
+      }
+      return new Response(JSON.stringify({ error: "Not found" }), { status: 404 });
+    }) as typeof fetch;
+
+    let fakeSocket: SocketLike | null = null;
+    const receivedMessages: WebServerMessage[] = [];
+    const pendingSyncs: Promise<unknown>[] = [];
+
+    try {
+      const api = createApiClient("test-token");
+      const sync = createBoardSceneSyncController(api, {
+        onState: () => {},
+        onNotFound: () => {},
+        onError: () => {},
+      });
+      await sync.fetchFullScene("proj-1", { showLoading: true });
+      expect(requestedUrls).toEqual(["/api/projects/proj-1/board/scene"]);
+      expect(sync.getState()?.baseSeq).toBe(500);
+      requestedUrls.length = 0;
+
+      const controller = connectSocketController(
+        "test-token",
+        message => {
+          receivedMessages.push(message);
+          pendingSyncs.push(sync.handleWsMessage(message));
+        },
+        () => {},
+        {
+          baseHref: "http://127.0.0.1:4317/",
+          createWebSocket: () => {
+            fakeSocket = {
+              onopen: null,
+              onmessage: null,
+              onclose: null,
+              send: () => {},
+              close: () => {},
+            };
+            return fakeSocket;
+          },
+        },
+      );
+
+      try {
+        // Malformed board_m8 frame is silently dropped by socket parser.
+        fakeSocket!.onmessage!({
+          data: JSON.stringify({ type: "board_m8", projectId: "proj-1", revision: -3 }),
+        });
+        // Frame for another project is parsed but ignored by active-project routing.
+        fakeSocket!.onmessage!({
+          data: JSON.stringify({ type: "board_m8", projectId: "proj-other", revision: 99 }),
+        });
+        await Promise.all(pendingSyncs);
+        expect(requestedUrls).toEqual([]);
+        expect(receivedMessages).toEqual([
+          { type: "board_m8", projectId: "proj-other", revision: 99 },
+        ]);
+
+        // Frame for active project triggers exactly one /board/scene/m8 call.
+        fakeSocket!.onmessage!({ data: JSON.stringify(validFrame) });
+        await Promise.all(pendingSyncs);
+        expect(requestedUrls).toEqual(["/api/projects/proj-1/board/scene/m8"]);
+        expect(sync.getState()?.m8Revision).toBe(initialM8.revision + 1);
+        expect(sync.getState()?.baseSeq).toBe(500);
+        expect(sync.getState()?.scene.m8?.decisions).toEqual([]);
+
+        // Reconnect (m8_ready) triggers exactly one /board/scene/m8 call.
+        requestedUrls.length = 0;
+        fakeSocket!.onmessage!({ data: JSON.stringify({ type: "m8_ready" }) });
+        await Promise.all(pendingSyncs);
+        expect(requestedUrls).toEqual(["/api/projects/proj-1/board/scene/m8"]);
+      } finally {
+        controller.stop();
+      }
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
+  test("SC2: full /board/scene sets held base seq from Ygg-Board-Base-Seq header, stale refreshes are dropped, and newer ones replace the scene", async () => {
+    const view = loadFailedView();
+    const initialM8 = loadM8Snapshot();
+    const sceneRev1 = compileBoardScene(view, { m8: initialM8 });
+    const sceneRev2 = compileBoardScene(view, {
+      m8: { revision: initialM8.revision + 2, workItems: [], cards: [] },
+    });
+    const sceneRev3 = compileBoardScene(view, {
+      m8: { revision: initialM8.revision + 3, workItems: [], cards: [] },
+    });
+
+    expect(
+      parseBoardSceneBaseSeqHeader(new Headers({ [BOARD_SCENE_BASE_SEQ_HEADER]: "1700000000123" })),
+    ).toBe(1700000000123);
+    expect(
+      parseBoardSceneBaseSeqHeader(new Headers({ [BOARD_SCENE_BASE_SEQ_HEADER]: "not-a-number" })),
+    ).toBeNull();
+    expect(parseBoardSceneBaseSeqHeader(new Headers())).toBeNull();
+
+    const makeBase = (seq: number): BoardSceneBase => ({
+      seq,
+      head: view.head,
+      boardRev: view.boardRev,
+      runId: view.lastRun?.id ?? null,
+      seenCommit: null,
+    });
+
+    let nextFullResponse: { scene: BoardScene; baseSeq: number } = {
+      scene: sceneRev1,
+      baseSeq: 200,
+    };
+    let nextM8Response: BoardSceneM8RefreshResponse = {
+      base: makeBase(200),
+      revision: initialM8.revision,
+      scene: sceneRev1,
+    };
+
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      if (url === "/api/projects/proj-1/board/scene") {
+        return new Response(JSON.stringify(nextFullResponse.scene), {
+          status: 200,
+          headers: {
+            "Content-Type": "application/json",
+            [BOARD_SCENE_BASE_SEQ_HEADER]: String(nextFullResponse.baseSeq),
+          },
+        });
+      }
+      if (url === "/api/projects/proj-1/board/scene/m8") {
+        return new Response(JSON.stringify(nextM8Response), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      return new Response(JSON.stringify({ error: "Not found" }), { status: 404 });
+    }) as typeof fetch;
+
+    try {
+      const api = createApiClient("test-token");
+      const appliedEvents: { baseSeq: number | null; m8Revision: number | null; baseChanged: boolean }[] = [];
+      const sync = createBoardSceneSyncController(api, {
+        onState: (_projectId, state, { baseChanged }) => {
+          appliedEvents.push({
+            baseSeq: state.baseSeq,
+            m8Revision: state.m8Revision,
+            baseChanged,
+          });
+        },
+        onNotFound: () => {},
+        onError: () => {},
+      });
+
+      // 1. Full /board/scene sets held baseSeq from Ygg-Board-Base-Seq header.
+      await sync.fetchFullScene("proj-1", { showLoading: true });
+      expect(sync.getState()?.baseSeq).toBe(200);
+      expect(sync.getState()?.m8Revision).toBe(initialM8.revision);
+      expect(appliedEvents).toEqual([
+        { baseSeq: 200, m8Revision: initialM8.revision, baseChanged: true },
+      ]);
+
+      // 2. Refresh with lower revision is dropped.
+      nextM8Response = {
+        base: makeBase(200),
+        revision: initialM8.revision - 1,
+        scene: sceneRev2,
+      };
+      await sync.refreshM8("proj-1");
+      expect(appliedEvents).toHaveLength(1);
+      expect(sync.getState()?.m8Revision).toBe(initialM8.revision);
+
+      // 3. Refresh with lower base.seq is dropped even if revision is higher.
+      nextM8Response = {
+        base: makeBase(199),
+        revision: initialM8.revision + 2,
+        scene: sceneRev2,
+      };
+      await sync.refreshM8("proj-1");
+      expect(appliedEvents).toHaveLength(1);
+      expect(sync.getState()?.baseSeq).toBe(200);
+
+      // 4. Refresh with same base.seq and higher revision replaces scene (baseChanged = false).
+      nextM8Response = {
+        base: makeBase(200),
+        revision: initialM8.revision + 2,
+        scene: sceneRev2,
+      };
+      await sync.refreshM8("proj-1");
+      expect(appliedEvents).toHaveLength(2);
+      expect(appliedEvents[1]).toEqual({
+        baseSeq: 200,
+        m8Revision: initialM8.revision + 2,
+        baseChanged: false,
+      });
+      expect(sync.getState()?.scene.m8?.decisions).toEqual([]);
+
+      // 5. Full /board/scene with newer header updates held baseSeq; older base.seq M8 refresh is then dropped.
+      nextFullResponse = { scene: sceneRev2, baseSeq: 210 };
+      await sync.fetchFullScene("proj-1", { showLoading: false });
+      expect(sync.getState()?.baseSeq).toBe(210);
+      expect(appliedEvents).toHaveLength(3);
+
+      nextM8Response = {
+        base: makeBase(205),
+        revision: initialM8.revision + 3,
+        scene: sceneRev3,
+      };
+      await sync.refreshM8("proj-1");
+      expect(appliedEvents).toHaveLength(3);
+      expect(sync.getState()?.baseSeq).toBe(210);
+
+      // 6. Newer base.seq + newer revision replaces scene (baseChanged = true).
+      nextM8Response = {
+        base: makeBase(211),
+        revision: initialM8.revision + 3,
+        scene: sceneRev3,
+      };
+      await sync.refreshM8("proj-1");
+      expect(appliedEvents).toHaveLength(4);
+      expect(appliedEvents[3]).toEqual({
+        baseSeq: 211,
+        m8Revision: initialM8.revision + 3,
+        baseChanged: true,
+      });
+
+      // 7. 503 unavailable on /board/scene/m8 preserves currently held scene, and fresh=1 passes query string.
+      const extraUrls: string[] = [];
+      globalThis.fetch = (async (input: RequestInfo | URL) => {
+        const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+        extraUrls.push(url);
+        return new Response(JSON.stringify({ error: "Task service is unavailable" }), {
+          status: 503,
+          headers: { "Content-Type": "application/json" },
+        });
+      }) as typeof fetch;
+      await sync.refreshM8("proj-1", { fresh: true });
+      expect(extraUrls).toEqual(["/api/projects/proj-1/board/scene/m8?fresh=1"]);
+      expect(sync.getState()?.baseSeq).toBe(211);
+      expect(sync.getState()?.m8Revision).toBe(initialM8.revision + 3);
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
+  test("SC3: m8_work_item and m8_conversation_entry frames alone do not trigger a full or M8 scene refetch, while board frames still refetch /board/scene", async () => {
+    const view = loadFailedView();
+    const initialM8 = loadM8Snapshot();
+    const sceneRev1 = compileBoardScene(view, { m8: initialM8 });
+    const workItem = initialM8.workItems[0]!;
+    const cardEntry = initialM8.cards[0]!;
+    const activeProjectId = workItem.projectId;
+
+    expect(
+      classifyBoardWsRefresh({ type: "m8_work_item" }, activeProjectId),
+    ).toBe("none");
+    expect(
+      classifyBoardWsRefresh({ type: "m8_conversation_entry" }, activeProjectId),
+    ).toBe("none");
+    expect(
+      classifyBoardWsRefresh({ type: "board", projectId: activeProjectId }, activeProjectId),
+    ).toBe("full");
+    expect(
+      classifyBoardWsRefresh({ type: "board_m8", projectId: activeProjectId }, activeProjectId),
+    ).toBe("m8");
+    expect(classifyBoardWsRefresh({ type: "m8_ready" }, activeProjectId)).toBe("m8");
+
+    const requestedUrls: string[] = [];
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      requestedUrls.push(url);
+      return new Response(JSON.stringify(sceneRev1), {
+        status: 200,
+        headers: {
+          "Content-Type": "application/json",
+          [BOARD_SCENE_BASE_SEQ_HEADER]: "301",
+        },
+      });
+    }) as typeof fetch;
+
+    let fakeSocket: SocketLike | null = null;
+    const pendingSyncs: Promise<unknown>[] = [];
+
+    try {
+      const api = createApiClient("test-token");
+      const sync = createBoardSceneSyncController(api, {
+        onState: () => {},
+        onNotFound: () => {},
+        onError: () => {},
+      });
+      sync.setActiveProject(activeProjectId);
+
+      const controller = connectSocketController(
+        "test-token",
+        message => {
+          pendingSyncs.push(sync.handleWsMessage(message));
+        },
+        () => {},
+        {
+          baseHref: "http://127.0.0.1:4317/",
+          createWebSocket: () => {
+            fakeSocket = {
+              onopen: null,
+              onmessage: null,
+              onclose: null,
+              send: () => {},
+              close: () => {},
+            };
+            return fakeSocket;
+          },
+        },
+      );
+
+      try {
+        // Send m8_work_item and m8_conversation_entry frames alone -> zero scene fetches!
+        fakeSocket!.onmessage!({
+          data: JSON.stringify({
+            type: "m8_work_item",
+            revision: initialM8.revision + 1,
+            workItem,
+          }),
+        });
+        fakeSocket!.onmessage!({
+          data: JSON.stringify({
+            type: "m8_conversation_entry",
+            revision: initialM8.revision + 2,
+            entry: cardEntry,
+          }),
+        });
+        await Promise.all(pendingSyncs);
+        expect(requestedUrls).toEqual([]);
+
+        // Ordinary board frame still triggers full /board/scene refetch.
+        fakeSocket!.onmessage!({
+          data: JSON.stringify({
+            type: "board",
+            projectId: activeProjectId,
+            rev: view.boardRev + 1,
+          }),
+        });
+        await Promise.all(pendingSyncs);
+        expect(requestedUrls).toEqual([
+          `/api/projects/${encodeURIComponent(activeProjectId)}/board/scene`,
+        ]);
+        expect(sync.getState()?.baseSeq).toBe(301);
+      } finally {
+        controller.stop();
+      }
+    } finally {
+      globalThis.fetch = originalFetch;
     }
   });
 });

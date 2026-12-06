@@ -35,6 +35,7 @@ import {
   connectSocketController,
   type ConnectionStatus,
   type SocketController,
+  type WebServerMessage,
 } from "./api/socket.js";
 import { STRINGS } from "./i18n/strings.js";
 import type { BoardAnchorSelection } from "./state/board.js";
@@ -504,13 +505,22 @@ export function App({
   }, [api, refreshCatalog]);
 
   useEffect(() => {
-    const handleMessage = (message: unknown) => {
+    const handleMessage = (message: WebServerMessage) => {
+      if (message.type === "board_m8") {
+        if (shouldRefreshBoardForM8Update(message, selectedProjectIdRef.current)) {
+          setM8BoardRefreshTick(tick => tick + 1);
+        }
+        return;
+      }
+
       if (isM8ServerUpdate(message)) {
         if (message.type === "m8_ready") {
           const activeId = selectedProjectIdRef.current;
           if (activeId) {
             void syncProjectM8(activeId);
-            setM8BoardRefreshTick(tick => tick + 1);
+            if (shouldRefreshBoardForM8Update(message, activeId)) {
+              setM8BoardRefreshTick(tick => tick + 1);
+            }
           }
           const openPanel = rightPanelRef.current;
           if (activeId && openPanel?.kind === "task") {
@@ -549,7 +559,7 @@ export function App({
         return;
       }
 
-      dispatch(message as Parameters<typeof dispatch>[0]);
+      dispatch(message);
     };
 
     if (stubRuntime) {
@@ -987,7 +997,6 @@ export function App({
           if (rightPanel?.kind === "task") {
             void loadTaskDetail(updatedEntry.projectId, rightPanel.taskId, false);
           }
-          setM8BoardRefreshTick(tick => tick + 1);
         },
         onQuestionAnswered: (projectId, _cardId, answerEntry) => {
           updateProjectM8State(projectId, state => applyRestConversationEntry(state, answerEntry));
@@ -1009,7 +1018,6 @@ export function App({
           if (rightPanel?.kind === "task") {
             void loadTaskDetail(projectId, rightPanel.taskId, false);
           }
-          setM8BoardRefreshTick(tick => tick + 1);
         },
         onLandAccepted: workItem => {
           updateProjectM8State(workItem.projectId, state => applyRestWorkItem(state, workItem));
@@ -1017,7 +1025,6 @@ export function App({
           if (rightPanel?.kind === "task" && rightPanel.taskId === workItem.id) {
             void loadTaskDetail(workItem.projectId, workItem.id, false);
           }
-          setM8BoardRefreshTick(tick => tick + 1);
         },
       })
     : undefined;
