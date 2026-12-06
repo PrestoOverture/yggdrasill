@@ -79,8 +79,7 @@ import {
   type PositionedFeature,
   type PositionedTrunkNode,
   type TreeArrowKey,
-  applyBoardSceneM8Refresh,
-  createBoardSceneM8State,
+  createBoardSceneSyncController,
   dispatchBoardM8Intent,
   type BoardM8IntentHandlers,
   type BoardSceneM8State,
@@ -1508,9 +1507,7 @@ export function BoardView({
   const projectId = project?.id ?? null;
   const projectIdRef = useRef<string | null>(projectId);
   projectIdRef.current = projectId;
-  const sceneFetchTokenRef = useRef(0);
   const sampleFetchTokenRef = useRef(0);
-  const m8StateRef = useRef<{ projectId: string; state: BoardSceneM8State } | null>(null);
 
   const scene = sceneState.kind === "ready" ? sceneState.scene : null;
   const activeSampleScene = sampleState.kind === "ready" ? sampleState.sample : null;
@@ -1579,46 +1576,44 @@ export function BoardView({
     return () => observer.disconnect();
   }, [projectId, sceneState.kind, measureViewport]);
 
-  const fetchScene = useCallback(
-    async (id: string, showLoading: boolean) => {
-      const requestToken = ++sceneFetchTokenRef.current;
-      if (showLoading) {
-        setSceneState({ kind: "loading" });
-      }
-      const result = await api.getBoardScene(id);
-      if (projectIdRef.current !== id || requestToken !== sceneFetchTokenRef.current) {
-        return;
-      }
-      if (result.status === "ok") {
-        const prevM8 =
-          m8StateRef.current?.projectId === id ? m8StateRef.current.state : null;
-        const nextM8State =
-          (prevM8
-            ? applyBoardSceneM8Refresh(prevM8, { kind: "scene", scene: result.scene })
-            : createBoardSceneM8State(result.scene)) ??
-          createBoardSceneM8State(result.scene);
-        if (prevM8 && nextM8State === prevM8) {
-          return;
-        }
-        m8StateRef.current = { projectId: id, state: nextM8State };
-        setSceneState(prev => ({
-          kind: "ready",
-          projectId: id,
-          scene: nextM8State.scene,
-          m8State: nextM8State,
-          revisionTick: prev.kind === "ready" ? prev.revisionTick + 1 : 1,
-        }));
-        dispatchNav({ type: "reconcile", scene: nextM8State.scene });
-      } else if (result.status === "not_found") {
-        m8StateRef.current = null;
-        setSceneState({ kind: "not_found", message: result.message });
-        dispatchNav({ type: "go_to_board" });
-      } else {
-        m8StateRef.current = null;
-        setSceneState({ kind: "error", message: result.message });
-      }
-    },
+  const syncController = useMemo(
+    () =>
+      createBoardSceneSyncController(api, {
+        onLoading: () => setSceneState({ kind: "loading" }),
+        onState: (id, nextM8State, { baseChanged }) => {
+          setSceneState(prev => ({
+            kind: "ready",
+            projectId: id,
+            scene: nextM8State.scene,
+            m8State: nextM8State,
+            revisionTick:
+              prev.kind === "ready"
+                ? baseChanged
+                  ? prev.revisionTick + 1
+                  : prev.revisionTick
+                : 1,
+          }));
+          dispatchNav({ type: "reconcile", scene: nextM8State.scene });
+        },
+        onNotFound: (_id, message) => {
+          setSceneState({ kind: "not_found", message });
+          dispatchNav({ type: "go_to_board" });
+        },
+        onError: (_id, message) => {
+          setSceneState({ kind: "error", message });
+        },
+      }),
     [api],
+  );
+
+  const fetchScene = useCallback(
+    (id: string, showLoading: boolean) => syncController.fetchFullScene(id, { showLoading }),
+    [syncController],
+  );
+
+  const refreshSceneM8 = useCallback(
+    (id: string) => syncController.refreshM8(id),
+    [syncController],
   );
 
   const fetchSampleScene = useCallback(
@@ -1682,14 +1677,17 @@ export function BoardView({
     refetcherRef.current.cancel();
     dispatchNav({ type: "go_to_board" });
 
+    syncController.setActiveProject(projectId);
     if (!projectId) {
-      m8StateRef.current = null;
       setSceneState({ kind: "idle" });
       return;
     }
 
     void fetchScene(projectId, true);
-  }, [fetchScene, projectId]);
+    return () => {
+      syncController.setActiveProject(null);
+    };
+  }, [fetchScene, projectId, syncController]);
 
   const seenM8RefreshTickRef = useRef(m8RefreshTick ?? 0);
   useEffect(() => {
@@ -1697,9 +1695,9 @@ export function BoardView({
     if (tick === seenM8RefreshTickRef.current) return;
     seenM8RefreshTickRef.current = tick;
     if (projectId) {
-      void fetchScene(projectId, false);
+      void refreshSceneM8(projectId);
     }
-  }, [fetchScene, m8RefreshTick, projectId]);
+  }, [m8RefreshTick, projectId, refreshSceneM8]);
 
   const fallbackM8Handlers: BoardM8IntentHandlers = useMemo(
     () => ({
@@ -1733,11 +1731,11 @@ export function BoardView({
         extraConfirm: opts.extraConfirm,
       });
       if (res.ok && res.kind !== "opened") {
-        void fetchScene(projectId, false);
+        void refreshSceneM8(projectId);
       }
       return res;
     },
-    [fallbackM8Handlers, fetchScene, m8Handlers, projectId],
+    [fallbackM8Handlers, m8Handlers, projectId, refreshSceneM8],
   );
 
   const revisionTick = sceneState.kind === "ready" ? sceneState.revisionTick : 0;
@@ -1961,17 +1959,7 @@ export function BoardView({
         },
         onAskAgent,
         onSceneUpdate: updatedScene => {
-          if (projectIdRef.current !== projectId) return;
-          const nextM8State = createBoardSceneM8State(updatedScene);
-          m8StateRef.current = { projectId, state: nextM8State };
-          setSceneState(prev => ({
-            kind: "ready",
-            projectId,
-            scene: updatedScene,
-            m8State: nextM8State,
-            revisionTick: prev.kind === "ready" ? prev.revisionTick + 1 : 1,
-          }));
-          dispatchNav({ type: "reconcile", scene: updatedScene });
+          syncController.applyLocalScene(projectId, updatedScene);
         },
         refetchScene: () => fetchScene(projectId, false),
         onConflict: message => {
@@ -2001,6 +1989,7 @@ export function BoardView({
       onSetView,
       projectId,
       scene,
+      syncController,
     ],
   );
 

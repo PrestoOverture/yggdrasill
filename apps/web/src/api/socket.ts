@@ -1,5 +1,5 @@
-import { m8ServerMessageSchema, type M8ServerMessage } from "@ygg/protocol";
-import { parseBoardWsMessage, type BoardWsMessage } from "../state/board.js";
+import { m8ServerMessageSchema, type BoardM8Signal, type M8ServerMessage } from "@ygg/protocol";
+import { parseBoardM8Signal, parseBoardWsMessage, type BoardWsMessage } from "../state/board.js";
 import {
   createM8HelloMessage,
   initialReconnectState,
@@ -14,7 +14,7 @@ import {
 import type { WebSessionInfo } from "../state/orchestration.js";
 
 export type { ConnectionStatus };
-export type WebServerMessage = M8ServerMessage | BoardWsMessage;
+export type WebServerMessage = M8ServerMessage | BoardWsMessage | BoardM8Signal;
 
 export type AuthProbeResult = "ok" | "unauthorized" | "unreachable";
 
@@ -195,6 +195,12 @@ export function connectSocketController(
       const boardMsg = parseBoardWsMessage(json);
       if (boardMsg) {
         onMessage(boardMsg);
+        return;
+      }
+
+      const boardM8Msg = parseBoardM8Signal(json);
+      if (boardM8Msg) {
+        onMessage(boardM8Msg);
         return;
       }
 
