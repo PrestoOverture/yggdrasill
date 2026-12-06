@@ -566,6 +566,26 @@ export function deriveCardActions(
 }
 
 /**
+ * Coordinator questions (cards without a workItemId) that end with
+ * `resolution.status === "cancelled"` were superseded by a person composer message.
+ */
+export function isSupersededCoordinatorQuestion(
+  card: Extract<ConversationCard, { kind: "question" }>,
+): boolean {
+  return card.resolution?.status === "cancelled" && !card.workItemId;
+}
+
+export function getQuestionResolutionLabel(
+  card: Extract<ConversationCard, { kind: "question" }>,
+): string | null {
+  if (!card.resolution) return null;
+  if (card.resolution.status === "answered") return STRINGS.cards.questionAnswered;
+  return isSupersededCoordinatorQuestion(card)
+    ? STRINGS.cards.questionSuperseded
+    : STRINGS.cards.questionCancelled;
+}
+
+/**
  * Returns IDs of unresolved approval cards in transcript sequence order.
  */
 export function getPendingApprovalCardIds(entries: readonly ConversationEntry[]): string[] {

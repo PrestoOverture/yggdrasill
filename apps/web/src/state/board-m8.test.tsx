@@ -1987,4 +1987,56 @@ describe("M12 Board rail UI fixes (m1–m3)", () => {
       setUiLocale("en");
     }
   });
+
+  test("q1: Board decision card preserves line breaks in full question text without HTML injection", () => {
+    setUiLocale("en");
+    const scene = loadM8GoldenScene();
+    const baseQuestion = scene.m8!.decisions.find(
+      (d): d is Extract<typeof d, { kind: "question" }> => !d.task,
+    )!;
+    const baseApproval = scene.m8!.decisions.find(
+      (d): d is Extract<typeof d, { kind: "approval" }> => Boolean(d.task),
+    )!;
+    const multilineQuestion: Extract<typeof baseQuestion, { kind: "question" }> = {
+      ...baseQuestion,
+      text: "Coordinator · Pick one: A) Keep <b>legacy</b> B) Rewrite",
+      question: "Pick one:\nA) Keep <b>legacy</b>\nB) Rewrite\nC) Defer",
+    };
+
+    const questionHtml = renderToStaticMarkup(
+      <BoardM8DecisionCard
+        decision={multilineQuestion}
+        features={[]}
+        needsYouTitle={scene.m8!.titles.needsYou}
+        projectWideTitle={scene.m8!.titles.projectWide}
+        showUnscoped={true}
+        mutationBusy={false}
+        onDispatchIntent={noop as (intent: BoardIntent) => void}
+        onDispatchM8={async () => ({ ok: true, kind: "answered" })}
+      />,
+    );
+
+    expect(questionHtml).toContain('class="board-m8-card-title board-m8-question-text"');
+    expect(questionHtml).toContain(
+      "Pick one:\nA) Keep &lt;b&gt;legacy&lt;/b&gt;\nB) Rewrite\nC) Defer",
+    );
+    expect(questionHtml).not.toContain("<b>legacy</b>");
+    expect(questionHtml).not.toContain("Coordinator · Pick one:");
+
+    const approvalHtml = renderToStaticMarkup(
+      <BoardM8DecisionCard
+        decision={baseApproval}
+        features={[]}
+        needsYouTitle={scene.m8!.titles.needsYou}
+        mutationBusy={false}
+        onDispatchIntent={noop as (intent: BoardIntent) => void}
+        onDispatchM8={async () => ({ ok: true, kind: "resolved" })}
+      />,
+    );
+    expect(approvalHtml).toContain('class="board-m8-card-title"');
+    expect(approvalHtml).not.toContain("board-m8-question-text");
+
+    const stylesCss = readFileSync(resolve(import.meta.dir, "../styles.css"), "utf8");
+    expect(stylesCss).toMatch(/\.board-m8-question-text\s*\{[^}]*white-space:\s*pre-line;/su);
+  });
 });

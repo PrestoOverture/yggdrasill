@@ -31,6 +31,8 @@ import {
   deriveCardActions,
   deriveCardSupersedingMaps,
   getLatestReadyCardIdByWorkItem,
+  getQuestionResolutionLabel,
+  isSupersededCoordinatorQuestion,
 } from "./m8-cards.js";
 import {
   getInitialLandConfirmation,
@@ -4325,6 +4327,220 @@ describe("M8 Web Shell SSR rendering against stubbed runtime", () => {
       );
       expect(zhCoordHtml).toContain('data-card-origin="coordinator"');
       expect(zhCoordHtml).toContain(">主 Agent<");
+    } finally {
+      setUiLocale("en");
+    }
+  });
+
+  it("q1: preserves line breaks in conversation question text without HTML injection", () => {
+    const multilineText =
+      "Which option should we take?\nA) Keep <b>legacy</b> export\nB) Remove it\nC) Deprecate first";
+    const entry = conversationEntrySchema.parse({
+      id: "card-coord-multiline",
+      projectId: "records",
+      seq: 12,
+      createdAt: "2026-12-07T04:05:00.000Z",
+      kind: "card",
+      card: {
+        kind: "question",
+        sessionId: "sess-coord",
+        text: multilineText,
+        resolution: null,
+      },
+    }) as ConversationCardEntry;
+
+    const html = renderToStaticMarkup(
+      <ConversationCardView
+        entry={entry}
+        workItemsById={new Map()}
+        callbacks={noopCallbacks}
+      />,
+    );
+
+    expect(html).toContain('class="m8-card-main-text m8-question-text"');
+    expect(html).toContain(
+      "Which option should we take?\nA) Keep &lt;b&gt;legacy&lt;/b&gt; export\nB) Remove it\nC) Deprecate first",
+    );
+    expect(html).not.toContain("<b>legacy</b>");
+
+    const shellCss = readFileSync(resolve(import.meta.dir, "../views/M8Shell.css"), "utf8");
+    expect(shellCss).toMatch(/\.m8-question-text\s*\{[^}]*white-space:\s*pre-line;/su);
+  });
+
+  it("q3: shows Replaced by your message (EN/ZH) for cancelled coordinator questions while cancelled worker questions keep Cancelled", () => {
+    const task1 = workItemSchema.parse({
+      id: "task-1",
+      projectId: "records",
+      number: 1,
+      title: "Add clamp helper",
+      brief: "Add clamp helper",
+      profileId: "default:codex",
+      sessionId: "sess-w1",
+      branch: "ygg/task-1",
+      targetBranch: "main",
+      featureIds: [],
+      dependsOn: [],
+      overlappingWorkItemIds: [],
+      createdAt: "2026-12-07T04:00:00.000Z",
+      updatedAt: "2026-12-07T04:00:00.000Z",
+      state: "working",
+    });
+    const workItemsById = new Map([[task1.id, task1]]);
+
+    const cancelledCoordinatorEntry = conversationEntrySchema.parse({
+      id: "card-coord-superseded",
+      projectId: "records",
+      seq: 20,
+      createdAt: "2026-12-07T04:10:00.000Z",
+      kind: "card",
+      card: {
+        kind: "question",
+        sessionId: "sess-coord",
+        text: "Should I open a new task?",
+        resolution: {
+          status: "cancelled",
+          resolvedAt: "2026-12-07T04:11:00.000Z",
+        },
+      },
+    }) as ConversationCardEntry;
+
+    const cancelledWorkerEntry = conversationEntrySchema.parse({
+      id: "card-worker-cancelled",
+      projectId: "records",
+      seq: 21,
+      createdAt: "2026-12-07T04:12:00.000Z",
+      kind: "card",
+      card: {
+        kind: "question",
+        sessionId: "sess-w1",
+        workItemId: "task-1",
+        text: "Should I update the fixture?",
+        resolution: {
+          status: "cancelled",
+          resolvedAt: "2026-12-07T04:13:00.000Z",
+        },
+      },
+    }) as ConversationCardEntry;
+
+    const answeredCoordinatorEntry = conversationEntrySchema.parse({
+      id: "card-coord-answered",
+      projectId: "records",
+      seq: 22,
+      createdAt: "2026-12-07T04:14:00.000Z",
+      kind: "card",
+      card: {
+        kind: "question",
+        sessionId: "sess-coord",
+        text: "Proceed with option A?",
+        resolution: {
+          status: "answered",
+          messageId: "msg-1",
+          resolvedAt: "2026-12-07T04:15:00.000Z",
+        },
+      },
+    }) as ConversationCardEntry;
+
+    const coordCard = cancelledCoordinatorEntry.card as Extract<
+      ConversationCardEntry["card"],
+      { kind: "question" }
+    >;
+    const workerCard = cancelledWorkerEntry.card as Extract<
+      ConversationCardEntry["card"],
+      { kind: "question" }
+    >;
+    const answeredCard = answeredCoordinatorEntry.card as Extract<
+      ConversationCardEntry["card"],
+      { kind: "question" }
+    >;
+
+    expect(isSupersededCoordinatorQuestion(coordCard)).toBe(true);
+    expect(isSupersededCoordinatorQuestion(workerCard)).toBe(false);
+    expect(isSupersededCoordinatorQuestion(answeredCard)).toBe(false);
+
+    setUiLocale("en");
+    expect(getQuestionResolutionLabel(coordCard)).toBe("Replaced by your message");
+    expect(getQuestionResolutionLabel(workerCard)).toBe("Cancelled");
+    expect(getQuestionResolutionLabel(answeredCard)).toBe("Answered");
+
+    const enCoordHtml = renderToStaticMarkup(
+      <ConversationCardView
+        entry={cancelledCoordinatorEntry}
+        workItemsById={workItemsById}
+        callbacks={noopCallbacks}
+      />,
+    );
+    expect(enCoordHtml).toContain('data-question-resolution="superseded"');
+    expect(enCoordHtml).toContain(">Replaced by your message<");
+    expect(enCoordHtml).not.toContain(">Cancelled<");
+
+    const enWorkerHtml = renderToStaticMarkup(
+      <ConversationCardView
+        entry={cancelledWorkerEntry}
+        workItemsById={workItemsById}
+        callbacks={noopCallbacks}
+      />,
+    );
+    expect(enWorkerHtml).toContain('data-question-resolution="cancelled"');
+    expect(enWorkerHtml).toContain(">Cancelled<");
+    expect(enWorkerHtml).not.toContain("Replaced by your message");
+
+    const enTaskPanelHtml = renderToStaticMarkup(
+      <TaskPanel
+        workItem={task1}
+        detail={{
+          revision: 1,
+          workItem: task1,
+          messages: [],
+          cards: [cancelledWorkerEntry],
+          diff: null,
+        }}
+        detailLoading={false}
+        detailError={null}
+        workerEvents={[]}
+        workItems={[task1]}
+        activeTab="thread"
+        onChangeTab={() => {}}
+        onBoardMode={false}
+        onClose={() => {}}
+        onSendMessage={async () => {}}
+        onCancel={async () => {}}
+        onDiscard={async () => {}}
+        onRebaseRetest={async () => {}}
+        onLand={async () => ({ status: "accepted" })}
+        cardCallbacks={noopCallbacks}
+      />,
+    );
+    expect(enTaskPanelHtml).toContain('data-question-resolution="cancelled"');
+    expect(enTaskPanelHtml).toContain(">Cancelled<");
+    expect(enTaskPanelHtml).not.toContain("Replaced by your message");
+
+    setUiLocale("zh");
+    try {
+      expect(getQuestionResolutionLabel(coordCard)).toBe("已由你的消息替代");
+      expect(getQuestionResolutionLabel(workerCard)).toBe("已取消");
+      expect(getQuestionResolutionLabel(answeredCard)).toBe("已回复");
+
+      const zhCoordHtml = renderToStaticMarkup(
+        <ConversationCardView
+          entry={cancelledCoordinatorEntry}
+          workItemsById={workItemsById}
+          callbacks={noopCallbacks}
+        />,
+      );
+      expect(zhCoordHtml).toContain('data-question-resolution="superseded"');
+      expect(zhCoordHtml).toContain(">已由你的消息替代<");
+      expect(zhCoordHtml).not.toContain(">已取消<");
+
+      const zhWorkerHtml = renderToStaticMarkup(
+        <ConversationCardView
+          entry={cancelledWorkerEntry}
+          workItemsById={workItemsById}
+          callbacks={noopCallbacks}
+        />,
+      );
+      expect(zhWorkerHtml).toContain('data-question-resolution="cancelled"');
+      expect(zhWorkerHtml).toContain(">已取消<");
+      expect(zhWorkerHtml).not.toContain("已由你的消息替代");
     } finally {
       setUiLocale("en");
     }

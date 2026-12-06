@@ -196,7 +196,14 @@ export function BoardM8DecisionCard({
         onDispatchIntent={onDispatchIntent}
       />
 
-      <div id={headlineId} className="board-m8-card-title">
+      <div
+        id={headlineId}
+        className={
+          decision.kind === "question"
+            ? "board-m8-card-title board-m8-question-text"
+            : "board-m8-card-title"
+        }
+      >
         {headline}
       </div>
 

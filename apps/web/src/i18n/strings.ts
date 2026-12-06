@@ -355,6 +355,7 @@ export const STRINGS_EN = {
     questionSubmitting: "Sending…",
     questionAnswered: "Answered",
     questionCancelled: "Cancelled",
+    questionSuperseded: "Replaced by your message",
     landedSummary: (branch: string) => `Merged into ${branch}`,
   },
   task: {
@@ -1032,6 +1033,7 @@ export const STRINGS_ZH: StringsCatalog = {
     questionSubmitting: "发送中…",
     questionAnswered: "已回复",
     questionCancelled: "已取消",
+    questionSuperseded: "已由你的消息替代",
     landedSummary: (branch: string) => `已合并到 ${branch}`,
   },
   task: {
