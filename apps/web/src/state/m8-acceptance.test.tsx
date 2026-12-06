@@ -76,7 +76,7 @@ test("known acceptance failure waits for explicit confirmation and retains it ac
   const html = renderToStaticMarkup(
     <LandConfirmationBox confirmation={pending!} busy={false} onConfirm={noop} onCancel={noop} />,
   );
-  expect(html).toContain("Acceptance failing (3). Land anyway? This will not be verified and the affected features will be flagged.");
+  expect(html).toContain("Acceptance failing (3). Merge anyway? This will not be verified and the affected features will be flagged.");
 
   const { pendingConfirmation: next } = await executeLandConfirmation({
     workItemId: "task", pending: pending!, onLand,

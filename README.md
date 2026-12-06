@@ -52,29 +52,29 @@ Switch between Conversation and Board at the top right. Both show the same proje
 
 You don't draw the Board by hand. It lives in the repo as `.yggdrasill/board.json`: an agent drafts it from your code and tests, the coordinator keeps it up to date, and test results and git changes set the colours.
 
-![Board mode with a Task open: approve, reply and Merge without leaving the map](docs/images/board-with-task.png)
+![Board mode with a Task open: approve, reply and Merge without leaving the map](docs/images/board-with-task.en.png)
 
 ## What it looks like
 
 Fixed-layout Board tree: failures light up, and the right rail lists what needs you.
 
-![Board tree with one failing feature highlighted](docs/images/board-tree.png)
+![Board tree with one failing feature highlighted](docs/images/board-tree.en.png)
 
 Relation graph: arrows point to dependent features to check after a change.
 
-![Board relation graph](docs/images/board-graph.png)
+![Board relation graph](docs/images/board-graph.en.png)
 
 One conversation per project: code-posted cards with only the actions that apply now.
 
-![Project conversation with task, approval and stalled cards](docs/images/conversation-cards.png)
+![Project conversation with task, approval and stalled cards](docs/images/conversation-cards.en.png)
 
 Ready-to-merge card: candidate SHA, check counts, diff, and an optional host check.
 
-![Ready-to-merge card with a host check confirmation](docs/images/ready-to-land.png)
+![Ready-to-merge card with a host check confirmation](docs/images/ready-to-merge.en.png)
 
 Task panel: full thread, diff, and confined/host check runs when a card is not enough.
 
-![Task panel showing confined and host check evidence](docs/images/task-panel.png)
+![Task panel showing confined and host check evidence](docs/images/task-panel.en.png)
 
 ## Quick start
 

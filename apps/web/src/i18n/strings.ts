@@ -1,4 +1,42 @@
-export const STRINGS = {
+export type UiLocale = "en" | "zh";
+
+const TASK_STATE_LABELS_EN: Readonly<Record<string, string>> = {
+  queued: "queued",
+  working: "working",
+  reviewing: "reviewing",
+  waiting: "waiting",
+  ready: "ready",
+  landing: "merging",
+  landed: "merged",
+  failed: "failed",
+  interrupted: "interrupted",
+  cancelled: "cancelled",
+  discarded: "discarded",
+};
+
+const TASK_STATE_LABELS_ZH: Readonly<Record<string, string>> = {
+  queued: "排队中",
+  working: "进行中",
+  reviewing: "审查中",
+  waiting: "等待中",
+  ready: "就绪",
+  landing: "正在合并",
+  landed: "已合并",
+  failed: "失败",
+  interrupted: "已中断",
+  cancelled: "已取消",
+  discarded: "已丢弃",
+};
+
+function formatTaskStateEn(state: string): string {
+  return TASK_STATE_LABELS_EN[state] ?? state;
+}
+
+function formatTaskStateZh(state: string): string {
+  return TASK_STATE_LABELS_ZH[state] ?? state;
+}
+
+export const STRINGS_EN = {
   boardEvidence: {
     verification: "Verification",
     verifyHint: "Run a diagnostic check (reference only)",
@@ -27,6 +65,47 @@ export const STRINGS = {
       },
     },
   },
+  board: {
+    rootBreadcrumb: "Board",
+    views: {
+      tree: "Tree",
+      graph: "Graph",
+    },
+    lenses: {
+      all: "All",
+      attention: "Attention",
+    },
+    actions: {
+      runTests: "Run tests",
+      runningTests: "Running tests…",
+      markAsRead: "Mark as read",
+      draftBoard: "Draft board",
+      rearrange: "Re-arrange",
+    },
+    counts: {
+      failed: "Failed",
+      stale: "Stale",
+      untested: "Untested",
+      passed_verified: "Verified",
+      passed_unfalsified: "Unfalsified",
+      changed: "Changed",
+      active: "Active",
+      unmapped: "Unmapped",
+    },
+    attentionTags: {
+      failed: "failed",
+      stale: "stale",
+      untested: "untested",
+      changed_since_seen: "changed",
+      active: "active",
+    },
+    noRunsYet: "No test runs yet",
+    runningTestsMeta: "Running tests…",
+    verifyingSampleMeta: "Verifying sample…",
+    graphHelpSummary: (shown: number, total: number) =>
+      `Arrows point to what to check. ${shown} of ${total} relations shown.`,
+    graphHelpShortcutSuffix: "reads a focused feature’s relations.",
+  },
   acceptance: {
     label: "Acceptance",
     passed: "passed",
@@ -39,13 +118,13 @@ export const STRINGS = {
     counts: (pass: number, fail: number, error: number) =>
       `${pass} passed · ${fail} failed · ${error} errors`,
     confirm: (count?: number) =>
-      `Acceptance failing${count === undefined ? "" : ` (${count})`}. Land anyway? This will not be verified and the affected features will be flagged.`,
-    landAnyway: "Land anyway",
-    forceLanded: "Force-landed · acceptance failing",
+      `Acceptance failing${count === undefined ? "" : ` (${count})`}. Merge anyway? This will not be verified and the affected features will be flagged.`,
+    landAnyway: "Merge anyway",
+    forceLanded: "Force-merged · acceptance failing",
     provenance: "Acceptance-verified",
     noProof: "Acceptance verification withheld",
     concern: (number: number, count: number) =>
-      `Task #${number} force-landed · acceptance failing (${count})`,
+      `Task #${number} force-merged · acceptance failing (${count})`,
     defaultImage: "Default image",
     setupCommands: "Setup commands",
     setupCommand: "Setup command",
@@ -174,7 +253,7 @@ export const STRINGS = {
         ? `Task #${taskNumber} (${taskTitle}) cannot accept messages`
         : `Task #${taskNumber} cannot accept messages`,
     closedTaskReason: (taskNumber: number, state: string) =>
-      `Task #${taskNumber} is ${state} and cannot accept new messages.`,
+      `Task #${taskNumber} is ${formatTaskStateEn(state)} and cannot accept new messages.`,
     closedTaskGenericReason: (taskNumber: number) =>
       `Task #${taskNumber} cannot accept messages in its current state.`,
     closedTaskOfferHint:
@@ -189,13 +268,13 @@ export const STRINGS = {
     kinds: {
       task_created: "Task created",
       task_routed: "Routed message",
-      task_ready: "Ready to land",
+      task_ready: "Ready to merge",
       task_failed: "Task failed",
       task_stalled: "Attention · stalled",
       task_base_behind: "Base behind",
       approval: "Approval required",
       question: "Question",
-      task_landed: "Landed",
+      task_landed: "Merged",
       task_worker_finished: "Worker finished · integration pending",
     },
     inspectTask: "Open Task",
@@ -215,7 +294,7 @@ export const STRINGS = {
     checksPassed: "Checks passed",
     checksPartial: "Partial checks",
     checksUnavailable: "Checks unavailable",
-    landButton: "Land",
+    landButton: "Merge",
     diffButton: "Diff",
     checksButton: "Checks",
     rebaseRetestButton: "Rebase & retest",
@@ -223,14 +302,14 @@ export const STRINGS = {
     cancelTaskButton: "Cancel task",
     supersededReason: "Superseded by a newer candidate",
     supersededCardReason: "Superseded by a newer update",
-    alreadyLandedReason: "Already landed",
-    landingInProgressReason: "Landing in progress",
+    alreadyLandedReason: "Already merged",
+    landingInProgressReason: "Merging in progress",
     hostCheckRunningReason: "Host check running…",
     taskUnavailableReason: "Task unavailable",
     notReadyReason: "Task is no longer ready",
-    landRefusedTitle: "Land refused",
+    landRefusedTitle: "Merge refused",
     landRefusedCandidateLabel: "Candidate",
-    openLandButton: "Open Land",
+    openLandButton: "Open Merge",
     conflictMarkersBadge: "Conflict markers",
     conflictMarkersTipLabel: "Worker tip",
     conflictMarkersSummary: (count: number) =>
@@ -240,7 +319,7 @@ export const STRINGS = {
     stallReasons: {
       no_activity: "No worker activity for 3+ minutes",
       waiting_overdue: "Waiting state unanswered for 5+ minutes",
-      ready_overdue: "Ready to land for 30+ minutes",
+      ready_overdue: "Ready to merge for 30+ minutes",
     },
     stallCleared: "Cleared",
     baseBehindSummary: (branch: string, count: number) =>
@@ -253,16 +332,32 @@ export const STRINGS = {
     questionSubmitting: "Sending…",
     questionAnswered: "Answered",
     questionCancelled: "Cancelled",
-    landedSummary: (branch: string) => `Landed on ${branch}`,
+    landedSummary: (branch: string) => `Merged into ${branch}`,
   },
   task: {
     backToBoardInspector: "← Board inspector",
     closeTaskPanel: "Close Task panel",
+    status: {
+      queued: "Queued",
+      working: "Working",
+      reviewing: "Reviewing",
+      needsApproval: "Needs approval",
+      needsInput: "Needs input",
+      waitingOnTask: "Waiting on task",
+      ready: "Ready",
+      baseBehind: (count: number) => `Base behind (${count})`,
+      landing: "Merging",
+      landed: "Merged",
+      failed: "Failed",
+      interrupted: "Interrupted",
+      cancelled: "Cancelled",
+      discarded: "Discarded",
+    },
     tabs: {
       thread: "Thread",
       diff: "Diff",
       checks: "Checks",
-      land: "Land",
+      land: "Merge",
     },
     actions: {
       cancel: "Cancel",
@@ -271,8 +366,8 @@ export const STRINGS = {
       discarding: "Discarding…",
       rebaseRetest: "Rebase & retest",
       rebasing: "Rebasing…",
-      land: "Land",
-      landing: "Landing…",
+      land: "Merge",
+      landing: "Merging…",
     },
     briefHeading: "Brief",
     metadataHeading: "Worktree & Base",
@@ -304,10 +399,10 @@ export const STRINGS = {
     checksEmpty: "No integration checks recorded yet.",
     checksUnavailableTitle: "Checks unavailable",
     checksUnavailableBody:
-      "No check command is configured on the Board for this candidate. You can still land after confirming explicitly.",
+      "No check command is configured on the Board for this candidate. You can still merge after confirming explicitly.",
     checksPartialTitle: "Partial checks",
     checksPartialBody: (skippedCount: number) =>
-      `${skippedCount} test${skippedCount === 1 ? " was" : "s were"} skipped during integration checks. Review the omissions before landing.`,
+      `${skippedCount} test${skippedCount === 1 ? " was" : "s were"} skipped during integration checks. Review the omissions before merging.`,
     checksPartialLandedBody: (skippedCount: number) =>
       `${skippedCount} test${skippedCount === 1 ? " was" : "s were"} skipped during integration checks.`,
     checksCountsLabel: "Results",
@@ -324,25 +419,25 @@ export const STRINGS = {
     landChecksLabel: "Checks",
     landHostCheckLabel: "Host",
     landHostCheckRunningNote:
-      "Host check is running on this Mac. Land, Rebase & retest, discard, and Task messages wait until it finishes.",
+      "Host check is running on this Mac. Merge, Rebase & retest, discard, and Task messages wait until it finishes.",
     landBaseBehindWarning: (count: number) =>
-      `Target branch is ahead by ${count} commit${count === 1 ? "" : "s"}. Rebase & retest is recommended before landing.`,
+      `Target branch is ahead by ${count} commit${count === 1 ? "" : "s"}. Rebase & retest is recommended before merging.`,
     landNotReadyNote: (state: string) =>
-      `Landing is available when the Task is ready (currently ${state}).`,
+      `Merging is available when the Task is ready (currently ${formatTaskStateEn(state)}).`,
     landReviewingNote:
-      "Coordinator review is still in progress. You can still land this candidate after confirming.",
-    landUnreviewedConfirmTitle: "Not reviewed yet — Land anyway?",
+      "Coordinator review is still in progress. You can still merge this candidate after confirming.",
+    landUnreviewedConfirmTitle: "Not reviewed yet — Merge anyway?",
     landUnreviewedConfirmBody: (shortSha: string) =>
-      `Coordinator review is still in progress for candidate ${shortSha}. Confirm landing without waiting for a review verdict.`,
-    landUnreviewedConfirmProceed: "Land anyway",
-    landChecksUnavailableConfirmTitle: "Confirm Land without checks",
+      `Coordinator review is still in progress for candidate ${shortSha}. Confirm merging without waiting for a review verdict.`,
+    landUnreviewedConfirmProceed: "Merge anyway",
+    landChecksUnavailableConfirmTitle: "Confirm Merge without checks",
     landChecksUnavailableConfirmBody:
-      "Checks were not run for this candidate. Confirm landing without automated checks.",
-    landConfirmProceed: "Confirm Land without checks",
-    landPartialChecksConfirmTitle: "Confirm Land with partial checks",
+      "Checks were not run for this candidate. Confirm merging without automated checks.",
+    landConfirmProceed: "Confirm Merge without checks",
+    landPartialChecksConfirmTitle: "Confirm Merge with partial checks",
     landPartialChecksConfirmBody: (skippedCount: number, shortSha: string) =>
-      `${skippedCount} test${skippedCount === 1 ? " was" : "s were"} skipped for candidate ${shortSha}. Confirm landing with partial check coverage.`,
-    landPartialConfirmProceed: "Confirm Land with partial checks",
+      `${skippedCount} test${skippedCount === 1 ? " was" : "s were"} skipped for candidate ${shortSha}. Confirm merging with partial check coverage.`,
+    landPartialConfirmProceed: "Confirm Merge with partial checks",
     landConfirmCandidateLabel: "Candidate",
     landConfirmCancel: "Cancel",
     candidateChangedNotice:
@@ -395,9 +490,9 @@ export const STRINGS = {
     hostPassedSublabel: "Host check passed",
     hostFailedSublabel: "Host check failed",
     hostPassedWaivesPartial: (shortSha: string) =>
-      `Host check passed for candidate ${shortSha}. Land no longer requires partial-check confirmation.`,
+      `Host check passed for candidate ${shortSha}. Merge no longer requires partial-check confirmation.`,
     hostFailedKeepsPartial:
-      "Host check did not pass. Land still requires partial-check confirmation.",
+      "Host check did not pass. Merge still requires partial-check confirmation.",
     setupOutcomes: {
       skipped: "Skipped",
       passed: "Passed",
@@ -470,7 +565,7 @@ export const STRINGS = {
         unfalsified: number;
         error: number;
         missing: number;
-      }) => {
+      }): string | null => {
         const total = counts.falsified + counts.unfalsified + counts.error + counts.missing;
         if (total <= 0) return null;
         if (counts.falsified === 0 && counts.error === 0 && counts.missing === 0) {
@@ -522,7 +617,7 @@ export const STRINGS = {
       "Workers run local commands and network without approval cards.",
     workerAutonomyStillProtectedLabel: "Still protected (both modes):",
     workerAutonomyStillProtectedBody:
-      "Land stays your action; workers' Git cannot push (a guardrail in their Git environment, not an absolute guarantee); credential files such as ~/.ssh, ~/.aws, ~/.npmrc and the GitHub CLI config cannot be read; workers can write only to their worktree, their temp folder and their agent's own state, never to your agent settings.",
+      "Merge stays your action; workers' Git cannot push (a guardrail in their Git environment, not an absolute guarantee); credential files such as ~/.ssh, ~/.aws, ~/.npmrc and the GitHub CLI config cannot be read; workers can write only to their worktree, their temp folder and their agent's own state, never to your agent settings.",
     workerAutonomyNotProtectedLabel: "Not protected:",
     workerAutonomyNotProtectedBody:
       "commands run without asking; any website is reachable; files not on the deny list can be read, including Keychain items that command-line tools store.",
@@ -610,3 +705,675 @@ export const STRINGS = {
     placeholderNotice: "Read-only file contents preview is not wired yet (awaiting server files API).",
   },
 } as const;
+
+type WidenStrings<T> = T extends string
+  ? string
+  : T extends (...args: infer A) => infer R
+    ? (...args: A) => WidenStrings<R>
+    : T extends readonly (infer U)[]
+      ? readonly WidenStrings<U>[]
+      : T extends object
+        ? { readonly [K in keyof T]: WidenStrings<T[K]> }
+        : T;
+
+export type StringsCatalog = WidenStrings<typeof STRINGS_EN>;
+
+export const STRINGS_ZH: StringsCatalog = {
+  boardEvidence: {
+    verification: "验证记录",
+    verifyHint: "运行诊断性检查（仅供参考）",
+    revert: STRINGS_EN.boardEvidence.revert,
+  },
+  board: {
+    rootBreadcrumb: "看板",
+    views: {
+      tree: "分支树",
+      graph: "关系图",
+    },
+    lenses: {
+      all: "全部",
+      attention: "需关注",
+    },
+    actions: {
+      runTests: "运行测试",
+      runningTests: "正在运行测试…",
+      markAsRead: "标为已读",
+      draftBoard: "起草看板",
+      rearrange: "重新排列",
+    },
+    counts: {
+      failed: "失败",
+      stale: "已过期",
+      untested: "未测",
+      passed_verified: "已验证",
+      passed_unfalsified: "未证伪",
+      changed: "有改动",
+      active: "进行中",
+      unmapped: "未映射",
+    },
+    attentionTags: {
+      failed: "失败",
+      stale: "已过期",
+      untested: "未测",
+      changed_since_seen: "有改动",
+      active: "进行中",
+    },
+    noRunsYet: "尚无测试运行记录",
+    runningTestsMeta: "正在运行测试…",
+    verifyingSampleMeta: "正在验证样例…",
+    graphHelpSummary: (shown: number, total: number) =>
+      `箭头指向改动后需要顺带检查的功能。当前显示 ${shown} / ${total} 条关系。`,
+    graphHelpShortcutSuffix: "查看当前聚焦功能的关系。",
+  },
+  acceptance: {
+    label: "验收",
+    passed: "通过",
+    failing: (count: number) => `失败（${count}）`,
+    notRun: "未运行",
+    checking: "检查中",
+    stalled: "已卡住",
+    exposed: "存在风险",
+    base: "基线报告",
+    counts: (pass: number, fail: number, error: number) =>
+      `${pass} 通过 · ${fail} 失败 · ${error} 错误`,
+    confirm: (count?: number) =>
+      `验收测试失败${count === undefined ? "" : `（${count}）`}。仍要合并吗？该改动不会被标记为已验证，相关功能会被标出风险。`,
+    landAnyway: "仍要合并",
+    forceLanded: "强制合并 · 验收失败",
+    provenance: "已通过验收验证",
+    noProof: "未附验收验证",
+    concern: (number: number, count: number) =>
+      `任务 #${number} 已强制合并 · 验收失败（${count}）`,
+    defaultImage: "默认镜像",
+    setupCommands: "准备命令",
+    setupCommand: "准备命令",
+    addCommand: "添加准备命令",
+    removeCommand: "移除准备命令",
+    network: "准备阶段网络",
+    bridge: "桥接",
+    none: "无网络",
+    cacheMounts: "只读缓存挂载",
+    hostPath: "宿主机路径",
+    containerPath: "容器路径",
+    addMount: "添加缓存挂载",
+    removeMount: "移除缓存挂载",
+    invalidImage: "请输入有效的验收镜像名称。",
+    invalidMount: "请为每个缓存挂载填写绝对宿主机路径与容器路径。",
+  },
+  shell: {
+    brand: "Yggdrasill",
+    modes: {
+      conversation: "对话",
+      board: "看板",
+    },
+    connection: {
+      Connected: "已连接",
+      Connecting: "连接中…",
+      Reconnecting: "重连中…",
+      Restarted: "已断开",
+      Unauthorized: "已断开",
+      Demo: "演示模式",
+    },
+    serverNotReachableBanner: "无法连接服务端 — 正在重试…",
+    serverRestartedBanner: "已退出登录，请打开终端打印的链接。",
+    unauthorizedBanner: "已退出登录，请打开终端打印的链接。",
+    disconnectedLabel: "已断开",
+    disconnectedLastKnown: (label: string) => `上次状态：${label}`,
+    disconnectedWorkingGroup: "上次进行中（已断开）",
+    disconnectedCoordinatorTitle: "已断开 — 服务端状态未知",
+    launchTokenTitle: "登录",
+    launchTokenBody: "请打开终端打印的链接。",
+    openDemoPreview: "打开 M8 演示预览 (?demo=m8)",
+    noProjectTitle: "未选择项目",
+    noProjectBody: "添加本地 Git 仓库即可开始项目对话和功能看板。",
+    addProjectCta: "+ 添加项目",
+    loadingProject: "正在加载项目对话…",
+    m8BackendUnavailableTitle: "M8 对话接口不可用",
+    m8BackendUnavailableBody:
+      "当前服务端尚未开放 M8 项目对话接口。可在 设置 → 历史记录 查看旧会话，或使用 ?demo=m8 体验交互式演示。",
+    openSettings: "设置",
+    openTaskPanel: "任务面板",
+    closeRightPanel: "关闭面板",
+    retry: "重试",
+  },
+  sidebar: {
+    projectsHeading: "项目",
+    addProject: "添加项目",
+    tasksHeading: "任务",
+    noTasks: "暂无任务。",
+    groups: {
+      needs_you: "需要你",
+      working: "进行中",
+      ready: "就绪",
+      done: "已完成",
+    },
+    filesHeading: "文件",
+    filesPlaceholder: "只读项目文件列表将在文件接口就绪后显示。",
+    filesStubHint: "演示占位文件列表。",
+    settingsButton: "设置",
+    expandSidebar: "展开侧栏",
+    collapseSidebar: "收起侧栏",
+    railNavLabel: "侧栏导航",
+    sidebarLabel: "项目侧栏",
+    drawerLabel: "展开的侧栏抽屉",
+  },
+  coordinator: {
+    pickerTitle: "为此项目选择主 Agent",
+    pickerSubtitle:
+      "每个项目只有一个由主 Agent 驱动的对话，主 Agent 只读仓库并通过 MCP 管理看板与任务。请选择支持 MCP 的配置开始。",
+    noProfilesAvailable: "暂无支持 MCP 的配置。",
+    manageProfiles: "管理配置",
+    startCoordinator: "启动主 Agent",
+    startingCoordinator: "正在启动…",
+    noCoordinatorBadge: "未配置主 Agent",
+    coordinatorPrefix: "主 Agent：",
+    providerChangeTitle: "切换主 Agent 提供方？",
+    providerChangeBody:
+      "切换提供方会携带项目简报（指令、决策、看板摘要、未完成任务与近期对话）开启新的主 Agent 会话。",
+    confirmSwitch: "确认切换",
+    cancelSwitch: "取消",
+    incompatibleMcp: "该 Agent 不支持 MCP",
+    unavailableAgent: "Agent 不可用",
+    statusPrefix: "状态",
+  },
+  conversation: {
+    loadEarlier: "加载更早的消息",
+    loadingEarlier: "正在加载…",
+    loadEarlierFailed: "加载更早的消息失败",
+    emptyTitle: "对话已就绪",
+    emptyBody: "向主 Agent 提问、更新看板，或分派后台任务。",
+    composerPlaceholder: "向主 Agent 发消息…（输入 #n 直接转给指定任务，Enter 发送，Shift+Enter 换行）",
+    send: "发送",
+    sending: "发送中…",
+    retrySend: "重试",
+    sendFailedRestarted: "无法发送消息：当前浏览器已退出登录，请打开终端打印的链接。",
+    sendFailedUnreachable: "无法发送消息：连接不到服务端，请确认 Yggdrasill 正在运行后重试。",
+    sendFailedGeneric: "发送消息失败，请重试。",
+    youLabel: "你",
+    coordinatorLabel: "主 Agent",
+    streamingLabel: "输出中",
+    disconnectedStreamingLabel: "已断开",
+    interruptedLabel: "已中断",
+    replyToQuestionTag: "回答问题",
+    pendingApprovalMessageTag: "待审批提醒",
+    pendingApprovalJumpHint: "请点击下方待审批卡片上的按钮。",
+    yesNudgeTitle: "审批需要点击选项按钮",
+    yesNudgeBody: "直接回复“是”无法授予工具权限，请点击待审批卡片上的选项按钮。",
+    jumpToApprovalCard: "跳转到审批卡片",
+    sendAsTextAnyway: "仍作为普通消息发送",
+    dismissNudge: "关闭",
+    closedTaskOfferTitle: (taskNumber: number, taskTitle?: string) =>
+      taskTitle
+        ? `任务 #${taskNumber}（${taskTitle}）无法接收消息`
+        : `任务 #${taskNumber} 无法接收消息`,
+    closedTaskReason: (taskNumber: number, state: string) =>
+      `任务 #${taskNumber} 当前处于「${formatTaskStateZh(state)}」状态，无法接收新消息。`,
+    closedTaskGenericReason: (taskNumber: number) =>
+      `任务 #${taskNumber} 当前状态无法接收消息。`,
+    closedTaskOfferHint: "你可以把这条消息发给主 Agent，或继续编辑。",
+    sendToCoordinatorInstead: "改发给主 Agent",
+    keepEditing: "继续编辑",
+    anchorRemoveLabel: "移除看板引用",
+    historicalAnchorNote: "历史引用",
+    anchorRevPrefix: "版本",
+  },
+  cards: {
+    kinds: {
+      task_created: "已创建任务",
+      task_routed: "已转发消息",
+      task_ready: "可以合并",
+      task_failed: "任务失败",
+      task_stalled: "注意 · 已卡住",
+      task_base_behind: "基准落后",
+      approval: "需要审批",
+      question: "问题",
+      task_landed: "已合并",
+      task_worker_finished: "Worker 已完成 · 等待集成",
+    },
+    inspectTask: "打开任务",
+    overlapWarning: "与其它任务的看板功能路径重叠",
+    routedChipPrefix: "→",
+    reassignedFrom: "改派自",
+    reassignButton: "改派",
+    reassignToLabel: "将排队消息改派给：",
+    confirmReassign: "移动",
+    cancelReassign: "取消",
+    deliveryLabels: {
+      queued: "排队中",
+      delivered: "已送达",
+      cancelled: "已取消",
+      failed: "失败",
+    },
+    checksPassed: "检查通过",
+    checksPartial: "部分检查",
+    checksUnavailable: "检查不可用",
+    landButton: "合并",
+    diffButton: "差异",
+    checksButton: "检查",
+    rebaseRetestButton: "变基重测",
+    discardButton: "丢弃",
+    cancelTaskButton: "取消任务",
+    supersededReason: "已被更新的候选提交替代",
+    supersededCardReason: "已被更新的状态替代",
+    alreadyLandedReason: "已合并",
+    landingInProgressReason: "正在合并",
+    hostCheckRunningReason: "本机检查运行中…",
+    taskUnavailableReason: "任务不可用",
+    notReadyReason: "任务已不再就绪",
+    landRefusedTitle: "合并被拒绝",
+    landRefusedCandidateLabel: "候选提交",
+    openLandButton: "打开合并",
+    conflictMarkersBadge: "存在冲突标记",
+    conflictMarkersTipLabel: "Worker 提交",
+    conflictMarkersSummary: (count: number) => `有 ${count} 个文件残留冲突标记`,
+    conflictMarkersOverflow: (count: number) => `另有 ${count} 个文件`,
+    stallReasons: {
+      no_activity: "Worker 已超过 3 分钟无活动",
+      waiting_overdue: "等待状态已超过 5 分钟未处理",
+      ready_overdue: "可以合并已超过 30 分钟",
+    },
+    stallCleared: "已恢复",
+    baseBehindSummary: (branch: string, count: number) => `${branch} 已前进 ${count} 次提交`,
+    approvalResolved: "已处理",
+    approvalCancelled: "已取消",
+    approvalButtonsOnlyNote: "请点击选项按钮处理（直接输入文字不会生效）。",
+    questionPlaceholder: "输入你的回复…",
+    questionSubmit: "回复",
+    questionSubmitting: "发送中…",
+    questionAnswered: "已回复",
+    questionCancelled: "已取消",
+    landedSummary: (branch: string) => `已合并到 ${branch}`,
+  },
+  task: {
+    backToBoardInspector: "← 返回看板",
+    closeTaskPanel: "关闭任务面板",
+    status: {
+      queued: "排队中",
+      working: "进行中",
+      reviewing: "审查中",
+      needsApproval: "需要审批",
+      needsInput: "需要回复",
+      waitingOnTask: "等待依赖任务",
+      ready: "就绪",
+      baseBehind: (count: number) => `基准落后（${count}）`,
+      landing: "正在合并",
+      landed: "已合并",
+      failed: "失败",
+      interrupted: "已中断",
+      cancelled: "已取消",
+      discarded: "已丢弃",
+    },
+    tabs: {
+      thread: "对话",
+      diff: "差异",
+      checks: "检查",
+      land: "合并",
+    },
+    actions: {
+      cancel: "取消",
+      cancelling: "取消中…",
+      discard: "丢弃",
+      discarding: "丢弃中…",
+      rebaseRetest: "变基重测",
+      rebasing: "变基中…",
+      land: "合并",
+      landing: "正在合并…",
+    },
+    briefHeading: "任务说明",
+    metadataHeading: "工作树与基准",
+    candidateBaseLabel: "候选基准",
+    dispatchBaseLabel: "派发基准",
+    effectiveModeLabel: "模式",
+    waitHeading: "等待中",
+    blockedStatusLabel: "已阻塞",
+    blockedHeading: "已阻塞",
+    blockedByPrerequisite: (
+      taskNumber: number,
+      state: "failed" | "cancelled" | "discarded",
+    ) => `被 #${taskNumber} 阻塞（${formatTaskStateZh(state)}）`,
+    blockedDetail: (
+      taskNumber: number,
+      state: "failed" | "cancelled" | "discarded",
+    ) =>
+      state === "failed"
+        ? `前置任务 #${taskNumber} 失败。`
+        : `前置任务 #${taskNumber} 已${formatTaskStateZh(state)}。`,
+    threadEmpty: "暂无消息或执行记录。",
+    messageBoxPlaceholder: "直接给此任务发消息…（Enter 发送，Shift+Enter 换行）",
+    readyFollowupNote: "向已就绪任务追加消息会清除当前候选提交并开始新一轮执行。",
+    reviewingFollowupNote: "向审查中的任务追加消息会取代当前审查并开始新一轮执行。",
+    diffEmpty: "暂无差异补丁。",
+    diffStatHeading: "改动统计",
+    diffPatchHeading: "统一差异",
+    checksEmpty: "尚未记录集成检查。",
+    checksUnavailableTitle: "检查不可用",
+    checksUnavailableBody: "看板尚未配置检查命令。你仍可在明确确认后合并此候选提交。",
+    checksPartialTitle: "部分检查",
+    checksPartialBody: (skippedCount: number) =>
+      `集成检查期间跳过了 ${skippedCount} 项测试。合并前请确认这些跳过项。`,
+    checksPartialLandedBody: (skippedCount: number) =>
+      `集成检查期间跳过了 ${skippedCount} 项测试。`,
+    checksCountsLabel: "结果",
+    checksFailureKindLabel: "失败类型",
+    checksSetupLabel: "环境准备",
+    checksCommandLabel: "命令",
+    checksCwdLabel: "工作目录",
+    checksExitCodeLabel: "退出码",
+    checksTimeoutLabel: "超时",
+    checksFinishedLabel: "完成时间",
+    landTitle: "集成候选提交",
+    landCandidateSha: "候选 SHA",
+    landTargetBranch: "目标分支",
+    landChecksLabel: "检查",
+    landHostCheckLabel: "本机",
+    landHostCheckRunningNote:
+      "正在本机运行完整检查。合并、变基重测、丢弃和发送任务消息需等检查完成后进行。",
+    landBaseBehindWarning: (count: number) =>
+      `目标分支已前进 ${count} 次提交，建议合并前先变基并重新测试。`,
+    landNotReadyNote: (state: string) =>
+      `仅当任务就绪时才能合并（当前状态：${formatTaskStateZh(state)}）。`,
+    landReviewingNote: "主 Agent 仍在审查中。你仍可在确认后合并此候选提交。",
+    landUnreviewedConfirmTitle: "尚未审查 — 仍要合并？",
+    landUnreviewedConfirmBody: (shortSha: string) =>
+      `主 Agent 仍在审查候选提交 ${shortSha}。确认不等待审查结论直接合并。`,
+    landUnreviewedConfirmProceed: "仍要合并",
+    landChecksUnavailableConfirmTitle: "确认无检查直接合并",
+    landChecksUnavailableConfirmBody: "此候选提交未运行自动化检查。确认在没有检查的情况下合并。",
+    landConfirmProceed: "确认无检查合并",
+    landPartialChecksConfirmTitle: "确认带部分检查合并",
+    landPartialChecksConfirmBody: (skippedCount: number, shortSha: string) =>
+      `候选提交 ${shortSha} 跳过了 ${skippedCount} 项测试。确认以部分检查覆盖率合并。`,
+    landPartialConfirmProceed: "确认部分检查合并",
+    landConfirmCandidateLabel: "候选提交",
+    landConfirmCancel: "取消",
+    candidateChangedNotice: "服务端候选 SHA 已变更，任务面板已刷新为最新状态。",
+  },
+  checks: {
+    outcomes: {
+      passed: "检查通过",
+      partial: "部分检查",
+      unavailable: "检查不可用",
+      failed: "检查失败",
+      timed_out: "检查超时",
+      error: "检查出错",
+    },
+    countsSummary: (counts: { passed: number; failed: number; skipped: number }) =>
+      `${counts.passed} 通过 · ${counts.failed} 失败 · ${counts.skipped} 跳过`,
+    partialSublabel: (skippedCount: number) => `部分检查（${skippedCount} 项跳过）`,
+    diffFlagsAriaLabel: "候选提交改动标记",
+    diffFlags: {
+      testsChanged: "改动了测试",
+      existingTestsModified: "修改了已有测试",
+      testsAdded: "新增了测试",
+      testEntryPointsChanged: "改动了测试入口",
+      dependencyFilesChanged: "改动了依赖文件",
+    },
+    failureKindBadges: {
+      setup: "准备失败",
+      runner: "运行器失败",
+      tests: "测试失败",
+    },
+    failureKindNames: {
+      setup: "环境准备",
+      runner: "运行器",
+      tests: "测试",
+    },
+    confinedBoundaryLabel: "沙箱",
+    hostBoundaryLabel: "本机",
+    runHostCheckButton: "在本机运行完整检查",
+    runningHostCheckButton: "正在本机运行…",
+    hostCheckRunningLabel: "本机检查运行中…",
+    hostCheckRunningDetail: (shortSha: string) => `正在本机运行候选提交 ${shortSha} 的完整检查…`,
+    hostCheckConfirmTitle: "在本机运行完整检查",
+    hostCheckConfirmBody: (shortSha: string) =>
+      `这会在沙箱外直接在本机运行候选提交 ${shortSha} 的代码。运行前请先查看差异。`,
+    hostCheckConfirmProceed: "在本机运行",
+    hostCheckReviewDiff: "查看差异",
+    hostCheckFailedFallback: "本机检查请求失败",
+    hostPassedSublabel: "本机检查通过",
+    hostFailedSublabel: "本机检查失败",
+    hostPassedWaivesPartial: (shortSha: string) =>
+      `候选提交 ${shortSha} 已通过本机完整检查，合并时不再需要部分检查确认。`,
+    hostFailedKeepsPartial: "本机检查未通过，合并时仍需确认部分检查覆盖率。",
+    setupOutcomes: {
+      skipped: "已跳过",
+      passed: "通过",
+      failed: "失败",
+      timed_out: "超时",
+      error: "错误",
+    },
+    setupExitCode: (code: number) => `退出码 ${code}`,
+    falsification: {
+      heading: "回退检查（仅供参考）",
+      provisionalLabel: "候选结果",
+      outcomes: {
+        completed: "已完成",
+        declined: "已跳过",
+        skipped: "已跳过",
+        error: "出错",
+      },
+      verdicts: {
+        falsified: "已证伪",
+        unfalsified: "仍通过",
+        error: "出错",
+        missing: "缺失",
+      },
+      verdictExplanations: {
+        falsified: "去掉改动后断言失败",
+        unfalsified: "去掉改动后仍然通过",
+        missing: "对照组上无法运行",
+        error: "执行出错，不作为证据",
+      },
+      countsSummary: (counts: {
+        falsified: number;
+        unfalsified: number;
+        error: number;
+        missing: number;
+      }) =>
+        `${counts.falsified} 已证伪 · ${counts.unfalsified} 仍通过 · ${counts.error} 出错 · ${counts.missing} 缺失`,
+      taskHeadline: (counts: {
+        falsified: number;
+        unfalsified: number;
+        error: number;
+        missing: number;
+      }) => {
+        const total = counts.falsified + counts.unfalsified + counts.error + counts.missing;
+        const prefix = `你的 ${total} 项测试：`;
+        if (counts.falsified === total) return `${prefix}${total} 项已证伪`;
+        if (counts.unfalsified === total) return `${prefix}${total} 项去掉改动后仍通过`;
+        if (counts.missing === total) return `${prefix}${total} 项在对照组缺失`;
+        if (counts.error === total) return `${prefix}${total} 项在对照组出错`;
+        const parts: string[] = [];
+        if (counts.falsified > 0) parts.push(`${counts.falsified} 项已证伪`);
+        if (counts.unfalsified > 0) parts.push(`${counts.unfalsified} 项仍通过`);
+        if (counts.missing > 0) parts.push(`${counts.missing} 项缺失`);
+        if (counts.error > 0) parts.push(`${counts.error} 项出错`);
+        return `${prefix}${parts.join(" · ")}`;
+      },
+      otherTestsSummary: (counts: {
+        falsified: number;
+        unfalsified: number;
+        error: number;
+        missing: number;
+      }): string | null => {
+        const total = counts.falsified + counts.unfalsified + counts.error + counts.missing;
+        if (total <= 0) return null;
+        if (counts.falsified === 0 && counts.error === 0 && counts.missing === 0) {
+          return `其余 ${total} 项测试未受影响`;
+        }
+        const parts: string[] = [];
+        if (counts.falsified > 0) parts.push(`${counts.falsified} 项已证伪`);
+        if (counts.error > 0) parts.push(`${counts.error} 项出错`);
+        if (counts.missing > 0) parts.push(`${counts.missing} 项缺失`);
+        if (counts.unfalsified > 0) parts.push(`${counts.unfalsified} 项未受影响`);
+        return `其余 ${total} 项测试：${parts.join(" · ")}`;
+      },
+      casesSummary: (count: number) => `${count} 项用例`,
+      allCasesSummary: (count: number) => `全部 ${count} 项用例`,
+      moreTaskCasesNote: (remaining: number) => `完整列表中还有 ${remaining} 项`,
+    },
+    review: {
+      outcomes: {
+        approved: "已通过审查",
+        concern: "有顾虑",
+        not_reviewed: "未审查",
+      },
+      reworkRounds: (count: number) => `${count} 轮审查`,
+    },
+  },
+  settings: {
+    title: "项目设置",
+    tabs: {
+      coordinator: "主 Agent",
+      project: "项目",
+      profiles: "配置",
+      browsers: "浏览器",
+      history: "历史记录",
+    },
+    coordinatorSectionTitle: "项目主 Agent",
+    coordinatorProfileLabel: "主 Agent 配置",
+    selectProfilePlaceholder: "选择兼容的配置…",
+    applyCoordinator: "更新主 Agent",
+    instructionsLabel: "项目说明（Markdown）",
+    decisionsLabel: "长期决策（Markdown）",
+    maxConcurrentLabel: "最大并发任务数",
+    workerAutonomyLabel: "任务 Worker",
+    workerAutonomyTimingNote: "将在 worker 下一轮指令前生效；进行中的回合会先完成。",
+    workerAutonomyAskLabel: "询问",
+    workerAutonomyAskBody: "执行命令可能会弹出审批卡片。",
+    workerAutonomyAutonomousLabel: "自主",
+    workerAutonomyAutonomousBody: "Worker 执行本地命令与访问网络时不弹审批卡片。",
+    workerAutonomyStillProtectedLabel: "仍受保护（两种模式）：",
+    workerAutonomyStillProtectedBody:
+      "合并始终由你操作；worker 的 Git 无法推送（来自其 Git 环境的护栏，而非绝对保证）；无法读取 ~/.ssh、~/.aws、~/.npmrc 和 GitHub CLI 配置等凭证文件；worker 只能写入自己的工作树、临时目录及对应 Agent 的状态目录，不能修改你的 Agent 设置。",
+    workerAutonomyNotProtectedLabel: "不受保护：",
+    workerAutonomyNotProtectedBody:
+      "命令无需确认即可运行；任意网站均可访问；未在拒绝列表中的文件可读，包括命令行工具存入钥匙串的条目。",
+    workerAutonomyMacOsNote: "需要 macOS。",
+    autoFalsifyLabel: "自动回退证伪检查",
+    autoFalsifyHint: "为符合条件的任务附加仅供参考的回退检查，默认关闭。",
+    invalidMaxConcurrent: "最大并发任务数必须为正整数。",
+    savedNotice: "项目设置已保存。",
+    saveFailedFallback: "保存设置失败",
+    saveSettings: "保存设置",
+    savingSettings: "保存中…",
+    exportJson: "导出 JSON",
+    historyNotice: "此项目的 M1–M7 历史会话与编排运行只读归档。",
+    managedSessionsTitle: "主 Agent 与任务会话",
+    managedSessionsNotice: "进行中及已完成的项目主 Agent 与任务 worker 会话日志。",
+    managedRoleCoordinator: "主 Agent",
+    managedRoleWorker: "任务 Worker",
+    historyEventSystemBriefing: "系统简报",
+    historyEventServerWake: "服务端唤醒",
+    historyEventReviewWake: "审查唤醒",
+    historyEventTaskPrompt: "任务提示",
+    historyEventReviewRework: "审查返工",
+    historyEventUserMessage: "用户消息",
+    legacySessionsTitle: "历史会话",
+    legacyRunsTitle: "历史编排运行",
+    noLegacySessions: "此项目暂无历史会话记录。",
+    noLegacyRuns: "此项目暂无历史编排运行记录。",
+  },
+  auth: {
+    signInTitle: "登录",
+    signInBody: "请打开终端打印的链接。",
+    checkingTitle: "正在检查会话…",
+    checkingBody: "正在连接 Yggdrasill。",
+    unreachableTitle: "无法连接服务端 — 正在重试…",
+    unreachableBody: "请确认 Yggdrasill 正在运行，本页会自动重连。",
+    pairingTitle: "正在登录…",
+    pairingBody: "正在核验一次性配对链接。",
+    pairNextAction: "请重启 Yggdrasill，或在已登录浏览器中重新生成配对链接。",
+    pairFailureTitles: {
+      consumed: "配对链接已使用",
+      expired: "配对链接已过期",
+      revoked: "配对链接已失效",
+      invalid: "无效的配对链接",
+      rate_limited: "登录尝试过于频繁",
+      missing: "缺少配对令牌",
+      network: "无法连接服务端",
+      unknown: "登录失败",
+    },
+    pairFailureMessages: {
+      consumed: "此配对链接已被使用过。",
+      expired: "此配对链接已过期。",
+      revoked: "服务端已重启或链接已被撤销，此配对链接不再有效。",
+      invalid: "此配对链接无效。",
+      rate_limited: "登录失败次数过多，请稍后再试。",
+      rate_limited_wait: (seconds: number) => `登录失败次数过多，请等待 ${seconds} 秒后再试。`,
+      missing: "此链接中未找到配对令牌。",
+      network: "无法连接 Yggdrasill 服务端以完成登录。",
+      unknown: "无法使用此配对链接登录。",
+    },
+    browsers: {
+      description: "已登录的浏览器在 Yggdrasill 重启后仍会保持连接。",
+      thisBrowserBadge: "当前浏览器",
+      revoke: "撤销",
+      revoking: "撤销中…",
+      signOut: "退出登录",
+      signingOut: "正在退出…",
+      createLink: "为其他浏览器创建链接",
+      creatingLink: "正在创建…",
+      copyLink: "复制",
+      copiedLink: "已复制",
+      linkShownOnceNote: "一次性链接 — 仅显示一次，5 分钟内有效。",
+      linkExpiresPrefix: "过期时间",
+      empty: "暂无活跃的浏览器会话。",
+      loading: "正在加载已登录的浏览器…",
+      refresh: "刷新",
+      lastUsedLabel: "最近活跃",
+      createdLabel: "登录时间",
+      expiresLabel: "过期时间",
+      unknownBrowser: "浏览器会话",
+    },
+  },
+  files: {
+    panelTitle: "文件预览",
+    placeholderNotice: "只读文件内容预览尚未接入（等待服务端文件接口）。",
+  },
+};
+
+export function parseUiLocale(value: string | null | undefined): UiLocale {
+  if (!value) return "en";
+  return /^zh(?:-|$)/i.test(value.trim()) ? "zh" : "en";
+}
+
+function detectInitialLocale(): UiLocale {
+  if (typeof window === "undefined") return "en";
+  try {
+    const lang = new URLSearchParams(window.location.search).get("lang");
+    if (lang) return parseUiLocale(lang);
+  } catch {
+    // Ignore malformed location in non-browser runtimes.
+  }
+  return "en";
+}
+
+let currentLocale: UiLocale = detectInitialLocale();
+
+export function getUiLocale(): UiLocale {
+  return currentLocale;
+}
+
+export function setUiLocale(locale: UiLocale): void {
+  currentLocale = locale;
+}
+
+export function getStrings(locale: UiLocale = currentLocale): StringsCatalog {
+  return locale === "zh" ? STRINGS_ZH : STRINGS_EN;
+}
+
+export const STRINGS: StringsCatalog = new Proxy(STRINGS_EN as StringsCatalog, {
+  get(_target, prop, receiver) {
+    return Reflect.get(getStrings(), prop, receiver);
+  },
+  has(_target, prop) {
+    return Reflect.has(getStrings(), prop);
+  },
+  ownKeys() {
+    return Reflect.ownKeys(getStrings());
+  },
+  getOwnPropertyDescriptor(_target, prop) {
+    return Reflect.getOwnPropertyDescriptor(getStrings(), prop);
+  },
+});

@@ -1,0 +1,115 @@
+import { afterEach, describe, expect, it } from "bun:test";
+import {
+  STRINGS,
+  STRINGS_EN,
+  STRINGS_ZH,
+  getStrings,
+  getUiLocale,
+  parseUiLocale,
+  setUiLocale,
+} from "./strings.js";
+
+function collectLeafStrings(value: unknown, path = ""): Array<{ path: string; text: string }> {
+  if (typeof value === "string") {
+    return [{ path, text: value }];
+  }
+  if (typeof value === "function") {
+    return [];
+  }
+  if (Array.isArray(value)) {
+    return value.flatMap((item, index) => collectLeafStrings(item, `${path}[${index}]`));
+  }
+  if (value && typeof value === "object") {
+    return Object.entries(value).flatMap(([key, entry]) =>
+      collectLeafStrings(entry, path ? `${path}.${key}` : key),
+    );
+  }
+  return [];
+}
+
+describe("i18n strings (EN + ZH)", () => {
+  afterEach(() => {
+    setUiLocale("en");
+  });
+
+  it("uses Merge / 合并 across all person-visible strings with no Land / 落地 text", () => {
+    const enLeaves = collectLeafStrings(STRINGS_EN);
+    const zhLeaves = collectLeafStrings(STRINGS_ZH);
+
+    expect(enLeaves.length).toBeGreaterThan(100);
+    expect(zhLeaves.length).toBe(enLeaves.length);
+
+    for (const { path, text } of enLeaves) {
+      expect(/\bland(ed|ing)?\b/i.test(text), `EN string at ${path} still contains Land: ${text}`).toBe(
+        false,
+      );
+    }
+
+    for (const { path, text } of zhLeaves) {
+      expect(
+        /落地|\bland(ed|ing)?\b/i.test(text),
+        `ZH string at ${path} still contains Land/落地: ${text}`,
+      ).toBe(false);
+    }
+
+    const dynamicChecks: Array<[string, string]> = [
+      ["en.acceptance.confirm", STRINGS_EN.acceptance.confirm(2)],
+      ["en.acceptance.concern", STRINGS_EN.acceptance.concern(3, 1)],
+      ["en.conversation.closedTaskReason(landed)", STRINGS_EN.conversation.closedTaskReason(8, "landed")],
+      ["en.conversation.closedTaskReason(landing)", STRINGS_EN.conversation.closedTaskReason(8, "landing")],
+      ["en.cards.landedSummary", STRINGS_EN.cards.landedSummary("main")],
+      ["en.task.checksPartialBody", STRINGS_EN.task.checksPartialBody(3)],
+      ["en.task.landBaseBehindWarning", STRINGS_EN.task.landBaseBehindWarning(2)],
+      ["en.task.landNotReadyNote(landed)", STRINGS_EN.task.landNotReadyNote("landed")],
+      ["en.task.landNotReadyNote(landing)", STRINGS_EN.task.landNotReadyNote("landing")],
+      ["en.task.landUnreviewedConfirmBody", STRINGS_EN.task.landUnreviewedConfirmBody("abc1234")],
+      ["en.task.landPartialChecksConfirmBody", STRINGS_EN.task.landPartialChecksConfirmBody(2, "abc1234")],
+      ["en.checks.hostPassedWaivesPartial", STRINGS_EN.checks.hostPassedWaivesPartial("abc1234")],
+      ["zh.acceptance.confirm", STRINGS_ZH.acceptance.confirm(2)],
+      ["zh.acceptance.concern", STRINGS_ZH.acceptance.concern(3, 1)],
+      ["zh.conversation.closedTaskReason(landed)", STRINGS_ZH.conversation.closedTaskReason(8, "landed")],
+      ["zh.cards.landedSummary", STRINGS_ZH.cards.landedSummary("main")],
+      ["zh.task.checksPartialBody", STRINGS_ZH.task.checksPartialBody(3)],
+      ["zh.task.landBaseBehindWarning", STRINGS_ZH.task.landBaseBehindWarning(2)],
+      ["zh.task.landNotReadyNote(landed)", STRINGS_ZH.task.landNotReadyNote("landed")],
+      ["zh.task.landUnreviewedConfirmBody", STRINGS_ZH.task.landUnreviewedConfirmBody("abc1234")],
+      ["zh.task.landPartialChecksConfirmBody", STRINGS_ZH.task.landPartialChecksConfirmBody(2, "abc1234")],
+      ["zh.checks.hostPassedWaivesPartial", STRINGS_ZH.checks.hostPassedWaivesPartial("abc1234")],
+    ];
+
+    for (const [label, text] of dynamicChecks) {
+      expect(/落地|\bland(ed|ing)?\b/i.test(text), `${label} still contains Land/落地: ${text}`).toBe(
+        false,
+      );
+    }
+
+    expect(STRINGS_EN.cards.landButton).toBe("Merge");
+    expect(STRINGS_EN.cards.kinds.task_ready).toBe("Ready to merge");
+    expect(STRINGS_EN.cards.kinds.task_landed).toBe("Merged");
+    expect(STRINGS_EN.task.status.landing).toBe("Merging");
+    expect(STRINGS_EN.task.status.landed).toBe("Merged");
+    expect(STRINGS_EN.task.tabs.land).toBe("Merge");
+
+    expect(STRINGS_ZH.cards.landButton).toBe("合并");
+    expect(STRINGS_ZH.cards.kinds.task_ready).toBe("可以合并");
+    expect(STRINGS_ZH.cards.kinds.task_landed).toBe("已合并");
+    expect(STRINGS_ZH.task.status.landing).toBe("正在合并");
+    expect(STRINGS_ZH.task.status.landed).toBe("已合并");
+    expect(STRINGS_ZH.task.tabs.land).toBe("合并");
+  });
+
+  it("switches live STRINGS proxy between EN and ZH locales", () => {
+    expect(getUiLocale()).toBe("en");
+    expect(STRINGS.cards.landButton).toBe("Merge");
+    expect(parseUiLocale("zh-CN")).toBe("zh");
+    expect(parseUiLocale("zh")).toBe("zh");
+    expect(parseUiLocale("en-US")).toBe("en");
+
+    setUiLocale("zh");
+    expect(getUiLocale()).toBe("zh");
+    expect(STRINGS.cards.landButton).toBe("合并");
+    expect(STRINGS.cards.kinds.task_ready).toBe("可以合并");
+    expect(getStrings("en").cards.landButton).toBe("Merge");
+    expect(getStrings("zh").cards.landButton).toBe("合并");
+  });
+});

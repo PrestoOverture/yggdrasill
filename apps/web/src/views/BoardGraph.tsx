@@ -16,6 +16,7 @@ import {
   type BoardSceneNavState,
   type BoardViewportMeasurement,
 } from "../state/board-scene.js";
+import { STRINGS } from "../i18n/strings.js";
 import { ConcernMarker, FeatureName, FeatureSignal, TreeStatusGlyph } from "./BoardNodeContent.js";
 
 type GraphLayout = ReturnType<typeof layoutBoardGraph>;
@@ -150,7 +151,7 @@ export function BoardGraph({ scene, nav, lens, viewport, paneRef, projectName, m
       <div className="board-graph-toolbar">
         <p id={helpId}>
           {scene.graph.empty ? scene.graph.empty.text : (
-            <>Arrows point to what to check. {overviewCount} of {scene.graph.edges.length} relations shown.<br /><kbd>R</kbd> reads a focused feature’s relations.</>
+            <>{STRINGS.board.graphHelpSummary(overviewCount, scene.graph.edges.length)}<br /><kbd>R</kbd> {STRINGS.board.graphHelpShortcutSuffix}</>
           )}
         </p>
         <div ref={sentenceFallbackRef} className="board-graph-toolbar-sentence" />
@@ -163,7 +164,7 @@ export function BoardGraph({ scene, nav, lens, viewport, paneRef, projectName, m
               title={draft.disabledReason ?? undefined}
               onClick={() => onDispatchIntent(draft)}
             >
-              Draft board
+              {STRINGS.board.actions.draftBoard}
             </button>
           )}
           {rearrange && (
@@ -174,7 +175,7 @@ export function BoardGraph({ scene, nav, lens, viewport, paneRef, projectName, m
               title={rearrange.disabledReason ?? undefined}
               onClick={() => onDispatchIntent(rearrange)}
             >
-              Re-arrange
+              {STRINGS.board.actions.rearrange}
             </button>
           )}
         </div>
