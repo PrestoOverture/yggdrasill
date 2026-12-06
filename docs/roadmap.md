@@ -182,6 +182,19 @@ The person corrected what falsification means (c2c 0.5.0): solid green comes fro
 6. A moved target reports `overlap`, and a later commit to the feature turns it dashed.
 7. A forced Land gives no solid green; the amber marker and the rail item show, and Mark seen clears the emphasis only.
 
+## M12 — Board mode: act on the Board, see what is coming (roundtable 2026-12-06, consensus)
+
+Design: `architecture.md` → "Board mode: act on the Board, see what is coming (M12)". Record: `docs/m12-roundtable/`.
+
+| Task | Who | Depends on | Scope |
+|---|---|---|---|
+| 18.1 Protocol: optional revisioned M8 section in `BoardScene` (decisions, Ready Tasks, upcoming, per-feature references, decision attention code, intent codes), compiler + goldens; `board-format.md` text | Codex | — | `packages/protocol`, `docs/board-format.md` |
+| 18.2 Server: M8 worktrees count as `active`; durable Tasks and cards into the compiler; candidate-diff feature match; cheap Task-only refresh; `featureIds` validated and asked for; fake-ACP tests for stale / duplicate clicks and reconnect | Codex | 18.1 | `apps/server` |
+| 18.3 Web: needs-you glyph and dashed upcoming marker in Tree and Graph; L0 groups (decisions, Ready to merge); L1 "Waiting for you" (approval, question, Merge + confirmations) and "Coming up"; EN + ZH; demo stub; rect-stability tests | Gemini | 18.1 (stub until 18.2) | `apps/web` |
+| 18.4 Real Test | Claude | 18.2, 18.3 | — |
+
+**Real Test M12** (clone of this repo, live coordinator and workers, manual worker mode, concurrency 1): (a) Task #1 on two features and Task #2 depending on #1: #2's feature shows the upcoming marker, not in the attention lens, in Tree and Graph; (b) a permission request or question from #1 shows the needs-you glyph on both features and one L0 item; answering it once from the Board rail resumes the worker and clears it in the conversation and Task panel; (c) Merge #1 from the L1 rail (with a confirmation if checks are partial); #2 leaves upcoming and turns `active` on its first edit; (d) an unscoped Task's question appears in L0 only; (e) all Tree leaf and Graph node rects are identical before, during and after; (f) a stale click (card already resolved elsewhere) is refused cleanly.
+
 ## Next
 
 Updated 2026-12-06 (later). Gemini's quota has reset, so the next session starts with item 1. Since 2026-12-06 the person's word for Land is **Merge / 合并** (UI, server text, README, architecture prose); older rows above keep "Land" as history, and protocol values, routes and identifiers keep `land`.
