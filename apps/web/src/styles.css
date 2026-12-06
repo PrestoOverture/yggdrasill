@@ -2719,6 +2719,18 @@ pre {
   font-weight: 500;
 }
 
+.board-verification-proof-kind {
+  display: inline-flex;
+  align-items: center;
+  padding: 0 5px;
+  border-radius: 3px;
+  border: 1px solid var(--border-strong);
+  background: var(--surface-2);
+  color: var(--text-muted);
+  font-size: 10.5px;
+  font-weight: 600;
+}
+
 .board-verification-task-link {
   border: 0;
   background: transparent;

@@ -1203,8 +1203,12 @@ export function L2SampleRail({
             data-verification-state={verification.state}
           >
             <h3 className="board-section-title">{verificationLabel}</h3>
-            <div className="board-verification-card" data-verification-state={verification.state}
-              data-reference-only={verification.referenceLabel !== undefined || undefined}>
+            <div
+              className="board-verification-card"
+              data-verification-state={verification.state}
+              data-proof-kind={verification.acceptance?.proofKind}
+              data-reference-only={verification.referenceLabel !== undefined || undefined}
+            >
               <div className="board-verification-summary">
                 {verification.acceptance ? (
                   <>
@@ -1218,6 +1222,11 @@ export function L2SampleRail({
                         </>
                       )}
                     </span>
+                    {verification.acceptance.proofLabel && (
+                      <span className="board-verification-proof-kind" data-proof-kind="structure">
+                        {verification.acceptance.proofLabel}
+                      </span>
+                    )}
                     {verification.acceptance.inProcess && (
                       <span className="m8-acceptance-isolation" data-isolation="in-process">
                         {STRINGS.acceptance.isolation["in-process"]}

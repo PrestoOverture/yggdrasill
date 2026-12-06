@@ -130,6 +130,7 @@ export const STRINGS_EN = {
     forceLanded: "Force-merged · acceptance failing",
     provenance: "Acceptance-verified",
     noProof: "Acceptance verification withheld",
+    structureProof: "structure",
     concern: (number: number, count?: number) =>
       `Task #${number} force-merged · acceptance failing${count && count > 0 ? ` (${count})` : ""}`,
     defaultImage: "Default image",
@@ -802,6 +803,7 @@ export const STRINGS_ZH: StringsCatalog = {
     forceLanded: "强制合并 · 验收失败",
     provenance: "已通过验收验证",
     noProof: "未附验收验证",
+    structureProof: "结构",
     concern: (number: number, count?: number) =>
       `任务 #${number} 已强制合并 · 验收失败${count && count > 0 ? `（${count}）` : ""}`,
     defaultImage: "默认镜像",

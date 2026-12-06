@@ -963,3 +963,168 @@ test("M8ProjectState owns taskOutcomes, reloads on sync/m8_ready/landed frames, 
   expect(refreshErrors).toEqual([]);
   expect(state.taskOutcomes).toEqual([outcome1, outcome2]);
 });
+
+test("L2 distinguishes structural acceptance proofs (with and without compiler text) while keeping behavioural proof and sample status unchanged", async () => {
+  const stub = createM8StubRuntime();
+  const { workItem: task29 } = await stub.m8.getWorkItemDetail("records", "task-29");
+  const tasks = new Map([[task29.id, task29]]);
+  const res = await stub.api.getBoardSampleScene("records", "links", "encoded-permalink");
+  if (res.status !== "ok") throw new Error("Missing demo acceptance sample");
+  const proofSha = "abc1234" + "0".repeat(33);
+
+  // 1. Structural proof WITH compiler-written text (EN board & ZH board)
+  const enStructureSample = boardSampleSceneSchema.parse({
+    ...res.sample,
+    language: "en",
+    status: { code: "passed_verified", text: "passed · verified" },
+    verification: {
+      state: "verified",
+      source: "acceptance",
+      isolation: "separated",
+      proofKind: "structure",
+      commit: proofSha,
+      candidateSha: proofSha,
+      workItemId: task29.id,
+      text: "Acceptance (structure) @abc1234",
+    },
+  });
+  const enStructureRail = buildL2RailViewModel(enStructureSample, null, undefined, { acceptanceTasksById: tasks });
+  expect(enStructureRail.status.token).toEqual({ code: "passed_verified", text: "passed · verified" });
+  expect(enStructureRail.verification).toEqual({
+    state: "verified",
+    acceptance: { version: undefined, inProcess: false, proofKind: "structure" },
+    headline: "Acceptance (structure) @abc1234",
+    taskNumber: 29,
+    taskLabel: "Task #29",
+    workItemId: task29.id,
+    fullText: "Acceptance (structure) @abc1234 (Task #29)",
+    detail: null,
+  });
+  const enStructureHtml = renderToStaticMarkup(
+    <L2SampleRail rail={enStructureRail} onDispatchIntent={noop} onOpenTask={noop} />,
+  );
+  expect(enStructureHtml).toContain("Acceptance (structure) @abc1234");
+  expect(enStructureHtml).toContain('data-proof-kind="structure"');
+  expect(enStructureHtml).not.toContain("board-verification-proof-kind");
+  expect(enStructureHtml).toContain('data-board-status="passed_verified"');
+  expect(enStructureHtml).toContain('data-status-symbol="solid-tick"');
+
+  const zhStructureSample = boardSampleSceneSchema.parse({
+    ...enStructureSample,
+    language: "zh-CN",
+    status: { code: "passed_verified", text: "通过 · 已验证" },
+    verification: {
+      ...enStructureSample.verification!,
+      text: "验收（结构）@abc1234",
+    },
+  });
+  const zhStructureRail = buildL2RailViewModel(zhStructureSample, null, undefined, { acceptanceTasksById: tasks });
+  expect(zhStructureRail.status.token).toEqual({ code: "passed_verified", text: "通过 · 已验证" });
+  expect(zhStructureRail.verification?.headline).toBe("验收（结构）@abc1234");
+  expect(zhStructureRail.verification?.acceptance?.proofLabel).toBeUndefined();
+  const zhStructureHtml = renderToStaticMarkup(
+    <L2SampleRail rail={zhStructureRail} onDispatchIntent={noop} onOpenTask={noop} />,
+  );
+  expect(zhStructureHtml).toContain("验收（结构）@abc1234");
+  expect(zhStructureHtml).not.toContain("board-verification-proof-kind");
+  expect(zhStructureHtml).toContain('data-board-status="passed_verified"');
+
+  // 2. Structural proof WITHOUT compiler text (older payload) — EN & ZH UI locales
+  const legacyStructureSample = boardSampleSceneSchema.parse({
+    ...enStructureSample,
+    verification: {
+      state: "verified",
+      source: "acceptance",
+      isolation: "separated",
+      proofKind: "structure",
+      commit: proofSha,
+      candidateSha: proofSha,
+      workItemId: task29.id,
+    },
+  });
+  const legacyEnRail = buildL2RailViewModel(legacyStructureSample, null, undefined, { acceptanceTasksById: tasks });
+  expect(legacyEnRail.status.token).toEqual({ code: "passed_verified", text: "passed · verified" });
+  expect(legacyEnRail.verification).toEqual({
+    state: "verified",
+    acceptance: { version: undefined, inProcess: false, proofKind: "structure", proofLabel: "structure" },
+    headline: "Acceptance-verified @abc1234",
+    taskNumber: 29,
+    taskLabel: "Task #29",
+    workItemId: task29.id,
+    fullText: "Acceptance-verified @abc1234 (Task #29) · structure",
+    detail: null,
+  });
+  const legacyEnHtml = renderToStaticMarkup(
+    <L2SampleRail rail={legacyEnRail} onDispatchIntent={noop} onOpenTask={noop} />,
+  );
+  expect(legacyEnHtml).toContain("Acceptance-verified @abc1234");
+  expect(legacyEnHtml).toContain('<span class="board-verification-proof-kind" data-proof-kind="structure">structure</span>');
+  expect(legacyEnHtml).toContain('data-board-status="passed_verified"');
+  expect(legacyEnHtml).toContain('data-status-symbol="solid-tick"');
+
+  setUiLocale("zh");
+  const legacyZhRail = buildL2RailViewModel(legacyStructureSample, null, undefined, { acceptanceTasksById: tasks });
+  expect(legacyZhRail.status.token).toEqual({ code: "passed_verified", text: "passed · verified" });
+  expect(legacyZhRail.verification).toEqual({
+    state: "verified",
+    acceptance: { version: undefined, inProcess: false, proofKind: "structure", proofLabel: "结构" },
+    headline: "已通过验收验证 @abc1234",
+    taskNumber: 29,
+    taskLabel: "任务 #29",
+    workItemId: task29.id,
+    fullText: "已通过验收验证 @abc1234 (任务 #29) · 结构",
+    detail: null,
+  });
+  const legacyZhHtml = renderToStaticMarkup(
+    <L2SampleRail rail={legacyZhRail} onDispatchIntent={noop} onOpenTask={noop} />,
+  );
+  expect(legacyZhHtml).toContain("已通过验收验证 @abc1234");
+  expect(legacyZhHtml).toContain('<span class="board-verification-proof-kind" data-proof-kind="structure">结构</span>');
+  expect(legacyZhHtml).toContain('data-board-status="passed_verified"');
+  setUiLocale("en");
+
+  // 3. Behavioural proof — unchanged output and status code
+  const baselineSample = boardSampleSceneSchema.parse({
+    ...res.sample,
+    status: { code: "passed_verified", text: "passed · verified" },
+    verification: {
+      state: "verified",
+      source: "acceptance",
+      isolation: "separated",
+      commit: task29.candidateSha,
+      candidateSha: task29.candidateSha,
+      workItemId: task29.id,
+    },
+  });
+  const behaviouralSample = boardSampleSceneSchema.parse({
+    ...baselineSample,
+    verification: {
+      ...baselineSample.verification!,
+      proofKind: "behaviour",
+    },
+  });
+  const baselineRail = buildL2RailViewModel(baselineSample, null, undefined, { acceptanceTasksById: tasks });
+  const behaviouralRail = buildL2RailViewModel(behaviouralSample, null, undefined, { acceptanceTasksById: tasks });
+  expect(behaviouralRail.status.token).toEqual({ code: "passed_verified", text: "passed · verified" });
+  expect(behaviouralRail.verification).toEqual({
+    state: "verified",
+    acceptance: { version: 2, inProcess: false },
+    headline: "Acceptance-verified @eeeeeee",
+    taskNumber: 29,
+    taskLabel: "Task #29",
+    workItemId: task29.id,
+    fullText: "Acceptance-verified @eeeeeee (Task #29, v2)",
+    detail: null,
+  });
+  expect(behaviouralRail).toEqual(baselineRail);
+  const baselineHtml = renderToStaticMarkup(
+    <L2SampleRail rail={baselineRail} onDispatchIntent={noop} onOpenTask={noop} />,
+  );
+  const behaviouralHtml = renderToStaticMarkup(
+    <L2SampleRail rail={behaviouralRail} onDispatchIntent={noop} onOpenTask={noop} />,
+  );
+  expect(behaviouralHtml).toBe(baselineHtml);
+  expect(behaviouralHtml).not.toContain("data-proof-kind");
+  expect(behaviouralHtml).not.toContain("board-verification-proof-kind");
+  expect(behaviouralHtml).toContain('data-board-status="passed_verified"');
+});
