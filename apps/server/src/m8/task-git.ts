@@ -102,8 +102,21 @@ export async function candidatePatch(project: Project, from: string, to: string,
   });
 }
 
+export const loadScopeBoard = (project: Project) =>
+  loadBoard(project.path, { checkSamplePaths: false }).catch(() => undefined);
+
+export function validateFeatureIds(featureIds: string[] | undefined, boardFeatureIds: ReadonlySet<string>) {
+  const unique = [...new Set(featureIds)];
+  const unknown = unique.filter(id => !boardFeatureIds.has(id));
+  if (unknown.length) {
+    throw new ApiError(400, `Unknown Board feature IDs: ${unknown.join(", ")}. ` +
+      "Pass only feature IDs from get_board, or omit featureIds when the Board has no matching feature.");
+  }
+  return unique;
+}
+
 export async function boardOverlap(project: Project) {
-  const board = await loadBoard(project.path, { checkSamplePaths: false }).catch(() => undefined);
+  const board = await loadScopeBoard(project);
   const matches = new Map<string, Set<string>>();
   const features = new Map<string, Feature>();
   await Promise.all((board?.features ?? []).map(async feature => {

@@ -314,8 +314,12 @@ const connection = new AgentApp()
     }
 
     if (m8Role === "coordinator") {
-      if (prompt.text.startsWith("M8 ")) {
-        const calls: { name: string; args?: Record<string, unknown> }[] = JSON.parse(prompt.text.slice(3));
+      const gatedTools = prompt.text.startsWith("M8 gated ");
+      if (gatedTools || prompt.text.startsWith("M8 ")) {
+        const gate = (title: string) => requestPermission({ toolCallId: title, title, kind: "read" });
+        if (gatedTools) await gate("Before coordinator tools");
+        const prefix = gatedTools ? "M8 gated " : "M8 ";
+        const calls: { name: string; args?: Record<string, unknown> }[] = JSON.parse(prompt.text.slice(prefix.length));
         const results = await withMcp(async mcp => {
           const names = (await mcp.listTools()).tools.map(tool => tool.name);
           const outputs = [];
@@ -325,8 +329,9 @@ const connection = new AgentApp()
           return { names, outputs };
         });
         await message(JSON.stringify(results));
+        if (gatedTools) await gate("After coordinator tools");
       } else if (prompt.text === "MCP permissions") {
-        await exerciseMcpPermissions("get_task", "ask_question");
+        await exerciseMcpPermissions("ask_question", "unknown_tool");
       } else if (prompt.text.startsWith("Review shell ")) {
         const commands = JSON.parse(prompt.text.slice("Review shell ".length)) as {
           title: string; command: string; cwd?: string; extraInput?: Record<string, unknown>; codexSearchPath?: string;
@@ -402,7 +407,8 @@ const connection = new AgentApp()
       } else if (prompt.text.startsWith("Server Task update.")) {
         await message(`WAKE\n${prompt.text}`);
       } else if (prompt.text.startsWith("You are this project's coordinator.")) {
-        if (agentArgs.includes("--hold-briefing")) {
+        const gate = process.env.FAKE_COORDINATOR_BRIEFING_GATE;
+        if (agentArgs.includes("--hold-briefing") || (gate && await Bun.file(gate).exists())) {
           await message("Acknowledging the briefing\n");
           await hold();
         } else {

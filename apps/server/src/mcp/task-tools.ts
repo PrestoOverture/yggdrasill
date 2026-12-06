@@ -2,7 +2,8 @@ import {
   acceptanceCancelInputSchema, acceptanceCancelOutputSchema, acceptanceFreezeInputSchema, acceptanceFreezeOutputSchema,
   acceptanceRetireInputSchema, acceptanceRetireOutputSchema,
   acceptanceReviseInputSchema, acceptanceReviseOutputSchema, acceptanceStatusInputSchema, acceptanceStatusOutputSchema,
-  approveCandidateRequestSchema, askWorkItemQuestionRequestSchema, createWorkItemRequestSchema, messageWorkItemToolRequestSchema,
+  approveCandidateRequestSchema, askCoordinatorQuestionRequestSchema, askWorkItemQuestionRequestSchema,
+  createWorkItemRequestSchema, messageWorkItemToolRequestSchema,
   requestReworkRequestSchema, workItemToolTargetSchema,
 } from "@ygg/protocol";
 import { z } from "zod";
@@ -52,6 +53,10 @@ export function registerTaskTools(mcp: McpService, engine: M8Engine, profiles?: 
       }, ({ text }) => result(() => tools.ask(text)));
       return;
     }
+    server.registerTool("ask_question", {
+      description: "Post a question only when work needs the person's decision. Use Board feature IDs from get_board for a scoped question. The answer arrives as a coordinator turn.",
+      inputSchema: askCoordinatorQuestionRequestSchema,
+    }, request => result(() => tools.ask(request)));
     server.registerTool("acceptance_freeze", {
       description: `Submit private acceptance files inline and start two checks on the base commit. Wait for the completion wake. ${acceptancePackageContract}`,
       inputSchema: acceptanceFreezeInputSchema.omit({ cacheMounts: true }), outputSchema: acceptanceFreezeOutputSchema,

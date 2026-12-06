@@ -139,6 +139,10 @@ export const approveCandidateRequestSchema = reviewCandidateTargetSchema.extend(
 export const requestReworkRequestSchema = reviewCandidateTargetSchema.extend({ findings: messageText });
 export const messageWorkItemToolRequestSchema = workItemToolTargetSchema.extend(messageWorkItemRequestSchema.shape);
 export const askWorkItemQuestionRequestSchema = z.strictObject({ text: messageText });
+export const askCoordinatorQuestionRequestSchema = z.strictObject({
+  text: boundedMessageText,
+  featureIds: z.array(id).optional(),
+});
 
 export const m8ClientMessageSchema = clientMessageSchema.extend({ m8: z.literal(true) });
 
@@ -180,6 +184,7 @@ export type CreateWorkItemRequest = z.infer<typeof createWorkItemRequestSchema>;
 export type WorkItemToolTarget = z.infer<typeof workItemToolTargetSchema>;
 export type MessageWorkItemToolRequest = z.infer<typeof messageWorkItemToolRequestSchema>;
 export type AskWorkItemQuestionRequest = z.infer<typeof askWorkItemQuestionRequestSchema>;
+export type AskCoordinatorQuestionRequest = z.infer<typeof askCoordinatorQuestionRequestSchema>;
 export type M8ClientMessage = z.infer<typeof m8ClientMessageSchema>;
 export type M8ServerUpdate = z.infer<typeof m8ServerUpdateSchema>;
 export type M8ServerMessage = z.infer<typeof m8ServerMessageSchema>;

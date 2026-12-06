@@ -2202,7 +2202,7 @@ test("set_test_command validates, stores without executing, and works standalone
   }
 });
 
-test("list_profiles is a coordinator-only tool that never returns profile env", async () => {
+test("MCP scopes coordinator profiles and denies ask_question from a foreign coordinator session", async () => {
   const dir = await realpath(await mkdtemp(join(tmpdir(), "ygg-mcp-profiles-")));
   const store = openStore(":memory:");
   try {
@@ -2223,14 +2223,21 @@ test("list_profiles is a coordinator-only tool that never returns profile env", 
       { id: "4b8c0d55-6f43-4c5e-9d2a-0f1e2d3c4b5a", name: "Claude Code · Opus 5.5", agentId: "claude", model: "opus-model", builtIn: false },
     ]));
     const mcp = createMcpService({ store, origin: () => "http://127.0.0.1:9", bridgePath: bridge });
+    const selected = randomUUID();
+    const state = store.m8.project(project.id);
+    state.conversation.coordinator = { profileId: "default:codex", sessionId: selected, status: "running" };
+    store.m8.saveProject(state);
+    const questionSessions: string[] = [];
     const engine = {
       project: () => project,
-      tools: (_project: unknown, _sessionId: string, role?: string) =>
-        role === "task-worker" ? { kind: "worker", ask: () => null } : { kind: "coordinator", acceptance: {} },
+      tools: (_project: unknown, sessionId: string, role?: string) =>
+        role === "task-worker" ? { kind: "worker", ask: () => null } : {
+          kind: "coordinator", acceptance: {}, ask: () => { questionSessions.push(sessionId); },
+        },
     } as unknown as M8Engine;
     registerTaskTools(mcp, engine, profiles);
-    async function toolNames(role: "coordinator" | "task-worker") {
-      const issued = mcp.issue({ id: randomUUID(), projectId: project.id, access: "rw", role });
+    async function toolCalls(role: "coordinator" | "task-worker", id: string) {
+      const issued = mcp.issue({ id, projectId: project.id, access: "rw", role });
       const [server] = issued.serversFor({ mcpHttp: true, mcpStdio: false } as AgentCapabilities);
       if (!server || !("url" in server)) throw new Error("Expected an HTTP MCP server");
       const token = new URL(server.url).pathname.split("/").at(-1)!;
@@ -2241,19 +2248,25 @@ test("list_profiles is a coordinator-only tool that never returns profile env", 
       try {
         const names = (await client.listTools()).tools.map(tool => tool.name);
         const call = await client.callTool({ name: "list_profiles", arguments: {} });
-        return { names, call };
+        const question = await client.callTool({ name: "ask_question", arguments: { text: "Which format?", featureIds: ["one"] } });
+        return { names, call, question };
       } finally {
         await client.close();
         issued.revoke();
       }
     }
-    const coordinator = await toolNames("coordinator");
+    const coordinator = await toolCalls("coordinator", selected);
     expect(coordinator.names).toContain("list_profiles");
     expect(coordinator.names).toContain("create_task");
-    const worker = await toolNames("task-worker");
+    expect(coordinator.question.isError).toBeFalsy();
+    const foreign = await toolCalls("coordinator", randomUUID());
+    expect(foreign.question).toMatchObject({ isError: true, content: [{ text: "The coordinator session is not selected" }] });
+    expect(questionSessions).toEqual([selected]);
+    const worker = await toolCalls("task-worker", randomUUID());
     expect(worker.names).toContain("ask_question");
     expect(worker.names).not.toContain("list_profiles");
     expect(worker.call.isError).toBeTrue();
+    expect(worker.question.isError).toBeTrue();
     expect(JSON.stringify(worker.call)).not.toContain("Opus 5.5");
   } finally {
     store.close();

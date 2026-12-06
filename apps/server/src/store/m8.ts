@@ -102,6 +102,12 @@ export type FanoutDecision = {
   request: CreateWorkItemRequest;
 };
 
+export type CoordinatorQuestion = Pick<CoordinatorTurn, "chainId" | "relatedChainIds"> & {
+  cardId: string;
+  text: string;
+  supersededByMessageId?: string;
+};
+
 function records<T>(db: Database, table: string) {
   const get = db.query<{ body: string }, [string, string]>(`SELECT body FROM ${table} WHERE project = ? AND id = ?`);
   const list = db.query<{ body: string }, [string]>(`SELECT body FROM ${table} WHERE project = ? ORDER BY rowid`);
@@ -127,7 +133,8 @@ function records<T>(db: Database, table: string) {
 }
 
 export function openM8Store(db: Database) {
-  for (const table of ["m8_projects", "m8_entries", "m8_tasks", "m8_messages", "m8_turns", "m8_decisions", "m11_acceptance"]) {
+  for (const table of ["m8_projects", "m8_entries", "m8_tasks", "m8_messages", "m8_turns", "m8_decisions",
+    "m8_coordinator_questions", "m11_acceptance"]) {
     db.exec(`
       CREATE TABLE IF NOT EXISTS ${table} (
         project TEXT NOT NULL, id TEXT NOT NULL, body TEXT NOT NULL, PRIMARY KEY(project, id)
@@ -198,6 +205,7 @@ export function openM8Store(db: Database) {
   const messages = records<WorkItemMessage>(db, "m8_messages");
   const turns = records<CoordinatorTurn>(db, "m8_turns");
   const decisions = records<FanoutDecision>(db, "m8_decisions");
+  const coordinatorQuestions = records<CoordinatorQuestion>(db, "m8_coordinator_questions");
   const acceptance = records<PackageRecord>(db, "m11_acceptance");
   const verifications = records<BoardVerificationRecord>(db, "m9_board_verifications");
   const putFalsification = db.query(`
@@ -243,9 +251,12 @@ export function openM8Store(db: Database) {
       for (const message of messages.list(from)) messages.set(to, message.id, message);
       for (const turn of turns.list(from)) turns.set(to, turn.id, turn);
       for (const decision of decisions.list(from)) decisions.set(to, decision.cardId, decision);
+      for (const question of coordinatorQuestions.list(from)) coordinatorQuestions.set(to, question.cardId, question);
       for (const record of acceptance.list(from)) acceptance.set(to, record.packageId, record);
       for (const record of verifications.list(from)) verifications.set(to, record.id, record);
-      for (const table of [projects, entries, tasks, messages, turns, decisions, verifications, acceptance]) table.remove(from);
+      for (const table of [projects, entries, tasks, messages, turns, decisions, coordinatorQuestions, verifications, acceptance]) {
+        table.remove(from);
+      }
     },
     project(projectId: string): ProjectState {
       const existing = projects.get(projectId, projectId);
@@ -262,7 +273,7 @@ export function openM8Store(db: Database) {
       };
     },
     saveProject: (state: ProjectState) => projects.set(state.settings.projectId, state.settings.projectId, state),
-    entries, tasks, messages, turns, decisions, acceptance,
+    entries, tasks, messages, turns, decisions, coordinatorQuestions, acceptance,
     pendingDecisionCards: (projectId: string): ConversationCardEntry[] =>
       pendingDecisions.all(projectId).map(row => JSON.parse(row.body)),
     verifications: {

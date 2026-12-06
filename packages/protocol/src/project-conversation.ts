@@ -85,6 +85,7 @@ export const approvalCardSchema = cardOrigin.extend({
 export const questionCardSchema = cardOrigin.extend({
   kind: z.literal("question"),
   text: z.string().min(1),
+  featureIds: z.array(z.string().min(1)).optional(),
   resolution: z.discriminatedUnion("status", [
     z.object({
       status: z.literal("answered"),
