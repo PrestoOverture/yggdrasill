@@ -10,6 +10,10 @@ import {
 } from "./board.js";
 import { resolveGraphPlaces } from "./board-graph-places.js";
 import {
+  boardM8IntentCodeSchema, boardM8MarkersSchema, boardM8RailFeatureFieldsSchema, boardSceneM8Schema, compileBoardSceneM8,
+  type BoardM8Snapshot, type BoardSceneM8,
+} from "./board-m8.js";
+import {
   compareGraphEdges, GRAPH_CELL_H, GRAPH_CELL_W, GRAPH_NODE_H, GRAPH_NODE_W, routeGraphEdges,
 } from "./board-graph-routes.js";
 
@@ -22,7 +26,7 @@ const statusTokenSchema = z.object({
 });
 const layerTokenSchema = z.object({ code: layerSchema, text: z.string().nullable() });
 const reasonTokenSchema = z.object({ code: z.string(), text: z.string() });
-const salienceSchema = z.enum(["urgent", "active", "changed", "normal", "quiet"]);
+const salienceSchema = z.enum(["urgent", "active", "changed", "needs_you", "normal", "quiet"]);
 const sessionSchema = z.object({ sessionId: z.string(), title: z.string() });
 const lastRunSchema = boardViewSchema.shape.lastRun.unwrap().extend({ text: z.string() });
 const commitSchema = z.object({ sha: z.string(), subject: z.string() });
@@ -53,14 +57,16 @@ const verifySampleCodeSchema = z.object({
 });
 const sceneControlIntentSchema = sceneControlCodeSchema.and(intentAvailability);
 const verifySampleIntentSchema = verifySampleCodeSchema.and(intentAvailability);
-export const boardIntentSchema = z.discriminatedUnion("code", [sceneControlCodeSchema, verifySampleCodeSchema])
-  .and(intentAvailability);
+export const boardIntentSchema = z.discriminatedUnion("code", [
+  sceneControlCodeSchema, verifySampleCodeSchema, boardM8IntentCodeSchema,
+]).and(intentAvailability);
 
 const intentsSchema = z.array(sceneControlIntentSchema);
 const intentLinkSchema = z.object({ text: z.string(), intent: sceneControlIntentSchema });
 const attentionItemSchema = z.discriminatedUnion("code", [
   intentLinkSchema.extend({ code: z.literal("failed") }),
   intentLinkSchema.extend({ ...acceptanceConcernSchema.shape, featureId: z.string().min(1) }),
+  intentLinkSchema.extend({ code: z.literal("pending_decision"), cardId: z.string().min(1), featureIds: z.array(z.string()) }),
   intentLinkSchema.extend({ code: z.literal("active"), sessions: z.array(sessionSchema) }),
   intentLinkSchema.extend({ code: z.literal("changed_since_seen"), commitCount: z.number() }),
 ]);
@@ -107,6 +113,7 @@ const featureDetailSchema = z.object({
   behaviours: countAndItems(itemSchema),
   samples: countAndItems(sampleDetailSchema),
   paths: countAndItems(z.string()),
+  ...boardM8RailFeatureFieldsSchema.shape,
 });
 
 const branchContentSchema = branchParams.extend({ name: z.string(), statusLine: z.string(), status: statusTokenSchema });
@@ -130,6 +137,7 @@ const graphSchema = z.object({
   nodes: z.array(featureParams.extend({
     cell: graphCellSchema, rect: rectSchema, branchName: z.string(), checkNext: z.boolean(),
     concern: acceptanceConcernSchema.optional(),
+    markers: boardM8MarkersSchema.optional(),
   })),
   edges: z.array(z.object({
     from: z.string(), to: z.string(), points: z.array(pointSchema).min(2),
@@ -160,6 +168,7 @@ export const boardSceneSchema = z.object({
     features: z.array(leafContentSchema.extend({
       ...boardPositionSchema.shape, ...nodeSchema.shape, signal: signalSchema.nullable(),
       sampleCount: z.int().nonnegative(), twigs: z.array(segmentSchema), samples: z.array(mapSampleSchema),
+      markers: boardM8MarkersSchema.optional(),
     })),
     edges: z.array(mapEdgeSchema),
     intents: intentsSchema,
@@ -180,6 +189,7 @@ export const boardSceneSchema = z.object({
     }),
     features: z.array(featureDetailSchema),
   }),
+  m8: boardSceneM8Schema.optional(),
 });
 
 export const boardSampleSceneSchema = sampleSceneFields.extend({
@@ -225,6 +235,8 @@ export type BoardSceneOptions = {
   /** Git pathspec matches, keyed by feature ID. The view alone supports literal path and directory mappings. */
   commitShasByFeature?: ReadonlyMap<string, readonly string[]>;
   acceptanceConcerns?: ReadonlyMap<string, { concern: AcceptanceConcern; unseen: boolean }>;
+  /** M12 Board mode. Without it the scene has no M8 section and is unchanged. */
+  m8?: BoardM8Snapshot;
 };
 
 const TEXT = {
@@ -424,7 +436,7 @@ export const TWIG_X = 17.25;
 
 const STATUS_WORST_FIRST = ["failed", "stale", "untested", "passed_unfalsified", "passed_verified"] as const;
 type Salience = z.infer<typeof salienceSchema>;
-const SALIENCE_RANK: readonly Salience[] = ["quiet", "normal", "changed", "active", "urgent"];
+const SALIENCE_RANK: readonly Salience[] = ["quiet", "normal", "needs_you", "changed", "active", "urgent"];
 
 function maxSalience(nodes: readonly { salience: Salience }[]): Salience {
   return nodes.reduce<Salience>((max, { salience }) =>
@@ -637,6 +649,86 @@ function compileGraph(
 }
 
 export function compileBoardScene(view: BoardView, opts: BoardSceneOptions = {}): BoardScene {
+  const { m8, ...rest } = opts;
+  if (!m8) return compileBaseScene(view, rest);
+  const base = compileBaseScene(view, rest);
+  return applyBoardSceneM8(base, compileBoardSceneM8(base, m8, view.language));
+}
+
+/**
+ * Overlay an M8 section on a scene compiled without M8 input. Pure: adds markers, raises the salience of
+ * features with a pending decision to `needs_you` (never above `changed`), inserts `pending_decision`
+ * attention items before `active`, and adds L1 references. Rects, points and statuses never change.
+ */
+export function applyBoardSceneM8(base: BoardScene, m8: BoardSceneM8): BoardScene {
+  if (base.m8) throw new Error("The base scene already has an M8 section");
+  const scene = structuredClone(base);
+  type RailItems = NonNullable<FeatureDetail["waitingForYou"]>["items"];
+  const waiting = new Map<string, RailItems>();
+  const comingUp = new Map<string, string[]>();
+  const push = <T>(map: Map<string, T[]>, featureId: string, item: T) => map.set(featureId, [...map.get(featureId) ?? [], item]);
+  const others = (featureIds: readonly string[], featureId: string) => featureIds.filter(other => other !== featureId);
+  for (const { cardId, featureIds } of m8.decisions) {
+    for (const featureId of featureIds) {
+      push(waiting, featureId, { kind: "decision", cardId, alsoAffects: others(featureIds, featureId) });
+    }
+  }
+  for (const { workItemId, featureIds } of m8.ready) {
+    for (const featureId of featureIds) {
+      push(waiting, featureId, { kind: "ready", workItemId, alsoAffects: others(featureIds, featureId) });
+    }
+  }
+  for (const { workItemId, featureIds } of m8.upcoming) {
+    for (const featureId of featureIds) push(comingUp, featureId, workItemId);
+  }
+  const markers = (featureId: string) => {
+    const needsYou = waiting.get(featureId)?.length, upcoming = comingUp.get(featureId)?.length;
+    return needsYou || upcoming ? {
+      ...(needsYou && { needsYou: { count: needsYou, text: m8.titles.needsYou } }),
+      ...(upcoming && { upcoming: { count: upcoming, text: m8.titles.upcomingMarker } }),
+    } : undefined;
+  };
+
+  const { map } = scene;
+  for (const feature of map.features) {
+    const marker = markers(feature.featureId);
+    if (!marker) continue;
+    feature.markers = marker;
+    // A pending decision keeps its feature visible but never dims or outranks anything else.
+    if (marker.needsYou && (feature.salience === "normal" || feature.salience === "quiet")) feature.salience = "needs_you";
+  }
+  for (const node of scene.graph.nodes) {
+    const marker = markers(node.featureId);
+    if (marker) node.markers = marker;
+  }
+  const features = new Map(map.features.map(feature => [feature.featureId, feature]));
+  for (const branch of map.branches) {
+    branch.salience = maxSalience(map.features.filter(feature => feature.branchId === branch.branchId));
+  }
+  map.trunkNode.salience = maxSalience(map.features);
+  const branches = new Map(map.branches.map(branch => [branch.branchId, branch]));
+  for (const edge of map.edges) {
+    edge.salience = edge.kind === "branch_feature" ? features.get(edge.featureId)!.salience : branches.get(edge.branchId)!.salience;
+  }
+
+  const { rail } = scene;
+  const decisions: AttentionItem[] = m8.decisions.map(({ cardId, featureIds, text }) => ({
+    code: "pending_decision", cardId, featureIds, text,
+    intent: featureIds.length ? zoomToFeature(featureIds[0]) : { code: "zoom_to_map", ...available },
+  }));
+  const at = rail.attention.findIndex(({ code }) => code === "active" || code === "changed_since_seen");
+  rail.attention.splice(at < 0 ? rail.attention.length : at, 0, ...decisions);
+  if (rail.attention.length || m8.ready.length) rail.empty = null;
+  for (const detail of rail.features) {
+    const items = waiting.get(detail.featureId), upcoming = comingUp.get(detail.featureId);
+    if (items) detail.waitingForYou = { title: m8.titles.waitingForYou, items };
+    if (upcoming) detail.comingUp = { title: m8.titles.comingUp, items: upcoming.map(workItemId => ({ workItemId })) };
+  }
+  scene.m8 = m8;
+  return scene;
+}
+
+function compileBaseScene(view: BoardView, opts: Omit<BoardSceneOptions, "m8">): BoardScene {
   const text = sceneText(view.language);
   const counts = { failed: 0, stale: 0, untested: 0, passed: 0, passed_verified: 0, passed_unfalsified: 0, changed: 0, active: 0 };
   const lastRun = view.lastRun ? lastRunSchema.parse({

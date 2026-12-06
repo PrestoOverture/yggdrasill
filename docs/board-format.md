@@ -1,6 +1,6 @@
 # Board Format v4 (BoardScene)
 
-Status: v1 decided 2026-11-26 (Claude, after independent proposals from Codex and Gemini; the user decided the three open questions). v1.1 2026-11-27: no approval layer (6.6). **v2 2026-11-27: tree map (M5)** — the user chose layout "A, a tree growing to the right" so the trunk and branches are readable at a glance. **v3 2026-11-29: real tree (M6)** — one row per feature, samples drawn as leaves on the map, trunk and branches centred (roundtable Claude/Codex/Gemini; the user decided O1 = wrap, O2 = centred). **v4 2026-11-30: relation Graph (M7)** — a second view, section 11; the tree is unchanged (roundtable; the user decided layout, arrow, unverified edges, Re-arrange). This file is the contract between the scene compiler and every renderer. A renderer that needs something the scene does not say must change this file first.
+Status: v1 decided 2026-11-26 (Claude, after independent proposals from Codex and Gemini; the user decided the three open questions). v1.1 2026-11-27: no approval layer (6.6). **v2 2026-11-27: tree map (M5)** — the user chose layout "A, a tree growing to the right" so the trunk and branches are readable at a glance. **v3 2026-11-29: real tree (M6)** — one row per feature, samples drawn as leaves on the map, trunk and branches centred (roundtable Claude/Codex/Gemini; the user decided O1 = wrap, O2 = centred). **v4 2026-11-30: relation Graph (M7)** — a second view, section 11; the tree is unchanged (roundtable; the user decided layout, arrow, unverified edges, Re-arrange). **M12 2026-12-06: Board mode** — an optional, additive M8 section (4.7); still `version: 4` (roundtable record `docs/m12-roundtable/`). This file is the contract between the scene compiler and every renderer. A renderer that needs something the scene does not say must change this file first.
 
 ## 1. Purpose and scope
 
@@ -84,6 +84,8 @@ Sample salience: `urgent` if failed; else `changed` if its status changed since 
 
 **Edge** (`map.edges[]`): `{from, to, kind: "trunk_branch" | "branch_feature", branchId, featureId?, weightClass, status, salience}`. `weightClass` from the live descendant sample count: 1 (≤ 7), 2 (8–19), 3 (20–39), 4 (≥ 40). Status and salience are those of the child node.
 
+**M8 markers** (M12, only with M8 input, 4.7): `map.features[].markers` and `graph.nodes[].markers` = `{needsYou?: {count, text}, upcoming?: {count, text}}`. `needsYou` counts the pending decisions and Ready Tasks linked to the feature and is drawn as one small glyph inside the rect; `upcoming` counts its planned Tasks and is drawn as a quiet dashed marker, with details on hover or focus. `text` is the tooltip; the count is not drawn on the map. Markers never move or resize a rect, and nodes stay signal-only: no buttons, inputs or popovers inside them. Clicking the node selects it as today.
+
 Never on the map: paths, layer labels, test names, coordinates, full sentences (beyond tooltips).
 
 ### 4.3 Rail at L0 — "needs your attention"
@@ -91,10 +93,14 @@ Never on the map: paths, layer labels, test names, coordinates, full sentences (
 Each item links to its feature or sample. Entries appear in this order.
 
 1. Failed samples.
-2. Features where an agent is working now.
-3. Features changed since last seen (with commit count).
+2. Forced-Merge concerns (`acceptance_overridden`, M11).
+3. Pending decisions (`pending_decision`, M12, only with M8 input): one item per pending approval or question card, `{code, cardId, featureIds, text, intent}`. `text` is one line, "Task #3 · …" or "Coordinator · …". The renderer shows the matching `m8.decisions[]` entry inline (approval options; question with a short answer field). `intent` zooms to the first linked feature, or is `zoom_to_map` when `featureIds` is empty. An unscoped decision appears only here, never on a node.
+4. Features where an agent is working now.
+5. Features changed since last seen (with commit count).
 
-When the list is empty, the rail shows "Nothing needs you." and the last-run line.
+Below the list, when `m8.ready` is not empty, a separate calm group titled `m8.titles.readyToMerge` lists each Ready Task once (4.7), with base-behind and overdue as context. Ready Tasks are never attention items.
+
+When the list and the Ready group are both empty, the rail shows "Nothing needs you." and the last-run line.
 
 ### 4.4 Rail at branch level — one branch
 
@@ -111,11 +117,32 @@ Sections appear in this order.
 5. **Samples** shows text, input → output if present, a status token, and a one-line reason or failure summary. Up to 8 are visible, with the rest collapsed.
 6. **Paths** shows a count and is collapsed by default.
 
+With M8 input (4.7), two sections come first, right after the title block, when present:
+
+- **Waiting for you** (`rail.features[].waitingForYou = {title, items}`): `{kind: "decision", cardId, alsoAffects}` refers to `m8.decisions[]`; `{kind: "ready", workItemId, alsoAffects}` refers to `m8.ready[]`. Decisions come first, in conversation order, then Ready Tasks by number. `alsoAffects` lists the decision's other linked feature IDs, shown after `m8.titles.alsoAffects`. Approvals show their options; questions show a short answer field; a Ready Task shows candidate SHA, diff stat, review verdict, check and acceptance counts, its required confirmations inline, and the Diff link next to them.
+- **Coming up** (`rail.features[].comingUp = {title, items: {workItemId}[]}`) refers to `m8.upcoming[]`: Task number, title, state, blocker and `dependsOnNumbers`, with the scope labelled planned.
+
 ### 4.6 Rail at L2 — one sample (`/scene/samples/...`)
 
 Back link to the feature, sample text, input → output, layer token + who bound it, status token with **all** reasons in plain sentences, full failure message (if failed), **test source** (the `test(...)` block located by the same AST walk as `bodyHash`, with file, line range and the commit it was read at; "source not found" stated explicitly), **history** (last 5 runs that contain this test: commit, time, result, duration), and the `ask_agent` intent anchored on this sample.
 
 L2 carries `verifyIntent` with code `verify_sample`. It reports whether the server can start Verify with the default base for this selection. Its disabled reason comes from the server's preflight. L2 also carries optional `runningVerify` with the same shape as the HUD record. Use its feature and sample IDs to identify the running selection and its commits to display “Verifying @head against @base…”.
+
+### 4.7 M8 section (Board mode, M12)
+
+`BoardSceneOptions.m8` is an optional M8 snapshot. Without it, the scene has no `m8` field and is byte-identical to the goldens. With it, `scene.m8` is:
+
+- `revision` — the M8 revision the snapshot was read at. Clients drop a scene or section older than the revision they hold, or built on a different base scene.
+- `titles` — `needsYou, readyToMerge, waitingForYou, comingUp, alsoAffects, upcomingMarker`.
+- `decisions[]` — one per pending approval or question card ID, in conversation order: `{cardId, featureIds, text, task?, kind}` plus, for `approval`, `title` and `options[] {optionId, name, kind, intent: resolve_approval}`, and for `question`, `question` and `intent: answer_question`. `task = {workItemId, number, label, title, openIntent: open_task}` when the card belongs to a Task.
+- `ready[]` — one per Ready Task, by number: the Task fields above plus `featureIds, candidateSha, diffStat, diffFlags?, reviewVerdict? {code, text, summary}, checks {code: passed | partial | unavailable, text, counts?, hostCheckPassed?}, acceptance? {outcome, counts, text}` (the candidate's run: outcome and counts only, never package IDs, test names or details), `baseBehind? {commits, text}, overdue? {since, text}, requiredConfirmations[] {flag, text}, mergeIntent: merge_task, diffIntent: open_task (Diff tab)`.
+- `upcoming[]` — `queued` Tasks and `waiting` Tasks with reason `dependency` that declare at least one Board feature, by number: the Task fields plus `featureIds` (declared only), `scope {code: "planned", text}`, `state {code, text}`, `blocker? {workItemId, taskNumber, state, text}`, `dependsOnNumbers`.
+
+Linking. A decision or Ready Task links to the Task's declared `featureIds` plus the IDs the server observed for it (live activity, candidate diff), deduplicated, limited to features on the Board, in tree order. A coordinator question, or a Task with no linked feature, has empty `featureIds` and appears in L0 only. Coordinator permission (shell) approvals are never in the snapshot; they stay in the conversation. A card resolved anywhere disappears on the next compile.
+
+Confirmations. `requiredConfirmations` mirrors the Merge route, in its order: `confirmAcceptanceFailed` (the server's acceptance decision for the candidate), `confirmChecksUnavailable`, `confirmPartialChecks` (unless a host check passed on this candidate). `mergeIntent.params` already carries each listed flag, so the renderer shows every confirmation inline and sends the intent only after the person accepts them. Merge during `reviewing`, Rebase & retest, stalled, failed, rework, cancel, discard and host checks are not Board actions; the Task's `openIntent` points to the Task panel.
+
+Compiling. `compileBoardScene(view, {m8})` equals `applyBoardSceneM8(base, compileBoardSceneM8(base, m8, view.language))` with `base = compileBoardScene(view)`. A Task-only refresh reuses the cached base scene and runs only these two pure functions; `applyBoardSceneM8` adds the markers, `needs_you` salience, `pending_decision` items and L1 references, and refuses a scene that already has an M8 section.
 
 ## 5. Semantic tokens
 
@@ -123,7 +150,7 @@ Scenes carry **codes plus display text**; renderers map codes to visuals. Render
 
 ### 5.0 Language
 
-`board.language` (BCP 47, default `en`) is the language of the board's content. Agents write the trunk, branch names and summaries, feature titles, short names, summaries, behaviours and sample texts in it. The compiler uses Chinese for its status lines, reasons, status sentences, empty-rail message and section titles when the language is `zh` or starts with `zh-`. It uses English for other languages. Renderers supply their own interface text, such as buttons and header labels.
+`board.language` (BCP 47, default `en`) is the language of the board's content. Agents write the trunk, branch names and summaries, feature titles, short names, summaries, behaviours and sample texts in it. The compiler uses Chinese for its status lines, reasons, status sentences, empty-rail message, section titles and M8 text (4.7) when the language is `zh` or starts with `zh-`. It uses English for other languages. Renderers supply their own interface text, such as buttons and header labels.
 
 ### 5.1 Status (sample, feature, branch)
 
@@ -171,7 +198,9 @@ Only non-default layers get a visible label. Agents cannot write or remove `fact
 
 `urgent` (failed) > `active` (agent working, may pulse with reduced motion respected) > `changed` (feature or sample status changed since last seen) > `normal` > `quiet`. The highest applicable salience wins for each feature. Unchanged, passing features and samples are `quiet` only when something on the board is `urgent`, `active`, or `changed`. A branch node's salience is the highest of its features, or `normal` for an empty branch.
 
-Lenses (renderer-side filter of salience only): `all` (default), `attention` (only urgent/active/changed are normal, rest quiet). Positions never change under a lens.
+`needs_you` (M12, only with M8 input) ranks between `changed` and `normal`: a feature with a pending decision or Ready Task whose salience would be `normal` or `quiet` becomes `needs_you`. It never raises a feature to `urgent`, never outranks a higher salience, and never makes other features `quiet`. Branch, trunk and edge salience follow their features as above. Samples keep their own salience. Upcoming work changes no salience.
+
+Lenses (renderer-side filter of salience only): `all` (default), `attention` (only urgent/active/changed/needs_you keep their salience, rest quiet). Positions never change under a lens.
 
 ## 6. Board data
 
@@ -237,12 +266,18 @@ Renderers send intents; they never call REST directly from UI code. Each scene n
 | `draft_board` | profileId | `POST …/board/draft` |
 | `move_feature` | featureId, branchId, place, expectedRev | `POST …/features/:id/move` `{branchId, place, expectedRev}`; targets are occupied places or `map.freePlaces`. An occupied target swaps the two features. |
 | `ask_agent` | anchor `{featureId, sampleId?}` | opens chat with the anchor attached |
+| `resolve_approval` | cardId, optionId | `POST …/conversation/cards/:cardId/approval` `{optionId}` (M12) |
+| `answer_question` | cardId | `POST …/conversation/cards/:cardId/answer` `{text}`; the person types the text (M12) |
+| `merge_task` | workItemId, candidateSha, `confirmAcceptanceFailed?`, `confirmChecksUnavailable?`, `confirmPartialChecks?` | `POST …/tasks/:workItemId/land` with the same body minus `workItemId` (M12) |
+| `open_task` | workItemId, `tab?: "diff"` | none (opens the Task panel) |
+
+M8 intents are never keyed by a feature, and their params are strict.
 
 `zoom_out` goes L2 → L1 → branch (the feature's branch) → map. Gestures, shortcuts and menus are renderer-specific; every intent must be reachable by mouse and by keyboard. On a 409 the renderer shows the returned state and asks again.
 
 ## 8. Conformance
 
-- **Golden scenes** live in `packages/protocol/fixtures/board-scene/<name>/{view.json, scene.json}`: `calm` (all passing), `stale-reasons` (each stale reason once; legacy v1 input → all Unsorted), `failed` (a failure and legacy input flags), `busy` (two active features, changes since last seen, a coverage gap), `twelve` (12 features in 4 branches), `tree` (a gap from a removed feature, a feature with an unknown branch → Unsorted, `language: "zh-CN"`), `relations` (section 11: every routing case, a mutual pair, a hub above the incident cap, an edge outside the overview, an unverified relation, a failed feature others rely on), and `dense` (a feature with more than 48 samples whose late sample failed, a removed tail feature that keeps its row). `compileBoardScene(view)` must equal `scene.json` exactly.
+- **Golden scenes** live in `packages/protocol/fixtures/board-scene/<name>/{view.json, scene.json}`: `calm` (all passing), `stale-reasons` (each stale reason once; legacy v1 input → all Unsorted), `failed` (a failure and legacy input flags), `busy` (two active features, changes since last seen, a coverage gap), `twelve` (12 features in 4 branches), `tree` (a gap from a removed feature, a feature with an unknown branch → Unsorted, `language: "zh-CN"`), `relations` (section 11: every routing case, a mutual pair, a hub above the incident cap, an edge outside the overview, an unverified relation, a failed feature others rely on), and `dense` (a feature with more than 48 samples whose late sample failed, a removed tail feature that keeps its row). `compileBoardScene(view)` must equal `scene.json` exactly. `m8/` holds `snapshot.json` and `scene.json` = `compileBoardScene(failed view, {m8: snapshot})`: a multi-feature approval and question on one Task, an unscoped coordinator question, a resolved card and a coordinator shell approval (both dropped), a Ready Task with partial checks, base-behind and overdue, an unscoped Ready Task with Merge disabled, and queued and dependency-waiting upcoming Tasks.
 - **Renderer checks** (each renderer, against the golden scenes): feature rects, branch and trunk rects and sample points identical (in gu) at map, branch, L1 and L2 levels and under every lens; every scene sample is drawn; feature nodes render at most two lines; no layer label for `inference`; every stale sample shows a reason; every interactive control emits the intent listed in the scene.
 - Renderers may add their own visual regression tests; cross-renderer pixel diffs are not required.
 

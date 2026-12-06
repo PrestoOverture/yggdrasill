@@ -1,0 +1,363 @@
+{
+  "revision": 42,
+  "workItems": [
+    {
+      "id": "t1",
+      "projectId": "p1",
+      "number": 1,
+      "title": "Persist drafts",
+      "brief": "Persist drafts",
+      "profileId": "codex",
+      "branch": "ygg/task-1",
+      "targetBranch": "main",
+      "featureIds": [
+        "existing",
+        "draft"
+      ],
+      "dependsOn": [],
+      "overlappingWorkItemIds": [],
+      "createdAt": "2026-12-06T10:00:00.000Z",
+      "updatedAt": "2026-12-06T10:00:00.000Z",
+      "state": "waiting",
+      "wait": {
+        "reason": "approval",
+        "detail": "Waiting",
+        "owner": {
+          "kind": "user"
+        },
+        "since": "2026-12-06T10:00:00.000Z",
+        "nextCheckAt": "2026-12-06T10:00:00.000Z"
+      },
+      "sessionId": "s1"
+    },
+    {
+      "id": "t2",
+      "projectId": "p1",
+      "number": 2,
+      "title": "Rename exports",
+      "brief": "Rename exports",
+      "profileId": "codex",
+      "branch": "ygg/task-2",
+      "targetBranch": "main",
+      "featureIds": [
+        "draft"
+      ],
+      "dependsOn": [],
+      "overlappingWorkItemIds": [],
+      "createdAt": "2026-12-06T10:00:00.000Z",
+      "updatedAt": "2026-12-06T10:00:00.000Z",
+      "state": "ready",
+      "baseBehindBy": 3,
+      "baseSha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "tipSha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "targetSha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "candidateSha": "cccccccccccccccccccccccccccccccccccccccc",
+      "diffStat": " 3 files changed, 40 insertions(+), 2 deletions(-)",
+      "checks": {
+        "candidateSha": "cccccccccccccccccccccccccccccccccccccccc",
+        "command": "bun test",
+        "cwd": ".",
+        "timeoutSec": 600,
+        "exitCode": 0,
+        "finishedAt": "2026-12-06T10:00:00.000Z",
+        "outcome": "partial",
+        "counts": {
+          "passed": 12,
+          "failed": 0,
+          "skipped": 2
+        }
+      },
+      "diffFlags": {
+        "testsChanged": true,
+        "testEntryPointsChanged": false,
+        "dependencyFilesChanged": false
+      },
+      "reviewVerdict": {
+        "outcome": "approved",
+        "summary": "Renames are complete and tests cover the new names."
+      },
+      "acceptance": {
+        "packageId": "pkg-secret",
+        "version": 1,
+        "state": "frozen",
+        "isolation": "in-process",
+        "base": {
+          "outcome": "fail",
+          "counts": {
+            "pass": 1,
+            "fail": 3,
+            "error": 0
+          }
+        },
+        "patch": {
+          "outcome": "pass",
+          "counts": {
+            "pass": 4,
+            "fail": 0,
+            "error": 0
+          }
+        }
+      }
+    },
+    {
+      "id": "t3",
+      "projectId": "p1",
+      "number": 3,
+      "title": "Tidy saved layouts",
+      "brief": "Tidy saved layouts",
+      "profileId": "codex",
+      "branch": "ygg/task-3",
+      "targetBranch": "main",
+      "featureIds": [
+        "existing"
+      ],
+      "dependsOn": [],
+      "overlappingWorkItemIds": [],
+      "createdAt": "2026-12-06T10:00:00.000Z",
+      "updatedAt": "2026-12-06T10:00:00.000Z",
+      "state": "queued"
+    },
+    {
+      "id": "t4",
+      "projectId": "p1",
+      "number": 4,
+      "title": "Export archive",
+      "brief": "Export archive",
+      "profileId": "codex",
+      "branch": "ygg/task-4",
+      "targetBranch": "main",
+      "featureIds": [
+        "existing",
+        "draft",
+        "gone"
+      ],
+      "dependsOn": [
+        "t2",
+        "t5"
+      ],
+      "overlappingWorkItemIds": [],
+      "createdAt": "2026-12-06T10:00:00.000Z",
+      "updatedAt": "2026-12-06T10:00:00.000Z",
+      "state": "waiting",
+      "wait": {
+        "reason": "dependency",
+        "detail": "Waiting",
+        "owner": {
+          "kind": "server"
+        },
+        "since": "2026-12-06T10:00:00.000Z",
+        "nextCheckAt": "2026-12-06T10:00:00.000Z",
+        "blocker": {
+          "workItemId": "t5",
+          "taskNumber": 5,
+          "state": "failed"
+        }
+      }
+    },
+    {
+      "id": "t5",
+      "projectId": "p1",
+      "number": 5,
+      "title": "Broken spike",
+      "brief": "Broken spike",
+      "profileId": "codex",
+      "branch": "ygg/task-5",
+      "targetBranch": "main",
+      "featureIds": [
+        "move"
+      ],
+      "dependsOn": [],
+      "overlappingWorkItemIds": [],
+      "createdAt": "2026-12-06T10:00:00.000Z",
+      "updatedAt": "2026-12-06T10:00:00.000Z",
+      "state": "failed"
+    },
+    {
+      "id": "t6",
+      "projectId": "p1",
+      "number": 6,
+      "title": "Unscoped chore",
+      "brief": "Unscoped chore",
+      "profileId": "codex",
+      "branch": "ygg/task-6",
+      "targetBranch": "main",
+      "featureIds": [],
+      "dependsOn": [],
+      "overlappingWorkItemIds": [],
+      "createdAt": "2026-12-06T10:00:00.000Z",
+      "updatedAt": "2026-12-06T10:00:00.000Z",
+      "state": "queued"
+    },
+    {
+      "id": "t7",
+      "projectId": "p1",
+      "number": 7,
+      "title": "Update tooling",
+      "brief": "Update tooling",
+      "profileId": "codex",
+      "branch": "ygg/task-7",
+      "targetBranch": "main",
+      "featureIds": [],
+      "dependsOn": [],
+      "overlappingWorkItemIds": [],
+      "createdAt": "2026-12-06T10:00:00.000Z",
+      "updatedAt": "2026-12-06T10:00:00.000Z",
+      "state": "ready",
+      "hostCheckRunning": true,
+      "baseSha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "tipSha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "targetSha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "candidateSha": "dddddddddddddddddddddddddddddddddddddddd",
+      "diffStat": " 3 files changed, 40 insertions(+), 2 deletions(-)",
+      "checks": {
+        "outcome": "unavailable",
+        "candidateSha": "dddddddddddddddddddddddddddddddddddddddd"
+      }
+    },
+    {
+      "id": "t8",
+      "projectId": "p1",
+      "number": 8,
+      "title": "Running work",
+      "brief": "Running work",
+      "profileId": "codex",
+      "branch": "ygg/task-8",
+      "targetBranch": "main",
+      "featureIds": [
+        "move"
+      ],
+      "dependsOn": [],
+      "overlappingWorkItemIds": [],
+      "createdAt": "2026-12-06T10:00:00.000Z",
+      "updatedAt": "2026-12-06T10:00:00.000Z",
+      "state": "working"
+    }
+  ],
+  "cards": [
+    {
+      "id": "card-question",
+      "projectId": "p1",
+      "seq": 4,
+      "createdAt": "2026-12-06T10:00:00.000Z",
+      "kind": "card",
+      "card": {
+        "sessionId": "coord",
+        "kind": "question",
+        "text": "Should exports keep the old file names as aliases?",
+        "resolution": null
+      }
+    },
+    {
+      "id": "card-approval",
+      "projectId": "p1",
+      "seq": 2,
+      "createdAt": "2026-12-06T10:00:00.000Z",
+      "kind": "card",
+      "card": {
+        "sessionId": "s1",
+        "workItemId": "t1",
+        "kind": "approval",
+        "requestId": "r1",
+        "title": "Write apps/drafts/store.ts",
+        "options": [
+          {
+            "optionId": "allow",
+            "name": "Allow once",
+            "kind": "allow_once"
+          },
+          {
+            "optionId": "reject",
+            "name": "Reject",
+            "kind": "reject_once"
+          }
+        ],
+        "resolution": null
+      }
+    },
+    {
+      "id": "card-resolved",
+      "projectId": "p1",
+      "seq": 1,
+      "createdAt": "2026-12-06T10:00:00.000Z",
+      "kind": "card",
+      "card": {
+        "sessionId": "s1",
+        "workItemId": "t1",
+        "kind": "approval",
+        "requestId": "r0",
+        "title": "Read package.json",
+        "options": [
+          {
+            "optionId": "allow",
+            "name": "Allow once",
+            "kind": "allow_once"
+          },
+          {
+            "optionId": "reject",
+            "name": "Reject",
+            "kind": "reject_once"
+          }
+        ],
+        "resolution": {
+          "optionId": "allow",
+          "resolvedAt": "2026-12-06T10:00:00.000Z"
+        }
+      }
+    },
+    {
+      "id": "card-shell",
+      "projectId": "p1",
+      "seq": 3,
+      "createdAt": "2026-12-06T10:00:00.000Z",
+      "kind": "card",
+      "card": {
+        "sessionId": "coord",
+        "kind": "approval",
+        "requestId": "r9",
+        "title": "Run git status",
+        "options": [
+          {
+            "optionId": "allow",
+            "name": "Allow once",
+            "kind": "allow_once"
+          },
+          {
+            "optionId": "reject",
+            "name": "Reject",
+            "kind": "reject_once"
+          }
+        ],
+        "resolution": null
+      }
+    },
+    {
+      "id": "card-task-question",
+      "projectId": "p1",
+      "seq": 5,
+      "createdAt": "2026-12-06T10:00:00.000Z",
+      "kind": "card",
+      "card": {
+        "sessionId": "s1",
+        "workItemId": "t1",
+        "kind": "question",
+        "text": "Keep the draft format\n  backwards compatible?",
+        "resolution": null
+      }
+    }
+  ],
+  "tasks": {
+    "t1": {
+      "observedFeatureIds": [
+        "draft",
+        "unknown-feature",
+        "move"
+      ]
+    },
+    "t2": {
+      "readyOverdueSince": "2026-12-06T10:00:00.000Z"
+    },
+    "t7": {
+      "acceptanceFailed": true
+    }
+  }
+}
