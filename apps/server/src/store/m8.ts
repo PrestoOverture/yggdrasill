@@ -35,7 +35,7 @@ export type PendingReview = {
   nudged: boolean;
 };
 
-export type ProjectLedger = {
+export type ProjectState = {
   revision: number;
   seq: number;
   lastCoordinatorReplySeq?: number;
@@ -182,7 +182,7 @@ export function openM8Store(db: Database) {
       AND json_extract(body, '$.seq') > ?
     ORDER BY json_extract(body, '$.seq') DESC
   `);
-  const projects = records<ProjectLedger>(db, "m8_projects");
+  const projects = records<ProjectState>(db, "m8_projects");
   const entries = records<ConversationEntry>(db, "m8_entries");
   const tasks = records<TaskRecord>(db, "m8_tasks");
   const messages = records<WorkItemMessage>(db, "m8_messages");
@@ -205,8 +205,8 @@ export function openM8Store(db: Database) {
     providerKey,
     projectIds: () => db.query<{ project: string }, []>("SELECT project FROM m8_projects WHERE project <> ''").all().map(row => row.project),
     hasActivity(id: string) {
-      const ledger = projects.get(id, id);
-      return Boolean(ledger && (ledger.seq || ledger.conversation.coordinator));
+      const state = projects.get(id, id);
+      return Boolean(state && (state.seq || state.conversation.coordinator));
     },
     moveAlias(from: string, to: string) {
       const alias = projects.get(from, from);
@@ -237,7 +237,7 @@ export function openM8Store(db: Database) {
       for (const record of verifications.list(from)) verifications.set(to, record.id, record);
       for (const table of [projects, entries, tasks, messages, turns, decisions, verifications, acceptance]) table.remove(from);
     },
-    project(projectId: string): ProjectLedger {
+    project(projectId: string): ProjectState {
       const existing = projects.get(projectId, projectId);
       if (existing) {
         existing.settings.workerAutonomy ??= DEFAULT_WORKER_AUTONOMY;
@@ -251,7 +251,7 @@ export function openM8Store(db: Database) {
         conversation: { projectId, coordinator: null },
       };
     },
-    saveProject: (ledger: ProjectLedger) => projects.set(ledger.settings.projectId, ledger.settings.projectId, ledger),
+    saveProject: (state: ProjectState) => projects.set(state.settings.projectId, state.settings.projectId, state),
     entries, tasks, messages, turns, decisions, acceptance,
     verifications: {
       ...verifications,
