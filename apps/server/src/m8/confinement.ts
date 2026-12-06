@@ -11,6 +11,7 @@ import { setupCacheDirectory } from "./setup-cache.js";
 import { workerCodexLaunch } from "./worker-codex.js";
 import { canonicalPath, workerState } from "./worker-state.js";
 import { workerGitEnvironment } from "./worker-git.js";
+import { registerWorkerTemp, releaseWorkerTemp } from "./worker-temp.js";
 
 const sandbox = "/usr/bin/sandbox-exec";
 const protectedPaths = [".git", ".yggdrasill"];
@@ -178,8 +179,10 @@ export async function confine(role: ManagedRole | "integration-check", cwd: stri
     throw new ApiError(409, "The agent needs a temporary directory outside the repository and server data");
   }
   const scratch = await mkdtemp(join(tempRoot, coordinator ? "session-" : `ygg-${sessionId}-`));
-  const dispose = () => rm(scratch, { recursive: true, force: true }).catch(() => {});
+  const dispose = coordinator ? () => rm(scratch, { recursive: true, force: true }).catch(() => {}) :
+    () => releaseWorkerTemp(serverData, scratch).catch(() => {});
   try {
+    if (!coordinator) await registerWorkerTemp(serverData, scratch);
     const env = await scratchEnvironment(scratch);
     const integration = role === "integration-check";
     const hooks = join(scratch, "git-hooks");

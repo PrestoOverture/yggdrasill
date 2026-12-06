@@ -134,6 +134,8 @@ export function createM8Engine(store: Store, sessions: SessionManager, hub: Retu
     if (!stopped) await Promise.all(projects.map(current => tasks.reconcile(current, timings.activityMs)));
     if (!stopped) for (const project of projects) coordinator.pump(project);
   })();
+  // Worker temp directories left by Tasks that ended while the server was stopped.
+  const tempCleanup = ready.then(() => stopped ? [] : tasks.sweepTemp(), () => []);
 
   function tick() {
     if (stopped) return;
@@ -266,7 +268,7 @@ export function createM8Engine(store: Store, sessions: SessionManager, hub: Retu
   }
 
   return {
-    ready, boardRecovery, tick, tasks, project, coordinator, acceptance,
+    ready, boardRecovery, tempCleanup, tick, tasks, project, coordinator, acceptance,
     async shutdown() {
       stopped = true;
       clearInterval(timer);
@@ -279,6 +281,7 @@ export function createM8Engine(store: Store, sessions: SessionManager, hub: Retu
       await taskDrain;
       await acceptanceDrain;
       await ready;
+      await tempCleanup;
     },
     /** The Board's M8 snapshot (M12), read synchronously so its records share one revision. */
     boardSnapshot(projectId: string) {
