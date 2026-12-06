@@ -2,6 +2,8 @@
 
 **English** · [中文](README.zh-CN.md)
 
+**A local macOS workbench that runs the coding agents you already use (Claude Code, Codex and ten more) in parallel: one conversation per project, and a Board you read at a glance instead of walls of text.**
+
 ![Yggdrasill: in Norse myth the world tree holds the nine worlds in its branches; here the coordinator is the root and every worker agent is a branch carrying its own Task](docs/images/tree.en.jpg)
 
 Since models like Claude Opus 5.5, agents understand what we ask and get the task done. We can hand work to them with confidence.
@@ -27,8 +29,8 @@ So there are only two problems to solve:
 | --- | --- | --- |
 | Fewer interruptions | Constant command approvals, babysitting, and relaying between windows. | Only pings you for decisions only you can make: a question, a critical approval, or Merge. Agents decide everything else. |
 | Faster understanding | Reading long agent prose, and every explanation looks different. | Vision is our native language: a picture lands in an instant, text takes much longer. So results show up on a stable visual Board and short cards. |
-| Faster instruction | Retyping context and writing out how agents should split the work. | Point at a card or test on the Board, use `#n` to talk to a Task, or pick a preset. |
-| One conversation per project | Running one agent is slow; juggling many windows turns into cleanup work. | One project, one conversation. The coordinator decides how many agents run underneath, so you never manage windows; mistakes are blocked before they reach you. |
+| Faster instruction | Retyping context and writing out how agents should split the work. | Point at a card or test on the Board, or use `#n` to talk to a Task. |
+| One conversation per project | Running one agent is slow; juggling many windows turns into cleanup work. | One project, one conversation. The coordinator decides how many agents run underneath, so you never manage windows. |
 
 ## One round of work
 
@@ -46,7 +48,9 @@ Switch between Conversation and Board at the top right. Both show the same proje
 | --- | --- | --- |
 | What it is | The chat you know: talk to the coordinator, progress arrives as cards | A map of the project: features, tests and where agents are working, at a glance |
 | Best for | Asking, following up, answering questions | Understanding what agents did and are doing |
-| What you can do | Send messages, `#n` to a Task, approve and Merge from cards | Instruct right from a feature card; open a Task to approve, reply or Merge; confirm cards agents drafted |
+| What you can do | Send messages, `#n` to a Task, approve and Merge from cards | Instruct right from a feature card; open a Task to approve, reply or Merge |
+
+You don't draw the Board by hand. It lives in the repo as `.yggdrasill/board.json`: an agent drafts it from your code and tests, the coordinator keeps it up to date, and test results and git changes set the colours.
 
 ![Board mode with a Task open: approve, reply and Merge without leaving the map](docs/images/board-with-task.png)
 

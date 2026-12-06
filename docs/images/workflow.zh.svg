@@ -40,13 +40,13 @@
     <rect x="314" y="202" width="212" height="82" rx="11" fill="none" stroke="#1a7f37" stroke-width="1.2" stroke-dasharray="5 4"/>
     <text x="334" y="230" font-size="14" font-weight="600">3 · Worker 并行</text>
     <text x="334" y="249">每个一个 git worktree，</text>
-    <text x="334" y="265">在沙箱里自主干活</text>
-    <text x="318" y="196" font-size="11" fill="#1a7f37">沙箱：不能 push · 读不到凭证</text>
+    <text x="334" y="265">在沙箱里干活</text>
+    <text x="318" y="196" font-size="11" fill="#1a7f37">沙箱：拦截 push · 屏蔽凭证文件</text>
 
     <rect x="570" y="344" width="190" height="70" rx="8" fill="#ffffff" stroke="#8c959f" stroke-width="1.5"/>
     <text x="584" y="366" font-size="14" font-weight="600">4 · 服务端检查</text>
     <text x="584" y="385">在最新 main 上合成候选；</text>
-    <text x="584" y="401">装依赖 + 跑测试，断网</text>
+    <text x="584" y="401">装好依赖，断网跑测试</text>
 
     <rect x="570" y="74" width="190" height="70" rx="8" fill="#fff8c5" stroke="#bf8700" stroke-width="1.5"/>
     <text x="584" y="96" font-size="14" font-weight="600">5 · 扫一眼卡片</text>
@@ -60,8 +60,8 @@
 
     <rect x="820" y="344" width="180" height="70" rx="8" fill="#ffffff" stroke="#8c959f" stroke-width="1.5"/>
     <text x="834" y="366" font-size="14" font-weight="600">7 · 看板更新</text>
-    <text x="834" y="385">位置不变；颜色由</text>
-    <text x="834" y="401">测试和 git 决定</text>
+    <text x="834" y="385">位置不变；改到的</text>
+    <text x="834" y="401">功能会被标出来</text>
   </g>
 
   <!-- arrows -->
@@ -72,11 +72,11 @@
     <path d="M665,344 V146" marker-end="url(#a)"/>
     <path d="M760,109 H818" marker-end="url(#a)"/>
     <path d="M910,144 V342" marker-end="url(#a)"/>
-    <path d="M910,414 V466 H44 V109 H68" marker-end="url(#a)"/>
+    <path d="M910,414 V466 H27 V109 H68" marker-end="url(#a)"/>
   </g>
   <path d="M610,414 V446 H420 V286" fill="none" stroke="#cf222e" stroke-width="1.4" stroke-dasharray="4 3" marker-end="url(#r)"/>
   <g font-size="11.5">
-    <text x="430" y="440" fill="#cf222e">检查失败 → worker 自己修</text>
+    <text x="430" y="440" fill="#cf222e">检查失败 → worker 自动修一次</text>
     <text x="676" y="232" fill="#57606a">卡片：可以合并 · 失败 ·</text>
     <text x="676" y="247" fill="#57606a">要你回答 · 卡住了</text>
     <text x="340" y="484" fill="#57606a">下一轮从看板上「哪里变了」开始，不用回头重读对话记录</text>

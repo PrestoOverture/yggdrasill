@@ -5,7 +5,7 @@ from html import escape
 L = {
     "en": dict(
         before="BEFORE", after="WITH YGGDRASILL",
-        titles=["Fewer interruptions", "Faster understanding", "Faster instruction", "One chat per project"],
+        titles=["Fewer interruptions", "Faster understanding", "Faster instruction", "One conversation per project"],
         chips=["times you're needed ↓", "time to understand ↓", "time to instruct ↓", "problems solved ↑"],
         r1_before="approve · relay · babysit", r1_after=["request", "review", "merge"],
         r2_prose=["I looked into the failing login test and",
@@ -61,7 +61,7 @@ def t(x, y, s, size=11.5, fill=GRAY_T, weight=None, anchor="middle", extra=""):
 
 def build(c):
     o = [f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {W} {H}" width="{W}" height="{H}" '
-         "font-family=\"-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif\">",
+         "font-family=\"-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Noto Sans CJK SC', 'Microsoft YaHei', Helvetica, Arial, sans-serif\">",
          "<defs>",
          f'<marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="{GRAY}"/></marker>',
          '<path id="cursor" d="M0,0 L0,17 L4.5,13 L7.5,20 L10.5,18.8 L7.5,12 L13,12 Z" fill="#24292f" stroke="#ffffff" stroke-width="1.2" stroke-linejoin="round"/>',
