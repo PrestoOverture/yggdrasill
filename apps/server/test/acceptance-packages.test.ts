@@ -106,6 +106,33 @@ for (const [code, runs] of [
   });
 }
 
+test("freeze rejects a change in check classification between base runs", async () => {
+  const f = await fixture();
+  try {
+    f.engine.reports = [[{ ...newRed, check: "structure" }], [newRed]];
+    const ref = await f.freeze();
+    await until(() => f.wakes[0]);
+    expect(f.status(ref)).toMatchObject({ state: "rejected", problems: [{ code: "test_set_changed", test: newRed.test }] });
+    expect(f.wakes[0].problems).toEqual(["test_set_changed"]);
+  } finally { await f.close(); }
+});
+
+test("candidate checks must match freeze, with an omitted check equivalent to behaviour", async () => {
+  const f = await fixture();
+  try {
+    const explicit = { ...newRed, check: "behaviour" } as const;
+    const passing = { ...explicit, outcome: "pass" } as const;
+    f.engine.reports = [[newRed], [explicit], [passing], [{ ...passing, check: "structure" }]];
+    const ref = await f.freeze();
+    await until(() => f.wakes[0]);
+    expect(f.status(ref)).toMatchObject({ state: "frozen", baseRuns: [{ tests: [newRed] }, { tests: [explicit] }] });
+    const version = f.packages.version(f.project.id, ref)!;
+    const run = () => f.packages.run(f.project, version, version.baseSha, {});
+    expect(await run()).toMatchObject({ outcome: "pass", tests: [passing] });
+    expect(await run()).toMatchObject({ outcome: "error", infraError: "The reported test set differs from the frozen package" });
+  } finally { await f.close(); }
+});
+
 test("an infrastructure error takes precedence over a base test rejection", async () => {
   const f = await fixture();
   try {

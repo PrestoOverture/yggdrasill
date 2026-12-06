@@ -223,7 +223,7 @@ export function boardVerificationReader(root: string, head: string, runs: BoardR
       record.source === "acceptance" && record.kind === "diagnostic" &&
       record.landId === land.id && record.featureId === feature.id && record.sampleId === sampleId);
     const provenance = { source: land.source, isolation: land.isolation, workItemId: land.workItemId,
-      commit: land.commit, candidateSha: land.candidateSha };
+      commit: land.commit, candidateSha: land.candidateSha, ...(anchor.proofKind && { proofKind: anchor.proofKind }) };
     type Observation = {
       verification: SampleVerification;
       status: "passed_verified" | "passed_unfalsified" | "failed" | "stale" | "untested";

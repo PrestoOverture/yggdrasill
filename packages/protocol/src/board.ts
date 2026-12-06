@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { acceptanceIsolationSchema } from "./acceptance.js";
+import { acceptanceCheckSchema, acceptanceIsolationSchema } from "./acceptance.js";
 import { eventCursorSchema } from "./events.js";
 
 export const layerSchema = z.enum(["fact", "inference", "hypothesis", "verdict", "intent"]);
@@ -158,6 +158,7 @@ export const sampleVerificationSchema = z.object({
   state: z.enum(["verified", "unfalsified", "error", "missing", "declined", "changed_since"]),
   source: z.enum(["revert", "acceptance"]).optional(),
   isolation: acceptanceIsolationSchema.optional(),
+  proofKind: acceptanceCheckSchema.optional(),
   commit: z.string().optional(),
   candidateSha: z.string().optional(),
   workItemId: z.string().optional(),

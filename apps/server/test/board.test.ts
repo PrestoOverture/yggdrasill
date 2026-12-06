@@ -4,8 +4,11 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import {
   boardIntentSchema, boardSampleSceneSchema, boardSceneSchema, boardStateSchema, boardTestRunResponseSchema, boardViewSchema, resolveGraphPlaces,
-  type Board, type BoardRun, type Sample,
+  type AcceptanceRunReport, type Board, type BoardRun, type Sample,
 } from "@ygg/protocol";
+import { makeAcceptanceLand } from "../src/acceptance/board-evidence.js";
+import type { PackageVersion } from "../src/acceptance/packages.js";
+import { acceptanceFailed } from "../src/acceptance/task-evidence.js";
 import { bodyHash } from "../src/board/body-hash.js";
 import { loadBoard } from "../src/board/files.js";
 import { gitLine, gitProcessLimit, openRepository, parsePorcelainDirtyFiles } from "../src/board/git.js";
@@ -19,6 +22,8 @@ import { createRequestHandler } from "../src/http/handler.js";
 import { falsificationRecord, testCaseKey } from "../src/m8/falsification.js";
 import { readBoardTool } from "../src/mcp/board-tools.js";
 import { openStore } from "../src/store/index.js";
+import type { TaskRecord } from "../src/store/m8.js";
+import { keepGreen, newRed } from "./fixtures/fake-package-engine.js";
 
 const origin = "http://127.0.0.1:4317";
 const token = "board-test-token";
@@ -308,6 +313,80 @@ async function storeAcceptanceProofs(root: string, store: ReturnType<typeof open
   }
   return { commitSha, project };
 }
+
+const structureRed = { ...newRed, check: "structure" } as const;
+const behaviourRed = { ...newRed, test: "private behavioural case" };
+const secondKeep = { ...keepGreen, test: "another existing behaviour" };
+
+test.each([
+  ["structural cases with all keeps passing", [structureRed], [keepGreen, secondKeep], "structure", false],
+  ["structural cases without keeps", [structureRed], [], undefined, false],
+  ["structural cases with a failing keep", [structureRed], [keepGreen, { ...secondKeep, outcome: "fail" }], undefined, true],
+  ["mixed cases without keeps", [structureRed, behaviourRed], [], "behaviour", false],
+] as const)("Merge evidence for %s", async (_, cases, keeps, proofKind, gateFailed) => {
+  await withRepository(async ({ root, board, store }) => {
+    const boardPath = ".yggdrasill/board.json";
+    const feature = board.features[0];
+    await write(root, boardPath, JSON.stringify(board));
+    const baseSha = await commit(root, "Before the change");
+    await write(root, "src/feature.ts", "export const feature = true;\n");
+    const candidateSha = await commit(root, "Merge the change");
+    const { project } = store.addProject(root);
+    const at = "2026-12-06T12:00:00Z";
+    const base: AcceptanceRunReport = {
+      outcome: "fail", tests: [...cases, ...keeps.map(test => ({ ...test, outcome: "pass" as const }))],
+      setupDurationMs: 0, scratchBytes: 0,
+    };
+    const candidate: AcceptanceRunReport = {
+      ...base, outcome: gateFailed ? "fail" : "pass",
+      tests: [...cases.map(test => ({ ...test, outcome: "pass" as const })), ...keeps],
+    };
+    const packageRef = { packageId: "package", version: 1, baseSha };
+    const version: PackageVersion = {
+      ...packageRef, state: "frozen", isolation: "separated", volume: "fixture", digest: "fixture", settings: { image: "fixture" },
+      baseRuns: [base, base], privateReport: { bindings: Object.fromEntries(
+        cases.map(({ test }) => [test, { featureId: feature.id, sampleId: bound.id }]),
+      ) },
+    };
+    const record: TaskRecord = {
+      item: {
+        id: "task", number: 1, projectId: project.id, state: "ready", title: "Refactor", brief: "Change the feature",
+        profileId: "worker", branch: "worker", targetBranch: "main", featureIds: [feature.id],
+        dependsOn: [], overlappingWorkItemIds: [], createdAt: at, updatedAt: at, baseSha, targetSha: baseSha,
+        candidateSha, tipSha: candidateSha, diffStat: "", checks: { candidateSha, outcome: "unavailable" },
+      },
+      chainId: "chain", integrationId: "proof", acceptance: packageRef,
+      acceptanceResult: { integrationId: "proof", version: 1, candidateSha, targetSha: baseSha, report: candidate },
+    };
+    expect(acceptanceFailed(record)).toBe(gateFailed);
+    const run: BoardRun = {
+      id: "land-proof", commit: candidateSha, startedAt: at, exitCode: 0, dirty: false,
+      results: [{ file: testFile, name: testName, status: "passed" }],
+    };
+    const evidence = await makeAcceptanceLand(root, board, record, version, ["src/feature.ts"], run);
+    expect(evidence.anchors).toHaveLength(1);
+    expect(evidence.anchors[0].proof).toBe(proofKind !== undefined);
+    expect(evidence.anchors[0].proofKind).toBe(proofKind);
+    store.m8.verifications.set(project.id, evidence.id, evidence);
+    updateBoardState(await boardStatePath(await openRepository(root)), state => { state.runs.push(run); });
+    const { get, request } = boardApi(store, root);
+    expect((await get()).features[0].samples[0]).toMatchObject({
+      status: proofKind ? "passed_verified" : "passed_unfalsified", result: { status: "passed" },
+    });
+
+    if (proofKind === "structure") {
+      const detail = async () => boardSampleSceneSchema.parse(await (await request("/scene/samples/owned/bound")).json());
+      expect(await detail()).toMatchObject({ verification: { proofKind, text: `Acceptance (structure) @${candidateSha.slice(0, 7)}` } });
+      await write(root, boardPath, JSON.stringify({ ...board, language: "zh-Hant" }));
+      await commit(root, "Change the Board language");
+      expect(await detail()).toMatchObject({ verification: { proofKind, text: `验收（结构）@${candidateSha.slice(0, 7)}` } });
+      await write(root, "src/feature.ts", "export const feature = false;\n");
+      await commit(root, "Modify the proved feature");
+      expect(await detail()).toMatchObject({ status: { code: "stale" }, verification: { state: "changed_since", proofKind } });
+      expect((await detail()).verification?.text).toBeUndefined();
+    }
+  });
+});
 
 test.each([["zh", "验收测试"], ["zh-Hant", "验收测试"], ["en", "Acceptance test"]])(
   "localizes the stored acceptance sample for board language %s",

@@ -73,6 +73,10 @@ export async function createBoardSampleScene(repo: Repository, featureId: string
   const sampleView = view.features[0].samples.find(sample => sample.id === sampleId);
   if (!sampleView) throw new BoardError(404, "Sample not found");
   const text = boardSampleSceneText(board.language);
+  const verification = sampleView.verification;
+  const proofSha = verification?.commit ?? verification?.candidateSha;
+  const structureProofText = verification?.source === "acceptance" && verification.state === "verified" &&
+    verification.proofKind === "structure" && proofSha ? text.structureProof(proofSha) : undefined;
   let source: BoardSampleScene["source"] = { code: "not_found", text: text.sourceMissing };
   if (test && file?.exists) {
     // The source and line numbers refer to the returned commit, even in a dirty checkout.
@@ -96,7 +100,7 @@ export async function createBoardSampleScene(repo: Repository, featureId: string
     boundBy: test ? text.bindingAuthor : null,
     failureMessage: sampleView.status === "failed" ? sampleView.result?.message ?? null : null,
     ...(sampleView.status === "failed" && sampleView.result?.failureKind && { failureKind: sampleView.result.failureKind }),
-    ...(sampleView.verification && { verification: sampleView.verification }),
+    ...(verification && { verification: { ...verification, ...(structureProofText && { text: structureProofText }) } }),
     ...(runningVerify && { runningVerify }),
     verifyIntent: { code: "verify_sample", params, enabled: disabledReason === null, disabledReason },
     source,

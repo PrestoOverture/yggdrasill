@@ -185,6 +185,7 @@ test.each([
   ["empty", 'touch "$YGG_OUT/results.jsonl"'],
   ["malformed", script("{nope}\n")],
   ["missing field", script(results({ test: "missing outcome", kind: "keep" }))],
+  ["structural keep test in", script(results({ ...keep, check: "structure" }))],
   ["duplicate", script(results(keep, keep))],
   ["symlink", 'ln -s /dev/null "$YGG_OUT/results.jsonl"'],
 ])("%s results.jsonl is an infrastructure error", async (_, run) => {
@@ -407,7 +408,8 @@ liveTest("live inline freeze rejects a green new test and freezes a red new test
 test("the coordinator-facing package contract states the entry script, results file and line shape", () => {
   for (const term of ["run.sh", "results.jsonl", "YGG_OUT", "YGG_ACCEPTANCE", "HOME", "TMPDIR", "PATH", "/work",
     '"kind"', '"new"', '"keep"', '"outcome"', '"pass"', '"fail"', '"error"', '"test"', '"item"', '"detail"', "1000",
-    "network off", "twice on the base commit", "cannot be bound"]) {
+    "network off", "twice on the base commit", "cannot be bound", '"check":"behaviour"|"structure"',
+    'the candidate run includes at least one "keep" test and all "keep" tests pass']) {
     expect(acceptancePackageContract).toContain(term);
   }
 });

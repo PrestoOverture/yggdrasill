@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import type { Board, Project, AcceptanceRunReport } from "@ygg/protocol";
+import type { Board, Project, AcceptanceRunReport, AcceptanceTestResult } from "@ygg/protocol";
 import type {
   acceptanceCancelInputSchema, acceptanceFreezeInputSchema, acceptanceFreezeOutputSchema,
   acceptanceReviseInputSchema, acceptanceStatusOutputSchema, AcceptanceSettings,
@@ -35,6 +35,10 @@ export type PackageWake = Pick<Status, "packageId" | "version" | "state" | "infr
 export const volumePrefix = "ygg-acc-";
 const packageIdPattern = /acc_[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}/i;
 
+function sameClassification(expected: AcceptanceTestResult | undefined, actual: AcceptanceTestResult) {
+  return expected?.kind === actual.kind && (expected.check ?? "behaviour") === (actual.check ?? "behaviour");
+}
+
 function checkBase([first, second]: AcceptanceRunReport[]): Problem[] {
   const before = new Map(first.tests.map(test => [test.test, test]));
   const after = new Map(second.tests.map(test => [test.test, test]));
@@ -43,7 +47,7 @@ function checkBase([first, second]: AcceptanceRunReport[]): Problem[] {
   for (const test of names) {
     const a = before.get(test);
     const b = after.get(test);
-    if (!a || !b || a.kind !== b.kind) problems.push({ code: "test_set_changed", test });
+    if (!b || !sameClassification(a, b)) problems.push({ code: "test_set_changed", test });
     if (a && b && a.outcome !== b.outcome) problems.push({ code: "unstable", test });
     const codes = new Set<Problem["code"]>();
     for (const result of [a, b]) {
@@ -210,8 +214,8 @@ export function createAcceptancePackages(store: Store, engine: ContainerEngine, 
         commit, settings: version.settings, isolation: version.isolation, dataDir,
       }, { ...runOptions, ...options });
       if (report.outcome === "infra_error") return report;
-      const expected = new Map(version.baseRuns?.[0]?.tests.map(({ test, kind }) => [test, kind]));
-      if (report.tests.length !== expected.size || report.tests.some(({ test, kind }) => expected.get(test) !== kind)) {
+      const expected = new Map(version.baseRuns?.[0]?.tests.map(test => [test.test, test]));
+      if (report.tests.length !== expected.size || report.tests.some(test => !sameClassification(expected.get(test.test), test))) {
         return { ...report, outcome: "error" as const, infraError: "The reported test set differs from the frozen package" };
       }
       return report;
