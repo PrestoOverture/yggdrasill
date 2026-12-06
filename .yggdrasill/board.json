@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "rev": 21,
+  "rev": 22,
   "testCommand": "bun test --reporter=junit --reporter-outfile=\"$YGG_JUNIT_PATH\"",
   "testTimeoutSec": 900,
   "coverageIgnore": [
@@ -3783,6 +3783,9 @@
     },
     {
       "id": "board-decisions",
+      "title": "在看板上处理待决定的事并看到即将开始的工作",
+      "summary": "待处理的审批、问题和就绪合并在树和关系图上标出，可在看板侧栏直接审批、回答或合并；排队的 Task 显示为即将开始。",
+      "shortName": "看板决策",
       "paths": [
         "packages/protocol/src/board-m8.ts",
         "packages/protocol/test/board-m8.test.ts",
@@ -3831,129 +3834,126 @@
           "id": "no-rect-change",
           "text": "加入 M8 输入不改变任何矩形、点、状态或样例显著度。",
           "layer": "inference",
-          "place": 0,
           "test": {
             "file": "packages/protocol/test/board-m8.test.ts",
             "name": "M8 input changes no rect, point, status or sample salience",
             "bodyHash": "fc19e2ae9517"
-          }
+          },
+          "place": 0
         },
         {
           "id": "multi-feature-card",
           "text": "关联两个特性的审批在 L0 是一条，两个特性上都有标记和 L1 条目。",
           "layer": "inference",
-          "place": 1,
           "test": {
             "file": "packages/protocol/test/board-m8.test.ts",
             "name": "a multi-feature approval is one L0 entry with a marker and an L1 entry on each feature",
             "bodyHash": "aaded5b178c5"
-          }
+          },
+          "place": 1
         },
         {
           "id": "unscoped-l0",
           "text": "无范围的协调者问题只在 L0；已处理的卡和协调者 shell 审批从不出现。",
           "layer": "inference",
-          "place": 2,
           "test": {
             "file": "packages/protocol/test/board-m8.test.ts",
             "name": "an unscoped coordinator question appears in L0 only; resolved cards and coordinator shell approvals never do",
             "bodyHash": "286ef9671334"
-          }
+          },
+          "place": 2
         },
         {
           "id": "decision-rank",
           "text": "待决定排在失败之后、活跃之前，就绪 Task 不是关注项。",
           "layer": "inference",
-          "place": 3,
           "test": {
             "file": "packages/protocol/test/board-m8.test.ts",
             "name": "pending decisions rank after failed and before active, and Ready Tasks are not attention items",
             "bodyHash": "7d6d523b458e"
-          }
+          },
+          "place": 3
         },
         {
           "id": "ready-group",
           "text": "就绪 Task 在平静组里，带落后、超时、所需确认和合并意图。",
           "layer": "inference",
-          "place": 4,
           "test": {
             "file": "packages/protocol/test/board-m8.test.ts",
             "name": "a Ready Task sits in the calm group with base-behind, overdue, confirmations and a Merge intent",
             "bodyHash": "f28f3a9630b9"
-          }
+          },
+          "place": 4
         },
         {
           "id": "upcoming-marker",
           "text": "排队和等待依赖的 Task 显示即将开始标记和 L1 列表，无显著度、不进关注。",
           "layer": "inference",
-          "place": 5,
           "test": {
             "file": "packages/protocol/test/board-m8.test.ts",
             "name": "queued and dependency-waiting Tasks are upcoming: marker and L1 list, no salience, not attention",
             "bodyHash": "5ded5574ac20"
-          }
+          },
+          "place": 5
         },
         {
           "id": "server-approval",
           "text": "服务器上工作者的一次审批在两个 Task 特性上是一条看板决策，处理后清除。",
           "layer": "inference",
-          "place": 6,
           "test": {
             "file": "apps/server/test/m8.test.ts",
             "name": "M12 a worker approval is one Board decision on both Task features and clears once resolved",
             "bodyHash": "fc1c3dd87689"
-          }
+          },
+          "place": 6
         },
         {
           "id": "worker-active",
           "text": "Task 工作者在工作树里未提交的编辑让其特性变为活跃。",
           "layer": "inference",
-          "place": 7,
           "test": {
             "file": "apps/server/test/m8.test.ts",
             "name": "M12 a Task worker's uncommitted worktree edit makes its Board features active",
             "bodyHash": "99ef09233b27"
-          }
+          },
+          "place": 7
         },
         {
           "id": "m8-refresh",
           "text": "只有 Task 变化时，在缓存的基础场景上刷新看板的 M8 部分。",
           "layer": "inference",
-          "place": 8,
           "test": {
             "file": "apps/server/test/m8.test.ts",
             "name": "M12 a Task-only change refreshes the Board's M8 section on the cached base scene",
             "bodyHash": "2f5850c95068"
-          }
+          },
+          "place": 8
         },
         {
           "id": "web-intents",
           "text": "看板意图映射到已有的客户端调用，参数确切，并强制内联合并确认。",
           "layer": "inference",
-          "place": 9,
           "test": {
             "file": "apps/web/src/state/board-m8.test.tsx",
             "name": "M12 Board state (18.3) > SC3: intents map to existing client calls with exact params and enforce inline Merge confirmations",
             "bodyHash": "0e2a98291fce"
-          }
+          },
+          "place": 9
         },
         {
           "id": "stale-click",
           "text": "看板审批、回答或合并收到 409 时保留内联错误，并立即刷新一次 M8 场景。",
           "layer": "inference",
-          "place": 10,
           "test": {
             "file": "apps/web/src/state/board-m8.test.tsx",
             "name": "M12 Board rail UI fixes (m1–m3) > SC1 (m1): a 409 from Board approval, question answer, or Merge triggers exactly one immediate /board/scene/m8 call while keeping the inline error",
             "bodyHash": "f6bbae06d554"
-          }
+          },
+          "place": 10
         }
       ],
       "branchId": "board-mode",
-      "place": 0,
-      "title": "在看板上处理待我决定的事并看到即将开始的工作",
-      "summary": "需要我的审批、问题和就绪合并在树和关系图上标出，并可在看板侧栏直接审批、回答或合并，排队的 Task 显示为即将开始。",
-      "shortName": "看板决策"
+      "place": 0
     }
   ],
   "relations": [
