@@ -811,3 +811,13 @@ Notes: a `keep` test bound to a feature is rejected at freeze (correct; learned 
 Open: the internal server module `m8/ledger.ts` could be renamed `project-state` (proposed to the person, not decided). Gemini's review of Codex's earlier `apps/web` work and the Board-mode roundtable are still next.
 
 **Session state (2026-12-06, end).** README reworked and reviewed by Gemini; Land → Merge done in UI, server text and docs; new EN/ZH screenshots (`records` demo project) merged and pushed (`7ad0ff7`, checks on main: 656 pass, 3 opt-in skips, typecheck, build). Next session: `roadmap.md` → Next, starting with Gemini's review of Codex's `apps/web` work. Unused `docs/images/tree.{en,zh}.svg` and `tree.py` remain (the README uses the JPEGs); delete if the person agrees.
+
+## 2026-12-06 (evening) — handoff: Gemini review, M12 Board mode, small tasks
+
+The person handed off and left: work through M12's Real Test, decide alone, use a roundtable with Codex and Gemini for hard calls (2 of 3 decides, dissent recorded; a three-way split waits for the person).
+
+Decided by the person before leaving:
+- Structure-only acceptance `new` tests may earn solid green only with passing `keep` tests in the same run (`board-format.md` §5.1, `ad294ce`).
+- Unused `docs/images/tree.{en,zh}.svg` and `tree.py` removed.
+
+Started in parallel: Gemini review of Codex's `apps/web` work (read-only); Codex rename `m8/ledger.ts` → `project-state`; Codex structure-only acceptance rule (protocol + server); M12 roundtable round 1 (brief `docs/m12-roundtable/brief.md`, Claude's blind position `claude-r1.md` written before reading the others); Claude worker redraws this repo's Board for M8–M11 through a live coordinator.
