@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type {
-  AgentEvent, ConversationHistoryQuery, ConversationMessageEntry, CreateWorkItemRequest, EventEnvelope,
+  AgentEvent, AskCoordinatorQuestionRequest, ConversationHistoryQuery, ConversationMessageEntry, CreateWorkItemRequest, EventEnvelope,
   Project, SendConversationMessageRequest, UpdateProjectSettingsRequest,
 } from "@ygg/protocol";
 import { DEFAULT_CONVERSATION_PAGE_SIZE } from "@ygg/protocol";
@@ -14,8 +14,9 @@ import type { Store } from "../store/index.js";
 import type { CoordinatorTurn } from "../store/m8.js";
 import type { createWebSocketHub } from "../ws/hub.js";
 import { createBoardM8Signals, readBoardM8Snapshot } from "./board-snapshot.js";
-import { createCoordinator } from "./coordinator.js";
+import { createCoordinator, personTurnText } from "./coordinator.js";
 import { createProjectState } from "./project-state.js";
+import { loadScopeBoard, validateFeatureIds } from "./task-git.js";
 import { createTasks } from "./tasks.js";
 
 export type M8Timings = {
@@ -155,9 +156,9 @@ export function createM8Engine(store: Store, sessions: SessionManager, hub: Retu
   function userTurn(current: Project, entry: ConversationMessageEntry, chainId = entry.id, relatedChainIds?: string[], context = "") {
     const { message } = entry;
     if (message.role !== "user") throw new Error("Expected a user message");
-    const anchors = message.anchors.length ? `\n\nBoard anchors: ${JSON.stringify(message.anchors)}` : "";
+    const delivery = coordinator.questionTurn(entry) ?? { chainId, relatedChainIds, text: personTurnText(message) + context };
     const turn: CoordinatorTurn = {
-      id: randomUUID(), chainId, relatedChainIds, text: message.text + anchors + context, kind: "user", state: "queued",
+      id: randomUUID(), ...delivery, kind: "user", state: "queued",
       availableAt: now(), conversationMessageId: entry.id,
     };
     db.turns.set(current.id, turn.id, turn);
@@ -181,7 +182,13 @@ export function createM8Engine(store: Store, sessions: SessionManager, hub: Retu
     const message = projectState.write(id, tx => {
       const entry = tx.message({ role: "user", text, anchors, ...(pending.length && { pendingApprovalCardIds: pending }) });
       if (target) tasks.queue(tx, target, text, "user", { conversationMessageId: entry.id, route: true });
-      else if (!pending.length) userTurn(current, entry);
+      else if (!pending.length) {
+        for (const { entry: questionEntry, question } of coordinator.openQuestions(id)) {
+          tx.entry({ ...questionEntry, card: { ...questionEntry.card, resolution: { status: "cancelled", resolvedAt: date() } } });
+          db.coordinatorQuestions.set(id, question.cardId, { ...question, supersededByMessageId: entry.id });
+        }
+        userTurn(current, entry);
+      }
       return entry;
     });
     if (target) tasks.pump(current);
@@ -206,6 +213,22 @@ export function createM8Engine(store: Store, sessions: SessionManager, hub: Retu
     if (db.turns.get(current.id, turn.id)?.stallCancelAt !== undefined) {
       throw new ApiError(409, "The stalled coordinator turn has been superseded");
     }
+    return turn;
+  }
+
+  async function askCoordinatorQuestion(current: Project, sessionId: string, input: AskCoordinatorQuestionRequest) {
+    const turn = requireActiveReviewCoordinator(current, sessionId);
+    const board = input.featureIds?.length ? await loadScopeBoard(current) : undefined;
+    if (requireActiveReviewCoordinator(current, sessionId).id !== turn.id) throw new ApiError(409, "The coordinator turn has ended");
+    const featureIds = validateFeatureIds(input.featureIds, new Set(board?.features.map(feature => feature.id)));
+    const text = sessions.redact(sessionId, input.text);
+    return projectState.write(current.id, tx => {
+      const entry = tx.card({ kind: "question", sessionId, text, resolution: null, ...(featureIds.length && { featureIds }) });
+      db.coordinatorQuestions.set(current.id, entry.id, {
+        cardId: entry.id, text, chainId: turn.chainId, relatedChainIds: turn.relatedChainIds,
+      });
+      return entry;
+    });
   }
 
   async function createTask(current: Project, sessionId: string, input: CreateWorkItemRequest) {
@@ -235,6 +258,7 @@ export function createM8Engine(store: Store, sessions: SessionManager, hub: Retu
   async function answer(current: Project, cardId: string, text: string) {
     const { id } = current;
     const decision = db.decisions.get(id, cardId);
+    const coordinatorQuestion = db.coordinatorQuestions.get(id, cardId);
     const get = () => {
       const entry = db.entries.get(id, cardId);
       if (entry?.kind !== "card" || entry.card.kind !== "question") throw new ApiError(404, "Question card not found");
@@ -259,11 +283,14 @@ export function createM8Engine(store: Store, sessions: SessionManager, hub: Retu
       } else if (card.workItemId) {
         tasks.queue(tx, tasks.check(id, card.workItemId), text, "user", { conversationMessageId: entry.id, questionCardId: cardId });
         tasks.refreshWait(tx, tasks.check(id, card.workItemId));
+      } else if (coordinatorQuestion) {
+        userTurn(current, entry);
       }
       return entry;
     });
     tasks.pump(current);
-    if (decision) coordinator.pump(current);
+    if (coordinatorQuestion) coordinator.unblock(id);
+    if (decision || coordinatorQuestion) coordinator.pump(current);
     return message;
   }
 
@@ -330,6 +357,7 @@ export function createM8Engine(store: Store, sessions: SessionManager, hub: Retu
       const id = current.id;
       if (role === "coordinator") {
         return { kind: "coordinator" as const,
+          ask: (request: AskCoordinatorQuestionRequest) => askCoordinatorQuestion(current, sessionId, request),
           acceptance: {
             freeze(input: Parameters<typeof acceptance.freeze>[1]) {
               const turn = activeCoordinator(current, sessionId);

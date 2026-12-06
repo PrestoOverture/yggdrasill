@@ -1,7 +1,7 @@
 import { randomBytes, randomUUID } from "node:crypto";
 import { acceptanceCheckDescription } from "@ygg/protocol";
 import type {
-  AgentEvent, Project, ProviderChangeConfirmationRequired, SelectCoordinatorRequest,
+  AgentEvent, ConversationMessageEntry, Project, ProviderChangeConfirmationRequired, SelectCoordinatorRequest,
 } from "@ygg/protocol";
 import type { PackageWake } from "../acceptance/packages.js";
 import { ApiError } from "../http/errors.js";
@@ -17,6 +17,10 @@ const unansweredTextLimit = 128 * 1024;
 // Older queued wakes identify a Ready signal by its detail alone.
 const isReadyWakeDetail = (detail: string) => detail.startsWith("Worker finished. Integration is ready to ");
 type Confirmation = { key: string; token: string; until: number };
+
+export function personTurnText(message: Extract<ConversationMessageEntry["message"], { role: "user" }>) {
+  return message.text + (message.anchors.length ? `\n\nBoard anchors: ${JSON.stringify(message.anchors)}` : "");
+}
 
 export class ProviderConfirmation extends ApiError {
   constructor(readonly body: ProviderChangeConfirmationRequired) {
@@ -132,6 +136,29 @@ export function createCoordinator(store: Store, projectState: ProjectStateManage
     return session;
   }
 
+  function openQuestions(id: string) {
+    return db.pendingDecisionCards(id).flatMap(entry => {
+      if (entry.card.kind !== "question" || entry.card.workItemId) return [];
+      const question = db.coordinatorQuestions.get(id, entry.id);
+      return question ? [{ entry: { ...entry, card: entry.card }, question }] : [];
+    });
+  }
+
+  function questionTurn({ id, projectId, message }: ConversationMessageEntry) {
+    if (message.role !== "user") return;
+    const answered = message.questionCardId && db.coordinatorQuestions.get(projectId, message.questionCardId);
+    const questions = answered ? [answered] : db.coordinatorQuestions.byField(projectId, "$.supersededByMessageId", id);
+    if (!questions.length) return;
+    const chainId = answered ? answered.chainId : id;
+    const chains = new Set(questions.flatMap(question => [question.chainId, ...question.relatedChainIds ?? []]));
+    chains.delete(chainId);
+    const heading = answered ? "Coordinator question answered:" : "Open coordinator questions superseded by this message:";
+    return {
+      chainId, relatedChainIds: [...chains],
+      text: `${personTurnText(message)}\n\n${heading}\n${questions.map(question => question.text).join("\n\n")}`,
+    };
+  }
+
   async function briefing(project: Project) {
     const { id } = project;
     const { instructions, decisions } = db.project(id).settings;
@@ -155,22 +182,25 @@ export function createCoordinator(store: Store, projectState: ProjectStateManage
     const chains: string[] = [];
     const omitted = "[Older unanswered messages omitted. See the project conversation.]\n\n";
     let remaining = unansweredTextLimit - omitted.length;
-    for (const { id: entryId, seq, message } of db.unansweredMessages(id, after)) {
-      const queued = queuedTurns.get(entryId);
-      const block = `Person message ${seq}\n${queued?.text ?? message.text}\n\n`;
+    for (const entry of db.unansweredMessages(id, after)) {
+      const { id: entryId, seq, message } = entry;
+      const delivery = questionTurn(entry) ?? queuedTurns.get(entryId);
+      const block = `Person message ${seq}\n${delivery?.text ?? message.text}\n\n`;
       if (block.length > remaining) {
         unanswered.push(omitted);
         break;
       }
       unanswered.push(block);
       carried.messageIds.push(entryId);
-      if (queued) chains.push(queued.chainId, ...(queued.relatedChainIds ?? []));
+      if (delivery) chains.push(delivery.chainId, ...(delivery.relatedChainIds ?? []));
       carried.throughSeq = Math.max(carried.throughSeq, seq);
       remaining -= block.length;
     }
+    const questions = openQuestions(id).map(({ entry: { id, card } }) => ({ id, text: card.text, featureIds: card.featureIds }));
     const text = [
       "You are this project's coordinator. Read repository files and use get_board for Board facts. Only the server's Board tools can change Board data.",
       "Use create_task, message_task, cancel_task, list_tasks and get_task to steer workers. Call list_profiles for the worker profiles, including ones the person created, and pass one's id to create_task as profileId. Use get_task_diff for the exact integration candidate patch and check summary. The server normally routes explicit #numbers directly. Use message_task when a coordinator turn calls for sending a message to a Task.",
+      "Use ask_question only when work is blocked on a decision from the person. Include featureIds from get_board when the question concerns specific features. Do not repeat the question in prose. Continue independent work and make ordinary decisions yourself, then report them. A direct message supersedes open coordinator questions. Re-ask if you still need the decision after supersession.",
       "Use acceptance_freeze to submit private acceptance files inline and wait for the completion wake. Its tool description states the package contract: run.sh writes one JSON line per test to $YGG_OUT/results.jsonl with test, kind (new or keep) and outcome (pass, fail or error). Call acceptance_status for the private base report. Pass a frozen acceptancePackageId to create_task as its own field. Keep package information out of Task text.",
       acceptanceCheckDescription,
       "Send package files only inline to acceptance_freeze or acceptance_revise and never write them to disk, including the scratchpad.",
@@ -186,6 +216,7 @@ export function createCoordinator(store: Store, projectState: ProjectStateManage
       `get_board summary (call the tool for full details):\n${JSON.stringify(summary).slice(0, 5000)}`,
       `Open and recent Tasks:\n${JSON.stringify(tasks).slice(0, 4800)}`,
       `Recent conversation turns:\n${JSON.stringify(turns).slice(0, 4800)}`,
+      ...(questions.length ? [`Open coordinator questions (already posted):\n${JSON.stringify(questions)}`] : []),
       ...(unanswered.length ? [`Unanswered person messages:\n${unanswered.reverse().join("")}`] : []),
     ].join("\n\n");
     return { text, carried: carried.messageIds.length ? carried : undefined, chains: [...new Set(chains)] };
@@ -493,13 +524,28 @@ export function createCoordinator(store: Store, projectState: ProjectStateManage
     const meta = db.project(id);
     const streams = db.entries.list(id).filter(entry => entry.kind === "message" &&
       entry.message.role === "coordinator" && entry.message.status === "streaming");
-    const turns = db.turns.list(id).filter(turn => turn.state === "running");
+    const allTurns = db.turns.list(id);
+    const turns = allTurns.filter(turn => turn.state === "running");
     if (!meta.conversation.coordinator && !turns.length && !streams.length) return;
     projectState.write(id, tx => {
       for (const entry of streams) if (entry.kind === "message" && entry.message.role === "coordinator") {
         tx.entry({ ...entry, message: { ...entry.message, status: "interrupted" } });
       }
       for (const turn of turns) db.turns.set(id, turn.id, { ...turn, state: "interrupted" });
+      // An interrupted briefing already closed the user turns it carried. Restore question replies
+      // so recovery starts on its own and a reply outside the next briefing's budget can still run.
+      const interruptedMessages = new Set(allTurns.flatMap(turn =>
+        turn.state === "running" || turn.state === "interrupted"
+          ? turn.carried?.messageIds ?? (turn.conversationMessageId ? [turn.conversationMessageId] : [])
+          : []));
+      const after = meta.lastCoordinatorReplySeq ?? db.lastCoordinatorReplySeq(id);
+      for (const turn of allTurns) {
+        if (turn.kind !== "user" || !turn.conversationMessageId || !interruptedMessages.has(turn.conversationMessageId)) continue;
+        const entry = db.entries.get(id, turn.conversationMessageId);
+        if (entry?.kind !== "message" || entry.seq <= after) continue;
+        const delivery = questionTurn(entry);
+        if (delivery) db.turns.set(id, turn.id, { ...turn, ...delivery, state: "queued" });
+      }
       tx.project.turn = undefined;
       const old = tx.project.conversation.coordinator;
       if (old) {
@@ -530,6 +576,7 @@ export function createCoordinator(store: Store, projectState: ProjectStateManage
 
   return {
     select, requireProvider, wake, acceptanceWake, reviewWake, cancelStalledReview, event, reconcile, pump,
+    openQuestions, questionTurn,
     reviewStartPending: (id: string) => selecting.has(id) || starting.has(id) || recovering.has(id),
     unblock: (id: string) => blocked.delete(id),
     ensureAvailable: (id: string) => {

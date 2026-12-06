@@ -326,8 +326,9 @@ export function compileBoardSceneM8(
     // A Task card whose Task is missing from the snapshot keeps its text without a misleading label.
     const label = item ? text.task(item.number) : card.workItemId ? null : text.coordinator;
     const line = oneLine(card.kind === "approval" ? card.title : card.text);
+    const questionFeatures = card.kind === "question" && !card.workItemId ? card.featureIds ?? [] : [];
     const fields = {
-      cardId, featureIds: item ? linked(item) : [], text: label ? `${label} · ${line}` : line,
+      cardId, featureIds: item ? linked(item) : onBoard(questionFeatures), text: label ? `${label} · ${line}` : line,
       ...(item && { task: taskRef(item, text) }),
     };
     decisions.push(card.kind === "approval" ? {

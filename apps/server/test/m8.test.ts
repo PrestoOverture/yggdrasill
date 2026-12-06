@@ -142,6 +142,7 @@ async function harness(options: {
   const dataDir = join(dir, "data");
   const home = join(dir, "home");
   const logs = join(home, ".npm", "_logs");
+  const briefingGate = join(logs, "hold-briefing");
   const coordinatorStartup = join(logs, "coordinator-startup");
   const head = await repository(root);
   await Promise.all([mkdir(dataDir), mkdir(logs, { recursive: true })]);
@@ -188,6 +189,7 @@ printf '%s\n' "$write_status" "$CODEX_CONFIG" "$@" >> "$FAKE_CODEX_LAUNCH_TRACE"
       ...(agent.id === workerId && options.omitWorkerMode ? [`--omit-mode=${options.omitWorkerMode}`] : [])],
     env: {
       FAKE_M8_CHECKOUT: root,
+      ...(agent.id === coordinatorId && { FAKE_COORDINATOR_BRIEFING_GATE: briefingGate }),
       ...(agent.id === coordinatorId && options.rgFixture && { PATH: [readBin, testAgentEnvironment.PATH].filter(Boolean).join(":") }),
       ...(agent.id === coordinatorId && options.reviewMode && { FAKE_M8_REVIEW_MODE: options.reviewMode }),
       ...(agent.id === coordinatorId && options.gateCoordinatorStartup && { FAKE_COORDINATOR_STARTUP_GATE: coordinatorStartup }),
@@ -329,7 +331,7 @@ printf '%s\n' "$write_status" "$CODEX_CONFIG" "$@" >> "$FAKE_CODEX_LAUNCH_TRACE"
 
   return {
     dir, root, dataDir, head, project, base, conversation, taskPath, api, history, sessionEvents, list, detail, send, outcomes,
-    codexHome, codexLaunchTrace, coordinatorStartup,
+    codexHome, codexLaunchTrace, coordinatorStartup, briefingGate,
     claudeSessionTrace: join(logs, "claude-session-trace.jsonl"),
     startCoordinator, select, call, callResults, create, item, ready, land, configureChecks, card, reply, workerMessages, connect,
     coordinatorProfileId, workerProfileId,
@@ -360,6 +362,7 @@ printf '%s\n' "$write_status" "$CODEX_CONFIG" "$@" >> "$FAKE_CODEX_LAUNCH_TRACE"
       return (await file.text()).trim().split("\n").filter(Boolean).map(line => JSON.parse(line) as { method: string; mode: string });
     },
     get store() { return store; },
+    get engine() { return running.m8; },
     async boardScene() {
       const origin = running.server.url.origin;
       const response = await fetch(`${origin}/api/projects/${project.id}/board/scene`, {
@@ -917,11 +920,12 @@ for (const swapAgents of [false, true]) {
         await h.api("POST", `${h.conversation}/cards/${entry.id}/approval`, 200, { optionId });
         return entry;
       };
-      await resolve(/^foreign: get_task$/, false);
-      await resolve(/^yggdrasill_.*: get_task$/, false);
-      await resolve(/: ask_question$/, false);
-      const coordinatorReply = await h.reply("Out-of-scope ask_question: reject-current");
-      expect(coordinatorReply).toMatchObject({ message: { text: expect.stringContaining("Scoped get_task: allow-current") } });
+      await resolve(/^foreign: ask_question$/, false);
+      await resolve(/^yggdrasill_.*: ask_question$/, false);
+      await resolve(/: unknown_tool$/, false);
+      const coordinatorReply = await h.reply("Out-of-scope unknown_tool: reject-current");
+      expect(coordinatorReply).toMatchObject({ message: { text: expect.stringContaining("Scoped ask_question: allow-current") } });
+      await h.reply("Foreign ask_question: reject-current");
 
       await h.create({ title: "Check worker approvals", brief: "permissions" });
       const foreign = await resolve(/^foreign: ask_question$/, true);
@@ -5212,5 +5216,194 @@ sandboxTest("M12 create_task rejects unknown Board feature IDs and still accepts
     expect(outputs[1].isError).toBeFalsy();
     expect((await h.list()).workItems.map(({ number, title, featureIds }) => ({ number, title, featureIds })))
       .toEqual([{ number: 1, title: "Unscoped", featureIds: [] }]);
+  } finally { await h.close(); }
+}, testTimeout);
+
+const coordinatorPrompts = (h: Awaited<ReturnType<typeof harness>>, sessionId: string) =>
+  h.store.replayEvents(0, sessionId).flatMap(({ event }) => event.kind === "user_message" ? [event] : []);
+const askQuestion = (text: string, featureIds?: string[]) => ({ name: "ask_question", args: { text, featureIds } });
+
+sandboxTest("coordinator question scopes reach the Board and its answer intent resolves the shared card", async () => {
+  const h = await harness();
+  try {
+    const sessionId = (await h.select()).conversation.coordinator!.sessionId!;
+    const briefing = coordinatorPrompts(h, sessionId)[0].text;
+    expect(briefing).toContain("Use ask_question only when work is blocked on a decision from the person.");
+    expect(briefing).toContain("Do not repeat the question in prose.");
+    expect(briefing).toContain("Re-ask if you still need the decision after supersession.");
+    const text = "Should the second feature support old exports?";
+    const unscoped = "Which release should include this?";
+    const { names, outputs } = await h.callResults(
+      askQuestion("Invalid scope", ["one", "missing"]),
+      askQuestion(text, ["two", "two"]),
+      askQuestion(unscoped),
+    );
+    expect(names).toContain("ask_question");
+    expect(outputs[0]).toMatchObject({ isError: true, content: [{ text: expect.stringContaining("Unknown Board feature IDs: missing") }] });
+    expect(outputs.slice(1).map(output => output.isError)).toEqual([undefined, undefined]);
+    await idle(h);
+    const tools = h.engine.tools(h.project, sessionId, "coordinator");
+    if (tools?.kind !== "coordinator") throw new Error("Expected coordinator tools");
+    await expect(tools.ask({ text: "Inactive coordinator question" })).rejects.toMatchObject({ status: 409 });
+
+    const scopedCard = await h.card("question", card => card.kind === "question" && card.text === text);
+    const unscopedCard = await h.card("question", card => card.kind === "question" && card.text === unscoped);
+    expect(scopedCard.card).toEqual({ kind: "question", sessionId, text, resolution: null, featureIds: ["two"] });
+    expect(unscopedCard.card).toEqual({ kind: "question", sessionId, text: unscoped, resolution: null });
+    expect(outputs[1].structuredContent).toEqual(scopedCard);
+    const { scene } = await h.boardScene();
+    expect(scene.m8!.decisions.map(({ cardId, featureIds }) => ({ cardId, featureIds }))).toEqual([
+      { cardId: scopedCard.id, featureIds: ["two"] }, { cardId: unscopedCard.id, featureIds: [] },
+    ]);
+    expect(scene.rail.attention.flatMap(item => item.code === "pending_decision" ? [item.cardId] : []))
+      .toEqual([scopedCard.id, unscopedCard.id]);
+    expect(scene.rail.features.flatMap(feature => (feature.waitingForYou?.items ?? []).map(item => [feature.featureId, item])))
+      .toEqual([["two", { kind: "decision", cardId: scopedCard.id, alsoAffects: [] }]]);
+    expect(mapFeature(scene, "two").markers?.needsYou).toBeDefined();
+    expect(mapFeature(scene, "one").markers?.needsYou).toBeUndefined();
+    expect(scene.graph.nodes.find(node => node.featureId === "two")?.markers?.needsYou).toBeDefined();
+    const decision = scene.m8!.decisions.find(decision => decision.cardId === scopedCard.id);
+    if (decision?.kind !== "question") throw new Error("Expected the Board's answer intent");
+    const { intent } = decision;
+    const path = `${h.conversation}/cards/${intent.params.cardId}/answer`;
+    const answer = conversationMessageEntrySchema.parse(await h.api("POST", path, 202, { text: "Keep the aliases." }));
+    expect(answer.message).toMatchObject({ text: "Keep the aliases.", questionCardId: scopedCard.id });
+    await h.api("POST", path, 409, { text: "Duplicate" });
+    await idle(h);
+    const prompt = coordinatorPrompts(h, sessionId).at(-1)!;
+    expect(prompt.text).toContain(`Keep the aliases.\n\nCoordinator question answered:\n${text}`);
+    expect((await h.history()).entries.find(entry => entry.id === scopedCard.id))
+      .toMatchObject({ card: { resolution: { status: "answered", messageId: answer.id } } });
+    const refreshed = (await h.boardRefresh()).scene;
+    expect(refreshed.m8!.decisions.map(decision => decision.cardId)).toEqual([unscopedCard.id]);
+    expect(refreshed.rail.features.every(feature => !feature.waitingForYou?.items.length)).toBeTrue();
+    expect(mapFeature(refreshed, "two").markers?.needsYou).toBeUndefined();
+    expect(refreshed.graph.nodes.find(node => node.featureId === "two")?.markers?.needsYou).toBeUndefined();
+  } finally { await h.close(); }
+}, testTimeout);
+
+sandboxTest("coordinator question answers follow older person turns and precede queued wakes", async () => {
+  const h = await harness();
+  try {
+    const sessionId = (await h.select()).conversation.coordinator!.sessionId!;
+    const question = "Which format should the coordinator choose?";
+    const request = await h.send("M8 gated " + JSON.stringify([
+      askQuestion(question),
+      { name: "create_task", args: { title: "Produce a wake", brief: "quick", profileId: h.workerProfileId } },
+    ]));
+    const gate = (title: string) => h.card("approval", card => card.kind === "approval" && card.title === title);
+    const release = ({ id }: ConversationCardEntry) =>
+      h.api("POST", `${h.conversation}/cards/${id}/approval`, 200, { optionId: "allow-current" });
+    const before = await gate("Before coordinator tools");
+    await h.send("An older person message");
+    await release(before);
+    const card = await h.card("question");
+    const after = await gate("After coordinator tools");
+    const tools = h.engine.tools(h.project, sessionId, "coordinator");
+    if (tools?.kind !== "coordinator") throw new Error("Expected coordinator tools");
+    await expect(tools.ask({ text: "Invalid scope", featureIds: ["missing"] })).rejects.toMatchObject({ status: 400 });
+    const foreign = h.engine.tools(h.project, randomUUID(), "coordinator");
+    if (foreign?.kind !== "coordinator") throw new Error("Expected coordinator tools");
+    await expect(foreign.ask({ text: "Foreign question" })).rejects.toMatchObject({ status: 409 });
+    const wake = await until("queued review wake", () => h.store.m8.turns.list(h.project.id).find(turn =>
+      turn.kind === "wake" && turn.state === "queued" && turn.review));
+    const answer = conversationMessageEntrySchema.parse(await h.api("POST", `${h.conversation}/cards/${card.id}/answer`, 202, { text: "Choose CSV." }));
+    const turn = h.store.m8.turns.list(h.project.id).find(turn => turn.conversationMessageId === answer.id);
+    expect(turn).toMatchObject({ state: "queued", chainId: request.id });
+    expect(wake.chainId).toBe(request.id);
+    await release(after);
+    await h.ready(1);
+    const prompts = coordinatorPrompts(h, sessionId).slice(2);
+    expect(prompts.map(prompt => prompt.coordinatorTurnKind)).toEqual(["user", "user", "review_wake"]);
+    expect(prompts.map(prompt => prompt.text)).toEqual([
+      "An older person message",
+      `Choose CSV.\n\nCoordinator question answered:\n${question}`,
+      expect.stringContaining("Server candidate review for Task #1"),
+    ]);
+  } finally { await h.close(); }
+}, testTimeout);
+
+sandboxTest("direct composer turns supersede coordinator questions while Task routes and input cards keep their behavior", async () => {
+  const h = await harness();
+  try {
+    const sessionId = (await h.select()).conversation.coordinator!.sessionId!;
+    const first = "Which feature should ship first?";
+    const second = "Is the name final?";
+    const request = await h.call(
+      askQuestion(first), askQuestion(second),
+      { name: "create_task", args: { title: "Worker question", brief: "question", profileId: h.workerProfileId } },
+      { name: "create_task", args: { title: "Worker approval", brief: "approval and hold", profileId: h.workerProfileId } },
+      { name: "create_task", args: { title: "Awaiting third Task consent", brief: "hold", profileId: h.workerProfileId } },
+    );
+    const worker = await h.card("question", card => Boolean(card.workItemId));
+    const approval = await h.card("approval", card => Boolean(card.workItemId));
+    const confirmation = await h.card("question", card => card.kind === "question" && card.text.includes("Awaiting third Task consent"));
+    const coordinatorCards = [await h.card("question", card => card.kind === "question" && card.text === first),
+      await h.card("question", card => card.kind === "question" && card.text === second)];
+    const routed = await h.send("#1 keep the labels");
+    await h.card("task_routed", card => card.kind === "task_routed" && card.messageId === routed.id);
+    const hint = await h.send("yes");
+    expect(hint.message).toMatchObject({ pendingApprovalCardIds: [approval.id] });
+    const openIds = () => h.store.m8.pendingDecisionCards(h.project.id).map(card => card.id);
+    expect(openIds()).toEqual(expect.arrayContaining([worker.id, confirmation.id, ...coordinatorCards.map(card => card.id)]));
+
+    const sent = await h.send("Ship the first feature under the current name.", [{ featureId: "one", boardRev: 1 }]);
+    expect(sent.message).toMatchObject({ text: "Ship the first feature under the current name." });
+    expect(openIds()).toEqual(expect.arrayContaining([worker.id, confirmation.id]));
+    for (const card of coordinatorCards) {
+      expect(h.store.m8.entries.get(h.project.id, card.id)).toMatchObject({ card: { resolution: { status: "cancelled" } } });
+      await h.api("POST", `${h.conversation}/cards/${card.id}/answer`, 409, { text: "Too late" });
+    }
+    await h.reply("Open coordinator questions superseded by this message:");
+    const prompt = coordinatorPrompts(h, sessionId).find(prompt => prompt.text.startsWith("Ship the first feature"))!;
+    expect(prompt.text).toContain('Board anchors: [{"featureId":"one","boardRev":1}]');
+    expect(prompt.text).toContain(`Open coordinator questions superseded by this message:\n${first}\n\n${second}`);
+    expect(h.store.m8.turns.list(h.project.id).find(turn => turn.conversationMessageId === sent.id))
+      .toMatchObject({ chainId: sent.id, relatedChainIds: [request.id] });
+  } finally { await h.close(); }
+}, testTimeout);
+
+sandboxTest("a replacement coordinator recovers an open question and an answer from an interrupted restart briefing", async () => {
+  const h = await harness();
+  try {
+    const first = (await h.select()).conversation.coordinator!.sessionId!;
+    const answeredText = "Should the archive keep a compatibility index?";
+    const openText = "Which feature owns the index?";
+    const request = await h.call(askQuestion(answeredText), askQuestion(openText, ["one"]));
+    const answered = await h.card("question", card => card.kind === "question" && card.text === answeredText);
+    const open = await h.card("question", card => card.kind === "question" && card.text === openText);
+    await idle(h);
+    await writeFile(h.briefingGate, "");
+    await h.restart();
+    const path = `${h.conversation}/cards/${answered.id}/answer`;
+    const answer = conversationMessageEntrySchema.parse(await h.api("POST", path, 202, { text: "Keep the index." }));
+    const second = await until("replacement coordinator with a running briefing", () => {
+      const { turn, conversation } = h.store.m8.project(h.project.id);
+      const sessionId = conversation.coordinator?.sessionId;
+      if (sessionId && sessionId !== first && turn?.kind === "briefing" && turn.carried?.messageIds.includes(answer.id)) return sessionId;
+    });
+    const interrupted = coordinatorPrompts(h, second)[0];
+    expect(interrupted.text).toContain(`Open coordinator questions (already posted):\n${JSON.stringify([
+      { id: open.id, text: openText, featureIds: ["one"] },
+    ])}`);
+    const answerBlock = `Person message ${answer.seq}\nKeep the index.\n\nCoordinator question answered:\n${answeredText}`;
+    expect(interrupted.text).toContain(answerBlock);
+    expect(h.store.m8.turns.list(h.project.id).find(turn => turn.conversationMessageId === answer.id)?.state).toBe("complete");
+    await rm(h.briefingGate);
+    await h.restart();
+    const third = await until("second replacement coordinator", () => {
+      const sessionId = h.store.m8.project(h.project.id).conversation.coordinator?.sessionId;
+      if (sessionId && sessionId !== first && sessionId !== second) return sessionId;
+    });
+    await idle(h);
+    const prompts = coordinatorPrompts(h, third);
+    expect(prompts.map(prompt => prompt.coordinatorTurnKind)).toEqual(["briefing"]);
+    expect(prompts[0].text).toContain(answerBlock);
+    expect(prompts[0].text).toContain(openText);
+    const briefings = h.store.m8.turns.list(h.project.id).filter(turn => turn.kind === "briefing" && turn.carried?.messageIds.includes(answer.id));
+    expect(briefings).toMatchObject([{ state: "interrupted", chainId: request.id }, { state: "complete", chainId: request.id }]);
+    expect((await h.history()).entries.filter(entry => entry.kind === "message" && entry.message.role === "user" && entry.message.questionCardId === answered.id))
+      .toEqual([answer]);
+    await h.api("POST", path, 409, { text: "Duplicate" });
   } finally { await h.close(); }
 }, testTimeout);

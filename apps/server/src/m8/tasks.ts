@@ -28,7 +28,7 @@ import type { ProjectStateManager, ProjectStateWrite } from "./project-state.js"
 import { sweepWorkerTemp } from "./worker-temp.js";
 import {
   boardOverlap, candidatePatch, ensureTaskWorktree, finishTaskWorktree, openTaskWorktree,
-  targetBranch, taskDiff, taskDiffLimit, taskRef, verifyTaskBase,
+  targetBranch, taskDiff, taskDiffLimit, taskRef, validateFeatureIds, verifyTaskBase,
 } from "./task-git.js";
 
 export type TaskSignal = (tx: ProjectStateWrite, record: TaskRecord, detail: string, report?: string, readyCandidateSha?: string) => void;
@@ -166,11 +166,7 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
   async function prepare(project: Project, request: CreateWorkItemRequest, original = request) {
     sessions.providerFingerprint(request.profileId, db.providerKey);
     const [branch, { overlaps, featureIds: boardFeatureIds }] = await Promise.all([targetBranch(project), boardOverlap(project)]);
-    const unknownFeatures = [...new Set(request.featureIds)].filter(featureId => !boardFeatureIds.has(featureId));
-    if (unknownFeatures.length) {
-      throw new ApiError(400, `Unknown Board feature IDs: ${unknownFeatures.join(", ")}. ` +
-        "Pass only feature IDs from get_board, or omit featureIds when the Board has no matching feature.");
-    }
+    const featureIds = validateFeatureIds(request.featureIds, boardFeatureIds);
     const id = project.id;
     const baseSha = request.acceptancePackageId && await dispatchBase(project, branch);
     const attachment = () => {
@@ -182,7 +178,6 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
     attachment();
     const dependsOn = [...new Set(request.dependsOn)];
     for (const dependency of dependsOn) check(id, dependency);
-    const featureIds = [...new Set(request.featureIds)];
     return (tx: ProjectStateWrite, chainId: string, relatedChainIds?: string[]): WorkItem => {
       const others = records(id);
       const overlapping = others.filter(({ item }) =>
