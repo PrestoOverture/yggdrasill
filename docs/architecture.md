@@ -809,6 +809,12 @@ The switch took effect on 2026-12-05 after Real Test M11 passed. Only qualifying
 - Feature-only bindings share one synthetic sample per feature and merged Task. New IDs use `acceptance-<task number>` with a suffix if a public sample occupies that ID. Legacy anchors keep their stored IDs. Titles are rendered from the current Board language, including for legacy samples (`zh` and `zh-*` display “验收测试”). Another Task's withheld proof leaves earlier independent evidence subject to its existing binding, path and run freshness checks. The HUD Verified count sums verified samples, including acceptance samples, like the MCP feature summaries.
 - Explicitly re-selecting the selected coordinator profile confirms its current configuration. Automatic starts still check the saved provider fingerprint, and switches to a different profile with a changed fingerprint still require confirmation. Due and undelivered reviews wait for coordinator startup or restart recovery and wake the live session. A failed launch, lost session or interrupted delivered review follows the existing watchdog fallback.
 
+#### Structure-only acceptance tests
+
+Acceptance result lines may include `check: "behaviour" | "structure"`. Omission means `"behaviour"`, and only `new` tests may use `"structure"`. The two base runs and the candidate run must agree on the check for each test.
+
+At a qualifying Merge, a sample whose mapped `new` cases are all structural earns `passed_verified` only when the same candidate run includes at least one `keep` test and every `keep` test passes. A passing sample without that proof stays `passed_unfalsified`. Samples with a mapped behavioural case follow the existing Merge rule. Evidence stores the proof kind per sample and follows the existing decay rules. The L2 scene provides structural provenance text in the Board language.
+
 ### Coordinator privacy and restart context
 
 Each coordinator launch gets a private scratch directory under server data. The launch sets `TMPDIR`, `TMP`, and `TEMP`, plus `CLAUDE_CODE_TMPDIR` for Claude Code's macOS scratchpad and shell files. Seatbelt allows the coordinator to write its own scratch directory. Workers and host integration checks have `file-read*` denies for coordinator scratch and the legacy Claude temp roots. The worker isolation probe checks read and stat against a file created in confined coordinator scratch. The briefing directs the coordinator to send package files inline to the private acceptance tools and keep them off disk.

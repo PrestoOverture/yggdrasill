@@ -1,5 +1,5 @@
 import { isDeepStrictEqual } from "node:util";
-import type { AcceptanceConcern, AcceptanceIsolation, AcceptanceRunReport, Board, BoardRun, Feature, Sample } from "@ygg/protocol";
+import type { AcceptanceCheck, AcceptanceConcern, AcceptanceIsolation, AcceptanceRunReport, Board, BoardRun, Feature, Sample } from "@ygg/protocol";
 import { bodyHash } from "../board/body-hash.js";
 import { reportFile } from "../board/files.js";
 import { git, gitLine, isBoardMetadataPath, readCommittedSource } from "../board/git.js";
@@ -22,6 +22,7 @@ type Anchor = {
   publicKeys?: string[];
   outcome: "pass" | "fail" | "error" | "missing";
   proof: boolean;
+  proofKind?: AcceptanceCheck;
 };
 
 export type AcceptanceLandRecord = {
@@ -75,8 +76,9 @@ export async function makeAcceptanceLand(root: string, board: Board | undefined 
   const targetSha = item.targetSha!;
   const exact = result?.candidateSha === commit && result.targetSha === targetSha &&
     result.version === version.version && result.integrationId === integrationId;
-  const frozenNew = version.baseRuns?.[0]?.tests.filter(test => test.kind === "new") ?? [];
-  const newNames = new Set(frozenNew.map(test => test.test));
+  const frozenNew = new Map(version.baseRuns?.[0]?.tests.filter(test => test.kind === "new").map(test => [test.test, test]));
+  const keeps = result?.report.tests.filter(test => test.kind === "keep") ?? [];
+  const keepsPassed = keeps.length > 0 && keeps.every(test => test.outcome === "pass");
   const frozenRuns = version.baseRuns ?? [];
   const withheld = record.packageExposed ? "Acceptance package exposed" :
     record.suppressAcceptanceProof ? "Merge used an override" :
@@ -88,7 +90,7 @@ export async function makeAcceptanceLand(root: string, board: Board | undefined 
   const mappedFeatures = new Set<string>();
   for (const [name, binding] of Object.entries(version.privateReport.bindings ?? {})) {
     const { featureId, sampleId } = binding;
-    if (!newNames.has(name)) {
+    if (!frozenNew.has(name)) {
       unanchored.push({ test: name, ...binding, reason: "binding_not_new_test" });
       continue;
     }
@@ -121,6 +123,8 @@ export async function makeAcceptanceLand(root: string, board: Board | undefined 
     if (frozenRuns.length !== 2 || !anchor.cases.every(name =>
       frozenRuns.every(run => redOn(run, name)) &&
       (targetSha === version.baseSha || (result!.movedBase && redOn(result!.movedBase, name))))) continue;
+    const proofKind = anchor.cases.every(name => frozenNew.get(name)?.check === "structure") ? "structure" : "behaviour";
+    if (proofKind === "structure" && !keepsPassed) continue;
     const test = anchor.test;
     if (test) {
       const file = reportFile(root, test.file);
@@ -137,6 +141,7 @@ export async function makeAcceptanceLand(root: string, board: Board | undefined 
       anchor.publicKeys = cases.map(testCaseKey);
     }
     anchor.proof = true;
+    anchor.proofKind = proofKind;
   }
 
   const concern: AcceptanceConcern | undefined = record.landOverride === "acceptance_failed" ? {

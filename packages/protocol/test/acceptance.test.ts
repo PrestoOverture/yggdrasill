@@ -86,6 +86,10 @@ test("Land outcome and Board scene retain acceptance provenance and concerns", a
 
 test("coordinator acceptance inputs and outputs carry bounded files and private results", () => {
   const files = { "run.sh": "true", "fixtures/input.json": "{}" };
+  for (const schema of [acceptanceFreezeInputSchema, acceptanceReviseInputSchema]) {
+    expect(schema.shape.files.description).toContain("check?: behaviour|structure");
+    expect(schema.shape.files.description).toContain('at least one "keep" test and all "keep" tests pass');
+  }
   const bindings = { "private test": { featureId: "feature", sampleId: "sample" } };
   const target = { packageId: ref.packageId };
   const config = { image: "alpine:3.20", network: "none", setupCommands: [], cacheMounts: [], baseSha, isolation: "separated" };
@@ -103,7 +107,7 @@ test("coordinator acceptance inputs and outputs carry bounded files and private 
     ...minimum, state: "rejected", stalled: true, step: "test",
     baseRuns: [{
       outcome: "pass", setupDurationMs: 5, testDurationMs: 9, scratchBytes: 14, exitCode: 0,
-      tests: [{ test: "private test", item: "SC1", kind: "new", outcome: "pass", detail: "diagnostic" }],
+      tests: [{ test: "private test", item: "SC1", kind: "new", check: "structure", outcome: "pass", detail: "diagnostic" }],
     }],
     problems: [{ test: "private test", code: "new_passes_on_base" }],
   };

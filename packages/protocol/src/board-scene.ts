@@ -189,7 +189,7 @@ export const boardSampleSceneSchema = sampleSceneFields.extend({
   boundBy: z.string().nullable(),
   failureMessage: z.string().nullable(),
   failureKind: testResultFailureKindSchema.optional(),
-  verification: sampleVerificationSchema.optional(),
+  verification: sampleVerificationSchema.extend({ text: z.string().optional() }).optional(),
   runningVerify: runningBoardVerifySchema.optional(),
   verifyIntent: verifySampleIntentSchema.optional(),
   source: z.discriminatedUnion("code", [
@@ -252,6 +252,7 @@ const TEXT = {
     sampleScene: {
       sourceMissing: "Source not found.", bindingAuthor: "Binding author unknown.",
       result: { passed: "passed", failed: "failed", skipped: "skipped" },
+      structureProof: (sha: string) => `Acceptance (structure) @${sha.slice(0, 7)}`,
     },
     reasonUnavailable: "The reason is unavailable.",
     unsorted: "Unsorted",
@@ -308,6 +309,7 @@ const TEXT = {
     sampleScene: {
       sourceMissing: "未找到测试源码。", bindingAuthor: "绑定者未知。",
       result: { passed: "通过", failed: "失败", skipped: "跳过" },
+      structureProof: (sha: string) => `验收（结构）@${sha.slice(0, 7)}`,
     },
     reasonUnavailable: "原因未知。",
     unsorted: "未分类",

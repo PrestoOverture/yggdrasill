@@ -8,6 +8,7 @@ export const acceptancePackageStateSchema = z.enum(["checking", "frozen", "rejec
 export const acceptanceIsolationSchema = z.enum(["separated", "in-process"]);
 export const acceptanceNetworkSchema = z.enum(["bridge", "none"]);
 export const acceptanceRunOutcomeSchema = z.enum(["pass", "fail", "error", "infra_error"]);
+export const acceptanceCheckSchema = z.enum(["behaviour", "structure"]);
 export const acceptanceRunSummarySchema = z.object({
   outcome: acceptanceRunOutcomeSchema,
   counts: z.object({ pass: count, fail: count, error: count }),
@@ -43,8 +44,11 @@ export const acceptanceTestResultSchema = z.object({
   test: z.string(),
   item: z.string().optional(),
   kind: z.enum(["new", "keep"]),
+  check: acceptanceCheckSchema.optional(),
   outcome: z.enum(["pass", "fail", "error"]),
   detail: z.string().optional(),
+}).refine(({ kind, check }) => kind === "new" || check !== "structure", {
+  path: ["check"], message: 'Only "new" acceptance tests may use check: "structure"',
 });
 
 export const acceptanceRunStepSchema = z.enum([
@@ -94,8 +98,11 @@ const packageFileUpdates = z.record(packagePath, z.string()).superRefine((files,
 const packageFiles = packageFileUpdates.refine(files => Object.hasOwn(files, "run.sh"), "Acceptance package needs run.sh");
 const bindings = z.record(id, z.strictObject({ featureId: id, sampleId: id.optional() }));
 const baseSha = z.string().regex(/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/);
+export const acceptanceCheckDescription = 'The optional field "check" defaults to "behaviour" and may be "structure" only for "new" tests that assert code structure. ' +
+  'A sample mapped only to structural tests earns verification only when the candidate run includes at least one "keep" test and all "keep" tests pass.';
 const filesDescription = "Package files as UTF-8 text keyed by relative path. run.sh at the root is the entry script; it must write " +
-  "one JSON line per test to $YGG_OUT/results.jsonl: {test, kind: new|keep, outcome: pass|fail|error, item?, detail?}.";
+  "one JSON line per test to $YGG_OUT/results.jsonl: {test, kind: new|keep, check?: behaviour|structure, outcome: pass|fail|error, item?, detail?}. " +
+  acceptanceCheckDescription;
 const bindingsDescription = "Map a new test name to a Board featureId and optional sampleId. keep tests cannot be bound.";
 export const acceptanceFreezeInputSchema = acceptanceSettingsSchema.extend({
   files: packageFiles.describe(filesDescription),
@@ -161,6 +168,7 @@ export type AcceptanceSettings = z.infer<typeof acceptanceSettingsSchema>;
 export type AcceptanceCacheMount = z.infer<typeof acceptanceCacheMountSchema>;
 export type AcceptanceSummary = z.infer<typeof acceptanceSummarySchema>;
 export type AcceptanceConcern = z.infer<typeof acceptanceConcernSchema>;
+export type AcceptanceCheck = z.infer<typeof acceptanceCheckSchema>;
 export type AcceptanceTestResult = z.infer<typeof acceptanceTestResultSchema>;
 export type AcceptanceRunStep = z.infer<typeof acceptanceRunStepSchema>;
 export type AcceptanceRunReport = z.infer<typeof acceptanceRunReportSchema>;

@@ -499,6 +499,8 @@ sandboxTest("restart briefings preserve whole unanswered requests after the last
     expect(full).toContain("Queued follow-up 0");
     expect(full).not.toContain("Earlier request");
     expect(text).toContain("Send package files only inline to acceptance_freeze or acceptance_revise");
+    expect(text).toContain('The optional field "check" defaults to "behaviour"');
+    expect(text).toContain('the candidate run includes at least one "keep" test and all "keep" tests pass');
     expect((await h.history()).entries.some(entry => entry.kind === "message" && entry.message.text === "Acknowledged")).toBeFalse();
   } finally { await h.close(); }
 }, testTimeout);
