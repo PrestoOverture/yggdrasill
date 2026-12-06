@@ -1801,6 +1801,7 @@ describe("M12 Board rail UI fixes (m1–m3)", () => {
       comingUp: "即将开始",
       alsoAffects: "也影响",
       upcomingMarker: "计划中的工作即将开始",
+      projectWide: "全项目",
     });
 
     // L0 rail
