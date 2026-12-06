@@ -1,0 +1,2264 @@
+{
+  "version": 4,
+  "hud": {
+    "counts": {
+      "failed": 3,
+      "stale": 0,
+      "untested": 1,
+      "passed": 1,
+      "passed_verified": 0,
+      "passed_unfalsified": 1,
+      "changed": 2,
+      "active": 2
+    },
+    "head": "abcdef0123456789abcdef0123456789abcdef01",
+    "lastRun": {
+      "id": "run-1",
+      "commit": "abcdef0123456789abcdef0123456789abcdef01",
+      "startedAt": "2026-11-26T04:00:00.000Z",
+      "exitCode": 1,
+      "resultCount": 9,
+      "text": "Last run failed (exit 1) · abcdef0 · 2026-11-26T04:00:00.000Z · 9 results"
+    },
+    "running": false,
+    "coverageGap": 0,
+    "intents": [
+      {
+        "code": "run_tests",
+        "enabled": true,
+        "disabledReason": null
+      },
+      {
+        "code": "mark_seen",
+        "enabled": true,
+        "disabledReason": null
+      },
+      {
+        "code": "draft_board",
+        "params": {},
+        "enabled": true,
+        "disabledReason": null
+      }
+    ]
+  },
+  "map": {
+    "trunk": "Keep a shared project board up to date.",
+    "bounds": {
+      "x": 0,
+      "y": 0,
+      "w": 30,
+      "h": 7.5
+    },
+    "trunkNode": {
+      "rect": {
+        "x": 0,
+        "y": 3,
+        "w": 2.6,
+        "h": 1.5
+      },
+      "status": {
+        "code": "failed",
+        "text": "failed"
+      },
+      "salience": "urgent",
+      "intents": [
+        {
+          "code": "zoom_to_map",
+          "enabled": true,
+          "disabledReason": null
+        }
+      ]
+    },
+    "branches": [
+      {
+        "branchId": "failed",
+        "name": "Board editing",
+        "statusLine": "5 features · 3 failed · 1 untested",
+        "status": {
+          "code": "failed",
+          "text": "failed"
+        },
+        "rect": {
+          "x": 4.6,
+          "y": 3,
+          "w": 4.8,
+          "h": 1.5
+        },
+        "salience": "urgent",
+        "sampleCount": 7,
+        "intents": [
+          {
+            "code": "zoom_to_branch",
+            "params": {
+              "branchId": "failed"
+            },
+            "enabled": true,
+            "disabledReason": null
+          }
+        ]
+      }
+    ],
+    "features": [
+      {
+        "featureId": "move",
+        "branchId": "failed",
+        "place": 0,
+        "name": "Move",
+        "status": {
+          "code": "failed",
+          "text": "failed"
+        },
+        "signal": {
+          "code": "failed_since_seen",
+          "text": "Failed since you last looked"
+        },
+        "salience": "urgent",
+        "sampleCount": 2,
+        "samples": [
+          {
+            "sampleId": "replay",
+            "place": 0,
+            "status": {
+              "code": "failed",
+              "text": "failed"
+            },
+            "salience": "urgent",
+            "intents": [
+              {
+                "code": "zoom_to_sample",
+                "params": {
+                  "featureId": "move",
+                  "sampleId": "replay"
+                },
+                "enabled": true,
+                "disabledReason": null
+              }
+            ],
+            "point": {
+              "x": 17.75,
+              "y": 0.45
+            }
+          },
+          {
+            "sampleId": "cancel",
+            "place": 1,
+            "status": {
+              "code": "passed_unfalsified",
+              "text": "passed · not falsified"
+            },
+            "salience": "quiet",
+            "intents": [
+              {
+                "code": "zoom_to_sample",
+                "params": {
+                  "featureId": "move",
+                  "sampleId": "cancel"
+                },
+                "enabled": true,
+                "disabledReason": null
+              }
+            ],
+            "point": {
+              "x": 17.75,
+              "y": 1.05
+            }
+          }
+        ],
+        "intents": [
+          {
+            "code": "zoom_to_feature",
+            "params": {
+              "featureId": "move"
+            },
+            "enabled": true,
+            "disabledReason": null
+          },
+          {
+            "code": "move_feature",
+            "params": {
+              "featureId": "move",
+              "branchId": "failed",
+              "place": 0,
+              "expectedRev": 12
+            },
+            "enabled": true,
+            "disabledReason": null
+          }
+        ],
+        "rect": {
+          "x": 11.4,
+          "y": 0,
+          "w": 5.6,
+          "h": 1.5
+        },
+        "twigs": [
+          {
+            "from": {
+              "x": 17.25,
+              "y": 0.75
+            },
+            "to": {
+              "x": 17.75,
+              "y": 0.75
+            }
+          }
+        ],
+        "markers": {
+          "needsYou": {
+            "count": 2,
+            "text": "Needs you"
+          }
+        }
+      },
+      {
+        "featureId": "save",
+        "branchId": "failed",
+        "place": 1,
+        "name": "Save",
+        "status": {
+          "code": "failed",
+          "text": "failed"
+        },
+        "signal": {
+          "code": "failed_since_seen",
+          "text": "Failed since you last looked"
+        },
+        "salience": "urgent",
+        "sampleCount": 2,
+        "samples": [
+          {
+            "sampleId": "write",
+            "place": 0,
+            "status": {
+              "code": "failed",
+              "text": "failed"
+            },
+            "salience": "urgent",
+            "intents": [
+              {
+                "code": "zoom_to_sample",
+                "params": {
+                  "featureId": "save",
+                  "sampleId": "write"
+                },
+                "enabled": true,
+                "disabledReason": null
+              }
+            ],
+            "point": {
+              "x": 17.75,
+              "y": 1.95
+            }
+          },
+          {
+            "sampleId": "load",
+            "place": 1,
+            "status": {
+              "code": "failed",
+              "text": "failed"
+            },
+            "salience": "urgent",
+            "intents": [
+              {
+                "code": "zoom_to_sample",
+                "params": {
+                  "featureId": "save",
+                  "sampleId": "load"
+                },
+                "enabled": true,
+                "disabledReason": null
+              }
+            ],
+            "point": {
+              "x": 17.75,
+              "y": 2.55
+            }
+          }
+        ],
+        "intents": [
+          {
+            "code": "zoom_to_feature",
+            "params": {
+              "featureId": "save"
+            },
+            "enabled": true,
+            "disabledReason": null
+          },
+          {
+            "code": "move_feature",
+            "params": {
+              "featureId": "save",
+              "branchId": "failed",
+              "place": 1,
+              "expectedRev": 12
+            },
+            "enabled": true,
+            "disabledReason": null
+          }
+        ],
+        "rect": {
+          "x": 11.4,
+          "y": 1.5,
+          "w": 5.6,
+          "h": 1.5
+        },
+        "twigs": [
+          {
+            "from": {
+              "x": 17.25,
+              "y": 2.25
+            },
+            "to": {
+              "x": 17.75,
+              "y": 2.25
+            }
+          }
+        ]
+      },
+      {
+        "featureId": "draft",
+        "branchId": "failed",
+        "place": 2,
+        "name": "Restore",
+        "status": {
+          "code": "untested",
+          "text": "untested"
+        },
+        "signal": null,
+        "salience": "needs_you",
+        "sampleCount": 1,
+        "samples": [
+          {
+            "sampleId": "unbound",
+            "place": 0,
+            "status": {
+              "code": "untested",
+              "text": "untested"
+            },
+            "salience": "normal",
+            "intents": [
+              {
+                "code": "zoom_to_sample",
+                "params": {
+                  "featureId": "draft",
+                  "sampleId": "unbound"
+                },
+                "enabled": true,
+                "disabledReason": null
+              }
+            ],
+            "point": {
+              "x": 17.75,
+              "y": 3.45
+            }
+          }
+        ],
+        "intents": [
+          {
+            "code": "zoom_to_feature",
+            "params": {
+              "featureId": "draft"
+            },
+            "enabled": true,
+            "disabledReason": null
+          },
+          {
+            "code": "move_feature",
+            "params": {
+              "featureId": "draft",
+              "branchId": "failed",
+              "place": 2,
+              "expectedRev": 12
+            },
+            "enabled": true,
+            "disabledReason": null
+          }
+        ],
+        "rect": {
+          "x": 11.4,
+          "y": 3,
+          "w": 5.6,
+          "h": 1.5
+        },
+        "twigs": [
+          {
+            "from": {
+              "x": 17.25,
+              "y": 3.75
+            },
+            "to": {
+              "x": 17.75,
+              "y": 3.75
+            }
+          }
+        ],
+        "markers": {
+          "needsYou": {
+            "count": 3,
+            "text": "Needs you"
+          },
+          "upcoming": {
+            "count": 1,
+            "text": "Planned work coming up"
+          }
+        }
+      },
+      {
+        "featureId": "existing",
+        "branchId": "failed",
+        "place": 3,
+        "name": "Open",
+        "status": {
+          "code": "passed_unfalsified",
+          "text": "passed · not falsified"
+        },
+        "signal": null,
+        "salience": "needs_you",
+        "sampleCount": 1,
+        "samples": [
+          {
+            "sampleId": "example",
+            "place": 0,
+            "status": {
+              "code": "passed_unfalsified",
+              "text": "passed · not falsified"
+            },
+            "salience": "quiet",
+            "intents": [
+              {
+                "code": "zoom_to_sample",
+                "params": {
+                  "featureId": "existing",
+                  "sampleId": "example"
+                },
+                "enabled": true,
+                "disabledReason": null
+              }
+            ],
+            "point": {
+              "x": 17.75,
+              "y": 4.95
+            }
+          }
+        ],
+        "intents": [
+          {
+            "code": "zoom_to_feature",
+            "params": {
+              "featureId": "existing"
+            },
+            "enabled": true,
+            "disabledReason": null
+          },
+          {
+            "code": "move_feature",
+            "params": {
+              "featureId": "existing",
+              "branchId": "failed",
+              "place": 3,
+              "expectedRev": 12
+            },
+            "enabled": true,
+            "disabledReason": null
+          }
+        ],
+        "rect": {
+          "x": 11.4,
+          "y": 4.5,
+          "w": 5.6,
+          "h": 1.5
+        },
+        "twigs": [
+          {
+            "from": {
+              "x": 17.25,
+              "y": 5.25
+            },
+            "to": {
+              "x": 17.75,
+              "y": 5.25
+            }
+          }
+        ],
+        "markers": {
+          "needsYou": {
+            "count": 2,
+            "text": "Needs you"
+          },
+          "upcoming": {
+            "count": 2,
+            "text": "Planned work coming up"
+          }
+        }
+      },
+      {
+        "featureId": "known-failure",
+        "branchId": "failed",
+        "place": 4,
+        "name": "Remove",
+        "status": {
+          "code": "failed",
+          "text": "failed"
+        },
+        "signal": null,
+        "salience": "urgent",
+        "sampleCount": 1,
+        "samples": [
+          {
+            "sampleId": "remove",
+            "place": 0,
+            "status": {
+              "code": "failed",
+              "text": "failed"
+            },
+            "salience": "urgent",
+            "intents": [
+              {
+                "code": "zoom_to_sample",
+                "params": {
+                  "featureId": "known-failure",
+                  "sampleId": "remove"
+                },
+                "enabled": true,
+                "disabledReason": null
+              }
+            ],
+            "point": {
+              "x": 17.75,
+              "y": 6.45
+            }
+          }
+        ],
+        "intents": [
+          {
+            "code": "zoom_to_feature",
+            "params": {
+              "featureId": "known-failure"
+            },
+            "enabled": true,
+            "disabledReason": null
+          },
+          {
+            "code": "move_feature",
+            "params": {
+              "featureId": "known-failure",
+              "branchId": "failed",
+              "place": 4,
+              "expectedRev": 12
+            },
+            "enabled": true,
+            "disabledReason": null
+          }
+        ],
+        "rect": {
+          "x": 11.4,
+          "y": 6,
+          "w": 5.6,
+          "h": 1.5
+        },
+        "twigs": [
+          {
+            "from": {
+              "x": 17.25,
+              "y": 6.75
+            },
+            "to": {
+              "x": 17.75,
+              "y": 6.75
+            }
+          }
+        ]
+      }
+    ],
+    "edges": [
+      {
+        "kind": "trunk_branch",
+        "branchId": "failed",
+        "from": {
+          "x": 2.6,
+          "y": 3.75
+        },
+        "to": {
+          "x": 4.6,
+          "y": 3.75
+        },
+        "weightClass": 1,
+        "status": {
+          "code": "failed",
+          "text": "failed"
+        },
+        "salience": "urgent"
+      },
+      {
+        "kind": "branch_feature",
+        "branchId": "failed",
+        "featureId": "move",
+        "from": {
+          "x": 9.4,
+          "y": 3.75
+        },
+        "to": {
+          "x": 11.4,
+          "y": 0.75
+        },
+        "weightClass": 1,
+        "status": {
+          "code": "failed",
+          "text": "failed"
+        },
+        "salience": "urgent"
+      },
+      {
+        "kind": "branch_feature",
+        "branchId": "failed",
+        "featureId": "save",
+        "from": {
+          "x": 9.4,
+          "y": 3.75
+        },
+        "to": {
+          "x": 11.4,
+          "y": 2.25
+        },
+        "weightClass": 1,
+        "status": {
+          "code": "failed",
+          "text": "failed"
+        },
+        "salience": "urgent"
+      },
+      {
+        "kind": "branch_feature",
+        "branchId": "failed",
+        "featureId": "draft",
+        "from": {
+          "x": 9.4,
+          "y": 3.75
+        },
+        "to": {
+          "x": 11.4,
+          "y": 3.75
+        },
+        "weightClass": 1,
+        "status": {
+          "code": "untested",
+          "text": "untested"
+        },
+        "salience": "needs_you"
+      },
+      {
+        "kind": "branch_feature",
+        "branchId": "failed",
+        "featureId": "existing",
+        "from": {
+          "x": 9.4,
+          "y": 3.75
+        },
+        "to": {
+          "x": 11.4,
+          "y": 5.25
+        },
+        "weightClass": 1,
+        "status": {
+          "code": "passed_unfalsified",
+          "text": "passed · not falsified"
+        },
+        "salience": "needs_you"
+      },
+      {
+        "kind": "branch_feature",
+        "branchId": "failed",
+        "featureId": "known-failure",
+        "from": {
+          "x": 9.4,
+          "y": 3.75
+        },
+        "to": {
+          "x": 11.4,
+          "y": 6.75
+        },
+        "weightClass": 1,
+        "status": {
+          "code": "failed",
+          "text": "failed"
+        },
+        "salience": "urgent"
+      }
+    ],
+    "freePlaces": [
+      {
+        "branchId": "failed",
+        "place": 5,
+        "rect": {
+          "x": 11.4,
+          "y": 7.5,
+          "w": 5.6,
+          "h": 1.5
+        }
+      }
+    ],
+    "intents": [
+      {
+        "code": "set_lens",
+        "params": {
+          "lens": "all"
+        },
+        "enabled": true,
+        "disabledReason": null
+      },
+      {
+        "code": "set_lens",
+        "params": {
+          "lens": "attention"
+        },
+        "enabled": true,
+        "disabledReason": null
+      },
+      {
+        "code": "set_view",
+        "params": {
+          "view": "tree"
+        },
+        "enabled": true,
+        "disabledReason": null
+      },
+      {
+        "code": "set_view",
+        "params": {
+          "view": "graph"
+        },
+        "enabled": true,
+        "disabledReason": null
+      }
+    ]
+  },
+  "graph": {
+    "bounds": {
+      "x": 0,
+      "y": 0,
+      "w": 30,
+      "h": 3
+    },
+    "nodes": [
+      {
+        "featureId": "move",
+        "cell": {
+          "col": 0,
+          "row": 0
+        },
+        "rect": {
+          "x": 0,
+          "y": 0,
+          "w": 4.6,
+          "h": 1.5
+        },
+        "branchName": "Board editing",
+        "checkNext": false,
+        "markers": {
+          "needsYou": {
+            "count": 2,
+            "text": "Needs you"
+          }
+        }
+      },
+      {
+        "featureId": "save",
+        "cell": {
+          "col": 1,
+          "row": 0
+        },
+        "rect": {
+          "x": 6,
+          "y": 0,
+          "w": 4.6,
+          "h": 1.5
+        },
+        "branchName": "Board editing",
+        "checkNext": false
+      },
+      {
+        "featureId": "draft",
+        "cell": {
+          "col": 2,
+          "row": 0
+        },
+        "rect": {
+          "x": 12,
+          "y": 0,
+          "w": 4.6,
+          "h": 1.5
+        },
+        "branchName": "Board editing",
+        "checkNext": false,
+        "markers": {
+          "needsYou": {
+            "count": 3,
+            "text": "Needs you"
+          },
+          "upcoming": {
+            "count": 1,
+            "text": "Planned work coming up"
+          }
+        }
+      },
+      {
+        "featureId": "existing",
+        "cell": {
+          "col": 3,
+          "row": 0
+        },
+        "rect": {
+          "x": 18,
+          "y": 0,
+          "w": 4.6,
+          "h": 1.5
+        },
+        "branchName": "Board editing",
+        "checkNext": false,
+        "markers": {
+          "needsYou": {
+            "count": 2,
+            "text": "Needs you"
+          },
+          "upcoming": {
+            "count": 2,
+            "text": "Planned work coming up"
+          }
+        }
+      },
+      {
+        "featureId": "known-failure",
+        "cell": {
+          "col": 4,
+          "row": 0
+        },
+        "rect": {
+          "x": 24,
+          "y": 0,
+          "w": 4.6,
+          "h": 1.5
+        },
+        "branchName": "Board editing",
+        "checkNext": false
+      }
+    ],
+    "edges": [],
+    "empty": {
+      "text": "There are no relations on this board yet."
+    },
+    "intents": [
+      {
+        "code": "rearrange_graph",
+        "params": {
+          "expectedRev": 12
+        },
+        "enabled": false,
+        "disabledReason": "There are no relations on this board yet."
+      }
+    ]
+  },
+  "rail": {
+    "attention": [
+      {
+        "code": "failed",
+        "text": "Move a card · A replay keeps the card in place.",
+        "intent": {
+          "code": "zoom_to_sample",
+          "params": {
+            "featureId": "move",
+            "sampleId": "replay"
+          },
+          "enabled": true,
+          "disabledReason": null
+        }
+      },
+      {
+        "code": "failed",
+        "text": "Save the board · The write preserves existing data.",
+        "intent": {
+          "code": "zoom_to_sample",
+          "params": {
+            "featureId": "save",
+            "sampleId": "write"
+          },
+          "enabled": true,
+          "disabledReason": null
+        }
+      },
+      {
+        "code": "failed",
+        "text": "Save the board · The saved board can be loaded.",
+        "intent": {
+          "code": "zoom_to_sample",
+          "params": {
+            "featureId": "save",
+            "sampleId": "load"
+          },
+          "enabled": true,
+          "disabledReason": null
+        }
+      },
+      {
+        "code": "failed",
+        "text": "Remove a board · Remove an archived board.",
+        "intent": {
+          "code": "zoom_to_sample",
+          "params": {
+            "featureId": "known-failure",
+            "sampleId": "remove"
+          },
+          "enabled": true,
+          "disabledReason": null
+        }
+      },
+      {
+        "code": "pending_decision",
+        "cardId": "card-approval",
+        "featureIds": [
+          "move",
+          "draft",
+          "existing"
+        ],
+        "text": "Task #1 · Write apps/drafts/store.ts",
+        "intent": {
+          "code": "zoom_to_feature",
+          "params": {
+            "featureId": "move"
+          },
+          "enabled": true,
+          "disabledReason": null
+        }
+      },
+      {
+        "code": "pending_decision",
+        "cardId": "card-question",
+        "featureIds": [],
+        "text": "Coordinator · Should exports keep the old file names as aliases?",
+        "intent": {
+          "code": "zoom_to_map",
+          "enabled": true,
+          "disabledReason": null
+        }
+      },
+      {
+        "code": "pending_decision",
+        "cardId": "card-task-question",
+        "featureIds": [
+          "move",
+          "draft",
+          "existing"
+        ],
+        "text": "Task #1 · Keep the draft format backwards compatible?",
+        "intent": {
+          "code": "zoom_to_feature",
+          "params": {
+            "featureId": "move"
+          },
+          "enabled": true,
+          "disabledReason": null
+        }
+      },
+      {
+        "code": "active",
+        "text": "Move a card · Working now · Board worker, QA agent",
+        "sessions": [
+          {
+            "sessionId": "agent-1",
+            "title": "Board worker"
+          },
+          {
+            "sessionId": "agent-2",
+            "title": "QA agent"
+          }
+        ],
+        "intent": {
+          "code": "zoom_to_feature",
+          "params": {
+            "featureId": "move"
+          },
+          "enabled": true,
+          "disabledReason": null
+        }
+      },
+      {
+        "code": "active",
+        "text": "Save the board · Working now · Board worker",
+        "sessions": [
+          {
+            "sessionId": "agent-1",
+            "title": "Board worker"
+          }
+        ],
+        "intent": {
+          "code": "zoom_to_feature",
+          "params": {
+            "featureId": "save"
+          },
+          "enabled": true,
+          "disabledReason": null
+        }
+      },
+      {
+        "code": "changed_since_seen",
+        "text": "Move a card · +1 commit",
+        "commitCount": 1,
+        "intent": {
+          "code": "zoom_to_feature",
+          "params": {
+            "featureId": "move"
+          },
+          "enabled": true,
+          "disabledReason": null
+        }
+      },
+      {
+        "code": "changed_since_seen",
+        "text": "Save the board · +1 commit",
+        "commitCount": 1,
+        "intent": {
+          "code": "zoom_to_feature",
+          "params": {
+            "featureId": "save"
+          },
+          "enabled": true,
+          "disabledReason": null
+        }
+      }
+    ],
+    "empty": null,
+    "branches": [
+      {
+        "branchId": "failed",
+        "name": "Board editing",
+        "statusLine": "5 features · 3 failed · 1 untested",
+        "status": {
+          "code": "failed",
+          "text": "failed"
+        },
+        "summary": null,
+        "leaves": [
+          {
+            "featureId": "move",
+            "name": "Move",
+            "status": {
+              "code": "failed",
+              "text": "failed"
+            },
+            "line": "Failed since you last looked",
+            "intent": {
+              "code": "zoom_to_feature",
+              "params": {
+                "featureId": "move"
+              },
+              "enabled": true,
+              "disabledReason": null
+            }
+          },
+          {
+            "featureId": "save",
+            "name": "Save",
+            "status": {
+              "code": "failed",
+              "text": "failed"
+            },
+            "line": "Failed since you last looked",
+            "intent": {
+              "code": "zoom_to_feature",
+              "params": {
+                "featureId": "save"
+              },
+              "enabled": true,
+              "disabledReason": null
+            }
+          },
+          {
+            "featureId": "draft",
+            "name": "Restore",
+            "status": {
+              "code": "untested",
+              "text": "untested"
+            },
+            "line": "No test is bound to this sample.",
+            "intent": {
+              "code": "zoom_to_feature",
+              "params": {
+                "featureId": "draft"
+              },
+              "enabled": true,
+              "disabledReason": null
+            }
+          },
+          {
+            "featureId": "existing",
+            "name": "Open",
+            "status": {
+              "code": "passed_unfalsified",
+              "text": "passed · not falsified"
+            },
+            "line": null,
+            "intent": {
+              "code": "zoom_to_feature",
+              "params": {
+                "featureId": "existing"
+              },
+              "enabled": true,
+              "disabledReason": null
+            }
+          },
+          {
+            "featureId": "known-failure",
+            "name": "Remove",
+            "status": {
+              "code": "failed",
+              "text": "failed"
+            },
+            "line": null,
+            "intent": {
+              "code": "zoom_to_feature",
+              "params": {
+                "featureId": "known-failure"
+              },
+              "enabled": true,
+              "disabledReason": null
+            }
+          }
+        ],
+        "intents": [
+          {
+            "code": "zoom_out",
+            "enabled": true,
+            "disabledReason": null
+          },
+          {
+            "code": "zoom_to_map",
+            "enabled": true,
+            "disabledReason": null
+          }
+        ]
+      }
+    ],
+    "titles": {
+      "attention": "Needs your attention",
+      "sinceLastSeen": "Since you last looked",
+      "workingNow": "Working now",
+      "checkNext": "Check next",
+      "dependsOn": "Depends on",
+      "behaviours": "Expected behaviours",
+      "samples": "Samples",
+      "paths": "Paths"
+    },
+    "features": [
+      {
+        "featureId": "move",
+        "title": "Move a card",
+        "status": {
+          "code": "failed",
+          "text": "failed"
+        },
+        "statusSentence": "1 of 2 samples failed.",
+        "branch": {
+          "text": "Board editing",
+          "intent": {
+            "code": "zoom_to_branch",
+            "params": {
+              "branchId": "failed"
+            },
+            "enabled": true,
+            "disabledReason": null
+          }
+        },
+        "summary": null,
+        "sampleCounts": {
+          "failed": 1,
+          "stale": 0,
+          "untested": 0,
+          "passed_unfalsified": 1,
+          "passed_verified": 0
+        },
+        "primaryReason": null,
+        "intents": [
+          {
+            "code": "zoom_out",
+            "enabled": true,
+            "disabledReason": null
+          },
+          {
+            "code": "zoom_to_map",
+            "enabled": true,
+            "disabledReason": null
+          },
+          {
+            "code": "ask_agent",
+            "params": {
+              "anchor": {
+                "featureId": "move"
+              }
+            },
+            "enabled": true,
+            "disabledReason": null
+          },
+          {
+            "code": "run_tests",
+            "enabled": true,
+            "disabledReason": null
+          }
+        ],
+        "sinceLastSeen": {
+          "commits": [
+            {
+              "sha": "abcdef0123456789abcdef0123456789abcdef01",
+              "subject": "Change board replay"
+            }
+          ],
+          "remainingCommits": 0,
+          "sampleStatusChanges": [
+            {
+              "sampleId": "replay",
+              "text": "A replay keeps the card in place.",
+              "before": {
+                "code": "passed_unfalsified",
+                "text": "passed · not falsified"
+              },
+              "now": {
+                "code": "failed",
+                "text": "failed"
+              },
+              "intent": {
+                "code": "zoom_to_sample",
+                "params": {
+                  "featureId": "move",
+                  "sampleId": "replay"
+                },
+                "enabled": true,
+                "disabledReason": null
+              }
+            }
+          ]
+        },
+        "workingNow": [
+          {
+            "sessionId": "agent-1",
+            "title": "Board worker"
+          },
+          {
+            "sessionId": "agent-2",
+            "title": "QA agent"
+          }
+        ],
+        "behaviours": {
+          "count": 1,
+          "visibleCount": 1,
+          "items": [
+            {
+              "id": "vacancy",
+              "text": "Keep the original slot if the destination is occupied.",
+              "layer": {
+                "code": "intent",
+                "text": null
+              }
+            }
+          ]
+        },
+        "samples": {
+          "count": 2,
+          "visibleCount": 2,
+          "items": [
+            {
+              "id": "replay",
+              "text": "A replay keeps the card in place.",
+              "layer": {
+                "code": "inference",
+                "text": null
+              },
+              "status": {
+                "code": "failed",
+                "text": "failed"
+              },
+              "reasons": [],
+              "summary": "Expected the original slot. Received a different slot after replay. The diagnos…",
+              "intents": [
+                {
+                  "code": "zoom_to_sample",
+                  "params": {
+                    "featureId": "move",
+                    "sampleId": "replay"
+                  },
+                  "enabled": true,
+                  "disabledReason": null
+                }
+              ]
+            },
+            {
+              "id": "cancel",
+              "text": "Cancel leaves the card unchanged.",
+              "layer": {
+                "code": "intent",
+                "text": null
+              },
+              "status": {
+                "code": "passed_unfalsified",
+                "text": "passed · not falsified"
+              },
+              "reasons": [],
+              "summary": null,
+              "intents": [
+                {
+                  "code": "zoom_to_sample",
+                  "params": {
+                    "featureId": "move",
+                    "sampleId": "cancel"
+                  },
+                  "enabled": true,
+                  "disabledReason": null
+                }
+              ]
+            }
+          ]
+        },
+        "paths": {
+          "count": 1,
+          "visibleCount": 0,
+          "items": [
+            "src/board/"
+          ]
+        },
+        "relations": {
+          "checkNext": {
+            "count": 0,
+            "visibleCount": 0,
+            "items": []
+          },
+          "dependsOn": {
+            "count": 0,
+            "visibleCount": 0,
+            "items": []
+          }
+        },
+        "waitingForYou": {
+          "title": "Waiting for you",
+          "items": [
+            {
+              "kind": "decision",
+              "cardId": "card-approval",
+              "alsoAffects": [
+                "draft",
+                "existing"
+              ]
+            },
+            {
+              "kind": "decision",
+              "cardId": "card-task-question",
+              "alsoAffects": [
+                "draft",
+                "existing"
+              ]
+            }
+          ]
+        }
+      },
+      {
+        "featureId": "save",
+        "title": "Save the board",
+        "status": {
+          "code": "failed",
+          "text": "failed"
+        },
+        "statusSentence": "2 of 2 samples failed.",
+        "branch": {
+          "text": "Board editing",
+          "intent": {
+            "code": "zoom_to_branch",
+            "params": {
+              "branchId": "failed"
+            },
+            "enabled": true,
+            "disabledReason": null
+          }
+        },
+        "summary": null,
+        "sampleCounts": {
+          "failed": 2,
+          "stale": 0,
+          "untested": 0,
+          "passed_unfalsified": 0,
+          "passed_verified": 0
+        },
+        "primaryReason": null,
+        "intents": [
+          {
+            "code": "zoom_out",
+            "enabled": true,
+            "disabledReason": null
+          },
+          {
+            "code": "zoom_to_map",
+            "enabled": true,
+            "disabledReason": null
+          },
+          {
+            "code": "ask_agent",
+            "params": {
+              "anchor": {
+                "featureId": "save"
+              }
+            },
+            "enabled": true,
+            "disabledReason": null
+          },
+          {
+            "code": "run_tests",
+            "enabled": true,
+            "disabledReason": null
+          }
+        ],
+        "sinceLastSeen": {
+          "commits": [
+            {
+              "sha": "abcdef0123456789abcdef0123456789abcdef01",
+              "subject": "Change board replay"
+            }
+          ],
+          "remainingCommits": 0,
+          "sampleStatusChanges": [
+            {
+              "sampleId": "write",
+              "text": "The write preserves existing data.",
+              "before": {
+                "code": "passed_unfalsified",
+                "text": "passed · not falsified"
+              },
+              "now": {
+                "code": "failed",
+                "text": "failed"
+              },
+              "intent": {
+                "code": "zoom_to_sample",
+                "params": {
+                  "featureId": "save",
+                  "sampleId": "write"
+                },
+                "enabled": true,
+                "disabledReason": null
+              }
+            }
+          ]
+        },
+        "workingNow": [
+          {
+            "sessionId": "agent-1",
+            "title": "Board worker"
+          }
+        ],
+        "behaviours": {
+          "count": 0,
+          "visibleCount": 0,
+          "items": []
+        },
+        "samples": {
+          "count": 2,
+          "visibleCount": 2,
+          "items": [
+            {
+              "id": "write",
+              "text": "The write preserves existing data.",
+              "layer": {
+                "code": "inference",
+                "text": null
+              },
+              "status": {
+                "code": "failed",
+                "text": "failed"
+              },
+              "reasons": [],
+              "summary": "Expected the original slot. Received a different slot after replay. The diagnos…",
+              "intents": [
+                {
+                  "code": "zoom_to_sample",
+                  "params": {
+                    "featureId": "save",
+                    "sampleId": "write"
+                  },
+                  "enabled": true,
+                  "disabledReason": null
+                }
+              ]
+            },
+            {
+              "id": "load",
+              "text": "The saved board can be loaded.",
+              "layer": {
+                "code": "inference",
+                "text": null
+              },
+              "status": {
+                "code": "failed",
+                "text": "failed"
+              },
+              "reasons": [],
+              "summary": "Expected the original slot. Received a different slot after replay. The diagnos…",
+              "intents": [
+                {
+                  "code": "zoom_to_sample",
+                  "params": {
+                    "featureId": "save",
+                    "sampleId": "load"
+                  },
+                  "enabled": true,
+                  "disabledReason": null
+                }
+              ]
+            }
+          ]
+        },
+        "paths": {
+          "count": 1,
+          "visibleCount": 0,
+          "items": [
+            "./src/board/save.ts"
+          ]
+        },
+        "relations": {
+          "checkNext": {
+            "count": 0,
+            "visibleCount": 0,
+            "items": []
+          },
+          "dependsOn": {
+            "count": 0,
+            "visibleCount": 0,
+            "items": []
+          }
+        }
+      },
+      {
+        "featureId": "draft",
+        "title": "Restore the board",
+        "status": {
+          "code": "untested",
+          "text": "untested"
+        },
+        "statusSentence": "1 of 1 sample is untested: no test is bound to this sample.",
+        "branch": {
+          "text": "Board editing",
+          "intent": {
+            "code": "zoom_to_branch",
+            "params": {
+              "branchId": "failed"
+            },
+            "enabled": true,
+            "disabledReason": null
+          }
+        },
+        "summary": null,
+        "sampleCounts": {
+          "failed": 0,
+          "stale": 0,
+          "untested": 1,
+          "passed_unfalsified": 0,
+          "passed_verified": 0
+        },
+        "primaryReason": {
+          "code": "no_test_bound",
+          "text": "No test is bound to this sample."
+        },
+        "intents": [
+          {
+            "code": "zoom_out",
+            "enabled": true,
+            "disabledReason": null
+          },
+          {
+            "code": "zoom_to_map",
+            "enabled": true,
+            "disabledReason": null
+          },
+          {
+            "code": "ask_agent",
+            "params": {
+              "anchor": {
+                "featureId": "draft"
+              }
+            },
+            "enabled": true,
+            "disabledReason": null
+          },
+          {
+            "code": "run_tests",
+            "enabled": true,
+            "disabledReason": null
+          }
+        ],
+        "sinceLastSeen": null,
+        "workingNow": [],
+        "behaviours": {
+          "count": 1,
+          "visibleCount": 1,
+          "items": [
+            {
+              "id": "restore",
+              "text": "Restore the most recent board.",
+              "layer": {
+                "code": "intent",
+                "text": null
+              }
+            }
+          ]
+        },
+        "samples": {
+          "count": 1,
+          "visibleCount": 1,
+          "items": [
+            {
+              "id": "unbound",
+              "text": "Open the saved file.",
+              "layer": {
+                "code": "intent",
+                "text": null
+              },
+              "status": {
+                "code": "untested",
+                "text": "untested"
+              },
+              "reasons": [
+                {
+                  "code": "no_test_bound",
+                  "text": "No test is bound to this sample."
+                }
+              ],
+              "summary": "No test is bound to this sample.",
+              "intents": [
+                {
+                  "code": "zoom_to_sample",
+                  "params": {
+                    "featureId": "draft",
+                    "sampleId": "unbound"
+                  },
+                  "enabled": true,
+                  "disabledReason": null
+                }
+              ]
+            }
+          ]
+        },
+        "paths": {
+          "count": 0,
+          "visibleCount": 0,
+          "items": []
+        },
+        "relations": {
+          "checkNext": {
+            "count": 0,
+            "visibleCount": 0,
+            "items": []
+          },
+          "dependsOn": {
+            "count": 0,
+            "visibleCount": 0,
+            "items": []
+          }
+        },
+        "waitingForYou": {
+          "title": "Waiting for you",
+          "items": [
+            {
+              "kind": "decision",
+              "cardId": "card-approval",
+              "alsoAffects": [
+                "move",
+                "existing"
+              ]
+            },
+            {
+              "kind": "decision",
+              "cardId": "card-task-question",
+              "alsoAffects": [
+                "move",
+                "existing"
+              ]
+            },
+            {
+              "kind": "ready",
+              "workItemId": "t2",
+              "alsoAffects": []
+            }
+          ]
+        },
+        "comingUp": {
+          "title": "Coming up",
+          "items": [
+            {
+              "workItemId": "t4"
+            }
+          ]
+        }
+      },
+      {
+        "featureId": "existing",
+        "title": "Open a board",
+        "status": {
+          "code": "passed_unfalsified",
+          "text": "passed · not falsified"
+        },
+        "statusSentence": "1 of 1 sample passed and remains unfalsified.",
+        "branch": {
+          "text": "Board editing",
+          "intent": {
+            "code": "zoom_to_branch",
+            "params": {
+              "branchId": "failed"
+            },
+            "enabled": true,
+            "disabledReason": null
+          }
+        },
+        "summary": null,
+        "sampleCounts": {
+          "failed": 0,
+          "stale": 0,
+          "untested": 0,
+          "passed_unfalsified": 1,
+          "passed_verified": 0
+        },
+        "primaryReason": null,
+        "intents": [
+          {
+            "code": "zoom_out",
+            "enabled": true,
+            "disabledReason": null
+          },
+          {
+            "code": "zoom_to_map",
+            "enabled": true,
+            "disabledReason": null
+          },
+          {
+            "code": "ask_agent",
+            "params": {
+              "anchor": {
+                "featureId": "existing"
+              }
+            },
+            "enabled": true,
+            "disabledReason": null
+          },
+          {
+            "code": "run_tests",
+            "enabled": true,
+            "disabledReason": null
+          }
+        ],
+        "sinceLastSeen": null,
+        "workingNow": [],
+        "behaviours": {
+          "count": 0,
+          "visibleCount": 0,
+          "items": []
+        },
+        "samples": {
+          "count": 1,
+          "visibleCount": 1,
+          "items": [
+            {
+              "id": "example",
+              "text": "Open a board accepts a valid request.",
+              "layer": {
+                "code": "inference",
+                "text": null
+              },
+              "status": {
+                "code": "passed_unfalsified",
+                "text": "passed · not falsified"
+              },
+              "reasons": [],
+              "summary": null,
+              "intents": [
+                {
+                  "code": "zoom_to_sample",
+                  "params": {
+                    "featureId": "existing",
+                    "sampleId": "example"
+                  },
+                  "enabled": true,
+                  "disabledReason": null
+                }
+              ]
+            }
+          ]
+        },
+        "paths": {
+          "count": 0,
+          "visibleCount": 0,
+          "items": []
+        },
+        "relations": {
+          "checkNext": {
+            "count": 0,
+            "visibleCount": 0,
+            "items": []
+          },
+          "dependsOn": {
+            "count": 0,
+            "visibleCount": 0,
+            "items": []
+          }
+        },
+        "waitingForYou": {
+          "title": "Waiting for you",
+          "items": [
+            {
+              "kind": "decision",
+              "cardId": "card-approval",
+              "alsoAffects": [
+                "move",
+                "draft"
+              ]
+            },
+            {
+              "kind": "decision",
+              "cardId": "card-task-question",
+              "alsoAffects": [
+                "move",
+                "draft"
+              ]
+            }
+          ]
+        },
+        "comingUp": {
+          "title": "Coming up",
+          "items": [
+            {
+              "workItemId": "t3"
+            },
+            {
+              "workItemId": "t4"
+            }
+          ]
+        }
+      },
+      {
+        "featureId": "known-failure",
+        "title": "Remove a board",
+        "status": {
+          "code": "failed",
+          "text": "failed"
+        },
+        "statusSentence": "1 of 1 sample failed.",
+        "branch": {
+          "text": "Board editing",
+          "intent": {
+            "code": "zoom_to_branch",
+            "params": {
+              "branchId": "failed"
+            },
+            "enabled": true,
+            "disabledReason": null
+          }
+        },
+        "summary": null,
+        "sampleCounts": {
+          "failed": 1,
+          "stale": 0,
+          "untested": 0,
+          "passed_unfalsified": 0,
+          "passed_verified": 0
+        },
+        "primaryReason": null,
+        "intents": [
+          {
+            "code": "zoom_out",
+            "enabled": true,
+            "disabledReason": null
+          },
+          {
+            "code": "zoom_to_map",
+            "enabled": true,
+            "disabledReason": null
+          },
+          {
+            "code": "ask_agent",
+            "params": {
+              "anchor": {
+                "featureId": "known-failure"
+              }
+            },
+            "enabled": true,
+            "disabledReason": null
+          },
+          {
+            "code": "run_tests",
+            "enabled": true,
+            "disabledReason": null
+          }
+        ],
+        "sinceLastSeen": null,
+        "workingNow": [],
+        "behaviours": {
+          "count": 0,
+          "visibleCount": 0,
+          "items": []
+        },
+        "samples": {
+          "count": 1,
+          "visibleCount": 1,
+          "items": [
+            {
+              "id": "remove",
+              "text": "Remove an archived board.",
+              "layer": {
+                "code": "inference",
+                "text": null
+              },
+              "status": {
+                "code": "failed",
+                "text": "failed"
+              },
+              "reasons": [],
+              "summary": "The test failed.",
+              "intents": [
+                {
+                  "code": "zoom_to_sample",
+                  "params": {
+                    "featureId": "known-failure",
+                    "sampleId": "remove"
+                  },
+                  "enabled": true,
+                  "disabledReason": null
+                }
+              ]
+            }
+          ]
+        },
+        "paths": {
+          "count": 0,
+          "visibleCount": 0,
+          "items": []
+        },
+        "relations": {
+          "checkNext": {
+            "count": 0,
+            "visibleCount": 0,
+            "items": []
+          },
+          "dependsOn": {
+            "count": 0,
+            "visibleCount": 0,
+            "items": []
+          }
+        }
+      }
+    ]
+  },
+  "m8": {
+    "revision": 42,
+    "titles": {
+      "needsYou": "Needs you",
+      "readyToMerge": "Ready to merge",
+      "waitingForYou": "Waiting for you",
+      "comingUp": "Coming up",
+      "alsoAffects": "Also affects",
+      "upcomingMarker": "Planned work coming up"
+    },
+    "decisions": [
+      {
+        "cardId": "card-approval",
+        "featureIds": [
+          "move",
+          "draft",
+          "existing"
+        ],
+        "text": "Task #1 · Write apps/drafts/store.ts",
+        "task": {
+          "workItemId": "t1",
+          "number": 1,
+          "label": "Task #1",
+          "title": "Persist drafts",
+          "openIntent": {
+            "code": "open_task",
+            "params": {
+              "workItemId": "t1"
+            },
+            "enabled": true,
+            "disabledReason": null
+          }
+        },
+        "kind": "approval",
+        "title": "Write apps/drafts/store.ts",
+        "options": [
+          {
+            "optionId": "allow",
+            "name": "Allow once",
+            "kind": "allow_once",
+            "intent": {
+              "code": "resolve_approval",
+              "params": {
+                "cardId": "card-approval",
+                "optionId": "allow"
+              },
+              "enabled": true,
+              "disabledReason": null
+            }
+          },
+          {
+            "optionId": "reject",
+            "name": "Reject",
+            "kind": "reject_once",
+            "intent": {
+              "code": "resolve_approval",
+              "params": {
+                "cardId": "card-approval",
+                "optionId": "reject"
+              },
+              "enabled": true,
+              "disabledReason": null
+            }
+          }
+        ]
+      },
+      {
+        "cardId": "card-question",
+        "featureIds": [],
+        "text": "Coordinator · Should exports keep the old file names as aliases?",
+        "kind": "question",
+        "question": "Should exports keep the old file names as aliases?",
+        "intent": {
+          "code": "answer_question",
+          "params": {
+            "cardId": "card-question"
+          },
+          "enabled": true,
+          "disabledReason": null
+        }
+      },
+      {
+        "cardId": "card-task-question",
+        "featureIds": [
+          "move",
+          "draft",
+          "existing"
+        ],
+        "text": "Task #1 · Keep the draft format backwards compatible?",
+        "task": {
+          "workItemId": "t1",
+          "number": 1,
+          "label": "Task #1",
+          "title": "Persist drafts",
+          "openIntent": {
+            "code": "open_task",
+            "params": {
+              "workItemId": "t1"
+            },
+            "enabled": true,
+            "disabledReason": null
+          }
+        },
+        "kind": "question",
+        "question": "Keep the draft format\n  backwards compatible?",
+        "intent": {
+          "code": "answer_question",
+          "params": {
+            "cardId": "card-task-question"
+          },
+          "enabled": true,
+          "disabledReason": null
+        }
+      }
+    ],
+    "ready": [
+      {
+        "workItemId": "t2",
+        "number": 2,
+        "label": "Task #2",
+        "title": "Rename exports",
+        "openIntent": {
+          "code": "open_task",
+          "params": {
+            "workItemId": "t2"
+          },
+          "enabled": true,
+          "disabledReason": null
+        },
+        "featureIds": [
+          "draft"
+        ],
+        "candidateSha": "cccccccccccccccccccccccccccccccccccccccc",
+        "diffStat": " 3 files changed, 40 insertions(+), 2 deletions(-)",
+        "diffFlags": {
+          "testsChanged": true,
+          "testEntryPointsChanged": false,
+          "dependencyFilesChanged": false
+        },
+        "reviewVerdict": {
+          "code": "approved",
+          "text": "Review approved",
+          "summary": "Renames are complete and tests cover the new names."
+        },
+        "checks": {
+          "code": "partial",
+          "text": "Checks passed · 2 skipped",
+          "counts": {
+            "passed": 12,
+            "failed": 0,
+            "skipped": 2
+          }
+        },
+        "acceptance": {
+          "outcome": "pass",
+          "counts": {
+            "pass": 4,
+            "fail": 0,
+            "error": 0
+          },
+          "text": "Acceptance passed · 4/4"
+        },
+        "baseBehind": {
+          "commits": 3,
+          "text": "Base is 3 commits behind"
+        },
+        "overdue": {
+          "since": "2026-12-06T10:00:00.000Z",
+          "text": "Waiting for Merge longer than expected"
+        },
+        "requiredConfirmations": [
+          {
+            "flag": "confirmPartialChecks",
+            "text": "Merge with 2 skipped checks"
+          }
+        ],
+        "mergeIntent": {
+          "code": "merge_task",
+          "params": {
+            "workItemId": "t2",
+            "candidateSha": "cccccccccccccccccccccccccccccccccccccccc",
+            "confirmPartialChecks": true
+          },
+          "enabled": true,
+          "disabledReason": null
+        },
+        "diffIntent": {
+          "code": "open_task",
+          "params": {
+            "workItemId": "t2",
+            "tab": "diff"
+          },
+          "enabled": true,
+          "disabledReason": null
+        }
+      },
+      {
+        "workItemId": "t7",
+        "number": 7,
+        "label": "Task #7",
+        "title": "Update tooling",
+        "openIntent": {
+          "code": "open_task",
+          "params": {
+            "workItemId": "t7"
+          },
+          "enabled": true,
+          "disabledReason": null
+        },
+        "featureIds": [],
+        "candidateSha": "dddddddddddddddddddddddddddddddddddddddd",
+        "diffStat": " 3 files changed, 40 insertions(+), 2 deletions(-)",
+        "checks": {
+          "code": "unavailable",
+          "text": "Checks unavailable"
+        },
+        "requiredConfirmations": [
+          {
+            "flag": "confirmAcceptanceFailed",
+            "text": "Merge even though acceptance failed"
+          },
+          {
+            "flag": "confirmChecksUnavailable",
+            "text": "Merge without checks"
+          }
+        ],
+        "mergeIntent": {
+          "code": "merge_task",
+          "params": {
+            "workItemId": "t7",
+            "candidateSha": "dddddddddddddddddddddddddddddddddddddddd",
+            "confirmAcceptanceFailed": true,
+            "confirmChecksUnavailable": true
+          },
+          "enabled": false,
+          "disabledReason": "A host check is running."
+        },
+        "diffIntent": {
+          "code": "open_task",
+          "params": {
+            "workItemId": "t7",
+            "tab": "diff"
+          },
+          "enabled": true,
+          "disabledReason": null
+        }
+      }
+    ],
+    "upcoming": [
+      {
+        "workItemId": "t3",
+        "number": 3,
+        "label": "Task #3",
+        "title": "Tidy saved layouts",
+        "openIntent": {
+          "code": "open_task",
+          "params": {
+            "workItemId": "t3"
+          },
+          "enabled": true,
+          "disabledReason": null
+        },
+        "featureIds": [
+          "existing"
+        ],
+        "scope": {
+          "code": "planned",
+          "text": "Planned scope"
+        },
+        "state": {
+          "code": "queued",
+          "text": "Queued"
+        },
+        "dependsOnNumbers": []
+      },
+      {
+        "workItemId": "t4",
+        "number": 4,
+        "label": "Task #4",
+        "title": "Export archive",
+        "openIntent": {
+          "code": "open_task",
+          "params": {
+            "workItemId": "t4"
+          },
+          "enabled": true,
+          "disabledReason": null
+        },
+        "featureIds": [
+          "draft",
+          "existing"
+        ],
+        "scope": {
+          "code": "planned",
+          "text": "Planned scope"
+        },
+        "state": {
+          "code": "waiting",
+          "text": "Waiting for dependencies"
+        },
+        "blocker": {
+          "workItemId": "t5",
+          "taskNumber": 5,
+          "state": "failed",
+          "text": "Task #5 failed"
+        },
+        "dependsOnNumbers": [
+          2,
+          5
+        ]
+      }
+    ]
+  }
+}

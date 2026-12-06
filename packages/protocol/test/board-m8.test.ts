@@ -1,0 +1,257 @@
+import { expect, test } from "bun:test";
+import {
+  applyBoardSceneM8, boardIntentSchema, boardM8IntentSchema, boardSceneM8Schema, boardSceneSchema, boardViewSchema,
+  compileBoardScene, compileBoardSceneM8, conversationCardEntrySchema, workItemSchema,
+  type BoardM8Snapshot, type BoardM8TaskContext, type BoardScene, type BoardView,
+} from "../src/index.js";
+
+function fixtureFile(name: string, filename: string) {
+  return Bun.file(new URL(`../fixtures/board-scene/${name}/${filename}.json`, import.meta.url));
+}
+
+async function view(name = "failed"): Promise<BoardView> {
+  return boardViewSchema.parse(await fixtureFile(name, "view").json());
+}
+
+async function snapshot(): Promise<BoardM8Snapshot> {
+  const raw = await fixtureFile("m8", "snapshot").json() as {
+    revision: number; workItems: unknown[]; cards: unknown[]; tasks: Record<string, BoardM8TaskContext>;
+  };
+  return {
+    revision: raw.revision,
+    workItems: raw.workItems.map(item => workItemSchema.parse(item)),
+    cards: raw.cards.map(card => conversationCardEntrySchema.parse(card)),
+    tasks: new Map(Object.entries(raw.tasks)),
+  };
+}
+
+const rects = (scene: BoardScene) => ({
+  trunk: scene.map.trunkNode.rect, bounds: scene.map.bounds, graph: scene.graph.bounds,
+  branches: scene.map.branches.map(({ branchId, rect }) => ({ branchId, rect })),
+  features: scene.map.features.map(({ featureId, rect, twigs, samples }) =>
+    ({ featureId, rect, twigs, points: samples.map(({ point }) => point) })),
+  nodes: scene.graph.nodes.map(({ featureId, rect, cell }) => ({ featureId, rect, cell })),
+  edges: scene.graph.edges.map(({ from, to, points }) => ({ from, to, points })),
+  freePlaces: scene.map.freePlaces,
+});
+const feature = (scene: BoardScene, id: string) => scene.map.features.find(({ featureId }) => featureId === id)!;
+const detail = (scene: BoardScene, id: string) => scene.rail.features.find(({ featureId }) => featureId === id)!;
+
+test("M8 golden is byte-identical and schema-valid", async () => {
+  const scene = compileBoardScene(await view(), { m8: await snapshot() });
+  expect(JSON.stringify(scene, null, 2) + "\n").toBe(await fixtureFile("m8", "scene").text());
+  expect(boardSceneSchema.parse(scene)).toEqual(scene);
+});
+
+test("M8 input changes no rect, point, status or sample salience", async () => {
+  for (const name of ["failed", "calm", "twelve", "relations", "tree"]) {
+    const facts = await view(name);
+    const base = compileBoardScene(facts);
+    const scene = compileBoardScene(facts, { m8: await snapshot() });
+    expect(rects(scene)).toEqual(rects(base));
+    expect(scene.map.features.map(({ status, samples }) => ({ status, samples })))
+      .toEqual(base.map.features.map(({ status, samples }) => ({ status, samples })));
+    expect(scene.hud).toEqual(base.hud);
+  }
+});
+
+test("a multi-feature approval is one L0 entry with a marker and an L1 entry on each feature", async () => {
+  const scene = compileBoardScene(await view(), { m8: await snapshot() });
+  const m8 = scene.m8!;
+  expect(m8.revision).toBe(42);
+  const approval = m8.decisions.find(({ cardId }) => cardId === "card-approval")!;
+  // Declared then observed, deduplicated, unknown IDs dropped, in Board order.
+  expect(approval.featureIds).toEqual(["move", "draft", "existing"]);
+  expect(approval).toMatchObject({ kind: "approval", text: "Task #1 · Write apps/drafts/store.ts", task: { number: 1, label: "Task #1" } });
+  expect(scene.rail.attention.filter(item => item.code === "pending_decision" && item.cardId === "card-approval"))
+    .toHaveLength(1);
+  for (const id of approval.featureIds) {
+    expect(feature(scene, id).markers?.needsYou).toBeDefined();
+    expect(scene.graph.nodes.find(({ featureId }) => featureId === id)!.markers?.needsYou).toBeDefined();
+    expect(detail(scene, id).waitingForYou!.items).toContainEqual({
+      kind: "decision", cardId: "card-approval", alsoAffects: approval.featureIds.filter(other => other !== id),
+    });
+  }
+  expect(detail(scene, "draft").waitingForYou!.title).toBe("Waiting for you");
+});
+
+test("an unscoped coordinator question appears in L0 only; resolved cards and coordinator shell approvals never do", async () => {
+  const scene = compileBoardScene(await view(), { m8: await snapshot() });
+  const question = scene.m8!.decisions.find(({ cardId }) => cardId === "card-question")!;
+  expect(question).toMatchObject({ kind: "question", featureIds: [], text: "Coordinator · Should exports keep the old file names as aliases?" });
+  expect(question).not.toHaveProperty("task");
+  expect(scene.rail.attention.find(item => item.code === "pending_decision" && item.cardId === "card-question"))
+    .toMatchObject({ featureIds: [], intent: { code: "zoom_to_map" } });
+  for (const { waitingForYou } of scene.rail.features) {
+    expect(waitingForYou?.items ?? []).not.toContainEqual(expect.objectContaining({ cardId: "card-question" }));
+  }
+  expect(scene.m8!.decisions.map(({ cardId }) => cardId)).toEqual(["card-approval", "card-question", "card-task-question"]);
+});
+
+test("pending decisions rank after failed and before active, and Ready Tasks are not attention items", async () => {
+  const scene = compileBoardScene(await view(), { m8: await snapshot() });
+  const codes = scene.rail.attention.map(({ code }) => code);
+  const first = codes.indexOf("pending_decision"), last = codes.lastIndexOf("pending_decision");
+  expect(codes.slice(0, first).every(code => code === "failed" || code === "acceptance_overridden")).toBe(true);
+  expect(codes.slice(first, last + 1).every(code => code === "pending_decision")).toBe(true);
+  expect(codes.slice(last + 1).every(code => code === "active" || code === "changed_since_seen")).toBe(true);
+  expect(codes.filter(code => code === "pending_decision")).toHaveLength(3);
+  expect(scene.rail.attention.some(item => item.text.includes("Rename exports"))).toBe(false);
+
+  const concern = { code: "acceptance_overridden" as const, workItemId: "old", taskNumber: 9, failingCount: 1 };
+  const withConcern = compileBoardScene(await view(), {
+    m8: await snapshot(), acceptanceConcerns: new Map([["draft", { concern, unseen: true }]]),
+  });
+  const ordered = withConcern.rail.attention.map(({ code }) => code);
+  expect(ordered.indexOf("acceptance_overridden")).toBeLessThan(ordered.indexOf("pending_decision"));
+});
+
+test("a pending decision never makes a feature urgent and keeps it non-quiet when something else is urgent", async () => {
+  const facts = await view();
+  const base = compileBoardScene(facts);
+  const scene = compileBoardScene(facts, { m8: await snapshot() });
+  // The board has failures, so the passing feature is quiet without M8 input.
+  expect(feature(base, "existing").salience).toBe("quiet");
+  expect(feature(scene, "existing").salience).toBe("needs_you");
+  expect(feature(scene, "draft").salience).toBe("needs_you");
+  // Higher salience wins; failed and active features keep theirs.
+  expect(feature(scene, "move").salience).toBe(feature(base, "move").salience);
+  expect(scene.map.features.some(({ featureId, salience }) =>
+    salience === "urgent" && feature(base, featureId).salience !== "urgent")).toBe(false);
+
+  // On a calm board a decision does not dim the passing features around it.
+  const calm = await view("calm");
+  const only = { ...await snapshot(), workItems: [], cards: [(await snapshot()).cards[1]] };
+  const tasks = (await snapshot()).workItems.filter(({ id }) => id === "t1").map(item => ({ ...item, featureIds: ["lookup"] }));
+  const calmScene = compileBoardScene(calm, { m8: { ...only, workItems: tasks, tasks: new Map() } });
+  expect(calmScene.map.features.map(({ featureId, salience }) => [featureId, salience]))
+    .toEqual([["lookup", "needs_you"], ["search", "normal"]]);
+  expect(calmScene.map.branches[0].salience).toBe("needs_you");
+  expect(calmScene.map.trunkNode.salience).toBe("needs_you");
+  expect(calmScene.map.edges.find(edge => edge.kind === "branch_feature" && edge.featureId === "lookup")!.salience)
+    .toBe("needs_you");
+  expect(calmScene.rail.empty).toBeNull();
+});
+
+test("a Ready Task sits in the calm group with base-behind, overdue, confirmations and a Merge intent", async () => {
+  const scene = compileBoardScene(await view(), { m8: await snapshot() });
+  const [renamed, tooling] = scene.m8!.ready;
+  expect(renamed).toMatchObject({
+    workItemId: "t2", number: 2, featureIds: ["draft"], candidateSha: "c".repeat(40),
+    baseBehind: { commits: 3, text: "Base is 3 commits behind" },
+    overdue: { since: "2026-12-06T10:00:00.000Z", text: "Waiting for Merge longer than expected" },
+    reviewVerdict: { code: "approved", text: "Review approved" },
+    checks: { code: "partial", text: "Checks passed · 2 skipped", counts: { passed: 12, failed: 0, skipped: 2 } },
+    acceptance: { outcome: "pass", counts: { pass: 4, fail: 0, error: 0 }, text: "Acceptance passed · 4/4" },
+    requiredConfirmations: [{ flag: "confirmPartialChecks", text: "Merge with 2 skipped checks" }],
+    mergeIntent: { enabled: true, params: { workItemId: "t2", candidateSha: "c".repeat(40), confirmPartialChecks: true } },
+    diffIntent: { code: "open_task", params: { workItemId: "t2", tab: "diff" } },
+  });
+  expect(detail(scene, "draft").waitingForYou!.items).toContainEqual({ kind: "ready", workItemId: "t2", alsoAffects: [] });
+  // Unscoped Ready Task: L0 group only, Merge disabled while the host check runs.
+  expect(tooling).toMatchObject({
+    workItemId: "t7", featureIds: [],
+    requiredConfirmations: [{ flag: "confirmAcceptanceFailed" }, { flag: "confirmChecksUnavailable" }],
+    mergeIntent: { enabled: false, disabledReason: "A host check is running." },
+  });
+  // Private acceptance data never enters the scene.
+  const json = JSON.stringify(scene);
+  expect(json).not.toContain("pkg-secret");
+  expect(json).not.toContain("packageId");
+});
+
+test("queued and dependency-waiting Tasks are upcoming: marker and L1 list, no salience, not attention", async () => {
+  const facts = await view();
+  const base = compileBoardScene(facts);
+  const snap = await snapshot();
+  const scene = compileBoardScene(facts, { m8: snap });
+  expect(scene.m8!.upcoming).toMatchObject([
+    { workItemId: "t3", number: 3, title: "Tidy saved layouts", featureIds: ["existing"],
+      state: { code: "queued", text: "Queued" }, scope: { code: "planned", text: "Planned scope" }, dependsOnNumbers: [] },
+    { workItemId: "t4", number: 4, featureIds: ["draft", "existing"], state: { code: "waiting", text: "Waiting for dependencies" },
+      blocker: { taskNumber: 5, state: "failed", text: "Task #5 failed" }, dependsOnNumbers: [2, 5] },
+  ]);
+  expect(feature(scene, "existing").markers?.upcoming).toEqual({ count: 2, text: "Planned work coming up" });
+  expect(detail(scene, "existing").comingUp).toEqual({ title: "Coming up", items: [{ workItemId: "t3" }, { workItemId: "t4" }] });
+  expect(scene.rail.attention.some(item => item.text.includes("Tidy saved layouts"))).toBe(false);
+
+  // Upcoming alone changes no salience.
+  const upcomingOnly = compileBoardScene(facts, { m8: {
+    ...snap, cards: [], workItems: snap.workItems.filter(({ id }) => ["t3", "t4", "t5"].includes(id)),
+  } });
+  expect(upcomingOnly.map.features.map(({ salience }) => salience)).toEqual(base.map.features.map(({ salience }) => salience));
+  expect(feature(upcomingOnly, "existing").markers).toEqual({ upcoming: { count: 2, text: "Planned work coming up" } });
+  expect(feature(upcomingOnly, "draft").markers).toEqual({ upcoming: { count: 1, text: "Planned work coming up" } });
+  expect(upcomingOnly.rail.attention).toEqual(base.rail.attention);
+});
+
+test("Chinese boards get Chinese M8 text", async () => {
+  const snap = await snapshot();
+  const tasks = snap.workItems.map(item => ({ ...item, featureIds: item.featureIds.length ? ["edit"] : [] }));
+  const scene = compileBoardScene(await view("tree"), { m8: { ...snap, workItems: tasks } });
+  const m8 = scene.m8!;
+  expect(m8.titles).toEqual({
+    needsYou: "需要你处理", readyToMerge: "可合并", waitingForYou: "等你处理", comingUp: "即将开始",
+    alsoAffects: "也影响", upcomingMarker: "计划中的工作即将开始",
+  });
+  expect(m8.decisions[0].text).toBe("任务 #1 · Write apps/drafts/store.ts");
+  expect(m8.decisions[1].text).toStartWith("协调者 · ");
+  expect(m8.ready[0]).toMatchObject({
+    label: "任务 #2", baseBehind: { text: "基准落后 3 个提交" }, checks: { text: "检查通过 · 跳过 2 项" },
+    reviewVerdict: { text: "评审通过" }, acceptance: { text: "验收通过 · 4/4" }, overdue: { text: "等待合并的时间超出预期" },
+    requiredConfirmations: [{ text: "跳过了 2 项检查，仍要合并" }],
+  });
+  expect(m8.ready[1].mergeIntent).toMatchObject({ enabled: false, disabledReason: "主机检查正在运行。" });
+  expect(m8.ready[1].requiredConfirmations.map(({ text }) => text)).toEqual(["验收失败，仍要合并", "没有检查结果，仍要合并"]);
+  expect(m8.upcoming.map(({ state, scope }) => [state.text, scope.text])).toEqual([["排队中", "计划范围"], ["等待依赖任务", "计划范围"]]);
+  expect(m8.upcoming[1].blocker!.text).toBe("任务 #5 已失败");
+  expect(detail(scene, "edit").waitingForYou!.title).toBe("等你处理");
+});
+
+test("the M8-only compile returns the full compile's M8 section, and overlaying it equals the full compile", async () => {
+  for (const name of ["failed", "tree", "calm"]) {
+    const facts = await view(name);
+    const snap = await snapshot();
+    const full = compileBoardScene(facts, { m8: snap });
+    const base = compileBoardScene(facts);
+    const section = compileBoardSceneM8(base, snap, facts.language);
+    expect(section).toEqual(full.m8!);
+    expect(boardSceneM8Schema.parse(section)).toEqual(section);
+    expect(applyBoardSceneM8(base, section)).toEqual(full);
+    // Pure: the base scene is not mutated, and a second overlay is refused.
+    expect(base).toEqual(compileBoardScene(facts));
+    expect(() => applyBoardSceneM8(full, section)).toThrow();
+  }
+});
+
+test("M8 intents carry only what the write routes need and are never keyed by a feature", async () => {
+  const { m8 } = compileBoardScene(await view(), { m8: await snapshot() });
+  const intents = [
+    ...m8!.decisions.flatMap(decision => decision.kind === "approval"
+      ? [...decision.options.map(({ intent }) => intent), decision.task!.openIntent] : [decision.intent]),
+    ...m8!.ready.flatMap(ready => [ready.mergeIntent, ready.diffIntent, ready.openIntent]),
+    ...m8!.upcoming.map(({ openIntent }) => openIntent),
+  ];
+  for (const intent of intents) {
+    expect(boardM8IntentSchema.parse(intent)).toEqual(intent);
+    expect(boardIntentSchema.parse(intent)).toEqual(intent);
+    expect(Object.keys(intent.params)).not.toContain("featureId");
+  }
+  const approval = m8!.decisions.find(({ kind }) => kind === "approval")!;
+  expect(approval.kind === "approval" && approval.options[0].intent).toEqual({
+    code: "resolve_approval", params: { cardId: "card-approval", optionId: "allow" }, enabled: true, disabledReason: null,
+  });
+  expect(m8!.decisions.find(({ cardId }) => cardId === "card-question")).toMatchObject({
+    intent: { code: "answer_question", params: { cardId: "card-question" } },
+  });
+  expect(Object.keys(m8!.ready[0].mergeIntent.params).sort()).toEqual(["candidateSha", "confirmPartialChecks", "workItemId"]);
+  expect(Object.keys(m8!.ready[1].mergeIntent.params).sort())
+    .toEqual(["candidateSha", "confirmAcceptanceFailed", "confirmChecksUnavailable", "workItemId"]);
+  // Strict params: a feature-keyed variant does not parse.
+  expect(() => boardM8IntentSchema.parse({
+    code: "merge_task", params: { workItemId: "t2", candidateSha: "c".repeat(40), featureId: "draft" }, enabled: true, disabledReason: null,
+  })).toThrow();
+  expect(() => boardM8IntentSchema.parse({
+    code: "merge_task", params: { workItemId: "t2", candidateSha: "c".repeat(40), confirmUnreviewed: true }, enabled: true, disabledReason: null,
+  })).toThrow();
+});

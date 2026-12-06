@@ -1,0 +1,367 @@
+import { z } from "zod";
+import { acceptanceRunSummarySchema } from "./acceptance.js";
+import type { BoardScene } from "./board-scene.js";
+import { approvalOptionSchema } from "./events.js";
+import { landWorkItemRequestSchema } from "./m8-api.js";
+import type { ConversationCardEntry } from "./project-conversation.js";
+import {
+  gitShaSchema, workItemCandidateDiffFlagsSchema, workItemCheckCountsSchema, workItemReviewVerdictSchema,
+  workItemWaitBlockerSchema, type WorkItem,
+} from "./work-items.js";
+
+// Board mode (M12): the M8 section of a BoardScene. See board-format §4.7.
+
+const id = z.string().min(1);
+const availabilitySchema = z.union([
+  z.object({ enabled: z.literal(true), disabledReason: z.null() }),
+  z.object({ enabled: z.literal(false), disabledReason: z.string() }),
+]);
+const available = { enabled: true, disabledReason: null } as const;
+
+/** Merge confirmations a Ready Task can require on the Board. `confirmUnreviewed` stays in the Task panel. */
+export const boardMergeConfirmationSchema = z.enum([
+  "confirmAcceptanceFailed", "confirmChecksUnavailable", "confirmPartialChecks",
+]);
+const mergeParamsSchema = z.strictObject({
+  ...landWorkItemRequestSchema.omit({ confirmUnreviewed: true }).shape, workItemId: id,
+});
+// POST /conversation/cards/:cardId/approval {optionId}
+const approvalCode = z.object({ code: z.literal("resolve_approval"), params: z.strictObject({ cardId: id, optionId: id }) });
+// POST /conversation/cards/:cardId/answer {text}; the person supplies the text.
+const questionCode = z.object({ code: z.literal("answer_question"), params: z.strictObject({ cardId: id }) });
+// POST /tasks/:workItemId/land {candidateSha, confirm…}
+const mergeCode = z.object({ code: z.literal("merge_task"), params: mergeParamsSchema });
+// Renderer state: open the Task panel, optionally on its Diff tab.
+const openTaskCode = z.object({
+  code: z.literal("open_task"), params: z.strictObject({ workItemId: id, tab: z.literal("diff").optional() }),
+});
+
+/** Intent codes for the existing M8 write routes. None is keyed by a feature. */
+export const boardM8IntentCodeSchema = z.discriminatedUnion("code", [approvalCode, questionCode, mergeCode, openTaskCode]);
+export const boardM8IntentSchema = boardM8IntentCodeSchema.and(availabilitySchema);
+const openTaskIntentSchema = openTaskCode.and(availabilitySchema);
+
+const taskRefSchema = z.object({
+  workItemId: id, number: z.int().positive(), label: z.string(), title: z.string(), openIntent: openTaskIntentSchema,
+});
+const decisionFields = z.object({
+  cardId: id,
+  /** Board features this decision is linked to: the Task's declared featureIds, then observed ones. Empty when unscoped. */
+  featureIds: z.array(id),
+  /** One line for L0: "Task #3 · …" or "Coordinator · …". */
+  text: z.string(),
+  task: taskRefSchema.optional(),
+});
+export const boardM8DecisionSchema = z.discriminatedUnion("kind", [
+  decisionFields.extend({
+    kind: z.literal("approval"),
+    title: z.string(),
+    options: z.array(approvalOptionSchema.extend({
+      intent: approvalCode.and(availabilitySchema),
+    })),
+  }),
+  decisionFields.extend({
+    kind: z.literal("question"),
+    question: z.string(),
+    intent: questionCode.and(availabilitySchema),
+  }),
+]);
+
+const tokenSchema = <T extends z.ZodType>(code: T) => z.object({ code, text: z.string() });
+export const boardM8ReadySchema = taskRefSchema.extend({
+  featureIds: z.array(id),
+  candidateSha: gitShaSchema,
+  diffStat: z.string(),
+  diffFlags: workItemCandidateDiffFlagsSchema.optional(),
+  reviewVerdict: tokenSchema(workItemReviewVerdictSchema.shape.outcome).extend({ summary: z.string() }).optional(),
+  checks: tokenSchema(z.enum(["passed", "partial", "unavailable"])).extend({
+    counts: workItemCheckCountsSchema.optional(),
+    hostCheckPassed: z.literal(true).optional(),
+  }),
+  /** The candidate's acceptance run: outcome and counts only. */
+  acceptance: acceptanceRunSummarySchema.extend({ text: z.string() }).optional(),
+  baseBehind: z.object({ commits: z.int().positive(), text: z.string() }).optional(),
+  overdue: z.object({ since: z.iso.datetime(), text: z.string() }).optional(),
+  /** Shown inline before Merge; mergeIntent already carries each flag. */
+  requiredConfirmations: z.array(z.object({ flag: boardMergeConfirmationSchema, text: z.string() })),
+  mergeIntent: mergeCode.and(availabilitySchema),
+  diffIntent: openTaskIntentSchema,
+});
+export const boardM8UpcomingSchema = taskRefSchema.extend({
+  /** Declared featureIds only (never observed), so the scope is planned. */
+  featureIds: z.array(id).min(1),
+  scope: tokenSchema(z.literal("planned")),
+  state: tokenSchema(z.enum(["queued", "waiting"])),
+  blocker: workItemWaitBlockerSchema.extend({ text: z.string() }).optional(),
+  dependsOnNumbers: z.array(z.int().positive()),
+});
+
+export const boardSceneM8Schema = z.object({
+  /** The M8 revision the section was built from. Clients drop sections older than the revision they hold. */
+  revision: z.int().nonnegative(),
+  titles: z.object({
+    needsYou: z.string(), readyToMerge: z.string(), waitingForYou: z.string(), comingUp: z.string(),
+    alsoAffects: z.string(), upcomingMarker: z.string(),
+  }),
+  /** Pending approval and question cards, one per card ID, in conversation order. */
+  decisions: z.array(boardM8DecisionSchema),
+  /** Ready Tasks, one per Task, by number. The calm L0 group, never attention items. */
+  ready: z.array(boardM8ReadySchema),
+  /** Queued and dependency-waiting Tasks with declared Board features, by number. */
+  upcoming: z.array(boardM8UpcomingSchema),
+});
+
+/** Map and Graph node markers. Present only with M8 input; rects never change. */
+export const boardM8MarkersSchema = z.object({
+  needsYou: z.object({ count: z.int().positive(), text: z.string() }).optional(),
+  upcoming: z.object({ count: z.int().positive(), text: z.string() }).optional(),
+});
+const alsoAffectsSchema = z.array(id);
+/** L1 "Waiting for you" and "Coming up", by reference into the M8 section. */
+export const boardM8RailFeatureFieldsSchema = z.object({
+  waitingForYou: z.object({
+    title: z.string(),
+    items: z.array(z.discriminatedUnion("kind", [
+      z.object({ kind: z.literal("decision"), cardId: id, alsoAffects: alsoAffectsSchema }),
+      z.object({ kind: z.literal("ready"), workItemId: id, alsoAffects: alsoAffectsSchema }),
+    ])),
+  }).optional(),
+  comingUp: z.object({ title: z.string(), items: z.array(z.object({ workItemId: id })) }).optional(),
+});
+
+export type BoardM8Intent = z.infer<typeof boardM8IntentSchema>;
+export type BoardM8Decision = z.infer<typeof boardM8DecisionSchema>;
+export type BoardM8Ready = z.infer<typeof boardM8ReadySchema>;
+export type BoardM8Upcoming = z.infer<typeof boardM8UpcomingSchema>;
+export type BoardSceneM8 = z.infer<typeof boardSceneM8Schema>;
+export type BoardM8Markers = z.infer<typeof boardM8MarkersSchema>;
+
+/** Server-side facts the compiler cannot read from a WorkItem. */
+export type BoardM8TaskContext = {
+  /** Board feature IDs the Task's live activity or candidate diff touches. Unknown IDs are ignored. */
+  observedFeatureIds?: readonly string[];
+  /** Start of an uncleared `ready_overdue` stall. */
+  readyOverdueSince?: string;
+  /** The Merge route's acceptance decision for the current candidate (`acceptanceFailed(record)`). */
+  acceptanceFailed?: boolean;
+  /** A server gate blocks Merge now, such as a queued follow-up or a pending acceptance rebuild decision. */
+  mergeBlocked?: boolean;
+};
+
+export type BoardM8Snapshot = {
+  /** Project-local M8 revision of the records below. */
+  revision: number;
+  workItems: readonly WorkItem[];
+  /**
+   * Pending approval and question card entries from SQLite, including cards older than the loaded conversation page.
+   * Pass Task worker approvals, Task questions and coordinator questions only, never coordinator permission
+   * (shell) approvals. Resolved cards and other card kinds are ignored; approvals without a Task are dropped.
+   */
+  cards: readonly ConversationCardEntry[];
+  tasks?: ReadonlyMap<string, BoardM8TaskContext>;
+};
+
+const TEXT = {
+  en: {
+    titles: {
+      needsYou: "Needs you", readyToMerge: "Ready to merge", waitingForYou: "Waiting for you", comingUp: "Coming up",
+      alsoAffects: "Also affects", upcomingMarker: "Planned work coming up",
+    },
+    task: (number: number) => `Task #${number}`,
+    coordinator: "Coordinator",
+    planned: "Planned scope",
+    state: { queued: "Queued", waiting: "Waiting for dependencies" },
+    blocker: (number: number, state: "failed" | "cancelled" | "discarded") => `Task #${number} ${state}`,
+    review: { approved: "Review approved", concern: "Review raised a concern", not_reviewed: "Not reviewed" },
+    checks: {
+      passed: "Checks passed", unavailable: "Checks unavailable",
+      partial: (skipped: number) => `Checks passed · ${skipped} skipped`,
+      hostPassed: "host check passed",
+    },
+    acceptance: (outcome: "pass" | "fail" | "error" | "infra_error", counts: { pass: number; fail: number; error: number }) => {
+      const total = counts.pass + counts.fail + counts.error;
+      return outcome === "pass" ? `Acceptance passed · ${counts.pass}/${total}`
+        : outcome === "fail" ? `Acceptance failed · ${counts.fail + counts.error} of ${total} not passing`
+          : outcome === "error" ? "Acceptance errored" : "Acceptance could not run";
+    },
+    baseBehind: (count: number) => `Base is ${count} ${count === 1 ? "commit" : "commits"} behind`,
+    overdue: "Waiting for Merge longer than expected",
+    confirm: {
+      confirmAcceptanceFailed: () => "Merge even though acceptance failed",
+      confirmChecksUnavailable: () => "Merge without checks",
+      confirmPartialChecks: (skipped: number) => `Merge with ${skipped} skipped ${skipped === 1 ? "check" : "checks"}`,
+    },
+    hostCheckRunning: "A host check is running.",
+    mergeBlocked: "Open the Task to see what blocks Merge.",
+  },
+  zh: {
+    titles: {
+      needsYou: "需要你处理", readyToMerge: "可合并", waitingForYou: "等你处理", comingUp: "即将开始",
+      alsoAffects: "也影响", upcomingMarker: "计划中的工作即将开始",
+    },
+    task: (number: number) => `任务 #${number}`,
+    coordinator: "协调者",
+    planned: "计划范围",
+    state: { queued: "排队中", waiting: "等待依赖任务" },
+    blocker: (number: number, state: "failed" | "cancelled" | "discarded") =>
+      `任务 #${number} ${({ failed: "已失败", cancelled: "已取消", discarded: "已丢弃" })[state]}`,
+    review: { approved: "评审通过", concern: "评审提出疑虑", not_reviewed: "未评审" },
+    checks: {
+      passed: "检查通过", unavailable: "检查不可用",
+      partial: (skipped: number) => `检查通过 · 跳过 ${skipped} 项`,
+      hostPassed: "主机检查通过",
+    },
+    acceptance: (outcome: "pass" | "fail" | "error" | "infra_error", counts: { pass: number; fail: number; error: number }) => {
+      const total = counts.pass + counts.fail + counts.error;
+      return outcome === "pass" ? `验收通过 · ${counts.pass}/${total}`
+        : outcome === "fail" ? `验收失败 · ${total} 项中 ${counts.fail + counts.error} 项未通过`
+          : outcome === "error" ? "验收出错" : "验收无法运行";
+    },
+    baseBehind: (count: number) => `基准落后 ${count} 个提交`,
+    overdue: "等待合并的时间超出预期",
+    confirm: {
+      confirmAcceptanceFailed: () => "验收失败，仍要合并",
+      confirmChecksUnavailable: () => "没有检查结果，仍要合并",
+      confirmPartialChecks: (skipped: number) => `跳过了 ${skipped} 项检查，仍要合并`,
+    },
+    hostCheckRunning: "主机检查正在运行。",
+    mergeBlocked: "打开任务查看阻止合并的原因。",
+  },
+};
+type M8Text = typeof TEXT.en;
+
+export function boardM8Text(language?: string): M8Text {
+  return /^zh(?:-|$)/i.test(language ?? "") ? TEXT.zh : TEXT.en;
+}
+
+function oneLine(text: string, limit = 80): string {
+  const line = text.trim().replace(/\s+/gu, " ");
+  const chars = Array.from(line);
+  return chars.length <= limit ? line : chars.slice(0, limit - 1).join("").trimEnd() + "…";
+}
+
+function openTask(workItemId: string, tab?: "diff") {
+  return { code: "open_task" as const, params: { workItemId, ...(tab && { tab }) }, ...available };
+}
+
+function taskRef(item: WorkItem, text: M8Text) {
+  return {
+    workItemId: item.id, number: item.number, label: text.task(item.number), title: item.title,
+    openIntent: openTask(item.id),
+  };
+}
+
+type ReadyItem = Extract<WorkItem, { state: "ready" | "landing" }>;
+
+function readyEntry(item: ReadyItem, featureIds: string[], context: BoardM8TaskContext | undefined, text: M8Text): BoardM8Ready {
+  const { candidateSha, checks, hostCheck, reviewVerdict, baseBehindBy } = item;
+  const hostCheckPassed = hostCheck?.boundary === "host" && hostCheck.candidateSha === candidateSha &&
+    hostCheck.outcome === "passed";
+  // The same three checks, in the same order, as the Merge route.
+  const skipped = checks.outcome === "partial" ? checks.counts.skipped : 0;
+  const required = {
+    confirmAcceptanceFailed: Boolean(context?.acceptanceFailed),
+    confirmChecksUnavailable: checks.outcome === "unavailable",
+    confirmPartialChecks: checks.outcome === "partial" && !hostCheckPassed,
+  };
+  const flags = boardMergeConfirmationSchema.options.filter(flag => required[flag]);
+  const counts = checks.outcome === "unavailable" ? undefined : checks.counts;
+  const run = item.acceptance?.patch;
+  const disabledReason = item.hostCheckRunning ? text.hostCheckRunning : context?.mergeBlocked ? text.mergeBlocked : null;
+  return {
+    ...taskRef(item, text), featureIds, candidateSha, diffStat: item.diffStat,
+    ...(item.diffFlags && { diffFlags: workItemCandidateDiffFlagsSchema.parse(item.diffFlags) }),
+    ...(reviewVerdict && { reviewVerdict: {
+      code: reviewVerdict.outcome, text: text.review[reviewVerdict.outcome], summary: reviewVerdict.summary,
+    } }),
+    checks: {
+      code: checks.outcome,
+      text: checks.outcome === "partial"
+        ? text.checks.partial(skipped) + (hostCheckPassed ? ` · ${text.checks.hostPassed}` : "")
+        : text.checks[checks.outcome],
+      ...(counts && { counts: workItemCheckCountsSchema.parse(counts) }),
+      ...(hostCheckPassed && { hostCheckPassed: true as const }),
+    },
+    ...(run && { acceptance: {
+      outcome: run.outcome, counts: { pass: run.counts.pass, fail: run.counts.fail, error: run.counts.error },
+      text: text.acceptance(run.outcome, run.counts),
+    } }),
+    ...(baseBehindBy && { baseBehind: { commits: baseBehindBy, text: text.baseBehind(baseBehindBy) } }),
+    ...(context?.readyOverdueSince && { overdue: { since: context.readyOverdueSince, text: text.overdue } }),
+    requiredConfirmations: flags.map(flag => ({ flag, text: text.confirm[flag](skipped) })),
+    mergeIntent: {
+      code: "merge_task",
+      params: { workItemId: item.id, candidateSha, ...Object.fromEntries(flags.map(flag => [flag, true as const])) },
+      ...(disabledReason ? { enabled: false, disabledReason } : available),
+    },
+    diffIntent: openTask(item.id, "diff"),
+  };
+}
+
+/**
+ * Compile only the M8 section, from a base scene compiled without M8 input and an M8 snapshot.
+ * `compileBoardScene(view, {m8})` uses this and then `applyBoardSceneM8`, so a Task-only refresh
+ * through these two functions equals a full compile.
+ */
+export function compileBoardSceneM8(
+  base: Pick<BoardScene, "map">, snapshot: BoardM8Snapshot, language?: string,
+): BoardSceneM8 {
+  const text = boardM8Text(language);
+  const boardOrder = new Map(base.map.features.map(({ featureId }, index) => [featureId, index]));
+  const onBoard = (ids: readonly string[]) => [...new Set(ids)].filter(featureId => boardOrder.has(featureId))
+    .sort((a, b) => boardOrder.get(a)! - boardOrder.get(b)!);
+  const items = new Map(snapshot.workItems.map(item => [item.id, item]));
+  const context = (workItemId: string) => snapshot.tasks?.get(workItemId);
+  const linked = (item: WorkItem) => onBoard([...item.featureIds, ...context(item.id)?.observedFeatureIds ?? []]);
+  const byNumber = [...items.values()].sort((a, b) => a.number - b.number);
+
+  const decisions: BoardM8Decision[] = [];
+  const seen = new Set<string>();
+  for (const { id: cardId, card } of [...snapshot.cards].sort((a, b) => a.seq - b.seq)) {
+    if ((card.kind !== "approval" && card.kind !== "question") || card.resolution !== null || seen.has(cardId)) continue;
+    // Coordinator permission approvals stay in the conversation.
+    if (card.kind === "approval" && !card.workItemId) continue;
+    seen.add(cardId);
+    const item = card.workItemId ? items.get(card.workItemId) : undefined;
+    // A Task card whose Task is missing from the snapshot keeps its text without a misleading label.
+    const label = item ? text.task(item.number) : card.workItemId ? null : text.coordinator;
+    const line = oneLine(card.kind === "approval" ? card.title : card.text);
+    const fields = {
+      cardId, featureIds: item ? linked(item) : [], text: label ? `${label} · ${line}` : line,
+      ...(item && { task: taskRef(item, text) }),
+    };
+    decisions.push(card.kind === "approval" ? {
+      ...fields, kind: "approval", title: card.title,
+      options: card.options.map(({ optionId, name, kind }) => ({
+        optionId, name, kind, intent: { code: "resolve_approval", params: { cardId, optionId }, ...available },
+      })),
+    } : {
+      ...fields, kind: "question", question: card.text,
+      intent: { code: "answer_question", params: { cardId }, ...available },
+    });
+  }
+
+  const ready = byNumber.flatMap(item => item.state === "ready"
+    ? [readyEntry(item, linked(item), context(item.id), text)] : []);
+
+  const upcoming = byNumber.flatMap((item): BoardM8Upcoming[] => {
+    if (item.state !== "queued" && !(item.state === "waiting" && item.wait.reason === "dependency")) return [];
+    const featureIds = onBoard(item.featureIds);
+    if (!featureIds.length) return [];
+    const blocker = item.state === "waiting" ? item.wait.blocker : undefined;
+    return [{
+      ...taskRef(item, text), featureIds, scope: { code: "planned", text: text.planned },
+      state: { code: item.state, text: text.state[item.state] },
+      ...(blocker && { blocker: {
+        workItemId: blocker.workItemId, taskNumber: blocker.taskNumber, state: blocker.state,
+        text: text.blocker(blocker.taskNumber, blocker.state),
+      } }),
+      dependsOnNumbers: [...new Set(item.dependsOn.flatMap(dependency => {
+        const number = items.get(dependency)?.number ?? (blocker?.workItemId === dependency ? blocker.taskNumber : undefined);
+        return number === undefined ? [] : [number];
+      }))].sort((a, b) => a - b),
+    }];
+  });
+
+  return { revision: snapshot.revision, titles: { ...text.titles }, decisions, ready, upcoming };
+}
