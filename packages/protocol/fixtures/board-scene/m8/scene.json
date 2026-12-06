@@ -1956,7 +1956,8 @@
       "waitingForYou": "Waiting for you",
       "comingUp": "Coming up",
       "alsoAffects": "Also affects",
-      "upcomingMarker": "Planned work coming up"
+      "upcomingMarker": "Planned work coming up",
+      "projectWide": "Project-wide"
     },
     "decisions": [
       {

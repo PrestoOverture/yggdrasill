@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { z } from "zod";
 import {
-  answerQuestionCardRequestSchema, approvalCardSchema, boardSceneSchema, boardViewSchema,
+  agentQuotaErrorSchema, answerQuestionCardRequestSchema, approvalCardSchema, boardSceneSchema, boardViewSchema,
   checksUnavailableConfirmationRequiredSchema, clientMessageSchema, conversationCardEntrySchema,
   conversationEntrySchema, conversationHistoryQuerySchema, createWorkItemRequestSchema,
   landWorkItemRequestSchema, m8ClientMessageSchema, m8InvalidRequestBodySchema,
@@ -42,6 +42,22 @@ test("M8 golden round-trips every Task state, wait reason and conversation card"
   ]));
   expect(cards.flatMap(card => card.kind === "task_ready" ? [card.candidate.checks.outcome] : []))
     .toEqual(["passed", "unavailable", "partial"]);
+});
+
+test("quota hints round-trip with and without a localization code", () => {
+  const legacy = { model: "agent default", hint: "Choose another model in the profile" };
+  const coded = { ...legacy, code: "choose_another_model" };
+  expect(agentQuotaErrorSchema.parse(legacy)).toEqual(legacy);
+  expect(agentQuotaErrorSchema.parse(coded)).toEqual(coded);
+});
+
+test("Tasks round-trip with either acceptance activity or without it", () => {
+  const legacy = golden.workItems.find((item: { state: string }) => item.state === "working");
+  expect(workItemSchema.parse(legacy)).toEqual(legacy);
+  for (const acceptanceActivity of ["candidate", "base_revision"]) {
+    const checking = { ...legacy, acceptanceActivity };
+    expect(workItemSchema.parse(checking)).toEqual(checking);
+  }
 });
 
 test("a zero-exit check with skipped cases is partial and requires report counts", () => {

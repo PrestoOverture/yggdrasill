@@ -13,7 +13,9 @@ export const approvalOptionSchema = z.object({
 const subagentTag = { subagentId: z.string().optional() };
 
 const coordinatorTurnKindSchema = z.enum(["user", "briefing", "wake", "review_wake"]);
-export const agentQuotaErrorSchema = z.object({ model: z.string(), hint: z.string() });
+export const agentQuotaErrorSchema = z.object({
+  model: z.string(), hint: z.string(), code: z.literal("choose_another_model").optional(),
+});
 export type AgentQuotaError = z.infer<typeof agentQuotaErrorSchema>;
 
 export const permissionRequestSchema = z.object({

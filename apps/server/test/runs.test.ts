@@ -413,7 +413,7 @@ test("lead–workers reports failed worker reason in wait_worker finalMessage an
     expect(failedEvents).toContainEqual({
       kind: "error",
       message: "Agent prompt failed: You've hit your usage limit — try again at 11:19 PM",
-      quota: { model: "agent default", hint: "Choose another model in the profile" },
+      quota: { model: "agent default", hint: "Choose another model in the profile", code: "choose_another_model" },
     });
     expect(failedEvents.at(-1)).toEqual({ kind: "status", status: "error", detail: "quota" });
     expect(h.store.getSession(failedWorker.id)?.status).toBe("error");

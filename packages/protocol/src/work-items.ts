@@ -171,6 +171,7 @@ const workItemFields = z.object({
   reviewVerdict: workItemCandidateSchema.shape.reviewVerdict,
   reworkCount: workItemCandidateSchema.shape.reworkCount,
   acceptance: workItemCandidateSchema.shape.acceptance,
+  acceptanceActivity: z.enum(["candidate", "base_revision"]).optional(),
   hostCheckRunning: z.literal(true).optional(),
 });
 

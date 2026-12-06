@@ -77,6 +77,7 @@ test("a multi-feature approval is one L0 entry with a marker and an L1 entry on 
 
 test("an unscoped coordinator question appears in L0 only; resolved cards and coordinator shell approvals never do", async () => {
   const scene = compileBoardScene(await view(), { m8: await snapshot() });
+  expect(scene.m8!.titles.projectWide).toBe("Project-wide");
   const question = scene.m8!.decisions.find(({ cardId }) => cardId === "card-question")!;
   expect(question).toMatchObject({ kind: "question", featureIds: [], text: "Coordinator · Should exports keep the old file names as aliases?" });
   expect(question).not.toHaveProperty("task");
@@ -192,7 +193,7 @@ test("Chinese boards get Chinese M8 text", async () => {
   const m8 = scene.m8!;
   expect(m8.titles).toEqual({
     needsYou: "需要你处理", readyToMerge: "可合并", waitingForYou: "等你处理", comingUp: "即将开始",
-    alsoAffects: "也影响", upcomingMarker: "计划中的工作即将开始",
+    alsoAffects: "也影响", upcomingMarker: "计划中的工作即将开始", projectWide: "全项目",
   });
   expect(m8.decisions[0].text).toBe("任务 #1 · Write apps/drafts/store.ts");
   expect(m8.decisions[1].text).toStartWith("协调者 · ");
