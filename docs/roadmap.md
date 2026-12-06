@@ -197,16 +197,13 @@ Design: `architecture.md` → "Board mode: act on the Board, see what is coming 
 
 ## Next
 
-Updated 2026-12-06 (end of the handoff run). M12 is complete. Codex is out of quota until 2026-12-10 16:00; until then Claude workers cover backend tasks.
+Updated 2026-12-07 (night run). Done since M12: worker temp cleanup (shared adapter install outside server data, orphan scratch sweep; this machine 2.2 GB → 20 MB), Task workers without the person's MCP servers / connectors / user settings (decision after looking at other agents), structured project-wide title / quota code / acceptance activity, coordinator `ask_question` (roundtable, live check PASS), M12 feature on this repo's Board (gap 0).
 
-1. **Dogfood Board mode** on real work and decide, from use, whether pre-dispatch coordinator proposals ("about to change" before a Task exists) are worth adding (deferred by the M12 roundtable), and whether Gemini's dissent (working Tasks with no observed touch shown as upcoming) ever matters.
-2. **Small follow-ups (not dispatched):** a compiler title for the "Project-wide" chip; a structured code for the quota hint (today an English server string); a structured "acceptance running" flag instead of matching `WorkItem.detail` text in the web; add an M12 Board-mode feature to this repo's Board (coverage gap 2: `board-m8.ts` and its test); the coordinator has no question tool (`ask_question` is worker-only) — decide whether coordinator questions should exist; confirm the startup temp-dir sweep on this machine.
-3. **Decision for the person:** whether workers keep the person's own MCP connectors and personal Claude settings (deferred). Probe Antigravity and Gemini CLI later; until then they are not autonomous workers.
-4. **Daily use on a second project**: still open; c2c is not it (it stays a separate lab).
-5. **Other agents live** (last, user 2026-11-29): after the user signs in to Qwen / Kimi / MiniMax / OpenCode / MiMo and adds a DeepSeek key, live-prompt each through Yggdrasill. Gemini CLI is never live-tested on the personal account.
-6. **Optional:** run acceptance Docker on the person's VPS over SSH if local disk gets tight (needs the address and SSH access).
-
-Done in the handoff run (2026-12-06): Gemini review of Codex's web work and fixes; structure-only acceptance tests (person's decision) server + L2; `m8/ledger.ts` → `project-state`; unused tree SVGs removed; this repo's Board redrawn for M8–M11; M12 Board mode (roundtable, 18.1–18.3b, Real Test PASS, fixes).
+1. **Dogfood Board mode** on real work and decide, from use, whether pre-dispatch coordinator proposals are worth adding (deferred by the M12 roundtable), whether Gemini's M12 dissent ever matters, and whether moot coordinator questions need a Dismiss control.
+2. **Small follow-ups:** render coordinator markdown in the conversation (bold, lists, tables, code; needs a renderer choice — raw HTML must stay off); Board-language text for rail controls and the origin label (`titles.coordinator`, live-check q4); after a restart the old coordinator session reads `idle` until the next message (q6).
+3. **Daily use on a second project**: still open; c2c is not it (it stays a separate lab).
+4. **Other agents live** (last, user 2026-11-29): after the user signs in to Qwen / Kimi / MiniMax / OpenCode / MiMo and adds a DeepSeek key, live-prompt each through Yggdrasill. Gemini CLI is never live-tested on the personal account. Other adapters can be Task workers in "ask" mode; autonomous needs MCP isolation (Claude and Codex only today).
+5. **Optional:** run acceptance Docker on the person's VPS over SSH if local disk gets tight (needs the address and SSH access).
 
 **Step 1b** (runs outside this repo, nothing to do here): research in another project into which automated tests must always be added and which are left to the lead agent's judgement.
 
