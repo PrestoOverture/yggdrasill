@@ -182,7 +182,7 @@ The person corrected what falsification means (c2c 0.5.0): solid green comes fro
 6. A moved target reports `overlap`, and a later commit to the feature turns it dashed.
 7. A forced Land gives no solid green; the amber marker and the rail item show, and Mark seen clears the emphasis only.
 
-## M12 — Board mode: act on the Board, see what is coming (roundtable 2026-12-06, consensus)
+## M12 — Board mode: act on the Board, see what is coming (roundtable 2026-12-06, consensus; Complete — Real Test PASS 2026-12-06)
 
 Design: `architecture.md` → "Board mode: act on the Board, see what is coming (M12)". Record: `docs/m12-roundtable/`.
 
