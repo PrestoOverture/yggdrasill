@@ -48,9 +48,21 @@ export class DockerCli {
 const mountArgs = (...fields: string[]) => ["--mount", fields.map(field =>
   /[",\r\n]/.test(field) ? `"${field.replaceAll('"', '""')}"` : field).join(",")];
 
-const envArgs = (candidate = false) => [
+export const defaultContainerPath = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin";
+// The PATH is baked into shell text, so only plain absolute directory lists are accepted.
+const safePath = /^\/[A-Za-z0-9_.+@\/-]*(?::\/[A-Za-z0-9_.+@\/-]*)*$/;
+
+/** Returns the PATH from an image's configured environment, or the standard default. Never reads the host environment. */
+export function imagePath(configEnv: unknown): string {
+  if (!Array.isArray(configEnv)) return defaultContainerPath;
+  const entry = [...configEnv].reverse().find((value): value is string => typeof value === "string" && value.startsWith("PATH="));
+  const path = entry?.slice("PATH=".length);
+  return path && safePath.test(path) ? path : defaultContainerPath;
+}
+
+const envArgs = (path: string, candidate = false) => [
   "YGG_ACCEPTANCE=/acceptance", "YGG_OUT=/out",
-  candidate ? "HOME=/tmp/candidate" : "HOME=/tmp/home", "TMPDIR=/tmp",
+  candidate ? "HOME=/tmp/candidate" : "HOME=/tmp/home", "TMPDIR=/tmp", `PATH=${path}`,
 ];
 
 const initialize = String.raw`
@@ -66,9 +78,9 @@ const initialize = String.raw`
     printf '%s\n' 'ygg-candidate:x:${candidateUid}:' >> /etc/group
     mkdir -m 700 /tmp/candidate
     chown -hR ${candidateUid}:${candidateUid} /work /tmp/candidate
-    cat > /usr/local/bin/ygg-candidate <<'WRAPPER'
+    cat > /usr/local/bin/ygg-candidate <<WRAPPER
 #!/bin/sh
-exec su -s /bin/sh -c 'exec /usr/bin/env -i YGG_ACCEPTANCE=/acceptance YGG_OUT=/out HOME=/tmp/candidate TMPDIR=/tmp "$@"' ygg-candidate -- ygg-candidate "$@"
+exec su -s /bin/sh -c 'exec /usr/bin/env -i YGG_ACCEPTANCE=/acceptance YGG_OUT=/out HOME=/tmp/candidate TMPDIR=/tmp PATH=$PATH "\$@"' ygg-candidate -- ygg-candidate "\$@"
 WRAPPER
     chmod 700 /usr/local/bin/ygg-candidate
   fi
@@ -86,6 +98,8 @@ const copyPackage = String.raw`
 `;
 
 export class DockerContainerEngine implements ContainerEngine {
+  private readonly paths = new Map<string, string>();
+
   constructor(private readonly docker = new DockerCli(), private readonly pull: "missing" | "never" = "missing") {}
 
   async writePackage(volume: string, image: string, files: Record<string, string>, signal?: AbortSignal) {
@@ -108,6 +122,17 @@ export class DockerContainerEngine implements ContainerEngine {
     }
   }
 
+  /** Reads PATH from the image config. Call after the image is local, for example after `container create`. */
+  private async imagePath(image: string, signal?: AbortSignal) {
+    const result = await this.docker.run(["image", "inspect", "--format", "{{json .Config.Env}}", image], { capture: true, signal });
+    if (result.exitCode !== 0) throw new Error("Could not inspect the acceptance image");
+    try {
+      return imagePath(JSON.parse(result.stdout.toString()));
+    } catch {
+      return defaultContainerPath;
+    }
+  }
+
   async revisePackage(revision: PackageVolumeRevision, signal?: AbortSignal) {
     const { sourceVolume, volume, image, files, deleteFiles } = revision;
     const name = `${volume}-copy`;
@@ -124,13 +149,14 @@ export class DockerContainerEngine implements ContainerEngine {
         ...mountArgs("type=volume", `source=${volume}`, "target=/dst", "volume-nocopy"),
         "--entrypoint", "/usr/bin/env", image, "-i", "sleep", "infinity",
       ], { signal });
+      const path = `PATH=${await this.imagePath(image, signal)}`;
       await this.docker.require(["container", "start", name], { signal });
       const manifest = await this.docker.require([
-        "exec", "--workdir", "/src", name, "/usr/bin/env", "-i", ...packageManifestCommand,
+        "exec", "--workdir", "/src", name, "/usr/bin/env", "-i", path, ...packageManifestCommand,
       ], { capture: true, signal });
       const digest = revisedPackageDigest(parsePackageManifest(manifest), revision);
       await this.docker.require([
-        "exec", "--workdir", "/dst", name, "/usr/bin/env", "-i", "sh", "-ec", copyPackage, "copy", ...new Set(deleteFiles),
+        "exec", "--workdir", "/dst", name, "/usr/bin/env", "-i", path, "sh", "-ec", copyPackage, "copy", ...new Set(deleteFiles),
       ], { signal });
       if (Object.keys(files).length) {
         const input = await new Bun.Archive(files).bytes();
@@ -162,8 +188,9 @@ export class DockerContainerEngine implements ContainerEngine {
       "--tmpfs", "/tmp:exec,mode=1777", "--tmpfs", "/out:mode=0700",
       "--tmpfs", "/work:exec,mode=0755",
       "--workdir", "/work", "--entrypoint", "/usr/bin/env", image,
-      "-i", ...envArgs(), "sleep", "infinity",
+      "-i", "YGG_ACCEPTANCE=/acceptance", "YGG_OUT=/out", "HOME=/tmp/home", "TMPDIR=/tmp", "sleep", "infinity",
     ], { signal });
+    this.paths.set(name, await this.imagePath(image, signal));
     await this.docker.require(["container", "start", name], { signal });
   }
 
@@ -171,7 +198,7 @@ export class DockerContainerEngine implements ContainerEngine {
     return this.docker.run([
       "exec", "--workdir", options.cwd ?? "/work",
       ...(options.candidate ? ["--user", `${candidateUid}:${candidateUid}`] : []),
-      name, "/usr/bin/env", "-i", ...envArgs(options.candidate), ...args,
+      name, "/usr/bin/env", "-i", ...envArgs(this.paths.get(name) ?? defaultContainerPath, options.candidate), ...args,
     ], options);
   }
 
@@ -200,6 +227,7 @@ export class DockerContainerEngine implements ContainerEngine {
   }
 
   async remove(name: string) {
+    this.paths.delete(name);
     const result = await this.docker.run(["rm", "-f", "-v", name]);
     if (result.exitCode !== 0 && !result.stderr.includes("No such container")) throw new Error("Docker cleanup failed");
   }

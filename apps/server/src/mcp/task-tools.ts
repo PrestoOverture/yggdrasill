@@ -6,12 +6,21 @@ import {
   requestReworkRequestSchema, workItemToolTargetSchema,
 } from "@ygg/protocol";
 import { z } from "zod";
+import { acceptancePackageContract } from "../acceptance/contract.js";
 import { BoardError } from "../board/git.js";
 import { ApiError } from "../http/errors.js";
 import type { M8Engine } from "../m8/index.js";
+import type { Profiles } from "../profiles/store.js";
 import type { McpService } from "./server.js";
 
-export function registerTaskTools(mcp: McpService, engine: M8Engine) {
+/** Worker profile fields a coordinator needs to pick a profile. Never includes env entries or secrets. */
+export function coordinatorProfiles(profiles: Pick<Profiles, "list">) {
+  return profiles.list().map(({ id, name, agentId, model }) => ({
+    id, name, agentId, ...(model && { model }), builtIn: id.startsWith("default:"),
+  }));
+}
+
+export function registerTaskTools(mcp: McpService, engine: M8Engine, profiles?: Pick<Profiles, "list">) {
   mcp.registerTools((server, { sessionId, projectId, role, authorize }) => {
     if (role !== "coordinator" && role !== "task-worker") return;
     const tools = engine.tools(engine.project(projectId), sessionId, role);
@@ -44,7 +53,7 @@ export function registerTaskTools(mcp: McpService, engine: M8Engine) {
       return;
     }
     server.registerTool("acceptance_freeze", {
-      description: "Submit private acceptance files inline and start two checks on the base commit. Wait for the completion wake.",
+      description: `Submit private acceptance files inline and start two checks on the base commit. Wait for the completion wake. ${acceptancePackageContract}`,
       inputSchema: acceptanceFreezeInputSchema.omit({ cacheMounts: true }), outputSchema: acceptanceFreezeOutputSchema,
     }, input => result(() => tools.acceptance.freeze(input)));
     server.registerTool("acceptance_status", {
@@ -52,7 +61,7 @@ export function registerTaskTools(mcp: McpService, engine: M8Engine) {
       inputSchema: acceptanceStatusInputSchema, outputSchema: acceptanceStatusOutputSchema, annotations: { readOnlyHint: true },
     }, ({ packageId }) => result(() => tools.acceptance.status(packageId)));
     server.registerTool("acceptance_revise", {
-      description: "Submit a full set of replacement files, or set fromVersion to copy an earlier frozen version of this package. With fromVersion, files adds or replaces named files and deleteFiles removes named files. Omit both to re-run unchanged files. A successful freeze re-gates checked candidates, including Ready Tasks, without a worker turn.",
+      description: `Submit a full set of replacement files, or set fromVersion to copy an earlier frozen version of this package. With fromVersion, files adds or replaces named files and deleteFiles removes named files. Omit both to re-run unchanged files. A successful freeze re-gates checked candidates, including Ready Tasks, without a worker turn. The revised package follows the same contract as acceptance_freeze: ${acceptancePackageContract}`,
       inputSchema: acceptanceReviseInputSchema, outputSchema: acceptanceReviseOutputSchema,
     }, input => result(() => tools.acceptance.revise(input)));
     server.registerTool("acceptance_cancel", {
@@ -73,8 +82,14 @@ export function registerTaskTools(mcp: McpService, engine: M8Engine) {
       inputSchema: approveCandidateRequestSchema.omit({ summary: true }).extend({ decision: z.enum(["rerun", "keep"]) }),
     }, ({ workItemId, candidateSha, attempt, decision }) =>
       result(() => tools.decideAcceptance(workItemId, candidateSha, attempt, decision)));
+    if (profiles) {
+      server.registerTool("list_profiles", {
+        description: "List the worker profiles create_task accepts as profileId: id, name, agentId, model when set, and builtIn for registry defaults.",
+        inputSchema: z.strictObject({}), annotations: { readOnlyHint: true },
+      }, () => result(() => ({ profiles: coordinatorProfiles(profiles) })));
+    }
     server.registerTool("create_task", {
-      description: "Create a Task with its own worker and worktree. Optionally attach a frozen acceptancePackageId for the Task's dispatch base. A question card means the person must confirm before it can be created.",
+      description: "Create a Task with its own worker and worktree. Call list_profiles for valid profileId values. Optionally attach a frozen acceptancePackageId for the Task's dispatch base. A question card means the person must confirm before it can be created.",
       inputSchema: createWorkItemRequestSchema,
     }, request => result(() => tools.create(request)));
     server.registerTool("message_task", {

@@ -51,7 +51,7 @@ export function startServer(options: {
   const m8 = createM8Engine(options.store, sessions, hub, options.dataDir, options.m8Timings,
     options.containerEngine, options.acceptanceOptions);
   const verifier = createBoardVerifier(options.store, options.dataDir, m8.acceptance);
-  registerTaskTools(mcp, m8);
+  registerTaskTools(mcp, m8, profiles);
   const handle = createRequestHandler({
     ...options, token, webRoot, mcp, runs, m8, verifier, browserAuth,
     agents: { registry, profiles, sessions }, publishBoard: hub.publishBoard,

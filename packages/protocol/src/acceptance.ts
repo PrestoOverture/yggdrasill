@@ -94,11 +94,19 @@ const packageFileUpdates = z.record(packagePath, z.string()).superRefine((files,
 const packageFiles = packageFileUpdates.refine(files => Object.hasOwn(files, "run.sh"), "Acceptance package needs run.sh");
 const bindings = z.record(id, z.strictObject({ featureId: id, sampleId: id.optional() }));
 const baseSha = z.string().regex(/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/);
+const filesDescription = "Package files as UTF-8 text keyed by relative path. run.sh at the root is the entry script; it must write " +
+  "one JSON line per test to $YGG_OUT/results.jsonl: {test, kind: new|keep, outcome: pass|fail|error, item?, detail?}.";
+const bindingsDescription = "Map a new test name to a Board featureId and optional sampleId. keep tests cannot be bound.";
 export const acceptanceFreezeInputSchema = acceptanceSettingsSchema.extend({
-  files: packageFiles,
-  baseSha: baseSha.optional(),
-  isolation: acceptanceIsolationSchema.optional(),
-  bindings: bindings.optional(),
+  files: packageFiles.describe(filesDescription),
+  baseSha: baseSha.optional().describe("Base commit for the two base checks. Defaults to the registered checkout's HEAD."),
+  isolation: acceptanceIsolationSchema.optional()
+    .describe("in-process (default) or separated: setup and /usr/local/bin/ygg-candidate commands run as an unprivileged user."),
+  bindings: bindings.optional().describe(bindingsDescription),
+  setupCommands: acceptanceSettingsSchema.shape.setupCommands
+    .describe("Shell commands run with sh -ec in /work before run.sh. They may use the network unless network is none."),
+  network: acceptanceSettingsSchema.shape.network
+    .describe("Network during setup only. run.sh always runs with the external network off."),
 });
 export const acceptanceFreezeOutputSchema = packageRef.extend({ state: z.literal("checking") });
 
@@ -124,9 +132,9 @@ export const acceptanceStatusOutputSchema = packageRef.extend({
 });
 
 export const acceptanceReviseInputSchema = packageTarget.extend({
-  files: packageFileUpdates.optional(),
+  files: packageFileUpdates.optional().describe(filesDescription),
   reason: id,
-  bindings: bindings.optional(),
+  bindings: bindings.optional().describe(bindingsDescription),
   fromVersion: version.optional(),
   deleteFiles: z.array(packagePath).max(MAX_ACCEPTANCE_FILES).optional(),
 }).superRefine(({ fromVersion, files, deleteFiles }, ctx) => {

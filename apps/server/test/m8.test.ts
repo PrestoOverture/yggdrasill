@@ -500,6 +500,75 @@ sandboxTest("restart briefings preserve whole unanswered requests after the last
   } finally { await h.close(); }
 }, testTimeout);
 
+sandboxTest("list_profiles gives the coordinator person-created profiles without env, and the briefing names it", async () => {
+  const h = await harness();
+  try {
+    const secret = "list-profiles-secret-value";
+    const plain = "https://list-profiles-plain.invalid";
+    const workerAgentId = h.workerProfileId.slice("default:".length);
+    const created = await h.api("POST", "/profiles", 201, {
+      agentId: workerAgentId, name: "Claude Code · Opus 5.5", model: "opus-fixture-model",
+      env: [{ key: "LIST_PROFILES_SECRET", value: secret, secret: true }, { key: "LIST_PROFILES_PLAIN", value: plain, secret: false }],
+    }) as { id: string };
+    const sessionId = (await h.select()).conversation.coordinator!.sessionId!;
+    const briefing = (await h.sessionEvents(sessionId)).map(({ event }) => event)
+      .find(event => event.kind === "user_message" && event.coordinatorTurnKind === "briefing");
+    if (briefing?.kind !== "user_message") throw new Error("Expected a briefing");
+    expect(briefing.text.split("\n\n").find(paragraph => paragraph.includes("Use create_task"))).toContain("list_profiles");
+    expect(briefing.text).toContain("$YGG_OUT/results.jsonl");
+
+    const { names, outputs: [listed] } = await h.callResults({ name: "list_profiles", args: {} });
+    expect(names).toContain("list_profiles");
+    expect(listed.isError).toBeUndefined();
+    const { profiles } = listed.structuredContent as { profiles: Record<string, unknown>[] };
+    expect(profiles).toContainEqual({ id: created.id, name: "Claude Code · Opus 5.5", agentId: workerAgentId,
+      model: "opus-fixture-model", builtIn: false });
+    expect(profiles).toContainEqual({ id: h.workerProfileId, name: "Worker · default", agentId: workerAgentId, builtIn: true });
+    const serialized = JSON.stringify(listed);
+    for (const hidden of ['"env"', secret, plain, "LIST_PROFILES_SECRET", "LIST_PROFILES_PLAIN"]) expect(serialized).not.toContain(hidden);
+
+    await h.call({ name: "create_task", args: { title: "Use the listed profile", brief: "quick", profileId: created.id } });
+    expect((await h.item(1)).profileId).toBe(created.id);
+  } finally { await h.close(); }
+}, testTimeout);
+
+sandboxTest("a #n mention of a landing or landed Task reaches the coordinator; open Tasks still route and unknown numbers 404", async () => {
+  const h = await harness();
+  try {
+    await h.select();
+    await h.create({ title: "Land me", brief: "file:worker.txt" });
+    const ready = await h.ready(1);
+    expect(await h.api("POST", `${h.conversation}/messages`, 404, { text: "Look at #99 please" }))
+      .toEqual({ error: "Task #99 not found" });
+    const routed = async (messageId: string) => (await h.history()).entries.some(entry =>
+      entry.kind === "card" && entry.card.kind === "task_routed" && entry.card.messageId === messageId);
+
+    const record = h.store.m8.tasks.get(h.project.id, ready.id)!;
+    h.store.m8.tasks.set(h.project.id, ready.id, { ...record, item: workItemSchema.parse({ ...ready, state: "landing" }) });
+    const landingText = "I am landing #1 now.";
+    const duringLanding = await h.send(landingText);
+    expect(duringLanding.message).toEqual({ role: "user", text: landingText, anchors: [] });
+    await h.reply(`Coordinator received ${landingText}`);
+    expect(await routed(duringLanding.id)).toBeFalse();
+    h.store.m8.tasks.set(h.project.id, ready.id, record);
+
+    await h.land(ready, true);
+    await h.item(1, item => item.state === "landed");
+    const text = "I landed #1.";
+    const sent = await h.send(text);
+    expect(sent.message).toEqual({ role: "user", text, anchors: [] });
+    await h.reply(`Coordinator received ${text}`);
+    expect(await routed(sent.id)).toBeFalse();
+    expect((await h.detail(ready)).messages.some(message =>
+      message.conversationMessageId === sent.id || message.conversationMessageId === duringLanding.id)).toBeFalse();
+
+    await h.create({ title: "Still open", brief: "hold" });
+    const open = await h.item(2, item => Boolean(item.sessionId));
+    const addressed = await h.send("#2 please also add a note");
+    await h.card("task_routed", card => card.kind === "task_routed" && card.messageId === addressed.id && card.workItemId === open.id);
+  } finally { await h.close(); }
+}, testTimeout);
+
 sandboxTest("a coordinator credits error stores the selected model and profile hint in the conversation", async () => {
   const h = await harness();
   try {
@@ -1305,11 +1374,11 @@ sandboxTest("can send a failed Task reference verbatim to the coordinator", asyn
     const path = `${h.conversation}/messages`;
     const sessionIds = h.store.listSessions(h.project.id).map(session => session.id);
     const refusal = { error: "Task cannot accept messages in its current state" };
-    expect(await h.api("POST", path, 409, { text })).toEqual(refusal);
     expect(await h.api("POST", `${h.taskPath(failed)}/message`, 409, { text })).toEqual(refusal);
     expect(h.store.listSessions(h.project.id).map(session => session.id)).toEqual(sessionIds);
     expect(await h.item(2)).toEqual(failed);
-    const sent = conversationMessageEntrySchema.parse(await h.api("POST", path, 202, { text, route: "coordinator" }));
+    // Without a route, a mention of the failed Task still reaches the coordinator instead of failing.
+    const sent = conversationMessageEntrySchema.parse(await h.api("POST", path, 202, { text }));
     expect(sent.message).toEqual({ role: "user", text, anchors: [] });
     const reply = await h.reply(`Coordinator received ${text}`);
     expect(reply).toMatchObject({ message: {
@@ -1416,7 +1485,11 @@ sandboxTest("cancelled and discarded prerequisites wake the coordinator within o
     const sessionIds = h.store.listSessions(h.project.id).map(session => session.id);
     const text = "#1 continue with the fixture change";
     const refusal = { error: "Task cannot accept messages in its current state" };
-    expect(await h.api("POST", `${h.conversation}/messages`, 409, { text })).toEqual(refusal);
+    // A conversation mention of a closed Task reaches the coordinator; the direct Task route still refuses.
+    const mentioned = await h.send(text);
+    await h.reply(`Coordinator received ${text}`);
+    expect((await h.history()).entries.some(entry => entry.kind === "card" && entry.card.kind === "task_routed" &&
+      entry.card.messageId === mentioned.id)).toBeFalse();
     expect(await h.api("POST", `${h.taskPath(prerequisite)}/message`, 409, { text })).toEqual(refusal);
     expect(h.store.listSessions(h.project.id).map(session => session.id)).toEqual(sessionIds);
     expect(await h.item(1)).toEqual(workItemSchema.parse(cancelled));
