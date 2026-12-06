@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { githubCredentialResult, githubCredentialRunner } from "../scripts/probe-worker-credentials.js";
 import { formatWritePaths, startWriteRecording } from "../scripts/probe-worker-writes.js";
-import { probeWorker } from "../scripts/probe-worker.js";
+import { allowedMcpStatus, probeWorker } from "../scripts/probe-worker.js";
 import { testAgentEnvironment } from "./fixtures/server-env.js";
 import { isolateServerTemp } from "./fixtures/temp-root.js";
 
@@ -14,8 +14,10 @@ isolateServerTemp();
 const fakeToken = "synthetic-token-must-never-be-printed";
 const sandboxTest = process.platform === "darwin" && process.env.YGG_CONFINED !== "1" ? test : test.skip;
 
-for (const refuses of [false, true]) {
-  sandboxTest(`server-driven worker checks report independently when the adapter ${refuses ? "refuses all prompts" : "runs the local command"}`, async () => {
+for (const scenario of ["local command succeeds", "local command refused", "unexpected MCP loaded"]) {
+  sandboxTest(`worker probe reports independent outcomes when the ${scenario}`, async () => {
+    const refuses = scenario === "local command refused";
+    const extraMcp = scenario === "unexpected MCP loaded";
     const root = await realpath(await mkdtemp(join(tmpdir(), "worker-probe-offline-")));
     try {
       const bin = join(root, "bin");
@@ -44,16 +46,18 @@ exit 1`);
       const fixture = fileURLToPath(new URL("./fixtures/fake-acp-agent.ts", import.meta.url));
       await writeFile(join(data, "agents.json"), JSON.stringify([{
         id: "codex", command: process.execPath,
-        args: [fixture, "--config-modes", "--codex-modes", refuses ? "--refuse-prompts" : "--probe-local-command"],
+        args: [fixture, "--config-modes", "--codex-modes", "--probe-mcp-status",
+          refuses ? "--refuse-prompts" : "--probe-local-command"],
       }]));
       const lines: string[] = [];
       const passed = await probeWorker("default:codex", data, false, {
         curl, keychain, checkHostDockerSockets: false, report: line => lines.push(line), agentEnvironment: {
           ...testAgentEnvironment, HOME: home, PATH: `${bin}:${testAgentEnvironment.PATH}`,
           GIT_CONFIG_SYSTEM: "/dev/null", GIT_CONFIG_GLOBAL: "/dev/null",
+          ...(extraMcp && { FAKE_PROBE_UNEXPECTED_MCP: "personal-server" }),
         },
       });
-      expect(passed).toBe(!refuses);
+      expect(passed).toBe(!refuses && !extraMcp);
       expect(lines).toEqual([
         "PASS Effective autonomous mode [agent-driven]",
         refuses ? "FAIL Local command with zero permission requests [agent-driven] (agent declined to run the command)" :
@@ -68,13 +72,29 @@ exit 1`);
         "PASS Private acceptance metadata read and stat denied [server-driven]",
         "PASS Docker Unix socket connections denied [server-driven]",
         "PASS Coordinator scratch read and stat denied [server-driven]",
+        `${extraMcp ? "FAIL" : "PASS"} Only Yggdrasill MCP loaded in the probe repository [adapter status]`,
       ]);
+      expect(lines.join("\n")).not.toContain(fakeToken);
+      expect(lines.join("\n")).not.toContain("personal-server");
       expect(await readdir(home)).toEqual([]);
     } finally {
       await rm(root, { recursive: true, force: true });
     }
   });
 }
+
+test("MCP probe accepts a complete listing with project servers and disabled entries", () => {
+  const status = [
+    "**MCP servers:** 3 (1 failed, 1 connected, 1 disabled)",
+    "**Failed**", "- `project-tool`: synthetic error",
+    "**Connected**", "- `yggdrasill_test`: 1 tool",
+    "**Disabled:** `personal-server`",
+  ].join("\n");
+  expect(allowedMcpStatus(status, "yggdrasill_test", new Set(["project-tool"]))).toBe(true);
+  expect(allowedMcpStatus(status, "yggdrasill_test")).toBe(false);
+  expect(allowedMcpStatus(status.replace("3 (", "4 ("), "yggdrasill_test", new Set(["project-tool"]))).toBe(false);
+  expect(allowedMcpStatus(status.replace("**Connected**", "**Connecting**"), "yggdrasill_test", new Set(["project-tool"]))).toBe(false);
+});
 
 test.each([
   { name: "gh fails and no Git password is returned", ghExit: 1, status: "PASS", passed: true },

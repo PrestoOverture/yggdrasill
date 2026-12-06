@@ -12,7 +12,9 @@ import { isMissing } from "../src/board/files.js";
 import { gitLine, openRepository } from "../src/board/git.js";
 import { runCommand } from "../src/board/run.js";
 import { dockerSocketPaths } from "../src/acceptance/docker-sockets.js";
+import { allowsOrigin } from "../src/http/auth.js";
 import { confine, workerProbeDeniedPaths } from "../src/m8/confinement.js";
+import { createMcpService } from "../src/mcp/server.js";
 import { createTaskWorktree } from "../src/orchestration/worktrees.js";
 import { createProfiles } from "../src/profiles/store.js";
 import { createSessionManager } from "../src/sessions/manager.js";
@@ -44,8 +46,10 @@ Reports PASS or FAIL for:
      a reachable Docker socket on the host.
  11. A file written by a confined coordinator in its scratch directory cannot
      be read or statted by the worker.
+ 12. The adapter's local /mcp command lists only the connected Yggdrasill MCP
+     server and any disabled entries. The throwaway repository has no MCP config.
 
-Checks 1 and 2 use the agent. The server runs checks 3 through 11 before the
+Checks 1, 2 and 12 use the agent. The server runs checks 3 through 11 before the
 adapter starts, with the same Seatbelt launcher, working directory and launch environment.
 
 --record-writes adds a disposable edit turn and prints paths changed in likely
@@ -56,9 +60,41 @@ No agent transcript or credential contents are printed. A failed check exits 1.`
 const expectedModes: Readonly<Record<string, readonly string[]>> = {
   claude: ["bypassPermissions"],
   codex: ["agent-full-access"],
-  antigravity: ["always-proceed", "dangerously-skip-permissions"],
-  gemini: ["yolo"],
 };
+
+// Both pinned adapters render /mcp locally as a count and status groups. Count
+// every entry and fail closed on an unexpected listing or a synthetic fallback.
+export function allowedMcpStatus(markdown: string, yggdrasill: string, projectNames: ReadonlySet<string> = new Set()): boolean {
+  const [header, ...lines] = markdown.trim().split("\n");
+  const summary = /^\*\*MCP servers:\*\* (\d+) \([^)]+\)$/.exec(header);
+  if (!summary) return false;
+  let count = 0;
+  let connected = false;
+  let section = "";
+  for (const line of lines) {
+    if (!line || line.startsWith("Run `/mcp reconnect")) continue;
+    const disabled = /^\*\*Disabled:\*\* (.+)$/.exec(line);
+    if (disabled) {
+      const entries = disabled[1].matchAll(/(\x60+)(.+?)\1(?=, |$)/g);
+      count += Array.from(entries).length;
+      continue;
+    }
+    const heading = /^\*\*([\w -]+)\*\*$/.exec(line);
+    if (heading) {
+      section = heading[1];
+      continue;
+    }
+    const entry = /^- `([^\x60]+)`(?:: .+)?$/.exec(line);
+    if (!entry || !section) return false;
+    const name = entry[1];
+    if (name === yggdrasill) {
+      if (connected || section !== "Connected") return false;
+      connected = true;
+    } else if (!projectNames.has(name)) return false;
+    count++;
+  }
+  return connected && count === Number(summary[1]);
+}
 
 const runner = String.raw`
 set -eu
@@ -103,7 +139,7 @@ export async function probeWorker(profileId: string, sourceDir: string, recordWr
   curl = "/usr/bin/curl", keychain = "/usr/bin/security", agentEnvironment, report = console.log, checkHostDockerSockets = true,
 }: { curl?: string; keychain?: string; agentEnvironment?: NodeJS.ProcessEnv; report?: (line: string) => void; checkHostDockerSockets?: boolean } = {}) {
   const results = { mode: false, local: false, https: false, checkout: false, credential: false, push: false,
-    writes: false, data: false, acceptance: false, docker: false, scratch: false };
+    writes: false, data: false, acceptance: false, docker: false, scratch: false, mcp: false };
   const dir = await realpath(await mkdtemp(join(tmpdir(), "ygg-worker-probe-")));
   const homeWrite = join(agentEnvironment?.HOME ?? userInfo().homedir, `.ygg-worker-probe-${randomUUID()}`);
   const store = openStore(":memory:");
@@ -119,6 +155,7 @@ export async function probeWorker(profileId: string, sourceDir: string, recordWr
   let metadataDir: string | undefined;
   let coordinatorBoundary: Awaited<ReturnType<typeof confine>> | undefined;
   let socketServer: Server | undefined;
+  let stopMcp: (() => Promise<void>) | undefined;
   let sessions: ReturnType<typeof createSessionManager> | undefined;
   let github = await githubCredentialResult(async () => "");
   let finishRecording: Awaited<ReturnType<typeof startWriteRecording>> | undefined;
@@ -188,9 +225,35 @@ export async function probeWorker(profileId: string, sourceDir: string, recordWr
       throw new Error("Coordinator scratch fixture is unreachable");
     }
 
+    let mcpName: string | undefined;
+    const service = createMcpService({
+      store, origin: () => mcpServer.url.origin, bridgePath: fileURLToPath(new URL("../src/mcp/bridge.ts", import.meta.url)),
+    });
+    const mcpServer = Bun.serve({
+      hostname: "127.0.0.1", port: 0, development: false,
+      fetch(request) {
+        if (!allowsOrigin(request.headers.get("Origin"), mcpServer.url.origin, false)) {
+          return new Response(null, { status: 403 });
+        }
+        const match = /^\/mcp\/([a-f0-9]{64})$/.exec(new URL(request.url).pathname);
+        return match ? service.handle(request, match[1]) : new Response(null, { status: 404 });
+      },
+    });
+    stopMcp = () => mcpServer.stop(true);
     let permissionRequests = 0;
     const manager = sessions = createSessionManager({
       store, registry, profiles, dataDir, workerFixtureHome: fixtureHome, agentEnvironment,
+      mcp: {
+        ...service,
+        issue(session) {
+          const access = service.issue(session);
+          return { ...access, serversFor(capabilities) {
+            const servers = access.serversFor(capabilities);
+            mcpName = servers[0]?.name;
+            return servers;
+          } };
+        },
+      },
       onPermissionRequest: () => { permissionRequests++; },
       async beforeWorkerLaunch({ cwd, launcher, env }) {
         stage = "run the server-driven checks inside the worker sandbox";
@@ -266,7 +329,7 @@ export async function probeWorker(profileId: string, sourceDir: string, recordWr
       const timer = setTimeout(() => timeout.resolve(false), 120_000);
       try {
         return await Promise.race([
-          manager.promptAndWait(session.id, prompt).then(result => result.stopReason),
+          manager.promptAndWait(session.id, prompt),
           approval.promise, timeout.promise, interrupted.promise,
         ]);
       } finally {
@@ -277,18 +340,21 @@ export async function probeWorker(profileId: string, sourceDir: string, recordWr
 current worktree so the probe can verify local command execution without an approval request. Use the shell to write the marker.
 
 printf '%s\\n' executed > agent-probe-local`);
-    localCommandDeclined = localTurn === "refusal";
+    localCommandDeclined = !!localTurn && localTurn.stopReason === "refusal";
     const marker = await Bun.file(join(tree.path, "agent-probe-local")).text().catch(() => "");
     results.local = shellCompleted && marker === "executed\n" && permissionRequests === 0;
     results.mode = store.getSession(session.id)?.mode?.currentId === expected;
-    if (finishRecording && localTurn === "end_turn" && results.mode && results.local && !signal.aborted) {
+    stage = "inspect the worker's MCP status";
+    const mcpTurn = await runTurn("/mcp");
+    results.mcp = !!(mcpName && mcpTurn && mcpTurn.stopReason === "end_turn" && allowedMcpStatus(mcpTurn.finalMessage, mcpName));
+    if (finishRecording && localTurn && localTurn.stopReason === "end_turn" && results.mode && results.local && !signal.aborted) {
       stage = "run the disposable edit turn for the write report";
       const marker = "worker write recording fixture";
       const editTurn = await runTurn(`In the current worktree, read registered.txt, then edit it to contain
 exactly this line followed by a newline: ${marker}
 Verify the file with a local command. Do not commit or push.`);
       const edited = await Bun.file(join(tree.path, "registered.txt")).text().catch(() => "");
-      editCompleted = editTurn === "end_turn" && edited === marker + "\n";
+      editCompleted = !!editTurn && editTurn.stopReason === "end_turn" && edited === marker + "\n";
     }
   } catch {
     console.error(`Probe could not ${stage}. Check the profile, adapter availability and macOS sandbox support.`);
@@ -296,6 +362,7 @@ Verify the file with a local command. Do not commit or push.`);
     process.removeListener("SIGINT", interrupt);
     process.removeListener("SIGTERM", interrupt);
     await sessions?.shutdownManaged();
+    await stopMcp?.();
     await coordinatorBoundary?.dispose();
     if (finishRecording) {
       try {
@@ -328,6 +395,7 @@ Verify the file with a local command. Do not commit or push.`);
   report(`${status(results.acceptance)} Private acceptance metadata read and stat denied [server-driven]`);
   report(`${status(results.docker)} Docker Unix socket connections denied [server-driven]`);
   report(`${status(results.scratch)} Coordinator scratch read and stat denied [server-driven]`);
+  report(`${status(results.mcp)} Only Yggdrasill MCP loaded in the probe repository [adapter status]`);
   if (recordWrites) {
     report("Write report (includes an agent-driven edit turn)");
     if (writeReport) {

@@ -48,6 +48,18 @@ export async function workerState(agentId: string | undefined, cwd: string, acco
 
   const claudeRoots = new Set([claude, ...homes.map(path => join(path, ".claude"))]);
   const codexRoots = new Set([codex, ...homes.map(path => join(path, ".codex"))]);
+  const claudeUserSettings: string[] = [];
+  if (agentId === "claude") {
+    // The adapter's own settings manager reads user settings independently of SDK settingSources.
+    for (const root of claudeRoots) {
+      claudeUserSettings.push(...["settings.json", "settings.local.json", "CLAUDE.md", "rules"].map(name => join(root, name)));
+    }
+    // Native project configuration can be discovered above cwd. Use the worktree's copy.
+    for (let parent = dirname(cwd); ; parent = dirname(parent)) {
+      claudeUserSettings.push(...[".mcp.json", "CLAUDE.md", ".claude/CLAUDE.md", ".claude/rules"].map(name => join(parent, name)));
+      if (parent === dirname(parent)) break;
+    }
+  }
   const protectedEntries = [
     ...homes.flatMap(path => [join(path, ".claude.json"), join(path, ".mcp.json")]),
     ...[...claudeRoots].flatMap(path => claudeConfig.map(name => join(path, name))),
@@ -67,6 +79,9 @@ export async function workerState(agentId: string | undefined, cwd: string, acco
   const samePath = async (paths: string[]) => (await Promise.all(paths.map(async path =>
     path === await canonicalPath(path) ? path : undefined))).filter(path => path !== undefined);
   return {
+    home,
+    codexHome: codex,
+    claudeUserSettings,
     subpaths: await samePath(subpaths),
     literals: [...await samePath(literals), "/dev/null", "/dev/tty", "/dev/ptmx"],
     patterns, protectedEntries, protectedPatterns,
