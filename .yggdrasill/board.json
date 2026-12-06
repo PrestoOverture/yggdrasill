@@ -1,12 +1,13 @@
 {
   "version": 1,
-  "rev": 16,
+  "rev": 20,
   "testCommand": "bun test --reporter=junit --reporter-outfile=\"$YGG_JUNIT_PATH\"",
   "testTimeoutSec": 900,
   "coverageIgnore": [
     "docs",
     "prototypes",
     "README.md",
+    "README.zh-CN.md",
     "CLAUDE.md",
     "AGENTS.md",
     "package.json",
@@ -21,7 +22,9 @@
     "apps/web/vite.config.ts",
     "packages/protocol/package.json",
     "packages/protocol/tsconfig.json",
-    "packages/protocol/src/index.ts"
+    "packages/protocol/src/index.ts",
+    "apps/server/scripts",
+    "apps/server/test/probe-worker.test.ts"
   ],
   "trunk": "Yggdrasill 是一个本地 Web 应用：在一个窗口里通过 ACP 运行多个编码智能体，并用一张持久的特性树状地图追踪每个 Git 仓库的变化与测试证据。",
   "language": "zh-CN",
@@ -50,14 +53,21 @@
       "id": "evidence",
       "name": "测试与变化",
       "summary": "运行测试得到可信的样例状态，并看到上次查看以来发生的变化。"
+    },
+    {
+      "id": "tasks",
+      "name": "任务与合并",
+      "summary": "协调者把每项代码改动交给 Task：工作者在自己的工作树里完成，服务器检查、协调者评审，再由我合并。"
     }
   ],
   "rowSpans": {
     "launch": [
       1,
+      1,
       1
     ],
     "chat": [
+      1,
       1,
       1,
       1,
@@ -73,6 +83,12 @@
       1
     ],
     "evidence": [
+      1,
+      1,
+      1
+    ],
+    "tasks": [
+      1,
       1,
       1
     ],
@@ -175,6 +191,7 @@
         "apps/web/src/api/socket.ts",
         "apps/web/src/state/reconnect.ts",
         "apps/web/src/state/events.ts",
+        "apps/web/src/views/ConnectionBanner.tsx",
         "apps/server/test/store.test.ts",
         "apps/server/test/ws.test.ts",
         "apps/web/src/state/reconnect.test.ts"
@@ -269,7 +286,6 @@
       "paths": [
         "apps/server/src/agents/acp/updates.ts",
         "apps/web/src/state/workspace.ts",
-        "apps/web/src/views/SessionPane.tsx",
         "packages/protocol/src/events.ts",
         "apps/server/test/agents.test.ts",
         "apps/web/src/state/workspace.test.ts"
@@ -437,9 +453,7 @@
         "apps/server/src/sessions",
         "apps/server/src/http/agent-routes.ts",
         "apps/web/src/state/workspace.ts",
-        "apps/web/src/views/SessionGrid.tsx",
-        "apps/web/src/views/SessionPane.tsx",
-        "apps/web/src/views/NewSessionDialog.tsx",
+        "apps/web/src/views/AgentQuotaHint.tsx",
         "apps/web/src/App.tsx",
         "apps/web/src/api/client.ts",
         "packages/protocol/src/sessions.ts",
@@ -604,8 +618,8 @@
           "output": "status error, detail quota",
           "test": {
             "file": "apps/server/test/agents.test.ts",
-            "name": "prompt failure %s surfaces redacted reason and quota status detail",
-            "bodyHash": "d1927e795d9e"
+            "name": "prompt failure %s surfaces a redacted reason and model guidance only for quota errors",
+            "bodyHash": "7bb885c6e468"
           },
           "place": 11
         }
@@ -624,10 +638,6 @@
         "apps/server/src/http/orchestration-routes.ts",
         "apps/server/src/mcp/run-tools.ts",
         "apps/web/src/state/orchestration.ts",
-        "apps/web/src/views/RunsView.tsx",
-        "apps/web/src/views/RunLauncherDialog.tsx",
-        "apps/web/src/views/PresetEditorForm.tsx",
-        "apps/web/src/views/TopologyDiagramView.tsx",
         "packages/protocol/src/orchestration.ts",
         "apps/server/test/runs.test.ts",
         "apps/server/test/orchestration.test.ts",
@@ -938,7 +948,6 @@
       "summary": "审批收件箱汇总所有待决请求；每个面板可切换智能体的权限模式。",
       "shortName": "审批与模式",
       "paths": [
-        "apps/web/src/views/ApprovalInbox.tsx",
         "apps/web/src/state/viewModels.ts",
         "apps/server/src/sessions/manager.ts",
         "apps/server/src/agents/acp",
@@ -1064,7 +1073,7 @@
         "apps/server/src/agents/registry.ts",
         "apps/web/src/state/profiles.ts",
         "apps/web/src/state/catalog.ts",
-        "apps/web/src/views/ProfilesDialog.tsx",
+        "apps/web/src/views/ProfilesManager.tsx",
         "packages/protocol/src/profiles.ts",
         "packages/protocol/src/agents.ts",
         "apps/web/src/state/profiles.test.ts",
@@ -1364,7 +1373,6 @@
         "apps/web/src/views/BoardView.tsx",
         "apps/web/src/views/BoardNodeContent.tsx",
         "apps/web/src/views/MoveFeatureDialog.tsx",
-        "apps/web/src/views/TopBar.tsx",
         "apps/web/src/styles.css",
         "packages/protocol/test/board-scene.test.ts",
         "apps/web/src/state/board.test.ts",
@@ -2186,6 +2194,7 @@
         "apps/server/src/mcp/server.ts",
         "apps/server/src/mcp/bridge.ts",
         "apps/server/src/board/write.ts",
+        "apps/server/src/board/commit.ts",
         "apps/server/src/board/draft-prompt.ts",
         "apps/server/src/board/files.ts",
         "apps/server/src/board/pathspecs.ts",
@@ -2995,25 +3004,770 @@
           "id": "attention-edges",
           "text": "注意力视角下，所有指向待检查特性的连线都画出，包括概览之外的。",
           "layer": "intent",
-          "place": 12,
           "test": {
             "file": "apps/web/src/state/board-graph.test.tsx",
             "name": "Graph rendering > relations keeps the scene geometry at every level under both lenses"
-          }
+          },
+          "place": 12
         },
         {
           "id": "attention-nodes",
           "text": "注意力视角只把接下来检查的特性提到前面，其余安静的特性不变。",
           "layer": "intent",
-          "place": 13,
           "test": {
             "file": "apps/web/src/state/board-graph.test.tsx",
             "name": "Graph rendering > attention brings forward only the features to check",
             "bodyHash": "645e6388442c"
-          }
+          },
+          "place": 13
         }
       ],
       "branchId": "board",
+      "place": 2
+    },
+    {
+      "id": "browser-pairing",
+      "title": "用一次性链接配对我的浏览器",
+      "summary": "启动时给出 /pair 一次性链接，换成 HttpOnly Cookie 会话；可列出、撤销和退出各个浏览器。",
+      "shortName": "浏览器配对",
+      "paths": [
+        "apps/server/src/http/browser-auth.ts",
+        "packages/protocol/src/browser-auth.ts",
+        "apps/web/src/state/browser-auth.ts",
+        "apps/web/src/views/AuthScreen.tsx",
+        "apps/web/src/views/BrowserSessionsView.tsx",
+        "apps/server/test/browser-auth.test.ts",
+        "apps/web/src/state/browser-auth.test.tsx"
+      ],
+      "behaviours": [
+        {
+          "id": "one-time-link",
+          "text": "配对链接只能用一次，换得的 Cookie 会话跨重启有效，未用的启动链接随退出失效。",
+          "layer": "inference"
+        },
+        {
+          "id": "revoke",
+          "text": "设置里的浏览器列表可撤销其他浏览器、退出本浏览器或新建配对链接。",
+          "layer": "inference"
+        }
+      ],
+      "samples": [
+        {
+          "id": "pair-link",
+          "text": "配对链接走 SPA 路径和一次性哈希，换得 HttpOnly 会话 Cookie。",
+          "layer": "inference",
+          "test": {
+            "file": "apps/server/test/browser-auth.test.ts",
+            "name": "pairing link uses the SPA path and a one-time hash, with an HttpOnly session cookie",
+            "bodyHash": "76a40985a02e"
+          },
+          "place": 0
+        },
+        {
+          "id": "revoke-sessions",
+          "text": "新建、列出、撤销和退出分别管理各浏览器会话及其套接字。",
+          "layer": "inference",
+          "test": {
+            "file": "apps/server/test/browser-auth.test.ts",
+            "name": "mint, list, revoke, and logout manage separate browser sessions and sockets",
+            "bodyHash": "1e5e5539b9fa"
+          },
+          "place": 1
+        },
+        {
+          "id": "pair-backoff",
+          "text": "配对失败后退避，成功或新一次启动后重置。",
+          "layer": "inference",
+          "test": {
+            "file": "apps/server/test/browser-auth.test.ts",
+            "name": "pairing attempts back off after failures, reset after success and on a new run",
+            "bodyHash": "57b0b83405db"
+          },
+          "place": 2
+        },
+        {
+          "id": "web-pair-flow",
+          "text": "页面用 /pair 换得会话后跳回首页。",
+          "layer": "inference",
+          "test": {
+            "file": "apps/web/src/state/browser-auth.test.tsx",
+            "name": "browser auth: /pair flow > successful /pair exchange navigates to / and returns session",
+            "bodyHash": "2b90412facff"
+          },
+          "place": 3
+        },
+        {
+          "id": "web-revoke",
+          "text": "浏览器列表能撤销、退出和新建配对链接。",
+          "layer": "inference",
+          "test": {
+            "file": "apps/web/src/state/browser-auth.test.tsx",
+            "name": "browser auth: Settings Browsers list (revoke, sign out, create link) > executes revoke (other vs current browser), sign out, and create pairing link",
+            "bodyHash": "406a9876cfdc"
+          },
+          "place": 4
+        }
+      ],
+      "branchId": "launch",
+      "place": 2
+    },
+    {
+      "id": "project-conversation",
+      "title": "在项目对话里与协调者协作",
+      "summary": "每个项目一条持久对话，由只读的协调者回答；审批卡和问题卡在对话里处理，切换或重启协调者时用简报续上。",
+      "shortName": "项目对话",
+      "paths": [
+        "apps/server/src/m8/index.ts",
+        "apps/server/src/m8/coordinator.ts",
+        "apps/server/src/m8/coordinator-reads.ts",
+        "apps/server/src/m8/project-state.ts",
+        "apps/server/src/http/m8-routes.ts",
+        "packages/protocol/src/project-conversation.ts",
+        "packages/protocol/src/m8-api.ts",
+        "packages/protocol/fixtures/m8/project.json",
+        "apps/web/src/api/m8-client.ts",
+        "apps/web/src/api/m8-stub.ts",
+        "apps/web/src/state/m8-store.ts",
+        "apps/web/src/state/m8-cards.ts",
+        "apps/web/src/state/m8-coordinator.ts",
+        "apps/web/src/state/m8-anchors.ts",
+        "apps/web/src/state/m8-settings.ts",
+        "apps/web/src/state/m8-layout.ts",
+        "apps/web/src/views/ConversationView.tsx",
+        "apps/web/src/views/ConversationCardView.tsx",
+        "apps/web/src/views/CoordinatorPicker.tsx",
+        "apps/web/src/views/MiddleHeader.tsx",
+        "apps/web/src/views/ProjectSettingsDialog.tsx",
+        "apps/web/src/views/HistoryView.tsx",
+        "apps/web/src/views/M8Shell.css",
+        "apps/web/src/i18n/strings.ts",
+        "apps/web/src/i18n/strings.test.ts",
+        "apps/server/test/m8.test.ts",
+        "apps/web/src/state/m8.test.ts",
+        "apps/web/src/state/m8-shell.test.tsx",
+        "packages/protocol/test/m8.test.ts"
+      ],
+      "behaviours": [
+        {
+          "id": "one-conversation",
+          "text": "每个项目只有一条存于 SQLite 的对话，首次打开时选择支持 MCP 的协调者配置。",
+          "layer": "inference"
+        },
+        {
+          "id": "readonly-coordinator",
+          "text": "协调者在仓库里只读，只能通过看板工具和 Task 工具改变东西。",
+          "layer": "inference"
+        },
+        {
+          "id": "briefing",
+          "text": "切换配置或会话丢失后，新协调者从有界简报开始：指令、决定、看板摘要、Task 和最近对话。",
+          "layer": "inference"
+        }
+      ],
+      "samples": [
+        {
+          "id": "coordinator-briefing",
+          "text": "选定 MCP 协调者，切换提供方需确认，新会话收到简报。",
+          "layer": "inference",
+          "test": {
+            "file": "apps/server/test/m8.test.ts",
+            "name": "selects an MCP coordinator, binds provider confirmation and briefs fresh sessions"
+          },
+          "place": 0
+        },
+        {
+          "id": "restart-briefing",
+          "text": "重启简报保留最后一次回复之后尚未回答的完整请求。",
+          "layer": "inference",
+          "test": {
+            "file": "apps/server/test/m8.test.ts",
+            "name": "restart briefings preserve whole unanswered requests after the last completed coordinator reply"
+          },
+          "place": 1
+        },
+        {
+          "id": "coordinator-readonly",
+          "text": "协调者直接写文件在改动检出前就被拒绝。",
+          "layer": "inference",
+          "test": {
+            "file": "apps/server/test/m8.test.ts",
+            "name": "coordinator direct writes are denied before they can change the checkout"
+          },
+          "place": 2
+        },
+        {
+          "id": "approval-question-cards",
+          "text": "点击审批和工作者的问题卡在对话中共享，完成唤醒会合并。",
+          "layer": "inference",
+          "test": {
+            "file": "apps/server/test/m8.test.ts",
+            "name": "auto-allows confined edits, shares click approvals and typed worker questions, and coalesces completion wakes"
+          },
+          "place": 3
+        },
+        {
+          "id": "yes-guard",
+          "text": "打字“yes”只会指向待审批卡，不会当作审批。",
+          "layer": "inference",
+          "test": {
+            "file": "apps/web/src/state/m8.test.ts",
+            "name": "M8 card actions and pending-approval 'yes' guard > points typed 'yes' to pending approval cards instead of acting as approval resolution",
+            "bodyHash": "4ca3b817e380"
+          },
+          "place": 4
+        },
+        {
+          "id": "picker-disabled",
+          "text": "不可用或不支持 MCP 的配置在协调者选择器里禁用并说明原因。",
+          "layer": "inference",
+          "test": {
+            "file": "apps/web/src/state/m8.test.ts",
+            "name": "M8 coordinator picker, stub runtime workflows, REST client, and protocol golden fixture > disables unavailable or non-MCP coordinator profiles with clear reasons",
+            "bodyHash": "6cf3bc2b02f3"
+          },
+          "place": 5
+        },
+        {
+          "id": "board-anchors",
+          "text": "发出的消息带上看板特性、样例和版本号锚点。",
+          "layer": "inference",
+          "test": {
+            "file": "apps/web/src/state/m8.test.ts",
+            "name": "M8 structured Board anchors and 1280x800 / 1440x900 layout stability > carries structured Board feature/sample + boardRev chips into sent conversation messages",
+            "bodyHash": "f7bc19b52979"
+          },
+          "place": 6
+        }
+      ],
+      "branchId": "chat",
+      "place": 4
+    },
+    {
+      "id": "task-worktrees",
+      "title": "把代码改动交给在工作树里运行的 Task",
+      "summary": "每个 Task 由工作者在独立工作树里完成；看门狗提醒停滞，重启后恢复，可取消、丢弃或追加跟进消息。",
+      "shortName": "任务",
+      "paths": [
+        "apps/server/src/m8/tasks.ts",
+        "apps/server/src/m8/task-git.ts",
+        "apps/server/src/m8/worker-git.ts",
+        "apps/server/src/m8/worker-codex.ts",
+        "apps/server/src/m8/worker-state.ts",
+        "apps/server/src/m8/confinement.ts",
+        "apps/server/src/mcp/task-tools.ts",
+        "packages/protocol/src/work-items.ts",
+        "apps/web/src/state/m8-tasks.ts",
+        "apps/web/src/views/TaskPanel.tsx",
+        "apps/web/src/views/Sidebar.tsx",
+        "apps/web/src/views/FilePreviewPanel.tsx",
+        "apps/server/test/m8.test.ts",
+        "apps/web/src/state/m8.test.ts",
+        "apps/web/src/state/m8-shell.test.tsx"
+      ],
+      "behaviours": [
+        {
+          "id": "isolated",
+          "text": "工作者只能写自己的工作树、临时目录和允许的状态，推送会失败，由服务器提交。",
+          "layer": "inference"
+        },
+        {
+          "id": "liveness",
+          "text": "看门狗按阈值在对话中贴出停滞卡，不重复。",
+          "layer": "inference"
+        },
+        {
+          "id": "recovery",
+          "text": "重启时把进行中的回合标为中断，并只投递一次排队的消息。",
+          "layer": "inference"
+        }
+      ],
+      "samples": [
+        {
+          "id": "separate-tasks",
+          "text": "分别建 Task，第三个需同意，限制并发，可改派排队的消息。",
+          "layer": "inference",
+          "test": {
+            "file": "apps/server/test/m8.test.ts",
+            "name": "creates separate Tasks, requires consent for the third, enforces capacity, and reassigns a queued route"
+          },
+          "place": 0
+        },
+        {
+          "id": "watchdog",
+          "text": "看门狗贴出所有阈值卡且不重复。",
+          "layer": "inference",
+          "test": {
+            "file": "apps/server/test/m8.test.ts",
+            "name": "posts all watchdog thresholds with fake time and without duplicate open cards"
+          },
+          "place": 1
+        },
+        {
+          "id": "restart-resume",
+          "text": "重启中断进行中的回合，恢复后排队消息恰好投递一次。",
+          "layer": "inference",
+          "test": {
+            "file": "apps/server/test/m8.test.ts",
+            "name": "interrupts active turns and delivers a queued route exactly once after restart and resume"
+          },
+          "place": 2
+        },
+        {
+          "id": "followup-order",
+          "text": "问题答复先于更早排队的消息送达，过长文本被拒。",
+          "layer": "inference",
+          "test": {
+            "file": "apps/server/test/m8.test.ts",
+            "name": "delivers a question answer before earlier queued Task messages and rejects oversized text"
+          },
+          "place": 3
+        },
+        {
+          "id": "cancel-discard-wake",
+          "text": "前置 Task 被取消或丢弃时，每次转变都在一批内唤醒协调者。",
+          "layer": "inference",
+          "test": {
+            "file": "apps/server/test/m8.test.ts",
+            "name": "cancelled and discarded prerequisites wake the coordinator within one batch for each transition"
+          },
+          "place": 4
+        },
+        {
+          "id": "sidebar-groups",
+          "text": "侧栏把全部 Task 状态和等待原因分进四组。",
+          "layer": "inference",
+          "test": {
+            "file": "apps/web/src/state/m8.test.ts",
+            "name": "M8 Task sidebar grouping and actions > classifies all 10 WorkItem states and all waiting reasons into the 4 sidebar groups",
+            "bodyHash": "4870336a6e14"
+          },
+          "place": 5
+        }
+      ],
+      "branchId": "tasks",
+      "place": 0
+    },
+    {
+      "id": "confined-merge",
+      "title": "受限检查通过后合并候选改动",
+      "summary": "候选在集成工作树里受限安装并测试；部分通过要确认，可在主机上完整检查，目标移动后重建重测，安装缓存加速。",
+      "shortName": "受限合并",
+      "paths": [
+        "apps/server/src/m8/integration.ts",
+        "apps/server/src/m8/land.ts",
+        "apps/server/src/m8/setup-cache.ts",
+        "apps/server/src/m8/setup-inputs.ts",
+        "apps/server/src/m8/diff-flags.ts",
+        "apps/server/src/disk-space.ts",
+        "apps/web/src/state/m8-checks.ts",
+        "apps/web/src/views/CheckEvidence.tsx",
+        "apps/server/test/setup-cache.test.ts",
+        "apps/server/test/m8.test.ts",
+        "apps/web/src/state/m8.test.ts",
+        "packages/protocol/test/m8.test.ts",
+        "packages/protocol/test/m9.test.ts"
+      ],
+      "behaviours": [
+        {
+          "id": "confined-check",
+          "text": "测试阶段禁止访问外部网络，安装阶段允许；命令、目录和超时取自目标提交里固定的设置。",
+          "layer": "inference"
+        },
+        {
+          "id": "partial",
+          "text": "有跳过用例的零退出检查记为部分通过，合并前需要确认。",
+          "layer": "inference"
+        },
+        {
+          "id": "rebase-retest",
+          "text": "一个 Task 合并后，其他就绪 Task 标为落后，可变基重测。",
+          "layer": "inference"
+        },
+        {
+          "id": "warm-cache",
+          "text": "锁文件等输入不变时复用已安装的依赖，空间不足时淘汰。",
+          "layer": "inference"
+        }
+      ],
+      "samples": [
+        {
+          "id": "pinned-check-land",
+          "text": "用固定的目录和超时检查合并后的目标再合并。",
+          "layer": "inference",
+          "test": {
+            "file": "apps/server/test/m8.test.ts",
+            "name": "checks the merged target with pinned cwd and timeout while the manual Board run holds its lock, then lands"
+          },
+          "place": 0
+        },
+        {
+          "id": "test-network",
+          "text": "测试阶段拒绝外部 TCP，安装阶段允许，回环可用。",
+          "layer": "inference",
+          "test": {
+            "file": "apps/server/test/m8.test.ts",
+            "name": "the test phase denies off-host TCP while setup permits it and loopback works"
+          },
+          "place": 1
+        },
+        {
+          "id": "partial-confirm",
+          "text": "检查不可用需确认，碰到脏文件时拒绝且不动索引。",
+          "layer": "inference",
+          "test": {
+            "file": "apps/server/test/m8.test.ts",
+            "name": "requires confirmation for unavailable checks and refuses a touched dirty file without changing the index"
+          },
+          "place": 2
+        },
+        {
+          "id": "host-check",
+          "text": "主机检查在新检出里跑固定命令，并免去部分通过确认。",
+          "layer": "inference",
+          "test": {
+            "file": "apps/server/test/m8.test.ts",
+            "name": "a deliberate host check uses the pinned check in a fresh checkout and waives partial confirmation"
+          },
+          "place": 3
+        },
+        {
+          "id": "rebase-retest",
+          "text": "合并后其他就绪 Task 标为落后，重测保留工作者分支。",
+          "layer": "inference",
+          "test": {
+            "file": "apps/server/test/m8.test.ts",
+            "name": "landing marks other ready Tasks base behind and retest preserves their worker branch"
+          },
+          "place": 4
+        },
+        {
+          "id": "repair-turn",
+          "text": "测试失败时给工作者一次修复回合，附输出尾部和候选证据。",
+          "layer": "inference",
+          "test": {
+            "file": "apps/server/test/m8.test.ts",
+            "name": "a test failure sends one repair turn with the output tail and candidate evidence"
+          },
+          "place": 5
+        },
+        {
+          "id": "setup-cache-reuse",
+          "text": "冷安装可被复用而不再跑安装，测试写入留在检出里。",
+          "layer": "inference",
+          "test": {
+            "file": "apps/server/test/setup-cache.test.ts",
+            "name": "a cold confined install is reused without running setup, and test writes stay in the checkout"
+          },
+          "place": 6
+        },
+        {
+          "id": "partial-protocol",
+          "text": "零退出但有跳过用例的检查是部分通过，必须带报告计数。",
+          "layer": "inference",
+          "test": {
+            "file": "packages/protocol/test/m8.test.ts",
+            "name": "a zero-exit check with skipped cases is partial and requires report counts",
+            "bodyHash": "6b4b69dec7d4"
+          },
+          "place": 7
+        }
+      ],
+      "branchId": "tasks",
+      "place": 1
+    },
+    {
+      "id": "coordinator-review",
+      "title": "协调者评审候选后才进入就绪",
+      "summary": "检查通过后候选进入评审；协调者按确切 SHA 和尝试号批准或要求返工，返工没有进展时把顾虑交给我。",
+      "shortName": "协调者评审",
+      "paths": [
+        "apps/server/src/m8/coordinator.ts",
+        "apps/server/src/m8/tasks.ts",
+        "apps/server/src/mcp/task-tools.ts",
+        "apps/server/test/m8.test.ts",
+        "apps/web/src/state/m8.test.ts",
+        "apps/web/src/state/m8-shell.test.tsx"
+      ],
+      "behaviours": [
+        {
+          "id": "verdict-exact",
+          "text": "approve_candidate 和 request_rework 必须给出当前候选的确切 SHA 和尝试号。",
+          "layer": "inference"
+        },
+        {
+          "id": "no-progress",
+          "text": "返工后候选没有变化时不再评审，带着顾虑进入就绪。",
+          "layer": "inference"
+        },
+        {
+          "id": "no-coordinator",
+          "text": "没有可用协调者时候选直接就绪并标为未评审。",
+          "layer": "inference"
+        }
+      ],
+      "samples": [
+        {
+          "id": "approve-ready",
+          "text": "协调者批准后进入就绪，默认跳过回退对照。",
+          "layer": "inference",
+          "test": {
+            "file": "apps/server/test/m8.test.ts",
+            "name": "M11 coordinator approval reaches Ready with the default revert control skipped"
+          },
+          "place": 0
+        },
+        {
+          "id": "rereview",
+          "text": "三次变化的候选都重新评审并记录各自的意见。",
+          "layer": "inference",
+          "test": {
+            "file": "apps/server/test/m8.test.ts",
+            "name": "M10 re-reviews three changed candidates and logs each set of findings"
+          },
+          "place": 1
+        },
+        {
+          "id": "stale-verdicts",
+          "text": "过期 SHA、过期尝试号或已离开评审的候选会被裁决工具拒绝。",
+          "layer": "inference",
+          "test": {
+            "file": "apps/server/test/m8.test.ts",
+            "name": "M10 verdict tools reject stale SHAs, stale attempts, and candidates that left review"
+          },
+          "place": 2
+        },
+        {
+          "id": "no-coordinator",
+          "text": "没有协调者时检查通过即直接就绪。",
+          "layer": "inference",
+          "test": {
+            "file": "apps/server/test/m8.test.ts",
+            "name": "M10 checks pass with no coordinator and the task goes straight to Ready"
+          },
+          "place": 3
+        },
+        {
+          "id": "land-during-review",
+          "text": "评审中合并需要确切确认，保留 Git 防护并记录越过评审。",
+          "layer": "inference",
+          "test": {
+            "file": "apps/server/test/m8.test.ts",
+            "name": "M10 Land during review requires exact confirmation, preserves Git guards, and logs the override"
+          },
+          "place": 4
+        },
+        {
+          "id": "review-restart",
+          "text": "重启后对同一检查过的 SHA 恢复中断的评审。",
+          "layer": "inference",
+          "test": {
+            "file": "apps/server/test/m8.test.ts",
+            "name": "M10 restart reconciles an interrupted review for the same checked SHA"
+          },
+          "place": 5
+        },
+        {
+          "id": "no-progress-ready",
+          "text": "无进展的失败进入就绪，强制合并标记顾虑。",
+          "layer": "inference",
+          "test": {
+            "file": "apps/server/test/m8.test.ts",
+            "name": "M11 no-progress failure reaches Ready, and force Land marks concern until a qualifying Land"
+          },
+          "place": 6
+        },
+        {
+          "id": "reviewing-sidebar",
+          "text": "评审中的 Task 显示在“进行中”，合并需确认未评审。",
+          "layer": "inference",
+          "test": {
+            "file": "apps/web/src/state/m8.test.ts",
+            "name": "M10 review verdict, rework count, and Land during reviewing (16.3) > classifies reviewing in Working with 'Reviewing' label and allows Land with unreviewed confirmation",
+            "bodyHash": "4d55f4a2182e"
+          },
+          "place": 7
+        }
+      ],
+      "branchId": "tasks",
+      "place": 2
+    },
+    {
+      "id": "solid-green",
+      "title": "用隐藏验收包和回退反证得到实绿",
+      "summary": "协调者冻结的隐藏验收包在 Docker 里检查候选；配合回退反证，样例才算已验证通过（实绿），也可按需 Verify。",
+      "shortName": "实绿验收",
+      "paths": [
+        "apps/server/src/acceptance",
+        "apps/server/src/board/verify.ts",
+        "apps/server/src/board/verification.ts",
+        "apps/server/src/m8/falsification.ts",
+        "packages/protocol/src/acceptance.ts",
+        "apps/web/src/state/m8-acceptance.ts",
+        "apps/web/src/views/AcceptanceSettingsFields.tsx",
+        "apps/server/test/acceptance.test.ts",
+        "apps/server/test/acceptance-packages.test.ts",
+        "apps/server/test/m8.test.ts",
+        "packages/protocol/test/acceptance.test.ts",
+        "apps/web/src/state/m8-acceptance.test.tsx"
+      ],
+      "behaviours": [
+        {
+          "id": "hidden-package",
+          "text": "验收包只内联提交、冻结在卷里，工作者看不到；暴露过的包不能证明实绿。",
+          "layer": "inference"
+        },
+        {
+          "id": "revert-falsify",
+          "text": "回退候选改动后测试应失败，才算没被证伪。",
+          "layer": "inference"
+        },
+        {
+          "id": "verify",
+          "text": "Verify 固定已提交的 HEAD 和第一父基线，期间锁住其他看板运行。",
+          "layer": "inference"
+        },
+        {
+          "id": "decay",
+          "text": "相关提交、测试体变化或之后的失败会让已验证状态失效。",
+          "layer": "inference"
+        },
+        {
+          "id": "structure-check",
+          "text": "只断言代码结构的新测试，只有候选运行里至少有一个 keep 测试且全部 keep 都通过时才算实绿。",
+          "layer": "inference"
+        }
+      ],
+      "samples": [
+        {
+          "id": "freeze-package",
+          "text": "内联字节流入卷，记两份报告，冻结后唤醒协调者。",
+          "layer": "inference",
+          "test": {
+            "file": "apps/server/test/acceptance-packages.test.ts",
+            "name": "streams inline bytes to a volume, records two reports, and wakes on freeze",
+            "bodyHash": "a8a9f7e5f160"
+          },
+          "place": 0
+        },
+        {
+          "id": "contract-package",
+          "text": "只按合同文字写的包可被接受：新测试在基线失败、在补丁上通过。",
+          "layer": "inference",
+          "test": {
+            "file": "apps/server/test/acceptance.test.ts",
+            "name": "a package written only from the contract text is accepted and parsed: new fails on base and passes on patch",
+            "bodyHash": "f5ee74c73599"
+          },
+          "place": 1
+        },
+        {
+          "id": "network-off-order",
+          "text": "验收按摘要、安装、断网、测试顺序在一次性快照里跑。",
+          "layer": "inference",
+          "test": {
+            "file": "apps/server/test/acceptance.test.ts",
+            "name": "acceptance uses one disposed snapshot and runs digest, setup, network-off and test in order",
+            "bodyHash": "c28f6d24f6fb"
+          },
+          "place": 2
+        },
+        {
+          "id": "exposed-no-promote",
+          "text": "暴露过的验收包即使全通过也不能提升为实绿。",
+          "layer": "inference",
+          "test": {
+            "file": "apps/server/test/m8.test.ts",
+            "name": "M11 exposed acceptance cannot promote even with passing results"
+          },
+          "place": 3
+        },
+        {
+          "id": "land-acceptance-proof",
+          "text": "合并时落下确切的验收证据，之后会失效并给出诊断。",
+          "layer": "inference",
+          "test": {
+            "file": "apps/server/test/m8.test.ts",
+            "name": "M11 lands exact checked acceptance evidence, then decays and diagnoses without restoring proof"
+          },
+          "place": 4
+        },
+        {
+          "id": "verify-pins",
+          "text": "Verify 固定已提交的 HEAD 和第一父基线，并锁住其他看板运行。",
+          "layer": "inference",
+          "test": {
+            "file": "apps/server/test/m8.test.ts",
+            "name": "M9 Verify pins committed HEAD and the first-parent base and locks out other Board runs"
+          },
+          "place": 5
+        },
+        {
+          "id": "verification-decay",
+          "text": "相关提交、测试体变化和之后的失败会让验证失效。",
+          "layer": "inference",
+          "test": {
+            "file": "apps/server/test/m8.test.ts",
+            "name": "M9 verification decays on relevant commits, body changes and later failures"
+          },
+          "place": 6
+        },
+        {
+          "id": "falsify-cap",
+          "text": "反证超过 200 个用例时仍保留变更文件相关的用例。",
+          "layer": "inference",
+          "test": {
+            "file": "apps/server/test/m8.test.ts",
+            "name": "falsification retains changed-file cases past the 200-case cap",
+            "bodyHash": "a3dfeabfce80"
+          },
+          "place": 7
+        },
+        {
+          "id": "board-concern-ui",
+          "text": "看板上的顾虑是持久菱形，区别于失败和过期。",
+          "layer": "inference",
+          "test": {
+            "file": "apps/web/src/state/m8-acceptance.test.tsx",
+            "name": "Board concern is a persistent diamond distinct from failed and stale and zooms from the attention rail",
+            "bodyHash": "699c32b1ff02"
+          },
+          "place": 8
+        },
+        {
+          "id": "structure-needs-keeps",
+          "text": "只靠结构测试的样例：有 keep 且全通过才得到结构类实绿；没有 keep 或有 keep 失败都不算。",
+          "layer": "inference",
+          "place": 9,
+          "test": {
+            "file": "apps/server/test/board.test.ts",
+            "name": "Merge evidence for %s",
+            "bodyHash": "a25fbccc310d"
+          }
+        },
+        {
+          "id": "check-kind-frozen",
+          "text": "两次基线运行里同一测试的 check 分类不同，冻结以 test_set_changed 拒绝。",
+          "layer": "inference",
+          "place": 10,
+          "test": {
+            "file": "apps/server/test/acceptance-packages.test.ts",
+            "name": "freeze rejects a change in check classification between base runs",
+            "bodyHash": "0f6e3b19d8fd"
+          }
+        },
+        {
+          "id": "check-kind-match",
+          "text": "候选的 check 分类必须和冻结时一致，省略等同于 behaviour；改成 structure 报基础设施错误。",
+          "layer": "inference",
+          "place": 11,
+          "test": {
+            "file": "apps/server/test/acceptance-packages.test.ts",
+            "name": "candidate checks must match freeze, with an omitted check equivalent to behaviour",
+            "bodyHash": "67ac57dc186e"
+          }
+        }
+      ],
+      "branchId": "evidence",
       "place": 2
     }
   ],
@@ -3036,7 +3790,7 @@
     {
       "featureId": "event-replay",
       "reliesOn": "server-auth",
-      "text": "重连时要带启动令牌，令牌校验变了就连不上。",
+      "text": "重连时要带启动令牌（或配对 Cookie）通过 /ws 校验，校验变了就连不上。",
       "evidence": [
         {
           "path": "apps/web/src/api/socket.ts",
@@ -3044,7 +3798,7 @@
         },
         {
           "path": "apps/server/src/http/handler.ts",
-          "quote": "if (!hasToken(url.searchParams.get(\"token\"), options.token)) {"
+          "quote": "const bearer = hasToken(url.searchParams.get(\"token\"), options.token);"
         }
       ]
     },
@@ -3156,7 +3910,7 @@
         },
         {
           "path": "apps/server/src/sessions/manager.ts",
-          "quote": "if (!mcpServers.length) throw new ApiError(409, \"Draft agent requires HTTP or stdio MCP support\");"
+          "quote": "if (!mcpServers.length) throw new ApiError(409, `${role === \"coordinator\" ? \"Coordinator\" : \"Draft agent\"} requires HTTP or stdio MCP support`);"
         }
       ]
     },
@@ -3312,6 +4066,103 @@
           "quote": "if (!await matches(item)) {"
         }
       ]
+    },
+    {
+      "featureId": "project-conversation",
+      "reliesOn": "agent-drafted-board",
+      "text": "协调者简报里的看板摘要由看板读取工具生成。",
+      "evidence": [
+        {
+          "path": "apps/server/src/m8/coordinator.ts",
+          "quote": "import { readBoardTool } from \"../mcp/board-tools.js\";"
+        },
+        {
+          "path": "apps/server/src/m8/coordinator.ts",
+          "quote": "const summary = await readBoardTool(project.path, \"summary\""
+        }
+      ]
+    },
+    {
+      "featureId": "task-worktrees",
+      "reliesOn": "project-conversation",
+      "text": "Task 由协调者通过 MCP 的 create_task 工具创建。",
+      "evidence": [
+        {
+          "path": "apps/server/src/mcp/task-tools.ts",
+          "quote": "server.registerTool(\"create_task\", {"
+        }
+      ]
+    },
+    {
+      "featureId": "task-worktrees",
+      "reliesOn": "worker-worktrees",
+      "text": "Task 工作树沿用编排运行的工作树创建与收尾函数。",
+      "evidence": [
+        {
+          "path": "apps/server/src/m8/task-git.ts",
+          "quote": "import { createTaskWorktree, findTaskWorktree, finishWorkerWorktree, WorktreeError } from \"../orchestration/worktrees.js\";"
+        }
+      ]
+    },
+    {
+      "featureId": "confined-merge",
+      "reliesOn": "run-tests",
+      "text": "集成检查用看板的测试命令和 JUnit 解析得出结果。",
+      "evidence": [
+        {
+          "path": "apps/server/src/m8/integration.ts",
+          "quote": "import { parseJUnitReport, type JUnitCase } from \"../board/junit.js\";"
+        },
+        {
+          "path": "apps/server/src/m8/integration.ts",
+          "quote": "const command = board?.testCommand?.trim();"
+        }
+      ]
+    },
+    {
+      "featureId": "coordinator-review",
+      "reliesOn": "project-conversation",
+      "text": "评审通过唤醒协调者会话进行，没有可用协调者就直接就绪。",
+      "evidence": [
+        {
+          "path": "apps/server/src/m8/tasks.ts",
+          "quote": "scheduleReady(tx, record, notReviewed(\"no coordinator\"), true);"
+        },
+        {
+          "path": "apps/server/src/m8/coordinator.ts",
+          "quote": "Call approve_candidate with a one-line summary or request_rework with actionable findings."
+        }
+      ]
+    },
+    {
+      "featureId": "solid-green",
+      "reliesOn": "confined-merge",
+      "text": "回退反证和 Verify 复用集成检查在受限环境里跑测试。",
+      "evidence": [
+        {
+          "path": "apps/server/src/m8/falsification.ts",
+          "quote": "import { boardCheck, buildControl, changedPaths, checkConfinedCommit } from \"./integration.js\";"
+        },
+        {
+          "path": "apps/server/src/board/verify.ts",
+          "quote": "import { boardCheck, checkConfinedCommit, removeIntegration } from \"../m8/integration.js\";"
+        }
+      ]
+    },
+    {
+      "featureId": "browser-pairing",
+      "reliesOn": "server-auth",
+      "text": "配对 Cookie 在服务统一请求入口里认证，与启动令牌共用同一处理器。",
+      "evidence": [
+        {
+          "path": "apps/server/src/http/handler.ts",
+          "quote": "const session = bearer ? null : browserAuth.authenticate(request);"
+        },
+        {
+          "path": "apps/server/src/http/handler.ts",
+          "quote": "const response = browserAuth.route(request, url, linkOrigin, bearer);"
+        }
+      ]
     }
   ],
   "graphPlaces": {
@@ -3366,6 +4217,30 @@
     "board-graph": {
       "col": 3,
       "row": 0
+    },
+    "browser-pairing": {
+      "col": 4,
+      "row": 2
+    },
+    "project-conversation": {
+      "col": 1,
+      "row": 3
+    },
+    "task-worktrees": {
+      "col": 0,
+      "row": 4
+    },
+    "confined-merge": {
+      "col": 0,
+      "row": 0
+    },
+    "coordinator-review": {
+      "col": 0,
+      "row": 3
+    },
+    "solid-green": {
+      "col": 2,
+      "row": 3
     }
   }
 }
