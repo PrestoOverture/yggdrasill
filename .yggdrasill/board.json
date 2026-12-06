@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "rev": 22,
+  "rev": 23,
   "testCommand": "bun test --reporter=junit --reporter-outfile=\"$YGG_JUNIT_PATH\"",
   "testTimeoutSec": 900,
   "coverageIgnore": [
@@ -62,7 +62,7 @@
     {
       "id": "board-mode",
       "name": "看板模式",
-      "summary": "在看板上直接看到并处理等我决定的事，以及即将开始的工作。"
+      "summary": "在看板上直接看到并处理待决定的事，以及即将开始的工作。"
     }
   ],
   "rowSpans": {
