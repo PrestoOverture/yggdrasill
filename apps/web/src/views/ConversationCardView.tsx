@@ -1,4 +1,5 @@
-import { useState, type FormEvent } from "react";
+import { useState } from "react";
+import { ApprovalOptionButtons, QuestionAnswerForm } from "./M8DecisionControls.js";
 import type { ConversationCardEntry, TaskOutcome, WorkItem, WorkItemDetailResponse } from "@ygg/protocol";
 import { wasForceLanded } from "../state/m8-acceptance.js";
 import { STRINGS } from "../i18n/strings.js";
@@ -93,7 +94,6 @@ export function ConversationCardView({
   const [error, setError] = useState<string | null>(null);
   const [reassignOpen, setReassignOpen] = useState(false);
   const [reassignTargetId, setReassignTargetId] = useState("");
-  const [questionText, setQuestionText] = useState("");
   const [pendingLandConfirm, setPendingLandConfirm] = useState<PendingLandConfirmation | null>(
     null,
   );
@@ -637,21 +637,14 @@ export function ConversationCardView({
           ) : (
             <>
               <div className="muted-note">{STRINGS.cards.approvalButtonsOnlyNote}</div>
-              <div className="approval-actions">
-                {card.options.map(option => (
-                  <button
-                    key={option.optionId}
-                    type="button"
-                    disabled={!actions.canResolve || busy}
-                    className={`btn btn-sm approval-btn approval-${option.kind}`}
-                    onClick={() =>
-                      void runBusy(() => callbacks.onResolveApproval(entry.id, option.optionId))
-                    }
-                  >
-                    {option.name}
-                  </button>
-                ))}
-              </div>
+              <ApprovalOptionButtons
+                options={card.options}
+                busy={busy}
+                canResolve={actions.canResolve}
+                onSelectOption={optionId =>
+                  void runBusy(() => callbacks.onResolveApproval(entry.id, optionId))
+                }
+              />
             </>
           )}
         </div>
@@ -669,35 +662,23 @@ export function ConversationCardView({
               </span>
             </div>
           ) : (
-            <form
-              className="m8-question-form"
-              onSubmit={(event: FormEvent) => {
-                event.preventDefault();
-                const trimmed = questionText.trim();
-                if (!trimmed || busy || !actions.canAnswer) return;
-                void runBusy(async () => {
-                  await callbacks.onAnswerQuestion(entry.id, trimmed);
-                  setQuestionText("");
+            <QuestionAnswerForm
+              ariaLabel={card.text}
+              busy={busy}
+              canAnswer={actions.canAnswer}
+              onSubmitAnswer={async trimmed => {
+                let ok = true;
+                await runBusy(async () => {
+                  try {
+                    await callbacks.onAnswerQuestion(entry.id, trimmed);
+                  } catch (err) {
+                    ok = false;
+                    throw err;
+                  }
                 });
+                return ok;
               }}
-            >
-              <input
-                type="text"
-                className="input"
-                value={questionText}
-                disabled={busy || !actions.canAnswer}
-                placeholder={STRINGS.cards.questionPlaceholder}
-                aria-label={card.text}
-                onChange={event => setQuestionText(event.target.value)}
-              />
-              <button
-                type="submit"
-                className="btn btn-sm btn-primary"
-                disabled={busy || !actions.canAnswer || !questionText.trim()}
-              >
-                {busy ? STRINGS.cards.questionSubmitting : STRINGS.cards.questionSubmit}
-              </button>
-            </form>
+            />
           )}
         </div>
       )}

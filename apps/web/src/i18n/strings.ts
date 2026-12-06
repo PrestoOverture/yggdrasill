@@ -105,6 +105,16 @@ export const STRINGS_EN = {
     graphHelpSummary: (shown: number, total: number) =>
       `Arrows point to what to check. ${shown} of ${total} relations shown.`,
     graphHelpShortcutSuffix: "reads a focused feature’s relations.",
+    m8: {
+      confirmationsHeading: "Merge confirmations",
+      acceptConfirmationsHint: "Accept all confirmations to merge.",
+      emptyAnswerError: "Enter an answer first.",
+      dependsOnPrefix: "After",
+      unscopedLabel: "Project-wide",
+      actionFailedFallback: "Action failed.",
+      zoomToFeatureLabel: "Open feature",
+      diffLinkLabel: "Diff",
+    },
   },
   acceptance: {
     label: "Acceptance",
@@ -777,6 +787,16 @@ export const STRINGS_ZH: StringsCatalog = {
     graphHelpSummary: (shown: number, total: number) =>
       `箭头指向改动后需要顺带检查的功能。当前显示 ${shown} / ${total} 条关系。`,
     graphHelpShortcutSuffix: "查看当前聚焦功能的关系。",
+    m8: {
+      confirmationsHeading: "合并确认",
+      acceptConfirmationsHint: "请先逐项确认后再合并。",
+      emptyAnswerError: "请先输入回复内容。",
+      dependsOnPrefix: "前置任务",
+      unscopedLabel: "全项目",
+      actionFailedFallback: "操作失败。",
+      zoomToFeatureLabel: "打开功能",
+      diffLinkLabel: "改动",
+    },
   },
   acceptance: {
     label: "验收",

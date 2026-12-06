@@ -4,6 +4,7 @@ import {
   type StatusVisual,
 } from "../state/board-tree.js";
 import type { BoardConcernViewModel } from "../state/board-scene.js";
+import type { BoardFeatureMarkersViewModel } from "../state/board-m8.js";
 import type { BoardScene } from "@ygg/protocol";
 
 export function ConcernIcon() {
@@ -225,5 +226,68 @@ export function FeatureSignal({ signal, className, textClassName, showTitle }: {
       {signal.code === "active" && <span className="board-pulse-dot" aria-hidden="true" />}
       <span className={textClassName} title={showTitle ? signal.text : undefined}>{signal.text}</span>
     </div>
+  );
+}
+
+/** Solid speech bubble with tail and two cutout dots: unambiguous in grayscale for Needs You (distinct from diamond ConcernMarker and circular StatusDot). */
+export function NeedsYouIcon() {
+  return (
+    <svg className="board-marker-svg" viewBox="0 0 12 12" width="11" height="11" aria-hidden="true">
+      <path
+        d="M2.2 1.5h7.6A1.4 1.4 0 0 1 11.2 2.9v4.7a1.4 1.4 0 0 1-1.4 1.4H5.3L2.7 11.1V9H2.2A1.4 1.4 0 0 1 0.8 7.6V2.9A1.4 1.4 0 0 1 2.2 1.5Z"
+        fill="currentColor"
+      />
+      <circle cx="4.3" cy="5.25" r="0.8" fill="var(--bg-elev, #ffffff)" />
+      <circle cx="7.7" cy="5.25" r="0.8" fill="var(--bg-elev, #ffffff)" />
+    </svg>
+  );
+}
+
+/** Dashed hollow rounded square: quiet grayscale-distinct glyph for Coming Up. */
+export function UpcomingIcon() {
+  return (
+    <svg className="board-marker-svg" viewBox="0 0 12 12" width="11" height="11" aria-hidden="true">
+      <rect
+        x="1.6"
+        y="1.6"
+        width="8.8"
+        height="8.8"
+        rx="2.3"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.4"
+        strokeDasharray="2.2 1.5"
+      />
+    </svg>
+  );
+}
+
+export function BoardNodeMarkers({ markers }: { markers?: BoardFeatureMarkersViewModel }) {
+  if (!markers || (!markers.needsYou && !markers.upcoming)) return null;
+  return (
+    <span className="board-node-markers">
+      {markers.needsYou && (
+        <span
+          className="board-marker board-marker-needs-you"
+          data-board-marker="needs-you"
+          role="img"
+          aria-label={markers.needsYou.text}
+          title={markers.needsYou.text}
+        >
+          <NeedsYouIcon />
+        </span>
+      )}
+      {markers.upcoming && (
+        <span
+          className="board-marker board-marker-upcoming"
+          data-board-marker="upcoming"
+          role="img"
+          aria-label={markers.upcoming.text}
+          title={markers.upcoming.text}
+        >
+          <UpcomingIcon />
+        </span>
+      )}
+    </span>
   );
 }

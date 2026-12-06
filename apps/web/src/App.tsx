@@ -100,6 +100,10 @@ import {
   SignInScreen,
 } from "./views/AuthScreen.js";
 import { BoardView } from "./views/BoardView.js";
+import {
+  createBoardM8IntentHandlersFromClient,
+  shouldRefreshBoardForM8Update,
+} from "./state/board-m8.js";
 import { ConnectionBanner } from "./views/ConnectionBanner.js";
 import type { CardActionCallbacks, TaskPanelTab } from "./views/ConversationCardView.js";
 import { ConversationView } from "./views/ConversationView.js";
@@ -224,6 +228,7 @@ export function App({
   const [boardScenesByProject, setBoardScenesByProject] = useState<
     Readonly<Record<string, BoardScene | null>>
   >({});
+  const [m8BoardRefreshTick, setM8BoardRefreshTick] = useState(0);
   const [targetBoardAnchor, setTargetBoardAnchor] = useState<{
     featureId: string;
     sampleId?: string;
@@ -505,6 +510,7 @@ export function App({
           const activeId = selectedProjectIdRef.current;
           if (activeId) {
             void syncProjectM8(activeId);
+            setM8BoardRefreshTick(tick => tick + 1);
           }
           const openPanel = rightPanelRef.current;
           if (activeId && openPanel?.kind === "task") {
@@ -523,6 +529,10 @@ export function App({
                 : message.workItem.projectId;
 
         updateProjectM8State(frameProjectId, state => applyM8Frame(state, message));
+
+        if (shouldRefreshBoardForM8Update(message, selectedProjectIdRef.current)) {
+          setM8BoardRefreshTick(tick => tick + 1);
+        }
 
         if (frameProjectId === selectedProjectIdRef.current && shouldRefetchTaskOutcomes(message)) {
           void refreshTaskOutcomes(frameProjectId);
@@ -819,6 +829,7 @@ export function App({
       if (rightPanel?.kind === "task") {
         void loadTaskDetail(selectedProjectId, rightPanel.taskId, false);
       }
+      setM8BoardRefreshTick(tick => tick + 1);
     },
 
     async onAnswerQuestion(cardId, text) {
@@ -845,6 +856,7 @@ export function App({
       if (rightPanel?.kind === "task") {
         void loadTaskDetail(projectId, rightPanel.taskId, false);
       }
+      setM8BoardRefreshTick(tick => tick + 1);
     },
 
     async onReassignRoute(currentWorkItemId, routeCardId, targetWorkItemId) {
@@ -902,6 +914,7 @@ export function App({
       if (rightPanel?.kind === "task" && rightPanel.taskId === taskId) {
         void loadTaskDetail(selectedProjectId, taskId, false);
       }
+      setM8BoardRefreshTick(tick => tick + 1);
       return { status: "accepted" };
     },
 
@@ -963,6 +976,51 @@ export function App({
       }
     },
   };
+
+  const boardM8Handlers = m8
+    ? createBoardM8IntentHandlersFromClient(m8, {
+        onOpenTask: (workItemId, tab) => handleOpenTask(workItemId, tab),
+        onApprovalResolved: updatedEntry => {
+          updateProjectM8State(updatedEntry.projectId, state =>
+            applyRestConversationEntry(state, updatedEntry),
+          );
+          if (rightPanel?.kind === "task") {
+            void loadTaskDetail(updatedEntry.projectId, rightPanel.taskId, false);
+          }
+          setM8BoardRefreshTick(tick => tick + 1);
+        },
+        onQuestionAnswered: (projectId, _cardId, answerEntry) => {
+          updateProjectM8State(projectId, state => applyRestConversationEntry(state, answerEntry));
+          void Promise.all([m8.getConversation(projectId), m8.listWorkItems(projectId)])
+            .then(([convRes, workItemsRes]) => {
+              updateProjectM8State(projectId, state => {
+                let next = applyConversationRefresh(state, convRes);
+                next = applyWorkItemsSnapshot(next, workItemsRes, { onlyWhenNotSyncing: true });
+                return next;
+              });
+            })
+            .catch(err => {
+              setM8ErrorByProject(prev => ({
+                ...prev,
+                [projectId]:
+                  err instanceof Error ? err.message : "Failed to load project conversation",
+              }));
+            });
+          if (rightPanel?.kind === "task") {
+            void loadTaskDetail(projectId, rightPanel.taskId, false);
+          }
+          setM8BoardRefreshTick(tick => tick + 1);
+        },
+        onLandAccepted: workItem => {
+          updateProjectM8State(workItem.projectId, state => applyRestWorkItem(state, workItem));
+          void refreshTaskOutcomes(workItem.projectId);
+          if (rightPanel?.kind === "task" && rightPanel.taskId === workItem.id) {
+            void loadTaskDetail(workItem.projectId, workItem.id, false);
+          }
+          setM8BoardRefreshTick(tick => tick + 1);
+        },
+      })
+    : undefined;
 
   async function handleMessageTask(taskId: string, text: string) {
     if (!m8 || !selectedProjectId) return;
@@ -1195,6 +1253,8 @@ export function App({
                 onOpenTask={handleOpenTask}
                 rightPanelOverride={renderRightPanelContent(true)}
                 targetAnchor={targetBoardAnchor}
+                m8Handlers={boardM8Handlers}
+                m8RefreshTick={m8BoardRefreshTick}
                 onSceneLoaded={scene => {
                   if (!selectedProjectId) return;
                   setBoardScenesByProject(prev =>

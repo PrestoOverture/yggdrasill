@@ -79,6 +79,11 @@ import {
   type PositionedFeature,
   type PositionedTrunkNode,
   type TreeArrowKey,
+  applyBoardSceneM8Refresh,
+  createBoardSceneM8State,
+  dispatchBoardM8Intent,
+  type BoardM8IntentHandlers,
+  type BoardSceneM8State,
   type TreeNodeId,
   type TrunkNodeViewModel,
 } from "../state/board.js";
@@ -88,7 +93,13 @@ import type { BoardSignal } from "../state/workspace.js";
 import type { BoardViewMode } from "../state/preferences.js";
 import { BoardGraph } from "./BoardGraph.js";
 import { BoardRelationRail } from "./BoardRelationRail.js";
-import { ConcernIcon, ConcernMarker, FeatureName, FeatureSignal, SampleDotGlyph, StatusIcon, StatusTokenBadge, TreeStatusGlyph } from "./BoardNodeContent.js";
+import {
+  BoardM8ComingUpSection,
+  BoardM8DecisionCard,
+  BoardM8ReadyCard,
+  type BoardM8DispatchFn,
+} from "./BoardM8Cards.js";
+import { BoardNodeMarkers, ConcernIcon, ConcernMarker, FeatureName, FeatureSignal, SampleDotGlyph, StatusIcon, StatusTokenBadge, TreeStatusGlyph } from "./BoardNodeContent.js";
 import type { TaskPanelTab } from "./ConversationCardView.js";
 import { DraftBoardDialog } from "./DraftBoardDialog.js";
 import { MoveFeatureDialog } from "./MoveFeatureDialog.js";
@@ -115,6 +126,8 @@ type BoardViewProps = {
   rightPanelOverride?: ReactNode;
   targetAnchor?: { featureId: string; sampleId?: string; nonce: number } | null;
   onSceneLoaded?: (scene: BoardScene | null) => void;
+  m8Handlers?: BoardM8IntentHandlers;
+  m8RefreshTick?: number;
 };
 
 type SceneLoadState =
@@ -122,7 +135,13 @@ type SceneLoadState =
   | { kind: "loading" }
   | { kind: "not_found"; message: string }
   | { kind: "error"; message: string }
-  | { kind: "ready"; scene: BoardScene; revisionTick: number };
+  | {
+      kind: "ready";
+      projectId: string;
+      scene: BoardScene;
+      m8State: BoardSceneM8State;
+      revisionTick: number;
+    };
 
 type SampleLoadState =
   | { kind: "idle" }
@@ -411,7 +430,7 @@ function BranchNode({
   );
 }
 
-function FeatureNode({
+export function FeatureNode({
   feature,
   positioned,
   selected,
@@ -517,6 +536,7 @@ function FeatureNode({
             </span>
             <FeatureName className="board-tree-feature-name" fullTitle={feature.fullTitle} name={line1.title} />
             <ConcernMarker concern={feature.concern} />
+            <BoardNodeMarkers markers={feature.markers} />
             {feature.hasOutgoingTwig && (
               <span
                 className={`board-tree-leader ${leaderHighlighted ? "is-path-highlighted" : ""}`}
@@ -558,13 +578,23 @@ function FeatureNode({
   );
 }
 
-function L0AttentionRail({
+export function L0AttentionRail({
   rail,
+  mutationBusy = false,
   onDispatchIntent,
+  onDispatchM8,
 }: {
   rail: L0RailViewModel;
+  mutationBusy?: boolean;
   onDispatchIntent: (intent: BoardIntent) => void;
+  onDispatchM8?: BoardM8DispatchFn;
 }) {
+  const dispatchM8: BoardM8DispatchFn =
+    onDispatchM8 ??
+    (async () => ({ ok: false, error: STRINGS.board.m8.actionFailedFallback }));
+  const hasReadyItems = Boolean(rail.readyToMerge && rail.readyToMerge.items.length > 0);
+  const hasEntries = rail.attentionEntries.length > 0 || hasReadyItems;
+
   return (
     <div className="board-rail-content" data-rail-level="L0">
       <div className="board-rail-header">
@@ -572,32 +602,73 @@ function L0AttentionRail({
       </div>
 
       <div className="board-rail-scroll">
-        {rail.attention.length === 0 && rail.empty ? (
+        {!hasEntries && rail.empty ? (
           <div className="board-rail-empty">
             <p className="board-rail-empty-title">{rail.empty.text}</p>
             <p className="board-rail-empty-meta">{rail.empty.lastRunLine}</p>
           </div>
         ) : (
-          <ul className="board-attention-list">
-            {rail.attention.map((item, idx) => (
-              <li key={`${item.code}-${idx}`}>
-                <button
-                  type="button"
-                  className="board-attention-link"
-                  data-attention-code={item.code}
-                  disabled={!item.intent.enabled}
-                  title={item.intent.disabledReason ?? undefined}
-                  onClick={() => onDispatchIntent(item.intent)}
-                >
-                  <span className="board-attention-tag" data-attention-code={item.code}>
-                    {item.code === "acceptance_overridden" ? <ConcernIcon /> :
-                      STRINGS.board.attentionTags[item.code] ?? item.code}
-                  </span>
-                  <span className="board-attention-text">{item.text}</span>
-                </button>
-              </li>
-            ))}
-          </ul>
+          <>
+            {rail.attentionEntries.length > 0 && (
+              <ul className="board-attention-list">
+                {rail.attentionEntries.map((entry, idx) =>
+                  entry.kind === "decision" ? (
+                    <li key={`decision-${entry.decision.cardId}`} className="board-m8-attention-item">
+                      <BoardM8DecisionCard
+                        decision={entry.decision}
+                        features={entry.features}
+                        showUnscoped={true}
+                        mutationBusy={mutationBusy}
+                        onDispatchIntent={onDispatchIntent}
+                        onDispatchM8={dispatchM8}
+                      />
+                    </li>
+                  ) : (
+                    <li key={`${entry.item.code}-${idx}`}>
+                      <button
+                        type="button"
+                        className="board-attention-link"
+                        data-attention-code={entry.item.code}
+                        disabled={!entry.item.intent.enabled}
+                        title={entry.item.intent.disabledReason ?? undefined}
+                        onClick={() => onDispatchIntent(entry.item.intent)}
+                      >
+                        <span className="board-attention-tag" data-attention-code={entry.item.code}>
+                          {entry.item.code === "acceptance_overridden" ? (
+                            <ConcernIcon />
+                          ) : (
+                            STRINGS.board.attentionTags[entry.item.code] ?? entry.item.code
+                          )}
+                        </span>
+                        <span className="board-attention-text">{entry.item.text}</span>
+                      </button>
+                    </li>
+                  ),
+                )}
+              </ul>
+            )}
+
+            {rail.readyToMerge && rail.readyToMerge.items.length > 0 && (
+              <section
+                className="board-rail-section board-m8-ready-section"
+                data-board-section="ready-to-merge"
+              >
+                <h3 className="board-rail-section-title">{rail.readyToMerge.title}</h3>
+                <div className="board-m8-ready-list">
+                  {rail.readyToMerge.items.map(ready => (
+                    <BoardM8ReadyCard
+                      key={ready.workItemId}
+                      item={ready}
+                      features={ready.features}
+                      mutationBusy={mutationBusy}
+                      onDispatchIntent={onDispatchIntent}
+                      onDispatchM8={dispatchM8}
+                    />
+                  ))}
+                </div>
+              </section>
+            )}
+          </>
         )}
       </div>
     </div>
@@ -704,13 +775,18 @@ export function L1FeatureRail({
   rail,
   mutationBusy,
   onDispatchIntent,
+  onDispatchM8,
   onJumpToSession,
 }: {
   rail: L1RailViewModel;
   mutationBusy: boolean;
   onDispatchIntent: (intent: BoardIntent) => void;
+  onDispatchM8?: BoardM8DispatchFn;
   onJumpToSession: (sessionId: string) => void;
 }) {
+  const dispatchM8: BoardM8DispatchFn =
+    onDispatchM8 ??
+    (async () => ({ ok: false, error: STRINGS.board.m8.actionFailedFallback }));
   const [showAllBehaviours, setShowAllBehaviours] = useState(false);
   const [showAllSamples, setShowAllSamples] = useState(false);
   const [pathsExpanded, setPathsExpanded] = useState(rail.paths.visibleCount > 0);
@@ -814,6 +890,50 @@ export function L1FeatureRail({
       </div>
 
       <div className="board-rail-scroll">
+        {rail.waitingForYou && (
+          <section
+            className="board-rail-section board-m8-waiting-section"
+            data-board-section="waiting-for-you"
+          >
+            <h3 className="board-rail-section-title">{rail.waitingForYou.title}</h3>
+            <div className="board-m8-waiting-list">
+              {rail.waitingForYou.items.map(entry =>
+                entry.kind === "decision" ? (
+                  <BoardM8DecisionCard
+                    key={`decision-${entry.decision.cardId}`}
+                    decision={entry.decision}
+                    features={entry.decision.otherFeatures}
+                    featurePrefix={rail.waitingForYou!.alsoAffectsTitle}
+                    mutationBusy={mutationBusy}
+                    onDispatchIntent={onDispatchIntent}
+                    onDispatchM8={dispatchM8}
+                  />
+                ) : (
+                  <BoardM8ReadyCard
+                    key={`ready-${entry.ready.workItemId}`}
+                    item={entry.ready}
+                    features={entry.ready.otherFeatures}
+                    featurePrefix={rail.waitingForYou!.alsoAffectsTitle}
+                    mutationBusy={mutationBusy}
+                    onDispatchIntent={onDispatchIntent}
+                    onDispatchM8={dispatchM8}
+                  />
+                ),
+              )}
+            </div>
+          </section>
+        )}
+
+        {rail.comingUp && (
+          <BoardM8ComingUpSection
+            comingUp={rail.comingUp}
+            alsoAffectsTitle={rail.waitingForYou?.alsoAffectsTitle}
+            mutationBusy={mutationBusy}
+            onDispatchIntent={onDispatchIntent}
+            onDispatchM8={dispatchM8}
+          />
+        )}
+
         {rail.sinceLastSeen && (
           <section className="board-section" aria-label={rail.titles.sinceLastSeen}>
             <h3 className="board-section-title">{rail.titles.sinceLastSeen}</h3>
@@ -1347,6 +1467,8 @@ export function BoardView({
   rightPanelOverride,
   targetAnchor,
   onSceneLoaded,
+  m8Handlers,
+  m8RefreshTick,
 }: BoardViewProps) {
   const [sceneState, setSceneState] = useState<SceneLoadState>({ kind: "idle" });
   const [sampleState, setSampleState] = useState<SampleLoadState>({ kind: "idle" });
@@ -1379,6 +1501,7 @@ export function BoardView({
   projectIdRef.current = projectId;
   const sceneFetchTokenRef = useRef(0);
   const sampleFetchTokenRef = useRef(0);
+  const m8StateRef = useRef<{ projectId: string; state: BoardSceneM8State } | null>(null);
 
   const scene = sceneState.kind === "ready" ? sceneState.scene : null;
   const activeSampleScene = sampleState.kind === "ready" ? sampleState.sample : null;
@@ -1458,16 +1581,31 @@ export function BoardView({
         return;
       }
       if (result.status === "ok") {
+        const prevM8 =
+          m8StateRef.current?.projectId === id ? m8StateRef.current.state : null;
+        const nextM8State =
+          (prevM8
+            ? applyBoardSceneM8Refresh(prevM8, { kind: "scene", scene: result.scene })
+            : createBoardSceneM8State(result.scene)) ??
+          createBoardSceneM8State(result.scene);
+        if (prevM8 && nextM8State === prevM8) {
+          return;
+        }
+        m8StateRef.current = { projectId: id, state: nextM8State };
         setSceneState(prev => ({
           kind: "ready",
-          scene: result.scene,
+          projectId: id,
+          scene: nextM8State.scene,
+          m8State: nextM8State,
           revisionTick: prev.kind === "ready" ? prev.revisionTick + 1 : 1,
         }));
-        dispatchNav({ type: "reconcile", scene: result.scene });
+        dispatchNav({ type: "reconcile", scene: nextM8State.scene });
       } else if (result.status === "not_found") {
+        m8StateRef.current = null;
         setSceneState({ kind: "not_found", message: result.message });
         dispatchNav({ type: "go_to_board" });
       } else {
+        m8StateRef.current = null;
         setSceneState({ kind: "error", message: result.message });
       }
     },
@@ -1536,12 +1674,62 @@ export function BoardView({
     dispatchNav({ type: "go_to_board" });
 
     if (!projectId) {
+      m8StateRef.current = null;
       setSceneState({ kind: "idle" });
       return;
     }
 
     void fetchScene(projectId, true);
   }, [fetchScene, projectId]);
+
+  const seenM8RefreshTickRef = useRef(m8RefreshTick ?? 0);
+  useEffect(() => {
+    const tick = m8RefreshTick ?? 0;
+    if (tick === seenM8RefreshTickRef.current) return;
+    seenM8RefreshTickRef.current = tick;
+    if (projectId) {
+      void fetchScene(projectId, false);
+    }
+  }, [fetchScene, m8RefreshTick, projectId]);
+
+  const fallbackM8Handlers: BoardM8IntentHandlers = useMemo(
+    () => ({
+      resolveApproval: async () => {
+        throw new Error(STRINGS.board.m8.actionFailedFallback);
+      },
+      answerQuestion: async () => {
+        throw new Error(STRINGS.board.m8.actionFailedFallback);
+      },
+      mergeTask: async () => {
+        throw new Error(STRINGS.board.m8.actionFailedFallback);
+      },
+      openTask: (workItemId, tab) => onOpenTask?.(workItemId, tab),
+    }),
+    [onOpenTask],
+  );
+
+  const handleDispatchM8Intent: BoardM8DispatchFn = useCallback(
+    async opts => {
+      if (!projectId) {
+        return { ok: false, error: STRINGS.board.m8.actionFailedFallback };
+      }
+      const handlers = m8Handlers ?? fallbackM8Handlers;
+      const res = await dispatchBoardM8Intent({
+        projectId,
+        intent: opts.intent,
+        handlers,
+        answerText: opts.answerText,
+        acceptedConfirmations: opts.acceptedConfirmations,
+        requiredConfirmations: opts.requiredConfirmations,
+        extraConfirm: opts.extraConfirm,
+      });
+      if (res.ok && res.kind !== "opened") {
+        void fetchScene(projectId, false);
+      }
+      return res;
+    },
+    [fallbackM8Handlers, fetchScene, m8Handlers, projectId],
+  );
 
   const revisionTick = sceneState.kind === "ready" ? sceneState.revisionTick : 0;
   const navSampleFeatureId = nav.level === "L2" ? nav.featureId : null;
@@ -1765,9 +1953,13 @@ export function BoardView({
         onAskAgent,
         onSceneUpdate: updatedScene => {
           if (projectIdRef.current !== projectId) return;
+          const nextM8State = createBoardSceneM8State(updatedScene);
+          m8StateRef.current = { projectId, state: nextM8State };
           setSceneState(prev => ({
             kind: "ready",
+            projectId,
             scene: updatedScene,
+            m8State: nextM8State,
             revisionTick: prev.kind === "ready" ? prev.revisionTick + 1 : 1,
           }));
           dispatchNav({ type: "reconcile", scene: updatedScene });
@@ -2666,7 +2858,9 @@ export function BoardView({
               {nav.level === "L0" && (
             <L0AttentionRail
               rail={l0RailVm}
+              mutationBusy={actionBusy}
               onDispatchIntent={intent => void dispatchIntent(intent)}
+              onDispatchM8={handleDispatchM8Intent}
             />
           )}
 
@@ -2681,7 +2875,9 @@ export function BoardView({
           {nav.level === "branch" && !branchRailVm && (
             <L0AttentionRail
               rail={l0RailVm}
+              mutationBusy={actionBusy}
               onDispatchIntent={intent => void dispatchIntent(intent)}
+              onDispatchM8={handleDispatchM8Intent}
             />
           )}
 
@@ -2691,6 +2887,7 @@ export function BoardView({
               rail={l1RailVm}
               mutationBusy={actionBusy}
               onDispatchIntent={intent => void dispatchIntent(intent)}
+              onDispatchM8={handleDispatchM8Intent}
               onJumpToSession={onJumpToSession}
             />
           )}
@@ -2698,7 +2895,9 @@ export function BoardView({
           {nav.level === "L1" && !l1RailVm && (
             <L0AttentionRail
               rail={l0RailVm}
+              mutationBusy={actionBusy}
               onDispatchIntent={intent => void dispatchIntent(intent)}
+              onDispatchM8={handleDispatchM8Intent}
             />
           )}
 

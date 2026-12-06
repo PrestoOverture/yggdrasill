@@ -17,7 +17,7 @@ import {
   type BoardViewportMeasurement,
 } from "../state/board-scene.js";
 import { STRINGS } from "../i18n/strings.js";
-import { ConcernMarker, FeatureName, FeatureSignal, TreeStatusGlyph } from "./BoardNodeContent.js";
+import { BoardNodeMarkers, ConcernMarker, FeatureName, FeatureSignal, TreeStatusGlyph } from "./BoardNodeContent.js";
 
 type GraphLayout = ReturnType<typeof layoutBoardGraph>;
 type GraphEdge = GraphLayout["edges"][number];
@@ -208,7 +208,16 @@ export function BoardGraph({ scene, nav, lens, viewport, paneRef, projectName, m
                 data-salience={node.salience}
                 data-related={node.related}
                 data-board-status={node.status.code}
-                aria-label={[node.title, node.status.text, node.concern?.label, node.signal?.text ?? node.branchName].filter(Boolean).join(" — ")}
+                aria-label={[
+                  node.title,
+                  node.status.text,
+                  node.concern?.label,
+                  node.markers?.needsYou?.text,
+                  node.markers?.upcoming?.text,
+                  node.signal?.text ?? node.branchName,
+                ]
+                  .filter(Boolean)
+                  .join(" — ")}
                 aria-current={node.selected ? "true" : undefined}
                 aria-keyshortcuts="R"
                 tabIndex={getGraphNodeTabIndex(featureId, activeNode, !!focusedEdgeKey && visibleEdgeKeys.has(focusedEdgeKey))}
@@ -242,6 +251,7 @@ export function BoardGraph({ scene, nav, lens, viewport, paneRef, projectName, m
                   <span className="board-tree-status-mark"><TreeStatusGlyph visual={node.dotVisual} /></span>
                   <FeatureName name={node.name} className="board-graph-node-name" />
                   <ConcernMarker concern={node.concern} />
+                  <BoardNodeMarkers markers={node.markers} />
                 </span>
                 {node.signal ? (
                   <FeatureSignal
