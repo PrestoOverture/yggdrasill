@@ -79,7 +79,7 @@ export async function makeAcceptanceLand(root: string, board: Board | undefined 
   const newNames = new Set(frozenNew.map(test => test.test));
   const frozenRuns = version.baseRuns ?? [];
   const withheld = record.packageExposed ? "Acceptance package exposed" :
-    record.suppressAcceptanceProof ? "Land used an override" :
+    record.suppressAcceptanceProof ? "Merge used an override" :
     !exact ? "Kept acceptance from the earlier candidate" :
     result.report.outcome !== "pass" ? "Acceptance did not pass" : undefined;
   const anchors: Anchor[] = [];

@@ -278,7 +278,7 @@ export function boardVerificationReader(root: string, head: string, runs: BoardR
     const reason = proof ? undefined : latest?.outcome === "error" ? "Acceptance Verify could not obtain a result" :
       changed ? "The feature paths or bound test file changed" : failedDiagnostic || failedPublic ? "A later applicable run failed" :
       land.withheld ??
-      "The mapped acceptance case or its public binding lacks passing Land evidence";
+      "The mapped acceptance case or its public binding lacks passing merge evidence";
     return {
       verification: { ...provenance, state: proof ? "verified" : outcome === "error" ? "error" :
         anchor.proof ? "changed_since" : "unfalsified", reason },
@@ -393,7 +393,7 @@ export function boardVerificationReader(root: string, head: string, runs: BoardR
       if (await relevantChanges(record.commit, paths, file)) {
         return expired("The feature paths or bound test file changed");
       }
-      if (await proofBlockedByLand(featureId, record.commit)) return expired("A later Land withheld verification");
+      if (await proofBlockedByLand(featureId, record.commit)) return expired("A later merge withheld verification");
       if (await bindingChanged(record.commit, changed.includes(boardFile), caseFallback)) {
         return expired("The test binding or feature paths changed");
       }
