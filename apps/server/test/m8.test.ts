@@ -696,7 +696,9 @@ sandboxTest("a coordinator credits error stores the selected model and profile h
       const coordinator = (await h.history()).conversation.coordinator;
       return coordinator?.status === "error" ? coordinator : undefined;
     });
-    const quota = { model: "fixture-coordinator-model", hint: "Choose another model in the profile" };
+    const quota = {
+      model: "fixture-coordinator-model", hint: "Choose another model in the profile", code: "choose_another_model" as const,
+    };
     expect(coordinator).toMatchObject({ detail: "quota", quotaError: quota });
     expect(h.store.replayEvents(0, sessionId).map(({ event }) => event)).toContainEqual({
       kind: "error", message: "Agent prompt failed: You're out of usage credits", quota,
@@ -4677,16 +4679,19 @@ for (const reviseFromReady of [false, true]) {
       await until("revision base container", () => engine.running?.volume.endsWith("-v2") || undefined);
       for (let i = 0; i < 2; i++) h.advance(3 * 60_000 + 1);
       expect((await h.item(task.number))).toMatchObject({
-        state: "working", candidateSha: exact.candidateSha, acceptance: { version: 2, state: "checking" },
+        state: "working", candidateSha: exact.candidateSha, acceptanceActivity: "base_revision",
+        acceptance: { version: 2, state: "checking" },
       });
       baseGate.resolve();
       await until("revision candidate container", () => engine.runs.length === 6 && engine.running || undefined);
       for (let i = 0; i < 2; i++) h.advance(3 * 60_000 + 1);
       expect((await h.item(task.number))).toMatchObject({
-        state: "working", candidateSha: exact.candidateSha, acceptance: { version: 2, state: "frozen" },
+        state: "working", candidateSha: exact.candidateSha, acceptanceActivity: "candidate",
+        acceptance: { version: 2, state: "frozen" },
       });
       candidateGate.resolve();
       const revised = await h.item(task.number, item => item.state === "reviewing");
+      expect(revised).not.toHaveProperty("acceptanceActivity");
       expect(revised.acceptance).toMatchObject({ version: 2, patch: { outcome: "pass" } });
       expect(reviewTarget(h, revised)).toMatchObject({ candidateSha: exact.candidateSha, attempt: exact.attempt + 1 });
       expect(h.store.m8.tasks.get(h.project.id, task.id)?.integrationId).toBe(originalIntegration);
@@ -4718,6 +4723,7 @@ sandboxTest("M11 a frozen revision supersedes an in-flight gate for the same can
     const task = await packagedTask(h, packageId);
     const oldRun = await until("original gate container", () => engine.running);
     const current = await h.item(task.number);
+    expect(current.acceptanceActivity).toBe("candidate");
     const { outputs } = await h.callResults({ name: "acceptance_revise", args: {
       packageId, reason: "Replace the running gate", files: { "run.sh": "# revision" },
     } });
@@ -4944,9 +4950,15 @@ for (const revision of [false, true]) {
       const deliveries = () => h.store.replayEvents(0, current.item.sessionId!)
         .filter(({ event }) => event.kind === "user_message").length;
       const before = deliveries();
-      engine.holdRun = undefined;
+      const item = { ...current.item };
+      delete item.acceptanceActivity;
+      h.store.m8.tasks.set(h.project.id, task.id, { ...current, item });
       await h.restart();
+      await until("resumed acceptance container", () => engine.runs.length === (revision ? 7 : 4) ? engine.running : undefined);
+      expect((await h.item(task.number)).acceptanceActivity).toBe("candidate");
+      hold.resolve();
       const resumed = await h.item(task.number, item => item.state === "reviewing");
+      expect(resumed).not.toHaveProperty("acceptanceActivity");
       expect((await approveReview(h, resumed))[0].isError).toBeUndefined();
       const ready = await h.ready(task.number);
       expect(ready.candidateSha).toBe(current.item.candidateSha!);
@@ -4980,6 +4992,7 @@ sandboxTest("M11 restart restores the earlier gate after interrupting a revision
     await until("in-flight revision base check", () => engine.running?.volume.endsWith("-v2") || undefined);
     await h.restart();
     const restored = await h.ready(task.number);
+    expect(restored).not.toHaveProperty("acceptanceActivity");
     expect(restored).toMatchObject({
       candidateSha: ready.candidateSha, acceptance: { version: 1, patch: { outcome: "infra_error" } },
       reviewVerdict: { outcome: "concern", summary: "acceptance failing: 0" },

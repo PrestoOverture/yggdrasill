@@ -80,7 +80,7 @@ type LiveSession = {
 type TurnEnd = Extract<AgentEvent, { kind: "turn_end" }>;
 const readOnlyKinds = new Set(["read", "search", "think", "fetch"]);
 const BACKGROUND_QUIET_MS = 3_000;
-const quotaDetails = (model: string) => ({ model, hint: "Choose another model in the profile" });
+const quotaDetails = (model: string) => ({ model, hint: "Choose another model in the profile", code: "choose_another_model" as const });
 const credentialKey = /(?:^|_)(?:API_KEY|ACCESS_KEY|TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIALS?|PRIVATE_KEY)(?:_|$)/i;
 
 function managedRole(session: SessionInfo): ManagedRole | undefined {

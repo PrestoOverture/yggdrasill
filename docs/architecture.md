@@ -696,6 +696,7 @@ type AcceptanceSummary = {
   overlapCount?: number; packageExposed?: boolean; stalled?: boolean;
 };
 // WorkItem and WorkItemCandidate add acceptance?: AcceptanceSummary.
+// WorkItem carries acceptanceActivity?: "candidate" | "base_revision" while the Task's acceptance gate is pending.
 // create_task adds acceptancePackageId?: string.
 // Merge adds confirmAcceptanceFailed?: true.
 // Merge HTTP 409: { error: string; code: "acceptance_failed_confirmation_required"; candidateSha: string }.
@@ -828,7 +829,7 @@ A briefing that carries unanswered person messages is their delivery. When its p
 
 `acceptance_revise` accepts optional `fromVersion` for a frozen version of the same package. In this mode `files` adds or replaces named files, `deleteFiles` removes named files, and omitting both re-runs the earlier contents. A disposable container mounts the source volume read-only and applies changes to a new volume. The server receives only file metadata from the copy, verifies the expected digest at both base runs, and activates the revision only after the usual checks pass.
 
-Quota failures record the launch profile model or “agent default” and the hint “Choose another model in the profile”. The coordinator conversation and session error cards display those details.
+Quota failures record the launch profile model or “agent default” in `model`, the legacy `hint` “Choose another model in the profile” and optional `code: "choose_another_model"` for localization in the coordinator conversation and session error cards.
 
 ## Board mode: act on the Board, see what is coming (M12, roundtable 2026-12-06)
 
@@ -837,6 +838,7 @@ Record: `docs/m12-roundtable/`. Consensus of all three seats after round 2 unles
 - **Map nodes stay signal-only.** No buttons, inputs or popovers inside a Tree or Graph rect; rects never move. A node linked to a pending person decision shows one small "needs you" glyph inside its rect; a node with upcoming work shows a quiet dashed marker. Clicking the node selects it as today; the L1 rail then shows the decision at the top.
 - **What can be done from the Board rail (L0 attention and L1 inspector):** worker permission approvals (option click only), question cards (short inline answer), and Merge of a Ready Task with its existing confirmations (partial checks, checks unavailable, acceptance failed) shown inline, with a link to the Task panel's Diff tab. Base-behind / Rebase & retest, stalled, failed, interrupted, rework, cancel, discard, host check and Merge during `reviewing` are pointers that open the Task panel (Rebase stays in the Task panel because a rebuild replaces the candidate and its checks; Gemini moved to this in round 2, Claude accepted). L2 is unchanged. Coordinator shell permission cards stay in the conversation.
 - **Deduplication.** One L0 entry per approval / question card (by card ID) and one per Ready Task. A card is linked to the Task's declared `featureIds` and, where available, to features its live activity or candidate diff touches; it appears in each linked feature's L1 with "also affects …". Resolving it anywhere (conversation, Task panel, Board) clears it everywhere. Unscoped Tasks and coordinator questions appear in L0 only, never on a phantom node.
+- **Unscoped chips.** `scene.m8.titles.projectWide` is an optional Board-language title for L0 entries with empty `featureIds`.
 - **Attention.** A new attention code for pending decisions, ranked after `failed` and the forced-Merge concern and before `active`. It does not reuse `urgent` and does not dim passing features; a node with a pending decision is never dimmed under the `attention` lens. Ready Tasks form a separate calm L0 group "Ready to merge", with base-behind and overdue shown there as context.
 - **Upcoming** = Tasks in `queued` or `waiting (dependency)` with declared `featureIds`. The state is a server fact; the scope is coordinator-declared and labelled as planned. Quiet: no salience, not in the attention lens; details on hover / focus and in an L1 "Coming up" list (Task number, title, blocker). Not included: coordinator intent before `create_task`, worker ACP plans, predicted paths. *Dissent (Gemini, round 2):* also show `working` Tasks whose declared features have no observed activity yet, so a Task does not vanish between dispatch and its first edit; Claude (round 2) and Codex were against. Revisit if the Real Test shows the gap.
 - **`active` fix.** `board/activity.ts` reads managed worktrees only for sessions with `runId` (M2 runs); M8 Task workers carry `worktreeId`. M8 worktree diffs must count, so a Task turns `active` on its first observed touch in both views.

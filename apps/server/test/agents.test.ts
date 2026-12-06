@@ -940,7 +940,9 @@ test.each([
       expect(JSON.stringify(events)).not.toContain(secret);
       expect(events).toContainEqual({
         kind: "error", message: expectedError,
-        ...(expectedDetail && { quota: { model: model ?? "agent default", hint: "Choose another model in the profile" } }),
+        ...(expectedDetail && { quota: {
+          model: model ?? "agent default", hint: "Choose another model in the profile", code: "choose_another_model",
+        } }),
       });
       expect(events).toContainEqual({ kind: "turn_end", stopReason: "error" });
       expect(events.at(-1)).toEqual(

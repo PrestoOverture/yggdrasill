@@ -119,6 +119,12 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
   function update(record: TaskRecord, patch: Partial<WorkItem>): TaskRecord {
     const item = { ...record.item, ...patch, updatedAt: date() } as WorkItem;
     if (item.state !== "waiting" && "wait" in item) delete (item as Partial<typeof item>).wait;
+    const pending = record.pendingAcceptance;
+    if (item.state === "working" && pending) {
+      item.acceptanceActivity = pending.revision === undefined ? "candidate" : "base_revision";
+    } else {
+      delete item.acceptanceActivity;
+    }
     // Attached packages stay private until the candidate pipeline publishes its first summary.
     if (record.acceptance && (item.acceptance || record.integrationAttempt)) {
       item.acceptance = acceptanceSummary({ ...record, item }, acceptance.version(item.projectId, {
@@ -670,7 +676,7 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
 
   function queueAcceptance(record: TaskRecord, tree: string | undefined, revision?: number) {
     return update({ ...record, review: undefined, pendingAcceptance: { tree, revision } }, {
-      state: "working", detail: revision ? "Checking an acceptance revision on the base" : "Running acceptance on the candidate",
+      state: "working", detail: revision === undefined ? "Running acceptance on the candidate" : "Checking an acceptance revision on the base",
       ...(revision !== undefined && { reviewVerdict: undefined }),
       acceptance: record.item.acceptance && { ...record.item.acceptance, stalled: undefined },
     });
@@ -1430,6 +1436,11 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
         record = update({ ...record, recoveryBlocked: undefined }, {
           detail: "Task worktree verified. Resume or send a message to continue",
         });
+        projectState.write(project.id, tx => tx.task(record));
+      }
+      if (item.state === "working" && record.pendingAcceptance && !record.item.acceptanceActivity) {
+        // Pending gates saved by earlier versions can resume with their activity exposed.
+        record = update(record, {});
         projectState.write(project.id, tx => tx.task(record));
       }
       if (record.acceptance && !record.acceptanceResult && (item.state === "ready" || item.state === "reviewing")) {
