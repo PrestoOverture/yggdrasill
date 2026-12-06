@@ -530,7 +530,12 @@ export type L2FailureKindMeta = {
 
 export type L2VerificationViewModel = {
   state: SampleVerification["state"];
-  acceptance?: { version?: number; inProcess: boolean };
+  acceptance?: {
+    version?: number;
+    inProcess: boolean;
+    proofKind?: "structure";
+    proofLabel?: string;
+  };
   referenceLabel?: string;
   headline: string;
   taskNumber: number | null;
@@ -1651,7 +1656,7 @@ export function formatL2HistoryResultText(
 }
 
 export function describeL2Verification(
-  verification: SampleVerification | undefined,
+  verification: BoardSampleScene["verification"],
   taskNumberById?: ReadonlyMap<string, number>,
   acceptanceTasksById?: ReadonlyMap<string, WorkItem>,
   language?: string,
@@ -1662,9 +1667,12 @@ export function describeL2Verification(
   const reason = verification.reason?.trim() || null;
 
   if (verification.source === "acceptance") {
+    const compilerText = verification.text?.trim() || null;
+    const isStructure = verification.proofKind === "structure";
     const verified = verification.state === "verified";
     const label = verified ? STRINGS.acceptance.provenance : STRINGS.acceptance.noProof;
-    const headline = shortSha ? `${label} @${shortSha}` : label;
+    const headline = compilerText ?? (shortSha ? `${label} @${shortSha}` : label);
+    const proofLabel = !compilerText && isStructure ? STRINGS.acceptance.structureProof : undefined;
     const id = verification.workItemId;
     const task = id ? acceptanceTasksById?.get(id) : undefined;
     const taskNumber = id ? task?.number ?? taskNumberById?.get(id) ?? null : null;
@@ -1674,14 +1682,22 @@ export function describeL2Verification(
       : undefined;
     const inProcess = verification.isolation === "in-process";
     const context = taskLabel ? ` (${taskLabel}${version === undefined ? "" : `, v${version}`})` : "";
+    const parts = [`${headline}${context}`];
+    if (proofLabel) parts.push(proofLabel);
+    if (inProcess) parts.push(STRINGS.acceptance.isolation["in-process"]);
     return {
       state: verification.state,
-      acceptance: { version, inProcess },
+      acceptance: {
+        version,
+        inProcess,
+        ...(isStructure && { proofKind: "structure" as const }),
+        ...(proofLabel && { proofLabel }),
+      },
       headline,
       taskNumber,
       taskLabel,
       workItemId: taskNumber === null ? null : id ?? null,
-      fullText: `${headline}${context}${inProcess ? ` · ${STRINGS.acceptance.isolation["in-process"]}` : ""}`,
+      fullText: parts.join(" · "),
       detail: reason,
     };
   }
