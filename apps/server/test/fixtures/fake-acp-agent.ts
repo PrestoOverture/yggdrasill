@@ -21,6 +21,16 @@ if (agentArgs.includes("--fail-on-start")) {
   writeSync(2, `boom ${process.env.FAKE_AGENT_TOKEN} ${process.env.FAKE_REGISTRY_API_KEY}\n`);
   process.exit(1);
 }
+async function traceSession(method: string, params: { _meta?: unknown; mcpServers?: McpServer[] }) {
+  if (!process.env.FAKE_SESSION_TRACE) return;
+  const userSettings = await readFile(join(process.env.HOME!, ".claude", "settings.json")).then(
+    () => "readable", (error: NodeJS.ErrnoException) => error.code,
+  );
+  await appendFile(process.env.FAKE_SESSION_TRACE, JSON.stringify({
+    method, meta: params._meta, connectors: process.env.ENABLE_CLAUDEAI_MCP_SERVERS,
+    mcp: params.mcpServers?.map(server => server.name), userSettings, pluginMcp: process.env.CLAUDE_CODE_SKIP_PLUGIN_MCP_SERVERS,
+  }) + "\n");
+}
 if (agentArgs[0] === "--probe-file-boundary") {
   const { writes, reads, moves, links } = JSON.parse(agentArgs[1]) as {
     writes: Record<string, string>;
@@ -144,6 +154,7 @@ const connection = new AgentApp()
       throw new Error(`session refused ${process.env.FAKE_AGENT_TOKEN}`);
     }
     mcpServer = params.mcpServers[0];
+    await traceSession("session/new", params);
     if (process.env.FAKE_MCP_CONFIG_FILE) {
       await writeFile(process.env.FAKE_MCP_CONFIG_FILE, JSON.stringify(params.mcpServers), { mode: 0o600 });
     }
@@ -156,6 +167,7 @@ const connection = new AgentApp()
     }
     loaded = true;
     mcpServer = params.mcpServers?.[0];
+    await traceSession("session/load", params);
     await client.notify("session/update", {
       sessionId, update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Replay from agent" } },
     });
@@ -191,6 +203,15 @@ const connection = new AgentApp()
     if (prompt?.type !== "text") throw new Error("Expected text prompt");
     if (process.env.FAKE_PROMPT_FILE) {
       await writeFile(process.env.FAKE_PROMPT_FILE, prompt.text, { mode: 0o600 });
+    }
+    if (prompt.text === "/mcp" && agentArgs.includes("--probe-mcp-status")) {
+      const name = mcpServer?.name;
+      if (!name) throw new Error("Probe did not supply Yggdrasill MCP");
+      const extra = process.env.FAKE_PROBE_UNEXPECTED_MCP;
+      await message(extra
+        ? `**MCP servers:** 2 (1 failed, 1 connected)\n\n**Failed**\n- \`${extra}\`: synthetic-token-must-never-be-printed\n\n**Connected**\n- \`${name}\`: 1 tool`
+        : `**MCP servers:** 1 (1 connected)\n\n**Connected**\n- \`${name}\`: 1 tool`);
+      return { stopReason: "end_turn" };
     }
     if (agentArgs.includes("--refuse-prompts")) {
       await message("Fixture refuses to run commands");

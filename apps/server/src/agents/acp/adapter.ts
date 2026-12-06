@@ -13,6 +13,16 @@ import { createRedactor, createUpdateMapper, mapSubagentUpdate } from "./updates
 type Launch = {
   agentId: string; command: string; args: string[]; cwd: string; env: NodeJS.ProcessEnv; secretValues: string[];
   privateAcceptance?: boolean;
+  projectSettingsOnly?: boolean;
+};
+
+// The pinned Claude adapter passes these options through on both new and loaded sessions.
+// The "local" source also enables per-checkout MCP entries stored in the person's .claude.json.
+const claudeWorkerMeta = {
+  claudeCode: { options: {
+    settingSources: ["project"],
+    settings: { disableClaudeAiConnectors: true, syncClaudeAiPlugins: false, syncClaudeAiSkills: false },
+  } },
 };
 
 type StartupWatch = {
@@ -147,7 +157,9 @@ function extractAcpError(error: unknown): { reason: string; fallback: string } {
   return { reason: "", fallback: "" };
 }
 
-export function spawnAcp({ agentId, command, args, cwd, env, secretValues, privateAcceptance }: Launch, watch: StartupWatch = defaultStartupWatch) {
+export function spawnAcp({ agentId, command, args, cwd, env, secretValues, privateAcceptance, projectSettingsOnly }: Launch,
+  watch: StartupWatch = defaultStartupWatch) {
+  const sessionMetadata = agentId === "claude" && projectSettingsOnly ? { _meta: claudeWorkerMeta } : {};
   const child = Bun.spawn([command, ...args], {
     cwd, env, stdin: "pipe", stdout: "pipe", stderr: "pipe",
   });
@@ -453,7 +465,7 @@ export function spawnAcp({ agentId, command, args, cwd, env, secretValues, priva
       });
     },
     async newSession(options) {
-      const session = await startupRequest("session/new", options);
+      const session = await startupRequest("session/new", { ...options, ...sessionMetadata });
       if (!session.sessionId || redactor.redact(session.sessionId) !== session.sessionId) {
         throw new Error("Invalid ACP session ID");
       }
@@ -466,7 +478,7 @@ export function spawnAcp({ agentId, command, args, cwd, env, secretValues, priva
       loading = true;
       try {
         sessionId = id;
-        const response = await startupRequest("session/load", { sessionId: id, cwd, mcpServers });
+        const response = await startupRequest("session/load", { sessionId: id, cwd, mcpServers, ...sessionMetadata });
         captureMode(response);
       } finally {
         loading = false;

@@ -197,6 +197,7 @@ export async function confine(role: ManagedRole | "integration-check", cwd: stri
       const homePaths = await workerHomePaths(homes);
       workerPaths = {
         ...state, ...homePaths, scratch,
+        readDenied: [...homePaths.readDenied, ...await withCanonicalPaths(state.claudeUserSettings)],
         privatePaths: outsideRepository(await workerPrivatePaths(serverData), repositoryPaths),
         dockerSockets: await dockerSocketPaths(homes, [process.env.DOCKER_HOST, launchEnv.DOCKER_HOST]),
         writeDenied: [...homePaths.writeDenied, ...await withCanonicalPaths(state.protectedEntries), hooks],
@@ -206,9 +207,17 @@ export async function confine(role: ManagedRole | "integration-check", cwd: stri
         Object.assign(workerEnv, await workerNpxEnvironment(scratch, state.home, state.subpaths));
       }
       if (options.agentId === "codex") {
-        const codex = await workerCodexLaunch(cwd, scratch, launchEnv);
+        const codex = await workerCodexLaunch(cwd, scratch, state.codexHome, launchEnv);
         workerPaths.writeDenied.push(codex.launcher);
         Object.assign(workerEnv, codex.env);
+      }
+      if (options.agentId === "claude") {
+        Object.assign(workerEnv, {
+          ENABLE_CLAUDEAI_MCP_SERVERS: "false",
+          // A previously synced cloud plugin can still have a local MCP declaration.
+          CLAUDE_CODE_SKIP_PLUGIN_MCP_SERVERS: "1",
+          CLAUDE_CODE_SKIP_PLUGIN_MCP_SERVERS_EXCEPT: "",
+        });
       }
     }
     const filesystemPolicy = policy(repositoryPaths, serverData, privateFiles, worker,

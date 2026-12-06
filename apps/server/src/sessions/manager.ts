@@ -95,8 +95,6 @@ function roleMode(agentId: string, role: ManagedRole): string | undefined {
 const autonomousWorkerModes: Readonly<Record<string, readonly string[]>> = {
   claude: ["bypassPermissions"],
   codex: ["agent-full-access"],
-  antigravity: ["always-proceed", "dangerously-skip-permissions"],
-  gemini: ["yolo"],
 };
 
 // Claude saves "Always allow" to `.claude/settings.local.json` in its working directory. A confined
@@ -304,18 +302,16 @@ export function createSessionManager({
     let boundary: Awaited<ReturnType<typeof confine>> | undefined;
     let agentSessionId = session.agentSessionId;
     try {
-      if (autonomous && !autonomousModes.length) throw ineligible("No qualifying mode is configured for this adapter.");
+      // Only adapters that can exclude personal MCP servers and connectors may skip approvals.
+      if (role === "task-worker" && autonomous && !autonomousModes.length) {
+        throw ineligible("Autonomous Task workers require an adapter with personal MCP and connector isolation (Claude or Codex).");
+      }
       if (role && dataDir) boundary = await confine(role, session.cwd, store.getProject(session.projectId)!.path, dataDir, id, {
         agentId: session.agentId, command: config.command, env: config.effectiveEnv, fixtureHome: workerFixtureHome,
       });
       if (role === "coordinator" && !boundary) throw new ApiError(409, "Coordinator filesystem confinement is unavailable");
       if (role === "task-worker" && !boundary) throw new ApiError(409, "Task worker filesystem confinement is unavailable");
-      const args = autonomous && session.agentId === "antigravity"
-        ? [...config.args, "--sandbox=false", "--dangerously-skip-permissions"] : config.args;
-      const env = {
-        ...config.effectiveEnv, ...boundary?.env,
-        ...(autonomous && session.agentId === "gemini" && { GEMINI_SANDBOX: "false" }),
-      };
+      const env = { ...config.effectiveEnv, ...boundary?.env };
       if (role === "task-worker" && boundary && beforeWorkerLaunch) {
         const launcher = { command: boundary.command, args: boundary.args };
         await beforeWorkerLaunch({ cwd: session.cwd, launcher, env });
@@ -325,8 +321,9 @@ export function createSessionManager({
       const connection = spawnAcp({
         ...config, cwd: session.cwd, secretValues, env,
         privateAcceptance: role === "coordinator",
+        projectSettingsOnly: role === "task-worker",
         command: boundary?.command ?? config.command,
-        args: boundary ? [...boundary.args, config.command, ...args] : args,
+        args: boundary ? [...boundary.args, config.command, ...config.args] : config.args,
       });
       const owned: LiveSession = {
         connection, model: connection.redact(config.model), managedRole: role, secretValues, mcpAccess, approvals: new Map(),
