@@ -22,11 +22,11 @@ async function checkCheckoutIndex(root: string) {
     const present = await lstat(join(gitDir, marker)).catch(error => {
       if (!isMissing(error)) throw error;
     });
-    if (present) throw new ApiError(409, "Finish the Git operation in the registered checkout before landing");
+    if (present) throw new ApiError(409, "Finish the Git operation in the registered checkout before merging");
   }
   const index = gitFields(await git(root, "ls-files", "-v", "-z"));
   if (index.some(entry => /^[Sa-z] /.test(entry))) {
-    throw new ApiError(409, "Land requires a full checkout with no hidden index changes");
+    throw new ApiError(409, "Merge requires a full checkout with no hidden index changes");
   }
 }
 
@@ -42,13 +42,13 @@ async function checkLocalFiles(root: string, item: Landable, recovering = false)
   const touched = gitFields(changed).map(normalize);
   const entries = gitFields(status);
   if (entries.some(entry => recovering ? entry.startsWith("?? ") : !entry.startsWith("!! "))) {
-    throw new ApiError(409, "The registered checkout has local changes. Commit or stash them before landing");
+    throw new ApiError(409, "The registered checkout has local changes. Commit or stash them before merging");
   }
   for (const entry of entries) {
     if (!entry.startsWith("!! ")) continue;
     const path = normalize(entry.slice(3).replace(/\/$/, ""));
     if (touched.some(file => file === path || file.startsWith(path + "/") || path.startsWith(file + "/"))) {
-      throw new ApiError(409, "An ignored local file overlaps the candidate. Move it out of the checkout before landing");
+      throw new ApiError(409, "An ignored local file overlaps the candidate. Move it out of the checkout before merging");
     }
   }
 }
@@ -70,7 +70,7 @@ async function withLockedHead(root: string, item: Landable, command: string, act
   try {
     child.stdin.write(`start\n${command}\nprepare\n`);
     if ((await replies.next()).value !== "start: ok" || (await replies.next()).value !== "prepare: ok") {
-      throw new ApiError(409, "Git could not lock the target branch for landing");
+      throw new ApiError(409, "Git could not lock the target branch for the merge");
     }
     prepared = true;
     if (await checkoutBranch(root) !== targetRef(item)) {
@@ -79,7 +79,7 @@ async function withLockedHead(root: string, item: Landable, command: string, act
     await action();
     child.stdin.end("commit\n");
     if ((await replies.next()).value !== "commit: ok" || await exit !== 0) {
-      throw new ApiError(409, "Git could not finish landing. Check the index and working tree before retrying");
+      throw new ApiError(409, "Git could not finish the merge. Check the index and working tree before retrying");
     }
   } finally {
     if (!child.stdin.writableEnded) child.stdin.end(prepared ? "abort\n" : undefined);

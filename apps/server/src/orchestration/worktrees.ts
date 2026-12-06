@@ -339,7 +339,7 @@ export function removeLandedWorktree(projectPath: string, id: string, tip: strin
     if (current !== tip) throw new WorktreeError(409, "The worker branch moved after the candidate was built");
     await gitLine(repo.root, "--no-replace-objects", "merge-base", "--is-ancestor", tip, candidate).catch(error => {
       if (error.code !== 1) throw error;
-      throw new WorktreeError(409, "The landed candidate does not contain the worker tip");
+      throw new WorktreeError(409, "The merged candidate does not contain the worker tip");
     });
     if (registered) {
       if (await git(path, "--no-optional-locks", "-c", "core.fsmonitor=false", "status", "--porcelain=v1",

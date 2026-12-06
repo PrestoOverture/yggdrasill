@@ -215,7 +215,7 @@ export async function removeHostCheck(attempt: string) {
 }
 
 function hostCheckDetail(reason: string, next: string) {
-  return `${reason} The Task is still ready and the candidate is still unlanded. ${next}`;
+  return `${reason} The Task is still ready and the candidate is awaiting merge. ${next}`;
 }
 
 function hostTestCases(count: number, status: "failing" | "skipped") {

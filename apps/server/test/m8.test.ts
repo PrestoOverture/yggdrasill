@@ -430,7 +430,10 @@ sandboxTest("coordinator briefing replies stay in History and user replies reach
     const sessionId = conversation.coordinator!.sessionId!;
     expect((await h.history()).entries).toEqual([]);
     const events = (await h.sessionEvents(sessionId)).map(({ event }) => event);
-    expect(events.find(event => event.kind === "user_message")).toMatchObject({ coordinatorTurnKind: "briefing" });
+    const briefing = events.find(event => event.kind === "user_message");
+    expect(briefing).toMatchObject({ coordinatorTurnKind: "briefing" });
+    expect(briefing?.text).toContain("The person uses Merge to apply a ready candidate.");
+    expect(briefing?.text).not.toMatch(/\b(?:land|lands|landed|landing|unlanded)\b/i);
     expect(events.filter(event => event.kind === "agent_message").map(event => event.text).join("")).toBe("Acknowledged");
     await until("briefing prompt over WebSocket", () => frames.find(frame => frame.type === "event" &&
       frame.envelope.sessionId === sessionId && frame.envelope.event.kind === "user_message" &&
@@ -1362,7 +1365,7 @@ sandboxTest("can send a failed Task reference verbatim to the coordinator", asyn
       wait: { blocker: { workItemId: ready.id, taskNumber: 2, state: "failed" }, owner: { kind: "coordinator" } },
     });
     h.advance(2_000);
-    await h.reply("Task #3: Waiting for #2 to land. Prerequisite #2 failed");
+    await h.reply("Task #3: Waiting for #2 to merge. Prerequisite #2 failed");
     expect(h.store.getSession(failed.sessionId!)?.status).toBe("closed");
     await until("failed worker scratch disposal", async () => !(await workerScratch(failed.sessionId!)).length || undefined);
     const { messages } = await h.detail(failed);
@@ -1418,7 +1421,7 @@ sandboxTest("reassigning a queued follow-up leaves the ready source candidate la
     const hostCard = await h.card("task_ready", card => card.kind === "task_ready" && card.candidate.hostCheck?.outcome === "unavailable");
     expect(hostCard.card).toMatchObject({ candidate: { hostCheck: {
       outcome: "unavailable", candidateSha: source.candidateSha,
-      detail: "This candidate has no Board test command, so the host check did not run. The Task is still ready and the candidate is still unlanded. Use Rebase & retest to build a new candidate after updating the Board test settings.",
+      detail: "This candidate has no Board test command, so the host check did not run. The Task is still ready and the candidate is awaiting merge. Use Rebase & retest to build a new candidate after updating the Board test settings.",
     } } });
     await h.land(source, true);
     expect((await h.item(1, item => item.state === "landed")).candidateSha).toBe(source.candidateSha);
@@ -1472,7 +1475,7 @@ sandboxTest("cancelled and discarded prerequisites wake the coordinator within o
     const cancelled = await cancel();
     await cancel();
 
-    const detail = "Waiting for #1 to land. Prerequisite #1 cancelled";
+    const detail = "Waiting for #1 to merge. Prerequisite #1 cancelled";
     expect((await h.detail(dependent)).workItem).toMatchObject({
       state: "waiting",
       wait: { owner: { kind: "coordinator" }, detail,
@@ -1499,7 +1502,7 @@ sandboxTest("cancelled and discarded prerequisites wake the coordinator within o
     const discard = () => h.api("POST", `${h.taskPath(prerequisite)}/discard`, 200);
     await discard();
     await discard();
-    const discardedDetail = "Waiting for #1 to land. Prerequisite #1 discarded";
+    const discardedDetail = "Waiting for #1 to merge. Prerequisite #1 discarded";
     expect((await h.detail(dependent)).workItem).toMatchObject({
       wait: { owner: { kind: "coordinator" }, detail: discardedDetail,
         blocker: { workItemId: prerequisite.id, taskNumber: 1, state: "discarded" } },
@@ -1535,7 +1538,7 @@ sandboxTest("an integration-parked prerequisite wakes the coordinator and clears
       { workItemId: parked.id, event: "failed", attempt: 1, caughtBy: "tests" },
       { workItemId: parked.id, event: "failed", attempt: 2, caughtBy: "tests" },
     ]);
-    const detail = "Waiting for #1 to land. Prerequisite #1 failed";
+    const detail = "Waiting for #1 to merge. Prerequisite #1 failed";
     const blocked = (await h.detail(dependent)).workItem;
     expect(blocked).toMatchObject({
       state: "waiting", wait: { reason: "dependency", owner: { kind: "coordinator" }, detail,
@@ -1921,7 +1924,7 @@ sandboxTest("conflict repair gives the worker and coordinator the exact target a
     await until("coordinator queue drained after Land", () =>
       h.store.m8.turns.list(h.project.id).every(turn => turn.state !== "queued" && turn.state !== "running") || undefined);
     expect(h.store.replayEvents(0, approval.card.sessionId).some(({ event }) =>
-      event.kind === "user_message" && event.text.includes("Integration is ready to land"))).toBeFalse();
+      event.kind === "user_message" && event.text.includes("Integration is ready to "))).toBeFalse();
     expect(await h.item(1)).toEqual(landed);
     const readyCards = (await h.detail(landed)).cards.filter(entry => entry.card.kind === "task_ready");
     expect(readyCards).toHaveLength(1);
@@ -2241,7 +2244,7 @@ sandboxTest("host test failures leave the Task ready and a rebase requires fresh
     await h.api("POST", path, 202, { candidateSha });
     const failed = await h.ready(1, item => !item.hostCheckRunning && item.hostCheck?.outcome === "failed");
     expect(failed.hostCheck).toMatchObject({ boundary: "host", failureKind: "tests", counts: { failed: 1 },
-      detail: "The host check reported 1 failing test case. The Task is still ready and the candidate is still unlanded. Review the failures and send the Task a follow-up with what needs fixing. Run the host check again if the failure was temporary.",
+      detail: "The host check reported 1 failing test case. The Task is still ready and the candidate is awaiting merge. Review the failures and send the Task a follow-up with what needs fixing. Run the host check again if the failure was temporary.",
     });
     const detail = await h.detail(failed);
     const card = await h.card("task_ready", card => card.kind === "task_ready" && card.candidate.hostCheck?.outcome === "failed");
@@ -2320,7 +2323,7 @@ sandboxTest("host check cards explain preparation, setup, runner, timeout and sk
         if (workItem.state === "ready" && !workItem.hostCheckRunning && hostCheck?.detail?.includes(reason)) return workItem;
       }, 15_000);
       const check = result.hostCheck;
-      expect(check?.detail).toContain("The Task is still ready and the candidate is still unlanded.");
+      expect(check?.detail).toContain("The Task is still ready and the candidate is awaiting merge.");
       expect(check?.detail).toContain(next);
       expect(check).toMatchObject({ candidateSha, boundary: "host", outcome, ...(failureKind && { failureKind }) });
       expect(result.checks).toEqual(ready.checks);
@@ -2715,10 +2718,22 @@ sandboxTest("a coalesced wake keeps the current Ready candidate and drops a disc
     const kept = await h.ready(1);
     const discarded = await h.ready(2);
     await h.api("POST", `${h.taskPath(discarded)}/discard`, 200);
+    const turns = h.store.m8.turns;
+    const pending = turns.list(h.project.id).find(turn => turn.kind === "wake" && turn.state === "queued");
+    if (!pending?.signals) throw new Error("Expected queued Ready signals");
+    expect(pending.signals).toHaveLength(2);
+    for (const item of [kept, discarded]) expect(pending.signals).toContainEqual(expect.objectContaining({
+      taskNumber: item.number, detail: "Worker finished. Integration is ready to merge", readyCandidateSha: item.candidateSha,
+    }));
+    // Ready signals saved before the candidate SHA was added carried only the old detail text.
+    turns.set(h.project.id, pending.id, { ...pending, signals: pending.signals.map(signal => ({
+      ...signal, readyCandidateSha: undefined, detail: "Worker finished. Integration is ready to land",
+    })) });
     h.advance(2_100);
     const wake = await h.reply("WAKE");
     if (wake.kind !== "message") throw new Error("Expected the coordinator wake response");
-    expect(wake.message.text).toContain("Task #1: Worker finished. Integration is ready to land");
+    expect(wake.message.text).toContain("Task #1: Worker finished. Integration is ready to merge");
+    expect(wake.message.text).not.toMatch(/\b(?:land|lands|landed|landing|unlanded)\b/i);
     expect(wake.message.text).not.toContain("Task #2:");
     expect(wake.message.text).not.toContain("Worker wrote discarded.txt");
     expect((await h.sessionEvents(conversation.coordinator!.sessionId!)).map(({ event }) => event))

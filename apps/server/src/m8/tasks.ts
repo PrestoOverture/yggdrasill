@@ -31,7 +31,7 @@ import {
 } from "./task-git.js";
 
 export type TaskSignal = (tx: LedgerWrite, record: TaskRecord, detail: string, report?: string, readyCandidateSha?: string) => void;
-export const readyToLandDetail = "Worker finished. Integration is ready to land";
+export const readyToLandDetail = "Worker finished. Integration is ready to merge";
 
 const closedStates = new Set(["cancelled", "discarded", "landed", "failed", "landing"]);
 const cancellable = new Set(["queued", "working", "waiting", "interrupted", "reviewing"]);
@@ -132,14 +132,14 @@ export function createTasks(store: Store, ledger: Ledger, sessions: SessionManag
       const state = item.state === "interrupted" && integrationBlocked ? "failed" : item.state;
       if (state === "failed" || state === "cancelled" || state === "discarded") {
         return {
-          ...waiting("dependency", `Waiting for #${item.number} to land. Prerequisite #${item.number} ${state}`, { kind: "coordinator" }),
+          ...waiting("dependency", `Waiting for #${item.number} to merge. Prerequisite #${item.number} ${state}`, { kind: "coordinator" }),
           blocker: { workItemId: item.id, taskNumber: item.number, state },
         };
       }
     }
     const dependency = pending[0]?.item;
     if (dependency) {
-      return waiting("dependency", `Waiting for #${dependency.number} to land`, { kind: "work_item", workItemId: dependency.id });
+      return waiting("dependency", `Waiting for #${dependency.number} to merge`, { kind: "work_item", workItemId: dependency.id });
     }
   }
 
@@ -1013,7 +1013,7 @@ export function createTasks(store: Store, ledger: Ledger, sessions: SessionManag
       await removeLandedWorktree(project.path, item.id, item.tipSha, item.candidateSha);
     } catch (error) {
       const reason = error instanceof WorktreeError ? error.message : "Git could not verify or remove it";
-      console.warn(`Kept landed Task ${item.id} worker checkout or branch: ${reason}`);
+      console.warn(`Kept merged Task ${item.id} worker checkout or branch: ${reason}`);
     }
   }
 
@@ -1063,21 +1063,21 @@ export function createTasks(store: Store, ledger: Ledger, sessions: SessionManag
     }
     const failed = acceptanceFailed(record);
     if (failed && !request.confirmAcceptanceFailed) {
-      throw new CandidateActionError("Confirm landing with failed acceptance", "acceptance_failed_confirmation_required", request.candidateSha);
+      throw new CandidateActionError("Confirm merge with failed acceptance", "acceptance_failed_confirmation_required", request.candidateSha);
     }
     if (record.item.checks.outcome === "unavailable" && !request.confirmChecksUnavailable) {
-      throw new CandidateActionError("Confirm landing with checks unavailable", "checks_unavailable_confirmation_required", request.candidateSha);
+      throw new CandidateActionError("Confirm merge with checks unavailable", "checks_unavailable_confirmation_required", request.candidateSha);
     }
     const { hostCheck } = record.item;
     const hostPassed = hostCheck?.boundary === "host" &&
       hostCheck.candidateSha === request.candidateSha && hostCheck.outcome === "passed";
     if (record.item.checks.outcome === "partial" && !hostPassed && !request.confirmPartialChecks) {
-      throw new CandidateActionError("Confirm landing with skipped checks", "partial_checks_confirmation_required", request.candidateSha,
+      throw new CandidateActionError("Confirm merge with skipped checks", "partial_checks_confirmation_required", request.candidateSha,
         record.item.checks.counts.skipped);
     }
     const reviewing = record.item.state === "reviewing";
     if (reviewing && !request.confirmUnreviewed) {
-      throw new CandidateActionError("Confirm landing before coordinator review", "unreviewed_confirmation_required", request.candidateSha);
+      throw new CandidateActionError("Confirm merge before coordinator review", "unreviewed_confirmation_required", request.candidateSha);
     }
     const prepared = update({
       ...record, landOverride: failed ? "acceptance_failed" : reviewing ? "unreviewed" : undefined,
@@ -1102,7 +1102,7 @@ export function createTasks(store: Store, ledger: Ledger, sessions: SessionManag
             rebuild(project, landing, head);
           } else {
             if (check(project.id, taskId).checkoutPrepared) await restorePreparedCheckout(project, landing.item).catch(() => {});
-            const detail = error instanceof ApiError ? error.message : "Could not land the candidate. Check the registered checkout and target branch";
+            const detail = error instanceof ApiError ? error.message : "Could not merge the candidate. Check the registered checkout and target branch";
             ledger.write(project.id, tx => {
               tx.task(update(landing, { state: reviewing ? "reviewing" : "ready", detail }));
               postLandRefusal(tx, landing.item, landing.item.candidateSha, detail);
@@ -1124,7 +1124,7 @@ export function createTasks(store: Store, ledger: Ledger, sessions: SessionManag
       pump(project);
     });
     landings.set(taskId, done);
-    void done.catch(error => console.error("Task landing failed", error));
+    void done.catch(error => console.error("Task merge failed", error));
     return item;
   }
 
