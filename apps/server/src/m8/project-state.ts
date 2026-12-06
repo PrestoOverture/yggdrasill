@@ -6,11 +6,11 @@ import type {
 import type { Store } from "../store/index.js";
 import type { TaskRecord } from "../store/m8.js";
 
-export function createLedger(store: Store, publish: (frame: M8ServerUpdate) => void, now: () => number) {
+export function createProjectState(store: Store, publish: (frame: M8ServerUpdate) => void, now: () => number) {
   const db = store.m8;
   const date = (ms = now()) => new Date(ms).toISOString();
 
-  function stage<T>(projectId: string, operation: (tx: LedgerWrite) => T) {
+  function stage<T>(projectId: string, operation: (tx: ProjectStateWrite) => T) {
     const project = db.project(projectId);
     const frames: M8ServerUpdate[] = [];
     const revision = ++project.revision;
@@ -59,7 +59,7 @@ export function createLedger(store: Store, publish: (frame: M8ServerUpdate) => v
 
   return {
     db, date, now, stage,
-    write<T>(projectId: string, operation: (tx: LedgerWrite) => T): T {
+    write<T>(projectId: string, operation: (tx: ProjectStateWrite) => T): T {
       const transaction = store.transaction(() => stage(projectId, operation));
       transaction.publish();
       return transaction.result;
@@ -72,7 +72,7 @@ export function createLedger(store: Store, publish: (frame: M8ServerUpdate) => v
   };
 }
 
-type LedgerWrite = {
+type ProjectStateWrite = {
   project: ReturnType<Store["m8"]["project"]>;
   entry<T extends ConversationEntry>(value: T): T;
   message(message: ConversationMessage): ConversationMessageEntry;
@@ -83,5 +83,5 @@ type LedgerWrite = {
   conversation(): void;
 };
 
-export type Ledger = ReturnType<typeof createLedger>;
-export type { LedgerWrite };
+export type ProjectStateManager = ReturnType<typeof createProjectState>;
+export type { ProjectStateWrite };

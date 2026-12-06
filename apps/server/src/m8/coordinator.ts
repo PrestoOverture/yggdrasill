@@ -8,7 +8,7 @@ import { readBoardTool } from "../mcp/board-tools.js";
 import type { SessionManager } from "../sessions/manager.js";
 import type { Store } from "../store/index.js";
 import type { CoordinatorTurn, TaskRecord } from "../store/m8.js";
-import type { Ledger } from "./ledger.js";
+import type { ProjectStateManager } from "./project-state.js";
 import { checkSummary, isTurnActivity, readyToLandDetail, type TaskSignal } from "./tasks.js";
 
 const confirmationTtlMs = 5 * 60_000;
@@ -26,9 +26,9 @@ export class ProviderConfirmation extends ApiError {
   }
 }
 
-export function createCoordinator(store: Store, ledger: Ledger, sessions: SessionManager, wakeMs: number,
+export function createCoordinator(store: Store, projectState: ProjectStateManager, sessions: SessionManager, wakeMs: number,
   reviewProgress: (project: Project) => void) {
-  const { db, now } = ledger;
+  const { db, now } = projectState;
   const running = new Set<string>();
   const selecting = new Set<string>();
   const starting = new Set<string>();
@@ -117,7 +117,7 @@ export function createCoordinator(store: Store, ledger: Ledger, sessions: Sessio
       await sessions.close(session.id);
       throw error;
     }
-    ledger.write(id, tx => {
+    projectState.write(id, tx => {
       tx.project.provider = config;
       const profileChanged = tx.project.settings.coordinatorProfileId !== profileId;
       tx.project.settings.coordinatorProfileId = profileId;
@@ -323,7 +323,7 @@ export function createCoordinator(store: Store, ledger: Ledger, sessions: Sessio
     }
     let replyThrough = 0;
     try {
-      const result = await sessions.promptAndWait(sessionId, text, () => ledger.stage(id, tx => {
+      const result = await sessions.promptAndWait(sessionId, text, () => projectState.stage(id, tx => {
         tx.project.lastCoordinatorReplySeq ??= db.lastCoordinatorReplySeq(id);
         const request = turn.conversationMessageId && db.entries.get(id, turn.conversationMessageId);
         replyThrough = request ? request.seq : tx.project.seq;
@@ -333,7 +333,7 @@ export function createCoordinator(store: Store, ledger: Ledger, sessions: Sessio
       }).publish, turn.review ? reviewText(project, turn, sessionId, false) :
         turn.acceptanceSignals?.length ? wakeText({ ...turn, acceptanceSignals: undefined }) : undefined);
       if (stopped) return;
-      ledger.write(id, tx => {
+      projectState.write(id, tx => {
         const latest = db.turns.get(id, turn.id) ?? turn;
         const completed = result.stopReason === "end_turn" ||
           (turn.review && (result.stopReason === "refusal" || result.stopReason === "max_tokens"));
@@ -346,7 +346,7 @@ export function createCoordinator(store: Store, ledger: Ledger, sessions: Sessio
       if (result.stopReason === "error") blocked.add(id);
     } catch (error) {
       if (stopped) return;
-      ledger.write(id, tx => {
+      projectState.write(id, tx => {
         db.turns.set(id, turn.id, { ...turn, state: "interrupted" });
         tx.project.turn = undefined;
       });
@@ -389,7 +389,7 @@ export function createCoordinator(store: Store, ledger: Ledger, sessions: Sessio
             const entry: CoordinatorTurn = {
               id: randomUUID(), chainId: randomUUID(), kind: "briefing", text: "", state: "queued", availableAt: now(),
             };
-            ledger.write(id, () => db.turns.set(id, entry.id, entry));
+            projectState.write(id, () => db.turns.set(id, entry.id, entry));
             turn = entry;
           }
           recovering.delete(id);
@@ -401,7 +401,7 @@ export function createCoordinator(store: Store, ledger: Ledger, sessions: Sessio
       } catch (error) {
         if (stopped) return;
         blocked.add(id);
-        ledger.write(id, tx => {
+        projectState.write(id, tx => {
           const coordinator = tx.project.conversation.coordinator;
           if (coordinator) {
             tx.project.conversation.coordinator = { ...coordinator, status: "error",
@@ -429,7 +429,7 @@ export function createCoordinator(store: Store, ledger: Ledger, sessions: Sessio
       }
     }
     if (event.kind === "status") {
-      ledger.write(id, tx => {
+      projectState.write(id, tx => {
         const coordinator = tx.project.conversation.coordinator;
         if (coordinator?.sessionId !== sessionId) return;
         tx.project.conversation.coordinator = { ...coordinator, status: event.status, detail: event.detail,
@@ -438,7 +438,7 @@ export function createCoordinator(store: Store, ledger: Ledger, sessions: Sessio
       });
       if (event.status === "idle") queueMicrotask(() => pump(project));
     } else if (event.kind === "error" && event.quota) {
-      ledger.write(id, tx => {
+      projectState.write(id, tx => {
         const coordinator = tx.project.conversation.coordinator;
         if (coordinator?.sessionId !== sessionId) return;
         tx.project.conversation.coordinator = { ...coordinator, quotaError: event.quota };
@@ -448,7 +448,7 @@ export function createCoordinator(store: Store, ledger: Ledger, sessions: Sessio
       // Session events already retain these chunks for History, including across a restart.
       if (active?.kind === "briefing") return;
       const entryId = streams.get(event.messageId);
-      ledger.write(id, tx => {
+      projectState.write(id, tx => {
         const previous = entryId && db.entries.get(id, entryId);
         const status = event.final ? "complete" : "streaming";
         if (previous && previous.kind === "message" && previous.message.role === "coordinator") {
@@ -469,7 +469,7 @@ export function createCoordinator(store: Store, ledger: Ledger, sessions: Sessio
       entry.message.role === "coordinator" && entry.message.status === "streaming");
     const turns = db.turns.list(id).filter(turn => turn.state === "running");
     if (!meta.conversation.coordinator && !turns.length && !streams.length) return;
-    ledger.write(id, tx => {
+    projectState.write(id, tx => {
       for (const entry of streams) if (entry.kind === "message" && entry.message.role === "coordinator") {
         tx.entry({ ...entry, message: { ...entry.message, status: "interrupted" } });
       }
@@ -499,7 +499,7 @@ export function createCoordinator(store: Store, ledger: Ledger, sessions: Sessio
 
   function queueBriefing(id: string) {
     const turn: CoordinatorTurn = { id: randomUUID(), chainId: randomUUID(), kind: "briefing", text: "", state: "queued", availableAt: now() };
-    ledger.write(id, () => db.turns.set(id, turn.id, turn));
+    projectState.write(id, () => db.turns.set(id, turn.id, turn));
   }
 
   return {

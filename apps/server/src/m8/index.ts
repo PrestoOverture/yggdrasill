@@ -14,7 +14,7 @@ import type { Store } from "../store/index.js";
 import type { CoordinatorTurn } from "../store/m8.js";
 import type { createWebSocketHub } from "../ws/hub.js";
 import { createCoordinator } from "./coordinator.js";
-import { createLedger } from "./ledger.js";
+import { createProjectState } from "./project-state.js";
 import { createTasks } from "./tasks.js";
 
 export type M8Timings = {
@@ -38,9 +38,9 @@ export function createM8Engine(store: Store, sessions: SessionManager, hub: Retu
   dataDir: string, overrides?: Partial<M8Timings>, engine: ContainerEngine = new DockerContainerEngine(),
   acceptanceOptions?: AcceptanceRunOptions) {
   const timings = { ...defaults, ...overrides };
-  const ledger = createLedger(store, hub.publishM8, timings.now);
-  const { db, date, now } = ledger;
-  const coordinator = createCoordinator(store, ledger, sessions, timings.wakeMs, reviewProgress);
+  const projectState = createProjectState(store, hub.publishM8, timings.now);
+  const { db, date, now } = projectState;
+  const coordinator = createCoordinator(store, projectState, sessions, timings.wakeMs, reviewProgress);
   const acceptance = createAcceptancePackages(store, engine, dataDir, (project, signal, chainId) => {
     coordinator.acceptanceWake(project, signal, chainId);
     queueMicrotask(() => { void ready.then(() => {
@@ -48,7 +48,7 @@ export function createM8Engine(store: Store, sessions: SessionManager, hub: Retu
       coordinator.pump(project);
     }); });
   }, acceptanceOptions);
-  const tasks = createTasks(store, ledger, sessions, coordinator, timings.waitingMs, dataDir, hub.publishBoard, acceptance);
+  const tasks = createTasks(store, projectState, sessions, coordinator, timings.waitingMs, dataDir, hub.publishBoard, acceptance);
   let stopped = false;
 
   function reviewProgress(current: Project) {
@@ -68,7 +68,7 @@ export function createM8Engine(store: Store, sessions: SessionManager, hub: Retu
       entry.kind === "card" && entry.card.kind === "approval" && entry.card.sessionId === sessionId);
     if (event.kind === "approval_request") {
       if (previous) return;
-      ledger.write(id, tx => {
+      projectState.write(id, tx => {
         tx.card({
           kind: "approval", sessionId, workItemId: taskId, requestId: event.requestId, title: event.title,
           options: event.options, toolCallId: event.toolCallId, subagentId: event.subagentId, resolution: null,
@@ -77,7 +77,7 @@ export function createM8Engine(store: Store, sessions: SessionManager, hub: Retu
       });
     } else if (previous?.kind === "card" && previous.card.kind === "approval" && !previous.card.resolution) {
       const card = previous.card;
-      ledger.write(id, tx => {
+      projectState.write(id, tx => {
         tx.entry({ ...previous, card: { ...card, resolution: { optionId: event.optionId, resolvedAt: date() } } });
         if (taskId) tasks.refreshWait(tx, tasks.check(id, taskId));
       });
@@ -164,14 +164,14 @@ export function createM8Engine(store: Store, sessions: SessionManager, hub: Retu
     if (explicit && !referenced) throw new ApiError(404, `Task #${explicit[1]} not found`);
     // A closed Task mentioned in passing ("I landed #4.") leaves the message with the coordinator.
     const target = referenced && !tasks.closedToMessages(referenced) ? referenced : undefined;
-    const pending = !forceCoordinator && !target && approvalReply.test(text.trim()) ? ledger.cards(id).filter(({ card }) =>
+    const pending = !forceCoordinator && !target && approvalReply.test(text.trim()) ? projectState.cards(id).filter(({ card }) =>
       card.kind === "approval" && !card.resolution).map(entry => entry.id) : [];
     if (!target && !pending.length) {
       coordinator.ensureAvailable(id);
       coordinator.requireProvider(current);
     }
 
-    const message = ledger.write(id, tx => {
+    const message = projectState.write(id, tx => {
       const entry = tx.message({ role: "user", text, anchors, ...(pending.length && { pendingApprovalCardIds: pending }) });
       if (target) tasks.queue(tx, target, text, "user", { conversationMessageId: entry.id, route: true });
       else if (!pending.length) userTurn(current, entry);
@@ -206,14 +206,14 @@ export function createM8Engine(store: Store, sessions: SessionManager, hub: Retu
     const request = { ...input, title: sessions.redact(sessionId, input.title), brief: sessions.redact(sessionId, input.brief) };
     const create = await tasks.prepare(current, request, input);
     if (activeCoordinator(current, sessionId).id !== turn.id) throw new ApiError(409, "The coordinator turn has ended");
-    const result = ledger.write(id, tx => {
+    const result = projectState.write(id, tx => {
       const records = tasks.records(id);
       const needsConfirmation = [turn.chainId, ...(turn.relatedChainIds ?? [])].some(chainId =>
         records.filter(record => record.chainId === chainId || record.relatedChainIds?.includes(chainId)).length >= 2);
       if (!needsConfirmation) return create(tx, turn.chainId, turn.relatedChainIds);
       const pending = db.decisions.list(id).find(decision => decision.chainId === turn.chainId &&
         JSON.stringify(decision.request) === JSON.stringify(request) &&
-        ledger.cards(id).some(({ id, card }) => id === decision.cardId && card.kind === "question" && !card.resolution));
+        projectState.cards(id).some(({ id, card }) => id === decision.cardId && card.kind === "question" && !card.resolution));
       if (pending) return db.entries.get(id, pending.cardId);
       const card = tx.card({ kind: "question", sessionId,
         text: `Start another Task from this request, “${request.title}”? Reply “confirm” or “decline”.`, resolution: null });
@@ -240,7 +240,7 @@ export function createM8Engine(store: Store, sessions: SessionManager, hub: Retu
     const create = decision && affirmative.test(text.trim()) && await tasks.prepare(current, decision.request);
     const question = get();
     const card = question.card;
-    const message = ledger.write(id, tx => {
+    const message = projectState.write(id, tx => {
       const entry = tx.message({ role: "user", text, anchors: [], questionCardId: cardId });
       tx.entry({ ...question, card: { ...card, resolution: { status: "answered", messageId: entry.id, resolvedAt: date() } } });
       if (decision) {
@@ -281,7 +281,7 @@ export function createM8Engine(store: Store, sessions: SessionManager, hub: Retu
       if (patch.maxConcurrentTasks !== undefined && patch.maxConcurrentTasks < tasks.occupied(current.id)) {
         throw new ApiError(409, "The limit cannot be lower than the number of occupied Task slots");
       }
-      ledger.write(current.id, tx => { Object.assign(tx.project.settings, patch); tx.settings(); });
+      projectState.write(current.id, tx => { Object.assign(tx.project.settings, patch); tx.settings(); });
       tasks.pump(current);
       const { revision, settings } = db.project(current.id);
       return { revision, settings };
@@ -346,7 +346,7 @@ export function createM8Engine(store: Store, sessions: SessionManager, hub: Retu
             const turn = activeCoordinator(current, sessionId);
             tasks.guardWorkerText(tasks.check(id, taskId), text);
             const conversationMessageId = turn.conversationMessageId;
-            const routed = ledger.write(id, tx => tasks.queue(tx, tasks.check(id, taskId), sessions.redact(sessionId, text), "coordinator",
+            const routed = projectState.write(id, tx => tasks.queue(tx, tasks.check(id, taskId), sessions.redact(sessionId, text), "coordinator",
               { conversationMessageId, route: Boolean(conversationMessageId) }));
             tasks.pump(current);
             return routed;
@@ -358,7 +358,7 @@ export function createM8Engine(store: Store, sessions: SessionManager, hub: Retu
           list: () => tasks.records(id).map(({ item }) => item),
           get(taskId: string) {
             const { item } = tasks.check(id, taskId);
-            const failedCheckCards = ledger.cards(id, taskId).filter(({ card }) => card.kind === "task_failed" && card.checks);
+            const failedCheckCards = projectState.cards(id, taskId).filter(({ card }) => card.kind === "task_failed" && card.checks);
             return failedCheckCards.length ? { ...item, failedCheckCards } : item;
           },
           diff: (taskId: string) => tasks.candidateDiff(current, taskId),
@@ -382,7 +382,7 @@ export function createM8Engine(store: Store, sessions: SessionManager, hub: Retu
           ask(text: string) {
             const record = tasks.fromSession(id, sessionId);
             if (!record?.activeDelivery) throw new ApiError(409, "A worker question requires an active Task turn");
-            return ledger.write(id, tx => {
+            return projectState.write(id, tx => {
               const entry = tx.card({ kind: "question", sessionId, workItemId: record.item.id,
                 text: sessions.redact(sessionId, text), resolution: null });
               tasks.refreshWait(tx, record);
@@ -393,7 +393,7 @@ export function createM8Engine(store: Store, sessions: SessionManager, hub: Retu
       }
     },
     direct(current: Project, taskId: string, text: string) {
-      const message = ledger.write(current.id, tx => tasks.queue(tx, tasks.check(current.id, taskId), text, "user"));
+      const message = projectState.write(current.id, tx => tasks.queue(tx, tasks.check(current.id, taskId), text, "user"));
       tasks.pump(current);
       return message;
     },
