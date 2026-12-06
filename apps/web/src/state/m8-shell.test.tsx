@@ -3606,7 +3606,7 @@ describe("M8 Web Shell SSR rendering against stubbed runtime", () => {
 
     // Demo host check with plain-language detail (#17) on Ready card + TaskPanel Checks & Land tabs
     const demoHostDetail = detail17.workItem.hostCheck!.detail!;
-    expect(demoHostDetail).toContain("The Task is still ready and the candidate is still unmerged.");
+    expect(demoHostDetail).toContain("The Task is still ready and the candidate is awaiting merge.");
 
     const demoReadyHostFailedHtml = renderToStaticMarkup(
       <ConversationCardView

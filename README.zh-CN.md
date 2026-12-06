@@ -60,13 +60,16 @@
 
 ![分支树看板，失败的功能被高亮](docs/images/board-tree.zh.png)
 
+每个项目一个对话：卡片由服务端代码发出，只保留此刻用得上的按钮。
+
+![项目对话里的可以合并、问题和需要审批卡片](docs/images/conversation-cards.zh.png)
+
+<details>
+<summary>更多截图</summary>
+
 关系图视图：箭头指向依赖被改功能的其他功能，方便顺带检查。
 
 ![看板关系图](docs/images/board-graph.zh.png)
-
-每个项目一个对话：卡片由服务端代码发出，只保留此刻用得上的按钮。
-
-![项目对话里的任务、审批和卡住卡片](docs/images/conversation-cards.zh.png)
 
 就绪卡片：候选 SHA、测试统计、diff，以及可选的本机完整检查。
 
@@ -75,6 +78,8 @@
 任务面板：完整对话、diff 和沙箱/本机检查记录，卡片不够看时再点开。
 
 ![任务面板里的沙箱检查和主机检查证据](docs/images/task-panel.zh.png)
+
+</details>
 
 ## 快速开始
 

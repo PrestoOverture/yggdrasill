@@ -60,13 +60,16 @@ Fixed-layout Board tree: failures light up, and the right rail lists what needs 
 
 ![Board tree with one failing feature highlighted](docs/images/board-tree.en.png)
 
+One conversation per project: the server posts the cards, each with only the actions that apply now.
+
+![Project conversation with ready-to-merge, question and approval cards](docs/images/conversation-cards.en.png)
+
+<details>
+<summary>More screenshots</summary>
+
 Relation graph: arrows point to dependent features to check after a change.
 
 ![Board relation graph](docs/images/board-graph.en.png)
-
-One conversation per project: code-posted cards with only the actions that apply now.
-
-![Project conversation with task, approval and stalled cards](docs/images/conversation-cards.en.png)
 
 Ready-to-merge card: candidate SHA, check counts, diff, and an optional host check.
 
@@ -75,6 +78,8 @@ Ready-to-merge card: candidate SHA, check counts, diff, and an optional host che
 Task panel: full thread, diff, and confined/host check runs when a card is not enough.
 
 ![Task panel showing confined and host check evidence](docs/images/task-panel.en.png)
+
+</details>
 
 ## Quick start
 

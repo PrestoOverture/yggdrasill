@@ -1143,7 +1143,7 @@ export function createM8StubRuntime(): M8StubRuntime {
         finishedAt: "2026-12-03T09:08:00.000Z",
         failureKind: "tests",
         detail:
-          "The host check reported 1 failing test case. The Task is still ready and the candidate is still unmerged. Review the failures and send the Task a follow-up with what needs fixing. Run the host check again if the failure was temporary.",
+          "The host check reported 1 failing test case. The Task is still ready and the candidate is awaiting merge. Review the failures and send the Task a follow-up with what needs fixing. Run the host check again if the failure was temporary.",
         counts: {
           passed: 35,
           failed: 1,
@@ -2402,7 +2402,7 @@ export function createM8StubRuntime(): M8StubRuntime {
             finishedAt: "2026-12-03T09:08:00.000Z",
             failureKind: "tests",
             detail:
-              "The host check reported 1 failing test case. The Task is still ready and the candidate is still unmerged. Review the failures and send the Task a follow-up with what needs fixing. Run the host check again if the failure was temporary.",
+              "The host check reported 1 failing test case. The Task is still ready and the candidate is awaiting merge. Review the failures and send the Task a follow-up with what needs fixing. Run the host check again if the failure was temporary.",
             counts: {
               passed: 35,
               failed: 1,
