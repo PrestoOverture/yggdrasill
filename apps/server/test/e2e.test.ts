@@ -11,6 +11,9 @@ import { gitLine } from "../src/board/git.js";
 import { startServer } from "../src/index.js";
 import { openStore } from "../src/store/index.js";
 import { testAgentEnvironment } from "./fixtures/server-env.js";
+import { isolateServerTemp } from "./fixtures/temp-root.js";
+
+isolateServerTemp();
 
 const fixture = fileURLToPath(new URL("./fixtures/fake-acp-agent.ts", import.meta.url));
 const testFile = "probe.test.ts";

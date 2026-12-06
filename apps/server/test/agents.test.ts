@@ -16,6 +16,9 @@ import { createSessionManager, withoutUnsavableAlways } from "../src/sessions/ma
 import { openStore, type Store } from "../src/store/index.js";
 import { createWebSocketHub } from "../src/ws/hub.js";
 import { testAgentEnvironment } from "./fixtures/server-env.js";
+import { isolateServerTemp } from "./fixtures/temp-root.js";
+
+isolateServerTemp();
 
 const origin = "http://127.0.0.1:4317";
 const token = "test-token";
