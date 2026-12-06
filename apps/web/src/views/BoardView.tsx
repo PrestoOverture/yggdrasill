@@ -616,6 +616,7 @@ export function L0AttentionRail({
                       <BoardM8DecisionCard
                         decision={entry.decision}
                         features={entry.features}
+                        needsYouTitle={rail.m8Titles?.needsYou}
                         showUnscoped={true}
                         mutationBusy={mutationBusy}
                         onDispatchIntent={onDispatchIntent}
@@ -635,6 +636,8 @@ export function L0AttentionRail({
                         <span className="board-attention-tag" data-attention-code={entry.item.code}>
                           {entry.item.code === "acceptance_overridden" ? (
                             <ConcernIcon />
+                          ) : entry.item.code === "pending_decision" && rail.m8Titles?.needsYou ? (
+                            rail.m8Titles.needsYou
                           ) : (
                             STRINGS.board.attentionTags[entry.item.code] ?? entry.item.code
                           )}
@@ -903,6 +906,7 @@ export function L1FeatureRail({
                     decision={entry.decision}
                     features={entry.decision.otherFeatures}
                     featurePrefix={rail.waitingForYou!.alsoAffectsTitle}
+                    needsYouTitle={rail.waitingForYou!.needsYouTitle}
                     mutationBusy={mutationBusy}
                     onDispatchIntent={onDispatchIntent}
                     onDispatchM8={dispatchM8}
@@ -926,7 +930,7 @@ export function L1FeatureRail({
         {rail.comingUp && (
           <BoardM8ComingUpSection
             comingUp={rail.comingUp}
-            alsoAffectsTitle={rail.waitingForYou?.alsoAffectsTitle}
+            alsoAffectsTitle={rail.comingUp.alsoAffectsTitle}
             mutationBusy={mutationBusy}
             onDispatchIntent={onDispatchIntent}
             onDispatchM8={dispatchM8}
@@ -1721,7 +1725,7 @@ export function BoardView({
         return { ok: false, error: STRINGS.board.m8.actionFailedFallback };
       }
       const handlers = m8Handlers ?? fallbackM8Handlers;
-      const res = await dispatchBoardM8Intent({
+      return dispatchBoardM8Intent({
         projectId,
         intent: opts.intent,
         handlers,
@@ -1729,11 +1733,8 @@ export function BoardView({
         acceptedConfirmations: opts.acceptedConfirmations,
         requiredConfirmations: opts.requiredConfirmations,
         extraConfirm: opts.extraConfirm,
+        onRefreshM8: refreshSceneM8,
       });
-      if (res.ok && res.kind !== "opened") {
-        void refreshSceneM8(projectId);
-      }
-      return res;
     },
     [fallbackM8Handlers, m8Handlers, projectId, refreshSceneM8],
   );

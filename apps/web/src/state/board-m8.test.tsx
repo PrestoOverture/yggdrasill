@@ -23,9 +23,9 @@ import {
   type ResolveApprovalCardResponse,
   type WorkItem,
 } from "@ygg/protocol";
-import { createApiClient, parseBoardSceneBaseSeqHeader } from "../api/client.js";
+import { ApiClientError, createApiClient, parseBoardSceneBaseSeqHeader } from "../api/client.js";
 import { createM8StubRuntime } from "../api/m8-stub.js";
-import type { M8Client } from "../api/m8-client.js";
+import { createHttpM8Client, type M8Client } from "../api/m8-client.js";
 import {
   connectSocketController,
   type SocketLike,
@@ -33,6 +33,7 @@ import {
 } from "../api/socket.js";
 import { setUiLocale, STRINGS } from "../i18n/strings.js";
 import { BoardGraph } from "../views/BoardGraph.js";
+import { BoardM8DecisionCard } from "../views/BoardM8Cards.js";
 import { BoardNodeMarkers, ConcernMarker } from "../views/BoardNodeContent.js";
 import { FeatureNode, L0AttentionRail, L1FeatureRail } from "../views/BoardView.js";
 import { buildGraphViewModel, layoutBoardGraph } from "./board-graph.js";
@@ -770,11 +771,11 @@ describe("M12 Board state (18.3)", () => {
       expect(needsSvg).not.toBe(upcomingSvg);
       expect(needsSvg).not.toBe(concernSvg);
 
-      // L0 Rail: pending_decision tag, inline approvals & question input, unscoped label, calm Ready section, disabled Merge before confirm
+      // L0 Rail: pending_decision tag uses compiler title, inline approvals & question input, unscoped label, calm Ready section, disabled Merge before confirm
       const l0Html = renderToStaticMarkup(
         <L0AttentionRail rail={l0} onDispatchIntent={noop as (intent: BoardIntent) => void} />,
       );
-      expect(l0Html).toContain(STRINGS.board.attentionTags.pending_decision);
+      expect(l0Html).toContain(scene.m8!.titles.needsYou);
       expect(l0Html).toContain(STRINGS.board.m8.unscopedLabel);
       expect(l0Html).toContain('class="approval-actions"');
       expect(l0Html).toContain('class="m8-question-form"');
@@ -808,11 +809,12 @@ describe("M12 Board state (18.3)", () => {
       }
 
       if (locale === "zh") {
-        expect(l0Html).toContain("等你处理");
+        expect(l0Html).toContain("需要你处理");
         expect(l0Html).toContain("全项目");
         expect(l0Html).toContain("可合并");
         expect(l0Html).toContain("合并");
         expect(l0Html).toContain("改动");
+        expect(l1Html).toContain("等你处理");
         expect(l1Html).toContain("也影响");
         expect(l1Html).toContain("即将开始");
       }
@@ -1202,6 +1204,7 @@ describe("M12 Board server feed refresh (18.3b)", () => {
       expect(extraUrls).toEqual(["/api/projects/proj-1/board/scene/m8?fresh=1"]);
       expect(sync.getState()?.baseSeq).toBe(211);
       expect(sync.getState()?.m8Revision).toBe(initialM8.revision + 3);
+      sync.setActiveProject(null);
     } finally {
       globalThis.fetch = originalFetch;
     }
@@ -1314,5 +1317,560 @@ describe("M12 Board server feed refresh (18.3b)", () => {
     } finally {
       globalThis.fetch = originalFetch;
     }
+  });
+});
+
+describe("M12 Board rail UI fixes (m1–m3)", () => {
+  test("SC1 (m1): a 409 from Board approval, question answer, or Merge triggers exactly one immediate /board/scene/m8 call while keeping the inline error", async () => {
+    const view = loadFailedView();
+    const initialM8 = loadM8Snapshot();
+    const sceneRev1 = compileBoardScene(view, { m8: initialM8 });
+    const sceneCleared = compileBoardScene(view, {
+      m8: { revision: initialM8.revision + 1, workItems: [], cards: [] },
+    });
+
+    const m8RefreshUrls: string[] = [];
+    let currentM8Revision = initialM8.revision;
+    let nextApprovalResponse = { status: 409, body: { error: "Approval was already settled" } };
+    let nextQuestionResponse = { status: 409, body: { error: "Question was already settled" } };
+    let nextLandResponse: { status: number; body: unknown } = {
+      status: 409,
+      body: { error: "The Task is not ready" },
+    };
+
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      if (url === "/api/projects/proj-1/board/scene") {
+        return new Response(JSON.stringify(sceneRev1), {
+          status: 200,
+          headers: {
+            "Content-Type": "application/json",
+            [BOARD_SCENE_BASE_SEQ_HEADER]: "400",
+          },
+        });
+      }
+      if (url === "/api/projects/proj-1/board/scene/m8") {
+        m8RefreshUrls.push(url);
+        currentM8Revision += 1;
+        const payload: BoardSceneM8RefreshResponse = {
+          base: {
+            seq: 400,
+            head: view.head,
+            boardRev: view.boardRev,
+            runId: view.lastRun?.id ?? null,
+            seenCommit: null,
+          },
+          revision: currentM8Revision,
+          scene: sceneCleared,
+        };
+        return new Response(JSON.stringify(payload), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      if (url.endsWith("/approval")) {
+        return new Response(JSON.stringify(nextApprovalResponse.body), {
+          status: nextApprovalResponse.status,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      if (url.endsWith("/answer")) {
+        return new Response(JSON.stringify(nextQuestionResponse.body), {
+          status: nextQuestionResponse.status,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      if (url.endsWith("/land")) {
+        return new Response(JSON.stringify(nextLandResponse.body), {
+          status: nextLandResponse.status,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      return new Response(JSON.stringify({ error: "Not found" }), { status: 404 });
+    }) as typeof fetch;
+
+    try {
+      const api = createApiClient("test-token");
+      const m8Client = createHttpM8Client("test-token");
+      const handlers = createBoardM8IntentHandlersFromClient(m8Client, { onOpenTask: noop });
+      const pendingRefreshes: Promise<void>[] = [];
+      const sync = createBoardSceneSyncController(api, {
+        onState: noop,
+        onNotFound: noop,
+        onError: noop,
+      });
+
+      await sync.fetchFullScene("proj-1", { showLoading: true });
+      const triggerRefresh = (id: string) => {
+        const p = sync.refreshM8(id);
+        pendingRefreshes.push(p);
+        return p;
+      };
+
+      const m8 = sceneRev1.m8!;
+      const approval = m8.decisions.find(d => d.kind === "approval")!;
+      const question = m8.decisions.find(d => d.kind === "question")!;
+      const ready = m8.ready.find(r => r.mergeIntent.enabled)!;
+      const accepted = Object.fromEntries(ready.requiredConfirmations.map(c => [c.flag, true]));
+
+      // 1. Approval 409 ("Approval was already settled") -> exactly one immediate /board/scene/m8 call.
+      const approvalRes = await dispatchBoardM8Intent({
+        projectId: "proj-1",
+        intent: approval.options[0]!.intent,
+        handlers,
+        onRefreshM8: triggerRefresh,
+      });
+      await Promise.all(pendingRefreshes.splice(0));
+      expect(approvalRes).toEqual({
+        ok: false,
+        error: "Approval was already settled",
+        conflict: true,
+      });
+      expect(m8RefreshUrls).toEqual(["/api/projects/proj-1/board/scene/m8"]);
+      expect(sync.getState()?.scene.m8?.decisions).toEqual([]);
+
+      // 2. Question 409 ("Question was already settled") -> exactly one immediate /board/scene/m8 call.
+      m8RefreshUrls.length = 0;
+      const questionRes = await dispatchBoardM8Intent({
+        projectId: "proj-1",
+        intent: question.intent,
+        handlers,
+        answerText: "Yes",
+        onRefreshM8: triggerRefresh,
+      });
+      await Promise.all(pendingRefreshes.splice(0));
+      expect(questionRes).toEqual({
+        ok: false,
+        error: "Question was already settled",
+        conflict: true,
+      });
+      expect(m8RefreshUrls).toEqual(["/api/projects/proj-1/board/scene/m8"]);
+
+      // 3. Merge 409 ("The Task is not ready") -> exactly one immediate /board/scene/m8 call.
+      m8RefreshUrls.length = 0;
+      const notReadyRes = await dispatchBoardM8Intent({
+        projectId: "proj-1",
+        intent: ready.mergeIntent,
+        handlers,
+        requiredConfirmations: ready.requiredConfirmations,
+        acceptedConfirmations: accepted,
+        onRefreshM8: triggerRefresh,
+      });
+      await Promise.all(pendingRefreshes.splice(0));
+      expect(notReadyRes).toEqual({
+        ok: false,
+        error: "The Task is not ready",
+        conflict: true,
+      });
+      expect(m8RefreshUrls).toEqual(["/api/projects/proj-1/board/scene/m8"]);
+
+      // 4. Merge 409 (`candidate_changed`) -> exactly one immediate /board/scene/m8 call.
+      m8RefreshUrls.length = 0;
+      nextLandResponse = {
+        status: 409,
+        body: {
+          error: "Candidate changed before merge",
+          code: "candidate_changed",
+          candidateSha: "f".repeat(40),
+        },
+      };
+      const changedRes = await dispatchBoardM8Intent({
+        projectId: "proj-1",
+        intent: ready.mergeIntent,
+        handlers,
+        requiredConfirmations: ready.requiredConfirmations,
+        acceptedConfirmations: accepted,
+        onRefreshM8: triggerRefresh,
+      });
+      await Promise.all(pendingRefreshes.splice(0));
+      expect(changedRes).toMatchObject({
+        ok: false,
+        error: "Candidate changed before merge",
+        conflict: true,
+        candidateChanged: { code: "candidate_changed", candidateSha: "f".repeat(40) },
+      });
+      expect(m8RefreshUrls).toEqual(["/api/projects/proj-1/board/scene/m8"]);
+
+      // 5. Non-409 error (500) keeps inline error and does NOT trigger /board/scene/m8.
+      m8RefreshUrls.length = 0;
+      nextApprovalResponse = { status: 500, body: { error: "Internal server error" } };
+      const errRes = await dispatchBoardM8Intent({
+        projectId: "proj-1",
+        intent: approval.options[0]!.intent,
+        handlers,
+        onRefreshM8: triggerRefresh,
+      });
+      await Promise.all(pendingRefreshes.splice(0));
+      expect(errRes).toEqual({ ok: false, error: "Internal server error" });
+      expect(m8RefreshUrls).toEqual([]);
+
+      // Also verify direct ApiClientError(409) through custom handlers triggers refresh once.
+      const customRefreshCalls: string[] = [];
+      const customRes = await dispatchBoardM8Intent({
+        projectId: "proj-1",
+        intent: approval.options[0]!.intent,
+        handlers: {
+          ...handlers,
+          resolveApproval: async () => {
+            throw new ApiClientError(409, "Approval was already settled");
+          },
+        },
+        onRefreshM8: id => {
+          customRefreshCalls.push(id);
+        },
+      });
+      expect(customRes).toEqual({
+        ok: false,
+        error: "Approval was already settled",
+        conflict: true,
+      });
+      expect(customRefreshCalls).toEqual(["proj-1"]);
+      sync.setActiveProject(null);
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
+  test("SC1 (m1): failed /board/scene/m8 refresh retries with bounded backoff, stops after success, and retries on next board_m8 or reconnect", async () => {
+    const view = loadFailedView();
+    const initialM8 = loadM8Snapshot();
+    const sceneRev1 = compileBoardScene(view, { m8: initialM8 });
+    const sceneRev2 = compileBoardScene(view, {
+      m8: { revision: initialM8.revision + 1, workItems: [], cards: [] },
+    });
+    const sceneRev3 = compileBoardScene(view, {
+      m8: { revision: initialM8.revision + 2, workItems: [], cards: [] },
+    });
+
+    type ScheduledTimer = { id: number; delayMs: number; cb: () => void; cancelled: boolean };
+    let nextTimerId = 0;
+    const scheduled: ScheduledTimer[] = [];
+    const activeTimers = () => scheduled.filter(t => !t.cancelled);
+
+    let m8Calls = 0;
+    let m8OutcomeQueue: (
+      | { status: "ok"; data: BoardSceneM8RefreshResponse }
+      | { status: "error"; message: string }
+      | { status: "unavailable"; message: string }
+    )[] = [];
+
+    const makeResponse = (revision: number, scene: BoardScene): BoardSceneM8RefreshResponse => ({
+      base: {
+        seq: 600,
+        head: view.head,
+        boardRev: view.boardRev,
+        runId: view.lastRun?.id ?? null,
+        seenCommit: null,
+      },
+      revision,
+      scene,
+    });
+
+    const sync = createBoardSceneSyncController(
+      {
+        getBoardScene: async () => ({ status: "ok", scene: sceneRev1, baseSeq: 600 }),
+        getBoardSceneM8: async () => {
+          m8Calls += 1;
+          return m8OutcomeQueue.shift() ?? { status: "error", message: "Transient failure" };
+        },
+      },
+      {
+        onState: noop,
+        onNotFound: noop,
+        onError: noop,
+      },
+      {
+        retryBaseDelayMs: 1_000,
+        retryMaxDelayMs: 15_000,
+        retryFactor: 2,
+        maxRetryAttempts: 5,
+        timers: {
+          schedule: (cb, delayMs) => {
+            const entry: ScheduledTimer = { id: ++nextTimerId, delayMs, cb, cancelled: false };
+            scheduled.push(entry);
+            return entry.id;
+          },
+          cancel: id => {
+            const found = scheduled.find(t => t.id === id);
+            if (found) found.cancelled = true;
+          },
+        },
+      },
+    );
+
+    const fireNextTimer = async () => {
+      const next = activeTimers()[0];
+      expect(next).toBeDefined();
+      next!.cancelled = true;
+      next!.cb();
+      await Promise.resolve();
+      await Promise.resolve();
+    };
+
+    await sync.fetchFullScene("proj-1", { showLoading: true });
+
+    // Part A: 2 failures followed by success -> retries with backoff 1000ms, 2000ms, then stops!
+    m8OutcomeQueue = [
+      { status: "unavailable", message: "503" },
+      { status: "error", message: "500" },
+      { status: "ok", data: makeResponse(initialM8.revision + 1, sceneRev2) },
+    ];
+    await sync.refreshM8("proj-1");
+    expect(m8Calls).toBe(1);
+    expect(activeTimers().map(t => t.delayMs)).toEqual([1_000]);
+
+    await fireNextTimer();
+    expect(m8Calls).toBe(2);
+    expect(activeTimers().map(t => t.delayMs)).toEqual([2_000]);
+
+    await fireNextTimer();
+    expect(m8Calls).toBe(3);
+    expect(sync.getState()?.m8Revision).toBe(initialM8.revision + 1);
+    expect(sync.getState()?.scene.m8?.decisions).toEqual([]);
+    // Stopped after success: no retry timer scheduled.
+    expect(activeTimers()).toHaveLength(0);
+
+    // Part B: repeated failures are bounded by maxRetryAttempts (5) with exponential backoff (no tight loop).
+    m8Calls = 0;
+    scheduled.length = 0;
+    m8OutcomeQueue = [];
+    await sync.refreshM8("proj-1");
+    const observedDelays: number[] = [];
+    while (activeTimers().length > 0) {
+      const delay = activeTimers()[0]!.delayMs;
+      observedDelays.push(delay);
+      await fireNextTimer();
+    }
+    expect(observedDelays).toEqual([1_000, 2_000, 4_000, 8_000, 15_000]);
+    expect(m8Calls).toBe(6); // 1 initial + 5 bounded retries
+    expect(activeTimers()).toHaveLength(0);
+
+    // Part C: after retries stop, next board_m8 triggers a new refresh; if that fails, reconnect (m8_ready)
+    // cancels the pending retry timer and refreshes immediately, then stops on success.
+    m8Calls = 0;
+    m8OutcomeQueue = [
+      { status: "error", message: "Still flaky" },
+      { status: "ok", data: makeResponse(initialM8.revision + 2, sceneRev3) },
+    ];
+    await sync.handleWsMessage({ type: "board_m8", projectId: "proj-1" });
+    expect(m8Calls).toBe(1);
+    expect(activeTimers().map(t => t.delayMs)).toEqual([1_000]);
+
+    await sync.handleWsMessage({ type: "m8_ready" });
+    expect(m8Calls).toBe(2);
+    expect(sync.getState()?.m8Revision).toBe(initialM8.revision + 2);
+    expect(activeTimers()).toHaveLength(0);
+
+    // Part D: switching/clearing active project cancels any pending retry timer immediately.
+    m8OutcomeQueue = [{ status: "error", message: "Down" }];
+    await sync.refreshM8("proj-1");
+    expect(activeTimers()).toHaveLength(1);
+    sync.setActiveProject(null);
+    expect(activeTimers()).toHaveLength(0);
+  });
+
+  test("SC2 (m2): rendered decision card contains the Task pointer once and question text once (no truncated subtitle duplicate)", () => {
+    const view = loadFailedView();
+    const baseSnapshot = loadM8Snapshot();
+    const longZhQuestion =
+      "导出格式需要同时兼容旧版 CSV 字段名与新版 JSON 字段名，还是统一迁移到新版字段名并在导出页给出迁移提示，另外旧版客户端的导入脚本是否需要保留兼容别名？这是需要明确确认的长问题内容。";
+
+    const zhSnapshot: BoardM8Snapshot = {
+      ...baseSnapshot,
+      cards: baseSnapshot.cards.map(entry =>
+        entry.id === "card-task-question" && entry.card.kind === "question"
+          ? { ...entry, card: { ...entry.card, text: longZhQuestion } }
+          : entry,
+      ),
+    };
+
+    const zhScene = compileBoardScene({ ...view, language: "zh-CN" }, { m8: zhSnapshot });
+    const zhTaskQuestion = zhScene.m8!.decisions.find(
+      (d): d is Extract<typeof d, { kind: "question" }> => d.cardId === "card-task-question",
+    )!;
+    const zhUnscopedQuestion = zhScene.m8!.decisions.find(
+      (d): d is Extract<typeof d, { kind: "question" }> => d.cardId === "card-question",
+    )!;
+    const zhApproval = zhScene.m8!.decisions.find(
+      (d): d is Extract<typeof d, { kind: "approval" }> => d.cardId === "card-approval",
+    )!;
+
+    // Sanity check: protocol compiler still populates truncated `decision.text` starting with "任务 #1 · ".
+    expect(zhTaskQuestion.text.startsWith("任务 #1 · ")).toBe(true);
+    expect(zhTaskQuestion.text.endsWith("…")).toBe(true);
+
+    const stripTags = (html: string) => html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
+    const countOccurrences = (haystack: string, needle: string) =>
+      needle ? haystack.split(needle).length - 1 : 0;
+
+    // 1. Task-scoped question card (zh-CN long question)
+    const taskQuestionHtml = renderToStaticMarkup(
+      <BoardM8DecisionCard
+        decision={zhTaskQuestion}
+        features={[]}
+        needsYouTitle={zhScene.m8!.titles.needsYou}
+        mutationBusy={false}
+        onDispatchIntent={noop as (intent: BoardIntent) => void}
+        onDispatchM8={async () => ({ ok: true, kind: "answered" })}
+      />,
+    );
+    const taskQuestionText = stripTags(taskQuestionHtml);
+    expect(countOccurrences(taskQuestionHtml, longZhQuestion)).toBe(1);
+    expect(countOccurrences(taskQuestionText, longZhQuestion)).toBe(1);
+    expect(countOccurrences(taskQuestionText, longZhQuestion.slice(0, 20))).toBe(1);
+    expect(countOccurrences(taskQuestionText, zhTaskQuestion.task!.label)).toBe(1);
+    expect(countOccurrences(taskQuestionText, zhTaskQuestion.task!.title)).toBe(1);
+    expect(taskQuestionHtml).not.toContain("board-m8-card-subtitle");
+    expect(taskQuestionHtml).not.toContain("任务 #1 ·");
+    expect(taskQuestionHtml).toContain("aria-labelledby=");
+
+    // 2. Unscoped question card (no task)
+    const unscopedHtml = renderToStaticMarkup(
+      <BoardM8DecisionCard
+        decision={zhUnscopedQuestion}
+        features={[]}
+        needsYouTitle={zhScene.m8!.titles.needsYou}
+        showUnscoped={true}
+        mutationBusy={false}
+        onDispatchIntent={noop as (intent: BoardIntent) => void}
+        onDispatchM8={async () => ({ ok: true, kind: "answered" })}
+      />,
+    );
+    expect(countOccurrences(unscopedHtml, zhUnscopedQuestion.question)).toBe(1);
+    expect(countOccurrences(stripTags(unscopedHtml), zhUnscopedQuestion.question)).toBe(1);
+    expect(unscopedHtml).not.toContain("board-m8-card-subtitle");
+
+    // 3. Approval card (task pointer once, approval title once)
+    const approvalHtml = renderToStaticMarkup(
+      <BoardM8DecisionCard
+        decision={zhApproval}
+        features={[]}
+        needsYouTitle={zhScene.m8!.titles.needsYou}
+        mutationBusy={false}
+        onDispatchIntent={noop as (intent: BoardIntent) => void}
+        onDispatchM8={async () => ({ ok: true, kind: "resolved" })}
+      />,
+    );
+    const approvalText = stripTags(approvalHtml);
+    expect(countOccurrences(approvalText, zhApproval.title)).toBe(1);
+    expect(countOccurrences(approvalText, zhApproval.task!.label)).toBe(1);
+    expect(countOccurrences(approvalText, zhApproval.task!.title)).toBe(1);
+    expect(approvalHtml).not.toContain("任务 #1 ·");
+
+    // 4. Inside full L0 & L1 rails with EN golden scene (multiline question)
+    const enScene = loadM8GoldenScene();
+    const enTaskQuestion = enScene.m8!.decisions.find(
+      (d): d is Extract<typeof d, { kind: "question" }> => d.cardId === "card-task-question",
+    )!;
+    const l0Html = renderToStaticMarkup(
+      <L0AttentionRail
+        rail={buildL0RailViewModel(enScene)}
+        onDispatchIntent={noop as (intent: BoardIntent) => void}
+      />,
+    );
+    expect(countOccurrences(l0Html, enTaskQuestion.question)).toBe(1);
+    expect(l0Html).not.toContain("Task #1 · Keep the draft format");
+
+    const l1Feature = enScene.rail.features.find(f =>
+      f.waitingForYou?.items.some(i => i.kind === "decision" && i.cardId === "card-task-question"),
+    )!;
+    const l1Html = renderToStaticMarkup(
+      <L1FeatureRail
+        rail={buildL1RailViewModel(enScene, l1Feature.featureId)!}
+        mutationBusy={false}
+        onDispatchIntent={noop as (intent: BoardIntent) => void}
+        onJumpToSession={noop}
+      />,
+    );
+    expect(countOccurrences(l1Html, enTaskQuestion.question)).toBe(1);
+    expect(l1Html).not.toContain("Task #1 · Keep the draft format");
+  });
+
+  test("SC3 (m3): with UI locale en and a zh-CN scene, M8 headings, badges, and also-affects labels render compiler Chinese titles while buttons stay English", () => {
+    setUiLocale("en");
+    const view = loadFailedView();
+    const snapshot = loadM8Snapshot();
+    const zhScene = compileBoardScene({ ...view, language: "zh-CN" }, { m8: snapshot });
+
+    // Confirm compiler titles are Chinese while UI locale is English.
+    expect(zhScene.m8!.titles).toEqual({
+      needsYou: "需要你处理",
+      readyToMerge: "可合并",
+      waitingForYou: "等你处理",
+      comingUp: "即将开始",
+      alsoAffects: "也影响",
+      upcomingMarker: "计划中的工作即将开始",
+    });
+
+    // L0 rail
+    const l0Vm = buildL0RailViewModel(zhScene);
+    const l0Html = renderToStaticMarkup(
+      <L0AttentionRail rail={l0Vm} onDispatchIntent={noop as (intent: BoardIntent) => void} />,
+    );
+    // Compiler Chinese headings & badges
+    expect(l0Html).toContain("需要关注");
+    expect(l0Html).toContain("需要你处理");
+    expect(l0Html).toContain("可合并");
+    expect(l0Html).not.toContain(">needs you<");
+    expect(l0Html).not.toContain(">NEEDS YOU<");
+    // Buttons & inputs stay in UI locale (English); agent options verbatim; Project-wide falls back to UI locale
+    expect(l0Html).toContain(">Answer<");
+    expect(l0Html).toContain('placeholder="Type your answer…"');
+    expect(l0Html).toContain(">Merge<");
+    expect(l0Html).toContain(">Diff<");
+    expect(l0Html).toContain(">Allow once<");
+    expect(l0Html).toContain(">Reject<");
+    expect(l0Html).toContain(">Project-wide<");
+
+    // L1 rail with both Waiting for you and Coming up
+    const l1BothFeature = zhScene.rail.features.find(
+      f => (f.waitingForYou?.items.length ?? 0) > 0 && (f.comingUp?.items.length ?? 0) > 0,
+    )!;
+    const l1BothHtml = renderToStaticMarkup(
+      <L1FeatureRail
+        rail={buildL1RailViewModel(zhScene, l1BothFeature.featureId)!}
+        mutationBusy={false}
+        onDispatchIntent={noop as (intent: BoardIntent) => void}
+        onJumpToSession={noop}
+      />,
+    );
+    expect(l1BothHtml).toContain("等你处理");
+    expect(l1BothHtml).toContain("需要你处理");
+    expect(l1BothHtml).toContain("也影响");
+    expect(l1BothHtml).toContain("即将开始");
+    expect(l1BothHtml).not.toContain(">needs you<");
+    expect(l1BothHtml).not.toContain(">Also affects<");
+    expect(l1BothHtml).toContain(">Answer<");
+    expect(l1BothHtml).toContain(">Merge<");
+    expect(l1BothHtml).toContain(">Diff<");
+
+    // L1 rail with Coming up ONLY (no waitingForYou) still renders compiler "也影响" for multi-feature upcoming task
+    const comingUpOnlySnapshot: BoardM8Snapshot = {
+      revision: snapshot.revision + 1,
+      workItems: snapshot.workItems.filter(w => w.state === "queued" || w.state === "waiting"),
+      cards: [],
+    };
+    const zhUpcomingOnlyScene = compileBoardScene(
+      { ...view, language: "zh-CN" },
+      { m8: comingUpOnlySnapshot },
+    );
+    const upcomingOnlyFeature = zhUpcomingOnlyScene.rail.features.find(
+      f => !f.waitingForYou && (f.comingUp?.items.length ?? 0) > 0,
+    )!;
+    const upcomingOnlyVm = buildL1RailViewModel(zhUpcomingOnlyScene, upcomingOnlyFeature.featureId)!;
+    expect(upcomingOnlyVm.waitingForYou).toBeNull();
+    expect(upcomingOnlyVm.comingUp?.alsoAffectsTitle).toBe("也影响");
+    const upcomingOnlyHtml = renderToStaticMarkup(
+      <L1FeatureRail
+        rail={upcomingOnlyVm}
+        mutationBusy={false}
+        onDispatchIntent={noop as (intent: BoardIntent) => void}
+        onJumpToSession={noop}
+      />,
+    );
+    expect(upcomingOnlyHtml).toContain("即将开始");
+    expect(upcomingOnlyHtml).toContain("也影响");
+    expect(upcomingOnlyHtml).not.toContain("Also affects");
   });
 });
