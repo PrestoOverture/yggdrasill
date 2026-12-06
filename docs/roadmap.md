@@ -184,12 +184,13 @@ The person corrected what falsification means (c2c 0.5.0): solid green comes fro
 
 ## Next
 
-Updated 2026-12-06. Gemini's quota has reset, so the next session starts with item 1.
+Updated 2026-12-06 (later). Gemini's quota has reset, so the next session starts with item 1. Since 2026-12-06 the person's word for Land is **Merge / 合并** (UI, server text, README, architecture prose); older rows above keep "Land" as history, and protocol values, routes and identifiers keep `land`.
 
 1. **Gemini review of Codex's `apps/web` work** (Codex covered the frontend while Gemini was out): 17.4 acceptance UI, restart briefing, M11 revert-reference-only switch, model name in quota errors. Rework, if any, goes to Gemini.
 2. **Board mode (next milestone candidate, needs a roundtable with Gemini):** approve directly on Board cards (today approvals happen in the Task panel opened over the Board, not on the feature card), and show on the Board what agents are about to change (today it shows only what they are changing now and the Task brief).
 3. **Decisions for the person:**
    - whether structure-only `new` tests may earn solid green (`board-format.md` §5.1, open question from the exam run);
+   - whether to rename the internal server module `apps/server/src/m8/ledger.ts` (`createLedger`, `LedgerWrite`, `ProjectLedger`) to `project-state`; proposed, the person found "ledger" off-putting in a screenshot, not decided for the code;
    - whether workers keep the person's own MCP connectors and personal Claude settings (deferred). Probe Antigravity and Gemini CLI later; until then they are not autonomous workers.
 4. **Daily use on a second project**: still open; c2c is not it (it stays a separate lab).
 5. **This repo's own Board** (`.yggdrasill/board.json`) still describes M1–M7 only; have the coordinator redraw it with M8–M11 (project conversation, Tasks, review, acceptance).
