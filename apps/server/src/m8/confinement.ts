@@ -1,6 +1,6 @@
-import { lstat, mkdir, mkdtemp, realpath, rm, stat, symlink } from "node:fs/promises";
+import { lstat, mkdir, mkdtemp, realpath, rm } from "node:fs/promises";
 import { tmpdir, userInfo } from "node:os";
-import { basename, dirname, isAbsolute, join, resolve } from "node:path";
+import { delimiter, dirname, isAbsolute, join, resolve } from "node:path";
 import { dockerSocketPaths } from "../acceptance/docker-sockets.js";
 import { within } from "../board/files.js";
 import { openRepository } from "../board/git.js";
@@ -8,10 +8,11 @@ import { ApiError } from "../http/errors.js";
 import { listWorktrees } from "../orchestration/worktrees.js";
 import { coordinatorReadEnvironment } from "./coordinator-reads.js";
 import { setupCacheDirectory } from "./setup-cache.js";
+import { workerAdapter } from "./worker-adapter.js";
 import { workerCodexLaunch } from "./worker-codex.js";
 import { canonicalPath, workerState } from "./worker-state.js";
 import { workerGitEnvironment } from "./worker-git.js";
-import { registerWorkerTemp, releaseWorkerTemp } from "./worker-temp.js";
+import { registerWorkerTemp, releaseWorkerTemp, workerTempMarker } from "./worker-temp.js";
 
 const sandbox = "/usr/bin/sandbox-exec";
 const protectedPaths = [".git", ".yggdrasill"];
@@ -28,10 +29,12 @@ const workerReadDenied = [
 ];
 const workerWriteDenied = [".zshrc", ".bashrc", ".profile", ".zprofile", ".gitconfig", "Library/LaunchAgents"];
 type WorkerOptions = {
-  agentId?: string; command?: string; env?: NodeJS.ProcessEnv; fixtureHome?: string; accountHome?: string;
+  agentId?: string; command?: string; args?: string[]; env?: NodeJS.ProcessEnv; fixtureHome?: string; accountHome?: string;
 };
 type WorkerPaths = Awaited<ReturnType<typeof workerHomePaths>> &
-  Awaited<ReturnType<typeof workerState>> & { scratch: string; dockerSockets: string[]; privatePaths: string[] };
+  Awaited<ReturnType<typeof workerState>> & {
+    scratch: string; dockerSockets: string[]; privatePaths: string[]; adapterDirectory?: string;
+  };
 
 function privateScratchPaths(serverData: string) {
   // Cover scratch left at Claude's default locations by an older coordinator.
@@ -80,10 +83,12 @@ export async function workerProbeDeniedPaths(serverData: string): Promise<string
 
 function policy(repositoryPaths: string[], dataDir: string, privateFiles: string[], worktree?: string,
   checkScratch?: string, worker?: WorkerPaths, coordinatorScratch?: string, checkReadDenied: string[] = []): string {
+  const scratch = checkScratch ?? worker?.scratch;
   // A managed worktree lives inside the common Git directory. Reapply denies
   // below the exception, including any other checkout nested inside it.
   const reserved = [
     dataDir, ...privateFiles, ...(worker ? [...worker.writeDenied, ...worker.readDenied, ...worker.dockerSockets, ...worker.privatePaths] : []),
+    ...(scratch ? [join(scratch, workerTempMarker)] : []),
     ...(worktree ? [
       ...(checkScratch ? [".git"] : protectedPaths).map(path => join(worktree, path)),
       ...repositoryPaths.filter(path => within(worktree, path)),
@@ -116,6 +121,11 @@ function policy(repositoryPaths: string[], dataDir: string, privateFiles: string
     ...(worker ? [
       `(deny file-write* ${regexRules(worker.protectedPatterns)})`,
       `(deny file-read* ${pathRules([dataDir, ...worker.privatePaths], "subpath")} ${pathRules(privateFiles, "literal")} ${pathRules(worker.dockerSockets, "literal")})`,
+      ...(worker.adapterDirectory ? [
+        `(allow file-read* ${pathRules([worker.adapterDirectory], "subpath")})`,
+        // Runtime path resolution may stat the install's ancestors.
+        `(allow file-read-metadata ${pathRules([dataDir, dirname(worker.adapterDirectory)], "literal")})`,
+      ] : []),
       `(deny network-outbound ${worker.dockerSockets.map(path => `(remote unix-socket (path-literal ${JSON.stringify(path)}))`).join(" ")})`,
       `(deny file-read-data ${pathRules(worker.readDenied, "subpath")})`,
       `(deny file-write-unlink ${pathRules(worker.readDenied, "subpath")})`,
@@ -139,18 +149,6 @@ export async function scratchEnvironment(scratch: string) {
   return {
     TMPDIR: scratch, TMP: scratch, TEMP: scratch, XDG_CACHE_HOME: cache, XDG_STATE_HOME: state,
   };
-}
-
-async function workerNpxEnvironment(scratch: string, home: string, writable: string[]) {
-  // npm exec locks and updates its installed package tree even on a cache hit.
-  // Keep that executable tree in scratch and reuse only the content cache.
-  const cache = join(scratch, "npm");
-  await mkdir(cache);
-  const content = join(home, ".npm", "_cacache");
-  if (writable.includes(content) && await stat(content).then(entry => entry.isDirectory(), () => false)) {
-    await symlink(content, join(cache, "_cacache"));
-  }
-  return { npm_config_cache: cache, NPM_CONFIG_CACHE: cache };
 }
 
 export async function confine(role: ManagedRole | "integration-check", cwd: string, projectPath: string, dataDir: string,
@@ -178,6 +176,8 @@ export async function confine(role: ManagedRole | "integration-check", cwd: stri
   } else if ([...repositoryPaths, serverData].some(path => within(path, tempRoot))) {
     throw new ApiError(409, "The agent needs a temporary directory outside the repository and server data");
   }
+  const adapter = role === "task-worker" && options.command
+    ? await workerAdapter(serverData, options.command, options.args ?? []) : undefined;
   const scratch = await mkdtemp(join(tempRoot, coordinator ? "session-" : `ygg-${sessionId}-`));
   const dispose = coordinator ? () => rm(scratch, { recursive: true, force: true }).catch(() => {}) :
     () => releaseWorkerTemp(serverData, scratch).catch(() => {});
@@ -197,13 +197,15 @@ export async function confine(role: ManagedRole | "integration-check", cwd: stri
       const homePaths = await workerHomePaths(homes);
       workerPaths = {
         ...state, ...homePaths, scratch,
+        adapterDirectory: adapter?.directory,
         privatePaths: outsideRepository(await workerPrivatePaths(serverData), repositoryPaths),
         dockerSockets: await dockerSocketPaths(homes, [process.env.DOCKER_HOST, launchEnv.DOCKER_HOST]),
-        writeDenied: [...homePaths.writeDenied, ...await withCanonicalPaths(state.protectedEntries), hooks],
+        writeDenied: [...homePaths.writeDenied, ...await withCanonicalPaths(state.protectedEntries), hooks,
+          ...(adapter ? [adapter.directory] : [])],
       };
       workerEnv = await workerGitEnvironment(cwd, hooks);
-      if (options.command && basename(options.command) === "npx") {
-        Object.assign(workerEnv, await workerNpxEnvironment(scratch, state.home, state.subpaths));
+      if (adapter) {
+        workerEnv.PATH = [join(adapter.directory, "node_modules", ".bin"), launchEnv.PATH].filter(Boolean).join(delimiter);
       }
       if (options.agentId === "codex") {
         const codex = await workerCodexLaunch(cwd, scratch, launchEnv);
@@ -229,6 +231,7 @@ export async function confine(role: ManagedRole | "integration-check", cwd: stri
       ].join("\n")] } : undefined,
       commonDir: repo.commonDir,
       serverData,
+      adapter,
       env: launchEnv,
       dispose,
     };

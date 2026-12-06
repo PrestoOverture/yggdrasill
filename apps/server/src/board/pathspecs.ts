@@ -13,9 +13,9 @@ async function gitPathspecMatches(
   oid?: string,
 ): Promise<Map<string, Set<string>>> {
   // Git can match pathspecs against an index even when a reported file no longer exists.
+  const resolvedOid = oid ?? await gitLine(root, "rev-parse", "--verify", "HEAD");
   const dir = await mkdtemp(join(tmpdir(), "ygg-locations-"));
   try {
-    const resolvedOid = oid ?? await gitLine(root, "rev-parse", "--verify", "HEAD");
     const matches = new Map<string, Set<string>>();
     const batches = new Map<number, string[]>();
     for (const path of locations) {

@@ -2,5 +2,5 @@
 export const testAgentEnvironment: NodeJS.ProcessEnv = {
   PATH: process.env.PATH,
   HOME: process.env.HOME,
-  TMPDIR: process.env.TMPDIR,
+  get TMPDIR() { return process.env.TMPDIR; },
 };

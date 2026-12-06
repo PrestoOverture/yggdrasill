@@ -309,11 +309,13 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
 
   /**
    * Removes worker temp directories this server created that no live session uses and that map to no
-   * non-terminal Task. With a Task id, only that Task's directories are considered.
+   * non-terminal Task. A server-wide sweep also reclaims orphans from other data directories.
+   * With a Task id, only that Task's directories are considered.
    */
   async function sweepTemp(taskId?: string) {
     const owners = tempOwners();
     return sweepWorkerTemp(dataDir, {
+      reclaimOrphans: !taskId,
       recorded: owner => owners(owner).recorded,
       removable: owner => {
         const { tasks } = owners(owner);

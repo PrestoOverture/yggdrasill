@@ -15,6 +15,9 @@ import { createRequestHandler } from "../src/http/handler.js";
 import { startServer } from "../src/index.js";
 import { openStore, type Store } from "../src/store/index.js";
 import { createWebSocketHub } from "../src/ws/hub.js";
+import { isolateServerTemp } from "./fixtures/temp-root.js";
+
+isolateServerTemp();
 
 const origin = "http://127.0.0.1:4317";
 const token = "legacy-launch-token";

@@ -1,9 +1,20 @@
 import { expect, test } from "bun:test";
 import { randomUUID } from "node:crypto";
-import { mkdir, mkdtemp, readdir, realpath, rm, symlink, writeFile } from "node:fs/promises";
+import { chown, mkdir, mkdtemp, readdir, realpath, rm, symlink, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { registerWorkerTemp, releaseWorkerTemp, sweepWorkerTemp, workerTempRegistry } from "../src/m8/worker-temp.js";
+import { startServer } from "../src/index.js";
+import { registerWorkerTemp, releaseWorkerTemp, sweepWorkerTemp, workerTempMarker, workerTempRegistry } from "../src/m8/worker-temp.js";
+import { openStore } from "../src/store/index.js";
+import { isolateServerTemp } from "./fixtures/temp-root.js";
+
+isolateServerTemp();
+
+const hour = 60 * 60_000;
+const age = (path: string, ms: number) => {
+  const date = new Date(Date.now() - ms);
+  return utimes(path, date, date);
+};
 
 async function fixture(run: (h: { tempRoot: string; dataDir: string; outside: string }) => Promise<void>) {
   const dir = await mkdtemp(join(await realpath(tmpdir()), "worker-temp-test-"));
@@ -94,5 +105,106 @@ test("never follows a symlink, neither at the recorded path nor inside a removed
     expect(await exists(inner.path)).toBeFalse();
     expect(await Bun.file(join(outside, "keep")).text()).toBe("keep");
     expect(await Bun.file(join(linked, "keep")).text()).toBe("keep");
+  });
+});
+
+test("reclaims foreign orphans and old unmarked dirs while protecting live and non-terminal owners", async () => {
+  await fixture(async ({ tempRoot, dataDir, outside }) => {
+    const child = Bun.spawn(["/bin/sleep", "30"]);
+    try {
+      const start = Bun.spawnSync(["/bin/ps", "-p", String(child.pid), "-o", "lstart="], {
+        env: { LC_ALL: "C", TZ: "UTC" },
+      }).stdout.toString().trim();
+      expect(start).not.toBe("");
+      const dead = Bun.spawn(["/usr/bin/true"]);
+      await dead.exited;
+      const mark = async (pid: number, startedAt: string, creatorDataDir: string, ms = hour) => {
+        const entry = await workerDir(tempRoot);
+        await writeFile(join(entry.path, workerTempMarker), JSON.stringify({ pid, startedAt, dataDir: creatorDataDir }));
+        await age(entry.path, ms);
+        return entry;
+      };
+      const deadPid = await mark(dead.pid, start, outside);
+      const reusedPid = await mark(child.pid, "a previous process", outside);
+      const noData = await mark(child.pid, start, join(outside, "deleted"));
+      const liveServer = await mark(child.pid, start, outside, 48 * hour);
+      const liveServerWithSharedData = await mark(child.pid, start, dataDir, 48 * hour);
+      await orphanRecord(dataDir, liveServerWithSharedData.path);
+      const freshOrphan = await mark(dead.pid, start, outside, 0);
+      const old = await workerDir(tempRoot);
+      await age(old.path, 48 * hour);
+      const fresh = await workerDir(tempRoot);
+      const ownTask = await mark(dead.pid, start, dataDir, 48 * hour);
+      await orphanRecord(dataDir, ownTask.path);
+      const ownLegacyTask = await workerDir(tempRoot);
+      await age(ownLegacyTask.path, 48 * hour);
+      const live = await workerDir(tempRoot);
+      await registerWorkerTemp(dataDir, live.path);
+      await age(live.path, 48 * hour);
+      const linkedMarker = await workerDir(tempRoot);
+      await symlink(join(deadPid.path, workerTempMarker), join(linkedMarker.path, workerTempMarker));
+      await age(linkedMarker.path, 48 * hour);
+      try {
+        const removed = await sweepWorkerTemp(dataDir, {
+          tempRoot,
+          recorded: owner => owner === ownLegacyTask.owner,
+          removable: owner => owner !== ownTask.owner && owner !== ownLegacyTask.owner,
+        });
+        expect(removed.sort()).toEqual([deadPid.path, reusedPid.path, noData.path, old.path].sort());
+        for (const kept of [liveServer, liveServerWithSharedData, freshOrphan, fresh, ownTask, ownLegacyTask, live, linkedMarker]) {
+          expect(await exists(kept.path)).toBeTrue();
+        }
+      } finally {
+        await releaseWorkerTemp(dataDir, live.path);
+      }
+    } finally {
+      child.kill();
+      await child.exited;
+    }
+  });
+});
+
+test.skipIf(process.getuid?.() !== 0)("keeps old scratch owned by another uid (requires root)", async () => {
+  await fixture(async ({ tempRoot, dataDir }) => {
+    const foreign = await workerDir(tempRoot);
+    await chown(foreign.path, 65534, 65534);
+    await age(foreign.path, 48 * hour);
+    const removed = await sweepWorkerTemp(dataDir, { tempRoot, recorded: () => true, removable: () => true });
+    expect(removed).toEqual([]);
+    expect(await exists(foreign.path)).toBeTrue();
+  });
+});
+
+test("periodically sweeps worker scratch and stops sweeping on server shutdown", async () => {
+  await fixture(async ({ dataDir }) => {
+    const tempRoot = await realpath(tmpdir());
+    const paths: string[] = [];
+    const orphan = async () => {
+      const { path } = await workerDir(tempRoot);
+      paths.push(path);
+      await age(path, 48 * hour);
+      return path;
+    };
+    const interval = 25;
+    const startup = await orphan();
+    const store = openStore(":memory:");
+    const { server, m8 } = startServer({ store, dataDir, port: 0, m8Timings: { tickMs: 0, workerTempSweepMs: interval } });
+    let stopped = false;
+    try {
+      expect(await m8.tempCleanup).toContain(startup);
+      const periodic = await orphan();
+      const deadline = Date.now() + 1000;
+      while (await exists(periodic) && Date.now() < deadline) await Bun.sleep(interval);
+      expect(await exists(periodic)).toBeFalse();
+      await server.stop(true);
+      stopped = true;
+      const afterShutdown = await orphan();
+      await Bun.sleep(4 * interval);
+      expect(await exists(afterShutdown)).toBeTrue();
+    } finally {
+      if (!stopped) await server.stop(true);
+      store.close();
+      await Promise.all(paths.map(path => rm(path, { recursive: true, force: true })));
+    }
   });
 });

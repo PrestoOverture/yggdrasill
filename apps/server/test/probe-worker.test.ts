@@ -7,6 +7,9 @@ import { githubCredentialResult, githubCredentialRunner } from "../scripts/probe
 import { formatWritePaths, startWriteRecording } from "../scripts/probe-worker-writes.js";
 import { probeWorker } from "../scripts/probe-worker.js";
 import { testAgentEnvironment } from "./fixtures/server-env.js";
+import { isolateServerTemp } from "./fixtures/temp-root.js";
+
+isolateServerTemp();
 
 const fakeToken = "synthetic-token-must-never-be-printed";
 const sandboxTest = process.platform === "darwin" && process.env.YGG_CONFINED !== "1" ? test : test.skip;

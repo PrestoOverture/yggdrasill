@@ -25,11 +25,12 @@ export type M8Timings = {
   readyMs: number;
   wakeMs: number;
   tickMs: number;
+  workerTempSweepMs: number;
 };
 
 const defaults: M8Timings = {
   now: Date.now, activityMs: 3 * 60_000, waitingMs: 5 * 60_000, readyMs: 30 * 60_000,
-  wakeMs: 2000, tickMs: 1000,
+  wakeMs: 2000, tickMs: 1000, workerTempSweepMs: 60 * 60_000,
 };
 const affirmative = /^(?:yes|confirm|approve|okay|ok|确认|同意|是)[.!。！]?$/i;
 const negative = /^(?:no|decline|cancel|deny|不|取消|拒绝)[.!。！]?$/i;
@@ -134,8 +135,15 @@ export function createM8Engine(store: Store, sessions: SessionManager, hub: Retu
     if (!stopped) await Promise.all(projects.map(current => tasks.reconcile(current, timings.activityMs)));
     if (!stopped) for (const project of projects) coordinator.pump(project);
   })();
-  // Worker temp directories left by Tasks that ended while the server was stopped.
+  // Reconcile Task ownership before the startup scan of the temp root.
   const tempCleanup = ready.then(() => stopped ? [] : tasks.sweepTemp(), () => []);
+  let periodicTempCleanup: Promise<string[]> | undefined;
+  const tempTimer = timings.workerTempSweepMs > 0 ? setInterval(() => {
+    if (stopped || periodicTempCleanup) return;
+    periodicTempCleanup = tempCleanup.then(() => stopped ? [] : tasks.sweepTemp())
+      .finally(() => { periodicTempCleanup = undefined; });
+  }, timings.workerTempSweepMs) : undefined;
+  tempTimer?.unref();
 
   function tick() {
     if (stopped) return;
@@ -272,6 +280,7 @@ export function createM8Engine(store: Store, sessions: SessionManager, hub: Retu
     async shutdown() {
       stopped = true;
       clearInterval(timer);
+      clearInterval(tempTimer);
       boardSignals.stop();
       const taskDrain = tasks.stop();
       coordinator.stop();
@@ -282,6 +291,7 @@ export function createM8Engine(store: Store, sessions: SessionManager, hub: Retu
       await acceptanceDrain;
       await ready;
       await tempCleanup;
+      await periodicTempCleanup;
     },
     /** The Board's M8 snapshot (M12), read synchronously so its records share one revision. */
     boardSnapshot(projectId: string) {

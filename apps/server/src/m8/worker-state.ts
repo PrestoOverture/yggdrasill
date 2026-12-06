@@ -67,7 +67,6 @@ export async function workerState(agentId: string | undefined, cwd: string, acco
   const samePath = async (paths: string[]) => (await Promise.all(paths.map(async path =>
     path === await canonicalPath(path) ? path : undefined))).filter(path => path !== undefined);
   return {
-    home,
     subpaths: await samePath(subpaths),
     literals: [...await samePath(literals), "/dev/null", "/dev/tty", "/dev/ptmx"],
     patterns, protectedEntries, protectedPatterns,

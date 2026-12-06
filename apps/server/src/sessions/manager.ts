@@ -306,12 +306,13 @@ export function createSessionManager({
     try {
       if (autonomous && !autonomousModes.length) throw ineligible("No qualifying mode is configured for this adapter.");
       if (role && dataDir) boundary = await confine(role, session.cwd, store.getProject(session.projectId)!.path, dataDir, id, {
-        agentId: session.agentId, command: config.command, env: config.effectiveEnv, fixtureHome: workerFixtureHome,
+        agentId: session.agentId, command: config.command, args: config.args, env: config.effectiveEnv, fixtureHome: workerFixtureHome,
       });
       if (role === "coordinator" && !boundary) throw new ApiError(409, "Coordinator filesystem confinement is unavailable");
       if (role === "task-worker" && !boundary) throw new ApiError(409, "Task worker filesystem confinement is unavailable");
+      const adapter = boundary?.adapter ?? config;
       const args = autonomous && session.agentId === "antigravity"
-        ? [...config.args, "--sandbox=false", "--dangerously-skip-permissions"] : config.args;
+        ? [...adapter.args, "--sandbox=false", "--dangerously-skip-permissions"] : adapter.args;
       const env = {
         ...config.effectiveEnv, ...boundary?.env,
         ...(autonomous && session.agentId === "gemini" && { GEMINI_SANDBOX: "false" }),
@@ -326,7 +327,7 @@ export function createSessionManager({
         ...config, cwd: session.cwd, secretValues, env,
         privateAcceptance: role === "coordinator",
         command: boundary?.command ?? config.command,
-        args: boundary ? [...boundary.args, config.command, ...args] : args,
+        args: boundary ? [...boundary.args, adapter.command, ...args] : args,
       });
       const owned: LiveSession = {
         connection, model: connection.redact(config.model), managedRole: role, secretValues, mcpAccess, approvals: new Map(),
