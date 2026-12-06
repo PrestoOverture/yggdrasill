@@ -12,7 +12,7 @@ import { spawnAcp } from "../src/agents/acp/adapter.js";
 import type { AgentServices } from "../src/http/agent-routes.js";
 import { createRequestHandler } from "../src/http/handler.js";
 import { createProfiles } from "../src/profiles/store.js";
-import { createSessionManager } from "../src/sessions/manager.js";
+import { createSessionManager, withoutUnsavableAlways } from "../src/sessions/manager.js";
 import { openStore, type Store } from "../src/store/index.js";
 import { createWebSocketHub } from "../src/ws/hub.js";
 import { testAgentEnvironment } from "./fixtures/server-env.js";
@@ -985,4 +985,20 @@ test("prompt failure redacts secrets before truncating to 500 characters", async
   } finally {
     await h.close();
   }
+});
+
+test("only a Claude coordinator loses the always option it cannot save, and only while a once-only allow remains", () => {
+  const request = {
+    requestId: "r", title: "Run", options: [
+      { optionId: "once", name: "Allow", kind: "allow_once" as const },
+      { optionId: "always", name: "Always allow", kind: "allow_always" as const },
+      { optionId: "no", name: "Reject", kind: "reject_once" as const },
+    ],
+  };
+  expect(withoutUnsavableAlways("coordinator", "claude", request).options.map(option => option.optionId)).toEqual(["once", "no"]);
+  expect(withoutUnsavableAlways("task-worker", "claude", request)).toBe(request);
+  expect(withoutUnsavableAlways(undefined, "claude", request)).toBe(request);
+  expect(withoutUnsavableAlways("coordinator", "codex", request)).toBe(request);
+  const alwaysOnly = { ...request, options: request.options.filter(option => option.kind !== "allow_once") };
+  expect(withoutUnsavableAlways("coordinator", "claude", alwaysOnly)).toBe(alwaysOnly);
 });

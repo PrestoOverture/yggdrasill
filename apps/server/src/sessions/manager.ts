@@ -99,6 +99,14 @@ const autonomousWorkerModes: Readonly<Record<string, readonly string[]>> = {
   gemini: ["yolo"],
 };
 
+// Claude saves "Always allow" to `.claude/settings.local.json` in its working directory. A confined
+// coordinator runs in the person's checkout, where that write is denied by design, so the option
+// cannot succeed. Drop it while a once-only allow remains; worker cards keep every option.
+export function withoutUnsavableAlways(role: ManagedRole | undefined, agentId: string, request: PermissionRequest): PermissionRequest {
+  if (role !== "coordinator" || agentId !== "claude" || !request.options.some(option => option.kind === "allow_once")) return request;
+  return { ...request, options: request.options.filter(option => option.kind !== "allow_always") };
+}
+
 function manualWorkerMode(agentId: string, profileMode?: string): string | undefined {
   const allowed = agentId === "codex" ? ["read-only", "workspace-write"] : ["default", "plan", "read-only"];
   return profileMode && allowed.includes(profileMode) ? profileMode : roleMode(agentId, "task-worker");
@@ -359,6 +367,7 @@ export function createSessionManager({
         if (live.get(id) !== owned || !published || turn?.cancelled || (!turn && !request.subagentId)) return null;
         const current = get(id);
         if (current.status === "starting") return null;
+        request = withoutUnsavableAlways(role, session.agentId, request);
         const allow = request.options.find(option => option.kind === "allow_once");
         if (allow && mcpTool && mcpAccess?.matchesTool(mcpTool)) return allow.optionId;
         if (allow && role === "coordinator" && boundary && shell && !request.subagentId &&

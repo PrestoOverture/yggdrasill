@@ -6,17 +6,25 @@ import { boardSchema } from "@ygg/protocol";
 import { boardFile, boardPath, isMissing } from "./files.js";
 import { BoardError, gitBytes, gitLine, isCommitId, repositoryEnv } from "./git.js";
 
+const progressMarkers = ["rebase-merge", "rebase-apply", "MERGE_HEAD"];
+
+// Every Board write runs this twice, so its independent Git reads share one round of processes.
 async function checkBranch(root: string): Promise<string> {
-  const branch = await gitLine(root, "symbolic-ref", "--quiet", "HEAD").catch(() => "");
-  for (const marker of ["rebase-merge", "rebase-apply", "MERGE_HEAD"]) {
-    const path = await gitLine(root, "rev-parse", "--path-format=absolute", "--git-path", marker);
-    if (await access(path).then(() => true, error => {
+  const [branch, markerPaths, unmerged] = await Promise.all([
+    gitLine(root, "symbolic-ref", "--quiet", "HEAD").catch(() => ""),
+    gitLine(root, "rev-parse", "--path-format=absolute", ...progressMarkers.flatMap(marker => ["--git-path", marker])),
+    gitLine(root, "ls-files", "--unmerged", "--", boardFile),
+  ]);
+  const paths = markerPaths.split("\n");
+  if (paths.length !== progressMarkers.length) throw new BoardError(409, "Git could not report the repository state");
+  for (const [index, marker] of progressMarkers.entries()) {
+    if (await access(paths[index]).then(() => true, error => {
       if (!isMissing(error)) throw error;
       return false;
     })) throw new BoardError(409, `Cannot commit the Board while a ${marker === "MERGE_HEAD" ? "merge" : "rebase"} is in progress`);
   }
   if (!branch.startsWith("refs/heads/")) throw new BoardError(409, "Cannot commit the Board on a detached HEAD");
-  if (await gitLine(root, "ls-files", "--unmerged", "--", boardFile)) {
+  if (unmerged) {
     throw new BoardError(409, "Cannot commit a conflicted board.json");
   }
   const entry = await lstat(join(root, boardFile)).catch(error => {
@@ -46,8 +54,10 @@ async function boardBlob(root: string, commit: string) {
 // for board.json follows the branch only while it still holds the previous committed Board.
 async function followBoardInIndex(root: string, previous: string, next: string) {
   try {
-    const staged = /^100(?:644|755) ([a-f0-9]+) 0\t/.exec(await gitLine(root, "ls-files", "--stage", "--", boardFile))?.[1] ?? "";
-    const [before, after] = await Promise.all([boardBlob(root, previous), boardBlob(root, next)]);
+    const [entry, before, after] = await Promise.all([
+      gitLine(root, "ls-files", "--stage", "--", boardFile), boardBlob(root, previous), boardBlob(root, next),
+    ]);
+    const staged = /^100(?:644|755) ([a-f0-9]+) 0\t/.exec(entry)?.[1] ?? "";
     if (staged !== before || !after) return;
     await gitLine(root, "update-index", "--add", "--cacheinfo", `100644,${after},${boardFile}`);
   } catch {
@@ -73,8 +83,10 @@ export async function beginBoardCommit(root: string, path: string, beforeRefUpda
         if (await process.exited) throw new BoardError(409, "Git could not commit the Board. Check the branch and Git settings");
         return result.trim();
       }
-      await git("read-tree", ...(parent ? [parent] : ["--empty"]));
-      const blob = await git("hash-object", "-w", "--no-filters", "--", temporary);
+      const [, blob] = await Promise.all([
+        git("read-tree", ...(parent ? [parent] : ["--empty"])),
+        git("hash-object", "-w", "--no-filters", "--", temporary),
+      ]);
       await git("update-index", "--add", "--cacheinfo", `100644,${blob},${boardFile}`);
       const tree = await git("write-tree");
       const commit = await git("commit-tree", tree, ...(parent ? ["-p", parent] : []), "-m", `ygg board: ${summary}`);

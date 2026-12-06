@@ -59,11 +59,83 @@ function testCallKind(callee: ts.Expression) {
   if (ts.isIdentifier(callee)) return { kind: callee.text, parameterized };
 }
 
+// Test wrappers: names that declare a test the way `test` does, with a literal name first.
+// Recognised from the file's top-level statements:
+// - an alias of `test`/`it` (optionally `.skip`/`.only`), or a conditional between two such callees;
+// - a function whose first parameter is passed as the name (alone or inside a template) to a test call;
+// - an imported camelCase identifier ending in `Test`, such as `sandboxTest` or `confinedTest`.
+// A wrapper's own body is its definition, not a declaration.
+const importedWrapper = /^[a-z][A-Za-z0-9]*Test$/;
+
+function testWrappers(tree: ts.SourceFile) {
+  const names = new Set(["test", "it"]);
+  const definitions = new Set<ts.Node>();
+  const isTestCallee = (expression: ts.Expression): boolean => {
+    while (ts.isParenthesizedExpression(expression)) expression = expression.expression;
+    if (ts.isConditionalExpression(expression)) return isTestCallee(expression.whenTrue) && isTestCallee(expression.whenFalse);
+    const call = testCallKind(expression);
+    return Boolean(call && !call.parameterized && names.has(call.kind));
+  };
+  const forwardsName = (fn: ts.SignatureDeclaration & { body?: ts.Node }) => {
+    const [first] = fn.parameters;
+    if (!first || !ts.isIdentifier(first.name) || !fn.body) return false;
+    const param = first.name.text;
+    const isParam = (node: ts.Node) => ts.isIdentifier(node) && node.text === param;
+    let found = false;
+    const search = (node: ts.Node) => {
+      if (found) return;
+      if (ts.isCallExpression(node)) {
+        const call = testCallKind(node.expression);
+        const [label] = node.arguments;
+        if (call && names.has(call.kind) && label &&
+            (isParam(label) || (ts.isTemplateExpression(label) && label.templateSpans.some(span => isParam(span.expression))))) {
+          found = true;
+          return;
+        }
+      }
+      ts.forEachChild(node, search);
+    };
+    search(fn.body);
+    return found;
+  };
+  // Repeat so a wrapper may build on an earlier one.
+  for (let changed = true; changed;) {
+    changed = false;
+    const add = (name: string, definition?: ts.Node) => {
+      if (definition) definitions.add(definition);
+      if (names.has(name)) return;
+      names.add(name);
+      changed = true;
+    };
+    for (const statement of tree.statements) {
+      if (ts.isImportDeclaration(statement)) {
+        const bindings = statement.importClause?.namedBindings;
+        if (bindings && ts.isNamedImports(bindings)) {
+          for (const element of bindings.elements) if (importedWrapper.test(element.name.text)) add(element.name.text);
+        }
+      } else if (ts.isFunctionDeclaration(statement) && statement.name && forwardsName(statement)) {
+        add(statement.name.text, statement);
+      } else if (ts.isVariableStatement(statement)) {
+        for (const declaration of statement.declarationList.declarations) {
+          const { name, initializer } = declaration;
+          if (!ts.isIdentifier(name) || !initializer) continue;
+          if ((ts.isArrowFunction(initializer) || ts.isFunctionExpression(initializer)) && forwardsName(initializer)) {
+            add(name.text, initializer);
+          } else if (isTestCallee(initializer)) add(name.text);
+        }
+      }
+    }
+  }
+  return { names, definitions };
+}
+
 function testDeclarations(tree: ts.SourceFile) {
   const declarations: { title: string; name?: string; node: ts.CallExpression; parameterized: boolean }[] = [];
+  const wrappers = testWrappers(tree);
   let complete = true;
   function visit(node: ts.Node, suites: string[] | undefined) {
     if (node.flags & ts.NodeFlags.ThisNodeHasError) complete = false;
+    if (wrappers.definitions.has(node)) return;
     if (ts.isCallExpression(node)) {
       const call = testCallKind(node.expression);
       const [label, callback] = node.arguments;
@@ -73,7 +145,7 @@ function testDeclarations(tree: ts.SourceFile) {
         ts.forEachChild(node, child => visit(child, child === callback ? nested : suites));
         return;
       }
-      if (call?.kind === "it" || call?.kind === "test") {
+      if (call && wrappers.names.has(call.kind)) {
         if (!suites || title === undefined) complete = false;
         if (title !== undefined) declarations.push({
           title, name: suites && [...suites, title].join(" > "), node, parameterized: call.parameterized,

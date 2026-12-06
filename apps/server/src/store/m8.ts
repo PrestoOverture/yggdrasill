@@ -20,6 +20,8 @@ export type CoordinatorTurn = {
   state: "queued" | "running" | "complete" | "interrupted";
   availableAt: number;
   conversationMessageId?: string;
+  // A briefing that delivered unanswered person messages in place of their queued user turns.
+  carried?: { messageIds: string[]; throughSeq: number };
   signals?: { taskNumber: number; detail: string; report?: string; readyCandidateSha?: string }[];
   acceptanceSignals?: PackageWake[];
   review?: { workItemId: string; candidateSha: string; attempt: number; nudge: boolean };

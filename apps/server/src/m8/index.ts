@@ -192,7 +192,8 @@ export function createM8Engine(store: Store, sessions: SessionManager, hub: Retu
 
   function activeCoordinator(current: Project, sessionId: string) {
     const meta = db.project(current.id);
-    if (meta.conversation.coordinator?.sessionId !== sessionId || !meta.turn || meta.turn.kind === "briefing") {
+    if (meta.conversation.coordinator?.sessionId !== sessionId || !meta.turn ||
+        (meta.turn.kind === "briefing" && !meta.turn.carried)) {
       throw new ApiError(409, "Task changes require an active coordinator user turn or wake");
     }
     return meta.turn;
