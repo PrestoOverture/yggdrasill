@@ -36,7 +36,12 @@ export function createRoutes(
     {
       method: "GET",
       pattern: new URLPattern({ pathname: "/api/projects/:id/board/scene" }),
-      handle: (request, { id }) => handleBoard(request, store, id, "scene"),
+      handle: (request, { id }) => handleBoard(request, store, id, "scene", { m8 }),
+    },
+    {
+      method: "GET",
+      pattern: new URLPattern({ pathname: "/api/projects/:id/board/scene/m8" }),
+      handle: (request, { id }) => handleBoard(request, store, id, "sceneM8", { m8 }),
     },
     {
       method: "GET",

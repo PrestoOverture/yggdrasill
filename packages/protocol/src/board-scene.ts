@@ -891,3 +891,42 @@ function compileBaseScene(view: BoardView, opts: Omit<BoardSceneOptions, "m8">):
     }, branches: railBranches, titles: { ...text.titles }, features: railFeatures },
   };
 }
+
+/** Response header on `GET /board/scene` with the base scene's `seq` (see `boardSceneBaseSchema`). */
+export const BOARD_SCENE_BASE_SEQ_HEADER = "Ygg-Board-Base-Seq";
+
+/** Identity of the Git-derived base scene that an M8 section was applied to (M12). */
+export const boardSceneBaseSchema = z.object({
+  /** Increases with every base compile in this server launch. A higher seq is a newer base. */
+  seq: z.int().nonnegative(),
+  head: z.string(),
+  boardRev: z.number(),
+  /** Latest recorded Board run, or the running one. */
+  runId: z.string().nullable(),
+  seenCommit: z.string().nullable(),
+});
+
+/**
+ * `GET /api/projects/:id/board/scene/m8[?fresh=1]`: the full scene with a freshly read M8 section on the cached base.
+ * The base is recompiled when its inputs changed, when it is older than the server's limit, or with `fresh=1`.
+ */
+export const boardSceneM8RefreshResponseSchema = z.object({
+  base: boardSceneBaseSchema,
+  /** Equals `scene.m8.revision`. */
+  revision: z.int().nonnegative(),
+  scene: boardSceneSchema,
+});
+
+/**
+ * WS frame (M12), sent to every live peer: Tasks or decision cards changed, coalesced per project. Refetch
+ * `GET /board/scene/m8`. Kept out of `serverMessageSchema` so existing exhaustive client switches still compile.
+ */
+export const boardM8SignalSchema = z.object({
+  type: z.literal("board_m8"),
+  projectId: z.string().min(1),
+  revision: z.int().nonnegative(),
+});
+
+export type BoardM8Signal = z.infer<typeof boardM8SignalSchema>;
+export type BoardSceneBase = z.infer<typeof boardSceneBaseSchema>;
+export type BoardSceneM8RefreshResponse = z.infer<typeof boardSceneM8RefreshResponseSchema>;

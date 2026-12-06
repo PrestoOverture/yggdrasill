@@ -53,6 +53,19 @@ async function worktreeMatches(path: string, mainHead: string, features: Feature
   }
 }
 
+// An M8 Task worker's worktree diff counts while its worker can still change it.
+const liveTaskStates = new Set(["working", "waiting"]);
+const liveSession = (session: SessionInfo) => session.status === "running" || session.status === "awaiting_approval";
+
+/** Sessions whose managed worktree diff counts as activity: M2 run workers and live M8 Task workers. */
+export function worktreeSessionIds(store: Store, projectId: string, sessions = store.listSessions(projectId)): Set<string> {
+  const taskStates = new Map(store.m8.tasks.list(projectId).flatMap(({ item }) =>
+    item.sessionId ? [[item.sessionId, item.state] as const] : []));
+  return new Set(sessions.filter(session => session.runId ||
+    (session.role === "task-worker" && session.worktreeId && liveTaskStates.has(taskStates.get(session.id) ?? "")))
+    .map(session => session.id));
+}
+
 export async function readBoardActivity(
   repo: Repository, features: Features, store: Store, projectId: string,
 ): Promise<Activity> {
@@ -60,22 +73,32 @@ export async function readBoardActivity(
   const mapped = features.filter(feature => feature.paths.length);
   if (!mapped.length) return activity;
   const sessions = store.listSessions(projectId);
-  const runPaths = new Set(sessions.filter(session => session.runId).map(session => session.cwd));
+  const diffSessions = worktreeSessionIds(store, projectId, sessions);
+  // A live Task worker reports tool-call paths inside its worktree, also during a follow-up on a Ready Task.
+  const worktreeSessions = sessions.filter(session => diffSessions.has(session.id) ||
+    (session.role === "task-worker" && session.worktreeId && liveSession(session)));
+  const runPaths = new Set(worktreeSessions.map(session => session.cwd));
+  const managedPaths = new Set<string>();
   const worktrees = new Map<string, Promise<string[]>>();
   if (runPaths.size) {
     const { mainPath, managed } = await readManagedWorktrees(repo, runPaths);
     if (managed.length) {
       const mainHead = await gitLine(mainPath, "rev-parse", "--verify", "HEAD");
-      for (const { path } of managed) worktrees.set(path, worktreeMatches(path, mainHead, mapped));
+      const diffPaths = new Set(sessions.filter(session => diffSessions.has(session.id)).map(session => session.cwd));
+      for (const { path } of managed) {
+        managedPaths.add(path);
+        if (diffPaths.has(path)) worktrees.set(path, worktreeMatches(path, mainHead, mapped));
+      }
     }
   }
 
   const touched = await Promise.all(sessions.map(async session => {
-    const worktree = session.runId ? worktrees.get(session.cwd) : undefined;
+    const managed = (session.runId || session.role === "task-worker") && managedPaths.has(session.cwd);
+    const worktree = diffSessions.has(session.id) ? worktrees.get(session.cwd) : undefined;
     const local: string[] = [];
     const project: string[] = [];
     for (const path of currentLocations(store, session)) {
-      const file = worktree && reportFile(session.cwd, path);
+      const file = managed && reportFile(session.cwd, path);
       if (file) local.push(file);
       else {
         const file = reportFile(repo.root, path);

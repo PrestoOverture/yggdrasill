@@ -841,6 +841,13 @@ Record: `docs/m12-roundtable/`. Consensus of all three seats after round 2 unles
 - **Tree and Graph ship together.** Task dependencies are listed in the rail, never drawn as Graph edges.
 - **Deferred:** explicit coordinator proposals before Task creation (revisit after dogfooding).
 - **Order.** 18.1 protocol + `board-format.md` (Codex) → 18.2 server (Codex) ∥ 18.3 web (Gemini, stubbed until 18.2) → 18.4 Real Test (Claude).
+- **Server feed (18.2).**
+  - `GET /api/projects/:id/board/scene` always recompiles the Git-derived base scene and, when the M8 engine runs, applies the M8 section. It sends the base identity's `seq` in the `Ygg-Board-Base-Seq` response header.
+  - `GET /api/projects/:id/board/scene/m8[?fresh=1]` returns `{base: {seq, head, boardRev, runId, seenCommit}, revision, scene}` (`boardSceneM8RefreshResponseSchema`). `scene` is the full scene, with a freshly read M8 section applied to the cached base. The base is reused while its cheap inputs are unchanged: HEAD, `board.json` and `state.json` bytes, the running test run and verify, verification records, and which sessions are live or have a counted worktree. It is also reused only while younger than 30 s; `fresh=1` forces a recompile. `seq` increases with every base compile in a launch and starts at the launch time. Clients drop a response whose `revision` is lower than the one they hold, or whose `base.seq` is lower.
+  - WS `{type: "board_m8", projectId, revision}` (`boardM8SignalSchema`, outside `serverMessageSchema`) goes to every live peer. It is coalesced per project (100 ms) on Task changes other than activity timestamps, queued follow-ups, and approval / question / stall cards. Clients then call `/board/scene/m8`; after a reconnect they call it again. The M8 section is never cached; it is read from SQLite on every request.
+  - Snapshot: every pending approval / question card from SQLite (`pendingDecisionCards`), dropping approvals without a Task (coordinator permission cards). `observedFeatureIds` = features in the Task worker's live activity plus a Ready candidate's `target..candidate` diff matched with the pathspec matcher. `readyOverdueSince` = the uncleared `ready_overdue` stall. `acceptanceFailed` = `acceptanceFailed(record)`. `mergeBlocked` = queued follow-up, pending acceptance rebuild decision, stopping or merging.
+  - `active`: an M8 Task worker's managed worktree diff counts while the Task is `working` or `waiting`. A live Task worker's tool-call paths are matched inside its worktree.
+  - `create_task` rejects `featureIds` that are not on the checkout's Board (400 to the coordinator).
 
 ## Board upkeep (M3)
 

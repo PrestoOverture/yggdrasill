@@ -13,6 +13,7 @@ import type { SessionManager } from "../sessions/manager.js";
 import type { Store } from "../store/index.js";
 import type { CoordinatorTurn } from "../store/m8.js";
 import type { createWebSocketHub } from "../ws/hub.js";
+import { createBoardM8Signals, readBoardM8Snapshot } from "./board-snapshot.js";
 import { createCoordinator } from "./coordinator.js";
 import { createProjectState } from "./project-state.js";
 import { createTasks } from "./tasks.js";
@@ -38,7 +39,11 @@ export function createM8Engine(store: Store, sessions: SessionManager, hub: Retu
   dataDir: string, overrides?: Partial<M8Timings>, engine: ContainerEngine = new DockerContainerEngine(),
   acceptanceOptions?: AcceptanceRunOptions) {
   const timings = { ...defaults, ...overrides };
-  const projectState = createProjectState(store, hub.publishM8, timings.now);
+  const boardSignals = createBoardM8Signals(store, hub.publishBoardM8);
+  const projectState = createProjectState(store, frame => {
+    hub.publishM8(frame);
+    boardSignals.frame(frame);
+  }, timings.now);
   const { db, date, now } = projectState;
   const coordinator = createCoordinator(store, projectState, sessions, timings.wakeMs, reviewProgress);
   const acceptance = createAcceptancePackages(store, engine, dataDir, (project, signal, chainId) => {
@@ -264,6 +269,7 @@ export function createM8Engine(store: Store, sessions: SessionManager, hub: Retu
     async shutdown() {
       stopped = true;
       clearInterval(timer);
+      boardSignals.stop();
       const taskDrain = tasks.stop();
       coordinator.stop();
       const acceptanceDrain = acceptance.stop();
@@ -272,6 +278,10 @@ export function createM8Engine(store: Store, sessions: SessionManager, hub: Retu
       await taskDrain;
       await acceptanceDrain;
       await ready;
+    },
+    /** The Board's M8 snapshot (M12), read synchronously so its records share one revision. */
+    boardSnapshot(projectId: string) {
+      return readBoardM8Snapshot(store, projectId, tasks.boardContext);
     },
     status(current: Project) {
       const { revision, settings } = db.project(current.id);
