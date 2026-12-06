@@ -161,7 +161,7 @@ Replaces M9.3 for now (hidden packages deferred). Design: `architecture.md` → 
 
 **Real Test M10 passed** 2026-12-04 (A run 1; B and C run 2; details in `progress.md`). Same-provider review (Codex reviewing Codex) because the Claude account was out of credits. Open design question: a Task that adds a new module cannot earn solid green by revert (finding (i)).
 
-## M11 — Solid green from hidden acceptance packages (roundtable 2026-12-04, consensus + person)
+## M11 — Solid green from hidden acceptance packages (roundtable 2026-12-04, consensus + person; Complete — Real Test PASS 2026-12-05; exam run 2026-12-06)
 
 The person corrected what falsification means (c2c 0.5.0): solid green comes from the coordinator's hidden acceptance package, not from the implementer's tests on revert. Design: `architecture.md` → "Solid green from hidden acceptance packages (M11)". Status definitions: `board-format.md` §5.1.
 
@@ -184,14 +184,19 @@ The person corrected what falsification means (c2c 0.5.0): solid green comes fro
 
 ## Next
 
-Resumed 2026-12-03 (the paused-for project was c2c, now released). Item 5 is M9.
+Updated 2026-12-06. Gemini's quota has reset, so the next session starts with item 1.
 
-1. **Daily use on a second project**: still open; c2c is not it (it stays a separate lab).
-2. **Board mode, from the README discussion:** approve directly on Board cards (today approvals happen in the Task panel opened over the Board, not on the feature card), and show on the Board what agents are about to change (today it shows only what they are changing now and the Task brief).
-3. **Decisions deferred by the user:** whether workers keep the person's own MCP connectors and personal Claude settings. Probe Antigravity and Gemini CLI later; until then they are not autonomous workers.
-4. **Small leftovers:** done (warm setup cache 2026-12-05; the others in 16.4).
-5. **Falsification integration** (solid green): design with the user, then c2c evidence.
+1. **Gemini review of Codex's `apps/web` work** (Codex covered the frontend while Gemini was out): 17.4 acceptance UI, restart briefing, M11 revert-reference-only switch, model name in quota errors. Rework, if any, goes to Gemini.
+2. **Board mode (next milestone candidate, needs a roundtable with Gemini):** approve directly on Board cards (today approvals happen in the Task panel opened over the Board, not on the feature card), and show on the Board what agents are about to change (today it shows only what they are changing now and the Task brief).
+3. **Decisions for the person:**
+   - whether structure-only `new` tests may earn solid green (`board-format.md` §5.1, open question from the exam run);
+   - whether workers keep the person's own MCP connectors and personal Claude settings (deferred). Probe Antigravity and Gemini CLI later; until then they are not autonomous workers.
+4. **Daily use on a second project**: still open; c2c is not it (it stays a separate lab).
+5. **This repo's own Board** (`.yggdrasill/board.json`) still describes M1–M7 only; have the coordinator redraw it with M8–M11 (project conversation, Tasks, review, acceptance).
 6. **Other agents live** (last, user 2026-11-29): after the user signs in to Qwen / Kimi / MiniMax / OpenCode / MiMo and adds a DeepSeek key, live-prompt each through Yggdrasill. Gemini CLI is never live-tested on the personal account.
+7. **Optional:** run acceptance Docker on the person's VPS over SSH if local disk gets tight (needs the address and SSH access).
+
+Done since the last update: falsification / solid green (M9 → M11, revert now reference only); small leftovers (warm setup cache 2026-12-05); exam-run fixes (package contract in tool text, image `PATH`, `list_profiles`, `#n` to closed Tasks, 2026-12-06).
 
 **Step 1b** (runs outside this repo, nothing to do here): research in another project into which automated tests must always be added and which are left to the lead agent's judgement.
 
