@@ -70,7 +70,7 @@ export async function falsifyCommit(project: Project, attempt: string, base: str
   try {
     const control = await buildControl(project, attempt, base, head, signal);
     let results: JUnitCase[] | undefined;
-    const outcome = await checkConfinedCommit(project, control.path, control.sha, check, dataDir, `${attempt}-control`,
+    const outcome = await checkConfinedCommit(project, control.path, control.sha, check, dataDir, attempt,
       signal, date, cases => { results = cases; });
     if (outcome.outcome === "timed_out") return falsificationRecord(date, "error", "The control check timed out");
     if (signal.aborted || outcome.outcome === "unavailable" || outcome.outcome === "error" ||

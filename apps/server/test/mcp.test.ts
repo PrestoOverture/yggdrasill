@@ -30,6 +30,9 @@ import type { Profiles } from "../src/profiles/store.js";
 import { createSnapshotWorktree } from "../src/orchestration/worktrees.js";
 import { openStore } from "../src/store/index.js";
 import { testAgentEnvironment } from "./fixtures/server-env.js";
+import { isolateServerTemp } from "./fixtures/temp-root.js";
+
+isolateServerTemp();
 
 const fixture = fileURLToPath(new URL("./fixtures/fake-acp-agent.ts", import.meta.url));
 const bridge = fileURLToPath(new URL("../src/mcp/bridge.ts", import.meta.url));

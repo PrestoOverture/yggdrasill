@@ -80,7 +80,7 @@ type LiveSession = {
 type TurnEnd = Extract<AgentEvent, { kind: "turn_end" }>;
 const readOnlyKinds = new Set(["read", "search", "think", "fetch"]);
 const BACKGROUND_QUIET_MS = 3_000;
-const quotaDetails = (model: string) => ({ model, hint: "Choose another model in the profile" });
+const quotaDetails = (model: string) => ({ model, hint: "Choose another model in the profile", code: "choose_another_model" as const });
 const credentialKey = /(?:^|_)(?:API_KEY|ACCESS_KEY|TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIALS?|PRIVATE_KEY)(?:_|$)/i;
 
 function managedRole(session: SessionInfo): ManagedRole | undefined {
@@ -307,10 +307,11 @@ export function createSessionManager({
         throw ineligible("Autonomous Task workers require an adapter with personal MCP and connector isolation (Claude or Codex).");
       }
       if (role && dataDir) boundary = await confine(role, session.cwd, store.getProject(session.projectId)!.path, dataDir, id, {
-        agentId: session.agentId, command: config.command, env: config.effectiveEnv, fixtureHome: workerFixtureHome,
+        agentId: session.agentId, command: config.command, args: config.args, env: config.effectiveEnv, fixtureHome: workerFixtureHome,
       });
       if (role === "coordinator" && !boundary) throw new ApiError(409, "Coordinator filesystem confinement is unavailable");
       if (role === "task-worker" && !boundary) throw new ApiError(409, "Task worker filesystem confinement is unavailable");
+      const adapter = boundary?.adapter ?? config;
       const env = { ...config.effectiveEnv, ...boundary?.env };
       if (role === "task-worker" && boundary && beforeWorkerLaunch) {
         const launcher = { command: boundary.command, args: boundary.args };
@@ -323,7 +324,7 @@ export function createSessionManager({
         privateAcceptance: role === "coordinator",
         projectSettingsOnly: role === "task-worker",
         command: boundary?.command ?? config.command,
-        args: boundary ? [...boundary.args, config.command, ...config.args] : config.args,
+        args: boundary ? [...boundary.args, adapter.command, ...adapter.args] : adapter.args,
       });
       const owned: LiveSession = {
         connection, model: connection.redact(config.model), managedRole: role, secretValues, mcpAccess, approvals: new Map(),

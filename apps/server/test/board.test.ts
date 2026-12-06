@@ -1,5 +1,5 @@
 import { expect, spyOn, test } from "bun:test";
-import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import {
@@ -13,6 +13,7 @@ import { bodyHash, inspectTestBinding, testBodies } from "../src/board/body-hash
 import { loadBoard } from "../src/board/files.js";
 import { gitLine, gitProcessLimit, openRepository, parsePorcelainDirtyFiles } from "../src/board/git.js";
 import { parseJUnit } from "../src/board/junit.js";
+import { matchPaths } from "../src/board/pathspecs.js";
 import { claimBoardVerify, runBoardTests } from "../src/board/run.js";
 import { boardStatePath, readBoardState, updateBoardState } from "../src/board/state.js";
 import type { BoardVerificationRecord } from "../src/board/verification.js";
@@ -24,6 +25,9 @@ import { readBoardTool } from "../src/mcp/board-tools.js";
 import { openStore } from "../src/store/index.js";
 import type { TaskRecord } from "../src/store/m8.js";
 import { keepGreen, newRed } from "./fixtures/fake-package-engine.js";
+import { isolateServerTemp } from "./fixtures/temp-root.js";
+
+isolateServerTemp();
 
 const origin = "http://127.0.0.1:4317";
 const token = "board-test-token";
@@ -119,6 +123,16 @@ function observeGitSpawns(root: string) {
   const spy = spyOn(Bun, "spawn").mockImplementation(trackSpawn);
   return { commands, get peak() { return peak; }, restore: () => spy.mockRestore() };
 }
+
+test("Board pathspec indexes leave no scratch directory when Git rejects an index entry", async () => {
+  await withRepository(async ({ root }) => {
+    const indexes = async () => (await readdir(tmpdir())).filter(name => name.startsWith("ygg-locations-")).sort();
+    const before = await indexes();
+    await expect(matchPaths(root, [testFile], [":(glob)tests/**"], "invalid-oid"))
+      .rejects.toThrow("Could not index pathspec locations");
+    expect(await indexes()).toEqual(before);
+  });
+});
 
 test("Board view shares git reads across 800 samples while preserving results and verification", async () => {
   await withRepository(async ({ root }) => {

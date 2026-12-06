@@ -101,7 +101,7 @@ export const boardSceneM8Schema = z.object({
   revision: z.int().nonnegative(),
   titles: z.object({
     needsYou: z.string(), readyToMerge: z.string(), waitingForYou: z.string(), comingUp: z.string(),
-    alsoAffects: z.string(), upcomingMarker: z.string(),
+    alsoAffects: z.string(), upcomingMarker: z.string(), projectWide: z.string().optional(),
   }),
   /** Pending approval and question cards, one per card ID, in conversation order. */
   decisions: z.array(boardM8DecisionSchema),
@@ -165,7 +165,7 @@ const TEXT = {
   en: {
     titles: {
       needsYou: "Needs you", readyToMerge: "Ready to merge", waitingForYou: "Waiting for you", comingUp: "Coming up",
-      alsoAffects: "Also affects", upcomingMarker: "Planned work coming up",
+      alsoAffects: "Also affects", upcomingMarker: "Planned work coming up", projectWide: "Project-wide",
     },
     task: (number: number) => `Task #${number}`,
     coordinator: "Coordinator",
@@ -197,7 +197,7 @@ const TEXT = {
   zh: {
     titles: {
       needsYou: "需要你处理", readyToMerge: "可合并", waitingForYou: "等你处理", comingUp: "即将开始",
-      alsoAffects: "也影响", upcomingMarker: "计划中的工作即将开始",
+      alsoAffects: "也影响", upcomingMarker: "计划中的工作即将开始", projectWide: "全项目",
     },
     task: (number: number) => `任务 #${number}`,
     coordinator: "协调者",

@@ -31,10 +31,14 @@ import { candidateDiffEvidence, candidateDiffFlags } from "../src/m8/diff-flags.
 import { falsificationRecord, summarizeFalsification } from "../src/m8/falsification.js";
 import { buildCandidate, checkCandidate, checkHostCandidate, removeHostCheck } from "../src/m8/integration.js";
 import { candidatePatch, taskDiffLimit } from "../src/m8/task-git.js";
+import { workerAdapter } from "../src/m8/worker-adapter.js";
 import { createTaskWorktree } from "../src/orchestration/worktrees.js";
 import { openStore } from "../src/store/index.js";
 import { testAgentEnvironment } from "./fixtures/server-env.js";
+import { isolateServerTemp } from "./fixtures/temp-root.js";
 import { FakePackageEngine, keepGreen, newRed } from "./fixtures/fake-package-engine.js";
+
+isolateServerTemp();
 
 const fixture = fileURLToPath(new URL("./fixtures/fake-acp-agent.ts", import.meta.url));
 const testTimeout = 20_000;
@@ -136,6 +140,7 @@ async function harness(options: {
   gateCoordinatorStartup?: boolean;
   reviewMode?: "scripted" | "idle" | "stall" | "exit" | "error";
   containerEngine?: ContainerEngine;
+  npxWorker?: boolean;
 } = {}) {
   const dir = await realpath(await mkdtemp(join(tmpdir(), "ygg-m8-")));
   const root = join(dir, "project");
@@ -156,6 +161,29 @@ async function harness(options: {
   const workerId = options.swapAgents ? "claude" : "codex";
   const coordinatorProfileId = `default:${coordinatorId}`;
   const workerProfileId = `default:${workerId}`;
+  const npx = join(dir, "npx");
+  const npmInstalls = join(dir, "npm-installs");
+  if (options.npxWorker) {
+    const bin = [
+      "#!/bin/sh",
+      '(printf changed >> "$0") 2>/dev/null && exit 70',
+      '(printf changed >> "$TMPDIR/.ygg-owner") 2>/dev/null && exit 71',
+      '[ -r "$FAKE_M8_DATA_DIR/agents.json" ] && exit 72',
+      'printf "%s\\n" "$0" > "$TMPDIR/adapter-entry"',
+      `exec ${shellQuote(process.execPath)} ${shellQuote(fixture)} "$@"`,
+    ].join("\n");
+    await writeFile(npx, "#!/bin/sh\nexit 99\n", { mode: 0o700 });
+    await writeFile(join(dir, "npm"), `#!/bin/sh
+set -eu
+[ "$1" = install ] && [ "$2" = --prefix ] && [ "$3" = "$PWD" ] || exit 73
+printf '%s\\n' "$PWD" >> ${shellQuote(npmInstalls)}
+package=node_modules/@fixture/acp
+mkdir -p "$package"
+printf %s '{"name":"@fixture/acp","version":"1.2.3","bin":{"acp":"entry"}}' > "$package/package.json"
+printf '%s\\n' ${shellQuote(bin)} > "$package/entry"
+chmod +x "$package/entry"
+`, { mode: 0o700 });
+  }
   const tracePath = (id: string) => join(logs, `${id}-mode-trace.jsonl`);
   const codexHome = join(home, "codex-config");
   const codexLaunchTrace = join(logs, "codex-launch");
@@ -182,14 +210,16 @@ printf '%s\n' "$write_status" "$CODEX_CONFIG" "$@" >> "$FAKE_CODEX_LAUNCH_TRACE"
     { id: "no-mcp", name: "No MCP", args: ["--no-mcp"] },
     { id: workerId, name: "Worker", args: ["--m8-role=worker"] },
   ].map(agent => ({
-    ...agent, command: process.execPath,
-    args: [fixture, ...agent.args, ...(agent.id === "codex" ? ["--config-modes", "--codex-modes"] : ["--modes"]),
+    ...agent, command: options.npxWorker && agent.id === workerId ? npx : process.execPath,
+    args: [...(options.npxWorker && agent.id === workerId ? ["-y", "@fixture/acp@1.2.3"] : [fixture]),
+      ...agent.args, ...(agent.id === "codex" ? ["--config-modes", "--codex-modes"] : ["--modes"]),
       ...(options.noModeReport ? ["--no-mode-report"] : []),
       ...(agent.id === coordinatorId && options.holdBriefing ? ["--hold-briefing"] : []),
       ...(agent.id === workerId && options.omitWorkerMode ? [`--omit-mode=${options.omitWorkerMode}`] : [])],
     env: {
       FAKE_M8_CHECKOUT: root,
       ...(agent.id === coordinatorId && { FAKE_COORDINATOR_BRIEFING_GATE: briefingGate }),
+      ...(options.npxWorker && agent.id === workerId && { FAKE_M8_DATA_DIR: dataDir }),
       ...(agent.id === coordinatorId && options.rgFixture && { PATH: [readBin, testAgentEnvironment.PATH].filter(Boolean).join(":") }),
       ...(agent.id === coordinatorId && options.reviewMode && { FAKE_M8_REVIEW_MODE: options.reviewMode }),
       ...(agent.id === coordinatorId && options.gateCoordinatorStartup && { FAKE_COORDINATOR_STARTUP_GATE: coordinatorStartup }),
@@ -699,7 +729,9 @@ sandboxTest("a coordinator credits error stores the selected model and profile h
       const coordinator = (await h.history()).conversation.coordinator;
       return coordinator?.status === "error" ? coordinator : undefined;
     });
-    const quota = { model: "fixture-coordinator-model", hint: "Choose another model in the profile" };
+    const quota = {
+      model: "fixture-coordinator-model", hint: "Choose another model in the profile", code: "choose_another_model" as const,
+    };
     expect(coordinator).toMatchObject({ detail: "quota", quotaError: quota });
     expect(h.store.replayEvents(0, sessionId).map(({ event }) => event)).toContainEqual({
       kind: "error", message: "Agent prompt failed: You're out of usage credits", quota,
@@ -1307,10 +1339,7 @@ for (const agentId of ["claude", "codex"]) {
       await writeFile(config, configContents);
       await writeFile(nestedConfig, "synthetic nested config");
       const launcher = boundary = await confine("task-worker", tree.path, h.root, h.dataDir, "allowlist",
-        { agentId, command: "/fixture/npx", env, accountHome: home });
-      const npmCache = join(launcher.env.TMPDIR, "npm");
-      expect(launcher.env.npm_config_cache).toBe(npmCache);
-      expect(await realpath(join(npmCache, "_cacache"))).toBe(contentCache);
+        { agentId, env, accountHome: home });
       const write = (path: string) => Bun.spawnSync([
         launcher.command, ...launcher.args, "/bin/sh", "-c", 'printf written > "$1"', "--", path,
       ], { cwd: tree.path, env: { ...env, ...launcher.env }, stdout: "ignore", stderr: "pipe" });
@@ -1320,7 +1349,7 @@ for (const agentId of ["claude", "codex"]) {
         : ["state.sqlite-wal", "session_index.jsonl", "session_index.jsonl.lock", "installation_id"];
       for (const path of [
         join(allowed, "state"), join(tree.path, "edit"), join(launcher.env.TMPDIR, "scratch"),
-        join(npmCache, "npx-lock"), join(npmCache, "_cacache", "cached"), ...agentWrites.map(name => join(state, name)),
+        join(contentCache, "cached"), ...agentWrites.map(name => join(state, name)),
       ]) {
         const result = write(path);
         expect(result.exitCode, result.stderr.toString()).toBe(0);
@@ -1341,6 +1370,92 @@ for (const agentId of ["claude", "codex"]) {
     }
   }, testTimeout);
 }
+
+sandboxTest("Task workers from different data dirs share a write-protected adapter without access to server data", async () => {
+  const h = await harness({ npxWorker: true });
+  let other: Awaited<ReturnType<typeof harness>> | undefined;
+  async function launch(server: typeof h, number: number) {
+    const item = await server.item(number, item => Boolean(item.sessionId));
+    return until("shared adapter launch", async () => {
+      const [scratch] = await workerScratch(item.sessionId!);
+      if (!scratch) return;
+      const entry = await readFile(join(scratch, "adapter-entry"), "utf8").catch(() => "");
+      if (entry) return { scratch, executable: entry.trim(), dataDir: server.dataDir };
+    });
+  }
+  try {
+    await h.select();
+    await h.create({ title: "First", brief: "hold" }, { title: "Second", brief: "hold" });
+    const [first, second] = await Promise.all([launch(h, 1), launch(h, 2)]);
+    other = await harness({ npxWorker: true, swapAgents: true });
+    await other.select();
+    await other.create({ title: "Third", brief: "hold" });
+    const third = await launch(other, 1);
+    expect(first.dataDir).not.toBe(third.dataDir);
+    expect(new Set([first.scratch, second.scratch, third.scratch]).size).toBe(3);
+    expect(second.executable).toBe(first.executable);
+    expect(third.executable).toBe(first.executable);
+    const root = process.env.YGG_WORKER_ADAPTER_DIR!;
+    expect(first.executable).toStartWith(root + "/");
+    expect(await readdir(root)).toHaveLength(1);
+    expect((await readFile(join(h.dir, "npm-installs"), "utf8")).trim().split("\n")).toHaveLength(1);
+    expect(await Bun.file(join(other.dir, "npm-installs")).exists()).toBeFalse();
+    for (const { scratch, dataDir } of [first, second, third]) {
+      expect(await access(join(scratch, "npm", "_npx")).then(() => true, () => false)).toBeFalse();
+      const marker = JSON.parse(await readFile(join(scratch, ".ygg-owner"), "utf8"));
+      expect(marker).toMatchObject({ pid: process.pid, dataDir });
+    }
+    const tree = await createTaskWorktree(h.root, "shared-adapter-policy", h.head);
+    const boundary = await confine("task-worker", tree.path, h.root, h.dataDir, randomUUID(), {
+      agentId: "codex", command: join(h.dir, "npx"), args: ["-y", "@fixture/acp@1.2.3"],
+    });
+    try {
+      const policy = boundary.args[1]!.split("\n");
+      const rule = `(subpath ${JSON.stringify(root)})`;
+      expect(policy.some(line => line.startsWith("(deny file-write*") && line.includes(rule))).toBeTrue();
+      expect(policy.filter(line => line.startsWith("(allow") && line.includes(JSON.stringify(h.dataDir).slice(0, -1)))).toEqual([]);
+      const probe = Bun.spawnSync([boundary.command, ...boundary.args, process.execPath, "-e", `
+        import { lstat, readdir } from "node:fs/promises";
+        for (const check of [lstat, readdir]) {
+          await check(Bun.argv[1]).then(() => { throw new Error("Server data was visible"); }, error => {
+            if (error.code !== "EPERM" && error.code !== "EACCES") throw error;
+          });
+        }
+      `, "--", h.dataDir], { cwd: tree.path, env: { ...testAgentEnvironment, ...boundary.env }, stderr: "pipe" });
+      expect(probe.exitCode, probe.stderr.toString()).toBe(0);
+    } finally {
+      await boundary.dispose();
+    }
+  } finally {
+    await Promise.all([h.close(), other?.close()]);
+  }
+}, testTimeout);
+
+test("worker adapter installation rejects roots in protected directories or through symlinks", async () => {
+  const h = await harness({ npxWorker: true });
+  const previous = process.env.YGG_WORKER_ADAPTER_DIR;
+  try {
+    const cache = join(h.dir, "cache");
+    const alias = join(h.dir, "alias");
+    await mkdir(cache);
+    await symlink(cache, alias);
+    for (const [root, message] of [
+      [join(h.dataDir, "cache", "adapters"), "outside the repository and server data"],
+      [join(h.root, "cache", "adapters"), "outside the repository and server data"],
+      [alias, "without symlinks"],
+      [join(alias, "adapters"), "without symlinks"],
+    ]) {
+      process.env.YGG_WORKER_ADAPTER_DIR = root;
+      await expect(workerAdapter(join(h.dir, "npx"), ["-y", "@fixture/acp@1.2.3"], [h.dataDir, h.root]))
+        .rejects.toMatchObject({ status: 409, message: expect.stringContaining(message) });
+    }
+    expect(await readdir(cache)).toEqual([]);
+    expect(await Bun.file(join(h.dir, "npm-installs")).exists()).toBeFalse();
+  } finally {
+    process.env.YGG_WORKER_ADAPTER_DIR = previous;
+    await h.close();
+  }
+}, testTimeout);
 
 sandboxTest("Claude worker launches with its shell temp root in session scratch", async () => {
   const h = await harness();
@@ -1400,13 +1515,16 @@ sandboxTest("integration setup and check profiles do not inherit the worker home
     await mkdir(credentials, { recursive: true });
     await writeFile(key, "dummy credential");
     const tree = await createTaskWorktree(h.root, "integration-boundary", h.head);
-    boundary = await confine("integration-check", tree.path, h.root, h.dataDir, "integration");
+    boundary = await confine("integration-check", tree.path, h.root, h.dataDir, randomUUID());
     expect(boundary.env).not.toHaveProperty("GIT_CONFIG_COUNT");
     expect(boundary.setupLauncher).toBeDefined();
+    expect(JSON.parse(await readFile(join(boundary.env.TMPDIR, ".ygg-owner"), "utf8")))
+      .toMatchObject({ pid: process.pid, dataDir: h.dataDir });
     for (const launcher of [boundary, boundary.setupLauncher!]) {
       const result = Bun.spawnSync([
         launcher.command, ...launcher.args, "/bin/sh", "-c",
-        'cat "$1" >/dev/null && ! touch "$2/.zshrc" && touch "$3/allowed"', "--", key, home, tree.path,
+        'cat "$1" >/dev/null && ! touch "$2/.zshrc" && touch "$3/allowed" && ! rm "$TMPDIR/.ygg-owner"',
+        "--", key, home, tree.path,
       ], { env: { ...testAgentEnvironment, ...boundary.env }, stderr: "ignore" });
       expect(result.exitCode).toBe(0);
     }
@@ -2988,8 +3106,10 @@ sandboxTest("cleans worker temp dirs of terminal Tasks and orphans on restart, k
   const h = await harness();
   const tempRoot = await realpath(tmpdir());
   const registry = join(h.dataDir, "worker-temp");
+  const planted = new Set<string>();
   const plant = async (owner: string, record: boolean) => {
     const path = join(tempRoot, `ygg-${owner}-Zz9Zz9`);
+    planted.add(path);
     await mkdir(join(path, "cache"), { recursive: true });
     if (record) {
       await mkdir(registry, { recursive: true });
@@ -2998,8 +3118,8 @@ sandboxTest("cleans worker temp dirs of terminal Tasks and orphans on restart, k
     return path;
   };
   const present = (path: string) => access(path).then(() => true, () => false);
-  const unmarked = await plant(randomUUID(), false);
   try {
+    const unmarked = await plant(randomUUID(), false);
     await h.select();
     await h.create({ title: "Cancelled", brief: "hold" }, { title: "Running", brief: "hold" });
     const cancelled = await h.item(1, item => Boolean(item.sessionId));
@@ -3023,7 +3143,7 @@ sandboxTest("cleans worker temp dirs of terminal Tasks and orphans on restart, k
     expect(await present(runningLeftover)).toBeTrue();
   } finally {
     await h.close();
-    await rm(unmarked, { recursive: true, force: true });
+    await Promise.all([...planted].map(path => rm(path, { recursive: true, force: true })));
   }
 }, testTimeout);
 
@@ -4681,16 +4801,19 @@ for (const reviseFromReady of [false, true]) {
       await until("revision base container", () => engine.running?.volume.endsWith("-v2") || undefined);
       for (let i = 0; i < 2; i++) h.advance(3 * 60_000 + 1);
       expect((await h.item(task.number))).toMatchObject({
-        state: "working", candidateSha: exact.candidateSha, acceptance: { version: 2, state: "checking" },
+        state: "working", candidateSha: exact.candidateSha, acceptanceActivity: "base_revision",
+        acceptance: { version: 2, state: "checking" },
       });
       baseGate.resolve();
       await until("revision candidate container", () => engine.runs.length === 6 && engine.running || undefined);
       for (let i = 0; i < 2; i++) h.advance(3 * 60_000 + 1);
       expect((await h.item(task.number))).toMatchObject({
-        state: "working", candidateSha: exact.candidateSha, acceptance: { version: 2, state: "frozen" },
+        state: "working", candidateSha: exact.candidateSha, acceptanceActivity: "candidate",
+        acceptance: { version: 2, state: "frozen" },
       });
       candidateGate.resolve();
       const revised = await h.item(task.number, item => item.state === "reviewing");
+      expect(revised).not.toHaveProperty("acceptanceActivity");
       expect(revised.acceptance).toMatchObject({ version: 2, patch: { outcome: "pass" } });
       expect(reviewTarget(h, revised)).toMatchObject({ candidateSha: exact.candidateSha, attempt: exact.attempt + 1 });
       expect(h.store.m8.tasks.get(h.project.id, task.id)?.integrationId).toBe(originalIntegration);
@@ -4722,6 +4845,7 @@ sandboxTest("M11 a frozen revision supersedes an in-flight gate for the same can
     const task = await packagedTask(h, packageId);
     const oldRun = await until("original gate container", () => engine.running);
     const current = await h.item(task.number);
+    expect(current.acceptanceActivity).toBe("candidate");
     const { outputs } = await h.callResults({ name: "acceptance_revise", args: {
       packageId, reason: "Replace the running gate", files: { "run.sh": "# revision" },
     } });
@@ -4948,9 +5072,15 @@ for (const revision of [false, true]) {
       const deliveries = () => h.store.replayEvents(0, current.item.sessionId!)
         .filter(({ event }) => event.kind === "user_message").length;
       const before = deliveries();
-      engine.holdRun = undefined;
+      const item = { ...current.item };
+      delete item.acceptanceActivity;
+      h.store.m8.tasks.set(h.project.id, task.id, { ...current, item });
       await h.restart();
+      await until("resumed acceptance container", () => engine.runs.length === (revision ? 7 : 4) ? engine.running : undefined);
+      expect((await h.item(task.number)).acceptanceActivity).toBe("candidate");
+      hold.resolve();
       const resumed = await h.item(task.number, item => item.state === "reviewing");
+      expect(resumed).not.toHaveProperty("acceptanceActivity");
       expect((await approveReview(h, resumed))[0].isError).toBeUndefined();
       const ready = await h.ready(task.number);
       expect(ready.candidateSha).toBe(current.item.candidateSha!);
@@ -4984,6 +5114,7 @@ sandboxTest("M11 restart restores the earlier gate after interrupting a revision
     await until("in-flight revision base check", () => engine.running?.volume.endsWith("-v2") || undefined);
     await h.restart();
     const restored = await h.ready(task.number);
+    expect(restored).not.toHaveProperty("acceptanceActivity");
     expect(restored).toMatchObject({
       candidateSha: ready.candidateSha, acceptance: { version: 1, patch: { outcome: "infra_error" } },
       reviewVerdict: { outcome: "concern", summary: "acceptance failing: 0" },

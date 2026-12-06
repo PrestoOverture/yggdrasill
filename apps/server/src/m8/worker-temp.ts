@@ -1,25 +1,37 @@
-import { lstat, mkdir, readdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
-import type { Stats } from "node:fs";
+import { execFile } from "node:child_process";
+import { constants } from "node:fs";
+import { lstat, mkdir, open, readdir, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
+import { promisify } from "node:util";
 
-/**
- * Task worker and integration-check temp directories live directly under the OS temp directory as
- * `ygg-<owner id>-<mkdtemp suffix>`, where the owner is the worker session id or the integration attempt id.
- * Each one is recorded in `<server data>/worker-temp/<name>` when it is created, so a server only ever
- * removes directories its own data directory created (or, for directories made before the registry,
- * directories whose owner id is a session or attempt recorded in its own SQLite store).
- */
 const uuid = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
 const tempName = new RegExp(`^ygg-(${uuid})-[A-Za-z0-9]{6}$`);
 export const workerTempRegistry = "worker-temp";
+export const workerTempMarker = ".ygg-owner";
+const orphanGraceMs = 5 * 60_000;
+const legacyBackstopMs = 24 * 60 * 60_000;
 
-/** Temp directories created by this process and not yet disposed; never swept. */
+// Shared by all servers and probes in this process.
 const live = new Set<string>();
+const exec = promisify(execFile);
+let ownStart: Promise<string> | undefined;
 
 export function workerTempOwner(name: string) {
   return tempName.exec(name)?.[1];
 }
+
+async function processStart(pid: number) {
+  // A stable OS start time lets the sweep distinguish a reused PID from the creator.
+  const { stdout } = await exec("/bin/ps", ["-p", String(pid), "-o", "lstart="], {
+    env: { LC_ALL: "C", TZ: "UTC" }, timeout: 2000,
+  });
+  const start = stdout.trim();
+  if (!start) throw new Error("Could not read process start time");
+  return start;
+}
+
+type Creator = { pid: number; startedAt: string; dataDir: string };
 
 function registryPath(serverData: string, name?: string) {
   return name ? join(serverData, workerTempRegistry, name) : join(serverData, workerTempRegistry);
@@ -30,6 +42,12 @@ export async function registerWorkerTemp(serverData: string, path: string) {
   live.add(path);
   const owner = workerTempOwner(basename(path));
   if (!owner) return;
+  ownStart ??= processStart(process.pid).catch(error => {
+    ownStart = undefined;
+    throw error;
+  });
+  const marker: Creator = { pid: process.pid, startedAt: await ownStart, dataDir: serverData };
+  await writeFile(join(path, workerTempMarker), JSON.stringify(marker), { mode: 0o600, flag: "wx" });
   await mkdir(registryPath(serverData), { recursive: true, mode: 0o700 });
   await writeFile(registryPath(serverData, basename(path)), JSON.stringify({ path, owner }), { mode: 0o600 });
 }
@@ -38,9 +56,9 @@ export async function registerWorkerTemp(serverData: string, path: string) {
 export async function releaseWorkerTemp(serverData: string, path: string) {
   try {
     await rm(path, { recursive: true, force: true });
+    await rm(registryPath(serverData, basename(path)), { force: true });
   } finally {
     live.delete(path);
-    await rm(registryPath(serverData, basename(path)), { force: true });
   }
 }
 
@@ -49,63 +67,122 @@ export type WorkerTempSweep = {
   recorded(owner: string): boolean;
   /** True when this owner's directories may go (it maps to no non-terminal Task, or to the Task being retired). */
   removable(owner: string): boolean;
+  /** Task-scoped sweeps leave foreign and legacy orphans for the periodic sweep. */
+  reclaimOrphans?: boolean;
   /** Defaults to the OS temp directory. */
   tempRoot?: string;
 };
 
-async function registered(serverData: string) {
-  const entries = new Map<string, string>();
-  const names = await readdir(registryPath(serverData)).catch(() => [] as string[]);
-  for (const name of names) {
-    if (!workerTempOwner(name)) continue;
+async function readOwnerRecord(path: string, uid: number): Promise<Record<string, unknown> | null | undefined> {
+  try {
+    // Do not follow marker links or block opening a FIFO. Bound reads of malformed records.
+    const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
     try {
-      const { path } = JSON.parse(await readFile(registryPath(serverData, name), "utf8")) as { path?: unknown };
-      if (typeof path === "string" && isAbsolute(path) && resolve(path) === path && basename(path) === name) {
-        entries.set(path, name);
-      }
-    } catch {
-      // A torn or foreign record names nothing this server can prove it created.
+      const entry = await file.stat();
+      if (!entry.isFile() || entry.uid !== uid || entry.size > 8192) return null;
+      const buffer = Buffer.alloc(entry.size);
+      const { bytesRead } = await file.read(buffer);
+      const value: unknown = JSON.parse(buffer.toString("utf8", 0, bytesRead));
+      return value && typeof value === "object" ? value as Record<string, unknown> : null;
+    } finally {
+      await file.close();
     }
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "ENOENT" ? undefined : null;
   }
-  return entries;
 }
 
-/**
- * Removes non-live temp directories this server created whose owners are removable. Symlinks, non-directories
- * and directories owned by another account are never followed or removed. Returns the removed paths.
- */
+function absolutePath(value: unknown): value is string {
+  return typeof value === "string" && isAbsolute(value) && resolve(value) === value && !value.includes("\0");
+}
+
+function creator(value: Record<string, unknown>): Creator | undefined {
+  const { pid, startedAt, dataDir } = value;
+  if (typeof pid === "number" && Number.isInteger(pid) && pid > 0 && pid <= 0x7fffffff &&
+      typeof startedAt === "string" && startedAt && absolutePath(dataDir)) {
+    return { pid, startedAt, dataDir };
+  }
+}
+
+async function startIfAlive(pid: number): Promise<string | null | undefined> {
+  try {
+    process.kill(pid, 0);
+  } catch (error) {
+    // An inaccessible process is still potentially live.
+    return (error as NodeJS.ErrnoException).code === "ESRCH" ? null : undefined;
+  }
+  return processStart(pid).catch(() => undefined);
+}
+
+async function directoryMissing(path: string) {
+  try {
+    const entry = await lstat(path);
+    return !entry.isDirectory() && !entry.isSymbolicLink();
+  } catch (error) {
+    return ["ENOENT", "ENOTDIR"].includes((error as NodeJS.ErrnoException).code ?? "");
+  }
+}
+
+/** Sweep only direct children of the temp root with a worker name and this account's uid. */
 export async function sweepWorkerTemp(dataDir: string, sweep: WorkerTempSweep): Promise<string[]> {
+  const uid = process.getuid?.();
+  if (uid === undefined) return [];
   const serverData = await realpath(dataDir);
   const tempRoot = await realpath(sweep.tempRoot ?? tmpdir());
-  const records = await registered(serverData);
-  const candidates = new Map<string, string | undefined>([...records].map(([path, name]) => [path, name]));
-  const names = await readdir(tempRoot).catch(() => [] as string[]);
-  for (const name of names) {
-    const owner = workerTempOwner(name);
-    const path = join(tempRoot, name);
-    if (owner && !candidates.has(path) && sweep.recorded(owner)) candidates.set(path, undefined);
-  }
-  const uid = process.getuid?.();
+  const registry = registryPath(serverData);
+  const records = await readdir(registry).catch(() => [] as string[]);
+  const entries = await readdir(tempRoot);
+  const registryNames = new Set(records);
+  const starts = new Map<number, Promise<string | null | undefined>>();
+  const now = Date.now();
   const removed: string[] = [];
-  for (const [path, record] of candidates) {
-    const owner = workerTempOwner(basename(path))!;
-    if (live.has(path) || !sweep.removable(owner)) continue;
-    // A registry record may only name a directory directly under the temp root being swept.
-    if (await realpath(dirname(path)).catch(() => undefined) !== tempRoot) continue;
-    let entry: Stats | undefined;
-    try {
-      entry = await lstat(path);
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "ENOENT") continue;
+  for (const name of new Set([...records, ...entries])) {
+    const owner = workerTempOwner(name);
+    if (!owner) continue;
+    const path = join(tempRoot, name);
+    if (live.has(path)) continue;
+    const recordPath = join(registry, name);
+    const record = registryNames.has(name) ? await readOwnerRecord(recordPath, uid) : undefined;
+    const registered = absolutePath(record?.path) && basename(record.path) === name &&
+      await realpath(dirname(record.path)).catch(() => undefined) === tempRoot;
+    const local = registered || sweep.recorded(owner);
+    if (!local && sweep.reclaimOrphans === false) continue;
+
+    const entry = await lstat(path).catch(() => undefined);
+    if (!entry?.isDirectory() || entry.uid !== uid) {
+      if (registered && sweep.removable(owner)) await rm(recordPath, { force: true }).catch(() => {});
+      continue;
     }
-    if (entry && entry.isDirectory() && !entry.isSymbolicLink() && (uid === undefined || entry.uid === uid)) {
-      // rm removes symlinks inside the tree as links; it never descends into their targets.
-      if (live.has(path)) continue;
-      const ok = await rm(path, { recursive: true, force: true }).then(() => true, () => false);
-      if (!ok) continue;
-      removed.push(path);
+    const value = await readOwnerRecord(join(path, workerTempMarker), uid);
+    const marker = value && creator(value);
+    if (value !== undefined && !marker) continue;
+    const belongsHere = local && (!marker || marker.dataDir === serverData);
+    if (belongsHere && !sweep.removable(owner)) continue;
+    const age = now - entry.mtimeMs;
+    let eligible = belongsHere || (value === undefined && age >= legacyBackstopMs && sweep.reclaimOrphans !== false);
+    if (marker) {
+      const reclaim = sweep.reclaimOrphans !== false && age >= orphanGraceMs;
+      if (!belongsHere && !reclaim) continue;
+      let start = starts.get(marker.pid);
+      if (!start) {
+        start = startIfAlive(marker.pid);
+        starts.set(marker.pid, start);
+      }
+      const actualStart = await start;
+      const gone = actualStart === null || (actualStart !== undefined && actualStart !== marker.startedAt) ||
+        await directoryMissing(marker.dataDir);
+      const thisProcess = marker.pid === process.pid && actualStart === marker.startedAt;
+      eligible = (belongsHere && (thisProcess || gone)) || (reclaim && gone);
     }
-    if (record) await rm(registryPath(serverData, record), { force: true }).catch(() => {});
+    if (!eligible || live.has(path)) continue;
+    // Recheck after the asynchronous ownership checks. rm unlinks nested symlinks without following them.
+    const current = await lstat(path).catch(() => undefined);
+    if (!current?.isDirectory() || current.uid !== uid || current.ino !== entry.ino || current.dev !== entry.dev ||
+        live.has(path)) continue;
+    const ok = await rm(path, { recursive: true, force: true }).then(() => true, () => false);
+    if (!ok) continue;
+    removed.push(path);
+    if (registered) await rm(recordPath, { force: true }).catch(() => {});
   }
   return removed;
 }
