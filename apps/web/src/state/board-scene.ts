@@ -930,11 +930,14 @@ function formatHudActionLabel(intent: BoardIntent, running: boolean): {
 } {
   switch (intent.code) {
     case "run_tests":
-      return { label: running ? "Running tests…" : "Run tests", tone: "primary" };
+      return {
+        label: running ? STRINGS.board.actions.runningTests : STRINGS.board.actions.runTests,
+        tone: "primary",
+      };
     case "mark_seen":
-      return { label: "Mark as read", tone: "subtle" };
+      return { label: STRINGS.board.actions.markAsRead, tone: "subtle" };
     case "draft_board":
-      return { label: "Draft board", tone: "subtle" };
+      return { label: STRINGS.board.actions.draftBoard, tone: "subtle" };
     default:
       return { label: intent.code, tone: "subtle" };
   }
@@ -952,49 +955,49 @@ export function buildHudViewModel(
   const counts: HudCountItem[] = [
     {
       key: "failed",
-      label: "Failed",
+      label: STRINGS.board.counts.failed,
       count: rawCounts.failed,
       emphasized: rawCounts.failed > 0,
       statusCode: "failed",
     },
     {
       key: "stale",
-      label: "Stale",
+      label: STRINGS.board.counts.stale,
       count: rawCounts.stale,
       emphasized: false,
       statusCode: "stale",
     },
     {
       key: "untested",
-      label: "Untested",
+      label: STRINGS.board.counts.untested,
       count: rawCounts.untested,
       emphasized: false,
       statusCode: "untested",
     },
     {
       key: "passed_verified",
-      label: "Verified",
+      label: STRINGS.board.counts.passed_verified,
       count: verifiedCount,
       emphasized: false,
       statusCode: "passed_verified",
     },
     {
       key: "passed_unfalsified",
-      label: "Unfalsified",
+      label: STRINGS.board.counts.passed_unfalsified,
       count: unfalsifiedCount,
       emphasized: false,
       statusCode: "passed_unfalsified",
     },
     {
       key: "changed",
-      label: "Changed",
+      label: STRINGS.board.counts.changed,
       count: rawCounts.changed,
       emphasized: false,
       statusCode: null,
     },
     {
       key: "active",
-      label: "Active",
+      label: STRINGS.board.counts.active,
       count: rawCounts.active,
       emphasized: false,
       statusCode: null,
@@ -1006,7 +1009,7 @@ export function buildHudViewModel(
     if (intent.code !== "set_lens") continue;
     lensControls.push({
       lens: intent.params.lens,
-      label: intent.params.lens === "all" ? "All" : "Attention",
+      label: intent.params.lens === "all" ? STRINGS.board.lenses.all : STRINGS.board.lenses.attention,
       active: intent.params.lens === lens,
       intent,
     });
@@ -1063,8 +1066,8 @@ export function buildBoardHeaderViewModel(
   const rootSegment = (isCurrent: boolean, intent: BoardIntent | null): BoardBreadcrumbSegment => ({
     kind: "root",
     role: "root",
-    text: "Board",
-    title: "Board",
+    text: STRINGS.board.rootBreadcrumb,
+    title: STRINGS.board.rootBreadcrumb,
     ellipsize: false,
     isCurrent,
     intent,

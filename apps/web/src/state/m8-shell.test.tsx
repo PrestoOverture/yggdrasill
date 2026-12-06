@@ -1463,7 +1463,7 @@ describe("M8 Web Shell SSR rendering against stubbed runtime", () => {
     expect(runningCardHtml).toContain(STRINGS.checks.hostBoundaryLabel);
     expect(runningCardHtml).toContain(STRINGS.checks.hostCheckRunningLabel);
     expect(runningCardHtml).not.toContain(STRINGS.checks.runHostCheckButton);
-    expect(runningCardHtml).toMatch(/<button[^>]*disabled=""[^>]*>Land<\/button>/);
+    expect(runningCardHtml).toMatch(/<button[^>]*disabled=""[^>]*>Merge<\/button>/);
 
     const runningChecksHtml = renderPanel(detail15.workItem, "checks");
     expect(runningChecksHtml).toContain('data-host-check-running="true"');
@@ -1495,11 +1495,11 @@ describe("M8 Web Shell SSR rendering against stubbed runtime", () => {
     const hostPassedChecksHtml = renderPanel(detail16.workItem, "checks");
     expect(hostPassedChecksHtml).toContain('data-boundary="confined"');
     expect(hostPassedChecksHtml).toContain('data-boundary="host"');
-    expect(hostPassedChecksHtml).toContain("Land no longer requires partial-check confirmation");
+    expect(hostPassedChecksHtml).toContain("Merge no longer requires partial-check confirmation");
 
     const hostPassedLandHtml = renderPanel(detail16.workItem, "land");
     expect(hostPassedLandHtml).toContain('data-boundary="host"');
-    expect(hostPassedLandHtml).toContain("Land no longer requires partial-check confirmation");
+    expect(hostPassedLandHtml).toContain("Merge no longer requires partial-check confirmation");
     expect(hostPassedLandHtml).not.toContain("m8-checks-partial-card");
 
     const hostFailedCardHtml = renderToStaticMarkup(
@@ -1864,7 +1864,7 @@ describe("M8 Web Shell SSR rendering against stubbed runtime", () => {
     const landedReadyHtml = renderReadyCard("ready-landed");
     expect(landedReadyHtml).toContain('data-settled="true"');
     expect(landedReadyHtml).toContain(STRINGS.cards.alreadyLandedReason);
-    const landedLandBtn = landedReadyHtml.match(/<button[^>]*>Land<\/button>/)?.[0] ?? "";
+    const landedLandBtn = landedReadyHtml.match(/<button[^>]*>Merge<\/button>/)?.[0] ?? "";
     expect(landedLandBtn).toContain('disabled=""');
     expect(landedLandBtn).toContain("btn-subtle");
     expect(landedLandBtn).not.toContain("btn-primary");
@@ -1873,7 +1873,7 @@ describe("M8 Web Shell SSR rendering against stubbed runtime", () => {
     const supersededReadyHtml = renderReadyCard("ready-host-passed-initial");
     expect(supersededReadyHtml).toContain('data-settled="true"');
     expect(supersededReadyHtml).toContain(STRINGS.cards.supersededCardReason);
-    const supersededLandBtn = supersededReadyHtml.match(/<button[^>]*>Land<\/button>/)?.[0] ?? "";
+    const supersededLandBtn = supersededReadyHtml.match(/<button[^>]*>Merge<\/button>/)?.[0] ?? "";
     expect(supersededLandBtn).toContain('disabled=""');
     expect(supersededLandBtn).toContain("btn-subtle");
     expect(supersededLandBtn).not.toContain("btn-primary");
@@ -1881,18 +1881,18 @@ describe("M8 Web Shell SSR rendering against stubbed runtime", () => {
     // 3. Active newer task_ready card (#16) and active ready card (#1) keep primary styling
     const activeNewerHtml = renderReadyCard("ready-host-passed");
     expect(activeNewerHtml).toContain('data-settled="false"');
-    const activeNewerLandBtn = activeNewerHtml.match(/<button[^>]*>Land<\/button>/)?.[0] ?? "";
+    const activeNewerLandBtn = activeNewerHtml.match(/<button[^>]*>Merge<\/button>/)?.[0] ?? "";
     expect(activeNewerLandBtn).toContain("btn-primary");
     expect(activeNewerLandBtn).not.toContain('disabled=""');
 
     const activeReadyHtml = renderReadyCard("ready");
     expect(activeReadyHtml).toContain('data-settled="false"');
-    const activeLandBtn = activeReadyHtml.match(/<button[^>]*>Land<\/button>/)?.[0] ?? "";
+    const activeLandBtn = activeReadyHtml.match(/<button[^>]*>Merge<\/button>/)?.[0] ?? "";
     expect(activeLandBtn).toContain("btn-primary");
     expect(activeLandBtn).not.toContain('disabled=""');
   });
 
-  it("omits 'Review the omissions before landing' on a landed Task's Checks tab while keeping it on a ready partial Task", async () => {
+  it("omits 'Review the omissions before merging' on a merged Task's Checks tab while keeping it on a ready partial Task", async () => {
     const stub = createM8StubRuntime();
     const [list, landedDetail, readyPartialDetail] = await Promise.all([
       stub.m8.listWorkItems("records"),
@@ -1922,19 +1922,19 @@ describe("M8 Web Shell SSR rendering against stubbed runtime", () => {
         />,
       );
 
-    // Landed Task (#8) with confined partial checks does NOT show "Review the omissions before landing"
+    // Merged Task (#8) with confined partial checks does NOT show "Review the omissions before merging"
     expect(landedDetail.workItem.state).toBe("landed");
     const landedChecksHtml = renderChecksTab(landedDetail.workItem);
     expect(landedChecksHtml).toContain('data-outcome="partial"');
     expect(landedChecksHtml).toContain("2 tests were skipped during integration checks.");
-    expect(landedChecksHtml).not.toContain("Review the omissions before landing");
-    expect(landedChecksHtml).not.toContain("Land no longer requires partial-check confirmation");
+    expect(landedChecksHtml).not.toContain("Review the omissions before merging");
+    expect(landedChecksHtml).not.toContain("Merge no longer requires partial-check confirmation");
 
-    // Ready partial Task (#14) STILL shows "Review the omissions before landing"
+    // Ready partial Task (#14) STILL shows "Review the omissions before merging"
     expect(readyPartialDetail.workItem.state).toBe("ready");
     const readyPartialChecksHtml = renderChecksTab(readyPartialDetail.workItem);
     expect(readyPartialChecksHtml).toContain('data-outcome="partial"');
-    expect(readyPartialChecksHtml).toContain("Review the omissions before landing");
+    expect(readyPartialChecksHtml).toContain("Review the omissions before merging");
   });
 
   it("Task 14.6 SSR regressions: visible retryable sync/history errors, historical task_failed omits live checks & Discard, and TaskPanel is keyed by workItem.id", async () => {
@@ -2308,7 +2308,7 @@ describe("M8 Web Shell SSR rendering against stubbed runtime", () => {
       />,
     );
     expect(sidebarHtml).toContain("Blocked by #11 (cancelled)");
-    expect(sidebarHtml).toContain("Wait for Task #1 to land");
+    expect(sidebarHtml).toContain("Wait for Task #1 to merge");
 
     const blockedPanelHtml = renderToStaticMarkup(
       <TaskPanel
@@ -3078,12 +3078,12 @@ describe("M8 Web Shell SSR rendering against stubbed runtime", () => {
     );
     expect(localConfirmHtml).toContain('data-confirm-kind="unreviewed"');
     expect(localConfirmHtml).toContain(`data-candidate-sha="${sha24}"`);
-    expect(localConfirmHtml).toContain("Not reviewed yet — Land anyway?");
+    expect(localConfirmHtml).toContain("Not reviewed yet — Merge anyway?");
     expect(localConfirmHtml).toContain(STRINGS.task.landUnreviewedConfirmProceed);
 
     const serverConfirm = getLandConfirmationFromResponse(
       {
-        error: "Confirm landing before coordinator review",
+        error: "Confirm merging before coordinator review",
         code: "unreviewed_confirmation_required",
         candidateSha: sha24,
       },
@@ -3098,7 +3098,7 @@ describe("M8 Web Shell SSR rendering against stubbed runtime", () => {
       />,
     );
     expect(serverConfirmHtml).toContain('data-confirm-kind="unreviewed"');
-    expect(serverConfirmHtml).toContain("Not reviewed yet — Land anyway?");
+    expect(serverConfirmHtml).toContain("Not reviewed yet — Merge anyway?");
 
     // 4. Ready cards + TaskPanel for approved (task-25, reworkCount 0), concern (task-26, reworkCount 2),
     //    not_reviewed (task-27), and absent reviewVerdict (task-1)
@@ -3606,7 +3606,7 @@ describe("M8 Web Shell SSR rendering against stubbed runtime", () => {
 
     // Demo host check with plain-language detail (#17) on Ready card + TaskPanel Checks & Land tabs
     const demoHostDetail = detail17.workItem.hostCheck!.detail!;
-    expect(demoHostDetail).toContain("The Task is still ready and the candidate is still unlanded.");
+    expect(demoHostDetail).toContain("The Task is still ready and the candidate is still unmerged.");
 
     const demoReadyHostFailedHtml = renderToStaticMarkup(
       <ConversationCardView

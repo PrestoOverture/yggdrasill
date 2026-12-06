@@ -591,7 +591,7 @@ function L0AttentionRail({
                 >
                   <span className="board-attention-tag" data-attention-code={item.code}>
                     {item.code === "acceptance_overridden" ? <ConcernIcon /> :
-                      item.code === "changed_since_seen" ? "changed" : item.code}
+                      STRINGS.board.attentionTags[item.code] ?? item.code}
                   </span>
                   <span className="board-attention-text">{item.text}</span>
                 </button>
@@ -2135,7 +2135,7 @@ export function BoardView({
                   title={intent.disabledReason ?? undefined}
                   onClick={() => void dispatchIntent(intent)}
                 >
-                  {intent.params.view === "tree" ? "Tree" : "Graph"}
+                  {intent.params.view === "tree" ? STRINGS.board.views.tree : STRINGS.board.views.graph}
                 </button>
               ))}
             </div>
@@ -2191,7 +2191,7 @@ export function BoardView({
             ))}
             {hudVm.coverageGap > 0 && (
               <span className="board-count-pill">
-                Unmapped <strong>{hudVm.coverageGap}</strong>
+                {STRINGS.board.counts.unmapped} <strong>{hudVm.coverageGap}</strong>
               </span>
             )}
           </div>
@@ -2202,7 +2202,7 @@ export function BoardView({
             </span>
             {hudVm.running && (
               <span className="board-meta-item">
-                {hudVm.runningVerify ? "Verifying sample…" : "Running tests…"}
+                {hudVm.runningVerify ? STRINGS.board.verifyingSampleMeta : STRINGS.board.runningTestsMeta}
               </span>
             )}
             {hudVm.lastRun ? (
@@ -2215,7 +2215,7 @@ export function BoardView({
                 {hudVm.lastRun.text}
               </span>
             ) : !hudVm.running ? (
-              <span className="board-meta-item">No test runs yet</span>
+              <span className="board-meta-item">{STRINGS.board.noRunsYet}</span>
             ) : null}
           </div>
         </div>

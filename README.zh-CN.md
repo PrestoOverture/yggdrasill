@@ -52,29 +52,29 @@
 
 看板不用你手画。它就存在仓库里（`.yggdrasill/board.json`）：先由 agent 读代码和测试起草，之后由主 Agent 维护，颜色由测试结果和 git 改动决定。
 
-![看板模式下打开任务：不离开地图就能审批、发消息、合并](docs/images/board-with-task.png)
+![看板模式下打开任务：不离开地图就能审批、发消息、合并](docs/images/board-with-task.zh.png)
 
 ## 界面展示
 
 位置固定的分支树看板：失败项直接高亮，右侧列出需要你处理的地方。
 
-![分支树看板，失败的功能被高亮](docs/images/board-tree.png)
+![分支树看板，失败的功能被高亮](docs/images/board-tree.zh.png)
 
 关系图视图：箭头指向依赖被改功能的其他功能，方便顺带检查。
 
-![看板关系图](docs/images/board-graph.png)
+![看板关系图](docs/images/board-graph.zh.png)
 
 每个项目一个对话：卡片由服务端代码发出，只保留此刻用得上的按钮。
 
-![项目对话里的任务、审批和卡住卡片](docs/images/conversation-cards.png)
+![项目对话里的任务、审批和卡住卡片](docs/images/conversation-cards.zh.png)
 
 就绪卡片：候选 SHA、测试统计、diff，以及可选的本机完整检查。
 
-![可以合并的卡片和主机检查确认](docs/images/ready-to-land.png)
+![可以合并的卡片和主机检查确认](docs/images/ready-to-merge.zh.png)
 
 任务面板：完整对话、diff 和沙箱/本机检查记录，卡片不够看时再点开。
 
-![任务面板里的沙箱检查和主机检查证据](docs/images/task-panel.png)
+![任务面板里的沙箱检查和主机检查证据](docs/images/task-panel.zh.png)
 
 ## 快速开始
 

@@ -263,11 +263,11 @@ export function getWorkItemStatusMeta(
 function getLiveWorkItemStatusMeta(item: WorkItem): WorkItemStatusMeta {
   switch (item.state) {
     case "queued":
-      return { label: "Queued", tone: "neutral" };
+      return { label: STRINGS.task.status.queued, tone: "neutral" };
     case "working":
-      return { label: "Working", tone: "active" };
+      return { label: STRINGS.task.status.working, tone: "active" };
     case "reviewing":
-      return { label: "Reviewing", tone: "active" };
+      return { label: STRINGS.task.status.reviewing, tone: "active" };
     case "waiting": {
       if (item.wait.blocker) {
         return {
@@ -278,10 +278,10 @@ function getLiveWorkItemStatusMeta(item: WorkItem): WorkItemStatusMeta {
       }
       const reasonLabel =
         item.wait.reason === "approval"
-          ? "Needs approval"
+          ? STRINGS.task.status.needsApproval
           : item.wait.reason === "input"
-            ? "Needs input"
-            : "Waiting on task";
+            ? STRINGS.task.status.needsInput
+            : STRINGS.task.status.waitingOnTask;
       return {
         label: reasonLabel,
         tone: item.wait.reason === "dependency" && item.wait.owner.kind !== "user" ? "neutral" : "warning",
@@ -291,7 +291,7 @@ function getLiveWorkItemStatusMeta(item: WorkItem): WorkItemStatusMeta {
     case "ready": {
       if (item.hostCheckRunning) {
         return {
-          label: "Ready",
+          label: STRINGS.task.status.ready,
           tone: "active",
           sublabel: STRINGS.checks.hostCheckRunningLabel,
         };
@@ -300,9 +300,9 @@ function getLiveWorkItemStatusMeta(item: WorkItem): WorkItemStatusMeta {
       const hostPassed = hasPassedHostCheck(item.hostCheck, item.candidateSha);
       if (hostPassed) {
         return {
-          label: "Ready",
+          label: STRINGS.task.status.ready,
           tone: "positive",
-          sublabel: behind > 0 ? `Base behind (${behind})` : STRINGS.checks.hostPassedSublabel,
+          sublabel: behind > 0 ? STRINGS.task.status.baseBehind(behind) : STRINGS.checks.hostPassedSublabel,
         };
       }
       const matchingHost = getMatchingHostCheck(item.hostCheck, item.candidateSha);
@@ -314,7 +314,7 @@ function getLiveWorkItemStatusMeta(item: WorkItem): WorkItemStatusMeta {
       );
       const sublabel =
         behind > 0
-          ? `Base behind (${behind})`
+          ? STRINGS.task.status.baseBehind(behind)
           : item.checks.outcome === "unavailable"
             ? STRINGS.cards.checksUnavailable
             : item.checks.outcome === "partial"
@@ -323,23 +323,23 @@ function getLiveWorkItemStatusMeta(item: WorkItem): WorkItemStatusMeta {
                 : STRINGS.checks.partialSublabel(item.checks.counts.skipped)
               : undefined;
       return {
-        label: "Ready",
+        label: STRINGS.task.status.ready,
         tone: item.checks.outcome === "partial" ? "warning" : "positive",
         ...(sublabel !== undefined ? { sublabel } : {}),
       };
     }
     case "landing":
-      return { label: "Landing", tone: "active" };
+      return { label: STRINGS.task.status.landing, tone: "active" };
     case "landed":
-      return { label: "Landed", tone: "positive" };
+      return { label: STRINGS.task.status.landed, tone: "positive" };
     case "failed":
-      return { label: "Failed", tone: "danger" };
+      return { label: STRINGS.task.status.failed, tone: "danger" };
     case "interrupted":
-      return { label: "Interrupted", tone: "warning" };
+      return { label: STRINGS.task.status.interrupted, tone: "warning" };
     case "cancelled":
-      return { label: "Cancelled", tone: "muted" };
+      return { label: STRINGS.task.status.cancelled, tone: "muted" };
     case "discarded":
-      return { label: "Discarded", tone: "muted" };
+      return { label: STRINGS.task.status.discarded, tone: "muted" };
   }
 }
 

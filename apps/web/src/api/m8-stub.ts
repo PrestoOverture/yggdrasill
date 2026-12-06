@@ -648,7 +648,7 @@ export function createM8StubRuntime(): M8StubRuntime {
       projectId: "records",
       number: 5,
       title: "Document record ID lookup",
-      brief: "Document the lookup behavior once Task #1 lands.",
+      brief: "Document the lookup behavior once Task #1 merges.",
       profileId: "default:codex",
       branch: "ygg/task-5",
       targetBranch: "main",
@@ -660,7 +660,7 @@ export function createM8StubRuntime(): M8StubRuntime {
       state: "waiting",
       wait: {
         reason: "dependency",
-        detail: "Wait for Task #1 to land",
+        detail: "Wait for Task #1 to merge",
         owner: { kind: "work_item", workItemId: "task-1" },
         since: "2026-12-03T09:00:00.000Z",
         nextCheckAt: "2026-12-03T09:05:00.000Z",
@@ -1143,7 +1143,7 @@ export function createM8StubRuntime(): M8StubRuntime {
         finishedAt: "2026-12-03T09:08:00.000Z",
         failureKind: "tests",
         detail:
-          "The host check reported 1 failing test case. The Task is still ready and the candidate is still unlanded. Review the failures and send the Task a follow-up with what needs fixing. Run the host check again if the failure was temporary.",
+          "The host check reported 1 failing test case. The Task is still ready and the candidate is still unmerged. Review the failures and send the Task a follow-up with what needs fixing. Run the host check again if the failure was temporary.",
         counts: {
           passed: 35,
           failed: 1,
@@ -1280,7 +1280,7 @@ export function createM8StubRuntime(): M8StubRuntime {
       projectId: "records",
       number: 21,
       title: "Persist quick filter selection",
-      brief: "Remember the active quick filter in local preferences once Task #11 lands.",
+      brief: "Remember the active quick filter in local preferences once Task #11 merges.",
       profileId: "default:codex",
       branch: "ygg/task-21",
       targetBranch: "main",
@@ -2402,7 +2402,7 @@ export function createM8StubRuntime(): M8StubRuntime {
             finishedAt: "2026-12-03T09:08:00.000Z",
             failureKind: "tests",
             detail:
-              "The host check reported 1 failing test case. The Task is still ready and the candidate is still unlanded. Review the failures and send the Task a follow-up with what needs fixing. Run the host check again if the failure was temporary.",
+              "The host check reported 1 failing test case. The Task is still ready and the candidate is still unmerged. Review the failures and send the Task a follow-up with what needs fixing. Run the host check again if the failure was temporary.",
             counts: {
               passed: 35,
               failed: 1,
@@ -2425,7 +2425,7 @@ export function createM8StubRuntime(): M8StubRuntime {
         kind: "task_failed",
         workItemId: "task-1",
         taskNumber: 1,
-        detail: "Registered checkout has local modifications. Commit or stash changes before landing.",
+        detail: "Registered checkout has local modifications. Commit or stash changes before merging.",
         failure: {
           kind: "land_refused",
           candidateSha: SHA_D,
@@ -3524,7 +3524,7 @@ export function createM8StubRuntime(): M8StubRuntime {
             : "";
           const coordText = forceCoordinator
             ? `Received by coordinator${anchorSummary} (bypassing Task routing): "${payload.text}". In demo mode, coordinator replies are simulated.`
-            : `Acknowledged${anchorSummary}. In demo mode, coordinator replies are simulated; use #n to route directly or click any Task in the sidebar to inspect its Thread, Diff, Checks, and Land.`;
+            : `Acknowledged${anchorSummary}. In demo mode, coordinator replies are simulated; use #n to route directly or click any Task in the sidebar to inspect its Thread, Diff, Checks, and Merge.`;
           const coordEntry: ConversationMessageEntry = {
             id: `msg-${++nextIdCounter}`,
             projectId,
@@ -4118,7 +4118,7 @@ export function createM8StubRuntime(): M8StubRuntime {
         return {
           status: "confirmation_required",
           confirmation: {
-            error: "Confirm landing with failed acceptance",
+            error: "Confirm merging with failed acceptance",
             code: "acceptance_failed_confirmation_required",
             candidateSha: task.candidateSha,
           },
@@ -4128,7 +4128,7 @@ export function createM8StubRuntime(): M8StubRuntime {
         return {
           status: "confirmation_required",
           confirmation: {
-            error: "Confirm landing without automated checks",
+            error: "Confirm merging without automated checks",
             code: "checks_unavailable_confirmation_required",
             candidateSha: task.candidateSha,
           },
@@ -4139,7 +4139,7 @@ export function createM8StubRuntime(): M8StubRuntime {
         return {
           status: "confirmation_required",
           confirmation: {
-            error: "Confirm landing with partial checks",
+            error: "Confirm merging with partial checks",
             code: "partial_checks_confirmation_required",
             candidateSha: task.candidateSha,
             skippedCount: task.checks.counts.skipped,
@@ -4150,7 +4150,7 @@ export function createM8StubRuntime(): M8StubRuntime {
         return {
           status: "confirmation_required",
           confirmation: {
-            error: "Confirm landing before coordinator review",
+            error: "Confirm merging before coordinator review",
             code: "unreviewed_confirmation_required",
             candidateSha: task.candidateSha,
           },
@@ -4293,7 +4293,7 @@ export function createM8StubRuntime(): M8StubRuntime {
       return undefined;
     },
     async mergeWorktree() {
-      return { ok: false, conflicts: [], message: "Use Land in Task panel" };
+      return { ok: false, conflicts: [], message: "Use Merge in Task panel" };
     },
     async discardWorktree() {
       return { ok: false, conflicts: [], message: "Use Discard in Task panel" };
