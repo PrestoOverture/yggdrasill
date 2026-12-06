@@ -112,6 +112,23 @@ async function commitFiles(root: string, title: string) {
   return gitLine(root, "rev-parse", "HEAD");
 }
 
+const codexUserConfig = `profile = "personal"
+[profiles.personal.features]
+apps = true
+plugins = true
+[mcp_servers.drive]
+url = "https://example.invalid"
+http_headers = { Authorization = "synthetic-codex-credential" }
+[mcp_servers."team's.notes"]
+command = "fake-personal-mcp"
+`;
+const codexSessionConfig = JSON.stringify({
+  "mcp_servers.session-mcp.command": "fake-session-mcp",
+  mcp_servers: { calendar: { command: "fake-calendar-mcp" } },
+  "features.apps": true,
+  features: { apps: true, plugins: true, other: false },
+});
+
 async function harness(options: {
   swapAgents?: boolean; traceModes?: boolean; driftOnLoad?: boolean; noModeReport?: boolean; workerEnv?: Record<string, string>;
   omitWorkerMode?: string; codexLaunchProbe?: boolean; rgFixture?: boolean;
@@ -144,11 +161,19 @@ async function harness(options: {
   const fakeCodex = join(dir, "fake-codex");
   if (options.codexLaunchProbe) {
     await mkdir(codexHome);
-    await writeFile(join(codexHome, "config.toml"), "# fixture config\n");
+    await writeFile(join(codexHome, "config.toml"), codexUserConfig);
     await writeFile(fakeCodex, `#!/bin/sh
-(printf 'changed\n' > "$CODEX_HOME/config.toml") 2>/dev/null
-printf '%s\n' "$?" "$@" >> "$FAKE_CODEX_LAUNCH_TRACE"
+write_status=0
+if test -n "$YGG_CODEX_EXECUTABLE"; then
+  (printf 'changed\n' > "$CODEX_HOME/config.toml") 2>/dev/null
+  write_status=$?
+fi
+printf '%s\n' "$write_status" "$CODEX_CONFIG" "$@" >> "$FAKE_CODEX_LAUNCH_TRACE"
 `, { mode: 0o700 });
+  }
+  if (options.traceModes) {
+    await mkdir(join(home, ".claude"));
+    await writeFile(join(home, ".claude", "settings.json"), "{}\n");
   }
   await writeFile(join(dataDir, "agents.json"), JSON.stringify([
     { id: coordinatorId, name: "Coordinator", args: ["--m8-role=coordinator"] },
@@ -167,9 +192,14 @@ printf '%s\n' "$?" "$@" >> "$FAKE_CODEX_LAUNCH_TRACE"
       ...(agent.id === coordinatorId && options.reviewMode && { FAKE_M8_REVIEW_MODE: options.reviewMode }),
       ...(agent.id === coordinatorId && options.gateCoordinatorStartup && { FAKE_COORDINATOR_STARTUP_GATE: coordinatorStartup }),
       ...(options.traceModes && { FAKE_MODE_TRACE: tracePath(agent.id) }),
+      ...(options.traceModes && agent.id === "claude" && {
+        FAKE_SESSION_TRACE: join(logs, "claude-session-trace.jsonl"),
+        ENABLE_CLAUDEAI_MCP_SERVERS: "true",
+      }),
       ...(options.driftOnLoad && agent.id === workerId && { FAKE_MODE_DRIFT_ON_LOAD: "1" }),
-      ...(options.codexLaunchProbe && agent.id === workerId && {
+      ...(options.codexLaunchProbe && agent.id === "codex" && {
         CODEX_HOME: codexHome, CODEX_PATH: fakeCodex, FAKE_CODEX_LAUNCH_TRACE: codexLaunchTrace,
+        CODEX_CONFIG: codexSessionConfig,
       }),
       ...(agent.id === workerId && options.workerEnv),
     },
@@ -300,6 +330,7 @@ printf '%s\n' "$?" "$@" >> "$FAKE_CODEX_LAUNCH_TRACE"
   return {
     dir, root, dataDir, head, project, base, conversation, taskPath, api, history, sessionEvents, list, detail, send, outcomes,
     codexHome, codexLaunchTrace, coordinatorStartup,
+    claudeSessionTrace: join(logs, "claude-session-trace.jsonl"),
     startCoordinator, select, call, callResults, create, item, ready, land, configureChecks, card, reply, workerMessages, connect,
     coordinatorProfileId, workerProfileId,
     async scriptReview(item: WorkItem, ...calls: { name: string; args?: Record<string, unknown> }[]) {
@@ -971,11 +1002,31 @@ for (const swapAgents of [false, true]) {
       expect((await h.modeTrace("worker")).slice(-2)).toEqual([
         { method: setMethod, mode: askMode }, { method: "session/prompt", mode: askMode },
       ]);
+      const claudeLaunches = (await readFile(h.claudeSessionTrace, "utf8")).trim().split("\n").map(line => JSON.parse(line));
+      expect(claudeLaunches.map(launch => launch.method)).toEqual(swapAgents
+        ? ["session/new", "session/new", "session/load", "session/load"] : ["session/new", "session/new"]);
+      for (const launch of claudeLaunches) {
+        expect(launch.mcp).toEqual([expect.stringMatching(/^yggdrasill_[a-f0-9]{24}$/)]);
+        if (swapAgents) {
+          expect(launch.connectors).toBe("false");
+          expect(launch.pluginMcp).toBe("1");
+          expect(launch.userSettings).toBe("EPERM");
+          expect(launch.meta).toEqual({ claudeCode: { options: {
+            settingSources: ["project"],
+            settings: { disableClaudeAiConnectors: true, syncClaudeAiPlugins: false, syncClaudeAiSkills: false },
+          } } });
+        } else {
+          expect(launch.connectors).toBe("true");
+          expect(launch.pluginMcp).toBeUndefined();
+          expect(launch.userSettings).toBe("readable");
+          expect(launch.meta).toBeUndefined();
+        }
+      }
     } finally { await h.close(); }
   }, testTimeout);
 }
 
-sandboxTest("launches Codex workers in both settings with worktree trust and a read-only config.toml", async () => {
+sandboxTest("launches Codex workers with worktree trust, MCP and Apps isolation, and a read-only config.toml", async () => {
   const h = await harness({ codexLaunchProbe: true });
   try {
     await h.select();
@@ -985,11 +1036,46 @@ sandboxTest("launches Codex workers in both settings with worktree trust and a r
       const task = await h.ready(index + 1);
       const cwd = h.store.getSession(task.sessionId!)!.cwd;
       const trace = (await readFile(h.codexLaunchTrace, "utf8")).trim().split("\n");
-      const [writeStatus, ...args] = trace.slice(-4);
+      const [writeStatus, config, command, ...flags] = trace.slice(-13);
       expect(writeStatus).toMatch(/^[1-9][0-9]*$/);
-      expect(args).toEqual(["app-server", "-c", `projects={ ${JSON.stringify(cwd)} = { trust_level = "trusted" } }`]);
-      expect(await readFile(join(h.codexHome, "config.toml"), "utf8")).toBe("# fixture config\n");
+      expect(JSON.parse(config)).toEqual({
+        features: { other: false, apps: false, plugins: false },
+        mcp_servers: { drive: { enabled: false }, "team's.notes": { enabled: false } },
+      });
+      expect(command).toBe("app-server");
+      expect(flags.filter((_, index) => index % 2 === 0)).toEqual(Array(5).fill("-c"));
+      const overrides = flags.filter((_, index) => index % 2 === 1).map(value => Bun.TOML.parse(value));
+      expect(overrides).toEqual([
+        { projects: { [cwd]: { trust_level: "trusted" } } },
+        { features: { apps: false } },
+        { features: { plugins: false } },
+        { mcp_servers: { drive: { enabled: false }, "team's.notes": { enabled: false } } },
+        { profiles: { personal: { features: { apps: false, plugins: false } } } },
+      ]);
+      expect(await readFile(join(h.codexHome, "config.toml"), "utf8")).toBe(codexUserConfig);
     }
+  } finally { await h.close(); }
+}, testTimeout);
+
+sandboxTest("launches a Codex coordinator with its original arguments and configuration", async () => {
+  const h = await harness({ codexLaunchProbe: true, swapAgents: true });
+  try {
+    await h.select();
+    expect((await readFile(h.codexLaunchTrace, "utf8")).trim().split("\n")).toEqual(["0", codexSessionConfig, "app-server"]);
+    expect(await readFile(join(h.codexHome, "config.toml"), "utf8")).toBe(codexUserConfig);
+  } finally { await h.close(); }
+}, testTimeout);
+
+sandboxTest("a Task cannot launch an adapter without personal MCP isolation", async () => {
+  const h = await harness();
+  try {
+    await h.select();
+    const profile = await h.api("POST", "/profiles", 201, {
+      agentId: "another", name: "Unqualified adapter", env: [], defaultMode: "default",
+    }) as { id: string };
+    await h.call({ name: "create_task", args: { title: "Unqualified adapter", brief: "quick", profileId: profile.id } });
+    const failed = await h.item(1, item => item.state === "failed");
+    expect(failed.detail).toContain("personal MCP and connector isolation");
   } finally { await h.close(); }
 }, testTimeout);
 
@@ -1212,7 +1298,8 @@ for (const agentId of ["claude", "codex"]) {
       await mkdir(allowed, { recursive: true });
       const contentCache = join(home, ".npm", "_cacache");
       await mkdir(contentCache);
-      await writeFile(config, "synthetic config");
+      const configContents = agentId === "codex" ? "# synthetic config\n" : "{}\n";
+      await writeFile(config, configContents);
       await writeFile(nestedConfig, "synthetic nested config");
       const launcher = boundary = await confine("task-worker", tree.path, h.root, h.dataDir, "allowlist",
         { agentId, command: "/fixture/npx", env, accountHome: home });
@@ -1241,7 +1328,7 @@ for (const agentId of ["claude", "codex"]) {
         expect(result.stderr.toString()).toContain("Operation not permitted");
       }
       expect(await Bun.file(arbitrary).exists()).toBeFalse();
-      expect(await readFile(config, "utf8")).toBe("synthetic config");
+      expect(await readFile(config, "utf8")).toBe(configContents);
       expect(await readFile(nestedConfig, "utf8")).toBe("synthetic nested config");
     } finally {
       await boundary?.dispose();
