@@ -25,6 +25,7 @@ import {
 import { falsifyCandidate, identifiedCases, summarizeFalsification } from "./falsification.js";
 import { advanceCandidate, candidateLanded, restorePreparedCheckout } from "./land.js";
 import type { ProjectStateManager, ProjectStateWrite } from "./project-state.js";
+import { sweepWorkerTemp } from "./worker-temp.js";
 import {
   boardOverlap, candidatePatch, ensureTaskWorktree, finishTaskWorktree, openTaskWorktree,
   targetBranch, taskDiff, taskDiffLimit, taskRef, verifyTaskBase,
@@ -34,6 +35,7 @@ export type TaskSignal = (tx: ProjectStateWrite, record: TaskRecord, detail: str
 export const readyToLandDetail = "Worker finished. Integration is ready to merge";
 
 const closedStates = new Set(["cancelled", "discarded", "landed", "failed", "landing"]);
+const terminalStates = new Set(["cancelled", "discarded", "landed", "failed"]);
 const cancellable = new Set(["queued", "working", "waiting", "interrupted", "reviewing"]);
 const discardable = new Set(["queued", "ready", "failed", "interrupted", "cancelled"]);
 const clearCandidate = {
@@ -282,6 +284,48 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
     }
   }
 
+  /** Maps temp-dir owner ids (worker session or integration attempt) to the Task records they belong to. */
+  function tempOwners() {
+    const byOwner = new Map<string, TaskRecord[]>();
+    const byWorktree = new Map<string, TaskRecord[]>();
+    const add = (map: Map<string, TaskRecord[]>, key: string | undefined, record: TaskRecord) => {
+      if (key) map.set(key, [...map.get(key) ?? [], record]);
+    };
+    for (const { id } of store.listProjects()) {
+      for (const record of records(id)) {
+        add(byOwner, record.item.sessionId, record);
+        add(byOwner, record.integrationId, record);
+        if (record.item.worktreeId) add(byWorktree, `${id}\0${record.item.worktreeId}`, record);
+      }
+    }
+    return (owner: string) => {
+      const session = store.getSession(owner);
+      const projectId = session && (store.getProject(session.projectId)?.id ?? session.projectId);
+      const tasks = new Set([...byOwner.get(owner) ?? [],
+        ...session?.worktreeId ? byWorktree.get(`${projectId}\0${session.worktreeId}`) ?? [] : []]);
+      return { recorded: Boolean(session) || tasks.size > 0, tasks: [...tasks] };
+    };
+  }
+
+  /**
+   * Removes worker temp directories this server created that no live session uses and that map to no
+   * non-terminal Task. With a Task id, only that Task's directories are considered.
+   */
+  async function sweepTemp(taskId?: string) {
+    const owners = tempOwners();
+    return sweepWorkerTemp(dataDir, {
+      recorded: owner => owners(owner).recorded,
+      removable: owner => {
+        const { tasks } = owners(owner);
+        return (!taskId || tasks.some(({ item }) => item.id === taskId)) &&
+          tasks.every(({ item }) => terminalStates.has(item.state));
+      },
+    }).catch(error => {
+      console.error("Could not clean up worker temp directories", error);
+      return [];
+    });
+  }
+
   async function closeWorker(item: WorkItem) {
     if (item.sessionId && store.getSession(item.sessionId)) {
       await sessions.close(item.sessionId).catch(() => console.error(`Could not close worker session for Task ${item.id}`));
@@ -302,6 +346,7 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
       refreshDependents(tx, failed.item);
     });
     await closeWorker(record.item);
+    await sweepTemp(record.item.id);
   }
 
   function clearStalls(tx: ProjectStateWrite, item: WorkItem) {
@@ -1009,6 +1054,7 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
     });
     if (board?.rev !== undefined) publishBoard(project.id, board.rev);
     if (!record.acceptance) await closeWorker(item);
+    await sweepTemp(item.id);
   }
 
   async function cleanupLandedWorker(project: Project, item: WorkItem) {
@@ -1218,6 +1264,7 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
       integration?.controller.abort();
       if (item.sessionId) await sessions.close(item.sessionId);
       await Promise.all([active.get(taskId), integration?.done]);
+      await sweepTemp(taskId);
       return check(id, taskId).item;
     } finally {
       stopping.delete(taskId);
@@ -1250,7 +1297,7 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
           }
         }
       }
-      return projectState.write(id, tx => {
+      const discarded = projectState.write(id, tx => {
         for (const message of messages(id, taskId)) if (message.delivery === "queued") tx.delivery({ ...message, delivery: "cancelled" });
         settleQuestions(tx, record.item);
         clearStalls(tx, record.item);
@@ -1262,6 +1309,8 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
         refreshDependents(tx, item);
         return item;
       });
+      await sweepTemp(taskId);
+      return discarded;
     } finally {
       stopping.delete(taskId);
     }
@@ -1464,7 +1513,8 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
       const { item } = record;
       const threshold =
         item.state === "working" && !record.workerFinished ? ["no_activity", item.lastActivityAt ?? item.updatedAt, timings.activityMs] as const :
-        item.state === "waiting" ? ["waiting_overdue", item.wait.since, timings.waitingMs] as const :
+        // A dependency wait is owed only by its prerequisite, which has its own signals; a blocked one wakes the coordinator.
+        item.state === "waiting" && item.wait.reason !== "dependency" ? ["waiting_overdue", item.wait.since, timings.waitingMs] as const :
         item.state === "ready" ? ["ready_overdue", record.readyAt ?? item.updatedAt, timings.readyMs] as const : undefined;
       if (!threshold) continue;
       const [reason, since, limit] = threshold;
@@ -1492,6 +1542,7 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
 
   return {
     check, records, occupied, prepare, boardContext, queue, reassign, cancel, discard, rebaseRetest, land, activity, refreshWait, reconcile, watchdog, pump,
+    sweepTemp,
     runHostCheck, approveCandidate, requestRework, decideAcceptance, retryAcceptance, stageRevision, watchReviews, guardWorkerText, scanWorkerEvent,
     stop() {
       stopped = true;

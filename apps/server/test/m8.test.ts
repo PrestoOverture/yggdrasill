@@ -342,6 +342,7 @@ printf '%s\n' "$?" "$@" >> "$FAKE_CODEX_LAUNCH_TRACE"
     },
     advance(ms: number) { currentTime += ms; running.m8.tick(); },
     async restart() { await stop(); start(); await running.m8.ready; },
+    tempCleanup: () => running.m8.tempCleanup,
     async close() { await stop(); await rm(dir, { force: true, recursive: true }); },
   };
 }
@@ -2870,6 +2871,68 @@ sandboxTest("posts all watchdog thresholds with fake time and without duplicate 
     h.advance(1);
     expect((await h.history()).entries.filter(entry => entry.kind === "card" && entry.card.kind === "task_stalled")).toHaveLength(3);
   } finally { await h.close(); }
+}, testTimeout);
+
+sandboxTest("a dependency wait raises no waiting_overdue card; an input wait still does", async () => {
+  const h = await harness();
+  try {
+    await h.select();
+    await h.create({ title: "Prerequisite", brief: "hold" });
+    const prerequisite = await h.item(1, item => Boolean(item.sessionId));
+    await h.create({ title: "Dependent", brief: "hold", dependsOn: [prerequisite.id] }, { title: "Question", brief: "question" });
+    const dependent = await h.item(2, item => item.state === "waiting" && item.wait.reason === "dependency");
+    const question = await h.item(3, item => item.state === "waiting" && item.wait.reason === "input");
+    h.advance(5 * 60_000);
+    await h.card("task_stalled", card => card.kind === "task_stalled" && card.reason === "waiting_overdue" && card.workItemId === question.id);
+    h.advance(60 * 60_000);
+    const stalls = (await h.history()).entries.filter(entry => entry.kind === "card" && entry.card.kind === "task_stalled" &&
+      entry.card.workItemId === dependent.id);
+    expect(stalls).toEqual([]);
+    expect((await h.item(2)).state).toBe("waiting");
+  } finally { await h.close(); }
+}, testTimeout);
+
+sandboxTest("cleans worker temp dirs of terminal Tasks and orphans on restart, keeping live and unmarked dirs", async () => {
+  const h = await harness();
+  const tempRoot = await realpath(tmpdir());
+  const registry = join(h.dataDir, "worker-temp");
+  const plant = async (owner: string, record: boolean) => {
+    const path = join(tempRoot, `ygg-${owner}-Zz9Zz9`);
+    await mkdir(join(path, "cache"), { recursive: true });
+    if (record) {
+      await mkdir(registry, { recursive: true });
+      await writeFile(join(registry, `ygg-${owner}-Zz9Zz9`), JSON.stringify({ path, owner }));
+    }
+    return path;
+  };
+  const present = (path: string) => access(path).then(() => true, () => false);
+  const unmarked = await plant(randomUUID(), false);
+  try {
+    await h.select();
+    await h.create({ title: "Cancelled", brief: "hold" }, { title: "Running", brief: "hold" });
+    const cancelled = await h.item(1, item => Boolean(item.sessionId));
+    const running = await h.item(2, item => Boolean(item.sessionId));
+    const liveDirs = async () => (await readdir(tempRoot)).filter(name => name.startsWith(`ygg-${running.sessionId}-`));
+    const [live] = await until("the running worker's temp dir", async () => (await liveDirs()).length ? liveDirs() : undefined);
+    // Dirs an earlier server process left behind for each Task's session.
+    const cancelledLeftover = await plant(cancelled.sessionId!, true);
+    const runningLeftover = await plant(running.sessionId!, true);
+    expect(await liveDirs()).toEqual(expect.arrayContaining([live, "ygg-" + running.sessionId + "-Zz9Zz9"]));
+    await h.api("POST", `${h.taskPath(cancelled)}/cancel`, 200);
+    expect(await present(cancelledLeftover)).toBeFalse();
+    expect(await present(runningLeftover)).toBeTrue();
+    expect(await present(join(tempRoot, live!))).toBeTrue();
+
+    const orphan = await plant(randomUUID(), true);
+    await h.restart();
+    expect(await h.tempCleanup()).toEqual([orphan]);
+    expect(await present(orphan)).toBeFalse();
+    expect(await present(unmarked)).toBeTrue();
+    expect(await present(runningLeftover)).toBeTrue();
+  } finally {
+    await h.close();
+    await rm(unmarked, { recursive: true, force: true });
+  }
 }, testTimeout);
 
 sandboxTest("commits coordinator Board tools with supplied or derived summaries", async () => {
