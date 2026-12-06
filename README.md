@@ -6,6 +6,8 @@
 
 Since models like Claude Opus 5.5, agents understand what we ask and get the task done. We can hand work to them with confidence.
 
+To get the most out of them, we tried opening four to eight windows at once, and within an hour or two we had become hands-off bosses who accepted whatever the AI said. We also tried a coordinator running a crowd of sub-agents, but we still spent most of our time working out what the agents had done and what they were doing now.
+
 So the bottleneck has moved: from whether agents understand us, to whether we can understand what the agents did. Yggdrasill is built for that: solving the most problems with the least attention.
 
 ## The objective
