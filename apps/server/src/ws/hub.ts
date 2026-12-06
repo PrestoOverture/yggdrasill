@@ -1,5 +1,5 @@
 import {
-  clientMessageSchema, m8ClientMessageSchema, type M8ServerUpdate,
+  clientMessageSchema, m8ClientMessageSchema, type BoardM8Signal, type M8ServerUpdate,
   type AgentEvent,
   type EventEnvelope,
   type Run,
@@ -112,6 +112,12 @@ export function createWebSocketHub(store: Store) {
 
     publishBoard(projectId: string, rev: number): void {
       broadcast({ type: "board", projectId, rev });
+    },
+
+    publishBoardM8(projectId: string, revision: number): void {
+      const signal: BoardM8Signal = { type: "board_m8", projectId, revision };
+      const encoded = JSON.stringify(signal);
+      for (const peer of livePeers) peer.send(encoded);
     },
   };
 }

@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { MAX_CHANGED_TEST_FILES, workItemCandidateSchema } from "@ygg/protocol";
 import type {
-  AgentEvent, BoardRun, CreateWorkItemRequest, LandWorkItemRequest, Project, SessionMode, TaskFailure, TaskOutcomeCaughtBy,
+  AgentEvent, BoardM8TaskContext, BoardRun, CreateWorkItemRequest, LandWorkItemRequest, Project, SessionMode, TaskFailure, TaskOutcomeCaughtBy,
   TaskRoutedCard, WorkItem, WorkItemCandidate, WorkItemCheck, WorkItemMessage, WorkItemReviewVerdict, WorkItemWait,
 } from "@ygg/protocol";
 import { makeAcceptanceLand } from "../acceptance/board-evidence.js";
@@ -163,7 +163,12 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
 
   async function prepare(project: Project, request: CreateWorkItemRequest, original = request) {
     sessions.providerFingerprint(request.profileId, db.providerKey);
-    const [branch, overlaps] = await Promise.all([targetBranch(project), boardOverlap(project)]);
+    const [branch, { overlaps, featureIds: boardFeatureIds }] = await Promise.all([targetBranch(project), boardOverlap(project)]);
+    const unknownFeatures = [...new Set(request.featureIds)].filter(featureId => !boardFeatureIds.has(featureId));
+    if (unknownFeatures.length) {
+      throw new ApiError(400, `Unknown Board feature IDs: ${unknownFeatures.join(", ")}. ` +
+        "Pass only feature IDs from get_board, or omit featureIds when the Board has no matching feature.");
+    }
     const id = project.id;
     const baseSha = request.acceptancePackageId && await dispatchBase(project, branch);
     const attachment = () => {
@@ -1472,8 +1477,21 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
     }
   }
 
+  /** Server facts for a Ready Task on the Board, decided as the Merge route decides them. */
+  function boardContext(record: TaskRecord): BoardM8TaskContext {
+    const { item } = record;
+    const stall = projectState.cards(item.projectId, item.id).find(({ card }) =>
+      card.kind === "task_stalled" && card.reason === "ready_overdue" && !card.clearedAt);
+    return {
+      ...(stall?.card.kind === "task_stalled" && { readyOverdueSince: stall.card.since }),
+      ...(acceptanceFailed(record) && { acceptanceFailed: true }),
+      ...((hasFollowUp(record) || (record.acceptanceRebuild && !record.acceptanceRebuild.decision) ||
+        stopping.has(item.id) || landings.has(item.id)) && { mergeBlocked: true }),
+    };
+  }
+
   return {
-    check, records, occupied, prepare, queue, reassign, cancel, discard, rebaseRetest, land, activity, refreshWait, reconcile, watchdog, pump,
+    check, records, occupied, prepare, boardContext, queue, reassign, cancel, discard, rebaseRetest, land, activity, refreshWait, reconcile, watchdog, pump,
     runHostCheck, approveCandidate, requestRework, decideAcceptance, retryAcceptance, stageRevision, watchReviews, guardWorkerText, scanWorkerEvent,
     stop() {
       stopped = true;

@@ -486,6 +486,16 @@ const connection = new AgentApp()
         await exerciseMcpPermissions("ask_question", "create_task");
         const outcome = await requestPermission({ toolCallId: "execute", title: "Run a command", kind: "execute" });
         await message(`Execute option: ${outcome}`);
+      } else if (brief === "edit and hold") {
+        await writeFile("tracked.txt", "worker edit in progress\n");
+        await message("Edited tracked.txt and holding");
+        await hold();
+        return { stopReason: "cancelled" };
+      } else if (brief === "approval and hold") {
+        const outcome = await requestPermission({ toolCallId: "execute", title: "Run a command", kind: "execute" });
+        await message(`Execute option: ${outcome}`);
+        await hold();
+        return { stopReason: "cancelled" };
       } else if (brief === "acceptance event fixture") {
         await update({ sessionUpdate: "tool_call", toolCallId: "synthetic-volume-access",
           kind: "execute", title: "docker volume ls", status: "completed" });

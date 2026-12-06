@@ -1,14 +1,13 @@
 import {
-  boardVerifyRequestSchema, compileBoardScene, draftBoardRequestSchema, markBoardSeenRequestSchema,
+  BOARD_SCENE_BASE_SEQ_HEADER, boardVerifyRequestSchema, draftBoardRequestSchema, markBoardSeenRequestSchema,
   moveBoardFeatureRequestSchema, rearrangeBoardGraphRequestSchema, type Board, type BoardPosition, type BoardState,
 } from "@ygg/protocol";
-import { acceptanceSceneConcerns } from "../acceptance/board-evidence.js";
 import { readBoardActivity } from "../board/activity.js";
 import { draftBoardPrompt } from "../board/draft-prompt.js";
 import { loadBoard } from "../board/files.js";
 import { BoardError, gitLine, isCommitId, openRepository } from "../board/git.js";
-import { matchFeaturesByPaths } from "../board/pathspecs.js";
 import { assertBoardTestIdle, BoardRunConflictError, getRunningBoardRun, getRunningBoardVerify, startBoardTestRun } from "../board/run.js";
+import { readBoardScene, type BoardM8Source } from "../board/scene-cache.js";
 import { createBoardSampleScene } from "../board/scene-sample.js";
 import { boardStatePath, readBoardState, updateBoardState } from "../board/state.js";
 import { createBoardView } from "../board/view.js";
@@ -18,13 +17,14 @@ import type { SessionManager } from "../sessions/manager.js";
 import type { Store } from "../store/index.js";
 import { ApiError, readRequestBody } from "./errors.js";
 
-type BoardAction = "view" | "scene" | "sampleScene" | "run" | "verify" | "seen" | "draft" | "move" | "rearrangeGraph";
+type BoardAction = "view" | "scene" | "sceneM8" | "sampleScene" | "run" | "verify" | "seen" | "draft" | "move" | "rearrangeGraph";
 type PublishBoard = (projectId: string, rev: number) => void;
 
 export async function handleBoard(
   request: Request, store: Store, id: string | undefined, action: BoardAction,
-  { sessions, publishBoard, featureId, sampleId, verifier }: {
+  { sessions, publishBoard, featureId, sampleId, verifier, m8 }: {
     sessions?: SessionManager; publishBoard?: PublishBoard; featureId?: string; sampleId?: string; verifier?: BoardVerifier;
+    m8?: BoardM8Source;
   } = {},
 ): Promise<Response> {
   const project = id && store.getProject(id);
@@ -75,6 +75,14 @@ export async function handleBoard(
       ));
     }
 
+    if (action === "scene" || action === "sceneM8") {
+      const fresh = action === "scene" || new URL(request.url).searchParams.get("fresh") === "1";
+      const { scene, base, revision } = await readBoardScene(repo, store, projectId, m8, { fresh });
+      if (action === "scene") return Response.json(scene, { headers: { [BOARD_SCENE_BASE_SEQ_HEADER]: String(base.seq) } });
+      if (revision === undefined) throw new ApiError(503, "Task service is unavailable");
+      return Response.json({ base, revision, scene });
+    }
+
     if (action === "verify") {
       assertBoardTestIdle(repo);
       if (!verifier) throw new ApiError(503, "Board verification service is unavailable");
@@ -85,24 +93,6 @@ export async function handleBoard(
 
     const board = await loadBoard(repo.root);
     if (action === "view") return Response.json(await view(board));
-    if (action === "scene") {
-      const state = readBoardState(await boardStatePath(repo));
-      const facts = await view(board, state);
-      const commitShasByFeature = new Map<string, string[]>();
-      const changed = new Set(facts.sinceLastSeen?.changedFeatureIds);
-      const features = facts.features.filter(feature => changed.has(feature.id));
-      for (const { sha, files } of facts.sinceLastSeen?.commits ?? []) {
-        for (const id of await matchFeaturesByPaths(repo.root, files, features, facts.head)) {
-          const shas = commitShasByFeature.get(id) ?? [];
-          shas.push(sha);
-          commitShasByFeature.set(id, shas);
-        }
-      }
-      const acceptanceConcerns = await acceptanceSceneConcerns(repo.root, facts.head, facts.features, verifications(), state.lastSeen?.commit);
-      return Response.json(compileBoardScene(facts, {
-        hasTestCommand: Boolean(board.testCommand?.trim()), commitShasByFeature, acceptanceConcerns,
-      }));
-    }
     if (action === "run") {
       const started = await startBoardTestRun(repo, board, {
         onFinish: async () => {

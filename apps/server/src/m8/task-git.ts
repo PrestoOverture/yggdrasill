@@ -126,5 +126,9 @@ export async function boardOverlap(project: Project) {
       return l && r && (l === "." || r === "." || l === r || l.startsWith(r + "/") || r.startsWith(l + "/"));
     }));
   };
-  return (left: string[], right: string[]) => left.some(a => right.some(b => overlaps(a, b)));
+  return {
+    overlaps: (left: string[], right: string[]) => left.some(a => right.some(b => overlaps(a, b))),
+    /** Board feature IDs in the checkout's board.json; empty when it has no Board. */
+    featureIds: new Set(features.keys()),
+  };
 }

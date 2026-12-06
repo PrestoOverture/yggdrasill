@@ -1,7 +1,7 @@
 import { randomBytes, randomUUID } from "node:crypto";
 import type { Database } from "bun:sqlite";
 import {
-  DEFAULT_MAX_CONCURRENT_TASKS, DEFAULT_WORKER_AUTONOMY, type AcceptanceRunReport, type ConversationEntry,
+  DEFAULT_MAX_CONCURRENT_TASKS, DEFAULT_WORKER_AUTONOMY, type AcceptanceRunReport, type ConversationCardEntry, type ConversationEntry,
   type ConversationMessageEntry, type CreateWorkItemRequest,
   type ProjectConversation, type ProjectSettings, type TaskOutcome, type TaskOutcomeCaughtBy,
   type WorkItem, type WorkItemCandidate, type WorkItemCandidateDiffFlags, type WorkItemMessage, type WorkItemReviewVerdict,
@@ -182,6 +182,14 @@ export function openM8Store(db: Database) {
       AND json_extract(body, '$.seq') > ?
     ORDER BY json_extract(body, '$.seq') DESC
   `);
+  // Board mode (M12): every pending decision card, however old the conversation page that holds it.
+  const pendingDecisions = db.query<{ body: string }, [string]>(`
+    SELECT body FROM m8_entries
+    WHERE project = ? AND json_extract(body, '$.kind') = 'card'
+      AND json_extract(body, '$.card.kind') IN ('approval', 'question')
+      AND json_type(body, '$.card.resolution') = 'null'
+    ORDER BY json_extract(body, '$.seq')
+  `);
   const projects = records<ProjectState>(db, "m8_projects");
   const entries = records<ConversationEntry>(db, "m8_entries");
   const tasks = records<TaskRecord>(db, "m8_tasks");
@@ -253,6 +261,8 @@ export function openM8Store(db: Database) {
     },
     saveProject: (state: ProjectState) => projects.set(state.settings.projectId, state.settings.projectId, state),
     entries, tasks, messages, turns, decisions, acceptance,
+    pendingDecisionCards: (projectId: string): ConversationCardEntry[] =>
+      pendingDecisions.all(projectId).map(row => JSON.parse(row.body)),
     verifications: {
       ...verifications,
       list: (projectId: string) => verifications.list(projectId).filter(record => record.source === "revert"),

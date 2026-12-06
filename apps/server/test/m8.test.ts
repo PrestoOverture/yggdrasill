@@ -6,7 +6,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
-  acceptanceFreezeOutputSchema, acceptanceFailedConfirmationRequiredSchema, acceptanceStatusOutputSchema, apiErrorSchema, boardSampleSceneSchema,
+  acceptanceFreezeOutputSchema, BOARD_SCENE_BASE_SEQ_HEADER, boardM8SignalSchema, boardSceneM8RefreshResponseSchema, type BoardM8Signal,
+  type BoardScene, DEFAULT_CONVERSATION_PAGE_SIZE, acceptanceFailedConfirmationRequiredSchema, acceptanceStatusOutputSchema, apiErrorSchema, boardSampleSceneSchema,
   boardSceneSchema, boardVerifyResponseSchema, boardViewSchema, checksUnavailableConfirmationRequiredSchema, conversationMessageEntrySchema,
   eventEnvelopeSchema, m8InvalidRequestBodySchema,
   MAX_MESSAGE_TEXT_LENGTH, m8ServerMessageSchema, projectConversationResponseSchema, projectSchema, projectSettingsResponseSchema,
@@ -20,6 +21,7 @@ import { DockerCli, DockerContainerEngine } from "../src/acceptance/docker.js";
 import type { ContainerEngine } from "../src/acceptance/runner.js";
 import { BoardError, gitBytes, gitLine, openRepository } from "../src/board/git.js";
 import { getRunningBoardRun } from "../src/board/run.js";
+import { boardSceneCounters } from "../src/board/scene-cache.js";
 import { appendBoardRun, boardStatePath, readBoardState } from "../src/board/state.js";
 import { updateBoard } from "../src/board/write.js";
 import { startServer } from "../src/index.js";
@@ -288,9 +290,9 @@ printf '%s\n' "$?" "$@" >> "$FAKE_CODEX_LAUNCH_TRACE"
     url.protocol = "ws:";
     url.searchParams.set("token", running.token);
     const socket = new WebSocket(url);
-    const frames: M8ServerMessage[] = [];
+    const frames: (M8ServerMessage | BoardM8Signal)[] = [];
     sockets.add(socket);
-    socket.addEventListener("message", ({ data }) => frames.push(m8ServerMessageSchema.parse(JSON.parse(data))));
+    socket.addEventListener("message", ({ data }) => frames.push(m8ServerMessageSchema.or(boardM8SignalSchema).parse(JSON.parse(data))));
     socket.addEventListener("open", () => socket.send(JSON.stringify({ type: "hello", afterSeq: 0, m8 })));
     return frames;
   }
@@ -327,6 +329,17 @@ printf '%s\n' "$?" "$@" >> "$FAKE_CODEX_LAUNCH_TRACE"
       return (await file.text()).trim().split("\n").filter(Boolean).map(line => JSON.parse(line) as { method: string; mode: string });
     },
     get store() { return store; },
+    async boardScene() {
+      const origin = running.server.url.origin;
+      const response = await fetch(`${origin}/api/projects/${project.id}/board/scene`, {
+        headers: { Authorization: `Bearer ${running.token}`, Origin: origin }, signal: AbortSignal.timeout(10_000),
+      });
+      if (response.status !== 200) throw new Error(`Board scene returned ${response.status}: ${await response.text()}`);
+      return { scene: boardSceneSchema.parse(await response.json()), seq: Number(response.headers.get(BOARD_SCENE_BASE_SEQ_HEADER)) };
+    },
+    async boardRefresh(fresh = false) {
+      return boardSceneM8RefreshResponseSchema.parse(await api("GET", `${base}/board/scene/m8${fresh ? "?fresh=1" : ""}`, 200));
+    },
     advance(ms: number) { currentTime += ms; running.m8.tick(); },
     async restart() { await stop(); start(); await running.m8.ready; },
     async close() { await stop(); await rm(dir, { force: true, recursive: true }); },
@@ -4789,3 +4802,195 @@ if (process.env.YGG_LIVE_DOCKER === "1") {
 } else {
   test.skip("M11 live Docker and fake ACP land a packaged Task solid green", () => {});
 }
+
+// M12 Board mode: the server feeds the scene's M8 section from durable Tasks and cards.
+const mapFeature = (scene: BoardScene, featureId: string) => scene.map.features.find(feature => feature.featureId === featureId)!;
+const idle = (h: Awaited<ReturnType<typeof harness>>) => until("idle sessions and coordinator turns", () =>
+  h.store.listSessions(h.project.id).every(session => session.status !== "running" && session.status !== "awaiting_approval") &&
+    h.store.m8.turns.list(h.project.id).every(turn => turn.state === "complete" || turn.state === "interrupted") || undefined);
+
+sandboxTest("M12 a Task worker's uncommitted worktree edit makes its Board features active", async () => {
+  const h = await harness();
+  try {
+    await h.select();
+    expect(mapFeature((await h.boardScene()).scene, "one").salience).not.toBe("active");
+    await h.create({ title: "Edit the shared file", brief: "edit and hold", featureIds: ["one"] });
+    const task = await h.item(1, item => item.state === "working" && Boolean(item.sessionId));
+    await until("worker edit", () => h.store.replayEvents(0, task.sessionId!).some(({ event }) =>
+      event.kind === "agent_message" && event.text.includes("Edited tracked.txt and holding")) || undefined);
+    const view = boardViewSchema.parse(await h.api("GET", `${h.base}/board`, 200));
+    expect(view.features.find(feature => feature.id === "one")).toMatchObject({
+      active: true, activeBy: [{ sessionId: task.sessionId, title: `#1 ${task.title}` }],
+    });
+    const { scene } = await h.boardScene();
+    expect(mapFeature(scene, "one").salience).toBe("active");
+    expect(scene.m8?.decisions).toEqual([]);
+  } finally { await h.close(); }
+}, testTimeout);
+
+sandboxTest("M12 a worker approval is one Board decision on both Task features and clears once resolved", async () => {
+  const h = await harness();
+  try {
+    await h.select();
+    await h.create({ title: "Needs a command", brief: "approval and hold", featureIds: ["one", "two"] });
+    const approval = await h.card("approval", card => card.kind === "approval" && card.title === "Run a command");
+    // A coordinator permission (shell / MCP) approval stays in the conversation.
+    await h.send("MCP permissions");
+    const coordinator = await h.card("approval", card => card.kind === "approval" && !card.workItemId && !card.resolution);
+
+    const { scene } = await h.boardScene();
+    expect(scene.m8?.decisions).toHaveLength(1);
+    const decision = scene.m8!.decisions[0];
+    if (decision.kind !== "approval") throw new Error("Expected an approval decision");
+    expect(decision.options.map(({ optionId, intent }) => ({ optionId, intent }))).toEqual(["allow-current", "reject-current"]
+      .map(optionId => ({ optionId, intent: { code: "resolve_approval", params: { cardId: approval.id, optionId }, enabled: true, disabledReason: null } })));
+    const { params } = decision.options[0].intent;
+    expect({ ...decision, options: [] }).toMatchObject({
+      cardId: approval.id, kind: "approval", featureIds: ["one", "two"], task: { number: 1 },
+    });
+    expect(JSON.stringify(scene.m8)).not.toContain(coordinator.id);
+    for (const featureId of ["one", "two"]) expect(mapFeature(scene, featureId).markers?.needsYou?.count).toBe(1);
+
+    await h.api("POST", `${h.conversation}/cards/${params.cardId}/approval`, 200, { optionId: params.optionId });
+    const after = await h.boardRefresh();
+    expect(after.scene.m8?.decisions).toEqual([]);
+    expect(mapFeature(after.scene, "one").markers).toBeUndefined();
+
+    // A stale click on the resolved card is refused and changes nothing.
+    const revision = h.store.m8.project(h.project.id).revision;
+    expect(apiErrorSchema.parse(await h.api("POST", `${h.conversation}/cards/${approval.id}/approval`, 409, {
+      optionId: "reject-current",
+    })).error).toBe("Approval was already settled");
+    expect(h.store.m8.project(h.project.id).revision).toBe(revision);
+    expect(h.store.m8.entries.get(h.project.id, approval.id)).toMatchObject({ card: { resolution: { optionId: "allow-current" } } });
+    expect((await h.boardRefresh()).scene.m8?.decisions).toEqual([]);
+  } finally { await h.close(); }
+}, testTimeout);
+
+sandboxTest("M12 Ready, queued and dependency-waiting Tasks feed the Board with the Merge route's confirmations", async () => {
+  const h = await harness();
+  try {
+    const report = '<testsuites><testsuite><testcase/><testcase><skipped/></testcase></testsuite></testsuites>';
+    await h.configureChecks(`test -f worker.txt && printf '%s' '${report}' > "$YGG_JUNIT_PATH"`);
+    await h.select();
+    await h.create({ title: "Ready work", brief: "file:worker.txt", featureIds: ["one"] });
+    const ready = await h.ready(1);
+    expect(ready.checks).toMatchObject({ outcome: "partial", counts: { skipped: 1 } });
+    await h.create({ title: "Holding", brief: "hold" });
+    const holding = await h.item(2, item => item.state === "working");
+    projectSettingsResponseSchema.parse(await h.api("PATCH", `${h.base}/settings`, 200, { maxConcurrentTasks: 1 }));
+    await h.create({ title: "Queued work", brief: "hold", featureIds: ["two"] });
+    await h.call({ name: "create_task", args: {
+      title: "Dependent work", brief: "hold", featureIds: ["one"], dependsOn: [holding.id], profileId: h.workerProfileId,
+    } });
+    await h.item(3, item => item.state === "queued");
+    await h.item(4, item => item.state === "waiting" && item.wait.reason === "dependency");
+
+    const { scene } = await h.boardScene();
+    const m8 = scene.m8!;
+    expect(m8.upcoming.map(({ number, featureIds, state }) => ({ number, featureIds, state: state.code }))).toEqual([
+      { number: 3, featureIds: ["two"], state: "queued" },
+      { number: 4, featureIds: ["one"], state: "waiting" },
+    ]);
+    expect(m8.upcoming[1].dependsOnNumbers).toEqual([2]);
+    expect(mapFeature(scene, "two").markers?.upcoming?.count).toBe(1);
+    expect(m8.ready).toHaveLength(1);
+    const entry = m8.ready[0];
+    expect(entry).toMatchObject({
+      workItemId: ready.id, number: 1, featureIds: ["one"], candidateSha: ready.candidateSha,
+      checks: { code: "partial" }, requiredConfirmations: [{ flag: "confirmPartialChecks" }],
+      mergeIntent: { code: "merge_task", enabled: true, params: { workItemId: ready.id, candidateSha: ready.candidateSha, confirmPartialChecks: true } },
+    });
+    const landPath = `${h.taskPath(ready)}/land`;
+    // The Merge route demands exactly the listed confirmation.
+    expect(partialChecksConfirmationRequiredSchema.parse(await h.api("POST", landPath, 409, { candidateSha: ready.candidateSha })))
+      .toMatchObject({ code: "partial_checks_confirmation_required" });
+
+    // A stale Merge click on an old candidate is refused and changes nothing.
+    const stale = "0".repeat(40);
+    expect(workItemCandidateChangedSchema.parse(await h.api("POST", landPath, 409, { candidateSha: stale, confirmPartialChecks: true })))
+      .toMatchObject({ code: "candidate_changed", candidateSha: ready.candidateSha });
+    expect(await h.item(1)).toMatchObject({ state: "ready", candidateSha: ready.candidateSha });
+    expect(await gitLine(h.root, "rev-parse", "HEAD")).not.toBe(ready.candidateSha);
+
+    const { workItemId, ...land } = entry.mergeIntent.params;
+    await h.api("POST", `${h.base}/tasks/${workItemId}/land`, 202, land);
+    await h.card("task_landed");
+    // A duplicate Merge click is harmless.
+    await h.api("POST", landPath, 409, land);
+    expect(await gitLine(h.root, "rev-parse", "HEAD")).toBe(ready.candidateSha);
+    expect((await h.boardRefresh()).scene.m8?.ready).toEqual([]);
+  } finally { await h.close(); }
+}, testTimeout);
+
+sandboxTest("M12 a Task-only change refreshes the Board's M8 section on the cached base scene", async () => {
+  const h = await harness();
+  try {
+    const frames = h.connect();
+    await h.select();
+    await h.call(
+      { name: "create_task", args: { title: "Asks", brief: "question", featureIds: ["one"], profileId: h.workerProfileId } },
+    );
+    const asker = await h.item(1, item => item.state === "waiting" && item.wait.reason === "input");
+    await h.call({ name: "create_task", args: {
+      title: "Later", brief: "hold", featureIds: ["two"], dependsOn: [asker.id], profileId: h.workerProfileId,
+    } });
+    const later = await h.item(2, item => item.state === "waiting" && item.wait.reason === "dependency");
+    const question = await h.card("question", card => card.workItemId === asker.id);
+
+    // Push the question card beyond the first conversation page.
+    const state = h.store.m8.project(h.project.id);
+    for (let index = 0; index <= DEFAULT_CONVERSATION_PAGE_SIZE; index++) {
+      const id = randomUUID();
+      h.store.m8.entries.set(h.project.id, id, { id, projectId: h.project.id, seq: ++state.seq, createdAt: new Date().toISOString(),
+        kind: "message", message: { role: "user", text: `padding ${index}`, anchors: [] } });
+    }
+    h.store.m8.saveProject(state);
+    expect((await h.history()).entries.some(entry => entry.id === question.id)).toBeFalse();
+    await idle(h);
+
+    const full = await h.boardScene();
+    expect(full.scene.m8?.decisions.map(({ cardId, kind, featureIds }) => ({ cardId, kind, featureIds })))
+      .toEqual([{ cardId: question.id, kind: "question", featureIds: ["one"] }]);
+    expect(full.scene.m8?.upcoming.map(({ number }) => number)).toEqual([2]);
+    const counters = { ...boardSceneCounters };
+    const before = full.scene.m8!.revision;
+
+    await h.api("POST", `${h.taskPath(later)}/cancel`, 200);
+    await until("board_m8 signal", () => frames.find(frame => frame.type === "board_m8" &&
+      frame.projectId === h.project.id && frame.revision > before));
+    await idle(h);
+    const refresh = await h.boardRefresh();
+    expect(boardSceneCounters.base).toBe(counters.base);
+    expect(boardSceneCounters.m8).toBe(counters.m8 + 1);
+    expect(refresh.base.seq).toBe(full.seq);
+    expect(refresh.base.head).toBe(h.head);
+    expect(refresh.revision).toBe(refresh.scene.m8!.revision);
+    expect(refresh.revision).toBeGreaterThan(before);
+    expect(refresh.scene.m8?.upcoming).toEqual([]);
+    expect(refresh.scene.m8?.decisions.map(({ cardId }) => cardId)).toEqual([question.id]);
+    expect(refresh.scene.map).toEqual({ ...full.scene.map, features: full.scene.map.features.map(feature =>
+      feature.featureId === "two" ? { ...feature, markers: undefined } : feature) });
+
+    const recompiled = await h.boardRefresh(true);
+    expect(boardSceneCounters.base).toBe(counters.base + 1);
+    expect(recompiled.base.seq).toBeGreaterThan(full.seq);
+    expect(recompiled.scene).toEqual(refresh.scene);
+  } finally { await h.close(); }
+}, testTimeout);
+
+sandboxTest("M12 create_task rejects unknown Board feature IDs and still accepts no feature IDs", async () => {
+  const h = await harness();
+  try {
+    await h.select();
+    const { outputs } = await h.callResults(
+      { name: "create_task", args: { title: "Unknown", brief: "hold", featureIds: ["one", "missing"], profileId: h.workerProfileId } },
+      { name: "create_task", args: { title: "Unscoped", brief: "hold", profileId: h.workerProfileId } },
+    );
+    expect(outputs[0].isError).toBeTrue();
+    expect(outputs[0].content[0].text).toContain("Unknown Board feature IDs: missing");
+    expect(outputs[1].isError).toBeFalsy();
+    expect((await h.list()).workItems.map(({ number, title, featureIds }) => ({ number, title, featureIds })))
+      .toEqual([{ number: 1, title: "Unscoped", featureIds: [] }]);
+  } finally { await h.close(); }
+}, testTimeout);

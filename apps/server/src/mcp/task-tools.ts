@@ -89,7 +89,7 @@ export function registerTaskTools(mcp: McpService, engine: M8Engine, profiles?: 
       }, () => result(() => ({ profiles: coordinatorProfiles(profiles) })));
     }
     server.registerTool("create_task", {
-      description: "Create a Task with its own worker and worktree. Call list_profiles for valid profileId values. Optionally attach a frozen acceptancePackageId for the Task's dispatch base. A question card means the person must confirm before it can be created.",
+      description: "Create a Task with its own worker and worktree. Call list_profiles for valid profileId values. Pass featureIds: the Board feature IDs (from get_board) this Task will change, so the Board shows its decisions and upcoming work on those features; omit it only when no Board feature matches. Unknown IDs are rejected. Optionally attach a frozen acceptancePackageId for the Task's dispatch base. A question card means the person must confirm before it can be created.",
       inputSchema: createWorkItemRequestSchema,
     }, request => result(() => tools.create(request)));
     server.registerTool("message_task", {
