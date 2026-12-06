@@ -452,7 +452,11 @@ export function AcceptanceEvidence({ acceptance, checking }: {
     <div className="m8-acceptance" data-acceptance-status={status}>
       <div className="m8-acceptance-line">
         <span>{STRINGS.acceptance.label} · <strong>{label}</strong></span>
-        {isolation && <span className="m8-acceptance-isolation">{isolation}</span>}
+        {isolation && (
+          <span className="m8-acceptance-isolation" data-isolation={isolation}>
+            {STRINGS.acceptance.isolation[isolation]}
+          </span>
+        )}
       </div>
       {base && (
         <details>
@@ -486,7 +490,11 @@ export function LandConfirmationBox({
         data-candidate-sha={confirmation.candidateSha}
         aria-label={STRINGS.acceptance.label}
       >
-        <p>{STRINGS.acceptance.confirm(confirmation.failingCount)}</p>
+        <p>
+          {confirmation.infraError
+            ? STRINGS.acceptance.confirmInfraError
+            : STRINGS.acceptance.confirm(confirmation.failingCount)}
+        </p>
         <code className="board-sha" title={confirmation.candidateSha}>{shortSha}</code>
         <div className="m8-card-actions">
           <button type="button" className="btn btn-sm btn-primary" disabled={busy} onClick={onConfirm}>

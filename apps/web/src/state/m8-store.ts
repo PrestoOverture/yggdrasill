@@ -6,6 +6,7 @@ import type {
   ProjectConversationResponse,
   ProjectSettings,
   ProjectSettingsResponse,
+  TaskOutcome,
   WorkItem,
   WorkItemDetailResponse,
   WorkItemListResponse,
@@ -19,6 +20,7 @@ export type M8ProjectState = {
   entries: readonly ConversationEntry[];
   nextBeforeSeq: number | null;
   workItems: readonly WorkItem[];
+  taskOutcomes: readonly TaskOutcome[];
   conversationSnapshotRev: number;
   conversationMetaRev: number;
   settingsSnapshotRev: number;
@@ -49,6 +51,7 @@ export function createInitialM8ProjectState(projectId: string): M8ProjectState {
     entries: [],
     nextBeforeSeq: null,
     workItems: [],
+    taskOutcomes: [],
     conversationSnapshotRev: -1,
     conversationMetaRev: -1,
     settingsSnapshotRev: -1,
@@ -690,10 +693,77 @@ export function shouldRefetchWorkItemDetail(
   }
 }
 
+/**
+ * Replaces the project's task outcome log snapshot, guarding against superseded sync requests.
+ */
+export function applyTaskOutcomesSnapshot(
+  state: M8ProjectState,
+  outcomes: readonly TaskOutcome[],
+  options?: Pick<M8SnapshotApplyOptions, "syncId">,
+): M8ProjectState {
+  if (options?.syncId !== undefined && options.syncId !== state.activeSyncId) {
+    return state;
+  }
+  return {
+    ...state,
+    taskOutcomes: [...outcomes],
+  };
+}
+
+/**
+ * Returns true if project task outcomes should be refreshed when a given M8 frame arrives.
+ */
+export function shouldRefetchTaskOutcomes(frame: M8ServerUpdate): boolean {
+  switch (frame.type) {
+    case "m8_ready":
+      return true;
+    case "m8_work_item":
+      return frame.workItem.state === "landed";
+    case "m8_conversation_entry":
+      return frame.entry.kind === "card" && frame.entry.card.kind === "task_landed";
+    case "m8_project_settings":
+    case "m8_conversation":
+      return false;
+  }
+}
+
+/**
+ * Orchestrates an incremental project task-outcomes refresh with a monotonic request-id guard
+ * and explicit error reporting so transient failures are surfaced and reloadable.
+ */
+export async function executeTaskOutcomesRefresh(params: {
+  projectId: string;
+  requestId: number;
+  isLatestRequest: (projectId: string, requestId: number) => boolean;
+  fetchOutcomes: (projectId: string) => Promise<readonly TaskOutcome[]>;
+  updateState: (projectId: string, updater: (prev: M8ProjectState) => M8ProjectState) => void;
+  onSuccess?: (projectId: string) => void;
+  onError?: (projectId: string, error: string) => void;
+}): Promise<boolean> {
+  const { projectId, requestId, isLatestRequest, fetchOutcomes, updateState, onSuccess, onError } =
+    params;
+  try {
+    const outcomes = await fetchOutcomes(projectId);
+    if (!isLatestRequest(projectId, requestId)) return false;
+    updateState(projectId, state => applyTaskOutcomesSnapshot(state, outcomes));
+    onSuccess?.(projectId);
+    return true;
+  } catch (err) {
+    if (!isLatestRequest(projectId, requestId)) return false;
+    if (err instanceof ApiClientError && (err.status === 404 || err.status === 501)) {
+      return false;
+    }
+    const message = err instanceof Error ? err.message : "Failed to load task outcomes";
+    onError?.(projectId, message);
+    return false;
+  }
+}
+
 export type M8ProjectSyncSnapshots = {
   conversation: ProjectConversationResponse;
   settings: ProjectSettingsResponse;
   workItems: WorkItemListResponse;
+  taskOutcomes?: readonly TaskOutcome[];
 };
 
 /**
@@ -726,7 +796,7 @@ export async function executeM8ProjectSync(params: {
   updateState(projectId, state => beginM8Sync(state, syncId));
 
   try {
-    const { conversation, settings, workItems } = await fetchSnapshots(projectId);
+    const { conversation, settings, workItems, taskOutcomes } = await fetchSnapshots(projectId);
     if (!isCurrentSync(projectId, syncId)) return;
 
     setUnavailable(projectId, false);
@@ -734,6 +804,9 @@ export async function executeM8ProjectSync(params: {
       let next = applyConversationSnapshot(state, conversation, { syncId });
       next = applySettingsSnapshot(next, settings, { syncId });
       next = applyWorkItemsSnapshot(next, workItems, { syncId });
+      if (taskOutcomes !== undefined) {
+        next = applyTaskOutcomesSnapshot(next, taskOutcomes, { syncId });
+      }
       return next;
     });
   } catch (err) {

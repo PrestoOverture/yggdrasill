@@ -39,13 +39,14 @@ function formatTaskStateZh(state: string): string {
 export const STRINGS_EN = {
   boardEvidence: {
     verification: "Verification",
+    revertHeading: "Revert evidence",
     verifyHint: "Run a diagnostic check (reference only)",
+    taskRef: (number: number) => `Task #${number}`,
+    viaTaskRef: (number: number) => `via Task #${number}`,
     revert: {
       en: {
-        heading: "Revert evidence",
         headline: (sha: string | null, checked: boolean) =>
           `${checked ? "Revert-checked" : "Revert check"}${sha ? ` @${sha}` : ""} (reference only)`,
-        passed: "passed · not falsified",
         unfalsified: "A bound case still passed on the control",
         error: "The revert check encountered an error",
         missing: "Comparable test results were missing",
@@ -53,10 +54,8 @@ export const STRINGS_EN = {
         changed_since: "Changed since the revert check",
       },
       zh: {
-        heading: "回退检查记录",
         headline: (sha: string | null, checked: boolean) =>
           `${checked ? "已做回退检查" : "回退检查"}${sha ? ` @${sha}` : ""}（仅供参考）`,
-        passed: "通过 · 未证伪",
         unfalsified: "有绑定的测试用例在回退后仍通过",
         error: "回退检查出错",
         missing: "缺少可比较的测试结果",
@@ -109,27 +108,34 @@ export const STRINGS_EN = {
   acceptance: {
     label: "Acceptance",
     passed: "passed",
-    failing: (count: number) => `failing (${count})`,
+    failing: (count?: number) => (count && count > 0 ? `failing (${count})` : "failing"),
+    infraError: "infrastructure error",
     notRun: "not run",
     checking: "checking",
     stalled: "stalled",
     exposed: "exposed",
+    isolation: {
+      separated: "separated",
+      "in-process": "in-process",
+    },
     base: "Base report",
     counts: (pass: number, fail: number, error: number) =>
       `${pass} passed · ${fail} failed · ${error} errors`,
     confirm: (count?: number) =>
-      `Acceptance failing${count === undefined ? "" : ` (${count})`}. Merge anyway? This will not be verified and the affected features will be flagged.`,
+      `Acceptance failing${count && count > 0 ? ` (${count})` : ""}. Merge anyway? This will not be verified and the affected features will be flagged.`,
+    confirmInfraError:
+      "Acceptance hit an infrastructure error. Merge anyway? This will not be verified and the affected features will be flagged.",
     landAnyway: "Merge anyway",
     forceLanded: "Force-merged · acceptance failing",
     provenance: "Acceptance-verified",
     noProof: "Acceptance verification withheld",
-    concern: (number: number, count: number) =>
-      `Task #${number} force-merged · acceptance failing (${count})`,
+    concern: (number: number, count?: number) =>
+      `Task #${number} force-merged · acceptance failing${count && count > 0 ? ` (${count})` : ""}`,
     defaultImage: "Default image",
     setupCommands: "Setup commands",
-    setupCommand: "Setup command",
+    setupCommand: (row: number) => `Setup command ${row}`,
     addCommand: "Add setup command",
-    removeCommand: "Remove setup command",
+    removeCommand: (row: number) => `Remove setup command ${row}`,
     network: "Setup network",
     bridge: "Bridge",
     none: "None",
@@ -137,7 +143,7 @@ export const STRINGS_EN = {
     hostPath: "Host path",
     containerPath: "Container path",
     addMount: "Add cache mount",
-    removeMount: "Remove cache mount",
+    removeMount: (row: number) => `Remove cache mount ${row}`,
     invalidImage: "Enter a valid acceptance image name.",
     invalidMount: "Enter absolute host and container paths for each cache mount.",
   },
@@ -216,6 +222,8 @@ export const STRINGS_EN = {
     incompatibleMcp: "Agent does not support MCP",
     unavailableAgent: "Agent unavailable",
     statusPrefix: "Status",
+    quotaExhaustedTitle: "Coordinator quota exhausted",
+    quotaModelLabel: "Model:",
   },
   conversation: {
     loadEarlier: "Load earlier messages",
@@ -721,7 +729,10 @@ export type StringsCatalog = WidenStrings<typeof STRINGS_EN>;
 export const STRINGS_ZH: StringsCatalog = {
   boardEvidence: {
     verification: "验证记录",
+    revertHeading: "回退检查记录",
     verifyHint: "运行诊断性检查（仅供参考）",
+    taskRef: (number: number) => `任务 #${number}`,
+    viaTaskRef: (number: number) => `来自任务 #${number}`,
     revert: STRINGS_EN.boardEvidence.revert,
   },
   board: {
@@ -768,27 +779,34 @@ export const STRINGS_ZH: StringsCatalog = {
   acceptance: {
     label: "验收",
     passed: "通过",
-    failing: (count: number) => `失败（${count}）`,
+    failing: (count?: number) => (count && count > 0 ? `失败（${count}）` : "失败"),
+    infraError: "基础设施错误",
     notRun: "未运行",
     checking: "检查中",
     stalled: "已卡住",
     exposed: "存在风险",
+    isolation: {
+      separated: "隔离运行",
+      "in-process": "进程内",
+    },
     base: "基线报告",
     counts: (pass: number, fail: number, error: number) =>
       `${pass} 通过 · ${fail} 失败 · ${error} 错误`,
     confirm: (count?: number) =>
-      `验收测试失败${count === undefined ? "" : `（${count}）`}。仍要合并吗？该改动不会被标记为已验证，相关功能会被标出风险。`,
+      `验收测试失败${count && count > 0 ? `（${count}）` : ""}。仍要合并吗？该改动不会被标记为已验证，相关功能会被标出风险。`,
+    confirmInfraError:
+      "验收测试发生基础设施错误。仍要合并吗？该改动不会被标记为已验证，相关功能会被标出风险。",
     landAnyway: "仍要合并",
     forceLanded: "强制合并 · 验收失败",
     provenance: "已通过验收验证",
     noProof: "未附验收验证",
-    concern: (number: number, count: number) =>
-      `任务 #${number} 已强制合并 · 验收失败（${count}）`,
+    concern: (number: number, count?: number) =>
+      `任务 #${number} 已强制合并 · 验收失败${count && count > 0 ? `（${count}）` : ""}`,
     defaultImage: "默认镜像",
     setupCommands: "准备命令",
-    setupCommand: "准备命令",
+    setupCommand: (row: number) => `准备命令 ${row}`,
     addCommand: "添加准备命令",
-    removeCommand: "移除准备命令",
+    removeCommand: (row: number) => `移除准备命令 ${row}`,
     network: "准备阶段网络",
     bridge: "桥接",
     none: "无网络",
@@ -796,7 +814,7 @@ export const STRINGS_ZH: StringsCatalog = {
     hostPath: "宿主机路径",
     containerPath: "容器路径",
     addMount: "添加缓存挂载",
-    removeMount: "移除缓存挂载",
+    removeMount: (row: number) => `移除缓存挂载 ${row}`,
     invalidImage: "请输入有效的验收镜像名称。",
     invalidMount: "请为每个缓存挂载填写绝对宿主机路径与容器路径。",
   },
@@ -875,6 +893,8 @@ export const STRINGS_ZH: StringsCatalog = {
     incompatibleMcp: "该 Agent 不支持 MCP",
     unavailableAgent: "Agent 不可用",
     statusPrefix: "状态",
+    quotaExhaustedTitle: "主 Agent 配额已用尽",
+    quotaModelLabel: "模型：",
   },
   conversation: {
     loadEarlier: "加载更早的消息",

@@ -678,6 +678,23 @@
   flex-shrink: 0;
 }
 
+.m8-quota-error-banner {
+  align-items: flex-start;
+}
+
+.m8-quota-error-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.m8-quota-hint {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
 .m8-load-more-row {
   display: flex;
   flex-direction: column;
@@ -2484,8 +2501,14 @@
   color: var(--success);
 }
 
-.m8-acceptance[data-acceptance-status="failing"] strong {
+.m8-acceptance[data-acceptance-status="failing"] strong,
+.m8-acceptance[data-acceptance-status="infra_error"] strong {
   color: var(--danger);
+}
+
+.m8-acceptance[data-acceptance-status="stalled"] strong,
+.m8-acceptance[data-acceptance-status="exposed"] strong {
+  color: var(--warning);
 }
 
 .m8-acceptance-isolation,

@@ -320,9 +320,18 @@ export function ConversationView({
     <div className="m8-conversation">
       {syncErrorBanner}
       {conversation.coordinator.status === "error" && conversation.coordinator.quotaError && (
-        <div className="inline-error m8-sync-error-banner" role="alert">
-          <strong>Coordinator quota exhausted</strong>
-          <AgentQuotaHint {...conversation.coordinator.quotaError} />
+        <div className="inline-error m8-sync-error-banner m8-quota-error-banner" role="alert">
+          <div className="m8-quota-error-copy">
+            <strong>{STRINGS.coordinator.quotaExhaustedTitle}</strong>
+            <AgentQuotaHint {...conversation.coordinator.quotaError} />
+          </div>
+          <button
+            type="button"
+            className="btn btn-sm btn-subtle"
+            onClick={onOpenProfilesSettings}
+          >
+            {STRINGS.coordinator.manageProfiles}
+          </button>
         </div>
       )}
       <div

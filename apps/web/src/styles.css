@@ -2253,11 +2253,24 @@ pre {
 .board-concern-marker {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
-  padding: 1px 3px;
+  flex-shrink: 0;
+  gap: 5px;
+  padding: 2px 5px;
   border-radius: var(--radius-sm);
   color: var(--board-concern);
   font-size: 12px;
+  line-height: 1.35;
+  max-width: 100%;
+}
+
+.board-tree-feature-line1 .board-concern-marker,
+.board-graph-node-name-line .board-concern-marker {
+  padding: 1px 2px;
+}
+
+.board-rail-concern {
+  display: flex;
+  align-items: center;
 }
 
 .board-concern-marker[data-emphasized="true"] {

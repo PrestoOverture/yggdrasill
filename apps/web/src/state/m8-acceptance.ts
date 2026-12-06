@@ -23,12 +23,18 @@ export function describeAcceptance(acceptance?: AcceptanceSummary, checking = fa
   const status = acceptance?.packageExposed ? "exposed"
     : acceptance?.stalled ? "stalled"
     : (checking || acceptance?.state === "checking") ? "checking"
-    : result ? (result.outcome === "pass" ? "passed" : "failing")
-    : "notRun";
-  const text = STRINGS.acceptance[status];
+    : result
+      ? (result.outcome === "pass" ? "passed" : result.outcome === "infra_error" ? "infra_error" : "failing")
+      : (acceptance?.state === "infra_error" ? "infra_error" : "notRun");
+  const count = acceptanceFailingCount(acceptance);
+  const label = status === "failing"
+    ? STRINGS.acceptance.failing(count > 0 ? count : undefined)
+    : status === "infra_error"
+      ? STRINGS.acceptance.infraError
+      : STRINGS.acceptance[status];
   return {
     status,
-    label: typeof text === "function" ? text(acceptanceFailingCount(acceptance)) : text,
+    label,
     isolation: acceptance?.isolation,
     base: acceptance?.base?.counts,
   };

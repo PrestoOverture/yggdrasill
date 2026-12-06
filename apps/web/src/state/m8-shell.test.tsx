@@ -18,7 +18,7 @@ import {
 import { boardSampleSceneSchema } from "@ygg/protocol";
 import { createM8StubRuntime } from "../api/m8-stub.js";
 import { renderTaskPanelElement } from "../App.js";
-import { STRINGS } from "../i18n/strings.js";
+import { STRINGS, setUiLocale } from "../i18n/strings.js";
 import { createAnchorChipFromBoard } from "./m8-anchors.js";
 import {
   buildBranchRailViewModel,
@@ -108,8 +108,23 @@ describe("M8 Web Shell SSR rendering against stubbed runtime", () => {
         cardCallbacks={noopCallbacks}
       />,
     );
-    expect(render(quota)).toContain('<strong>Coordinator quota exhausted</strong><div><div>Model: <strong>fixture-coordinator-model</strong></div><div>Choose another model in the profile</div>');
+    const html = render(quota);
+    expect(html).toContain('class="inline-error m8-sync-error-banner m8-quota-error-banner"');
+    expect(html).toContain(
+      '<div class="m8-quota-error-copy"><strong>Coordinator quota exhausted</strong><div class="m8-quota-hint"><div>Model: <strong>fixture-coordinator-model</strong></div><div>Choose another model in the profile</div></div></div>',
+    );
+    expect(html).toContain(">Manage profiles</button>");
     expect(render()).not.toContain(quota.hint);
+
+    setUiLocale("zh");
+    try {
+      const zhHtml = render(quota);
+      expect(zhHtml).toContain("<strong>主 Agent 配额已用尽</strong>");
+      expect(zhHtml).toContain("模型： <strong>fixture-coordinator-model</strong>");
+      expect(zhHtml).toContain(">管理配置</button>");
+    } finally {
+      setUiLocale("en");
+    }
   });
 
   it("renders expanded Sidebar groups + collapsed Done/Files placeholder and narrow 48px icon rail", async () => {
@@ -2632,15 +2647,19 @@ describe("M8 Web Shell SSR rendering against stubbed runtime", () => {
       status: { code: "passed_verified", text: "通过 · 已验证" },
       verification: { state: "verified", source: "revert", commit: "e".repeat(40) },
     });
+    const legacyRail = buildL2RailViewModel(legacySample);
+    expect(legacyRail.status.token).toEqual({ code: "passed_verified", text: "通过 · 已验证" });
     const legacyL2Html = renderToStaticMarkup(
       <L2SampleRail
-        rail={buildL2RailViewModel(legacySample)}
+        rail={legacyRail}
         onDispatchIntent={() => {}}
       />,
     );
+    expect(legacyL2Html).toContain("Revert evidence");
+    expect(legacyL2Html).toContain('data-reference-only="true"');
     expect(legacyL2Html).toContain("已做回退检查 @eeeeeee（仅供参考）");
-    expect(legacyL2Html).toContain('data-status-symbol="hollow-tick"');
-    expect(legacyL2Html).not.toContain('data-status-symbol="solid-tick"');
+    expect(legacyL2Html).toContain('data-status-symbol="solid-tick"');
+    expect(legacyL2Html).not.toContain('data-status-symbol="hollow-tick"');
 
     const runningL2Html = renderToStaticMarkup(
       <L2SampleRail
