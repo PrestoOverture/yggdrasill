@@ -197,20 +197,16 @@ Design: `architecture.md` → "Board mode: act on the Board, see what is coming 
 
 ## Next
 
-Updated 2026-12-06 (later). Gemini's quota has reset, so the next session starts with item 1. Since 2026-12-06 the person's word for Land is **Merge / 合并** (UI, server text, README, architecture prose); older rows above keep "Land" as history, and protocol values, routes and identifiers keep `land`.
+Updated 2026-12-06 (end of the handoff run). M12 is complete. Codex is out of quota until 2026-12-10 16:00; until then Claude workers cover backend tasks.
 
-1. **Gemini review of Codex's `apps/web` work** (Codex covered the frontend while Gemini was out): 17.4 acceptance UI, restart briefing, M11 revert-reference-only switch, model name in quota errors. Rework, if any, goes to Gemini.
-2. **Board mode (next milestone candidate, needs a roundtable with Gemini):** approve directly on Board cards (today approvals happen in the Task panel opened over the Board, not on the feature card), and show on the Board what agents are about to change (today it shows only what they are changing now and the Task brief).
-3. **Decisions for the person:**
-   - whether structure-only `new` tests may earn solid green (`board-format.md` §5.1, open question from the exam run);
-   - whether to rename the internal server module `apps/server/src/m8/ledger.ts` (`createLedger`, `LedgerWrite`, `ProjectLedger`) to `project-state`; proposed, the person found "ledger" off-putting in a screenshot, not decided for the code;
-   - whether workers keep the person's own MCP connectors and personal Claude settings (deferred). Probe Antigravity and Gemini CLI later; until then they are not autonomous workers.
+1. **Dogfood Board mode** on real work and decide, from use, whether pre-dispatch coordinator proposals ("about to change" before a Task exists) are worth adding (deferred by the M12 roundtable), and whether Gemini's dissent (working Tasks with no observed touch shown as upcoming) ever matters.
+2. **Small follow-ups (not dispatched):** a compiler title for the "Project-wide" chip; a structured code for the quota hint (today an English server string); a structured "acceptance running" flag instead of matching `WorkItem.detail` text in the web; add an M12 Board-mode feature to this repo's Board (coverage gap 2: `board-m8.ts` and its test); the coordinator has no question tool (`ask_question` is worker-only) — decide whether coordinator questions should exist; confirm the startup temp-dir sweep on this machine.
+3. **Decision for the person:** whether workers keep the person's own MCP connectors and personal Claude settings (deferred). Probe Antigravity and Gemini CLI later; until then they are not autonomous workers.
 4. **Daily use on a second project**: still open; c2c is not it (it stays a separate lab).
-5. **This repo's own Board** (`.yggdrasill/board.json`) still describes M1–M7 only; have the coordinator redraw it with M8–M11 (project conversation, Tasks, review, acceptance).
-6. **Other agents live** (last, user 2026-11-29): after the user signs in to Qwen / Kimi / MiniMax / OpenCode / MiMo and adds a DeepSeek key, live-prompt each through Yggdrasill. Gemini CLI is never live-tested on the personal account.
-7. **Optional:** run acceptance Docker on the person's VPS over SSH if local disk gets tight (needs the address and SSH access).
+5. **Other agents live** (last, user 2026-11-29): after the user signs in to Qwen / Kimi / MiniMax / OpenCode / MiMo and adds a DeepSeek key, live-prompt each through Yggdrasill. Gemini CLI is never live-tested on the personal account.
+6. **Optional:** run acceptance Docker on the person's VPS over SSH if local disk gets tight (needs the address and SSH access).
 
-Done since the last update: falsification / solid green (M9 → M11, revert now reference only); small leftovers (warm setup cache 2026-12-05); exam-run fixes (package contract in tool text, image `PATH`, `list_profiles`, `#n` to closed Tasks, 2026-12-06).
+Done in the handoff run (2026-12-06): Gemini review of Codex's web work and fixes; structure-only acceptance tests (person's decision) server + L2; `m8/ledger.ts` → `project-state`; unused tree SVGs removed; this repo's Board redrawn for M8–M11; M12 Board mode (roundtable, 18.1–18.3b, Real Test PASS, fixes).
 
 **Step 1b** (runs outside this repo, nothing to do here): research in another project into which automated tests must always be added and which are left to the lead agent's judgement.
 
