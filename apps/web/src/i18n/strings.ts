@@ -236,6 +236,9 @@ export const STRINGS_EN = {
     statusPrefix: "Status",
     quotaExhaustedTitle: "Coordinator quota exhausted",
     quotaModelLabel: "Model:",
+    quotaHints: {
+      choose_another_model: "Choose another model in the profile",
+    },
   },
   conversation: {
     loadEarlier: "Load earlier messages",
@@ -919,6 +922,9 @@ export const STRINGS_ZH: StringsCatalog = {
     statusPrefix: "状态",
     quotaExhaustedTitle: "主 Agent 配额已用尽",
     quotaModelLabel: "模型：",
+    quotaHints: {
+      choose_another_model: "请在配置中改用其他模型",
+    },
   },
   conversation: {
     loadEarlier: "加载更早的消息",

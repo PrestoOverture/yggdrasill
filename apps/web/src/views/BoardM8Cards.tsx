@@ -30,18 +30,22 @@ function BoardM8FeatureChips({
   features,
   prefix,
   showUnscoped,
+  projectWideTitle,
   onDispatchIntent,
 }: {
   features: readonly BoardFeatureLinkViewModel[];
   prefix?: string;
   showUnscoped?: boolean;
+  projectWideTitle?: string;
   onDispatchIntent: (intent: BoardIntent) => void;
 }) {
   if (features.length === 0) {
     if (!showUnscoped) return null;
     return (
       <div className="board-m8-feature-row">
-        <span className="board-m8-feature-chip is-unscoped">{STRINGS.board.m8.unscopedLabel}</span>
+        <span className="board-m8-feature-chip is-unscoped">
+          {projectWideTitle || STRINGS.board.m8.unscopedLabel}
+        </span>
       </div>
     );
   }
@@ -101,6 +105,7 @@ export function BoardM8DecisionCard({
   features,
   featurePrefix,
   needsYouTitle,
+  projectWideTitle,
   showUnscoped = false,
   mutationBusy,
   onDispatchIntent,
@@ -110,6 +115,7 @@ export function BoardM8DecisionCard({
   features: readonly BoardFeatureLinkViewModel[];
   featurePrefix?: string;
   needsYouTitle?: string;
+  projectWideTitle?: string;
   showUnscoped?: boolean;
   mutationBusy: boolean;
   onDispatchIntent: (intent: BoardIntent) => void;
@@ -169,12 +175,16 @@ export function BoardM8DecisionCard({
         <span className="board-attention-tag" data-attention-code="pending_decision">
           {badgeLabel}
         </span>
-        {decision.task && (
+        {decision.task ? (
           <BoardM8TaskRefLink
             task={decision.task}
             busy={disabledAll}
             onDispatchM8={onDispatchM8}
           />
+        ) : (
+          <span className="board-m8-origin-label" data-card-origin="coordinator">
+            {STRINGS.conversation.coordinatorLabel}
+          </span>
         )}
       </div>
 
@@ -182,6 +192,7 @@ export function BoardM8DecisionCard({
         features={features}
         prefix={featurePrefix}
         showUnscoped={showUnscoped}
+        projectWideTitle={projectWideTitle}
         onDispatchIntent={onDispatchIntent}
       />
 

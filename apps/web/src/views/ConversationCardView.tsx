@@ -189,6 +189,11 @@ export function ConversationCardView({
               #{taskNumberById(card.workItemId)}
             </button>
           )}
+          {!("taskNumber" in card) && !card.workItemId && (
+            <span className="m8-origin-label" data-card-origin="coordinator">
+              {STRINGS.conversation.coordinatorLabel}
+            </span>
+          )}
           {card.kind === "task_rebuilding" && <span className="muted-note">{card.detail}</span>}
         </div>
         <span className="m8-card-time" title={entry.createdAt}>

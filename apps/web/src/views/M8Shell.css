@@ -902,6 +902,18 @@
   cursor: pointer;
 }
 
+.m8-origin-label {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 11px;
+  font-weight: 500;
+}
+
 .m8-card-body {
   display: flex;
   flex-direction: column;

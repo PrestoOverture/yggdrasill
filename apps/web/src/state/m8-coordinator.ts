@@ -1,6 +1,17 @@
-import type { Profile, PublicProfile } from "@ygg/protocol";
+import type { AgentQuotaError, Profile, PublicProfile } from "@ygg/protocol";
 import { STRINGS } from "../i18n/strings.js";
 import { deriveProfileChoices, type AgentCatalogEntry, type ProfileChoice } from "./catalog.js";
+
+/**
+ * Resolve localized guidance for an AgentQuotaError from its structured code,
+ * falling back to the legacy server hint when code is absent.
+ */
+export function formatQuotaHint(quota: Pick<AgentQuotaError, "hint" | "code">): string {
+  if (quota.code === "choose_another_model") {
+    return STRINGS.coordinator.quotaHints.choose_another_model;
+  }
+  return quota.hint;
+}
 
 export type CoordinatorAgentInfo = AgentCatalogEntry & {
   mcpSupported?: boolean;

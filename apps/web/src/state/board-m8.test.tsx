@@ -1815,14 +1815,15 @@ describe("M12 Board rail UI fixes (m1–m3)", () => {
     expect(l0Html).toContain("可合并");
     expect(l0Html).not.toContain(">needs you<");
     expect(l0Html).not.toContain(">NEEDS YOU<");
-    // Buttons & inputs stay in UI locale (English); agent options verbatim; Project-wide falls back to UI locale
+    // Buttons & inputs stay in UI locale (English); agent options verbatim; Project-wide chip uses compiler Board language
     expect(l0Html).toContain(">Answer<");
     expect(l0Html).toContain('placeholder="Type your answer…"');
     expect(l0Html).toContain(">Merge<");
     expect(l0Html).toContain(">Diff<");
     expect(l0Html).toContain(">Allow once<");
     expect(l0Html).toContain(">Reject<");
-    expect(l0Html).toContain(">Project-wide<");
+    expect(l0Html).toContain(">全项目<");
+    expect(l0Html).not.toContain(">Project-wide<");
 
     // L1 rail with both Waiting for you and Coming up
     const l1BothFeature = zhScene.rail.features.find(
@@ -1873,5 +1874,117 @@ describe("M12 Board rail UI fixes (m1–m3)", () => {
     expect(upcomingOnlyHtml).toContain("即将开始");
     expect(upcomingOnlyHtml).toContain("也影响");
     expect(upcomingOnlyHtml).not.toContain("Also affects");
+  });
+
+  test("unscoped L0 chip falls back to UI string when scene.m8.titles.projectWide is absent (older server)", () => {
+    setUiLocale("en");
+    const view = loadFailedView();
+    const snapshot = loadM8Snapshot();
+    const zhScene = compileBoardScene({ ...view, language: "zh-CN" }, { m8: snapshot });
+    const legacyTitles = { ...zhScene.m8!.titles };
+    delete legacyTitles.projectWide;
+    const legacyScene: BoardScene = {
+      ...zhScene,
+      m8: { ...zhScene.m8!, titles: legacyTitles },
+    };
+
+    const enHtml = renderToStaticMarkup(
+      <L0AttentionRail
+        rail={buildL0RailViewModel(legacyScene)}
+        onDispatchIntent={noop as (intent: BoardIntent) => void}
+      />,
+    );
+    expect(enHtml).toContain(">Project-wide<");
+    expect(enHtml).not.toContain(">全项目<");
+
+    setUiLocale("zh");
+    try {
+      const zhHtml = renderToStaticMarkup(
+        <L0AttentionRail
+          rail={buildL0RailViewModel(legacyScene)}
+          onDispatchIntent={noop as (intent: BoardIntent) => void}
+        />,
+      );
+      expect(zhHtml).toContain(">全项目<");
+    } finally {
+      setUiLocale("en");
+    }
+  });
+
+  test("Board decision card shows a quiet Coordinator origin label when no Task is attached and omits it on Task cards", () => {
+    setUiLocale("en");
+    const scene = loadM8GoldenScene();
+    const coordinatorQuestion = scene.m8!.decisions.find(
+      (d): d is Extract<typeof d, { kind: "question" }> => !d.task,
+    )!;
+    const taskQuestion = scene.m8!.decisions.find(
+      (d): d is Extract<typeof d, { kind: "question" }> => Boolean(d.task),
+    )!;
+    const taskApproval = scene.m8!.decisions.find(
+      (d): d is Extract<typeof d, { kind: "approval" }> => Boolean(d.task),
+    )!;
+
+    const coordHtml = renderToStaticMarkup(
+      <BoardM8DecisionCard
+        decision={coordinatorQuestion}
+        features={[]}
+        needsYouTitle={scene.m8!.titles.needsYou}
+        projectWideTitle={scene.m8!.titles.projectWide}
+        showUnscoped={true}
+        mutationBusy={false}
+        onDispatchIntent={noop as (intent: BoardIntent) => void}
+        onDispatchM8={async () => ({ ok: true, kind: "answered" })}
+      />,
+    );
+    expect(coordHtml).toContain('data-card-origin="coordinator"');
+    expect(coordHtml).toContain(">Coordinator<");
+    expect(coordHtml).not.toContain('class="board-m8-task-link"');
+
+    const taskQuestionHtml = renderToStaticMarkup(
+      <BoardM8DecisionCard
+        decision={taskQuestion}
+        features={[]}
+        needsYouTitle={scene.m8!.titles.needsYou}
+        mutationBusy={false}
+        onDispatchIntent={noop as (intent: BoardIntent) => void}
+        onDispatchM8={async () => ({ ok: true, kind: "answered" })}
+      />,
+    );
+    expect(taskQuestionHtml).not.toContain('data-card-origin="coordinator"');
+    expect(taskQuestionHtml).toContain('class="board-m8-task-link"');
+
+    const taskApprovalHtml = renderToStaticMarkup(
+      <BoardM8DecisionCard
+        decision={taskApproval}
+        features={[]}
+        needsYouTitle={scene.m8!.titles.needsYou}
+        mutationBusy={false}
+        onDispatchIntent={noop as (intent: BoardIntent) => void}
+        onDispatchM8={async () => ({ ok: true, kind: "resolved" })}
+      />,
+    );
+    expect(taskApprovalHtml).not.toContain('data-card-origin="coordinator"');
+    expect(taskApprovalHtml).toContain('class="board-m8-task-link"');
+
+    // In ZH UI locale, the Board origin label follows the UI locale string
+    setUiLocale("zh");
+    try {
+      const zhCoordHtml = renderToStaticMarkup(
+        <BoardM8DecisionCard
+          decision={coordinatorQuestion}
+          features={[]}
+          needsYouTitle={scene.m8!.titles.needsYou}
+          projectWideTitle={scene.m8!.titles.projectWide}
+          showUnscoped={true}
+          mutationBusy={false}
+          onDispatchIntent={noop as (intent: BoardIntent) => void}
+          onDispatchM8={async () => ({ ok: true, kind: "answered" })}
+        />,
+      );
+      expect(zhCoordHtml).toContain('data-card-origin="coordinator"');
+      expect(zhCoordHtml).toContain(">主 Agent<");
+    } finally {
+      setUiLocale("en");
+    }
   });
 });
