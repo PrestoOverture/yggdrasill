@@ -617,6 +617,7 @@ export function L0AttentionRail({
                         decision={entry.decision}
                         features={entry.features}
                         needsYouTitle={rail.m8Titles?.needsYou}
+                        projectWideTitle={rail.m8Titles?.projectWide}
                         showUnscoped={true}
                         mutationBusy={mutationBusy}
                         onDispatchIntent={onDispatchIntent}

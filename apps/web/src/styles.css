@@ -4174,6 +4174,12 @@ pre {
   flex-wrap: wrap;
 }
 
+.board-m8-origin-label {
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--text-muted);
+}
+
 .board-m8-card-title {
   font-size: 13px;
   font-weight: 600;

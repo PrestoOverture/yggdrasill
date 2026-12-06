@@ -437,7 +437,16 @@ test("resolveVisibleLandConfirmation closes an open acceptance confirmation when
   ).toBeNull();
 });
 
-test("isCheckingAcceptance recognizes both candidate and base revision checking states only while working", () => {
+test("isCheckingAcceptance follows structured acceptanceActivity and falls back to legacy detail match when absent", () => {
+  // Structured acceptanceActivity takes precedence regardless of detail text
+  expect(isCheckingAcceptance({ state: "working", acceptanceActivity: "candidate", detail: undefined })).toBe(true);
+  expect(isCheckingAcceptance({ state: "working", acceptanceActivity: "candidate", detail: "Some other text" })).toBe(true);
+  expect(isCheckingAcceptance({ state: "working", acceptanceActivity: "base_revision", detail: undefined })).toBe(true);
+  expect(isCheckingAcceptance({ state: "working", acceptanceActivity: "base_revision", detail: "Localized text" })).toBe(true);
+  expect(isCheckingAcceptance({ state: "ready", acceptanceActivity: "candidate", detail: undefined })).toBe(false);
+  expect(isCheckingAcceptance({ state: "reviewing", acceptanceActivity: "base_revision", detail: undefined })).toBe(false);
+
+  // Legacy fallback when acceptanceActivity is absent
   expect(isCheckingAcceptance({ state: "working", detail: "Running acceptance on the candidate" })).toBe(true);
   expect(isCheckingAcceptance({ state: "working", detail: "Checking an acceptance revision on the base" })).toBe(true);
   expect(isCheckingAcceptance({ state: "working", detail: "Running confined checks" })).toBe(false);
@@ -716,17 +725,27 @@ test("Chinese UI locale (?lang=zh) renders acceptance, confirmation, settings, c
   expect(zhL2RevertHtml).toContain(">回退检查记录</h3>");
   expect(zhL2RevertHtml).toContain("来自任务 #8</button>");
 
-  // AgentQuotaHint and ConversationView quota banner in ZH
-  const quota = { model: "claude-sonnet-4", hint: "Choose another model in the profile" };
-  const hintHtml = renderToStaticMarkup(<AgentQuotaHint {...quota} />);
-  expect(hintHtml).toContain("模型： <strong>claude-sonnet-4</strong>");
-  expect(hintHtml).toContain(quota.hint);
+  // AgentQuotaHint and ConversationView quota banner in ZH: structured code localizes, legacy without code falls back to hint
+  const codedQuota = {
+    model: "claude-sonnet-4",
+    hint: "Choose another model in the profile",
+    code: "choose_another_model" as const,
+  };
+  const codedHintHtml = renderToStaticMarkup(<AgentQuotaHint {...codedQuota} />);
+  expect(codedHintHtml).toContain("模型： <strong>claude-sonnet-4</strong>");
+  expect(codedHintHtml).toContain(STRINGS.coordinator.quotaHints.choose_another_model);
+  expect(codedHintHtml).not.toContain(codedQuota.hint);
+
+  const legacyQuota = { model: "claude-sonnet-4", hint: "Legacy server quota hint" };
+  const legacyHintHtml = renderToStaticMarkup(<AgentQuotaHint {...legacyQuota} />);
+  expect(legacyHintHtml).toContain("模型： <strong>claude-sonnet-4</strong>");
+  expect(legacyHintHtml).toContain(legacyQuota.hint);
 
   const bannerHtml = renderToStaticMarkup(
     <ConversationView
       conversation={{
         ...conversation,
-        coordinator: { ...conversation.coordinator!, status: "error", quotaError: quota },
+        coordinator: { ...conversation.coordinator!, status: "error", quotaError: codedQuota },
       }}
       entries={[]}
       nextBeforeSeq={null}

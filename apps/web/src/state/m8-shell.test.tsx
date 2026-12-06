@@ -85,8 +85,16 @@ describe("M8 Web Shell SSR rendering against stubbed runtime", () => {
     const stub = createM8StubRuntime();
     const { conversation } = await stub.m8.getConversation("records");
     const coordinator = conversation.coordinator!;
-    const quota = { model: "fixture-coordinator-model", hint: "Choose another model in the profile" };
-    const render = (quotaError?: typeof quota) => renderToStaticMarkup(
+    const codedQuota = {
+      model: "fixture-coordinator-model",
+      hint: "Legacy English server hint",
+      code: "choose_another_model" as const,
+    };
+    const legacyQuota = {
+      model: "fixture-coordinator-model",
+      hint: "Legacy server hint without code",
+    };
+    const render = (quotaError?: typeof codedQuota | typeof legacyQuota) => renderToStaticMarkup(
       <ConversationView
         conversation={{ ...conversation, coordinator: { ...coordinator, status: "error", quotaError } }}
         entries={[]}
@@ -108,20 +116,30 @@ describe("M8 Web Shell SSR rendering against stubbed runtime", () => {
         cardCallbacks={noopCallbacks}
       />,
     );
-    const html = render(quota);
+    const html = render(codedQuota);
     expect(html).toContain('class="inline-error m8-sync-error-banner m8-quota-error-banner"');
     expect(html).toContain(
       '<div class="m8-quota-error-copy"><strong>Coordinator quota exhausted</strong><div class="m8-quota-hint"><div>Model: <strong>fixture-coordinator-model</strong></div><div>Choose another model in the profile</div></div></div>',
     );
+    expect(html).not.toContain(codedQuota.hint);
     expect(html).toContain(">Manage profiles</button>");
-    expect(render()).not.toContain(quota.hint);
+    expect(render()).not.toContain("Choose another model in the profile");
+
+    // Older payload without code falls back to hint verbatim
+    const legacyHtml = render(legacyQuota);
+    expect(legacyHtml).toContain(`<div>${legacyQuota.hint}</div>`);
 
     setUiLocale("zh");
     try {
-      const zhHtml = render(quota);
+      const zhHtml = render(codedQuota);
       expect(zhHtml).toContain("<strong>主 Agent 配额已用尽</strong>");
       expect(zhHtml).toContain("模型： <strong>fixture-coordinator-model</strong>");
+      expect(zhHtml).toContain(`<div>${STRINGS.coordinator.quotaHints.choose_another_model}</div>`);
+      expect(zhHtml).not.toContain(codedQuota.hint);
       expect(zhHtml).toContain(">管理配置</button>");
+
+      const zhLegacyHtml = render(legacyQuota);
+      expect(zhLegacyHtml).toContain(`<div>${legacyQuota.hint}</div>`);
     } finally {
       setUiLocale("en");
     }
@@ -4222,5 +4240,93 @@ describe("M8 Web Shell SSR rendering against stubbed runtime", () => {
     );
     expect(panelHtml).toContain("Add clamp helper");
     expect(panelHtml).not.toContain(`>${STRINGS.cards.inspectTask}<`);
+  });
+
+  it("renders a quiet Coordinator origin label on conversation cards without a Task and omits it on Task cards", () => {
+    const task1 = workItemSchema.parse({
+      id: "task-1",
+      projectId: "records",
+      number: 1,
+      title: "Add clamp helper",
+      brief: "Add clamp helper",
+      profileId: "default:codex",
+      sessionId: "sess-w1",
+      branch: "ygg/task-1",
+      targetBranch: "main",
+      featureIds: [],
+      dependsOn: [],
+      overlappingWorkItemIds: [],
+      createdAt: "2026-12-07T04:00:00.000Z",
+      updatedAt: "2026-12-07T04:00:00.000Z",
+      state: "working",
+    });
+    const workItemsById = new Map([[task1.id, task1]]);
+
+    const coordinatorQuestionCard = conversationEntrySchema.parse({
+      id: "card-coord-q",
+      projectId: "records",
+      seq: 10,
+      createdAt: "2026-12-07T04:01:00.000Z",
+      kind: "card",
+      card: {
+        kind: "question",
+        sessionId: "sess-coord",
+        text: "Should we keep the legacy export?",
+        resolution: null,
+      },
+    }) as ConversationCardEntry;
+
+    const taskQuestionCard = conversationEntrySchema.parse({
+      id: "card-task-q",
+      projectId: "records",
+      seq: 11,
+      createdAt: "2026-12-07T04:02:00.000Z",
+      kind: "card",
+      card: {
+        kind: "question",
+        sessionId: "sess-w1",
+        workItemId: "task-1",
+        text: "Which rounding mode should clamp use?",
+        resolution: null,
+      },
+    }) as ConversationCardEntry;
+
+    const coordHtml = renderToStaticMarkup(
+      <ConversationCardView
+        entry={coordinatorQuestionCard}
+        workItemsById={workItemsById}
+        callbacks={noopCallbacks}
+      />,
+    );
+    expect(coordHtml).toContain('data-card-origin="coordinator"');
+    expect(coordHtml).toContain('class="m8-origin-label"');
+    expect(coordHtml).toContain(">Coordinator<");
+    expect(coordHtml).not.toContain('class="m8-task-chip"');
+
+    const taskHtml = renderToStaticMarkup(
+      <ConversationCardView
+        entry={taskQuestionCard}
+        workItemsById={workItemsById}
+        callbacks={noopCallbacks}
+      />,
+    );
+    expect(taskHtml).not.toContain('data-card-origin="coordinator"');
+    expect(taskHtml).toContain('class="m8-task-chip"');
+    expect(taskHtml).toContain(">#1<");
+
+    setUiLocale("zh");
+    try {
+      const zhCoordHtml = renderToStaticMarkup(
+        <ConversationCardView
+          entry={coordinatorQuestionCard}
+          workItemsById={workItemsById}
+          callbacks={noopCallbacks}
+        />,
+      );
+      expect(zhCoordHtml).toContain('data-card-origin="coordinator"');
+      expect(zhCoordHtml).toContain(">主 Agent<");
+    } finally {
+      setUiLocale("en");
+    }
   });
 });

@@ -10,9 +10,16 @@ export function acceptanceFailingCount(acceptance?: AcceptanceSummary) {
   return result ? result.counts.fail + result.counts.error : 0;
 }
 
-export function isCheckingAcceptance(item: Pick<WorkItem, "state" | "detail">): boolean {
-  // The Task detail signals a running candidate gate while the package itself stays frozen.
-  return item.state === "working" && (
+export function isCheckingAcceptance(
+  item: Pick<WorkItem, "state" | "detail" | "acceptanceActivity">,
+): boolean {
+  if (item.state !== "working") return false;
+  if (item.acceptanceActivity === "candidate" || item.acceptanceActivity === "base_revision") {
+    return true;
+  }
+  if (item.acceptanceActivity !== undefined) return false;
+  // Legacy fallback for older server payloads without acceptanceActivity.
+  return (
     item.detail === "Running acceptance on the candidate" ||
     item.detail === "Checking an acceptance revision on the base"
   );

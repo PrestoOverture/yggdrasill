@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import type { SessionInfo } from "@ygg/protocol";
-import { STRINGS } from "../i18n/strings.js";
+import { STRINGS, setUiLocale } from "../i18n/strings.js";
+import { formatQuotaHint } from "./m8-coordinator.js";
 import {
   deriveSessionViewModel,
   getHistoryEventPresentation,
@@ -159,7 +160,11 @@ test("deriveSessionViewModel preserves quota details on error events and omits q
     status: "error",
     createdAt: "2026-12-05T10:00:00.000Z",
   };
-  const quota = { model: "claude-sonnet-4", hint: "Choose another model in the profile" };
+  const quota = {
+    model: "claude-sonnet-4",
+    hint: "Choose another model in the profile",
+    code: "choose_another_model" as const,
+  };
 
   const withQuota = deriveSessionViewModel(session, [
     { kind: "status", status: "error", detail: "quota" },
@@ -184,4 +189,22 @@ test("deriveSessionViewModel preserves quota details on error events and omits q
     message: "Adapter crashed",
   });
   expect("quota" in plainErrorItem!).toBe(false);
+});
+
+test("formatQuotaHint maps choose_another_model to localized UI strings and falls back to hint when code is absent", () => {
+  setUiLocale("en");
+  expect(
+    formatQuotaHint({ code: "choose_another_model", hint: "Custom server text" }),
+  ).toBe("Choose another model in the profile");
+  expect(formatQuotaHint({ hint: "Legacy server hint" })).toBe("Legacy server hint");
+
+  setUiLocale("zh");
+  try {
+    expect(
+      formatQuotaHint({ code: "choose_another_model", hint: "Choose another model in the profile" }),
+    ).toBe(STRINGS.coordinator.quotaHints.choose_another_model);
+    expect(formatQuotaHint({ hint: "Legacy server hint" })).toBe("Legacy server hint");
+  } finally {
+    setUiLocale("en");
+  }
 });
