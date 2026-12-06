@@ -31,6 +31,7 @@ import { candidateDiffEvidence, candidateDiffFlags } from "../src/m8/diff-flags.
 import { falsificationRecord, summarizeFalsification } from "../src/m8/falsification.js";
 import { buildCandidate, checkCandidate, checkHostCandidate, removeHostCheck } from "../src/m8/integration.js";
 import { candidatePatch, taskDiffLimit } from "../src/m8/task-git.js";
+import { workerAdapter } from "../src/m8/worker-adapter.js";
 import { createTaskWorktree } from "../src/orchestration/worktrees.js";
 import { openStore } from "../src/store/index.js";
 import { testAgentEnvironment } from "./fixtures/server-env.js";
@@ -166,7 +167,7 @@ async function harness(options: {
       "#!/bin/sh",
       '(printf changed >> "$0") 2>/dev/null && exit 70',
       '(printf changed >> "$TMPDIR/.ygg-owner") 2>/dev/null && exit 71',
-      `[ -r ${shellQuote(join(dataDir, "agents.json"))} ] && exit 72`,
+      '[ -r "$FAKE_M8_DATA_DIR/agents.json" ] && exit 72',
       'printf "%s\\n" "$0" > "$TMPDIR/adapter-entry"',
       `exec ${shellQuote(process.execPath)} ${shellQuote(fixture)} "$@"`,
     ].join("\n");
@@ -216,6 +217,7 @@ printf '%s\n' "$write_status" "$CODEX_CONFIG" "$@" >> "$FAKE_CODEX_LAUNCH_TRACE"
       ...(agent.id === workerId && options.omitWorkerMode ? [`--omit-mode=${options.omitWorkerMode}`] : [])],
     env: {
       FAKE_M8_CHECKOUT: root,
+      ...(options.npxWorker && agent.id === workerId && { FAKE_M8_DATA_DIR: dataDir }),
       ...(agent.id === coordinatorId && options.rgFixture && { PATH: [readBin, testAgentEnvironment.PATH].filter(Boolean).join(":") }),
       ...(agent.id === coordinatorId && options.reviewMode && { FAKE_M8_REVIEW_MODE: options.reviewMode }),
       ...(agent.id === coordinatorId && options.gateCoordinatorStartup && { FAKE_COORDINATOR_STARTUP_GATE: coordinatorStartup }),
@@ -1363,40 +1365,88 @@ for (const agentId of ["claude", "codex"]) {
   }, testTimeout);
 }
 
-sandboxTest("two Task workers directly launch one shared, write-protected npm adapter", async () => {
+sandboxTest("Task workers from different data dirs share a write-protected adapter without access to server data", async () => {
   const h = await harness({ npxWorker: true });
-  try {
-    await h.select();
-    await h.create({ title: "First", brief: "hold" }, { title: "Second", brief: "hold" });
-    const items = await Promise.all([1, 2].map(number => h.item(number, item => Boolean(item.sessionId))));
-    const launches = await Promise.all(items.map(item => until("shared adapter launch", async () => {
+  let other: Awaited<ReturnType<typeof harness>> | undefined;
+  async function launch(server: typeof h, number: number) {
+    const item = await server.item(number, item => Boolean(item.sessionId));
+    return until("shared adapter launch", async () => {
       const [scratch] = await workerScratch(item.sessionId!);
       if (!scratch) return;
       const entry = await readFile(join(scratch, "adapter-entry"), "utf8").catch(() => "");
-      if (entry) return { scratch, executable: entry.trim() };
-    })));
-    const [first, second] = launches;
-    expect(first!.scratch).not.toBe(second!.scratch);
-    expect(first!.executable).toBe(second!.executable);
-    expect(first!.executable).toStartWith(join(h.dataDir, "worker-adapters") + "/");
-    expect(await readdir(join(h.dataDir, "worker-adapters"))).toHaveLength(1);
+      if (entry) return { scratch, executable: entry.trim(), dataDir: server.dataDir };
+    });
+  }
+  try {
+    await h.select();
+    await h.create({ title: "First", brief: "hold" }, { title: "Second", brief: "hold" });
+    const [first, second] = await Promise.all([launch(h, 1), launch(h, 2)]);
+    other = await harness({ npxWorker: true, swapAgents: true });
+    await other.select();
+    await other.create({ title: "Third", brief: "hold" });
+    const third = await launch(other, 1);
+    expect(first.dataDir).not.toBe(third.dataDir);
+    expect(new Set([first.scratch, second.scratch, third.scratch]).size).toBe(3);
+    expect(second.executable).toBe(first.executable);
+    expect(third.executable).toBe(first.executable);
+    const root = process.env.YGG_WORKER_ADAPTER_DIR!;
+    expect(first.executable).toStartWith(root + "/");
+    expect(await readdir(root)).toHaveLength(1);
     expect((await readFile(join(h.dir, "npm-installs"), "utf8")).trim().split("\n")).toHaveLength(1);
-    for (const { scratch } of launches) {
+    expect(await Bun.file(join(other.dir, "npm-installs")).exists()).toBeFalse();
+    for (const { scratch, dataDir } of [first, second, third]) {
       expect(await access(join(scratch, "npm", "_npx")).then(() => true, () => false)).toBeFalse();
       const marker = JSON.parse(await readFile(join(scratch, ".ygg-owner"), "utf8"));
-      expect(marker).toMatchObject({ pid: process.pid, dataDir: h.dataDir });
+      expect(marker).toMatchObject({ pid: process.pid, dataDir });
     }
     const tree = await createTaskWorktree(h.root, "shared-adapter-policy", h.head);
     const boundary = await confine("task-worker", tree.path, h.root, h.dataDir, randomUUID(), {
       agentId: "codex", command: join(h.dir, "npx"), args: ["-y", "@fixture/acp@1.2.3"],
     });
     try {
-      const rule = `(subpath ${JSON.stringify(boundary.adapter!.directory)})`;
-      expect(boundary.args[1]!.split("\n").some(line => line.startsWith("(deny file-write*") && line.includes(rule))).toBeTrue();
+      const policy = boundary.args[1]!.split("\n");
+      const rule = `(subpath ${JSON.stringify(root)})`;
+      expect(policy.some(line => line.startsWith("(deny file-write*") && line.includes(rule))).toBeTrue();
+      expect(policy.filter(line => line.startsWith("(allow") && line.includes(JSON.stringify(h.dataDir).slice(0, -1)))).toEqual([]);
+      const probe = Bun.spawnSync([boundary.command, ...boundary.args, process.execPath, "-e", `
+        import { lstat, readdir } from "node:fs/promises";
+        for (const check of [lstat, readdir]) {
+          await check(Bun.argv[1]).then(() => { throw new Error("Server data was visible"); }, error => {
+            if (error.code !== "EPERM" && error.code !== "EACCES") throw error;
+          });
+        }
+      `, "--", h.dataDir], { cwd: tree.path, env: { ...testAgentEnvironment, ...boundary.env }, stderr: "pipe" });
+      expect(probe.exitCode, probe.stderr.toString()).toBe(0);
     } finally {
       await boundary.dispose();
     }
   } finally {
+    await Promise.all([h.close(), other?.close()]);
+  }
+}, testTimeout);
+
+test("worker adapter installation rejects roots in protected directories or through symlinks", async () => {
+  const h = await harness({ npxWorker: true });
+  const previous = process.env.YGG_WORKER_ADAPTER_DIR;
+  try {
+    const cache = join(h.dir, "cache");
+    const alias = join(h.dir, "alias");
+    await mkdir(cache);
+    await symlink(cache, alias);
+    for (const [root, message] of [
+      [join(h.dataDir, "cache", "adapters"), "outside the repository and server data"],
+      [join(h.root, "cache", "adapters"), "outside the repository and server data"],
+      [alias, "without symlinks"],
+      [join(alias, "adapters"), "without symlinks"],
+    ]) {
+      process.env.YGG_WORKER_ADAPTER_DIR = root;
+      await expect(workerAdapter(join(h.dir, "npx"), ["-y", "@fixture/acp@1.2.3"], [h.dataDir, h.root]))
+        .rejects.toMatchObject({ status: 409, message: expect.stringContaining(message) });
+    }
+    expect(await readdir(cache)).toEqual([]);
+    expect(await Bun.file(join(h.dir, "npm-installs")).exists()).toBeFalse();
+  } finally {
+    process.env.YGG_WORKER_ADAPTER_DIR = previous;
     await h.close();
   }
 }, testTimeout);

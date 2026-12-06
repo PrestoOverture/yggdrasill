@@ -33,7 +33,7 @@ type WorkerOptions = {
 };
 type WorkerPaths = Awaited<ReturnType<typeof workerHomePaths>> &
   Awaited<ReturnType<typeof workerState>> & {
-    scratch: string; dockerSockets: string[]; privatePaths: string[]; adapterDirectory?: string;
+    scratch: string; dockerSockets: string[]; privatePaths: string[];
   };
 
 function privateScratchPaths(serverData: string) {
@@ -121,11 +121,6 @@ function policy(repositoryPaths: string[], dataDir: string, privateFiles: string
     ...(worker ? [
       `(deny file-write* ${regexRules(worker.protectedPatterns)})`,
       `(deny file-read* ${pathRules([dataDir, ...worker.privatePaths], "subpath")} ${pathRules(privateFiles, "literal")} ${pathRules(worker.dockerSockets, "literal")})`,
-      ...(worker.adapterDirectory ? [
-        `(allow file-read* ${pathRules([worker.adapterDirectory], "subpath")})`,
-        // Runtime path resolution may stat the install's ancestors.
-        `(allow file-read-metadata ${pathRules([dataDir, dirname(worker.adapterDirectory)], "literal")})`,
-      ] : []),
       `(deny network-outbound ${worker.dockerSockets.map(path => `(remote unix-socket (path-literal ${JSON.stringify(path)}))`).join(" ")})`,
       `(deny file-read-data ${pathRules(worker.readDenied, "subpath")})`,
       `(deny file-write-unlink ${pathRules(worker.readDenied, "subpath")})`,
@@ -177,7 +172,7 @@ export async function confine(role: ManagedRole | "integration-check", cwd: stri
     throw new ApiError(409, "The agent needs a temporary directory outside the repository and server data");
   }
   const adapter = role === "task-worker" && options.command
-    ? await workerAdapter(serverData, options.command, options.args ?? []) : undefined;
+    ? await workerAdapter(options.command, options.args ?? [], [serverData, ...repositoryPaths]) : undefined;
   const scratch = await mkdtemp(join(tempRoot, coordinator ? "session-" : `ygg-${sessionId}-`));
   const dispose = coordinator ? () => rm(scratch, { recursive: true, force: true }).catch(() => {}) :
     () => releaseWorkerTemp(serverData, scratch).catch(() => {});
@@ -197,12 +192,11 @@ export async function confine(role: ManagedRole | "integration-check", cwd: stri
       const homePaths = await workerHomePaths(homes);
       workerPaths = {
         ...state, ...homePaths, scratch,
-        adapterDirectory: adapter?.directory,
         readDenied: [...homePaths.readDenied, ...await withCanonicalPaths(state.claudeUserSettings)],
         privatePaths: outsideRepository(await workerPrivatePaths(serverData), repositoryPaths),
         dockerSockets: await dockerSocketPaths(homes, [process.env.DOCKER_HOST, launchEnv.DOCKER_HOST]),
         writeDenied: [...homePaths.writeDenied, ...await withCanonicalPaths(state.protectedEntries), hooks,
-          ...(adapter ? [adapter.directory] : [])],
+          ...(adapter ? [adapter.root] : [])],
       };
       workerEnv = await workerGitEnvironment(cwd, hooks);
       if (adapter) {
