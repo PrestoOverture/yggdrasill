@@ -137,6 +137,12 @@
   background: var(--bg);
 }
 
+.board-graph-node[data-salience="needs_you"] {
+  color: var(--text);
+  border-color: var(--accent, var(--text));
+  background: var(--bg-elev);
+}
+
 .board-graph-node[data-related="true"],
 .board-graph-node:hover,
 .board-graph-node:focus-visible,

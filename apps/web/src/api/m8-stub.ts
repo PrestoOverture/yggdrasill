@@ -9,6 +9,7 @@ import {
   workItemCandidateSchema,
   workItemMessageSchema,
   type AcceptanceConcern,
+  type BoardM8TaskContext,
   type TaskOutcome,
   workItemSchema,
   type AgentEvent,
@@ -598,7 +599,7 @@ export function createM8StubRuntime(): M8StubRuntime {
       profileId: "default:codex",
       branch: "ygg/task-3",
       targetBranch: "main",
-      featureIds: ["lookup"],
+      featureIds: ["lookup", "links"],
       dependsOn: [],
       overlappingWorkItemIds: [],
       createdAt: "2026-12-03T09:00:00.000Z",
@@ -675,7 +676,7 @@ export function createM8StubRuntime(): M8StubRuntime {
       profileId: "default:codex",
       branch: "ygg/task-6",
       targetBranch: "main",
-      featureIds: ["lookup"],
+      featureIds: ["lookup", "summary"],
       dependsOn: [],
       overlappingWorkItemIds: ["task-2"],
       createdAt: "2026-12-03T09:00:00.000Z",
@@ -2973,6 +2974,22 @@ export function createM8StubRuntime(): M8StubRuntime {
     }
   }
 
+  seedEntries.push(
+    conversationEntrySchema.parse({
+      id: "coordinator-question-pending",
+      projectId: "records",
+      seq: (seedEntries.at(-1)?.seq ?? 0) + 1,
+      createdAt: "2026-12-04T09:11:00.000Z",
+      kind: "card",
+      card: {
+        kind: "question",
+        sessionId: "coordinator-1",
+        text: "Should export headers include UTC timestamps?",
+        resolution: null,
+      },
+    }),
+  );
+
   const entriesByProject = new Map<string, ConversationEntry[]>([
     ["records", seedEntries],
     ["empty-repo", []],
@@ -3401,9 +3418,26 @@ export function createM8StubRuntime(): M8StubRuntime {
 
   function buildBoardSceneForProject(projectId: string): BoardScene | null {
     const view = boardViewByProject.get(projectId);
-    return view ? compileBoardScene(view, {
+    if (!view) return null;
+    const workItems = getProjectWorkItems(projectId);
+    const cards = getProjectEntries(projectId).filter(
+      (entry): entry is ConversationCardEntry => entry.kind === "card",
+    );
+    const tasks = new Map<string, BoardM8TaskContext>();
+    for (const item of workItems) {
+      if (item.state === "ready" && acceptanceResult(item.acceptance)?.outcome === "fail") {
+        tasks.set(item.id, { acceptanceFailed: true });
+      }
+    }
+    return compileBoardScene(view, {
       acceptanceConcerns: projectId === "records" ? acceptanceConcerns : undefined,
-    }) : null;
+      m8: {
+        revision: projectRevisions.get(projectId) ?? 0,
+        workItems,
+        cards,
+        tasks,
+      },
+    });
   }
 
   const m8: M8Client = {

@@ -1,0 +1,462 @@
+import { useEffect, useState } from "react";
+import type { BoardIntent, BoardM8Decision, BoardM8Intent, BoardM8Ready } from "@ygg/protocol";
+import { STRINGS } from "../i18n/strings.js";
+import {
+  buildConfirmLandOptions,
+  formatCheckCounts,
+  getLandConfirmationFromResponse,
+  type LandConfirmOptions,
+  type PendingLandConfirmation,
+} from "../state/m8-checks.js";
+import {
+  hasAcceptedAllBoardConfirmations,
+  type BoardFeatureLinkViewModel,
+  type BoardM8ConfirmationFlag,
+  type DispatchBoardM8IntentResult,
+  type L1ComingUpViewModel,
+} from "../state/board-m8.js";
+import { DiffFlagChips, LandConfirmationBox } from "./CheckEvidence.js";
+import { ApprovalOptionButtons, QuestionAnswerForm } from "./M8DecisionControls.js";
+
+export type BoardM8DispatchFn = (opts: {
+  intent: BoardM8Intent;
+  answerText?: string;
+  acceptedConfirmations?: Partial<Record<BoardM8ConfirmationFlag, boolean>>;
+  requiredConfirmations?: readonly BoardM8Ready["requiredConfirmations"][number][];
+  extraConfirm?: LandConfirmOptions;
+}) => Promise<DispatchBoardM8IntentResult>;
+
+function BoardM8FeatureChips({
+  features,
+  prefix,
+  showUnscoped,
+  onDispatchIntent,
+}: {
+  features: readonly BoardFeatureLinkViewModel[];
+  prefix?: string;
+  showUnscoped?: boolean;
+  onDispatchIntent: (intent: BoardIntent) => void;
+}) {
+  if (features.length === 0) {
+    if (!showUnscoped) return null;
+    return (
+      <div className="board-m8-feature-row">
+        <span className="board-m8-feature-chip is-unscoped">{STRINGS.board.m8.unscopedLabel}</span>
+      </div>
+    );
+  }
+  return (
+    <div className="board-m8-feature-row">
+      {prefix && <span className="board-m8-feature-prefix">{prefix}</span>}
+      {features.map(feature =>
+        feature.intent ? (
+          <button
+            key={feature.featureId}
+            type="button"
+            className="board-m8-feature-chip"
+            disabled={!feature.intent.enabled}
+            title={
+              feature.intent.disabledReason ??
+              `${STRINGS.board.m8.zoomToFeatureLabel}: ${feature.label}`
+            }
+            onClick={() => feature.intent && onDispatchIntent(feature.intent)}
+          >
+            {feature.label}
+          </button>
+        ) : (
+          <span key={feature.featureId} className="board-m8-feature-chip is-static">
+            {feature.label}
+          </span>
+        ),
+      )}
+    </div>
+  );
+}
+
+function BoardM8TaskRefLink({
+  task,
+  busy,
+  onDispatchM8,
+}: {
+  task: NonNullable<BoardM8Decision["task"]>;
+  busy: boolean;
+  onDispatchM8: BoardM8DispatchFn;
+}) {
+  return (
+    <button
+      type="button"
+      className="board-m8-task-link"
+      disabled={busy || !task.openIntent.enabled}
+      title={task.openIntent.disabledReason ?? task.title}
+      onClick={() => void onDispatchM8({ intent: task.openIntent })}
+    >
+      <span className="board-m8-task-number">{task.label}</span>
+      <span className="board-m8-task-title">{task.title}</span>
+    </button>
+  );
+}
+
+export function BoardM8DecisionCard({
+  decision,
+  features,
+  featurePrefix,
+  showUnscoped = false,
+  mutationBusy,
+  onDispatchIntent,
+  onDispatchM8,
+}: {
+  decision: BoardM8Decision;
+  features: readonly BoardFeatureLinkViewModel[];
+  featurePrefix?: string;
+  showUnscoped?: boolean;
+  mutationBusy: boolean;
+  onDispatchIntent: (intent: BoardIntent) => void;
+  onDispatchM8: BoardM8DispatchFn;
+}) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    setError(null);
+  }, [decision.cardId]);
+
+  const disabledAll = busy || mutationBusy;
+
+  async function handleSelectOption(optionId: string) {
+    if (decision.kind !== "approval") return;
+    const option = decision.options.find(item => item.optionId === optionId);
+    if (!option || disabledAll) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const res = await onDispatchM8({ intent: option.intent });
+      if (!res.ok) setError(res.error);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleAnswerSubmit(text: string): Promise<boolean> {
+    if (decision.kind !== "question" || disabledAll) return false;
+    setBusy(true);
+    setError(null);
+    try {
+      const res = await onDispatchM8({ intent: decision.intent, answerText: text });
+      if (!res.ok) {
+        setError(res.error);
+        return false;
+      }
+      return true;
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const headline = decision.kind === "approval" ? decision.title : decision.question;
+
+  return (
+    <article
+      className="board-m8-card board-m8-decision-card"
+      data-board-m8-card="decision"
+      data-card-kind={decision.kind}
+      data-card-id={decision.cardId}
+    >
+      <div className="board-m8-card-top">
+        <span className="board-attention-tag" data-attention-code="pending_decision">
+          {STRINGS.board.attentionTags.pending_decision}
+        </span>
+        {decision.task && (
+          <BoardM8TaskRefLink
+            task={decision.task}
+            busy={disabledAll}
+            onDispatchM8={onDispatchM8}
+          />
+        )}
+      </div>
+
+      <BoardM8FeatureChips
+        features={features}
+        prefix={featurePrefix}
+        showUnscoped={showUnscoped}
+        onDispatchIntent={onDispatchIntent}
+      />
+
+      <div className="board-m8-card-title">{headline}</div>
+      {decision.text && decision.text !== headline && (
+        <div className="board-m8-card-subtitle">{decision.text}</div>
+      )}
+
+      {decision.kind === "approval" ? (
+        <ApprovalOptionButtons
+          options={decision.options.map(opt => ({
+            optionId: opt.optionId,
+            name: opt.name,
+            kind: opt.kind,
+            disabled: !opt.intent.enabled,
+            title: opt.intent.disabledReason ?? undefined,
+          }))}
+          busy={disabledAll}
+          canResolve={true}
+          onSelectOption={optionId => void handleSelectOption(optionId)}
+        />
+      ) : (
+        <QuestionAnswerForm
+          ariaLabel={decision.question}
+          busy={disabledAll}
+          canAnswer={decision.intent.enabled}
+          disabledReason={decision.intent.disabledReason ?? undefined}
+          onSubmitAnswer={handleAnswerSubmit}
+        />
+      )}
+
+      {error && (
+        <div className="form-error board-m8-error" role="alert">
+          {error}
+        </div>
+      )}
+    </article>
+  );
+}
+
+export function BoardM8ReadyCard({
+  item,
+  features,
+  featurePrefix,
+  mutationBusy,
+  onDispatchIntent,
+  onDispatchM8,
+}: {
+  item: BoardM8Ready;
+  features: readonly BoardFeatureLinkViewModel[];
+  featurePrefix?: string;
+  mutationBusy: boolean;
+  onDispatchIntent: (intent: BoardIntent) => void;
+  onDispatchM8: BoardM8DispatchFn;
+}) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [accepted, setAccepted] = useState<Partial<Record<BoardM8ConfirmationFlag, boolean>>>({});
+  const [serverConfirmation, setServerConfirmation] = useState<PendingLandConfirmation | null>(null);
+
+  useEffect(() => {
+    setAccepted({});
+    setServerConfirmation(null);
+    setError(null);
+  }, [item.workItemId, item.candidateSha]);
+
+  const disabledAll = busy || mutationBusy;
+  const allConfirmed = hasAcceptedAllBoardConfirmations(item.requiredConfirmations, accepted);
+
+  async function runMerge(extraConfirm?: LandConfirmOptions) {
+    if (disabledAll) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const res = await onDispatchM8({
+        intent: item.mergeIntent,
+        acceptedConfirmations: accepted,
+        requiredConfirmations: item.requiredConfirmations,
+        extraConfirm,
+      });
+      if (!res.ok) {
+        if (res.confirmation) {
+          setServerConfirmation(
+            getLandConfirmationFromResponse(
+              res.confirmation,
+              item.candidateSha,
+              undefined,
+              item.diffFlags,
+            ),
+          );
+        } else {
+          setError(res.error);
+        }
+      } else {
+        setServerConfirmation(null);
+      }
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <article
+      className="board-m8-card board-m8-ready-card"
+      data-board-m8-card="ready"
+      data-work-item-id={item.workItemId}
+    >
+      <div className="board-m8-card-top">
+        <button
+          type="button"
+          className="board-m8-task-link"
+          disabled={disabledAll || !item.openIntent.enabled}
+          title={item.openIntent.disabledReason ?? item.title}
+          onClick={() => void onDispatchM8({ intent: item.openIntent })}
+        >
+          <span className="board-m8-task-number">{item.label}</span>
+          <span className="board-m8-task-title">{item.title}</span>
+        </button>
+        {item.diffStat && <span className="board-m8-diff-stat">{item.diffStat}</span>}
+      </div>
+
+      <BoardM8FeatureChips
+        features={features}
+        prefix={featurePrefix}
+        onDispatchIntent={onDispatchIntent}
+      />
+
+      <div className="board-m8-status-rows">
+        <div className="board-m8-status-line" data-checks-code={item.checks.code}>
+          <span>{item.checks.text}</span>
+          {item.checks.counts && (
+            <span className="board-m8-counts">{formatCheckCounts(item.checks.counts)}</span>
+          )}
+        </div>
+        {item.reviewVerdict && (
+          <div
+            className="board-m8-status-line"
+            data-review-verdict={item.reviewVerdict.code}
+            title={item.reviewVerdict.summary ?? undefined}
+          >
+            {item.reviewVerdict.text}
+          </div>
+        )}
+        {item.acceptance && (
+          <div className="board-m8-status-line" data-acceptance-outcome={item.acceptance.outcome}>
+            {item.acceptance.text}
+          </div>
+        )}
+        {item.baseBehind && <div className="board-m8-status-note">{item.baseBehind.text}</div>}
+        {item.overdue && <div className="board-m8-status-note">{item.overdue.text}</div>}
+      </div>
+
+      <DiffFlagChips diffFlags={item.diffFlags} />
+
+      {item.requiredConfirmations.length > 0 && (
+        <div
+          className="board-m8-confirmations"
+          role="group"
+          aria-label={STRINGS.board.m8.confirmationsHeading}
+        >
+          {item.requiredConfirmations.map(conf => (
+            <label key={conf.flag} className="board-m8-confirmation-row">
+              <input
+                type="checkbox"
+                checked={Boolean(accepted[conf.flag])}
+                disabled={disabledAll}
+                onChange={event =>
+                  setAccepted(prev => ({
+                    ...prev,
+                    [conf.flag]: event.target.checked,
+                  }))
+                }
+              />
+              <span>{conf.text}</span>
+            </label>
+          ))}
+        </div>
+      )}
+
+      {serverConfirmation && (
+        <LandConfirmationBox
+          confirmation={serverConfirmation}
+          busy={disabledAll}
+          onConfirm={() => void runMerge(buildConfirmLandOptions(serverConfirmation))}
+          onCancel={() => setServerConfirmation(null)}
+        />
+      )}
+
+      <div className="board-m8-ready-actions">
+        <button
+          type="button"
+          className="btn btn-sm btn-primary"
+          disabled={disabledAll || !item.mergeIntent.enabled || !allConfirmed}
+          title={
+            item.mergeIntent.disabledReason ??
+            (!allConfirmed ? STRINGS.board.m8.acceptConfirmationsHint : undefined)
+          }
+          onClick={() => void runMerge()}
+        >
+          {busy ? STRINGS.task.actions.landing : STRINGS.task.actions.land}
+        </button>
+        <button
+          type="button"
+          className="btn btn-sm btn-ghost"
+          disabled={disabledAll || !item.diffIntent.enabled}
+          title={item.diffIntent.disabledReason ?? undefined}
+          onClick={() => void onDispatchM8({ intent: item.diffIntent })}
+        >
+          {STRINGS.board.m8.diffLinkLabel}
+        </button>
+      </div>
+
+      {error && (
+        <div className="form-error board-m8-error" role="alert">
+          {error}
+        </div>
+      )}
+    </article>
+  );
+}
+
+export function BoardM8ComingUpSection({
+  comingUp,
+  alsoAffectsTitle,
+  mutationBusy,
+  onDispatchIntent,
+  onDispatchM8,
+}: {
+  comingUp: L1ComingUpViewModel;
+  alsoAffectsTitle?: string;
+  mutationBusy: boolean;
+  onDispatchIntent: (intent: BoardIntent) => void;
+  onDispatchM8: BoardM8DispatchFn;
+}) {
+  return (
+    <section className="board-rail-section board-m8-coming-up" data-board-section="coming-up">
+      <h3 className="board-rail-section-title">{comingUp.title}</h3>
+      <ul className="board-m8-coming-up-list">
+        {comingUp.items.map(item => (
+          <li
+            key={item.workItemId}
+            className="board-m8-coming-up-item"
+            data-upcoming-state={item.state.code}
+          >
+            <div className="board-m8-coming-up-row">
+              <button
+                type="button"
+                className="board-m8-task-link"
+                disabled={mutationBusy || !item.openIntent.enabled}
+                title={item.openIntent.disabledReason ?? item.title}
+                onClick={() => void onDispatchM8({ intent: item.openIntent })}
+              >
+                <span className="board-m8-task-number">{item.label}</span>
+                <span className="board-m8-task-title">{item.title}</span>
+              </button>
+              <span className="board-m8-state-pill" data-upcoming-state={item.state.code}>
+                {item.state.text}
+              </span>
+            </div>
+            {item.blocker ? (
+              <div className="board-m8-coming-up-blocker">{item.blocker.text}</div>
+            ) : (
+              item.dependsOnNumbers.length > 0 && (
+                <div className="board-m8-coming-up-blocker">
+                  {STRINGS.board.m8.dependsOnPrefix}:{" "}
+                  {item.dependsOnNumbers.map(num => `#${num}`).join(", ")}
+                </div>
+              )
+            )}
+            {item.otherFeatures.length > 0 && (
+              <BoardM8FeatureChips
+                features={item.otherFeatures}
+                prefix={alsoAffectsTitle}
+                onDispatchIntent={onDispatchIntent}
+              />
+            )}
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}

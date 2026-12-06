@@ -2,6 +2,7 @@ import {
   compileBoardScene,
   type AcceptanceConcern,
   type BoardIntent,
+  type BoardM8Intent,
   type BoardPosition,
   type BoardSampleScene,
   type BoardScene,
@@ -29,6 +30,18 @@ import {
   type SceneStatusCode,
   type StatusVisual,
 } from "./board-tree.js";
+import {
+  buildFeatureMarkersViewModel,
+  buildL0AttentionEntries,
+  buildL0ReadyGroup,
+  buildL1ComingUp,
+  buildL1WaitingForYou,
+  type BoardFeatureMarkersViewModel,
+  type L0AttentionEntry,
+  type L0ReadyGroupViewModel,
+  type L1ComingUpViewModel,
+  type L1WaitingForYouViewModel,
+} from "./board-m8.js";
 
 import type { BoardViewMode } from "./preferences.js";
 import { createAnchorChipFromBoard, type ComposerAnchorChip } from "./m8-anchors.js";
@@ -36,6 +49,7 @@ import { createAnchorChipFromBoard, type ComposerAnchorChip } from "./m8-anchors
 import { STRINGS } from "../i18n/strings.js";
 
 export * from "./board-tree.js";
+export * from "./board-m8.js";
 export type BoardAnchorSelection = ComposerAnchorChip;
 
 export type BoardLevel = "L0" | "branch" | "L1" | "L2";
@@ -354,6 +368,7 @@ export function getBoardConcern(
 
 export type FeatureNodeViewModel = {
   concern?: BoardConcernViewModel;
+  markers?: BoardFeatureMarkersViewModel;
   featureId: string;
   branchId: string;
   place: number;
@@ -391,6 +406,8 @@ export type L0RailViewModel = {
   level: "L0";
   title: string;
   attention: Readonly<BoardScene["rail"]["attention"]>;
+  attentionEntries: readonly L0AttentionEntry[];
+  readyToMerge: L0ReadyGroupViewModel | null;
   empty: { text: string; lastRunLine: string } | null;
 };
 
@@ -490,6 +507,8 @@ export type L1RailViewModel = {
     sampleStatusChanges: readonly L1SampleStatusChangeViewModel[];
   } | null;
   workingNow: readonly { sessionId: string; title: string }[];
+  waitingForYou: L1WaitingForYouViewModel | null;
+  comingUp: L1ComingUpViewModel | null;
   relations: BoardScene["rail"]["features"][number]["relations"];
   behaviours: {
     count: number;
@@ -927,7 +946,10 @@ export function getLayerVisual(layer: { code: Layer; text: string | null }): Lay
 
 export function resolveSalience(salience: SalienceCode, lens: BoardLens): SalienceCode {
   if (lens === "all") return salience;
-  return salience === "urgent" || salience === "active" || salience === "changed"
+  return salience === "urgent" ||
+    salience === "active" ||
+    salience === "changed" ||
+    salience === "needs_you"
     ? salience
     : "quiet";
 }
@@ -1369,8 +1391,16 @@ export function buildFeatureNodeViewModels(
 
     const fullTitle = railTitles.get(feature.featureId) ?? feature.name;
     const concern = getBoardConcern(scene.rail.attention, feature.featureId, feature.concern);
+    const markers = buildFeatureMarkersViewModel(feature.markers);
     const salience = resolveSalience(feature.salience, lens);
-    const ariaLabel = [fullTitle, feature.status.text, concern?.label, feature.signal?.text]
+    const ariaLabel = [
+      fullTitle,
+      feature.status.text,
+      concern?.label,
+      markers?.needsYou?.text,
+      markers?.upcoming?.text,
+      feature.signal?.text,
+    ]
       .filter(Boolean).join(" — ");
 
     return {
@@ -1386,6 +1416,7 @@ export function buildFeatureNodeViewModels(
         lens === "attention" && concern?.emphasized && salience === "quiet" ? "normal" : salience,
       visibleLines,
       concern,
+      ...(markers ? { markers } : {}),
       signal: feature.signal,
       samples,
       selectIntent,
@@ -1425,6 +1456,8 @@ export function buildL0RailViewModel(
     level: "L0",
     title: scene.rail.titles.attention,
     attention: scene.rail.attention,
+    attentionEntries: buildL0AttentionEntries(scene),
+    readyToMerge: buildL0ReadyGroup(scene),
     empty: scene.rail.empty
       ? {
           text: scene.rail.empty.text,
@@ -1589,6 +1622,8 @@ export function buildL1RailViewModel(
     },
     sinceLastSeen,
     workingNow: feature.workingNow,
+    waitingForYou: buildL1WaitingForYou(scene, feature),
+    comingUp: buildL1ComingUp(scene, feature),
     relations: feature.relations,
     behaviours: {
       count: feature.behaviours.count,
@@ -2352,7 +2387,7 @@ export async function dispatchBoardIntent(
   }
 }
 
-export type AnyBoardIntent = BoardIntent | BoardVerifyIntent;
+export type AnyBoardIntent = BoardIntent | BoardVerifyIntent | BoardM8Intent;
 
 export function collectAllSceneIntents(
   scene: BoardScene,
@@ -2389,6 +2424,22 @@ export function collectAllSceneIntents(
     }
     for (const sample of feature.samples.items) {
       intents.push(...sample.intents);
+    }
+  }
+  if (scene.m8) {
+    for (const decision of scene.m8.decisions) {
+      if (decision.task) intents.push(decision.task.openIntent);
+      if (decision.kind === "approval") {
+        intents.push(...decision.options.map(option => option.intent));
+      } else {
+        intents.push(decision.intent);
+      }
+    }
+    for (const ready of scene.m8.ready) {
+      intents.push(ready.openIntent, ready.mergeIntent, ready.diffIntent);
+    }
+    for (const upcoming of scene.m8.upcoming) {
+      intents.push(upcoming.openIntent);
     }
   }
   if (sampleScene) {
@@ -2440,8 +2491,28 @@ export function collectRenderedControlIntents(
   }
 
   if (rail?.level === "L0") {
-    for (const item of rail.attention) {
-      intents.push(item.intent);
+    for (const entry of rail.attentionEntries) {
+      if (entry.kind === "attention") {
+        intents.push(entry.item.intent);
+        continue;
+      }
+      if (entry.decision.task) intents.push(entry.decision.task.openIntent);
+      if (entry.decision.kind === "approval") {
+        intents.push(...entry.decision.options.map(option => option.intent));
+      } else {
+        intents.push(entry.decision.intent);
+      }
+      for (const feature of entry.features) {
+        if (feature.intent) intents.push(feature.intent);
+      }
+    }
+    if (rail.readyToMerge) {
+      for (const ready of rail.readyToMerge.items) {
+        intents.push(ready.openIntent, ready.mergeIntent, ready.diffIntent);
+        for (const feature of ready.features) {
+          if (feature.intent) intents.push(feature.intent);
+        }
+      }
     }
   } else if (rail?.level === "branch") {
     if (rail.backIntent) intents.push(rail.backIntent);
@@ -2455,6 +2526,34 @@ export function collectRenderedControlIntents(
     intents.push(rail.header.branch.intent);
     for (const action of rail.header.actionControls) {
       intents.push(action.intent);
+    }
+    if (rail.waitingForYou) {
+      for (const entry of rail.waitingForYou.items) {
+        if (entry.kind === "decision") {
+          if (entry.decision.task) intents.push(entry.decision.task.openIntent);
+          if (entry.decision.kind === "approval") {
+            intents.push(...entry.decision.options.map(option => option.intent));
+          } else {
+            intents.push(entry.decision.intent);
+          }
+          for (const feature of entry.decision.otherFeatures) {
+            if (feature.intent) intents.push(feature.intent);
+          }
+        } else {
+          intents.push(entry.ready.openIntent, entry.ready.mergeIntent, entry.ready.diffIntent);
+          for (const feature of entry.ready.otherFeatures) {
+            if (feature.intent) intents.push(feature.intent);
+          }
+        }
+      }
+    }
+    if (rail.comingUp) {
+      for (const upcoming of rail.comingUp.items) {
+        intents.push(upcoming.openIntent);
+        for (const feature of upcoming.otherFeatures) {
+          if (feature.intent) intents.push(feature.intent);
+        }
+      }
     }
     if (rail.sinceLastSeen) {
       for (const change of rail.sinceLastSeen.sampleStatusChanges) {
