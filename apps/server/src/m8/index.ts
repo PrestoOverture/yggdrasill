@@ -160,8 +160,10 @@ export function createM8Engine(store: Store, sessions: SessionManager, hub: Retu
     const id = current.id;
     const forceCoordinator = route === "coordinator";
     const explicit = forceCoordinator ? null : /(?:^|[^\p{L}\p{N}_])#([0-9]+)(?![\p{L}\p{N}_])/u.exec(text);
-    const target = explicit && tasks.records(id).find(({ item }) => item.number === Number(explicit[1]));
-    if (explicit && !target) throw new ApiError(404, `Task #${explicit[1]} not found`);
+    const referenced = explicit && tasks.records(id).find(({ item }) => item.number === Number(explicit[1]));
+    if (explicit && !referenced) throw new ApiError(404, `Task #${explicit[1]} not found`);
+    // A closed Task mentioned in passing ("I landed #4.") leaves the message with the coordinator.
+    const target = referenced && !tasks.closedToMessages(referenced) ? referenced : undefined;
     const pending = !forceCoordinator && !target && approvalReply.test(text.trim()) ? ledger.cards(id).filter(({ card }) =>
       card.kind === "approval" && !card.resolution).map(entry => entry.id) : [];
     if (!target && !pending.length) {

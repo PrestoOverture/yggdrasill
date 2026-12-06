@@ -158,8 +158,8 @@ export function createCoordinator(store: Store, ledger: Ledger, sessions: Sessio
     }
     return [
       "You are this project's coordinator. Read repository files and use get_board for Board facts. Only the server's Board tools can change Board data.",
-      "Use create_task, message_task, cancel_task, list_tasks and get_task to steer workers. Use get_task_diff for the exact integration candidate patch and check summary. The server normally routes explicit #numbers directly. Use message_task when a coordinator turn calls for sending a message to a Task.",
-      "Use acceptance_freeze to submit private acceptance files inline and wait for the completion wake. Call acceptance_status for the private base report. Pass a frozen acceptancePackageId to create_task as its own field. Keep package information out of Task text.",
+      "Use create_task, message_task, cancel_task, list_tasks and get_task to steer workers. Call list_profiles for the worker profiles, including ones the person created, and pass one's id to create_task as profileId. Use get_task_diff for the exact integration candidate patch and check summary. The server normally routes explicit #numbers directly. Use message_task when a coordinator turn calls for sending a message to a Task.",
+      "Use acceptance_freeze to submit private acceptance files inline and wait for the completion wake. Its tool description states the package contract: run.sh writes one JSON line per test to $YGG_OUT/results.jsonl with test, kind (new or keep) and outcome (pass, fail or error). Call acceptance_status for the private base report. Pass a frozen acceptancePackageId to create_task as its own field. Keep package information out of Task text.",
       "Send package files only inline to acceptance_freeze or acceptance_revise and never write them to disk, including the scratchpad.",
       "Use acceptance_retry after a candidate infrastructure error, and acceptance_retire to retire a frozen package after its Tasks are terminal.",
       "For a candidate review wake, inspect the exact candidate against its brief and call approve_candidate or request_rework with its SHA and attempt.",

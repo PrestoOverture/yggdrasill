@@ -9,8 +9,9 @@ import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js"
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { McpServer as BoardMcpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { randomUUID } from "node:crypto";
 import {
-  arrangeGraphPlaces, boardSchema, boardViewSchema, compileBoardScene, sessionInfoSchema, type Board, type Relation,
+  arrangeGraphPlaces, type AgentCapabilities, boardSchema, boardViewSchema, compileBoardScene, sessionInfoSchema, type Board, type Relation,
 } from "@ygg/protocol";
 import { loadBoard } from "../src/board/files.js";
 import { gitLine, openRepository } from "../src/board/git.js";
@@ -22,6 +23,10 @@ import { createBoardView } from "../src/board/view.js";
 import { startServer } from "../src/index.js";
 import { falsificationRecord } from "../src/m8/falsification.js";
 import { registerBoardReadTool, registerBoardTools } from "../src/mcp/board-tools.js";
+import { createMcpService } from "../src/mcp/server.js";
+import { coordinatorProfiles, registerTaskTools } from "../src/mcp/task-tools.js";
+import type { M8Engine } from "../src/m8/index.js";
+import type { Profiles } from "../src/profiles/store.js";
 import { createSnapshotWorktree } from "../src/orchestration/worktrees.js";
 import { openStore } from "../src/store/index.js";
 import { testAgentEnvironment } from "./fixtures/server-env.js";
@@ -2189,5 +2194,64 @@ test("set_test_command validates, stores without executing, and works standalone
     expect(await h.readBoard()).toEqual(snapshotRev14);
   } finally {
     await h.close();
+  }
+});
+
+test("list_profiles is a coordinator-only tool that never returns profile env", async () => {
+  const dir = await realpath(await mkdtemp(join(tmpdir(), "ygg-mcp-profiles-")));
+  const store = openStore(":memory:");
+  try {
+    await gitLine(dir, "init", "--quiet", "--template=");
+    const { project } = store.addProject(dir);
+    const profiles = {
+      list: () => [
+        { id: "default:codex", name: "Codex · default", agentId: "codex", env: [] },
+        { id: "4b8c0d55-6f43-4c5e-9d2a-0f1e2d3c4b5a", name: "Claude Code · Opus 5.5", agentId: "claude", model: "opus-model",
+          defaultMode: "default", env: [
+            { key: "API_TOKEN", secret: true, value: "••••", hasValue: true },
+            { key: "BASE_URL", secret: false, value: "https://profile-env.invalid" },
+          ] },
+      ],
+    } as unknown as Pick<Profiles, "list">;
+    expect(JSON.stringify(coordinatorProfiles(profiles))).toBe(JSON.stringify([
+      { id: "default:codex", name: "Codex · default", agentId: "codex", builtIn: true },
+      { id: "4b8c0d55-6f43-4c5e-9d2a-0f1e2d3c4b5a", name: "Claude Code · Opus 5.5", agentId: "claude", model: "opus-model", builtIn: false },
+    ]));
+    const mcp = createMcpService({ store, origin: () => "http://127.0.0.1:9", bridgePath: bridge });
+    const engine = {
+      project: () => project,
+      tools: (_project: unknown, _sessionId: string, role?: string) =>
+        role === "task-worker" ? { kind: "worker", ask: () => null } : { kind: "coordinator", acceptance: {} },
+    } as unknown as M8Engine;
+    registerTaskTools(mcp, engine, profiles);
+    async function toolNames(role: "coordinator" | "task-worker") {
+      const issued = mcp.issue({ id: randomUUID(), projectId: project.id, access: "rw", role });
+      const [server] = issued.serversFor({ mcpHttp: true, mcpStdio: false } as AgentCapabilities);
+      if (!server || !("url" in server)) throw new Error("Expected an HTTP MCP server");
+      const token = new URL(server.url).pathname.split("/").at(-1)!;
+      const client = new Client({ name: "profiles-test", version: "1.0.0" });
+      await client.connect(new StreamableHTTPClientTransport(new URL(server.url), {
+        fetch: (input, init) => mcp.handle(new Request(input, init), token),
+      }));
+      try {
+        const names = (await client.listTools()).tools.map(tool => tool.name);
+        const call = await client.callTool({ name: "list_profiles", arguments: {} });
+        return { names, call };
+      } finally {
+        await client.close();
+        issued.revoke();
+      }
+    }
+    const coordinator = await toolNames("coordinator");
+    expect(coordinator.names).toContain("list_profiles");
+    expect(coordinator.names).toContain("create_task");
+    const worker = await toolNames("task-worker");
+    expect(worker.names).toContain("ask_question");
+    expect(worker.names).not.toContain("list_profiles");
+    expect(worker.call.isError).toBeTrue();
+    expect(JSON.stringify(worker.call)).not.toContain("Opus 5.5");
+  } finally {
+    store.close();
+    await rm(dir, { recursive: true, force: true });
   }
 });

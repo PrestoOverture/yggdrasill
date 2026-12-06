@@ -1482,6 +1482,8 @@ export function createTasks(store: Store, ledger: Ledger, sessions: SessionManag
       return Promise.allSettled([...active.values(), ...landings.values(), ...checks.map(run => run.done)]);
     },
     fromSession: (id: string, sessionId: string) => db.tasks.byField(id, "$.item.sessionId", sessionId)[0],
+    /** True when the Task is closed or stopping, so it can never take another message. */
+    closedToMessages: (record: TaskRecord) => closedStates.has(record.item.state) || stopping.has(record.item.id),
     async candidateDiff(project: Project, taskId: string) {
       const { item, integrationAttempt, integrationId } = check(project.id, taskId);
       const { candidateSha, targetSha, diffFlags, checks, hostCheck, falsification } = item;

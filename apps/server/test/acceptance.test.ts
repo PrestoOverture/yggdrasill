@@ -4,7 +4,8 @@ import { createHash, randomUUID } from "node:crypto";
 import { chmod, mkdir, mkdtemp, realpath, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { DockerCli, DockerContainerEngine } from "../src/acceptance/docker.js";
+import { acceptancePackageContract } from "../src/acceptance/contract.js";
+import { defaultContainerPath, DockerCli, DockerContainerEngine, imagePath } from "../src/acceptance/docker.js";
 import {
   acceptanceDigest, candidateUid, cleanUpAcceptanceContainers, packageFileEntries, runAcceptance, type ContainerEngine, type ContainerRun,
 } from "../src/acceptance/runner.js";
@@ -402,3 +403,128 @@ liveTest("live inline freeze rejects a green new test and freezes a red new test
     await f.dispose();
   }
 }, 60_000);
+
+test("the coordinator-facing package contract states the entry script, results file and line shape", () => {
+  for (const term of ["run.sh", "results.jsonl", "YGG_OUT", "YGG_ACCEPTANCE", "HOME", "TMPDIR", "PATH", "/work",
+    '"kind"', '"new"', '"keep"', '"outcome"', '"pass"', '"fail"', '"error"', '"test"', '"item"', '"detail"', "1000",
+    "network off", "twice on the base commit", "cannot be bound"]) {
+    expect(acceptancePackageContract).toContain(term);
+  }
+});
+
+test("a package written only from the contract text is accepted and parsed: new fails on base and passes on patch", async () => {
+  const entry = /Entry script: `([^`]+)`/.exec(acceptancePackageContract)?.[1];
+  const resultsPath = /must write `([^`]+)`/.exec(acceptancePackageContract)?.[1];
+  const shape = /(\{"test":[^\n]*?\})\./.exec(acceptancePackageContract)?.[1];
+  expect(entry).toBe("run.sh");
+  expect(resultsPath).toBe("$YGG_OUT/results.jsonl");
+  expect(shape).toContain('"kind":"new"|"keep"');
+  expect(shape).toContain('"outcome":"pass"|"fail"|"error"');
+  const run = `out="${resultsPath}"
+if grep -q feature some.txt; then outcome=pass; else outcome=fail; fi
+printf '{"test":"feature works","item":"G1","kind":"new","outcome":"%s","detail":"some.txt checked"}\\n' "$outcome" > "$out"
+printf '{"test":"old behaviour","kind":"keep","outcome":"pass"}\\n' >> "$out"
+`;
+  const f = await fixture(run);
+  try {
+    const base = await runAcceptance(new FakeContainerEngine(f), f.spec, freeSpace);
+    expect(base).toMatchObject({ outcome: "fail", tests: [
+      { test: "feature works", item: "G1", kind: "new", outcome: "fail", detail: "some.txt checked" },
+      { test: "old behaviour", kind: "keep", outcome: "pass" },
+    ] });
+    await rm(join(f.root, "home"), { recursive: true }); // The fake engine prepares a fresh HOME per run.
+    await writeFile(join(f.repo, "some.txt"), "committed feature\n");
+    await git(f.repo, "-c", "user.name=Acceptance", "-c", "user.email=acceptance@example.test",
+      "-c", "core.hooksPath=/dev/null", "commit", "--quiet", "--no-gpg-sign", "-am", "Patch");
+    const patch = await runAcceptance(new FakeContainerEngine(f), { ...f.spec, commit: await gitLine(f.repo, "rev-parse", "HEAD") }, freeSpace);
+    expect(patch).toMatchObject({ outcome: "pass", tests: [
+      { test: "feature works", kind: "new", outcome: "pass" },
+      { test: "old behaviour", kind: "keep", outcome: "pass" },
+    ] });
+  } finally {
+    await f.dispose();
+  }
+});
+
+function pathDocker(imageEnv: string[] | null, manifest: string, report: string) {
+  const calls: string[][] = [];
+  const docker = new class extends DockerCli {
+    override async run(args: string[], { capture }: Parameters<DockerCli["run"]>[1] = {}) {
+      calls.push(args);
+      let stdout = "";
+      if (args[0] === "image" && args[1] === "inspect") stdout = JSON.stringify(imageEnv);
+      else if (args[0] === "exec" && args.includes("find")) stdout = manifest;
+      else if (args[0] === "exec" && args.at(-1)?.includes("results.jsonl")) stdout = report;
+      else if (args[0] === "inspect" && args.includes("{{json .NetworkSettings.Networks}}")) stdout = '{"none":{}}';
+      else if (args[0] === "inspect") stdout = "false";
+      return { exitCode: 0, stdout: Buffer.from(capture ? stdout : ""), stderr: "" };
+    }
+  }();
+  return { calls, docker };
+}
+
+function execEnvironments(calls: string[][]) {
+  return calls.filter(args => args[0] === "exec").map(args => {
+    const start = args.indexOf("/usr/bin/env");
+    expect(args[start + 1]).toBe("-i");
+    const rest = args.slice(start + 2);
+    const command = rest.findIndex(value => !/^[A-Za-z_][A-Za-z0-9_]*=/.test(value));
+    return { env: rest.slice(0, command), command: rest.slice(command), candidate: args.includes("--user") };
+  });
+}
+
+test.each([
+  ["the image's configured PATH", ["HOSTNAME=x", "PATH=/opt/x/bin:/usr/bin", "LANG=C.UTF-8"], "/opt/x/bin:/usr/bin"],
+  ["the standard PATH when the image has none", ["LANG=C.UTF-8"], "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"],
+  ["the standard PATH when the image has no environment", null, "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"],
+] as const)("acceptance commands run with %s and no host variable", async (_, imageEnv, path) => {
+  const run = "bun test\n";
+  const f = await fixture(run);
+  const probe = "ygg-host-leak-probe-value";
+  process.env.YGG_HOST_LEAK_PROBE = probe;
+  try {
+    const manifest = packageFileEntries({ "run.sh": run }).map(({ sha256, path, bytes }) => `${sha256}\0./${path}\0${bytes}\0`).join("");
+    const { calls, docker } = pathDocker(imageEnv ? [...imageEnv] : null, manifest, results(keep, missing));
+    const reply = await runAcceptance(new DockerContainerEngine(docker, "never"), {
+      ...f.spec, isolation: "separated", settings: { ...f.spec.settings, setupCommands: ["bun install --frozen-lockfile"] },
+    }, freeSpace);
+    expect(reply).toMatchObject({ outcome: "fail", tests: [keep, missing] });
+    const execs = execEnvironments(calls);
+    const harness = ["YGG_ACCEPTANCE=/acceptance", "YGG_OUT=/out", "HOME=/tmp/home", "TMPDIR=/tmp", `PATH=${path}`];
+    const candidate = ["YGG_ACCEPTANCE=/acceptance", "YGG_OUT=/out", "HOME=/tmp/candidate", "TMPDIR=/tmp", `PATH=${path}`];
+    expect(execs.find(({ command }) => command.join(" ") === "sh /acceptance/run.sh")?.env).toEqual(harness);
+    expect(execs.find(({ command }) => command.at(-1) === "bun install --frozen-lockfile"))
+      .toEqual({ env: candidate, command: ["sh", "-ec", "bun install --frozen-lockfile"], candidate: true });
+    for (const { env, candidate: asCandidate } of execs) expect(env).toEqual(asCandidate ? candidate : harness);
+    const prepare = execs.find(({ command }) => command.includes("ygg-init"))!;
+    expect(prepare.command.join(" ")).toContain("TMPDIR=/tmp PATH=$PATH");
+    const argv = calls.flat().join("\n");
+    expect(argv).not.toContain(probe);
+    expect(argv).not.toContain(`HOME=${process.env.HOME}`);
+    expect(argv).not.toContain(`PATH=${process.env.PATH}`);
+  } finally {
+    delete process.env.YGG_HOST_LEAK_PROBE;
+    await f.dispose();
+  }
+});
+
+test("package revision helpers run with the image PATH and nothing else", async () => {
+  const original = { "run.sh": "original" };
+  const source = packageFileEntries(original);
+  const manifest = source.map(({ sha256, path, bytes }) => `${sha256}\0./${path}\0${bytes}\0`).join("");
+  const { calls, docker } = pathDocker(["PATH=/opt/x/bin:/usr/bin"], manifest, "");
+  await new DockerContainerEngine(docker, "never").revisePackage({
+    sourceVolume: "ygg-acc-fixture-v1", sourceDigest: acceptanceDigest(source), volume: "ygg-acc-fixture-v2",
+    image: "fixture-image", files: {}, deleteFiles: [],
+  });
+  const execs = execEnvironments(calls);
+  expect(execs).toHaveLength(2);
+  for (const { env } of execs) expect(env).toEqual(["PATH=/opt/x/bin:/usr/bin"]);
+});
+
+test("image PATH values that cannot be baked into shell text fall back to the standard PATH", () => {
+  expect(imagePath(["PATH=/a/bin:/b'c"])).toBe(defaultContainerPath);
+  expect(imagePath(["PATH="])).toBe(defaultContainerPath);
+  expect(imagePath(["PATH=relative/bin"])).toBe(defaultContainerPath);
+  expect(imagePath(["PATH=/first", "PATH=/second"])).toBe("/second");
+});
