@@ -193,7 +193,7 @@ test("Chinese boards get Chinese M8 text", async () => {
   const m8 = scene.m8!;
   expect(m8.titles).toEqual({
     needsYou: "需要你处理", readyToMerge: "可合并", waitingForYou: "等你处理", comingUp: "即将开始",
-    alsoAffects: "也影响", upcomingMarker: "计划中的工作即将开始", projectWide: "全项目",
+    alsoAffects: "也影响", upcomingMarker: "计划中的工作即将开始", projectWide: "全项目", coordinator: "协调者",
   });
   expect(m8.decisions[0].text).toBe("任务 #1 · Write apps/drafts/store.ts");
   expect(m8.decisions[1].text).toStartWith("协调者 · ");
@@ -207,6 +207,19 @@ test("Chinese boards get Chinese M8 text", async () => {
   expect(m8.upcoming.map(({ state, scope }) => [state.text, scope.text])).toEqual([["排队中", "计划范围"], ["等待依赖任务", "计划范围"]]);
   expect(m8.upcoming[1].blocker!.text).toBe("任务 #5 已失败");
   expect(detail(scene, "edit").waitingForYou!.title).toBe("等你处理");
+});
+
+test("the M8 coordinator title follows the Board language and is optional in older scenes", async () => {
+  const base = compileBoardScene(await view());
+  const snap = await snapshot();
+  const section = compileBoardSceneM8(base, snap, "en");
+  expect(section.titles.coordinator).toBe("Coordinator");
+  for (const language of ["zh", "zh-CN", "zh-TW"]) {
+    expect(compileBoardSceneM8(base, snap, language).titles.coordinator).toBe("协调者");
+  }
+  const { coordinator: _, ...titles } = section.titles;
+  const older = { ...section, titles };
+  expect(boardSceneM8Schema.parse(older)).toEqual(older);
 });
 
 test("the M8-only compile returns the full compile's M8 section, and overlaying it equals the full compile", async () => {
