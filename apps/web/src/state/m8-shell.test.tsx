@@ -38,7 +38,10 @@ import {
   getInitialLandConfirmation,
   getLandConfirmationFromResponse,
 } from "./m8-checks.js";
-import type { CoordinatorAgentInfo } from "./m8-coordinator.js";
+import {
+  describeCoordinatorInactiveState,
+  type CoordinatorAgentInfo,
+} from "./m8-coordinator.js";
 import { groupWorkItemsForSidebar } from "./m8-tasks.js";
 import { deriveProjectRuns } from "./orchestration.js";
 import { deriveProjectSessions, deriveSessionViewModel } from "./viewModels.js";
@@ -4541,6 +4544,263 @@ describe("M8 Web Shell SSR rendering against stubbed runtime", () => {
       expect(zhWorkerHtml).toContain('data-question-resolution="cancelled"');
       expect(zhWorkerHtml).toContain(">已取消<");
       expect(zhWorkerHtml).not.toContain("已由你的消息替代");
+    } finally {
+      setUiLocale("en");
+    }
+  });
+
+  it("q4 (SC2): a coordinator question card in the conversation still follows the UI locale", () => {
+    const questionEntry = conversationEntrySchema.parse({
+      id: "entry-coord-q-locale",
+      projectId: "proj-1",
+      seq: 201,
+      createdAt: "2026-12-07T02:00:00.000Z",
+      kind: "card",
+      card: {
+        kind: "question",
+        sessionId: "sess-coord",
+        text: "Should we keep the legacy CSV column names?",
+        resolution: null,
+      },
+    }) as ConversationCardEntry;
+
+    setUiLocale("en");
+    const enHtml = renderToStaticMarkup(
+      <ConversationCardView
+        entry={questionEntry}
+        workItemsById={new Map()}
+        callbacks={noopCallbacks}
+      />,
+    );
+    expect(enHtml).toContain('data-card-origin="coordinator">Coordinator<');
+    expect(enHtml).toContain('placeholder="Type your answer…"');
+    expect(enHtml).toContain(">Answer<");
+    expect(enHtml).not.toContain(">协调者<");
+    expect(enHtml).not.toContain(">主 Agent<");
+    expect(enHtml).not.toContain(">回复<");
+
+    setUiLocale("zh");
+    try {
+      const zhHtml = renderToStaticMarkup(
+        <ConversationCardView
+          entry={questionEntry}
+          workItemsById={new Map()}
+          callbacks={noopCallbacks}
+        />,
+      );
+      expect(zhHtml).toContain('data-card-origin="coordinator">主 Agent<');
+      expect(zhHtml).toContain('placeholder="输入你的回复…"');
+      expect(zhHtml).toContain(">回复<");
+      expect(zhHtml).not.toContain(">协调者<");
+      expect(zhHtml).not.toContain(">Answer<");
+      expect(zhHtml).not.toContain('placeholder="Type your answer…"');
+    } finally {
+      setUiLocale("en");
+    }
+  });
+
+  it("q6 (SC3): closed and interrupted restart coordinators render localized not-running status and next-message hint without raw English detail in ZH, keep composer enabled, and leave idle/running/error unchanged", () => {
+    const restartDetail =
+      "The coordinator is not running. Your next message starts a new session.";
+    const project = {
+      id: "proj-1",
+      name: "yggdrasill",
+      path: "/repo",
+      addedAt: "2026-12-07T00:00:00.000Z",
+    };
+
+    const renderHeader = (coordinator: {
+      profileId: string;
+      sessionId: string | null;
+      status: "idle" | "running" | "closed" | "interrupted" | "error";
+      detail?: string;
+      quotaError?: { model: string; hint: string; code?: "choose_another_model" };
+    }) =>
+      renderToStaticMarkup(
+        <MiddleHeader
+          project={project}
+          coordinator={coordinator}
+          coordinatorProfileName="Claude Code · default"
+          mode="chat"
+          onChangeMode={() => {}}
+          onOpenCoordinatorSettings={() => {}}
+          isDemoMode={false}
+          rightPanelOpen={false}
+          onToggleRightPanel={() => {}}
+          canToggleRightPanel={true}
+        />,
+      );
+
+    const renderConversation = (coordinator: {
+      profileId: string;
+      sessionId: string | null;
+      status: "idle" | "running" | "closed" | "interrupted" | "error";
+      detail?: string;
+      quotaError?: { model: string; hint: string; code?: "choose_another_model" };
+    }) =>
+      renderToStaticMarkup(
+        <ConversationView
+          conversation={{ projectId: project.id, coordinator }}
+          entries={[]}
+          nextBeforeSeq={null}
+          loadingHistory={false}
+          workItems={[]}
+          boardScene={null}
+          profiles={[]}
+          agents={[]}
+          composerAnchors={[]}
+          coordinatorBusy={false}
+          coordinatorError={null}
+          onSelectCoordinator={async () => {}}
+          onOpenProfilesSettings={() => {}}
+          onLoadEarlier={async () => {}}
+          onSendMessage={async () => {
+            throw new Error("unused");
+          }}
+          onRemoveAnchor={() => {}}
+          onOpenBoardAnchor={() => {}}
+          cardCallbacks={noopCallbacks}
+        />,
+      );
+
+    const closedCoordinator = {
+      profileId: "default:claude",
+      sessionId: "sess-closed-1",
+      status: "closed" as const,
+      detail: restartDetail,
+    };
+    const interruptedCoordinator = {
+      profileId: "default:claude",
+      sessionId: "sess-int-1",
+      status: "interrupted" as const,
+      detail: restartDetail,
+    };
+    const idleCoordinator = {
+      profileId: "default:claude",
+      sessionId: "sess-idle-1",
+      status: "idle" as const,
+    };
+    const runningCoordinator = {
+      profileId: "default:claude",
+      sessionId: "sess-run-1",
+      status: "running" as const,
+    };
+    const errorCoordinator = {
+      profileId: "default:claude",
+      sessionId: "sess-err-1",
+      status: "error" as const,
+      detail: "Quota exhausted",
+      quotaError: {
+        model: "claude-opus-5-5",
+        hint: "Choose another model in the profile",
+        code: "choose_another_model" as const,
+      },
+    };
+
+    // Pure helper checks
+    expect(describeCoordinatorInactiveState(idleCoordinator, "en")).toBeNull();
+    expect(describeCoordinatorInactiveState(runningCoordinator, "en")).toBeNull();
+    expect(describeCoordinatorInactiveState(errorCoordinator, "en")).toBeNull();
+    expect(describeCoordinatorInactiveState(closedCoordinator, "en")).toMatchObject({
+      status: "closed",
+      tone: "muted",
+      headerStatus: "Not running",
+      conversationNotice: "Your next message starts the coordinator.",
+    });
+    expect(describeCoordinatorInactiveState(closedCoordinator, "zh")).toMatchObject({
+      status: "closed",
+      tone: "muted",
+      headerStatus: "未运行",
+      conversationNotice: "下一条消息会启动主 Agent。",
+    });
+    expect(describeCoordinatorInactiveState(interruptedCoordinator, "en")).toMatchObject({
+      status: "interrupted",
+      tone: "warning",
+      headerStatus: "Not running",
+    });
+    expect(describeCoordinatorInactiveState(interruptedCoordinator, "zh")).toMatchObject({
+      status: "interrupted",
+      tone: "warning",
+      headerStatus: "未运行",
+    });
+
+    // EN renders
+    setUiLocale("en");
+    const enClosedHeader = renderHeader(closedCoordinator);
+    const enClosedConv = renderConversation(closedCoordinator);
+    expect(enClosedHeader).toContain('data-coordinator-status="closed"');
+    expect(enClosedHeader).toContain('data-tone="muted"');
+    expect(enClosedHeader).not.toContain('data-tone="positive"');
+    expect(enClosedHeader).toContain(">Not running<");
+    expect(enClosedConv).toContain("m8-coordinator-inactive-note");
+    expect(enClosedConv).toContain("Your next message starts the coordinator.");
+    expect(enClosedConv).toMatch(/<textarea[^>]*class="prompt-input"/u);
+    expect(enClosedConv).not.toMatch(/<textarea[^>]*disabled/u);
+
+    const enInterruptedHeader = renderHeader(interruptedCoordinator);
+    const enInterruptedConv = renderConversation(interruptedCoordinator);
+    expect(enInterruptedHeader).toContain('data-coordinator-status="interrupted"');
+    expect(enInterruptedHeader).toContain('data-tone="warning"');
+    expect(enInterruptedHeader).toContain(">Not running<");
+    expect(enInterruptedConv).toContain("m8-coordinator-inactive-note");
+    expect(enInterruptedConv).toContain("Your next message starts the coordinator.");
+    expect(enInterruptedConv).not.toMatch(/<textarea[^>]*disabled/u);
+
+    // idle / running / error renders unchanged
+    const enIdleHeader = renderHeader(idleCoordinator);
+    const enIdleConv = renderConversation(idleCoordinator);
+    expect(enIdleHeader).toContain('data-tone="positive"');
+    expect(enIdleHeader).not.toContain("m8-coordinator-pill-status");
+    expect(enIdleHeader).not.toContain("Not running");
+    expect(enIdleConv).not.toContain("m8-coordinator-inactive-note");
+
+    const enRunningHeader = renderHeader(runningCoordinator);
+    const enRunningConv = renderConversation(runningCoordinator);
+    expect(enRunningHeader).toContain('data-tone="active"');
+    expect(enRunningHeader).not.toContain("m8-coordinator-pill-status");
+    expect(enRunningHeader).not.toContain("Not running");
+    expect(enRunningConv).not.toContain("m8-coordinator-inactive-note");
+
+    const enErrorHeader = renderHeader(errorCoordinator);
+    const enErrorConv = renderConversation(errorCoordinator);
+    expect(enErrorHeader).toContain('data-tone="danger"');
+    expect(enErrorHeader).not.toContain("m8-coordinator-pill-status");
+    expect(enErrorConv).toContain("m8-quota-error-banner");
+    expect(enErrorConv).not.toContain("m8-coordinator-inactive-note");
+
+    // ZH renders: localized not-running status & next-message line, composer enabled, NO raw English detail
+    setUiLocale("zh");
+    try {
+      const zhClosedHeader = renderHeader(closedCoordinator);
+      const zhClosedConv = renderConversation(closedCoordinator);
+      expect(zhClosedHeader).toContain('data-coordinator-status="closed"');
+      expect(zhClosedHeader).toContain('data-tone="muted"');
+      expect(zhClosedHeader).not.toContain('data-tone="positive"');
+      expect(zhClosedHeader).toContain(">未运行<");
+      expect(zhClosedHeader).not.toContain(restartDetail);
+      expect(zhClosedHeader).not.toContain("The coordinator is not running");
+      expect(zhClosedConv).toContain("m8-coordinator-inactive-note");
+      expect(zhClosedConv).toContain("下一条消息会启动主 Agent。");
+      expect(zhClosedConv).not.toContain(restartDetail);
+      expect(zhClosedConv).not.toContain("The coordinator is not running");
+      expect(zhClosedConv).toMatch(/<textarea[^>]*class="prompt-input"/u);
+      expect(zhClosedConv).not.toMatch(/<textarea[^>]*disabled/u);
+
+      const zhInterruptedHeader = renderHeader(interruptedCoordinator);
+      const zhInterruptedConv = renderConversation(interruptedCoordinator);
+      expect(zhInterruptedHeader).toContain('data-tone="warning"');
+      expect(zhInterruptedHeader).toContain(">未运行<");
+      expect(zhInterruptedHeader).not.toContain(restartDetail);
+      expect(zhInterruptedConv).toContain("m8-coordinator-inactive-note");
+      expect(zhInterruptedConv).toContain("下一条消息会启动主 Agent。");
+      expect(zhInterruptedConv).not.toContain(restartDetail);
+      expect(zhInterruptedConv).not.toMatch(/<textarea[^>]*disabled/u);
+
+      const zhIdleHeader = renderHeader(idleCoordinator);
+      const zhIdleConv = renderConversation(idleCoordinator);
+      expect(zhIdleHeader).toContain('data-tone="positive"');
+      expect(zhIdleHeader).not.toContain("未运行");
+      expect(zhIdleConv).not.toContain("m8-coordinator-inactive-note");
     } finally {
       setUiLocale("en");
     }

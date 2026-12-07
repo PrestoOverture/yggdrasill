@@ -1,6 +1,6 @@
 import { useEffect, useId, useState } from "react";
 import type { BoardIntent, BoardM8Decision, BoardM8Intent, BoardM8Ready } from "@ygg/protocol";
-import { STRINGS } from "../i18n/strings.js";
+import { STRINGS, getStrings, type UiLocale } from "../i18n/strings.js";
 import {
   buildConfirmLandOptions,
   formatCheckCounts,
@@ -31,20 +31,23 @@ function BoardM8FeatureChips({
   prefix,
   showUnscoped,
   projectWideTitle,
+  boardLocale,
   onDispatchIntent,
 }: {
   features: readonly BoardFeatureLinkViewModel[];
   prefix?: string;
   showUnscoped?: boolean;
   projectWideTitle?: string;
+  boardLocale?: UiLocale;
   onDispatchIntent: (intent: BoardIntent) => void;
 }) {
+  const strings = getStrings(boardLocale);
   if (features.length === 0) {
     if (!showUnscoped) return null;
     return (
       <div className="board-m8-feature-row">
         <span className="board-m8-feature-chip is-unscoped">
-          {projectWideTitle || STRINGS.board.m8.unscopedLabel}
+          {projectWideTitle || strings.board.m8.unscopedLabel}
         </span>
       </div>
     );
@@ -61,7 +64,7 @@ function BoardM8FeatureChips({
             disabled={!feature.intent.enabled}
             title={
               feature.intent.disabledReason ??
-              `${STRINGS.board.m8.zoomToFeatureLabel}: ${feature.label}`
+              `${strings.board.m8.zoomToFeatureLabel}: ${feature.label}`
             }
             onClick={() => feature.intent && onDispatchIntent(feature.intent)}
           >
@@ -106,6 +109,8 @@ export function BoardM8DecisionCard({
   featurePrefix,
   needsYouTitle,
   projectWideTitle,
+  coordinatorTitle,
+  boardLocale,
   showUnscoped = false,
   mutationBusy,
   onDispatchIntent,
@@ -116,11 +121,14 @@ export function BoardM8DecisionCard({
   featurePrefix?: string;
   needsYouTitle?: string;
   projectWideTitle?: string;
+  coordinatorTitle?: string;
+  boardLocale?: UiLocale;
   showUnscoped?: boolean;
   mutationBusy: boolean;
   onDispatchIntent: (intent: BoardIntent) => void;
   onDispatchM8: BoardM8DispatchFn;
 }) {
+  const strings = getStrings(boardLocale);
   const headlineId = useId();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -162,7 +170,8 @@ export function BoardM8DecisionCard({
   }
 
   const headline = decision.kind === "approval" ? decision.title : decision.question;
-  const badgeLabel = needsYouTitle ?? STRINGS.board.attentionTags.pending_decision;
+  const badgeLabel = needsYouTitle ?? strings.board.attentionTags.pending_decision;
+  const coordinatorOriginLabel = coordinatorTitle || STRINGS.conversation.coordinatorLabel;
 
   return (
     <article
@@ -183,7 +192,7 @@ export function BoardM8DecisionCard({
           />
         ) : (
           <span className="board-m8-origin-label" data-card-origin="coordinator">
-            {STRINGS.conversation.coordinatorLabel}
+            {coordinatorOriginLabel}
           </span>
         )}
       </div>
@@ -193,6 +202,7 @@ export function BoardM8DecisionCard({
         prefix={featurePrefix}
         showUnscoped={showUnscoped}
         projectWideTitle={projectWideTitle}
+        boardLocale={boardLocale}
         onDispatchIntent={onDispatchIntent}
       />
 
@@ -225,6 +235,7 @@ export function BoardM8DecisionCard({
           ariaLabelledBy={headlineId}
           busy={disabledAll}
           canAnswer={decision.intent.enabled}
+          locale={boardLocale}
           disabledReason={decision.intent.disabledReason ?? undefined}
           onSubmitAnswer={handleAnswerSubmit}
         />
@@ -243,6 +254,7 @@ export function BoardM8ReadyCard({
   item,
   features,
   featurePrefix,
+  boardLocale,
   mutationBusy,
   onDispatchIntent,
   onDispatchM8,
@@ -250,10 +262,12 @@ export function BoardM8ReadyCard({
   item: BoardM8Ready;
   features: readonly BoardFeatureLinkViewModel[];
   featurePrefix?: string;
+  boardLocale?: UiLocale;
   mutationBusy: boolean;
   onDispatchIntent: (intent: BoardIntent) => void;
   onDispatchM8: BoardM8DispatchFn;
 }) {
+  const strings = getStrings(boardLocale);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [accepted, setAccepted] = useState<Partial<Record<BoardM8ConfirmationFlag, boolean>>>({});
@@ -323,6 +337,7 @@ export function BoardM8ReadyCard({
       <BoardM8FeatureChips
         features={features}
         prefix={featurePrefix}
+        boardLocale={boardLocale}
         onDispatchIntent={onDispatchIntent}
       />
 
@@ -330,7 +345,9 @@ export function BoardM8ReadyCard({
         <div className="board-m8-status-line" data-checks-code={item.checks.code}>
           <span>{item.checks.text}</span>
           {item.checks.counts && (
-            <span className="board-m8-counts">{formatCheckCounts(item.checks.counts)}</span>
+            <span className="board-m8-counts">
+              {formatCheckCounts(item.checks.counts, boardLocale)}
+            </span>
           )}
         </div>
         {item.reviewVerdict && (
@@ -351,13 +368,13 @@ export function BoardM8ReadyCard({
         {item.overdue && <div className="board-m8-status-note">{item.overdue.text}</div>}
       </div>
 
-      <DiffFlagChips diffFlags={item.diffFlags} />
+      <DiffFlagChips diffFlags={item.diffFlags} locale={boardLocale} />
 
       {item.requiredConfirmations.length > 0 && (
         <div
           className="board-m8-confirmations"
           role="group"
-          aria-label={STRINGS.board.m8.confirmationsHeading}
+          aria-label={strings.board.m8.confirmationsHeading}
         >
           {item.requiredConfirmations.map(conf => (
             <label key={conf.flag} className="board-m8-confirmation-row">
@@ -382,6 +399,7 @@ export function BoardM8ReadyCard({
         <LandConfirmationBox
           confirmation={serverConfirmation}
           busy={disabledAll}
+          locale={boardLocale}
           onConfirm={() => void runMerge(buildConfirmLandOptions(serverConfirmation))}
           onCancel={() => setServerConfirmation(null)}
         />
@@ -394,11 +412,11 @@ export function BoardM8ReadyCard({
           disabled={disabledAll || !item.mergeIntent.enabled || !allConfirmed}
           title={
             item.mergeIntent.disabledReason ??
-            (!allConfirmed ? STRINGS.board.m8.acceptConfirmationsHint : undefined)
+            (!allConfirmed ? strings.board.m8.acceptConfirmationsHint : undefined)
           }
           onClick={() => void runMerge()}
         >
-          {busy ? STRINGS.task.actions.landing : STRINGS.task.actions.land}
+          {busy ? strings.task.actions.landing : strings.task.actions.land}
         </button>
         <button
           type="button"
@@ -407,7 +425,7 @@ export function BoardM8ReadyCard({
           title={item.diffIntent.disabledReason ?? undefined}
           onClick={() => void onDispatchM8({ intent: item.diffIntent })}
         >
-          {STRINGS.board.m8.diffLinkLabel}
+          {strings.board.m8.diffLinkLabel}
         </button>
       </div>
 
@@ -423,16 +441,19 @@ export function BoardM8ReadyCard({
 export function BoardM8ComingUpSection({
   comingUp,
   alsoAffectsTitle,
+  boardLocale,
   mutationBusy,
   onDispatchIntent,
   onDispatchM8,
 }: {
   comingUp: L1ComingUpViewModel;
   alsoAffectsTitle?: string;
+  boardLocale?: UiLocale;
   mutationBusy: boolean;
   onDispatchIntent: (intent: BoardIntent) => void;
   onDispatchM8: BoardM8DispatchFn;
 }) {
+  const strings = getStrings(boardLocale);
   return (
     <section className="board-rail-section board-m8-coming-up" data-board-section="coming-up">
       <h3 className="board-rail-section-title">{comingUp.title}</h3>
@@ -463,7 +484,7 @@ export function BoardM8ComingUpSection({
             ) : (
               item.dependsOnNumbers.length > 0 && (
                 <div className="board-m8-coming-up-blocker">
-                  {STRINGS.board.m8.dependsOnPrefix}:{" "}
+                  {strings.board.m8.dependsOnPrefix}:{" "}
                   {item.dependsOnNumbers.map(num => `#${num}`).join(", ")}
                 </div>
               )
@@ -472,6 +493,7 @@ export function BoardM8ComingUpSection({
               <BoardM8FeatureChips
                 features={item.otherFeatures}
                 prefix={alsoAffectsTitle ?? comingUp.alsoAffectsTitle}
+                boardLocale={boardLocale}
                 onDispatchIntent={onDispatchIntent}
               />
             )}

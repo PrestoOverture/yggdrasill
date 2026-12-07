@@ -25,7 +25,10 @@ import {
   type ComposerDraftState,
   type SendConversationMessageFn,
 } from "../state/m8-cards.js";
-import type { CoordinatorAgentInfo } from "../state/m8-coordinator.js";
+import {
+  describeCoordinatorInactiveState,
+  type CoordinatorAgentInfo,
+} from "../state/m8-coordinator.js";
 import {
   isConnectionDisconnected,
   type ConnectionStatus,
@@ -317,6 +320,10 @@ export function ConversationView({
     );
   }
 
+  const coordinatorInactive = disconnected
+    ? null
+    : describeCoordinatorInactiveState(conversation.coordinator);
+
   return (
     <div className="m8-conversation">
       {syncErrorBanner}
@@ -585,6 +592,21 @@ export function ConversationView({
                 </button>
               </span>
             ))}
+          </div>
+        )}
+
+        {coordinatorInactive && (
+          <div
+            className="m8-coordinator-inactive-note"
+            role="status"
+            data-coordinator-status={coordinatorInactive.status}
+          >
+            <span
+              className="m8-tone-dot"
+              data-tone={coordinatorInactive.tone}
+              aria-hidden="true"
+            />
+            <span>{coordinatorInactive.conversationNotice}</span>
           </div>
         )}
 

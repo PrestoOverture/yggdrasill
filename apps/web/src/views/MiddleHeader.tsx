@@ -1,5 +1,6 @@
 import type { Project, ProjectCoordinator } from "@ygg/protocol";
 import { STRINGS } from "../i18n/strings.js";
+import { describeCoordinatorInactiveState } from "../state/m8-coordinator.js";
 import type { ViewMode } from "../state/preferences.js";
 
 type MiddleHeaderProps = {
@@ -29,6 +30,8 @@ export function MiddleHeader({
   onToggleRightPanel,
   canToggleRightPanel,
 }: MiddleHeaderProps) {
+  const inactiveCoordinator = disconnected ? null : describeCoordinatorInactiveState(coordinator);
+
   return (
     <header className="m8-middle-header">
       <div className="m8-middle-header-left">
@@ -39,13 +42,16 @@ export function MiddleHeader({
           <button
             type="button"
             className="m8-coordinator-pill"
+            data-coordinator-status={coordinator?.status}
             onClick={onOpenCoordinatorSettings}
             title={
               disconnected
                 ? STRINGS.shell.disconnectedCoordinatorTitle
-                : coordinator
-                  ? `${STRINGS.coordinator.statusPrefix}: ${coordinator.status}`
-                  : undefined
+                : inactiveCoordinator
+                  ? inactiveCoordinator.headerTitle
+                  : coordinator
+                    ? `${STRINGS.coordinator.statusPrefix}: ${coordinator.status}`
+                    : undefined
             }
           >
             <span
@@ -55,14 +61,15 @@ export function MiddleHeader({
                   ? "muted"
                   : !coordinator
                     ? "neutral"
-                    : coordinator.status === "running"
-                      ? "active"
-                      : coordinator.status === "error"
-                        ? "danger"
-                        : coordinator.status === "awaiting_approval" ||
-                            coordinator.status === "interrupted"
-                          ? "warning"
-                          : "positive"
+                    : inactiveCoordinator
+                      ? inactiveCoordinator.tone
+                      : coordinator.status === "running"
+                        ? "active"
+                        : coordinator.status === "error"
+                          ? "danger"
+                          : coordinator.status === "awaiting_approval"
+                            ? "warning"
+                            : "positive"
               }
               aria-hidden="true"
             />
@@ -71,6 +78,11 @@ export function MiddleHeader({
                 ? `${STRINGS.coordinator.coordinatorPrefix} ${coordinatorProfileName ?? coordinator.profileId}`
                 : STRINGS.coordinator.noCoordinatorBadge}
             </span>
+            {inactiveCoordinator && (
+              <span className="m8-coordinator-pill-status" data-coordinator-inactive="true">
+                {inactiveCoordinator.headerStatus}
+              </span>
+            )}
           </button>
         )}
         {isDemoMode && <span className="m8-demo-pill">{STRINGS.shell.connection.Demo}</span>}

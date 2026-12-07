@@ -234,6 +234,11 @@ export const STRINGS_EN = {
     incompatibleMcp: "Agent does not support MCP",
     unavailableAgent: "Agent unavailable",
     statusPrefix: "Status",
+    notRunningStatus: "Not running",
+    interruptedStatus: "Interrupted · Not running",
+    nextMessageStartsHint: "Your next message starts the coordinator.",
+    interruptedNextMessageHint:
+      "Interrupted — not running. Your next message starts the coordinator.",
     quotaExhaustedTitle: "Coordinator quota exhausted",
     quotaModelLabel: "Model:",
     quotaHints: {
@@ -921,6 +926,10 @@ export const STRINGS_ZH: StringsCatalog = {
     incompatibleMcp: "该 Agent 不支持 MCP",
     unavailableAgent: "Agent 不可用",
     statusPrefix: "状态",
+    notRunningStatus: "未运行",
+    interruptedStatus: "已中断 · 未运行",
+    nextMessageStartsHint: "下一条消息会启动主 Agent。",
+    interruptedNextMessageHint: "主 Agent 已中断，当前未运行。下一条消息会启动主 Agent。",
     quotaExhaustedTitle: "主 Agent 配额已用尽",
     quotaModelLabel: "模型：",
     quotaHints: {

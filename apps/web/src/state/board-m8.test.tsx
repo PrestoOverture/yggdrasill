@@ -52,6 +52,7 @@ import {
   createBoardM8IntentHandlersFromClient,
   createBoardSceneM8State,
   createBoardSceneSyncController,
+  deriveBoardSceneLocale,
   didBoardSceneBaseChange,
   dispatchBoardM8Intent,
   buildFeatureNodeViewModels,
@@ -1787,11 +1788,60 @@ describe("M12 Board rail UI fixes (m1–m3)", () => {
     expect(l1Html).not.toContain("Task #1 · Keep the draft format");
   });
 
-  test("SC3 (m3): with UI locale en and a zh-CN scene, M8 headings, badges, and also-affects labels render compiler Chinese titles while buttons stay English", () => {
-    setUiLocale("en");
+  test("q4 (SC1): Board rail headings, coordinator origin, chips, and controls follow the Board language in both EN UI + ZH Board and ZH UI + EN Board", () => {
     const view = loadFailedView();
-    const snapshot = loadM8Snapshot();
+    const baseSnapshot = loadM8Snapshot();
+    const scopedFeatureId = view.features[0]!.id;
+    const waitingTemplate = baseSnapshot.workItems.find(
+      (w): w is Extract<WorkItem, { state: "waiting" }> => w.id === "t4" && w.state === "waiting",
+    )!;
+    const unblockedWaitingTask = workItemSchema.parse({
+      ...waitingTemplate,
+      id: "t6",
+      number: 6,
+      title: "Follow-up polish",
+      branch: "ygg/task-6",
+      dependsOn: ["t2"],
+      wait: {
+        reason: "dependency",
+        detail: "Waiting for #2",
+        owner: { kind: "server" },
+        since: waitingTemplate.wait.since,
+        nextCheckAt: waitingTemplate.wait.nextCheckAt,
+      },
+    });
+    const snapshot: BoardM8Snapshot = {
+      ...baseSnapshot,
+      workItems: [...baseSnapshot.workItems, unblockedWaitingTask],
+      cards: [
+        ...baseSnapshot.cards,
+        conversationCardEntrySchema.parse({
+          id: "card-scoped-coord-q",
+          projectId: "proj-1",
+          seq: 99,
+          createdAt: "2026-12-07T01:00:00.000Z",
+          kind: "card",
+          card: {
+            kind: "question",
+            sessionId: "sess-coord",
+            text: "Should this feature keep compatibility aliases?",
+            featureIds: [scopedFeatureId],
+            resolution: null,
+          },
+        }),
+      ],
+    };
+
     const zhScene = compileBoardScene({ ...view, language: "zh-CN" }, { m8: snapshot });
+    const enScene = compileBoardScene({ ...view, language: "en" }, { m8: snapshot });
+
+    // deriveBoardSceneLocale follows zh* -> zh, otherwise en (and respects explicit language if present)
+    expect(deriveBoardSceneLocale(zhScene)).toBe("zh");
+    expect(deriveBoardSceneLocale(enScene)).toBe("en");
+    expect(deriveBoardSceneLocale(compileBoardScene({ ...view, language: "zh" }, { m8: snapshot }))).toBe("zh");
+    expect(deriveBoardSceneLocale(compileBoardScene({ ...view, language: "zh-TW" }, { m8: snapshot }))).toBe("zh");
+    expect(deriveBoardSceneLocale({ ...enScene, language: "zh-CN" })).toBe("zh");
+    expect(deriveBoardSceneLocale({ ...zhScene, language: "en-US" })).toBe("en");
 
     // Confirm compiler titles are Chinese while UI locale is English.
     expect(zhScene.m8!.titles).toEqual({
@@ -1805,32 +1855,43 @@ describe("M12 Board rail UI fixes (m1–m3)", () => {
       coordinator: "协调者",
     });
 
-    // L0 rail
-    const l0Vm = buildL0RailViewModel(zhScene);
-    const l0Html = renderToStaticMarkup(
-      <L0AttentionRail rail={l0Vm} onDispatchIntent={noop as (intent: BoardIntent) => void} />,
+    // 1. English UI locale + zh-CN Board scene -> everything in the rail is Chinese
+    setUiLocale("en");
+    const zhL0Vm = buildL0RailViewModel(zhScene);
+    expect(zhL0Vm.boardLocale).toBe("zh");
+    const zhL0Html = renderToStaticMarkup(
+      <L0AttentionRail rail={zhL0Vm} onDispatchIntent={noop as (intent: BoardIntent) => void} />,
     );
-    // Compiler Chinese headings & badges
-    expect(l0Html).toContain("需要关注");
-    expect(l0Html).toContain("需要你处理");
-    expect(l0Html).toContain("可合并");
-    expect(l0Html).not.toContain(">needs you<");
-    expect(l0Html).not.toContain(">NEEDS YOU<");
-    // Buttons & inputs stay in UI locale (English); agent options verbatim; Project-wide chip uses compiler Board language
-    expect(l0Html).toContain(">Answer<");
-    expect(l0Html).toContain('placeholder="Type your answer…"');
-    expect(l0Html).toContain(">Merge<");
-    expect(l0Html).toContain(">Diff<");
-    expect(l0Html).toContain(">Allow once<");
-    expect(l0Html).toContain(">Reject<");
-    expect(l0Html).toContain(">全项目<");
-    expect(l0Html).not.toContain(">Project-wide<");
+    expect(zhL0Html).toContain("需要关注");
+    expect(zhL0Html).toContain("需要你处理");
+    expect(zhL0Html).toContain("可合并");
+    expect(zhL0Html).toContain('data-card-origin="coordinator">协调者<');
+    expect(zhL0Html).not.toContain('data-card-origin="coordinator">Coordinator<');
+    expect(zhL0Html).not.toContain(">主 Agent<");
+    expect(zhL0Html).toContain('placeholder="输入你的回复…"');
+    expect(zhL0Html).toContain(">回复<");
+    expect(zhL0Html).toContain(">合并<");
+    expect(zhL0Html).toContain(">改动<");
+    expect(zhL0Html).toContain('aria-label="合并确认"');
+    expect(zhL0Html).toContain('title="请先逐项确认后再合并。"');
+    expect(zhL0Html).toContain('title="打开功能:');
+    expect(zhL0Html).toContain(">全项目<");
+    expect(zhL0Html).not.toContain(">Answer<");
+    expect(zhL0Html).not.toContain('placeholder="Type your answer…"');
+    expect(zhL0Html).not.toContain(">Merge<");
+    expect(zhL0Html).not.toContain(">Diff<");
+    expect(zhL0Html).not.toContain(">Project-wide<");
+    expect(zhL0Html).not.toContain(">needs you<");
+    expect(zhL0Html).not.toContain(">NEEDS YOU<");
+    // Agent-supplied approval option names stay verbatim
+    expect(zhL0Html).toContain(">Allow once<");
+    expect(zhL0Html).toContain(">Reject<");
 
-    // L1 rail with both Waiting for you and Coming up
+    // L1 rail (Waiting for you + Coming up + scoped coordinator question) under EN UI + ZH Board
     const l1BothFeature = zhScene.rail.features.find(
       f => (f.waitingForYou?.items.length ?? 0) > 0 && (f.comingUp?.items.length ?? 0) > 0,
     )!;
-    const l1BothHtml = renderToStaticMarkup(
+    const zhL1BothHtml = renderToStaticMarkup(
       <L1FeatureRail
         rail={buildL1RailViewModel(zhScene, l1BothFeature.featureId)!}
         mutationBusy={false}
@@ -1838,17 +1899,32 @@ describe("M12 Board rail UI fixes (m1–m3)", () => {
         onJumpToSession={noop}
       />,
     );
-    expect(l1BothHtml).toContain("等你处理");
-    expect(l1BothHtml).toContain("需要你处理");
-    expect(l1BothHtml).toContain("也影响");
-    expect(l1BothHtml).toContain("即将开始");
-    expect(l1BothHtml).not.toContain(">needs you<");
-    expect(l1BothHtml).not.toContain(">Also affects<");
-    expect(l1BothHtml).toContain(">Answer<");
-    expect(l1BothHtml).toContain(">Merge<");
-    expect(l1BothHtml).toContain(">Diff<");
+    expect(zhL1BothHtml).toContain("等你处理");
+    expect(zhL1BothHtml).toContain("需要你处理");
+    expect(zhL1BothHtml).toContain("也影响");
+    expect(zhL1BothHtml).toContain("即将开始");
+    expect(zhL1BothHtml).toContain("前置任务:");
+    expect(zhL1BothHtml).toContain('placeholder="输入你的回复…"');
+    expect(zhL1BothHtml).toContain(">回复<");
+    expect(zhL1BothHtml).toContain(">合并<");
+    expect(zhL1BothHtml).toContain(">改动<");
+    expect(zhL1BothHtml).not.toContain(">Answer<");
+    expect(zhL1BothHtml).not.toContain(">Merge<");
+    expect(zhL1BothHtml).not.toContain(">Diff<");
+    expect(zhL1BothHtml).not.toContain("After:");
+    expect(zhL1BothHtml).not.toContain(">Also affects<");
 
-    // L1 rail with Coming up ONLY (no waitingForYou) still renders compiler "也影响" for multi-feature upcoming task
+    const zhScopedL1Html = renderToStaticMarkup(
+      <L1FeatureRail
+        rail={buildL1RailViewModel(zhScene, scopedFeatureId)!}
+        mutationBusy={false}
+        onDispatchIntent={noop as (intent: BoardIntent) => void}
+        onJumpToSession={noop}
+      />,
+    );
+    expect(zhScopedL1Html).toContain('data-card-origin="coordinator">协调者<');
+
+    // L1 rail with Coming up ONLY (no waitingForYou) still renders compiler "也影响" and Chinese "前置任务"
     const comingUpOnlySnapshot: BoardM8Snapshot = {
       revision: snapshot.revision + 1,
       workItems: snapshot.workItems.filter(w => w.state === "queued" || w.state === "waiting"),
@@ -1875,38 +1951,113 @@ describe("M12 Board rail UI fixes (m1–m3)", () => {
     expect(upcomingOnlyHtml).toContain("即将开始");
     expect(upcomingOnlyHtml).toContain("也影响");
     expect(upcomingOnlyHtml).not.toContain("Also affects");
+
+    // 2. Chinese UI locale + en Board scene -> everything in the rail is English
+    setUiLocale("zh");
+    try {
+      const enL0Vm = buildL0RailViewModel(enScene);
+      expect(enL0Vm.boardLocale).toBe("en");
+      const enL0Html = renderToStaticMarkup(
+        <L0AttentionRail rail={enL0Vm} onDispatchIntent={noop as (intent: BoardIntent) => void} />,
+      );
+      expect(enL0Html).toContain("Needs your attention");
+      expect(enL0Html).toContain("Needs you");
+      expect(enL0Html).toContain("Ready to merge");
+      expect(enL0Html).toContain('data-card-origin="coordinator">Coordinator<');
+      expect(enL0Html).not.toContain(">协调者<");
+      expect(enL0Html).not.toContain(">主 Agent<");
+      expect(enL0Html).toContain('placeholder="Type your answer…"');
+      expect(enL0Html).toContain(">Answer<");
+      expect(enL0Html).toContain(">Merge<");
+      expect(enL0Html).toContain(">Diff<");
+      expect(enL0Html).toContain('aria-label="Merge confirmations"');
+      expect(enL0Html).toContain('title="Accept all confirmations to merge."');
+      expect(enL0Html).toContain('title="Open feature:');
+      expect(enL0Html).toContain(">Project-wide<");
+      expect(enL0Html).not.toContain(">回复<");
+      expect(enL0Html).not.toContain(">合并<");
+      expect(enL0Html).not.toContain(">改动<");
+      expect(enL0Html).not.toContain(">全项目<");
+
+      const enL1BothHtml = renderToStaticMarkup(
+        <L1FeatureRail
+          rail={buildL1RailViewModel(enScene, l1BothFeature.featureId)!}
+          mutationBusy={false}
+          onDispatchIntent={noop as (intent: BoardIntent) => void}
+          onJumpToSession={noop}
+        />,
+      );
+      expect(enL1BothHtml).toContain("Waiting for you");
+      expect(enL1BothHtml).toContain("Coming up");
+      expect(enL1BothHtml).toContain("After:");
+      expect(enL1BothHtml).toContain(">Answer<");
+      expect(enL1BothHtml).toContain(">Merge<");
+      expect(enL1BothHtml).toContain(">Diff<");
+      expect(enL1BothHtml).not.toContain("前置任务:");
+      expect(enL1BothHtml).not.toContain(">合并<");
+      expect(enL1BothHtml).not.toContain(">改动<");
+
+      const enScopedL1Html = renderToStaticMarkup(
+        <L1FeatureRail
+          rail={buildL1RailViewModel(enScene, scopedFeatureId)!}
+          mutationBusy={false}
+          onDispatchIntent={noop as (intent: BoardIntent) => void}
+          onJumpToSession={noop}
+        />,
+      );
+      expect(enScopedL1Html).toContain('data-card-origin="coordinator">Coordinator<');
+      expect(enScopedL1Html).not.toContain(">主 Agent<");
+    } finally {
+      setUiLocale("en");
+    }
   });
 
-  test("unscoped L0 chip falls back to UI string when scene.m8.titles.projectWide is absent (older server)", () => {
-    setUiLocale("en");
+  test("q4 (SC1): missing titles.coordinator falls back to UI string while missing titles.projectWide uses the Board locale", () => {
     const view = loadFailedView();
     const snapshot = loadM8Snapshot();
     const zhScene = compileBoardScene({ ...view, language: "zh-CN" }, { m8: snapshot });
-    const legacyTitles = { ...zhScene.m8!.titles };
-    delete legacyTitles.projectWide;
-    const legacyScene: BoardScene = {
+    const enScene = compileBoardScene({ ...view, language: "en" }, { m8: snapshot });
+
+    const legacyZhTitles = { ...zhScene.m8!.titles };
+    delete legacyZhTitles.projectWide;
+    delete legacyZhTitles.coordinator;
+    const legacyZhScene: BoardScene = {
       ...zhScene,
-      m8: { ...zhScene.m8!, titles: legacyTitles },
+      m8: { ...zhScene.m8!, titles: legacyZhTitles },
     };
 
-    const enHtml = renderToStaticMarkup(
+    const legacyEnTitles = { ...enScene.m8!.titles };
+    delete legacyEnTitles.projectWide;
+    delete legacyEnTitles.coordinator;
+    const legacyEnScene: BoardScene = {
+      ...enScene,
+      m8: { ...enScene.m8!, titles: legacyEnTitles },
+    };
+
+    // EN UI + legacy ZH Board: coordinator origin falls back to UI string ("Coordinator"), unscoped chip uses Board locale ("全项目")
+    setUiLocale("en");
+    const enUiZhBoardHtml = renderToStaticMarkup(
       <L0AttentionRail
-        rail={buildL0RailViewModel(legacyScene)}
+        rail={buildL0RailViewModel(legacyZhScene)}
         onDispatchIntent={noop as (intent: BoardIntent) => void}
       />,
     );
-    expect(enHtml).toContain(">Project-wide<");
-    expect(enHtml).not.toContain(">全项目<");
+    expect(enUiZhBoardHtml).toContain('data-card-origin="coordinator">Coordinator<');
+    expect(enUiZhBoardHtml).toContain(">全项目<");
+    expect(enUiZhBoardHtml).not.toContain(">Project-wide<");
 
+    // ZH UI + legacy EN Board: coordinator origin falls back to UI string ("主 Agent"), unscoped chip uses Board locale ("Project-wide")
     setUiLocale("zh");
     try {
-      const zhHtml = renderToStaticMarkup(
+      const zhUiEnBoardHtml = renderToStaticMarkup(
         <L0AttentionRail
-          rail={buildL0RailViewModel(legacyScene)}
+          rail={buildL0RailViewModel(legacyEnScene)}
           onDispatchIntent={noop as (intent: BoardIntent) => void}
         />,
       );
-      expect(zhHtml).toContain(">全项目<");
+      expect(zhUiEnBoardHtml).toContain('data-card-origin="coordinator">主 Agent<');
+      expect(zhUiEnBoardHtml).toContain(">Project-wide<");
+      expect(zhUiEnBoardHtml).not.toContain(">全项目<");
     } finally {
       setUiLocale("en");
     }

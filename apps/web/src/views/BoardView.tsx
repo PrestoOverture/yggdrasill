@@ -22,7 +22,7 @@ import type {
   WorkItem,
 } from "@ygg/protocol";
 import type { ApiClient } from "../api/client.js";
-import { STRINGS } from "../i18n/strings.js";
+import { STRINGS, getStrings } from "../i18n/strings.js";
 import {
   BOARD_REFETCH_DEBOUNCE_MS,
   BOARD_TWIG_STROKE_WIDTH_PX,
@@ -80,6 +80,7 @@ import {
   type PositionedTrunkNode,
   type TreeArrowKey,
   createBoardSceneSyncController,
+  deriveBoardSceneLocale,
   dispatchBoardM8Intent,
   type BoardM8IntentHandlers,
   type BoardSceneM8State,
@@ -588,9 +589,10 @@ export function L0AttentionRail({
   onDispatchIntent: (intent: BoardIntent) => void;
   onDispatchM8?: BoardM8DispatchFn;
 }) {
+  const boardStrings = getStrings(rail.boardLocale);
   const dispatchM8: BoardM8DispatchFn =
     onDispatchM8 ??
-    (async () => ({ ok: false, error: STRINGS.board.m8.actionFailedFallback }));
+    (async () => ({ ok: false, error: boardStrings.board.m8.actionFailedFallback }));
   const hasReadyItems = Boolean(rail.readyToMerge && rail.readyToMerge.items.length > 0);
   const hasEntries = rail.attentionEntries.length > 0 || hasReadyItems;
 
@@ -618,6 +620,8 @@ export function L0AttentionRail({
                         features={entry.features}
                         needsYouTitle={rail.m8Titles?.needsYou}
                         projectWideTitle={rail.m8Titles?.projectWide}
+                        coordinatorTitle={rail.m8Titles?.coordinator}
+                        boardLocale={rail.boardLocale}
                         showUnscoped={true}
                         mutationBusy={mutationBusy}
                         onDispatchIntent={onDispatchIntent}
@@ -640,7 +644,7 @@ export function L0AttentionRail({
                           ) : entry.item.code === "pending_decision" && rail.m8Titles?.needsYou ? (
                             rail.m8Titles.needsYou
                           ) : (
-                            STRINGS.board.attentionTags[entry.item.code] ?? entry.item.code
+                            boardStrings.board.attentionTags[entry.item.code] ?? entry.item.code
                           )}
                         </span>
                         <span className="board-attention-text">{entry.item.text}</span>
@@ -663,6 +667,7 @@ export function L0AttentionRail({
                       key={ready.workItemId}
                       item={ready}
                       features={ready.features}
+                      boardLocale={rail.boardLocale}
                       mutationBusy={mutationBusy}
                       onDispatchIntent={onDispatchIntent}
                       onDispatchM8={dispatchM8}
@@ -787,9 +792,10 @@ export function L1FeatureRail({
   onDispatchM8?: BoardM8DispatchFn;
   onJumpToSession: (sessionId: string) => void;
 }) {
+  const boardStrings = getStrings(rail.boardLocale);
   const dispatchM8: BoardM8DispatchFn =
     onDispatchM8 ??
-    (async () => ({ ok: false, error: STRINGS.board.m8.actionFailedFallback }));
+    (async () => ({ ok: false, error: boardStrings.board.m8.actionFailedFallback }));
   const [showAllBehaviours, setShowAllBehaviours] = useState(false);
   const [showAllSamples, setShowAllSamples] = useState(false);
   const [pathsExpanded, setPathsExpanded] = useState(rail.paths.visibleCount > 0);
@@ -908,6 +914,8 @@ export function L1FeatureRail({
                     features={entry.decision.otherFeatures}
                     featurePrefix={rail.waitingForYou!.alsoAffectsTitle}
                     needsYouTitle={rail.waitingForYou!.needsYouTitle}
+                    coordinatorTitle={rail.waitingForYou!.coordinatorTitle}
+                    boardLocale={rail.boardLocale}
                     mutationBusy={mutationBusy}
                     onDispatchIntent={onDispatchIntent}
                     onDispatchM8={dispatchM8}
@@ -918,6 +926,7 @@ export function L1FeatureRail({
                     item={entry.ready}
                     features={entry.ready.otherFeatures}
                     featurePrefix={rail.waitingForYou!.alsoAffectsTitle}
+                    boardLocale={rail.boardLocale}
                     mutationBusy={mutationBusy}
                     onDispatchIntent={onDispatchIntent}
                     onDispatchM8={dispatchM8}
@@ -932,6 +941,7 @@ export function L1FeatureRail({
           <BoardM8ComingUpSection
             comingUp={rail.comingUp}
             alsoAffectsTitle={rail.comingUp.alsoAffectsTitle}
+            boardLocale={rail.boardLocale}
             mutationBusy={mutationBusy}
             onDispatchIntent={onDispatchIntent}
             onDispatchM8={dispatchM8}
@@ -1704,26 +1714,32 @@ export function BoardView({
     }
   }, [m8RefreshTick, projectId, refreshSceneM8]);
 
+  const boardLocale =
+    sceneState.kind === "ready" ? deriveBoardSceneLocale(sceneState.scene) : undefined;
+
   const fallbackM8Handlers: BoardM8IntentHandlers = useMemo(
-    () => ({
-      resolveApproval: async () => {
-        throw new Error(STRINGS.board.m8.actionFailedFallback);
-      },
-      answerQuestion: async () => {
-        throw new Error(STRINGS.board.m8.actionFailedFallback);
-      },
-      mergeTask: async () => {
-        throw new Error(STRINGS.board.m8.actionFailedFallback);
-      },
-      openTask: (workItemId, tab) => onOpenTask?.(workItemId, tab),
-    }),
-    [onOpenTask],
+    () => {
+      const actionFailed = getStrings(boardLocale).board.m8.actionFailedFallback;
+      return {
+        resolveApproval: async () => {
+          throw new Error(actionFailed);
+        },
+        answerQuestion: async () => {
+          throw new Error(actionFailed);
+        },
+        mergeTask: async () => {
+          throw new Error(actionFailed);
+        },
+        openTask: (workItemId, tab) => onOpenTask?.(workItemId, tab),
+      };
+    },
+    [boardLocale, onOpenTask],
   );
 
   const handleDispatchM8Intent: BoardM8DispatchFn = useCallback(
     async opts => {
       if (!projectId) {
-        return { ok: false, error: STRINGS.board.m8.actionFailedFallback };
+        return { ok: false, error: getStrings(boardLocale).board.m8.actionFailedFallback };
       }
       const handlers = m8Handlers ?? fallbackM8Handlers;
       return dispatchBoardM8Intent({
@@ -1734,10 +1750,11 @@ export function BoardView({
         acceptedConfirmations: opts.acceptedConfirmations,
         requiredConfirmations: opts.requiredConfirmations,
         extraConfirm: opts.extraConfirm,
+        locale: boardLocale,
         onRefreshM8: refreshSceneM8,
       });
     },
-    [fallbackM8Handlers, m8Handlers, projectId, refreshSceneM8],
+    [boardLocale, fallbackM8Handlers, m8Handlers, projectId, refreshSceneM8],
   );
 
   const revisionTick = sceneState.kind === "ready" ? sceneState.revisionTick : 0;

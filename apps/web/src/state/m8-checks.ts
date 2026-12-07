@@ -14,7 +14,7 @@ import type {
   WorkItemReviewVerdict,
 } from "@ygg/protocol";
 import type { LandConfirmationRequired } from "../api/m8-client.js";
-import { STRINGS } from "../i18n/strings.js";
+import { STRINGS, getStrings, type UiLocale } from "../i18n/strings.js";
 
 import { acceptanceFailingCount, acceptanceResult } from "./m8-acceptance.js";
 
@@ -88,8 +88,8 @@ export function getCheckOutcomeLabel(outcome: WorkItemCheck["outcome"]): string 
   return STRINGS.checks.outcomes[outcome];
 }
 
-export function formatCheckCounts(counts: WorkItemCheckCounts): string {
-  return STRINGS.checks.countsSummary(counts);
+export function formatCheckCounts(counts: WorkItemCheckCounts, locale?: UiLocale): string {
+  return getStrings(locale).checks.countsSummary(counts);
 }
 
 export function getCheckCounts(check: WorkItemCheck | undefined): WorkItemCheckCounts | undefined {
@@ -264,39 +264,41 @@ export function getWorkItemDiffFlags(
 
 export function getActiveDiffFlags(
   diffFlags: WorkItemCandidateDiffFlags | undefined,
+  locale?: UiLocale,
 ): readonly ActiveDiffFlag[] {
   if (!diffFlags) return [];
+  const strings = getStrings(locale);
   const flags: ActiveDiffFlag[] = [];
   if (diffFlags.existingTestsModified === true) {
     flags.push({
       key: "existingTestsModified",
-      label: STRINGS.checks.diffFlags.existingTestsModified,
+      label: strings.checks.diffFlags.existingTestsModified,
       tone: "warning",
     });
   } else if (diffFlags.testsChanged && diffFlags.existingTestsModified === false) {
     flags.push({
       key: "testsAdded",
-      label: STRINGS.checks.diffFlags.testsAdded,
+      label: strings.checks.diffFlags.testsAdded,
       tone: "neutral",
     });
   } else if (diffFlags.testsChanged) {
     flags.push({
       key: "testsChanged",
-      label: STRINGS.checks.diffFlags.testsChanged,
+      label: strings.checks.diffFlags.testsChanged,
       tone: "warning",
     });
   }
   if (diffFlags.testEntryPointsChanged) {
     flags.push({
       key: "testEntryPointsChanged",
-      label: STRINGS.checks.diffFlags.testEntryPointsChanged,
+      label: strings.checks.diffFlags.testEntryPointsChanged,
       tone: "warning",
     });
   }
   if (diffFlags.dependencyFilesChanged) {
     flags.push({
       key: "dependencyFilesChanged",
-      label: STRINGS.checks.diffFlags.dependencyFilesChanged,
+      label: strings.checks.diffFlags.dependencyFilesChanged,
       tone: "warning",
     });
   }
