@@ -8,6 +8,7 @@ import type {
 } from "@ygg/protocol";
 import { STRINGS } from "../i18n/strings.js";
 import { AgentQuotaHint } from "./AgentQuotaHint.js";
+import { MarkdownText } from "./MarkdownText.js";
 import { isCheckingAcceptance } from "../state/m8-acceptance.js";
 import { formatShortSha } from "../state/board.js";
 import {
@@ -177,7 +178,7 @@ function WorkerTimelineItem({
       return (
         <div className={`msg msg-agent ${item.final || disconnected ? "" : "is-streaming"}`}>
           <div className="msg-text">
-            {item.text}
+            <MarkdownText text={item.text} streaming={!item.final} />
             {!item.final && !disconnected && <span className="stream-caret" aria-label="Streaming" />}
           </div>
         </div>
@@ -541,7 +542,9 @@ export function TaskPanel({
           <div className="m8-task-thread">
             <div className="m8-task-brief-card">
               <div className="m8-section-mini-label">{STRINGS.task.briefHeading}</div>
-              <div className="m8-task-brief-text">{workItem.brief}</div>
+              <div className="m8-task-brief-text">
+                <MarkdownText text={workItem.brief} />
+              </div>
               {workItem.state === "waiting" && (
                 <div
                   className="m8-task-wait-box"
@@ -589,7 +592,13 @@ export function TaskPanel({
                         {STRINGS.cards.deliveryLabels[msg.delivery]}
                       </span>
                     </div>
-                    <div className="msg-text">{msg.text}</div>
+                    <div className="msg-text">
+                      {msg.source === "coordinator" ? (
+                        <MarkdownText text={msg.text} />
+                      ) : (
+                        msg.text
+                      )}
+                    </div>
                   </div>
                 ))}
               </div>
