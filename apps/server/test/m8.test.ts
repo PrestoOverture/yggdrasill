@@ -530,6 +530,41 @@ sandboxTest("coordinator briefing replies stay in History and user replies reach
   } finally { await h.close(); }
 }, testTimeout);
 
+sandboxTest("restart reports a disconnected coordinator until the next message starts a fresh briefing", async () => {
+  const h = await harness({ traceModes: true });
+  try {
+    const first = (await h.select()).conversation.coordinator!.sessionId!;
+    expect((await h.history()).conversation.coordinator).toMatchObject({ sessionId: first, status: "idle" });
+    const trace = await h.modeTrace("coordinator");
+    expect(trace.length).toBeGreaterThan(0);
+
+    await h.restart();
+    const frames = h.connect(true);
+    await until("M8 resubscription", () => frames.find(frame => frame.type === "m8_ready"));
+    expect((await h.history()).conversation.coordinator).toMatchObject({
+      sessionId: first, status: "closed",
+      detail: "The coordinator is not running. Your next message starts a new session.",
+    });
+    expect(h.store.listSessions(h.project.id).map(session => session.id)).toEqual([first]);
+    expect(await h.modeTrace("coordinator")).toEqual(trace);
+
+    const sent = await h.send("Continue after the server restart");
+    await h.reply("Acknowledged");
+    const second = await until("idle replacement coordinator", async () => {
+      const { coordinator } = (await h.history()).conversation;
+      return coordinator?.status === "idle" && coordinator.sessionId !== first ? coordinator.sessionId ?? undefined : undefined;
+    });
+    const prompts = coordinatorPrompts(h, second);
+    expect(prompts.map(prompt => prompt.coordinatorTurnKind)).toEqual(["briefing"]);
+    expect(prompts[0]!.text).toContain(`Person message ${sent.seq}\nContinue after the server restart`);
+    await until("replacement coordinator running over WebSocket", () => frames.find(frame =>
+      frame.type === "m8_conversation" && frame.conversation.coordinator?.sessionId === second &&
+      frame.conversation.coordinator.status === "running"));
+    expect(frames.some(frame => frame.type === "m8_conversation" && frame.conversation.coordinator?.sessionId === first &&
+      frame.conversation.coordinator.status === "idle")).toBeFalse();
+  } finally { await h.close(); }
+}, testTimeout);
+
 sandboxTest("restart during a coordinator briefing retains partial output only in History", async () => {
   const h = await harness({ holdBriefing: true });
   try {

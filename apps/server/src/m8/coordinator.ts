@@ -14,6 +14,7 @@ import { checkSummary, isTurnActivity, readyToLandDetail, type TaskSignal } from
 
 const confirmationTtlMs = 5 * 60_000;
 const unansweredTextLimit = 128 * 1024;
+const restartDetail = "The coordinator is not running. Your next message starts a new session.";
 // Older queued wakes identify a Ready signal by its detail alone.
 const isReadyWakeDetail = (detail: string) => detail.startsWith("Worker finished. Integration is ready to ");
 type Confirmation = { key: string; token: string; until: number };
@@ -550,8 +551,8 @@ export function createCoordinator(store: Store, projectState: ProjectStateManage
       const old = tx.project.conversation.coordinator;
       if (old) {
         const session = old.sessionId ? store.getSession(old.sessionId) : undefined;
-        if (session && !["error", "closed"].includes(old.status) &&
-            !["error", "closed"].includes(session.status)) {
+        // A prior restart can mark the conversation closed while durable review work is still recoverable.
+        if (session && old.status !== "error" && !["error", "closed"].includes(session.status)) {
           recovering.add(id);
           // Only wakes the previous process had not delivered can follow the new session.
           for (const turn of db.turns.list(id)) {
@@ -563,7 +564,11 @@ export function createCoordinator(store: Store, projectState: ProjectStateManage
           }
         }
         const interrupted = Boolean(turns.length || streams.length || session?.status === "interrupted");
-        tx.project.conversation.coordinator = { ...old, status: interrupted ? "interrupted" : old.status };
+        if (interrupted || old.status !== "error") {
+          tx.project.conversation.coordinator = {
+            ...old, status: interrupted ? "interrupted" : "closed", detail: restartDetail, quotaError: undefined,
+          };
+        }
         tx.conversation();
       }
     });

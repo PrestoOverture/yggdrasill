@@ -102,6 +102,7 @@ export const boardSceneM8Schema = z.object({
   titles: z.object({
     needsYou: z.string(), readyToMerge: z.string(), waitingForYou: z.string(), comingUp: z.string(),
     alsoAffects: z.string(), upcomingMarker: z.string(), projectWide: z.string().optional(),
+    coordinator: z.string().optional(),
   }),
   /** Pending approval and question cards, one per card ID, in conversation order. */
   decisions: z.array(boardM8DecisionSchema),
@@ -364,5 +365,5 @@ export function compileBoardSceneM8(
     }];
   });
 
-  return { revision: snapshot.revision, titles: { ...text.titles }, decisions, ready, upcoming };
+  return { revision: snapshot.revision, titles: { ...text.titles, coordinator: text.coordinator }, decisions, ready, upcoming };
 }

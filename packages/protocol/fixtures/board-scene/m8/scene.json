@@ -1957,7 +1957,8 @@
       "comingUp": "Coming up",
       "alsoAffects": "Also affects",
       "upcomingMarker": "Planned work coming up",
-      "projectWide": "Project-wide"
+      "projectWide": "Project-wide",
+      "coordinator": "Coordinator"
     },
     "decisions": [
       {
