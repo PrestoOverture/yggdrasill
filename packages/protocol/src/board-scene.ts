@@ -149,6 +149,7 @@ const graphSchema = z.object({
 
 export const boardSceneSchema = z.object({
   version: z.literal(4),
+  language: z.enum(["zh", "en"]).optional(),
   hud: z.object({
     counts: z.object({
       failed: z.number(), stale: z.number(), untested: z.number(),
@@ -357,8 +358,12 @@ const TEXT = {
 
 type SceneText = typeof TEXT.en;
 
+function sceneLanguage(language?: string): keyof typeof TEXT {
+  return /^zh(?:-|$)/i.test(language ?? "") ? "zh" : "en";
+}
+
 function sceneText(language?: string): SceneText {
-  return /^zh(?:-|$)/i.test(language ?? "") ? TEXT.zh : TEXT.en;
+  return TEXT[sceneLanguage(language)];
 }
 
 export function boardSampleSceneText(language?: string) {
@@ -729,7 +734,8 @@ export function applyBoardSceneM8(base: BoardScene, m8: BoardSceneM8): BoardScen
 }
 
 function compileBaseScene(view: BoardView, opts: Omit<BoardSceneOptions, "m8">): BoardScene {
-  const text = sceneText(view.language);
+  const language = sceneLanguage(view.language);
+  const text = TEXT[language];
   const counts = { failed: 0, stale: 0, untested: 0, passed: 0, passed_verified: 0, passed_unfalsified: 0, changed: 0, active: 0 };
   const lastRun = view.lastRun ? lastRunSchema.parse({
     ...view.lastRun,
@@ -867,6 +873,7 @@ function compileBaseScene(view: BoardView, opts: Omit<BoardSceneOptions, "m8">):
   const { graph, features: railFeatures } = compileGraph(view, map.features, features, changedOrFailed, text);
   return {
     version: 4,
+    language,
     hud: {
       counts, head: view.head, lastRun, running, coverageGap: view.coverageGap.count,
       ...(view.runningVerify && { runningVerify: runningBoardVerifySchema.parse(view.runningVerify) }),

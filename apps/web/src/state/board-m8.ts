@@ -16,7 +16,7 @@ import {
   type WorkItem,
   type WorkItemCandidateChanged,
 } from "@ygg/protocol";
-import { getStrings, parseUiLocale, type UiLocale } from "../i18n/strings.js";
+import { getStrings, type UiLocale } from "../i18n/strings.js";
 import {
   ApiClientError,
   type BoardSceneFetchResult,
@@ -200,15 +200,10 @@ export type DispatchBoardM8IntentResult =
     };
 
 /**
- * Derive the Board rail locale (`zh` or `en`) from a compiled `BoardScene`.
- * Prefers an explicit `language` property when present (using the same `zh*` rule as
- * `boardM8Text` in `@ygg/protocol`), and falls back to the compiler-generated headings
- * (`scene.m8.titles` / `scene.rail.titles`) when `BoardScene` v4 omits `language`.
+ * Use the compiler's locale, falling back to headings for scenes without `language`.
  */
-export function deriveBoardSceneLocale(scene: BoardScene & { language?: string }): UiLocale {
-  if (typeof scene.language === "string" && scene.language.trim().length > 0) {
-    return parseUiLocale(scene.language);
-  }
+export function deriveBoardSceneLocale(scene: BoardScene): UiLocale {
+  if (scene.language !== undefined) return scene.language;
   const compilerTitles = [
     scene.m8?.titles.needsYou,
     scene.m8?.titles.readyToMerge,
