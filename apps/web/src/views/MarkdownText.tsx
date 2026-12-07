@@ -1,0 +1,253 @@
+import { Fragment, memo, useMemo, type ReactNode } from "react";
+import {
+  parseMarkdownDocument,
+  type MarkdownBlockNode,
+  type MarkdownInlineNode,
+} from "../state/markdown.js";
+
+function renderInlineNodes(
+  nodes: readonly MarkdownInlineNode[],
+  streaming: boolean,
+  inLink: boolean,
+): ReactNode[] {
+  return nodes.map((node, index) => {
+    switch (node.kind) {
+      case "text":
+        return <Fragment key={index}>{node.text}</Fragment>;
+      case "strong":
+        return <strong key={index}>{renderInlineNodes(node.children, streaming, inLink)}</strong>;
+      case "em":
+        return <em key={index}>{renderInlineNodes(node.children, streaming, inLink)}</em>;
+      case "del":
+        return <del key={index}>{renderInlineNodes(node.children, streaming, inLink)}</del>;
+      case "codespan":
+        return (
+          <code key={index} className="md-codespan">
+            {node.text}
+          </code>
+        );
+      case "br":
+        return <br key={index} />;
+      case "checkbox":
+        return (
+          <input
+            key={index}
+            type="checkbox"
+            className="md-task-checkbox"
+            checked={node.checked}
+            disabled
+            readOnly
+          />
+        );
+      case "image":
+        return (
+          <span key={index} className="md-image-inert">
+            {node.alt.trim() ? `[Image: ${node.alt}]` : "[Image]"}
+          </span>
+        );
+      case "link": {
+        const content = renderInlineNodes(node.children, streaming, true);
+        if (!streaming && !inLink && node.safeLink) {
+          return (
+            <a
+              key={index}
+              href={node.safeLink.href}
+              target="_blank"
+              rel="noopener noreferrer"
+              title={node.safeLink.host}
+              className="md-link"
+            >
+              {content}
+            </a>
+          );
+        }
+        return (
+          <span key={index} className="md-link-inert">
+            {content}
+          </span>
+        );
+      }
+    }
+  });
+}
+
+function renderHeading(
+  depth: 1 | 2 | 3 | 4 | 5 | 6,
+  children: ReactNode[],
+  key: number,
+): ReactNode {
+  const className = `md-heading md-h${depth}`;
+  switch (depth) {
+    case 1:
+      return (
+        <h1 key={key} className={className}>
+          {children}
+        </h1>
+      );
+    case 2:
+      return (
+        <h2 key={key} className={className}>
+          {children}
+        </h2>
+      );
+    case 3:
+      return (
+        <h3 key={key} className={className}>
+          {children}
+        </h3>
+      );
+    case 4:
+      return (
+        <h4 key={key} className={className}>
+          {children}
+        </h4>
+      );
+    case 5:
+      return (
+        <h5 key={key} className={className}>
+          {children}
+        </h5>
+      );
+    case 6:
+      return (
+        <h6 key={key} className={className}>
+          {children}
+        </h6>
+      );
+  }
+}
+
+function renderBlockNodes(
+  blocks: readonly MarkdownBlockNode[],
+  streaming: boolean,
+): ReactNode[] {
+  return blocks.map((block, index) => {
+    switch (block.kind) {
+      case "paragraph":
+        return (
+          <p key={index} className="md-p">
+            {renderInlineNodes(block.children, streaming, false)}
+          </p>
+        );
+      case "inline_group":
+        return (
+          <Fragment key={index}>
+            {renderInlineNodes(block.children, streaming, false)}
+          </Fragment>
+        );
+      case "heading":
+        return renderHeading(
+          block.depth,
+          renderInlineNodes(block.children, streaming, false),
+          index,
+        );
+      case "code":
+        return (
+          <div key={index} className="md-code-block" data-lang={block.lang ?? undefined}>
+            {block.lang && <div className="md-code-lang">{block.lang}</div>}
+            <pre className="md-pre">
+              <code>{block.text}</code>
+            </pre>
+          </div>
+        );
+      case "blockquote":
+        return (
+          <blockquote key={index} className="md-blockquote">
+            {renderBlockNodes(block.children, streaming)}
+          </blockquote>
+        );
+      case "list": {
+        const listClass = `md-list${block.allTask ? " md-task-list" : ""}`;
+        const items = block.items.map((item, itemIndex) => (
+          <li key={itemIndex} className={item.task ? "md-task-item" : undefined}>
+            {renderBlockNodes(item.children, streaming)}
+          </li>
+        ));
+        if (block.ordered) {
+          return (
+            <ol
+              key={index}
+              className={listClass}
+              start={block.start !== 1 ? block.start : undefined}
+            >
+              {items}
+            </ol>
+          );
+        }
+        return (
+          <ul key={index} className={listClass}>
+            {items}
+          </ul>
+        );
+      }
+      case "table":
+        return (
+          <div key={index} className="md-table-wrap">
+            <table className="md-table">
+              <thead>
+                <tr>
+                  {block.header.map((cell, cellIndex) => (
+                    <th
+                      key={cellIndex}
+                      style={cell.align ? { textAlign: cell.align } : undefined}
+                    >
+                      {renderInlineNodes(cell.children, streaming, false)}
+                    </th>
+                  ))}
+                </tr>
+              </thead>
+              {block.rows.length > 0 && (
+                <tbody>
+                  {block.rows.map((row, rowIndex) => (
+                    <tr key={rowIndex}>
+                      {row.map((cell, cellIndex) => (
+                        <td
+                          key={cellIndex}
+                          style={cell.align ? { textAlign: cell.align } : undefined}
+                        >
+                          {renderInlineNodes(cell.children, streaming, false)}
+                        </td>
+                      ))}
+                    </tr>
+                  ))}
+                </tbody>
+              )}
+            </table>
+          </div>
+        );
+      case "hr":
+        return <hr key={index} className="md-hr" />;
+      case "html_text":
+        return (
+          <p key={index} className="md-p md-raw-html">
+            {block.text}
+          </p>
+        );
+    }
+  });
+}
+
+export type MarkdownTextProps = {
+  text: string;
+  streaming?: boolean;
+  className?: string;
+};
+
+export const MarkdownText = memo(function MarkdownText({
+  text,
+  streaming = false,
+  className,
+}: MarkdownTextProps) {
+  const doc = useMemo(() => parseMarkdownDocument(text), [text]);
+  const rootClass = className ? `md-root ${className}` : "md-root";
+
+  if (doc.kind === "plain") {
+    return <div className={`${rootClass} md-plain`}>{doc.text}</div>;
+  }
+
+  if (doc.blocks.length === 0) {
+    return null;
+  }
+
+  return <div className={rootClass}>{renderBlockNodes(doc.blocks, streaming)}</div>;
+});

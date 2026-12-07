@@ -36,6 +36,7 @@ import {
 } from "./ConversationCardView.js";
 import { CoordinatorPicker } from "./CoordinatorPicker.js";
 import { AgentQuotaHint } from "./AgentQuotaHint.js";
+import { MarkdownText } from "./MarkdownText.js";
 
 export function ClosedTaskOfferBanner({
   offer,
@@ -480,7 +481,10 @@ export function ConversationView({
                     </span>
                   </div>
                   <div className="msg-text">
-                    {message.text}
+                    <MarkdownText
+                      text={message.text}
+                      streaming={message.status !== "complete"}
+                    />
                     {message.status === "streaming" && !disconnected && (
                       <span
                         className="stream-caret"

@@ -1,0 +1,638 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { describe, expect, it } from "bun:test";
+import { renderToStaticMarkup } from "react-dom/server";
+import type {
+  AgentEvent,
+  ConversationCardEntry,
+  ConversationEntry,
+  WorkItem,
+  WorkItemDetailResponse,
+} from "@ygg/protocol";
+import { createM8StubRuntime } from "../api/m8-stub.js";
+import { deriveCardSupersedingMaps } from "./m8-cards.js";
+import {
+  MAX_MARKDOWN_LENGTH,
+  evaluateMarkdownUrl,
+  isExternalHostname,
+  parseMarkdownDocument,
+} from "./markdown.js";
+import {
+  ConversationCardView,
+  type CardActionCallbacks,
+} from "../views/ConversationCardView.js";
+import { ConversationView } from "../views/ConversationView.js";
+import { MarkdownText } from "../views/MarkdownText.js";
+import { TaskPanel } from "../views/TaskPanel.js";
+
+const noopCallbacks: CardActionCallbacks = {
+  onOpenTask: () => {},
+  onResolveApproval: async () => {},
+  onAnswerQuestion: async () => {},
+  onReassignRoute: async () => {},
+  onLandTask: async () => ({ status: "accepted" }),
+  onRunHostCheckTask: async () => {},
+  onRebaseRetestTask: async () => {},
+  onCancelTask: async () => {},
+  onDiscardTask: async () => {},
+};
+
+describe("Markdown URL policy", () => {
+  it("allows absolute http, https, and mailto URLs with external-looking hosts", () => {
+    expect(evaluateMarkdownUrl("https://example.com/docs?a=1&b=2#top")).toEqual({
+      href: "https://example.com/docs?a=1&b=2#top",
+      host: "example.com",
+    });
+    expect(evaluateMarkdownUrl("http://docs.example.org:8080/guide")).toEqual({
+      href: "http://docs.example.org:8080/guide",
+      host: "docs.example.org:8080",
+    });
+    expect(evaluateMarkdownUrl("https://x.example/p")).toEqual({
+      href: "https://x.example/p",
+      host: "x.example",
+    });
+    expect(evaluateMarkdownUrl("https://example.com/q?a=1&amp;b=2")).toEqual({
+      href: "https://example.com/q?a=1&b=2",
+      host: "example.com",
+    });
+    expect(evaluateMarkdownUrl("mailto:team@example.com")).toEqual({
+      href: "mailto:team@example.com",
+      host: "example.com",
+    });
+    expect(evaluateMarkdownUrl("mailto:alice+tag@sub.example.org?subject=Hi")).toEqual({
+      href: "mailto:alice+tag@sub.example.org?subject=Hi",
+      host: "sub.example.org",
+    });
+  });
+
+  it("rejects unsafe schemes, obfuscations, relative URLs, and protocol-relative URLs", () => {
+    const rejected = [
+      "javascript:alert(1)",
+      "JaVaScRiPt:alert(1)",
+      "JAVASCRIPT:void(0)",
+      "&#106;avascript:alert(1)",
+      "&#x6a;avascript:alert(1)",
+      "&#106avascript:alert(1)",
+      "java&#x73;cript:alert(1)",
+      "java&#x09;script:alert(1)",
+      "javascript&colon;alert(1)",
+      "  javascript:alert(1)",
+      "\tjavascript:alert(1)",
+      "\njavascript:alert(1)",
+      "\x01javascript:alert(1)",
+      "\x00https://example.com",
+      "https://example.com/\x07bad",
+      "  https://example.com",
+      "data:text/html,<script>alert(1)</script>",
+      "DATA:text/plain,hello",
+      "vbscript:msgbox(1)",
+      "file:///etc/passwd",
+      "file://localhost/etc/hosts",
+      "/api/sessions",
+      "./local.md",
+      "../secret.txt",
+      "relative/path",
+      "#section",
+      "?query=1",
+      "//example.com/path",
+      "//localhost:4317/api",
+      "https:example.com",
+    ];
+
+    for (const url of rejected) {
+      expect(evaluateMarkdownUrl(url)).toBeNull();
+    }
+  });
+
+  it("rejects localhost, loopback, IP literals, private/link-local ranges, single-label, *.local, and credentials", () => {
+    const rejected = [
+      "http://localhost",
+      "http://localhost:4317/api",
+      "https://localhost./path",
+      "https://app.localhost/path",
+      "http://127.0.0.1",
+      "http://127.0.0.1:4317",
+      "http://127.0.0.2/",
+      "http://[::1]",
+      "http://[::1]:4317/",
+      "http://[::ffff:127.0.0.1]/",
+      "http://10.0.0.1/",
+      "http://10.255.255.254/admin",
+      "http://192.168.1.1/",
+      "http://172.16.0.1/",
+      "http://172.31.255.254/",
+      "http://169.254.169.254/latest/meta-data/",
+      "http://8.8.8.8/",
+      "http://1.1.1.1/",
+      "http://0.0.0.0/",
+      "http://2130706433/",
+      "http://0x7f000001/",
+      "http://0177.0.0.1/",
+      "http://[2606:4700:4700::1111]/",
+      "https://intranet/dashboard",
+      "http://server:8080/status",
+      "http://printer.local",
+      "https://my-mac.local./api",
+      "https://sub.device.local/info",
+      "https://user:pass@example.com/path",
+      "https://user@example.com/path",
+      "https://@example.com/path",
+      "https://user&#x3a;pass&#x40;example.com/path",
+      "mailto:admin@localhost",
+      "mailto:admin@127.0.0.1",
+      "mailto:admin@printer.local",
+      "mailto:admin@intranet",
+      "mailto:",
+      "mailto://example.com",
+    ];
+
+    for (const url of rejected) {
+      expect(evaluateMarkdownUrl(url)).toBeNull();
+    }
+    expect(isExternalHostname("example.com")).toBe(true);
+    expect(isExternalHostname("127.0.0.1")).toBe(false);
+    expect(isExternalHostname("foo.local")).toBe(false);
+  });
+
+  it("renders allowed links with target, rel, and host title, and keeps disallowed links inert", () => {
+    const md = [
+      "[Docs](https://docs.example.com/guide)",
+      "[Email](mailto:team@example.org)",
+      "[XSS](javascript:alert(1))",
+      "[EntityXSS](&#106;avascript:alert(1))",
+      "[Local](http://127.0.0.1:4317/api)",
+      "[Creds](https://user:pass@example.com/secret)",
+      "[Rel](/api/sessions)",
+    ].join(" | ");
+
+    const html = renderToStaticMarkup(<MarkdownText text={md} />);
+
+    expect(html).toContain(
+      '<a href="https://docs.example.com/guide" target="_blank" rel="noopener noreferrer" title="docs.example.com" class="md-link">Docs</a>',
+    );
+    expect(html).toContain(
+      '<a href="mailto:team@example.org" target="_blank" rel="noopener noreferrer" title="example.org" class="md-link">Email</a>',
+    );
+    expect(html).not.toContain("javascript:");
+    expect(html).not.toContain("127.0.0.1");
+    expect(html).not.toContain("user:pass");
+    expect(html).not.toContain('href="/api/sessions"');
+    expect(html).toContain(">XSS<");
+    expect(html).toContain(">EntityXSS<");
+    expect(html).toContain(">Local<");
+    expect(html).toContain(">Creds<");
+    expect(html).toContain(">Rel<");
+  });
+});
+
+describe("MarkdownText rendering", () => {
+  it("renders raw HTML payloads as visible escaped text and emits no dangerous elements", () => {
+    const md = [
+      "<script>alert(1)</script>",
+      "",
+      "Inline <img src=x onerror=alert(1)> payload.",
+      "",
+      '<iframe src="https://evil.example"></iframe>',
+      "",
+      '<a href="javascript:alert(1)">raw anchor</a>',
+    ].join("\n");
+
+    const html = renderToStaticMarkup(<MarkdownText text={md} />);
+
+    expect(html).not.toMatch(/<script\b/i);
+    expect(html).not.toMatch(/<img\b/i);
+    expect(html).not.toMatch(/<iframe\b/i);
+    expect(html).not.toMatch(/<a\b/i);
+    expect(html).not.toMatch(/<[^>]+\bonerror\s*=/i);
+    expect(html).toContain("&lt;script&gt;alert(1)&lt;/script&gt;");
+    expect(html).toContain("&lt;img src=x onerror=alert(1)&gt;");
+    expect(html).toContain("&lt;iframe src=&quot;https://evil.example&quot;&gt;&lt;/iframe&gt;");
+  });
+
+  it("renders images as inert [Image: alt] text with no <img> element", () => {
+    const html = renderToStaticMarkup(
+      <MarkdownText text={"![a](https://x.example/p.png) and ![](https://x.example/b.png)"} />,
+    );
+
+    expect(html).not.toMatch(/<img\b/i);
+    expect(html).not.toContain("x.example");
+    expect(html).toContain("[Image: a]");
+    expect(html).toContain("[Image]");
+  });
+
+  it("renders GFM tables inside a horizontal scroll wrapper with cell alignment", () => {
+    const md = [
+      "| Name | Count | Notes |",
+      "| :--- | :---: | ---: |",
+      "| `Array<T>` | 3 | a & b |",
+    ].join("\n");
+
+    const html = renderToStaticMarkup(<MarkdownText text={md} />);
+
+    expect(html).toContain('<div class="md-table-wrap"><table class="md-table">');
+    expect(html).toContain('<th style="text-align:left">Name</th>');
+    expect(html).toContain('<th style="text-align:center">Count</th>');
+    expect(html).toContain('<th style="text-align:right">Notes</th>');
+    expect(html).toContain('<code class="md-codespan">Array&lt;T&gt;</code>');
+    expect(html).toContain("a &amp; b");
+    expect(html).not.toContain("&amp;lt;");
+    expect(html).not.toContain("&amp;amp;");
+  });
+
+  it("renders fenced code, inline code, and prose without double-escaping generics or ampersands", () => {
+    const md = [
+      'Prose with Array<T> and a & b plus "quotes".',
+      "",
+      "Inline `Array<T> & a` and literal `&lt;div&gt;`.",
+      "",
+      "```ts",
+      'const items: Array<T> = a & b ? "x" : \'y\';',
+      "```",
+    ].join("\n");
+
+    const html = renderToStaticMarkup(<MarkdownText text={md} />);
+
+    expect(html).toContain("Prose with Array&lt;T&gt; and a &amp; b plus &quot;quotes&quot;.");
+    expect(html).toContain('<code class="md-codespan">Array&lt;T&gt; &amp; a</code>');
+    expect(html).toContain('<code class="md-codespan">&amp;lt;div&amp;gt;</code>');
+    expect(html).toContain('<div class="md-code-lang">ts</div>');
+    expect(html).toContain(
+      '<pre class="md-pre"><code>const items: Array&lt;T&gt; = a &amp; b ? &quot;x&quot; : &#x27;y&#x27;;</code></pre>',
+    );
+  });
+
+  it("renders read-only GFM task lists and properly nested lists", () => {
+    const md = [
+      "- [x] Done task",
+      "- [ ] Open task",
+      "  1. First nested step",
+      "  2. Second nested step",
+      "     - Deep bullet",
+    ].join("\n");
+
+    const html = renderToStaticMarkup(<MarkdownText text={md} />);
+
+    expect(html).toContain(
+      '<li class="md-task-item"><input type="checkbox" class="md-task-checkbox" disabled="" readOnly="" checked=""/>Done task</li>',
+    );
+    expect(html).toContain(
+      '<li class="md-task-item"><input type="checkbox" class="md-task-checkbox" disabled="" readOnly=""/>Open task<ol class="md-list"><li>First nested step</li><li>Second nested step<ul class="md-list"><li>Deep bullet</li></ul></li></ol></li>',
+    );
+
+    const looseHtml = renderToStaticMarkup(
+      <MarkdownText text={"- [x] Loose done\n\n  Second paragraph\n\n- [ ] Loose open"} />,
+    );
+    expect(looseHtml).toContain(
+      '<input type="checkbox" class="md-task-checkbox" disabled="" readOnly="" checked=""/>Loose done',
+    );
+    expect(looseHtml).toContain("<p class=\"md-p\">Second paragraph</p>");
+    expect(looseHtml).toContain(
+      '<input type="checkbox" class="md-task-checkbox" disabled="" readOnly=""/>Loose open',
+    );
+  });
+
+  it("supports headings, emphasis, strikethrough, blockquotes, horizontal rules, and autolinks", () => {
+    const md = [
+      "# Heading 1",
+      "## Heading 2",
+      "### Heading 3",
+      "",
+      "**bold** *italic* ~~gone~~",
+      "",
+      "> Quoted note",
+      "",
+      "---",
+      "",
+      "See https://example.com/status",
+    ].join("\n");
+
+    const html = renderToStaticMarkup(<MarkdownText text={md} />);
+
+    expect(html).toContain('<h1 class="md-heading md-h1">Heading 1</h1>');
+    expect(html).toContain('<h2 class="md-heading md-h2">Heading 2</h2>');
+    expect(html).toContain('<h3 class="md-heading md-h3">Heading 3</h3>');
+    expect(html).toContain("<strong>bold</strong>");
+    expect(html).toContain("<em>italic</em>");
+    expect(html).toContain("<del>gone</del>");
+    expect(html).toContain('<blockquote class="md-blockquote"><p class="md-p">Quoted note</p></blockquote>');
+    expect(html).toContain('<hr class="md-hr"/>');
+    expect(html).toContain(
+      '<a href="https://example.com/status" target="_blank" rel="noopener noreferrer" title="example.com" class="md-link">https://example.com/status</a>',
+    );
+  });
+
+  it("resets white-space on the markdown root and enables horizontal scroll for code and tables in styles.css", () => {
+    const css = readFileSync(resolve(import.meta.dir, "../styles.css"), "utf8");
+    expect(css).toMatch(/\.md-root\s*\{[^}]*white-space:\s*normal;/);
+    expect(css).toMatch(/\.md-pre\s*\{[^}]*white-space:\s*pre;[^}]*overflow-x:\s*auto;/);
+    expect(css).toMatch(/\.md-table-wrap\s*\{[^}]*overflow-x:\s*auto;/);
+  });
+});
+
+describe("Markdown streaming and ceiling behavior", () => {
+  it("renders every streaming prefix without throwing, keeps links inert while streaming, and matches one-shot on completion", () => {
+    const chunks = [
+      "## Summary\n\nCheck [the ",
+      "docs](https://example.com/gu",
+      "ide) and `Array<T>`.\n\n```",
+      "ts\nconst x: Array<T> = a",
+      " & b;\n```\n\n| Col A | Col B |\n| :",
+      "--- | --- |\n| 1 | 2 |\n\nNote <img src=x on",
+      "error=alert(1)> end.",
+    ];
+
+    let accumulated = "";
+    for (const chunk of chunks) {
+      accumulated += chunk;
+      const streamingHtml = renderToStaticMarkup(
+        <MarkdownText text={accumulated} streaming={true} />,
+      );
+      expect(streamingHtml).not.toMatch(/<a\b/i);
+      expect(streamingHtml).not.toContain("href=");
+      expect(streamingHtml).not.toMatch(/<img\b/i);
+    }
+
+    const fullReply = chunks.join("");
+    const completedFromStream = renderToStaticMarkup(
+      <MarkdownText text={accumulated} streaming={false} />,
+    );
+    const oneShot = renderToStaticMarkup(<MarkdownText text={fullReply} />);
+
+    expect(completedFromStream).toBe(oneShot);
+    expect(completedFromStream).toContain(
+      '<a href="https://example.com/guide" target="_blank" rel="noopener noreferrer" title="example.com" class="md-link">the docs</a>',
+    );
+    expect(completedFromStream).toContain("<table");
+    expect(completedFromStream).toContain("<pre class=\"md-pre\"><code>const x: Array&lt;T&gt; = a &amp; b;</code></pre>");
+  });
+
+  it("handles 64 KiB pathological inputs within a bounded time and falls back to verbatim plain text above 65,536 code units", () => {
+    const pathologicalInputs = [
+      ("[".repeat(32_768) + "]".repeat(32_768)).slice(0, MAX_MARKDOWN_LENGTH),
+      ("*a ".repeat(22_000)).slice(0, MAX_MARKDOWN_LENGTH),
+      ("[a](".repeat(16_384)).slice(0, MAX_MARKDOWN_LENGTH),
+      ("> ".repeat(30_000) + "hi").slice(0, MAX_MARKDOWN_LENGTH),
+    ];
+
+    const start = performance.now();
+    for (const input of pathologicalInputs) {
+      expect(input.length).toBeLessThanOrEqual(MAX_MARKDOWN_LENGTH);
+      const html = renderToStaticMarkup(<MarkdownText text={input} />);
+      expect(html.length).toBeGreaterThan(0);
+    }
+    const elapsedMs = performance.now() - start;
+    expect(elapsedMs).toBeLessThan(1000);
+
+    const exactBoundary = "**bold** " + "a".repeat(MAX_MARKDOWN_LENGTH - "**bold** ".length);
+    expect(exactBoundary.length).toBe(MAX_MARKDOWN_LENGTH);
+    expect(parseMarkdownDocument(exactBoundary).kind).toBe("blocks");
+    expect(renderToStaticMarkup(<MarkdownText text={exactBoundary} />)).toContain("<strong>bold</strong>");
+
+    const overCeiling = "**bold** [link](https://example.com) " + "a".repeat(MAX_MARKDOWN_LENGTH);
+    expect(overCeiling.length).toBeGreaterThan(MAX_MARKDOWN_LENGTH);
+    expect(parseMarkdownDocument(overCeiling)).toEqual({ kind: "plain", text: overCeiling });
+    const overHtml = renderToStaticMarkup(<MarkdownText text={overCeiling} />);
+    expect(overHtml).toContain("md-plain");
+    expect(overHtml).toContain("**bold** [link](https://example.com)");
+    expect(overHtml).not.toContain("<strong>");
+    expect(overHtml).not.toMatch(/<a\b/i);
+  });
+});
+
+describe("Rendered vs literal web surfaces", () => {
+  it("renders markdown for coordinator replies and keeps person messages literal in ConversationView", async () => {
+    const stub = createM8StubRuntime();
+    const { conversation } = await stub.m8.getConversation("records");
+
+    const entries: ConversationEntry[] = [
+      {
+        id: "user-1",
+        projectId: conversation.projectId,
+        seq: 1,
+        createdAt: "2026-12-07T10:00:00.000Z",
+        kind: "message",
+        message: {
+          role: "user",
+          text: "**user literal** [not a link](https://example.com)",
+          anchors: [],
+        },
+      },
+      {
+        id: "coord-complete",
+        projectId: conversation.projectId,
+        seq: 2,
+        createdAt: "2026-12-07T10:01:00.000Z",
+        kind: "message",
+        message: {
+          role: "coordinator",
+          sessionId: "sess-1",
+          status: "complete",
+          text: "**coordinator bold** and [guide](https://example.com/guide)",
+        },
+      },
+      {
+        id: "coord-streaming",
+        projectId: conversation.projectId,
+        seq: 3,
+        createdAt: "2026-12-07T10:02:00.000Z",
+        kind: "message",
+        message: {
+          role: "coordinator",
+          sessionId: "sess-1",
+          status: "streaming",
+          text: "**streaming bold** [pending](https://example.com/pending)",
+        },
+      },
+      {
+        id: "coord-interrupted",
+        projectId: conversation.projectId,
+        seq: 4,
+        createdAt: "2026-12-07T10:03:00.000Z",
+        kind: "message",
+        message: {
+          role: "coordinator",
+          sessionId: "sess-1",
+          status: "interrupted",
+          text: "**interrupted bold** [partial](https://example.com/partial)",
+        },
+      },
+    ];
+
+    const html = renderToStaticMarkup(
+      <ConversationView
+        conversation={conversation}
+        entries={entries}
+        nextBeforeSeq={null}
+        loadingHistory={false}
+        workItems={[]}
+        boardScene={null}
+        profiles={[]}
+        agents={[]}
+        composerAnchors={[]}
+        coordinatorBusy={false}
+        coordinatorError={null}
+        onSelectCoordinator={async () => {}}
+        onOpenProfilesSettings={() => {}}
+        onLoadEarlier={async () => {}}
+        onSendMessage={async () => {}}
+        onRemoveAnchor={() => {}}
+        onOpenBoardAnchor={() => {}}
+        cardCallbacks={noopCallbacks}
+      />,
+    );
+
+    // Person message stays literal
+    expect(html).toContain(
+      '<div class="msg-text">**user literal** [not a link](https://example.com)</div>',
+    );
+    // Completed coordinator reply renders markdown + active external link
+    expect(html).toContain("<strong>coordinator bold</strong>");
+    expect(html).toContain(
+      '<a href="https://example.com/guide" target="_blank" rel="noopener noreferrer" title="example.com" class="md-link">guide</a>',
+    );
+    // Streaming coordinator reply renders markdown, keeps link inert, and places caret outside .md-root
+    expect(html).toContain("<strong>streaming bold</strong>");
+    expect(html).not.toContain('href="https://example.com/pending"');
+    expect(html).toMatch(/<\/div><span class="stream-caret"/);
+    // Interrupted coordinator reply preserves formatting while keeping links inert
+    expect(html).toContain("<strong>interrupted bold</strong>");
+    expect(html).not.toContain('href="https://example.com/partial"');
+  });
+
+  it("renders markdown for brief, coordinator task messages, worker and subagent replies, while keeping user messages and thoughts literal in TaskPanel", async () => {
+    const stub = createM8StubRuntime();
+    const { workItems } = await stub.m8.listWorkItems("records");
+    const baseItem = workItems[0]!;
+    const item: WorkItem = {
+      ...baseItem,
+      brief: "**Brief bold** with `Array<T>` and [spec](https://example.com/spec)",
+    };
+
+    const detail: WorkItemDetailResponse = {
+      revision: 1,
+      workItem: item,
+      messages: [
+        {
+          id: "tm-coord",
+          workItemId: item.id,
+          source: "coordinator",
+          text: "**Coordinator task msg** with [docs](https://example.com/task)",
+          createdAt: "2026-12-07T10:00:00.000Z",
+          delivery: "delivered",
+        },
+        {
+          id: "tm-user",
+          workItemId: item.id,
+          source: "user",
+          text: "**User task literal** [no link](https://example.com/user)",
+          createdAt: "2026-12-07T10:01:00.000Z",
+          delivery: "delivered",
+        },
+      ],
+      cards: [],
+      diff: null,
+    };
+
+    const workerEvents: AgentEvent[] = [
+      { kind: "user_message", text: "**Worker prompt literal**" },
+      { kind: "agent_thought", messageId: "th-1", text: "**Thought stays literal**" },
+      {
+        kind: "agent_message",
+        messageId: "m-1",
+        text: "**Worker reply** and [ref](https://example.com/worker)",
+        final: true,
+      },
+      {
+        kind: "agent_message",
+        messageId: "m-2",
+        text: "**Worker streaming** [wait](https://example.com/wait)",
+        final: false,
+      },
+      { kind: "subagent", subagentId: "sub-1", title: "Helper", state: "idle" },
+      {
+        kind: "agent_message",
+        subagentId: "sub-1",
+        messageId: "sub-m-1",
+        text: "**Subagent reply**",
+        final: true,
+      },
+      {
+        kind: "agent_thought",
+        subagentId: "sub-1",
+        messageId: "sub-th-1",
+        text: "**Subagent thought literal**",
+      },
+    ];
+
+    const html = renderToStaticMarkup(
+      <TaskPanel
+        workItem={item}
+        detail={detail}
+        detailLoading={false}
+        detailError={null}
+        workerEvents={workerEvents}
+        workItems={[item]}
+        activeTab="thread"
+        onChangeTab={() => {}}
+        onBoardMode={false}
+        onClose={() => {}}
+        onSendMessage={async () => {}}
+        onCancel={async () => {}}
+        onDiscard={async () => {}}
+        onRebaseRetest={async () => {}}
+        onLand={async () => ({ status: "accepted" })}
+        cardCallbacks={noopCallbacks}
+      />,
+    );
+
+    // Rendered markdown surfaces
+    expect(html).toContain("<strong>Brief bold</strong>");
+    expect(html).toContain('<code class="md-codespan">Array&lt;T&gt;</code>');
+    expect(html).toContain('href="https://example.com/spec"');
+    expect(html).toContain("<strong>Coordinator task msg</strong>");
+    expect(html).toContain('href="https://example.com/task"');
+    expect(html).toContain("<strong>Worker reply</strong>");
+    expect(html).toContain('href="https://example.com/worker"');
+    expect(html).toContain("<strong>Worker streaming</strong>");
+    expect(html).not.toContain('href="https://example.com/wait"');
+    expect(html).toContain("<strong>Subagent reply</strong>");
+
+    // Literal surfaces
+    expect(html).toContain(
+      '<div class="msg-text">**User task literal** [no link](https://example.com/user)</div>',
+    );
+    expect(html).toContain('<div class="thought-text">**Thought stays literal**</div>');
+    expect(html).toContain('<div class="thought-text">**Subagent thought literal**</div>');
+  });
+
+  it("keeps question cards literal without rendering markdown", () => {
+    const entry: ConversationCardEntry = {
+      id: "card-q-md",
+      projectId: "records",
+      seq: 10,
+      createdAt: "2026-12-07T10:05:00.000Z",
+      kind: "card",
+      card: {
+        kind: "question",
+        sessionId: "coord-1",
+        text: "**Keep asterisks** and [no link](https://example.com) <script>x</script>",
+        resolution: null,
+      },
+    };
+
+    const html = renderToStaticMarkup(
+      <ConversationCardView
+        entry={entry}
+        workItemsById={new Map()}
+        cardSuperseding={deriveCardSupersedingMaps([entry])}
+        callbacks={noopCallbacks}
+      />,
+    );
+
+    expect(html).toContain("**Keep asterisks** and [no link](https://example.com)");
+    expect(html).toContain("&lt;script&gt;x&lt;/script&gt;");
+    expect(html).not.toContain("<strong>Keep asterisks</strong>");
+    expect(html).not.toMatch(/<a\b/i);
+    expect(html).not.toMatch(/<script\b/i);
+  });
+});
