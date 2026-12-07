@@ -101,6 +101,26 @@ function view(features: FeatureView[] = []): BoardView {
   };
 }
 
+test.each([
+  ["zh", "zh", "需要关注"],
+  ["zh-CN", "zh", "需要关注"],
+  ["zh-TW", "zh", "需要关注"],
+  ["ZH-tw", "zh", "需要关注"],
+  ["en", "en", "Needs your attention"],
+  [undefined, "en", "Needs your attention"],
+  ["fr", "en", "Needs your attention"],
+  ["zhx", "en", "Needs your attention"],
+])("Board language %s reports the locale used for compiler text", (language, expected, heading) => {
+  const scene = compileBoardScene({ ...view(), language });
+  expect(scene.language).toBe(expected);
+  expect(scene.rail.titles.attention).toBe(heading);
+});
+
+test("BoardScene parses a legacy scene without language", () => {
+  const { language: _language, ...legacyScene } = compileBoardScene(view());
+  expect(boardSceneSchema.parse(legacyScene)).toEqual(legacyScene);
+});
+
 function feature(id: string, fields: Partial<FeatureView> = {}): FeatureView {
   return {
     id, title: id, paths: [], behaviours: [],

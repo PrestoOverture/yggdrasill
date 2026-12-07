@@ -1,5 +1,6 @@
 {
   "version": 4,
+  "language": "en",
   "hud": {
     "counts": {
       "failed": 1,

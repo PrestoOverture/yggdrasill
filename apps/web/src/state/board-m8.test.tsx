@@ -1835,13 +1835,12 @@ describe("M12 Board rail UI fixes (m1–m3)", () => {
     const zhScene = compileBoardScene({ ...view, language: "zh-CN" }, { m8: snapshot });
     const enScene = compileBoardScene({ ...view, language: "en" }, { m8: snapshot });
 
-    // deriveBoardSceneLocale follows zh* -> zh, otherwise en (and respects explicit language if present)
-    expect(deriveBoardSceneLocale(zhScene)).toBe("zh");
-    expect(deriveBoardSceneLocale(enScene)).toBe("en");
-    expect(deriveBoardSceneLocale(compileBoardScene({ ...view, language: "zh" }, { m8: snapshot }))).toBe("zh");
-    expect(deriveBoardSceneLocale(compileBoardScene({ ...view, language: "zh-TW" }, { m8: snapshot }))).toBe("zh");
-    expect(deriveBoardSceneLocale({ ...enScene, language: "zh-CN" })).toBe("zh");
-    expect(deriveBoardSceneLocale({ ...zhScene, language: "en-US" })).toBe("en");
+    const { language: _zhLanguage, ...legacyZhScene } = zhScene;
+    const { language: _enLanguage, ...legacyEnScene } = enScene;
+    expect(deriveBoardSceneLocale({ ...enScene, language: "zh" })).toBe("zh");
+    expect(deriveBoardSceneLocale({ ...zhScene, language: "en" })).toBe("en");
+    expect(deriveBoardSceneLocale(legacyZhScene)).toBe("zh");
+    expect(deriveBoardSceneLocale(legacyEnScene)).toBe("en");
 
     // Confirm compiler titles are Chinese while UI locale is English.
     expect(zhScene.m8!.titles).toEqual({
