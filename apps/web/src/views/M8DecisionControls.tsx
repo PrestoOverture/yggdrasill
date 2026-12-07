@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from "react";
-import { STRINGS } from "../i18n/strings.js";
+import { getStrings, type UiLocale } from "../i18n/strings.js";
 
 export type ApprovalOptionControlItem = {
   optionId: string;
@@ -43,9 +43,10 @@ export function QuestionAnswerForm({
   ariaLabelledBy,
   busy,
   canAnswer = true,
-  placeholder = STRINGS.cards.questionPlaceholder,
-  submitLabel = STRINGS.cards.questionSubmit,
-  submittingLabel = STRINGS.cards.questionSubmitting,
+  locale,
+  placeholder,
+  submitLabel,
+  submittingLabel,
   disabledReason,
   onSubmitAnswer,
 }: {
@@ -53,12 +54,17 @@ export function QuestionAnswerForm({
   ariaLabelledBy?: string;
   busy: boolean;
   canAnswer?: boolean;
+  locale?: UiLocale;
   placeholder?: string;
   submitLabel?: string;
   submittingLabel?: string;
   disabledReason?: string;
   onSubmitAnswer: (text: string) => boolean | void | Promise<boolean | void>;
 }) {
+  const strings = getStrings(locale);
+  const resolvedPlaceholder = placeholder ?? strings.cards.questionPlaceholder;
+  const resolvedSubmitLabel = submitLabel ?? strings.cards.questionSubmit;
+  const resolvedSubmittingLabel = submittingLabel ?? strings.cards.questionSubmitting;
   const [questionText, setQuestionText] = useState("");
 
   async function handleSubmit(event: FormEvent) {
@@ -78,7 +84,7 @@ export function QuestionAnswerForm({
         className="input"
         value={questionText}
         disabled={busy || !canAnswer}
-        placeholder={placeholder}
+        placeholder={resolvedPlaceholder}
         aria-label={ariaLabel}
         aria-labelledby={ariaLabelledBy}
         title={!canAnswer ? disabledReason : undefined}
@@ -90,7 +96,7 @@ export function QuestionAnswerForm({
         disabled={busy || !canAnswer || !questionText.trim()}
         title={!canAnswer ? disabledReason : undefined}
       >
-        {busy ? submittingLabel : submitLabel}
+        {busy ? resolvedSubmittingLabel : resolvedSubmitLabel}
       </button>
     </form>
   );

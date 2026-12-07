@@ -1,6 +1,46 @@
-import type { AgentQuotaError, Profile, PublicProfile } from "@ygg/protocol";
-import { STRINGS } from "../i18n/strings.js";
+import type { AgentQuotaError, Profile, ProjectCoordinator, PublicProfile } from "@ygg/protocol";
+import { STRINGS, getStrings, type UiLocale } from "../i18n/strings.js";
 import { deriveProfileChoices, type AgentCatalogEntry, type ProfileChoice } from "./catalog.js";
+
+export type CoordinatorInactiveNotice = {
+  status: "closed" | "interrupted";
+  tone: "muted" | "warning";
+  headerStatus: string;
+  headerTitle: string;
+  conversationNotice: string;
+};
+
+/**
+ * Describe a disconnected/restarted coordinator (`closed` or `interrupted`) in the UI locale.
+ * Always produces localized copy rather than surfacing the server's raw English `detail`.
+ * Returns null for live (`idle`, `running`, `starting`, `awaiting_approval`) or `error` coordinators.
+ */
+export function describeCoordinatorInactiveState(
+  coordinator: Pick<ProjectCoordinator, "status" | "detail"> | null | undefined,
+  locale?: UiLocale,
+): CoordinatorInactiveNotice | null {
+  if (!coordinator) return null;
+  if (coordinator.status !== "closed" && coordinator.status !== "interrupted") {
+    return null;
+  }
+  const s = getStrings(locale);
+  if (coordinator.status === "interrupted") {
+    return {
+      status: "interrupted",
+      tone: "warning",
+      headerStatus: s.coordinator.notRunningStatus,
+      headerTitle: `${s.coordinator.statusPrefix}: ${s.coordinator.interruptedStatus} — ${s.coordinator.nextMessageStartsHint}`,
+      conversationNotice: s.coordinator.interruptedNextMessageHint,
+    };
+  }
+  return {
+    status: "closed",
+    tone: "muted",
+    headerStatus: s.coordinator.notRunningStatus,
+    headerTitle: `${s.coordinator.statusPrefix}: ${s.coordinator.notRunningStatus} — ${s.coordinator.nextMessageStartsHint}`,
+    conversationNotice: s.coordinator.nextMessageStartsHint,
+  };
+}
 
 /**
  * Resolve localized guidance for an AgentQuotaError from its structured code,

@@ -16,7 +16,7 @@ import {
   type WorkItem,
   type WorkItemCandidateChanged,
 } from "@ygg/protocol";
-import { STRINGS } from "../i18n/strings.js";
+import { getStrings, parseUiLocale, type UiLocale } from "../i18n/strings.js";
 import {
   ApiClientError,
   type BoardSceneFetchResult,
@@ -85,6 +85,7 @@ export type L1WaitingForYouViewModel = {
   title: string;
   needsYouTitle: string;
   alsoAffectsTitle: string;
+  coordinatorTitle?: string;
   items: readonly L1WaitingForYouEntryViewModel[];
   decisions: readonly L1WaitingDecisionViewModel[];
   ready: readonly L1WaitingReadyViewModel[];
@@ -197,6 +198,35 @@ export type DispatchBoardM8IntentResult =
       confirmation?: LandConfirmationRequired;
       candidateChanged?: WorkItemCandidateChanged;
     };
+
+/**
+ * Derive the Board rail locale (`zh` or `en`) from a compiled `BoardScene`.
+ * Prefers an explicit `language` property when present (using the same `zh*` rule as
+ * `boardM8Text` in `@ygg/protocol`), and falls back to the compiler-generated headings
+ * (`scene.m8.titles` / `scene.rail.titles`) when `BoardScene` v4 omits `language`.
+ */
+export function deriveBoardSceneLocale(scene: BoardScene & { language?: string }): UiLocale {
+  if (typeof scene.language === "string" && scene.language.trim().length > 0) {
+    return parseUiLocale(scene.language);
+  }
+  const compilerTitles = [
+    scene.m8?.titles.needsYou,
+    scene.m8?.titles.readyToMerge,
+    scene.m8?.titles.waitingForYou,
+    scene.m8?.titles.comingUp,
+    scene.m8?.titles.alsoAffects,
+    scene.m8?.titles.coordinator,
+    scene.rail.titles.attention,
+    scene.rail.titles.sinceLastSeen,
+    scene.rail.titles.behaviours,
+  ];
+  for (const title of compilerTitles) {
+    if (title && /[\u4e00-\u9fff]/u.test(title)) {
+      return "zh";
+    }
+  }
+  return "en";
+}
 
 /** Map scene markers verbatim without deriving status or counts in the renderer. */
 export function buildFeatureMarkersViewModel(
@@ -383,6 +413,7 @@ export function buildL1WaitingForYou(
     title: refs.title || m8.titles.waitingForYou,
     needsYouTitle: m8.titles.needsYou,
     alsoAffectsTitle: m8.titles.alsoAffects,
+    ...(m8.titles.coordinator ? { coordinatorTitle: m8.titles.coordinator } : {}),
     items,
     decisions,
     ready,
@@ -837,13 +868,15 @@ export async function dispatchBoardM8Intent(opts: {
   acceptedConfirmations?: Partial<Record<BoardM8ConfirmationFlag, boolean>>;
   requiredConfirmations?: readonly BoardM8Ready["requiredConfirmations"][number][];
   extraConfirm?: LandConfirmOptions;
+  locale?: UiLocale;
   onRefreshM8?: (projectId: string) => void | Promise<void>;
 }): Promise<DispatchBoardM8IntentResult> {
   const { projectId, intent, handlers, onRefreshM8 } = opts;
+  const strings = getStrings(opts.locale);
   if (!intent.enabled) {
     return {
       ok: false,
-      error: intent.disabledReason ?? STRINGS.board.m8.actionFailedFallback,
+      error: intent.disabledReason ?? strings.board.m8.actionFailedFallback,
     };
   }
 
@@ -857,7 +890,7 @@ export async function dispatchBoardM8Intent(opts: {
       case "answer_question": {
         const trimmed = opts.answerText?.trim() ?? "";
         if (!trimmed) {
-          return { ok: false, error: STRINGS.board.m8.emptyAnswerError };
+          return { ok: false, error: strings.board.m8.emptyAnswerError };
         }
         await handlers.answerQuestion(projectId, intent.params.cardId, trimmed);
         void onRefreshM8?.(projectId);
@@ -872,7 +905,7 @@ export async function dispatchBoardM8Intent(opts: {
             opts.acceptedConfirmations ?? {},
           )
         ) {
-          return { ok: false, error: STRINGS.board.m8.acceptConfirmationsHint };
+          return { ok: false, error: strings.board.m8.acceptConfirmationsHint };
         }
         const confirm: LandConfirmOptions = {
           ...extractBoardMergeConfirmOptions(intent, opts.acceptedConfirmations),
@@ -917,7 +950,7 @@ export async function dispatchBoardM8Intent(opts: {
     }
     return {
       ok: false,
-      error: err instanceof Error ? err.message : STRINGS.board.m8.actionFailedFallback,
+      error: err instanceof Error ? err.message : strings.board.m8.actionFailedFallback,
       ...(conflict ? { conflict: true } : {}),
     };
   }

@@ -36,6 +36,7 @@ import {
   buildL0ReadyGroup,
   buildL1ComingUp,
   buildL1WaitingForYou,
+  deriveBoardSceneLocale,
   type BoardFeatureMarkersViewModel,
   type L0AttentionEntry,
   type L0ReadyGroupViewModel,
@@ -46,7 +47,7 @@ import {
 import type { BoardViewMode } from "./preferences.js";
 import { createAnchorChipFromBoard, type ComposerAnchorChip } from "./m8-anchors.js";
 
-import { STRINGS } from "../i18n/strings.js";
+import { STRINGS, type UiLocale } from "../i18n/strings.js";
 
 export * from "./board-tree.js";
 export * from "./board-m8.js";
@@ -404,6 +405,7 @@ export type EdgeViewModel = {
 
 export type L0RailViewModel = {
   level: "L0";
+  boardLocale: UiLocale;
   title: string;
   m8Titles: NonNullable<BoardScene["m8"]>["titles"] | null;
   attention: Readonly<BoardScene["rail"]["attention"]>;
@@ -486,6 +488,7 @@ export type L1SampleCountItem = {
 
 export type L1RailViewModel = {
   level: "L1";
+  boardLocale: UiLocale;
   featureId: string;
   titles: BoardScene["rail"]["titles"];
   header: {
@@ -1455,6 +1458,7 @@ export function buildL0RailViewModel(
 ): L0RailViewModel {
   return {
     level: "L0",
+    boardLocale: deriveBoardSceneLocale(scene),
     title: scene.rail.titles.attention,
     m8Titles: scene.m8?.titles ?? null,
     attention: scene.rail.attention,
@@ -1606,6 +1610,7 @@ export function buildL1RailViewModel(
 
   return {
     level: "L1",
+    boardLocale: deriveBoardSceneLocale(scene),
     featureId: feature.featureId,
     titles: scene.rail.titles,
     header: {

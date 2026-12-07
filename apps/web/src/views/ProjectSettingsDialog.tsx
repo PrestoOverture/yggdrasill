@@ -24,6 +24,7 @@ import {
 } from "../state/browser-auth.js";
 import {
   deriveCoordinatorProfileChoices,
+  describeCoordinatorInactiveState,
   resolveCoordinatorSuccessNotice,
   type CoordinatorAgentInfo,
   type SelectCoordinatorOutcome,
@@ -519,7 +520,10 @@ export function ProjectSettingsDialog({
                     {conversation?.coordinator && (
                       <div className="m8-kv-row">
                         <span>{STRINGS.coordinator.statusPrefix}</span>
-                        <span className="meta-pill">{conversation.coordinator.status}</span>
+                        <span className="meta-pill">
+                          {describeCoordinatorInactiveState(conversation.coordinator)
+                            ?.headerStatus ?? conversation.coordinator.status}
+                        </span>
                       </div>
                     )}
 

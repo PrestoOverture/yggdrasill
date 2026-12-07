@@ -8,7 +8,7 @@ import type {
   WorkItemHostCheck,
   WorkItemReviewVerdict,
 } from "@ygg/protocol";
-import { STRINGS } from "../i18n/strings.js";
+import { STRINGS, getStrings, type UiLocale } from "../i18n/strings.js";
 import { formatBoardTimestamp, formatShortSha } from "../state/board.js";
 import { describeAcceptance } from "../state/m8-acceptance.js";
 import type { ConflictMarkersSummary } from "../state/m8-cards.js";
@@ -94,13 +94,16 @@ export function FailedCheckEvidenceRow({
 
 export function DiffFlagChips({
   diffFlags,
+  locale,
 }: {
   diffFlags: WorkItemCandidateDiffFlags | undefined;
+  locale?: UiLocale;
 }) {
-  const flags = getActiveDiffFlags(diffFlags);
+  const flags = getActiveDiffFlags(diffFlags, locale);
   if (flags.length === 0) return null;
+  const strings = getStrings(locale);
   return (
-    <div className="m8-diff-flags" aria-label={STRINGS.checks.diffFlagsAriaLabel}>
+    <div className="m8-diff-flags" aria-label={strings.checks.diffFlagsAriaLabel}>
       {flags.map(flag => (
         <span
           key={flag.key}
@@ -471,14 +474,17 @@ export function AcceptanceEvidence({ acceptance, checking }: {
 export function LandConfirmationBox({
   confirmation,
   busy,
+  locale,
   onConfirm,
   onCancel,
 }: {
   confirmation: PendingLandConfirmation;
   busy: boolean;
+  locale?: UiLocale;
   onConfirm: () => void;
   onCancel: () => void;
 }) {
+  const strings = getStrings(locale);
   const shortSha = formatShortSha(confirmation.candidateSha);
 
   if (confirmation.kind === "acceptance") {
@@ -488,20 +494,20 @@ export function LandConfirmationBox({
         role="region"
         data-confirm-kind="acceptance"
         data-candidate-sha={confirmation.candidateSha}
-        aria-label={STRINGS.acceptance.label}
+        aria-label={strings.acceptance.label}
       >
         <p>
           {confirmation.infraError
-            ? STRINGS.acceptance.confirmInfraError
-            : STRINGS.acceptance.confirm(confirmation.failingCount)}
+            ? strings.acceptance.confirmInfraError
+            : strings.acceptance.confirm(confirmation.failingCount)}
         </p>
         <code className="board-sha" title={confirmation.candidateSha}>{shortSha}</code>
         <div className="m8-card-actions">
           <button type="button" className="btn btn-sm btn-primary" disabled={busy} onClick={onConfirm}>
-            {STRINGS.acceptance.landAnyway}
+            {strings.acceptance.landAnyway}
           </button>
           <button type="button" className="btn btn-sm btn-subtle" disabled={busy} onClick={onCancel}>
-            {STRINGS.task.landConfirmCancel}
+            {strings.task.landConfirmCancel}
           </button>
         </div>
       </div>
@@ -515,17 +521,17 @@ export function LandConfirmationBox({
         role="region"
         data-confirm-kind="partial"
         data-candidate-sha={confirmation.candidateSha}
-        aria-label={STRINGS.task.landPartialChecksConfirmTitle}
+        aria-label={strings.task.landPartialChecksConfirmTitle}
       >
-        <strong>{STRINGS.task.landPartialChecksConfirmTitle}</strong>
-        <p>{STRINGS.task.landPartialChecksConfirmBody(confirmation.skippedCount, shortSha)}</p>
+        <strong>{strings.task.landPartialChecksConfirmTitle}</strong>
+        <p>{strings.task.landPartialChecksConfirmBody(confirmation.skippedCount, shortSha)}</p>
         <div className="m8-confirm-sha">
-          <span>{STRINGS.task.landConfirmCandidateLabel}:</span>
+          <span>{strings.task.landConfirmCandidateLabel}:</span>
           <code className="board-sha" title={confirmation.candidateSha}>
             {shortSha}
           </code>
         </div>
-        <DiffFlagChips diffFlags={confirmation.diffFlags} />
+        <DiffFlagChips diffFlags={confirmation.diffFlags} locale={locale} />
         <div className="m8-card-actions">
           <button
             type="button"
@@ -533,7 +539,7 @@ export function LandConfirmationBox({
             disabled={busy}
             onClick={onConfirm}
           >
-            {STRINGS.task.landPartialConfirmProceed}
+            {strings.task.landPartialConfirmProceed}
           </button>
           <button
             type="button"
@@ -541,7 +547,7 @@ export function LandConfirmationBox({
             disabled={busy}
             onClick={onCancel}
           >
-            {STRINGS.task.landConfirmCancel}
+            {strings.task.landConfirmCancel}
           </button>
         </div>
       </div>
@@ -555,12 +561,12 @@ export function LandConfirmationBox({
         role="region"
         data-confirm-kind="unreviewed"
         data-candidate-sha={confirmation.candidateSha}
-        aria-label={STRINGS.task.landUnreviewedConfirmTitle}
+        aria-label={strings.task.landUnreviewedConfirmTitle}
       >
-        <strong>{STRINGS.task.landUnreviewedConfirmTitle}</strong>
-        <p>{STRINGS.task.landUnreviewedConfirmBody(shortSha)}</p>
+        <strong>{strings.task.landUnreviewedConfirmTitle}</strong>
+        <p>{strings.task.landUnreviewedConfirmBody(shortSha)}</p>
         <div className="m8-confirm-sha">
-          <span>{STRINGS.task.landConfirmCandidateLabel}:</span>
+          <span>{strings.task.landConfirmCandidateLabel}:</span>
           <code className="board-sha" title={confirmation.candidateSha}>
             {shortSha}
           </code>
@@ -572,7 +578,7 @@ export function LandConfirmationBox({
             disabled={busy}
             onClick={onConfirm}
           >
-            {STRINGS.task.landUnreviewedConfirmProceed}
+            {strings.task.landUnreviewedConfirmProceed}
           </button>
           <button
             type="button"
@@ -580,7 +586,7 @@ export function LandConfirmationBox({
             disabled={busy}
             onClick={onCancel}
           >
-            {STRINGS.task.landConfirmCancel}
+            {strings.task.landConfirmCancel}
           </button>
         </div>
       </div>
@@ -593,12 +599,12 @@ export function LandConfirmationBox({
       role="region"
       data-confirm-kind="unavailable"
       data-candidate-sha={confirmation.candidateSha}
-      aria-label={STRINGS.task.landChecksUnavailableConfirmTitle}
+      aria-label={strings.task.landChecksUnavailableConfirmTitle}
     >
-      <strong>{STRINGS.task.landChecksUnavailableConfirmTitle}</strong>
-      <p>{STRINGS.task.landChecksUnavailableConfirmBody}</p>
+      <strong>{strings.task.landChecksUnavailableConfirmTitle}</strong>
+      <p>{strings.task.landChecksUnavailableConfirmBody}</p>
       <div className="m8-confirm-sha">
-        <span>{STRINGS.task.landConfirmCandidateLabel}:</span>
+        <span>{strings.task.landConfirmCandidateLabel}:</span>
         <code className="board-sha" title={confirmation.candidateSha}>
           {shortSha}
         </code>
@@ -610,7 +616,7 @@ export function LandConfirmationBox({
           disabled={busy}
           onClick={onConfirm}
         >
-          {STRINGS.task.landConfirmProceed}
+          {strings.task.landConfirmProceed}
         </button>
         <button
           type="button"
@@ -618,7 +624,7 @@ export function LandConfirmationBox({
           disabled={busy}
           onClick={onCancel}
         >
-          {STRINGS.task.landConfirmCancel}
+          {strings.task.landConfirmCancel}
         </button>
       </div>
     </div>
