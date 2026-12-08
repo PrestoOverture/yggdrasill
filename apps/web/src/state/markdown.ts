@@ -566,3 +566,181 @@ export function parseMarkdownDocument(text: string): MarkdownDocument {
     return { kind: "plain", text };
   }
 }
+
+export type MarkdownCopyState = "idle" | "copied" | "failed";
+
+export const MARKDOWN_COPY_FEEDBACK_MS = 1800;
+
+export type ClipboardLike = {
+  writeText: (text: string) => Promise<void> | void;
+};
+
+export type CopyMarkdownOptions = {
+  clipboard?: ClipboardLike | null;
+  fallbackCopy?: (text: string) => boolean;
+};
+
+export type MarkdownCopyStrings = {
+  readonly copyLabel: string;
+  readonly copyAriaLabel: string;
+  readonly copiedLabel: string;
+  readonly copyFailedLabel: string;
+};
+
+export function getCopyMarkdownLabel(
+  state: MarkdownCopyState,
+  strings: MarkdownCopyStrings,
+): string {
+  switch (state) {
+    case "copied":
+      return strings.copiedLabel;
+    case "failed":
+      return strings.copyFailedLabel;
+    case "idle":
+      return strings.copyLabel;
+  }
+}
+
+export function getCopyMarkdownAriaLabel(
+  state: MarkdownCopyState,
+  strings: MarkdownCopyStrings,
+): string {
+  switch (state) {
+    case "copied":
+      return `${strings.copyAriaLabel}: ${strings.copiedLabel}`;
+    case "failed":
+      return `${strings.copyAriaLabel}: ${strings.copyFailedLabel}`;
+    case "idle":
+      return strings.copyAriaLabel;
+  }
+}
+
+function fallbackExecCommandCopy(text: string): boolean {
+  if (typeof document === "undefined" || !document.body) return false;
+  if (typeof document.execCommand !== "function") return false;
+  const previousActive =
+    typeof HTMLElement !== "undefined" && document.activeElement instanceof HTMLElement
+      ? document.activeElement
+      : null;
+  const textarea = document.createElement("textarea");
+  textarea.value = text;
+  textarea.setAttribute("readonly", "");
+  textarea.setAttribute("aria-hidden", "true");
+  textarea.tabIndex = -1;
+  textarea.style.position = "fixed";
+  textarea.style.top = "0";
+  textarea.style.left = "-9999px";
+  textarea.style.opacity = "0";
+  document.body.appendChild(textarea);
+  try {
+    textarea.select();
+    textarea.setSelectionRange(0, textarea.value.length);
+    return Boolean(document.execCommand("copy"));
+  } catch {
+    return false;
+  } finally {
+    textarea.remove();
+    if (previousActive && previousActive.isConnected) {
+      previousActive.focus({ preventScroll: true });
+    }
+  }
+}
+
+export async function copyMarkdownSource(
+  text: string,
+  options: CopyMarkdownOptions = {},
+): Promise<boolean> {
+  const clipboard =
+    options.clipboard !== undefined
+      ? options.clipboard
+      : typeof navigator !== "undefined"
+        ? (navigator.clipboard ?? null)
+        : null;
+
+  if (clipboard && typeof clipboard.writeText === "function") {
+    try {
+      await clipboard.writeText(text);
+      return true;
+    } catch {
+      // Fall through to fallback copy below.
+    }
+  }
+
+  try {
+    if (options.fallbackCopy) {
+      return Boolean(options.fallbackCopy(text));
+    }
+    return fallbackExecCommandCopy(text);
+  } catch {
+    return false;
+  }
+}
+
+export type CopyMarkdownController = {
+  copy: () => Promise<boolean>;
+  reset: () => void;
+  dispose: () => void;
+};
+
+export function createCopyMarkdownController(options: {
+  getText: () => string;
+  onStateChange: (state: MarkdownCopyState) => void;
+  clipboard?: ClipboardLike | null;
+  fallbackCopy?: (text: string) => boolean;
+  feedbackMs?: number;
+  setTimer?: (fn: () => void, ms: number) => unknown;
+  clearTimer?: (id: unknown) => void;
+}): CopyMarkdownController {
+  let active = true;
+  let attempt = 0;
+  let timerId: unknown = null;
+
+  const clearPendingTimer = () => {
+    if (timerId !== null) {
+      if (options.clearTimer) {
+        options.clearTimer(timerId);
+      } else {
+        clearTimeout(timerId as ReturnType<typeof setTimeout>);
+      }
+      timerId = null;
+    }
+  };
+
+  const reset = () => {
+    attempt += 1;
+    clearPendingTimer();
+    if (active) {
+      options.onStateChange("idle");
+    }
+  };
+
+  const copy = async (): Promise<boolean> => {
+    const currentAttempt = ++attempt;
+    clearPendingTimer();
+    const ok = await copyMarkdownSource(options.getText(), {
+      clipboard: options.clipboard,
+      fallbackCopy: options.fallbackCopy,
+    });
+    if (!active || currentAttempt !== attempt) {
+      return ok;
+    }
+    options.onStateChange(ok ? "copied" : "failed");
+    const delayMs = options.feedbackMs ?? MARKDOWN_COPY_FEEDBACK_MS;
+    const schedule = options.setTimer ?? ((fn: () => void, ms: number) => setTimeout(fn, ms));
+    timerId = schedule(() => {
+      timerId = null;
+      if (active && currentAttempt === attempt) {
+        options.onStateChange("idle");
+      }
+    }, delayMs);
+    return ok;
+  };
+
+  const dispose = () => {
+    active = false;
+    attempt += 1;
+    clearPendingTimer();
+  };
+
+  return { copy, reset, dispose };
+}

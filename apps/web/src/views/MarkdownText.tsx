@@ -1,7 +1,22 @@
-import { Fragment, memo, useMemo, type ReactNode } from "react";
 import {
+  Fragment,
+  memo,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
+import { STRINGS } from "../i18n/strings.js";
+import {
+  createCopyMarkdownController,
+  getCopyMarkdownAriaLabel,
+  getCopyMarkdownLabel,
   parseMarkdownDocument,
+  type CopyMarkdownController,
   type MarkdownBlockNode,
+  type MarkdownCopyState,
   type MarkdownInlineNode,
 } from "../state/markdown.js";
 
@@ -227,6 +242,76 @@ function renderBlockNodes(
   });
 }
 
+export type CopyMarkdownButtonViewProps = {
+  copyState: MarkdownCopyState;
+  onClick: () => void;
+};
+
+export function CopyMarkdownButtonView({ copyState, onClick }: CopyMarkdownButtonViewProps) {
+  const strings = STRINGS.markdown;
+  const label = getCopyMarkdownLabel(copyState, strings);
+  const ariaLabel = getCopyMarkdownAriaLabel(copyState, strings);
+  const statusText =
+    copyState === "copied"
+      ? strings.copiedLabel
+      : copyState === "failed"
+        ? strings.copyFailedLabel
+        : "";
+
+  return (
+    <>
+      <button
+        type="button"
+        className="md-copy-btn"
+        aria-label={ariaLabel}
+        title={strings.copyAriaLabel}
+        data-copy-state={copyState}
+        onClick={onClick}
+      >
+        {label}
+      </button>
+      <span className="sr-only" role="status" aria-live="polite">
+        {statusText}
+      </span>
+    </>
+  );
+}
+
+export function CopyMarkdownButton({ text }: { text: string }) {
+  const [copyState, setCopyState] = useState<MarkdownCopyState>("idle");
+  const textRef = useRef(text);
+  textRef.current = text;
+  const controllerRef = useRef<CopyMarkdownController | null>(null);
+
+  useEffect(() => {
+    const controller = createCopyMarkdownController({
+      getText: () => textRef.current,
+      onStateChange: setCopyState,
+    });
+    controllerRef.current = controller;
+    return () => {
+      controller.dispose();
+      if (controllerRef.current === controller) {
+        controllerRef.current = null;
+      }
+    };
+  }, []);
+
+  const prevTextRef = useRef(text);
+  useEffect(() => {
+    if (prevTextRef.current !== text) {
+      prevTextRef.current = text;
+      controllerRef.current?.reset();
+    }
+  }, [text]);
+
+  const handleClick = useCallback(() => {
+    void controllerRef.current?.copy();
+  }, []);
+
+  return <CopyMarkdownButtonView copyState={copyState} onClick={handleClick} />;
+}
+
 export type MarkdownTextProps = {
   text: string;
   streaming?: boolean;
@@ -242,12 +327,22 @@ export const MarkdownText = memo(function MarkdownText({
   const rootClass = className ? `md-root ${className}` : "md-root";
 
   if (doc.kind === "plain") {
-    return <div className={`${rootClass} md-plain`}>{doc.text}</div>;
+    return (
+      <div className={`${rootClass} md-plain`}>
+        <div className="md-body">{doc.text}</div>
+        {!streaming && <CopyMarkdownButton text={text} />}
+      </div>
+    );
   }
 
   if (doc.blocks.length === 0) {
     return null;
   }
 
-  return <div className={rootClass}>{renderBlockNodes(doc.blocks, streaming)}</div>;
+  return (
+    <div className={rootClass}>
+      <div className="md-body">{renderBlockNodes(doc.blocks, streaming)}</div>
+      {!streaming && <CopyMarkdownButton text={text} />}
+    </div>
+  );
 });
