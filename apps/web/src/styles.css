@@ -752,6 +752,7 @@ pre {
 
 /* Agent Markdown */
 .md-root {
+  position: relative;
   white-space: normal;
   word-break: break-word;
   min-width: 0;
@@ -759,15 +760,22 @@ pre {
   line-height: 1.5;
 }
 
-.md-root.md-plain {
+.md-body {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.md-root.md-plain .md-body {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
 
+.md-body > :first-child,
 .md-root > :first-child {
   margin-top: 0;
 }
 
+.md-body > :last-child,
 .md-root > :last-child {
   margin-bottom: 0;
 }
@@ -977,6 +985,77 @@ pre {
 .md-image-inert {
   color: var(--text-muted);
   font-style: italic;
+}
+
+.md-copy-btn {
+  position: absolute;
+  top: 0;
+  right: 0;
+  z-index: 1;
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--text-muted);
+  font-family: var(--font-sans);
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1.35;
+  white-space: nowrap;
+  cursor: pointer;
+  user-select: none;
+  opacity: 0;
+  pointer-events: none;
+  transition:
+    opacity 0.12s ease,
+    color 0.12s ease,
+    border-color 0.12s ease,
+    background-color 0.12s ease;
+}
+
+.md-root:hover .md-copy-btn,
+.md-root:focus-within .md-copy-btn,
+.m8-msg-coordinator:hover .md-copy-btn,
+.m8-task-brief-card:hover .md-copy-btn,
+.m8-task-msg:hover .md-copy-btn,
+.msg-agent:hover .md-copy-btn,
+.md-copy-btn:focus-visible,
+.md-copy-btn[data-copy-state="copied"],
+.md-copy-btn[data-copy-state="failed"] {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.md-copy-btn:hover {
+  color: var(--text);
+  border-color: var(--border-strong);
+  background: var(--surface-2);
+}
+
+.md-copy-btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.md-copy-btn[data-copy-state="copied"] {
+  color: var(--success);
+  border-color: var(--success);
+  background: var(--surface);
+}
+
+.md-copy-btn[data-copy-state="failed"] {
+  color: var(--danger);
+  border-color: var(--danger);
+  background: var(--surface);
+}
+
+@media (hover: none) {
+  .md-copy-btn {
+    opacity: 0.85;
+    pointer-events: auto;
+  }
 }
 
 .msg-user {

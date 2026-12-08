@@ -733,6 +733,12 @@ export const STRINGS_EN = {
     panelTitle: "File preview",
     placeholderNotice: "Read-only file contents preview is not wired yet (awaiting server files API).",
   },
+  markdown: {
+    copyLabel: "Copy",
+    copyAriaLabel: "Copy Markdown",
+    copiedLabel: "Copied",
+    copyFailedLabel: "Copy failed",
+  },
 } as const;
 
 type WidenStrings<T> = T extends string
@@ -1391,6 +1397,12 @@ export const STRINGS_ZH: StringsCatalog = {
   files: {
     panelTitle: "文件预览",
     placeholderNotice: "只读文件内容预览尚未接入（等待服务端文件接口）。",
+  },
+  markdown: {
+    copyLabel: "复制",
+    copyAriaLabel: "复制 Markdown",
+    copiedLabel: "已复制",
+    copyFailedLabel: "复制失败",
   },
 };
 

@@ -1,28 +1,36 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { describe, expect, it } from "bun:test";
+import { afterEach, describe, expect, it } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import type {
   AgentEvent,
   ConversationCardEntry,
   ConversationEntry,
+  SessionInfo,
   WorkItem,
   WorkItemDetailResponse,
 } from "@ygg/protocol";
 import { createM8StubRuntime } from "../api/m8-stub.js";
+import { STRINGS_EN, STRINGS_ZH, setUiLocale } from "../i18n/strings.js";
 import { deriveCardSupersedingMaps } from "./m8-cards.js";
 import {
+  MARKDOWN_COPY_FEEDBACK_MS,
   MAX_MARKDOWN_LENGTH,
+  copyMarkdownSource,
+  createCopyMarkdownController,
   evaluateMarkdownUrl,
   isExternalHostname,
   parseMarkdownDocument,
+  type MarkdownCopyState,
 } from "./markdown.js";
+import { deriveSessionViewModel } from "./viewModels.js";
 import {
   ConversationCardView,
   type CardActionCallbacks,
 } from "../views/ConversationCardView.js";
 import { ConversationView } from "../views/ConversationView.js";
-import { MarkdownText } from "../views/MarkdownText.js";
+import { HistoryView } from "../views/HistoryView.js";
+import { CopyMarkdownButtonView, MarkdownText } from "../views/MarkdownText.js";
 import { TaskPanel } from "../views/TaskPanel.js";
 
 const noopCallbacks: CardActionCallbacks = {
@@ -634,5 +642,411 @@ describe("Rendered vs literal web surfaces", () => {
     expect(html).not.toContain("<strong>Keep asterisks</strong>");
     expect(html).not.toMatch(/<a\b/i);
     expect(html).not.toMatch(/<script\b/i);
+    expect(html).not.toContain("md-copy-btn");
+  });
+});
+
+function countCopyButtons(html: string): number {
+  return (html.match(/class="md-copy-btn"/g) ?? []).length;
+}
+
+describe("Copy Markdown control (21.2)", () => {
+  afterEach(() => {
+    setUiLocale("en");
+  });
+
+  it("renders the Copy control on completed coordinator replies only, not while streaming or on person messages", async () => {
+    const stub = createM8StubRuntime();
+    const { conversation } = await stub.m8.getConversation("records");
+
+    const entries: ConversationEntry[] = [
+      {
+        id: "user-1",
+        projectId: conversation.projectId,
+        seq: 1,
+        createdAt: "2026-12-07T10:00:00.000Z",
+        kind: "message",
+        message: {
+          role: "user",
+          text: "**person prompt** [x](https://x.example)",
+          anchors: [],
+        },
+      },
+      {
+        id: "coord-complete",
+        projectId: conversation.projectId,
+        seq: 2,
+        createdAt: "2026-12-07T10:01:00.000Z",
+        kind: "message",
+        message: {
+          role: "coordinator",
+          sessionId: "sess-1",
+          status: "complete",
+          text: "**done reply**",
+        },
+      },
+      {
+        id: "coord-streaming",
+        projectId: conversation.projectId,
+        seq: 3,
+        createdAt: "2026-12-07T10:02:00.000Z",
+        kind: "message",
+        message: {
+          role: "coordinator",
+          sessionId: "sess-1",
+          status: "streaming",
+          text: "**still streaming**",
+        },
+      },
+    ];
+
+    const html = renderToStaticMarkup(
+      <ConversationView
+        conversation={conversation}
+        entries={entries}
+        nextBeforeSeq={null}
+        loadingHistory={false}
+        workItems={[]}
+        boardScene={null}
+        profiles={[]}
+        agents={[]}
+        composerAnchors={[]}
+        coordinatorBusy={false}
+        coordinatorError={null}
+        onSelectCoordinator={async () => {}}
+        onOpenProfilesSettings={() => {}}
+        onLoadEarlier={async () => {}}
+        onSendMessage={async () => {}}
+        onRemoveAnchor={() => {}}
+        onOpenBoardAnchor={() => {}}
+        cardCallbacks={noopCallbacks}
+      />,
+    );
+
+    // Exactly 1 copy button: only for coord-complete (not user-1, not coord-streaming).
+    expect(countCopyButtons(html)).toBe(1);
+    expect(html).toContain('aria-label="Copy Markdown"');
+    expect(html).toContain(">Copy</button>");
+  });
+
+  it("renders the Copy control on Task brief, coordinator Task messages, and completed worker/subagent replies, not while streaming or on user messages and thoughts", async () => {
+    const stub = createM8StubRuntime();
+    const { workItems } = await stub.m8.listWorkItems("records");
+    const baseItem = workItems[0]!;
+    const item: WorkItem = {
+      ...baseItem,
+      brief: "**Brief** with [spec](https://x.example)",
+    };
+
+    const detail: WorkItemDetailResponse = {
+      revision: 1,
+      workItem: item,
+      messages: [
+        {
+          id: "tm-coord",
+          workItemId: item.id,
+          source: "coordinator",
+          text: "**Coordinator instruction**",
+          createdAt: "2026-12-07T10:00:00.000Z",
+          delivery: "delivered",
+        },
+        {
+          id: "tm-user",
+          workItemId: item.id,
+          source: "user",
+          text: "**Person note**",
+          createdAt: "2026-12-07T10:01:00.000Z",
+          delivery: "delivered",
+        },
+      ],
+      cards: [],
+      diff: null,
+    };
+
+    const workerEvents: AgentEvent[] = [
+      { kind: "user_message", text: "**Worker user prompt**" },
+      { kind: "agent_thought", messageId: "th-1", text: "**Worker thought**" },
+      { kind: "agent_message", messageId: "m-done", text: "**Worker done**", final: true },
+      { kind: "agent_message", messageId: "m-stream", text: "**Worker streaming**", final: false },
+      { kind: "subagent", subagentId: "sub-1", title: "Helper", state: "running" },
+      {
+        kind: "agent_message",
+        subagentId: "sub-1",
+        messageId: "sub-done",
+        text: "**Subagent done**",
+        final: true,
+      },
+      {
+        kind: "agent_message",
+        subagentId: "sub-1",
+        messageId: "sub-stream",
+        text: "**Subagent streaming**",
+        final: false,
+      },
+      {
+        kind: "agent_thought",
+        subagentId: "sub-1",
+        messageId: "sub-th-1",
+        text: "**Subagent thought**",
+      },
+    ];
+
+    const html = renderToStaticMarkup(
+      <TaskPanel
+        workItem={item}
+        detail={detail}
+        detailLoading={false}
+        detailError={null}
+        workerEvents={workerEvents}
+        workItems={[item]}
+        activeTab="thread"
+        onChangeTab={() => {}}
+        onBoardMode={false}
+        onClose={() => {}}
+        onSendMessage={async () => {}}
+        onCancel={async () => {}}
+        onDiscard={async () => {}}
+        onRebaseRetest={async () => {}}
+        onLand={async () => ({ status: "accepted" })}
+        cardCallbacks={noopCallbacks}
+      />,
+    );
+
+    // Exactly 4 copy buttons: brief + coordinator task msg + completed worker reply + completed subagent reply.
+    // Excluded: user task msg, worker user_message, worker/subagent thoughts, streaming worker & subagent replies.
+    expect(countCopyButtons(html)).toBe(4);
+  });
+
+  it("never renders the Copy control on History views", () => {
+    const session: SessionInfo = {
+      id: "hist-1",
+      projectId: "records",
+      profileId: "default:claude",
+      agentId: "claude",
+      title: "Historical session",
+      cwd: "/tmp/repo",
+      status: "closed",
+      createdAt: "2026-12-07T09:00:00.000Z",
+    };
+    const events: AgentEvent[] = [
+      { kind: "user_message", text: "**History prompt**" },
+      { kind: "agent_message", messageId: "hm-1", text: "**History reply** [a](https://x.example)", final: true },
+    ];
+    const vm = deriveSessionViewModel(session, events);
+    const html = renderToStaticMarkup(
+      <HistoryView
+        sessions={[vm]}
+        runs={[]}
+        timelines={new Map([[session.id, events]])}
+      />,
+    );
+
+    expect(html).toContain("**History reply** [a](https://x.example)");
+    expect(html).not.toContain("md-copy-btn");
+  });
+
+  it("renders the Copy control above the 64 KiB plain-text ceiling when complete, and hides it while streaming", () => {
+    const overCeiling = "**bold** [a](https://x.example) " + "x".repeat(MAX_MARKDOWN_LENGTH);
+    expect(overCeiling.length).toBeGreaterThan(MAX_MARKDOWN_LENGTH);
+
+    const completeHtml = renderToStaticMarkup(<MarkdownText text={overCeiling} />);
+    expect(completeHtml).toContain("md-plain");
+    expect(countCopyButtons(completeHtml)).toBe(1);
+
+    const streamingHtml = renderToStaticMarkup(<MarkdownText text={overCeiling} streaming={true} />);
+    expect(streamingHtml).toContain("md-plain");
+    expect(countCopyButtons(streamingHtml)).toBe(0);
+  });
+
+  it("copies exact markdown source via navigator.clipboard.writeText and handles rejection or missing clipboard without throwing", async () => {
+    const exactSource = [
+      "## Task brief",
+      "",
+      "Use **bold** with [a](https://x.example) and a table:",
+      "",
+      "| Col 1 | Col 2 |",
+      "| :--- | ---: |",
+      "| `Array<T>` | 42 |",
+    ].join("\n");
+
+    const written: string[] = [];
+    const states: MarkdownCopyState[] = [];
+    const scheduled: Array<{ fn: () => void; ms: number; cleared: boolean }> = [];
+
+    const controller = createCopyMarkdownController({
+      getText: () => exactSource,
+      onStateChange: state => states.push(state),
+      clipboard: {
+        writeText: async text => {
+          written.push(text);
+        },
+      },
+      setTimer: (fn, ms) => {
+        const entry = { fn, ms, cleared: false };
+        scheduled.push(entry);
+        return entry;
+      },
+      clearTimer: id => {
+        (id as { cleared: boolean }).cleared = true;
+      },
+    });
+
+    const ok = await controller.copy();
+    expect(ok).toBe(true);
+    expect(written).toEqual([exactSource]);
+    expect(states).toEqual(["copied"]);
+    expect(scheduled).toHaveLength(1);
+    expect(scheduled[0]!.ms).toBe(MARKDOWN_COPY_FEEDBACK_MS);
+
+    // Timer resets feedback back to idle
+    scheduled[0]!.fn();
+    expect(states).toEqual(["copied", "idle"]);
+
+    // Above 64 KiB ceiling copies the exact source verbatim as well
+    const hugeSource = "**huge**\n" + "z".repeat(MAX_MARKDOWN_LENGTH + 50);
+    const hugeWritten: string[] = [];
+    const hugeOk = await copyMarkdownSource(hugeSource, {
+      clipboard: {
+        writeText: async text => {
+          hugeWritten.push(text);
+        },
+      },
+    });
+    expect(hugeOk).toBe(true);
+    expect(hugeWritten).toEqual([hugeSource]);
+
+    // Rejected clipboard shows failure state without throwing
+    const rejectedStates: MarkdownCopyState[] = [];
+    const rejectedScheduled: Array<() => void> = [];
+    const rejectedController = createCopyMarkdownController({
+      getText: () => exactSource,
+      onStateChange: state => rejectedStates.push(state),
+      clipboard: {
+        writeText: () => Promise.reject(new Error("Clipboard permission denied")),
+      },
+      setTimer: fn => {
+        rejectedScheduled.push(fn);
+        return fn;
+      },
+      clearTimer: () => {},
+    });
+
+    const rejectedOk = await rejectedController.copy();
+    expect(rejectedOk).toBe(false);
+    expect(rejectedStates).toEqual(["failed"]);
+    rejectedScheduled[0]!();
+    expect(rejectedStates).toEqual(["failed", "idle"]);
+
+    // Missing clipboard shows failure state without throwing
+    const missingStates: MarkdownCopyState[] = [];
+    const missingController = createCopyMarkdownController({
+      getText: () => exactSource,
+      onStateChange: state => missingStates.push(state),
+      clipboard: null,
+      setTimer: () => 1,
+      clearTimer: () => {},
+    });
+
+    const missingOk = await missingController.copy();
+    expect(missingOk).toBe(false);
+    expect(missingStates).toEqual(["failed"]);
+
+    // Graceful fallback succeeds when clipboard is unavailable or rejects
+    const fallbackWritten: string[] = [];
+    const fallbackOk = await copyMarkdownSource(exactSource, {
+      clipboard: {
+        writeText: () => Promise.reject(new Error("Blocked")),
+      },
+      fallbackCopy: text => {
+        fallbackWritten.push(text);
+        return true;
+      },
+    });
+    expect(fallbackOk).toBe(true);
+    expect(fallbackWritten).toEqual([exactSource]);
+
+    // Throwing fallback never crashes
+    const brokenFallbackOk = await copyMarkdownSource(exactSource, {
+      clipboard: null,
+      fallbackCopy: () => {
+        throw new Error("execCommand failed");
+      },
+    });
+    expect(brokenFallbackOk).toBe(false);
+
+    // Default navigator.clipboard lookup works when clipboard option is omitted
+    const originalDescriptor = Object.getOwnPropertyDescriptor(globalThis, "navigator");
+    try {
+      const navWritten: string[] = [];
+      Object.defineProperty(globalThis, "navigator", {
+        configurable: true,
+        value: {
+          clipboard: {
+            writeText: async (text: string) => {
+              navWritten.push(text);
+            },
+          },
+        },
+      });
+      expect(await copyMarkdownSource(exactSource)).toBe(true);
+      expect(navWritten).toEqual([exactSource]);
+    } finally {
+      if (originalDescriptor) {
+        Object.defineProperty(globalThis, "navigator", originalDescriptor);
+      } else {
+        delete (globalThis as { navigator?: unknown }).navigator;
+      }
+    }
+  });
+
+  it("exposes EN and ZH labels, accessible names, and hover/focus non-shifting CSS rules", () => {
+    expect(STRINGS_EN.markdown).toEqual({
+      copyLabel: "Copy",
+      copyAriaLabel: "Copy Markdown",
+      copiedLabel: "Copied",
+      copyFailedLabel: "Copy failed",
+    });
+    expect(STRINGS_ZH.markdown).toEqual({
+      copyLabel: "复制",
+      copyAriaLabel: "复制 Markdown",
+      copiedLabel: "已复制",
+      copyFailedLabel: "复制失败",
+    });
+
+    setUiLocale("en");
+    const enIdle = renderToStaticMarkup(<CopyMarkdownButtonView copyState="idle" onClick={() => {}} />);
+    const enCopied = renderToStaticMarkup(
+      <CopyMarkdownButtonView copyState="copied" onClick={() => {}} />,
+    );
+    const enFailed = renderToStaticMarkup(
+      <CopyMarkdownButtonView copyState="failed" onClick={() => {}} />,
+    );
+    expect(enIdle).toContain('aria-label="Copy Markdown"');
+    expect(enIdle).toContain(">Copy</button>");
+    expect(enCopied).toContain('data-copy-state="copied"');
+    expect(enCopied).toContain(">Copied</button>");
+    expect(enFailed).toContain('data-copy-state="failed"');
+    expect(enFailed).toContain(">Copy failed</button>");
+
+    setUiLocale("zh");
+    const zhMarkdown = renderToStaticMarkup(<MarkdownText text="**你好**" />);
+    const zhCopied = renderToStaticMarkup(
+      <CopyMarkdownButtonView copyState="copied" onClick={() => {}} />,
+    );
+    const zhFailed = renderToStaticMarkup(
+      <CopyMarkdownButtonView copyState="failed" onClick={() => {}} />,
+    );
+    expect(zhMarkdown).toContain('aria-label="复制 Markdown"');
+    expect(zhMarkdown).toContain(">复制</button>");
+    expect(zhCopied).toContain('data-copy-state="copied"');
+    expect(zhCopied).toContain(">已复制</button>");
+    expect(zhFailed).toContain('data-copy-state="failed"');
+    expect(zhFailed).toContain(">复制失败</button>");
+
+    const css = readFileSync(resolve(import.meta.dir, "../styles.css"), "utf8");
+    expect(css).toMatch(/\.md-copy-btn\s*\{[^}]*position:\s*absolute;[^}]*opacity:\s*0;/);
+    expect(css).toContain(".md-root:hover .md-copy-btn");
+    expect(css).toContain(".md-root:focus-within .md-copy-btn");
+    expect(css).toContain(".md-copy-btn:focus-visible");
   });
 });
