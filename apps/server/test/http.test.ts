@@ -11,6 +11,47 @@ import { openStore } from "../src/store/index.js";
 const origin = "http://127.0.0.1:4317";
 const token = "test-token";
 
+const appCsp = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; " +
+  "font-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'";
+
+test.each(["/", "/pair"])("GET %s serves the app index with its exact CSP", async (path) => {
+  const webRoot = await mkdtemp(join(tmpdir(), "ygg-web-"));
+  const store = openStore(":memory:");
+  try {
+    const html = '<!doctype html><div id="root"></div>';
+    await Bun.write(join(webRoot, "index.html"), html);
+    const handle = createRequestHandler({ store, token, webRoot });
+    const response = await handle(new Request(`${origin}${path}`), { origin, upgrade: () => false });
+    expect(response?.status).toBe(200);
+    expect(response?.headers.get("Content-Type")).toStartWith("text/html");
+    expect(response?.headers.get("Content-Security-Policy")).toBe(appCsp);
+    expect(response?.headers.get("Referrer-Policy")).toBe("no-referrer");
+    expect(await response?.text()).toBe(html);
+  } finally {
+    store.close();
+    await rm(webRoot, { recursive: true, force: true });
+  }
+});
+
+test("JavaScript assets are served with nosniff and their JavaScript MIME type", async () => {
+  const webRoot = await mkdtemp(join(tmpdir(), "ygg-web-"));
+  const store = openStore(":memory:");
+  try {
+    const script = "export {};";
+    await Bun.write(join(webRoot, "assets", "app.js"), script);
+    const handle = createRequestHandler({ store, token, webRoot });
+    const response = await handle(new Request(`${origin}/assets/app.js`), { origin, upgrade: () => false });
+    expect(response?.status).toBe(200);
+    expect(response?.headers.get("Content-Type")).toStartWith("text/javascript");
+    expect(response?.headers.get("X-Content-Type-Options")).toBe("nosniff");
+    expect(response?.headers.get("Content-Security-Policy")).toBeNull();
+    expect(await response?.text()).toBe(script);
+  } finally {
+    store.close();
+    await rm(webRoot, { recursive: true, force: true });
+  }
+});
+
 test("oversized declared and streamed REST bodies return a JSON 413", async () => {
   const store = openStore(":memory:");
   try {
@@ -57,6 +98,9 @@ test("project REST requests require both a bearer token and an allowed Origin", 
       headers: { Authorization: `Bearer ${token}`, Origin: origin },
     }), connection);
     expect(valid?.status).toBe(200);
+    expect(valid?.headers.get("Content-Security-Policy")).toBeNull();
+    expect(valid?.headers.get("X-Content-Type-Options")).toBeNull();
+    expect(valid?.headers.get("Referrer-Policy")).toBeNull();
     expect(await valid?.json()).toEqual([]);
   } finally {
     store.close();
