@@ -6,6 +6,7 @@ import {
   compileBoardScene,
   compileBoardSceneM8,
   conversationEntrySchema,
+  pickDirectoryResponseSchema,
   projectConversationSchema,
   projectSettingsSchema,
   updateProjectSettingsRequestSchema,
@@ -4319,6 +4320,12 @@ export function createM8StubRuntime(): M8StubRuntime {
       entriesByProject.set(id, []);
       emit({ type: "snapshot", sessions: [...legacySessions], projects: [...projects] });
       return project;
+    },
+    async pickDirectory() {
+      return pickDirectoryResponseSchema.parse({
+        status: "picked",
+        path: `/workspace/demo-repo-${projects.length + 1}`,
+      });
     },
     async listAgents() {
       return { data: [...agents], notImplemented: false, status: 200 };

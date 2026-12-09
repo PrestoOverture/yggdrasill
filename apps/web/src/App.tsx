@@ -28,6 +28,7 @@ import {
   createApiClient,
   exchangePairingCredential,
   fetchBrowserSession,
+  type PickDirectoryResult,
 } from "./api/client.js";
 import { createHttpM8Client } from "./api/m8-client.js";
 import { createM8StubRuntime, type DemoConfig } from "./api/m8-stub.js";
@@ -728,6 +729,11 @@ export function App({
     setRightPanel(null);
   }
 
+  async function handlePickDirectory(): Promise<PickDirectoryResult> {
+    if (!api) return { status: "error" };
+    return api.pickDirectory();
+  }
+
   async function handleSelectCoordinator(
     profileId: string,
     confirmationToken?: string,
@@ -1411,6 +1417,7 @@ export function App({
       {addProjectOpen && (
         <AddProjectDialog
           onAdd={handleAddProject}
+          onPickDirectory={handlePickDirectory}
           onClose={() => setAddProjectOpen(false)}
         />
       )}

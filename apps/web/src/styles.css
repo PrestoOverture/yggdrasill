@@ -1481,6 +1481,24 @@ pre {
   font-weight: 600;
 }
 
+.path-picker-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.path-picker-row .input {
+  flex: 1 1 220px;
+  width: auto;
+  min-width: 0;
+}
+
+.path-picker-btn {
+  height: 32px;
+  flex-shrink: 0;
+}
+
 .muted-note,
 .empty-list-note {
   margin: 0;
