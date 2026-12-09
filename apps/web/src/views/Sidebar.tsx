@@ -7,7 +7,7 @@ import type { SidebarDisplayMode } from "../state/m8-layout.js";
 import { getWorkItemStatusMeta, type TaskSidebarGroups } from "../state/m8-tasks.js";
 import { isConnectionDisconnected } from "../state/reconnect.js";
 
-type SidebarProps = {
+export type SidebarProps = {
   projects: readonly Project[];
   selectedProjectId: string | null;
   taskGroups: TaskSidebarGroups;
@@ -75,7 +75,7 @@ function TaskGroupList({
   );
 }
 
-function SidebarContent({
+export function SidebarContent({
   projects,
   selectedProjectId,
   taskGroups,
@@ -133,15 +133,17 @@ function SidebarContent({
         <section className="m8-sidebar-section" aria-label={STRINGS.sidebar.projectsHeading}>
           <div className="m8-sidebar-section-header">
             <span>{STRINGS.sidebar.projectsHeading}</span>
-            <button
-              type="button"
-              className="m8-sidebar-mini-btn"
-              onClick={onOpenAddProject}
-              title={STRINGS.sidebar.addProject}
-              aria-label={STRINGS.sidebar.addProject}
-            >
-              +
-            </button>
+            {projects.length > 0 && (
+              <button
+                type="button"
+                className="m8-sidebar-mini-btn"
+                onClick={onOpenAddProject}
+                title={STRINGS.sidebar.addProject}
+                aria-label={STRINGS.sidebar.addProject}
+              >
+                +
+              </button>
+            )}
           </div>
           {projects.length === 0 ? (
             <button
@@ -285,8 +287,13 @@ function SidebarContent({
   );
 }
 
-export function Sidebar(props: SidebarProps) {
-  const [drawerOpen, setDrawerOpen] = useState(false);
+export type SidebarViewProps = SidebarProps & {
+  drawerOpen: boolean;
+  onSetDrawerOpen: (next: boolean | ((open: boolean) => boolean)) => void;
+};
+
+export function SidebarView(props: SidebarViewProps) {
+  const { drawerOpen, onSetDrawerOpen } = props;
   const disconnected = isConnectionDisconnected(props.connectionStatus, props.isDemoMode);
   const firstAttentionTask =
     props.taskGroups.needsYou[0] ?? props.taskGroups.working[0] ?? props.taskGroups.ready[0] ?? null;
@@ -317,7 +324,7 @@ export function Sidebar(props: SidebarProps) {
             if (props.canToggleExpandInPlace) {
               props.onToggleExpandInPlace();
             } else {
-              setDrawerOpen(open => !open);
+              onSetDrawerOpen(open => !open);
             }
           }}
         >
@@ -327,24 +334,11 @@ export function Sidebar(props: SidebarProps) {
         <button
           type="button"
           className="m8-rail-btn"
-          title={STRINGS.sidebar.projectsHeading}
-          aria-label={STRINGS.sidebar.projectsHeading}
-          onClick={() => setDrawerOpen(open => !open)}
-        >
-          <span>P</span>
-          {props.projects.length > 0 && (
-            <span className="m8-rail-badge">{props.projects.length}</span>
-          )}
-        </button>
-
-        <button
-          type="button"
-          className="m8-rail-btn"
           title={`${STRINGS.sidebar.groups.needs_you} (${props.taskGroups.attentionCount})`}
           aria-label={STRINGS.sidebar.groups.needs_you}
           onClick={() => {
             if (firstAttentionTask) props.onSelectTask(firstAttentionTask.id);
-            else setDrawerOpen(true);
+            else onSetDrawerOpen(true);
           }}
         >
           <span>!</span>
@@ -367,7 +361,7 @@ export function Sidebar(props: SidebarProps) {
           onClick={() => {
             const working = props.taskGroups.working[0];
             if (working) props.onSelectTask(working.id);
-            else setDrawerOpen(true);
+            else onSetDrawerOpen(true);
           }}
         >
           <span>⚡</span>
@@ -386,7 +380,7 @@ export function Sidebar(props: SidebarProps) {
           onClick={() => {
             const ready = props.taskGroups.ready[0];
             if (ready) props.onSelectTask(ready.id);
-            else setDrawerOpen(true);
+            else onSetDrawerOpen(true);
           }}
         >
           <span>✓</span>
@@ -400,7 +394,7 @@ export function Sidebar(props: SidebarProps) {
           className="m8-rail-btn"
           title={STRINGS.sidebar.filesHeading}
           aria-label={STRINGS.sidebar.filesHeading}
-          onClick={() => setDrawerOpen(true)}
+          onClick={() => onSetDrawerOpen(true)}
         >
           📁
         </button>
@@ -422,7 +416,7 @@ export function Sidebar(props: SidebarProps) {
         <div
           className="m8-sidebar-drawer-backdrop"
           onMouseDown={event => {
-            if (event.target === event.currentTarget) setDrawerOpen(false);
+            if (event.target === event.currentTarget) onSetDrawerOpen(false);
           }}
         >
           <aside className="m8-sidebar m8-sidebar-drawer" aria-label={STRINGS.sidebar.drawerLabel}>
@@ -430,25 +424,30 @@ export function Sidebar(props: SidebarProps) {
               {...props}
               onSelectProject={id => {
                 props.onSelectProject(id);
-                setDrawerOpen(false);
+                onSetDrawerOpen(false);
               }}
               onSelectTask={taskId => {
                 props.onSelectTask(taskId);
-                setDrawerOpen(false);
+                onSetDrawerOpen(false);
               }}
               onSelectFile={filePath => {
                 props.onSelectFile(filePath);
-                setDrawerOpen(false);
+                onSetDrawerOpen(false);
               }}
               onOpenSettings={() => {
                 props.onOpenSettings();
-                setDrawerOpen(false);
+                onSetDrawerOpen(false);
               }}
-              onCollapse={() => setDrawerOpen(false)}
+              onCollapse={() => onSetDrawerOpen(false)}
             />
           </aside>
         </div>
       )}
     </>
   );
+}
+
+export function Sidebar(props: SidebarProps) {
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  return <SidebarView {...props} drawerOpen={drawerOpen} onSetDrawerOpen={setDrawerOpen} />;
 }
