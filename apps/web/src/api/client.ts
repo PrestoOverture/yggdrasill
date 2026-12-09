@@ -14,6 +14,7 @@ import {
   m8InvalidRequestBodySchema,
   pairingFailureResponseSchema,
   pairingLinkResponseSchema,
+  pickDirectoryResponseSchema,
   presetSchema,
   profileSchema,
   projectSchema,
@@ -119,6 +120,13 @@ export type BoardMutationResult =
 export type BoardTestRunStartResult =
   | { status: "started"; runId: string }
   | { status: "already_running"; runId: string };
+
+export type PickDirectoryResult =
+  | { status: "picked"; path: string }
+  | { status: "cancelled" }
+  | { status: "already_open"; message?: string }
+  | { status: "unsupported"; message?: string }
+  | { status: "error"; httpStatus?: number; message?: string };
 
 function parseWebSessionInfo(raw: unknown): WebSessionInfo | null {
   const parsed = sessionInfoSchema.safeParse(raw);
@@ -425,6 +433,57 @@ export function createApiClient(token: string | null, options: ApiClientOptions 
         body: JSON.stringify({ path }),
       });
       return projectSchema.parse(raw);
+    },
+
+    async pickDirectory(): Promise<PickDirectoryResult> {
+      try {
+        const response = await request("/api/system/pick-directory", {
+          method: "POST",
+        });
+        const text = await response.text();
+        let raw: unknown = undefined;
+        try {
+          raw = text ? JSON.parse(text) : undefined;
+        } catch {
+          raw = undefined;
+        }
+        const serverError = extractServerErrorMessage(raw);
+
+        if (response.status === 501) {
+          return {
+            status: "unsupported",
+            ...(serverError ? { message: serverError } : {}),
+          };
+        }
+        if (response.status === 409) {
+          return {
+            status: "already_open",
+            ...(serverError ? { message: serverError } : {}),
+          };
+        }
+        if (!response.ok) {
+          return {
+            status: "error",
+            httpStatus: response.status,
+            message: serverError ?? `Request failed (${response.status})`,
+          };
+        }
+
+        const parsed = pickDirectoryResponseSchema.safeParse(raw);
+        if (!parsed.success) {
+          return {
+            status: "error",
+            httpStatus: response.status,
+            message: "Invalid folder picker response returned by server",
+          };
+        }
+        return parsed.data;
+      } catch (error) {
+        return {
+          status: "error",
+          message: error instanceof Error ? error.message : "Network error",
+        };
+      }
     },
 
     listAgents(): Promise<ListResult<AgentCatalogEntry>> {

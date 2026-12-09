@@ -739,6 +739,21 @@ export const STRINGS_EN = {
     copiedLabel: "Copied",
     copyFailedLabel: "Copy failed",
   },
+  addProject: {
+    title: "Add project",
+    subtitle: "Choose the root folder of a Git repository, or paste its path.",
+    closeDialog: "Close dialog",
+    pathLabel: "Repository path",
+    pathPlaceholder: "/path/to/your/repo",
+    chooseFolder: "Choose folder…",
+    waitingForChooser: "Waiting for the folder chooser…",
+    chooserAlreadyOpen: "The folder chooser is already open.",
+    chooserFailedFallback: "Could not open the folder chooser.",
+    addFailedFallback: "Failed to add project",
+    cancel: "Cancel",
+    submit: "Add project",
+    adding: "Adding…",
+  },
 } as const;
 
 type WidenStrings<T> = T extends string
@@ -1403,6 +1418,21 @@ export const STRINGS_ZH: StringsCatalog = {
     copyAriaLabel: "复制 Markdown",
     copiedLabel: "已复制",
     copyFailedLabel: "复制失败",
+  },
+  addProject: {
+    title: "添加项目",
+    subtitle: "选择 Git 仓库的根目录，或粘贴其路径。",
+    closeDialog: "关闭对话框",
+    pathLabel: "仓库路径",
+    pathPlaceholder: "/path/to/your/repo",
+    chooseFolder: "选择文件夹…",
+    waitingForChooser: "等待选择文件夹…",
+    chooserAlreadyOpen: "文件夹选择器已打开。",
+    chooserFailedFallback: "无法打开文件夹选择器。",
+    addFailedFallback: "添加项目失败",
+    cancel: "取消",
+    submit: "添加项目",
+    adding: "正在添加…",
   },
 };
 
