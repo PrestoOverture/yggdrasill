@@ -10,6 +10,7 @@ import { loadAgentRegistry } from "./agents/registry.js";
 import { createBoardVerifier } from "./board/verify.js";
 import { createBrowserAuth } from "./http/browser-auth.js";
 import { createRequestHandler } from "./http/handler.js";
+import { pickDirectoryRoute } from "./http/pick-directory.js";
 import { createMcpService } from "./mcp/server.js";
 import { registerTaskTools } from "./mcp/task-tools.js";
 import { createM8Engine, type M8Timings } from "./m8/index.js";
@@ -66,10 +67,11 @@ export function startServer(options: {
     maxRequestBodySize: Number.MAX_SAFE_INTEGER,
     fetch(request): Response | Promise<Response> | undefined {
       if (request.method === "POST" && (boardTestRun.test(request.url) || cancelRun.test(request.url) ||
-          sessionAction.test(request.url) || boardDraft.test(request.url) ||
+          sessionAction.test(request.url) || boardDraft.test(request.url) || pickDirectoryRoute.test(request.url) ||
           new URL(request.url).pathname === "/api/sessions" || new URL(request.url).pathname.startsWith("/mcp/")) ||
           request.method === "PUT" && new URL(request.url).pathname.endsWith("/conversation/coordinator")) {
         // Tests, worker waits and ACP startup have their own liveness handling.
+        // The folder picker waits for the user to dismiss the panel.
         server.timeout(request, 0);
       }
       return handle(request, {

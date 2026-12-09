@@ -9,6 +9,10 @@ import { gitShaSchema } from "./work-items.js";
 
 export const apiErrorSchema = z.object({ error: z.string() });
 export const addProjectRequestSchema = projectSchema.pick({ path: true });
+export const pickDirectoryResponseSchema = z.discriminatedUnion("status", [
+  z.object({ status: z.literal("picked"), path: z.string() }),
+  z.object({ status: z.literal("cancelled") }),
+]);
 export const sessionListQuerySchema = sessionInfoSchema.pick({ projectId: true }).partial();
 export const createSessionRequestSchema = sessionInfoSchema.pick({
   projectId: true, profileId: true, title: true, cwd: true,
@@ -89,6 +93,7 @@ export const serverMessageSchema = z.discriminatedUnion("type", [
 
 export type ApiError = z.infer<typeof apiErrorSchema>;
 export type AddProjectRequest = z.infer<typeof addProjectRequestSchema>;
+export type PickDirectoryResponse = z.infer<typeof pickDirectoryResponseSchema>;
 export type SessionListQuery = z.infer<typeof sessionListQuerySchema>;
 export type CreateSessionRequest = z.infer<typeof createSessionRequestSchema>;
 export type PromptRequest = z.infer<typeof promptRequestSchema>;

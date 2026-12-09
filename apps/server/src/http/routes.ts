@@ -7,6 +7,7 @@ import { m8Routes } from "./m8-routes.js";
 import type { M8Engine } from "../m8/index.js";
 import { postProject } from "./projects.js";
 import type { BoardVerifier } from "../board/verify.js";
+import { createPickDirectoryHandler, pickDirectoryRoute, type DirectoryPicker } from "./pick-directory.js";
 
 type RouteHandler = (request: Request, params: Record<string, string | undefined>) =>
   Response | Promise<Response>;
@@ -16,6 +17,7 @@ export function createRoutes(
   publishBoard?: (projectId: string, rev: number) => void,
   m8?: M8Engine,
   verifier?: BoardVerifier,
+  directoryPicker?: DirectoryPicker | null,
 ) {
   const routes: { method: string; pattern: URLPattern; handle: RouteHandler }[] = [
     {
@@ -27,6 +29,11 @@ export function createRoutes(
       method: "POST",
       pattern: new URLPattern({ pathname: "/api/projects" }),
       handle: request => postProject(request, store),
+    },
+    {
+      method: "POST",
+      pattern: pickDirectoryRoute,
+      handle: createPickDirectoryHandler(directoryPicker),
     },
     {
       method: "GET",
