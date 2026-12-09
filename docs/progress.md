@@ -928,3 +928,16 @@ Findings: (q1, low) line breaks in question text are lost in the rail and the co
 | 21.2 (`8331167`): quiet "Copy Markdown" control in `MarkdownText` on completed briefs, coordinator Task messages, coordinator and worker replies (exact source, also above the 64 KiB ceiling); clipboard API with `execCommand` fallback; EN/ZH | Gemini (T3 worktree) | Claude merged (`123eb88`); all checks on main: 775 pass, 4 skips; typecheck; build |
 
 **Session state (2026-12-08, end).** All roadmap small follow-ups are done (20.1–21.2); main 775 pass, 4 skips; typecheck; build. Research for the second project (Claude research child, URLs verified): app-ideas, RealWorld, Web-Bench, roadmap.sh, awesome-selfhosted ranked best; agent benchmarks (SWE-bench, Terminal-Bench, Commit0) mostly single fixes or backend-only. The person agreed to the two-step plan: RealWorld warm-up from an empty repo, then a daily-use app (`docs/roadmap.md` → Next 3a / 3b). The person is looking at how to set up RealWorld next.
+
+## 2026-12-09/10 — Add project folder picker, duplicate sidebar controls
+
+Before starting the RealWorld warm-up, the person opened the app and found: (1) Add project asks for a typed absolute path instead of a folder chooser; (2) the PROJECTS header "+" and the "+ Add project" button do the same thing; (3) in the collapsed rail "☰" and "P" do the same thing. Rail buttons !, ⚡, ✓, 📁 doing nothing without a project is expected. Mode: orchestrator (small, additive). A browser cannot hand a page the absolute path of a chosen folder, so the local server opens the native chooser.
+
+| Task | Owner | Review |
+|---|---|---|
+| 22.1 (`4dd2a8d`): `POST /api/system/pick-directory` (no body) → `{status:"picked", path}` / `{status:"cancelled"}`; 409 while a chooser is open, 501 off macOS, 500 otherwise; `/usr/bin/osascript` with a constant argv (`activate`, `choose folder`), no request data reaches it; trailing slash stripped (not for `/`); injectable picker, no real dialog in tests; idle timeout off for the route; `pickDirectoryResponseSchema` in protocol | Codex (T3 worktree) | Claude read the diff (fixed argv, normal API auth and Origin checks). Merged (`8eb9dde`). Live chooser not yet seen by the person |
+| 22.2 (`9e3d1c9`): PROJECTS header "+" only when projects exist (empty state keeps only the CTA); rail "P" removed (☰ !, ⚡, ✓, 📁, ⚙ remain); `SidebarView` split out for tests | Gemini (T3 worktree) | Claude read the diff. Merged (`7ba9c16`) |
+
+Checks on the 22.1 + 22.2 merge (tree identical to `main` after merging): 785 pass, 4 skips; typecheck; build. Note for reviews: run the suite outside the Claude scratch dir and without the Claude shell sandbox — inside it the nested Seatbelt tests fail (129 failures, all "Probe could not run … inside the worker sandbox"), and two suites in parallel hit the 20-minute background limit with no output.
+
+22.3 (Gemini): "Choose folder…" button in the Add project dialog using 22.1 — in progress.
