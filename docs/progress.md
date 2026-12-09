@@ -940,4 +940,7 @@ Before starting the RealWorld warm-up, the person opened the app and found: (1) 
 
 Checks on the 22.1 + 22.2 merge (tree identical to `main` after merging): 785 pass, 4 skips; typecheck; build. Note for reviews: run the suite outside the Claude scratch dir and without the Claude shell sandbox — inside it the nested Seatbelt tests fail (129 failures, all "Probe could not run … inside the worker sandbox"), and two suites in parallel hit the 20-minute background limit with no output.
 
-22.3 (Gemini): "Choose folder…" button in the Add project dialog using 22.1 — in progress.
+
+| Task | Owner | Review |
+|---|---|---|
+| 22.3 (`2edef62`): Add project dialog "Choose folder…" / "选择文件夹…" next to the path input; busy and disabled while the chooser is open; picked fills the input and focuses Add (no auto-submit); cancel changes nothing; 501 hides the button; 409 "already open"; 500 / network inline error; late response ignored after close; dialog strings moved to EN/ZH; demo stub | Gemini (T3 worktree) | Claude read the diff and re-ran all checks in the worktree: 795 pass, 4 skips; typecheck; build. Merged (only docs differ from the tested tree). Not yet tried live by the person |
