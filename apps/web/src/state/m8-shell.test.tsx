@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
+import { isValidElement, type ReactElement, type ReactNode } from "react";
 import { describe, expect, it } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import {
@@ -70,7 +71,7 @@ import { FilePreviewPanel } from "../views/FilePreviewPanel.js";
 import { HistoryView } from "../views/HistoryView.js";
 import { MiddleHeader } from "../views/MiddleHeader.js";
 import { ProjectSettingsDialog } from "../views/ProjectSettingsDialog.js";
-import { Sidebar } from "../views/Sidebar.js";
+import { Sidebar, SidebarContent, SidebarView } from "../views/Sidebar.js";
 import { TaskPanel } from "../views/TaskPanel.js";
 
 const noopCallbacks: CardActionCallbacks = {
@@ -190,6 +191,8 @@ describe("M8 Web Shell SSR rendering against stubbed runtime", () => {
     expect(expandedHtml).toContain(STRINGS.sidebar.filesStubHint);
     expect(expandedHtml).toContain("records");
     expect(expandedHtml).toContain("empty-repo");
+    expect(expandedHtml).toContain('class="m8-sidebar-mini-btn"');
+    expect(expandedHtml).not.toContain("m8-sidebar-empty-btn");
     // Done and Files both start collapsed (no `open` attribute on either <details>)
     expect(expandedHtml).not.toContain('<details class="m8-sidebar-collapsible" open');
 
@@ -237,6 +240,279 @@ describe("M8 Web Shell SSR rendering against stubbed runtime", () => {
     );
     expect(railHtml).toContain('class="m8-sidebar-rail"');
     expect(railHtml).not.toContain('class="m8-sidebar"');
+    expect(railHtml).toContain(`aria-label="${STRINGS.sidebar.expandSidebar}"`);
+    expect(railHtml).not.toContain(`aria-label="${STRINGS.sidebar.projectsHeading}"`);
+    expect(railHtml).not.toContain("<span>P</span>");
+  });
+
+  it("removes duplicate sidebar Add project and collapsed rail Projects controls (22.2)", async () => {
+    const stub = createM8StubRuntime();
+    const [projectsRes, itemsRes] = await Promise.all([
+      stub.api.listProjects(),
+      stub.m8.listWorkItems("records"),
+    ]);
+    const projects = projectsRes.data;
+    const taskGroups = groupWorkItemsForSidebar(itemsRes.workItems);
+    const files = stub.stubFiles.records ?? [];
+
+    type ElementProps = {
+      children?: ReactNode;
+      className?: string;
+      title?: string;
+      onClick?: () => void;
+      "aria-label"?: string;
+      "aria-expanded"?: boolean;
+    };
+
+    const collectElements = (
+      node: ReactNode,
+      predicate: (el: ReactElement<ElementProps>) => boolean,
+      out: Array<ReactElement<ElementProps>> = [],
+    ): Array<ReactElement<ElementProps>> => {
+      if (Array.isArray(node)) {
+        for (const child of node) collectElements(child, predicate, out);
+        return out;
+      }
+      if (isValidElement<ElementProps>(node)) {
+        if (predicate(node)) out.push(node);
+        if (node.props.children !== undefined) {
+          collectElements(node.props.children, predicate, out);
+        }
+      }
+      return out;
+    };
+
+    const getTextContent = (node: ReactNode): string => {
+      if (typeof node === "string" || typeof node === "number") return String(node);
+      if (Array.isArray(node)) return node.map(getTextContent).join("");
+      if (isValidElement<ElementProps>(node)) return getTextContent(node.props.children);
+      return "";
+    };
+
+    // 1. Expanded sidebar with ZERO projects: only "+ Add project" CTA, no header "+"
+    let addProjectClicks = 0;
+    const onOpenAddProject = () => {
+      addProjectClicks += 1;
+    };
+    const zeroProjectProps = {
+      projects: [],
+      selectedProjectId: null,
+      taskGroups: groupWorkItemsForSidebar([]),
+      selectedTaskId: null,
+      selectedFilePath: null,
+      sidebarMode: "expanded" as const,
+      canToggleExpandInPlace: true,
+      onToggleExpandInPlace: () => {},
+      onSelectProject: () => {},
+      onOpenAddProject,
+      onSelectTask: () => {},
+      onSelectFile: () => {},
+      onOpenSettings: () => {},
+      connectionStatus: "Connected" as const,
+      isDemoMode: false,
+      files: [],
+    };
+
+    const zeroProjectsHtml = renderToStaticMarkup(<Sidebar {...zeroProjectProps} />);
+    expect(zeroProjectsHtml).toContain("m8-sidebar-empty-btn");
+    expect(zeroProjectsHtml).toContain(STRINGS.shell.addProjectCta);
+    expect(zeroProjectsHtml).not.toContain("m8-sidebar-mini-btn");
+    expect(zeroProjectsHtml).not.toContain(`aria-label="${STRINGS.sidebar.addProject}"`);
+
+    const zeroProjectsSectionMatch = zeroProjectsHtml.match(
+      new RegExp(`<section[^>]*aria-label="${STRINGS.sidebar.projectsHeading}"[\\s\\S]*?<\\/section>`),
+    );
+    expect(zeroProjectsSectionMatch).not.toBeNull();
+    const zeroProjectSectionButtons = zeroProjectsSectionMatch?.[0].match(/<button\b/g) ?? [];
+    expect(zeroProjectSectionButtons).toHaveLength(1);
+
+    const zeroContentTree = SidebarContent({
+      ...zeroProjectProps,
+      onCollapse: () => {},
+    });
+    const zeroAddProjectButtons = collectElements(
+      zeroContentTree,
+      el => el.type === "button" && el.props.onClick === onOpenAddProject,
+    );
+    expect(zeroAddProjectButtons).toHaveLength(1);
+    expect(zeroAddProjectButtons[0]?.props.className).toContain("m8-sidebar-empty-btn");
+    expect(getTextContent(zeroAddProjectButtons[0])).toBe(STRINGS.shell.addProjectCta);
+    zeroAddProjectButtons[0]?.props.onClick?.();
+    expect(addProjectClicks).toBe(1);
+
+    // 2. Expanded sidebar with >= 1 projects: only header "+", no empty-state CTA
+    const withProjectsProps = {
+      ...zeroProjectProps,
+      projects,
+      selectedProjectId: projects[0]?.id ?? null,
+    };
+    const withProjectsHtml = renderToStaticMarkup(<Sidebar {...withProjectsProps} />);
+    expect(withProjectsHtml).toContain("m8-sidebar-mini-btn");
+    expect(withProjectsHtml).toContain(`aria-label="${STRINGS.sidebar.addProject}"`);
+    expect(withProjectsHtml).toContain(`title="${STRINGS.sidebar.addProject}"`);
+    expect(withProjectsHtml).not.toContain("m8-sidebar-empty-btn");
+    expect(withProjectsHtml).not.toContain(STRINGS.shell.addProjectCta);
+
+    const withProjectsTree = SidebarContent({
+      ...withProjectsProps,
+      onCollapse: () => {},
+    });
+    const withProjectsAddButtons = collectElements(
+      withProjectsTree,
+      el => el.type === "button" && el.props.onClick === onOpenAddProject,
+    );
+    expect(withProjectsAddButtons).toHaveLength(1);
+    expect(withProjectsAddButtons[0]?.props.className).toBe("m8-sidebar-mini-btn");
+    expect(getTextContent(withProjectsAddButtons[0])).toBe("+");
+    withProjectsAddButtons[0]?.props.onClick?.();
+    expect(addProjectClicks).toBe(2);
+
+    // 3. Collapsed rail: no Projects/"P" button; remaining order is ☰, !, ⚡, ✓, 📁, spacer, ⚙
+    let expandInPlaceCalls = 0;
+    let selectedTaskIds: string[] = [];
+    let settingsCalls = 0;
+    let drawerOpen = false;
+    const onSetDrawerOpen = (next: boolean | ((open: boolean) => boolean)) => {
+      drawerOpen = typeof next === "function" ? next(drawerOpen) : next;
+    };
+
+    const railProps = {
+      projects,
+      selectedProjectId: "records",
+      taskGroups,
+      selectedTaskId: null,
+      selectedFilePath: null,
+      sidebarMode: "rail" as const,
+      canToggleExpandInPlace: false,
+      onToggleExpandInPlace: () => {
+        expandInPlaceCalls += 1;
+      },
+      onSelectProject: () => {},
+      onOpenAddProject,
+      onSelectTask: (taskId: string) => {
+        selectedTaskIds.push(taskId);
+      },
+      onSelectFile: () => {},
+      onOpenSettings: () => {
+        settingsCalls += 1;
+      },
+      connectionStatus: "Connected" as const,
+      isDemoMode: true,
+      files,
+    };
+
+    const railHtml = renderToStaticMarkup(<Sidebar {...railProps} />);
+    expect(railHtml).toContain('class="m8-sidebar-rail"');
+    expect(railHtml).not.toContain(`aria-label="${STRINGS.sidebar.projectsHeading}"`);
+    expect(railHtml).not.toContain(`title="${STRINGS.sidebar.projectsHeading}"`);
+    expect(railHtml).not.toContain("<span>P</span>");
+
+    const railTree = SidebarView({
+      ...railProps,
+      drawerOpen,
+      onSetDrawerOpen,
+    });
+    const railAside = collectElements(
+      railTree,
+      el => el.type === "aside" && el.props.className === "m8-sidebar-rail",
+    )[0];
+    expect(railAside).toBeDefined();
+
+    const railChildren = (Array.isArray(railAside?.props.children)
+      ? railAside.props.children
+      : [railAside?.props.children]
+    ).filter((child): child is ReactElement<ElementProps> => isValidElement<ElementProps>(child));
+
+    expect(railChildren.map(child => child.type)).toEqual([
+      "button",
+      "button",
+      "button",
+      "button",
+      "button",
+      "div",
+      "button",
+    ]);
+    expect(railChildren[5]?.props.className).toBe("m8-rail-spacer");
+
+    const railButtons = railChildren.filter(child => child.type === "button");
+    expect(railButtons).toHaveLength(6);
+    expect(railButtons.map(btn => btn.props["aria-label"])).toEqual([
+      STRINGS.sidebar.expandSidebar,
+      STRINGS.sidebar.groups.needs_you,
+      STRINGS.sidebar.groups.working,
+      STRINGS.sidebar.groups.ready,
+      STRINGS.sidebar.filesHeading,
+      STRINGS.sidebar.settingsButton,
+    ]);
+    expect(railButtons.map(btn => getTextContent(btn).replace(/\d+$/u, ""))).toEqual([
+      "☰",
+      "!",
+      "⚡",
+      "✓",
+      "📁",
+      "⚙",
+    ]);
+
+    // Expand button opens the sidebar drawer when cannot expand in place (e.g. Board mode)
+    expect(drawerOpen).toBe(false);
+    railButtons[0]?.props.onClick?.();
+    expect(drawerOpen).toBe(true);
+    expect(expandInPlaceCalls).toBe(0);
+
+    const openDrawerHtml = renderToStaticMarkup(
+      <SidebarView {...railProps} drawerOpen={drawerOpen} onSetDrawerOpen={onSetDrawerOpen} />,
+    );
+    expect(openDrawerHtml).toContain('class="m8-sidebar m8-sidebar-drawer"');
+    expect(openDrawerHtml).toContain('aria-expanded="true"');
+
+    // Expand button expands in place when allowed (e.g. wide Conversation mode)
+    drawerOpen = false;
+    const inPlaceRailTree = SidebarView({
+      ...railProps,
+      canToggleExpandInPlace: true,
+      drawerOpen,
+      onSetDrawerOpen,
+    });
+    const inPlaceExpandBtn = collectElements(
+      inPlaceRailTree,
+      el => el.type === "button" && el.props["aria-label"] === STRINGS.sidebar.expandSidebar,
+    )[0];
+    inPlaceExpandBtn?.props.onClick?.();
+    expect(expandInPlaceCalls).toBe(1);
+    expect(drawerOpen).toBe(false);
+
+    // Other rail buttons keep their exact actions (!, ⚡, ✓, 📁, ⚙)
+    railButtons[1]?.props.onClick?.();
+    railButtons[2]?.props.onClick?.();
+    railButtons[3]?.props.onClick?.();
+    expect(selectedTaskIds).toEqual([
+      taskGroups.needsYou[0]!.id,
+      taskGroups.working[0]!.id,
+      taskGroups.ready[0]!.id,
+    ]);
+    railButtons[4]?.props.onClick?.();
+    expect(drawerOpen).toBe(true);
+    railButtons[5]?.props.onClick?.();
+    expect(settingsCalls).toBe(1);
+
+    // 4. ZH locale keeps accessible labels and single Add project controls consistent
+    setUiLocale("zh");
+    try {
+      const zhZeroHtml = renderToStaticMarkup(<Sidebar {...zeroProjectProps} />);
+      expect(zhZeroHtml).toContain(STRINGS.shell.addProjectCta);
+      expect(zhZeroHtml).not.toContain("m8-sidebar-mini-btn");
+
+      const zhWithProjectsHtml = renderToStaticMarkup(<Sidebar {...withProjectsProps} />);
+      expect(zhWithProjectsHtml).toContain(`aria-label="${STRINGS.sidebar.addProject}"`);
+      expect(zhWithProjectsHtml).not.toContain("m8-sidebar-empty-btn");
+
+      const zhRailHtml = renderToStaticMarkup(<Sidebar {...railProps} />);
+      expect(zhRailHtml).toContain(`aria-label="${STRINGS.sidebar.expandSidebar}"`);
+      expect(zhRailHtml).not.toContain(`aria-label="${STRINGS.sidebar.projectsHeading}"`);
+      expect(zhRailHtml).not.toContain("<span>P</span>");
+    } finally {
+      setUiLocale("en");
+    }
   });
 
   it("renders CoordinatorPicker on empty-repo and disables unavailable/non-MCP profiles", async () => {
