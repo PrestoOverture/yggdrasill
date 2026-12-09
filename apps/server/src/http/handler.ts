@@ -9,6 +9,7 @@ import type { M8Engine } from "../m8/index.js";
 import type { BoardVerifier } from "../board/verify.js";
 import { createRoutes } from "./routes.js";
 import { limitRequestBody } from "./errors.js";
+import type { DirectoryPicker } from "./pick-directory.js";
 
 type Connection = {
   origin: string;
@@ -29,9 +30,12 @@ export function createRequestHandler(options: {
   m8?: M8Engine;
   verifier?: BoardVerifier;
   browserAuth?: BrowserAuth;
+  directoryPicker?: DirectoryPicker | null;
   publishBoard?: (projectId: string, rev: number) => void;
 }) {
-  const route = createRoutes(options.store, options.agents, options.runs, options.publishBoard, options.m8, options.verifier);
+  const route = createRoutes(
+    options.store, options.agents, options.runs, options.publishBoard, options.m8, options.verifier, options.directoryPicker,
+  );
   const browserAuth = options.browserAuth ?? createBrowserAuth(options.store.browserAuth, () => {});
   const dev = options.dev ?? false;
 

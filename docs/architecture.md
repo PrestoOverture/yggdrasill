@@ -178,6 +178,8 @@ HTTP 400 responses with `error: "Invalid request body"` include an `issues` arra
 
 Authenticated REST and HTTP MCP bodies are limited to 8 MiB. The server checks the declared length before reading and counts streamed bytes. Exceeding the limit returns HTTP 413 with a JSON `error` field. Conversation messages, Task message inputs and question answers have a separate protocol limit of `MAX_MESSAGE_TEXT_LENGTH` (65,536 UTF-16 code units). Exceeding the text limit within the body limit returns HTTP 400 with a message on the `text` field.
 
+`POST /api/system/pick-directory` takes no request body and opens the native folder chooser on macOS. It returns 200 with `{status: "picked", path}` (an absolute path) or `{status: "cancelled"}`. A chooser already open returns 409, an unsupported platform returns 501, and other picker failures return 500, each with `{error}`. `POST /api/projects` validates and adds the selected Git root.
+
 | Method | Path | Purpose |
 |---|---|---|
 | GET | /api/agents | registry + availability, excluding launch environment values |
