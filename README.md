@@ -100,4 +100,4 @@ Built-in ACP agents: Claude Code, Codex, Antigravity (Gemini), Gemini CLI, Qwen 
 
 Profiles combine any agent, endpoint, and model (e.g. Claude Code on DeepSeek, Kimi, GLM, MiniMax, or Qwen Anthropic-compatible endpoints). Secrets stay in `<dataDir>/secrets.json` (`0600`), never sent to the browser; custom agents go in `<dataDir>/agents.json`.
 
-Autonomous workers must pass `bun run probe:worker -- --profile <id>` (Claude Code and Codex pass today).
+Autonomous workers run without approval prompts, so only Claude Code and Codex qualify: they must pass `bun run probe:worker -- --profile <id>` and start without your personal MCP servers, connectors or user settings. Other agents can still be Task workers that ask before acting.

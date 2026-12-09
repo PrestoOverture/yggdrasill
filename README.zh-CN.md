@@ -100,4 +100,4 @@ bun run start
 
 在 Profiles 里可以把任意 agent、接口地址和模型组合（如 Claude Code 接入 DeepSeek、Kimi、GLM、MiniMax 或 Qwen 的 Anthropic 兼容接口）。Secret 字段存在 `<dataDir>/secrets.json`（`0600`），不会发给浏览器；自定义 agent 写 `<dataDir>/agents.json`。
 
-自主 worker 需通过 `bun run probe:worker -- --profile <id>` 验证（目前 Claude Code 和 Codex 已通过）。
+自主 worker 不弹审批，所以只有 Claude Code 和 Codex 可以当：需通过 `bun run probe:worker -- --profile <id>` 验证，启动时不加载你个人的 MCP、connectors 和用户设置。其他 agent 仍可当 Task worker，但每步操作前会先问你。
