@@ -10,7 +10,7 @@ import { loadAgentRegistry } from "./agents/registry.js";
 import { createBoardVerifier } from "./board/verify.js";
 import { createBrowserAuth } from "./http/browser-auth.js";
 import { createRequestHandler } from "./http/handler.js";
-import { pickDirectoryRoute } from "./http/pick-directory.js";
+import { createNativeDirectoryPicker, pickDirectoryRoute, type NativeDirectoryPicker } from "./http/pick-directory.js";
 import { createMcpService } from "./mcp/server.js";
 import { registerTaskTools } from "./mcp/task-tools.js";
 import { createM8Engine, type M8Timings } from "./m8/index.js";
@@ -30,7 +30,9 @@ const boardDraft = new URLPattern({ pathname: "/api/projects/:id/board/draft" })
 export function startServer(options: {
   store: Store; dataDir: string; port: number; dev?: boolean; m8Timings?: Partial<M8Timings>; agentEnvironment?: NodeJS.ProcessEnv;
   containerEngine?: ContainerEngine; acceptanceOptions?: AcceptanceRunOptions;
+  directoryPicker?: NativeDirectoryPicker | null;
 }) {
+  const { directoryPicker = createNativeDirectoryPicker() } = options;
   const token = randomBytes(32).toString("hex");
   const hub = createWebSocketHub(options.store);
   const browserAuth = createBrowserAuth(options.store.browserAuth, hub.closeBrowserSession);
@@ -55,6 +57,7 @@ export function startServer(options: {
   registerTaskTools(mcp, m8, profiles);
   const handle = createRequestHandler({
     ...options, token, webRoot, mcp, runs, m8, verifier, browserAuth,
+    directoryPicker: directoryPicker?.pick,
     agents: { registry, profiles, sessions }, publishBoard: hub.publishBoard,
   });
 
@@ -85,9 +88,11 @@ export function startServer(options: {
   const stop = server.stop.bind(server);
   server.stop = async (closeActiveConnections) => {
     browserAuth.stop();
-    await Promise.all([m8.shutdown(), verifier.shutdown()]);
+    await Promise.all([m8.shutdown(), verifier.shutdown(), directoryPicker?.stop()]);
     await stop(closeActiveConnections);
   };
+  // The CLI supplies its picker for startup warming. The default starts on first use.
+  options.directoryPicker?.warm();
   return { server, token, pairingLink: browserAuth.startupLink(server.url.origin), hub, m8 };
 }
 
@@ -111,7 +116,16 @@ if (import.meta.main) {
   void cleanUpAcceptanceContainers(new DockerContainerEngine()).catch(() => {
     // Docker is optional until an acceptance package is used.
   });
-  const { pairingLink } = startServer({ store, dataDir, port, dev: values.dev });
+  const directoryPicker = createNativeDirectoryPicker();
+  const { pairingLink } = startServer({ store, dataDir, port, dev: values.dev, directoryPicker });
+  if (directoryPicker) {
+    for (const signal of ["SIGINT", "SIGTERM"] as const) {
+      process.once(signal, () => {
+        // Close the native window before continuing with the normal signal exit.
+        void directoryPicker.stop().finally(() => process.kill(process.pid, signal));
+      });
+    }
+  }
   const openingLink = new URL(pairingLink);
   if (values.dev) openingLink.port = "5173";
   process.stdout.write(`${openingLink.href}\n`);

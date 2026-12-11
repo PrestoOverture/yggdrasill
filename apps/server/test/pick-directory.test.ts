@@ -1,7 +1,7 @@
 import { expect, mock, test } from "bun:test";
 import { apiErrorSchema, pairingLinkResponseSchema, pickDirectoryResponseSchema } from "@ygg/protocol";
 import { createRequestHandler } from "../src/http/handler.js";
-import { buildDarwinPickerArgv, createNativeDirectoryPicker, type DirectoryPicker } from "../src/http/pick-directory.js";
+import { createNativeDirectoryPicker, darwinPickerArgv, type DirectoryPicker } from "../src/http/pick-directory.js";
 import { openStore } from "../src/store/index.js";
 
 const origin = "http://127.0.0.1:4317";
@@ -25,37 +25,133 @@ async function withPicker(picker: DirectoryPicker | null, check: (call: Call) =>
   }
 }
 
-test("the macOS picker builds its argument array from constants", () => {
-  expect(buildDarwinPickerArgv()).toEqual([
-    "/usr/bin/osascript",
-    "-e", "activate",
-    "-e", 'POSIX path of (choose folder with prompt "Choose a project folder")',
-  ]);
-});
+function fakeHelper() {
+  const { promise: result, resolve } = Promise.withResolvers<{ exitCode: number | null; stdout: string }>();
+  let alive = true;
+  const finish = (stdout = "", exitCode: number | null = 0) => {
+    alive = false;
+    resolve({ exitCode, stdout });
+  };
+  const send = mock(async (_line: string) => true);
+  const kill = mock(() => { if (alive) finish("", null); });
+  return { get alive() { return alive; }, send, result, kill, finish };
+}
 
-test.each([
-  ["/Users/test/Project /\n", "/Users/test/Project "],
-  ["/\n", "/"],
-])("the picker returns the selected directory from %j", async (stdout, path) => {
-  const run = mock(async (_argv: string[]) => ({ exitCode: 0, stdout, stderr: "" }));
-  await withPicker(createNativeDirectoryPicker("darwin", run), async call => {
-    const response = await call(pickerPath, { method: "POST", headers: bearer });
-    expect(response.status).toBe(200);
-    expect(pickDirectoryResponseSchema.parse(await response.json())).toEqual({ status: "picked", path });
-    expect(run.mock.calls).toEqual([[buildDarwinPickerArgv()]]);
+function fakePicker() {
+  const helpers: ReturnType<typeof fakeHelper>[] = [];
+  const spawn = mock((_argv: typeof darwinPickerArgv) => {
+    const helper = fakeHelper();
+    helpers.push(helper);
+    return helper;
+  });
+  return { picker: createNativeDirectoryPicker("darwin", spawn)!, spawn, helpers };
+}
+
+test("the picker uses fixed argv, script, and stdin regardless of caller input", async () => {
+  const { picker, spawn, helpers } = fakePicker();
+  const callerValue = '/caller-path"; throw new Error("injected")';
+  await withPicker(picker.pick, async call => {
+    picker.warm();
+    const response = call(`${pickerPath}?path=${encodeURIComponent(callerValue)}`, { method: "POST", headers: bearer });
+    expect(Object.isFrozen(darwinPickerArgv)).toBe(true);
+    expect(darwinPickerArgv.slice(0, 4)).toEqual(["/usr/bin/osascript", "-l", "JavaScript", "-e"]);
+    expect(darwinPickerArgv[4]).toContain('ObjC.import("AppKit")');
+    expect(darwinPickerArgv[4]).toContain("$.NSApplicationActivationPolicyAccessory");
+    expect(darwinPickerArgv[4]).toContain("app.activateIgnoringOtherApps(true)");
+    expect(darwinPickerArgv[4]).toContain("panel.runModal");
+    expect(darwinPickerArgv[4]).not.toContain(callerValue);
+    expect(helpers[0]!.send.mock.calls).toEqual([["pick\n"]]);
+    helpers[0]!.finish();
+    expect((await response).status).toBe(200);
+    expect(spawn.mock.calls.map(([argv]) => argv === darwinPickerArgv)).toEqual([true, true]);
   });
 });
 
-test.each(["execution error: Abgebrochen. (-128)\n", "execution error: User canceled.\n"])(
-  "the picker reports cancellation for %j", async stderr => {
-    const picker = createNativeDirectoryPicker("darwin", async () => ({ exitCode: 1, stdout: "", stderr }));
-    await withPicker(picker, async call => {
-      const response = await call(pickerPath, { method: "POST", headers: bearer });
+test("a request uses the waiting helper and replaces it after selection", async () => {
+  const { picker, spawn, helpers } = fakePicker();
+  picker.warm();
+  picker.warm();
+  expect(spawn).toHaveBeenCalledTimes(1);
+  expect(helpers[0]!.send).not.toHaveBeenCalled();
+
+  await withPicker(picker.pick, async call => {
+    const pending = call(pickerPath, { method: "POST", headers: bearer });
+    expect(helpers[0]!.send).toHaveBeenCalledWith("pick\n");
+    expect(spawn).toHaveBeenCalledTimes(1);
+
+    helpers[0]!.finish("/Users/test/Project /\n");
+    const response = await pending;
+    expect(response.status).toBe(200);
+    expect(pickDirectoryResponseSchema.parse(await response.json())).toEqual({
+      status: "picked", path: "/Users/test/Project ",
+    });
+    expect(spawn).toHaveBeenCalledTimes(2);
+    expect(helpers[1]!.send).not.toHaveBeenCalled();
+  });
+});
+
+test.each([
+  { state: "missing", stdout: "/\n", body: { status: "picked", path: "/" }, spawnsBeforeRequest: 0 },
+  { state: "dead", stdout: "", body: { status: "cancelled" }, spawnsBeforeRequest: 1 },
+])("a cold helper serves the request when the warm helper is $state",
+  async ({ stdout, body, spawnsBeforeRequest }) => {
+    const { picker, spawn, helpers } = fakePicker();
+    if (spawnsBeforeRequest) {
+      picker.warm();
+      helpers[0]!.finish("", null);
+    }
+    await withPicker(picker.pick, async call => {
+      const pending = call(pickerPath, { method: "POST", headers: bearer });
+      expect(spawn).toHaveBeenCalledTimes(spawnsBeforeRequest + 1);
+      const cold = helpers[spawnsBeforeRequest]!;
+      expect(cold.send).toHaveBeenCalledWith("pick\n");
+      cold.finish(stdout);
+      const response = await pending;
       expect(response.status).toBe(200);
-      expect(pickDirectoryResponseSchema.parse(await response.json())).toEqual({ status: "cancelled" });
+      expect(pickDirectoryResponseSchema.parse(await response.json())).toEqual(body);
+      expect(spawn).toHaveBeenCalledTimes(spawnsBeforeRequest + 2);
+      expect(helpers.at(-1)!.send).not.toHaveBeenCalled();
     });
   },
 );
+
+test("a helper whose input pipe closes before the token is sent is replaced with a cold helper", async () => {
+  const { picker, spawn, helpers } = fakePicker();
+  picker.warm();
+  helpers[0]!.send.mockResolvedValueOnce(false);
+  const cold = fakeHelper();
+  cold.send.mockImplementationOnce(async () => {
+    cold.finish("/project\n");
+    return true;
+  });
+  spawn.mockReturnValueOnce(cold);
+
+  await withPicker(picker.pick, async call => {
+    const response = await call(pickerPath, { method: "POST", headers: bearer });
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ status: "picked", path: "/project" });
+    expect(helpers[0]!.kill).toHaveBeenCalledTimes(1);
+    expect(cold.send).toHaveBeenCalledWith("pick\n");
+    expect(spawn).toHaveBeenCalledTimes(3);
+  });
+});
+
+test("a cold helper that exits before receiving the token returns 500", async () => {
+  const { picker, spawn } = fakePicker();
+  const cold = fakeHelper();
+  cold.send.mockImplementationOnce(async () => {
+    cold.finish();
+    return false;
+  });
+  spawn.mockReturnValueOnce(cold);
+
+  await withPicker(picker.pick, async call => {
+    const response = await call(pickerPath, { method: "POST", headers: bearer });
+    expect(response.status).toBe(500);
+    expect(await response.json()).toEqual({ error: "Could not pick a folder" });
+    expect(spawn).toHaveBeenCalledTimes(2);
+  });
+});
 
 test("a second request conflicts while the picker is open and can retry after it closes", async () => {
   const selection = Promise.withResolvers<string>();
@@ -81,28 +177,51 @@ test("a second request conflicts while the picker is open and can retry after it
 });
 
 test("unsupported platforms return 501 without running a command", async () => {
-  const run = mock(async () => ({ exitCode: 0, stdout: "", stderr: "" }));
-  await withPicker(createNativeDirectoryPicker("linux", run), async call => {
+  const spawn = mock(fakeHelper);
+  const picker = createNativeDirectoryPicker("linux", spawn);
+  expect(picker).toBeNull();
+  await withPicker(picker?.pick ?? null, async call => {
     const response = await call(pickerPath, { method: "POST", headers: bearer });
     expect(response.status).toBe(501);
     expect(apiErrorSchema.parse(await response.json())).toEqual({ error: "Folder picker is unavailable on this platform" });
-    expect(run).not.toHaveBeenCalled();
+    expect(spawn).not.toHaveBeenCalled();
   });
 });
 
-test("an osascript failure returns a short error and releases the picker", async () => {
-  const run = mock(async () => ({ exitCode: 0, stdout: "/project/\n", stderr: "" })).mockResolvedValueOnce({
-    exitCode: 1, stdout: "", stderr: "execution error: operating system details (-1708)\n",
-  });
-  await withPicker(createNativeDirectoryPicker("darwin", run), async call => {
-    const failed = await call(pickerPath, { method: "POST", headers: bearer });
+test.each([
+  { exitCode: 1, stdout: "", reason: "osascript fails" },
+  { exitCode: 0, stdout: "relative/path\n", reason: "osascript returns a relative path" },
+])("the picker returns a short error and warms a replacement when $reason", async ({ exitCode, stdout }) => {
+  const { picker, spawn, helpers } = fakePicker();
+  picker.warm();
+  await withPicker(picker.pick, async call => {
+    const request = () => call(pickerPath, { method: "POST", headers: bearer });
+    const pending = request();
+    helpers[0]!.finish(stdout, exitCode);
+    const failed = await pending;
     expect(failed.status).toBe(500);
     expect(await failed.json()).toEqual({ error: "Could not pick a folder" });
+    expect(spawn).toHaveBeenCalledTimes(2);
 
-    const retry = await call(pickerPath, { method: "POST", headers: bearer });
+    const retryPending = request();
+    helpers[1]!.finish("/project/\n");
+    const retry = await retryPending;
     expect(retry.status).toBe(200);
     expect(pickDirectoryResponseSchema.parse(await retry.json())).toEqual({ status: "picked", path: "/project" });
   });
+});
+
+test.each([false, true])("stopping kills the helper and prevents replacement (active=%j)", async active => {
+  const { picker, spawn, helpers } = fakePicker();
+  picker.warm();
+  const pending = active ? picker.pick() : undefined;
+  const completed = pending?.catch(error => error);
+
+  await picker.stop();
+  expect(helpers[0]!.kill).toHaveBeenCalledTimes(1);
+  if (completed) expect(await completed).toBeInstanceOf(Error);
+  picker.warm();
+  expect(spawn).toHaveBeenCalledTimes(1);
 });
 
 test("the picker shares API authentication and Origin checks and accepts a paired browser", async () => {
