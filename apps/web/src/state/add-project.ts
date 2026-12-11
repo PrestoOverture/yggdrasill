@@ -1,24 +1,40 @@
 import { ApiClientError, type PickDirectoryResult } from "../api/client.js";
 import { getStrings, type StringsCatalog } from "../i18n/strings.js";
 
-export type AddProjectState = {
-  path: string;
-  submitting: boolean;
-  picking: boolean;
+export type AddProjectPhase = "idle" | "picking" | "adding";
+
+export type AddProjectFlowState = {
+  phase: AddProjectPhase;
   pickerSupported: boolean;
+  fallbackDialogOpen: boolean;
   error: string | null;
-  focusSubmitSeq: number;
 };
 
-export function createInitialAddProjectState(): AddProjectState {
+export function createInitialAddProjectFlowState(): AddProjectFlowState {
   return {
-    path: "",
-    submitting: false,
-    picking: false,
+    phase: "idle",
     pickerSupported: true,
+    fallbackDialogOpen: false,
     error: null,
-    focusSubmitSeq: 0,
   };
+}
+
+export function isAddProjectBusy(state: AddProjectFlowState): boolean {
+  return state.phase !== "idle";
+}
+
+export function getAddProjectBusyLabel(
+  state: AddProjectFlowState,
+  strings: StringsCatalog = getStrings(),
+): string | null {
+  switch (state.phase) {
+    case "picking":
+      return strings.addProject.choosingFolder;
+    case "adding":
+      return strings.addProject.adding;
+    case "idle":
+      return null;
+  }
 }
 
 export function normalizePickDirectoryError(err: unknown): PickDirectoryResult {
@@ -37,35 +53,46 @@ export function normalizePickDirectoryError(err: unknown): PickDirectoryResult {
   };
 }
 
-export function applyPickDirectoryResult(
-  state: AddProjectState,
+export function formatAddProjectError(
+  err: unknown,
+  strings: StringsCatalog = getStrings(),
+): string {
+  if (err instanceof Error && err.message.trim().length > 0) {
+    return err.message.trim();
+  }
+  return strings.addProject.addFailedFallback;
+}
+
+export function applyPickDirectoryOutcome(
+  state: AddProjectFlowState,
   result: PickDirectoryResult,
   strings: StringsCatalog = getStrings(),
-): AddProjectState {
+): AddProjectFlowState {
   switch (result.status) {
     case "picked":
       return {
         ...state,
-        path: result.path,
-        picking: false,
+        phase: "adding",
         error: null,
-        focusSubmitSeq: state.focusSubmitSeq + 1,
       };
     case "cancelled":
       return {
         ...state,
-        picking: false,
+        phase: "idle",
+        error: null,
       };
     case "unsupported":
       return {
         ...state,
-        picking: false,
+        phase: "idle",
         pickerSupported: false,
+        fallbackDialogOpen: true,
+        error: null,
       };
     case "already_open":
       return {
         ...state,
-        picking: false,
+        phase: "idle",
         error: strings.addProject.chooserAlreadyOpen,
       };
     case "error": {
@@ -75,55 +102,62 @@ export function applyPickDirectoryResult(
           : strings.addProject.chooserFailedFallback;
       return {
         ...state,
-        picking: false,
+        phase: "idle",
         error: message,
       };
     }
   }
 }
 
-export type AddProjectControllerOptions = {
+export type AddProjectFlowControllerOptions = {
   onAdd: (path: string) => Promise<void>;
   onPickDirectory: () => Promise<PickDirectoryResult>;
-  onClose: () => void;
-  onStateChange: (state: AddProjectState) => void;
+  onStateChange: (state: AddProjectFlowState) => void;
   getStrings?: () => StringsCatalog;
-  initialState?: AddProjectState;
+  initialState?: AddProjectFlowState;
 };
 
-export type AddProjectController = {
-  getState: () => AddProjectState;
-  setPath: (path: string) => void;
-  pickDirectory: () => Promise<void>;
-  submit: () => Promise<void>;
-  close: () => void;
+export type AddProjectFlowController = {
+  getState: () => AddProjectFlowState;
+  startAddProject: () => Promise<void>;
+  dismissError: () => void;
+  closeFallbackDialog: () => void;
   dispose: () => void;
 };
 
-export function createAddProjectController(
-  options: AddProjectControllerOptions,
-): AddProjectController {
+export function createAddProjectFlowController(
+  options: AddProjectFlowControllerOptions,
+): AddProjectFlowController {
   let active = true;
-  let state: AddProjectState = options.initialState
+  let state: AddProjectFlowState = options.initialState
     ? { ...options.initialState }
-    : createInitialAddProjectState();
+    : createInitialAddProjectFlowState();
   const resolveStrings = options.getStrings ?? getStrings;
 
-  const updateState = (next: AddProjectState) => {
+  const updateState = (next: AddProjectFlowState) => {
     state = next;
     if (active) {
       options.onStateChange(state);
     }
   };
 
-  const setPath = (path: string) => {
-    if (!active) return;
-    updateState({ ...state, path });
-  };
+  const startAddProject = async (): Promise<void> => {
+    if (!active || state.phase !== "idle" || state.fallbackDialogOpen) return;
 
-  const pickDirectory = async (): Promise<void> => {
-    if (!active || state.picking || state.submitting || !state.pickerSupported) return;
-    updateState({ ...state, picking: true });
+    if (!state.pickerSupported) {
+      updateState({
+        ...state,
+        fallbackDialogOpen: true,
+        error: null,
+      });
+      return;
+    }
+
+    updateState({
+      ...state,
+      phase: "picking",
+      error: null,
+    });
 
     let result: PickDirectoryResult;
     try {
@@ -133,7 +167,108 @@ export function createAddProjectController(
     }
 
     if (!active) return;
-    updateState(applyPickDirectoryResult(state, result, resolveStrings()));
+
+    const afterPick = applyPickDirectoryOutcome(state, result, resolveStrings());
+    updateState(afterPick);
+
+    if (result.status !== "picked") return;
+
+    try {
+      await options.onAdd(result.path);
+      if (!active) return;
+      updateState({
+        ...state,
+        phase: "idle",
+        error: null,
+      });
+    } catch (err) {
+      if (!active) return;
+      updateState({
+        ...state,
+        phase: "idle",
+        error: formatAddProjectError(err, resolveStrings()),
+      });
+    }
+  };
+
+  const dismissError = () => {
+    if (!active || state.error === null) return;
+    updateState({
+      ...state,
+      error: null,
+    });
+  };
+
+  const closeFallbackDialog = () => {
+    if (!active || !state.fallbackDialogOpen) return;
+    updateState({
+      ...state,
+      fallbackDialogOpen: false,
+    });
+  };
+
+  const dispose = () => {
+    active = false;
+  };
+
+  return {
+    getState: () => state,
+    startAddProject,
+    dismissError,
+    closeFallbackDialog,
+    dispose,
+  };
+}
+
+export type FallbackAddProjectDialogState = {
+  path: string;
+  submitting: boolean;
+  error: string | null;
+};
+
+export function createInitialFallbackAddProjectDialogState(): FallbackAddProjectDialogState {
+  return {
+    path: "",
+    submitting: false,
+    error: null,
+  };
+}
+
+export type FallbackAddProjectDialogControllerOptions = {
+  onAdd: (path: string) => Promise<void>;
+  onClose: () => void;
+  onStateChange: (state: FallbackAddProjectDialogState) => void;
+  getStrings?: () => StringsCatalog;
+  initialState?: FallbackAddProjectDialogState;
+};
+
+export type FallbackAddProjectDialogController = {
+  getState: () => FallbackAddProjectDialogState;
+  setPath: (path: string) => void;
+  submit: () => Promise<void>;
+  close: () => void;
+  dispose: () => void;
+};
+
+export function createFallbackAddProjectDialogController(
+  options: FallbackAddProjectDialogControllerOptions,
+): FallbackAddProjectDialogController {
+  let active = true;
+  let state: FallbackAddProjectDialogState = options.initialState
+    ? { ...options.initialState }
+    : createInitialFallbackAddProjectDialogState();
+  const resolveStrings = options.getStrings ?? getStrings;
+
+  const updateState = (next: FallbackAddProjectDialogState) => {
+    state = next;
+    if (active) {
+      options.onStateChange(state);
+    }
+  };
+
+  const setPath = (path: string) => {
+    if (!active) return;
+    updateState({ ...state, path });
   };
 
   const submit = async (): Promise<void> => {
@@ -148,12 +283,11 @@ export function createAddProjectController(
       options.onClose();
     } catch (err) {
       if (!active) return;
-      const strings = resolveStrings();
-      const message =
-        err instanceof Error && err.message.trim().length > 0
-          ? err.message
-          : strings.addProject.addFailedFallback;
-      updateState({ ...state, submitting: false, error: message });
+      updateState({
+        ...state,
+        submitting: false,
+        error: formatAddProjectError(err, resolveStrings()),
+      });
     }
   };
 
@@ -170,7 +304,6 @@ export function createAddProjectController(
   return {
     getState: () => state,
     setPath,
-    pickDirectory,
     submit,
     close,
     dispose,

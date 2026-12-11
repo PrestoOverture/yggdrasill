@@ -138,8 +138,46 @@
   cursor: pointer;
 }
 
-.m8-sidebar-mini-btn:hover {
+.m8-sidebar-mini-btn:hover:not(:disabled) {
   background: var(--surface-3);
+}
+
+.m8-sidebar-mini-btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.m8-sidebar-status {
+  margin: 0;
+  padding: 2px 4px;
+  font-size: 11px;
+  color: var(--text-muted);
+  line-height: 1.4;
+}
+
+.m8-sidebar-error,
+.m8-empty-state-error {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 11.5px;
+  line-height: 1.4;
+  text-align: left;
+}
+
+.m8-empty-state-error {
+  margin-top: 6px;
+  max-width: 100%;
+}
+
+.m8-inline-error-dismiss {
+  flex-shrink: 0;
+  width: 18px;
+  height: 18px;
+  font-size: 13px;
+  line-height: 1;
+  color: inherit;
 }
 
 .m8-sidebar-count {
