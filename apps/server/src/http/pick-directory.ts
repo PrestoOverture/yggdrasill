@@ -20,7 +20,6 @@ function run() {
   panel.canChooseDirectories = true;
   panel.canChooseFiles = false;
   panel.allowsMultipleSelection = false;
-  panel.prompt = "Choose a project folder";
   panel.message = "Choose a project folder";
 
   const input = $.NSFileHandle.fileHandleWithStandardInput.readDataToEndOfFile;
