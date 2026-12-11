@@ -1,41 +1,144 @@
+import { spawn } from "node:child_process";
 import type { PickDirectoryResponse } from "@ygg/protocol";
 
 export const pickDirectoryRoute = new URLPattern({ pathname: "/api/system/pick-directory" });
 
 export type DirectoryPicker = () => Promise<string | null>;
 
-export function buildDarwinPickerArgv(): string[] {
-  return [
-    "/usr/bin/osascript",
-    "-e", "activate",
-    "-e", 'POSIX path of (choose folder with prompt "Choose a project folder")',
-  ];
-}
+const pickCommand = "pick\n";
+export const darwinPickerArgv = Object.freeze([
+  "/usr/bin/osascript", "-l", "JavaScript", "-e", String.raw`
+ObjC.import("AppKit");
 
-async function runOsascript(argv: string[]) {
-  const child = Bun.spawn(argv, { stdin: "ignore", stdout: "pipe", stderr: "pipe" });
-  const [exitCode, stdout, stderr] = await Promise.all([
-    child.exited,
-    new Response(child.stdout).text(),
-    new Response(child.stderr).text(),
-  ]);
-  return { exitCode, stdout, stderr };
-}
+function run() {
+  const app = $.NSApplication.sharedApplication;
+  if (!app.setActivationPolicy($.NSApplicationActivationPolicyAccessory)) {
+    throw new Error("Could not set the activation policy");
+  }
 
-export function createNativeDirectoryPicker(platform = process.platform, run = runOsascript): DirectoryPicker | null {
-  if (platform !== "darwin") return null;
-  return async () => {
-    const { exitCode, stdout, stderr } = await run(buildDarwinPickerArgv());
-    if (exitCode !== 0) {
-      if (stderr.trimEnd().endsWith("(-128)") || /\bUser canceled\b/i.test(stderr)) return null;
-      throw new Error("Could not pick a folder");
-    }
-    // Remove the output terminator without trimming characters from the selected name.
-    return stdout.replace(/\n$/, "");
+  const panel = $.NSOpenPanel.openPanel;
+  panel.canChooseDirectories = true;
+  panel.canChooseFiles = false;
+  panel.allowsMultipleSelection = false;
+  panel.prompt = "Choose a project folder";
+  panel.message = "Choose a project folder";
+
+  const input = $.NSFileHandle.fileHandleWithStandardInput.readDataToEndOfFile;
+  const command = $.NSString.alloc.initWithDataEncoding(input, $.NSUTF8StringEncoding);
+  if (ObjC.unwrap(command) !== ${JSON.stringify(pickCommand)}) return;
+
+  app.activateIgnoringOtherApps(true);
+  const response = Number(panel.runModal);
+  if (response === Number($.NSModalResponseCancel)) return;
+  if (response !== Number($.NSModalResponseOK)) throw new Error("Unexpected modal response");
+  return ObjC.unwrap(panel.URL.path);
+}
+`,
+] as const);
+
+type PickerProcess = {
+  readonly alive: boolean;
+  send(line: string): Promise<boolean>;
+  result: Promise<{ exitCode: number | null; stdout: string }>;
+  kill(): void;
+};
+
+function spawnOsascript([command, ...args]: typeof darwinPickerArgv): PickerProcess {
+  const child = spawn(command, args, { env: {}, stdio: ["pipe", "pipe", "ignore"] });
+  let stdout = "";
+  child.stdout.setEncoding("utf8").on("data", chunk => { stdout += chunk; });
+  child.stdin.on("error", () => {});
+  // Spawn errors also emit "close", which settles the result.
+  child.on("error", () => {});
+  const result = new Promise<Awaited<PickerProcess["result"]>>(resolve => {
+    child.once("close", exitCode => resolve({ exitCode, stdout }));
+  });
+
+  return {
+    get alive() {
+      return child.pid !== undefined && child.exitCode === null && child.signalCode === null && !child.killed;
+    },
+    send(line) {
+      const { stdin } = child;
+      if (stdin.destroyed) return Promise.resolve(false);
+      return new Promise(resolve => {
+        // Bun can report a broken pipe after the write callback has completed.
+        stdin.once("close", () => resolve(stdin.errored === null));
+        stdin.end(line);
+      });
+    },
+    result,
+    kill() {
+      if (this.alive) child.kill("SIGKILL");
+    },
   };
 }
 
-export function createPickDirectoryHandler(pickDirectory = createNativeDirectoryPicker()) {
+export type NativeDirectoryPicker = {
+  warm(): void;
+  pick: DirectoryPicker;
+  stop(): Promise<void>;
+};
+
+export function createNativeDirectoryPicker(
+  platform = process.platform,
+  spawnHelper = spawnOsascript,
+): NativeDirectoryPicker | null {
+  if (platform !== "darwin") return null;
+  let helper: PickerProcess | undefined;
+  let stopped = false;
+
+  function startHelper() {
+    helper = spawnHelper(darwinPickerArgv);
+    return helper;
+  }
+
+  function warm() {
+    if (stopped || helper?.alive) return;
+    try {
+      startHelper();
+    } catch {
+      // A later request can try a cold spawn.
+    }
+  }
+
+  return {
+    warm,
+    async pick() {
+      let current = helper?.alive ? helper : undefined;
+      try {
+        if (current && !await current.send(pickCommand)) {
+          current.kill();
+          await current.result;
+          current = undefined;
+        }
+        if (!current && !stopped) {
+          current = startHelper();
+          if (!await current.send(pickCommand)) {
+            current.kill();
+            await current.result;
+            throw new Error("Could not send the picker command");
+          }
+        }
+        const result = await current?.result;
+        if (stopped || result?.exitCode !== 0) throw new Error("Could not pick a folder");
+        // osascript emits no output for cancellation. Strip only its output terminator.
+        return result.stdout === "" ? null : result.stdout.replace(/\n$/, "");
+      } finally {
+        helper = undefined;
+        warm();
+      }
+    },
+    async stop() {
+      stopped = true;
+      const current = helper;
+      current?.kill();
+      await current?.result;
+    },
+  };
+}
+
+export function createPickDirectoryHandler(pickDirectory: DirectoryPicker | null = null) {
   let pending = false;
 
   return async function pickDirectoryResponse(): Promise<Response> {
