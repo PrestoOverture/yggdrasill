@@ -1,15 +1,23 @@
 import { afterEach, describe, expect, it, mock } from "bun:test";
-import { pickDirectoryResponseSchema } from "@ygg/protocol";
+import { pickDirectoryResponseSchema, type Project } from "@ygg/protocol";
+import { isValidElement, type ReactElement, type ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { ApiClientError, createApiClient, type PickDirectoryResult } from "../api/client.js";
 import { createM8StubRuntime } from "../api/m8-stub.js";
 import { STRINGS, STRINGS_EN, STRINGS_ZH, setUiLocale } from "../i18n/strings.js";
 import { AddProjectDialog, AddProjectDialogView } from "../views/AddProjectDialog.js";
+import { Sidebar, SidebarContent, type SidebarProps } from "../views/Sidebar.js";
+import { groupWorkItemsForSidebar } from "./m8-tasks.js";
 import {
-  applyPickDirectoryResult,
-  createAddProjectController,
-  createInitialAddProjectState,
-  type AddProjectState,
+  applyPickDirectoryOutcome,
+  createAddProjectFlowController,
+  createFallbackAddProjectDialogController,
+  createInitialAddProjectFlowState,
+  createInitialFallbackAddProjectDialogState,
+  getAddProjectBusyLabel,
+  isAddProjectBusy,
+  type AddProjectFlowState,
+  type FallbackAddProjectDialogState,
 } from "./add-project.js";
 
 function deferred<T>() {
@@ -21,6 +29,84 @@ function deferred<T>() {
   });
   return { promise, resolve, reject };
 }
+
+type ElementProps = {
+  children?: ReactNode;
+  className?: string;
+  disabled?: boolean;
+  onClick?: () => void;
+  "aria-label"?: string;
+  "aria-busy"?: boolean;
+  title?: string;
+};
+
+function collectElements(
+  node: ReactNode,
+  predicate: (el: ReactElement<ElementProps>) => boolean,
+  out: ReactElement<ElementProps>[] = [],
+): ReactElement<ElementProps>[] {
+  if (Array.isArray(node)) {
+    for (const child of node) collectElements(child, predicate, out);
+    return out;
+  }
+  if (isValidElement<ElementProps>(node)) {
+    if (predicate(node)) out.push(node);
+    if (node.props.children !== undefined) {
+      collectElements(node.props.children, predicate, out);
+    }
+  }
+  return out;
+}
+
+function makeSidebarProps(
+  flowState: AddProjectFlowState,
+  overrides: Partial<SidebarProps> = {},
+): SidebarProps {
+  return {
+    projects: [],
+    selectedProjectId: null,
+    taskGroups: groupWorkItemsForSidebar([]),
+    selectedTaskId: null,
+    selectedFilePath: null,
+    sidebarMode: "expanded",
+    canToggleExpandInPlace: true,
+    onToggleExpandInPlace: () => {},
+    onSelectProject: () => {},
+    onOpenAddProject: () => {},
+    addProjectBusy: isAddProjectBusy(flowState),
+    addProjectBusyLabel: getAddProjectBusyLabel(flowState),
+    addProjectError: flowState.error,
+    onDismissAddProjectError: () => {},
+    onSelectTask: () => {},
+    onSelectFile: () => {},
+    onOpenSettings: () => {},
+    connectionStatus: "Connected",
+    isDemoMode: false,
+    files: [],
+    ...overrides,
+  };
+}
+
+function renderShellWithAddProject(
+  flowState: AddProjectFlowState,
+  sidebarOverrides: Partial<SidebarProps> = {},
+): string {
+  return renderToStaticMarkup(
+    <>
+      <Sidebar {...makeSidebarProps(flowState, sidebarOverrides)} />
+      {flowState.fallbackDialogOpen && (
+        <AddProjectDialog onAdd={async () => {}} onClose={() => {}} />
+      )}
+    </>,
+  );
+}
+
+const SAMPLE_PROJECT: Project = {
+  id: "proj-1",
+  name: "yggdrasill",
+  path: "/Users/alice/projects/yggdrasill",
+  addedAt: "2026-12-11T00:00:00.000Z",
+};
 
 afterEach(() => {
   setUiLocale("en");
@@ -145,288 +231,372 @@ describe("API client pickDirectory (22.3)", () => {
   });
 });
 
-describe("Add project dialog folder chooser (22.3)", () => {
-  it("disables the button while a pick is pending, fills input on picked, focuses submit, and does not auto-submit", async () => {
-    const pending = deferred<PickDirectoryResult>();
-    const onAdd = mock(async (_path: string) => {});
-    const onPickDirectory = mock(() => pending.promise);
-    const onClose = mock(() => {});
-    let latestState = createInitialAddProjectState();
+describe("Direct Add project folder picker flow (22.5)", () => {
+  it("clicking the entry point calls pickDirectory, disables while pending, blocks duplicate clicks, calls addProject with exact picked path, and renders no dialog or path input", async () => {
+    const pickDeferred = deferred<PickDirectoryResult>();
+    const addDeferred = deferred<void>();
+    const onPickDirectory = mock(() => pickDeferred.promise);
+    const onAdd = mock((_path: string) => addDeferred.promise);
+    let latestState = createInitialAddProjectFlowState();
 
-    const controller = createAddProjectController({
-      onAdd,
+    const controller = createAddProjectFlowController({
       onPickDirectory,
-      onClose,
+      onAdd,
       onStateChange: next => {
         latestState = next;
       },
     });
 
-    const initialHtml = renderToStaticMarkup(
-      <AddProjectDialogView
-        state={latestState}
-        onPathChange={() => {}}
-        onPickDirectory={() => {}}
-        onSubmit={() => {}}
-        onClose={() => {}}
-      />,
-    );
-    expect(initialHtml).toContain(STRINGS_EN.addProject.chooseFolder);
-    expect(initialHtml).toContain(STRINGS_EN.addProject.subtitle);
-    expect(initialHtml).not.toContain("Enter the absolute path to an existing Git repository root.");
-
-    const pickPromise = controller.pickDirectory();
-    expect(onPickDirectory).toHaveBeenCalledTimes(1);
-    expect(latestState.picking).toBe(true);
-
-    // Duplicate click while pending is ignored.
-    await controller.pickDirectory();
-    expect(onPickDirectory).toHaveBeenCalledTimes(1);
-
-    const pendingHtml = renderToStaticMarkup(
-      <AddProjectDialogView
-        state={latestState}
-        onPathChange={() => {}}
-        onPickDirectory={() => {}}
-        onSubmit={() => {}}
-        onClose={() => {}}
-      />,
-    );
-    expect(pendingHtml).toContain(STRINGS_EN.addProject.waitingForChooser);
-    expect(pendingHtml).toMatch(/class="btn btn-subtle path-picker-btn"[^>]*disabled=""/);
-    expect(pendingHtml).toContain('aria-busy="true"');
-    expect(onClose).not.toHaveBeenCalled();
-
-    pending.resolve({ status: "picked", path: "/Users/alice/projects/yggdrasill" });
-    await pickPromise;
-
-    expect(latestState.picking).toBe(false);
-    expect(latestState.path).toBe("/Users/alice/projects/yggdrasill");
-    expect(latestState.error).toBeNull();
-    expect(latestState.focusSubmitSeq).toBe(1);
-    expect(onAdd).not.toHaveBeenCalled();
-    expect(onClose).not.toHaveBeenCalled();
-
-    const pickedHtml = renderToStaticMarkup(
-      <AddProjectDialogView
-        state={latestState}
-        onPathChange={() => {}}
-        onPickDirectory={() => {}}
-        onSubmit={() => {}}
-        onClose={() => {}}
-      />,
-    );
-    expect(pickedHtml).toContain('value="/Users/alice/projects/yggdrasill"');
-    expect(pickedHtml).toContain(STRINGS_EN.addProject.chooseFolder);
-    expect(pickedHtml).toMatch(/type="submit" class="btn btn-primary">Add project<\/button>/);
-
-    // Explicit submit uses the picked path and closes the dialog.
-    await controller.submit();
-    expect(onAdd).toHaveBeenCalledTimes(1);
-    expect(onAdd).toHaveBeenCalledWith("/Users/alice/projects/yggdrasill");
-    expect(onClose).toHaveBeenCalledTimes(1);
-  });
-
-  it("leaves input and error state unchanged when the chooser is cancelled", async () => {
-    const onAdd = mock(async (_path: string) => {});
-    const onClose = mock(() => {});
-    let latestState: AddProjectState = {
-      ...createInitialAddProjectState(),
-      path: "/Users/alice/existing",
-      error: "Not a git repository",
+    const onOpenAddProject = () => {
+      void controller.startAddProject();
     };
 
-    const controller = createAddProjectController({
-      initialState: latestState,
-      onAdd,
-      onPickDirectory: async () => ({ status: "cancelled" }),
-      onClose,
-      onStateChange: next => {
-        latestState = next;
-      },
+    // Initial idle render (empty sidebar): no dialog, no <input>.
+    const idleHtml = renderShellWithAddProject(latestState, { onOpenAddProject });
+    expect(idleHtml).toContain(STRINGS_EN.shell.addProjectCta);
+    expect(idleHtml).not.toContain('role="dialog"');
+    expect(idleHtml).not.toContain("<input");
+
+    // Click the actual sidebar empty-state button element.
+    const idleTree = SidebarContent({
+      ...makeSidebarProps(latestState, { onOpenAddProject }),
+      onCollapse: () => {},
+    });
+    const addButton = collectElements(
+      idleTree,
+      el => el.type === "button" && el.props.onClick === onOpenAddProject,
+    )[0];
+    expect(addButton).toBeDefined();
+    expect(addButton?.props.disabled).toBe(false);
+
+    addButton?.props.onClick?.();
+    expect(onPickDirectory).toHaveBeenCalledTimes(1);
+    expect(latestState.phase).toBe("picking");
+    expect(latestState.fallbackDialogOpen).toBe(false);
+
+    // While pending: entry point is disabled with "Choosing folder…", no dialog/input, second click is ignored.
+    const pickingEmptyHtml = renderShellWithAddProject(latestState, { onOpenAddProject });
+    expect(pickingEmptyHtml).toContain(STRINGS_EN.addProject.choosingFolder);
+    expect(pickingEmptyHtml).toMatch(/m8-sidebar-empty-btn"[^>]*disabled=""/);
+    expect(pickingEmptyHtml).toContain('aria-busy="true"');
+    expect(pickingEmptyHtml).not.toContain('role="dialog"');
+    expect(pickingEmptyHtml).not.toContain("<input");
+
+    // Also verify the "+" mini button when projects already exist is disabled and shows busy status.
+    const pickingWithProjectsHtml = renderShellWithAddProject(latestState, {
+      projects: [SAMPLE_PROJECT],
+      selectedProjectId: SAMPLE_PROJECT.id,
+      onOpenAddProject,
+    });
+    expect(pickingWithProjectsHtml).toMatch(/m8-sidebar-mini-btn"[^>]*disabled=""/);
+    expect(pickingWithProjectsHtml).toContain(
+      `aria-label="${STRINGS_EN.addProject.choosingFolder}"`,
+    );
+    expect(pickingWithProjectsHtml).toContain(
+      `<p class="m8-sidebar-status" role="status">${STRINGS_EN.addProject.choosingFolder}</p>`,
+    );
+    expect(pickingWithProjectsHtml).not.toContain('role="dialog"');
+    expect(pickingWithProjectsHtml).not.toContain("<input");
+
+    // Second click while picking makes no second request.
+    await controller.startAddProject();
+    expect(onPickDirectory).toHaveBeenCalledTimes(1);
+
+    // Resolve pick with an exact path (including spaces to confirm no alteration).
+    const pickedPath = "/Users/alice/projects/my repo ";
+    pickDeferred.resolve({ status: "picked", path: pickedPath });
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(latestState.phase).toBe("adding");
+    expect(latestState.fallbackDialogOpen).toBe(false);
+    expect(onAdd).toHaveBeenCalledTimes(1);
+    expect(onAdd).toHaveBeenCalledWith(pickedPath);
+
+    // While addProject is pending: entry point remains disabled, second click does nothing, no dialog/input.
+    const addingHtml = renderShellWithAddProject(latestState, { onOpenAddProject });
+    expect(addingHtml).toContain(STRINGS_EN.addProject.adding);
+    expect(addingHtml).toMatch(/m8-sidebar-empty-btn"[^>]*disabled=""/);
+    expect(addingHtml).not.toContain('role="dialog"');
+    expect(addingHtml).not.toContain("<input");
+
+    await controller.startAddProject();
+    expect(onPickDirectory).toHaveBeenCalledTimes(1);
+    expect(onAdd).toHaveBeenCalledTimes(1);
+
+    // Resolve addProject: returns cleanly to idle with no error and no dialog/input.
+    addDeferred.resolve();
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(latestState).toEqual({
+      phase: "idle",
+      pickerSupported: true,
+      fallbackDialogOpen: false,
+      error: null,
     });
 
-    await controller.pickDirectory();
-
-    expect(latestState.picking).toBe(false);
-    expect(latestState.path).toBe("/Users/alice/existing");
-    expect(latestState.error).toBe("Not a git repository");
-    expect(latestState.focusSubmitSeq).toBe(0);
-    expect(onAdd).not.toHaveBeenCalled();
-    expect(onClose).not.toHaveBeenCalled();
-
-    // Also when starting clean with no error, cancel keeps error null and input empty.
-    const cleanNext = applyPickDirectoryResult(
-      { ...createInitialAddProjectState(), picking: true },
-      { status: "cancelled" },
-    );
-    expect(cleanNext.path).toBe("");
-    expect(cleanNext.error).toBeNull();
-    expect(cleanNext.pickerSupported).toBe(true);
-    expect(cleanNext.focusSubmitSeq).toBe(0);
+    const doneHtml = renderShellWithAddProject(latestState, {
+      projects: [{ ...SAMPLE_PROJECT, path: pickedPath }],
+      selectedProjectId: SAMPLE_PROJECT.id,
+      onOpenAddProject,
+    });
+    expect(doneHtml).not.toContain('role="dialog"');
+    expect(doneHtml).not.toContain("<input");
+    expect(doneHtml).not.toContain("inline-error");
   });
 
-  it("hides the Choose folder button on 501 without showing an error and keeps typing working", async () => {
+  it("does not call addProject, open a dialog, or show an error when the chooser is cancelled", async () => {
     const onAdd = mock(async (_path: string) => {});
-    const onClose = mock(() => {});
-    let latestState = createInitialAddProjectState();
+    let latestState = createInitialAddProjectFlowState();
 
-    const controller = createAddProjectController({
+    const controller = createAddProjectFlowController({
+      onPickDirectory: async () => ({ status: "cancelled" }),
       onAdd,
-      onPickDirectory: async () => ({
-        status: "unsupported",
-        message: "Folder picker is unavailable on this platform",
-      }),
-      onClose,
       onStateChange: next => {
         latestState = next;
       },
     });
 
-    await controller.pickDirectory();
+    await controller.startAddProject();
 
-    expect(latestState.picking).toBe(false);
-    expect(latestState.pickerSupported).toBe(false);
-    expect(latestState.error).toBeNull();
+    expect(onAdd).not.toHaveBeenCalled();
+    expect(latestState).toEqual({
+      phase: "idle",
+      pickerSupported: true,
+      fallbackDialogOpen: false,
+      error: null,
+    });
 
-    const hiddenHtml = renderToStaticMarkup(
-      <AddProjectDialogView
-        state={latestState}
-        onPathChange={() => {}}
-        onPickDirectory={() => {}}
-        onSubmit={() => {}}
-        onClose={() => {}}
-      />,
-    );
-    expect(hiddenHtml).not.toContain("path-picker-btn");
-    expect(hiddenHtml).not.toContain(STRINGS_EN.addProject.chooseFolder);
-    expect(hiddenHtml).not.toContain("inline-error");
-    expect(hiddenHtml).toContain('id="project-path-input"');
-
-    // Typing and submitting still work after 501.
-    controller.setPath("/srv/repos/app");
-    await controller.submit();
-    expect(onAdd).toHaveBeenCalledWith("/srv/repos/app");
-    expect(onClose).toHaveBeenCalledTimes(1);
+    const html = renderShellWithAddProject(latestState);
+    expect(html).not.toContain('role="dialog"');
+    expect(html).not.toContain("<input");
+    expect(html).not.toContain("inline-error");
   });
 
-  it("shows the already-open inline message on 409", async () => {
-    let latestState = createInitialAddProjectState();
-    const controller = createAddProjectController({
-      onAdd: async () => {},
+  it("shows the server's message inline on add-project failure and allows dismissing it", async () => {
+    const onAdd = mock(async (_path: string) => {
+      throw new ApiClientError(400, "Path is not inside a Git repository");
+    });
+    let latestState = createInitialAddProjectFlowState();
+
+    const controller = createAddProjectFlowController({
+      onPickDirectory: async () => ({ status: "picked", path: "/Users/alice/Downloads" }),
+      onAdd,
+      onStateChange: next => {
+        latestState = next;
+      },
+    });
+
+    await controller.startAddProject();
+
+    expect(onAdd).toHaveBeenCalledWith("/Users/alice/Downloads");
+    expect(latestState.phase).toBe("idle");
+    expect(latestState.fallbackDialogOpen).toBe(false);
+    expect(latestState.error).toBe("Path is not inside a Git repository");
+
+    const errorHtml = renderShellWithAddProject(latestState, {
+      projects: [SAMPLE_PROJECT],
+      selectedProjectId: SAMPLE_PROJECT.id,
+      onDismissAddProjectError: () => controller.dismissError(),
+    });
+    expect(errorHtml).toContain('class="inline-error m8-sidebar-error" role="alert"');
+    expect(errorHtml).toContain("Path is not inside a Git repository");
+    expect(errorHtml).toContain(`aria-label="${STRINGS_EN.addProject.dismissError}"`);
+    expect(errorHtml).not.toContain('role="dialog"');
+    expect(errorHtml).not.toContain("<input");
+
+    // Clicking the dismiss button clears the inline error.
+    const onDismiss = () => controller.dismissError();
+    const tree = SidebarContent({
+      ...makeSidebarProps(latestState, {
+        projects: [SAMPLE_PROJECT],
+        selectedProjectId: SAMPLE_PROJECT.id,
+        onDismissAddProjectError: onDismiss,
+      }),
+      onCollapse: () => {},
+    });
+    const dismissButton = collectElements(
+      tree,
+      el => el.type === "button" && el.props["aria-label"] === STRINGS_EN.addProject.dismissError,
+    )[0];
+    expect(dismissButton).toBeDefined();
+    dismissButton?.props.onClick?.();
+
+    expect(latestState.error).toBeNull();
+    const clearedHtml = renderShellWithAddProject(latestState, {
+      projects: [SAMPLE_PROJECT],
+      selectedProjectId: SAMPLE_PROJECT.id,
+      onDismissAddProjectError: onDismiss,
+    });
+    expect(clearedHtml).not.toContain("inline-error");
+    expect(clearedHtml).not.toContain("Path is not inside a Git repository");
+  });
+
+  it("shows dismissible inline messages on 409 already open and 500 / network errors", async () => {
+    // 409 already open
+    let conflictState = createInitialAddProjectFlowState();
+    const conflictController = createAddProjectFlowController({
       onPickDirectory: async () => ({
         status: "already_open",
         message: "Folder picker is already open",
       }),
-      onClose: () => {},
+      onAdd: async () => {},
       onStateChange: next => {
-        latestState = next;
+        conflictState = next;
       },
     });
 
-    await controller.pickDirectory();
+    await conflictController.startAddProject();
+    expect(conflictState.phase).toBe("idle");
+    expect(conflictState.pickerSupported).toBe(true);
+    expect(conflictState.fallbackDialogOpen).toBe(false);
+    expect(conflictState.error).toBe(STRINGS_EN.addProject.chooserAlreadyOpen);
 
-    expect(latestState.picking).toBe(false);
-    expect(latestState.pickerSupported).toBe(true);
-    expect(latestState.error).toBe("The folder chooser is already open.");
+    const conflictHtml = renderShellWithAddProject(conflictState, {
+      onDismissAddProjectError: () => conflictController.dismissError(),
+    });
+    expect(conflictHtml).toContain('class="inline-error m8-sidebar-error" role="alert"');
+    expect(conflictHtml).toContain(STRINGS_EN.addProject.chooserAlreadyOpen);
+    expect(conflictHtml).not.toContain('role="dialog"');
+    expect(conflictHtml).not.toContain("<input");
 
-    const html = renderToStaticMarkup(
-      <AddProjectDialogView
-        state={latestState}
-        onPathChange={() => {}}
-        onPickDirectory={() => {}}
-        onSubmit={() => {}}
-        onClose={() => {}}
-      />,
-    );
-    expect(html).toContain('class="inline-error"');
-    expect(html).toContain("The folder chooser is already open.");
-    expect(html).toContain(STRINGS_EN.addProject.chooseFolder);
-  });
-
-  it("shows an inline error on 500 and network errors", async () => {
-    let latestState = createInitialAddProjectState();
-    const controller = createAddProjectController({
-      onAdd: async () => {},
+    // 500 server error
+    let errorState = createInitialAddProjectFlowState();
+    const errorController = createAddProjectFlowController({
       onPickDirectory: async () => ({
         status: "error",
         httpStatus: 500,
-        message: "Could not pick a folder",
+        message: "osascript exited with code 1",
       }),
-      onClose: () => {},
+      onAdd: async () => {},
       onStateChange: next => {
-        latestState = next;
+        errorState = next;
       },
     });
 
-    await controller.pickDirectory();
+    await errorController.startAddProject();
+    expect(errorState.phase).toBe("idle");
+    expect(errorState.pickerSupported).toBe(true);
+    expect(errorState.fallbackDialogOpen).toBe(false);
+    expect(errorState.error).toBe("osascript exited with code 1");
 
-    expect(latestState.picking).toBe(false);
-    expect(latestState.pickerSupported).toBe(true);
-    expect(latestState.error).toBe("Could not pick a folder");
+    const errorHtml = renderShellWithAddProject(errorState, {
+      onDismissAddProjectError: () => errorController.dismissError(),
+    });
+    expect(errorHtml).toContain('class="inline-error m8-sidebar-error" role="alert"');
+    expect(errorHtml).toContain("osascript exited with code 1");
+    expect(errorHtml).not.toContain('role="dialog"');
+    expect(errorHtml).not.toContain("<input");
 
-    const html = renderToStaticMarkup(
-      <AddProjectDialogView
-        state={latestState}
-        onPathChange={() => {}}
-        onPickDirectory={() => {}}
-        onSubmit={() => {}}
-        onClose={() => {}}
-      />,
-    );
-    expect(html).toContain('<div class="inline-error" role="alert">Could not pick a folder</div>');
-
-    // Network/thrown errors also show an inline error (with localized fallback when empty).
-    let thrownState = createInitialAddProjectState();
-    const throwingController = createAddProjectController({
-      onAdd: async () => {},
+    // Network/thrown error with empty message falls back to localized string
+    let thrownState = createInitialAddProjectFlowState();
+    const throwingController = createAddProjectFlowController({
       onPickDirectory: async () => {
         throw new ApiClientError(500, "");
       },
-      onClose: () => {},
+      onAdd: async () => {},
       onStateChange: next => {
         thrownState = next;
       },
     });
-    await throwingController.pickDirectory();
+    await throwingController.startAddProject();
     expect(thrownState.error).toBe(STRINGS_EN.addProject.chooserFailedFallback);
   });
 
-  it("ignores a late pick response if the dialog closes while the chooser is open", async () => {
-    const pending = deferred<PickDirectoryResult>();
+  it("opens the path-input fallback dialog on 501 without a Choose folder button and lets the user submit a path", async () => {
+    const onPickDirectory = mock(
+      async (): Promise<PickDirectoryResult> => ({
+        status: "unsupported",
+        message: "Folder picker is unavailable on this platform",
+      }),
+    );
     const onAdd = mock(async (_path: string) => {});
-    const onClose = mock(() => {});
-    const stateUpdates: AddProjectState[] = [];
+    let flowState = createInitialAddProjectFlowState();
 
-    const controller = createAddProjectController({
+    const flowController = createAddProjectFlowController({
+      onPickDirectory,
       onAdd,
-      onPickDirectory: () => pending.promise,
-      onClose,
       onStateChange: next => {
-        stateUpdates.push(next);
+        flowState = next;
       },
     });
 
-    const pickPromise = controller.pickDirectory();
-    expect(stateUpdates).toHaveLength(1);
-    expect(stateUpdates[0]!.picking).toBe(true);
+    await flowController.startAddProject();
 
-    // Closing (Escape / backdrop / Cancel) immediately closes the dialog.
-    controller.close();
-    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(onPickDirectory).toHaveBeenCalledTimes(1);
+    expect(onAdd).not.toHaveBeenCalled();
+    expect(flowState).toEqual({
+      phase: "idle",
+      pickerSupported: false,
+      fallbackDialogOpen: true,
+      error: null,
+    });
 
-    // Late response arrives after dialog closed; must be completely ignored.
-    pending.resolve({ status: "picked", path: "/Users/alice/late-repo" });
-    await pickPromise;
+    const fallbackHtml = renderShellWithAddProject(flowState);
+    expect(fallbackHtml).toContain('role="dialog"');
+    expect(fallbackHtml).toContain('id="project-path-input"');
+    expect(fallbackHtml).not.toContain("Choose folder");
+    expect(fallbackHtml).not.toContain("选择文件夹");
+    expect(fallbackHtml).not.toContain("path-picker-btn");
 
-    expect(stateUpdates).toHaveLength(1);
+    // Submitting a path in the fallback dialog calls onAdd and closes it.
+    let dialogState: FallbackAddProjectDialogState = createInitialFallbackAddProjectDialogState();
+    const dialogController = createFallbackAddProjectDialogController({
+      onAdd,
+      onClose: () => flowController.closeFallbackDialog(),
+      onStateChange: next => {
+        dialogState = next;
+      },
+    });
+
+    dialogController.setPath("  /srv/repos/app  ");
+    expect(dialogState.path).toBe("  /srv/repos/app  ");
+    await dialogController.submit();
+
+    expect(onAdd).toHaveBeenCalledTimes(1);
+    expect(onAdd).toHaveBeenCalledWith("/srv/repos/app");
+    expect(flowState.fallbackDialogOpen).toBe(false);
+
+    // Subsequent click after 501 opens the fallback dialog directly without another 501 request.
+    await flowController.startAddProject();
+    expect(onPickDirectory).toHaveBeenCalledTimes(1);
+    expect(flowState.fallbackDialogOpen).toBe(true);
+  });
+
+  it("ignores late responses after dispose", async () => {
+    const pickDeferred = deferred<PickDirectoryResult>();
+    const onAdd = mock(async (_path: string) => {});
+    const updates: AddProjectFlowState[] = [];
+
+    const controller = createAddProjectFlowController({
+      onPickDirectory: () => pickDeferred.promise,
+      onAdd,
+      onStateChange: next => {
+        updates.push(next);
+      },
+    });
+
+    const promise = controller.startAddProject();
+    expect(updates).toHaveLength(1);
+    expect(updates[0]!.phase).toBe("picking");
+
+    controller.dispose();
+    pickDeferred.resolve({ status: "picked", path: "/Users/alice/late-repo" });
+    await promise;
+
+    expect(updates).toHaveLength(1);
     expect(onAdd).not.toHaveBeenCalled();
   });
 
-  it("provides EN and ZH strings for every Add project label and renders both locales", () => {
+  it("provides EN and ZH strings with no dead macOS-dialog-only keys and renders both locales", () => {
     const enKeys = Object.keys(STRINGS_EN.addProject).sort();
     const zhKeys = Object.keys(STRINGS_ZH.addProject).sort();
     expect(zhKeys).toEqual(enKeys);
+
+    // Dead keys from the old macOS dialog are removed.
+    expect(enKeys).not.toContain("chooseFolder");
+    expect(enKeys).not.toContain("waitingForChooser");
 
     for (const key of enKeys) {
       const enVal = STRINGS_EN.addProject[key as keyof typeof STRINGS_EN.addProject];
@@ -435,84 +605,86 @@ describe("Add project dialog folder chooser (22.3)", () => {
       expect(zhVal.trim().length, `STRINGS_ZH.addProject.${key} must be non-empty`).toBeGreaterThan(0);
     }
 
-    expect(STRINGS_EN.addProject.chooseFolder).toBe("Choose folder…");
-    expect(STRINGS_ZH.addProject.chooseFolder).toBe("选择文件夹…");
-    expect(STRINGS_EN.addProject.waitingForChooser).toBe("Waiting for the folder chooser…");
-    expect(STRINGS_ZH.addProject.waitingForChooser).toBe("等待选择文件夹…");
+    expect(STRINGS_EN.addProject.choosingFolder).toBe("Choosing folder…");
+    expect(STRINGS_ZH.addProject.choosingFolder).toBe("正在选择文件夹…");
     expect(STRINGS_EN.addProject.chooserAlreadyOpen).toBe("The folder chooser is already open.");
     expect(STRINGS_ZH.addProject.chooserAlreadyOpen).toBe("文件夹选择器已打开。");
 
-    const enDialogHtml = renderToStaticMarkup(
-      <AddProjectDialog
-        onAdd={async () => {}}
-        onPickDirectory={async () => ({ status: "cancelled" })}
-        onClose={() => {}}
-      />,
-    );
-    expect(enDialogHtml).toContain(STRINGS_EN.addProject.title);
-    expect(enDialogHtml).toContain(STRINGS_EN.addProject.subtitle);
-    expect(enDialogHtml).toContain(STRINGS_EN.addProject.chooseFolder);
-    expect(enDialogHtml).toContain(STRINGS_EN.addProject.pathLabel);
-
-    setUiLocale("zh");
-    const zhDialogHtml = renderToStaticMarkup(
-      <AddProjectDialog
-        onAdd={async () => {}}
-        onPickDirectory={async () => ({ status: "cancelled" })}
-        onClose={() => {}}
-      />,
-    );
-    expect(zhDialogHtml).toContain(STRINGS.addProject.title);
-    expect(zhDialogHtml).toContain(STRINGS.addProject.subtitle);
-    expect(zhDialogHtml).toContain(STRINGS.addProject.chooseFolder);
-    expect(zhDialogHtml).toContain(STRINGS.addProject.pathLabel);
-    expect(zhDialogHtml).toContain(STRINGS.addProject.cancel);
-
-    const zhBusyHtml = renderToStaticMarkup(
+    const enFallbackHtml = renderToStaticMarkup(
       <AddProjectDialogView
-        state={{ ...createInitialAddProjectState(), picking: true }}
+        state={createInitialFallbackAddProjectDialogState()}
         onPathChange={() => {}}
-        onPickDirectory={() => {}}
         onSubmit={() => {}}
         onClose={() => {}}
       />,
     );
-    expect(zhBusyHtml).toContain(STRINGS_ZH.addProject.waitingForChooser);
+    expect(enFallbackHtml).toContain(STRINGS_EN.addProject.title);
+    expect(enFallbackHtml).toContain(STRINGS_EN.addProject.subtitle);
+    expect(enFallbackHtml).toContain(STRINGS_EN.addProject.pathLabel);
+    expect(enFallbackHtml).not.toContain("Choose folder");
 
-    const zhConflict = applyPickDirectoryResult(
-      { ...createInitialAddProjectState(), picking: true },
-      { status: "already_open" },
+    setUiLocale("zh");
+    const zhBusyState: AddProjectFlowState = {
+      ...createInitialAddProjectFlowState(),
+      phase: "picking",
+    };
+    const zhBusyHtml = renderShellWithAddProject(zhBusyState);
+    expect(zhBusyHtml).toContain("正在选择文件夹…");
+    expect(zhBusyHtml).not.toContain("<input");
+
+    const zhConflict = applyPickDirectoryOutcome(zhBusyState, { status: "already_open" });
+    expect(zhConflict.error).toBe("文件夹选择器已打开。");
+
+    const zhFallbackHtml = renderToStaticMarkup(
+      <AddProjectDialog onAdd={async () => {}} onClose={() => {}} />,
     );
-    expect(zhConflict.error).toBe(STRINGS_ZH.addProject.chooserAlreadyOpen);
+    expect(zhFallbackHtml).toContain(STRINGS.addProject.title);
+    expect(zhFallbackHtml).toContain(STRINGS.addProject.subtitle);
+    expect(zhFallbackHtml).toContain(STRINGS.addProject.pathLabel);
+    expect(zhFallbackHtml).toContain(STRINGS.addProject.cancel);
+    expect(zhFallbackHtml).not.toContain("选择文件夹");
   });
 
-  it("does not crash in demo/stub mode when Choose folder is pressed", async () => {
+  it("lets the M8 demo stub add projects directly via the pick-and-add flow with no dialog", async () => {
     const stub = createM8StubRuntime();
-    let latestState = createInitialAddProjectState();
-    const onClose = mock(() => {});
+    let flowState = createInitialAddProjectFlowState();
+    const addedProjects: Project[] = [];
 
-    const controller = createAddProjectController({
-      onAdd: async path => {
-        await stub.api.addProject(path);
+    const controller = createAddProjectFlowController({
+      onPickDirectory: async () => {
+        const result = await stub.api.pickDirectory();
+        expect(pickDirectoryResponseSchema.safeParse(result).success).toBe(true);
+        return result;
       },
-      onPickDirectory: () => stub.api.pickDirectory(),
-      onClose,
+      onAdd: async path => {
+        const project = await stub.api.addProject(path);
+        addedProjects.push(project);
+      },
       onStateChange: next => {
-        latestState = next;
+        flowState = next;
       },
     });
 
-    const directResult = await stub.api.pickDirectory();
-    expect(pickDirectoryResponseSchema.safeParse(directResult).success).toBe(true);
+    const beforeCount = (await stub.api.listProjects()).data.length;
 
-    await controller.pickDirectory();
-    expect(latestState.picking).toBe(false);
-    expect(latestState.error).toBeNull();
-    expect(latestState.path.startsWith("/")).toBe(true);
+    await controller.startAddProject();
+    expect(flowState).toEqual({
+      phase: "idle",
+      pickerSupported: true,
+      fallbackDialogOpen: false,
+      error: null,
+    });
+    expect(addedProjects).toHaveLength(1);
+    expect(addedProjects[0]!.path.startsWith("/")).toBe(true);
 
-    await controller.submit();
-    expect(onClose).toHaveBeenCalledTimes(1);
-    const listed = await stub.api.listProjects();
-    expect(listed.data.some(project => project.path === latestState.path)).toBe(true);
+    const afterFirst = (await stub.api.listProjects()).data;
+    expect(afterFirst).toHaveLength(beforeCount + 1);
+    expect(afterFirst.some(project => project.id === addedProjects[0]!.id)).toBe(true);
+
+    // Second click adds another distinct demo project.
+    await controller.startAddProject();
+    expect(addedProjects).toHaveLength(2);
+    expect(addedProjects[1]!.path).not.toBe(addedProjects[0]!.path);
+    expect((await stub.api.listProjects()).data).toHaveLength(beforeCount + 2);
   });
 });

@@ -1,27 +1,22 @@
-import { useCallback, useEffect, useRef, useState, type FormEvent, type RefObject } from "react";
-import type { PickDirectoryResult } from "../api/client.js";
+import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { STRINGS } from "../i18n/strings.js";
 import {
-  createAddProjectController,
-  createInitialAddProjectState,
-  type AddProjectController,
-  type AddProjectState,
+  createFallbackAddProjectDialogController,
+  createInitialFallbackAddProjectDialogState,
+  type FallbackAddProjectDialogController,
+  type FallbackAddProjectDialogState,
 } from "../state/add-project.js";
 
 export type AddProjectDialogViewProps = {
-  state: AddProjectState;
-  submitButtonRef?: RefObject<HTMLButtonElement | null>;
+  state: FallbackAddProjectDialogState;
   onPathChange: (path: string) => void;
-  onPickDirectory: () => void;
   onSubmit: (event: FormEvent) => void;
   onClose: () => void;
 };
 
 export function AddProjectDialogView({
   state,
-  submitButtonRef,
   onPathChange,
-  onPickDirectory,
   onSubmit,
   onClose,
 }: AddProjectDialogViewProps) {
@@ -51,30 +46,15 @@ export function AddProjectDialogView({
         <form className="modal-body" onSubmit={onSubmit}>
           <div className="field">
             <label htmlFor="project-path-input">{STRINGS.addProject.pathLabel}</label>
-            <div className="path-picker-row">
-              <input
-                id="project-path-input"
-                type="text"
-                className="input"
-                value={state.path}
-                onChange={event => onPathChange(event.target.value)}
-                placeholder={STRINGS.addProject.pathPlaceholder}
-                autoFocus
-              />
-              {state.pickerSupported && (
-                <button
-                  type="button"
-                  className="btn btn-subtle path-picker-btn"
-                  disabled={state.picking || state.submitting}
-                  aria-busy={state.picking || undefined}
-                  onClick={onPickDirectory}
-                >
-                  {state.picking
-                    ? STRINGS.addProject.waitingForChooser
-                    : STRINGS.addProject.chooseFolder}
-                </button>
-              )}
-            </div>
+            <input
+              id="project-path-input"
+              type="text"
+              className="input"
+              value={state.path}
+              onChange={event => onPathChange(event.target.value)}
+              placeholder={STRINGS.addProject.pathPlaceholder}
+              autoFocus
+            />
           </div>
 
           {state.error && (
@@ -88,7 +68,6 @@ export function AddProjectDialogView({
               {STRINGS.addProject.cancel}
             </button>
             <button
-              ref={submitButtonRef}
               type="submit"
               className="btn btn-primary"
               disabled={!state.path.trim() || state.submitting}
@@ -104,29 +83,22 @@ export function AddProjectDialogView({
 
 export type AddProjectDialogProps = {
   onAdd: (path: string) => Promise<void>;
-  onPickDirectory: () => Promise<PickDirectoryResult>;
   onClose: () => void;
 };
 
-export function AddProjectDialog({
-  onAdd,
-  onPickDirectory,
-  onClose,
-}: AddProjectDialogProps) {
-  const [state, setState] = useState<AddProjectState>(createInitialAddProjectState);
-  const submitButtonRef = useRef<HTMLButtonElement | null>(null);
+export function AddProjectDialog({ onAdd, onClose }: AddProjectDialogProps) {
+  const [state, setState] = useState<FallbackAddProjectDialogState>(
+    createInitialFallbackAddProjectDialogState,
+  );
   const onAddRef = useRef(onAdd);
   onAddRef.current = onAdd;
-  const onPickDirectoryRef = useRef(onPickDirectory);
-  onPickDirectoryRef.current = onPickDirectory;
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
-  const controllerRef = useRef<AddProjectController | null>(null);
+  const controllerRef = useRef<FallbackAddProjectDialogController | null>(null);
 
   useEffect(() => {
-    const controller = createAddProjectController({
+    const controller = createFallbackAddProjectDialogController({
       onAdd: path => onAddRef.current(path),
-      onPickDirectory: () => onPickDirectoryRef.current(),
       onClose: () => onCloseRef.current(),
       onStateChange: setState,
     });
@@ -138,12 +110,6 @@ export function AddProjectDialog({
       }
     };
   }, []);
-
-  useEffect(() => {
-    if (state.focusSubmitSeq > 0) {
-      submitButtonRef.current?.focus();
-    }
-  }, [state.focusSubmitSeq]);
 
   const handleClose = useCallback(() => {
     if (controllerRef.current) {
@@ -165,10 +131,6 @@ export function AddProjectDialog({
     controllerRef.current?.setPath(nextPath);
   }, []);
 
-  const handlePickDirectory = useCallback(() => {
-    void controllerRef.current?.pickDirectory();
-  }, []);
-
   const handleSubmit = useCallback((event: FormEvent) => {
     event.preventDefault();
     void controllerRef.current?.submit();
@@ -177,9 +139,7 @@ export function AddProjectDialog({
   return (
     <AddProjectDialogView
       state={state}
-      submitButtonRef={submitButtonRef}
       onPathChange={handlePathChange}
-      onPickDirectory={handlePickDirectory}
       onSubmit={handleSubmit}
       onClose={handleClose}
     />

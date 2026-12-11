@@ -120,6 +120,10 @@ type BoardViewProps = {
   boardSignal: BoardSignal | null;
   modalOpen: boolean;
   onOpenAddProject: () => void;
+  addProjectBusy?: boolean;
+  addProjectBusyLabel?: string | null;
+  addProjectError?: string | null;
+  onDismissAddProjectError?: () => void;
   onAskAgent: (promptText: string, anchor?: BoardAnchorSelection) => void;
   onJumpToSession: (sessionId: string) => void;
   onOpenTask?: (taskId: string, tab?: TaskPanelTab) => void;
@@ -1484,6 +1488,10 @@ export function BoardView({
   boardSignal,
   modalOpen,
   onOpenAddProject,
+  addProjectBusy = false,
+  addProjectBusyLabel = null,
+  addProjectError = null,
+  onDismissAddProjectError,
   onAskAgent,
   onJumpToSession,
   onOpenTask,
@@ -2186,13 +2194,35 @@ export function BoardView({
   }
 
   if (!project) {
+    const busyLabel = addProjectBusyLabel ?? STRINGS.addProject.choosingFolder;
     return (
       <div className="empty-workspace">
-        <h2>No project selected</h2>
+        <h2>{STRINGS.shell.noProjectTitle}</h2>
         <p>Add a local Git repository to view its feature board.</p>
-        <button type="button" className="btn btn-primary" onClick={onOpenAddProject}>
-          + Add project
+        <button
+          type="button"
+          className="btn btn-primary"
+          disabled={addProjectBusy}
+          aria-busy={addProjectBusy || undefined}
+          onClick={onOpenAddProject}
+        >
+          {addProjectBusy ? busyLabel : STRINGS.shell.addProjectCta}
         </button>
+        {addProjectError && (
+          <div className="inline-error m8-empty-state-error" role="alert">
+            <span>{addProjectError}</span>
+            {onDismissAddProjectError && (
+              <button
+                type="button"
+                className="btn-icon m8-inline-error-dismiss"
+                onClick={onDismissAddProjectError}
+                aria-label={STRINGS.addProject.dismissError}
+              >
+                ×
+              </button>
+            )}
+          </div>
+        )}
       </div>
     );
   }

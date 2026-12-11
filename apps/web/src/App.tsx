@@ -39,6 +39,14 @@ import {
   type WebServerMessage,
 } from "./api/socket.js";
 import { STRINGS } from "./i18n/strings.js";
+import {
+  createAddProjectFlowController,
+  createInitialAddProjectFlowState,
+  getAddProjectBusyLabel,
+  isAddProjectBusy,
+  type AddProjectFlowController,
+  type AddProjectFlowState,
+} from "./state/add-project.js";
 import type { BoardAnchorSelection } from "./state/board.js";
 import {
   executePairingExchange,
@@ -238,7 +246,10 @@ export function App({
   } | null>(null);
   const anchorNonceRef = useRef(0);
 
-  const [addProjectOpen, setAddProjectOpen] = useState(false);
+  const [addProjectState, setAddProjectState] = useState<AddProjectFlowState>(
+    createInitialAddProjectFlowState,
+  );
+  const addProjectControllerRef = useRef<AddProjectFlowController | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsInitialTab, setSettingsInitialTab] = useState<SettingsTab>("project");
   const [coordinatorBusy, setCoordinatorBusy] = useState(false);
@@ -254,6 +265,8 @@ export function App({
   const handleSignedOut = useCallback(() => {
     socketControllerRef.current?.stop();
     socketControllerRef.current = null;
+    addProjectControllerRef.current?.closeFallbackDialog();
+    addProjectControllerRef.current?.dismissError();
     setSettingsOpen(false);
     setPendingProviderChange(null);
     setConnectionStatus("Connecting");
@@ -734,6 +747,41 @@ export function App({
     return api.pickDirectory();
   }
 
+  const handleAddProjectRef = useRef(handleAddProject);
+  handleAddProjectRef.current = handleAddProject;
+  const handlePickDirectoryRef = useRef(handlePickDirectory);
+  handlePickDirectoryRef.current = handlePickDirectory;
+
+  useEffect(() => {
+    const initial = createInitialAddProjectFlowState();
+    setAddProjectState(initial);
+    const controller = createAddProjectFlowController({
+      initialState: initial,
+      onAdd: path => handleAddProjectRef.current(path),
+      onPickDirectory: () => handlePickDirectoryRef.current(),
+      onStateChange: setAddProjectState,
+    });
+    addProjectControllerRef.current = controller;
+    return () => {
+      controller.dispose();
+      if (addProjectControllerRef.current === controller) {
+        addProjectControllerRef.current = null;
+      }
+    };
+  }, [demoEnabled]);
+
+  const handleStartAddProject = useCallback(() => {
+    void addProjectControllerRef.current?.startAddProject();
+  }, []);
+
+  const handleDismissAddProjectError = useCallback(() => {
+    addProjectControllerRef.current?.dismissError();
+  }, []);
+
+  const handleCloseAddProjectFallback = useCallback(() => {
+    addProjectControllerRef.current?.closeFallbackDialog();
+  }, []);
+
   async function handleSelectCoordinator(
     profileId: string,
     confirmationToken?: string,
@@ -1163,6 +1211,8 @@ export function App({
     : null;
   const standaloneRightPanel = mode === "chat" ? renderRightPanelContent(false) : null;
   const isDisconnected = isConnectionDisconnected(connectionStatus, demoEnabled);
+  const addProjectBusy = isAddProjectBusy(addProjectState);
+  const addProjectBusyLabel = getAddProjectBusyLabel(addProjectState);
 
   return (
     <div
@@ -1181,7 +1231,11 @@ export function App({
         canToggleExpandInPlace={mode === "chat" && viewportWidth >= 1100}
         onToggleExpandInPlace={() => setSidebarCollapsedInChat(prev => !prev)}
         onSelectProject={handleSelectProject}
-        onOpenAddProject={() => setAddProjectOpen(true)}
+        onOpenAddProject={handleStartAddProject}
+        addProjectBusy={addProjectBusy}
+        addProjectBusyLabel={addProjectBusyLabel}
+        addProjectError={addProjectState.error}
+        onDismissAddProjectError={handleDismissAddProjectError}
         onSelectTask={taskId => handleOpenTask(taskId, "thread")}
         onSelectFile={handleSelectFile}
         onOpenSettings={() => {
@@ -1236,11 +1290,26 @@ export function App({
                   <button
                     type="button"
                     className="btn btn-primary"
-                    onClick={() => setAddProjectOpen(true)}
+                    disabled={addProjectBusy}
+                    aria-busy={addProjectBusy || undefined}
+                    onClick={handleStartAddProject}
                   >
-                    {STRINGS.shell.addProjectCta}
+                    {addProjectBusy ? addProjectBusyLabel : STRINGS.shell.addProjectCta}
                   </button>
                 </div>
+                {addProjectState.error && shellLayout.sidebarMode !== "expanded" && (
+                  <div className="inline-error m8-empty-state-error" role="alert">
+                    <span>{addProjectState.error}</span>
+                    <button
+                      type="button"
+                      className="btn-icon m8-inline-error-dismiss"
+                      onClick={handleDismissAddProjectError}
+                      aria-label={STRINGS.addProject.dismissError}
+                    >
+                      ×
+                    </button>
+                  </div>
+                )}
               </div>
             ) : mode === "board" && api ? (
               <BoardView
@@ -1259,8 +1328,12 @@ export function App({
                 sessions={sessionVms}
                 workItems={activeM8State?.workItems ?? []}
                 boardSignal={workspace.boardSignal}
-                modalOpen={addProjectOpen || settingsOpen}
-                onOpenAddProject={() => setAddProjectOpen(true)}
+                modalOpen={addProjectState.fallbackDialogOpen || settingsOpen}
+                onOpenAddProject={handleStartAddProject}
+                addProjectBusy={addProjectBusy}
+                addProjectBusyLabel={addProjectBusyLabel}
+                addProjectError={addProjectState.error}
+                onDismissAddProjectError={handleDismissAddProjectError}
                 onAskAgent={handleAskAgentFromBoard}
                 onJumpToSession={handleJumpToSessionFromBoard}
                 onOpenTask={handleOpenTask}
@@ -1414,11 +1487,10 @@ export function App({
         />
       )}
 
-      {addProjectOpen && (
+      {addProjectState.fallbackDialogOpen && (
         <AddProjectDialog
           onAdd={handleAddProject}
-          onPickDirectory={handlePickDirectory}
-          onClose={() => setAddProjectOpen(false)}
+          onClose={handleCloseAddProjectFallback}
         />
       )}
     </div>

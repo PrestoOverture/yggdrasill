@@ -18,6 +18,10 @@ export type SidebarProps = {
   onToggleExpandInPlace: () => void;
   onSelectProject: (projectId: string) => void;
   onOpenAddProject: () => void;
+  addProjectBusy?: boolean;
+  addProjectBusyLabel?: string | null;
+  addProjectError?: string | null;
+  onDismissAddProjectError?: () => void;
   onSelectTask: (taskId: string) => void;
   onSelectFile: (filePath: string) => void;
   onOpenSettings: () => void;
@@ -83,6 +87,10 @@ export function SidebarContent({
   selectedFilePath,
   onSelectProject,
   onOpenAddProject,
+  addProjectBusy = false,
+  addProjectBusyLabel = null,
+  addProjectError = null,
+  onDismissAddProjectError,
   onSelectTask,
   onSelectFile,
   onOpenSettings,
@@ -103,6 +111,7 @@ export function SidebarContent({
   const connLabel = isDemoMode
     ? STRINGS.shell.connection.Demo
     : STRINGS.shell.connection[connectionStatus];
+  const busyLabel = addProjectBusyLabel ?? STRINGS.addProject.choosingFolder;
 
   return (
     <div className="m8-sidebar-inner">
@@ -138,20 +147,29 @@ export function SidebarContent({
                 type="button"
                 className="m8-sidebar-mini-btn"
                 onClick={onOpenAddProject}
-                title={STRINGS.sidebar.addProject}
-                aria-label={STRINGS.sidebar.addProject}
+                disabled={addProjectBusy}
+                aria-busy={addProjectBusy || undefined}
+                title={addProjectBusy ? busyLabel : STRINGS.sidebar.addProject}
+                aria-label={addProjectBusy ? busyLabel : STRINGS.sidebar.addProject}
               >
                 +
               </button>
             )}
           </div>
+          {projects.length > 0 && addProjectBusy && (
+            <p className="m8-sidebar-status" role="status">
+              {busyLabel}
+            </p>
+          )}
           {projects.length === 0 ? (
             <button
               type="button"
               className="btn btn-sm btn-subtle m8-sidebar-empty-btn"
               onClick={onOpenAddProject}
+              disabled={addProjectBusy}
+              aria-busy={addProjectBusy || undefined}
             >
-              {STRINGS.shell.addProjectCta}
+              {addProjectBusy ? busyLabel : STRINGS.shell.addProjectCta}
             </button>
           ) : (
             <ul className="m8-sidebar-list">
@@ -171,6 +189,21 @@ export function SidebarContent({
                 );
               })}
             </ul>
+          )}
+          {addProjectError && (
+            <div className="inline-error m8-sidebar-error" role="alert">
+              <span>{addProjectError}</span>
+              {onDismissAddProjectError && (
+                <button
+                  type="button"
+                  className="btn-icon m8-inline-error-dismiss"
+                  onClick={onDismissAddProjectError}
+                  aria-label={STRINGS.addProject.dismissError}
+                >
+                  ×
+                </button>
+              )}
+            </div>
           )}
         </section>
 
