@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { agentChoiceSchema } from "./agent-settings.js";
 import { sessionStatusSchema } from "./events.js";
 
 export const sessionModeSchema = z.object({
@@ -16,6 +17,7 @@ export const sessionInfoSchema = z.object({
   id: z.string(),
   projectId: z.string(),
   profileId: z.string(),
+  model: agentChoiceSchema.shape.model,
   agentId: z.string(),
   title: z.string(),
   cwd: z.string(),

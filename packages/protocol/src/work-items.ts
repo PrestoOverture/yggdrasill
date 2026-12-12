@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { acceptanceSummarySchema } from "./acceptance.js";
+import { agentChoiceSchema } from "./agent-settings.js";
 import { falsificationSummarySchema, testTimeoutSecSchema } from "./board.js";
 
 export const gitShaSchema = z.string().regex(/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/);
@@ -145,7 +146,7 @@ const workItemFields = z.object({
   number: z.int().positive(),
   title: z.string().min(1),
   brief: z.string().min(1),
-  profileId: z.string().min(1),
+  ...agentChoiceSchema.shape,
   sessionId: z.string().min(1).optional(),
   effectiveMode: z.object({ id: z.string().min(1), name: z.string() }).optional(),
   worktreeId: z.string().min(1).optional(),

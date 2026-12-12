@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { agentChoiceSchema } from "./agent-settings.js";
 import { apiErrorSchema, clientMessageSchema, serverMessageSchema } from "./api.js";
 import {
   approvalCardSchema, boardAnchorSchema, conversationCardEntrySchema, conversationEntrySchema,
@@ -41,8 +42,7 @@ export const sendConversationMessageRequestSchema = z.strictObject({
   route: z.literal("coordinator").optional(),
 });
 
-export const selectCoordinatorRequestSchema = z.strictObject({
-  profileId: id,
+export const selectCoordinatorRequestSchema = agentChoiceSchema.extend({
   providerChangeConfirmation: id.optional(),
 });
 
@@ -62,6 +62,7 @@ export const providerChangeConfirmationRequiredSchema = apiErrorSchema.extend({
 export const updateProjectSettingsRequestSchema = z.strictObject(
   projectSettingsSchema.pick({
     instructions: true, decisions: true, maxConcurrentTasks: true, workerAutonomy: true, autoFalsify: true, acceptance: true,
+    agents: true,
   }).partial().shape,
 );
 
@@ -124,7 +125,7 @@ export const workItemCandidateChangedSchema = apiErrorSchema.extend({
 export const createWorkItemRequestSchema = z.strictObject({
   title: messageText,
   brief: messageText,
-  profileId: id,
+  ...agentChoiceSchema.shape,
   featureIds: z.array(id).optional(),
   dependsOn: z.array(id).optional(),
   acceptancePackageId: id.optional(),
