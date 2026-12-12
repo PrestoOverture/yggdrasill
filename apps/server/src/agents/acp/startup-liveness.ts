@@ -35,3 +35,33 @@ export async function processTreeCpu(rootPid: number): Promise<Map<number, numbe
   }
   return tracked;
 }
+
+/**
+ * Members of a process group and all their descendants, including those that
+ * moved to another group or session. Empty when ps is unavailable.
+ */
+export async function processGroupTree(groupId: number, roots: Iterable<number> = []): Promise<number[]> {
+  try {
+    const { stdout } = await exec("/bin/ps", ["-axo", "pid=,ppid=,pgid="], { timeout: 2000 });
+    const children = new Map<number, number[]>();
+    const pending = [...roots];
+    for (const line of stdout.trim().split("\n")) {
+      const [pid, ppid, pgid] = line.trim().split(/\s+/).map(Number);
+      if (!pid || Number.isNaN(ppid)) continue;
+      if (pgid === groupId) pending.push(pid);
+      const siblings = children.get(ppid);
+      if (siblings) siblings.push(pid);
+      else children.set(ppid, [pid]);
+    }
+    const found = new Set<number>();
+    while (pending.length) {
+      const pid = pending.pop()!;
+      if (found.has(pid)) continue;
+      found.add(pid);
+      pending.push(...children.get(pid) ?? []);
+    }
+    return [...found];
+  } catch {
+    return [];
+  }
+}

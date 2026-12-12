@@ -26,7 +26,7 @@ if (process.env.FAKE_DESCENDANT_TRACE) {
       pid: process.pid, cwd: process.cwd(), scratch: process.env.TMPDIR,
     }));
     setTimeout(() => process.exit(0), 30_000);
-  `], { stdin: "ignore", stdout: "ignore", stderr: "inherit" });
+  `], { stdin: "ignore", stdout: "ignore", stderr: "inherit", detached: process.env.FAKE_DESCENDANT_DETACHED === "1" });
   while (!await Bun.file(process.env.FAKE_DESCENDANT_TRACE).exists()) {
     if (child.exitCode !== null) throw new Error("Could not start descendant");
     await Bun.sleep(5);

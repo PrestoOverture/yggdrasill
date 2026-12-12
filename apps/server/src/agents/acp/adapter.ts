@@ -7,7 +7,7 @@ import type { AgentCapabilities, AgentEvent, PermissionRequest, SessionMode } fr
 import type { AgentConnection, McpToolIdentity, ShellPermission } from "../connection.js";
 import { claudePermissionTool } from "./mcp-permission.js";
 import { shellPermission } from "./shell-permission.js";
-import { processTreeCpu } from "./startup-liveness.js";
+import { processGroupTree, processTreeCpu } from "./startup-liveness.js";
 import { createRedactor, createUpdateMapper, mapSubagentUpdate } from "./updates.js";
 
 type Launch = {
@@ -339,8 +339,21 @@ export function spawnAcp({ agentId, command, args, cwd, env, secretValues, priva
       process.kill(-child.pid, signal);
       return true;
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === "ESRCH") return false;
+      // Darwin reports EPERM when no member can be signalled, e.g. when only
+      // zombies remain that their parent has not reaped yet.
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code === "ESRCH" || code === "EPERM") return false;
       throw error;
+    }
+  }
+
+  function signalPid(pid: number, signal: NodeJS.Signals | 0): boolean {
+    try {
+      process.kill(pid, signal);
+      return true;
+    } catch {
+      // ESRCH, or EPERM for a PID that has since been reused by someone else.
+      return false;
     }
   }
 
@@ -355,15 +368,33 @@ export function spawnAcp({ agentId, command, args, cwd, env, secretValues, priva
       }
       return;
     }
-    if (signalGroup("SIGTERM")) {
+    // A descendant can leave the group (setsid, detached spawn). Track those by
+    // parent link while the tree is still connected, in addition to the group.
+    const tracked = new Set(await processGroupTree(child.pid));
+    const alive = () => {
+      let any = signalGroup(0);
+      for (const pid of tracked) {
+        if (signalPid(pid, 0)) any = true;
+        else tracked.delete(pid);
+      }
+      return any;
+    };
+    const send = (signal: NodeJS.Signals) => {
+      signalGroup(signal);
+      for (const pid of tracked) signalPid(pid, signal);
+    };
+    if (alive()) {
+      send("SIGTERM");
       const deadline = performance.now() + 500;
-      while (performance.now() < deadline && signalGroup(0)) await Bun.sleep(10);
-      // SIGKILL is asynchronous. Wait for the whole group before releasing
+      while (performance.now() < deadline && alive()) await Bun.sleep(10);
+      for (const pid of await processGroupTree(child.pid, tracked)) tracked.add(pid);
+      // SIGKILL is asynchronous. Wait for the whole tree before releasing
       // scratch, even when the launcher itself exited immediately on TERM.
-      if (signalGroup("SIGKILL")) {
+      if (alive()) {
+        send("SIGKILL");
         const reapDeadline = performance.now() + 2000;
-        while (signalGroup(0)) {
-          if (performance.now() >= reapDeadline) throw new Error("Agent process group did not exit");
+        while (alive()) {
+          if (performance.now() >= reapDeadline) throw new Error("Agent process tree did not exit");
           await Bun.sleep(10);
         }
       }
@@ -603,6 +634,7 @@ export function spawnAcp({ agentId, command, args, cwd, env, secretValues, priva
     onPermission(callback) { permissionHandler = callback; },
     async close() {
       stopping = true;
+      authUpdate.resolve("unknown");
       connection.close();
       stderrAbort.abort();
       await stopProcess();

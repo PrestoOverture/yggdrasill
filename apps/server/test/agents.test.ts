@@ -176,13 +176,14 @@ async function harness(extraAgents: AgentDef[] = []) {
   };
 }
 
-for (const action of ["close", "--fail-on-start", "--reject-session"]) {
-  test.skipIf(process.platform === "win32")(`session ${action} reaps a descendant that ignores SIGTERM`, async () => {
+for (const [action, detached] of [["close", false], ["close", true], ["--fail-on-start", false], ["--reject-session", false]] as const) {
+  test.skipIf(process.platform === "win32")(`session ${action} reaps a ${detached ? "detached " : ""}descendant that ignores SIGTERM`, async () => {
     const h = await harness([{ ...fakeAgent, id: "launcher", args: [fixture, ...(action === "close" ? [] : [action])] }]);
     try {
       const trace = join(h.dir, "descendant");
       const profile = publicProfileSchema.parse(await (await h.api("POST", "/profiles", {
-        name: "Launcher", agentId: "launcher", env: [{ key: "FAKE_DESCENDANT_TRACE", value: trace, secret: false }],
+        name: "Launcher", agentId: "launcher", env: [{ key: "FAKE_DESCENDANT_TRACE", value: trace, secret: false },
+          ...(detached ? [{ key: "FAKE_DESCENDANT_DETACHED", value: "1", secret: false }] : [])],
       })).json());
       if (action === "close") {
         const session = await h.createSession(profile.id);

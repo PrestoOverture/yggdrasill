@@ -89,8 +89,9 @@ export function createProfileChecks(profiles: Profiles, launch: (id: string, mod
         if (validModel(model.currentId) && safe(model.currentId)) result.currentModel = model.currentId;
       }
     }
+    const probing = probe();
     try {
-      await Promise.race([probe(), timeout.promise]);
+      await Promise.race([probing, timeout.promise]);
       if (signal.aborted) return { ...result, auth: "unknown" as const, error: "Profile check timed out" };
       return result;
     } catch {
@@ -99,6 +100,9 @@ export function createProfileChecks(profiles: Profiles, launch: (id: string, mod
       signal.removeEventListener("abort", abort);
       try {
         await connection?.close();
+        // A timeout can fire while the boundary is still being created. Let the
+        // probe finish its own disposal before the slot (and shutdown) is released.
+        await probing.catch(() => {});
         await boundary?.dispose();
       } catch {
         console.warn("Could not finish isolated profile check cleanup");
