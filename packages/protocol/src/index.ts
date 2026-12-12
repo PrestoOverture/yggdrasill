@@ -1,4 +1,5 @@
 export * from "./acceptance.js";
+export * from "./agent-settings.js";
 export * from "./agents.js";
 export * from "./api.js";
 export * from "./board.js";

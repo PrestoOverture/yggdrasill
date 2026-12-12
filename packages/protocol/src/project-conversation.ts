@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { acceptanceSettingsSchema } from "./acceptance.js";
+import { agentChoiceSchema, agentSettingsSchema } from "./agent-settings.js";
 import { agentQuotaErrorSchema, approvalOptionSchema, sessionStatusSchema } from "./events.js";
 import {
   gitShaSchema, workItemCandidateSchema, workItemCheckSchema, workItemMessageDeliverySchema, workItemSchema,
@@ -13,6 +14,7 @@ export type WorkerAutonomy = z.infer<typeof workerAutonomySchema>;
 export const projectSettingsSchema = z.object({
   projectId: z.string().min(1),
   coordinatorProfileId: z.string().min(1).nullable(),
+  agents: agentSettingsSchema.optional(),
   instructions: z.string(),
   decisions: z.string(),
   maxConcurrentTasks: z.int().positive(),
@@ -22,7 +24,7 @@ export const projectSettingsSchema = z.object({
 });
 
 export const projectCoordinatorSchema = z.object({
-  profileId: z.string().min(1),
+  ...agentChoiceSchema.shape,
   sessionId: z.string().min(1).nullable(),
   status: sessionStatusSchema,
   detail: z.string().optional(),
