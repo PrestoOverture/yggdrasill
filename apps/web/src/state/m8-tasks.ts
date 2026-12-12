@@ -12,13 +12,14 @@ import {
   hasPassedHostCheck,
 } from "./m8-checks.js";
 
-export type TaskSidebarGroupKey = "needs_you" | "working" | "ready" | "done";
+export type TaskSidebarGroupKey = "needs_you" | "working" | "ready" | "done" | "discarded";
 
 export type TaskSidebarGroups = {
   needsYou: readonly WorkItem[];
   working: readonly WorkItem[];
   ready: readonly WorkItem[];
   done: readonly WorkItem[];
+  discarded: readonly WorkItem[];
   attentionCount: number;
   activeCount: number;
   readyCount: number;
@@ -125,7 +126,8 @@ export function formatBlockedDependencyDetail(blocker: WorkItemWaitBlocker): str
 }
 
 /**
- * Classifies a WorkItem into one of the four M8 sidebar groups.
+ * Classifies a WorkItem into one of the M8 sidebar groups.
+ * Discarded Tasks get their own quiet group rather than appearing under Done.
  */
 export function classifyWorkItemGroup(item: WorkItem): TaskSidebarGroupKey {
   switch (item.state) {
@@ -151,8 +153,9 @@ export function classifyWorkItemGroup(item: WorkItem): TaskSidebarGroupKey {
       return "ready";
     case "landed":
     case "cancelled":
-    case "discarded":
       return "done";
+    case "discarded":
+      return "discarded";
     default: {
       const _exhaustive: never = item;
       return _exhaustive;
@@ -197,6 +200,7 @@ export function groupWorkItemsForSidebar(items: readonly WorkItem[]): TaskSideba
   const working: WorkItem[] = [];
   const ready: WorkItem[] = [];
   const done: WorkItem[] = [];
+  const discarded: WorkItem[] = [];
 
   for (const item of items) {
     switch (classifyWorkItemGroup(item)) {
@@ -212,6 +216,9 @@ export function groupWorkItemsForSidebar(items: readonly WorkItem[]): TaskSideba
       case "done":
         done.push(item);
         break;
+      case "discarded":
+        discarded.push(item);
+        break;
     }
   }
 
@@ -219,12 +226,14 @@ export function groupWorkItemsForSidebar(items: readonly WorkItem[]): TaskSideba
   working.sort((a, b) => workingPriority(a) - workingPriority(b) || a.number - b.number);
   ready.sort((a, b) => a.number - b.number);
   done.sort((a, b) => b.number - a.number);
+  discarded.sort((a, b) => b.number - a.number);
 
   return {
     needsYou,
     working,
     ready,
     done,
+    discarded,
     attentionCount: needsYou.length,
     activeCount: working.length,
     readyCount: ready.length,

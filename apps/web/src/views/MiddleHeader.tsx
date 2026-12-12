@@ -8,6 +8,7 @@ type MiddleHeaderProps = {
   coordinator: ProjectCoordinator | null;
   coordinatorChoice?: AgentChoice | null;
   coordinatorLabel?: string | null;
+  coordinatorModelId?: string | null;
   coordinatorProfileName?: string | null;
   mode: ViewMode;
   onChangeMode: (mode: ViewMode) => void;
@@ -36,6 +37,7 @@ export function MiddleHeader({
   coordinator,
   coordinatorChoice,
   coordinatorLabel = null,
+  coordinatorModelId = null,
   coordinatorProfileName = null,
   mode,
   onChangeMode,
@@ -59,6 +61,22 @@ export function MiddleHeader({
   const pillText = effectiveChoice
     ? (coordinatorLabel ?? formatFallbackCoordinatorLabel(effectiveChoice, coordinatorProfileName))
     : STRINGS.coordinator.noCoordinatorBadge;
+  const resolvedModelId = coordinatorModelId ?? effectiveChoice?.model ?? null;
+  const baseCoordinatorTitle = disconnected
+    ? STRINGS.shell.disconnectedCoordinatorTitle
+    : inactiveCoordinator
+      ? inactiveCoordinator.headerTitle
+      : coordinator
+        ? `${STRINGS.coordinator.statusPrefix}: ${coordinator.status}`
+        : effectiveChoice
+          ? STRINGS.agents.openAgentSettings
+          : undefined;
+  const pillTitle =
+    resolvedModelId && !pillText.includes(resolvedModelId)
+      ? baseCoordinatorTitle
+        ? `${baseCoordinatorTitle} · ${resolvedModelId}`
+        : resolvedModelId
+      : baseCoordinatorTitle;
 
   return (
     <header className="m8-middle-header">
@@ -71,18 +89,9 @@ export function MiddleHeader({
             type="button"
             className="m8-coordinator-pill"
             data-coordinator-status={coordinator?.status}
+            data-coordinator-model-id={resolvedModelId ?? undefined}
             onClick={onOpenCoordinatorSettings}
-            title={
-              disconnected
-                ? STRINGS.shell.disconnectedCoordinatorTitle
-                : inactiveCoordinator
-                  ? inactiveCoordinator.headerTitle
-                  : coordinator
-                    ? `${STRINGS.coordinator.statusPrefix}: ${coordinator.status}`
-                    : effectiveChoice
-                      ? STRINGS.agents.openAgentSettings
-                      : undefined
-            }
+            title={pillTitle}
           >
             <span
               className="m8-tone-dot"

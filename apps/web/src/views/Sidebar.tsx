@@ -105,7 +105,8 @@ export function SidebarContent({
     taskGroups.needsYou.length +
     taskGroups.working.length +
     taskGroups.ready.length +
-    taskGroups.done.length;
+    taskGroups.done.length +
+    taskGroups.discarded.length;
 
   const disconnected = isConnectionDisconnected(connectionStatus, isDemoMode);
   const connLabel = isDemoMode
@@ -243,13 +244,49 @@ export function SidebarContent({
                 onSelectTask={onSelectTask}
               />
               {taskGroups.done.length > 0 && (
-                <details className="m8-sidebar-collapsible">
+                <details className="m8-sidebar-collapsible" data-sidebar-group="done">
                   <summary className="m8-sidebar-collapsible-summary">
                     <span>{STRINGS.sidebar.groups.done}</span>
                     <span className="m8-sidebar-count">{taskGroups.done.length}</span>
                   </summary>
                   <ul className="m8-sidebar-list m8-sidebar-done-list">
                     {taskGroups.done.map(item => {
+                      const meta = getWorkItemStatusMeta(item);
+                      const active = item.id === selectedTaskId;
+                      return (
+                        <li key={item.id}>
+                          <button
+                            type="button"
+                            className={`m8-task-row is-done ${active ? "is-active" : ""}`}
+                            onClick={() => onSelectTask(item.id)}
+                            title={`#${item.number} ${item.title} — ${meta.label}`}
+                          >
+                            <span className="m8-task-row-top">
+                              <span className="m8-task-num">#{item.number}</span>
+                              <span className="m8-task-title">{item.title}</span>
+                            </span>
+                            <span className="m8-task-row-meta">
+                              <span className="m8-tone-dot" data-tone={meta.tone} aria-hidden="true" />
+                              <span>{meta.label}</span>
+                            </span>
+                          </button>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                </details>
+              )}
+              {taskGroups.discarded.length > 0 && (
+                <details
+                  className="m8-sidebar-collapsible m8-sidebar-discarded"
+                  data-sidebar-group="discarded"
+                >
+                  <summary className="m8-sidebar-collapsible-summary">
+                    <span>{STRINGS.sidebar.groups.discarded}</span>
+                    <span className="m8-sidebar-count">{taskGroups.discarded.length}</span>
+                  </summary>
+                  <ul className="m8-sidebar-list m8-sidebar-done-list">
+                    {taskGroups.discarded.map(item => {
                       const meta = getWorkItemStatusMeta(item);
                       const active = item.id === selectedTaskId;
                       return (
