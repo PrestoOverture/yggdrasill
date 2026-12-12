@@ -7,7 +7,7 @@ import { join } from "node:path";
 import {
   type CreateProfileRequest, type Profile, type PublicProfile, type UpdateProfileRequest,
 } from "@ygg/protocol";
-import type { AgentRegistry } from "../agents/registry.js";
+import { validModel, type AgentRegistry } from "../agents/registry.js";
 import type { Store } from "../store/index.js";
 import { ApiError } from "../http/errors.js";
 
@@ -19,6 +19,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 export function createProfiles(store: Store, registry: AgentRegistry, dataDir: string) {
+  const changes = new Set<(id: string) => void>();
   const file = join(dataDir, "secrets.json");
 
   function readSecrets(): Secrets {
@@ -98,6 +99,7 @@ export function createProfiles(store: Store, registry: AgentRegistry, dataDir: s
 
   function save(id: string, input: CreateProfileRequest): PublicProfile {
     if (!registry.get(input.agentId)) throw new ApiError(400, "Unknown agent");
+    if (input.model !== undefined && !validModel(input.model)) throw new ApiError(400, "Invalid model ID");
     if (!input.name.trim()) throw new ApiError(400, "Profile name is required");
 
     const keys = new Set<string>();
@@ -113,6 +115,7 @@ export function createProfiles(store: Store, registry: AgentRegistry, dataDir: s
       env: input.env.map(({ key, value, secret }) => secret ? { key, secret } : { key, value, secret }),
     };
     const secrets = updateSecrets(id, input.env, () => store.saveProfile(profile));
+    for (const notify of changes) notify(id);
     return publicProfile(profile, secrets);
   }
 
@@ -126,6 +129,7 @@ export function createProfiles(store: Store, registry: AgentRegistry, dataDir: s
   readSecrets();
 
   return {
+    onChange(callback: (id: string) => void) { changes.add(callback); },
     secretValues: () => Object.values(readSecrets()).flatMap(values => Object.values(values)),
     list(): PublicProfile[] {
       const secrets = readSecrets();
@@ -142,6 +146,7 @@ export function createProfiles(store: Store, registry: AgentRegistry, dataDir: s
     delete(id: string): void {
       editable(id);
       updateSecrets(id, [], () => store.deleteProfile(id));
+      for (const notify of changes) notify(id);
     },
     launch(id: string) {
       const profile = get(id);

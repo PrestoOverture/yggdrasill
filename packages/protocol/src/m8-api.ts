@@ -59,12 +59,13 @@ export const providerChangeConfirmationRequiredSchema = apiErrorSchema.extend({
   toProfileId: id,
 });
 
-export const updateProjectSettingsRequestSchema = z.strictObject(
-  projectSettingsSchema.pick({
+export const updateProjectSettingsRequestSchema = z.strictObject({
+  providerChangeConfirmation: id.optional(),
+  ...projectSettingsSchema.pick({
     instructions: true, decisions: true, maxConcurrentTasks: true, workerAutonomy: true, autoFalsify: true, acceptance: true,
     agents: true,
   }).partial().shape,
-);
+});
 
 export const projectSettingsResponseSchema = z.object({ ...revision, settings: projectSettingsSchema });
 

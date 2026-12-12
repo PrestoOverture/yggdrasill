@@ -170,6 +170,7 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
   }
 
   async function prepare(project: Project, request: CreateWorkItemRequest, original = request) {
+    sessions.agents.worker(db.project(project.id).settings, request, true);
     sessions.providerFingerprint(request.profileId, db.providerKey);
     const [branch, { overlaps, featureIds: boardFeatureIds }] = await Promise.all([targetBranch(project), boardOverlap(project)]);
     const featureIds = validateFeatureIds(request.featureIds, boardFeatureIds);
@@ -178,13 +179,14 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
     const attachment = () => {
       const attached = request.acceptancePackageId && baseSha ? acceptance.attach(id, request.acceptancePackageId, baseSha) : undefined;
       acceptance.guard(id, attached, [original.title, original.brief, request.title, request.brief,
-        request.profileId, ...(request.featureIds ?? []), ...(request.dependsOn ?? [])]);
+        request.profileId, ...(request.model ? [request.model] : []), ...(request.featureIds ?? []), ...(request.dependsOn ?? [])]);
       return attached;
     };
     attachment();
     const dependsOn = [...new Set(request.dependsOn)];
     for (const dependency of dependsOn) check(id, dependency);
     return (tx: ProjectStateWrite, chainId: string, relatedChainIds?: string[]): WorkItem => {
+      sessions.agents.worker(tx.project.settings, request, true);
       const others = records(id);
       const overlapping = others.filter(({ item }) =>
         !closedStates.has(item.state) && overlaps(featureIds, item.featureIds));
@@ -192,7 +194,7 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
       const wait = dependencyWait(id, dependsOn);
       const base = {
         id: taskId, projectId: id, number: (others.at(-1)?.item.number ?? 0) + 1,
-        title: request.title, brief: request.brief, profileId: request.profileId, branch: `ygg/${taskId}`,
+        title: request.title, brief: request.brief, profileId: request.profileId, model: request.model, branch: `ygg/${taskId}`,
         targetBranch: branch, featureIds, dependsOn, overlappingWorkItemIds: overlapping.map(({ item }) => item.id),
         createdAt: date(), updatedAt: date(),
       };
@@ -405,6 +407,7 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
     }
 
     try {
+      sessions.agents.worker(db.project(id).settings, record.item, true);
       if (!record.item.baseSha) {
         const baseSha = await dispatchBase(project, record.item.targetBranch);
         if (!allowed()) return;
@@ -427,6 +430,7 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
         await finish();
         return;
       }
+      sessions.agents.worker(db.project(id).settings, record.item, true);
       let session = record.item.sessionId ? store.getSession(record.item.sessionId) : undefined;
       if (!session) {
         const title = `#${record.item.number} ${record.item.title}`;
@@ -434,7 +438,7 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
         session = await sessions.createManaged({
           projectId: id, profileId: record.item.profileId, cwd: tree.path, title,
         }, {
-          role: "task-worker", worktreeId: tree.id,
+          role: "task-worker", model: record.item.model, worktreeId: tree.id,
           onCreated(created) {
             if (!allowed()) throw new ApiError(409, "Task stopped before worker startup");
             projectState.write(id, tx => tx.task(update(current(), { sessionId: created.id })));
@@ -460,6 +464,7 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
       }
       const result = await sessions.promptAndWait(sessionId, prompt, () => {
         if (!allowed()) throw new ApiError(409, "Task stopped before delivery");
+        sessions.agents.worker(db.project(id).settings, current().item, true);
         const queued = next && db.messages.get(id, next.id);
         // Reassignment can race startup. Change the candidate only after revalidating the delivery.
         const latest = current();

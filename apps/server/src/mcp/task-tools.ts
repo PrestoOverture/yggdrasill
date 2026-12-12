@@ -1,5 +1,5 @@
 import {
-  acceptanceCancelInputSchema, acceptanceCancelOutputSchema, acceptanceFreezeInputSchema, acceptanceFreezeOutputSchema,
+  type AgentChoice, acceptanceCancelInputSchema, acceptanceCancelOutputSchema, acceptanceFreezeInputSchema, acceptanceFreezeOutputSchema,
   acceptanceRetireInputSchema, acceptanceRetireOutputSchema,
   acceptanceReviseInputSchema, acceptanceReviseOutputSchema, acceptanceStatusInputSchema, acceptanceStatusOutputSchema,
   approveCandidateRequestSchema, askCoordinatorQuestionRequestSchema, askWorkItemQuestionRequestSchema,
@@ -8,6 +8,7 @@ import {
 } from "@ygg/protocol";
 import { z } from "zod";
 import { acceptancePackageContract } from "../acceptance/contract.js";
+import { autonomousWorkerEligible } from "../agents/registry.js";
 import { BoardError } from "../board/git.js";
 import { ApiError } from "../http/errors.js";
 import type { M8Engine } from "../m8/index.js";
@@ -15,10 +16,18 @@ import type { Profiles } from "../profiles/store.js";
 import type { McpService } from "./server.js";
 
 /** Worker profile fields a coordinator needs to pick a profile. Never includes env entries or secrets. */
-export function coordinatorProfiles(profiles: Pick<Profiles, "list">) {
-  return profiles.list().map(({ id, name, agentId, model }) => ({
-    id, name, agentId, ...(model && { model }), builtIn: id.startsWith("default:"),
-  }));
+export function coordinatorProfiles(profiles: Pick<Profiles, "list">, pool?: AgentChoice[]) {
+  const all = profiles.list();
+  const byId = new Map(all.map(profile => [profile.id, profile]));
+  const choices = pool ?? all.map(({ id, model }) => ({ profileId: id, model }));
+  return choices.flatMap(choice => {
+    const profile = byId.get(choice.profileId);
+    if (!profile) return [];
+    const { id, name, agentId } = profile;
+    const model = choice.model ?? profile.model;
+    return [{ id, name, agentId, ...(model && { model }), builtIn: id.startsWith("default:"),
+      autonomousEligible: autonomousWorkerEligible(agentId) }];
+  });
 }
 
 export function registerTaskTools(mcp: McpService, engine: M8Engine, profiles?: Pick<Profiles, "list">) {
@@ -89,12 +98,12 @@ export function registerTaskTools(mcp: McpService, engine: M8Engine, profiles?: 
       result(() => tools.decideAcceptance(workItemId, candidateSha, attempt, decision)));
     if (profiles) {
       server.registerTool("list_profiles", {
-        description: "List the worker profiles create_task accepts as profileId: id, name, agentId, model when set, and builtIn for registry defaults.",
+        description: "List allowed worker profile and model pairs. In autonomous mode choose only autonomousEligible entries.",
         inputSchema: z.strictObject({}), annotations: { readOnlyHint: true },
-      }, () => result(() => ({ profiles: coordinatorProfiles(profiles) })));
+      }, () => result(() => ({ profiles: coordinatorProfiles(profiles, tools.workerPool()) })));
     }
     server.registerTool("create_task", {
-      description: "Create a Task with its own worker and worktree. Call list_profiles for valid profileId values. Pass featureIds: the Board feature IDs (from get_board) this Task will change, so the Board shows its decisions and upcoming work on those features; omit it only when no Board feature matches. Unknown IDs are rejected. Optionally attach a frozen acceptancePackageId for the Task's dispatch base. A question card means the person must confirm before it can be created.",
+      description: "Create a Task with its own worker and worktree. Call list_profiles for allowed pairs. Pass model when a profileId has multiple choices. Pass featureIds: the Board feature IDs (from get_board) this Task will change, so the Board shows its decisions and upcoming work on those features; omit it only when no Board feature matches. Unknown IDs are rejected. Optionally attach a frozen acceptancePackageId for the Task's dispatch base. A question card means the person must confirm before it can be created.",
       inputSchema: createWorkItemRequestSchema,
     }, request => result(() => tools.create(request)));
     server.registerTool("message_task", {

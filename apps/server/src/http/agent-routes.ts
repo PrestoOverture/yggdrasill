@@ -1,7 +1,7 @@
 import {
-  createProfileRequestSchema, createSessionRequestSchema, promptRequestSchema, resolveApprovalRequestSchema,
-  sessionEventsQuerySchema, updateProfileRequestSchema,
-  setSessionModeRequestSchema,
+  checkProfileRequestSchema, createProfileRequestSchema, createSessionRequestSchema, promptRequestSchema,
+  resolveApprovalRequestSchema, sessionEventsQuerySchema, setSessionModeRequestSchema, updateAgentSettingsRequestSchema,
+  updateProfileRequestSchema,
 } from "@ygg/protocol";
 import type { AgentRegistry } from "../agents/registry.js";
 import type { Profiles } from "../profiles/store.js";
@@ -44,11 +44,33 @@ export function agentRoutes(store: Store, { registry, profiles, sessions }: Agen
   return [
     route("GET", "/api/agents", () => Response.json(registry.list().map(({ env: _, ...agent }) => agent))),
     route("GET", "/api/profiles", () => Response.json(profiles.list())),
+    route("GET", "/api/settings/agents", () => Response.json(store.m8.agentSettings())),
+    route("PATCH", "/api/settings/agents", async request => {
+      const patch = await readRequestBody(request, updateAgentSettingsRequestSchema);
+      const settings = { ...store.m8.agentSettings().settings, ...patch };
+      sessions.agents.validate(settings);
+      return Response.json(store.m8.saveAgentSettings(settings));
+    }),
+    route("GET", "/api/profiles/checks", () => Response.json({ checks: sessions.agents.checks.list() })),
+    route("POST", "/api/profiles/:id/check", async (request, profileId) => {
+      const input = request.body ? await readRequestBody(request, checkProfileRequestSchema.unwrap()) : {};
+      return Response.json(await sessions.agents.checks.check({ profileId, ...input }));
+    }),
     route("GET", "/api/profiles/:id", (_, id) => Response.json(profiles.get(id))),
-    route("POST", "/api/profiles", async request =>
-      Response.json(profiles.create(await readRequestBody(request, createProfileRequestSchema)), { status: 201 })),
-    route("PATCH", "/api/profiles/:id", async (request, id) =>
-      Response.json(profiles.update(id, await readRequestBody(request, updateProfileRequestSchema)))),
+    route("POST", "/api/profiles", async request => {
+      const input = await readRequestBody(request, createProfileRequestSchema);
+      sessions.agents.validateModel(input.agentId, input.model);
+      return Response.json(profiles.create(input), { status: 201 });
+    }),
+    route("PATCH", "/api/profiles/:id", async (request, id) => {
+      const input = await readRequestBody(request, updateProfileRequestSchema);
+      const profile = profiles.get(id);
+      const changingAgent = input.agentId !== undefined && input.agentId !== profile.agentId;
+      if (changingAgent || input.model !== undefined) {
+        sessions.agents.validateModel(input.agentId ?? profile.agentId, input.model ?? profile.model, changingAgent ? undefined : id);
+      }
+      return Response.json(profiles.update(id, input));
+    }),
     route("DELETE", "/api/profiles/:id", (_, id) => {
       profiles.delete(id);
       return new Response(null, { status: 204 });

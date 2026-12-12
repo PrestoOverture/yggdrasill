@@ -145,7 +145,7 @@ async function harness(extraAgents: AgentDef[] = []) {
   const registry = loadAgentRegistry(dir);
   const profiles = createProfiles(store, registry, dir);
   const hub = createWebSocketHub(store);
-  const sessions = createSessionManager({ store, registry, profiles, hub, agentEnvironment: testAgentEnvironment });
+  const sessions = createSessionManager({ store, registry, profiles, hub, dataDir: dir, agentEnvironment: testAgentEnvironment });
   const api = createApi(store, { registry, profiles, sessions });
   const { project } = store.addProject(await realpath(dir));
 
@@ -763,7 +763,10 @@ test("profile secrets are write-only, survive masked edits, and reach ACP withou
   const h = await harness();
   try {
     const secret = "fixture-secret-not-returned";
-    const model = "model with spaces; $(not-a-shell)";
+    expect((await h.api("POST", "/profiles", {
+      agentId: "fake", name: "Invalid", model: "model with spaces; $(not-a-shell)", env: [],
+    })).status).toBe(400);
+    const model = "provider/model-v1.0+latest";
     const create = await h.api("POST", "/profiles", {
       agentId: "fake", name: "Token profile", model,
       env: [
@@ -1007,3 +1010,21 @@ test("only a Claude coordinator loses the always option it cannot save, and only
   const alwaysOnly = { ...request, options: request.options.filter(option => option.kind !== "allow_once") };
   expect(withoutUnsavableAlways("coordinator", "claude", alwaysOnly)).toBe(alwaysOnly);
 });
+
+test.skipIf(process.platform !== "darwin" || process.env.YGG_CONFINED === "1")(
+  "a no_output turn invalidates the profile check without inferring a logout", async () => {
+    const h = await harness([{
+      ...fakeAgent, id: "cached", args: [fixture, "--models", "--no-options"], env: { FAKE_AUTH_STATE: "not_required" },
+    }]);
+    try {
+      const profileId = "default:cached";
+      const response = await h.api("POST", `/profiles/${profileId}/check`, {});
+      expect(await response.json()).toMatchObject({ profileId, auth: "not_required", currentModel: "fixture-default" });
+      expect(h.sessions.agents.checks.list()).toHaveLength(1);
+      const original = await h.createSession(profileId);
+      await h.sessions.promptAndWait(original.id, "empty turn");
+      expect(h.sessions.agents.checks.list()).toHaveLength(0);
+      expect(h.store.getSession(original.id)?.status).toBe("idle");
+    } finally { await h.close(); }
+  },
+);

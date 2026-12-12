@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import type { SessionUpdate, ToolCallUpdate } from "@agentclientprotocol/sdk";
+import type { SessionUpdate, ToolCallUpdate } from "@agentclientprotocol/sdk/unstable";
 import type { AgentEvent } from "@ygg/protocol";
 import type { McpToolIdentity } from "../connection.js";
 import { claudePermissionTool, codexStartedTool } from "./mcp-permission.js";

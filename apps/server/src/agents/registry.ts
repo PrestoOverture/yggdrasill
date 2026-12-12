@@ -2,6 +2,16 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { agentDefSchema, type AgentAvailability, type AgentDef } from "@ygg/protocol";
 
+export const autonomousWorkerModes: Readonly<Record<string, readonly string[]>> = {
+  claude: ["bypassPermissions"],
+  codex: ["agent-full-access"],
+};
+export const autonomousWorkerEligible = (id: string) => Object.hasOwn(autonomousWorkerModes, id);
+
+export function validModel(value: string) {
+  return /^[A-Za-z0-9._:/@+-]{1,200}$/.test(value);
+}
+
 const builtIns: AgentDef[] = [
   {
     id: "claude", name: "Claude Code", command: "npx",
@@ -88,6 +98,7 @@ export function loadAgentRegistry(dataDir: string) {
         env: { CLAUDE_CODE_EXECUTABLE: claudeExecutable, ...agent.env },
       }),
       notes,
+      autonomousWorkerEligible: autonomousWorkerEligible(agent.id),
       available: resolvedCommand !== null,
       resolvedCommand: resolvedCommand ?? undefined,
       reason: resolvedCommand ? undefined : `Executable not found on PATH: ${agent.command}`,
