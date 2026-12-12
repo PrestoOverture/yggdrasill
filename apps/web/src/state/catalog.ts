@@ -15,10 +15,14 @@ export type AgentCatalogEntry = {
   command?: string;
   docsUrl?: string;
   notes?: string;
+  modelEnv?: string;
+  modelArg?: string;
   available: boolean;
   resolvedCommand?: string;
   version?: string;
   reason?: string;
+  mcpSupported?: boolean;
+  autonomousWorkerEligible?: boolean;
 };
 
 export type ProfileChoice = {
@@ -32,20 +36,75 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
+type AgentExtraFields = Pick<
+  AgentCatalogEntry,
+  "modelEnv" | "modelArg" | "mcpSupported" | "autonomousWorkerEligible"
+>;
+
+function pickStringField(...sources: Array<Record<string, unknown> | undefined>): {
+  modelEnv?: string;
+  modelArg?: string;
+} {
+  let modelEnv: string | undefined;
+  let modelArg: string | undefined;
+  for (const src of sources) {
+    if (!src) continue;
+    if (modelEnv === undefined && typeof src.modelEnv === "string") modelEnv = src.modelEnv;
+    if (modelArg === undefined && typeof src.modelArg === "string") modelArg = src.modelArg;
+  }
+  return {
+    ...(modelEnv !== undefined ? { modelEnv } : {}),
+    ...(modelArg !== undefined ? { modelArg } : {}),
+  };
+}
+
+function pickBooleanExtras(...sources: Array<Record<string, unknown> | undefined>): {
+  mcpSupported?: boolean;
+  autonomousWorkerEligible?: boolean;
+} {
+  let mcpSupported: boolean | undefined;
+  let autonomousWorkerEligible: boolean | undefined;
+  for (const src of sources) {
+    if (!src) continue;
+    if (mcpSupported === undefined && typeof src.mcpSupported === "boolean") {
+      mcpSupported = src.mcpSupported;
+    }
+    if (
+      autonomousWorkerEligible === undefined &&
+      typeof src.autonomousWorkerEligible === "boolean"
+    ) {
+      autonomousWorkerEligible = src.autonomousWorkerEligible;
+    }
+  }
+  return {
+    ...(mcpSupported !== undefined ? { mcpSupported } : {}),
+    ...(autonomousWorkerEligible !== undefined ? { autonomousWorkerEligible } : {}),
+  };
+}
+
 function mergeDefAndAvailability(
   def: Partial<AgentDef> & { id: string },
   availability?: Partial<AgentAvailability>,
+  extras?: AgentExtraFields,
 ): AgentCatalogEntry {
+  const modelEnv = extras?.modelEnv ?? def.modelEnv;
+  const modelArg = extras?.modelArg ?? def.modelArg;
   return {
     id: def.id,
     name: def.name ?? def.id,
     command: def.command,
     docsUrl: def.docsUrl,
     notes: def.notes,
+    ...(modelEnv !== undefined ? { modelEnv } : {}),
+    ...(modelArg !== undefined ? { modelArg } : {}),
     available: availability?.available ?? false,
     resolvedCommand: availability?.resolvedCommand,
     version: availability?.version,
     reason: availability?.reason,
+    ...(extras?.mcpSupported !== undefined ? { mcpSupported: extras.mcpSupported } : {}),
+    ...(extras?.autonomousWorkerEligible !== undefined
+      ? { autonomousWorkerEligible: extras.autonomousWorkerEligible }
+      : {}),
   };
 }
 
@@ -76,6 +135,10 @@ export function normalizeAgentsResponse(raw: unknown): AgentCatalogEntry[] {
             mergeDefAndAvailability(
               parsedDef.data,
               parsedAvail?.success ? parsedAvail.data : undefined,
+              {
+                ...pickStringField(nestedDef, item),
+                ...pickBooleanExtras(nestedAvail, item, nestedDef),
+              },
             ),
           );
           continue;
@@ -112,10 +175,12 @@ export function normalizeAgentsResponse(raw: unknown): AgentCatalogEntry[] {
         command: typeof item.command === "string" ? item.command : undefined,
         docsUrl: typeof item.docsUrl === "string" ? item.docsUrl : undefined,
         notes: typeof item.notes === "string" ? item.notes : undefined,
+        ...pickStringField(item, nestedDef),
         available,
         resolvedCommand,
         version,
         reason,
+        ...pickBooleanExtras(item, nestedAvail, nestedDef),
       });
     }
     return entries;
@@ -129,7 +194,11 @@ export function normalizeAgentsResponse(raw: unknown): AgentCatalogEntry[] {
         : [];
     const availRaw = Array.isArray(raw.availability) ? raw.availability : [];
     const availById = new Map<string, AgentAvailability>();
+    const rawAvailById = new Map<string, Record<string, unknown>>();
     for (const entry of availRaw) {
+      if (isRecord(entry) && typeof entry.id === "string") {
+        rawAvailById.set(entry.id, entry);
+      }
       const parsed = agentAvailabilitySchema.safeParse(entry);
       if (parsed.success) availById.set(parsed.data.id, parsed.data);
     }
@@ -138,7 +207,14 @@ export function normalizeAgentsResponse(raw: unknown): AgentCatalogEntry[] {
     for (const def of defsRaw) {
       const parsedDef = agentDefSchema.safeParse(def);
       if (parsedDef.success) {
-        entries.push(mergeDefAndAvailability(parsedDef.data, availById.get(parsedDef.data.id)));
+        const rawDef = isRecord(def) ? def : undefined;
+        const rawAvail = rawAvailById.get(parsedDef.data.id);
+        entries.push(
+          mergeDefAndAvailability(parsedDef.data, availById.get(parsedDef.data.id), {
+            ...pickStringField(rawDef),
+            ...pickBooleanExtras(rawAvail, rawDef),
+          }),
+        );
       } else if (isRecord(def) && typeof def.id === "string") {
         const inlineAvail = typeof def.available === "boolean"
           ? {
@@ -147,10 +223,15 @@ export function normalizeAgentsResponse(raw: unknown): AgentCatalogEntry[] {
               reason: typeof def.reason === "string" ? def.reason : undefined,
             }
           : availById.get(def.id);
+        const rawAvail = rawAvailById.get(def.id);
         entries.push(
           mergeDefAndAvailability(
             { id: def.id, name: typeof def.name === "string" ? def.name : def.id },
             inlineAvail,
+            {
+              ...pickStringField(def),
+              ...pickBooleanExtras(def, rawAvail),
+            },
           ),
         );
       }

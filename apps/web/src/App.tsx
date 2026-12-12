@@ -9,9 +9,11 @@ import {
   type ReactNode,
 } from "react";
 import type {
-  TaskOutcome,
+  AgentChoice,
   AgentEvent,
+  AgentSettings,
   BoardScene,
+  CheckProfileRequest,
   CreateProfileRequest,
   M8ServerUpdate,
   Preset,
@@ -19,6 +21,8 @@ import type {
   ProviderChangeConfirmationRequired,
   PublicProfile,
   SendConversationMessageRequest,
+  TaskOutcome,
+  UpdateAgentSettingsRequest,
   UpdateProfileRequest,
   UpdateProjectSettingsRequest,
   WorkItemDetailResponse,
@@ -54,6 +58,11 @@ import {
   type AuthState,
 } from "./state/browser-auth.js";
 import { isConnectionDisconnected } from "./state/reconnect.js";
+import {
+  formatCoordinatorHeaderLabel,
+  resolveEffectiveCoordinatorChoice,
+  type AgentsSettingsScope,
+} from "./state/agent-settings.js";
 import type {
   CoordinatorAgentInfo,
   SelectCoordinatorOutcome,
@@ -251,11 +260,13 @@ export function App({
   );
   const addProjectControllerRef = useRef<AddProjectFlowController | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [settingsInitialTab, setSettingsInitialTab] = useState<SettingsTab>("project");
-  const [coordinatorBusy, setCoordinatorBusy] = useState(false);
-  const [coordinatorError, setCoordinatorError] = useState<string | null>(null);
+  const [settingsInitialTab, setSettingsInitialTab] = useState<SettingsTab>("agents");
+  const [settingsInitialAgentsScope, setSettingsInitialAgentsScope] =
+    useState<AgentsSettingsScope>("project");
+  const [appAgentSettings, setAppAgentSettings] = useState<AgentSettings | null>(null);
   const [pendingProviderChange, setPendingProviderChange] =
     useState<ProviderChangeConfirmationRequired | null>(null);
+  const [pendingProviderChangeModel, setPendingProviderChangeModel] = useState<string | null>(null);
 
   const socketControllerRef = useRef<SocketController | null>(null);
   const handleUnauthorized = useCallback(() => {
@@ -269,6 +280,7 @@ export function App({
     addProjectControllerRef.current?.dismissError();
     setSettingsOpen(false);
     setPendingProviderChange(null);
+    setPendingProviderChangeModel(null);
     setConnectionStatus("Connecting");
     setAuthState({ kind: "signed_out" });
   }, []);
@@ -715,7 +727,7 @@ export function App({
     setRightPanel(null);
     setTaskDetailState(prev => selectTaskDetail(prev, null, null));
     setPendingProviderChange(null);
-    setCoordinatorError(null);
+    setPendingProviderChangeModel(null);
   }
 
   function handleChangeMode(nextMode: ViewMode) {
@@ -783,44 +795,38 @@ export function App({
   }, []);
 
   async function handleSelectCoordinator(
-    profileId: string,
+    choice: AgentChoice,
     confirmationToken?: string,
   ): Promise<SelectCoordinatorOutcome> {
     if (!m8 || !selectedProjectId) return "noop";
-    setCoordinatorBusy(true);
-    setCoordinatorError(null);
-    try {
-      const res = await m8.selectCoordinator(selectedProjectId, {
-        profileId,
-        ...(confirmationToken ? { providerChangeConfirmation: confirmationToken } : {}),
-      });
-      if (res.status === "confirmation_required") {
-        setPendingProviderChange(res.confirmation);
-        setSettingsInitialTab("coordinator");
-        setSettingsOpen(true);
-        return "confirmation_required";
-      }
-      setPendingProviderChange(null);
-      updateProjectM8State(selectedProjectId, state => {
-        let next = applySettingsSnapshot(state, {
-          revision: res.data.revision,
-          settings: res.data.settings,
-        });
-        next = {
-          ...next,
-          conversation: res.data.conversation,
-          conversationMetaRev: Math.max(next.conversationMetaRev, res.data.revision),
-        };
-        return next;
-      });
-      return "updated";
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : "Failed to select coordinator";
-      setCoordinatorError(msg);
-      throw err;
-    } finally {
-      setCoordinatorBusy(false);
+    const res = await m8.selectCoordinator(selectedProjectId, {
+      profileId: choice.profileId,
+      ...(choice.model ? { model: choice.model } : {}),
+      ...(confirmationToken ? { providerChangeConfirmation: confirmationToken } : {}),
+    });
+    if (res.status === "confirmation_required") {
+      setPendingProviderChange(res.confirmation);
+      setPendingProviderChangeModel(choice.model ?? null);
+      setSettingsInitialTab("agents");
+      setSettingsInitialAgentsScope("project");
+      setSettingsOpen(true);
+      return "confirmation_required";
     }
+    setPendingProviderChange(null);
+    setPendingProviderChangeModel(null);
+    updateProjectM8State(selectedProjectId, state => {
+      let next = applySettingsSnapshot(state, {
+        revision: res.data.revision,
+        settings: res.data.settings,
+      });
+      next = {
+        ...next,
+        conversation: res.data.conversation,
+        conversationMetaRev: Math.max(next.conversationMetaRev, res.data.revision),
+      };
+      return next;
+    });
+    return "updated";
   }
 
   async function handleUpdateSettings(payload: UpdateProjectSettingsRequest) {
@@ -828,6 +834,26 @@ export function App({
     const res = await m8.updateProjectSettings(selectedProjectId, payload);
     updateProjectM8State(selectedProjectId, state => applySettingsSnapshot(state, res));
   }
+
+  const handleGetAgentSettings = useMemo(
+    () => (api ? () => api.getAgentSettings() : undefined),
+    [api],
+  );
+  const handleUpdateAgentSettings = useMemo(
+    () => (api ? (payload: UpdateAgentSettingsRequest) => api.updateAgentSettings(payload) : undefined),
+    [api],
+  );
+  const handleListProfileChecks = useMemo(
+    () => (api ? () => api.listProfileChecks() : undefined),
+    [api],
+  );
+  const handleCheckProfile = useMemo(
+    () =>
+      api
+        ? (profileId: string, payload?: CheckProfileRequest) => api.checkProfile(profileId, payload)
+        : undefined,
+    [api],
+  );
 
   async function handleCreateProfile(payload: CreateProfileRequest) {
     if (!api) throw new Error("API unavailable");
@@ -1197,10 +1223,25 @@ export function App({
 
   const activeBoardScene = selectedProjectId ? (boardScenesByProject[selectedProjectId] ?? null) : null;
   const activeAnchors = selectedProjectId ? (anchorsByProject[selectedProjectId] ?? []) : [];
-  const coordinatorProfileName = activeM8State?.conversation?.coordinator
-    ? (profileNames.get(activeM8State.conversation.coordinator.profileId) ??
-      activeM8State.conversation.coordinator.profileId)
+  const effectiveCoordinator = resolveEffectiveCoordinatorChoice(
+    activeM8State?.settings,
+    activeM8State?.conversation,
+  );
+  const coordinatorProfileName = effectiveCoordinator
+    ? (profileNames.get(effectiveCoordinator.profileId) ?? effectiveCoordinator.profileId)
     : null;
+  const coordinatorHeaderLabel = formatCoordinatorHeaderLabel({
+    choice: effectiveCoordinator,
+    profiles,
+    agents,
+    fallbackProfileName: coordinatorProfileName,
+  });
+  const openAgentSettings = (scope: AgentsSettingsScope = selectedProject ? "project" : "app") => {
+    setSettingsInitialTab("agents");
+    setSettingsInitialAgentsScope(scope);
+    setSettingsOpen(true);
+    void refreshCatalog();
+  };
   const isM8Loading = selectedProjectId ? Boolean(m8LoadingByProject[selectedProjectId]) : false;
   const isM8Unavailable = selectedProjectId
     ? Boolean(m8UnavailableByProject[selectedProjectId])
@@ -1238,11 +1279,7 @@ export function App({
         onDismissAddProjectError={handleDismissAddProjectError}
         onSelectTask={taskId => handleOpenTask(taskId, "thread")}
         onSelectFile={handleSelectFile}
-        onOpenSettings={() => {
-          setSettingsInitialTab("project");
-          setSettingsOpen(true);
-          void refreshCatalog();
-        }}
+        onOpenSettings={() => openAgentSettings(selectedProject ? "project" : "app")}
         connectionStatus={connectionStatus}
         isDemoMode={demoEnabled}
         files={activeFiles}
@@ -1252,14 +1289,12 @@ export function App({
         <MiddleHeader
           project={selectedProject}
           coordinator={activeM8State?.conversation?.coordinator ?? null}
+          coordinatorChoice={effectiveCoordinator}
+          coordinatorLabel={coordinatorHeaderLabel}
           coordinatorProfileName={coordinatorProfileName}
           mode={mode}
           onChangeMode={handleChangeMode}
-          onOpenCoordinatorSettings={() => {
-            setSettingsInitialTab("coordinator");
-            setSettingsOpen(true);
-            void refreshCatalog();
-          }}
+          onOpenCoordinatorSettings={() => openAgentSettings("project")}
           isDemoMode={demoEnabled}
           disconnected={isDisconnected}
           rightPanelOpen={standaloneRightPanel !== null}
@@ -1398,6 +1433,7 @@ export function App({
             ) : (
               <ConversationView
                 conversation={activeM8State?.conversation ?? null}
+                effectiveCoordinator={effectiveCoordinator}
                 entries={activeM8State?.entries ?? []}
                 nextBeforeSeq={activeM8State?.nextBeforeSeq ?? null}
                 loadingHistory={
@@ -1417,11 +1453,7 @@ export function App({
                 profiles={profiles}
                 agents={agents}
                 composerAnchors={activeAnchors}
-                coordinatorBusy={coordinatorBusy}
-                coordinatorError={coordinatorError}
-                onSelectCoordinator={async profileId => {
-                  await handleSelectCoordinator(profileId);
-                }}
+                onOpenAgentSettings={() => openAgentSettings("project")}
                 onOpenProfilesSettings={() => {
                   setSettingsInitialTab("profiles");
                   setSettingsOpen(true);
@@ -1453,9 +1485,11 @@ export function App({
       {settingsOpen && (
         <ProjectSettingsDialog
           initialTab={settingsInitialTab}
+          initialAgentsScope={settingsInitialAgentsScope}
           project={selectedProject}
           settings={activeM8State?.settings ?? null}
           conversation={activeM8State?.conversation ?? null}
+          appAgentSettings={appAgentSettings}
           profiles={profiles}
           agents={agents}
           catalogLoading={catalogLoading}
@@ -1467,6 +1501,7 @@ export function App({
           timelines={workspace.timelines}
           workItems={activeM8State?.workItems ?? []}
           pendingProviderChange={pendingProviderChange}
+          pendingProviderChangeModel={pendingProviderChangeModel}
           currentBrowserSessionId={currentBrowserSession?.id ?? null}
           onListBrowserSessions={api ? () => api.listBrowserSessions() : undefined}
           onRevokeBrowserSession={api ? id => api.revokeBrowserSession(id) : undefined}
@@ -1474,8 +1509,16 @@ export function App({
           onCreatePairingLink={api ? () => api.createPairingLink() : undefined}
           onSignedOut={handleSignedOut}
           onRefreshCatalog={() => void refreshCatalog()}
+          onGetAgentSettings={handleGetAgentSettings}
+          onUpdateAgentSettings={handleUpdateAgentSettings}
+          onListProfileChecks={handleListProfileChecks}
+          onCheckProfile={handleCheckProfile}
+          onAppAgentSettingsLoaded={setAppAgentSettings}
           onSelectCoordinator={handleSelectCoordinator}
-          onCancelProviderChange={() => setPendingProviderChange(null)}
+          onCancelProviderChange={() => {
+            setPendingProviderChange(null);
+            setPendingProviderChangeModel(null);
+          }}
           onUpdateSettings={handleUpdateSettings}
           onCreateProfile={handleCreateProfile}
           onUpdateProfile={handleUpdateProfile}
@@ -1483,6 +1526,7 @@ export function App({
           onClose={() => {
             setSettingsOpen(false);
             setPendingProviderChange(null);
+            setPendingProviderChangeModel(null);
           }}
         />
       )}

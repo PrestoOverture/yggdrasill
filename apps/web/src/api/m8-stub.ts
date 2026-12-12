@@ -1,19 +1,28 @@
 import {
+  agentSettingsResponseSchema,
+  agentSettingsSchema,
   applyBoardSceneM8,
   boardSampleSceneSchema,
   boardSceneM8RefreshResponseSchema,
   boardVerifyRequestSchema,
+  checkProfileRequestSchema,
   compileBoardScene,
   compileBoardSceneM8,
   conversationEntrySchema,
   pickDirectoryResponseSchema,
+  profileCheckResultSchema,
+  profileChecksResponseSchema,
   projectConversationSchema,
   projectSettingsSchema,
+  updateAgentSettingsRequestSchema,
   updateProjectSettingsRequestSchema,
   workItemCandidateSchema,
   workItemMessageSchema,
   type AcceptanceConcern,
+  type AgentChoice,
+  type AgentSettings,
   type BoardM8TaskContext,
+  type ProfileCheckResult,
   type TaskOutcome,
   workItemSchema,
   type AgentEvent,
@@ -413,9 +422,11 @@ export function createM8StubRuntime(): M8StubRuntime {
       id: "claude",
       name: "Claude Code",
       command: "npx",
+      modelEnv: "ANTHROPIC_MODEL",
       available: true,
       version: "2.1.330",
       mcpSupported: true,
+      autonomousWorkerEligible: true,
     },
     {
       id: "codex",
@@ -424,6 +435,26 @@ export function createM8StubRuntime(): M8StubRuntime {
       available: true,
       version: "0.171.0",
       mcpSupported: true,
+      autonomousWorkerEligible: true,
+    },
+    {
+      id: "qwen",
+      name: "Qwen Code",
+      command: "qwen",
+      modelArg: "--model",
+      available: true,
+      version: "0.9.1",
+      mcpSupported: true,
+      autonomousWorkerEligible: false,
+    },
+    {
+      id: "kimi",
+      name: "Kimi Code",
+      command: "kimi",
+      available: true,
+      version: "1.4.0",
+      mcpSupported: true,
+      autonomousWorkerEligible: false,
     },
     {
       id: "opencode",
@@ -432,6 +463,7 @@ export function createM8StubRuntime(): M8StubRuntime {
       available: true,
       version: "1.15.5",
       mcpSupported: false,
+      autonomousWorkerEligible: false,
       notes: "MCP disabled in stub fixture to demonstrate compatibility checks.",
     },
     {
@@ -441,12 +473,15 @@ export function createM8StubRuntime(): M8StubRuntime {
       available: false,
       reason: "CLI 'agent' not found on PATH",
       mcpSupported: true,
+      autonomousWorkerEligible: false,
     },
   ];
 
   let profiles: (Profile | PublicProfile)[] = [
     { id: "default:claude", name: "Claude Code · default", agentId: "claude", env: [] },
     { id: "default:codex", name: "Codex · default", agentId: "codex", env: [] },
+    { id: "default:qwen", name: "Qwen Code · default", agentId: "qwen", env: [] },
+    { id: "default:kimi", name: "Kimi Code · default", agentId: "kimi", env: [] },
     { id: "default:opencode", name: "OpenCode · default", agentId: "opencode", env: [] },
     { id: "default:cursor", name: "Cursor CLI · default", agentId: "cursor", env: [] },
     {
@@ -460,6 +495,89 @@ export function createM8StubRuntime(): M8StubRuntime {
       ],
     },
   ];
+
+  const seedCheckedAt = new Date().toISOString();
+  const profileChecks = new Map<string, ProfileCheckResult>([
+    [
+      "default:claude",
+      profileCheckResultSchema.parse({
+        profileId: "default:claude",
+        auth: "authenticated",
+        mcp: true,
+        models: [
+          { id: "claude-opus-4-6", name: "Claude Opus 4.6" },
+          { id: "claude-sonnet-4-6", name: "Claude Sonnet 4.6" },
+          { id: "claude-haiku-4-5", name: "Claude Haiku 4.5" },
+        ],
+        currentModel: "claude-sonnet-4-6",
+        checkedAt: seedCheckedAt,
+      }),
+    ],
+    [
+      "default:codex",
+      profileCheckResultSchema.parse({
+        profileId: "default:codex",
+        auth: "authenticated",
+        mcp: true,
+        models: [
+          { id: "gpt-5.4", name: "GPT-5.4" },
+          { id: "gpt-5.4-mini", name: "GPT-5.4 Mini" },
+        ],
+        currentModel: "gpt-5.4",
+        checkedAt: seedCheckedAt,
+      }),
+    ],
+    [
+      "prof:deepseek",
+      profileCheckResultSchema.parse({
+        profileId: "prof:deepseek",
+        auth: "not_required",
+        mcp: true,
+        models: [
+          { id: "deepseek-chat", name: "DeepSeek Chat" },
+          { id: "deepseek-reasoner", name: "DeepSeek Reasoner" },
+        ],
+        currentModel: "deepseek-chat",
+        checkedAt: seedCheckedAt,
+      }),
+    ],
+    [
+      "default:qwen",
+      profileCheckResultSchema.parse({
+        profileId: "default:qwen",
+        auth: "unauthenticated",
+        loginHint: "qwen auth login",
+        mcp: true,
+        checkedAt: seedCheckedAt,
+      }),
+    ],
+    [
+      "default:kimi",
+      profileCheckResultSchema.parse({
+        profileId: "default:kimi",
+        auth: "unknown",
+        mcp: true,
+        checkedAt: seedCheckedAt,
+      }),
+    ],
+    [
+      "default:opencode",
+      profileCheckResultSchema.parse({
+        profileId: "default:opencode",
+        auth: "authenticated",
+        mcp: false,
+        checkedAt: seedCheckedAt,
+      }),
+    ],
+  ]);
+
+  let appAgentSettingsRevision = 1;
+  let appAgentSettings: AgentSettings = agentSettingsSchema.parse({
+    orchestration: {
+      coordinator: { profileId: "default:claude", model: "claude-opus-4-6" },
+      workers: [{ profileId: "default:codex", model: "gpt-5.4" }],
+    },
+  });
 
   const projects: Project[] = [
     {
@@ -487,6 +605,12 @@ export function createM8StubRuntime(): M8StubRuntime {
       projectSettingsSchema.parse({
         projectId: "records",
         coordinatorProfileId: "default:claude",
+        agents: {
+          orchestration: {
+            coordinator: { profileId: "default:claude", model: "claude-opus-4-6" },
+            workers: [{ profileId: "default:codex", model: "gpt-5.4" }],
+          },
+        },
         instructions: "Keep record links stable.\nAdd targeted tests for any lookup change.",
         decisions: "Keep lookup on the existing page.\nAvoid changing public URL slugs.",
         maxConcurrentTasks: 2,
@@ -519,6 +643,7 @@ export function createM8StubRuntime(): M8StubRuntime {
         projectId: "records",
         coordinator: {
           profileId: "default:claude",
+          model: "claude-opus-4-6",
           sessionId: "coordinator-1",
           status: "idle",
         },
@@ -3530,6 +3655,12 @@ export function createM8StubRuntime(): M8StubRuntime {
 
     async sendConversationMessage(projectId, payload) {
       findProject(projectId);
+      const settings = settingsByProject.get(projectId);
+      const conversation = conversationsByProject.get(projectId);
+      const configuredCoord =
+        settings?.agents?.orchestration?.coordinator ??
+        conversation?.coordinator ??
+        (settings?.coordinatorProfileId ? { profileId: settings.coordinatorProfileId } : null);
       const entries = getProjectEntries(projectId);
       const items = getProjectWorkItems(projectId);
       const forceCoordinator = payload.route === "coordinator";
@@ -3544,6 +3675,13 @@ export function createM8StubRuntime(): M8StubRuntime {
       }
       if (targetTask && isTaskClosedForMessages(targetTask)) {
         throw new ApiClientError(409, "Task cannot accept messages in its current state");
+      }
+      if (!targetTask && !configuredCoord) {
+        throw new ApiClientError(
+          409,
+          "Set a coordinator in Agent settings first.",
+          "coordinator_required",
+        );
       }
 
       const rev = nextRev(projectId);
@@ -3613,31 +3751,42 @@ export function createM8StubRuntime(): M8StubRuntime {
         return userEntry;
       }
 
-      if (pendingApprovals.length === 0) {
-        const conversation = conversationsByProject.get(projectId);
-        if (conversation?.coordinator) {
-          const coordSessionId = conversation.coordinator.sessionId ?? "coordinator-1";
-          const anchorSummary = payload.anchors?.length
-            ? ` (anchored to ${payload.anchors.map(a => a.sampleId ? `${a.featureId}/${a.sampleId}@r${a.boardRev}` : `${a.featureId}@r${a.boardRev}`).join(", ")})`
-            : "";
-          const coordText = forceCoordinator
-            ? `Received by coordinator${anchorSummary} (bypassing Task routing): "${payload.text}". In demo mode, coordinator replies are simulated.`
-            : `Acknowledged${anchorSummary}. In demo mode, coordinator replies are simulated; use #n to route directly or click any Task in the sidebar to inspect its Thread, Diff, Checks, and Merge.`;
-          const coordEntry: ConversationMessageEntry = {
-            id: `msg-${++nextIdCounter}`,
+      if (pendingApprovals.length === 0 && configuredCoord) {
+        let liveConversation = conversationsByProject.get(projectId);
+        if (!liveConversation?.coordinator) {
+          liveConversation = {
             projectId,
-            seq: seq + 1,
-            createdAt: now,
-            kind: "message",
-            message: {
-              role: "coordinator",
-              text: coordText,
-              sessionId: coordSessionId,
-              status: "complete",
+            coordinator: {
+              profileId: configuredCoord.profileId,
+              ...(configuredCoord.model ? { model: configuredCoord.model } : {}),
+              sessionId: `coordinator-${++nextIdCounter}`,
+              status: "idle",
             },
           };
-          appendEntry(projectId, coordEntry, rev);
+          conversationsByProject.set(projectId, liveConversation);
+          emit({ type: "m8_conversation", revision: rev, conversation: liveConversation });
         }
+        const coordSessionId = liveConversation.coordinator?.sessionId ?? "coordinator-1";
+        const anchorSummary = payload.anchors?.length
+          ? ` (anchored to ${payload.anchors.map(a => a.sampleId ? `${a.featureId}/${a.sampleId}@r${a.boardRev}` : `${a.featureId}@r${a.boardRev}`).join(", ")})`
+          : "";
+        const coordText = forceCoordinator
+          ? `Received by coordinator${anchorSummary} (bypassing Task routing): "${payload.text}". In demo mode, coordinator replies are simulated.`
+          : `Acknowledged${anchorSummary}. In demo mode, coordinator replies are simulated; use #n to route directly or click any Task in the sidebar to inspect its Thread, Diff, Checks, and Merge.`;
+        const coordEntry: ConversationMessageEntry = {
+          id: `msg-${++nextIdCounter}`,
+          projectId,
+          seq: seq + 1,
+          createdAt: now,
+          kind: "message",
+          message: {
+            role: "coordinator",
+            text: coordText,
+            sessionId: coordSessionId,
+            status: "complete",
+          },
+        };
+        appendEntry(projectId, coordEntry, rev);
       }
 
       return userEntry;
@@ -3689,14 +3838,24 @@ export function createM8StubRuntime(): M8StubRuntime {
       }
 
       const rev = nextRev(projectId);
-      const nextSettings: ProjectSettings = {
+      const nextChoice: AgentChoice = payload.model
+        ? { profileId: nextProfile.id, model: payload.model }
+        : { profileId: nextProfile.id };
+      const nextSettings: ProjectSettings = projectSettingsSchema.parse({
         ...settings,
         coordinatorProfileId: nextProfile.id,
-      };
+        agents: {
+          orchestration: {
+            ...(settings.agents?.orchestration ?? {}),
+            coordinator: nextChoice,
+          },
+        },
+      });
       const nextConversation: ProjectConversation = {
         projectId,
         coordinator: {
           profileId: nextProfile.id,
+          ...(payload.model ? { model: payload.model } : {}),
           sessionId: `coordinator-${++nextIdCounter}`,
           status: "idle",
         },
@@ -4308,9 +4467,11 @@ export function createM8StubRuntime(): M8StubRuntime {
       };
       projects.push(project);
       projectRevisions.set(id, 1);
+      const copiedAgents: AgentSettings = structuredClone(appAgentSettings);
       settingsByProject.set(id, {
         projectId: id,
-        coordinatorProfileId: null,
+        coordinatorProfileId: copiedAgents.orchestration.coordinator?.profileId ?? null,
+        agents: copiedAgents,
         instructions: "",
         decisions: "",
         maxConcurrentTasks: 2,
@@ -4371,10 +4532,64 @@ export function createM8StubRuntime(): M8StubRuntime {
           : {}),
       } as PublicProfile;
       profiles = profiles.map(p => (p.id === id ? updated : p));
+      profileChecks.delete(id);
       return updated;
     },
     async deleteProfile(id) {
       profiles = profiles.filter(p => p.id !== id);
+      profileChecks.delete(id);
+    },
+    async getAgentSettings() {
+      return agentSettingsResponseSchema.parse({
+        revision: appAgentSettingsRevision,
+        settings: appAgentSettings,
+      });
+    },
+    async updateAgentSettings(payload) {
+      const parsed = updateAgentSettingsRequestSchema.parse(payload);
+      appAgentSettingsRevision += 1;
+      appAgentSettings = agentSettingsSchema.parse({
+        orchestration: parsed.orchestration ?? appAgentSettings.orchestration,
+      });
+      return agentSettingsResponseSchema.parse({
+        revision: appAgentSettingsRevision,
+        settings: appAgentSettings,
+      });
+    },
+    async listProfileChecks() {
+      return profileChecksResponseSchema.parse({
+        checks: [...profileChecks.values()],
+      }).checks;
+    },
+    async checkProfile(profileId, payload) {
+      const profile = profiles.find(item => item.id === profileId);
+      if (!profile) {
+        throw new ApiClientError(404, `Unknown profile ${profileId}`);
+      }
+      const agent = agents.find(item => item.id === profile.agentId);
+      if (!agent?.available) {
+        throw new ApiClientError(409, agent?.reason ?? "Agent unavailable");
+      }
+      const parsed = checkProfileRequestSchema.parse(payload);
+      const existing = profileChecks.get(profileId);
+      const nowIso = new Date().toISOString();
+      const next = profileCheckResultSchema.parse({
+        profileId,
+        auth: existing?.auth ?? "unknown",
+        ...(existing?.loginHint ? { loginHint: existing.loginHint } : {}),
+        mcp: existing?.mcp ?? (agent.mcpSupported !== false),
+        ...(existing?.models ? { models: existing.models } : {}),
+        ...(parsed?.model
+          ? { currentModel: parsed.model }
+          : existing?.currentModel
+            ? { currentModel: existing.currentModel }
+            : profile.model
+              ? { currentModel: profile.model }
+              : {}),
+        checkedAt: nowIso,
+      });
+      profileChecks.set(profileId, next);
+      return next;
     },
     async listPresets() {
       return { data: [...legacyPresets], notImplemented: false, status: 200 };

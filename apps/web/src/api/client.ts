@@ -1,5 +1,6 @@
 import {
   BOARD_SCENE_BASE_SEQ_HEADER,
+  agentSettingsResponseSchema,
   apiErrorSchema,
   boardSampleSceneSchema,
   boardSceneM8RefreshResponseSchema,
@@ -10,23 +11,29 @@ import {
   boardViewSchema,
   browserSessionResponseSchema,
   browserSessionsResponseSchema,
+  checkProfileRequestSchema,
   eventEnvelopeSchema,
   m8InvalidRequestBodySchema,
   pairingFailureResponseSchema,
   pairingLinkResponseSchema,
   pickDirectoryResponseSchema,
   presetSchema,
+  profileCheckResultSchema,
+  profileChecksResponseSchema,
   profileSchema,
   projectSchema,
   publicProfileSchema,
   runSchema,
   sessionInfoSchema,
+  updateAgentSettingsRequestSchema,
+  type AgentSettingsResponse,
   type BoardSampleScene,
   type BoardScene,
   type BoardSceneM8RefreshResponse,
   type BoardVerifyRequest,
   type BoardView,
   type BrowserSession,
+  type CheckProfileRequest,
   type CreatePresetRequest,
   type CreateProfileRequest,
   type CreateSessionRequest,
@@ -35,10 +42,12 @@ import {
   type PairingLinkResponse,
   type Preset,
   type Profile,
+  type ProfileCheckResult,
   type Project,
   type PublicProfile,
   type ResolveApprovalRequest,
   type Run,
+  type UpdateAgentSettingsRequest,
   type UpdateProfileRequest,
 } from "@ygg/protocol";
 import type {
@@ -67,11 +76,13 @@ import {
 
 export class ApiClientError extends Error {
   readonly status: number;
+  readonly code?: string;
 
-  constructor(status: number, message: string) {
+  constructor(status: number, message: string, code?: string) {
     super(message);
     this.name = "ApiClientError";
     this.status = status;
+    this.code = code;
   }
 }
 
@@ -514,6 +525,40 @@ export function createApiClient(token: string | null, options: ApiClientOptions 
       await requestJson(`/api/profiles/${encodeURIComponent(id)}`, {
         method: "DELETE",
       });
+    },
+
+    async getAgentSettings(): Promise<AgentSettingsResponse> {
+      const raw = await requestJson("/api/settings/agents");
+      return agentSettingsResponseSchema.parse(raw);
+    },
+
+    async updateAgentSettings(payload: UpdateAgentSettingsRequest): Promise<AgentSettingsResponse> {
+      const body = updateAgentSettingsRequestSchema.parse(payload);
+      const raw = await requestJson("/api/settings/agents", {
+        method: "PATCH",
+        body: JSON.stringify(body),
+      });
+      return agentSettingsResponseSchema.parse(raw);
+    },
+
+    async listProfileChecks(): Promise<ProfileCheckResult[]> {
+      const raw = await requestJson("/api/profiles/checks");
+      return profileChecksResponseSchema.parse(raw).checks;
+    },
+
+    async checkProfile(
+      profileId: string,
+      payload?: CheckProfileRequest,
+    ): Promise<ProfileCheckResult> {
+      const trimmedModel = payload?.model?.trim();
+      const body = trimmedModel
+        ? checkProfileRequestSchema.parse({ model: trimmedModel })
+        : {};
+      const raw = await requestJson(`/api/profiles/${encodeURIComponent(profileId)}/check`, {
+        method: "POST",
+        body: JSON.stringify(body ?? {}),
+      });
+      return profileCheckResultSchema.parse(raw);
     },
 
     listPresets(): Promise<ListResult<Preset>> {

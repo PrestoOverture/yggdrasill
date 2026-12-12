@@ -66,7 +66,6 @@ import {
   ComposerErrorBanner,
   ConversationView,
 } from "../views/ConversationView.js";
-import { CoordinatorPicker } from "../views/CoordinatorPicker.js";
 import { FilePreviewPanel } from "../views/FilePreviewPanel.js";
 import { HistoryView } from "../views/HistoryView.js";
 import { MiddleHeader } from "../views/MiddleHeader.js";
@@ -515,7 +514,7 @@ describe("M8 Web Shell SSR rendering against stubbed runtime", () => {
     }
   });
 
-  it("renders CoordinatorPicker on empty-repo and disables unavailable/non-MCP profiles", async () => {
+  it("renders no-coordinator empty state with Open agent settings button and disabled composer on empty-repo (no CoordinatorPicker)", async () => {
     const stub = createM8StubRuntime();
     const [emptyConv, profilesRes, agentsRes] = await Promise.all([
       stub.m8.getConversation("empty-repo"),
@@ -523,9 +522,10 @@ describe("M8 Web Shell SSR rendering against stubbed runtime", () => {
       stub.api.listAgents(),
     ]);
 
-    const pickerViaConversationHtml = renderToStaticMarkup(
+    const emptyConversationHtml = renderToStaticMarkup(
       <ConversationView
         conversation={emptyConv.conversation}
+        effectiveCoordinator={null}
         entries={emptyConv.entries}
         nextBeforeSeq={emptyConv.nextBeforeSeq}
         loadingHistory={false}
@@ -534,10 +534,7 @@ describe("M8 Web Shell SSR rendering against stubbed runtime", () => {
         profiles={profilesRes.data}
         agents={agentsRes.data}
         composerAnchors={[]}
-        coordinatorBusy={false}
-        coordinatorError={null}
-        onSelectCoordinator={async () => {}}
-        onOpenProfilesSettings={() => {}}
+        onOpenAgentSettings={() => {}}
         onLoadEarlier={async () => {}}
         onSendMessage={async () => {}}
         onRemoveAnchor={() => {}}
@@ -545,39 +542,13 @@ describe("M8 Web Shell SSR rendering against stubbed runtime", () => {
         cardCallbacks={noopCallbacks}
       />,
     );
-    expect(pickerViaConversationHtml).toContain(STRINGS.coordinator.pickerTitle);
-    expect(pickerViaConversationHtml).toContain("disabled");
-
-    const customProfiles: Profile[] = [
-      { id: "p-ok", name: "Compatible Claude", agentId: "claude-ok", env: [] },
-      { id: "p-nomcp", name: "Plain CLI", agentId: "no-mcp", env: [] },
-      { id: "p-off", name: "Offline CLI", agentId: "offline", env: [] },
-    ];
-    const customAgents: CoordinatorAgentInfo[] = [
-      { id: "claude-ok", name: "Claude", command: "claude", available: true, mcpSupported: true },
-      { id: "no-mcp", name: "Plain", command: "plain", available: true, mcpSupported: false },
-      {
-        id: "offline",
-        name: "Offline",
-        command: "offline",
-        available: false,
-        reason: "Not found on PATH",
-        mcpSupported: true,
-      },
-    ];
-    const directPickerHtml = renderToStaticMarkup(
-      <CoordinatorPicker
-        profiles={customProfiles}
-        agents={customAgents}
-        busy={false}
-        error={null}
-        onSelectProfile={async () => {}}
-        onManageProfiles={() => {}}
-      />,
-    );
-    expect(directPickerHtml).toContain("Compatible Claude");
-    expect(directPickerHtml).toContain(STRINGS.coordinator.incompatibleMcp);
-    expect(directPickerHtml).toContain("Not found on PATH");
+    expect(emptyConversationHtml).toContain(STRINGS.agents.noCoordinatorSentence);
+    expect(emptyConversationHtml).toContain(STRINGS.agents.openAgentSettings);
+    expect(emptyConversationHtml).toContain(STRINGS.agents.composerDisabledReason);
+    expect(emptyConversationHtml).toContain("disabled");
+    expect(emptyConversationHtml).not.toContain("m8-coordinator-picker");
+    expect(emptyConversationHtml).not.toContain('role="radiogroup"');
+    expect(emptyConversationHtml).not.toContain(STRINGS.coordinator.pickerTitle);
   });
 
   it("renders all 9 card kinds, option-button-only approvals, question inputs, anchor chips, and 'yes' pointer notice", async () => {
@@ -843,7 +814,7 @@ describe("M8 Web Shell SSR rendering against stubbed runtime", () => {
     expect(fileHtml).toContain(stubFile?.path ?? "README.md");
   });
 
-  it("renders ProjectSettingsDialog across Coordinator (with provider confirmation), Project, Profiles, and History tabs", async () => {
+  it("renders ProjectSettingsDialog across Agents (with provider confirmation), Project, Profiles, and History tabs", async () => {
     const stub = createM8StubRuntime();
     let ws = initialWorkspace;
     const disconnect = stub.connect(
@@ -884,7 +855,8 @@ describe("M8 Web Shell SSR rendering against stubbed runtime", () => {
 
     const coordHtml = renderToStaticMarkup(
       <ProjectSettingsDialog
-        initialTab="coordinator"
+        initialTab="agents"
+        initialAgentsScope="project"
         project={project}
         settings={settingsRes.settings}
         conversation={convRes.conversation}
