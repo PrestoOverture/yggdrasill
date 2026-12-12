@@ -8,7 +8,9 @@ import type {
   ProfileAuth,
   ProfileCheckResult,
   ProjectConversation,
+  ProjectConversationResponse,
   ProjectSettings,
+  ProjectSettingsResponse,
   PublicProfile,
   UpdateAgentSettingsRequest,
   UpdateProjectSettingsRequest,
@@ -20,6 +22,11 @@ import {
   type AgentCatalogEntry,
 } from "./catalog.js";
 import type { SelectCoordinatorOutcome } from "./m8-coordinator.js";
+import {
+  applyConversationRefresh,
+  applySettingsSnapshot,
+  type M8ProjectState,
+} from "./m8-store.js";
 
 export const PROFILE_CHECK_FRESH_MS = 10 * 60 * 1000;
 export const MAX_CONCURRENT_PROFILE_CHECKS = 4;
@@ -27,11 +34,25 @@ export const MAX_CONCURRENT_PROFILE_CHECKS = 4;
 export type AgentsSettingsScope = "app" | "project";
 export type AgentModeKey = "orchestration";
 
+export type AgentProfileStatus =
+  | "checking"
+  | "logged_in"
+  | "unverified"
+  | "needs_login"
+  | "unavailable";
+
+export type ResolvedModelDisplay = {
+  id: string;
+  name: string;
+  hasDistinctName: boolean;
+};
+
 export type ModelComboboxOption = {
   id: string;
   label: string;
   isDefault?: boolean;
   detail?: string;
+  mutedHint?: string;
 };
 
 export type AgentProfileEntry = {
@@ -43,8 +64,10 @@ export type AgentProfileEntry = {
   unavailableReason?: string;
   check?: ProfileCheckResult;
   checking: boolean;
+  hasFinishedCheck: boolean;
   checkError?: string;
-  auth: ProfileAuth;
+  auth: ProfileAuth | null;
+  status: AgentProfileStatus;
   mcp: boolean;
   autonomousEligible: boolean;
   needsLogin: boolean;
@@ -65,6 +88,7 @@ export type UnavailableAgentEntry = {
 export type AgentSettingsViewModel = {
   eligibleCoordinators: readonly AgentProfileEntry[];
   eligibleWorkers: readonly AgentProfileEntry[];
+  checking: readonly AgentProfileEntry[];
   needsLogin: readonly AgentProfileEntry[];
   unavailable: readonly UnavailableAgentEntry[];
   entriesByProfileId: ReadonlyMap<string, AgentProfileEntry>;
@@ -87,6 +111,7 @@ export type OrchestrationDraft = {
 export type ProfileChecksState = {
   checksByProfileId: ReadonlyMap<string, ProfileCheckResult>;
   checkingProfileIds: ReadonlySet<string>;
+  queuedProfileIds: ReadonlySet<string>;
   errorsByProfileId: ReadonlyMap<string, string>;
   loadingList: boolean;
   listError: string | null;
@@ -224,16 +249,74 @@ export function formatProfileShortName(
 }
 
 /**
+ * Returns the localized label for an agent row's status pill.
+ */
+export function getAgentProfileStatusLabel(
+  status: AgentProfileStatus,
+  locale?: UiLocale,
+): string {
+  const s = getStrings(locale);
+  switch (status) {
+    case "logged_in":
+      return s.agents.statusLoggedIn;
+    case "unverified":
+      return s.agents.statusUnverified;
+    case "checking":
+      return s.agents.statusChecking;
+    case "needs_login":
+      return s.agents.statusNeedsLogin;
+    case "unavailable":
+      return s.agents.statusUnavailable;
+  }
+}
+
+/**
+ * Resolves a model ID to its human-readable display name from `check.models` when known,
+ * falling back to the raw ID.
+ */
+export function resolveModelDisplayName(
+  modelId: string | null | undefined,
+  check?: Pick<ProfileCheckResult, "models"> | null,
+): ResolvedModelDisplay | null {
+  const trimmedId = modelId?.trim();
+  if (!trimmedId) return null;
+  const match = check?.models?.find(item => item.id.trim() === trimmedId);
+  const trimmedName = match?.name?.trim();
+  const hasDistinctName = Boolean(trimmedName && trimmedName !== trimmedId);
+  return {
+    id: trimmedId,
+    name: hasDistinctName ? trimmedName! : trimmedId,
+    hasDistinctName,
+  };
+}
+
+/**
+ * Resolves the effective raw model ID for a coordinator choice (explicit choice model -> profile model).
+ */
+export function resolveCoordinatorHeaderModelId(params: {
+  choice: AgentChoice | null | undefined;
+  profiles: readonly (Profile | PublicProfile)[];
+}): string | null {
+  const { choice, profiles } = params;
+  if (!choice) return null;
+  const profile = profiles.find(item => item.id === choice.profileId);
+  const effectiveModel = (choice.model ?? profile?.model)?.trim();
+  return effectiveModel || null;
+}
+
+/**
  * Formats the quiet header pill label for the project's effective coordinator
- * (e.g. `"Claude Code · opus"` or `"Claude Code"`). Returns null when unset.
+ * (e.g. `"Claude Code · Opus 5.5"` when known, falling back to `"Claude Code · opus"` or `"Claude Code"`).
+ * Returns null when unset.
  */
 export function formatCoordinatorHeaderLabel(params: {
   choice: AgentChoice | null | undefined;
   profiles: readonly (Profile | PublicProfile)[];
   agents: readonly Pick<AgentCatalogEntry, "id" | "name">[];
+  checksByProfileId?: ReadonlyMap<string, ProfileCheckResult>;
   fallbackProfileName?: string | null;
 }): string | null {
-  const { choice, profiles, agents, fallbackProfileName } = params;
+  const { choice, profiles, agents, checksByProfileId, fallbackProfileName } = params;
   if (!choice) return null;
   const profile = profiles.find(item => item.id === choice.profileId);
   const agent = profile ? agents.find(item => item.id === profile.agentId) : undefined;
@@ -241,18 +324,27 @@ export function formatCoordinatorHeaderLabel(params: {
     ? formatProfileShortName(profile, agent)
     : (fallbackProfileName ?? choice.profileId);
   const effectiveModel = choice.model ?? profile?.model;
-  return effectiveModel ? `${baseName} · ${effectiveModel}` : baseName;
+  const check = checksByProfileId?.get(choice.profileId);
+  const modelDisplay = resolveModelDisplayName(effectiveModel, check);
+  return modelDisplay ? `${baseName} · ${modelDisplay.name}` : baseName;
 }
 
 /**
  * Derives grouped eligibility lists for Settings → Agents from profiles, agents,
  * and cached/in-flight login checks.
+ *
+ * Checking ≠ unknown:
+ * - Installed profiles with no check result yet or with a check in flight / queued
+ *   are marked `"checking"` and are NOT selectable as coordinators or new workers.
+ * - Only finished checks with `auth` in `authenticated | not_required | unknown`
+ *   are selectable (and coordinators additionally require `check.mcp === true`).
  */
 export function deriveAgentSettingsViewModel(params: {
   profiles: readonly (Profile | PublicProfile)[];
   agents: readonly AgentCatalogEntry[];
   checksByProfileId: ReadonlyMap<string, ProfileCheckResult>;
   checkingProfileIds?: ReadonlySet<string>;
+  queuedProfileIds?: ReadonlySet<string>;
   errorsByProfileId?: ReadonlyMap<string, string>;
   locale?: UiLocale;
 }): AgentSettingsViewModel {
@@ -261,6 +353,7 @@ export function deriveAgentSettingsViewModel(params: {
     agents,
     checksByProfileId,
     checkingProfileIds = new Set<string>(),
+    queuedProfileIds = new Set<string>(),
     errorsByProfileId = new Map<string, string>(),
     locale,
   } = params;
@@ -270,6 +363,7 @@ export function deriveAgentSettingsViewModel(params: {
 
   const eligibleCoordinators: AgentProfileEntry[] = [];
   const eligibleWorkers: AgentProfileEntry[] = [];
+  const checkingList: AgentProfileEntry[] = [];
   const needsLogin: AgentProfileEntry[] = [];
   const unavailable: UnavailableAgentEntry[] = [];
   const entriesByProfileId = new Map<string, AgentProfileEntry>();
@@ -285,15 +379,53 @@ export function deriveAgentSettingsViewModel(params: {
       : (agent?.reason ?? s.agents.notInstalledReason);
 
     const check = checksByProfileId.get(profile.id);
-    const checking = checkingProfileIds.has(profile.id);
+    const inFlight = checkingProfileIds.has(profile.id) || queuedProfileIds.has(profile.id);
     const checkError = errorsByProfileId.get(profile.id);
-    const auth: ProfileAuth = check?.auth ?? "unknown";
-    const mcp = check ? check.mcp : agent?.mcpSupported !== false;
     const autonomousEligible = isAgentAutonomousEligible(profile.agentId, agent);
-    const isNeedsLogin = installed && auth === "unauthenticated";
-    const unverified = installed && auth === "unknown";
-    const workerEligible = installed && auth !== "unauthenticated";
-    const coordinatorEligible = workerEligible && mcp;
+
+    const isChecking = installed && (inFlight || (!check && !checkError));
+    const hasFinishedCheck = installed && !inFlight && check !== undefined;
+
+    let status: AgentProfileStatus;
+    let auth: ProfileAuth | null;
+    let mcp: boolean;
+    let isNeedsLogin = false;
+    let unverified = false;
+    let workerEligible = false;
+    let coordinatorEligible = false;
+
+    if (!installed) {
+      status = "unavailable";
+      auth = null;
+      mcp = false;
+    } else if (isChecking) {
+      status = "checking";
+      auth = null;
+      mcp = false;
+      // Preserve existing Needs login row in its section while Recheck is in flight.
+      isNeedsLogin = check?.auth === "unauthenticated";
+    } else if (!hasFinishedCheck) {
+      // Check failed without returning a ProfileCheckResult; keep unselectable.
+      status = "unavailable";
+      auth = null;
+      mcp = false;
+    } else {
+      auth = check.auth;
+      mcp = check.mcp === true;
+      if (check.auth === "unauthenticated") {
+        status = "needs_login";
+        isNeedsLogin = true;
+      } else if (check.auth === "unknown") {
+        status = "unverified";
+        unverified = true;
+        workerEligible = true;
+        coordinatorEligible = mcp;
+      } else {
+        status = "logged_in";
+        workerEligible = true;
+        coordinatorEligible = mcp;
+      }
+    }
 
     const entry: AgentProfileEntry = {
       profile,
@@ -303,9 +435,11 @@ export function deriveAgentSettingsViewModel(params: {
       installed,
       ...(unavailableReason !== undefined ? { unavailableReason } : {}),
       ...(check ? { check } : {}),
-      checking,
+      checking: isChecking,
+      hasFinishedCheck,
       ...(checkError !== undefined ? { checkError } : {}),
       auth,
+      status,
       mcp,
       autonomousEligible,
       needsLogin: isNeedsLogin,
@@ -328,6 +462,10 @@ export function deriveAgentSettingsViewModel(params: {
     }
 
     installedProfileIds.push(profile.id);
+
+    if (isChecking) {
+      checkingList.push(entry);
+    }
 
     if (isNeedsLogin) {
       needsLogin.push(entry);
@@ -355,6 +493,7 @@ export function deriveAgentSettingsViewModel(params: {
   return {
     eligibleCoordinators,
     eligibleWorkers,
+    checking: checkingList,
     needsLogin,
     unavailable,
     entriesByProfileId,
@@ -362,9 +501,18 @@ export function deriveAgentSettingsViewModel(params: {
   };
 }
 
+function isDefaultModelSentinel(id: string): boolean {
+  return id.trim().toLowerCase() === "default";
+}
+
 /**
  * Builds model combobox options: always starts with `"Agent default"`,
- * followed by models discovered in `ProfileCheckResult.models` (never a hardcoded list).
+ * followed by de-duplicated concrete models discovered in `ProfileCheckResult.models`
+ * (never a hardcoded list).
+ *
+ * - `"Agent default"` never displays a raw model ID that also appears as a real model below.
+ *   It shows a muted resolved-default display name only when known (or nothing).
+ * - Sentinel `"default"` rows and duplicate IDs/names from the adapter are de-duplicated.
  */
 export function deriveModelComboboxOptions(params: {
   check?: ProfileCheckResult | null;
@@ -373,29 +521,76 @@ export function deriveModelComboboxOptions(params: {
 }): ModelComboboxOption[] {
   const { check, profile, locale } = params;
   const s = getStrings(locale);
-  const options: ModelComboboxOption[] = [
-    {
-      id: "",
-      isDefault: true,
-      label: profile?.model
-        ? s.agents.agentDefaultModelWithProfile(profile.model)
-        : s.agents.agentDefaultModel,
-      ...(!profile?.model && check?.currentModel ? { detail: check.currentModel } : {}),
-    },
-  ];
-  const seen = new Set<string>([""]);
+  const defaultLabelLower = s.agents.agentDefaultModel.toLowerCase();
+
+  const discoveredOptions: ModelComboboxOption[] = [];
+  const seenIdsLower = new Set<string>([""]);
+  const seenLabelsLower = new Set<string>([defaultLabelLower]);
+
   for (const model of check?.models ?? []) {
     const id = model.id.trim();
-    if (!id || seen.has(id)) continue;
-    seen.add(id);
-    const hasDistinctName = Boolean(model.name && model.name.trim() && model.name.trim() !== id);
-    options.push({
+    if (!id || isDefaultModelSentinel(id)) continue;
+    const idLower = id.toLowerCase();
+    if (seenIdsLower.has(idLower)) continue;
+
+    const trimmedName = model.name?.trim();
+    const hasDistinctName = Boolean(trimmedName && trimmedName !== id);
+    const label = hasDistinctName ? trimmedName! : id;
+    const labelLower = label.toLowerCase();
+    if (seenLabelsLower.has(labelLower)) continue;
+
+    seenIdsLower.add(idLower);
+    seenLabelsLower.add(labelLower);
+    discoveredOptions.push({
       id,
-      label: hasDistinctName ? model.name!.trim() : id,
+      label,
       ...(hasDistinctName ? { detail: id } : {}),
     });
   }
-  return options;
+
+  const candidateDefaultId = profile?.model?.trim() || check?.currentModel?.trim() || "";
+  let mutedHint: string | undefined;
+  if (candidateDefaultId && !isDefaultModelSentinel(candidateDefaultId)) {
+    const resolved = resolveModelDisplayName(candidateDefaultId, check);
+    if (resolved?.hasDistinctName) {
+      mutedHint = resolved.name;
+    } else if (!seenIdsLower.has(candidateDefaultId.toLowerCase())) {
+      mutedHint = candidateDefaultId;
+    }
+  }
+
+  return [
+    {
+      id: "",
+      isDefault: true,
+      label: s.agents.agentDefaultModel,
+      ...(mutedHint ? { mutedHint } : {}),
+    },
+    ...discoveredOptions,
+  ];
+}
+
+/**
+ * Resolves what the closed/untyped ModelCombobox input should display for a saved model ID:
+ * the discovered display name when known (with ID retained for tooltip), falling back to the raw ID.
+ */
+export function resolveModelComboboxDisplay(
+  value: string,
+  options: readonly ModelComboboxOption[],
+): { displayText: string; modelId: string | null; hasDistinctName: boolean } {
+  const trimmed = value.trim();
+  if (!trimmed) {
+    return { displayText: "", modelId: null, hasDistinctName: false };
+  }
+  const matched = options.find(option => !option.isDefault && option.id === trimmed);
+  if (matched) {
+    return {
+      displayText: matched.label,
+      modelId: matched.id,
+      hasDistinctName: matched.label !== matched.id,
+    };
+  }
+  return { displayText: value, modelId: trimmed, hasDistinctName: false };
 }
 
 /**
@@ -415,7 +610,8 @@ export function filterModelComboboxOptions(
     return (
       option.id.toLowerCase().includes(trimmed) ||
       option.label.toLowerCase().includes(trimmed) ||
-      (option.detail?.toLowerCase().includes(trimmed) ?? false)
+      (option.detail?.toLowerCase().includes(trimmed) ?? false) ||
+      (option.mutedHint?.toLowerCase().includes(trimmed) ?? false)
     );
   });
 }
@@ -563,6 +759,7 @@ export function createInitialProfileChecksState(
   return {
     checksByProfileId: new Map(initialChecks.map(check => [check.profileId, check])),
     checkingProfileIds: new Set<string>(),
+    queuedProfileIds: new Set<string>(),
     errorsByProfileId: new Map<string, string>(),
     loadingList: false,
     listError: null,
@@ -598,20 +795,40 @@ export function createProfileChecksController(params: {
     const queue: string[] = [];
     const seen = new Set<string>();
     for (const id of profileIds) {
-      if (!id || seen.has(id) || state.checkingProfileIds.has(id)) continue;
+      if (
+        !id ||
+        seen.has(id) ||
+        state.checkingProfileIds.has(id) ||
+        state.queuedProfileIds.has(id)
+      ) {
+        continue;
+      }
       seen.add(id);
       queue.push(id);
     }
     if (queue.length === 0) return;
 
+    const initialQueued = new Set(state.queuedProfileIds);
+    for (const id of queue) {
+      initialQueued.add(id);
+    }
+    state = {
+      ...state,
+      queuedProfileIds: initialQueued,
+    };
+    emit();
+
     const runOne = async (profileId: string) => {
       if (disposed) return;
+      const nextQueued = new Set(state.queuedProfileIds);
+      nextQueued.delete(profileId);
       const nextChecking = new Set(state.checkingProfileIds);
       nextChecking.add(profileId);
       const nextErrors = new Map(state.errorsByProfileId);
       nextErrors.delete(profileId);
       state = {
         ...state,
+        queuedProfileIds: nextQueued,
         checkingProfileIds: nextChecking,
         errorsByProfileId: nextErrors,
       };
@@ -628,6 +845,8 @@ export function createProfileChecksController(params: {
         checks.set(result.profileId, result);
         const checking = new Set(state.checkingProfileIds);
         checking.delete(profileId);
+        const queued = new Set(state.queuedProfileIds);
+        queued.delete(profileId);
         const errors = new Map(state.errorsByProfileId);
         if (result.error) {
           errors.set(profileId, result.error);
@@ -638,6 +857,7 @@ export function createProfileChecksController(params: {
           ...state,
           checksByProfileId: checks,
           checkingProfileIds: checking,
+          queuedProfileIds: queued,
           errorsByProfileId: errors,
         };
         emit();
@@ -645,6 +865,8 @@ export function createProfileChecksController(params: {
         if (disposed) return;
         const checking = new Set(state.checkingProfileIds);
         checking.delete(profileId);
+        const queued = new Set(state.queuedProfileIds);
+        queued.delete(profileId);
         const errors = new Map(state.errorsByProfileId);
         errors.set(
           profileId,
@@ -653,6 +875,7 @@ export function createProfileChecksController(params: {
         state = {
           ...state,
           checkingProfileIds: checking,
+          queuedProfileIds: queued,
           errorsByProfileId: errors,
         };
         emit();
@@ -771,16 +994,50 @@ export function buildAppAgentSettingsPatch(
 }
 
 /**
- * Saves App defaults via `PATCH /api/settings/agents`.
+ * Refreshes an open project's settings and conversation after saving App defaults,
+ * because the server projects App defaults into projects that do not have a coordinator yet
+ * without bumping the project's revision.
+ */
+export async function refreshProjectAfterAppDefaultsSave(params: {
+  projectId: string;
+  getProjectSettings: (projectId: string) => Promise<ProjectSettingsResponse>;
+  getConversation: (projectId: string) => Promise<ProjectConversationResponse>;
+  updateProjectState: (
+    projectId: string,
+    updater: (prev: M8ProjectState) => M8ProjectState,
+  ) => void;
+}): Promise<boolean> {
+  const { projectId, getProjectSettings, getConversation, updateProjectState } = params;
+  try {
+    const [settingsRes, convRes] = await Promise.all([
+      getProjectSettings(projectId),
+      getConversation(projectId),
+    ]);
+    updateProjectState(projectId, state => {
+      let next = applySettingsSnapshot(state, settingsRes, { onlyWhenNotSyncing: true });
+      next = applyConversationRefresh(next, convRes);
+      return next;
+    });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Saves App defaults via `PATCH /api/settings/agents`, then optionally refreshes
+ * the currently open project so projects without a coordinator stay in sync.
  */
 export async function executeAppAgentSettingsSave(params: {
   draft: OrchestrationDraft;
   updateAgentSettings: (payload: UpdateAgentSettingsRequest) => Promise<AgentSettingsResponse>;
+  refreshActiveProject?: () => Promise<void>;
   locale?: UiLocale;
 }): Promise<AppAgentSaveResult> {
   const s = getStrings(params.locale);
   try {
     const response = await params.updateAgentSettings(buildAppAgentSettingsPatch(params.draft));
+    await params.refreshActiveProject?.();
     return {
       ok: true,
       notice: s.agents.savedAppDefaultsNotice,

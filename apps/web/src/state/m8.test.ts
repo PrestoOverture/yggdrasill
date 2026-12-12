@@ -365,7 +365,7 @@ describe("M8 Task sidebar grouping and actions", () => {
     expect(classifyWorkItemGroup(items[9]!)).toBe("needs_you"); // failed
     expect(classifyWorkItemGroup(items[10]!)).toBe("needs_you"); // interrupted
     expect(classifyWorkItemGroup(items[11]!)).toBe("done"); // cancelled
-    expect(classifyWorkItemGroup(items[12]!)).toBe("done"); // discarded
+    expect(classifyWorkItemGroup(items[12]!)).toBe("discarded"); // discarded
 
     const grouped = groupWorkItemsForSidebar(items);
     // Priority order in needsYou: approval (3) -> input (4) -> failed (10) -> interrupted (11) -> dep-user (6)
@@ -384,8 +384,10 @@ describe("M8 Task sidebar grouping and actions", () => {
       "t-wait-dep-agent",
     ]);
     expect(grouped.ready.map(item => item.id)).toEqual(["t-ready"]);
-    // Done sorted newest number first
-    expect(grouped.done.map(item => item.id)).toEqual(["t-discarded", "t-cancelled", "t-landed"]);
+    // Done sorted newest number first (excludes discarded)
+    expect(grouped.done.map(item => item.id)).toEqual(["t-cancelled", "t-landed"]);
+    // Discarded in its own quiet group, sorted newest number first
+    expect(grouped.discarded.map(item => item.id)).toEqual(["t-discarded"]);
     expect(grouped.attentionCount).toBe(5);
     expect(grouped.activeCount).toBe(4);
     expect(grouped.readyCount).toBe(1);
@@ -1301,9 +1303,13 @@ describe("M8 coordinator picker, stub runtime workflows, REST client, and protoc
     state = applyWorkItemsSnapshot(state, { workItems, revision: 1 });
 
     const groups = groupWorkItemsForSidebar(state.workItems);
-    expect(groups.needsYou.length + groups.working.length + groups.ready.length + groups.done.length).toBe(
-      workItems.length,
-    );
+    expect(
+      groups.needsYou.length +
+        groups.working.length +
+        groups.ready.length +
+        groups.done.length +
+        groups.discarded.length,
+    ).toBe(workItems.length);
 
     const byId = new Map(state.workItems.map(item => [item.id, item]));
     for (const entry of state.entries) {

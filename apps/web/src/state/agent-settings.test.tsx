@@ -21,6 +21,7 @@ import type { CardActionCallbacks } from "../views/ConversationCardView.js";
 import { MiddleHeader } from "../views/MiddleHeader.js";
 import { ModelCombobox } from "../views/ModelCombobox.js";
 import { ProjectSettingsDialog } from "../views/ProjectSettingsDialog.js";
+import { SidebarContent } from "../views/Sidebar.js";
 import {
   PROFILE_CHECK_FRESH_MS,
   addWorkerDraftRow,
@@ -33,13 +34,25 @@ import {
   executeProjectAgentSettingsSave,
   filterModelComboboxOptions,
   formatCoordinatorHeaderLabel,
+  getAgentProfileStatusLabel,
   normalizeWorkerChoices,
+  refreshProjectAfterAppDefaultsSave,
   removeWorkerDraftRow,
+  resolveCoordinatorHeaderModelId,
   resolveEffectiveCoordinatorChoice,
+  resolveModelComboboxDisplay,
+  resolveModelDisplayName,
   updateWorkerDraftRow,
 } from "./agent-settings.js";
 import type { AgentCatalogEntry } from "./catalog.js";
 import { applyComposerSubmitResult, executeComposerSubmit } from "./m8-cards.js";
+import {
+  applyConversationSnapshot,
+  applyM8Frame,
+  applySettingsSnapshot,
+  createInitialM8ProjectState,
+} from "./m8-store.js";
+import { classifyWorkItemGroup, groupWorkItemsForSidebar } from "./m8-tasks.js";
 
 const REPO_ROOT = resolve(import.meta.dir, "../../../..");
 
@@ -506,9 +519,9 @@ describe("Settings -> Agents and no-picker project open (23.3)", () => {
       check: deepseekCheck,
       profile: deepseekProfile,
     });
-    expect(deepseekOpts[0]?.label).toBe(
-      STRINGS_EN.agents.agentDefaultModelWithProfile("deepseek-chat"),
-    );
+    expect(deepseekOpts[0]?.label).toBe(STRINGS_EN.agents.agentDefaultModel);
+    expect(deepseekOpts[0]?.detail).toBeUndefined();
+    expect(deepseekOpts[0]?.mutedHint).toBe("DeepSeek Chat");
 
     const noCheckOpts = deriveModelComboboxOptions({ check: null });
     expect(noCheckOpts).toEqual([{ id: "", isDefault: true, label: STRINGS_EN.agents.agentDefaultModel }]);
@@ -1135,5 +1148,773 @@ describe("Settings -> Agents and no-picker project open (23.3)", () => {
     expect(dialogZhHtml).toContain(STRINGS_ZH.agents.unavailableSummary(1));
     expect(dialogZhHtml).toContain(STRINGS_ZH.agents.recheckAll);
     expect(dialogZhHtml).toContain(STRINGS_ZH.agents.advancedProfiles);
+  });
+
+  it("refreshes the open project settings and conversation after saving App defaults (24.2 fix 1)", async () => {
+    const projectId = "proj-no-coord";
+    let state = createInitialM8ProjectState(projectId);
+    state = applySettingsSnapshot(state, {
+      revision: 3,
+      settings: {
+        projectId,
+        coordinatorProfileId: null,
+        instructions: "",
+        decisions: "",
+        maxConcurrentTasks: 2,
+      },
+    });
+    state = applyConversationSnapshot(state, {
+      revision: 3,
+      conversation: { projectId, coordinator: null },
+      entries: [],
+      nextBeforeSeq: null,
+    });
+
+    expect(resolveEffectiveCoordinatorChoice(state.settings, state.conversation)).toBeNull();
+
+    let serverAppDefaults: AgentSettings = { orchestration: {} };
+    const calls: string[] = [];
+
+    const saveRes = await executeAppAgentSettingsSave({
+      draft: {
+        coordinatorProfileId: "default:claude",
+        coordinatorModel: "opus",
+        workers: [{ rowId: "w1", profileId: "default:codex", model: "gpt-5.4" }],
+        workersTouched: true,
+      },
+      updateAgentSettings: async payload => {
+        calls.push("PATCH /api/settings/agents");
+        serverAppDefaults = {
+          orchestration: payload.orchestration ?? {},
+        };
+        return { revision: 1, settings: serverAppDefaults };
+      },
+      refreshActiveProject: async () => {
+        await refreshProjectAfterAppDefaultsSave({
+          projectId,
+          getProjectSettings: async id => {
+            calls.push(`GET /api/projects/${id}/settings`);
+            // Server projects App defaults at the SAME project revision (3) without bumping it.
+            return {
+              revision: 3,
+              settings: {
+                projectId: id,
+                coordinatorProfileId: serverAppDefaults.orchestration.coordinator?.profileId ?? null,
+                agents: serverAppDefaults,
+                instructions: "",
+                decisions: "",
+                maxConcurrentTasks: 2,
+              },
+            };
+          },
+          getConversation: async id => {
+            calls.push(`GET /api/projects/${id}/conversation`);
+            return {
+              revision: 3,
+              conversation: {
+                projectId: id,
+                coordinator: null,
+              },
+              entries: [],
+              nextBeforeSeq: null,
+            };
+          },
+          updateProjectState: (_id, updater) => {
+            state = updater(state);
+          },
+        });
+      },
+    });
+
+    expect(saveRes.ok).toBe(true);
+    expect(calls).toEqual([
+      "PATCH /api/settings/agents",
+      `GET /api/projects/${projectId}/settings`,
+      `GET /api/projects/${projectId}/conversation`,
+    ]);
+
+    const effective = resolveEffectiveCoordinatorChoice(state.settings, state.conversation);
+    expect(effective).toEqual({ profileId: "default:claude", model: "opus" });
+    expect(state.settings?.agents?.orchestration.workers).toEqual([
+      { profileId: "default:codex", model: "gpt-5.4" },
+    ]);
+
+    // Open conversation composer is now enabled (no longer disabled / no-coordinator)
+    const convHtml = renderToStaticMarkup(
+      <ConversationView
+        conversation={state.conversation}
+        effectiveCoordinator={effective}
+        entries={state.entries}
+        nextBeforeSeq={state.nextBeforeSeq}
+        loadingHistory={false}
+        workItems={[]}
+        boardScene={null}
+        composerAnchors={[]}
+        onOpenAgentSettings={() => {}}
+        onLoadEarlier={async () => {}}
+        onSendMessage={async () => {}}
+        onRemoveAnchor={() => {}}
+        onOpenBoardAnchor={() => {}}
+        cardCallbacks={noopCallbacks}
+      />,
+    );
+    expect(convHtml).not.toContain('data-no-coordinator="true"');
+    expect(convHtml).toContain(STRINGS_EN.conversation.emptyTitle);
+
+    // WS m8_project_settings frame with a newer revision also updates project state cleanly
+    state = applyM8Frame(state, {
+      type: "m8_project_settings",
+      revision: 4,
+      settings: {
+        projectId,
+        coordinatorProfileId: "default:codex",
+        agents: { orchestration: { coordinator: { profileId: "default:codex" }, workers: [] } },
+        instructions: "",
+        decisions: "",
+        maxConcurrentTasks: 2,
+      },
+    });
+    expect(resolveEffectiveCoordinatorChoice(state.settings, state.conversation)).toEqual({
+      profileId: "default:codex",
+    });
+
+    // Demo stub also projects updated App defaults into an unconfigured project (empty-repo)
+    const stub = createM8StubRuntime();
+    await stub.api.updateAgentSettings({
+      orchestration: {
+        coordinator: { profileId: "default:codex", model: "gpt-5.4" },
+        workers: [],
+      },
+    });
+    const emptyAfter = await stub.m8.getProjectSettings("empty-repo");
+    expect(emptyAfter.settings.coordinatorProfileId).toBe("default:codex");
+    expect(emptyAfter.settings.agents?.orchestration.coordinator).toEqual({
+      profileId: "default:codex",
+      model: "gpt-5.4",
+    });
+  });
+
+  it("treats unchecked and in-flight profiles as Checking... and not selectable, while keeping saved selections displayed (24.2 fix 2)", () => {
+    const { agents, profiles, checks } = makeTestCatalog();
+    const geminiAgent: AgentCatalogEntry = {
+      id: "gemini",
+      name: "Gemini CLI",
+      command: "gemini",
+      available: true,
+      mcpSupported: true,
+    };
+    const geminiProfile: Profile = {
+      id: "default:gemini",
+      name: "Gemini CLI · default",
+      agentId: "gemini",
+      env: [],
+    };
+    const allAgents = [...agents, geminiAgent];
+    const allProfiles = [...profiles, geminiProfile];
+
+    // Right after server restart: zero cached checks
+    const restartVm = deriveAgentSettingsViewModel({
+      profiles: allProfiles,
+      agents: allAgents,
+      checksByProfileId: new Map(),
+      checkingProfileIds: new Set(["default:claude", "default:codex"]),
+      queuedProfileIds: new Set(["default:gemini"]),
+    });
+
+    expect(restartVm.eligibleCoordinators).toEqual([]);
+    expect(restartVm.eligibleWorkers).toEqual([]);
+    expect(restartVm.entriesByProfileId.get("default:claude")?.status).toBe("checking");
+    expect(restartVm.entriesByProfileId.get("default:claude")?.unverified).toBe(false);
+    expect(restartVm.entriesByProfileId.get("default:gemini")?.status).toBe("checking");
+    expect(restartVm.entriesByProfileId.get("default:gemini")?.coordinatorEligible).toBe(false);
+    expect(restartVm.entriesByProfileId.get("default:kimi")?.status).toBe("checking");
+    expect(restartVm.entriesByProfileId.get("default:kimi")?.unverified).toBe(false);
+    expect(restartVm.entriesByProfileId.get("default:cursor")?.status).toBe("unavailable");
+
+    // In-flight recheck on a previously authenticated profile also marks it Checking... and unselectable
+    const partialMap = new Map(checks.map(c => [c.profileId, c]));
+    const recheckingVm = deriveAgentSettingsViewModel({
+      profiles: allProfiles,
+      agents: allAgents,
+      checksByProfileId: partialMap,
+      checkingProfileIds: new Set(["default:claude"]),
+      queuedProfileIds: new Set(["default:codex"]),
+    });
+    expect(recheckingVm.entriesByProfileId.get("default:claude")?.status).toBe("checking");
+    expect(recheckingVm.entriesByProfileId.get("default:claude")?.coordinatorEligible).toBe(false);
+    expect(recheckingVm.entriesByProfileId.get("default:codex")?.status).toBe("checking");
+    expect(recheckingVm.entriesByProfileId.get("default:codex")?.workerEligible).toBe(false);
+    // Gemini has no check result yet -> NOT offered as coordinator
+    expect(recheckingVm.eligibleCoordinators.map(e => e.profile.id)).not.toContain("default:gemini");
+    expect(recheckingVm.eligibleCoordinators.map(e => e.profile.id)).toEqual([
+      "prof:deepseek",
+      "default:kimi",
+    ]);
+
+    // Existing saved selections stay displayed while checking, with Checking... badge and no false ineligible warning
+    const checkingHtml = renderToStaticMarkup(
+      <AgentSettingsPanel
+        project={SAMPLE_PROJECT}
+        projectSettings={{
+          projectId: SAMPLE_PROJECT.id,
+          coordinatorProfileId: "default:claude",
+          agents: {
+            orchestration: {
+              coordinator: { profileId: "default:claude", model: "opus" },
+              workers: [{ profileId: "default:codex", model: "gpt-5.4" }],
+            },
+          },
+          instructions: "",
+          decisions: "",
+          maxConcurrentTasks: 2,
+        }}
+        conversation={{ projectId: SAMPLE_PROJECT.id, coordinator: null }}
+        profiles={allProfiles}
+        agents={allAgents}
+        catalogLoading={false}
+        initialScope="project"
+        initialProfileChecks={[]}
+        pendingProviderChange={null}
+        onSelectCoordinator={async () => {}}
+        onCancelProviderChange={() => {}}
+        onUpdateProjectSettings={async () => {}}
+        onOpenProfilesTab={() => {}}
+      />,
+    );
+
+    const coordSelectMatch = checkingHtml.match(
+      /<select id="m8-agents-coordinator-profile"[^>]*>([\s\S]*?)<\/select>/,
+    );
+    expect(coordSelectMatch?.[1]).toContain('value="default:claude"');
+    expect(coordSelectMatch?.[1]).not.toContain('value="default:gemini"');
+    expect(checkingHtml).toContain('data-agent-status="checking"');
+    expect(checkingHtml).toContain("m8-agent-spinner");
+    expect(checkingHtml).not.toContain(STRINGS_EN.agents.statusUnverified);
+    expect(checkingHtml).not.toContain(STRINGS_EN.agents.currentCoordinatorIneligibleNote);
+    expect(checkingHtml).not.toContain(STRINGS_EN.agents.noEligibleCoordinators);
+  });
+
+  it("shows visible per-row status labels (Logged in, Unverified once, Checking, Needs login, Unavailable) in EN and ZH (24.2 fix 3)", () => {
+    expect(getAgentProfileStatusLabel("logged_in", "en")).toBe("Logged in");
+    expect(getAgentProfileStatusLabel("unverified", "en")).toBe("Unverified");
+    expect(getAgentProfileStatusLabel("checking", "en")).toBe("Checking…");
+    expect(getAgentProfileStatusLabel("needs_login", "en")).toBe("Needs login");
+    expect(getAgentProfileStatusLabel("unavailable", "en")).toBe("Unavailable");
+
+    expect(getAgentProfileStatusLabel("logged_in", "zh")).toBe("已登录");
+    expect(getAgentProfileStatusLabel("unverified", "zh")).toBe("未验证");
+    expect(getAgentProfileStatusLabel("checking", "zh")).toBe("检查中…");
+    expect(getAgentProfileStatusLabel("needs_login", "zh")).toBe("需要登录");
+    expect(getAgentProfileStatusLabel("unavailable", "zh")).toBe("不可用");
+
+    const { agents, profiles, checks } = makeTestCatalog();
+    // Add an unchecked profile so Checking... also renders alongside the other 4 statuses
+    const pendingAgent: AgentCatalogEntry = {
+      id: "mimo",
+      name: "MiMo Code",
+      command: "mimo",
+      available: true,
+      mcpSupported: true,
+    };
+    const pendingProfile: Profile = {
+      id: "default:mimo",
+      name: "MiMo Code · default",
+      agentId: "mimo",
+      env: [],
+    };
+    const allAgents = [...agents, pendingAgent];
+    const allProfiles = [...profiles, pendingProfile];
+
+    const settings: ProjectSettings = {
+      projectId: SAMPLE_PROJECT.id,
+      coordinatorProfileId: "default:claude",
+      agents: {
+        orchestration: {
+          coordinator: { profileId: "default:claude", model: "claude-opus-4-6" },
+          workers: [
+            { profileId: "default:kimi" },
+            { profileId: "default:mimo" },
+          ],
+        },
+      },
+      instructions: "",
+      decisions: "",
+      maxConcurrentTasks: 2,
+    };
+
+    const enHtml = renderToStaticMarkup(
+      <AgentSettingsPanel
+        project={SAMPLE_PROJECT}
+        projectSettings={settings}
+        conversation={null}
+        profiles={allProfiles}
+        agents={allAgents}
+        catalogLoading={false}
+        initialScope="project"
+        initialProfileChecks={checks}
+        pendingProviderChange={null}
+        onSelectCoordinator={async () => {}}
+        onCancelProviderChange={() => {}}
+        onUpdateProjectSettings={async () => {}}
+        onOpenProfilesTab={() => {}}
+      />,
+    );
+
+    // Every status label renders
+    expect(enHtml).toContain('data-agent-status="logged_in"');
+    expect(enHtml).toContain(STRINGS_EN.agents.statusLoggedIn);
+    expect(enHtml).toContain('data-agent-status="unverified"');
+    expect(enHtml).toContain('data-agent-status="checking"');
+    expect(enHtml).toContain('data-agent-status="needs_login"');
+    expect(enHtml).toContain(STRINGS_EN.agents.statusNeedsLogin);
+    expect(enHtml).toContain('data-agent-status="unavailable"');
+    expect(enHtml).toContain(STRINGS_EN.agents.statusUnavailable);
+
+    // "Unverified" appears ONCE on the unverified worker row, never duplicated in <option> text
+    expect(enHtml).not.toContain(`(${STRINGS_EN.agents.unverified})`);
+    const unverifiedCountEn = enHtml.match(new RegExp(STRINGS_EN.agents.statusUnverified, "g")) ?? [];
+    expect(unverifiedCountEn).toHaveLength(1);
+
+    // Same in ZH
+    setUiLocale("zh");
+    const zhHtml = renderToStaticMarkup(
+      <AgentSettingsPanel
+        project={SAMPLE_PROJECT}
+        projectSettings={settings}
+        conversation={null}
+        profiles={allProfiles}
+        agents={allAgents}
+        catalogLoading={false}
+        initialScope="project"
+        initialProfileChecks={checks}
+        pendingProviderChange={null}
+        onSelectCoordinator={async () => {}}
+        onCancelProviderChange={() => {}}
+        onUpdateProjectSettings={async () => {}}
+        onOpenProfilesTab={() => {}}
+      />,
+    );
+    expect(zhHtml).toContain(STRINGS_ZH.agents.statusLoggedIn);
+    expect(zhHtml).toContain(STRINGS_ZH.agents.statusUnverified);
+    expect(zhHtml).toContain(STRINGS_ZH.agents.statusChecking);
+    expect(zhHtml).toContain(STRINGS_ZH.agents.statusNeedsLogin);
+    expect(zhHtml).toContain(STRINGS_ZH.agents.statusUnavailable);
+    expect(zhHtml).not.toContain(`(${STRINGS_ZH.agents.unverified})`);
+    const unverifiedCountZh = zhHtml.match(new RegExp(STRINGS_ZH.agents.statusUnverified, "g")) ?? [];
+    expect(unverifiedCountZh).toHaveLength(1);
+  });
+
+  it("displays model display names with ID tooltip/secondary text and falls back to ID (24.2 fix 4)", () => {
+    const { agents, profiles } = makeTestCatalog();
+    const claudeCheck: ProfileCheckResult = {
+      profileId: "default:claude",
+      auth: "authenticated",
+      mcp: true,
+      models: [
+        { id: "opus", name: "Opus 5.5" },
+        { id: "sonnet", name: "Sonnet 5.5" },
+      ],
+      currentModel: "default",
+      checkedAt: "2026-12-13T06:00:00.000Z",
+    };
+    const codexCheck: ProfileCheckResult = {
+      profileId: "default:codex",
+      auth: "unknown",
+      mcp: true,
+      models: [{ id: "gpt-6.3-astra" }],
+      currentModel: "gpt-6.3-astra",
+      checkedAt: "2026-12-13T06:00:00.000Z",
+    };
+    const checksMap = new Map<string, ProfileCheckResult>([
+      ["default:claude", claudeCheck],
+      ["default:codex", codexCheck],
+    ]);
+
+    expect(resolveModelDisplayName("opus", claudeCheck)).toEqual({
+      id: "opus",
+      name: "Opus 5.5",
+      hasDistinctName: true,
+    });
+    expect(resolveModelDisplayName("gpt-6.3-astra", codexCheck)).toEqual({
+      id: "gpt-6.3-astra",
+      name: "gpt-6.3-astra",
+      hasDistinctName: false,
+    });
+    expect(resolveModelDisplayName("custom-id", null)).toEqual({
+      id: "custom-id",
+      name: "custom-id",
+      hasDistinctName: false,
+    });
+
+    // Header label uses display name when check is known, falls back to ID when absent
+    const headerLabel = formatCoordinatorHeaderLabel({
+      choice: { profileId: "default:claude", model: "opus" },
+      profiles,
+      agents,
+      checksByProfileId: checksMap,
+    });
+    expect(headerLabel).toBe("Claude Code · Opus 5.5");
+
+    const fallbackHeaderLabel = formatCoordinatorHeaderLabel({
+      choice: { profileId: "default:claude", model: "opus" },
+      profiles,
+      agents,
+    });
+    expect(fallbackHeaderLabel).toBe("Claude Code · opus");
+
+    const modelId = resolveCoordinatorHeaderModelId({
+      choice: { profileId: "default:claude", model: "opus" },
+      profiles,
+    });
+    expect(modelId).toBe("opus");
+
+    const headerHtml = renderToStaticMarkup(
+      <MiddleHeader
+        project={SAMPLE_PROJECT}
+        coordinator={{
+          profileId: "default:claude",
+          model: "opus",
+          sessionId: null,
+          status: "closed",
+        }}
+        coordinatorChoice={{ profileId: "default:claude", model: "opus" }}
+        coordinatorLabel={headerLabel}
+        coordinatorModelId={modelId}
+        mode="chat"
+        onChangeMode={() => {}}
+        onOpenCoordinatorSettings={() => {}}
+        isDemoMode={false}
+        rightPanelOpen={false}
+        onToggleRightPanel={() => {}}
+        canToggleRightPanel={false}
+      />,
+    );
+    expect(headerHtml).toContain("Claude Code · Opus 5.5");
+    expect(headerHtml).toContain('data-coordinator-model-id="opus"');
+    expect(headerHtml).toContain("opus");
+
+    // ModelCombobox field shows display name and preserves ID in tooltip & data attribute
+    const claudeOpts = deriveModelComboboxOptions({ check: claudeCheck });
+    expect(resolveModelComboboxDisplay("opus", claudeOpts)).toEqual({
+      displayText: "Opus 5.5",
+      modelId: "opus",
+      hasDistinctName: true,
+    });
+    expect(resolveModelComboboxDisplay("unknown-id", claudeOpts)).toEqual({
+      displayText: "unknown-id",
+      modelId: "unknown-id",
+      hasDistinctName: false,
+    });
+
+    const fieldHtml = renderToStaticMarkup(
+      <ModelCombobox
+        ariaLabel="Coordinator model"
+        value="opus"
+        options={claudeOpts}
+        onChange={() => {}}
+      />,
+    );
+    expect(fieldHtml).toContain('value="Opus 5.5"');
+    expect(fieldHtml).toContain('data-model-id="opus"');
+    expect(fieldHtml).toContain('title="Opus 5.5 (opus)"');
+
+    // Settings panel shows display name for Opus and falls back to ID for Codex
+    const panelHtml = renderToStaticMarkup(
+      <AgentSettingsPanel
+        project={SAMPLE_PROJECT}
+        projectSettings={{
+          projectId: SAMPLE_PROJECT.id,
+          coordinatorProfileId: "default:claude",
+          agents: {
+            orchestration: {
+              coordinator: { profileId: "default:claude", model: "opus" },
+              workers: [{ profileId: "default:codex", model: "gpt-6.3-astra" }],
+            },
+          },
+          instructions: "",
+          decisions: "",
+          maxConcurrentTasks: 2,
+        }}
+        conversation={null}
+        profiles={profiles}
+        agents={agents}
+        catalogLoading={false}
+        initialScope="project"
+        initialProfileChecks={[claudeCheck, codexCheck]}
+        pendingProviderChange={null}
+        onSelectCoordinator={async () => {}}
+        onCancelProviderChange={() => {}}
+        onUpdateProjectSettings={async () => {}}
+        onOpenProfilesTab={() => {}}
+      />,
+    );
+    expect(panelHtml).toContain('value="Opus 5.5"');
+    expect(panelHtml).toContain('value="gpt-6.3-astra"');
+  });
+
+  it("keeps Agent default free of duplicate model IDs and de-duplicates adapter model lists (24.2 fix 5)", () => {
+    // Claude live-check shape: currentModel="default" + duplicate "default" & repeated ID/name entries
+    const claudeCheck: ProfileCheckResult = {
+      profileId: "default:claude",
+      auth: "authenticated",
+      mcp: true,
+      currentModel: "default",
+      models: [
+        { id: "default", name: "Default (recommended)" },
+        { id: "opus", name: "Opus 5.5" },
+        { id: "opus", name: "Opus 5.5" },
+        { id: "opus-alias", name: "Opus 5.5" },
+        { id: "sonnet", name: "Sonnet 5.5" },
+      ],
+      checkedAt: "2026-12-13T06:00:00.000Z",
+    };
+
+    const claudeOpts = deriveModelComboboxOptions({ check: claudeCheck });
+    expect(claudeOpts).toEqual([
+      { id: "", isDefault: true, label: STRINGS_EN.agents.agentDefaultModel },
+      { id: "opus", label: "Opus 5.5", detail: "opus" },
+      { id: "sonnet", label: "Sonnet 5.5", detail: "sonnet" },
+    ]);
+
+    const claudeDropdownHtml = renderToStaticMarkup(
+      <ModelCombobox
+        ariaLabel="Coordinator model"
+        value=""
+        options={claudeOpts}
+        defaultOpen={true}
+        onChange={() => {}}
+      />,
+    );
+    expect(claudeDropdownHtml).not.toContain(">default<");
+    expect(claudeDropdownHtml).not.toContain("Default (recommended)");
+
+    // Named currentModel: Agent default shows resolved display name in muted text, never raw model ID
+    const namedDefaultCheck: ProfileCheckResult = {
+      profileId: "default:claude",
+      auth: "authenticated",
+      mcp: true,
+      currentModel: "claude-sonnet-4-6",
+      models: [
+        { id: "claude-opus-4-6", name: "Claude Opus 4.6" },
+        { id: "claude-sonnet-4-6", name: "Claude Sonnet 4.6" },
+      ],
+      checkedAt: "2026-12-13T06:00:00.000Z",
+    };
+    const namedOpts = deriveModelComboboxOptions({ check: namedDefaultCheck });
+    expect(namedOpts[0]).toEqual({
+      id: "",
+      isDefault: true,
+      label: STRINGS_EN.agents.agentDefaultModel,
+      mutedHint: "Claude Sonnet 4.6",
+    });
+    expect(namedOpts[0]?.detail).toBeUndefined();
+
+    const namedDropdownHtml = renderToStaticMarkup(
+      <ModelCombobox
+        ariaLabel="Coordinator model"
+        value=""
+        options={namedOpts}
+        defaultOpen={true}
+        onChange={() => {}}
+      />,
+    );
+    expect(namedDropdownHtml).toContain('class="m8-model-option-muted">Claude Sonnet 4.6</span>');
+    // Raw ID claude-sonnet-4-6 appears only once (on the real model option), never on Agent default
+    const sonnetIdMatches = namedDropdownHtml.match(/>claude-sonnet-4-6</g) ?? [];
+    expect(sonnetIdMatches).toHaveLength(1);
+
+    // Raw-ID-only currentModel that also appears below: Agent default shows nothing (no duplicate ID)
+    const rawIdOnlyCheck: ProfileCheckResult = {
+      profileId: "default:codex",
+      auth: "unknown",
+      mcp: true,
+      currentModel: "gpt-6.3-astra",
+      models: [{ id: "gpt-6.3-astra" }, { id: "gpt-6.2-sol" }],
+      checkedAt: "2026-12-13T06:00:00.000Z",
+    };
+    const rawOpts = deriveModelComboboxOptions({ check: rawIdOnlyCheck });
+    expect(rawOpts[0]).toEqual({
+      id: "",
+      isDefault: true,
+      label: STRINGS_EN.agents.agentDefaultModel,
+    });
+  });
+
+  it("aligns Coordinator and Worker rows on identical CSS grid columns (24.2 fix 6)", () => {
+    const css = readFileSync(resolve(REPO_ROOT, "apps/web/src/views/M8Shell.css"), "utf8");
+    expect(css).toMatch(
+      /\.m8-agent-choice-row,\s*\.m8-worker-row\s*\{[^}]*grid-template-columns:\s*\d+px\s+minmax\([^)]+\)\s+\d+px\s+\d+px;/,
+    );
+    expect(css).toMatch(/\.m8-agent-profile-select\s*\{[^}]*max-width:\s*none;/);
+
+    const { agents, profiles, checks } = makeTestCatalog();
+    const html = renderToStaticMarkup(
+      <AgentSettingsPanel
+        project={SAMPLE_PROJECT}
+        projectSettings={{
+          projectId: SAMPLE_PROJECT.id,
+          coordinatorProfileId: "default:claude",
+          agents: {
+            orchestration: {
+              coordinator: { profileId: "default:claude", model: "claude-opus-4-6" },
+              workers: [{ profileId: "default:kimi" }],
+            },
+          },
+          instructions: "",
+          decisions: "",
+          maxConcurrentTasks: 2,
+          workerAutonomy: "autonomous",
+        }}
+        conversation={null}
+        profiles={profiles}
+        agents={agents}
+        catalogLoading={false}
+        initialScope="project"
+        initialProfileChecks={checks}
+        pendingProviderChange={null}
+        onSelectCoordinator={async () => {}}
+        onCancelProviderChange={() => {}}
+        onUpdateProjectSettings={async () => {}}
+        onOpenProfilesTab={() => {}}
+      />,
+    );
+    expect(html).toContain("m8-agent-row-status");
+    expect(html).toContain("m8-agent-row-actions");
+    expect(html).toContain("m8-agent-remove-spacer");
+    expect(html).toContain("m8-agent-row-sub");
+  });
+
+  it("lists Discarded Tasks in their own quiet sidebar group, never under Done (24.2 fix 7)", () => {
+    const discardedTask = {
+      id: "task-disc-1",
+      projectId: SAMPLE_PROJECT.id,
+      number: 1,
+      title: "Abandoned experiment",
+      brief: "Try an approach and discard it",
+      profileId: "default:codex",
+      branch: "ygg/task-1",
+      targetBranch: "main",
+      featureIds: [],
+      dependsOn: [],
+      overlappingWorkItemIds: [],
+      createdAt: "2026-12-13T06:00:00.000Z",
+      updatedAt: "2026-12-13T06:10:00.000Z",
+      state: "discarded" as const,
+      discardedAt: "2026-12-13T06:10:00.000Z",
+    };
+    const sha = "a".repeat(40);
+    const landedTask: import("@ygg/protocol").WorkItem = {
+      id: "task-land-2",
+      projectId: SAMPLE_PROJECT.id,
+      number: 2,
+      title: "Merged fix",
+      brief: "Land a verified fix",
+      profileId: "default:codex",
+      branch: "ygg/task-2",
+      targetBranch: "main",
+      featureIds: [],
+      dependsOn: [],
+      overlappingWorkItemIds: [],
+      createdAt: "2026-12-13T06:00:00.000Z",
+      updatedAt: "2026-12-13T06:12:00.000Z",
+      state: "landed",
+      baseSha: sha,
+      tipSha: sha,
+      targetSha: sha,
+      candidateSha: sha,
+      diffStat: " 1 file changed, 1 insertion(+)",
+      checks: {
+        outcome: "passed",
+        candidateSha: sha,
+        command: "bun test",
+        cwd: ".",
+        timeoutSec: 900,
+        exitCode: 0,
+        finishedAt: "2026-12-13T06:11:00.000Z",
+      },
+      landedAt: "2026-12-13T06:12:00.000Z",
+    };
+
+    expect(classifyWorkItemGroup(discardedTask)).toBe("discarded");
+    expect(classifyWorkItemGroup(landedTask)).toBe("done");
+
+    // Project with ONLY a discarded task must NOT show a "Done" group
+    const onlyDiscardedGroups = groupWorkItemsForSidebar([discardedTask]);
+    expect(onlyDiscardedGroups.done).toHaveLength(0);
+    expect(onlyDiscardedGroups.discarded.map(t => t.id)).toEqual(["task-disc-1"]);
+
+    const onlyDiscardedHtml = renderToStaticMarkup(
+      <SidebarContent
+        projects={[SAMPLE_PROJECT]}
+        selectedProjectId={SAMPLE_PROJECT.id}
+        taskGroups={onlyDiscardedGroups}
+        selectedTaskId={null}
+        selectedFilePath={null}
+        onSelectProject={() => {}}
+        onOpenAddProject={() => {}}
+        onSelectTask={() => {}}
+        onSelectFile={() => {}}
+        onOpenSettings={() => {}}
+        onCollapse={() => {}}
+        connectionStatus="Connected"
+        isDemoMode={false}
+        files={[]}
+      />,
+    );
+    expect(onlyDiscardedHtml).not.toContain('data-sidebar-group="done"');
+    expect(onlyDiscardedHtml).toContain('data-sidebar-group="discarded"');
+    expect(onlyDiscardedHtml).toContain(STRINGS_EN.sidebar.groups.discarded);
+    expect(onlyDiscardedHtml).toContain("Abandoned experiment");
+
+    // Project with both landed and discarded separates them cleanly
+    const mixedGroups = groupWorkItemsForSidebar([discardedTask, landedTask]);
+    const mixedHtml = renderToStaticMarkup(
+      <SidebarContent
+        projects={[SAMPLE_PROJECT]}
+        selectedProjectId={SAMPLE_PROJECT.id}
+        taskGroups={mixedGroups}
+        selectedTaskId={null}
+        selectedFilePath={null}
+        onSelectProject={() => {}}
+        onOpenAddProject={() => {}}
+        onSelectTask={() => {}}
+        onSelectFile={() => {}}
+        onOpenSettings={() => {}}
+        onCollapse={() => {}}
+        connectionStatus="Connected"
+        isDemoMode={false}
+        files={[]}
+      />,
+    );
+    const doneSection = mixedHtml.match(/data-sidebar-group="done"[\s\S]*?<\/details>/)?.[0] ?? "";
+    const discardedSection =
+      mixedHtml.match(/data-sidebar-group="discarded"[\s\S]*?<\/details>/)?.[0] ?? "";
+    expect(doneSection).toContain("Merged fix");
+    expect(doneSection).not.toContain("Abandoned experiment");
+    expect(discardedSection).toContain("Abandoned experiment");
+    expect(discardedSection).not.toContain("Merged fix");
+
+    // ZH localization
+    setUiLocale("zh");
+    const zhHtml = renderToStaticMarkup(
+      <SidebarContent
+        projects={[SAMPLE_PROJECT]}
+        selectedProjectId={SAMPLE_PROJECT.id}
+        taskGroups={onlyDiscardedGroups}
+        selectedTaskId={null}
+        selectedFilePath={null}
+        onSelectProject={() => {}}
+        onOpenAddProject={() => {}}
+        onSelectTask={() => {}}
+        onSelectFile={() => {}}
+        onOpenSettings={() => {}}
+        onCollapse={() => {}}
+        connectionStatus="Connected"
+        isDemoMode={false}
+        files={[]}
+      />,
+    );
+    expect(zhHtml).not.toContain('data-sidebar-group="done"');
+    expect(zhHtml).toContain(STRINGS_ZH.sidebar.groups.discarded);
   });
 });

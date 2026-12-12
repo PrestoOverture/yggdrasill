@@ -18,6 +18,7 @@ import type {
   M8ServerUpdate,
   Preset,
   Profile,
+  ProfileCheckResult,
   ProviderChangeConfirmationRequired,
   PublicProfile,
   SendConversationMessageRequest,
@@ -60,6 +61,8 @@ import {
 import { isConnectionDisconnected } from "./state/reconnect.js";
 import {
   formatCoordinatorHeaderLabel,
+  refreshProjectAfterAppDefaultsSave,
+  resolveCoordinatorHeaderModelId,
   resolveEffectiveCoordinatorChoice,
   type AgentsSettingsScope,
 } from "./state/agent-settings.js";
@@ -264,6 +267,13 @@ export function App({
   const [settingsInitialAgentsScope, setSettingsInitialAgentsScope] =
     useState<AgentsSettingsScope>("project");
   const [appAgentSettings, setAppAgentSettings] = useState<AgentSettings | null>(null);
+  const [profileChecksByProfileId, setProfileChecksByProfileId] = useState<
+    ReadonlyMap<string, ProfileCheckResult>
+  >(() =>
+    stubRuntime
+      ? new Map(stubRuntime.initialProfileChecks.map(check => [check.profileId, check]))
+      : new Map(),
+  );
   const [pendingProviderChange, setPendingProviderChange] =
     useState<ProviderChangeConfirmationRequired | null>(null);
   const [pendingProviderChangeModel, setPendingProviderChangeModel] = useState<string | null>(null);
@@ -840,17 +850,54 @@ export function App({
     [api],
   );
   const handleUpdateAgentSettings = useMemo(
-    () => (api ? (payload: UpdateAgentSettingsRequest) => api.updateAgentSettings(payload) : undefined),
-    [api],
+    () =>
+      api
+        ? async (payload: UpdateAgentSettingsRequest) => {
+            const response = await api.updateAgentSettings(payload);
+            setAppAgentSettings(response.settings);
+            const activeProjectId = selectedProjectIdRef.current;
+            if (activeProjectId && m8) {
+              await refreshProjectAfterAppDefaultsSave({
+                projectId: activeProjectId,
+                getProjectSettings: projId => m8.getProjectSettings(projId),
+                getConversation: projId => m8.getConversation(projId),
+                updateProjectState: updateProjectM8State,
+              });
+            }
+            return response;
+          }
+        : undefined,
+    [api, m8, updateProjectM8State],
   );
   const handleListProfileChecks = useMemo(
-    () => (api ? () => api.listProfileChecks() : undefined),
+    () =>
+      api
+        ? async () => {
+            const checks = await api.listProfileChecks();
+            setProfileChecksByProfileId(prev => {
+              const next = new Map(prev);
+              for (const check of checks) {
+                next.set(check.profileId, check);
+              }
+              return next;
+            });
+            return checks;
+          }
+        : undefined,
     [api],
   );
   const handleCheckProfile = useMemo(
     () =>
       api
-        ? (profileId: string, payload?: CheckProfileRequest) => api.checkProfile(profileId, payload)
+        ? async (profileId: string, payload?: CheckProfileRequest) => {
+            const result = await api.checkProfile(profileId, payload);
+            setProfileChecksByProfileId(prev => {
+              const next = new Map(prev);
+              next.set(result.profileId, result);
+              return next;
+            });
+            return result;
+          }
         : undefined,
     [api],
   );
@@ -866,6 +913,12 @@ export function App({
     if (!api) throw new Error("API unavailable");
     const updated = await api.updateProfile(id, payload);
     setProfiles(prev => prev.map(p => (p.id === id ? updated : p)));
+    setProfileChecksByProfileId(prev => {
+      if (!prev.has(id)) return prev;
+      const next = new Map(prev);
+      next.delete(id);
+      return next;
+    });
     return updated;
   }
 
@@ -873,6 +926,12 @@ export function App({
     if (!api) throw new Error("API unavailable");
     await api.deleteProfile(id);
     setProfiles(prev => prev.filter(p => p.id !== id));
+    setProfileChecksByProfileId(prev => {
+      if (!prev.has(id)) return prev;
+      const next = new Map(prev);
+      next.delete(id);
+      return next;
+    });
   }
 
   async function handleLoadEarlier() {
@@ -1234,7 +1293,12 @@ export function App({
     choice: effectiveCoordinator,
     profiles,
     agents,
+    checksByProfileId: profileChecksByProfileId,
     fallbackProfileName: coordinatorProfileName,
+  });
+  const coordinatorHeaderModelId = resolveCoordinatorHeaderModelId({
+    choice: effectiveCoordinator,
+    profiles,
   });
   const openAgentSettings = (scope: AgentsSettingsScope = selectedProject ? "project" : "app") => {
     setSettingsInitialTab("agents");
@@ -1291,6 +1355,7 @@ export function App({
           coordinator={activeM8State?.conversation?.coordinator ?? null}
           coordinatorChoice={effectiveCoordinator}
           coordinatorLabel={coordinatorHeaderLabel}
+          coordinatorModelId={coordinatorHeaderModelId}
           coordinatorProfileName={coordinatorProfileName}
           mode={mode}
           onChangeMode={handleChangeMode}
@@ -1306,7 +1371,8 @@ export function App({
                 taskGroups.needsYou[0] ??
                 taskGroups.working[0] ??
                 taskGroups.ready[0] ??
-                taskGroups.done[0];
+                taskGroups.done[0] ??
+                taskGroups.discarded[0];
               if (firstTask) handleOpenTask(firstTask.id, "thread");
             }
           }}
@@ -1490,6 +1556,7 @@ export function App({
           settings={activeM8State?.settings ?? null}
           conversation={activeM8State?.conversation ?? null}
           appAgentSettings={appAgentSettings}
+          initialProfileChecks={[...profileChecksByProfileId.values()]}
           profiles={profiles}
           agents={agents}
           catalogLoading={catalogLoading}

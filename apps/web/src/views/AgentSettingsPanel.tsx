@@ -25,9 +25,12 @@ import {
   deriveModelComboboxOptions,
   executeAppAgentSettingsSave,
   executeProjectAgentSettingsSave,
+  getAgentProfileStatusLabel,
   removeWorkerDraftRow,
   resolveEffectiveCoordinatorChoice,
+  resolveModelDisplayName,
   updateWorkerDraftRow,
+  type AgentProfileStatus,
   type AgentsSettingsScope,
   type OrchestrationDraft,
   type ProfileChecksController,
@@ -43,6 +46,42 @@ type PendingSwitchState = {
   coordinator: AgentChoice;
   workersToSave: AgentChoice[] | null;
 };
+
+function AgentStatusBadge({
+  status,
+  title,
+}: {
+  status: AgentProfileStatus;
+  title?: string;
+}) {
+  const label = getAgentProfileStatusLabel(status);
+  const toneClass =
+    status === "logged_in"
+      ? "is-positive"
+      : status === "unverified"
+        ? "is-warning"
+        : status === "checking"
+          ? "is-checking"
+          : "is-muted";
+  return (
+    <span
+      className={`m8-agent-pill ${toneClass}`}
+      data-agent-status={status}
+      data-checking={status === "checking" ? "true" : undefined}
+      data-auth={
+        status === "unverified"
+          ? "unknown"
+          : status === "needs_login"
+            ? "unauthenticated"
+            : undefined
+      }
+      title={title}
+    >
+      {status === "checking" && <span className="m8-agent-spinner" aria-hidden="true" />}
+      <span>{label}</span>
+    </span>
+  );
+}
 
 export type AgentSettingsPanelProps = {
   project: Project | null;
@@ -250,10 +289,14 @@ export function AgentSettingsPanel({
         agents,
         checksByProfileId: checksState.checksByProfileId,
         checkingProfileIds: checksState.checkingProfileIds,
+        queuedProfileIds: checksState.queuedProfileIds,
         errorsByProfileId: checksState.errorsByProfileId,
       }),
     [profiles, agents, checksState],
   );
+
+  const activeCheckingCount =
+    checksState.checkingProfileIds.size + checksState.queuedProfileIds.size;
 
   const profileNames = useMemo(
     () => new Map(profiles.map(profile => [profile.id, profile.name])),
@@ -439,9 +482,10 @@ export function AgentSettingsPanel({
         </div>
 
         <div className="m8-agents-topbar-actions">
-          {checksState.checkingProfileIds.size > 0 && (
+          {activeCheckingCount > 0 && (
             <span className="m8-agent-pill is-checking" data-checking="true">
-              {STRINGS.agents.checkingCount(checksState.checkingProfileIds.size)}
+              <span className="m8-agent-spinner" aria-hidden="true" />
+              <span>{STRINGS.agents.checkingCount(activeCheckingCount)}</span>
             </span>
           )}
           <button
@@ -449,7 +493,7 @@ export function AgentSettingsPanel({
             className="btn btn-sm btn-subtle"
             disabled={
               !onCheckProfile ||
-              checksState.checkingProfileIds.size > 0 ||
+              activeCheckingCount > 0 ||
               viewModel.installedProfileIds.length === 0
             }
             onClick={handleRecheckAll}
@@ -518,9 +562,19 @@ export function AgentSettingsPanel({
                   <strong>
                     {profileNames.get(pendingProviderChange.toProfileId) ??
                       pendingProviderChange.toProfileId}
-                    {(pendingSwitch?.coordinator.model ?? pendingProviderChangeModel)
-                      ? ` · ${pendingSwitch?.coordinator.model ?? pendingProviderChangeModel}`
-                      : ""}
+                    {(() => {
+                      const targetModelId =
+                        pendingSwitch?.coordinator.model ?? pendingProviderChangeModel;
+                      if (!targetModelId) return "";
+                      const targetEntry = viewModel.entriesByProfileId.get(
+                        pendingProviderChange.toProfileId,
+                      );
+                      const resolved = resolveModelDisplayName(targetModelId, targetEntry?.check);
+                      if (!resolved) return "";
+                      return resolved.hasDistinctName
+                        ? ` · ${STRINGS.agents.modelIdTooltip(resolved.name, resolved.id)}`
+                        : ` · ${resolved.id}`;
+                    })()}
                   </strong>
                 </div>
                 <div className="m8-card-actions">
@@ -573,7 +627,6 @@ export function AgentSettingsPanel({
                 {viewModel.eligibleCoordinators.map(entry => (
                   <option key={entry.profile.id} value={entry.profile.id}>
                     {entry.displayName}
-                    {entry.unverified ? ` (${STRINGS.agents.unverified})` : ""}
                   </option>
                 ))}
               </select>
@@ -589,18 +642,19 @@ export function AgentSettingsPanel({
                 }
               />
 
-              <div className="m8-agent-row-meta">
-                {selectedCoordEntry?.checking && (
-                  <span className="m8-agent-pill is-checking" data-checking="true">
-                    {STRINGS.agents.checking}
-                  </span>
-                )}
-                {selectedCoordEntry && !selectedCoordEntry.checking && selectedCoordEntry.unverified && (
-                  <span className="m8-agent-pill is-warning" data-auth="unknown">
-                    {STRINGS.agents.unverified}
-                  </span>
-                )}
-                {selectedCoordEntry?.installed && (
+              <div className="m8-agent-row-status">
+                {selectedCoordEntry ? (
+                  <AgentStatusBadge
+                    status={selectedCoordEntry.status}
+                    title={selectedCoordEntry.checkError ?? selectedCoordEntry.unavailableReason}
+                  />
+                ) : draft.coordinatorProfileId ? (
+                  <AgentStatusBadge status="unavailable" />
+                ) : null}
+              </div>
+
+              <div className="m8-agent-row-actions">
+                {selectedCoordEntry?.installed ? (
                   <button
                     type="button"
                     className="btn btn-sm btn-subtle"
@@ -614,16 +668,22 @@ export function AgentSettingsPanel({
                   >
                     {STRINGS.agents.recheck}
                   </button>
+                ) : (
+                  <span className="m8-agent-recheck-spacer" aria-hidden="true" />
                 )}
+                <span className="m8-agent-remove-spacer" aria-hidden="true" />
               </div>
             </div>
 
-            {coordSelectedIneligible && (
+            {coordSelectedIneligible && selectedCoordEntry?.status !== "checking" && (
               <p className="m8-settings-hint">{STRINGS.agents.currentCoordinatorIneligibleNote}</p>
             )}
-            {viewModel.eligibleCoordinators.length === 0 && !checksState.loadingList && (
-              <p className="m8-settings-hint">{STRINGS.agents.noEligibleCoordinators}</p>
-            )}
+            {viewModel.eligibleCoordinators.length === 0 &&
+              (checksState.loadingList || activeCheckingCount > 0 || viewModel.checking.length > 0 ? (
+                <p className="m8-settings-hint">{STRINGS.agents.checkingCoordinatorsHint}</p>
+              ) : (
+                <p className="m8-settings-hint">{STRINGS.agents.noEligibleCoordinators}</p>
+              ))}
             {selectedCoordEntry?.checkError && (
               <p className="m8-settings-hint">{selectedCoordEntry.checkError}</p>
             )}
@@ -694,7 +754,6 @@ export function AgentSettingsPanel({
                         {viewModel.eligibleWorkers.map(item => (
                           <option key={item.profile.id} value={item.profile.id}>
                             {item.displayName}
-                            {item.unverified ? ` (${STRINGS.agents.unverified})` : ""}
                           </option>
                         ))}
                       </select>
@@ -711,26 +770,15 @@ export function AgentSettingsPanel({
                         }
                       />
 
-                      <div className="m8-agent-row-meta">
-                        {entry?.checking && (
-                          <span className="m8-agent-pill is-checking" data-checking="true">
-                            {STRINGS.agents.checking}
-                          </span>
-                        )}
-                        {entry && !entry.checking && entry.unverified && (
-                          <span className="m8-agent-pill is-warning" data-auth="unknown">
-                            {STRINGS.agents.unverified}
-                          </span>
-                        )}
-                        {requiresAskMode && (
-                          <span
-                            className="m8-agent-pill is-warning"
-                            data-requires-ask-mode="true"
-                          >
-                            {STRINGS.agents.requiresAskMode}
-                          </span>
-                        )}
-                        {entry?.installed && (
+                      <div className="m8-agent-row-status">
+                        <AgentStatusBadge
+                          status={entry ? entry.status : "unavailable"}
+                          title={entry?.checkError ?? entry?.unavailableReason}
+                        />
+                      </div>
+
+                      <div className="m8-agent-row-actions">
+                        {entry?.installed ? (
                           <button
                             type="button"
                             className="btn btn-sm btn-subtle"
@@ -739,10 +787,12 @@ export function AgentSettingsPanel({
                           >
                             {STRINGS.agents.recheck}
                           </button>
+                        ) : (
+                          <span className="m8-agent-recheck-spacer" aria-hidden="true" />
                         )}
                         <button
                           type="button"
-                          className="btn-icon"
+                          className="btn-icon m8-agent-remove-btn"
                           disabled={saving}
                           aria-label={STRINGS.agents.removeWorker}
                           title={STRINGS.agents.removeWorker}
@@ -753,6 +803,17 @@ export function AgentSettingsPanel({
                           ×
                         </button>
                       </div>
+
+                      {requiresAskMode && (
+                        <div className="m8-agent-row-sub">
+                          <span
+                            className="m8-agent-pill is-warning"
+                            data-requires-ask-mode="true"
+                          >
+                            {STRINGS.agents.requiresAskMode}
+                          </span>
+                        </div>
+                      )}
                     </div>
                   );
                 })}
@@ -771,15 +832,7 @@ export function AgentSettingsPanel({
                 <li key={entry.profile.id} className="m8-agents-disclosure-row">
                   <div className="m8-agents-disclosure-main">
                     <span className="m8-agents-disclosure-name">{entry.displayName}</span>
-                    {entry.checking ? (
-                      <span className="m8-agent-pill is-checking" data-checking="true">
-                        {STRINGS.agents.checking}
-                      </span>
-                    ) : (
-                      <span className="m8-agent-pill is-muted" data-auth="unauthenticated">
-                        {STRINGS.agents.notLoggedIn}
-                      </span>
-                    )}
+                    <AgentStatusBadge status={entry.checking ? "checking" : "needs_login"} />
                     {entry.check?.loginHint && (
                       <span className="m8-login-hint-row">
                         <code className="m8-login-hint-code">{entry.check.loginHint}</code>
@@ -819,7 +872,10 @@ export function AgentSettingsPanel({
             <ul className="m8-agents-disclosure-list">
               {viewModel.unavailable.map(item => (
                 <li key={item.key} className="m8-agents-disclosure-row">
-                  <span className="m8-agents-disclosure-name">{item.displayName}</span>
+                  <div className="m8-agents-disclosure-main">
+                    <span className="m8-agents-disclosure-name">{item.displayName}</span>
+                    <AgentStatusBadge status="unavailable" title={item.reason} />
+                  </div>
                   <span className="m8-settings-hint">{item.reason}</span>
                 </li>
               ))}

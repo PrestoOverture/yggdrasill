@@ -82,6 +82,7 @@ export type M8StubRuntime = {
     onStatus: (status: ConnectionStatus, reconnect: ReconnectState) => void,
   ) => () => void;
   stubFiles: Readonly<Record<string, readonly StubFileEntry[]>>;
+  initialProfileChecks: readonly ProfileCheckResult[];
 };
 
 export function parseDemoConfig(search: string): DemoConfig | null {
@@ -4551,6 +4552,28 @@ export function createM8StubRuntime(): M8StubRuntime {
       appAgentSettings = agentSettingsSchema.parse({
         orchestration: parsed.orchestration ?? appAgentSettings.orchestration,
       });
+      // Mirror server behavior: projects without a coordinator inherit updated App defaults.
+      const defaultCoord = appAgentSettings.orchestration.coordinator;
+      if (defaultCoord) {
+        for (const [projId, current] of settingsByProject.entries()) {
+          if (current.coordinatorProfileId || current.agents?.orchestration?.coordinator) continue;
+          const nextSettings = projectSettingsSchema.parse({
+            ...current,
+            coordinatorProfileId: defaultCoord.profileId,
+            agents: {
+              orchestration: {
+                coordinator: { ...defaultCoord },
+                ...(appAgentSettings.orchestration.workers
+                  ? { workers: appAgentSettings.orchestration.workers.map(w => ({ ...w })) }
+                  : {}),
+              },
+            },
+          });
+          settingsByProject.set(projId, nextSettings);
+          const rev = projectRevisions.get(projId) ?? 0;
+          emit({ type: "m8_project_settings", revision: rev, settings: nextSettings });
+        }
+      }
       return agentSettingsResponseSchema.parse({
         revision: appAgentSettingsRevision,
         settings: appAgentSettings,
@@ -4885,5 +4908,6 @@ export function createM8StubRuntime(): M8StubRuntime {
     m8,
     connect,
     stubFiles,
+    initialProfileChecks: [...profileChecks.values()],
   };
 }
