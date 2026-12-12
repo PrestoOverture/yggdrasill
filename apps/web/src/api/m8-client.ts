@@ -153,6 +153,12 @@ async function parseJsonBody(response: Response): Promise<unknown> {
   }
 }
 
+function extractErrorCode(raw: unknown): string | undefined {
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return undefined;
+  const code = (raw as Record<string, unknown>).code;
+  return typeof code === "string" && code.length > 0 ? code : undefined;
+}
+
 function formatErrorPayload(status: number, raw: unknown): string {
   const invalid = m8InvalidRequestBodySchema.safeParse(raw);
   if (invalid.success) {
@@ -199,7 +205,11 @@ export function createHttpM8Client(token: string | null, options: HttpM8ClientOp
     const response = await request(path, init);
     const raw = await parseJsonBody(response);
     if (!response.ok) {
-      throw new ApiClientError(response.status, formatErrorPayload(response.status, raw));
+      throw new ApiClientError(
+        response.status,
+        formatErrorPayload(response.status, raw),
+        extractErrorCode(raw),
+      );
     }
     return raw;
   }
@@ -241,7 +251,11 @@ export function createHttpM8Client(token: string | null, options: HttpM8ClientOp
         }
       }
       if (!response.ok) {
-        throw new ApiClientError(response.status, formatErrorPayload(response.status, raw));
+        throw new ApiClientError(
+          response.status,
+          formatErrorPayload(response.status, raw),
+          extractErrorCode(raw),
+        );
       }
       return { status: "ok", data: selectCoordinatorResponseSchema.parse(raw) };
     },
@@ -359,7 +373,11 @@ export function createHttpM8Client(token: string | null, options: HttpM8ClientOp
         }
       }
       if (!response.ok) {
-        throw new ApiClientError(response.status, formatErrorPayload(response.status, raw));
+        throw new ApiClientError(
+          response.status,
+          formatErrorPayload(response.status, raw),
+          extractErrorCode(raw),
+        );
       }
       return { status: "accepted", workItem: workItemSchema.parse(raw) };
     },
@@ -381,7 +399,11 @@ export function createHttpM8Client(token: string | null, options: HttpM8ClientOp
         }
       }
       if (!response.ok) {
-        throw new ApiClientError(response.status, formatErrorPayload(response.status, raw));
+        throw new ApiClientError(
+          response.status,
+          formatErrorPayload(response.status, raw),
+          extractErrorCode(raw),
+        );
       }
       return { status: "accepted", workItem: workItemSchema.parse(raw) };
     },
@@ -419,7 +441,11 @@ export function createHttpM8Client(token: string | null, options: HttpM8ClientOp
         }
       }
       if (!response.ok) {
-        throw new ApiClientError(response.status, formatErrorPayload(response.status, raw));
+        throw new ApiClientError(
+          response.status,
+          formatErrorPayload(response.status, raw),
+          extractErrorCode(raw),
+        );
       }
       return { status: "accepted", workItem: workItemSchema.parse(raw) };
     },

@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import type {
+  AgentChoice,
   BoardScene,
   TaskOutcome,
   ConversationEntry,
@@ -11,6 +12,7 @@ import type {
   WorkItemDetailResponse,
 } from "@ygg/protocol";
 import { STRINGS } from "../i18n/strings.js";
+import { resolveEffectiveCoordinatorChoice } from "../state/agent-settings.js";
 import { formatBoardTimestamp } from "../state/board.js";
 import {
   resolveHistoricalAnchor,
@@ -37,7 +39,6 @@ import {
   ConversationCardView,
   type CardActionCallbacks,
 } from "./ConversationCardView.js";
-import { CoordinatorPicker } from "./CoordinatorPicker.js";
 import { AgentQuotaHint } from "./AgentQuotaHint.js";
 import { MarkdownText } from "./MarkdownText.js";
 
@@ -132,12 +133,14 @@ const INITIAL_COMPOSER_STATE: ComposerDraftState = {
   draft: "",
   sendError: null,
   sendErrorCanRetry: false,
+  coordinatorRequired: false,
   pendingYesNudge: null,
   pendingClosedTaskOffer: null,
 };
 
 type ConversationViewProps = {
   conversation: ProjectConversation | null;
+  effectiveCoordinator?: AgentChoice | null;
   entries: readonly ConversationEntry[];
   nextBeforeSeq: number | null;
   loadingHistory: boolean;
@@ -150,13 +153,15 @@ type ConversationViewProps = {
   taskOutcomes?: readonly TaskOutcome[];
   taskDetailsByWorkItemId?: ReadonlyMap<string, WorkItemDetailResponse>;
   boardScene: BoardScene | null;
-  profiles: readonly (Profile | PublicProfile)[];
-  agents: readonly CoordinatorAgentInfo[];
+  profiles?: readonly (Profile | PublicProfile)[];
+  agents?: readonly CoordinatorAgentInfo[];
   composerAnchors: readonly ComposerAnchorChip[];
-  coordinatorBusy: boolean;
-  coordinatorError: string | null;
-  onSelectCoordinator: (profileId: string) => Promise<void>;
-  onOpenProfilesSettings: () => void;
+  coordinatorBusy?: boolean;
+  coordinatorError?: string | null;
+  initialCoordinatorRequired?: boolean;
+  onSelectCoordinator?: (profileId: string) => Promise<void>;
+  onOpenAgentSettings?: () => void;
+  onOpenProfilesSettings?: () => void;
   onLoadEarlier: () => Promise<void>;
   onSendMessage: SendConversationMessageFn;
   onRemoveAnchor: (anchor: { featureId: string; sampleId?: string }) => void;
@@ -166,6 +171,7 @@ type ConversationViewProps = {
 
 export function ConversationView({
   conversation,
+  effectiveCoordinator,
   entries,
   nextBeforeSeq,
   loadingHistory,
@@ -178,12 +184,9 @@ export function ConversationView({
   taskDetailsByWorkItemId,
   taskOutcomes,
   boardScene,
-  profiles,
-  agents,
   composerAnchors,
-  coordinatorBusy,
-  coordinatorError,
-  onSelectCoordinator,
+  initialCoordinatorRequired = false,
+  onOpenAgentSettings,
   onOpenProfilesSettings,
   onLoadEarlier,
   onSendMessage,
@@ -191,7 +194,10 @@ export function ConversationView({
   onOpenBoardAnchor,
   cardCallbacks,
 }: ConversationViewProps) {
-  const [composer, setComposer] = useState<ComposerDraftState>(INITIAL_COMPOSER_STATE);
+  const [composer, setComposer] = useState<ComposerDraftState>(() => ({
+    ...INITIAL_COMPOSER_STATE,
+    coordinatorRequired: initialCoordinatorRequired,
+  }));
   const [sending, setSending] = useState(false);
   const [highlightedCardId, setHighlightedCardId] = useState<string | null>(null);
 
@@ -201,15 +207,28 @@ export function ConversationView({
 
   const disconnected = isConnectionDisconnected(connectionStatus, isDemoMode);
   const projectId = conversation?.projectId ?? null;
+  const resolvedCoordinator =
+    effectiveCoordinator !== undefined
+      ? effectiveCoordinator
+      : resolveEffectiveCoordinatorChoice(null, conversation);
+  const hasCoordinator = resolvedCoordinator !== null;
+  const coordinatorKey = resolvedCoordinator
+    ? `${resolvedCoordinator.profileId}\0${resolvedCoordinator.model ?? ""}`
+    : "";
+
   useEffect(() => {
     setComposer(prev => ({
       ...prev,
       sendError: null,
       sendErrorCanRetry: false,
+      coordinatorRequired: false,
       pendingYesNudge: null,
       pendingClosedTaskOffer: null,
     }));
-  }, [projectId]);
+  }, [projectId, coordinatorKey]);
+
+  const needsCoordinator = !hasCoordinator || Boolean(composer.coordinatorRequired);
+  const openAgentSettings = onOpenAgentSettings ?? onOpenProfilesSettings ?? (() => {});
 
   const workItemsById = useMemo(
     () => new Map(workItems.map(item => [item.id, item])),
@@ -241,7 +260,7 @@ export function ConversationView({
     text: string,
     opts: { bypassYesGuard?: boolean; route?: SendConversationMessageRequest["route"] } = {},
   ) {
-    if (!text || sending) return;
+    if (!text || sending || needsCoordinator) return;
     setSending(true);
     setComposer(prev => ({ ...prev, sendError: null }));
     try {
@@ -267,7 +286,7 @@ export function ConversationView({
 
   async function handleSubmit(bypassYesGuard = false) {
     const trimmed = composer.draft.trim();
-    if (!trimmed || sending) return;
+    if (!trimmed || sending || needsCoordinator) return;
     await submitText(trimmed, { bypassYesGuard });
   }
 
@@ -300,43 +319,24 @@ export function ConversationView({
     </div>
   ) : null;
 
-  if (!conversation || conversation.coordinator === null) {
-    const picker = (
-      <CoordinatorPicker
-        profiles={profiles}
-        agents={agents}
-        busy={coordinatorBusy}
-        error={coordinatorError}
-        onSelectProfile={onSelectCoordinator}
-        onManageProfiles={onOpenProfilesSettings}
-      />
-    );
-    if (!syncErrorBanner) return picker;
-    return (
-      <div className="m8-conversation">
-        {syncErrorBanner}
-        {picker}
-      </div>
-    );
-  }
-
+  const activeCoordinator = conversation?.coordinator ?? null;
   const coordinatorInactive = disconnected
     ? null
-    : describeCoordinatorInactiveState(conversation.coordinator);
+    : describeCoordinatorInactiveState(activeCoordinator);
 
   return (
     <div className="m8-conversation">
       {syncErrorBanner}
-      {conversation.coordinator.status === "error" && conversation.coordinator.quotaError && (
+      {activeCoordinator?.status === "error" && activeCoordinator.quotaError && (
         <div className="inline-error m8-sync-error-banner m8-quota-error-banner" role="alert">
           <div className="m8-quota-error-copy">
             <strong>{STRINGS.coordinator.quotaExhaustedTitle}</strong>
-            <AgentQuotaHint {...conversation.coordinator.quotaError} />
+            <AgentQuotaHint {...activeCoordinator.quotaError} />
           </div>
           <button
             type="button"
             className="btn btn-sm btn-subtle"
-            onClick={onOpenProfilesSettings}
+            onClick={onOpenProfilesSettings ?? openAgentSettings}
           >
             {STRINGS.coordinator.manageProfiles}
           </button>
@@ -372,10 +372,23 @@ export function ConversationView({
         )}
 
         {entries.length === 0 ? (
-          <div className="m8-transcript-empty">
-            <h2>{STRINGS.conversation.emptyTitle}</h2>
-            <p className="muted-note">{STRINGS.conversation.emptyBody}</p>
-          </div>
+          !hasCoordinator ? (
+            <div className="m8-transcript-empty m8-no-coordinator-empty" data-no-coordinator="true">
+              <p className="m8-no-coordinator-sentence">{STRINGS.agents.noCoordinatorSentence}</p>
+              <button
+                type="button"
+                className="btn btn-primary"
+                onClick={openAgentSettings}
+              >
+                {STRINGS.agents.openAgentSettings}
+              </button>
+            </div>
+          ) : (
+            <div className="m8-transcript-empty">
+              <h2>{STRINGS.conversation.emptyTitle}</h2>
+              <p className="muted-note">{STRINGS.conversation.emptyBody}</p>
+            </div>
+          )
         ) : (
           <div className="m8-transcript-items">
             {entries.map(entry => {
@@ -595,7 +608,24 @@ export function ConversationView({
           </div>
         )}
 
-        {coordinatorInactive && (
+        {(composer.coordinatorRequired || (!hasCoordinator && entries.length > 0)) && (
+          <div
+            className="m8-coordinator-required-banner"
+            role="alert"
+            data-coordinator-required="true"
+          >
+            <span>{STRINGS.agents.noCoordinatorSentence}</span>
+            <button
+              type="button"
+              className="btn btn-sm btn-primary"
+              onClick={openAgentSettings}
+            >
+              {STRINGS.agents.openAgentSettings}
+            </button>
+          </div>
+        )}
+
+        {coordinatorInactive && !needsCoordinator && (
           <div
             className="m8-coordinator-inactive-note"
             role="status"
@@ -610,12 +640,14 @@ export function ConversationView({
           </div>
         )}
 
-        <div className="prompt-box m8-composer-box">
+        <div className={`prompt-box m8-composer-box ${needsCoordinator ? "is-disabled" : ""}`}>
           <textarea
             ref={textareaRef}
             className="prompt-input"
             rows={2}
             value={composer.draft}
+            disabled={needsCoordinator}
+            title={needsCoordinator ? STRINGS.agents.composerDisabledReason : undefined}
             onChange={event => {
               const nextDraft = event.target.value;
               setComposer(prev => ({
@@ -626,14 +658,22 @@ export function ConversationView({
               }));
             }}
             onKeyDown={handleKeyDown}
-            placeholder={STRINGS.conversation.composerPlaceholder}
-            aria-label={STRINGS.conversation.composerPlaceholder}
+            placeholder={
+              needsCoordinator
+                ? STRINGS.agents.composerDisabledReason
+                : STRINGS.conversation.composerPlaceholder
+            }
+            aria-label={
+              needsCoordinator
+                ? STRINGS.agents.composerDisabledReason
+                : STRINGS.conversation.composerPlaceholder
+            }
           />
           <div className="prompt-actions">
             <button
               type="button"
               className="btn btn-sm btn-primary"
-              disabled={sending || !composer.draft.trim()}
+              disabled={needsCoordinator || sending || !composer.draft.trim()}
               onClick={() => void handleSubmit(false)}
             >
               {sending ? STRINGS.conversation.sending : STRINGS.conversation.send}

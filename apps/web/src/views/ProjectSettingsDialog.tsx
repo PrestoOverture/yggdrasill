@@ -1,33 +1,37 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
 import type {
+  AgentChoice,
   AgentEvent,
+  AgentSettings,
+  AgentSettingsResponse,
   BrowserSession,
+  CheckProfileRequest,
   CreateProfileRequest,
   PairingLinkResponse,
   Profile,
+  ProfileCheckResult,
   Project,
   ProjectConversation,
   ProjectSettings,
   ProviderChangeConfirmationRequired,
   PublicProfile,
   Run,
+  UpdateAgentSettingsRequest,
   UpdateProfileRequest,
   UpdateProjectSettingsRequest,
   WorkItem,
   WorkerAutonomy,
 } from "@ygg/protocol";
 import { STRINGS } from "../i18n/strings.js";
+import type { AgentsSettingsScope } from "../state/agent-settings.js";
 import {
   executeCreatePairingLink,
   executeRevokeBrowserSession,
   executeSignOutBrowser,
 } from "../state/browser-auth.js";
-import {
-  deriveCoordinatorProfileChoices,
-  describeCoordinatorInactiveState,
-  resolveCoordinatorSuccessNotice,
-  type CoordinatorAgentInfo,
-  type SelectCoordinatorOutcome,
+import type {
+  CoordinatorAgentInfo,
+  SelectCoordinatorOutcome,
 } from "../state/m8-coordinator.js";
 import {
   applyProjectSettingsSaveResult,
@@ -38,45 +42,22 @@ import {
 } from "../state/m8-settings.js";
 import type { SessionViewModel } from "../state/viewModels.js";
 import { AcceptanceSettingsFields } from "./AcceptanceSettingsFields.js";
+import { AgentSettingsPanel } from "./AgentSettingsPanel.js";
 import { BrowserSessionsView } from "./BrowserSessionsView.js";
+import { copyTextToClipboard } from "./clipboard.js";
 import { HistoryView } from "./HistoryView.js";
 import { ProfilesManager } from "./ProfilesManager.js";
 
-export type SettingsTab = "coordinator" | "project" | "profiles" | "browsers" | "history";
-
-async function copyTextToClipboard(text: string): Promise<boolean> {
-  if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
-    try {
-      await navigator.clipboard.writeText(text);
-      return true;
-    } catch {
-      // Fall back to execCommand below.
-    }
-  }
-  if (typeof document !== "undefined") {
-    try {
-      const textarea = document.createElement("textarea");
-      textarea.value = text;
-      textarea.setAttribute("readonly", "");
-      textarea.style.position = "fixed";
-      textarea.style.opacity = "0";
-      document.body.appendChild(textarea);
-      textarea.select();
-      const copied = document.execCommand("copy");
-      document.body.removeChild(textarea);
-      return copied;
-    } catch {
-      return false;
-    }
-  }
-  return false;
-}
+export type SettingsTab = "agents" | "project" | "profiles" | "browsers" | "history";
 
 type ProjectSettingsDialogProps = {
   initialTab?: SettingsTab;
+  initialAgentsScope?: AgentsSettingsScope;
   project: Project | null;
   settings: ProjectSettings | null;
   conversation: ProjectConversation | null;
+  appAgentSettings?: AgentSettings | null;
+  initialProfileChecks?: readonly ProfileCheckResult[];
   profiles: readonly (Profile | PublicProfile)[];
   agents: readonly CoordinatorAgentInfo[];
   catalogLoading: boolean;
@@ -88,6 +69,7 @@ type ProjectSettingsDialogProps = {
   timelines: ReadonlyMap<string, readonly AgentEvent[]>;
   workItems?: readonly WorkItem[];
   pendingProviderChange: ProviderChangeConfirmationRequired | null;
+  pendingProviderChangeModel?: string | null;
   currentBrowserSessionId?: string | null;
   initialBrowserSessions?: readonly BrowserSession[];
   onListBrowserSessions?: () => Promise<BrowserSession[]>;
@@ -96,8 +78,13 @@ type ProjectSettingsDialogProps = {
   onCreatePairingLink?: () => Promise<PairingLinkResponse>;
   onSignedOut?: () => void;
   onRefreshCatalog: () => void;
+  onGetAgentSettings?: () => Promise<AgentSettingsResponse>;
+  onUpdateAgentSettings?: (payload: UpdateAgentSettingsRequest) => Promise<AgentSettingsResponse>;
+  onListProfileChecks?: () => Promise<ProfileCheckResult[]>;
+  onCheckProfile?: (profileId: string, payload?: CheckProfileRequest) => Promise<ProfileCheckResult>;
+  onAppAgentSettingsLoaded?: (settings: AgentSettings) => void;
   onSelectCoordinator: (
-    profileId: string,
+    choice: AgentChoice,
     confirmationToken?: string,
   ) => Promise<SelectCoordinatorOutcome | void>;
   onCancelProviderChange: () => void;
@@ -109,10 +96,13 @@ type ProjectSettingsDialogProps = {
 };
 
 export function ProjectSettingsDialog({
-  initialTab = "project",
+  initialTab = "agents",
+  initialAgentsScope,
   project,
   settings,
   conversation,
+  appAgentSettings = null,
+  initialProfileChecks = [],
   profiles,
   agents,
   catalogLoading,
@@ -124,6 +114,7 @@ export function ProjectSettingsDialog({
   timelines,
   workItems = [],
   pendingProviderChange,
+  pendingProviderChangeModel = null,
   currentBrowserSessionId = null,
   initialBrowserSessions = [],
   onListBrowserSessions,
@@ -132,6 +123,11 @@ export function ProjectSettingsDialog({
   onCreatePairingLink,
   onSignedOut,
   onRefreshCatalog,
+  onGetAgentSettings,
+  onUpdateAgentSettings,
+  onListProfileChecks,
+  onCheckProfile,
+  onAppAgentSettingsLoaded,
   onSelectCoordinator,
   onCancelProviderChange,
   onUpdateSettings,
@@ -141,9 +137,6 @@ export function ProjectSettingsDialog({
   onClose,
 }: ProjectSettingsDialogProps) {
   const [tab, setTab] = useState<SettingsTab>(initialTab);
-  const [coordinatorProfileId, setCoordinatorProfileId] = useState(
-    settings?.coordinatorProfileId ?? "",
-  );
   const [instructions, setInstructions] = useState(settings?.instructions ?? "");
   const [decisions, setDecisions] = useState(settings?.decisions ?? "");
   const [maxConcurrentTasks, setMaxConcurrentTasks] = useState(
@@ -190,7 +183,6 @@ export function ProjectSettingsDialog({
   }, [tab, refreshBrowserSessions]);
 
   useEffect(() => {
-    setCoordinatorProfileId(settings?.coordinatorProfileId ?? "");
     setInstructions(settings?.instructions ?? "");
     setDecisions(settings?.decisions ?? "");
     setMaxConcurrentTasks(String(settings?.maxConcurrentTasks ?? 2));
@@ -201,7 +193,7 @@ export function ProjectSettingsDialog({
 
   useEffect(() => {
     if (pendingProviderChange) {
-      setTab("coordinator");
+      setTab("agents");
     }
   }, [pendingProviderChange]);
 
@@ -213,16 +205,6 @@ export function ProjectSettingsDialog({
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, [onClose]);
 
-  const coordinatorChoices = useMemo(
-    () => deriveCoordinatorProfileChoices(profiles, agents),
-    [profiles, agents],
-  );
-
-  const profileNames = useMemo(
-    () => new Map(profiles.map(p => [p.id, p.name])),
-    [profiles],
-  );
-
   const workItemSessionIds = useMemo(
     () =>
       new Set(
@@ -232,46 +214,6 @@ export function ProjectSettingsDialog({
       ),
     [workItems],
   );
-
-  async function handleSaveCoordinator(event: FormEvent) {
-    event.preventDefault();
-    if (!project || !coordinatorProfileId || saving) return;
-    setSaving(true);
-    setError(null);
-    setNotice(null);
-    try {
-      const outcome = await onSelectCoordinator(coordinatorProfileId);
-      const nextNotice = resolveCoordinatorSuccessNotice(outcome, "update");
-      if (nextNotice) {
-        setNotice(nextNotice);
-      }
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to update coordinator");
-    } finally {
-      setSaving(false);
-    }
-  }
-
-  async function handleConfirmProviderSwitch() {
-    if (!pendingProviderChange || saving) return;
-    setSaving(true);
-    setError(null);
-    setNotice(null);
-    try {
-      const outcome = await onSelectCoordinator(
-        pendingProviderChange.toProfileId,
-        pendingProviderChange.confirmationToken,
-      );
-      const nextNotice = resolveCoordinatorSuccessNotice(outcome, "switch");
-      if (nextNotice) {
-        setNotice(nextNotice);
-      }
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to switch coordinator provider");
-    } finally {
-      setSaving(false);
-    }
-  }
 
   async function handleSaveSettings(event: FormEvent) {
     event.preventDefault();
@@ -377,7 +319,7 @@ export function ProjectSettingsDialog({
   }
 
   const tabs: { id: SettingsTab; label: string }[] = [
-    { id: "coordinator", label: STRINGS.settings.tabs.coordinator },
+    { id: "agents", label: STRINGS.settings.tabs.agents },
     { id: "project", label: STRINGS.settings.tabs.project },
     { id: "profiles", label: STRINGS.settings.tabs.profiles },
     { id: "browsers", label: STRINGS.settings.tabs.browsers },
@@ -443,103 +385,33 @@ export function ProjectSettingsDialog({
             </div>
           )}
 
-          {tab === "coordinator" && (
-            <div className="m8-settings-pane">
-              {!project ? (
-                <p className="muted-note">{STRINGS.shell.noProjectTitle}</p>
-              ) : (
-                <>
-                  {pendingProviderChange && (
-                    <div className="m8-confirm-box" role="alertdialog" aria-label={STRINGS.coordinator.providerChangeTitle}>
-                      <strong>{STRINGS.coordinator.providerChangeTitle}</strong>
-                      <p>{STRINGS.coordinator.providerChangeBody}</p>
-                      <div className="m8-kv-row">
-                        <span>From</span>
-                        <strong>
-                          {profileNames.get(pendingProviderChange.fromProfileId) ??
-                            pendingProviderChange.fromProfileId}
-                        </strong>
-                      </div>
-                      <div className="m8-kv-row">
-                        <span>To</span>
-                        <strong>
-                          {profileNames.get(pendingProviderChange.toProfileId) ??
-                            pendingProviderChange.toProfileId}
-                        </strong>
-                      </div>
-                      <div className="m8-card-actions">
-                        <button
-                          type="button"
-                          className="btn btn-sm btn-primary"
-                          disabled={saving}
-                          onClick={() => void handleConfirmProviderSwitch()}
-                        >
-                          {STRINGS.coordinator.confirmSwitch}
-                        </button>
-                        <button
-                          type="button"
-                          className="btn btn-sm btn-subtle"
-                          disabled={saving}
-                          onClick={onCancelProviderChange}
-                        >
-                          {STRINGS.coordinator.cancelSwitch}
-                        </button>
-                      </div>
-                    </div>
-                  )}
-
-                  <form className="m8-settings-form" onSubmit={event => void handleSaveCoordinator(event)}>
-                    <div className="field">
-                      <label htmlFor="m8-coordinator-select">
-                        {STRINGS.settings.coordinatorProfileLabel}
-                      </label>
-                      <select
-                        id="m8-coordinator-select"
-                        className="select select-full"
-                        value={coordinatorProfileId}
-                        onChange={event => setCoordinatorProfileId(event.target.value)}
-                      >
-                        <option value="" disabled>
-                          {STRINGS.settings.selectProfilePlaceholder}
-                        </option>
-                        {coordinatorChoices.map(choice => (
-                          <option
-                            key={choice.profile.id}
-                            value={choice.profile.id}
-                            disabled={!choice.compatible}
-                          >
-                            {choice.profile.name} ({choice.agentName})
-                            {!choice.compatible && choice.incompatibleReason
-                              ? ` — ${choice.incompatibleReason}`
-                              : ""}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-
-                    {conversation?.coordinator && (
-                      <div className="m8-kv-row">
-                        <span>{STRINGS.coordinator.statusPrefix}</span>
-                        <span className="meta-pill">
-                          {describeCoordinatorInactiveState(conversation.coordinator)
-                            ?.headerStatus ?? conversation.coordinator.status}
-                        </span>
-                      </div>
-                    )}
-
-                    <div className="modal-footer">
-                      <button
-                        type="submit"
-                        className="btn btn-primary"
-                        disabled={saving || !coordinatorProfileId}
-                      >
-                        {saving ? STRINGS.coordinator.startingCoordinator : STRINGS.settings.applyCoordinator}
-                      </button>
-                    </div>
-                  </form>
-                </>
-              )}
-            </div>
+          {tab === "agents" && (
+            <AgentSettingsPanel
+              project={project}
+              projectSettings={settings}
+              conversation={conversation}
+              profiles={profiles}
+              agents={agents}
+              catalogLoading={catalogLoading}
+              initialScope={initialAgentsScope}
+              initialAppSettings={appAgentSettings}
+              initialProfileChecks={initialProfileChecks}
+              pendingProviderChange={pendingProviderChange}
+              pendingProviderChangeModel={pendingProviderChangeModel}
+              onGetAgentSettings={onGetAgentSettings}
+              onUpdateAgentSettings={onUpdateAgentSettings}
+              onListProfileChecks={onListProfileChecks}
+              onCheckProfile={onCheckProfile}
+              onSelectCoordinator={onSelectCoordinator}
+              onCancelProviderChange={onCancelProviderChange}
+              onUpdateProjectSettings={onUpdateSettings}
+              onAppAgentSettingsLoaded={onAppAgentSettingsLoaded}
+              onOpenProfilesTab={() => {
+                setTab("profiles");
+                setError(null);
+                setNotice(null);
+              }}
+            />
           )}
 
           {tab === "project" && (

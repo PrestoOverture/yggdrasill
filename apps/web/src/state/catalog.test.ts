@@ -64,4 +64,60 @@ describe("agents and profiles catalog derivation", () => {
     const unprofiled = deriveUnavailableAgentsWithoutProfile(profiles, agents);
     expect(unprofiled.map(a => a.id)).toEqual(["kimi"]);
   });
+
+  test("preserves modelEnv, modelArg, mcpSupported, and autonomousWorkerEligible across agent payload shapes", () => {
+    const flat = normalizeAgentsResponse([
+      {
+        id: "claude",
+        name: "Claude Code",
+        command: "npx",
+        args: [],
+        modelEnv: "ANTHROPIC_MODEL",
+        available: true,
+        mcpSupported: true,
+        autonomousWorkerEligible: true,
+      },
+    ]);
+    expect(flat[0]).toMatchObject({
+      id: "claude",
+      modelEnv: "ANTHROPIC_MODEL",
+      mcpSupported: true,
+      autonomousWorkerEligible: true,
+    });
+
+    const paired = normalizeAgentsResponse([
+      {
+        def: { id: "qwen", name: "Qwen Code", command: "qwen", args: ["--acp"], modelArg: "--model" },
+        availability: {
+          id: "qwen",
+          available: true,
+          mcpSupported: true,
+          autonomousWorkerEligible: false,
+        },
+      },
+    ]);
+    expect(paired[0]).toMatchObject({
+      id: "qwen",
+      modelArg: "--model",
+      mcpSupported: true,
+      autonomousWorkerEligible: false,
+    });
+
+    const envelope = normalizeAgentsResponse({
+      agents: [{ id: "opencode", name: "OpenCode", command: "opencode", args: ["acp"] }],
+      availability: [
+        {
+          id: "opencode",
+          available: true,
+          mcpSupported: false,
+          autonomousWorkerEligible: false,
+        },
+      ],
+    });
+    expect(envelope[0]).toMatchObject({
+      id: "opencode",
+      mcpSupported: false,
+      autonomousWorkerEligible: false,
+    });
+  });
 });

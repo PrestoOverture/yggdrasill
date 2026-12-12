@@ -111,12 +111,14 @@ export type ComposerSubmitResult =
   | { status: "sent" }
   | { status: "point_to_approval"; pendingApprovalCardIds: readonly string[]; text: string }
   | { status: "offer_coordinator"; offer: ClosedTaskFallbackOffer }
+  | { status: "coordinator_required" }
   | { status: "error"; message: string; canRetry?: boolean };
 
 export type ComposerDraftState = {
   draft: string;
   sendError: string | null;
   sendErrorCanRetry?: boolean;
+  coordinatorRequired?: boolean;
   pendingYesNudge: {
     pendingApprovalCardIds: readonly string[];
     text: string;
@@ -714,6 +716,19 @@ function getErrorStatus(error: unknown): number | null {
   return typeof status === "number" ? status : null;
 }
 
+function getErrorCode(error: unknown): string | null {
+  if (typeof error !== "object" || error === null) return null;
+  const code = (error as { code?: unknown }).code;
+  return typeof code === "string" ? code : null;
+}
+
+/**
+ * Returns true when the server rejected a message with HTTP 409 `coordinator_required`.
+ */
+export function isCoordinatorRequiredError(error: unknown): boolean {
+  return getErrorStatus(error) === 409 && getErrorCode(error) === "coordinator_required";
+}
+
 /**
  * Converts a 409 rejection from an implicit `#n` conversation send (e.g. a Task that is stopping
  * or blocked on worktree recovery) into the same coordinator-fallback offer.
@@ -791,6 +806,9 @@ export async function executeComposerSubmit(params: {
     await onSendMessage(text, anchors, route ? { route } : undefined);
     return { status: "sent" };
   } catch (err) {
+    if (isCoordinatorRequiredError(err)) {
+      return { status: "coordinator_required" };
+    }
     const offer = buildClosedTaskOfferFromError(err, text, workItems, route);
     if (offer) {
       return { status: "offer_coordinator", offer };
@@ -814,6 +832,7 @@ export function applyComposerSubmitResult(
         draft: "",
         sendError: null,
         sendErrorCanRetry: false,
+        coordinatorRequired: false,
         pendingYesNudge: null,
         pendingClosedTaskOffer: null,
       };
@@ -824,6 +843,15 @@ export function applyComposerSubmitResult(
         sendErrorCanRetry: false,
         pendingYesNudge: null,
         pendingClosedTaskOffer: result.offer,
+      };
+    case "coordinator_required":
+      return {
+        ...state,
+        sendError: null,
+        sendErrorCanRetry: false,
+        coordinatorRequired: true,
+        pendingYesNudge: null,
+        pendingClosedTaskOffer: null,
       };
     case "point_to_approval":
       return {

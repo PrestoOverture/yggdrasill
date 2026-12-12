@@ -1,4 +1,4 @@
-import type { Project, ProjectCoordinator } from "@ygg/protocol";
+import type { AgentChoice, Project, ProjectCoordinator } from "@ygg/protocol";
 import { STRINGS } from "../i18n/strings.js";
 import { describeCoordinatorInactiveState } from "../state/m8-coordinator.js";
 import type { ViewMode } from "../state/preferences.js";
@@ -6,7 +6,9 @@ import type { ViewMode } from "../state/preferences.js";
 type MiddleHeaderProps = {
   project: Project | null;
   coordinator: ProjectCoordinator | null;
-  coordinatorProfileName: string | null;
+  coordinatorChoice?: AgentChoice | null;
+  coordinatorLabel?: string | null;
+  coordinatorProfileName?: string | null;
   mode: ViewMode;
   onChangeMode: (mode: ViewMode) => void;
   onOpenCoordinatorSettings: () => void;
@@ -17,10 +19,24 @@ type MiddleHeaderProps = {
   canToggleRightPanel: boolean;
 };
 
+function formatFallbackCoordinatorLabel(
+  choice: AgentChoice,
+  profileName: string | null | undefined,
+): string {
+  const baseName = profileName
+    ? choice.profileId.startsWith("default:")
+      ? profileName.replace(/\s*·\s*default$/i, "").trim() || profileName
+      : profileName
+    : choice.profileId;
+  return choice.model ? `${baseName} · ${choice.model}` : baseName;
+}
+
 export function MiddleHeader({
   project,
   coordinator,
-  coordinatorProfileName,
+  coordinatorChoice,
+  coordinatorLabel = null,
+  coordinatorProfileName = null,
   mode,
   onChangeMode,
   onOpenCoordinatorSettings,
@@ -31,6 +47,18 @@ export function MiddleHeader({
   canToggleRightPanel,
 }: MiddleHeaderProps) {
   const inactiveCoordinator = disconnected ? null : describeCoordinatorInactiveState(coordinator);
+  const effectiveChoice: AgentChoice | null =
+    coordinatorChoice !== undefined
+      ? coordinatorChoice
+      : coordinator
+        ? {
+            profileId: coordinator.profileId,
+            ...(coordinator.model ? { model: coordinator.model } : {}),
+          }
+        : null;
+  const pillText = effectiveChoice
+    ? (coordinatorLabel ?? formatFallbackCoordinatorLabel(effectiveChoice, coordinatorProfileName))
+    : STRINGS.coordinator.noCoordinatorBadge;
 
   return (
     <header className="m8-middle-header">
@@ -51,7 +79,9 @@ export function MiddleHeader({
                   ? inactiveCoordinator.headerTitle
                   : coordinator
                     ? `${STRINGS.coordinator.statusPrefix}: ${coordinator.status}`
-                    : undefined
+                    : effectiveChoice
+                      ? STRINGS.agents.openAgentSettings
+                      : undefined
             }
           >
             <span
@@ -59,25 +89,23 @@ export function MiddleHeader({
               data-tone={
                 disconnected
                   ? "muted"
-                  : !coordinator
+                  : !effectiveChoice
                     ? "neutral"
-                    : inactiveCoordinator
-                      ? inactiveCoordinator.tone
-                      : coordinator.status === "running"
-                        ? "active"
-                        : coordinator.status === "error"
-                          ? "danger"
-                          : coordinator.status === "awaiting_approval"
-                            ? "warning"
-                            : "positive"
+                    : !coordinator
+                      ? "muted"
+                      : inactiveCoordinator
+                        ? inactiveCoordinator.tone
+                        : coordinator.status === "running"
+                          ? "active"
+                          : coordinator.status === "error"
+                            ? "danger"
+                            : coordinator.status === "awaiting_approval"
+                              ? "warning"
+                              : "positive"
               }
               aria-hidden="true"
             />
-            <span className="m8-coordinator-pill-text">
-              {coordinator
-                ? `${STRINGS.coordinator.coordinatorPrefix} ${coordinatorProfileName ?? coordinator.profileId}`
-                : STRINGS.coordinator.noCoordinatorBadge}
-            </span>
+            <span className="m8-coordinator-pill-text">{pillText}</span>
             {inactiveCoordinator && (
               <span className="m8-coordinator-pill-status" data-coordinator-inactive="true">
                 {inactiveCoordinator.headerStatus}
