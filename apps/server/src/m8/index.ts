@@ -303,6 +303,15 @@ export function createM8Engine(store: Store, sessions: SessionManager, hub: Retu
     return message;
   }
 
+  // Both kinds of follow-up wake a parked worker through the normal delivery
+  // queue, including when an integration diagnostic is already waiting.
+  function messageTask(current: Project, taskId: string, text: string, source: "user" | "coordinator", conversationMessageId?: string) {
+    const message = projectState.write(current.id, tx => tasks.queue(tx, tasks.check(current.id, taskId), text, source,
+      { conversationMessageId, route: Boolean(conversationMessageId) }));
+    tasks.pump(current);
+    return message;
+  }
+
   return {
     ready, boardRecovery, tempCleanup, tick, tasks, project, coordinator, acceptance,
     async shutdown() {
@@ -398,11 +407,7 @@ export function createM8Engine(store: Store, sessions: SessionManager, hub: Retu
           message(taskId: string, text: string) {
             const turn = activeCoordinator(current, sessionId);
             tasks.guardWorkerText(tasks.check(id, taskId), text);
-            const conversationMessageId = turn.conversationMessageId;
-            const routed = projectState.write(id, tx => tasks.queue(tx, tasks.check(id, taskId), sessions.redact(sessionId, text), "coordinator",
-              { conversationMessageId, route: Boolean(conversationMessageId) }));
-            tasks.pump(current);
-            return routed;
+            return messageTask(current, taskId, sessions.redact(sessionId, text), "coordinator", turn.conversationMessageId);
           },
           cancel(taskId: string) {
             activeCoordinator(current, sessionId);
@@ -446,9 +451,7 @@ export function createM8Engine(store: Store, sessions: SessionManager, hub: Retu
       }
     },
     direct(current: Project, taskId: string, text: string) {
-      const message = projectState.write(current.id, tx => tasks.queue(tx, tasks.check(current.id, taskId), text, "user"));
-      tasks.pump(current);
-      return message;
+      return messageTask(current, taskId, text, "user");
     },
   };
 }

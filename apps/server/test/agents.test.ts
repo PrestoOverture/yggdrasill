@@ -833,7 +833,7 @@ test("registry launch arguments pin Claude and Codex ACP", async () => {
       command: "npx", args: ["-y", "@agentclientprotocol/claude-agent-acp@0.114.0"],
     });
     expect(registry.get("codex")).toMatchObject({
-      command: "npx", args: ["-y", "@agentclientprotocol/codex-acp@2.13.0"],
+      command: "npx", args: ["-y", "@agentclientprotocol/codex-acp@2.14.1"],
     });
   } finally {
     await h.close();

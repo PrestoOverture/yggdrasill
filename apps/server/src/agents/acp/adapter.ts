@@ -487,7 +487,13 @@ export function spawnAcp({ agentId, command, args, cwd, env, secretValues, priva
       const status = await agent.request("auth/status", {}).catch(() => undefined);
       if (!status) return "unknown";
       if (status.state !== "unknown") return status.state;
-      return Promise.race([authUpdate.promise, Bun.sleep(1200).then(() => "unknown")]);
+      // Codex can take several seconds to read the account after initialization.
+      const timeout = setTimeout(() => authUpdate.resolve("unknown"), 6000);
+      try {
+        return await authUpdate.promise;
+      } finally {
+        clearTimeout(timeout);
+      }
     },
     async discoverModels() {
       const options = hasSessionOptions

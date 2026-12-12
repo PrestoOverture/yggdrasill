@@ -116,8 +116,13 @@ async function commitFiles(root: string, title: string) {
   return gitLine(root, "rev-parse", "HEAD");
 }
 
-const codexUserConfig = `profile = "personal"
+const codexUserConfig = `notify = ["personal-notify"]
+allow_login_shell = true
+[shell_environment_policy]
+experimental_use_profile = true
 [profiles.personal.features]
+hooks = true
+shell_snapshot = true
 apps = true
 plugins = true
 [mcp_servers.drive]
@@ -129,8 +134,17 @@ command = "fake-personal-mcp"
 const codexSessionConfig = JSON.stringify({
   "mcp_servers.session-mcp.command": "fake-session-mcp",
   mcp_servers: { calendar: { command: "fake-calendar-mcp" } },
+  notify: ["session-notify"],
+  hooks: { SessionStart: [{ command: "session-start" }] },
+  "hooks.Stop": [{ command: "session-stop" }],
+  profiles: { personal: { notify: ["profile-notify"], features: { hooks: true } } },
+  "profiles.personal.notify": ["profile-notify"],
+  allow_login_shell: true,
+  shell_environment_policy: { experimental_use_profile: true, inherit: "core" },
+  "shell_environment_policy.experimental_use_profile": true,
   "features.apps": true,
-  features: { apps: true, plugins: true, other: false },
+  "features.hooks": true,
+  features: { apps: true, plugins: true, hooks: true, other: false },
 });
 
 async function harness(options: {
@@ -945,7 +959,7 @@ for (const swapAgents of [false, true]) {
         "head -c 99999999999 tracked.txt", "head -n 40 -", `head -n 40 ${shellQuote(join(h.dataDir, "ygg.db"))}`,
         "tail -f tracked.txt", "tail -n 2 -f tracked.txt", "tail -2 tracked.txt", "tail -n 2 outside.txt",
         "tail -c 99999999999 tracked.txt", "tail -n 2 ../data/ygg.db", "tail -n 2 outside-dir/ygg.db"];
-      // codex-acp 2.13.0 leaves shlex's three adjacent quoted chunks in rawInput.command.
+      // codex-acp 2.14.1 leaves shlex's three adjacent quoted chunks in rawInput.command.
       const codexSearch = {
         title: "Search for '^#{1,4} ' in architecture.md",
         command: `"rg -n '"'^#{1,4} '"' docs/architecture.md"`,
@@ -1111,33 +1125,43 @@ for (const swapAgents of [false, true]) {
   }, testTimeout);
 }
 
-sandboxTest("launches Codex workers with worktree trust, MCP and Apps isolation, and a read-only config.toml", async () => {
+sandboxTest("Codex workers and profile checks isolate personal programs, Apps and MCP with read-only config", async () => {
   const h = await harness({ codexLaunchProbe: true });
+  const features = {
+    apps: false, connectors: false, plugins: false, hooks: false, codex_hooks: false,
+    shell_snapshot: false, shell_snapshot_v2: false, skill_mcp_dependency_install: false,
+  };
+  const mcp_servers = { drive: { enabled: false }, "team's.notes": { enabled: false } };
+  async function verifyLaunch(cwd: string | RegExp) {
+    const [writeStatus, config, command, ...flags] = (await readFile(h.codexLaunchTrace, "utf8")).trim().split("\n");
+    expect(writeStatus).toMatch(/^[1-9][0-9]*$/);
+    expect(JSON.parse(config)).toEqual({
+      notify: [], allow_login_shell: false, shell_environment_policy: { experimental_use_profile: false, inherit: "core" },
+      features: { ...features, other: false }, mcp_servers,
+    });
+    expect(command).toBe("app-server");
+    for (let i = 0; i < flags.length; i += 2) expect(flags[i]).toBe("-c");
+    const overrides = Bun.TOML.parse(flags.filter((_, index) => index % 2 === 1).join("\n"));
+    const [trusted] = Object.keys((overrides as { projects: object }).projects);
+    if (typeof cwd === "string") expect(trusted).toBe(cwd);
+    else expect(trusted).toMatch(cwd);
+    expect(overrides).toEqual({
+      projects: { [trusted]: { trust_level: "trusted" } },
+      notify: [], allow_login_shell: false, shell_environment_policy: { experimental_use_profile: false },
+      features, mcp_servers, profiles: { personal: { features } },
+    });
+    expect(await readFile(join(h.codexHome, "config.toml"), "utf8")).toBe(codexUserConfig);
+    await writeFile(h.codexLaunchTrace, "");
+  }
   try {
+    expect(await h.api("POST", "/profiles/default:codex/check", 200)).toMatchObject({ currentModel: "fixture-default" });
+    await verifyLaunch(/\/ygg-check-[^/]+$/);
     await h.select();
     for (const [index, workerAutonomy] of ["ask", "autonomous"].entries()) {
       await h.api("PATCH", `${h.base}/settings`, 200, { workerAutonomy });
       await h.create({ title: `Codex ${workerAutonomy}`, brief: "file:worker.txt" });
       const task = await h.ready(index + 1);
-      const cwd = h.store.getSession(task.sessionId!)!.cwd;
-      const trace = (await readFile(h.codexLaunchTrace, "utf8")).trim().split("\n");
-      const [writeStatus, config, command, ...flags] = trace.slice(-13);
-      expect(writeStatus).toMatch(/^[1-9][0-9]*$/);
-      expect(JSON.parse(config)).toEqual({
-        features: { other: false, apps: false, plugins: false },
-        mcp_servers: { drive: { enabled: false }, "team's.notes": { enabled: false } },
-      });
-      expect(command).toBe("app-server");
-      expect(flags.filter((_, index) => index % 2 === 0)).toEqual(Array(5).fill("-c"));
-      const overrides = flags.filter((_, index) => index % 2 === 1).map(value => Bun.TOML.parse(value));
-      expect(overrides).toEqual([
-        { projects: { [cwd]: { trust_level: "trusted" } } },
-        { features: { apps: false } },
-        { features: { plugins: false } },
-        { mcp_servers: { drive: { enabled: false }, "team's.notes": { enabled: false } } },
-        { profiles: { personal: { features: { apps: false, plugins: false } } } },
-      ]);
-      expect(await readFile(join(h.codexHome, "config.toml"), "utf8")).toBe(codexUserConfig);
+      await verifyLaunch(h.store.getSession(task.sessionId!)!.cwd);
     }
   } finally { await h.close(); }
 }, testTimeout);
@@ -1842,6 +1866,8 @@ sandboxTest("cancelled and discarded prerequisites wake the coordinator within o
     expect(await h.api("POST", `${h.taskPath(prerequisite)}/message`, 409, { text })).toEqual(refusal);
     expect(h.store.listSessions(h.project.id).map(session => session.id)).toEqual(sessionIds);
     expect(await h.item(1)).toEqual(workItemSchema.parse(cancelled));
+    const { outputs } = await h.callResults({ name: "message_task", args: { workItemId: prerequisite.id, text } });
+    expect(outputs[0]).toMatchObject({ isError: true, content: [{ text: "Task #1 is cancelled and cannot accept messages" }] });
     expect((await h.detail(prerequisite)).messages).toEqual([]);
     expect((await h.detail(dependent)).workItem).toHaveProperty("wait.blocker.state", "cancelled");
 
@@ -2098,6 +2124,29 @@ sandboxTest("setup failure pauses unless the candidate changed dependencies and 
     restorePath();
     await h.close();
   }
+}, testTimeout);
+
+sandboxTest("coordinator message_task continues an interrupted integration retry in the same worker session", async () => {
+  const h = await harness();
+  try {
+    await h.configureChecks(`printf '%s' '<testsuite><testcase name="broken"><failure/></testcase></testsuite>' > "$YGG_JUNIT_PATH"; exit 1`);
+    await h.select();
+    await h.create({ title: "Retry via MCP", brief: "quick" });
+    const paused = await h.item(1, item => item.state === "interrupted");
+    expect(paused.detail).toContain("Send a message to continue after the integration retry");
+    await h.configureChecks("exit 0");
+    const text = "Retry with the fixed check";
+    const { outputs } = await h.callResults({ name: "message_task", args: { workItemId: paused.id, text } });
+    expect(outputs[0].structuredContent).toMatchObject({ workItemId: paused.id, source: "coordinator", delivery: "queued", text });
+    const ready = await h.ready(1);
+    expect(ready.sessionId).toBe(paused.sessionId);
+    expect(ready.checks.outcome).toBe("passed");
+    expect((await h.detail(ready)).messages).toMatchObject([
+      { delivery: "delivered" },
+      { delivery: "delivered", text: expect.stringContaining("Integration of your committed work failed") },
+      { delivery: "delivered", source: "coordinator", text },
+    ]);
+  } finally { await h.close(); }
 }, testTimeout);
 
 sandboxTest("a test failure sends one repair turn with the output tail and candidate evidence", async () => {
@@ -5691,6 +5740,7 @@ sandboxTest("isolated profile checks join, sanitize, discover models, expire on 
     expect(await h.api("POST", "/profiles/default:no-mcp/check", 200)).toMatchObject({ auth: "unknown", mcp: false });
     const codex = await h.api("POST", "/profiles", 201, { agentId: "codex", name: "Late", env: [
       ...env("unknown"), { key: "FAKE_AUTH_UPDATE", value: "authenticated", secret: false },
+      { key: "FAKE_AUTH_DELAY_MS", value: "2100", secret: false },
     ] });
     expect((await h.api("POST", `/profiles/${codex.id}/check`, 200)).auth).toBe("authenticated");
     expect(h.store.listSessions()).toEqual([]);

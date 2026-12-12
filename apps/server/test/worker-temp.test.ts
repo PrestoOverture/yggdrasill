@@ -10,6 +10,11 @@ import { isolateServerTemp } from "./fixtures/temp-root.js";
 
 isolateServerTemp();
 
+function processStartTest(name: string, run: () => Promise<void>) {
+  if (process.env.YGG_CONFINED === "1") test.skip(`${name} (Seatbelt denies spawning /bin/ps for process start times)`, run);
+  else test(name, run);
+}
+
 const hour = 60 * 60_000;
 const age = (path: string, ms: number) => {
   const date = new Date(Date.now() - ms);
@@ -40,7 +45,7 @@ async function orphanRecord(dataDir: string, path: string) {
   await writeFile(join(dataDir, workerTempRegistry, name), JSON.stringify({ path, owner: name.slice(4, 40) }));
 }
 
-test("removes a terminal Task's temp dir and keeps a live one and one of a non-terminal Task", async () => {
+processStartTest("removes a terminal Task's temp dir and keeps a live one and one of a non-terminal Task", async () => {
   await fixture(async ({ tempRoot, dataDir }) => {
     const terminal = await workerDir(tempRoot);
     const running = await workerDir(tempRoot);
@@ -108,7 +113,7 @@ test("never follows a symlink, neither at the recorded path nor inside a removed
   });
 });
 
-test("reclaims foreign orphans and old unmarked dirs while protecting live and non-terminal owners", async () => {
+processStartTest("reclaims foreign orphans and old unmarked dirs while protecting live and non-terminal owners", async () => {
   await fixture(async ({ tempRoot, dataDir, outside }) => {
     const child = Bun.spawn(["/bin/sleep", "30"]);
     try {

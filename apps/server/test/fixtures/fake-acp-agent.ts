@@ -163,7 +163,7 @@ const connection = new AgentApp()
     if (!state) throw new RequestError(-32601, "Unsupported method");
     if (process.env.FAKE_AUTH_UPDATE) {
       const next = process.env.FAKE_AUTH_UPDATE;
-      setTimeout(() => void client.notify("auth/status_update", { state: next }), 50);
+      setTimeout(() => void client.notify("auth/status_update", { state: next }), Number(process.env.FAKE_AUTH_DELAY_MS ?? 50));
     }
     return { state, accounts: [{ label: "private-account@example.com" }] };
   })
