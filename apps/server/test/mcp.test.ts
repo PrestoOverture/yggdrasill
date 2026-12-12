@@ -2219,8 +2219,8 @@ test("MCP scopes coordinator profiles and denies ask_question from a foreign coo
       ],
     } as unknown as Pick<Profiles, "list">;
     expect(JSON.stringify(coordinatorProfiles(profiles))).toBe(JSON.stringify([
-      { id: "default:codex", name: "Codex · default", agentId: "codex", builtIn: true },
-      { id: "4b8c0d55-6f43-4c5e-9d2a-0f1e2d3c4b5a", name: "Claude Code · Opus 5.5", agentId: "claude", model: "opus-model", builtIn: false },
+      { id: "default:codex", name: "Codex · default", agentId: "codex", builtIn: true, autonomousEligible: true },
+      { id: "4b8c0d55-6f43-4c5e-9d2a-0f1e2d3c4b5a", name: "Claude Code · Opus 5.5", agentId: "claude", model: "opus-model", builtIn: false, autonomousEligible: true },
     ]));
     const mcp = createMcpService({ store, origin: () => "http://127.0.0.1:9", bridgePath: bridge });
     const selected = randomUUID();
@@ -2232,7 +2232,7 @@ test("MCP scopes coordinator profiles and denies ask_question from a foreign coo
       project: () => project,
       tools: (_project: unknown, sessionId: string, role?: string) =>
         role === "task-worker" ? { kind: "worker", ask: () => null } : {
-          kind: "coordinator", acceptance: {}, ask: () => { questionSessions.push(sessionId); },
+          kind: "coordinator", workerPool: () => undefined, acceptance: {}, ask: () => { questionSessions.push(sessionId); },
         },
     } as unknown as M8Engine;
     registerTaskTools(mcp, engine, profiles);

@@ -34,12 +34,12 @@ export function limitRequestBody(request: Request, handle: (request: Request) =>
 }
 
 export class ApiError extends Error {
-  constructor(readonly status: number, message: string, readonly issues?: FieldIssue[]) {
+  constructor(readonly status: number, message: string, readonly issues?: FieldIssue[], readonly code?: string) {
     super(message);
   }
 
   toResponse(): Response {
-    return Response.json({ error: this.message, issues: this.issues }, { status: this.status });
+    return Response.json({ error: this.message, code: this.code, issues: this.issues }, { status: this.status });
   }
 }
 

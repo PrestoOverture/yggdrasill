@@ -1,7 +1,7 @@
 import { randomBytes, randomUUID } from "node:crypto";
 import type { Database } from "bun:sqlite";
 import {
-  DEFAULT_MAX_CONCURRENT_TASKS, DEFAULT_WORKER_AUTONOMY, type AcceptanceRunReport, type ConversationCardEntry, type ConversationEntry,
+  DEFAULT_MAX_CONCURRENT_TASKS, DEFAULT_WORKER_AUTONOMY, type AgentSettingsResponse, type AcceptanceRunReport, type ConversationCardEntry, type ConversationEntry,
   type ConversationMessageEntry, type CreateWorkItemRequest,
   type ProjectConversation, type ProjectSettings, type TaskOutcome, type TaskOutcomeCaughtBy,
   type WorkItem, type WorkItemCandidate, type WorkItemCandidateDiffFlags, type WorkItemMessage, type WorkItemReviewVerdict,
@@ -44,6 +44,7 @@ export type ProjectState = {
   settings: ProjectSettings;
   conversation: ProjectConversation;
   provider?: string;
+  awaitingMessage?: boolean;
   turn?: CoordinatorTurn;
 };
 
@@ -215,12 +216,26 @@ export function openM8Store(db: Database) {
   const getFalsification = db.query<{ body: string }, [string, string, string, string]>(`
     SELECT body FROM m9_falsifications WHERE task = ? AND candidate_sha = ? AND target_sha = ? AND attempt_id = ?
   `);
+  const defaults = records<AgentSettingsResponse>(db, "m8_projects");
+  const agentSettings = (): AgentSettingsResponse => defaults.get("", "agent-settings") ??
+    { revision: 0, settings: { orchestration: {} } };
   const keys = records<string>(db, "m8_projects");
   const providerKey = keys.get("", "provider-key") ?? randomBytes(32).toString("hex");
   keys.set("", "provider-key", providerKey);
 
   return {
-    providerKey,
+    providerKey, agentSettings,
+    effectiveSettings(settings: ProjectSettings) {
+      const profileId = settings.coordinatorProfileId;
+      const agents = profileId ? settings.agents ?? { orchestration: { coordinator: { profileId } } }
+        : agentSettings().settings;
+      return { ...settings, agents, coordinatorProfileId: agents.orchestration.coordinator?.profileId ?? null };
+    },
+    saveAgentSettings(settings: AgentSettingsResponse["settings"]) {
+      const result = { revision: agentSettings().revision + 1, settings };
+      defaults.set("", "agent-settings", result);
+      return result;
+    },
     projectIds: () => db.query<{ project: string }, []>("SELECT project FROM m8_projects WHERE project <> ''").all().map(row => row.project),
     hasActivity(id: string) {
       const state = projects.get(id, id);
@@ -237,7 +252,7 @@ export function openM8Store(db: Database) {
       const decisionsText = canonical?.settings.decisions || alias.settings.decisions;
       const settings = {
         ...(canonical?.settings ?? alias.settings), projectId: to,
-        coordinatorProfileId: active.settings.coordinatorProfileId, instructions, decisions: decisionsText,
+        agents: active.settings.agents, coordinatorProfileId: active.settings.coordinatorProfileId, instructions, decisions: decisionsText,
         workerAutonomy: canonical?.settings.workerAutonomy ?? alias.settings.workerAutonomy ?? DEFAULT_WORKER_AUTONOMY,
         autoFalsify: canonical?.settings.autoFalsify ?? alias.settings.autoFalsify,
         acceptance: canonical?.settings.acceptance ?? alias.settings.acceptance,

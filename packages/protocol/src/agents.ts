@@ -24,6 +24,7 @@ export const agentCapabilitiesSchema = z.object({
 export const agentAvailabilitySchema = z.object({
   id: z.string(),
   available: z.boolean(),
+  autonomousWorkerEligible: z.boolean().optional(),
   resolvedCommand: z.string().optional(),
   version: z.string().optional(),
   reason: z.string().optional(),

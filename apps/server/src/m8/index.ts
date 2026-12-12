@@ -182,12 +182,8 @@ export function createM8Engine(store: Store, sessions: SessionManager, hub: Retu
     const target = referenced && !tasks.closedToMessages(referenced) ? referenced : undefined;
     const pending = !forceCoordinator && !target && approvalReply.test(text.trim()) ? projectState.cards(id).filter(({ card }) =>
       card.kind === "approval" && !card.resolution).map(entry => entry.id) : [];
-    if (!target && !pending.length) {
-      coordinator.ensureAvailable(id);
-      coordinator.requireProvider(current);
-    }
-
     const message = projectState.write(id, tx => {
+      if (!target && !pending.length) coordinator.activate(tx);
       const entry = tx.message({ role: "user", text, anchors, ...(pending.length && { pendingApprovalCardIds: pending }) });
       if (target) tasks.queue(tx, target, text, "user", { conversationMessageId: entry.id, route: true });
       else if (!pending.length) {
@@ -242,7 +238,9 @@ export function createM8Engine(store: Store, sessions: SessionManager, hub: Retu
   async function createTask(current: Project, sessionId: string, input: CreateWorkItemRequest) {
     const id = current.id;
     const turn = activeCoordinator(current, sessionId);
-    const request = { ...input, title: sessions.redact(sessionId, input.title), brief: sessions.redact(sessionId, input.brief) };
+    if (input.model && sessions.redact(sessionId, input.model) !== input.model) throw new ApiError(400, "Invalid model ID");
+    const choice = sessions.agents.worker(db.project(id).settings, input);
+    const request = { ...input, ...choice, title: sessions.redact(sessionId, input.title), brief: sessions.redact(sessionId, input.brief) };
     const create = await tasks.prepare(current, request, input);
     if (activeCoordinator(current, sessionId).id !== turn.id) throw new ApiError(409, "The coordinator turn has ended");
     const result = projectState.write(id, tx => {
@@ -281,6 +279,7 @@ export function createM8Engine(store: Store, sessions: SessionManager, hub: Retu
     const question = get();
     const card = question.card;
     const message = projectState.write(id, tx => {
+      if (decision || coordinatorQuestion) coordinator.activate(tx);
       const entry = tx.message({ role: "user", text, anchors: [], questionCardId: cardId });
       tx.entry({ ...question, card: { ...card, resolution: { status: "answered", messageId: entry.id, resolvedAt: date() } } });
       if (decision) {
@@ -297,8 +296,10 @@ export function createM8Engine(store: Store, sessions: SessionManager, hub: Retu
       return entry;
     });
     tasks.pump(current);
-    if (coordinatorQuestion) coordinator.unblock(id);
-    if (decision || coordinatorQuestion) coordinator.pump(current);
+    if (decision || coordinatorQuestion) {
+      coordinator.unblock(id);
+      coordinator.pump(current);
+    }
     return message;
   }
 
@@ -325,20 +326,19 @@ export function createM8Engine(store: Store, sessions: SessionManager, hub: Retu
       return readBoardM8Snapshot(store, projectId, tasks.boardContext);
     },
     status(current: Project) {
-      const { revision, settings } = db.project(current.id);
+      const { revision, settings } = coordinator.snapshot(current.id);
       return { revision, settings };
     },
     settings(current: Project, patch: UpdateProjectSettingsRequest) {
       if (patch.maxConcurrentTasks !== undefined && patch.maxConcurrentTasks < tasks.occupied(current.id)) {
         throw new ApiError(409, "The limit cannot be lower than the number of occupied Task slots");
       }
-      projectState.write(current.id, tx => { Object.assign(tx.project.settings, patch); tx.settings(); });
+      const { revision, settings } = coordinator.save(current, patch);
       tasks.pump(current);
-      const { revision, settings } = db.project(current.id);
       return { revision, settings };
     },
     history(current: Project, { beforeSeq, limit = DEFAULT_CONVERSATION_PAGE_SIZE }: ConversationHistoryQuery) {
-      const { revision, conversation } = db.project(current.id);
+      const { revision, conversation } = coordinator.snapshot(current.id);
       const page = db.history(current.id, beforeSeq, limit + 1);
       const entries = page.slice(-limit);
       return { revision, conversation, entries, nextBeforeSeq: page.length > limit ? entries[0].seq : null };
@@ -367,6 +367,7 @@ export function createM8Engine(store: Store, sessions: SessionManager, hub: Retu
       const id = current.id;
       if (role === "coordinator") {
         return { kind: "coordinator" as const,
+          workerPool: () => db.project(id).settings.agents?.orchestration.workers,
           ask: (request: AskCoordinatorQuestionRequest) => askCoordinatorQuestion(current, sessionId, request),
           acceptance: {
             freeze(input: Parameters<typeof acceptance.freeze>[1]) {

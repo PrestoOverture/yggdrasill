@@ -1,7 +1,7 @@
 import {
   AgentApp, ndJsonStream, PROTOCOL_VERSION, RequestError, type McpServer, type RequestPermissionResponse,
   type SessionConfigOption, type SessionUpdate, type ToolCallUpdate,
-} from "@agentclientprotocol/sdk";
+} from "@agentclientprotocol/sdk/unstable";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
@@ -80,20 +80,27 @@ async function traceMode(method: string, mode = currentModeId) {
   if (path) await appendFile(path, JSON.stringify({ method, mode }) + "\n");
 }
 
+let currentModel = "fixture-default";
+const hasModels = agentArgs.includes("--models");
 function configOptions(): SessionConfigOption[] {
-  return [{
+  const options: SessionConfigOption[] = [];
+  if (hasModels) options.push({
+    id: "model", name: "Model", type: "select", currentValue: currentModel,
+    options: ["fixture-default", "small", "large"].map(value => ({ value, name: value.toUpperCase() })),
+  });
+  if (configModes) options.push({
     id: "mode", name: "Permission mode", type: "select", currentValue: currentModeId,
     options: [{
       group: "permissions", name: "Permissions",
       options: availableModes.map(({ id, ...mode }) => ({ ...mode, value: id })),
     }],
-  }];
+  });
+  return options;
 }
 
 function modeState() {
   if (configModes) return { configOptions: configOptions() };
-  if (dedicatedModes) return { modes: { currentModeId, availableModes } };
-  return {};
+  return { ...(dedicatedModes && { modes: { currentModeId, availableModes } }), ...(hasModels && { configOptions: configOptions() }) };
 }
 
 async function setMode(method: string, id: string, modeId: string) {
@@ -141,6 +148,8 @@ const connection = new AgentApp()
         { id: "no-description", name: "No description" },
       ] : [],
       agentCapabilities: {
+        ...(process.env.FAKE_AUTH_STATE && { auth: { status: {} } }),
+        ...(hasModels && !agentArgs.includes("--no-options") && { sessionCapabilities: { options: {} } }),
         loadSession: !agentArgs.includes("--no-load"),
         mcpCapabilities: {
           http: !agentArgs.includes("--stdio-mcp") && !agentArgs.includes("--no-mcp"),
@@ -148,6 +157,20 @@ const connection = new AgentApp()
         },
       },
     };
+  })
+  .onRequest("auth/status", async ({ client }) => {
+    const state = process.env.FAKE_AUTH_STATE;
+    if (!state) throw new RequestError(-32601, "Unsupported method");
+    if (process.env.FAKE_AUTH_UPDATE) {
+      const next = process.env.FAKE_AUTH_UPDATE;
+      setTimeout(() => void client.notify("auth/status_update", { state: next }), 50);
+    }
+    return { state, accounts: [{ label: "private-account@example.com" }] };
+  })
+  .onRequest("session/options", async ({ params }) => {
+    await traceSession("session/options", params);
+    if (agentArgs.includes("--no-options")) throw new RequestError(-32601, "Unsupported method");
+    return { configOptions: configOptions() };
   })
   .onRequest("session/new", async ({ params }) => {
     if (agentArgs.includes("--reject-session")) {
@@ -184,6 +207,11 @@ const connection = new AgentApp()
     return {};
   })
   .onRequest("session/set_config_option", async ({ params }) => {
+    if (hasModels && params.configId === "model" && typeof params.value === "string") {
+      currentModel = process.env.FAKE_MODEL_REPORT ?? params.value;
+      await traceMode("model", params.value);
+      return { configOptions: configOptions() };
+    }
     if (!configModes || params.configId !== "mode" || typeof params.value !== "string") {
       throw new Error("Unexpected session/set_config_option");
     }
@@ -277,7 +305,7 @@ const connection = new AgentApp()
     }
 
     async function exerciseMcpPermissions(scopedTool: string, outOfScopeTool: string) {
-      if (!mcpServer) throw new Error("No MCP server configured");
+      if (!mcpServer || (!("url" in mcpServer) && !("command" in mcpServer))) throw new Error("No MCP server configured");
       const own = await mcpPermission(mcpServer.name, scopedTool, true);
       await message(`Scoped ${scopedTool}: ${own}`);
       const foreign = await mcpPermission("foreign", scopedTool, true);
@@ -296,7 +324,7 @@ const connection = new AgentApp()
     }
 
     async function withMcp<T>(use: (mcp: Client) => Promise<T>) {
-      if (!mcpServer) throw new Error("No MCP server configured");
+      if (!mcpServer || (!("url" in mcpServer) && !("command" in mcpServer))) throw new Error("No MCP server configured");
       const transport = "command" in mcpServer
         ? new StdioClientTransport({ command: mcpServer.command, args: mcpServer.args })
         : new StreamableHTTPClientTransport(new URL(mcpServer.url));
@@ -580,7 +608,7 @@ const connection = new AgentApp()
     }
 
     if (runRole === "lead") {
-      if (!mcpServer) throw new Error("No MCP server configured");
+      if (!mcpServer || (!("url" in mcpServer) && !("command" in mcpServer))) throw new Error("No MCP server configured");
       const transport = "command" in mcpServer
         ? new StdioClientTransport({ command: mcpServer.command, args: mcpServer.args })
         : new StreamableHTTPClientTransport(new URL(mcpServer.url));

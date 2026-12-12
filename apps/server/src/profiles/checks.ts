@@ -1,0 +1,130 @@
+import { createHash, randomUUID } from "node:crypto";
+import { homedir } from "node:os";
+import { profileAuthSchema, type AgentChoice, type ProfileCheckResult } from "@ygg/protocol";
+import { spawnAcp } from "../agents/acp/adapter.js";
+import { validModel } from "../agents/registry.js";
+import { ApiError } from "../http/errors.js";
+import { confineProfileCheck } from "../m8/confinement.js";
+import type { Profiles } from "./store.js";
+
+type Launch = {
+  agentId: string; command: string; args: string[]; version?: string; selectedModel?: string;
+  effectiveEnv: NodeJS.ProcessEnv; env: Record<string, string>; secretValues: string[];
+};
+
+function cacheKey(profileId: string, config: Launch) {
+  return createHash("sha256").update(JSON.stringify([profileId, config.agentId, config.command, config.args,
+    config.version, config.selectedModel, Object.entries(config.effectiveEnv).sort()])).digest("hex");
+}
+
+export function createProfileChecks(profiles: Profiles, launch: (id: string, model?: string) => Launch,
+  dataDir?: string, fixtureHome?: string, timeoutMs = 20_000) {
+  const cache = new Map<string, { key: string; model?: string; result: ProfileCheckResult }>();
+  const pending = new Map<string, Promise<ProfileCheckResult>>();
+  const queue: (() => void)[] = [];
+  let active = 0;
+  const shutdown = new AbortController();
+
+  function invalidate(id: string) {
+    cache.delete(id);
+    pending.delete(id); // The old request must not publish its result after an edit.
+  }
+  profiles.onChange(invalidate);
+
+  function cached(id: string) {
+    const entry = cache.get(id);
+    if (entry && entry.key === cacheKey(id, launch(id, entry.model))) return entry.result;
+  }
+
+  async function run(profileId: string, config: Launch) {
+    const result: ProfileCheckResult = { profileId, auth: "unknown", mcp: false, checkedAt: new Date().toISOString() };
+    const signal = AbortSignal.any([shutdown.signal, AbortSignal.timeout(timeoutMs)]);
+    const timeout = Promise.withResolvers<void>();
+    const abort = () => timeout.resolve();
+    signal.addEventListener("abort", abort, { once: true });
+    if (active >= 4) {
+      const slot = Promise.withResolvers<void>();
+      queue.push(slot.resolve);
+      await Promise.race([slot.promise, timeout.promise]);
+      const index = queue.indexOf(slot.resolve);
+      if (index >= 0) {
+        queue.splice(index, 1);
+        return { ...result, error: "Profile check timed out" };
+      }
+    } else active++;
+    let connection: ReturnType<typeof spawnAcp> | undefined;
+    let boundary: Awaited<ReturnType<typeof confineProfileCheck>> | undefined;
+
+    async function probe() {
+      if (!dataDir) throw new Error("Missing data directory");
+      const isolated = await confineProfileCheck(dataDir, randomUUID(), {
+        agentId: config.agentId, command: config.command, args: config.args, env: config.effectiveEnv, fixtureHome,
+      });
+      if (signal.aborted) return isolated.dispose();
+      boundary = isolated;
+      const adapter = isolated.adapter ?? config;
+      connection = spawnAcp({
+        agentId: config.agentId, command: isolated.command, cwd: isolated.cwd,
+        args: [...isolated.args, adapter.command, ...adapter.args], profileCheck: true,
+        env: { ...config.effectiveEnv, ...isolated.env }, secretValues: config.secretValues,
+      });
+      await connection.initialize();
+      result.mcp = connection.capabilities.mcpHttp || connection.capabilities.mcpStdio;
+      const auth = profileAuthSchema.safeParse(await connection.authStatus());
+      result.auth = auth.success ? auth.data : "unknown";
+      // No raw stderr, account fields or arbitrary adapter diagnostics in public results.
+      const values = [...Object.values(config.env), homedir(), config.effectiveEnv.HOME]
+        .filter((v): v is string => !!v && v !== config.selectedModel);
+      const safe = (s: string) => connection!.redact(s) === s && !values.some(v => s === v || (v.length >= 4 && s.includes(v))) &&
+        !/(?:~|\/(?:Users|home)\/|[\w.+-]+@[\w.-]+\.[a-z]+|[\x00-\x1f])/i.test(s);
+      if (result.auth === "unauthenticated") {
+        result.loginHint = connection.authDescriptions.find(s => s.length <= 200 && safe(s)) ?? "Sign in using the agent CLI.";
+      }
+      const model = await connection.discoverModels();
+      if (model) {
+        result.models = model.available.filter(({ id }) => validModel(id) && safe(id))
+          .map(({ id, name }) => ({ id, ...(safe(name) && { name: name.slice(0, 200) }) }));
+        if (validModel(model.currentId) && safe(model.currentId)) result.currentModel = model.currentId;
+      }
+    }
+    try {
+      await Promise.race([probe(), timeout.promise]);
+      if (signal.aborted) return { ...result, auth: "unknown" as const, error: "Profile check timed out" };
+      return result;
+    } catch {
+      return { ...result, error: "Could not complete the isolated profile check" };
+    } finally {
+      signal.removeEventListener("abort", abort);
+      await connection?.close().catch(() => {});
+      await boundary?.dispose().catch(() => {});
+      const next = queue.shift();
+      if (next) next();
+      else active--;
+    }
+  }
+
+  return {
+    invalidate, cached,
+    async stop() {
+      shutdown.abort();
+      await Promise.allSettled(pending.values());
+    },
+    list: () => [...cache.keys()].flatMap(id => cached(id) ?? []),
+    check({ profileId, model }: AgentChoice) {
+      if (shutdown.signal.aborted) throw new ApiError(409, "Server is stopping");
+      if (model !== undefined && !validModel(model)) throw new ApiError(400, "Invalid model ID");
+      const current = pending.get(profileId);
+      if (current) return current;
+      const config = launch(profileId, model);
+      const key = cacheKey(profileId, config);
+      const request = run(profileId, config).then(result => {
+        if (pending.get(profileId) === request) cache.set(profileId, { key, model, result });
+        return result;
+      }).finally(() => {
+        if (pending.get(profileId) === request) pending.delete(profileId);
+      });
+      pending.set(profileId, request);
+      return request;
+    },
+  };
+}

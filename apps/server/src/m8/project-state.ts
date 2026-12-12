@@ -47,7 +47,7 @@ export function createProjectState(store: Store, publish: (frame: M8ServerUpdate
         return message;
       },
       settings() {
-        frames.push({ type: "m8_project_settings", revision, settings: project.settings });
+        frames.push({ type: "m8_project_settings", revision, settings: db.effectiveSettings(project.settings) });
       },
       conversation() {
         frames.push({ type: "m8_conversation", revision, conversation: project.conversation });

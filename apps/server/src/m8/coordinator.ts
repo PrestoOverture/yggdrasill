@@ -1,7 +1,7 @@
 import { randomBytes, randomUUID } from "node:crypto";
 import { acceptanceCheckDescription } from "@ygg/protocol";
 import type {
-  AgentEvent, ConversationMessageEntry, Project, ProviderChangeConfirmationRequired, SelectCoordinatorRequest,
+  AgentEvent, UpdateProjectSettingsRequest, ConversationMessageEntry, Project, ProviderChangeConfirmationRequired, SelectCoordinatorRequest,
 } from "@ygg/protocol";
 import type { PackageWake } from "../acceptance/packages.js";
 import { ApiError } from "../http/errors.js";
@@ -9,7 +9,7 @@ import { readBoardTool } from "../mcp/board-tools.js";
 import type { SessionManager } from "../sessions/manager.js";
 import type { Store } from "../store/index.js";
 import type { CoordinatorTurn, TaskRecord } from "../store/m8.js";
-import type { ProjectStateManager } from "./project-state.js";
+import type { ProjectStateManager, ProjectStateWrite } from "./project-state.js";
 import { checkSummary, isTurnActivity, readyToLandDetail, type TaskSignal } from "./tasks.js";
 
 const confirmationTtlMs = 5 * 60_000;
@@ -36,7 +36,6 @@ export function createCoordinator(store: Store, projectState: ProjectStateManage
   reviewProgress: (project: Project) => void) {
   const { db, now } = projectState;
   const running = new Set<string>();
-  const selecting = new Set<string>();
   const starting = new Set<string>();
   const recovering = new Set<string>();
   const blocked = new Set<string>();
@@ -45,13 +44,39 @@ export function createCoordinator(store: Store, projectState: ProjectStateManage
   let stopped = false;
   const provider = (profile: string) => sessions.providerFingerprint(profile, db.providerKey);
 
-  function respond(id: string) {
-    const { revision, conversation, settings } = db.project(id);
-    return { revision, conversation, settings };
+  function snapshot(id: string) {
+    const state = db.project(id);
+    const settings = db.effectiveSettings(state.settings);
+    const choice = settings.agents.orchestration.coordinator;
+    const conversation = { ...state.conversation };
+    if (!conversation.coordinator && choice) {
+      conversation.coordinator = { ...choice, sessionId: null, status: "closed", detail: restartDetail };
+    }
+    return { revision: state.revision, conversation, settings };
   }
 
-  function requireProvider(project: Project) {
-    const { settings, provider: previous } = db.project(project.id);
+  function activate(tx: ProjectStateWrite) {
+    const state = tx.project;
+    if (!state.settings.coordinatorProfileId) {
+      const settings = db.effectiveSettings(state.settings);
+      const choice = settings.agents.orchestration.coordinator;
+      if (!choice) throw new ApiError(409, "Select a coordinator in agent settings first", undefined, "coordinator_required");
+      state.provider = provider(choice.profileId);
+      Object.assign(state.settings, settings);
+      tx.settings();
+    } else {
+      requireProvider(state.settings.projectId);
+    }
+    if (!state.conversation.coordinator) {
+      const choice = db.effectiveSettings(state.settings).agents.orchestration.coordinator!;
+      state.conversation.coordinator = { ...choice, sessionId: null, status: "closed", detail: restartDetail };
+      tx.conversation();
+    }
+    state.awaitingMessage = false;
+  }
+
+  function requireProvider(id: string) {
+    const { settings, provider: previous } = db.project(id);
     if (!settings.coordinatorProfileId) throw new ApiError(409, "Select a coordinator profile first");
     if (provider(settings.coordinatorProfileId) !== previous) {
       throw new ApiError(409, "Coordinator configuration changed. Select the coordinator again to confirm the provider");
@@ -59,19 +84,25 @@ export function createCoordinator(store: Store, projectState: ProjectStateManage
     return settings.coordinatorProfileId;
   }
 
-  async function select(project: Project, input: SelectCoordinatorRequest) {
-    const { id } = project;
-    if (selecting.has(id)) throw new ApiError(409, "Coordinator selection is in progress");
-    const current = db.project(id);
-    const config = provider(input.profileId);
-    const same = current.settings.coordinatorProfileId === input.profileId && current.provider === config;
-    const old = current.conversation.coordinator;
-    if (same && old?.sessionId && sessions.connected(old.sessionId) && old.status !== "error") {
-      if (input.providerChangeConfirmation) throw new ApiError(409, "Provider change confirmation is no longer applicable");
-      return respond(id);
+  function select(project: Project, { providerChangeConfirmation, ...choice }: SelectCoordinatorRequest) {
+    const agents = snapshot(project.id).settings.agents;
+    return save(project, { agents: { orchestration: { ...agents.orchestration, coordinator: choice } }, providerChangeConfirmation });
+  }
+
+  function save({ id }: Project, { agents, providerChangeConfirmation, ...patch }: UpdateProjectSettingsRequest) {
+    if (!agents) {
+      if (providerChangeConfirmation) throw new ApiError(400, "Coordinator selection required for confirmation");
+      projectState.write(id, tx => { Object.assign(tx.project.settings, patch); tx.settings(); });
+      return snapshot(id);
     }
-    if (running.has(id) || (old?.sessionId && sessions.connected(old.sessionId) &&
-        (old.status === "running" || old.status === "awaiting_approval"))) {
+    const current = db.project(id);
+    const input = sessions.agents.validate(agents);
+    if (!input) throw new ApiError(400, "Select a coordinator for the project");
+    const config = provider(input.profileId);
+    const old = current.conversation.coordinator;
+    const same = old?.profileId === input.profileId && old.model === input.model && current.provider === config;
+    if (!same && (running.has(id) || (old?.sessionId && sessions.connected(old.sessionId) &&
+        (old.status === "running" || old.status === "awaiting_approval")))) {
       throw new ApiError(409, "Coordinator is busy");
     }
     const from = current.settings.coordinatorProfileId;
@@ -79,7 +110,7 @@ export function createCoordinator(store: Store, projectState: ProjectStateManage
       const key = JSON.stringify([id, from, current.provider, input.profileId, config]);
       const confirmation = confirmations.get(id);
       if (!confirmation || confirmation.key !== key || now() >= confirmation.until ||
-          confirmation.token !== input.providerChangeConfirmation) {
+          confirmation.token !== providerChangeConfirmation) {
         const next = { key, token: randomBytes(32).toString("hex"), until: now() + confirmationTtlMs };
         confirmations.set(id, next);
         throw new ProviderConfirmation({
@@ -89,32 +120,30 @@ export function createCoordinator(store: Store, projectState: ProjectStateManage
         });
       }
       confirmations.delete(id);
-    } else if (input.providerChangeConfirmation) {
+    } else if (providerChangeConfirmation) {
       throw new ApiError(409, "Provider change confirmation is no longer applicable");
     }
-    selecting.add(id);
-    try {
-      await establish(project, input.profileId, config);
-      if (stopped) throw new ApiError(409, "Server is stopping");
-      if (old?.sessionId) await sessions.close(old.sessionId);
-      if (stopped) throw new ApiError(409, "Server is stopping");
-      blocked.delete(id);
-      confirmations.delete(id);
-      queueBriefing(id);
-      return respond(id);
-    } finally {
-      selecting.delete(id);
-      recovering.delete(id);
-      if (!stopped) reviewProgress(project);
-      pump(project);
-    }
+    projectState.write(id, tx => {
+      Object.assign(tx.project.settings, patch, { agents, coordinatorProfileId: input.profileId });
+      tx.project.provider = config;
+      tx.settings();
+      if (!same) {
+        tx.project.awaitingMessage = true;
+        tx.project.conversation.coordinator = { ...input, sessionId: null, status: "closed", detail: restartDetail };
+        tx.conversation();
+      }
+    });
+    confirmations.delete(id);
+    if (!same && old?.sessionId) void sessions.close(old.sessionId).catch(() => {});
+    return snapshot(id);
   }
 
   async function establish(project: Project, profileId: string, config: string) {
     const { id, path } = project;
+    const model = db.project(id).settings.agents?.orchestration.coordinator?.model;
     const session = await sessions.createManaged({
       projectId: id, profileId, cwd: path, title: "Project coordinator",
-    }, { role: "coordinator", confirmedProvider: { key: db.providerKey, fingerprint: config } });
+    }, { role: "coordinator", model, confirmedProvider: { key: db.providerKey, fingerprint: config } });
     // Do not send any context if the profile changed during the capability handshake.
     try {
       if (stopped) throw new ApiError(409, "Server is stopping");
@@ -125,13 +154,11 @@ export function createCoordinator(store: Store, projectState: ProjectStateManage
     }
     projectState.write(id, tx => {
       tx.project.provider = config;
-      const profileChanged = tx.project.settings.coordinatorProfileId !== profileId;
       tx.project.settings.coordinatorProfileId = profileId;
       tx.project.conversation.coordinator = {
-        profileId, sessionId: session.id, status: session.status,
+        profileId, model: session.model, sessionId: session.id, status: session.status,
         detail: session.mode && `Effective agent mode is ${JSON.stringify(session.mode.currentId)}.`,
       };
-      if (profileChanged) tx.settings();
       tx.conversation();
     });
     return session;
@@ -200,7 +227,7 @@ export function createCoordinator(store: Store, projectState: ProjectStateManage
     const questions = openQuestions(id).map(({ entry: { id, card } }) => ({ id, text: card.text, featureIds: card.featureIds }));
     const text = [
       "You are this project's coordinator. Read repository files and use get_board for Board facts. Only the server's Board tools can change Board data.",
-      "Use create_task, message_task, cancel_task, list_tasks and get_task to steer workers. Call list_profiles for the worker profiles, including ones the person created, and pass one's id to create_task as profileId. Use get_task_diff for the exact integration candidate patch and check summary. The server normally routes explicit #numbers directly. Use message_task when a coordinator turn calls for sending a message to a Task.",
+      "Use create_task, message_task, cancel_task, list_tasks and get_task to steer workers. Call list_profiles for the worker profiles, including ones the person created, and pass the selected profileId and model to create_task. Use only autonomousEligible workers in autonomous mode. Use get_task_diff for the exact integration candidate patch and check summary. The server normally routes explicit #numbers directly. Use message_task when a coordinator turn calls for sending a message to a Task.",
       "Use ask_question only when work is blocked on a decision from the person. Include featureIds from get_board only for the features whose content the decision changes. Do not repeat the question in prose. Continue independent work and make ordinary decisions yourself, then report them. A direct message supersedes open coordinator questions. Re-ask if you still need the decision after supersession.",
       "Use acceptance_freeze to submit private acceptance files inline and wait for the completion wake. Its tool description states the package contract: run.sh writes one JSON line per test to $YGG_OUT/results.jsonl with test, kind (new or keep) and outcome (pass, fail or error). Call acceptance_status for the private base report. Pass a frozen acceptancePackageId to create_task as its own field. Keep package information out of Task text.",
       acceptanceCheckDescription,
@@ -346,7 +373,7 @@ export function createCoordinator(store: Store, projectState: ProjectStateManage
     const id = project.id;
     const brief = scheduled.kind === "briefing" ? await briefing(project) : undefined;
     if (stopped) return;
-    requireProvider(project);
+    requireProvider(project.id);
     let turn = db.turns.get(id, scheduled.id) ?? scheduled;
     let text = brief?.text ?? turn.text;
     if (turn.review) {
@@ -413,9 +440,9 @@ export function createCoordinator(store: Store, projectState: ProjectStateManage
 
   function pump(project: Project) {
     const { id } = project;
-    if (stopped || running.has(id) || selecting.has(id) || blocked.has(id)) return;
-    const { conversation } = db.project(id);
-    if (!conversation.coordinator) return;
+    if (stopped || running.has(id) || blocked.has(id)) return;
+    const { conversation, awaitingMessage } = db.project(id);
+    if (!conversation.coordinator || awaitingMessage) return;
     let sessionId = conversation.coordinator.sessionId;
     const fresh = !sessionId || !sessions.connected(sessionId) || conversation.coordinator.status === "error";
     if (!fresh && conversation.coordinator.status !== "idle") return;
@@ -435,7 +462,7 @@ export function createCoordinator(store: Store, projectState: ProjectStateManage
     running.add(id);
     void (async () => {
       try {
-        const profile = requireProvider(project);
+        const profile = requireProvider(project.id);
         if (fresh) {
           const old = sessionId;
           sessionId = (await establish(project, profile, provider(profile))).id;
@@ -574,19 +601,11 @@ export function createCoordinator(store: Store, projectState: ProjectStateManage
     });
   }
 
-  function queueBriefing(id: string) {
-    const turn: CoordinatorTurn = { id: randomUUID(), chainId: randomUUID(), kind: "briefing", text: "", state: "queued", availableAt: now() };
-    projectState.write(id, () => db.turns.set(id, turn.id, turn));
-  }
-
   return {
-    select, requireProvider, wake, acceptanceWake, reviewWake, cancelStalledReview, event, reconcile, pump,
+    select, save, activate, snapshot, wake, acceptanceWake, reviewWake, cancelStalledReview, event, reconcile, pump,
     openQuestions, questionTurn,
-    reviewStartPending: (id: string) => selecting.has(id) || starting.has(id) || recovering.has(id),
+    reviewStartPending: (id: string) => starting.has(id) || recovering.has(id),
     unblock: (id: string) => blocked.delete(id),
-    ensureAvailable: (id: string) => {
-      if (selecting.has(id)) throw new ApiError(409, "Coordinator selection is in progress");
-    },
     stop: () => { stopped = true; },
   };
 }

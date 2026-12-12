@@ -136,7 +136,7 @@ const codexSessionConfig = JSON.stringify({
 async function harness(options: {
   swapAgents?: boolean; traceModes?: boolean; driftOnLoad?: boolean; noModeReport?: boolean; workerEnv?: Record<string, string>;
   omitWorkerMode?: string; codexLaunchProbe?: boolean; rgFixture?: boolean;
-  holdBriefing?: boolean;
+  holdBriefing?: boolean; checkTimeoutMs?: number;
   gateCoordinatorStartup?: boolean;
   reviewMode?: "scripted" | "idle" | "stall" | "exit" | "error";
   containerEngine?: ContainerEngine;
@@ -207,12 +207,13 @@ printf '%s\n' "$write_status" "$CODEX_CONFIG" "$@" >> "$FAKE_CODEX_LAUNCH_TRACE"
   await writeFile(join(dataDir, "agents.json"), JSON.stringify([
     { id: coordinatorId, name: "Coordinator", args: ["--m8-role=coordinator"] },
     { id: "another", name: "Another Coordinator", args: ["--m8-role=coordinator", "--stdio-mcp"] },
+    { id: "slow-check", name: "Slow check", args: ["--hang-on-start"] },
     { id: "no-mcp", name: "No MCP", args: ["--no-mcp"] },
     { id: workerId, name: "Worker", args: ["--m8-role=worker"] },
   ].map(agent => ({
     ...agent, command: options.npxWorker && agent.id === workerId ? npx : process.execPath,
     args: [...(options.npxWorker && agent.id === workerId ? ["-y", "@fixture/acp@1.2.3"] : [fixture]),
-      ...agent.args, ...(agent.id === "codex" ? ["--config-modes", "--codex-modes"] : ["--modes"]),
+      ...agent.args, "--models", "--auth-methods", ...(agent.id === "codex" ? ["--config-modes", "--codex-modes"] : ["--modes"]),
       ...(options.noModeReport ? ["--no-mode-report"] : []),
       ...(agent.id === coordinatorId && options.holdBriefing ? ["--hold-briefing"] : []),
       ...(agent.id === workerId && options.omitWorkerMode ? [`--omit-mode=${options.omitWorkerMode}`] : [])],
@@ -245,7 +246,7 @@ printf '%s\n' "$write_status" "$CODEX_CONFIG" "$@" >> "$FAKE_CODEX_LAUNCH_TRACE"
   function start() {
     store = openStore(filename);
     running = startServer({ store, agentEnvironment: { ...testAgentEnvironment, HOME: home }, dataDir, port: 0,
-      containerEngine: options.containerEngine, acceptanceOptions: { minFreeGb: 0 },
+      checkTimeoutMs: options.checkTimeoutMs, containerEngine: options.containerEngine, acceptanceOptions: { minFreeGb: 0 },
       m8Timings: { tickMs: 0, now: () => currentTime } });
   }
   async function stop() {
@@ -305,10 +306,20 @@ printf '%s\n' "$write_status" "$CODEX_CONFIG" "$@" >> "$FAKE_CODEX_LAUNCH_TRACE"
     return completed;
   }
 
-  const startCoordinator = async (profileId = coordinatorProfileId, token?: string) =>
-    selectCoordinatorResponseSchema.parse(await api("PUT", `${conversation}/coordinator`, 200, {
+  async function startCoordinator(profileId = coordinatorProfileId, token?: string) {
+    const saved = selectCoordinatorResponseSchema.parse(await api("PUT", `${conversation}/coordinator`, 200, {
       profileId, providerChangeConfirmation: token,
     }));
+    const old = saved.conversation.coordinator;
+    if (old?.sessionId && old.status === "idle") return saved;
+    await send("Start coordinator");
+    const snapshot = await until("first message startup", async () => {
+      const current = await history();
+      return current.conversation.coordinator?.sessionId && current.conversation.coordinator.sessionId !== old?.sessionId
+        ? current : undefined;
+    });
+    return { ...saved, conversation: snapshot.conversation };
+  }
   async function select(profileId = coordinatorProfileId, token?: string) {
     const result = await startCoordinator(profileId, token);
     await until("coordinator briefing completion", () => {
@@ -443,7 +454,7 @@ sandboxTest("selects an MCP coordinator, binds provider confirmation and briefs 
     expect(initial.conversation.coordinator).toBeNull();
     expect(projectSettingsResponseSchema.parse(await h.api("GET", `${h.base}/settings`, 200)).settings)
       .toEqual({ projectId: h.project.id, coordinatorProfileId: null, instructions: "", decisions: "",
-        maxConcurrentTasks: 2, workerAutonomy: "ask", autoFalsify: false });
+        maxConcurrentTasks: 2, workerAutonomy: "ask", autoFalsify: false, agents: { orchestration: {} } });
     expect(apiErrorSchema.parse(await h.api("POST", `${h.conversation}/messages`, 409, { text: "hello" })).error).toMatch(/select/i);
     expect(apiErrorSchema.parse(await h.api("PUT", `${h.conversation}/coordinator`, 409, { profileId: "default:no-mcp" })).error).toMatch(/MCP/);
     const instructions = "Use the project terminology. " + "x".repeat(5000);
@@ -463,6 +474,7 @@ sandboxTest("selects an MCP coordinator, binds provider confirmation and briefs 
       agentId: "another", name: "Endpoint", defaultMode: "plan",
       env: [{ key: "TEST_BASE_URL", value: "https://first.invalid", secret: false }],
     }) as { id: string };
+    await h.api("POST", `/profiles/${profile.id}/check`, 200, {});
     const challenge = providerChangeConfirmationRequiredSchema.parse(await h.api("PUT", `${h.conversation}/coordinator`, 409, { profileId: profile.id }));
     expect(challenge.fromProfileId).toBe(h.coordinatorProfileId);
     expect(challenge.toProfileId).toBe(profile.id);
@@ -472,6 +484,7 @@ sandboxTest("selects an MCP coordinator, binds provider confirmation and briefs 
     }));
     expect(expired.confirmationToken).not.toBe(challenge.confirmationToken);
     await h.api("PATCH", `/profiles/${profile.id}`, 200, { env: [{ key: "TEST_BASE_URL", value: "https://second.invalid", secret: false }] });
+    await h.api("POST", `/profiles/${profile.id}/check`, 200, {});
     const current = providerChangeConfirmationRequiredSchema.parse(await h.api("PUT", `${h.conversation}/coordinator`, 409, {
       profileId: profile.id, providerChangeConfirmation: expired.confirmationToken,
     }));
@@ -499,14 +512,14 @@ sandboxTest("M11 re-selects the same coordinator profile after restart without a
   } finally { await h.close(); }
 }, testTimeout);
 
-sandboxTest("coordinator briefing replies stay in History and user replies reach the conversation", async () => {
+sandboxTest("a briefing carrying the first message replies in the conversation and later messages use user turns", async () => {
   const h = await harness();
   try {
     const frames = h.connect(true);
     await until("M8 subscription", () => frames.find(frame => frame.type === "m8_ready"));
     const { conversation } = await h.select();
     const sessionId = conversation.coordinator!.sessionId!;
-    expect((await h.history()).entries).toEqual([]);
+    expect((await h.history()).entries).toHaveLength(2);
     const events = (await h.sessionEvents(sessionId)).map(({ event }) => event);
     const briefing = events.find(event => event.kind === "user_message");
     expect(briefing).toMatchObject({ coordinatorTurnKind: "briefing" });
@@ -516,11 +529,11 @@ sandboxTest("coordinator briefing replies stay in History and user replies reach
     await until("briefing prompt over WebSocket", () => frames.find(frame => frame.type === "event" &&
       frame.envelope.sessionId === sessionId && frame.envelope.event.kind === "user_message" &&
       frame.envelope.event.coordinatorTurnKind === "briefing"));
-    expect(frames.some(frame => frame.type === "m8_conversation_entry")).toBeFalse();
+    expect(frames.some(frame => frame.type === "m8_conversation_entry")).toBeTrue();
 
     const sent = await h.send("Hello coordinator");
     const reply = await h.reply("Coordinator received Hello coordinator");
-    expect((await h.history()).entries).toEqual([sent, reply]);
+    expect((await h.history()).entries.slice(-2)).toEqual([sent, reply]);
     expect((await h.sessionEvents(sessionId)).map(({ event }) => event)).toContainEqual({
       kind: "user_message", text: "Hello coordinator", coordinatorTurnKind: "user",
     });
@@ -549,7 +562,8 @@ sandboxTest("restart reports a disconnected coordinator until the next message s
     expect(await h.modeTrace("coordinator")).toEqual(trace);
 
     const sent = await h.send("Continue after the server restart");
-    await h.reply("Acknowledged");
+    await until("reply after restart", async () => (await h.history()).entries.find(entry =>
+      entry.seq > sent.seq && entry.kind === "message" && entry.message.role === "coordinator" && entry.message.status === "complete"));
     const second = await until("idle replacement coordinator", async () => {
       const { coordinator } = (await h.history()).conversation;
       return coordinator?.status === "idle" && coordinator.sessionId !== first ? coordinator.sessionId ?? undefined : undefined;
@@ -565,7 +579,7 @@ sandboxTest("restart reports a disconnected coordinator until the next message s
   } finally { await h.close(); }
 }, testTimeout);
 
-sandboxTest("restart during a coordinator briefing retains partial output only in History", async () => {
+sandboxTest("restart during a first message briefing marks partial output interrupted", async () => {
   const h = await harness({ holdBriefing: true });
   try {
     const { conversation } = await h.startCoordinator();
@@ -573,13 +587,13 @@ sandboxTest("restart during a coordinator briefing retains partial output only i
     const chunk = await until("briefing reply chunk", async () => (await h.sessionEvents(sessionId))
       .find(({ event }) => event.kind === "agent_message" && !event.final));
     expect(chunk.event).toMatchObject({ text: "Acknowledging the briefing\n" });
-    expect((await h.history()).entries).toEqual([]);
+    expect((await h.history()).entries).toHaveLength(2);
 
     await h.restart();
     const snapshot = await h.history();
     expect(snapshot.conversation.coordinator).toMatchObject({ sessionId, status: "interrupted" });
-    expect(snapshot.entries).toEqual([]);
-    expect(h.store.m8.turns.list(h.project.id)).toMatchObject([{ kind: "briefing", state: "interrupted" }]);
+    expect(snapshot.entries.at(-1)).toMatchObject({ message: { status: "interrupted" } });
+    expect(h.store.m8.turns.list(h.project.id).filter(turn => turn.kind === "briefing")).toMatchObject([{ kind: "briefing", state: "interrupted" }]);
     expect(await h.sessionEvents(sessionId)).toContainEqual(chunk);
   } finally { await h.close(); }
 }, testTimeout);
@@ -644,7 +658,7 @@ sandboxTest("a person message carried by a restart briefing is not delivered aga
     expect(prompts.map(prompt => prompt.coordinatorTurnKind)).toEqual(["briefing"]);
     expect(prompts[0]!.text).toContain(`Person message ${down.seq}\nSent while the coordinator is down`);
     expect(prompts[0]!.text).toContain("They are delivered only here and will not be sent again");
-    const carried = h.store.m8.turns.list(h.project.id).find(turn => turn.kind === "briefing" && turn.carried);
+    const carried = h.store.m8.turns.list(h.project.id).reverse().find(turn => turn.kind === "briefing" && turn.carried);
     expect(carried?.carried?.messageIds).toContain(down.id);
     const userTurn = h.store.m8.turns.list(h.project.id).find(turn => turn.conversationMessageId === down.id);
     expect(userTurn).toMatchObject({ state: "complete" });
@@ -705,8 +719,8 @@ sandboxTest("list_profiles gives the coordinator person-created profiles without
     expect(listed.isError).toBeUndefined();
     const { profiles } = listed.structuredContent as { profiles: Record<string, unknown>[] };
     expect(profiles).toContainEqual({ id: created.id, name: "Claude Code · Opus 5.5", agentId: workerAgentId,
-      model: "opus-fixture-model", builtIn: false });
-    expect(profiles).toContainEqual({ id: h.workerProfileId, name: "Worker · default", agentId: workerAgentId, builtIn: true });
+      model: "opus-fixture-model", builtIn: false, autonomousEligible: true });
+    expect(profiles).toContainEqual({ id: h.workerProfileId, name: "Worker · default", agentId: workerAgentId, builtIn: true, autonomousEligible: true });
     const serialized = JSON.stringify(listed);
     for (const hidden of ['"env"', secret, plain, "LIST_PROFILES_SECRET", "LIST_PROFILES_PLAIN"]) expect(serialized).not.toContain(hidden);
 
@@ -1145,9 +1159,10 @@ sandboxTest("an autonomous Task cannot launch an adapter without personal MCP is
     const profile = await h.api("POST", "/profiles", 201, {
       agentId: "another", name: "Unqualified adapter", env: [], defaultMode: "default",
     }) as { id: string };
-    await h.call({ name: "create_task", args: { title: "Unqualified adapter", brief: "quick", profileId: profile.id } });
-    const failed = await h.item(1, item => item.state === "failed");
-    expect(failed.detail).toContain("personal MCP and connector isolation");
+    const { outputs: [failed] } = await h.callResults({ name: "create_task", args: { title: "Unqualified adapter", brief: "quick", profileId: profile.id } });
+    expect(failed.isError).toBeTrue();
+    expect(failed.content[0].text).toMatch(/personal MCP and connector isolation/i);
+    expect((await h.list()).workItems).toEqual([]);
   } finally { await h.close(); }
 }, testTimeout);
 
@@ -1247,9 +1262,14 @@ sandboxTest("a drifted worker mode reported after reload fails the Task before i
 sandboxTest("an empty legacy mode acknowledgement without a mode report blocks the coordinator briefing", async () => {
   const h = await harness({ traceModes: true, noModeReport: true });
   try {
-    const response = await h.api("PUT", `${h.conversation}/coordinator`, 409, { profileId: h.coordinatorProfileId });
-    expect(response.error).toContain("Agent did not report an effective mode after session/set_mode");
-    expect((await h.history()).entries).toEqual([]);
+    await h.api("PUT", `${h.conversation}/coordinator`, 200, { profileId: h.coordinatorProfileId });
+    await h.send("Start coordinator");
+    const error = await until("mode mismatch", async () => {
+      const current = (await h.history()).conversation.coordinator;
+      return current?.status === "error" ? current.detail : undefined;
+    });
+    expect(error).toContain("Agent did not report an effective mode after session/set_mode");
+    expect((await h.history()).entries).toHaveLength(1);
     expect(await h.modeTrace("coordinator")).toEqual([
       { method: "session/new", mode: "auto" },
       { method: "session/set_mode", mode: "default" },
@@ -5572,4 +5592,241 @@ sandboxTest("a replacement coordinator recovers an open question and an answer f
       .toEqual([answer]);
     await h.api("POST", path, 409, { text: "Duplicate" });
   } finally { await h.close(); }
+}, testTimeout);
+
+sandboxTest("agent settings are passive, snapshotted on first message, and grandfather legacy coordinators", async () => {
+  const h = await harness({ traceModes: true });
+  try {
+    expect(await h.api("POST", `${h.conversation}/messages`, 409, { text: "Hello" }))
+      .toMatchObject({ code: "coordinator_required" });
+    const coordinator = { profileId: h.coordinatorProfileId, model: "small" };
+    const settings = { orchestration: { coordinator, workers: [{ profileId: h.workerProfileId, model: "large" }] } };
+    expect(await h.api("PATCH", "/settings/agents", 200, settings)).toEqual({ revision: 1, settings });
+    await h.restart();
+    expect(await h.api("GET", "/settings/agents", 200)).toEqual({ revision: 1, settings });
+    expect((await h.history()).conversation.coordinator).toMatchObject({ ...coordinator, sessionId: null });
+    expect(await h.api("GET", `${h.base}/settings`, 200)).toMatchObject({ settings: { agents: settings } });
+    expect(h.store.m8.project(h.project.id).settings.coordinatorProfileId).toBeNull();
+    expect(h.store.listSessions()).toEqual([]);
+    expect(await h.modeTrace("coordinator")).toEqual([]);
+    expect(await h.api("GET", "/profiles/checks", 200)).toEqual({ checks: [] });
+
+    await h.send("Hello");
+    await h.reply("Acknowledged");
+    expect(h.store.listSessions()).toMatchObject([{ model: "small" }]);
+    expect((await h.modeTrace("coordinator")).map(e => e.method)).toEqual(["session/new", "model", "session/set_mode", "session/prompt"]);
+    await h.api("PATCH", "/settings/agents", 200, { orchestration: { coordinator: { profileId: h.workerProfileId }, workers: [] } });
+    expect(await h.api("GET", `${h.base}/settings`, 200)).toMatchObject({
+      settings: { coordinatorProfileId: h.coordinatorProfileId, agents: settings },
+    });
+
+    const saved = await h.api("PUT", `${h.conversation}/coordinator`, 200, { ...coordinator, model: "large" });
+    expect(saved.conversation.coordinator).toMatchObject({ sessionId: null, model: "large" });
+    expect(h.store.listSessions()).toHaveLength(1);
+    await h.send("Use the changed model");
+    await until("second model", async () => (await h.history()).conversation.coordinator?.status === "idle" || undefined);
+    expect(h.store.listSessions().map(s => s.model).sort()).toEqual(["large", "small"]);
+    const old = h.store.m8.project(h.project.id);
+    delete old.settings.agents;
+    delete old.conversation.coordinator!.model;
+    h.store.m8.saveProject(old);
+    await h.restart();
+    expect((await h.api("GET", `${h.base}/settings`, 200)).settings.agents)
+      .toEqual({ orchestration: { coordinator: { profileId: h.coordinatorProfileId } } });
+    expect(h.store.m8.project(h.project.id).provider).toBe(old.provider);
+    expect(h.store.listSessions()).toHaveLength(2);
+  } finally { await h.close(); }
+}, testTimeout);
+
+sandboxTest("project PATCH confirms provider changes atomically and neither selection route launches", async () => {
+  const h = await harness();
+  try {
+    const patch = (profileId: string) => ({ agents: { orchestration: { coordinator: { profileId }, workers: [] } } });
+    await h.api("PUT", `${h.conversation}/coordinator`, 200, { profileId: h.coordinatorProfileId });
+    const path = `${h.base}/settings`;
+    const next = { ...patch(h.workerProfileId), instructions: "Only after confirmation" };
+    const challenge = providerChangeConfirmationRequiredSchema.parse(await h.api("PATCH", path, 409, next));
+    expect((await h.api("GET", path, 200)).settings.instructions).toBe("");
+    const result = await h.api("PATCH", path, 200, { ...next, providerChangeConfirmation: challenge.confirmationToken });
+    expect(result.settings).toMatchObject({ ...next, coordinatorProfileId: h.workerProfileId });
+    expect(JSON.stringify(result)).not.toContain(challenge.confirmationToken);
+    expect(h.store.listSessions()).toEqual([]);
+    for (const model of ["$(whoami)", "x".repeat(201), "bad\nmodel"]) {
+      await h.api("PUT", `${h.conversation}/coordinator`, 400, { profileId: h.workerProfileId, model });
+    }
+    await h.api("PATCH", "/settings/agents", 400, { orchestration: { workers: [{ profileId: "default:another", model: "unknown" }] } });
+    await h.api("PATCH", "/settings/agents", 404, { orchestration: { coordinator: { profileId: "not-a-profile" } } });
+    expect(await h.api("GET", "/agents", 200)).toContainEqual(expect.objectContaining({ id: "codex", autonomousWorkerEligible: true }));
+  } finally { await h.close(); }
+}, testTimeout);
+
+sandboxTest("isolated profile checks join, sanitize, discover models, expire on edits and handle unknown and late auth", async () => {
+  const h = await harness({ traceModes: true });
+  try {
+    const secret = "fixture-secret-for-login";
+    const env = (state: string) => [
+      { key: "FAKE_AUTH_STATE", value: state, secret: false },
+      { key: "FAKE_AGENT_TOKEN", value: secret, secret: true },
+    ];
+    const profile = await h.api("POST", "/profiles", 201, { agentId: "claude", name: "Check", env: env("authenticated") });
+    const path = `/profiles/${profile.id}`;
+    const check = () => h.api("POST", path + "/check", 200);
+    const [one, two] = await Promise.all([check(), check()]);
+    expect(one).toEqual(two);
+    expect(one).toMatchObject({ auth: "authenticated", mcp: true, currentModel: "fixture-default" });
+    expect(one.models.map((model: { id: string }) => model.id)).toEqual(["fixture-default", "small", "large"]);
+    const trace = (await readFile(h.claudeSessionTrace, "utf8")).trim().split("\n");
+    expect(trace).toHaveLength(1);
+    expect(JSON.parse(trace[0])).toMatchObject({ method: "session/options", connectors: "false", pluginMcp: "1",
+      userSettings: "EPERM", meta: { claudeCode: { options: { settingSources: ["project"], settings: { disableAllHooks: true } } } } });
+    expect(await h.api("GET", "/profiles/checks", 200)).toEqual({ checks: [one] });
+    await h.api("PATCH", path, 200, { env: env("unauthenticated") });
+    expect(await h.api("GET", "/profiles/checks", 200)).toEqual({ checks: [] });
+    const loggedOut = await check();
+    expect(loggedOut.auth).toBe("unauthenticated");
+    expect(loggedOut.loginHint).toBeTruthy();
+    expect(JSON.stringify([one, loggedOut])).not.toMatch(/fixture-secret-for-login|private-account|\/Users\//);
+    await h.api("DELETE", path, 204);
+    expect(await h.api("GET", "/profiles/checks", 200)).toEqual({ checks: [] });
+    expect(await h.api("POST", "/profiles/default:no-mcp/check", 200)).toMatchObject({ auth: "unknown", mcp: false });
+    const codex = await h.api("POST", "/profiles", 201, { agentId: "codex", name: "Late", env: [
+      ...env("unknown"), { key: "FAKE_AUTH_UPDATE", value: "authenticated", secret: false },
+    ] });
+    expect((await h.api("POST", `/profiles/${codex.id}/check`, 200)).auth).toBe("authenticated");
+    expect(h.store.listSessions()).toEqual([]);
+    expect(await h.modeTrace("coordinator")).toEqual([]);
+  } finally { await h.close(); }
+}, testTimeout);
+
+sandboxTest("a hanging profile check times out without starting a session", async () => {
+  const h = await harness({ checkTimeoutMs: 400 });
+  try {
+    expect(await h.api("POST", "/profiles/default:slow-check/check", 200))
+      .toMatchObject({ auth: "unknown", error: "Profile check timed out" });
+    expect(h.store.listSessions()).toEqual([]);
+  } finally { await h.close(); }
+}, testTimeout);
+
+sandboxTest("a mismatched model blocks the first coordinator prompt and displays the reason", async () => {
+  const h = await harness({ traceModes: true });
+  try {
+    const profile = await h.api("POST", "/profiles", 201, { name: "Mismatch", agentId: "claude",
+      env: [{ key: "FAKE_MODEL_REPORT", value: "other", secret: false }] });
+    await h.api("PUT", `${h.conversation}/coordinator`, 200, { profileId: profile.id, model: "small" });
+    await h.send("Do not deliver this");
+    await until("model error", async () => (await h.history()).conversation.coordinator?.status === "error" || undefined);
+    expect((await h.history()).conversation.coordinator?.detail).toContain("verify the requested model");
+    expect((await h.modeTrace("coordinator")).map(e => e.method)).toEqual(["session/new", "model"]);
+    expect(h.store.replayEvents().some(({ event }) => event.kind === "user_message")).toBeFalse();
+  } finally { await h.close(); }
+}, testTimeout);
+
+sandboxTest("MCP exposes only allowed pairs, rejects ambiguous and forbidden choices and pins the Task model through reload", async () => {
+  const h = await harness({ traceModes: true });
+  try {
+    await h.select();
+    const profileId = h.workerProfileId;
+    const pool = (models: string[]) => h.api("PATCH", `${h.base}/settings`, 200, { agents: { orchestration: {
+      coordinator: { profileId: h.coordinatorProfileId }, workers: models.map(model => ({ profileId, model })),
+    } } });
+    const create = (model?: string) => ({ name: "create_task", args: { title: "Worker", brief: "file:worker.txt", profileId, model } });
+    await pool(["small", "large"]);
+    const { outputs: [listed, ambiguous, refused, accepted] } = await h.callResults(
+      { name: "list_profiles" }, create(), create("other"), create("large"));
+    expect(listed.structuredContent).toEqual({ profiles: ["small", "large"].map(model => ({
+      id: profileId, model, agentId: "codex", name: "Worker · default", builtIn: true, autonomousEligible: true,
+    })) });
+    expect(ambiguous.content[0].text).toContain("small, large");
+    expect(refused.content[0].text).toContain("outside the allowed worker pool");
+    expect(accepted.isError).toBeFalsy();
+    const worker = await h.ready(1);
+    expect(worker.model).toBe("large");
+    expect(h.store.getSession(worker.sessionId!)?.model).toBe("large");
+    expect(await h.modeTrace("worker")).toContainEqual({ method: "model", mode: "large" });
+    await pool([]);
+    const { outputs: [empty, error] } = await h.callResults({ name: "list_profiles" }, create());
+    expect(empty.structuredContent).toEqual({ profiles: [] });
+    expect(error.content[0].text).toMatch(/no workers allowed/i);
+    await pool(["large"]);
+    await h.restart();
+    await h.api("POST", `${h.taskPath(worker)}/message`, 202, { text: "Reload" });
+    await h.ready(1, item => item.candidateSha !== worker.candidateSha);
+    expect((await h.modeTrace("worker")).slice(-4).map(e => e.method))
+      .toEqual(["session/load", "model", "session/set_config_option", "session/prompt"]);
+  } finally { await h.close(); }
+}, testTimeout);
+
+sandboxTest("changing the pool blocks stale third-Task confirmations and queued dispatches", async () => {
+  const h = await harness();
+  try {
+    await h.select();
+    const configure = (models: string[]) => h.api("PATCH", `${h.base}/settings`, 200, { maxConcurrentTasks: 1,
+      agents: { orchestration: { coordinator: { profileId: h.coordinatorProfileId },
+        workers: models.map(model => ({ profileId: h.workerProfileId, model })) } } });
+    await configure(["small"]);
+    await h.create(...["First", "Second", "Third"].map(title => ({ title, brief: "hold" })));
+    const first = await h.item(1, item => !!item.sessionId);
+    const confirmation = await h.card("question");
+    expect((await h.item(2)).model).toBe("small");
+    await configure(["large"]);
+    const answer = await h.api("POST", `${h.conversation}/cards/${confirmation.id}/answer`, 409, { text: "confirm" });
+    expect(answer.error).toContain("outside the allowed worker pool");
+    await h.api("POST", `${h.taskPath(first)}/cancel`, 200);
+    const blocked = await h.item(2, item => item.state === "failed");
+    expect(blocked.detail).toContain("outside the allowed worker pool");
+    expect(blocked.sessionId).toBeUndefined();
+    expect((await h.list()).workItems).toHaveLength(2);
+  } finally { await h.close(); }
+}, testTimeout);
+
+sandboxTest("an unverified worker model fails the Task without delivering the brief", async () => {
+  const h = await harness({ traceModes: true, workerEnv: { FAKE_MODEL_REPORT: "other" } });
+  try {
+    await h.select();
+    await h.call({ name: "create_task", args: {
+      profileId: h.workerProfileId, title: "Worker mismatch", brief: "hold", model: "small",
+    } });
+    const item = await h.item(1, item => item.state === "failed");
+    expect(item.detail).toContain("verify the requested model");
+    expect((await h.modeTrace("worker")).map(entry => entry.method)).toEqual(["session/new", "model"]);
+    expect((await h.detail(item)).cards).toContainEqual(expect.objectContaining({
+      card: expect.objectContaining({ kind: "task_failed", detail: expect.stringContaining("verify the requested model") }),
+    }));
+  } finally { await h.close(); }
+}, testTimeout);
+
+sandboxTest("only four checks start together and a late result cannot undo invalidation", async () => {
+  const h = await harness();
+  const requests: Promise<unknown>[] = [];
+  const gates = Array.from({ length: 5 }, (_, index) => `${h.coordinatorStartup}-check-${index}`);
+  try {
+    const paths = await Promise.all(gates.map(async (gate, index) => {
+      await writeFile(`${gate}.hold`, "");
+      const profile = await h.api("POST", "/profiles", 201, {
+        name: `Check ${index}`, agentId: "claude",
+        env: [{ key: "FAKE_COORDINATOR_STARTUP_GATE", value: gate, secret: false }],
+      });
+      return `/profiles/${profile.id}`;
+    }));
+    const entered = () => Promise.all(gates.map(gate => Bun.file(`${gate}.entered`).exists()));
+    for (const path of paths) requests.push(h.api("POST", path + "/check", 200));
+    const running = await until("four checks at the gate", async () => {
+      const flags = await entered();
+      return flags.filter(Boolean).length >= 4 ? flags : undefined;
+    });
+    expect(running.filter(Boolean)).toHaveLength(4);
+    const index = running.indexOf(true);
+    await h.api("PATCH", paths[index], 200, { name: "Edited during discovery" });
+    await rm(`${gates[index]}.hold`);
+    await until("queued check starts", async () => (await entered()).every(Boolean) || undefined);
+    await Promise.all(gates.map(gate => rm(`${gate}.hold`, { force: true })));
+    await Promise.all(requests);
+    const { checks } = await h.api("GET", "/profiles/checks", 200);
+    expect(checks).toHaveLength(4);
+    expect(checks.some(({ profileId }: { profileId: string }) => paths[index] === `/profiles/${profileId}`)).toBeFalse();
+  } finally {
+    await Promise.all(gates.map(gate => rm(`${gate}.hold`, { force: true })));
+    await Promise.allSettled(requests);
+    await h.close();
+  }
 }, testTimeout);

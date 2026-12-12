@@ -7,7 +7,9 @@ import {
 } from "@ygg/protocol";
 import { isQuotaFailure, PROMPT_ERROR_PREFIX, spawnAcp } from "../agents/acp/adapter.js";
 import { createRedactor } from "../agents/acp/updates.js";
-import type { AgentRegistry } from "../agents/registry.js";
+import { createProfileChecks } from "../profiles/checks.js";
+import { createAgentPolicy } from "../profiles/settings.js";
+import { autonomousWorkerEligible, autonomousWorkerModes, validModel, type AgentRegistry } from "../agents/registry.js";
 import { ApiError } from "../http/errors.js";
 import { confine, isWorkerEditLocation, type ManagedRole } from "../m8/confinement.js";
 import { isQuietCoordinatorRead } from "../m8/coordinator-reads.js";
@@ -25,6 +27,7 @@ type RunSession = Pick<SessionInfo, "worktreeId" | "access"> & {
 };
 type ManagedSession = {
   role: ManagedRole;
+  model?: string;
   worktreeId?: string;
   onCreated?: (session: SessionInfo) => void;
   confirmedProvider?: { key: string; fingerprint: string };
@@ -32,6 +35,7 @@ type ManagedSession = {
 type TurnResult = { stopReason: TurnEnd["stopReason"]; finalMessage: string; error?: string };
 
 export interface SessionManager {
+  agents: ReturnType<typeof createAgentPolicy>;
   create(request: CreateSessionRequest, run?: RunSession): Promise<SessionInfo>;
   createManaged(request: CreateSessionRequest, options: ManagedSession): Promise<SessionInfo>;
   providerFingerprint(profileId: string, key: string): string;
@@ -92,11 +96,6 @@ function roleMode(agentId: string, role: ManagedRole): string | undefined {
   if (agentId === "codex") return role === "coordinator" ? "read-only" : "workspace-write";
 }
 
-const autonomousWorkerModes: Readonly<Record<string, readonly string[]>> = {
-  claude: ["bypassPermissions"],
-  codex: ["agent-full-access"],
-};
-
 // Claude saves "Always allow" to `.claude/settings.local.json` in its working directory. A confined
 // coordinator runs in the person's checkout, where that write is denied by design, so the option
 // cannot succeed. Drop it while a once-only allow remains; worker cards keep every option.
@@ -129,7 +128,7 @@ async function checkedCwd(path: string): Promise<string> {
 
 export function createSessionManager({
   store, registry, profiles, hub = createWebSocketHub(store), mcp, dataDir, agentEnvironment = process.env,
-  workerFixtureHome, beforeWorkerLaunch, onPermissionRequest, launchToken,
+  workerFixtureHome, checkTimeoutMs, beforeWorkerLaunch, onPermissionRequest, launchToken,
 }: {
   store: Store;
   registry: AgentRegistry;
@@ -139,6 +138,7 @@ export function createSessionManager({
   dataDir?: string;
   agentEnvironment?: NodeJS.ProcessEnv;
   workerFixtureHome?: string;
+  checkTimeoutMs?: number;
   // The manual probe runs a separate child with the exact worker launch boundary.
   beforeWorkerLaunch?: (launch: {
     cwd: string; launcher: { command: string; args: string[] }; env: NodeJS.ProcessEnv;
@@ -164,6 +164,7 @@ export function createSessionManager({
 
   function transition(session: SessionInfo, status: SessionStatus, detail?: string): SessionInfo {
     const next = { ...session, status };
+    if (detail === "no_output") checks.invalidate(session.profileId);
     const authDescriptions = detail === "no_output" ? live.get(session.id)?.connection.authDescriptions : undefined;
     const event: AgentEvent = {
       kind: "status", status, detail,
@@ -244,7 +245,7 @@ export function createSessionManager({
     turn.complete({ stopReason, finalMessage: turn.finalMessage, ...(error ? { error } : {}) });
   }
 
-  function launch(profileId: string) {
+  function launch(profileId: string, model?: string) {
     const { profile, env, secretValues } = profiles.launch(profileId);
     const agent = registry.get(profile.agentId);
     if (!agent?.available || !agent.resolvedCommand) {
@@ -252,10 +253,11 @@ export function createSessionManager({
     }
     const args = [...agent.args];
     const agentEnv = { ...agent.env, ...env };
-    const ignoredModel = profile.model !== undefined && !agent.modelEnv && !agent.modelArg;
-    if (profile.model !== undefined) {
-      if (agent.modelEnv) agentEnv[agent.modelEnv] = profile.model;
-      if (agent.modelArg) args.push(agent.modelArg, profile.model);
+    const selectedModel = model ?? profile.model;
+    if (selectedModel !== undefined) {
+      if (!validModel(selectedModel)) throw new ApiError(400, "Invalid model ID");
+      if (agent.modelEnv) agentEnv[agent.modelEnv] = selectedModel;
+      if (agent.modelArg) args.push(agent.modelArg, selectedModel);
     }
     const effectiveEnv = { ...agentEnvironment, ...agentEnv };
     // Agents may echo credentials inherited from the server or set in agents.json.
@@ -263,11 +265,15 @@ export function createSessionManager({
       if (value && credentialKey.test(key)) secretValues.push(value);
     }
     return {
-      agentId: agent.id, profileName: profile.name, model: profile.model ?? "agent default",
-      command: agent.resolvedCommand, args, env: agentEnv, effectiveEnv, secretValues, ignoredModel,
+      agentId: agent.id, profileName: profile.name, selectedModel, version: agent.version,
+      mapped: Boolean(agent.modelArg || agent.modelEnv),
+      command: agent.resolvedCommand, args, env: agentEnv, effectiveEnv, secretValues,
       defaultMode: profile.defaultMode,
     };
   }
+
+  const checks = createProfileChecks(profiles, launch, dataDir, workerFixtureHome, checkTimeoutMs);
+  const agents = createAgentPolicy(profiles, registry, checks);
 
   function fingerprint({ agentId, command, args, env, effectiveEnv }: ReturnType<typeof launch>, key: string): string {
     // Include the effective command and endpoint/auth configuration. Unknown
@@ -291,7 +297,7 @@ export function createSessionManager({
     const role = managedRole(session);
     const workerAutonomy = workerAutonomyFor(session);
     const autonomous = workerAutonomy === "autonomous";
-    const autonomousModes = Object.hasOwn(autonomousWorkerModes, session.agentId)
+    const autonomousModes = autonomousWorkerEligible(session.agentId)
       ? autonomousWorkerModes[session.agentId] : [];
     const ineligible = (reason: string) => new ApiError(409, `This adapter cannot be an autonomous worker. ${reason}`);
     const mcpAccess = mcp?.issue(session);
@@ -327,7 +333,7 @@ export function createSessionManager({
         args: boundary ? [...boundary.args, adapter.command, ...adapter.args] : adapter.args,
       });
       const owned: LiveSession = {
-        connection, model: connection.redact(config.model), managedRole: role, secretValues, mcpAccess, approvals: new Map(),
+        connection, model: connection.redact(config.selectedModel ?? "agent default"), managedRole: role, secretValues, mcpAccess, approvals: new Map(),
         dispose: boundary?.dispose, workerAutonomy,
       };
       runtime = owned;
@@ -401,7 +407,7 @@ export function createSessionManager({
       const mcpServers = mcpAccess?.serversFor(connection.capabilities) ?? [];
       if (requireMcp) {
         if (!mcpServers.length) throw new ApiError(409, `${role === "coordinator" ? "Coordinator" : "Draft agent"} requires HTTP or stdio MCP support`);
-        transition(session, "starting", modelNote(config));
+        transition(session, "starting");
         published = true;
       }
       if (session.runId && session.role === "lead" && !mcpServers.length) {
@@ -413,6 +419,13 @@ export function createSessionManager({
         restored = true;
       } else {
         ({ agentSessionId } = await connection.newSession({ cwd: session.cwd, mcpServers }));
+      }
+      if (config.selectedModel !== undefined) {
+        try {
+          await connection.applyModel(agentSessionId, config.selectedModel, config.mapped);
+        } catch {
+          throw new ApiError(409, "Could not apply and verify the requested model. Check the profile and model selection.");
+        }
       }
       let modeNote: string | undefined;
       let requiredMode: string | undefined;
@@ -551,26 +564,22 @@ export function createSessionManager({
     }
   }
 
-  function modelNote(config: ReturnType<typeof launch>): string | undefined {
-    if (config.ignoredModel) return "Profile model ignored: the agent has no model mapping";
-  }
-
   async function create(request: CreateSessionRequest, run?: RunSession, requireMcp = false, managed?: ManagedSession) {
     const project = store.getProject(request.projectId);
     if (!project) throw new ApiError(404, "Project not found");
     const cwd = await checkedCwd(request.cwd ?? project.path);
     if (managed && managedStopping) throw new ApiError(409, "Server is stopping");
     run?.signal.throwIfAborted();
-    const config = launch(request.profileId);
+    const config = launch(request.profileId, managed?.model);
     const confirmed = managed?.confirmedProvider;
-    if (confirmed && fingerprint(config, confirmed.key) !== confirmed.fingerprint) {
+    if (confirmed && fingerprint(launch(request.profileId), confirmed.key) !== confirmed.fingerprint) {
       throw new ApiError(409, "Coordinator profile changed before startup");
     }
     const session: SessionInfo = {
       id: randomUUID(),
       projectId: project.id,
       profileId: request.profileId,
-      agentId: config.agentId,
+      agentId: config.agentId, model: config.selectedModel,
       title: request.title ?? config.profileName,
       cwd,
       createdAt: new Date().toISOString(),
@@ -579,7 +588,7 @@ export function createSessionManager({
       ...(run && { runId: run.runId, role: run.role, worktreeId: run.worktreeId, access: run.access }),
     };
     if (!requireMcp) {
-      transition(session, "starting", modelNote(config));
+      transition(session, "starting");
       run?.onCreated(session);
       try {
         managed?.onCreated?.(session);
@@ -600,10 +609,10 @@ export function createSessionManager({
     }
     if (existing && session.status === "idle" && existing.workerAutonomy === workerAutonomyFor(session)) return session;
 
-    const config = launch(session.profileId);
+    const config = launch(session.profileId, session.model);
     if (session.role === "coordinator") throw new ApiError(409, "Select the coordinator in the project conversation");
     if (config.agentId !== session.agentId) throw new ApiError(409, "Profile agent has changed");
-    transition(session, "starting", modelNote(config));
+    transition(session, "starting");
     live.delete(id);
     existing?.mcpAccess?.revoke();
     try {
@@ -611,7 +620,7 @@ export function createSessionManager({
       await existing?.dispose?.();
       const cwd = await checkedCwd(session.cwd);
       if (get(id).status !== "starting") throw new ApiError(409, "Session was closed");
-      return start({ ...session, cwd }, config, true);
+      return start({ ...session, cwd, model: config.selectedModel }, config, true);
     } catch (error) {
       if (get(id).status === "starting") transition(get(id), "error", "Could not resume the agent session");
       throw error;
@@ -657,12 +666,12 @@ export function createSessionManager({
   }
 
   return {
-    create,
+    create, agents,
     createManaged: (request, options) => create(request, undefined, options.role === "coordinator", options),
     providerFingerprint: (profileId, key) => fingerprint(launch(profileId), key),
     async shutdownManaged() {
       managedStopping = true;
-      const pending: Promise<unknown>[] = [];
+      const pending: Promise<unknown>[] = [checks.stop()];
       for (const [id, runtime] of live) {
         if (!runtime.managedRole) continue;
         live.delete(id);

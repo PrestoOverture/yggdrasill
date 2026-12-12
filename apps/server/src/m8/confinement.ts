@@ -162,6 +162,28 @@ export async function confine(role: ManagedRole | "integration-check", cwd: stri
     throw new ApiError(409, "Task filesystem confinement requires a managed worktree");
   }
   const repositoryPaths = [repo.root, repo.commonDir, ...checkoutPaths.filter(path => path !== worker)];
+  return { ...await launchBoundary(role, cwd, serverData, repositoryPaths, sessionId, options), commonDir: repo.commonDir };
+}
+
+// The check has no checkout. Allocate its cwd here so this path can never grant
+// the worker write exception to a caller-supplied directory.
+export async function confineProfileCheck(dataDir: string, sessionId: string, options: WorkerOptions) {
+  if (!supportsConfinement()) throw new ApiError(409, "Profile checks require the macOS filesystem sandbox");
+  const serverData = await realpath(dataDir);
+  const cwd = await mkdtemp(join(await realpath(tmpdir()), "ygg-check-"));
+  const remove = () => rm(cwd, { recursive: true, force: true });
+  try {
+    const boundary = await launchBoundary("task-worker", cwd, serverData, [serverData], sessionId, options);
+    return { ...boundary, cwd, dispose: async () => { await boundary.dispose(); await remove(); } };
+  } catch (error) {
+    await remove();
+    throw error;
+  }
+}
+
+async function launchBoundary(role: ManagedRole | "integration-check", cwd: string, serverData: string,
+  repositoryPaths: string[], sessionId: string, options: WorkerOptions) {
+  const worker = role === "coordinator" ? undefined : cwd;
   const privateFiles = await privateServerPaths(serverData);
   const coordinator = role === "coordinator";
   const tempRoot = coordinator ? join(serverData, coordinatorScratchDir) : await realpath(tmpdir());
@@ -232,7 +254,6 @@ export async function confine(role: ManagedRole | "integration-check", cwd: stri
       versionLauncher: integration ? { command: sandbox, args: ["-p", [
         filesystemPolicy, testNetworkPolicy, "(deny file-write*)",
       ].join("\n")] } : undefined,
-      commonDir: repo.commonDir,
       serverData,
       adapter,
       env: launchEnv,

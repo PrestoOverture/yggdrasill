@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import {
   ClientApp, ndJsonStream, PROTOCOL_VERSION, RequestError, type McpServer,
   type AgentRequestParamsByMethod, type AgentRequestResponsesByMethod, type LoadSessionResponse, type SessionConfigOption,
-} from "@agentclientprotocol/sdk";
+} from "@agentclientprotocol/sdk/unstable";
 import type { AgentCapabilities, AgentEvent, PermissionRequest, SessionMode } from "@ygg/protocol";
 import type { AgentConnection, McpToolIdentity, ShellPermission } from "../connection.js";
 import { claudePermissionTool } from "./mcp-permission.js";
@@ -14,16 +14,20 @@ type Launch = {
   agentId: string; command: string; args: string[]; cwd: string; env: NodeJS.ProcessEnv; secretValues: string[];
   privateAcceptance?: boolean;
   projectSettingsOnly?: boolean;
+  profileCheck?: boolean;
 };
 
 // The pinned Claude adapter passes these options through on both new and loaded sessions.
 // The "local" source also enables per-checkout MCP entries stored in the person's .claude.json.
-const claudeWorkerMeta = {
+const claudeWorkerMeta = (profileCheck: boolean) => ({
   claudeCode: { options: {
     settingSources: ["project"],
-    settings: { disableClaudeAiConnectors: true, syncClaudeAiPlugins: false, syncClaudeAiSkills: false },
+    settings: {
+      disableClaudeAiConnectors: true, syncClaudeAiPlugins: false, syncClaudeAiSkills: false,
+      ...(profileCheck && { disableAllHooks: true }),
+    },
   } },
-};
+});
 
 type StartupWatch = {
   now: () => number;
@@ -31,7 +35,7 @@ type StartupWatch = {
   sampleCpu: typeof processTreeCpu;
 };
 
-type StartupOperation = "initialize" | "session/new" | "session/load" | "session/set_mode" | "session/set_config_option";
+type StartupOperation = "initialize" | "session/options" | "session/new" | "session/load" | "session/set_mode" | "session/set_config_option";
 
 const STARTUP_IDLE_MS = 60_000;
 const defaultStartupWatch: StartupWatch = {
@@ -78,8 +82,8 @@ type AcpMode = {
   available: { id: string; name: string; description?: string | null }[];
 };
 
-function configMode(options: SessionConfigOption[] | null | undefined): (AcpMode & { configId: string }) | undefined {
-  const option = options?.find(option => option.id === "mode") ?? options?.find(option => option.category === "mode");
+function configSelect(category: "mode" | "model", options: SessionConfigOption[] | null | undefined): (AcpMode & { configId: string }) | undefined {
+  const option = options?.find(option => option.id === category) ?? options?.find(option => option.category === category);
   if (option?.type !== "select") return;
   return {
     configId: option.id,
@@ -157,9 +161,10 @@ function extractAcpError(error: unknown): { reason: string; fallback: string } {
   return { reason: "", fallback: "" };
 }
 
-export function spawnAcp({ agentId, command, args, cwd, env, secretValues, privateAcceptance, projectSettingsOnly }: Launch,
+export function spawnAcp({ agentId, command, args, cwd, env, secretValues, privateAcceptance, projectSettingsOnly, profileCheck = false }: Launch,
   watch: StartupWatch = defaultStartupWatch) {
-  const sessionMetadata = agentId === "claude" && projectSettingsOnly ? { _meta: claudeWorkerMeta } : {};
+  const sessionMetadata = agentId === "claude" && (projectSettingsOnly || profileCheck)
+    ? { _meta: claudeWorkerMeta(profileCheck) } : {};
   const child = Bun.spawn([command, ...args], {
     cwd, env, stdin: "pipe", stdout: "pipe", stderr: "pipe",
   });
@@ -170,8 +175,12 @@ export function spawnAcp({ agentId, command, args, cwd, env, secretValues, priva
   let modeHandler: (mode: SessionMode | undefined) => void = () => {};
   let activityHandler: () => void = () => {};
   let authDescriptions: string[] = [];
+  let hasAuthStatus = false;
+  let hasSessionOptions = false;
   let mode: SessionMode | undefined;
   let modeConfigId: string | undefined;
+  let model: ReturnType<typeof configSelect>;
+  const authUpdate = Promise.withResolvers<string>();
   let modeReports = 0;
   let sessionId = "";
   let loading = false;
@@ -218,7 +227,8 @@ export function spawnAcp({ agentId, command, args, cwd, env, secretValues, priva
   }
 
   function updateConfigMode(options: SessionConfigOption[] | null | undefined): void {
-    const next = configMode(options);
+    const next = configSelect("mode", options);
+    model = configSelect("model", options) ?? model;
     if (next || modeConfigId !== undefined) {
       modeConfigId = next?.configId ?? modeConfigId;
       updateMode(next);
@@ -234,6 +244,9 @@ export function spawnAcp({ agentId, command, args, cwd, env, secretValues, priva
   }
 
   const client = new ClientApp()
+    .onNotification("auth/status_update", ({ params }) => {
+      if (params.state !== "unknown") authUpdate.resolve(params.state);
+    })
     .onNotification("session/update", ({ params }) => {
       if (stopping) return;
       const mapper = updatesFor(params.sessionId);
@@ -408,6 +421,9 @@ export function spawnAcp({ agentId, command, args, cwd, env, secretValues, priva
 
   const adapter: AgentConnection<McpServer> & {
     initialize(): Promise<void>;
+    authStatus(): Promise<string>;
+    discoverModels(): Promise<typeof model>;
+    applyModel(id: string, value: string, mapped: boolean): Promise<void>;
     redact(text: string): string;
     startupFailure(error: unknown): string;
     promptFailure(error: unknown, lastAgentMessage?: string): Promise<{ reason: string; quota: boolean }>;
@@ -453,6 +469,8 @@ export function spawnAcp({ agentId, command, args, cwd, env, secretValues, priva
         clientCapabilities: { subagents: {} },
       });
       if (init.protocolVersion !== PROTOCOL_VERSION) throw new Error("Unsupported ACP protocol version");
+      hasAuthStatus = !!init.agentCapabilities?.auth?.status;
+      hasSessionOptions = !!init.agentCapabilities?.sessionCapabilities?.options;
       authDescriptions = (init.authMethods ?? []).flatMap(({ description }) =>
         description?.trim() ? [redactor.redact(description.trim())] : []);
       Object.assign(capabilities, {
@@ -463,6 +481,39 @@ export function spawnAcp({ agentId, command, args, cwd, env, secretValues, priva
         loadSession: init.agentCapabilities?.loadSession === true,
         mcpHttp: init.agentCapabilities?.mcpCapabilities?.http === true,
       });
+    },
+    async authStatus() {
+      if (!hasAuthStatus) return "unknown";
+      const status = await agent.request("auth/status", {}).catch(() => undefined);
+      if (!status) return "unknown";
+      if (status.state !== "unknown") return status.state;
+      return Promise.race([authUpdate.promise, Bun.sleep(1200).then(() => "unknown")]);
+    },
+    async discoverModels() {
+      const options = hasSessionOptions
+        ? await agent.request("session/options", { cwd, ...sessionMetadata }).catch(() => undefined) : undefined;
+      const available = configSelect("model", options?.configOptions);
+      if (available) return available;
+      await adapter.newSession({ cwd, mcpServers: [] });
+      return model;
+    },
+    async applyModel(id, value, mapped) {
+      if (!model && hasSessionOptions) {
+        const options = await startupRequest("session/options", { sessionId: id, cwd, ...sessionMetadata });
+        model = configSelect("model", options.configOptions);
+      }
+      if (!model) {
+        if (mapped) return;
+        throw new Error("Adapter did not advertise a model option");
+      }
+      const response = await startupRequest("session/set_config_option", {
+        sessionId: id, configId: model.configId, value,
+      });
+      const reported = configSelect("model", response.configOptions);
+      if (reported?.configId !== model.configId || reported.currentId !== value) {
+        throw new Error("The adapter did not confirm the requested model");
+      }
+      updateConfigMode(response.configOptions);
     },
     async newSession(options) {
       const session = await startupRequest("session/new", { ...options, ...sessionMetadata });
