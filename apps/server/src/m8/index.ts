@@ -323,7 +323,7 @@ export function createM8Engine(store: Store, sessions: SessionManager, hub: Retu
       coordinator.stop();
       const acceptanceDrain = acceptance.stop();
       await boardRecovery;
-      await sessions.shutdownManaged();
+      await sessions.shutdown();
       await taskDrain;
       await acceptanceDrain;
       await ready;

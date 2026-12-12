@@ -165,7 +165,9 @@ export function spawnAcp({ agentId, command, args, cwd, env, secretValues, priva
   watch: StartupWatch = defaultStartupWatch) {
   const sessionMetadata = agentId === "claude" && (projectSettingsOnly || profileCheck)
     ? { _meta: claudeWorkerMeta(profileCheck) } : {};
+  const grouped = process.platform !== "win32";
   const child = Bun.spawn([command, ...args], {
+    detached: grouped,
     cwd, env, stdin: "pipe", stdout: "pipe", stderr: "pipe",
   });
   const redactor = createRedactor(secretValues);
@@ -330,8 +332,20 @@ export function spawnAcp({ agentId, command, args, cwd, env, secretValues, priva
     return `Agent process exited (${child.signalCode ?? code})${tail ? `: ${tail}` : ""}`;
   }
 
-  function stopProcess(): Promise<void> {
-    return disposed ??= (async () => {
+  // The adapter may be a thin launcher. Its exit (even before close) says
+  // nothing about children still running in the group or holding our pipes.
+  function signalGroup(signal: NodeJS.Signals | 0): boolean {
+    try {
+      process.kill(-child.pid, signal);
+      return true;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ESRCH") return false;
+      throw error;
+    }
+  }
+
+  async function terminate() {
+    if (!grouped) {
       if (child.exitCode === null && child.signalCode === null) child.kill();
       const timeout = setTimeout(() => child.kill("SIGKILL"), 1000);
       try {
@@ -339,7 +353,26 @@ export function spawnAcp({ agentId, command, args, cwd, env, secretValues, priva
       } finally {
         clearTimeout(timeout);
       }
-    })();
+      return;
+    }
+    if (signalGroup("SIGTERM")) {
+      const deadline = performance.now() + 500;
+      while (performance.now() < deadline && signalGroup(0)) await Bun.sleep(10);
+      // SIGKILL is asynchronous. Wait for the whole group before releasing
+      // scratch, even when the launcher itself exited immediately on TERM.
+      if (signalGroup("SIGKILL")) {
+        const reapDeadline = performance.now() + 2000;
+        while (signalGroup(0)) {
+          if (performance.now() >= reapDeadline) throw new Error("Agent process group did not exit");
+          await Bun.sleep(10);
+        }
+      }
+    }
+    await child.exited;
+  }
+
+  function stopProcess(): Promise<void> {
+    return disposed ??= terminate();
   }
 
   // Broken stdio must also terminate a process that is still alive.
@@ -352,7 +385,7 @@ export function spawnAcp({ agentId, command, args, cwd, env, secretValues, priva
     // Descendants can inherit stderr and keep it open after the agent exits.
     const drainTimeout = setTimeout(() => stderrAbort.abort(), 250);
     try {
-      await stderrRead;
+      await Promise.allSettled([stderrRead, stopProcess()]);
     } finally {
       clearTimeout(drainTimeout);
     }

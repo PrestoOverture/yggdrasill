@@ -21,6 +21,8 @@ export function createProfileChecks(profiles: Profiles, launch: (id: string, mod
   dataDir?: string, fixtureHome?: string, timeoutMs = 20_000) {
   const cache = new Map<string, { key: string; model?: string; result: ProfileCheckResult }>();
   const pending = new Map<string, Promise<ProfileCheckResult>>();
+  // Invalidation removes the join key immediately. Shutdown still owns the old probe.
+  const inFlight = new Set<Promise<ProfileCheckResult>>();
   const queue: (() => void)[] = [];
   let active = 0;
   const shutdown = new AbortController();
@@ -95,8 +97,12 @@ export function createProfileChecks(profiles: Profiles, launch: (id: string, mod
       return { ...result, error: "Could not complete the isolated profile check" };
     } finally {
       signal.removeEventListener("abort", abort);
-      await connection?.close().catch(() => {});
-      await boundary?.dispose().catch(() => {});
+      try {
+        await connection?.close();
+        await boundary?.dispose();
+      } catch {
+        console.warn("Could not finish isolated profile check cleanup");
+      }
       const next = queue.shift();
       if (next) next();
       else active--;
@@ -107,7 +113,7 @@ export function createProfileChecks(profiles: Profiles, launch: (id: string, mod
     invalidate, cached,
     async stop() {
       shutdown.abort();
-      await Promise.allSettled(pending.values());
+      await Promise.allSettled(inFlight);
     },
     list: () => [...cache.keys()].flatMap(id => cached(id) ?? []),
     check({ profileId, model }: AgentChoice) {
@@ -121,8 +127,10 @@ export function createProfileChecks(profiles: Profiles, launch: (id: string, mod
         if (pending.get(profileId) === request) cache.set(profileId, { key, model, result });
         return result;
       }).finally(() => {
+        inFlight.delete(request);
         if (pending.get(profileId) === request) pending.delete(profileId);
       });
+      inFlight.add(request);
       pending.set(profileId, request);
       return request;
     },

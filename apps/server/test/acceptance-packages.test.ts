@@ -19,8 +19,12 @@ async function fixture() {
   const store = openStore(join(data, "state.db"));
   const project = store.addProject(repo).project;
   const ledger = store.m8.project(project.id);
+  // A host cache mount requires lstat of Docker socket aliases, denied to
+  // Task workers. Exercise the same package lifecycle without host mounts
+  // in both confined suites. Host runs also verify the mount is forwarded.
+  const cacheMounts = process.env.YGG_CONFINED === "1" ? [] : [{ hostPath: cache, containerPath: "/cache" }];
   ledger.settings.acceptance = { image: "project-image", setupCommands: ["project setup"], network: "bridge",
-    cacheMounts: [{ hostPath: cache, containerPath: "/cache" }] };
+    cacheMounts };
   store.m8.saveProject(ledger);
   const engine = new FakePackageEngine();
   const wakes: PackageWake[] = [];
@@ -32,7 +36,7 @@ async function fixture() {
     packages.freeze(project, { files, ...override }, "fixture-chain", () => {});
   const status = ({ packageId }: { packageId: string }) => packages.status(project.id, packageId);
   return {
-    root, data, cache, store, project, engine, packages, files, freeze, status, wakes, service,
+    root, data, cacheMounts, store, project, engine, packages, files, freeze, status, wakes, service,
     async close() {
       await packages.stop();
       store.close();
@@ -68,7 +72,7 @@ test("streams inline bytes to a volume, records two reports, and wakes on freeze
     expect(f.engine.uploads).toEqual([{ volume, image: "override", files: f.files }]);
     expect(f.engine.runs).toHaveLength(2);
     expect(f.engine.runs[0]).toMatchObject({ image: "override", network: "none",
-      cacheMounts: [{ hostPath: f.cache, containerPath: "/cache" }] });
+      cacheMounts: f.cacheMounts });
     expect(f.engine.setups).toEqual(["package setup", "package setup"]);
     expect(f.engine.runs[0].snapshot).not.toBe(f.engine.runs[1].snapshot);
     const hostFiles = await Array.fromAsync(new Bun.Glob("**/*").scan({ cwd: f.root, absolute: true, dot: true }));

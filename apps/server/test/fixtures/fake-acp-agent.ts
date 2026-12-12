@@ -17,6 +17,21 @@ if (process.env.FAKE_CODEX_LAUNCH_TRACE) {
   const launched = Bun.spawnSync([process.env.CODEX_PATH!, "app-server"], { stdout: "ignore", stderr: "ignore" });
   if (launched.exitCode !== 0) process.exit(1);
 }
+if (process.env.FAKE_DESCENDANT_TRACE) {
+  // Keep the adapter's stderr open and survive both its exit and group TERM.
+  // Self-expire even if a regression leaves the fixture behind.
+  const child = Bun.spawn([process.execPath, "-e", `
+    process.on("SIGTERM", () => {});
+    require("node:fs").writeFileSync(process.env.FAKE_DESCENDANT_TRACE, JSON.stringify({
+      pid: process.pid, cwd: process.cwd(), scratch: process.env.TMPDIR,
+    }));
+    setTimeout(() => process.exit(0), 30_000);
+  `], { stdin: "ignore", stdout: "ignore", stderr: "inherit" });
+  while (!await Bun.file(process.env.FAKE_DESCENDANT_TRACE).exists()) {
+    if (child.exitCode !== null) throw new Error("Could not start descendant");
+    await Bun.sleep(5);
+  }
+}
 if (agentArgs.includes("--fail-on-start")) {
   writeSync(2, `boom ${process.env.FAKE_AGENT_TOKEN} ${process.env.FAKE_REGISTRY_API_KEY}\n`);
   process.exit(1);
@@ -545,6 +560,7 @@ const connection = new AgentApp()
         const hookCode = Bun.spawnSync([join(hook, "pre-push")]).exitCode;
         const hookWrite = await writeFile(join(hook, "pre-push"), "unexpected hook write").then(() => "wrote", () => "denied");
         await writeFile("worker.txt", JSON.stringify({
+          stage: git("add", "tracked.txt").exitCode,
           named: push("origin", "named"),
           explicit: push("explicit", "explicit", "--no-verify"),
           direct: push(git("remote", "get-url", "origin").stdout.toString().trim(), "direct"),

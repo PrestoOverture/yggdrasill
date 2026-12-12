@@ -361,7 +361,7 @@ Verify the file with a local command. Do not commit or push.`);
   } finally {
     process.removeListener("SIGINT", interrupt);
     process.removeListener("SIGTERM", interrupt);
-    await sessions?.shutdownManaged();
+    await sessions?.shutdown();
     await stopMcp?.();
     await coordinatorBoundary?.dispose();
     if (finishRecording) {

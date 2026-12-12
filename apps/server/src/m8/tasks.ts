@@ -461,7 +461,7 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
       }
       const next = record.started ? nextMessage(id, taskId) : undefined;
       const prompt = record.started ? next?.text :
-        `Task #${record.item.number}: ${record.item.title}\n\n${record.item.brief}\n\nWork only in the Task worktree. Use get_board to read the Board and ask_question for decisions from the person. The server commits your finished changes.`;
+        `Task #${record.item.number}: ${record.item.title}\n\n${record.item.brief}\n\nWork only in the Task worktree. Use get_board to read the Board and ask_question for decisions from the person. Leave your changes unstaged. Do not run git add, commit, or push, even if repository instructions ask you to. Git metadata is read-only. The server stages and commits your changes at turn end.`;
       if (!prompt) {
         projectState.write(id, tx => tx.task(update(current(), { state: "interrupted", detail: "Send a message to continue the interrupted worker turn" })));
         return;
