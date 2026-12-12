@@ -20,7 +20,7 @@ const builtIns: AgentDef[] = [
   },
   {
     id: "codex", name: "Codex", command: "npx",
-    args: ["-y", "@agentclientprotocol/codex-acp@2.13.0"],
+    args: ["-y", "@agentclientprotocol/codex-acp@2.14.1"],
     docsUrl: "https://github.com/agentclientprotocol/codex-acp/",
   },
   {

@@ -107,7 +107,7 @@ export function registerTaskTools(mcp: McpService, engine: M8Engine, profiles?: 
       inputSchema: createWorkItemRequestSchema,
     }, request => result(() => tools.create(request)));
     server.registerTool("message_task", {
-      description: "Queue a message to a Task and record the route when acting on a user's conversation message.",
+      description: "Queue a message to a Task, continuing an interrupted worker. Use get_task to check its current state. A route is recorded when acting on a user's conversation message.",
       inputSchema: messageWorkItemToolRequestSchema,
     }, ({ workItemId, text }) => result(() => tools.message(workItemId, text)));
     server.registerTool("cancel_task", {

@@ -210,10 +210,14 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
     };
   }
 
-  function acceptsMessages(record: TaskRecord) {
+  function acceptsMessages(record: TaskRecord, source?: WorkItemMessage["source"]) {
     requireNoHostCheck(record.item.id);
     if (record.recoveryBlocked) throw new ApiError(409, "Repair the Task worktree and restart the server before continuing");
     if (closedStates.has(record.item.state) || stopping.has(record.item.id)) {
+      if (source === "coordinator") {
+        const state = stopping.has(record.item.id) ? "stopping" : record.item.state;
+        throw new ApiError(409, `Task #${record.item.number} is ${state} and cannot accept messages`);
+      }
       throw new ApiError(409, "Task cannot accept messages in its current state");
     }
   }
@@ -222,7 +226,7 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
     conversationMessageId?: string; questionCardId?: string; route?: boolean;
   } = {}) {
     const { item } = record;
-    acceptsMessages(record);
+    acceptsMessages(record, source);
     guardWorkerText(record, text);
     const target = supersedeReview(record);
     if (target !== record) tx.task(target);
