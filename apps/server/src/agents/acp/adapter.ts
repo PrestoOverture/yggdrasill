@@ -4,6 +4,7 @@ import {
   type AgentRequestParamsByMethod, type AgentRequestResponsesByMethod, type LoadSessionResponse, type SessionConfigOption,
 } from "@agentclientprotocol/sdk/unstable";
 import type { AgentCapabilities, AgentEvent, PermissionRequest, SessionMode } from "@ygg/protocol";
+import { noBrowserEnv } from "../../no-browser.js";
 import type { AgentConnection, McpToolIdentity, ShellPermission } from "../connection.js";
 import { claudePermissionTool } from "./mcp-permission.js";
 import { shellPermission } from "./shell-permission.js";
@@ -171,7 +172,7 @@ export function spawnAcp({ agentId, command, args, cwd, env, secretValues, priva
   const grouped = process.platform !== "win32";
   const child = Bun.spawn([command, ...args], {
     detached: grouped,
-    cwd, env, stdin: "pipe", stdout: "pipe", stderr: "pipe",
+    cwd, env: { ...env, ...noBrowserEnv }, stdin: "pipe", stdout: "pipe", stderr: "pipe",
   });
   const redactor = createRedactor(secretValues);
   let eventHandler: (id: string, event: AgentEvent) => void = () => {};
@@ -573,6 +574,9 @@ export function spawnAcp({ agentId, command, args, cwd, env, secretValues, priva
         ? await agent.request("session/options", { cwd, ...sessionMetadata }).catch(() => undefined) : undefined;
       const available = configSelect("model", options?.configOptions);
       if (available) return available;
+      // Gemini CLI versions without auth/status retry login in session/new
+      // and only return legacy models, not a model config option.
+      if (agentId === "gemini" && !hasAuthStatus) return;
       await adapter.newSession({ cwd, mcpServers: [] });
       return model;
     },

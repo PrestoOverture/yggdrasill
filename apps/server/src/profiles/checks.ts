@@ -81,6 +81,7 @@ export function createProfileChecks(profiles: Profiles, launch: (id: string, mod
         !/(?:~|\/(?:Users|home)\/|[\w.+-]+@[\w.-]+\.[a-z]+|[\x00-\x1f])/i.test(s);
       if (result.auth === "unauthenticated") {
         result.loginHint = connection.authDescriptions.find(s => s.length <= 200 && safe(s)) ?? "Sign in using the agent CLI.";
+        return; // Model discovery can start a session and retry login.
       }
       const model = await connection.discoverModels();
       if (model) {

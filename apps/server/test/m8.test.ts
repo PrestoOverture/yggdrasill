@@ -20,12 +20,12 @@ import { beginBoardCommit } from "../src/board/commit.js";
 import { DockerCli, DockerContainerEngine } from "../src/acceptance/docker.js";
 import type { ContainerEngine } from "../src/acceptance/runner.js";
 import { BoardError, gitBytes, gitLine, openRepository } from "../src/board/git.js";
-import { getRunningBoardRun } from "../src/board/run.js";
+import { getRunningBoardRun, runCommand } from "../src/board/run.js";
 import { boardSceneCounters } from "../src/board/scene-cache.js";
 import { appendBoardRun, boardStatePath, readBoardState } from "../src/board/state.js";
 import { updateBoard } from "../src/board/write.js";
 import { startServer } from "../src/index.js";
-import { confine } from "../src/m8/confinement.js";
+import { confine, confineProfileCheck } from "../src/m8/confinement.js";
 import { isQuietCoordinatorRead } from "../src/m8/coordinator-reads.js";
 import { candidateDiffEvidence, candidateDiffFlags } from "../src/m8/diff-flags.js";
 import { falsificationRecord, summarizeFalsification } from "../src/m8/falsification.js";
@@ -1585,6 +1585,43 @@ for (const agentId of ["claude", "codex"]) {
     }
   }, testTimeout);
 }
+
+sandboxTest("agent and integration boundaries block browser helpers and LaunchServices", async () => {
+  const h = await harness();
+  const cleanup: (() => Promise<void>)[] = [];
+  try {
+    const tree = await createTaskWorktree(h.root, "browser-boundary", h.head);
+    const check = await confineProfileCheck(h.dataDir, randomUUID(), { agentId: "gemini" });
+    cleanup.push(check.dispose);
+    expect(check.env.GEMINI_CLI_HOME).toBe(check.env.TMPDIR);
+    const launchers: { command: string; args: string[] }[] = [check];
+    for (const role of ["coordinator", "task-worker", "integration-check"] as const) {
+      const boundary = await confine(role, role === "coordinator" ? h.root : tree.path, h.root, h.dataDir, randomUUID());
+      cleanup.push(boundary.dispose);
+      launchers.push(boundary);
+      if (role === "integration-check") launchers.push(boundary.setupLauncher!, boundary.versionLauncher!);
+    }
+    const env = { ...testAgentEnvironment, NO_BROWSER: "", BROWSER: "open" };
+    const checkEnv = '[ "$NO_BROWSER" = true ] && [ "$BROWSER" = /usr/bin/false ]';
+    expect((await runCommand(checkEnv, tree.path, undefined, 2000, { env })).exitCode).toBe(0);
+    for (const launcher of launchers) {
+      expect(launcher.args[1]).toContain("(deny lsopen)");
+      // Neither command opens a URL even if the deny regresses. The shell
+      // returns 126 when Seatbelt prevents it from executing the helper.
+      const result = await runCommand(`
+        ${checkEnv} || exit 1
+        /usr/bin/open -h
+        [ "$?" = 126 ] || exit 2
+        /usr/bin/osascript -e 'return 0'
+        [ "$?" = 126 ]
+      `, tree.path, undefined, 2000, { env, launcher });
+      expect(result.exitCode).toBe(0);
+    }
+  } finally {
+    await Promise.all(cleanup.map(dispose => dispose()));
+    await h.close();
+  }
+}, testTimeout);
 
 sandboxTest("integration setup and check profiles do not inherit the worker home or Git rules", async () => {
   const h = await harness();

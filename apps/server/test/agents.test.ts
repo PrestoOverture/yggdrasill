@@ -1035,6 +1035,35 @@ test("only a Claude coordinator loses the always option it cannot save, and only
   expect(withoutUnsavableAlways("coordinator", "claude", alwaysOnly)).toBe(alwaysOnly);
 });
 
+test("a Gemini session disables browser login even with conflicting profile overrides", async () => {
+  const h = await harness([{ ...fakeAgent, id: "gemini", args: [fixture, "--require-no-browser"] }]);
+  try {
+    const profile = publicProfileSchema.parse(await (await h.api("POST", "/profiles", {
+      name: "Gemini", agentId: "gemini", env: [
+        { key: "NO_BROWSER", value: "", secret: false }, { key: "BROWSER", value: "open", secret: false },
+      ],
+    })).json());
+    expect((await h.createSession(profile.id)).status).toBe("idle");
+  } finally { await h.close(); }
+});
+
+test.skipIf(process.platform !== "darwin" || process.env.YGG_CONFINED === "1")(
+  "Gemini without auth/status and logged-out adapters are checked without browser login or session/new", async () => {
+    const args = [fixture, "--require-no-browser", "--reject-session"];
+    const h = await harness([
+      { ...fakeAgent, id: "gemini", args, env: { NO_BROWSER: "", BROWSER: "open" } },
+      { ...fakeAgent, id: "logged-out", args, env: { FAKE_AUTH_STATE: "unauthenticated" } },
+    ]);
+    try {
+      for (const [id, auth] of [["gemini", "unknown"], ["logged-out", "unauthenticated"]]) {
+        const result = await (await h.api("POST", `/profiles/default:${id}/check`, {})).json();
+        expect(result).toMatchObject({ auth, mcp: true });
+        expect(result).not.toHaveProperty("error");
+      }
+    } finally { await h.close(); }
+  },
+);
+
 test.skipIf(process.platform !== "darwin" || process.env.YGG_CONFINED === "1")(
   "a no_output turn invalidates the profile check without inferring a logout", async () => {
     const h = await harness([{
