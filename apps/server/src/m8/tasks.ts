@@ -586,7 +586,7 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
         await cleanupIntegration(project, previous.integrationId);
         if (!allowed()) return;
         projectState.write(id, tx => tx.task({ ...current(), integrationId: attempt }));
-        const candidate = await buildCandidate(project, current().item, attempt);
+        const candidate = await buildCandidate(project, current().item, attempt, dataDir, signal);
         if (!allowed()) return;
         projectState.write(id, tx => tx.task(update(current(), { ...candidate.evidence, detail: "Checking the integration candidate" })));
         const checking = current();

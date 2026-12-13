@@ -2300,6 +2300,146 @@ sandboxTest("a timed-out integration check without failed cases records its outp
   } finally { await h.close(); }
 }, testTimeout);
 
+async function lockfileConflict(h: Awaited<ReturnType<typeof harness>>, other?: "tracked.txt" | "package.json") {
+  const manifest = (first: string, last: string) => JSON.stringify({
+    dependencies: { first }, name: "fixture", private: true, devDependencies: { last },
+  }, null, 2);
+  await writeFile(join(h.root, "package.json"), manifest("1", "1"));
+  await writeFile(join(h.root, "bun.lock"), "base\n");
+  await h.configureChecks('test "$(cat bun.lock)" = rebuilt && test -f frozen-setup && test ! -e installer-output');
+  await h.select();
+  await h.create({ title: "Integrate dependencies", brief: "gate:worker.txt" });
+  const task = await h.item(1, item => Boolean(item.sessionId));
+  const worker = h.store.getSession(task.sessionId!)!.cwd;
+  await writeFile(join(worker, "bun.lock"), "worker\n");
+  await writeFile(join(worker, "package.json"), manifest(other === "package.json" ? "3" : "1", "2"));
+  await writeFile(join(h.root, "bun.lock"), "target\n");
+  await writeFile(join(h.root, "package.json"), manifest("2", "1"));
+  if (other === "tracked.txt") {
+    await writeFile(join(worker, other), "worker\n");
+    await writeFile(join(h.root, other), "target\n");
+  }
+  const target = await commitFiles(h.root, "Add a dependency on main");
+  await writeFile(h.root + ".release", "");
+  return { worker, target, mergedManifest: manifest("2", "2") };
+}
+
+sandboxTest("a bun.lock conflict regenerates from both manifests before frozen setup and reaches Ready without repair", async () => {
+  const h = await harness();
+  const restorePath = await fakeBun(h.dir, `
+    test "$YGG_CONFINED" = 1
+    test "$1" = install
+    test "$3" = --ignore-scripts
+    test "$4" = "--cache-dir=$TMPDIR/cache/bun"
+    case "$2" in
+      --lockfile-only)
+        test "$(cat bun.lock)" = target
+        grep -q '"first": "2"' package.json
+        grep -q '"last": "2"' package.json
+        if (echo escaped > ${shellQuote(join(h.root, "outside"))}) 2>/dev/null; then exit 90; fi
+        printf rebuilt > bun.lock
+        printf unrelated > tracked.txt
+        touch installer-output ;;
+      --frozen-lockfile)
+        test "$(cat bun.lock)" = rebuilt
+        test "$(cat tracked.txt)" = "main checkout"
+        touch frozen-setup ;;
+      *) exit 91 ;;
+    esac
+  `);
+  try {
+    const { worker, target, mergedManifest } = await lockfileConflict(h);
+    const ready = await h.ready(1);
+    expect(ready.checks).toMatchObject({ outcome: "passed", setup: { outcome: "passed", command: "bun install --frozen-lockfile --ignore-scripts" } });
+    expect(ready.diffStat).toContain("Regenerated lockfile from merged manifests (bun.lock)");
+    expect((await h.card("task_ready")).card).toMatchObject({ candidate: { diffStat: ready.diffStat } });
+    const detail = await h.detail(ready);
+    expect(detail.messages).toEqual([]);
+    expect(detail.cards.some(entry => entry.card.kind === "task_failed")).toBeFalse();
+    expect(h.store.replayEvents(0, ready.sessionId!).filter(({ event }) => event.kind === "user_message")).toHaveLength(1);
+    const sha = ready.candidateSha;
+    expect(await gitLine(h.root, "show", "-s", "--format=%P", sha)).toBe(`${target} ${ready.tipSha}`);
+    expect(await gitLine(h.root, "show", "-s", "--format=%B", sha)).toContain("Regenerated lockfile");
+    expect(await gitLine(h.root, "show", `${sha}:bun.lock`)).toBe("rebuilt");
+    expect(await gitLine(h.root, "show", `${sha}:package.json`)).toBe(mergedManifest);
+    expect(await gitLine(h.root, "diff", "--name-only", target, sha)).toBe("bun.lock\npackage.json\nworker.txt");
+    expect(await gitLine(h.root, "rev-parse", "HEAD")).toBe(target);
+    expect(await gitLine(h.root, "status", "--porcelain")).toBe("");
+    expect(await readFile(join(worker, "bun.lock"), "utf8")).toBe("worker\n");
+  } finally {
+    restorePath();
+    await h.close();
+  }
+}, testTimeout);
+
+sandboxTest("multiple nested lockfile conflicts use their own managers and scratch caches without a Board command", async () => {
+  const h = await harness();
+  const restorePath = await fakeBun(h.dir, `
+    test "$YGG_CONFINED" = 1
+    case "\${0##*/} $*" in
+      "bun install --lockfile-only --ignore-scripts --cache-dir=$TMPDIR/cache/bun") file=bun.lockb ;;
+      "npm install --package-lock-only --ignore-scripts --cache $TMPDIR/cache/npm") file=package-lock.json ;;
+      "pnpm install --lockfile-only --no-frozen-lockfile --ignore-scripts --store-dir $TMPDIR/cache/pnpm-store --config.cache-dir=$TMPDIR/cache/pnpm") file=pnpm-lock.yaml ;;
+      "yarn install --ignore-scripts") test "$YARN_CACHE_FOLDER" = "$TMPDIR/cache/yarn"; file=yarn.lock ;;
+      "yarn install --mode=skip-build") test "$YARN_ENABLE_SCRIPTS" = false; file=yarn.lock ;;
+      *) exit 91 ;;
+    esac
+    test -f package.json
+    grep -q target "$file"
+    printf rebuilt > "$file"
+  `);
+  try {
+    for (const name of ["npm", "pnpm", "yarn"]) await symlink("bun", join(h.dir, "bin", name));
+    const files = ["a/bun.lockb", "b/package-lock.json", "c/pnpm-lock.yaml", "d/yarn.lock", "e/yarn.lock"];
+    for (const file of files) {
+      await mkdir(join(h.root, file[0]));
+      await writeFile(join(h.root, file[0], "package.json"), "{}");
+      await writeFile(join(h.root, file), "base\n");
+    }
+    await commitFiles(h.root, "Seed nested locks");
+    await h.select();
+    await h.create({ title: "Update nested locks", brief: "gate:worker.txt" });
+    const worker = await h.item(1, item => Boolean(item.sessionId));
+    for (const file of files) {
+      await writeFile(join(h.store.getSession(worker.sessionId!)!.cwd, file), "worker\n");
+      await writeFile(join(h.root, file), file === "e/yarn.lock" ? "__metadata:\n  target\n" : "target\n");
+    }
+    await commitFiles(h.root, "Update nested locks on main");
+    await writeFile(h.root + ".release", "");
+    const ready = await h.ready(1);
+    expect(ready.checks.outcome).toBe("unavailable");
+    expect(ready.diffStat).toContain("Regenerated lockfiles");
+    for (const file of files) expect(await gitLine(h.root, "show", `${ready.candidateSha}:${file}`)).toBe("rebuilt");
+  } finally {
+    restorePath();
+    await h.close();
+  }
+}, testTimeout);
+
+for (const other of ["tracked.txt", "package.json", undefined] as const) {
+  sandboxTest(`a bun.lock conflict with ${other ?? "a failed installer"} retains the merge repair path`, async () => {
+    const h = await harness();
+    const restorePath = await fakeBun(h.dir, other ? "printf rebuilt > bun.lock" : "printf incomplete > bun.lock; exit 23");
+    try {
+      const { target } = await lockfileConflict(h, other);
+      const parked = await h.item(1, item => item.state === "interrupted");
+      expect(parked.candidateSha).toBeUndefined();
+      expect(parked.checks).toBeUndefined();
+      expect(await h.outcomes()).toMatchObject([1, 2].map(attempt =>
+        ({ event: "failed", workItemId: parked.id, caughtBy: "merge_conflict", attempt })));
+      const { messages } = await h.detail(parked);
+      expect(messages.map(message => message.delivery)).toEqual(["delivered", "queued"]);
+      expect(messages[0].text).toContain(`Merge conflicts with "main" at ${target}.`);
+      expect(messages[0].text).toContain('"bun.lock"');
+      if (other) expect(messages[0].text).toContain(JSON.stringify(other));
+      expect(await gitLine(h.root, "status", "--porcelain")).toBe("");
+    } finally {
+      restorePath();
+      await h.close();
+    }
+  }, testTimeout);
+}
+
 sandboxTest("conflict repair gives the worker and coordinator the exact target and can reach Ready with file edits", async () => {
   const h = await harness();
   try {
@@ -2941,7 +3081,7 @@ sandboxTest("confined and host checks install and run from the target's pinned s
       branch: worker.branch, targetBranch: "main", createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(),
       featureIds: [], dependsOn: [], overlappingWorkItemIds: [], state: "working", baseSha, tipSha,
     });
-    const candidate = await buildCandidate(h.project, task, "pin-check");
+    const candidate = await buildCandidate(h.project, task, "pin-check", h.dataDir, new AbortController().signal);
     expect(JSON.parse(await gitLine(h.root, "show", `${candidate.evidence.candidateSha}:${checkoutBoard}`)).testCommand).toBe("exit 91");
     expect(candidate.evidence.diffFlags).toEqual({
       testsChanged: true, testEntryPointsChanged: true, dependencyFilesChanged: true, existingTestsModified: false,
