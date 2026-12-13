@@ -1,6 +1,7 @@
 import { useId, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import type { BoardIntent, BoardScene } from "@ygg/protocol";
+import type { BoardFilterKey } from "../state/board-filters.js";
 import {
   buildGraphViewModel,
   getGraphNodeTabIndex,
@@ -88,7 +89,18 @@ function GraphEdgeSentence({ id, edge, target, layout, visibleEdges, canvas, pan
   );
 }
 
-export function BoardGraph({ scene, nav, lens, viewport, paneRef, projectName, mutationBusy, onDispatchIntent }: {
+export function BoardGraph({
+  scene,
+  nav,
+  lens,
+  viewport,
+  paneRef,
+  projectName,
+  mutationBusy,
+  activeFilter = null,
+  disconnected = false,
+  onDispatchIntent,
+}: {
   scene: BoardScene;
   nav: BoardSceneNavState;
   lens: BoardLens;
@@ -96,6 +108,8 @@ export function BoardGraph({ scene, nav, lens, viewport, paneRef, projectName, m
   paneRef: RefObject<HTMLDivElement | null>;
   projectName: string;
   mutationBusy: boolean;
+  activeFilter?: BoardFilterKey | null;
+  disconnected?: boolean;
   onDispatchIntent: (intent: BoardIntent) => void;
 }) {
   const [rovingId, setRovingId] = useState<string | null>(null);
@@ -112,8 +126,14 @@ export function BoardGraph({ scene, nav, lens, viewport, paneRef, projectName, m
   const helpId = useId();
   const tooltipId = useId();
   const view = useMemo(
-    () => buildGraphViewModel(scene, nav, lens, { hoveredFeatureId, focusedFeatureId }),
-    [scene, nav, lens, hoveredFeatureId, focusedFeatureId],
+    () =>
+      buildGraphViewModel(scene, nav, lens, {
+        hoveredFeatureId,
+        focusedFeatureId,
+        activeFilter,
+        disconnected,
+      }),
+    [scene, nav, lens, hoveredFeatureId, focusedFeatureId, activeFilter, disconnected],
   );
   const layout = useMemo(
     () => viewport ? layoutBoardGraph(scene.graph, viewport.mapClientWidthPx) : null,
@@ -208,6 +228,13 @@ export function BoardGraph({ scene, nav, lens, viewport, paneRef, projectName, m
                 data-salience={node.salience}
                 data-related={node.related}
                 data-board-status={node.status.code}
+                data-work-status={node.workStatus.isWorking ? "working" : undefined}
+                data-executing={node.workStatus.isExecuting ? "true" : "false"}
+                data-planned={node.workStatus.isPlanned ? "true" : undefined}
+                data-merged={node.workStatus.isMerged ? "true" : undefined}
+                data-problem={node.workStatus.isProblem ? "true" : undefined}
+                data-verified={node.workStatus.isVerified ? "true" : undefined}
+                data-filter-dimmed={node.filterDimmed ? "true" : undefined}
                 aria-label={[
                   node.title,
                   node.status.text,
@@ -251,13 +278,14 @@ export function BoardGraph({ scene, nav, lens, viewport, paneRef, projectName, m
                   <span className="board-tree-status-mark"><TreeStatusGlyph visual={node.dotVisual} /></span>
                   <FeatureName name={node.name} className="board-graph-node-name" />
                   <ConcernMarker concern={node.concern} />
-                  <BoardNodeMarkers markers={node.markers} />
+                  <BoardNodeMarkers markers={node.markers} workStatus={node.workStatus} />
                 </span>
                 {node.signal ? (
                   <FeatureSignal
                     signal={node.signal}
                     className="board-graph-node-signal"
                     textClassName="board-graph-node-secondary"
+                    executing={node.workStatus.isExecuting}
                   />
                 ) : (
                   <span className="board-graph-node-secondary">{node.branchName}</span>

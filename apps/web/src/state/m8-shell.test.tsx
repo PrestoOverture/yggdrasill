@@ -551,7 +551,7 @@ describe("M8 Web Shell SSR rendering against stubbed runtime", () => {
     expect(emptyConversationHtml).not.toContain(STRINGS.coordinator.pickerTitle);
   });
 
-  it("renders all 9 card kinds, option-button-only approvals, question inputs, anchor chips, and 'yes' pointer notice", async () => {
+  it("folds lifecycle cards in ConversationView into live rows, puts decisions in tray, renders all 9 card kinds in ConversationCardView, anchor chips, and 'yes' pointer notice", async () => {
     const stub = createM8StubRuntime();
     const [conv, itemsRes, boardRes, profilesRes, agentsRes] = await Promise.all([
       stub.m8.getConversation("records"),
@@ -579,6 +579,7 @@ describe("M8 Web Shell SSR rendering against stubbed runtime", () => {
       <ConversationView
         conversation={conv.conversation}
         entries={entriesWithYes}
+        pendingDecisions={conv.pendingDecisions}
         nextBeforeSeq={conv.nextBeforeSeq}
         loadingHistory={false}
         workItems={itemsRes.workItems}
@@ -598,6 +599,57 @@ describe("M8 Web Shell SSR rendering against stubbed runtime", () => {
       />,
     );
 
+    // ConversationView folds lifecycle cards into one live row per Task (no separate lifecycle cards)
+    for (const lifecycleKind of [
+      "task_created",
+      "task_ready",
+      "task_failed",
+      "task_stalled",
+      "task_base_behind",
+      "task_landed",
+    ] as const) {
+      expect(html).not.toContain(`data-card-kind="${lifecycleKind}"`);
+    }
+    expect(html).toContain('data-task-row="task-6"');
+    expect(html).toContain('data-task-row="task-1"');
+    expect(html).toContain('data-task-row="task-8"');
+
+    // Routing chip -> title and Reassign button under user message
+    expect(html).toContain('data-routed-entry="routed"');
+    expect(html).toContain("→");
+    expect(html).toContain(STRINGS.legibility.reassign);
+
+    // Structured anchor chip in composer (label + rev <boardRev>)
+    expect(html).toContain(chip.label);
+    expect(html).toContain(`${STRINGS.conversation.anchorRevPrefix} ${chip.boardRev}`);
+
+    // Pending approval pointer banner on "yes" message
+    expect(html).toContain(STRINGS.conversation.pendingApprovalJumpHint);
+
+    // Pending decisions tray holds option-button-only approval cards (no <input>/<textarea>)
+    expect(html).toContain('data-tray-decision="approval"');
+    const trayHtml =
+      html.match(/<section[^>]*m8-decisions-tray[\s\S]*?<\/section>/)?.[0] ?? "";
+    expect(trayHtml).not.toContain("<input");
+    expect(trayHtml).not.toContain("<textarea");
+    expect(trayHtml).toContain("approval-btn");
+
+    // ConversationCardView continues rendering all 9 card kinds (inside TaskPanel & unit checks)
+    const workItemsById = new Map(itemsRes.workItems.map(item => [item.id, item]));
+    const cardsHtml = conv.entries
+      .filter((e): e is ConversationCardEntry => e.kind === "card")
+      .map(entry =>
+        renderToStaticMarkup(
+          <ConversationCardView
+            key={entry.id}
+            entry={entry}
+            workItemsById={workItemsById}
+            callbacks={noopCallbacks}
+          />,
+        ),
+      )
+      .join("");
+
     const expectedCardKinds = [
       "task_created",
       "task_routed",
@@ -609,35 +661,12 @@ describe("M8 Web Shell SSR rendering against stubbed runtime", () => {
       "question",
       "task_landed",
     ] as const;
-
     for (const kind of expectedCardKinds) {
-      expect(html).toContain(`data-card-kind="${kind}"`);
+      expect(cardsHtml).toContain(`data-card-kind="${kind}"`);
     }
 
-    // Routing chip -> #n and Reassign button
-    expect(html).toContain("→");
-    expect(html).toContain(STRINGS.cards.reassignButton);
-
-    // Structured anchor chip in composer (label + rev <boardRev>)
-    expect(html).toContain(chip.label);
-    expect(html).toContain(`${STRINGS.conversation.anchorRevPrefix} ${chip.boardRev}`);
-
-    // Pending approval pointer banner on "yes" message
-    expect(html).toContain(STRINGS.conversation.pendingApprovalJumpHint);
-
-    // Every pending approval card renders option buttons ONLY (no <input or <textarea inside it)
-    const approvalCardMatches =
-      html.match(/<article[^>]*data-card-kind="approval"[\s\S]*?<\/article>/g) ?? [];
-    expect(approvalCardMatches.length).toBeGreaterThan(0);
-    for (const articleHtml of approvalCardMatches) {
-      expect(articleHtml).not.toContain("<input");
-      expect(articleHtml).not.toContain("<textarea");
-      expect(articleHtml).toContain("<button");
-    }
-
-    // Pending question card renders an answer input & submit button
     const questionMatch =
-      html.match(/<article[^>]*data-card-kind="question"[\s\S]*?<\/article>/)?.[0] ?? "";
+      cardsHtml.match(/<article[^>]*data-card-kind="question"[\s\S]*?<\/article>/)?.[0] ?? "";
     expect(questionMatch).toContain("<input");
     expect(questionMatch).toContain(STRINGS.cards.questionSubmit);
   });
@@ -1493,7 +1522,7 @@ describe("M8 Web Shell SSR rendering against stubbed runtime", () => {
     expect(legacyChecksHtml).not.toContain(STRINGS.task.checksFailureKindLabel);
   });
 
-  it("renders partial ready card and failed check with failureKind in ?demo=m8 stub conversation", async () => {
+  it("folds partial ready and failed tasks into live rows in ConversationView while cards render full check evidence", async () => {
     const stub = createM8StubRuntime();
     const [conv, itemsRes, profilesRes, agentsRes] = await Promise.all([
       stub.m8.getConversation("records"),
@@ -1506,6 +1535,7 @@ describe("M8 Web Shell SSR rendering against stubbed runtime", () => {
       <ConversationView
         conversation={conv.conversation}
         entries={conv.entries}
+        pendingDecisions={conv.pendingDecisions}
         nextBeforeSeq={conv.nextBeforeSeq}
         loadingHistory={false}
         workItems={itemsRes.workItems}
@@ -1525,13 +1555,35 @@ describe("M8 Web Shell SSR rendering against stubbed runtime", () => {
       />,
     );
 
-    expect(html).toContain('data-card-id="ready-partial"');
-    expect(html).toContain('data-outcome="partial"');
-    expect(html).toContain(STRINGS.checks.outcomes.partial);
-    expect(html).toContain("33 passed · 0 failed · 2 skipped");
-    expect(html).toContain(STRINGS.checks.diffFlags.testsChanged);
-    expect(html).toContain('data-failure-kind="tests"');
-    expect(html).toContain(STRINGS.checks.failureKindBadges.tests);
+    expect(html).toContain('data-task-row="task-14"');
+    expect(html).toContain('data-task-row="task-9"');
+
+    const workItemsById = new Map(itemsRes.workItems.map(item => [item.id, item]));
+    const readyPartialEntry = conv.entries.find(e => e.id === "ready-partial") as ConversationCardEntry;
+    const failedTestsEntry = conv.entries.find(
+      e =>
+        e.kind === "card" &&
+        e.card.kind === "task_failed" &&
+        e.card.checks !== undefined &&
+        "failureKind" in e.card.checks &&
+        e.card.checks.failureKind === "tests",
+    ) as ConversationCardEntry;
+
+    const cardHtml =
+      renderToStaticMarkup(
+        <ConversationCardView entry={readyPartialEntry} workItemsById={workItemsById} callbacks={noopCallbacks} />,
+      ) +
+      renderToStaticMarkup(
+        <ConversationCardView entry={failedTestsEntry} workItemsById={workItemsById} callbacks={noopCallbacks} />,
+      );
+
+    expect(cardHtml).toContain('data-card-id="ready-partial"');
+    expect(cardHtml).toContain('data-outcome="partial"');
+    expect(cardHtml).toContain(STRINGS.checks.outcomes.partial);
+    expect(cardHtml).toContain("33 passed · 0 failed · 2 skipped");
+    expect(cardHtml).toContain(STRINGS.checks.diffFlags.testsChanged);
+    expect(cardHtml).toContain('data-failure-kind="tests"');
+    expect(cardHtml).toContain(STRINGS.checks.failureKindBadges.tests);
   });
 
   it("renders candidate targetSha with Candidate base label when a candidate exists and dispatch baseSha with Dispatch base otherwise", async () => {
@@ -2620,11 +2672,12 @@ describe("M8 Web Shell SSR rendering against stubbed runtime", () => {
     expect(blockedPanelHtml).toContain(STRINGS.task.blockedStatusLabel);
     expect(blockedPanelHtml).toContain("Prerequisite #11 was cancelled.");
 
-    // Ready cards in ?demo=m8 conversation show both Existing tests modified (#18) and Tests added (#19) plus conflict markers (#20)
+    // Live rows fold #18, #19, and #20 in ConversationView, while ConversationCardView renders diff flags & conflict markers in TaskPanel
     const convHtml = renderToStaticMarkup(
       <ConversationView
         conversation={convRes.conversation}
         entries={convRes.entries}
+        pendingDecisions={convRes.pendingDecisions}
         nextBeforeSeq={convRes.nextBeforeSeq}
         loadingHistory={false}
         workItems={itemsRes.workItems}
@@ -2643,9 +2696,26 @@ describe("M8 Web Shell SSR rendering against stubbed runtime", () => {
         cardCallbacks={noopCallbacks}
       />,
     );
-    expect(convHtml).toContain(STRINGS.checks.diffFlags.existingTestsModified);
-    expect(convHtml).toContain(STRINGS.checks.diffFlags.testsAdded);
-    expect(convHtml).toContain("Conflict markers were left in 2 files");
+    expect(convHtml).toContain('data-task-row="task-18"');
+    expect(convHtml).toContain('data-task-row="task-19"');
+    expect(convHtml).toContain('data-task-row="task-20"');
+
+    const workItemsById = new Map(itemsRes.workItems.map(item => [item.id, item]));
+    const cardsM9Html = [
+      convRes.entries.find(e => e.kind === "card" && e.card.kind === "task_ready" && e.card.workItemId === "task-18"),
+      convRes.entries.find(e => e.kind === "card" && e.card.kind === "task_ready" && e.card.workItemId === "task-19"),
+      convRes.entries.find(e => e.kind === "card" && e.card.kind === "task_failed" && e.card.workItemId === "task-20"),
+    ]
+      .filter((e): e is ConversationCardEntry => Boolean(e))
+      .map(entry =>
+        renderToStaticMarkup(
+          <ConversationCardView key={entry.id} entry={entry} workItemsById={workItemsById} callbacks={noopCallbacks} />,
+        ),
+      )
+      .join("");
+    expect(cardsM9Html).toContain(STRINGS.checks.diffFlags.existingTestsModified);
+    expect(cardsM9Html).toContain(STRINGS.checks.diffFlags.testsAdded);
+    expect(cardsM9Html).toContain("Conflict markers were left in 2 files");
 
     // TaskPanel Checks tabs for #18, #19, and #20
     const checks18Html = renderToStaticMarkup(

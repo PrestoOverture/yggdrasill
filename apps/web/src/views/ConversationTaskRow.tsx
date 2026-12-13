@@ -1,0 +1,257 @@
+import type { WorkItem } from "@ygg/protocol";
+import { STRINGS } from "../i18n/strings.js";
+import type { TaskRowViewModel } from "../state/m8-legibility.js";
+import type { PendingLandConfirmation } from "../state/m8-checks.js";
+import { LandConfirmationBox } from "./CheckEvidence.js";
+
+function TaskRowStatusIcon({
+  tone,
+  animated,
+  hasWarningMark,
+}: {
+  tone: TaskRowViewModel["tone"];
+  animated: boolean;
+  hasWarningMark: boolean;
+}) {
+  if (tone === "working") {
+    return (
+      <span
+        className={`m8-task-row-icon ${animated ? "is-animated" : ""}`}
+        data-tone="working"
+        aria-hidden="true"
+      >
+        <svg viewBox="0 0 16 16" width="14" height="14">
+          <circle
+            cx="8"
+            cy="8"
+            r="5.5"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="2"
+            strokeDasharray={animated ? "20 12" : undefined}
+          />
+          <circle cx="8" cy="8" r="2.2" fill="currentColor" />
+        </svg>
+      </span>
+    );
+  }
+  if (tone === "needs_you") {
+    return (
+      <span className="m8-task-row-icon" data-tone="needs_you" aria-hidden="true">
+        <svg viewBox="0 0 16 16" width="14" height="14">
+          <path
+            d="M8 2L14 13H2L8 2Z"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.7"
+            strokeLinejoin="round"
+          />
+          <path d="M8 6.2V9.5" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" />
+          <circle cx="8" cy="11.4" r="0.9" fill="currentColor" />
+        </svg>
+      </span>
+    );
+  }
+  if (tone === "stalled") {
+    return (
+      <span className="m8-task-row-icon" data-tone="stalled" aria-hidden="true">
+        <svg viewBox="0 0 16 16" width="14" height="14">
+          <circle cx="8" cy="8" r="5.5" fill="none" stroke="currentColor" strokeWidth="1.6" />
+          <path d="M6.4 5.6V10.4M9.6 5.6V10.4" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
+        </svg>
+      </span>
+    );
+  }
+  if (tone === "ready") {
+    return (
+      <span className="m8-task-row-icon" data-tone="ready" aria-hidden="true">
+        <svg viewBox="0 0 16 16" width="14" height="14">
+          <circle cx="8" cy="8" r="5.5" fill="none" stroke="currentColor" strokeWidth="1.8" />
+          <path
+            d={hasWarningMark ? "M8 5.2V8.8" : "M5.3 8.1L7.1 9.9L10.9 6.1"}
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.7"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+          {hasWarningMark && <circle cx="8" cy="10.9" r="0.85" fill="currentColor" />}
+        </svg>
+      </span>
+    );
+  }
+  if (tone === "merged") {
+    return (
+      <span className="m8-task-row-icon" data-tone="merged" aria-hidden="true">
+        <svg viewBox="0 0 16 16" width="14" height="14">
+          <path
+            d="M4.2 8.2L6.9 10.9L12 5.3"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.9"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+        </svg>
+      </span>
+    );
+  }
+  if (tone === "failed") {
+    return (
+      <span className="m8-task-row-icon" data-tone="failed" aria-hidden="true">
+        <svg viewBox="0 0 16 16" width="14" height="14">
+          <path
+            d="M5 5L11 11M11 5L5 11"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.9"
+            strokeLinecap="round"
+          />
+        </svg>
+      </span>
+    );
+  }
+  if (tone === "queued") {
+    return (
+      <span className="m8-task-row-icon" data-tone="queued" aria-hidden="true">
+        <svg viewBox="0 0 16 16" width="14" height="14">
+          <circle
+            cx="8"
+            cy="8"
+            r="5.5"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.6"
+            strokeDasharray="2.5 2"
+          />
+        </svg>
+      </span>
+    );
+  }
+  return (
+    <span className="m8-task-row-icon" data-tone="stopped" aria-hidden="true">
+      <svg viewBox="0 0 16 16" width="14" height="14">
+        <rect x="5" y="5" width="6" height="6" rx="1" fill="none" stroke="currentColor" strokeWidth="1.6" />
+      </svg>
+    </span>
+  );
+}
+
+export type ConversationTaskRowProps = {
+  row: TaskRowViewModel;
+  workItem?: WorkItem;
+  disconnected: boolean;
+  landBusy: boolean;
+  landConfirmation: PendingLandConfirmation | null;
+  onOpenTask: (workItemId: string, tab?: "thread" | "diff" | "checks" | "land") => void;
+  onLandClick: (workItem: WorkItem) => void;
+  onConfirmLand: (confirmation: PendingLandConfirmation, workItem: WorkItem) => void;
+  onCancelLand: () => void;
+};
+
+export function ConversationTaskRow({
+  row,
+  workItem,
+  disconnected,
+  landBusy,
+  landConfirmation,
+  onOpenTask,
+  onLandClick,
+  onConfirmLand,
+  onCancelLand,
+}: ConversationTaskRowProps) {
+  const showConfirmation = landConfirmation !== null && workItem !== undefined;
+  const displayAttempt = row.showAttempt && row.attemptLabel ? row.attemptLabel : null;
+
+  return (
+    <div
+      className="m8-live-task-row-wrap"
+      data-task-row={row.workItemId}
+      data-task-number={row.taskNumber}
+      data-task-state={row.state}
+      data-task-tone={row.tone}
+      data-task-animated={row.animated && !disconnected ? "true" : "false"}
+    >
+      <div className="m8-live-task-row">
+        <button
+          type="button"
+          className="m8-live-task-row-btn"
+          title={row.tooltip}
+          onClick={() => onOpenTask(row.workItemId, "thread")}
+        >
+          <TaskRowStatusIcon
+            tone={row.tone}
+            animated={row.animated && !disconnected}
+            hasWarningMark={row.hasWarningMark}
+          />
+          <span className="m8-live-task-title">{row.title}</span>
+          {row.duplicateTitle && (
+            <span className="m8-live-task-number-secondary">
+              {STRINGS.legibility.shortNumber(row.taskNumber)}
+            </span>
+          )}
+          <span className="m8-live-task-sep" aria-hidden="true">
+            ·
+          </span>
+          <span
+            className="m8-live-task-status"
+            data-tone={row.tone}
+            data-merge-conflict={row.mergeConflict ? "true" : undefined}
+          >
+            {row.statusLabel}
+          </span>
+          {row.needsYouLabel && row.statusLabel !== row.needsYouLabel && (
+            <span className="m8-live-task-needs-badge" data-needs-kind={row.needsYouKind ?? undefined}>
+              {row.needsYouLabel}
+            </span>
+          )}
+          {displayAttempt && (
+            <span className="m8-live-task-attempt" data-task-attempt={row.attempt}>
+              {displayAttempt}
+            </span>
+          )}
+          {row.elapsedLabel && (
+            <span className="m8-live-task-elapsed" title={row.elapsedTitle ?? undefined}>
+              {row.elapsedLabel}
+            </span>
+          )}
+        </button>
+
+        {(row.canMerge || row.isMerging) && workItem && (
+          <div className="m8-live-task-actions">
+            {row.canMerge && (
+              <button
+                type="button"
+                className="btn btn-xs btn-primary m8-live-task-merge-btn"
+                disabled={landBusy || (workItem.state === "ready" && Boolean(workItem.hostCheckRunning))}
+                onClick={event => {
+                  event.stopPropagation();
+                  onLandClick(workItem);
+                }}
+              >
+                {landBusy ? STRINGS.legibility.states.merging : STRINGS.legibility.merge}
+              </button>
+            )}
+            {row.isMerging && (
+              <span className="meta-pill">{STRINGS.legibility.states.merging}</span>
+            )}
+          </div>
+        )}
+      </div>
+
+      {showConfirmation && workItem && (
+        <div
+          className="m8-live-task-confirm"
+          onClick={event => event.stopPropagation()}
+        >
+          <LandConfirmationBox
+            confirmation={landConfirmation}
+            busy={landBusy}
+            onConfirm={() => onConfirmLand(landConfirmation, workItem)}
+            onCancel={onCancelLand}
+          />
+        </div>
+      )}
+    </div>
+  );
+}

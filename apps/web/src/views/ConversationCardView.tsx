@@ -1,9 +1,10 @@
 import { useState } from "react";
-import { ApprovalOptionButtons, QuestionAnswerForm } from "./M8DecisionControls.js";
+import { ApprovalDecisionPanel, QuestionAnswerForm } from "./M8DecisionControls.js";
 import type { ConversationCardEntry, TaskOutcome, WorkItem, WorkItemDetailResponse } from "@ygg/protocol";
 import { wasForceLanded } from "../state/m8-acceptance.js";
 import { STRINGS } from "../i18n/strings.js";
 import { formatBoardTimestamp, formatShortSha } from "../state/board.js";
+import { formatToolKindLabel, resolveMergeConflictDisplay } from "../state/m8-legibility.js";
 import {
   deriveCardActions,
   formatConflictMarkersFailure,
@@ -144,6 +145,14 @@ export function ConversationCardView({
   const taskNumberById = (workItemId: string): number | string =>
     workItemsById.get(workItemId)?.number ?? workItemId;
 
+  const taskTitleById = (workItemId: string): string | null =>
+    workItemsById.get(workItemId)?.title ?? null;
+
+  const cardMergeConflict =
+    card.kind === "task_failed"
+      ? resolveMergeConflictDisplay({ card, item: liveWorkItem })
+      : null;
+
   async function runBusy(fn: () => Promise<void>) {
     setBusy(true);
     setError(null);
@@ -178,18 +187,26 @@ export function ConversationCardView({
             <button
               type="button"
               className="m8-task-chip"
+              title={`#${card.taskNumber}`}
               onClick={() => callbacks.onOpenTask(card.workItemId, "thread")}
             >
-              #{card.taskNumber}
+              {taskTitleById(card.workItemId) && (
+                <span className="m8-task-chip-title">{taskTitleById(card.workItemId)}</span>
+              )}
+              <span className="m8-task-chip-num">#{card.taskNumber}</span>
             </button>
           )}
           {!("taskNumber" in card) && card.workItemId && (
             <button
               type="button"
               className="m8-task-chip"
+              title={`#${taskNumberById(card.workItemId)}`}
               onClick={() => callbacks.onOpenTask(card.workItemId!, "thread")}
             >
-              #{taskNumberById(card.workItemId)}
+              {taskTitleById(card.workItemId) && (
+                <span className="m8-task-chip-title">{taskTitleById(card.workItemId)}</span>
+              )}
+              <span className="m8-task-chip-num">#{taskNumberById(card.workItemId)}</span>
             </button>
           )}
           {!("taskNumber" in card) && !card.workItemId && (
@@ -579,7 +596,12 @@ export function ConversationCardView({
           ) : (
             <>
               <FailedCheckEvidenceRow evidence={failedCheckEvidence} />
-              <div className="m8-card-error-text">{card.detail}</div>
+              <div
+                className="m8-card-error-text"
+                data-merge-conflict={cardMergeConflict ? "true" : undefined}
+              >
+                {cardMergeConflict ? cardMergeConflict.label : card.detail}
+              </div>
               <div className="m8-card-actions">
                 <button
                   type="button"
@@ -704,30 +726,38 @@ export function ConversationCardView({
 
       {card.kind === "approval" && actions.kind === "approval" && (
         <div className="m8-card-body">
-          <div className="m8-card-main-text">{card.title}</div>
           {card.resolution ? (
-            <div className="m8-card-resolved">
-              <span className="meta-pill">
-                {card.resolution.optionId === null
-                  ? STRINGS.cards.approvalCancelled
-                  : `${STRINGS.cards.approvalResolved}: ${
-                      card.options.find(opt => opt.optionId === card.resolution?.optionId)?.name ??
-                      card.resolution.optionId
-                    }`}
-              </span>
-            </div>
-          ) : (
             <>
-              <div className="muted-note">{STRINGS.cards.approvalButtonsOnlyNote}</div>
-              <ApprovalOptionButtons
-                options={card.options}
-                busy={busy}
-                canResolve={actions.canResolve}
-                onSelectOption={optionId =>
-                  void runBusy(() => callbacks.onResolveApproval(entry.id, optionId))
-                }
-              />
+              <div className="m8-card-main-text">
+                {card.toolKind && (
+                  <span className="m8-tool-kind-badge" data-tool-kind={card.toolKind}>
+                    {formatToolKindLabel(card.toolKind)}
+                  </span>
+                )}
+                <code>{card.title}</code>
+              </div>
+              <div className="m8-card-resolved">
+                <span className="meta-pill">
+                  {card.resolution.optionId === null
+                    ? STRINGS.cards.approvalCancelled
+                    : `${STRINGS.cards.approvalResolved}: ${
+                        card.options.find(opt => opt.optionId === card.resolution?.optionId)?.name ??
+                        card.resolution.optionId
+                      }`}
+                </span>
+              </div>
             </>
+          ) : (
+            <ApprovalDecisionPanel
+              commandText={card.title}
+              toolKind={card.toolKind}
+              options={card.options}
+              busy={busy}
+              canResolve={actions.canResolve}
+              onSelectOption={optionId =>
+                void runBusy(() => callbacks.onResolveApproval(entry.id, optionId))
+              }
+            />
           )}
         </div>
       )}

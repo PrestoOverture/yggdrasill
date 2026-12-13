@@ -2,11 +2,12 @@ import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react"
 import type {
   AgentChoice,
   BoardScene,
+  PendingDecisionEntry,
   TaskOutcome,
   ConversationEntry,
   Profile,
-  ProjectConversation,
   PublicProfile,
+  ProjectConversation,
   SendConversationMessageRequest,
   WorkItem,
   WorkItemDetailResponse,
@@ -20,13 +21,28 @@ import {
 } from "../state/m8-anchors.js";
 import {
   applyComposerSubmitResult,
-  deriveCardSupersedingMaps,
   executeComposerSubmit,
+  getReassignTargets,
   keepEditingClosedTaskOffer,
+  resolveReassignTargetId,
   type ClosedTaskFallbackOffer,
   type ComposerDraftState,
   type SendConversationMessageFn,
 } from "../state/m8-cards.js";
+import {
+  executeLandAttempt,
+  executeLandConfirmation,
+  resolveVisibleLandConfirmation,
+  type PendingLandConfirmation,
+} from "../state/m8-checks.js";
+import {
+  buildConversationTimeline,
+  buildDecisionsTrayViewModel,
+  buildLiveBarViewModel,
+  TERMINAL_WORK_ITEM_STATES,
+  type RoutedChipViewModel,
+} from "../state/m8-legibility.js";
+import { derivePendingDecisionsFromEntries } from "../state/m8-store.js";
 import {
   describeCoordinatorInactiveState,
   type CoordinatorAgentInfo,
@@ -35,10 +51,9 @@ import {
   isConnectionDisconnected,
   type ConnectionStatus,
 } from "../state/reconnect.js";
-import {
-  ConversationCardView,
-  type CardActionCallbacks,
-} from "./ConversationCardView.js";
+import type { CardActionCallbacks } from "./ConversationCardView.js";
+import { ConversationTaskRow } from "./ConversationTaskRow.js";
+import { ConversationLiveBar, PendingDecisionsTray } from "./PendingDecisionsTray.js";
 import { AgentQuotaHint } from "./AgentQuotaHint.js";
 import { MarkdownText } from "./MarkdownText.js";
 
@@ -129,6 +144,102 @@ export function ComposerErrorBanner({
   );
 }
 
+function RoutedChipInline({
+  chip,
+  workItemsById,
+  onOpenTask,
+  onReassignRoute,
+}: {
+  chip: RoutedChipViewModel;
+  workItemsById: ReadonlyMap<string, WorkItem>;
+  onOpenTask: (workItemId: string) => void;
+  onReassignRoute: (currentWorkItemId: string, routeCardId: string, targetWorkItemId: string) => Promise<void>;
+}) {
+  const [reassignOpen, setReassignOpen] = useState(false);
+  const [reassignTargetId, setReassignTargetId] = useState("");
+  const [reassignBusy, setReassignBusy] = useState(false);
+
+  const reassignTargets = useMemo(
+    () => getReassignTargets(chip.workItemId, workItemsById),
+    [chip.workItemId, workItemsById],
+  );
+  const canReassign = chip.delivery === "queued" && reassignTargets.length > 0;
+  const effectiveTargetId = resolveReassignTargetId(reassignTargetId, reassignTargets);
+
+  return (
+    <div className="m8-routed-inline" data-routed-entry={chip.entryId}>
+      <button
+        type="button"
+        className="m8-routed-inline-chip"
+        title={`#${chip.taskNumber} · ${chip.title}`}
+        onClick={() => onOpenTask(chip.workItemId)}
+      >
+        <span aria-hidden="true">{STRINGS.legibility.routedPrefix}</span>
+        <span>{chip.title}</span>
+        {chip.showNumber && (
+          <span className="m8-routed-inline-num">{STRINGS.legibility.shortNumber(chip.taskNumber)}</span>
+        )}
+      </button>
+      {canReassign && (
+        <button
+          type="button"
+          className="m8-routed-inline-reassign"
+          disabled={reassignBusy}
+          aria-expanded={reassignOpen}
+          onClick={() => {
+            setReassignOpen(open => !open);
+            setReassignTargetId(reassignTargets[0]?.id ?? "");
+          }}
+        >
+          {STRINGS.legibility.reassign}
+        </button>
+      )}
+      {reassignOpen && canReassign && (
+        <div className="m8-inline-reassign">
+          <label className="m8-inline-label" htmlFor={`reassign-inline-${chip.entryId}`}>
+            {STRINGS.cards.reassignToLabel}
+          </label>
+          <select
+            id={`reassign-inline-${chip.entryId}`}
+            className="select"
+            value={effectiveTargetId}
+            onChange={event => setReassignTargetId(event.target.value)}
+          >
+            {reassignTargets.map(target => (
+              <option key={target.id} value={target.id}>
+                {target.title} ({STRINGS.legibility.shortNumber(target.number)})
+              </option>
+            ))}
+          </select>
+          <button
+            type="button"
+            className="btn btn-sm btn-primary"
+            disabled={reassignBusy || !effectiveTargetId}
+            onClick={() => {
+              if (!effectiveTargetId) return;
+              setReassignBusy(true);
+              void onReassignRoute(chip.workItemId, chip.entryId, effectiveTargetId).finally(() => {
+                setReassignBusy(false);
+                setReassignOpen(false);
+              });
+            }}
+          >
+            {STRINGS.cards.confirmReassign}
+          </button>
+          <button
+            type="button"
+            className="btn btn-sm btn-subtle"
+            disabled={reassignBusy}
+            onClick={() => setReassignOpen(false)}
+          >
+            {STRINGS.cards.cancelReassign}
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
+
 const INITIAL_COMPOSER_STATE: ComposerDraftState = {
   draft: "",
   sendError: null,
@@ -142,6 +253,7 @@ type ConversationViewProps = {
   conversation: ProjectConversation | null;
   effectiveCoordinator?: AgentChoice | null;
   entries: readonly ConversationEntry[];
+  pendingDecisions?: readonly PendingDecisionEntry[];
   nextBeforeSeq: number | null;
   loadingHistory: boolean;
   historyError?: string | null;
@@ -173,6 +285,7 @@ export function ConversationView({
   conversation,
   effectiveCoordinator,
   entries,
+  pendingDecisions: propPendingDecisions,
   nextBeforeSeq,
   loadingHistory,
   historyError = null,
@@ -181,7 +294,6 @@ export function ConversationView({
   connectionStatus = "Connected",
   isDemoMode = false,
   workItems,
-  taskDetailsByWorkItemId,
   taskOutcomes,
   boardScene,
   composerAnchors,
@@ -199,7 +311,12 @@ export function ConversationView({
     coordinatorRequired: initialCoordinatorRequired,
   }));
   const [sending, setSending] = useState(false);
-  const [highlightedCardId, setHighlightedCardId] = useState<string | null>(null);
+  const [landBusyTaskId, setLandBusyTaskId] = useState<string | null>(null);
+  const [pendingLandConfirm, setPendingLandConfirm] = useState<{
+    workItemId: string;
+    confirmation: PendingLandConfirmation;
+  } | null>(null);
+  const [landError, setLandError] = useState<string | null>(null);
 
   const streamRef = useRef<HTMLDivElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
@@ -225,6 +342,8 @@ export function ConversationView({
       pendingYesNudge: null,
       pendingClosedTaskOffer: null,
     }));
+    setPendingLandConfirm(null);
+    setLandError(null);
   }, [projectId, coordinatorKey]);
 
   const needsCoordinator = !hasCoordinator || Boolean(composer.coordinatorRequired);
@@ -234,7 +353,93 @@ export function ConversationView({
     () => new Map(workItems.map(item => [item.id, item])),
     [workItems],
   );
-  const cardSuperseding = useMemo(() => deriveCardSupersedingMaps(entries), [entries]);
+  const pendingDecisions = useMemo(
+    () => propPendingDecisions ?? derivePendingDecisionsFromEntries(entries),
+    [propPendingDecisions, entries],
+  );
+
+  // Elapsed timer ticks every 15s only while live work is running and connected.
+  const hasLiveWorkItems = useMemo(
+    () => workItems.some(item => !TERMINAL_WORK_ITEM_STATES.has(item.state)),
+    [workItems],
+  );
+  const [clockMs, setClockMs] = useState(() => {
+    if (isDemoMode) {
+      let latest = Date.now();
+      for (const item of workItems) {
+        const ts = Date.parse(item.updatedAt);
+        if (Number.isFinite(ts) && ts > latest) latest = ts;
+      }
+      for (const entry of entries) {
+        const ts = Date.parse(entry.createdAt);
+        if (Number.isFinite(ts) && ts > latest) latest = ts;
+      }
+      return latest;
+    }
+    return Date.now();
+  });
+
+  useEffect(() => {
+    if (disconnected || isDemoMode || !hasLiveWorkItems) return;
+    setClockMs(Date.now());
+    const id = window.setInterval(() => setClockMs(Date.now()), 15_000);
+    return () => window.clearInterval(id);
+  }, [disconnected, isDemoMode, hasLiveWorkItems]);
+
+  const timeline = useMemo(
+    () =>
+      buildConversationTimeline({
+        entries,
+        workItems,
+        outcomes: taskOutcomes,
+        pendingDecisions,
+        disconnected,
+        nowMs: clockMs,
+      }),
+    [entries, workItems, taskOutcomes, pendingDecisions, disconnected, clockMs],
+  );
+
+  const liveBar = useMemo(
+    () =>
+      buildLiveBarViewModel({
+        coordinator: conversation?.coordinator ?? null,
+        workItems,
+        pendingDecisions,
+        disconnected,
+      }),
+    [conversation?.coordinator, workItems, pendingDecisions, disconnected],
+  );
+
+  const decisionsTray = useMemo(
+    () =>
+      buildDecisionsTrayViewModel({
+        pendingDecisions,
+        workItems,
+      }),
+    [pendingDecisions, workItems],
+  );
+
+  const guardEntries = useMemo(() => {
+    if (pendingDecisions.length === 0) return entries;
+    const byId = new Map(entries.map(entry => [entry.id, entry] as const));
+    for (const dec of pendingDecisions) {
+      if (!byId.has(dec.id)) byId.set(dec.id, dec);
+    }
+    return [...byId.values()].sort((a, b) => a.seq - b.seq);
+  }, [entries, pendingDecisions]);
+
+  const visibleLandConfirm = useMemo(() => {
+    if (!pendingLandConfirm) return null;
+    const item = workItemsById.get(pendingLandConfirm.workItemId);
+    if (!item || item.state !== "ready") return null;
+    const resolved = resolveVisibleLandConfirmation(
+      pendingLandConfirm.confirmation,
+      item,
+      item.candidateSha,
+      { isCardSettled: false },
+    );
+    return resolved ? { workItemId: pendingLandConfirm.workItemId, confirmation: resolved } : null;
+  }, [pendingLandConfirm, workItemsById]);
 
   useEffect(() => {
     const el = streamRef.current;
@@ -242,17 +447,60 @@ export function ConversationView({
     el.scrollTop = el.scrollHeight;
   }, [entries]);
 
-  useEffect(() => {
-    if (!highlightedCardId) return;
-    const timer = window.setTimeout(() => setHighlightedCardId(null), 2600);
-    return () => window.clearTimeout(timer);
-  }, [highlightedCardId]);
-
   function jumpToCard(cardId: string) {
-    setHighlightedCardId(cardId);
-    const el = document.getElementById(`m8-card-${cardId}`);
+    const el =
+      document.querySelector(`[data-tray-decision="${cardId}"]`) ??
+      document.getElementById(`m8-card-${cardId}`);
     if (el && typeof el.scrollIntoView === "function") {
       el.scrollIntoView({ behavior: "smooth", block: "center" });
+    }
+  }
+
+  async function handleLandRowClick(workItem: WorkItem) {
+    if (workItem.state !== "ready") return;
+    setLandBusyTaskId(workItem.id);
+    setLandError(null);
+    try {
+      const { pendingConfirmation } = await executeLandAttempt({
+        workItemId: workItem.id,
+        candidateSha: workItem.candidateSha,
+        checks: workItem.checks,
+        diffFlags: workItem.diffFlags,
+        hostCheck: workItem.hostCheck,
+        acceptance: workItem.acceptance,
+        liveWorkItem: workItem,
+        onLand: cardCallbacks.onLandTask,
+      });
+      setPendingLandConfirm(
+        pendingConfirmation ? { workItemId: workItem.id, confirmation: pendingConfirmation } : null,
+      );
+    } catch (err) {
+      setLandError(err instanceof Error ? err.message : "Action failed");
+    } finally {
+      setLandBusyTaskId(prev => (prev === workItem.id ? null : prev));
+    }
+  }
+
+  async function handleConfirmRowLand(confirmation: PendingLandConfirmation, workItem: WorkItem) {
+    if (workItem.state !== "ready") return;
+    setLandBusyTaskId(workItem.id);
+    setLandError(null);
+    try {
+      const { pendingConfirmation } = await executeLandConfirmation({
+        workItemId: workItem.id,
+        pending: confirmation,
+        liveWorkItem: workItem,
+        fallbackDiffFlags: workItem.diffFlags,
+        fallbackAcceptance: workItem.acceptance,
+        onLand: cardCallbacks.onLandTask,
+      });
+      setPendingLandConfirm(
+        pendingConfirmation ? { workItemId: workItem.id, confirmation: pendingConfirmation } : null,
+      );
+    } catch (err) {
+      setLandError(err instanceof Error ? err.message : "Action failed");
+    } finally {
+      setLandBusyTaskId(prev => (prev === workItem.id ? null : prev));
     }
   }
 
@@ -266,7 +514,7 @@ export function ConversationView({
     try {
       const result = await executeComposerSubmit({
         text,
-        entries,
+        entries: guardEntries,
         workItems,
         anchors: composerAnchors,
         bypassYesGuard: opts.bypassYesGuard,
@@ -325,7 +573,10 @@ export function ConversationView({
     : describeCoordinatorInactiveState(activeCoordinator);
 
   return (
-    <div className="m8-conversation">
+    <div
+      className="m8-conversation"
+      data-disconnected={disconnected ? "true" : undefined}
+    >
       {syncErrorBanner}
       {activeCoordinator?.status === "error" && activeCoordinator.quotaError && (
         <div className="inline-error m8-sync-error-banner m8-quota-error-banner" role="alert">
@@ -371,7 +622,7 @@ export function ConversationView({
           </div>
         )}
 
-        {entries.length === 0 ? (
+        {timeline.length === 0 ? (
           !hasCoordinator ? (
             <div className="m8-transcript-empty m8-no-coordinator-empty" data-no-coordinator="true">
               <p className="m8-no-coordinator-sentence">{STRINGS.agents.noCoordinatorSentence}</p>
@@ -391,22 +642,86 @@ export function ConversationView({
           )
         ) : (
           <div className="m8-transcript-items">
-            {entries.map(entry => {
-              if (entry.kind === "card") {
+            {landError && (
+              <div className="inline-error m8-composer-error" role="alert">
+                {landError}
+              </div>
+            )}
+            {timeline.map(item => {
+              if (item.kind === "task_row") {
+                const workItem = workItemsById.get(item.row.workItemId);
                 return (
-                  <ConversationCardView
-                    key={entry.id}
-                    entry={entry}
-                    taskOutcomes={taskOutcomes}
-                    workItemsById={workItemsById}
-                    taskDetailsByWorkItemId={taskDetailsByWorkItemId}
-                    cardSuperseding={cardSuperseding}
-                    highlighted={highlightedCardId === entry.id}
-                    callbacks={cardCallbacks}
+                  <ConversationTaskRow
+                    key={item.id}
+                    row={item.row}
+                    workItem={workItem}
+                    disconnected={disconnected}
+                    landBusy={landBusyTaskId === item.row.workItemId}
+                    landConfirmation={
+                      visibleLandConfirm?.workItemId === item.row.workItemId
+                        ? visibleLandConfirm.confirmation
+                        : null
+                    }
+                    onOpenTask={cardCallbacks.onOpenTask}
+                    onLandClick={wi => void handleLandRowClick(wi)}
+                    onConfirmLand={(confirm, wi) => void handleConfirmRowLand(confirm, wi)}
+                    onCancelLand={() => setPendingLandConfirm(null)}
                   />
                 );
               }
 
+              if (item.kind === "qa_line") {
+                const summary =
+                  item.status === "answered"
+                    ? STRINGS.legibility.decisionsTray.qaLine(
+                        item.questionText,
+                        item.answerText ?? STRINGS.cards.questionAnswered,
+                      )
+                    : item.cancelledByUserMessage
+                      ? STRINGS.legibility.decisionsTray.qaLine(
+                          item.questionText,
+                          STRINGS.cards.questionSuperseded,
+                        )
+                      : STRINGS.legibility.decisionsTray.qaLine(
+                          item.questionText,
+                          STRINGS.cards.questionCancelled,
+                        );
+                return (
+                  <div
+                    key={item.id}
+                    className="m8-qa-collapsed-line"
+                    data-qa-line={item.id}
+                    data-qa-status={item.status}
+                  >
+                    {item.workItemId ? (
+                      <button
+                        type="button"
+                        className="m8-qa-origin-link"
+                        onClick={() => cardCallbacks.onOpenTask(item.workItemId!, "thread")}
+                      >
+                        {item.originLabel}
+                      </button>
+                    ) : (
+                      <span className="m8-qa-origin">{item.originLabel}</span>
+                    )}
+                    <span className="m8-qa-text">{summary}</span>
+                  </div>
+                );
+              }
+
+              if (item.kind === "routed_chip") {
+                return (
+                  <RoutedChipInline
+                    key={item.id}
+                    chip={item.chip}
+                    workItemsById={workItemsById}
+                    onOpenTask={id => cardCallbacks.onOpenTask(id, "thread")}
+                    onReassignRoute={cardCallbacks.onReassignRoute}
+                  />
+                );
+              }
+
+              const { entry, routedChip } = item;
               const { message } = entry;
               if (message.role === "user") {
                 return (
@@ -457,10 +772,13 @@ export function ConversationView({
 
                     <div className="msg-text">{message.text}</div>
 
-                    {message.questionCardId && (
-                      <div className="m8-msg-meta-note">
-                        <span className="meta-pill">{STRINGS.conversation.replyToQuestionTag}</span>
-                      </div>
+                    {routedChip && (
+                      <RoutedChipInline
+                        chip={routedChip}
+                        workItemsById={workItemsById}
+                        onOpenTask={id => cardCallbacks.onOpenTask(id, "thread")}
+                        onReassignRoute={cardCallbacks.onReassignRoute}
+                      />
                     )}
 
                     {message.pendingApprovalCardIds && message.pendingApprovalCardIds.length > 0 && (
@@ -520,6 +838,15 @@ export function ConversationView({
       </div>
 
       <footer className="m8-composer-dock">
+        <PendingDecisionsTray
+          tray={decisionsTray}
+          disconnected={disconnected}
+          onOpenTask={workItemId => cardCallbacks.onOpenTask(workItemId, "thread")}
+          onResolveApproval={cardCallbacks.onResolveApproval}
+          onAnswerQuestion={cardCallbacks.onAnswerQuestion}
+        />
+
+        <ConversationLiveBar liveBar={liveBar} />
         {composer.pendingClosedTaskOffer && (
           <ClosedTaskOfferBanner
             offer={composer.pendingClosedTaskOffer}

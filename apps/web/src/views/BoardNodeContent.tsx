@@ -3,6 +3,8 @@ import {
   type SampleDotVisual,
   type StatusVisual,
 } from "../state/board-tree.js";
+import { getStrings, type UiLocale } from "../i18n/strings.js";
+import type { BoardFeatureWorkStatus } from "../state/board-filters.js";
 import type { BoardConcernViewModel } from "../state/board-scene.js";
 import type { BoardFeatureMarkersViewModel } from "../state/board-m8.js";
 import type { BoardScene } from "@ygg/protocol";
@@ -176,14 +178,23 @@ export function StatusTokenBadge({
   compact,
   symbolOnly,
   accessibleLabel,
+  locale,
 }: {
   token: { code: string; text: string };
   visual: StatusVisual;
   compact?: boolean;
   symbolOnly?: boolean;
   accessibleLabel?: string;
+  locale?: UiLocale;
 }) {
-  const label = accessibleLabel ?? token.text;
+  const strings = getStrings(locale);
+  const displayText =
+    token.code === "passed_unfalsified"
+      ? strings.boardStatus.passedUnfalsified
+      : token.code === "stale"
+        ? strings.boardStatus.recheck
+        : token.text;
+  const label = accessibleLabel ?? displayText;
   return (
     <span
       className={[
@@ -202,7 +213,7 @@ export function StatusTokenBadge({
       title={symbolOnly ? label : undefined}
     >
       <StatusIcon visual={visual} />
-      {!symbolOnly && <span className="board-status-pill-text">{token.text}</span>}
+      {!symbolOnly && <span className="board-status-pill-text">{displayText}</span>}
     </span>
   );
 }
@@ -215,15 +226,22 @@ export function FeatureName({ name, fullTitle, className }: {
   return <span className={className} title={fullTitle}>{name}</span>;
 }
 
-export function FeatureSignal({ signal, className, textClassName, showTitle }: {
+export function FeatureSignal({ signal, className, textClassName, showTitle, executing = true }: {
   signal: NonNullable<BoardScene["map"]["features"][number]["signal"]>;
   className: string;
   textClassName: string;
   showTitle?: boolean;
+  executing?: boolean;
 }) {
   return (
-    <div className={className} data-signal={signal.code}>
-      {signal.code === "active" && <span className="board-pulse-dot" aria-hidden="true" />}
+    <div className={className} data-signal={signal.code} data-executing={executing ? "true" : "false"}>
+      {signal.code === "active" && (
+        <span
+          className="board-pulse-dot"
+          data-executing={executing ? "true" : "false"}
+          aria-hidden="true"
+        />
+      )}
       <span className={textClassName} title={showTitle ? signal.text : undefined}>{signal.text}</span>
     </div>
   );
@@ -262,11 +280,57 @@ export function UpcomingIcon() {
   );
 }
 
-export function BoardNodeMarkers({ markers }: { markers?: BoardFeatureMarkersViewModel }) {
-  if (!markers || (!markers.needsYou && !markers.upcoming)) return null;
+export function WorkingRingIcon({ executing }: { executing: boolean }) {
+  return (
+    <svg className="board-marker-svg" viewBox="0 0 12 12" width="11" height="11" aria-hidden="true">
+      <circle
+        cx="6"
+        cy="6"
+        r="4.2"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.5"
+        strokeDasharray={executing ? "16 8" : undefined}
+      />
+      <circle cx="6" cy="6" r="1.6" fill="currentColor" />
+    </svg>
+  );
+}
+
+export function MergedCheckIcon() {
+  return (
+    <svg className="board-marker-svg" viewBox="0 0 12 12" width="11" height="11" aria-hidden="true">
+      <path
+        d="M2.5 6.2L4.9 8.6L9.5 3.6"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.6"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
+  );
+}
+
+export function BoardNodeMarkers({
+  markers,
+  workStatus,
+  locale,
+}: {
+  markers?: BoardFeatureMarkersViewModel;
+  workStatus?: BoardFeatureWorkStatus;
+  locale?: UiLocale;
+}) {
+  const showWorking = Boolean(workStatus?.isWorking && !markers?.needsYou);
+  const showMerged = Boolean(workStatus?.isMerged);
+  if (!markers?.needsYou && !markers?.upcoming && !showWorking && !showMerged) return null;
+  const strings = getStrings(locale);
+  const workingLabel = workStatus?.isExecuting
+    ? strings.boardStatus.executing
+    : strings.boardStatus.working;
   return (
     <span className="board-node-markers">
-      {markers.needsYou && (
+      {markers?.needsYou && (
         <span
           className="board-marker board-marker-needs-you"
           data-board-marker="needs-you"
@@ -277,7 +341,30 @@ export function BoardNodeMarkers({ markers }: { markers?: BoardFeatureMarkersVie
           <NeedsYouIcon />
         </span>
       )}
-      {markers.upcoming && (
+      {showWorking && workStatus && (
+        <span
+          className="board-marker board-marker-working"
+          data-board-marker="working"
+          data-executing={workStatus.isExecuting ? "true" : "false"}
+          role="img"
+          aria-label={workingLabel}
+          title={workingLabel}
+        >
+          <WorkingRingIcon executing={workStatus.isExecuting} />
+        </span>
+      )}
+      {showMerged && (
+        <span
+          className="board-marker board-marker-merged"
+          data-board-marker="merged"
+          role="img"
+          aria-label={strings.boardStatus.merged}
+          title={strings.boardStatus.merged}
+        >
+          <MergedCheckIcon />
+        </span>
+      )}
+      {markers?.upcoming && (
         <span
           className="board-marker board-marker-upcoming"
           data-board-marker="upcoming"

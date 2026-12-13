@@ -1,5 +1,10 @@
 import type { BoardScene } from "@ygg/protocol";
 import {
+  deriveBoardFeatureWorkStatus,
+  doesFeatureMatchBoardFilter,
+  type BoardFilterKey,
+} from "./board-filters.js";
+import {
   buildFeatureMarkersViewModel,
   getBoardConcern,
   getSampleDotVisual,
@@ -18,6 +23,8 @@ type GraphEdge = BoardScene["graph"]["edges"][number];
 export type GraphInteraction = {
   hoveredFeatureId?: string | null;
   focusedFeatureId?: string | null;
+  activeFilter?: BoardFilterKey | null;
+  disconnected?: boolean;
 };
 
 export function graphEdgeKey(edge: Pick<GraphEdge, "from" | "to">): string {
@@ -91,6 +98,15 @@ export function buildGraphViewModel(
     const related = neighbours.has(node.featureId);
     const concern = getBoardConcern(scene.rail.attention, node.featureId, node.concern);
     const markers = buildFeatureMarkersViewModel(node.markers);
+    const workStatus = deriveBoardFeatureWorkStatus(
+      scene,
+      node.featureId,
+      Boolean(interaction.disconnected),
+    );
+    const activeFilter = interaction.activeFilter ?? null;
+    const filterDimmed =
+      activeFilter !== null &&
+      !doesFeatureMatchBoardFilter(scene, node.featureId, activeFilter);
     let salience = resolveSalience(feature.salience, lens);
     if (lens === "attention" && (node.checkNext || concern?.emphasized) && salience === "quiet") {
       salience = "normal";
@@ -107,6 +123,8 @@ export function buildGraphViewModel(
       signal: feature.signal,
       concern,
       ...(markers ? { markers } : {}),
+      workStatus,
+      filterDimmed,
       branchName: node.branchName,
       salience,
       selected: selectedId === node.featureId,
