@@ -6,6 +6,7 @@ import { dirname, join, relative } from "node:path";
 import {
   DEFAULT_TEST_TIMEOUT_SEC, testTimeoutSecSchema, type Board, type BoardRun, type RunningBoardRun, type RunningBoardVerify,
 } from "@ygg/protocol";
+import { noBrowserEnv } from "../no-browser.js";
 import { boardDir, boardPath, isMissing } from "./files.js";
 import { BoardError, git, gitLine, parsePorcelainDirtyFiles, repositoryEnv, type Repository } from "./git.js";
 import { parseJUnit } from "./junit.js";
@@ -67,7 +68,7 @@ export function runCommand(command: string | readonly [string, ...string[]], cwd
     const child = spawn(launcher?.command ?? executable, launcher ? [...launcher.args, executable, ...args] : args, {
       shell: !launcher && typeof command === "string", cwd, detached: grouped,
       stdio: output ? ["ignore", "pipe", "pipe"] : "ignore",
-      env: { ...(env ?? repositoryEnv()), ...(junitPath !== undefined && { YGG_JUNIT_PATH: junitPath }) },
+      env: { ...(env ?? repositoryEnv()), ...noBrowserEnv, ...(junitPath !== undefined && { YGG_JUNIT_PATH: junitPath }) },
     });
     if (output) {
       child.stdout?.on("data", output);

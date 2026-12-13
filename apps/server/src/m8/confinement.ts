@@ -102,6 +102,11 @@ function policy(repositoryPaths: string[], dataDir: string, privateFiles: string
   return [
     "(version 1)",
     "(allow default)",
+    // Cover both CLI helpers and native LaunchServices calls, including from descendants.
+    '(deny process-exec (literal "/usr/bin/open") (literal "/usr/bin/osascript"))',
+    "(deny lsopen)",
+    '(deny mach-lookup (global-name "com.apple.lsd.open") (global-name "com.apple.lsd.openurl"))',
+    "(deny appleevent-send)",
     ...(worker ? [
       "(deny file-write*)",
       `(allow file-write* ${pathRules([worker.scratch, ...worker.subpaths], "subpath")} ${pathRules(worker.literals, "literal")} ${regexRules(worker.patterns)})`,
@@ -174,6 +179,9 @@ export async function confineProfileCheck(dataDir: string, sessionId: string, op
   const remove = () => rm(cwd, { recursive: true, force: true });
   try {
     const boundary = await launchBoundary("task-worker", cwd, serverData, [serverData], sessionId, options);
+    // Gemini --acp refreshes the selected Google login before initialize. Even
+    // with NO_BROWSER it can prompt for a manual code on the protocol stream.
+    if (options.agentId === "gemini") boundary.env.GEMINI_CLI_HOME = boundary.env.TMPDIR;
     return { ...boundary, cwd, dispose: async () => { await boundary.dispose(); await remove(); } };
   } catch (error) {
     await remove();

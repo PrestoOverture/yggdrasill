@@ -13,6 +13,10 @@ import { Readable, Writable } from "node:stream";
 const sessionId = "fake-acp-session";
 const childId = "fake-acp-child";
 const agentArgs = Bun.argv.slice(2);
+if (agentArgs.includes("--require-no-browser") &&
+    (process.env.NO_BROWSER !== "true" || process.env.BROWSER !== (process.platform === "win32" ? "none" : "/usr/bin/false"))) {
+  throw new Error("Browser launches were not disabled");
+}
 if (process.env.FAKE_CODEX_LAUNCH_TRACE) {
   const launched = Bun.spawnSync([process.env.CODEX_PATH!, "app-server"], { stdout: "ignore", stderr: "ignore" });
   if (launched.exitCode !== 0) process.exit(1);
