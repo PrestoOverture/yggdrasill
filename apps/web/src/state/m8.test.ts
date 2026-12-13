@@ -911,14 +911,17 @@ describe("M8 card actions and pending-approval 'yes' guard", () => {
     expect(getPendingApprovalCardIds(stillConv.entries)).toEqual(pendingIds);
 
     // Once resolved via option button, "yes" sends normally
-    const pendingEntry = stillConv.entries.find(
+    const pendingEntries = stillConv.entries.filter(
       (e): e is ConversationCardEntry =>
         e.kind === "card" && e.card.kind === "approval" && e.card.resolution === null,
-    )!;
-    const optionId = (
-      pendingEntry.card as Extract<ConversationCardEntry["card"], { kind: "approval" }>
-    ).options[0]!.optionId;
-    await stub.m8.resolveApprovalCard("records", pendingEntry.id, { optionId });
+    );
+    expect(pendingEntries.length).toBeGreaterThanOrEqual(2);
+    for (const pendingEntry of pendingEntries) {
+      const optionId = (
+        pendingEntry.card as Extract<ConversationCardEntry["card"], { kind: "approval" }>
+      ).options[0]!.optionId;
+      await stub.m8.resolveApprovalCard("records", pendingEntry.id, { optionId });
+    }
     const afterResolve = await stub.m8.getConversation("records");
     expect(getPendingApprovalCardIds(afterResolve.entries)).toEqual([]);
     expect(evaluateComposerSubmission("yes", afterResolve.entries)).toEqual({ action: "send" });
