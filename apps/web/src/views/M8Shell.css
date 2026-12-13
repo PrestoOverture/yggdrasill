@@ -734,10 +734,29 @@
   display: flex;
   align-items: center;
   gap: 8px;
+  min-height: 20px;
 }
 
 .m8-msg-header .m8-card-time {
   margin-left: auto;
+}
+
+.m8-msg-header-actions {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.m8-msg-header-actions .m8-card-time {
+  margin-left: 0;
+}
+
+.m8-msg-header .md-copy-btn {
+  position: static;
+  top: auto;
+  right: auto;
+  padding: 1px 7px;
 }
 
 .m8-entry-anchors,
@@ -2584,14 +2603,17 @@
   word-break: break-word;
 }
 
+.field > .m8-toggle-row,
 .m8-toggle-row {
   display: flex;
   align-items: flex-start;
-  gap: 9px;
+  justify-content: flex-start;
+  gap: 10px;
   padding: 9px 11px;
   border-radius: var(--radius-sm);
   border: 1px solid var(--border);
   background: var(--surface-2);
+  font-weight: 400;
   cursor: pointer;
 }
 
@@ -2603,7 +2625,7 @@
 .m8-toggle-body {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 3px;
   min-width: 0;
 }
 

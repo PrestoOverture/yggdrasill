@@ -646,7 +646,7 @@ export const STRINGS_EN = {
     maxConcurrentLabel: "Max concurrent Tasks",
     workerAutonomyLabel: "Task workers",
     workerAutonomyTimingNote:
-      "Takes effect before a worker's next prompt; an in-flight turn finishes first.",
+      "Applies immediately, including to running Tasks (Claude and Codex workers only): switching to Autonomous answers waiting approvals with \"allow once\" and runs the rest without asking; switching to Ask applies to the next command.",
     workerAutonomyAskLabel: "Ask",
     workerAutonomyAskBody: "Commands may raise approval cards.",
     workerAutonomyAutonomousLabel: "Autonomous",
@@ -1527,7 +1527,8 @@ export const STRINGS_ZH: StringsCatalog = {
     decisionsLabel: "长期决策（Markdown）",
     maxConcurrentLabel: "最大并发任务数",
     workerAutonomyLabel: "任务 Worker",
-    workerAutonomyTimingNote: "将在 worker 下一轮指令前生效；进行中的回合会先完成。",
+    workerAutonomyTimingNote:
+      "立即生效，包括运行中的任务（仅限 Claude 和 Codex worker）：切到“自主”会以“允许一次”通过待处理审批并免确认执行后续操作，切到“询问”从下一条命令起生效。",
     workerAutonomyAskLabel: "询问",
     workerAutonomyAskBody: "执行命令可能会弹出审批卡片。",
     workerAutonomyAutonomousLabel: "自主",
@@ -1726,14 +1727,14 @@ export const STRINGS_ZH: StringsCatalog = {
     other: "工具",
   },
   coordinatorActivity: {
-    idle: "协调器空闲",
+    idle: "主 Agent 空闲",
     thinking: "思考中…",
     usingTool: (toolLabel: string) => `正在使用${toolLabel}…`,
     responding: "正在回复…",
   },
   legibility: {
     reconnectingLastKnown: "正在重新连接 · 显示最近已知状态",
-    coordinatorOrigin: "协调器",
+    coordinatorOrigin: "主 Agent",
     phases: {
       worker: "执行中",
       integrating: "集成中",

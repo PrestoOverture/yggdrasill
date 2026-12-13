@@ -56,7 +56,7 @@ import type { CardActionCallbacks } from "./ConversationCardView.js";
 import { ConversationTaskRow } from "./ConversationTaskRow.js";
 import { ConversationLiveBar, PendingDecisionsTray } from "./PendingDecisionsTray.js";
 import { AgentQuotaHint } from "./AgentQuotaHint.js";
-import { MarkdownText } from "./MarkdownText.js";
+import { CopyMarkdownButton, MarkdownText } from "./MarkdownText.js";
 
 export function ClosedTaskOfferBanner({
   offer,
@@ -789,6 +789,8 @@ export function ConversationView({
                 );
               }
 
+              const canCopyMarkdown =
+                message.status === "complete" && message.text.trim().length > 0;
               return (
                 <div
                   key={entry.id}
@@ -806,14 +808,18 @@ export function ConversationView({
                         {STRINGS.conversation.disconnectedStreamingLabel}
                       </span>
                     )}
-                    <span className="m8-card-time" title={entry.createdAt}>
-                      {formatBoardTimestamp(entry.createdAt)}
-                    </span>
+                    <div className="m8-msg-header-actions">
+                      {canCopyMarkdown && <CopyMarkdownButton text={message.text} />}
+                      <span className="m8-card-time" title={entry.createdAt}>
+                        {formatBoardTimestamp(entry.createdAt)}
+                      </span>
+                    </div>
                   </div>
                   <div className="msg-text">
                     <MarkdownText
                       text={message.text}
                       streaming={message.status !== "complete"}
+                      showCopy={false}
                     />
                     {message.status === "streaming" && !disconnected && (
                       <span
