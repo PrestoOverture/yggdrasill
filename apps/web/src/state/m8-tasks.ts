@@ -70,6 +70,58 @@ export type WorkItemHeaderBase = {
   label: string;
 };
 
+export type PendingDiscardConfirmation = {
+  workItemId: string;
+  taskNumber: number;
+  taskTitle: string;
+  branch?: string;
+};
+
+/**
+ * Builds a discard confirmation descriptor when the Task is currently discardable.
+ */
+export function createDiscardConfirmation(
+  item: WorkItem,
+): PendingDiscardConfirmation | null {
+  if (!getWorkItemActions(item).canDiscard) return null;
+  return {
+    workItemId: item.id,
+    taskNumber: item.number,
+    taskTitle: item.title,
+    ...(item.branch ? { branch: item.branch } : {}),
+  };
+}
+
+/**
+ * Keeps a pending discard confirmation visible only while it targets the current Task
+ * and that Task can still be discarded.
+ */
+export function resolveVisibleDiscardConfirmation(
+  pending: PendingDiscardConfirmation | null,
+  item: WorkItem | null | undefined,
+): PendingDiscardConfirmation | null {
+  if (!pending || !item) return null;
+  if (pending.workItemId !== item.id) return null;
+  if (!getWorkItemActions(item).canDiscard) return null;
+  return pending;
+}
+
+/**
+ * Executes a Task discard only when explicitly confirmed and the Task is still discardable.
+ */
+export async function executeConfirmedTaskDiscard(params: {
+  confirmation: PendingDiscardConfirmation | null;
+  workItem: WorkItem;
+  confirmed: boolean;
+  onDiscard: (taskId: string) => Promise<void>;
+}): Promise<"discarded" | "cancelled" | "blocked"> {
+  if (!params.confirmed) return "cancelled";
+  const visible = resolveVisibleDiscardConfirmation(params.confirmation, params.workItem);
+  if (!visible) return "blocked";
+  await params.onDiscard(visible.workItemId);
+  return "discarded";
+}
+
 /**
  * Resolves the worker's verified effective session mode label when recorded on the Task.
  */

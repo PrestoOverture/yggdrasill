@@ -32,6 +32,7 @@ import {
   type RunHostCheckFn,
 } from "../state/m8-checks.js";
 import {
+  createDiscardConfirmation,
   filterWorkerSessionEventsForTaskThread,
   formatBlockedDependencyDetail,
   getWorkItemActions,
@@ -39,6 +40,8 @@ import {
   getWorkItemEffectiveMode,
   getWorkItemHeaderBase,
   getWorkItemStatusMeta,
+  resolveVisibleDiscardConfirmation,
+  type PendingDiscardConfirmation,
 } from "../state/m8-tasks.js";
 import {
   formatSendError,
@@ -91,6 +94,7 @@ export type TaskPanelProps = {
   cardCallbacks: CardActionCallbacks;
   connectionStatus?: ConnectionStatus;
   isDemoMode?: boolean;
+  initialConfirmDiscard?: boolean;
 };
 
 function renderDiffLines(diff: string) {
@@ -262,6 +266,7 @@ export function TaskPanel({
   taskOutcomes,
   connectionStatus = "Connected",
   isDemoMode = false,
+  initialConfirmDiscard = false,
 }: TaskPanelProps) {
   const [messageDraft, setMessageDraft] = useState("");
   const [actionBusy, setActionBusy] = useState(false);
@@ -275,6 +280,10 @@ export function TaskPanel({
     workItemId: string;
     confirmation: PendingHostCheckConfirmation;
   } | null>(null);
+  const [pendingDiscardConfirm, setPendingDiscardConfirm] =
+    useState<PendingDiscardConfirmation | null>(() =>
+      initialConfirmDiscard ? createDiscardConfirmation(workItem) : null,
+    );
   const [yesNudge, setYesNudge] = useState(false);
 
   const disconnected = isConnectionDisconnected(connectionStatus, isDemoMode);
@@ -307,6 +316,10 @@ export function TaskPanel({
         ? resolveVisibleHostCheckConfirmation(pendingHostCheckConfirm.confirmation, workItem)
         : null,
     [pendingHostCheckConfirm, workItem],
+  );
+  const activeDiscardConfirm = useMemo(
+    () => resolveVisibleDiscardConfirmation(pendingDiscardConfirm, workItem),
+    [pendingDiscardConfirm, workItem],
   );
   const workItemsById = useMemo(
     () => new Map(workItems.map(item => [item.id, item])),
@@ -470,40 +483,86 @@ export function TaskPanel({
 
         <AcceptanceEvidence acceptance={workItem.acceptance} checking={isCheckingAcceptance(workItem)} />
 
-        <div className="m8-task-panel-actions">
-          {actions.canRebaseRetest && actions.rebaseCandidateSha && (
-            <button
-              type="button"
-              className="btn btn-sm btn-subtle"
-              disabled={actionBusy}
-              onClick={() =>
-                void runTaskAction(() => onRebaseRetest(workItem.id, actions.rebaseCandidateSha!))
-              }
-            >
-              {actionBusy ? STRINGS.task.actions.rebasing : STRINGS.task.actions.rebaseRetest}
-            </button>
-          )}
-          {actions.canCancel && (
-            <button
-              type="button"
-              className="btn btn-sm btn-danger-subtle"
-              disabled={actionBusy}
-              onClick={() => void runTaskAction(() => onCancel(workItem.id))}
-            >
-              {actionBusy ? STRINGS.task.actions.cancelling : STRINGS.task.actions.cancel}
-            </button>
-          )}
-          {actions.canDiscard && (
-            <button
-              type="button"
-              className="btn btn-sm btn-danger-subtle"
-              disabled={actionBusy}
-              onClick={() => void runTaskAction(() => onDiscard(workItem.id))}
-            >
-              {actionBusy ? STRINGS.task.actions.discarding : STRINGS.task.actions.discard}
-            </button>
-          )}
-        </div>
+        {(actions.canRebaseRetest || actions.canCancel || actions.canDiscard) && (
+          <div className="m8-task-panel-actions" data-task-actions-bar="true">
+            <div className="m8-task-panel-primary-actions">
+              {actions.canRebaseRetest && actions.rebaseCandidateSha && (
+                <button
+                  type="button"
+                  className="btn btn-sm btn-subtle"
+                  disabled={actionBusy}
+                  onClick={() =>
+                    void runTaskAction(() => onRebaseRetest(workItem.id, actions.rebaseCandidateSha!))
+                  }
+                >
+                  {actionBusy ? STRINGS.task.actions.rebasing : STRINGS.task.actions.rebaseRetest}
+                </button>
+              )}
+            </div>
+            {(actions.canCancel || actions.canDiscard) && (
+              <div className="m8-task-panel-destructive-actions" data-destructive-actions="true">
+                {actions.canCancel && (
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-danger-subtle"
+                    disabled={actionBusy}
+                    onClick={() => void runTaskAction(() => onCancel(workItem.id))}
+                  >
+                    {actionBusy ? STRINGS.task.actions.cancelling : STRINGS.task.actions.cancel}
+                  </button>
+                )}
+                {actions.canDiscard && (
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-danger-subtle"
+                    disabled={actionBusy}
+                    aria-expanded={activeDiscardConfirm !== null}
+                    onClick={() => setPendingDiscardConfirm(createDiscardConfirmation(workItem))}
+                  >
+                    {actionBusy ? STRINGS.task.actions.discarding : STRINGS.task.actions.discard}
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
+        )}
+
+        {activeDiscardConfirm && (
+          <div
+            className="m8-confirm-box m8-discard-confirm-box"
+            role="alertdialog"
+            data-discard-confirm="true"
+            aria-label={STRINGS.task.discardConfirmTitle(activeDiscardConfirm.taskNumber)}
+          >
+            <strong>{STRINGS.task.discardConfirmTitle(activeDiscardConfirm.taskNumber)}</strong>
+            <p>{STRINGS.task.discardConfirmBody(activeDiscardConfirm.branch)}</p>
+            <div className="m8-card-actions">
+              <button
+                type="button"
+                className="btn btn-sm m8-btn-danger-solid"
+                data-action="confirm-discard"
+                disabled={actionBusy}
+                onClick={() =>
+                  void runTaskAction(async () => {
+                    await onDiscard(activeDiscardConfirm.workItemId);
+                    setPendingDiscardConfirm(null);
+                  })
+                }
+              >
+                {actionBusy ? STRINGS.task.actions.discarding : STRINGS.task.discardConfirmProceed}
+              </button>
+              <button
+                type="button"
+                className="btn btn-sm btn-subtle"
+                data-action="cancel-discard"
+                disabled={actionBusy}
+                onClick={() => setPendingDiscardConfirm(null)}
+              >
+                {STRINGS.task.discardConfirmCancel}
+              </button>
+            </div>
+          </div>
+        )}
 
         <div className="m8-panel-tabs" role="tablist" aria-label="Task views">
           {tabs.map(tab => (

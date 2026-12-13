@@ -73,6 +73,38 @@ export function resolveAutoFalsify(
 }
 
 /**
+ * Returns true if the Project settings draft differs from the saved settings record.
+ */
+export function isProjectSettingsDraftDirty(
+  current: ProjectSettings | null | undefined,
+  draft: ProjectSettingsDraft,
+): boolean {
+  if (!current) return false;
+  if (draft.instructions !== current.instructions) return true;
+  if (draft.decisions !== current.decisions) return true;
+  if (draft.maxConcurrentTasks.trim() !== String(current.maxConcurrentTasks)) return true;
+  if (draft.workerAutonomy !== resolveWorkerAutonomy(current)) return true;
+  if (draft.autoFalsify !== undefined && draft.autoFalsify !== resolveAutoFalsify(current)) {
+    return true;
+  }
+  if (draft.acceptance) {
+    const currentAcc = createAcceptanceSettingsDraft(current.acceptance);
+    const normDraft: AcceptanceSettingsDraft = {
+      image: draft.acceptance.image.trim(),
+      setupCommands: draft.acceptance.setupCommands.filter(command => command.trim() !== ""),
+      network: draft.acceptance.network,
+      cacheMounts: draft.acceptance.cacheMounts.filter(
+        mount => mount.hostPath.trim() !== "" || mount.containerPath.trim() !== "",
+      ),
+    };
+    if (JSON.stringify(normDraft) !== JSON.stringify(currentAcc)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
  * Builds the initial Project settings form state from the server's settings record.
  */
 export function createProjectSettingsFormState(

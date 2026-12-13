@@ -41,6 +41,31 @@ export type AgentProfileStatus =
   | "needs_login"
   | "unavailable";
 
+export type AgentRowStatus = AgentProfileStatus | "not_set";
+
+export type UnverifiedReasonKind = "timeout" | "incomplete" | "no_login_status";
+
+export type UnverifiedReason = {
+  kind: UnverifiedReasonKind;
+  text: string;
+};
+
+export type ModelNameCache = Readonly<Record<string, Readonly<Record<string, string>>>>;
+
+export type AgentSelectOption = {
+  entry: AgentProfileEntry;
+  selectable: boolean;
+  checking: boolean;
+};
+
+export type SettingsCloseTrigger = "escape" | "backdrop" | "close_button";
+
+export type SettingsCloseDecision =
+  | { action: "close"; confirmDiscardOpen: false }
+  | { action: "ask_discard"; confirmDiscardOpen: true }
+  | { action: "dismiss_confirm"; confirmDiscardOpen: false }
+  | { action: "keep_confirm"; confirmDiscardOpen: true };
+
 export type ResolvedModelDisplay = {
   id: string;
   name: string;
@@ -72,6 +97,7 @@ export type AgentProfileEntry = {
   autonomousEligible: boolean;
   needsLogin: boolean;
   unverified: boolean;
+  unverifiedReason?: UnverifiedReason;
   workerEligible: boolean;
   coordinatorEligible: boolean;
 };
@@ -88,6 +114,8 @@ export type UnavailableAgentEntry = {
 export type AgentSettingsViewModel = {
   eligibleCoordinators: readonly AgentProfileEntry[];
   eligibleWorkers: readonly AgentProfileEntry[];
+  coordinatorOptions: readonly AgentSelectOption[];
+  workerOptions: readonly AgentSelectOption[];
   checking: readonly AgentProfileEntry[];
   needsLogin: readonly AgentProfileEntry[];
   unavailable: readonly UnavailableAgentEntry[];
@@ -252,11 +280,13 @@ export function formatProfileShortName(
  * Returns the localized label for an agent row's status pill.
  */
 export function getAgentProfileStatusLabel(
-  status: AgentProfileStatus,
+  status: AgentRowStatus,
   locale?: UiLocale,
 ): string {
   const s = getStrings(locale);
   switch (status) {
+    case "not_set":
+      return s.agents.statusNotSet;
     case "logged_in":
       return s.agents.statusLoggedIn;
     case "unverified":
@@ -271,17 +301,117 @@ export function getAgentProfileStatusLabel(
 }
 
 /**
- * Resolves a model ID to its human-readable display name from `check.models` when known,
- * falling back to the raw ID.
+ * Resolves a concise, localized explanation when a finished profile check returns `auth: "unknown"`.
+ */
+export function resolveUnverifiedReason(
+  check: Pick<ProfileCheckResult, "auth" | "error"> | null | undefined,
+  locale?: UiLocale,
+): UnverifiedReason | null {
+  if (!check || check.auth !== "unknown") return null;
+  const s = getStrings(locale);
+  const err = check.error?.trim();
+  if (err) {
+    if (/timed?\s*out|timeout/i.test(err)) {
+      return { kind: "timeout", text: s.agents.unverifiedReasons.timeout };
+    }
+    return { kind: "incomplete", text: s.agents.unverifiedReasons.incomplete };
+  }
+  return { kind: "no_login_status", text: s.agents.unverifiedReasons.noLoginStatus };
+}
+
+const MODEL_NAME_CACHE_KEY = "ygg.agentModelDisplayNames.v1";
+
+function getDefaultStorage(): Pick<Storage, "getItem" | "setItem"> | null {
+  if (typeof window === "undefined") return null;
+  try {
+    return window.localStorage ?? null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Reads previously observed `{ profileId -> { modelId -> displayName } }` labels from browser storage
+ * so model fields can show the last known display name across restarts while checks run.
+ */
+export function readCachedModelDisplayNames(
+  storage: Pick<Storage, "getItem"> | null = getDefaultStorage(),
+): ModelNameCache {
+  if (!storage) return {};
+  try {
+    const raw = storage.getItem(MODEL_NAME_CACHE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as unknown;
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
+    const result: Record<string, Record<string, string>> = {};
+    for (const [profileId, entries] of Object.entries(parsed as Record<string, unknown>)) {
+      if (!profileId || !entries || typeof entries !== "object" || Array.isArray(entries)) continue;
+      const models: Record<string, string> = {};
+      for (const [modelId, name] of Object.entries(entries as Record<string, unknown>)) {
+        if (typeof modelId === "string" && typeof name === "string" && modelId.trim() && name.trim()) {
+          models[modelId.trim()] = name.trim();
+        }
+      }
+      if (Object.keys(models).length > 0) {
+        result[profileId] = models;
+      }
+    }
+    return result;
+  } catch {
+    return {};
+  }
+}
+
+/**
+ * Merges discovered `{ id, name }` model display labels from finished check results into browser storage.
+ */
+export function writeCachedModelDisplayNames(
+  checks: Iterable<ProfileCheckResult>,
+  storage: Pick<Storage, "getItem" | "setItem"> | null = getDefaultStorage(),
+): ModelNameCache {
+  const existing = readCachedModelDisplayNames(storage);
+  const next: Record<string, Record<string, string>> = {};
+  for (const [profileId, models] of Object.entries(existing)) {
+    next[profileId] = { ...models };
+  }
+  let changed = false;
+  for (const check of checks) {
+    if (!check.models || check.models.length === 0) continue;
+    const models: Record<string, string> = {};
+    for (const item of check.models) {
+      const id = item.id.trim();
+      const name = item.name?.trim();
+      if (!id || !name) continue;
+      models[id] = name;
+    }
+    if (Object.keys(models).length > 0) {
+      next[check.profileId] = models;
+      changed = true;
+    }
+  }
+  if (changed && storage) {
+    try {
+      storage.setItem(MODEL_NAME_CACHE_KEY, JSON.stringify(next));
+    } catch {
+      // Ignore quota / private-browsing storage errors.
+    }
+  }
+  return next;
+}
+
+/**
+ * Resolves a model ID to its human-readable display name from `check.models` (or last known cached names)
+ * when known, falling back to the raw ID.
  */
 export function resolveModelDisplayName(
   modelId: string | null | undefined,
   check?: Pick<ProfileCheckResult, "models"> | null,
+  cachedModelNames?: Readonly<Record<string, string>> | null,
 ): ResolvedModelDisplay | null {
   const trimmedId = modelId?.trim();
   if (!trimmedId) return null;
   const match = check?.models?.find(item => item.id.trim() === trimmedId);
-  const trimmedName = match?.name?.trim();
+  const trimmedName = match?.name?.trim() || cachedModelNames?.[trimmedId]?.trim();
   const hasDistinctName = Boolean(trimmedName && trimmedName !== trimmedId);
   return {
     id: trimmedId,
@@ -363,6 +493,8 @@ export function deriveAgentSettingsViewModel(params: {
 
   const eligibleCoordinators: AgentProfileEntry[] = [];
   const eligibleWorkers: AgentProfileEntry[] = [];
+  const coordinatorOptions: AgentSelectOption[] = [];
+  const workerOptions: AgentSelectOption[] = [];
   const checkingList: AgentProfileEntry[] = [];
   const needsLogin: AgentProfileEntry[] = [];
   const unavailable: UnavailableAgentEntry[] = [];
@@ -391,6 +523,7 @@ export function deriveAgentSettingsViewModel(params: {
     let mcp: boolean;
     let isNeedsLogin = false;
     let unverified = false;
+    let unverifiedReason: UnverifiedReason | undefined;
     let workerEligible = false;
     let coordinatorEligible = false;
 
@@ -418,6 +551,7 @@ export function deriveAgentSettingsViewModel(params: {
       } else if (check.auth === "unknown") {
         status = "unverified";
         unverified = true;
+        unverifiedReason = resolveUnverifiedReason(check, locale) ?? undefined;
         workerEligible = true;
         coordinatorEligible = mcp;
       } else {
@@ -444,6 +578,7 @@ export function deriveAgentSettingsViewModel(params: {
       autonomousEligible,
       needsLogin: isNeedsLogin,
       unverified,
+      ...(unverifiedReason ? { unverifiedReason } : {}),
       workerEligible,
       coordinatorEligible,
     };
@@ -474,9 +609,20 @@ export function deriveAgentSettingsViewModel(params: {
 
     if (coordinatorEligible) {
       eligibleCoordinators.push(entry);
+      coordinatorOptions.push({ entry, selectable: true, checking: false });
+    } else if (
+      isChecking &&
+      agent?.mcpSupported !== false &&
+      !(check && (check.auth === "unauthenticated" || check.mcp === false))
+    ) {
+      coordinatorOptions.push({ entry, selectable: false, checking: true });
     }
+
     if (workerEligible) {
       eligibleWorkers.push(entry);
+      workerOptions.push({ entry, selectable: true, checking: false });
+    } else if (isChecking && !(check && check.auth === "unauthenticated")) {
+      workerOptions.push({ entry, selectable: false, checking: true });
     }
   }
 
@@ -493,6 +639,8 @@ export function deriveAgentSettingsViewModel(params: {
   return {
     eligibleCoordinators,
     eligibleWorkers,
+    coordinatorOptions,
+    workerOptions,
     checking: checkingList,
     needsLogin,
     unavailable,
@@ -572,11 +720,13 @@ export function deriveModelComboboxOptions(params: {
 
 /**
  * Resolves what the closed/untyped ModelCombobox input should display for a saved model ID:
- * the discovered display name when known (with ID retained for tooltip), falling back to the raw ID.
+ * the discovered display name when known (from current options or last-known cached names,
+ * with ID retained for tooltip), falling back to the raw ID.
  */
 export function resolveModelComboboxDisplay(
   value: string,
   options: readonly ModelComboboxOption[],
+  cachedModelNames?: Readonly<Record<string, string>> | null,
 ): { displayText: string; modelId: string | null; hasDistinctName: boolean } {
   const trimmed = value.trim();
   if (!trimmed) {
@@ -590,7 +740,109 @@ export function resolveModelComboboxDisplay(
       hasDistinctName: matched.label !== matched.id,
     };
   }
+  const cachedName = cachedModelNames?.[trimmed]?.trim();
+  if (cachedName && cachedName !== trimmed) {
+    return {
+      displayText: cachedName,
+      modelId: trimmed,
+      hasDistinctName: true,
+    };
+  }
   return { displayText: value, modelId: trimmed, hasDistinctName: false };
+}
+
+/**
+ * Returns true when a saved raw model ID should render muted with a small "checking" hint
+ * because the profile is currently being checked and no cached check result or display name exists yet.
+ */
+export function isModelIdPendingDisplayName(params: {
+  value: string;
+  options: readonly ModelComboboxOption[];
+  checking: boolean;
+  hasCachedCheck: boolean;
+  cachedModelNames?: Readonly<Record<string, string>> | null;
+}): boolean {
+  if (!params.checking) return false;
+  const trimmed = params.value.trim();
+  if (!trimmed) return false;
+  if (params.hasCachedCheck) return false;
+  if (params.options.some(option => !option.isDefault && option.id === trimmed)) return false;
+  if (params.cachedModelNames?.[trimmed]?.trim()) return false;
+  return true;
+}
+
+/**
+ * Compares an App defaults draft against the saved App defaults using normalized settings.
+ */
+export function isAppAgentDraftDirty(
+  saved: AgentSettings | null | undefined,
+  draft: OrchestrationDraft,
+): boolean {
+  const savedCoord = saved?.orchestration?.coordinator
+    ? normalizeAgentChoice(saved.orchestration.coordinator)
+    : null;
+  const draftCoord = normalizeAgentChoice({
+    profileId: draft.coordinatorProfileId,
+    model: draft.coordinatorModel,
+  });
+  const savedWorkers = normalizeWorkerChoices(saved?.orchestration?.workers ?? []);
+  const draftWorkers = normalizeWorkerChoices(draft.workers);
+  return (
+    !agentChoicesEqual(savedCoord, draftCoord) ||
+    !workerPoolsEqual(savedWorkers, draftWorkers)
+  );
+}
+
+/**
+ * Compares a This project draft against the saved project settings + conversation
+ * using normalized settings.
+ */
+export function isProjectAgentDraftDirty(
+  currentSettings: Pick<ProjectSettings, "agents" | "coordinatorProfileId"> | null | undefined,
+  currentConversation: Pick<ProjectConversation, "coordinator"> | null | undefined,
+  draft: OrchestrationDraft,
+): boolean {
+  const savedCoordRaw = resolveEffectiveCoordinatorChoice(currentSettings, currentConversation);
+  const savedCoord = savedCoordRaw ? normalizeAgentChoice(savedCoordRaw) : null;
+  const draftCoord = normalizeAgentChoice({
+    profileId: draft.coordinatorProfileId,
+    model: draft.coordinatorModel,
+  });
+  const savedWorkers = normalizeWorkerChoices(
+    currentSettings?.agents?.orchestration?.workers ?? [],
+  );
+  const draftWorkers = normalizeWorkerChoices(draft.workers);
+  return (
+    !agentChoicesEqual(savedCoord, draftCoord) ||
+    !workerPoolsEqual(savedWorkers, draftWorkers)
+  );
+}
+
+/**
+ * Evaluates a Settings dialog close attempt (Escape, backdrop click, or × button).
+ * Closes immediately when there are no unsaved changes; asks before discarding when dirty.
+ */
+export function evaluateSettingsCloseAttempt(params: {
+  trigger: SettingsCloseTrigger;
+  hasUnsavedChanges: boolean;
+  confirmDiscardOpen: boolean;
+  eventDefaultPrevented?: boolean;
+}): SettingsCloseDecision {
+  if (params.trigger === "escape" && params.eventDefaultPrevented) {
+    return params.confirmDiscardOpen
+      ? { action: "keep_confirm", confirmDiscardOpen: true }
+      : { action: "dismiss_confirm", confirmDiscardOpen: false };
+  }
+  if (params.confirmDiscardOpen) {
+    if (params.trigger === "escape") {
+      return { action: "dismiss_confirm", confirmDiscardOpen: false };
+    }
+    return { action: "keep_confirm", confirmDiscardOpen: true };
+  }
+  if (params.hasUnsavedChanges) {
+    return { action: "ask_discard", confirmDiscardOpen: true };
+  }
+  return { action: "close", confirmDiscardOpen: false };
 }
 
 /**

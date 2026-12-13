@@ -11,6 +11,8 @@ type ModelComboboxProps = {
   ariaLabel: string;
   value: string;
   options: readonly ModelComboboxOption[];
+  cachedModelNames?: Readonly<Record<string, string>> | null;
+  resolvingName?: boolean;
   disabled?: boolean;
   placeholder?: string;
   defaultOpen?: boolean;
@@ -22,6 +24,8 @@ export function ModelCombobox({
   ariaLabel,
   value,
   options,
+  cachedModelNames = null,
+  resolvingName = false,
   disabled = false,
   placeholder,
   defaultOpen = false,
@@ -41,7 +45,8 @@ export function ModelCombobox({
   const effectivePlaceholder =
     placeholder ?? defaultOption?.label ?? STRINGS.agents.modelCustomPlaceholder;
 
-  const resolvedDisplay = resolveModelComboboxDisplay(value, options);
+  const resolvedDisplay = resolveModelComboboxDisplay(value, options, cachedModelNames);
+  const showMutedChecking = resolvingName && !hasTyped && Boolean(value.trim());
   const inputValue = hasTyped ? typingText : resolvedDisplay.displayText;
   const inputTitle =
     resolvedDisplay.hasDistinctName && resolvedDisplay.modelId
@@ -108,6 +113,7 @@ export function ModelCombobox({
     if (event.key === "Escape" && open) {
       event.preventDefault();
       event.stopPropagation();
+      event.nativeEvent.stopPropagation();
       closeMenu();
     }
   }
@@ -119,7 +125,7 @@ export function ModelCombobox({
           ref={inputRef}
           id={inputId}
           type="text"
-          className="input m8-model-input"
+          className={`input m8-model-input ${showMutedChecking ? "is-muted-id" : ""}`}
           role="combobox"
           aria-label={ariaLabel}
           aria-autocomplete="list"
@@ -128,6 +134,7 @@ export function ModelCombobox({
           value={inputValue}
           title={inputTitle}
           data-model-id={value || undefined}
+          data-model-resolving={showMutedChecking ? "true" : undefined}
           disabled={disabled}
           placeholder={effectivePlaceholder}
           onFocus={() => openMenu()}
@@ -142,6 +149,11 @@ export function ModelCombobox({
           }}
           onKeyDown={handleKeyDown}
         />
+        {showMutedChecking && (
+          <span className="m8-model-checking-hint" data-model-checking="true">
+            {STRINGS.agents.modelCheckingHint}
+          </span>
+        )}
         <button
           type="button"
           className="btn-icon m8-model-toggle"

@@ -23,7 +23,11 @@ import type {
   WorkerAutonomy,
 } from "@ygg/protocol";
 import { STRINGS } from "../i18n/strings.js";
-import type { AgentsSettingsScope } from "../state/agent-settings.js";
+import {
+  evaluateSettingsCloseAttempt,
+  type AgentsSettingsScope,
+  type SettingsCloseTrigger,
+} from "../state/agent-settings.js";
 import {
   executeCreatePairingLink,
   executeRevokeBrowserSession,
@@ -37,6 +41,7 @@ import {
   applyProjectSettingsSaveResult,
   executeProjectSettingsSave,
   createAcceptanceSettingsDraft,
+  isProjectSettingsDraftDirty,
   resolveAutoFalsify,
   resolveWorkerAutonomy,
 } from "../state/m8-settings.js";
@@ -53,6 +58,7 @@ export type SettingsTab = "agents" | "project" | "profiles" | "browsers" | "hist
 type ProjectSettingsDialogProps = {
   initialTab?: SettingsTab;
   initialAgentsScope?: AgentsSettingsScope;
+  initialConfirmDiscard?: boolean;
   project: Project | null;
   settings: ProjectSettings | null;
   conversation: ProjectConversation | null;
@@ -98,6 +104,7 @@ type ProjectSettingsDialogProps = {
 export function ProjectSettingsDialog({
   initialTab = "agents",
   initialAgentsScope,
+  initialConfirmDiscard = false,
   project,
   settings,
   conversation,
@@ -150,6 +157,8 @@ export function ProjectSettingsDialog({
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [agentsDirty, setAgentsDirty] = useState(false);
+  const [confirmDiscardOpen, setConfirmDiscardOpen] = useState(initialConfirmDiscard);
 
   const [browserSessions, setBrowserSessions] = useState<readonly BrowserSession[]>(
     () => initialBrowserSessions,
@@ -197,13 +206,52 @@ export function ProjectSettingsDialog({
     }
   }, [pendingProviderChange]);
 
+  const projectTabDirty = useMemo(
+    () =>
+      isProjectSettingsDraftDirty(settings, {
+        instructions,
+        decisions,
+        maxConcurrentTasks,
+        workerAutonomy,
+        autoFalsify,
+        acceptance,
+      }),
+    [settings, instructions, decisions, maxConcurrentTasks, workerAutonomy, autoFalsify, acceptance],
+  );
+  const hasUnsavedChanges = agentsDirty || projectTabDirty;
+
+  useEffect(() => {
+    if (!hasUnsavedChanges && !initialConfirmDiscard) {
+      setConfirmDiscardOpen(false);
+    }
+  }, [hasUnsavedChanges, initialConfirmDiscard]);
+
+  const requestClose = useCallback(
+    (trigger: SettingsCloseTrigger, eventDefaultPrevented = false) => {
+      const decision = evaluateSettingsCloseAttempt({
+        trigger,
+        hasUnsavedChanges,
+        confirmDiscardOpen,
+        eventDefaultPrevented,
+      });
+      if (decision.action === "close") {
+        onClose();
+        return;
+      }
+      setConfirmDiscardOpen(decision.confirmDiscardOpen);
+    },
+    [confirmDiscardOpen, hasUnsavedChanges, onClose],
+  );
+
   useEffect(() => {
     function handleKeyDown(event: KeyboardEvent) {
-      if (event.key === "Escape") onClose();
+      if (event.key === "Escape") {
+        requestClose("escape", event.defaultPrevented);
+      }
     }
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [onClose]);
+  }, [requestClose]);
 
   const workItemSessionIds = useMemo(
     () =>
@@ -330,7 +378,7 @@ export function ProjectSettingsDialog({
     <div
       className="modal-backdrop"
       onMouseDown={event => {
-        if (event.target === event.currentTarget) onClose();
+        if (event.target === event.currentTarget) requestClose("backdrop");
       }}
     >
       <div
@@ -347,7 +395,7 @@ export function ProjectSettingsDialog({
           <button
             type="button"
             className="btn-icon"
-            onClick={onClose}
+            onClick={() => requestClose("close_button")}
             aria-label="Close settings"
           >
             ×
@@ -372,6 +420,38 @@ export function ProjectSettingsDialog({
             </button>
           ))}
         </div>
+
+        {confirmDiscardOpen && (
+          <div
+            className="m8-confirm-box m8-discard-confirm-box m8-settings-discard-confirm"
+            role="alertdialog"
+            data-settings-discard-confirm="true"
+            aria-label={STRINGS.settings.discardChangesTitle}
+          >
+            <div className="m8-settings-discard-copy">
+              <strong>{STRINGS.settings.discardChangesTitle}</strong>
+              <p>{STRINGS.settings.discardChangesBody}</p>
+            </div>
+            <div className="m8-card-actions">
+              <button
+                type="button"
+                className="btn btn-sm m8-btn-danger-solid"
+                data-action="discard-changes"
+                onClick={onClose}
+              >
+                {STRINGS.settings.discardChangesConfirm}
+              </button>
+              <button
+                type="button"
+                className="btn btn-sm btn-subtle"
+                data-action="keep-editing"
+                onClick={() => setConfirmDiscardOpen(false)}
+              >
+                {STRINGS.settings.keepEditing}
+              </button>
+            </div>
+          </div>
+        )}
 
         <div className="m8-settings-body">
           {error && (
@@ -406,6 +486,7 @@ export function ProjectSettingsDialog({
               onCancelProviderChange={onCancelProviderChange}
               onUpdateProjectSettings={onUpdateSettings}
               onAppAgentSettingsLoaded={onAppAgentSettingsLoaded}
+              onDirtyChange={setAgentsDirty}
               onOpenProfilesTab={() => {
                 setTab("profiles");
                 setError(null);
