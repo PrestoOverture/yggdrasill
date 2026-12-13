@@ -8,7 +8,7 @@ import type {
 } from "@ygg/protocol";
 import { STRINGS } from "../i18n/strings.js";
 import { AgentQuotaHint } from "./AgentQuotaHint.js";
-import { MarkdownText } from "./MarkdownText.js";
+import { CopyMarkdownButton, MarkdownText } from "./MarkdownText.js";
 import { isCheckingAcceptance } from "../state/m8-acceptance.js";
 import { formatShortSha } from "../state/board.js";
 import {
@@ -35,6 +35,7 @@ import {
   createDiscardConfirmation,
   filterWorkerSessionEventsForTaskThread,
   formatBlockedDependencyDetail,
+  formatWorkItemEffectiveModeTitle,
   getWorkItemActions,
   getWorkItemDependencyBlocker,
   getWorkItemEffectiveMode,
@@ -294,7 +295,7 @@ export function TaskPanel({
     [workItem, disconnected],
   );
   const headerBase = useMemo(() => getWorkItemHeaderBase(workItem), [workItem]);
-  const effectiveMode = useMemo(() => getWorkItemEffectiveMode(workItem), [workItem]);
+  const effectiveMode = getWorkItemEffectiveMode(workItem);
   const workItemDiffFlags = useMemo(() => getWorkItemDiffFlags(workItem), [workItem]);
   const matchingHostCheck = useMemo(
     () =>
@@ -468,7 +469,8 @@ export function TaskPanel({
             <span
               className="m8-task-panel-mode"
               data-effective-mode-id={effectiveMode.id}
-              title={`${STRINGS.task.effectiveModeLabel}: ${effectiveMode.label} (${effectiveMode.id})`}
+              data-effective-mode-autonomy={effectiveMode.autonomy}
+              title={formatWorkItemEffectiveModeTitle(effectiveMode)}
             >
               <span className="m8-task-panel-mode-label">{STRINGS.task.effectiveModeLabel}</span>
               <span className="m8-task-panel-mode-value">{effectiveMode.label}</span>
@@ -650,10 +652,15 @@ export function TaskPanel({
                       <span className="meta-pill" data-delivery={msg.delivery}>
                         {STRINGS.cards.deliveryLabels[msg.delivery]}
                       </span>
+                      {msg.source === "coordinator" && msg.text.trim().length > 0 && (
+                        <div className="m8-msg-header-actions">
+                          <CopyMarkdownButton text={msg.text} />
+                        </div>
+                      )}
                     </div>
                     <div className="msg-text">
                       {msg.source === "coordinator" ? (
-                        <MarkdownText text={msg.text} />
+                        <MarkdownText text={msg.text} showCopy={false} />
                       ) : (
                         msg.text
                       )}

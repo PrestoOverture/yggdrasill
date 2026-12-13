@@ -316,12 +316,14 @@ export type MarkdownTextProps = {
   text: string;
   streaming?: boolean;
   className?: string;
+  showCopy?: boolean;
 };
 
 export const MarkdownText = memo(function MarkdownText({
   text,
   streaming = false,
   className,
+  showCopy = true,
 }: MarkdownTextProps) {
   const doc = useMemo(() => parseMarkdownDocument(text), [text]);
   const rootClass = className ? `md-root ${className}` : "md-root";
@@ -330,7 +332,7 @@ export const MarkdownText = memo(function MarkdownText({
     return (
       <div className={`${rootClass} md-plain`}>
         <div className="md-body">{doc.text}</div>
-        {!streaming && <CopyMarkdownButton text={text} />}
+        {!streaming && showCopy && <CopyMarkdownButton text={text} />}
       </div>
     );
   }
@@ -342,7 +344,7 @@ export const MarkdownText = memo(function MarkdownText({
   return (
     <div className={rootClass}>
       <div className="md-body">{renderBlockNodes(doc.blocks, streaming)}</div>
-      {!streaming && <CopyMarkdownButton text={text} />}
+      {!streaming && showCopy && <CopyMarkdownButton text={text} />}
     </div>
   );
 });

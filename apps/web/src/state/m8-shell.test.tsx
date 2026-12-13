@@ -1997,13 +1997,65 @@ describe("M8 Web Shell SSR rendering against stubbed runtime", () => {
         />,
       );
 
-    // task-1 has effectiveMode ("Workspace write") and setup (passed, command, 1.42s)
+    // task-1 has Codex manual effectiveMode ("workspace-write" -> Ask, raw "Workspace write" in title)
     const task1Html = renderChecks(detail1.workItem);
     expect(task1Html).toContain('data-effective-mode-id="workspace-write"');
-    expect(task1Html).toContain("Workspace write");
+    expect(task1Html).toContain('data-effective-mode-autonomy="ask"');
+    expect(task1Html).toContain('<span class="m8-task-panel-mode-value">Ask</span>');
+    expect(task1Html).toContain('title="Mode: Ask — Workspace write (workspace-write)"');
     expect(task1Html).toContain('data-setup-outcome="passed"');
     expect(task1Html).toContain("bun install --frozen-lockfile --ignore-scripts");
     expect(task1Html).toContain("1.42s");
+
+    // Claude manual/autonomous and Codex autonomous modes show Ask / Autonomous (EN) and 询问 / 自主 (ZH)
+    const modeCases: Array<{
+      id: string;
+      name: string;
+      en: string;
+      zh: string;
+      autonomy: "ask" | "autonomous";
+    }> = [
+      { id: "default", name: "Manual", en: "Ask", zh: "询问", autonomy: "ask" },
+      { id: "workspace-write", name: "Workspace write", en: "Ask", zh: "询问", autonomy: "ask" },
+      {
+        id: "bypassPermissions",
+        name: "Bypass permissions",
+        en: "Autonomous",
+        zh: "自主",
+        autonomy: "autonomous",
+      },
+      {
+        id: "agent-full-access",
+        name: "Full access",
+        en: "Autonomous",
+        zh: "自主",
+        autonomy: "autonomous",
+      },
+    ];
+    for (const modeCase of modeCases) {
+      const sample: WorkItem = {
+        ...detail1.workItem,
+        effectiveMode: { id: modeCase.id, name: modeCase.name },
+      };
+      const enModeHtml = renderChecks(sample);
+      expect(enModeHtml).toContain(`data-effective-mode-id="${modeCase.id}"`);
+      expect(enModeHtml).toContain(`data-effective-mode-autonomy="${modeCase.autonomy}"`);
+      expect(enModeHtml).toContain(`<span class="m8-task-panel-mode-value">${modeCase.en}</span>`);
+      expect(enModeHtml).toContain(
+        `title="Mode: ${modeCase.en} — ${modeCase.name} (${modeCase.id})"`,
+      );
+
+      setUiLocale("zh");
+      try {
+        const zhModeHtml = renderChecks(sample);
+        expect(zhModeHtml).toContain(`<span class="m8-task-panel-mode-value">${modeCase.zh}</span>`);
+        expect(zhModeHtml).toContain(
+          `title="模式: ${modeCase.zh} — ${modeCase.name} (${modeCase.id})"`,
+        );
+      } finally {
+        setUiLocale("en");
+      }
+    }
 
     // task-9 has setup: skipped
     const task9Html = renderChecks(detail9.workItem);
@@ -2109,14 +2161,25 @@ describe("M8 Web Shell SSR rendering against stubbed runtime", () => {
       decisions: "",
       maxConcurrentTasks: 2,
     });
+    const escapeHtml = (s: string) => s.replaceAll("'", "&#x27;").replaceAll('"', "&quot;");
     const omittedHtml = renderProjectSettings(omittedSettings);
     expect(omittedHtml).toContain('data-worker-autonomy="ask"');
     expect(findRadioInput(omittedHtml, "ask")).toContain('checked=""');
     expect(findRadioInput(omittedHtml, "autonomous")).not.toContain('checked=""');
-    expect(omittedHtml).toContain(STRINGS.settings.workerAutonomyTimingNote.replaceAll("'", "&#x27;"));
+    expect(omittedHtml).toContain(escapeHtml(STRINGS.settings.workerAutonomyTimingNote));
+    expect(omittedHtml).not.toContain("next prompt");
+
+    // ZH Project settings renders the updated immediate-switching note (old text absent)
+    setUiLocale("zh");
+    try {
+      const zhSettingsHtml = renderProjectSettings(omittedSettings);
+      expect(zhSettingsHtml).toContain(escapeHtml(STRINGS.settings.workerAutonomyTimingNote));
+      expect(zhSettingsHtml).not.toContain("下一轮指令");
+    } finally {
+      setUiLocale("en");
+    }
 
     // Task workers section shows updated Still protected (both modes), Not protected (Autonomous), and single Requires macOS badge
-    const escapeHtml = (s: string) => s.replaceAll("'", "&#x27;");
     expect(omittedHtml).toContain(STRINGS.settings.workerAutonomyStillProtectedLabel);
     expect(omittedHtml).toContain(escapeHtml(STRINGS.settings.workerAutonomyStillProtectedBody));
     expect(omittedHtml).toContain(STRINGS.settings.workerAutonomyNotProtectedLabel);

@@ -61,7 +61,21 @@ export type WorkItemActionState = {
 export type WorkItemEffectiveModeMeta = {
   id: string;
   label: string;
+  rawLabel: string;
+  autonomy?: "ask" | "autonomous";
 };
+
+const AUTONOMOUS_EFFECTIVE_MODE_IDS = new Set([
+  "bypassPermissions",
+  "agent-full-access",
+]);
+
+const ASK_EFFECTIVE_MODE_IDS = new Set([
+  "default",
+  "workspace-write",
+  "read-only",
+  "plan",
+]);
 
 export type WorkItemHeaderBase = {
   kind: "candidate" | "dispatch";
@@ -124,14 +138,50 @@ export async function executeConfirmedTaskDiscard(params: {
 
 /**
  * Resolves the worker's verified effective session mode label when recorded on the Task.
+ * Maps Claude and Codex manual / autonomous mode IDs to the person-facing Settings names
+ * (Ask / Autonomous in EN, 询问 / 自主 in ZH) while preserving the raw adapter mode name
+ * for tooltips and falling back to the adapter label for other modes.
  */
 export function getWorkItemEffectiveMode(item: WorkItem): WorkItemEffectiveModeMeta | null {
   if (!item.effectiveMode) return null;
-  const label = item.effectiveMode.name.trim() || item.effectiveMode.id;
+  const id = item.effectiveMode.id;
+  const rawLabel = item.effectiveMode.name.trim() || id;
+  if (AUTONOMOUS_EFFECTIVE_MODE_IDS.has(id)) {
+    return {
+      id,
+      label: STRINGS.settings.workerAutonomyAutonomousLabel,
+      rawLabel,
+      autonomy: "autonomous",
+    };
+  }
+  if (ASK_EFFECTIVE_MODE_IDS.has(id)) {
+    return {
+      id,
+      label: STRINGS.settings.workerAutonomyAskLabel,
+      rawLabel,
+      autonomy: "ask",
+    };
+  }
   return {
-    id: item.effectiveMode.id,
-    label,
+    id,
+    label: rawLabel,
+    rawLabel,
   };
+}
+
+/**
+ * Formats the tooltip title for the Task panel effective mode badge, retaining the raw
+ * adapter mode name and ID when mapped to a person-facing autonomy label.
+ */
+export function formatWorkItemEffectiveModeTitle(mode: WorkItemEffectiveModeMeta): string {
+  if (mode.rawLabel && mode.rawLabel !== mode.label) {
+    const adapterDetail = mode.rawLabel !== mode.id ? `${mode.rawLabel} (${mode.id})` : mode.id;
+    return `${STRINGS.task.effectiveModeLabel}: ${mode.label} — ${adapterDetail}`;
+  }
+  if (mode.label !== mode.id) {
+    return `${STRINGS.task.effectiveModeLabel}: ${mode.label} (${mode.id})`;
+  }
+  return `${STRINGS.task.effectiveModeLabel}: ${mode.id}`;
 }
 
 /**

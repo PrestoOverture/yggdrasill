@@ -724,9 +724,18 @@ describe("Copy Markdown control (21.2)", () => {
     );
 
     // Exactly 1 copy button: only for coord-complete (not user-1, not coord-streaming).
+    // Placed inside the message header beside the timestamp so it never covers message text.
     expect(countCopyButtons(html)).toBe(1);
     expect(html).toContain('aria-label="Copy Markdown"');
     expect(html).toContain(">Copy</button>");
+    const coordHeaderMatch = html.match(
+      /<div class="m8-msg-header">[\s\S]*?<div class="m8-msg-header-actions">[\s\S]*?class="md-copy-btn"[\s\S]*?class="m8-card-time"[\s\S]*?<\/div><\/div>/,
+    );
+    expect(coordHeaderMatch).not.toBeNull();
+    const coordBodyMatch = html.match(
+      /class="msg msg-agent m8-msg-coordinator[\s\S]*?<div class="msg-text">([\s\S]*?)<\/div><\/div>/,
+    );
+    expect(coordBodyMatch?.[1] ?? "").not.toContain("md-copy-btn");
   });
 
   it("renders the Copy control on Task brief, coordinator Task messages, and completed worker/subagent replies, not while streaming or on user messages and thoughts", async () => {
@@ -1044,9 +1053,13 @@ describe("Copy Markdown control (21.2)", () => {
     expect(zhFailed).toContain(">复制失败</button>");
 
     const css = readFileSync(resolve(import.meta.dir, "../styles.css"), "utf8");
+    const shellCss = readFileSync(resolve(import.meta.dir, "../views/M8Shell.css"), "utf8");
     expect(css).toMatch(/\.md-copy-btn\s*\{[^}]*position:\s*absolute;[^}]*opacity:\s*0;/);
     expect(css).toContain(".md-root:hover .md-copy-btn");
     expect(css).toContain(".md-root:focus-within .md-copy-btn");
+    expect(css).toContain(".m8-msg-coordinator:hover .md-copy-btn");
+    expect(css).toContain(".m8-msg-coordinator:focus-within .md-copy-btn");
     expect(css).toContain(".md-copy-btn:focus-visible");
+    expect(shellCss).toMatch(/\.m8-msg-header\s+\.md-copy-btn\s*\{[^}]*position:\s*static;/);
   });
 });

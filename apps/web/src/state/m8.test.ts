@@ -122,11 +122,13 @@ import {
   type M8ProjectSyncSnapshots,
   type TaskDetailState,
 } from "./m8-store.js";
+import { setUiLocale } from "../i18n/strings.js";
 import {
   classifyWorkItemGroup,
   filterWorkerSessionEventsForTaskThread,
   formatBlockedDependencyDetail,
   formatBlockedDependencySublabel,
+  formatWorkItemEffectiveModeTitle,
   getWorkItemActions,
   getWorkItemDependencyBlocker,
   getWorkItemEffectiveMode,
@@ -2556,22 +2558,107 @@ describe("M8 host checks, Land refusals, setup evidence, and effective mode (13.
     expect(getSetupOutcomeLabel("timed_out")).toBe("Timed out");
     expect(getSetupOutcomeLabel("error")).toBe("Error");
 
-    // Effective mode helpers
+    // Effective mode helpers: Claude + Codex manual / autonomous mode IDs map to Ask / Autonomous
+    // (EN) and 询问 / 自主 (ZH), while preserving raw adapter mode names for tooltips.
     expect(getWorkItemEffectiveMode(readyTask)).toEqual({
       id: "workspace-write",
-      label: "Workspace write",
+      label: "Ask",
+      rawLabel: "Workspace write",
+      autonomy: "ask",
     });
+    expect(formatWorkItemEffectiveModeTitle(getWorkItemEffectiveMode(readyTask)!)).toBe(
+      "Mode: Ask — Workspace write (workspace-write)",
+    );
     expect(getWorkItemEffectiveMode(failedTask)).toBeNull();
+
+    const claudeManual = makeWorkItem({
+      id: "t-claude-manual",
+      number: 10,
+      state: "working",
+      effectiveMode: { id: "default", name: "Manual" },
+    });
+    expect(getWorkItemEffectiveMode(claudeManual)).toEqual({
+      id: "default",
+      label: "Ask",
+      rawLabel: "Manual",
+      autonomy: "ask",
+    });
+    expect(formatWorkItemEffectiveModeTitle(getWorkItemEffectiveMode(claudeManual)!)).toBe(
+      "Mode: Ask — Manual (default)",
+    );
+
+    const claudeAuto = makeWorkItem({
+      id: "t-claude-auto",
+      number: 11,
+      state: "working",
+      effectiveMode: { id: "bypassPermissions", name: "Bypass permissions" },
+    });
+    expect(getWorkItemEffectiveMode(claudeAuto)).toEqual({
+      id: "bypassPermissions",
+      label: "Autonomous",
+      rawLabel: "Bypass permissions",
+      autonomy: "autonomous",
+    });
+    expect(formatWorkItemEffectiveModeTitle(getWorkItemEffectiveMode(claudeAuto)!)).toBe(
+      "Mode: Autonomous — Bypass permissions (bypassPermissions)",
+    );
+
+    const codexAuto = makeWorkItem({
+      id: "t-codex-auto",
+      number: 12,
+      state: "working",
+      effectiveMode: { id: "agent-full-access", name: "Full access" },
+    });
+    expect(getWorkItemEffectiveMode(codexAuto)).toEqual({
+      id: "agent-full-access",
+      label: "Autonomous",
+      rawLabel: "Full access",
+      autonomy: "autonomous",
+    });
+    expect(formatWorkItemEffectiveModeTitle(getWorkItemEffectiveMode(codexAuto)!)).toBe(
+      "Mode: Autonomous — Full access (agent-full-access)",
+    );
+
     const emptyNameMode = makeWorkItem({
       id: "t-empty-mode",
-      number: 10,
+      number: 13,
       state: "working",
       effectiveMode: { id: "default", name: "" },
     });
     expect(getWorkItemEffectiveMode(emptyNameMode)).toEqual({
       id: "default",
-      label: "default",
+      label: "Ask",
+      rawLabel: "default",
+      autonomy: "ask",
     });
+    expect(formatWorkItemEffectiveModeTitle(getWorkItemEffectiveMode(emptyNameMode)!)).toBe(
+      "Mode: Ask — default",
+    );
+
+    const otherAgentMode = makeWorkItem({
+      id: "t-other-mode",
+      number: 14,
+      state: "working",
+      effectiveMode: { id: "custom-sandbox", name: "Custom sandbox" },
+    });
+    expect(getWorkItemEffectiveMode(otherAgentMode)).toEqual({
+      id: "custom-sandbox",
+      label: "Custom sandbox",
+      rawLabel: "Custom sandbox",
+    });
+    expect(formatWorkItemEffectiveModeTitle(getWorkItemEffectiveMode(otherAgentMode)!)).toBe(
+      "Mode: Custom sandbox (custom-sandbox)",
+    );
+
+    setUiLocale("zh");
+    try {
+      expect(getWorkItemEffectiveMode(claudeManual)?.label).toBe("询问");
+      expect(getWorkItemEffectiveMode(readyTask)?.label).toBe("询问");
+      expect(getWorkItemEffectiveMode(claudeAuto)?.label).toBe("自主");
+      expect(getWorkItemEffectiveMode(codexAuto)?.label).toBe("自主");
+    } finally {
+      setUiLocale("en");
+    }
   });
 
   it("handles workerAutonomy defaults, PATCH {workerAutonomy}, revision ordering, and rollback on conflict or error", async () => {

@@ -1018,9 +1018,13 @@ pre {
 .md-root:hover .md-copy-btn,
 .md-root:focus-within .md-copy-btn,
 .m8-msg-coordinator:hover .md-copy-btn,
+.m8-msg-coordinator:focus-within .md-copy-btn,
 .m8-task-brief-card:hover .md-copy-btn,
+.m8-task-brief-card:focus-within .md-copy-btn,
 .m8-task-msg:hover .md-copy-btn,
+.m8-task-msg:focus-within .md-copy-btn,
 .msg-agent:hover .md-copy-btn,
+.msg-agent:focus-within .md-copy-btn,
 .md-copy-btn:focus-visible,
 .md-copy-btn[data-copy-state="copied"],
 .md-copy-btn[data-copy-state="failed"] {

@@ -131,6 +131,50 @@ describe("i18n strings (EN + ZH)", () => {
     expect("expandCommand" in STRINGS_ZH.legibility.decisionsTray).toBe(false);
   });
 
+  it("describes immediate worker autonomy switching in EN and ZH without stale next-prompt copy", () => {
+    const enNote = STRINGS_EN.settings.workerAutonomyTimingNote;
+    const zhNote = STRINGS_ZH.settings.workerAutonomyTimingNote;
+
+    // EN: one short sentence covering immediate effect, running Tasks, Claude/Codex, Autonomous + allow once, Ask + next command
+    expect(enNote).toContain("Applies immediately");
+    expect(enNote).toContain("running Tasks");
+    expect(enNote).toContain("Claude and Codex");
+    expect(enNote).toContain("Autonomous");
+    expect(enNote).toContain("allow once");
+    expect(enNote).toContain("Ask");
+    expect(enNote).toContain("next command");
+    expect(enNote.toLowerCase()).not.toContain("next prompt");
+    expect(enNote.toLowerCase()).not.toContain("in-flight turn");
+    expect(enNote.split(".").filter(part => part.trim().length > 0)).toHaveLength(1);
+
+    // ZH: one short sentence with the same meaning using Settings terms (自主 / 询问)
+    expect(zhNote).toContain("立即生效");
+    expect(zhNote).toContain("运行中的任务");
+    expect(zhNote).toContain("Claude");
+    expect(zhNote).toContain("Codex");
+    expect(zhNote).toContain(STRINGS_ZH.settings.workerAutonomyAutonomousLabel);
+    expect(zhNote).toContain("允许一次");
+    expect(zhNote).toContain(STRINGS_ZH.settings.workerAutonomyAskLabel);
+    expect(zhNote).toContain("下一条命令");
+    expect(zhNote).not.toContain("下一轮指令");
+    expect(zhNote).not.toContain("进行中的回合");
+    expect(zhNote.split("。").filter(part => part.trim().length > 0)).toHaveLength(1);
+  });
+
+  it("uses one consistent ZH coordinator term (主 Agent) with no 协调器 mix across person-visible strings", () => {
+    const zhLeaves = collectLeafStrings(STRINGS_ZH);
+    for (const { path, text } of zhLeaves) {
+      expect(text.includes("协调器"), `ZH string at ${path} still contains 协调器: ${text}`).toBe(
+        false,
+      );
+    }
+
+    expect(STRINGS_ZH.coordinatorActivity.idle).toBe("主 Agent 空闲");
+    expect(STRINGS_ZH.legibility.coordinatorOrigin).toBe("主 Agent");
+    expect(STRINGS_ZH.conversation.coordinatorLabel).toBe("主 Agent");
+    expect(STRINGS_ZH.conversation.composerPlaceholder).toContain("主 Agent");
+  });
+
   it("switches live STRINGS proxy between EN and ZH locales", () => {
     expect(getUiLocale()).toBe("en");
     expect(STRINGS.cards.landButton).toBe("Merge");
