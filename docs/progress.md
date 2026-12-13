@@ -1017,3 +1017,10 @@ The person started the RealWorld warm-up (3a) and reported: the conversation is 
 Next: the person's Real Test with RealWorld on the real server (restart the server first): can they tell what is working, what needs them, what is merged and what has problems without opening details?
 
 RealWorld reset for a fresh run (2026-12-13, at the person's request): `~/projects/conduit` back to its first commit (`43e3e06`, spec only; Task worktrees, `ygg/*` branches, `.yggdrasill/` and generated files removed); its project, sessions, conversation, Tasks and check records deleted from `~/.yggdrasill/ygg.db` (presets and sign-ins kept). The person adds the folder again and starts from the beginning.
+
+## 2026-12-13 — Second RealWorld start: approval panel, Autonomous switch, UI acceptance by Gemini
+
+The person restarted RealWorld and found: (1) "Show full command" opens the long command and it cannot be collapsed again; approval works only after expanding; (2) switching the project to Autonomous while a Task waited on a command approval had no effect (by design so far: the change applied only on the next start / resume / prompt). They asked that Claude write test scenarios and Gemini run them in a browser before the person tests, so the person stops being the one who finds these bugs. Mode: orchestrator. New rule in `CLAUDE.md` → Review; scenarios in `docs/ui-acceptance/28.md`.
+
+- 28.1 (Codex, xhigh): the Autonomous switch applies to running Task workers (pending approvals answered allow-once, rest of the turn auto-allowed, back to Ask at once); eligible adapters only.
+- 28.2 (Gemini): long commands collapse and expand freely; answering does not require expanding; tray controls stay in reach.
