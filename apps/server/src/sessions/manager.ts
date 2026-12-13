@@ -39,7 +39,7 @@ export interface SessionManager {
   create(request: CreateSessionRequest, run?: RunSession): Promise<SessionInfo>;
   createManaged(request: CreateSessionRequest, options: ManagedSession): Promise<SessionInfo>;
   providerFingerprint(profileId: string, key: string): string;
-  shutdownManaged(): Promise<void>;
+  shutdown(): Promise<void>;
   connected(sessionId: string): boolean;
   subscribe(listener: (envelope: EventEnvelope) => void): void;
   redact(sessionId: string, text: string): string;
@@ -149,7 +149,14 @@ export function createSessionManager({
   const listeners: ((event: EventEnvelope) => void)[] = [];
   const live = new Map<string, LiveSession>();
   const resumingForPrompt = new Set<string>();
-  let managedStopping = false;
+  let stopping = false;
+  // A close can outlast removal from live, e.g. during mode drift or startup failure.
+  const closing = new Set<Promise<void>>();
+  function closeRuntime(runtime: LiveSession) {
+    const done = runtime.connection.close().then(() => runtime.dispose?.()).finally(() => closing.delete(done));
+    closing.add(done);
+    return done;
+  }
 
   function get(id: string): SessionInfo {
     const session = store.getSession(id);
@@ -323,7 +330,7 @@ export function createSessionManager({
         const launcher = { command: boundary.command, args: boundary.args };
         await beforeWorkerLaunch({ cwd: session.cwd, launcher, env });
       }
-      if (role && managedStopping) throw new ApiError(409, "Server is stopping");
+      if (stopping) throw new ApiError(409, "Server is stopping");
       if (published && get(id).status !== "starting") throw new ApiError(409, "Session was closed");
       const connection = spawnAcp({
         ...config, cwd: session.cwd, secretValues, env,
@@ -349,7 +356,7 @@ export function createSessionManager({
           clearTimeout(owned.backgroundTimer);
           live.delete(id);
           mcpAccess?.revoke();
-          void owned.dispose?.();
+          void closeRuntime(owned).catch(() => {});
           const quota = isQuotaFailure(exitDetail ?? "");
           if (published && quota && exitDetail) emit(id, { kind: "error", message: exitDetail, quota: quotaDetails(owned.model) });
           finishTurn(id, owned, "error", event.detail);
@@ -477,7 +484,7 @@ export function createSessionManager({
           mcpAccess?.revoke();
           finishTurn(id, owned, "error", detail);
           transition(next, "error", detail);
-          void connection.close().finally(() => owned.dispose?.()).catch(() => {});
+          void closeRuntime(owned).catch(() => {});
           return;
         }
         store.saveSession(next);
@@ -495,17 +502,17 @@ export function createSessionManager({
       if (!runtime || live.get(id) === runtime) {
         clearTimeout(runtime?.backgroundTimer);
         live.delete(id);
-        if (published && !(role && managedStopping) && get(id).status !== "closed") {
+        if (published && !stopping && get(id).status !== "closed") {
           const current = get(id);
           const quota = runtime && isQuotaFailure(failure.message, error);
           if (quota && runtime) emit(id, { kind: "error", message: failure.message, quota: quotaDetails(runtime.model) });
           transition(role && runtime ? { ...current, agentSessionId, mode: runtime.connection.mode } : current,
             "error", quota ? "quota" : failure.message);
         }
-        await runtime?.connection.close().catch(() => {});
-        await boundary?.dispose();
+        if (runtime) await closeRuntime(runtime).catch(() => {});
+        else await boundary?.dispose();
       }
-      if (published && !(role && managedStopping) && get(id).status === "closed") throw new ApiError(409, "Session was closed");
+      if (published && !stopping && get(id).status === "closed") throw new ApiError(409, "Session was closed");
       throw failure;
     }
   }
@@ -568,7 +575,7 @@ export function createSessionManager({
     const project = store.getProject(request.projectId);
     if (!project) throw new ApiError(404, "Project not found");
     const cwd = await checkedCwd(request.cwd ?? project.path);
-    if (managed && managedStopping) throw new ApiError(409, "Server is stopping");
+    if (stopping) throw new ApiError(409, "Server is stopping");
     run?.signal.throwIfAborted();
     const config = launch(request.profileId, managed?.model);
     const confirmed = managed?.confirmedProvider;
@@ -616,8 +623,7 @@ export function createSessionManager({
     live.delete(id);
     existing?.mcpAccess?.revoke();
     try {
-      await existing?.connection.close();
-      await existing?.dispose?.();
+      if (existing) await closeRuntime(existing);
       const cwd = await checkedCwd(session.cwd);
       if (get(id).status !== "starting") throw new ApiError(409, "Session was closed");
       return start({ ...session, cwd, model: config.selectedModel }, config, true);
@@ -669,17 +675,16 @@ export function createSessionManager({
     create, agents,
     createManaged: (request, options) => create(request, undefined, options.role === "coordinator", options),
     providerFingerprint: (profileId, key) => fingerprint(launch(profileId), key),
-    async shutdownManaged() {
-      managedStopping = true;
-      const pending: Promise<unknown>[] = [checks.stop()];
+    async shutdown() {
+      stopping = true;
+      const pending: Promise<unknown>[] = [checks.stop(), ...closing];
       for (const [id, runtime] of live) {
-        if (!runtime.managedRole) continue;
         live.delete(id);
         clearTimeout(runtime.backgroundTimer);
         runtime.mcpAccess?.revoke();
         for (const approval of runtime.approvals.values()) approval.resolve(null);
         runtime.turn?.complete({ stopReason: "cancelled", finalMessage: "" });
-        pending.push(runtime.connection.close().finally(() => runtime.dispose?.()));
+        pending.push(closeRuntime(runtime));
       }
       await Promise.allSettled(pending);
     },
@@ -770,7 +775,7 @@ export function createSessionManager({
       runtime?.mcpAccess?.revoke();
       if (runtime) finishTurn(id, runtime, "cancelled");
       transition(session, "closed");
-      if (runtime) await runtime.connection.close().finally(() => runtime.dispose?.());
+      if (runtime) await closeRuntime(runtime);
     },
     list: projectId => store.listSessions(projectId),
     listPendingApprovals,

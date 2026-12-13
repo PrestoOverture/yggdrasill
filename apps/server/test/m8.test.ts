@@ -1223,7 +1223,9 @@ sandboxTest("worker Git pushes fail while the server commits and lands the worke
     expect(worker.tipSha).not.toBe(h.head);
     const markers = JSON.parse(await gitLine(h.root, "show", `${worker.tipSha}:worker.txt`));
     expect(markers).toMatchObject({ terminalPrompt: "0", hookCode: 1, hookWrite: "denied" });
-    for (const key of ["named", "explicit", "direct"]) expect(markers[key]).toBeGreaterThan(0);
+    expect(h.store.replayEvents(0, worker.sessionId).some(({ event }) =>
+      event.kind === "user_message" && event.text.includes("Leave your changes unstaged"))).toBeTrue();
+    for (const key of ["stage", "named", "explicit", "direct"]) expect(markers[key]).toBeGreaterThan(0);
     expect(await gitLine(remote, "show-ref")).toBe(refs);
 
     await h.land(worker, true);
@@ -5748,14 +5750,34 @@ sandboxTest("isolated profile checks join, sanitize, discover models, expire on 
   } finally { await h.close(); }
 }, testTimeout);
 
-sandboxTest("a hanging profile check times out without starting a session", async () => {
-  const h = await harness({ checkTimeoutMs: 400 });
-  try {
-    expect(await h.api("POST", "/profiles/default:slow-check/check", 200))
-      .toMatchObject({ auth: "unknown", error: "Profile check timed out" });
-    expect(h.store.listSessions()).toEqual([]);
-  } finally { await h.close(); }
-}, testTimeout);
+for (const stop of ["timeout", "server stop"] as const) {
+  sandboxTest(`a hanging profile check leaves no descendants or temporary directories after ${stop}`, async () => {
+    const h = await harness({ checkTimeoutMs: stop === "timeout" ? 1500 : 20_000 });
+    const trace = h.coordinatorStartup + "-descendant";
+    try {
+      const profile = await h.api("POST", "/profiles", 201, { name: "Hanging", agentId: "slow-check",
+        env: [{ key: "FAKE_DESCENDANT_TRACE", value: trace, secret: false }] });
+      const path = `/profiles/${profile.id}`;
+      const request = h.api("POST", path + "/check", 200);
+      // A forced server stop may close the HTTP connection before the response.
+      void request.catch(() => {});
+      await until("profile check descendant", async () => await Bun.file(trace).exists() || undefined);
+      const { pid, cwd, scratch } = await Bun.file(trace).json();
+      expect(cwd).toMatch(/\/ygg-check-[^/]+$/);
+      process.kill(pid, 0);
+      if (stop === "server stop") {
+        // Invalidation drops the join key, but shutdown must still await cleanup.
+        await h.api("PATCH", path, 200, { name: "Edited" });
+        await h.restart();
+      } else {
+        expect(await request).toMatchObject({ auth: "unknown", error: "Profile check timed out" });
+      }
+      expect(() => process.kill(pid, 0)).toThrow(expect.objectContaining({ code: "ESRCH" }));
+      for (const dir of [cwd, scratch]) await expect(access(dir)).rejects.toMatchObject({ code: "ENOENT" });
+      expect(h.store.listSessions()).toEqual([]);
+    } finally { await h.close(); }
+  }, testTimeout);
+}
 
 sandboxTest("a mismatched model blocks the first coordinator prompt and displays the reason", async () => {
   const h = await harness({ traceModes: true });

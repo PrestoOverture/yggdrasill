@@ -7,7 +7,7 @@ import type { AgentCapabilities, AgentEvent, PermissionRequest, SessionMode } fr
 import type { AgentConnection, McpToolIdentity, ShellPermission } from "../connection.js";
 import { claudePermissionTool } from "./mcp-permission.js";
 import { shellPermission } from "./shell-permission.js";
-import { processTreeCpu } from "./startup-liveness.js";
+import { processGroupTree, processTreeCpu } from "./startup-liveness.js";
 import { createRedactor, createUpdateMapper, mapSubagentUpdate } from "./updates.js";
 
 type Launch = {
@@ -165,7 +165,9 @@ export function spawnAcp({ agentId, command, args, cwd, env, secretValues, priva
   watch: StartupWatch = defaultStartupWatch) {
   const sessionMetadata = agentId === "claude" && (projectSettingsOnly || profileCheck)
     ? { _meta: claudeWorkerMeta(profileCheck) } : {};
+  const grouped = process.platform !== "win32";
   const child = Bun.spawn([command, ...args], {
+    detached: grouped,
     cwd, env, stdin: "pipe", stdout: "pipe", stderr: "pipe",
   });
   const redactor = createRedactor(secretValues);
@@ -330,8 +332,35 @@ export function spawnAcp({ agentId, command, args, cwd, env, secretValues, priva
     return `Agent process exited (${child.signalCode ?? code})${tail ? `: ${tail}` : ""}`;
   }
 
-  function stopProcess(): Promise<void> {
-    return disposed ??= (async () => {
+  // The adapter may be a thin launcher. Its exit (even before close) says
+  // nothing about children still running in the group or holding our pipes.
+  // Darwin reports EPERM when no member can be signalled, e.g. when only
+  // zombies remain that their parent (or launchd) has not reaped yet.
+  function groupState(signal: NodeJS.Signals | 0): "live" | "zombie" | "gone" {
+    try {
+      process.kill(-child.pid, signal);
+      return "live";
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code === "ESRCH") return "gone";
+      if (code === "EPERM") return "zombie";
+      throw error;
+    }
+  }
+  const signalGroup = (signal: NodeJS.Signals | 0) => groupState(signal) === "live";
+
+  function signalPid(pid: number, signal: NodeJS.Signals | 0): boolean {
+    try {
+      process.kill(pid, signal);
+      return true;
+    } catch {
+      // ESRCH, or EPERM for a PID that has since been reused by someone else.
+      return false;
+    }
+  }
+
+  async function terminate() {
+    if (!grouped) {
       if (child.exitCode === null && child.signalCode === null) child.kill();
       const timeout = setTimeout(() => child.kill("SIGKILL"), 1000);
       try {
@@ -339,7 +368,48 @@ export function spawnAcp({ agentId, command, args, cwd, env, secretValues, priva
       } finally {
         clearTimeout(timeout);
       }
-    })();
+      return;
+    }
+    // A descendant can leave the group (setsid, detached spawn). Track those by
+    // parent link while the tree is still connected, in addition to the group.
+    const tracked = new Set(await processGroupTree(child.pid));
+    const alive = () => {
+      let any = signalGroup(0);
+      for (const pid of tracked) {
+        if (signalPid(pid, 0)) any = true;
+        else tracked.delete(pid);
+      }
+      return any;
+    };
+    const send = (signal: NodeJS.Signals) => {
+      signalGroup(signal);
+      for (const pid of tracked) signalPid(pid, signal);
+    };
+    if (alive()) {
+      send("SIGTERM");
+      const deadline = performance.now() + 500;
+      while (performance.now() < deadline && alive()) await Bun.sleep(10);
+      for (const pid of await processGroupTree(child.pid, tracked)) tracked.add(pid);
+      // SIGKILL is asynchronous. Wait for the whole tree before releasing
+      // scratch, even when the launcher itself exited immediately on TERM.
+      if (alive()) {
+        send("SIGKILL");
+        const reapDeadline = performance.now() + 2000;
+        while (alive()) {
+          if (performance.now() >= reapDeadline) throw new Error("Agent process tree did not exit");
+          await Bun.sleep(10);
+        }
+      }
+    }
+    await child.exited;
+    // Without ps (e.g. inside Seatbelt) only the group is known. Its killed
+    // members stay visible as zombies until reaped; wait briefly for that.
+    const zombieDeadline = performance.now() + 1000;
+    while (groupState(0) === "zombie" && performance.now() < zombieDeadline) await Bun.sleep(10);
+  }
+
+  function stopProcess(): Promise<void> {
+    return disposed ??= terminate();
   }
 
   // Broken stdio must also terminate a process that is still alive.
@@ -352,7 +422,7 @@ export function spawnAcp({ agentId, command, args, cwd, env, secretValues, priva
     // Descendants can inherit stderr and keep it open after the agent exits.
     const drainTimeout = setTimeout(() => stderrAbort.abort(), 250);
     try {
-      await stderrRead;
+      await Promise.allSettled([stderrRead, stopProcess()]);
     } finally {
       clearTimeout(drainTimeout);
     }
@@ -570,6 +640,7 @@ export function spawnAcp({ agentId, command, args, cwd, env, secretValues, priva
     onPermission(callback) { permissionHandler = callback; },
     async close() {
       stopping = true;
+      authUpdate.resolve("unknown");
       connection.close();
       stderrAbort.abort();
       await stopProcess();

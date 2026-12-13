@@ -176,6 +176,30 @@ async function harness(extraAgents: AgentDef[] = []) {
   };
 }
 
+for (const [action, detached] of [["close", false], ["close", true], ["--fail-on-start", false], ["--reject-session", false]] as const) {
+  // A descendant outside the group is found through /bin/ps, which Seatbelt denies.
+  const skip = process.platform === "win32" || (detached && process.env.YGG_CONFINED === "1");
+  test.skipIf(skip)(`session ${action} reaps a ${detached ? "detached " : ""}descendant that ignores SIGTERM`, async () => {
+    const h = await harness([{ ...fakeAgent, id: "launcher", args: [fixture, ...(action === "close" ? [] : [action])] }]);
+    try {
+      const trace = join(h.dir, "descendant");
+      const profile = publicProfileSchema.parse(await (await h.api("POST", "/profiles", {
+        name: "Launcher", agentId: "launcher", env: [{ key: "FAKE_DESCENDANT_TRACE", value: trace, secret: false },
+          ...(detached ? [{ key: "FAKE_DESCENDANT_DETACHED", value: "1", secret: false }] : [])],
+      })).json());
+      if (action === "close") {
+        const session = await h.createSession(profile.id);
+        process.kill((await Bun.file(trace).json()).pid, 0);
+        await h.sessions.close(session.id);
+      } else {
+        expect((await h.api("POST", "/sessions", { projectId: h.project.id, profileId: profile.id })).status).toBe(502);
+      }
+      const { pid } = await Bun.file(trace).json();
+      expect(() => process.kill(pid, 0)).toThrow(expect.objectContaining({ code: "ESRCH" }));
+    } finally { await h.close(); }
+  });
+}
+
 test.each([
   ["--modes", "session/set_mode"],
   ["--config-modes", "session/set_config_option"],

@@ -118,14 +118,15 @@ if (import.meta.main) {
     // Docker is optional until an acceptance package is used.
   });
   const directoryPicker = createNativeDirectoryPicker();
-  const { pairingLink } = startServer({ store, dataDir, port, dev: values.dev, directoryPicker });
-  if (directoryPicker) {
-    for (const signal of ["SIGINT", "SIGTERM"] as const) {
-      process.once(signal, () => {
-        // Close the native window before continuing with the normal signal exit.
-        void directoryPicker.stop().finally(() => process.kill(process.pid, signal));
-      });
-    }
+  const { server, pairingLink } = startServer({ store, dataDir, port, dev: values.dev, directoryPicker });
+  let stopping = false;
+  for (const signal of ["SIGINT", "SIGTERM"] as const) {
+    process.once(signal, () => {
+      if (stopping) return;
+      stopping = true;
+      // Detached ACP groups do not receive the terminal's signal.
+      void server.stop(true).finally(() => process.kill(process.pid, signal));
+    });
   }
   const openingLink = new URL(pairingLink);
   if (values.dev) openingLink.port = "5173";
