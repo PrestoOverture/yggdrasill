@@ -2,9 +2,9 @@ import {
   DEFAULT_TEST_TIMEOUT_SEC, MAX_CHANGED_TEST_FILES, type Board, type Project, type WorkItem, type WorkItemCandidate, type WorkItemCheck,
   type WorkItemCheckSetup, type WorkItemHostCheck,
 } from "@ygg/protocol";
-import { mkdir, realpath, rm } from "node:fs/promises";
+import { lstat, mkdir, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join, relative } from "node:path";
+import { basename, dirname, join, relative } from "node:path";
 import { boardDir, boardPath, committedBoard, within } from "../board/files.js";
 import { BoardError, git, gitFields, gitLine, openRepository, repositoryEnv } from "../board/git.js";
 import { parseJUnitReport, type JUnitCase } from "../board/junit.js";
@@ -125,7 +125,7 @@ export async function buildControl(project: Project, attempt: string, base: stri
   return { path, sha };
 }
 
-export async function buildCandidate(project: Project, item: WorkItem, attempt: string) {
+export async function buildCandidate(project: Project, item: WorkItem, attempt: string, dataDir: string, signal: AbortSignal) {
   const { baseSha, tipSha } = item;
   if (!baseSha || !tipSha) throw new Error("Missing committed worker evidence");
   const targetSha = await targetTip(project, item);
@@ -134,27 +134,40 @@ export async function buildCandidate(project: Project, item: WorkItem, attempt: 
   const board = await committedBoard(project.path, targetSha);
   const check = boardCheck(board);
   const { path } = await createIntegrationWorktree(project.path, attempt, targetSha);
+  let regeneration: string | undefined;
   try {
     await git(path, ...gitOptions, "-c", "rerere.enabled=false", "merge", "--no-commit", "--no-ff",
       "--no-autostash", "--no-overwrite-ignore", tipSha);
   } catch (error) {
     const files = gitFields(await git(path, "diff", "--name-only", "--diff-filter=U", "-z"));
-    if (files.length) throw new IntegrationConflict(targetSha, files);
-    throw error;
+    if (!files.length) throw error;
+    const rebuilt = await regenerateLockfiles(project, path, files, dataDir, attempt, signal,
+      board?.testTimeoutSec ?? DEFAULT_TEST_TIMEOUT_SEC).catch(() => false);
+    signal.throwIfAborted();
+    if (!rebuilt) throw new IntegrationConflict(targetSha, files);
+    const names = [...new Set(files.map(file => basename(file)))].join(", ");
+    regeneration = `Regenerated ${files.length === 1 ? "lockfile" : "lockfiles"} from merged manifests (${names}).`;
   }
 
   const tree = await gitLine(path, "write-tree");
   const mergeHead = await gitLine(path, "rev-parse", "--verify", "MERGE_HEAD").catch(() => undefined);
   const candidateSha = await gitLine(path, ...gitOptions, "commit-tree", tree, "-p", targetSha,
-    ...(mergeHead ? ["-p", tipSha] : []), "-m", `ygg integration: task #${item.number} (${attempt})`);
-  await git(path, ...gitOptions, "reset", "--hard", candidateSha);
+    ...(mergeHead ? ["-p", tipSha] : []), "-m", `ygg integration: task #${item.number} (${attempt})`,
+    ...(regeneration ? ["-m", regeneration] : []));
+  if (regeneration) {
+    // Discard all installer side effects, including ignored files, before normal setup and checks.
+    await discardSnapshotWorktree(project.path, `integration-${attempt}`);
+    await createIntegrationWorktree(project.path, attempt, candidateSha);
+  } else {
+    await git(path, ...gitOptions, "reset", "--hard", candidateSha);
+  }
   const [stat, { diffFlags, changedTestFiles }] = await Promise.all([
     gitLine(path, "diff", "--shortstat", "--no-ext-diff", "--no-textconv", targetSha, candidateSha, "--"),
     candidateDiffEvidence(path, targetSha, candidateSha),
   ]);
   await git(path, ...gitOptions, "update-ref", `refs/yggdrasill/candidates/${item.id}/${candidateSha}`, candidateSha);
   return { path, tree, check,
-    evidence: { baseSha, tipSha, targetSha, candidateSha, diffStat: stat.trim(), diffFlags,
+    evidence: { baseSha, tipSha, targetSha, candidateSha, diffStat: [stat.trim(), regeneration].filter(Boolean).join("\n"), diffFlags,
       changedTestFiles: changedTestFiles.sort().slice(0, MAX_CHANGED_TEST_FILES) } };
 }
 
@@ -162,19 +175,92 @@ const setupCommands = [
   {
     lockfiles: ["bun.lock", "bun.lockb"],
     command: ["bun", "install", "--frozen-lockfile", "--ignore-scripts"],
+    regenerate: ["bun", "install", "--lockfile-only", "--ignore-scripts"],
     cacheArgs: (cache: string) => [`--cache-dir=${join(cache, "bun")}`],
   },
   {
     lockfiles: ["package-lock.json"],
     command: ["npm", "ci", "--ignore-scripts"],
+    regenerate: ["npm", "install", "--package-lock-only", "--ignore-scripts"],
     cacheArgs: (cache: string) => ["--cache", join(cache, "npm")],
   },
   {
     lockfiles: ["pnpm-lock.yaml"],
     command: ["pnpm", "install", "--frozen-lockfile", "--ignore-scripts"],
+    regenerate: ["pnpm", "install", "--lockfile-only", "--no-frozen-lockfile", "--ignore-scripts"],
     cacheArgs: (cache: string) => ["--store-dir", join(cache, "pnpm-store"), `--config.cache-dir=${join(cache, "pnpm")}`],
   },
 ] as const;
+
+// Keep the toolchain and locale available without passing server credential variables.
+function checkEnvironment() {
+  return Object.fromEntries(Object.entries(process.env).filter(([key]) =>
+    /^(?:PATH|HOME|USER|LOGNAME|SHELL|LANG|LANGUAGE|LC_[A-Z_]+|TERM|CI|SystemRoot|ComSpec)$/i.test(key)));
+}
+
+async function regularInput(root: string, file: string) {
+  const path = join(root, file);
+  const info = await lstat(path);
+  return info.isFile() && info.nlink === 1 && await boardPath(root, file) === path;
+}
+
+async function regenerateLockfiles(project: Project, path: string, files: string[], dataDir: string, attempt: string,
+  signal: AbortSignal, timeoutSec: number) {
+  const installs = files.map(file => {
+    const name = basename(file);
+    const setup = setupCommands.find(entry => entry.lockfiles.some(lock => lock === name));
+    return { file, setup, name };
+  });
+  if (installs.some(({ setup, name }) => !setup && name !== "yarn.lock")) return false;
+
+  // Require a regular lockfile on both sides. Deletions and type changes need worker judgment.
+  const stages = gitFields(await git(path, "ls-files", "--unmerged", "-z"));
+  const regular = new Set(stages.filter(entry => /^100(?:644|755) /.test(entry))
+    .map(entry => entry.slice(entry.indexOf("\t") - 1)));
+  for (const file of files) {
+    if (!regular.has(`2\t${file}`) || !regular.has(`3\t${file}`) ||
+        !await regularInput(path, join(dirname(file), "package.json"))) return false;
+  }
+  await git(path, ...gitOptions, "--literal-pathspecs", "restore", "--ours", "--worktree", "--", ...files);
+  const boundary = await confine("integration-check", path, project.path, dataDir, attempt);
+  try {
+    if (!boundary.setupLauncher) return false;
+    const cache = boundary.env.XDG_CACHE_HOME;
+    for (const { file, setup } of installs) {
+      signal.throwIfAborted();
+      const cwd = await boardDir(path, dirname(file));
+      if (!await regularInput(path, file)) return false;
+      const env: NodeJS.ProcessEnv = { ...checkEnvironment(), ...boundary.env };
+      let command: [string, ...string[]];
+      if (setup) {
+        const [executable, ...args] = setup.regenerate;
+        command = [executable, ...args, ...setup.cacheArgs(cache)];
+      } else {
+        // Yarn Classic and modern Yarn use different switches to disable builds.
+        const header = await Bun.file(join(path, file)).slice(0, 1024).text();
+        env.YARN_IGNORE_PATH = "1";
+        env.YARN_CACHE_FOLDER = join(cache, "yarn");
+        if (/^__metadata:/m.test(header)) {
+          env.YARN_ENABLE_GLOBAL_CACHE = "false";
+          env.YARN_ENABLE_IMMUTABLE_INSTALLS = "false";
+          env.YARN_ENABLE_SCRIPTS = "false";
+          command = ["yarn", "install", "--mode=skip-build"];
+        } else {
+          command = ["yarn", "install", "--ignore-scripts"];
+        }
+      }
+      const result = await runCommand(command, cwd, undefined, timeoutSec * 1000,
+        { env, launcher: boundary.setupLauncher, signal });
+      if (result.exitCode !== 0 || result.timedOut) return false;
+    }
+    signal.throwIfAborted();
+    for (const file of files) if (!await regularInput(path, file)) return false;
+    await git(path, ...gitOptions, "--literal-pathspecs", "add", "--", ...files);
+    return true;
+  } finally {
+    await boundary.dispose();
+  }
+}
 
 async function dependencySetup(path: string, directory: string, candidateSha: string) {
   const fromRoot = (name: string) => join(relative(path, directory), name);
@@ -338,9 +424,7 @@ async function runCandidateCheck(path: string, candidateSha: string, check: Retu
   try {
     const directory = await boardDir(path, cwd);
     runtime = await prepare();
-    // Keep the toolchain and locale available without passing server credential variables.
-    const stableEnv = Object.fromEntries(Object.entries(process.env).filter(([key]) =>
-      /^(?:PATH|HOME|USER|LOGNAME|SHELL|LANG|LANGUAGE|LC_[A-Z_]+|TERM|CI|SystemRoot|ComSpec)$/i.test(key)));
+    const stableEnv = checkEnvironment();
     const env = { ...stableEnv, ...runtime.env };
     phase = "setup";
     const setup = await dependencySetup(path, directory, candidateSha);
