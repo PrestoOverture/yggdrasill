@@ -1442,6 +1442,7 @@ export function App({
                 targetAnchor={targetBoardAnchor}
                 m8Handlers={boardM8Handlers}
                 m8RefreshTick={m8BoardRefreshTick}
+                disconnected={isDisconnected}
                 onSceneLoaded={scene => {
                   if (!selectedProjectId) return;
                   setBoardScenesByProject(prev =>
@@ -1501,6 +1502,7 @@ export function App({
                 conversation={activeM8State?.conversation ?? null}
                 effectiveCoordinator={effectiveCoordinator}
                 entries={activeM8State?.entries ?? []}
+                pendingDecisions={activeM8State?.pendingDecisions}
                 nextBeforeSeq={activeM8State?.nextBeforeSeq ?? null}
                 loadingHistory={
                   selectedProjectId ? Boolean(loadingOlderByProject[selectedProjectId]) : false

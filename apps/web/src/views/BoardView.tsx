@@ -23,6 +23,7 @@ import type {
 } from "@ygg/protocol";
 import type { ApiClient } from "../api/client.js";
 import { STRINGS, getStrings } from "../i18n/strings.js";
+import { toggleBoardFilter, type BoardFilterKey } from "../state/board-filters.js";
 import {
   BOARD_REFETCH_DEBOUNCE_MS,
   BOARD_TWIG_STROKE_WIDTH_PX,
@@ -132,6 +133,7 @@ type BoardViewProps = {
   onSceneLoaded?: (scene: BoardScene | null) => void;
   m8Handlers?: BoardM8IntentHandlers;
   m8RefreshTick?: number;
+  disconnected?: boolean;
 };
 
 type SceneLoadState =
@@ -496,6 +498,13 @@ export function FeatureNode({
       data-feature-id={feature.featureId}
       data-salience={feature.effectiveSalience}
       data-board-status={line1?.status.token.code ?? "untested"}
+      data-work-status={feature.workStatus.isWorking ? "working" : undefined}
+      data-executing={feature.workStatus.isExecuting ? "true" : "false"}
+      data-planned={feature.workStatus.isPlanned ? "true" : undefined}
+      data-merged={feature.workStatus.isMerged ? "true" : undefined}
+      data-problem={feature.workStatus.isProblem ? "true" : undefined}
+      data-verified={feature.workStatus.isVerified ? "true" : undefined}
+      data-filter-dimmed={feature.filterDimmed ? "true" : undefined}
       style={{
         left: `${positioned.pxRect.left}px`,
         top: `${positioned.pxRect.top}px`,
@@ -532,6 +541,7 @@ export function FeatureNode({
             <span
               className="board-tree-status-mark"
               data-board-status={line1.status.token.code}
+              data-executing={feature.workStatus.isExecuting ? "true" : "false"}
               role="img"
               aria-label={line1.status.accessibleLabel}
               title={line1.status.accessibleLabel}
@@ -540,7 +550,7 @@ export function FeatureNode({
             </span>
             <FeatureName className="board-tree-feature-name" fullTitle={feature.fullTitle} name={line1.title} />
             <ConcernMarker concern={feature.concern} />
-            <BoardNodeMarkers markers={feature.markers} />
+            <BoardNodeMarkers markers={feature.markers} workStatus={feature.workStatus} />
             {feature.hasOutgoingTwig && (
               <span
                 className={`board-tree-leader ${leaderHighlighted ? "is-path-highlighted" : ""}`}
@@ -557,6 +567,7 @@ export function FeatureNode({
             textClassName="board-tree-feature-signal-text"
             signal={line2.signal}
             showTitle
+            executing={feature.workStatus.isExecuting}
           />
         )}
       </button>
@@ -846,6 +857,7 @@ export function L1FeatureRail({
           <StatusTokenBadge
             token={rail.header.status.token}
             visual={rail.header.status.visual}
+            locale={rail.boardLocale}
           />
         </div>
 
@@ -1009,20 +1021,86 @@ export function L1FeatureRail({
           </section>
         )}
 
-        {rail.workingNow.length > 0 && (
+        {(rail.workingTasks.length > 0 || rail.workingNow.length > 0) && (
           <section className="board-section" aria-label={rail.titles.workingNow}>
             <h3 className="board-section-title">{rail.titles.workingNow}</h3>
             <div className="board-working-list">
-              {rail.workingNow.map(session => (
+              {rail.workingTasks.length > 0
+                ? rail.workingTasks.map(entry => {
+                    const boardStrings = getStrings(rail.boardLocale);
+                    return (
+                      <div key={entry.task.workItemId} className="board-m8-working-item">
+                        <button
+                          type="button"
+                          className="board-pulse-link"
+                          data-executing={entry.executing ? "true" : "false"}
+                          disabled={!entry.task.openIntent.enabled}
+                          title={`${entry.task.label} · ${entry.task.title}`}
+                          onClick={() => void dispatchM8({ intent: entry.task.openIntent })}
+                        >
+                          <span
+                            className="board-pulse-dot"
+                            data-executing={entry.executing ? "true" : "false"}
+                            aria-hidden="true"
+                          />
+                          <span className="board-m8-working-title">{entry.task.title}</span>
+                          <span className="board-m8-task-number">{entry.task.label}</span>
+                        </button>
+                        <div className="board-m8-scope-tags">
+                          {entry.declared && (
+                            <span className="board-m8-scope-tag" data-scope="declared">
+                              {boardStrings.boardStatus.declaredScope}
+                            </span>
+                          )}
+                          {entry.observed && (
+                            <span className="board-m8-scope-tag" data-scope="observed">
+                              {boardStrings.boardStatus.observedScope}
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })
+                : rail.workingNow.map(session => (
+                    <button
+                      key={session.sessionId}
+                      type="button"
+                      className="board-pulse-link"
+                      onClick={() => onJumpToSession(session.sessionId)}
+                      title="Jump to session in Chat mode"
+                    >
+                      <span className="board-pulse-dot" aria-hidden="true" />
+                      <span>{session.title}</span>
+                    </button>
+                  ))}
+            </div>
+          </section>
+        )}
+
+        {rail.mergedTasks.length > 0 && (
+          <section
+            className="board-section board-m8-merged-section"
+            data-board-section="merged-tasks"
+            aria-label={getStrings(rail.boardLocale).boardStatus.mergedTasks}
+          >
+            <h3 className="board-section-title">
+              {getStrings(rail.boardLocale).boardStatus.mergedTasks}
+            </h3>
+            <div className="board-working-list">
+              {rail.mergedTasks.map(entry => (
                 <button
-                  key={session.sessionId}
+                  key={entry.task.workItemId}
                   type="button"
-                  className="board-pulse-link"
-                  onClick={() => onJumpToSession(session.sessionId)}
-                  title="Jump to session in Chat mode"
+                  className="board-pulse-link is-merged"
+                  disabled={!entry.task.openIntent.enabled}
+                  title={`${entry.task.label} · ${entry.task.title}`}
+                  onClick={() => void dispatchM8({ intent: entry.task.openIntent })}
                 >
-                  <span className="board-pulse-dot" aria-hidden="true" />
-                  <span>{session.title}</span>
+                  <span className="board-m8-merged-check" aria-hidden="true">
+                    ✓
+                  </span>
+                  <span className="board-m8-working-title">{entry.task.title}</span>
+                  <span className="board-m8-task-number">{entry.task.label}</span>
                 </button>
               ))}
             </div>
@@ -1241,7 +1319,11 @@ export function L2SampleRail({
         </div>
 
         <div className="board-card-badges">
-          <StatusTokenBadge token={rail.status.token} visual={rail.status.visual} />
+          <StatusTokenBadge
+            token={rail.status.token}
+            visual={rail.status.visual}
+            locale={rail.boardLocale}
+          />
           <LayerTag layer={rail.layer} />
           {rail.boundBy && <span className="board-bound-by">{rail.boundBy}</span>}
           <ConcernMarker concern={rail.concern} showLabel />
@@ -1500,6 +1582,7 @@ export function BoardView({
   onSceneLoaded,
   m8Handlers,
   m8RefreshTick,
+  disconnected = false,
 }: BoardViewProps) {
   const [sceneState, setSceneState] = useState<SceneLoadState>({ kind: "idle" });
   const [sampleState, setSampleState] = useState<SampleLoadState>({ kind: "idle" });
@@ -1507,6 +1590,27 @@ export function BoardView({
   const [verifyErrorBySample, setVerifyErrorBySample] = useState<Readonly<Record<string, string>>>({});
   const [nav, dispatchNav] = useReducer(reduceBoardNav, initialBoardNav);
   const [lens, setLens] = useState<BoardLens>("all");
+  const [activeFilter, setActiveFilter] = useState<BoardFilterKey | null>(null);
+  const [moreMenuOpen, setMoreMenuOpen] = useState(false);
+  const moreMenuRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!moreMenuOpen) return;
+    function handleOutsideClick(event: MouseEvent) {
+      if (moreMenuRef.current && !moreMenuRef.current.contains(event.target as Node)) {
+        setMoreMenuOpen(false);
+      }
+    }
+    function handleKeyDown(event: KeyboardEvent) {
+      if (event.key === "Escape") setMoreMenuOpen(false);
+    }
+    window.addEventListener("mousedown", handleOutsideClick);
+    window.addEventListener("keydown", handleKeyDown);
+    return () => {
+      window.removeEventListener("mousedown", handleOutsideClick);
+      window.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [moreMenuOpen]);
   const [actionBusy, setActionBusy] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
   const [conflictNotice, setConflictNotice] = useState<string | null>(null);
@@ -1825,8 +1929,11 @@ export function BoardView({
     });
   }, [scene, viewport]);
   const headerVm = useMemo(
-    () => (scene ? buildBoardHeaderViewModel(scene, nav, lens, activeSampleScene) : null),
-    [scene, nav, lens, activeSampleScene],
+    () =>
+      scene
+        ? buildBoardHeaderViewModel(scene, nav, lens, activeSampleScene, undefined, activeFilter)
+        : null,
+    [scene, nav, lens, activeSampleScene, activeFilter],
   );
   const hudVm = headerVm?.hud ?? null;
   const trunkSentence = useMemo(() => (scene ? buildTrunkSentence(scene) : null), [scene]);
@@ -1839,8 +1946,8 @@ export function BoardView({
     [scene, lens],
   );
   const featureNodeVms = useMemo(
-    () => (scene ? buildFeatureNodeViewModels(scene, lens) : []),
-    [scene, lens],
+    () => (scene ? buildFeatureNodeViewModels(scene, lens, activeFilter, disconnected) : []),
+    [scene, lens, activeFilter, disconnected],
   );
   const edgeVms = useMemo(() => (scene ? buildEdgeViewModels(scene, lens) : []), [scene, lens]);
   const l0RailVm = useMemo(() => (scene ? buildL0RailViewModel(scene) : null), [scene]);
@@ -2324,6 +2431,7 @@ export function BoardView({
       aria-label={`Board for ${project.name}`}
       data-stacked={isStacked ? "true" : undefined}
       data-compact-header={isCompactHeader ? "true" : undefined}
+      data-disconnected={disconnected ? "true" : undefined}
     >
       <header className="board-header">
         <div className="board-header-row board-header-nav-row">
@@ -2420,25 +2528,80 @@ export function BoardView({
         </div>
 
         <div className="board-header-row board-header-hud-row">
-          <div className="board-counts" aria-label="Board counts">
-            {hudVm.counts.map(item => (
-              <span
-                key={item.key}
-                className={`board-count-pill ${item.emphasized ? "is-emphasized" : ""}`}
-                data-count-key={item.key}
-                data-board-status={item.statusCode ?? undefined}
+          <div className="board-counts" role="group" aria-label="Board filters">
+            {hudVm.primaryFilters.map(pill => (
+              <button
+                key={pill.key}
+                type="button"
+                className={`board-filter-pill ${pill.active ? "is-active" : ""}`}
+                data-board-filter={pill.key}
+                data-filter-tone={pill.tone}
+                aria-pressed={pill.active}
+                onClick={() => {
+                  setActiveFilter(prev => toggleBoardFilter(prev, pill.key));
+                  setMoreMenuOpen(false);
+                }}
               >
-                {(item.statusCode === "passed_verified" || item.statusCode === "passed_unfalsified") && (
-                  <StatusIcon visual={getStatusVisual(item.statusCode)} />
-                )}
-                {item.label} <strong>{item.count}</strong>
-              </span>
+                <span>{pill.label}</span>
+                <strong>{pill.count}</strong>
+              </button>
             ))}
-            {hudVm.coverageGap > 0 && (
-              <span className="board-count-pill">
-                {STRINGS.board.counts.unmapped} <strong>{hudVm.coverageGap}</strong>
-              </span>
-            )}
+
+            <div ref={moreMenuRef} className="board-more-wrap">
+              <button
+                type="button"
+                className={`board-filter-pill board-more-trigger ${
+                  hudVm.activeMoreFilter ? "is-active" : ""
+                }`}
+                data-board-filter="more"
+                aria-haspopup="menu"
+                aria-expanded={moreMenuOpen}
+                onClick={() => setMoreMenuOpen(open => !open)}
+              >
+                <span>
+                  {hudVm.activeMoreFilter
+                    ? `${hudVm.activeMoreFilter.label} (${hudVm.activeMoreFilter.count})`
+                    : STRINGS.boardFilters.more}
+                </span>
+                <span aria-hidden="true">▾</span>
+              </button>
+
+              {moreMenuOpen && (
+                <div className="board-more-menu" role="menu">
+                  {hudVm.moreFilters.map(item => (
+                    <button
+                      key={item.key}
+                      type="button"
+                      role="menuitemcheckbox"
+                      aria-checked={item.active}
+                      className={`board-more-menu-item ${item.active ? "is-active" : ""}`}
+                      data-board-filter={item.key}
+                      onClick={() => {
+                        setActiveFilter(prev => toggleBoardFilter(prev, item.key));
+                        setMoreMenuOpen(false);
+                      }}
+                    >
+                      <span>{item.label}</span>
+                      <strong>{item.count}</strong>
+                    </button>
+                  ))}
+                  {hudVm.activeFilter && (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className="board-more-menu-item is-clear"
+                      data-board-filter="clear"
+                      onClick={() => {
+                        setActiveFilter(null);
+                        setMoreMenuOpen(false);
+                      }}
+                    >
+                      <span>{STRINGS.boardFilters.clearFilter}</span>
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
           </div>
 
           <div className="board-run-meta">
@@ -2521,6 +2684,8 @@ export function BoardView({
               paneRef={mapPaneRef}
               projectName={project.name}
               mutationBusy={actionBusy}
+              activeFilter={activeFilter}
+              disconnected={disconnected}
               onDispatchIntent={dispatchIntent}
             />
           ) : isMapEmpty ? (

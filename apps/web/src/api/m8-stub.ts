@@ -33,6 +33,7 @@ import {
   type ConversationCardEntry,
   type ConversationEntry,
   type ConversationMessageEntry,
+  type PendingDecisionEntry,
   type EventEnvelope,
   type M8ServerMessage,
   type Preset,
@@ -144,13 +145,14 @@ function makeSeedBoardView(): BoardView {
     ],
     rowSpans: {
       records: [1, 1, 1],
-      export: [1, 1],
+      export: [1, 1, 1],
     },
     graphPlaces: {
       lookup: { col: 0, row: 0 },
       edit: { col: 1, row: 0 },
       csv: { col: 2, row: 0 },
       links: { col: 0, row: 1 },
+      "audit-log": { col: 1, row: 1 },
       summary: { col: 2, row: 1 },
     },
     features: [
@@ -366,6 +368,38 @@ function makeSeedBoardView(): BoardView {
           },
         ],
         status: "passed_unfalsified",
+        changedSinceSeen: false,
+        active: false,
+      },
+      {
+        id: "audit-log",
+        title: "Record export audit trail",
+        shortName: "Audit log",
+        summary: "Write immutable export audit events verified by behavioural control checks.",
+        branchId: "export",
+        place: 2,
+        paths: ["src/audit.ts", "test/audit.test.ts"],
+        behaviours: [{ id: "b7", text: "Appends signed audit entry per export", layer: "verdict" }],
+        samples: [
+          {
+            id: "audit-writes",
+            text: "Appends audit event on export completion",
+            layer: "intent",
+            place: 0,
+            status: "passed_verified",
+            reasons: [],
+            test: { file: "test/audit.test.ts", name: "appends audit event on export completion" },
+            verification: {
+              state: "verified",
+              source: "acceptance",
+              isolation: "in-process",
+              commit: SHA_E,
+              candidateSha: SHA_E,
+              workItemId: "task-33",
+            },
+          },
+        ],
+        status: "passed_verified",
         changedSinceSeen: false,
         active: false,
       },
@@ -647,6 +681,7 @@ export function createM8StubRuntime(): M8StubRuntime {
           model: "claude-opus-4-6",
           sessionId: "coordinator-1",
           status: "idle",
+          activity: { kind: "tool", toolKind: "search" },
         },
       }),
     ],
@@ -1917,6 +1952,62 @@ export function createM8StubRuntime(): M8StubRuntime {
     });
   });
   seedWorkItems.push(...demoAcceptanceItems);
+  seedWorkItems.push(
+    workItemSchema.parse({
+      id: "task-32",
+      projectId: "records",
+      number: 32,
+      title: "Normalize CSV filter query",
+      brief: "Normalize case and whitespace in CSV filter expressions",
+      profileId: "default:codex",
+      sessionId: "worker-32",
+      worktreeId: "tree-32",
+      branch: "ygg/task-32",
+      targetBranch: "main",
+      featureIds: ["edit"],
+      dependsOn: [],
+      overlappingWorkItemIds: [],
+      createdAt: "2026-12-04T09:02:00.000Z",
+      updatedAt: "2026-12-04T09:09:00.000Z",
+      lastActivityAt: "2026-12-04T09:09:00.000Z",
+      state: "working",
+      phase: "repairing",
+    }),
+    workItemSchema.parse({
+      id: "task-33",
+      projectId: "records",
+      number: 33,
+      title: "Record export audit trail",
+      brief: "Emit audit events on completed CSV exports",
+      profileId: "default:codex",
+      sessionId: "worker-33",
+      worktreeId: "tree-33",
+      branch: "ygg/task-33",
+      targetBranch: "main",
+      featureIds: ["audit-log"],
+      dependsOn: [],
+      overlappingWorkItemIds: [],
+      createdAt: "2026-12-04T08:40:00.000Z",
+      updatedAt: "2026-12-04T09:08:00.000Z",
+      state: "landed",
+      landedAt: "2026-12-04T09:08:00.000Z",
+      baseSha: SHA_A,
+      tipSha: SHA_B,
+      targetSha: SHA_C,
+      candidateSha: SHA_E,
+      diffStat: " src/audit.ts | 18 ++++++++++++++++++\n 1 file changed, 18 insertions(+)",
+      checks: {
+        outcome: "passed",
+        candidateSha: SHA_E,
+        command: "bun test",
+        cwd: ".",
+        timeoutSec: 900,
+        exitCode: 0,
+        finishedAt: "2026-12-04T09:07:00.000Z",
+        counts: { passed: 14, failed: 0, skipped: 0 },
+      },
+    }),
+  );
 
   const forcedAcceptanceOutcomes = new Map<string, TaskOutcome[]>();
   const acceptanceConcerns = new Map<string, { concern: AcceptanceConcern; unseen: boolean }>();
@@ -2129,8 +2220,13 @@ export function createM8StubRuntime(): M8StubRuntime {
         workItemId: "task-3",
         sessionId: "worker-3",
         requestId: "permission-1",
-        title: "Run migration check",
+        title: [
+          "bun run db:migrate --dry-run \\",
+          "  --schema src/records/schema.sql \\",
+          "  --timeout 15000",
+        ].join("\n"),
         toolCallId: "migration-check",
+        toolKind: "execute",
         options: [
           { optionId: "allow", name: "Allow once", kind: "allow_once" },
           { optionId: "deny", name: "Reject once", kind: "reject_once" },
@@ -3108,9 +3204,71 @@ export function createM8StubRuntime(): M8StubRuntime {
 
   seedEntries.push(
     conversationEntrySchema.parse({
-      id: "coordinator-question-pending",
+      id: "created-33",
       projectId: "records",
       seq: (seedEntries.at(-1)?.seq ?? 0) + 1,
+      createdAt: "2026-12-04T08:40:00.000Z",
+      kind: "card",
+      card: {
+        kind: "task_created",
+        workItemId: "task-33",
+        taskNumber: 33,
+        title: "Record export audit trail",
+        overlappingWorkItemIds: [],
+      },
+    }),
+    conversationEntrySchema.parse({
+      id: "landed-33",
+      projectId: "records",
+      seq: (seedEntries.at(-1)?.seq ?? 0) + 2,
+      createdAt: "2026-12-04T09:08:00.000Z",
+      kind: "card",
+      card: {
+        kind: "task_landed",
+        workItemId: "task-33",
+        taskNumber: 33,
+        candidateSha: SHA_E,
+        targetBranch: "main",
+      },
+    }),
+    conversationEntrySchema.parse({
+      id: "created-32",
+      projectId: "records",
+      seq: (seedEntries.at(-1)?.seq ?? 0) + 3,
+      createdAt: "2026-12-04T09:02:00.000Z",
+      kind: "card",
+      card: {
+        kind: "task_created",
+        workItemId: "task-32",
+        taskNumber: 32,
+        title: "Normalize CSV filter query",
+        overlappingWorkItemIds: [],
+      },
+    }),
+    conversationEntrySchema.parse({
+      id: "failed-32-conflict",
+      projectId: "records",
+      seq: (seedEntries.at(-1)?.seq ?? 0) + 4,
+      createdAt: "2026-12-04T09:06:00.000Z",
+      kind: "card",
+      card: {
+        kind: "task_failed",
+        workItemId: "task-32",
+        taskNumber: 32,
+        detail:
+          "Rebase your branch onto main, resolve conflict markers in bun.lock, run bun install, and re-verify tests.",
+        failure: {
+          kind: "merge_conflict",
+          files: ["bun.lock"],
+          targetBranch: "main",
+          repair: "retrying",
+        },
+      },
+    }),
+    conversationEntrySchema.parse({
+      id: "coordinator-question-pending",
+      projectId: "records",
+      seq: (seedEntries.at(-1)?.seq ?? 0) + 5,
       createdAt: "2026-12-04T09:11:00.000Z",
       kind: "card",
       card: {
@@ -3612,14 +3770,35 @@ export function createM8StubRuntime(): M8StubRuntime {
     );
     const tasks = new Map<string, BoardM8TaskContext>();
     for (const item of workItems) {
+      const ctx: BoardM8TaskContext = {};
       if (item.state === "ready" && acceptanceResult(item.acceptance)?.outcome === "fail") {
-        tasks.set(item.id, { acceptanceFailed: true });
+        ctx.acceptanceFailed = true;
+      }
+      if (item.id === "task-2") {
+        ctx.executing = true;
+        ctx.observedFeatureIds = ["lookup"];
+      } else if (item.id === "task-32") {
+        ctx.executing = true;
+        ctx.observedFeatureIds = ["edit"];
+      } else if (item.id === "task-24") {
+        ctx.executing = false;
+        ctx.observedFeatureIds = ["lookup"];
+      } else if (item.id === "task-33" && item.state === "landed") {
+        ctx.mergedFeatureIds = ["audit-log"];
+      }
+      if (
+        ctx.acceptanceFailed ||
+        ctx.executing !== undefined ||
+        ctx.observedFeatureIds ||
+        ctx.mergedFeatureIds
+      ) {
+        tasks.set(item.id, ctx);
       }
     }
     const revision = projectRevisions.get(projectId) ?? 0;
     const section = compileBoardSceneM8(
       entry.baseScene,
-      { revision, workItems, cards, tasks },
+      { revision, workItems, cards, tasks, includeWorkStatus: true },
       entry.language,
     );
     const scene = applyBoardSceneM8(entry.baseScene, section);
@@ -3646,10 +3825,17 @@ export function createM8StubRuntime(): M8StubRuntime {
       const pageEntries = eligible.slice(Math.max(0, eligible.length - limit));
       const oldestSeq = pageEntries[0]?.seq ?? null;
       const hasMore = oldestSeq !== null && eligible.some(entry => entry.seq < oldestSeq);
+      const pendingDecisions = all.filter(
+        (entry): entry is PendingDecisionEntry =>
+          entry.kind === "card" &&
+          (entry.card.kind === "approval" || entry.card.kind === "question") &&
+          entry.card.resolution === null,
+      );
       return {
         revision: rev,
         conversation,
         entries: pageEntries,
+        pendingDecisions,
         nextBeforeSeq: hasMore ? oldestSeq : null,
       };
     },

@@ -63,8 +63,8 @@ function TaskGroupList({
                 title={`#${item.number} ${item.title} — ${meta.label}`}
               >
                 <span className="m8-task-row-top">
-                  <span className="m8-task-num">#{item.number}</span>
                   <span className="m8-task-title">{item.title}</span>
+                  <span className="m8-task-num">#{item.number}</span>
                 </span>
                 <span className="m8-task-row-meta">
                   <span className="m8-tone-dot" data-tone={meta.tone} aria-hidden="true" />

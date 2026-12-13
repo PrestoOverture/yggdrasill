@@ -16,7 +16,7 @@ import {
   type L1ComingUpViewModel,
 } from "../state/board-m8.js";
 import { DiffFlagChips, LandConfirmationBox } from "./CheckEvidence.js";
-import { ApprovalOptionButtons, QuestionAnswerForm } from "./M8DecisionControls.js";
+import { ApprovalDecisionPanel, QuestionAnswerForm } from "./M8DecisionControls.js";
 
 export type BoardM8DispatchFn = (opts: {
   intent: BoardM8Intent;
@@ -97,8 +97,8 @@ function BoardM8TaskRefLink({
       title={task.openIntent.disabledReason ?? task.title}
       onClick={() => void onDispatchM8({ intent: task.openIntent })}
     >
-      <span className="board-m8-task-number">{task.label}</span>
       <span className="board-m8-task-title">{task.title}</span>
+      <span className="board-m8-task-number">{task.label}</span>
     </button>
   );
 }
@@ -206,19 +206,12 @@ export function BoardM8DecisionCard({
         onDispatchIntent={onDispatchIntent}
       />
 
-      <div
-        id={headlineId}
-        className={
-          decision.kind === "question"
-            ? "board-m8-card-title board-m8-question-text"
-            : "board-m8-card-title"
-        }
-      >
-        {headline}
-      </div>
-
       {decision.kind === "approval" ? (
-        <ApprovalOptionButtons
+        <ApprovalDecisionPanel
+          commandText={decision.title}
+          toolKind={decision.toolKind}
+          headlineId={headlineId}
+          headlineClassName="board-m8-card-title"
           options={decision.options.map(opt => ({
             optionId: opt.optionId,
             name: opt.name,
@@ -228,17 +221,26 @@ export function BoardM8DecisionCard({
           }))}
           busy={disabledAll}
           canResolve={true}
+          locale={boardLocale}
           onSelectOption={optionId => void handleSelectOption(optionId)}
         />
       ) : (
-        <QuestionAnswerForm
-          ariaLabelledBy={headlineId}
-          busy={disabledAll}
-          canAnswer={decision.intent.enabled}
-          locale={boardLocale}
-          disabledReason={decision.intent.disabledReason ?? undefined}
-          onSubmitAnswer={handleAnswerSubmit}
-        />
+        <>
+          <div
+            id={headlineId}
+            className="board-m8-card-title board-m8-question-text"
+          >
+            {headline}
+          </div>
+          <QuestionAnswerForm
+            ariaLabelledBy={headlineId}
+            busy={disabledAll}
+            canAnswer={decision.intent.enabled}
+            locale={boardLocale}
+            disabledReason={decision.intent.disabledReason ?? undefined}
+            onSubmitAnswer={handleAnswerSubmit}
+          />
+        </>
       )}
 
       {error && (

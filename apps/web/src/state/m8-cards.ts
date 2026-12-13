@@ -126,6 +126,20 @@ export type ComposerDraftState = {
   pendingClosedTaskOffer: ClosedTaskFallbackOffer | null;
 };
 
+export function getReassignTargets(
+  workItemId: string,
+  workItemsById: ReadonlyMap<string, WorkItem>,
+): readonly WorkItem[] {
+  return [...workItemsById.values()]
+    .filter(
+      item =>
+        item.id !== workItemId &&
+        !item.hostCheckRunning &&
+        ROUTABLE_REASSIGN_STATES.has(item.state),
+    )
+    .sort((a, b) => a.number - b.number);
+}
+
 const ROUTABLE_REASSIGN_STATES = new Set<WorkItem["state"]>([
   "queued",
   "working",
@@ -360,14 +374,7 @@ export function deriveCardActions(
       };
 
     case "task_routed": {
-      const reassignTargets = [...workItemsById.values()]
-        .filter(
-          item =>
-            item.id !== card.workItemId &&
-            !item.hostCheckRunning &&
-            ROUTABLE_REASSIGN_STATES.has(item.state),
-        )
-        .sort((a, b) => a.number - b.number);
+      const reassignTargets = getReassignTargets(card.workItemId, workItemsById);
       const isQueued = card.delivery === "queued";
       return {
         kind: "task_routed",

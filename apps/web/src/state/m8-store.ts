@@ -2,6 +2,7 @@ import type {
   AgentEvent,
   ConversationEntry,
   M8ServerUpdate,
+  PendingDecisionEntry,
   ProjectConversation,
   ProjectConversationResponse,
   ProjectSettings,
@@ -18,6 +19,8 @@ export type M8ProjectState = {
   conversation: ProjectConversation | null;
   settings: ProjectSettings | null;
   entries: readonly ConversationEntry[];
+  pendingDecisions: readonly PendingDecisionEntry[];
+  hasServerPendingDecisions: boolean;
   nextBeforeSeq: number | null;
   workItems: readonly WorkItem[];
   taskOutcomes: readonly TaskOutcome[];
@@ -49,6 +52,8 @@ export function createInitialM8ProjectState(projectId: string): M8ProjectState {
     conversation: null,
     settings: null,
     entries: [],
+    pendingDecisions: [],
+    hasServerPendingDecisions: false,
     nextBeforeSeq: null,
     workItems: [],
     taskOutcomes: [],
@@ -257,6 +262,7 @@ export function applyM8Frame(state: M8ProjectState, frame: M8ServerUpdate): M8Pr
       return {
         ...state,
         entries: upsertEntrySorted(state.entries, frame.entry),
+        pendingDecisions: upsertOrRemovePendingDecision(state.pendingDecisions, frame.entry),
         entryRevisions: nextRevisions,
       };
     }
@@ -350,10 +356,17 @@ export function applyConversationSnapshot(
     }
   }
 
+  const hasServerPending = response.pendingDecisions !== undefined;
+  const initialPending = hasServerPending
+    ? [...(response.pendingDecisions ?? [])].sort((a, b) => a.seq - b.seq)
+    : derivePendingDecisionsFromEntries(sortedEntries);
+
   let nextState: M8ProjectState = {
     ...state,
     conversation: response.conversation,
     entries: sortedEntries,
+    pendingDecisions: initialPending,
+    hasServerPendingDecisions: hasServerPending,
     nextBeforeSeq: response.nextBeforeSeq,
     conversationSnapshotRev: response.revision,
     conversationMetaRev: response.revision,
@@ -412,10 +425,21 @@ export function applyConversationRefresh(
         ? null
         : Math.min(state.nextBeforeSeq, response.nextBeforeSeq);
 
+  const nextEntries = [...byId.values()].sort((a, b) => a.seq - b.seq);
+  const nextPendingState = reconcilePendingDecisionsOnRefresh(
+    state.pendingDecisions,
+    state.hasServerPendingDecisions,
+    response,
+    nextEntries,
+    nextRevisions,
+  );
+
   return {
     ...state,
     conversation: response.conversation,
-    entries: [...byId.values()].sort((a, b) => a.seq - b.seq),
+    entries: nextEntries,
+    pendingDecisions: nextPendingState.pendingDecisions,
+    hasServerPendingDecisions: nextPendingState.hasServerPendingDecisions,
     nextBeforeSeq,
     conversationSnapshotRev: Math.max(state.conversationSnapshotRev, response.revision),
     conversationMetaRev: Math.max(state.conversationMetaRev, response.revision),
@@ -457,9 +481,15 @@ export function applyConversationOlderPage(
         ? null
         : Math.min(state.nextBeforeSeq, page.nextBeforeSeq);
 
+  const nextEntries = [...byId.values()].sort((a, b) => a.seq - b.seq);
+  const nextPendingDecisions = state.hasServerPendingDecisions
+    ? syncPendingDecisionsWithEntries(state.pendingDecisions, nextEntries)
+    : derivePendingDecisionsFromEntries(nextEntries);
+
   return {
     ...state,
-    entries: [...byId.values()].sort((a, b) => a.seq - b.seq),
+    entries: nextEntries,
+    pendingDecisions: nextPendingDecisions,
     nextBeforeSeq,
     entryRevisions: nextRevisions,
   };
@@ -637,6 +667,94 @@ export function applyRestConversationEntry(
   return {
     ...state,
     entries: upsertEntrySorted(state.entries, entry),
+    pendingDecisions: upsertOrRemovePendingDecision(state.pendingDecisions, entry),
+  };
+}
+
+export function isPendingDecisionEntry(entry: ConversationEntry): entry is PendingDecisionEntry {
+  return (
+    entry.kind === "card" &&
+    (entry.card.kind === "approval" || entry.card.kind === "question") &&
+    entry.card.resolution === null
+  );
+}
+
+export function derivePendingDecisionsFromEntries(
+  entries: readonly ConversationEntry[],
+): readonly PendingDecisionEntry[] {
+  return entries.filter(isPendingDecisionEntry).sort((a, b) => a.seq - b.seq);
+}
+
+function upsertOrRemovePendingDecision(
+  pending: readonly PendingDecisionEntry[],
+  entry: ConversationEntry,
+): readonly PendingDecisionEntry[] {
+  const without = pending.filter(item => item.id !== entry.id);
+  if (!isPendingDecisionEntry(entry)) {
+    return without.length === pending.length ? pending : without;
+  }
+  const next = [...without, entry];
+  next.sort((a, b) => a.seq - b.seq);
+  return next;
+}
+
+function syncPendingDecisionsWithEntries(
+  prevPending: readonly PendingDecisionEntry[],
+  entries: readonly ConversationEntry[],
+): readonly PendingDecisionEntry[] {
+  const byId = new Map<string, PendingDecisionEntry>();
+  for (const item of prevPending) {
+    byId.set(item.id, item);
+  }
+  for (const entry of entries) {
+    if (isPendingDecisionEntry(entry)) {
+      byId.set(entry.id, entry);
+    } else if (entry.kind === "card" && (entry.card.kind === "approval" || entry.card.kind === "question")) {
+      byId.delete(entry.id);
+    }
+  }
+  return [...byId.values()].sort((a, b) => a.seq - b.seq);
+}
+
+function reconcilePendingDecisionsOnRefresh(
+  prevPending: readonly PendingDecisionEntry[],
+  hadServerPending: boolean,
+  response: ProjectConversationResponse,
+  mergedEntries: readonly ConversationEntry[],
+  entryRevisions: ReadonlyMap<string, number>,
+): {
+  pendingDecisions: readonly PendingDecisionEntry[];
+  hasServerPendingDecisions: boolean;
+} {
+  if (response.pendingDecisions !== undefined) {
+    const byId = new Map<string, PendingDecisionEntry>();
+    for (const item of response.pendingDecisions) {
+      byId.set(item.id, item);
+    }
+    for (const entry of mergedEntries) {
+      const entryRev = entryRevisions.get(entry.id) ?? -1;
+      if (entryRev > response.revision) {
+        if (isPendingDecisionEntry(entry)) {
+          byId.set(entry.id, entry);
+        } else if (entry.kind === "card" && (entry.card.kind === "approval" || entry.card.kind === "question")) {
+          byId.delete(entry.id);
+        }
+      }
+    }
+    return {
+      pendingDecisions: [...byId.values()].sort((a, b) => a.seq - b.seq),
+      hasServerPendingDecisions: true,
+    };
+  }
+  if (hadServerPending) {
+    return {
+      pendingDecisions: syncPendingDecisionsWithEntries(prevPending, mergedEntries),
+      hasServerPendingDecisions: true,
+    };
+  }
+  return {
+    pendingDecisions: derivePendingDecisionsFromEntries(mergedEntries),
+    hasServerPendingDecisions: false,
   };
 }
 

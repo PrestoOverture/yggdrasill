@@ -1,0 +1,1070 @@
+import type {
+  ConversationCard,
+  ConversationCardEntry,
+  ConversationEntry,
+  ConversationMessageEntry,
+  PendingDecisionEntry,
+  ProjectCoordinator,
+  ToolKind,
+  TaskOutcome,
+  WorkItem,
+  WorkItemPhase,
+  WorkItemStall,
+} from "@ygg/protocol";
+import type { StringsCatalog } from "../i18n/strings.js";
+import { STRINGS } from "../i18n/strings.js";
+import { isLandRefusedCard } from "./m8-cards.js";
+import { derivePendingDecisionsFromEntries } from "./m8-store.js";
+
+export const LIFECYCLE_CARD_KINDS = new Set<ConversationCard["kind"]>([
+  "task_created",
+  "task_worker_finished",
+  "task_rebuilding",
+  "task_ready",
+  "task_failed",
+  "task_stalled",
+  "task_base_behind",
+  "task_landed",
+]);
+
+export const TERMINAL_WORK_ITEM_STATES = new Set<WorkItem["state"]>([
+  "landed",
+  "failed",
+  "interrupted",
+  "cancelled",
+  "discarded",
+]);
+
+export const ANIMATED_WORK_ITEM_STATES = new Set<WorkItem["state"]>([
+  "working",
+  "reviewing",
+  "landing",
+]);
+
+export const APPROVAL_INLINE_MAX_LINES = 2;
+export const APPROVAL_INLINE_MAX_CHARS_PER_LINE = 84;
+
+export type TaskRowVisualTone =
+  | "queued"
+  | "working"
+  | "needs_you"
+  | "stalled"
+  | "ready"
+  | "merged"
+  | "failed"
+  | "stopped";
+
+export type TaskRowNeedsYouKind = "approval" | "input" | null;
+
+export type TaskRowMergeConflict = {
+  files: readonly string[];
+  targetBranch?: string;
+  retrying: boolean;
+  label: string;
+};
+
+export type TaskRowViewModel = {
+  workItemId: string;
+  taskNumber: number;
+  title: string;
+  duplicateTitle: boolean;
+  state: WorkItem["state"];
+  phase: WorkItemPhase | null;
+  tone: TaskRowVisualTone;
+  statusLabel: string;
+  needsYouKind: TaskRowNeedsYouKind;
+  needsYouLabel: string | null;
+  animated: boolean;
+  elapsedLabel: string | null;
+  elapsedTitle: string | null;
+  attempt: number;
+  showAttempt: boolean;
+  attemptLabel: string | null;
+  canMerge: boolean;
+  isMerging: boolean;
+  hasWarningMark: boolean;
+  stallSince: string | null;
+  mergeConflict: TaskRowMergeConflict | null;
+  failureOneLine: string | null;
+  tooltip: string;
+};
+
+export type RoutedChipViewModel = {
+  entryId: string;
+  workItemId: string;
+  taskNumber: number;
+  title: string;
+  showNumber: boolean;
+  delivery: Extract<ConversationCard, { kind: "task_routed" }>["delivery"];
+  previousWorkItemId?: string;
+};
+
+export type ConversationTimelineItem =
+  | {
+      kind: "message";
+      id: string;
+      seq: number;
+      entry: ConversationMessageEntry;
+      routedChip: RoutedChipViewModel | null;
+    }
+  | {
+      kind: "task_row";
+      id: string;
+      seq: number;
+      createdAt: string;
+      row: TaskRowViewModel;
+    }
+  | {
+      kind: "qa_line";
+      id: string;
+      seq: number;
+      createdAt: string;
+      workItemId?: string;
+      taskNumber?: number;
+      originLabel: string;
+      questionText: string;
+      answerText: string | null;
+      cancelledByUserMessage: boolean;
+      status: "answered" | "cancelled";
+    }
+  | {
+      kind: "routed_chip";
+      id: string;
+      seq: number;
+      createdAt: string;
+      chip: RoutedChipViewModel;
+    };
+
+export type LiveBarViewModel = {
+  visible: boolean;
+  disconnected: boolean;
+  activityText: string | null;
+  activityAnimated: boolean;
+  countsText: string | null;
+  workingCount: number;
+  needsYouCount: number;
+  readyCount: number;
+};
+
+export type DecisionTrayItemViewModel = {
+  entry: PendingDecisionEntry;
+  kind: "approval" | "question";
+  originLabel: string;
+  workItemId?: string;
+  taskNumber?: number;
+  toolKind?: ToolKind;
+  toolKindLabel: string | null;
+};
+
+export type DecisionsTrayViewModel = {
+  totalCount: number;
+  primary: DecisionTrayItemViewModel | null;
+  rest: readonly DecisionTrayItemViewModel[];
+  remainingCount: number;
+};
+
+/**
+ * Formats an elapsed duration between `sinceIso` and `nowMs` using short localized units.
+ */
+export function formatElapsedDuration(
+  sinceIso: string | undefined,
+  nowMs: number,
+  strings: StringsCatalog = STRINGS,
+): string | null {
+  if (!sinceIso) return null;
+  const startMs = Date.parse(sinceIso);
+  if (!Number.isFinite(startMs) || !Number.isFinite(nowMs)) return null;
+  const diffSec = Math.max(0, Math.floor((nowMs - startMs) / 1000));
+  if (diffSec < 60) {
+    return strings.legibility.elapsed.seconds(diffSec);
+  }
+  const totalMins = Math.floor(diffSec / 60);
+  const remSec = diffSec % 60;
+  if (totalMins < 60) {
+    if (totalMins < 10 && remSec > 0) {
+      return strings.legibility.elapsed.minutesSeconds(totalMins, remSec);
+    }
+    return strings.legibility.elapsed.minutes(totalMins);
+  }
+  const hours = Math.floor(totalMins / 60);
+  const remMins = totalMins % 60;
+  return strings.legibility.elapsed.hoursMinutes(hours, remMins);
+}
+
+/**
+ * Formats a compact tool-kind badge label, or `null` when omitted by older servers.
+ */
+export function formatToolKindLabel(
+  toolKind: ToolKind | undefined,
+  strings: StringsCatalog = STRINGS,
+): string | null {
+  if (!toolKind) return null;
+  return strings.toolKinds[toolKind] ?? strings.toolKinds.other;
+}
+
+/**
+ * Analyzes an approval command string to decide whether it fits inline (<= 2 lines)
+ * or must be expanded before the approval action buttons enable.
+ */
+export function analyzeApprovalCommand(
+  commandText: string,
+  maxInlineLines: number = APPROVAL_INLINE_MAX_LINES,
+  maxCharsPerLine: number = APPROVAL_INLINE_MAX_CHARS_PER_LINE,
+): {
+  lines: readonly string[];
+  visualLineCount: number;
+  isLong: boolean;
+} {
+  const normalized = commandText.replace(/\r\n?/g, "\n");
+  const rawLines = normalized.split("\n");
+  let visualLineCount = 0;
+  for (const line of rawLines) {
+    visualLineCount += Math.max(1, Math.ceil(line.length / Math.max(1, maxCharsPerLine)));
+  }
+  return {
+    lines: rawLines,
+    visualLineCount,
+    isLong: rawLines.length > maxInlineLines || visualLineCount > maxInlineLines,
+  };
+}
+
+function formatConflictFileList(files: readonly string[]): string {
+  if (files.length === 0) return "";
+  if (files.length <= 2) return files.join(", ");
+  return `${files[0]}, ${files[1]} (+${files.length - 2})`;
+}
+
+/**
+ * Best-effort parser for legacy merge-conflict failure strings when the server
+ * has not yet populated structured `failure.kind === "merge_conflict"`.
+ */
+export function parseLegacyMergeConflictDetail(
+  detail: string | undefined,
+): { files: readonly string[]; retrying: boolean } | null {
+  if (!detail) return null;
+  if (!/\bmerge conflict\b/i.test(detail)) return null;
+  const retrying = /\bretrying\b/i.test(detail);
+  const firstLine = detail.split(/\r?\n/)[0]?.trim() ?? "";
+  const inMatch = firstLine.match(/merge conflicts?\s+in\s+([^·.;\n]+)/i);
+  const files = inMatch?.[1]
+    ? inMatch[1]
+        .split(",")
+        .map(part => part.trim())
+        .filter(Boolean)
+    : [];
+  return { files, retrying };
+}
+
+/**
+ * Derives the concise passive-view merge-conflict label for a Task failure card or Task row.
+ * Never returns raw worker instructions.
+ */
+export function resolveMergeConflictDisplay(params: {
+  card?: Extract<ConversationCard, { kind: "task_failed" }>;
+  item?: WorkItem;
+  strings?: StringsCatalog;
+}): TaskRowMergeConflict | null {
+  const { card, item, strings = STRINGS } = params;
+  const structured = card?.failure?.kind === "merge_conflict" ? card.failure : undefined;
+  const activeRepairing = item?.state === "working" && item.phase === "repairing";
+
+  if (structured) {
+    const filesText = formatConflictFileList(structured.files);
+    const retrying = structured.repair === "retrying" || (activeRepairing && structured.repair !== "paused");
+    const label = filesText
+      ? retrying
+        ? strings.legibility.mergeConflict.retrying(filesText)
+        : strings.legibility.mergeConflict.paused(filesText)
+      : retrying
+        ? strings.legibility.mergeConflict.genericRetrying
+        : strings.legibility.mergeConflict.genericPaused;
+    return {
+      files: structured.files,
+      targetBranch: structured.targetBranch,
+      retrying,
+      label,
+    };
+  }
+
+  const legacy =
+    parseLegacyMergeConflictDetail(card?.detail) ??
+    parseLegacyMergeConflictDetail(item?.detail);
+  if (!legacy) return null;
+  const retrying = legacy.retrying || activeRepairing;
+  const filesText = formatConflictFileList(legacy.files);
+  const label = filesText
+    ? retrying
+      ? strings.legibility.mergeConflict.retrying(filesText)
+      : strings.legibility.mergeConflict.paused(filesText)
+    : retrying
+      ? strings.legibility.mergeConflict.genericRetrying
+      : strings.legibility.mergeConflict.genericPaused;
+  return {
+    files: legacy.files,
+    retrying,
+    label,
+  };
+}
+
+function summarizeFirstLine(detail: string | undefined): string | null {
+  if (!detail) return null;
+  const first = detail
+    .split(/\r?\n/)
+    .map(line => line.trim())
+    .find(line => line.length > 0);
+  if (!first) return null;
+  if (first.length <= 120) return first;
+  return `${first.slice(0, 117)}…`;
+}
+
+/**
+ * Derives a single concise cause line for a failed Task card / row.
+ */
+export function formatTaskFailureOneLine(params: {
+  item?: WorkItem;
+  latestFailedCard?: Extract<ConversationCard, { kind: "task_failed" }>;
+  strings?: StringsCatalog;
+}): string | null {
+  const { item, latestFailedCard, strings = STRINGS } = params;
+  const conflict = resolveMergeConflictDisplay({ card: latestFailedCard, item, strings });
+  if (conflict) return conflict.label;
+
+  if (latestFailedCard && isLandRefusedCard(latestFailedCard)) {
+    return strings.cards.landRefusedTitle;
+  }
+  if (latestFailedCard?.failure?.kind === "conflict_markers") {
+    const filesText = formatConflictFileList(latestFailedCard.failure.files);
+    return filesText
+      ? strings.legibility.mergeConflict.failedIn(filesText)
+      : strings.legibility.mergeConflict.genericPaused;
+  }
+
+  const checks = latestFailedCard?.checks ?? item?.checks;
+  if (checks && (checks.outcome === "failed" || checks.outcome === "error")) {
+    const checkDetail = summarizeFirstLine(checks.detail);
+    if (checkDetail) return checkDetail;
+  }
+
+  return summarizeFirstLine(latestFailedCard?.detail ?? item?.detail);
+}
+
+/**
+ * Computes the attempt number (>= 1) for a Task from structured counts, outcomes,
+ * and lifecycle card sequences when explicit attempt numbers are absent.
+ */
+export function computeTaskAttempt(params: {
+  item?: WorkItem;
+  lifecycleCards: readonly Extract<ConversationCard, { kind: ConversationCard["kind"] }>[];
+  outcomes?: readonly TaskOutcome[];
+  workItemId: string;
+}): number {
+  const { item, lifecycleCards, outcomes = [], workItemId } = params;
+  let attempt = 1;
+  if (item?.reworkCount !== undefined) {
+    attempt = Math.max(attempt, 1 + item.reworkCount);
+  }
+
+  let outcomeMax = 0;
+  let latestOutcomeEvent: TaskOutcome["event"] | null = null;
+  for (const outcome of outcomes) {
+    if (outcome.workItemId !== workItemId) continue;
+    if (outcome.attempt >= outcomeMax) {
+      outcomeMax = outcome.attempt;
+      latestOutcomeEvent = outcome.event;
+    }
+  }
+  if (outcomeMax > 0) {
+    const restartedAfterOutcome =
+      latestOutcomeEvent === "failed" &&
+      item !== undefined &&
+      !TERMINAL_WORK_ITEM_STATES.has(item.state);
+    attempt = Math.max(attempt, restartedAfterOutcome ? outcomeMax + 1 : outcomeMax);
+  }
+
+  let seqAttempt = 1;
+  let sawCandidateOrFailure = false;
+  let sawFailureNeedingRetry = false;
+  for (const card of lifecycleCards) {
+    if (card.kind === "task_rebuilding") {
+      seqAttempt += 1;
+      sawCandidateOrFailure = false;
+      sawFailureNeedingRetry = false;
+      continue;
+    }
+    if (card.kind === "task_failed") {
+      if (sawFailureNeedingRetry || (sawCandidateOrFailure && card.failure?.kind !== "land_refused")) {
+        seqAttempt += 1;
+      }
+      sawCandidateOrFailure = true;
+      sawFailureNeedingRetry = true;
+      continue;
+    }
+    if (card.kind === "task_ready") {
+      if (sawFailureNeedingRetry) {
+        seqAttempt += 1;
+        sawFailureNeedingRetry = false;
+      } else if (sawCandidateOrFailure) {
+        // Rework produced a new ready candidate
+        seqAttempt += 1;
+      }
+      sawCandidateOrFailure = true;
+      continue;
+    }
+    if (card.kind === "task_worker_finished") {
+      if (sawFailureNeedingRetry || sawCandidateOrFailure) {
+        seqAttempt += 1;
+        sawFailureNeedingRetry = false;
+      }
+    }
+  }
+
+  if (
+    sawFailureNeedingRetry &&
+    item !== undefined &&
+    !TERMINAL_WORK_ITEM_STATES.has(item.state)
+  ) {
+    seqAttempt += 1;
+  }
+
+  return Math.max(attempt, seqAttempt);
+}
+
+function getPhaseLabel(phase: WorkItemPhase, strings: StringsCatalog): string {
+  switch (phase) {
+    case "worker":
+      return strings.legibility.phases.worker;
+    case "integrating":
+      return strings.legibility.phases.integrating;
+    case "checking":
+      return strings.legibility.phases.checking;
+    case "acceptance":
+      return strings.legibility.phases.acceptance;
+    case "repairing":
+      return strings.legibility.phases.repairing;
+  }
+}
+
+function getStallLabel(stall: WorkItemStall, strings: StringsCatalog): string {
+  switch (stall.reason) {
+    case "no_activity":
+      return strings.legibility.states.stalled;
+    case "waiting_overdue":
+      return strings.legibility.states.waitingOverdue;
+    case "ready_overdue":
+      return strings.legibility.states.readyOverdue;
+  }
+}
+
+function collectPendingTaskBadges(pendingDecisions: readonly PendingDecisionEntry[]): {
+  approvalWorkItemIds: Set<string>;
+  questionWorkItemIds: Set<string>;
+} {
+  const approvalWorkItemIds = new Set<string>();
+  const questionWorkItemIds = new Set<string>();
+  for (const decision of pendingDecisions) {
+    if (!decision.card.workItemId) continue;
+    if (decision.card.kind === "approval") {
+      approvalWorkItemIds.add(decision.card.workItemId);
+    } else if (decision.card.kind === "question") {
+      questionWorkItemIds.add(decision.card.workItemId);
+    }
+  }
+  return { approvalWorkItemIds, questionWorkItemIds };
+}
+
+function findActiveUnclearedStall(
+  item: WorkItem | undefined,
+  lifecycleCards: readonly ConversationCard[],
+): WorkItemStall | null {
+  if (item?.stall) return item.stall;
+  let latestStall: WorkItemStall | null = null;
+  for (const card of lifecycleCards) {
+    if (card.kind === "task_stalled") {
+      if (card.clearedAt) {
+        latestStall = null;
+      } else {
+        latestStall = { reason: card.reason, since: card.since };
+      }
+    } else if (
+      card.kind === "task_worker_finished" ||
+      card.kind === "task_ready" ||
+      card.kind === "task_failed" ||
+      card.kind === "task_landed"
+    ) {
+      latestStall = null;
+    }
+  }
+  if (latestStall && item && TERMINAL_WORK_ITEM_STATES.has(item.state)) {
+    return null;
+  }
+  return latestStall;
+}
+
+/**
+ * Derives the single live Task row view model from a `WorkItem` (optional during early creation)
+ * and its chronological lifecycle cards in the conversation.
+ */
+export function deriveTaskRowViewModel(params: {
+  workItemId: string;
+  taskNumber: number;
+  item?: WorkItem;
+  lifecycleCards: readonly ConversationCard[];
+  outcomes?: readonly TaskOutcome[];
+  pendingDecisions?: readonly PendingDecisionEntry[];
+  duplicateTitle?: boolean;
+  disconnected?: boolean;
+  nowMs?: number;
+  strings?: StringsCatalog;
+}): TaskRowViewModel {
+  const {
+    workItemId,
+    taskNumber,
+    item,
+    lifecycleCards,
+    outcomes = [],
+    pendingDecisions = [],
+    duplicateTitle = false,
+    disconnected = false,
+    nowMs = Date.now(),
+    strings = STRINGS,
+  } = params;
+
+  const createdCard = lifecycleCards.find(
+    (card): card is Extract<ConversationCard, { kind: "task_created" }> => card.kind === "task_created",
+  );
+  const title = item?.title ?? createdCard?.title ?? strings.legibility.shortNumber(taskNumber);
+  const state: WorkItem["state"] = item?.state ?? inferFallbackStateFromCards(lifecycleCards);
+  const phase: WorkItemPhase | null = item?.phase ?? null;
+  const attempt = computeTaskAttempt({ item, lifecycleCards, outcomes, workItemId });
+  const showAttempt = attempt > 1;
+  const attemptLabel = showAttempt ? strings.legibility.attempt(attempt) : null;
+
+  const { approvalWorkItemIds, questionWorkItemIds } = collectPendingTaskBadges(pendingDecisions);
+  let needsYouKind: TaskRowNeedsYouKind = null;
+  if (approvalWorkItemIds.has(workItemId)) {
+    needsYouKind = "approval";
+  } else if (questionWorkItemIds.has(workItemId)) {
+    needsYouKind = "input";
+  } else if (item?.state === "waiting" && item.wait.reason === "approval") {
+    needsYouKind = "approval";
+  } else if (item?.state === "waiting" && item.wait.reason === "input") {
+    needsYouKind = "input";
+  }
+
+  const needsYouLabel =
+    needsYouKind === "approval"
+      ? strings.legibility.states.needsApproval
+      : needsYouKind === "input"
+        ? strings.legibility.states.needsReply
+        : null;
+
+  const activeStall = findActiveUnclearedStall(item, lifecycleCards);
+  let lastFailedIdx = -1;
+  for (let i = 0; i < lifecycleCards.length; i += 1) {
+    if (lifecycleCards[i]!.kind === "task_failed") {
+      lastFailedIdx = i;
+    }
+  }
+  const latestFailedCard =
+    lastFailedIdx >= 0
+      ? (lifecycleCards[lastFailedIdx] as Extract<ConversationCard, { kind: "task_failed" }>)
+      : undefined;
+  const clearedAfterFailure =
+    lastFailedIdx >= 0 &&
+    lifecycleCards
+      .slice(lastFailedIdx + 1)
+      .some(c => c.kind === "task_ready" || c.kind === "task_landed" || c.kind === "task_worker_finished");
+  const activeMergeConflictOnWorking =
+    state === "working" &&
+    (phase === "repairing" || (!clearedAfterFailure && latestFailedCard?.failure?.kind === "merge_conflict"));
+
+  const mergeConflict =
+    state === "failed" || activeMergeConflictOnWorking
+      ? resolveMergeConflictDisplay({ card: latestFailedCard, item, strings })
+      : null;
+
+  const failureOneLine =
+    state === "failed"
+      ? formatTaskFailureOneLine({ item, latestFailedCard, strings })
+      : null;
+
+  let tone: TaskRowVisualTone = "working";
+  let statusLabel: string = strings.legibility.states.working;
+  let animated = false;
+
+  if (state === "queued" || (item?.state === "waiting" && item.wait.reason === "dependency")) {
+    tone = "queued";
+    statusLabel = strings.legibility.states.queued;
+  } else if (needsYouKind !== null) {
+    tone = "needs_you";
+    statusLabel = needsYouLabel ?? strings.legibility.states.waiting;
+  } else if (state === "ready") {
+    tone = activeStall ? "stalled" : "ready";
+    statusLabel = activeStall ? getStallLabel(activeStall, strings) : strings.legibility.states.ready;
+  } else if (state === "landing") {
+    tone = activeStall ? "stalled" : "working";
+    statusLabel = activeStall
+      ? getStallLabel(activeStall, strings)
+      : strings.legibility.states.merging;
+    animated = !activeStall && !disconnected;
+  } else if (state === "landed") {
+    tone = "merged";
+    statusLabel = strings.legibility.states.merged;
+  } else if (state === "failed") {
+    tone = "failed";
+    statusLabel = failureOneLine ?? strings.legibility.states.failed;
+  } else if (state === "interrupted" || state === "cancelled" || state === "discarded") {
+    tone = "stopped";
+    statusLabel =
+      state === "interrupted"
+        ? strings.legibility.states.interrupted
+        : state === "cancelled"
+          ? strings.legibility.states.cancelled
+          : strings.legibility.states.discarded;
+  } else if (activeStall) {
+    tone = "stalled";
+    statusLabel = getStallLabel(activeStall, strings);
+  } else if (state === "reviewing") {
+    tone = "working";
+    statusLabel = phase ? getPhaseLabel(phase, strings) : strings.legibility.states.reviewing;
+    animated = !disconnected;
+  } else {
+    // Working (including repairing)
+    tone = "working";
+    if (mergeConflict) {
+      statusLabel = mergeConflict.label;
+    } else if (phase) {
+      statusLabel = getPhaseLabel(phase, strings);
+    } else {
+      statusLabel = strings.legibility.states.working;
+    }
+    animated = !disconnected;
+  }
+
+  const startIso = activeStall?.since ?? item?.createdAt;
+  const endMs =
+    item && TERMINAL_WORK_ITEM_STATES.has(item.state)
+      ? Date.parse(item.state === "landed" ? item.landedAt : item.updatedAt) || nowMs
+      : nowMs;
+  const elapsedLabel = formatElapsedDuration(startIso, endMs, strings);
+
+  const hasWarningMark =
+    item?.state === "ready" &&
+    (item.checks.outcome === "partial" || item.reviewVerdict?.outcome === "concern");
+
+  const tooltip = `${strings.legibility.taskNumberTitle(taskNumber, title)} · ${statusLabel}`;
+
+  return {
+    workItemId,
+    taskNumber,
+    title,
+    duplicateTitle,
+    state,
+    phase,
+    tone,
+    statusLabel,
+    needsYouKind,
+    needsYouLabel,
+    animated,
+    elapsedLabel,
+    elapsedTitle: startIso ?? null,
+    attempt,
+    showAttempt,
+    attemptLabel,
+    canMerge: state === "ready",
+    isMerging: state === "landing",
+    hasWarningMark,
+    stallSince: activeStall?.since ?? null,
+    mergeConflict,
+    failureOneLine,
+    tooltip,
+  };
+}
+
+function inferFallbackStateFromCards(cards: readonly ConversationCard[]): WorkItem["state"] {
+  for (let idx = cards.length - 1; idx >= 0; idx -= 1) {
+    const kind = cards[idx]!.kind;
+    if (kind === "task_landed") return "landed";
+    if (kind === "task_failed") return "failed";
+    if (kind === "task_ready") return "ready";
+    if (kind === "task_worker_finished") return "reviewing";
+    if (kind === "task_created") return "working";
+  }
+  return "working";
+}
+
+function buildTitleFrequencyMap(
+  workItems: readonly WorkItem[],
+  entries: readonly ConversationEntry[],
+): Map<string, number> {
+  const titlesByWorkItem = new Map<string, string>();
+  for (const item of workItems) {
+    titlesByWorkItem.set(item.id, item.title);
+  }
+  for (const entry of entries) {
+    if (entry.kind === "card" && entry.card.kind === "task_created" && !titlesByWorkItem.has(entry.card.workItemId)) {
+      titlesByWorkItem.set(entry.card.workItemId, entry.card.title);
+    }
+  }
+  const counts = new Map<string, number>();
+  for (const title of titlesByWorkItem.values()) {
+    const key = title.trim().toLowerCase();
+    counts.set(key, (counts.get(key) ?? 0) + 1);
+  }
+  return counts;
+}
+
+/**
+ * Folds conversation entries into the passive legibility timeline:
+ * - Lifecycle cards collapse into one live row per Task at its creation anchor.
+ * - `task_routed` attaches quietly under the originating user message.
+ * - Pending approvals and questions live exclusively in the tray (resolved approvals disappear from passive chat;
+ *   resolved/cancelled questions collapse into a single muted Q/A line, absorbing their linked answer message).
+ */
+export function buildConversationTimeline(params: {
+  entries: readonly ConversationEntry[];
+  workItems: readonly WorkItem[];
+  outcomes?: readonly TaskOutcome[];
+  pendingDecisions?: readonly PendingDecisionEntry[];
+  disconnected?: boolean;
+  nowMs?: number;
+  strings?: StringsCatalog;
+}): readonly ConversationTimelineItem[] {
+  const {
+    entries,
+    workItems,
+    outcomes = [],
+    pendingDecisions: passedPending,
+    disconnected = false,
+    nowMs = Date.now(),
+    strings = STRINGS,
+  } = params;
+
+  const pendingDecisions = passedPending ?? derivePendingDecisionsFromEntries(entries);
+  const workItemsById = new Map(workItems.map(item => [item.id, item] as const));
+  const titleCounts = buildTitleFrequencyMap(workItems, entries);
+
+  // Pass 1: group lifecycle cards by workItemId and locate the anchor entry id per Task
+  const lifecycleByWorkItem = new Map<string, ConversationCard[]>();
+  const anchorEntryIdByWorkItem = new Map<string, string>();
+  const routedByMessageId = new Map<string, RoutedChipViewModel>();
+  const entriesById = new Map(entries.map(entry => [entry.id, entry] as const));
+  const answerMessageByQuestionCardId = new Map<string, ConversationMessageEntry>();
+  const absorbedAnswerEntryIds = new Set<string>();
+
+  for (const entry of entries) {
+    if (entry.kind === "message" && entry.message.role === "user" && entry.message.questionCardId) {
+      answerMessageByQuestionCardId.set(entry.message.questionCardId, entry);
+      continue;
+    }
+    if (entry.kind !== "card") continue;
+    const card = entry.card;
+
+    if (LIFECYCLE_CARD_KINDS.has(card.kind) && "workItemId" in card && card.workItemId) {
+      const list = lifecycleByWorkItem.get(card.workItemId) ?? [];
+      list.push(card);
+      lifecycleByWorkItem.set(card.workItemId, list);
+      if (card.kind === "task_created") {
+        anchorEntryIdByWorkItem.set(card.workItemId, entry.id);
+      } else if (!anchorEntryIdByWorkItem.has(card.workItemId)) {
+        anchorEntryIdByWorkItem.set(card.workItemId, entry.id);
+      }
+      continue;
+    }
+
+    if (card.kind === "task_routed") {
+      const routedItem = workItemsById.get(card.workItemId);
+      const title = routedItem?.title ?? strings.legibility.shortNumber(card.taskNumber);
+      const isDuplicate = (titleCounts.get(title.trim().toLowerCase()) ?? 0) > 1;
+      routedByMessageId.set(card.messageId, {
+        entryId: entry.id,
+        workItemId: card.workItemId,
+        taskNumber: card.taskNumber,
+        title,
+        showNumber: isDuplicate || !routedItem,
+        delivery: card.delivery,
+        previousWorkItemId: card.previousWorkItemId,
+      });
+    }
+  }
+
+  // Track which resolved questions absorb a user answer entry so the answer does not render twice
+  for (const entry of entries) {
+    if (entry.kind !== "card" || entry.card.kind !== "question" || !entry.card.resolution) continue;
+    if (entry.card.resolution.status === "answered") {
+      const linked =
+        answerMessageByQuestionCardId.get(entry.id) ??
+        (() => {
+          const byMsg = entriesById.get(entry.card.resolution.messageId);
+          return byMsg?.kind === "message" ? byMsg : undefined;
+        })();
+      if (linked) {
+        absorbedAnswerEntryIds.add(linked.id);
+      }
+    }
+  }
+
+  // Pass 2: build ordered timeline
+  const items: ConversationTimelineItem[] = [];
+  const emittedTaskRowIds = new Set<string>();
+
+  for (const entry of entries) {
+    if (entry.kind === "message") {
+      if (absorbedAnswerEntryIds.has(entry.id)) {
+        continue;
+      }
+      items.push({
+        kind: "message",
+        id: entry.id,
+        seq: entry.seq,
+        entry,
+        routedChip: routedByMessageId.get(entry.id) ?? null,
+      });
+      continue;
+    }
+
+    const card = entry.card;
+
+    if (LIFECYCLE_CARD_KINDS.has(card.kind) && "workItemId" in card && card.workItemId) {
+      const workItemId = card.workItemId;
+      if (anchorEntryIdByWorkItem.get(workItemId) !== entry.id || emittedTaskRowIds.has(workItemId)) {
+        continue;
+      }
+      emittedTaskRowIds.add(workItemId);
+      const item = workItemsById.get(workItemId);
+      const lifecycleCards = lifecycleByWorkItem.get(workItemId) ?? [];
+      const createdCard = lifecycleCards.find(
+        (c): c is Extract<ConversationCard, { kind: "task_created" }> => c.kind === "task_created",
+      );
+      const taskNumber =
+        item?.number ??
+        ("taskNumber" in card ? card.taskNumber : createdCard?.taskNumber ?? 0);
+      const rawTitle = item?.title ?? createdCard?.title ?? strings.legibility.shortNumber(taskNumber);
+      const duplicateTitle = (titleCounts.get(rawTitle.trim().toLowerCase()) ?? 0) > 1;
+      const row = deriveTaskRowViewModel({
+        workItemId,
+        taskNumber,
+        item,
+        lifecycleCards,
+        outcomes,
+        pendingDecisions,
+        duplicateTitle,
+        disconnected,
+        nowMs,
+        strings,
+      });
+      items.push({
+        kind: "task_row",
+        id: `task-row:${workItemId}`,
+        seq: entry.seq,
+        createdAt: item?.createdAt ?? entry.createdAt,
+        row,
+      });
+      continue;
+    }
+
+    if (card.kind === "task_routed") {
+      // Attached to its user message when present on the page; otherwise keep an inline chip
+      if (!entriesById.has(card.messageId)) {
+        const chip = routedByMessageId.get(card.messageId);
+        if (chip && chip.entryId === entry.id) {
+          items.push({
+            kind: "routed_chip",
+            id: entry.id,
+            seq: entry.seq,
+            createdAt: entry.createdAt,
+            chip,
+          });
+        }
+      }
+      continue;
+    }
+
+    if (card.kind === "approval") {
+      // Pending approvals belong in the tray; resolved approvals live in the Task panel.
+      continue;
+    }
+
+    if (card.kind === "question") {
+      if (card.resolution === null) {
+        // Pending questions belong in the decisions tray directly above the live bar.
+        continue;
+      }
+      const taskItem = card.workItemId ? workItemsById.get(card.workItemId) : undefined;
+      const originLabel = taskItem
+        ? taskItem.title
+        : strings.legibility.coordinatorOrigin;
+      if (card.resolution.status === "answered") {
+        const answerEntry =
+          answerMessageByQuestionCardId.get(entry.id) ??
+          (() => {
+            const byMsg = entriesById.get(card.resolution.messageId);
+            return byMsg?.kind === "message" ? byMsg : undefined;
+          })();
+        const answerText =
+          answerEntry?.message.text ?? strings.cards.questionAnswered;
+        items.push({
+          kind: "qa_line",
+          id: entry.id,
+          seq: entry.seq,
+          createdAt: entry.createdAt,
+          workItemId: card.workItemId,
+          taskNumber: taskItem?.number,
+          originLabel,
+          questionText: card.text,
+          answerText,
+          cancelledByUserMessage: false,
+          status: "answered",
+        });
+      } else {
+        const cancelledByUserMessage = !card.workItemId;
+        items.push({
+          kind: "qa_line",
+          id: entry.id,
+          seq: entry.seq,
+          createdAt: entry.createdAt,
+          workItemId: card.workItemId,
+          taskNumber: taskItem?.number,
+          originLabel,
+          questionText: card.text,
+          answerText: null,
+          cancelledByUserMessage,
+          status: "cancelled",
+        });
+      }
+      continue;
+    }
+  }
+
+  return items;
+}
+
+/**
+ * Builds the view model for the single compact live bar above the composer.
+ * Hidden when disconnected is false and both coordinator activity and active task counts are idle.
+ */
+export function buildLiveBarViewModel(params: {
+  coordinator: ProjectCoordinator | null;
+  workItems: readonly WorkItem[];
+  pendingDecisions: readonly PendingDecisionEntry[];
+  disconnected?: boolean;
+  strings?: StringsCatalog;
+}): LiveBarViewModel {
+  const {
+    coordinator,
+    workItems,
+    pendingDecisions,
+    disconnected = false,
+    strings = STRINGS,
+  } = params;
+
+  let workingCount = 0;
+  let readyCount = 0;
+  const pendingWorkItemIds = new Set<string>();
+  for (const decision of pendingDecisions) {
+    if (decision.card.workItemId) {
+      pendingWorkItemIds.add(decision.card.workItemId);
+    }
+  }
+
+  let fallbackWaitingWithoutCard = 0;
+  for (const item of workItems) {
+    if (item.state === "working" || item.state === "reviewing" || item.state === "landing") {
+      workingCount += 1;
+    } else if (item.state === "ready") {
+      readyCount += 1;
+    } else if (item.state === "waiting") {
+      if (item.wait.reason !== "dependency" && !pendingWorkItemIds.has(item.id)) {
+        fallbackWaitingWithoutCard += 1;
+      }
+    }
+  }
+
+  const needsYouCount = pendingDecisions.length + fallbackWaitingWithoutCard;
+
+  const countParts: string[] = [];
+  if (workingCount > 0) countParts.push(strings.legibility.liveCounts.working(workingCount));
+  if (needsYouCount > 0) countParts.push(strings.legibility.liveCounts.needsYou(needsYouCount));
+  if (readyCount > 0) countParts.push(strings.legibility.liveCounts.ready(readyCount));
+  const countsText = countParts.length > 0 ? countParts.join(" · ") : null;
+
+  let activityText: string | null = null;
+  let activityAnimated = false;
+
+  if (disconnected) {
+    activityText = strings.legibility.reconnectingLastKnown;
+    activityAnimated = false;
+  } else if (coordinator?.activity) {
+    if (coordinator.activity.kind === "thinking") {
+      activityText = strings.coordinatorActivity.thinking;
+      activityAnimated = true;
+    } else {
+      const toolLabel =
+        formatToolKindLabel(coordinator.activity.toolKind, strings) ??
+        strings.toolKinds.other;
+      activityText = strings.coordinatorActivity.usingTool(toolLabel);
+      activityAnimated = true;
+    }
+  } else if (coordinator?.status === "running") {
+    activityText = strings.coordinatorActivity.thinking;
+    activityAnimated = true;
+  }
+
+  const visible = disconnected || activityText !== null || countsText !== null;
+
+  return {
+    visible,
+    disconnected,
+    activityText,
+    activityAnimated,
+    countsText,
+    workingCount,
+    needsYouCount,
+    readyCount,
+  };
+}
+
+/**
+ * Builds the view model for the pending-decisions tray anchored directly above the live bar.
+ * Preserves ascending `seq` order (oldest first) and exposes the head item plus collapsed overflow count.
+ */
+export function buildDecisionsTrayViewModel(params: {
+  pendingDecisions: readonly PendingDecisionEntry[];
+  workItems: readonly WorkItem[];
+  strings?: StringsCatalog;
+}): DecisionsTrayViewModel {
+  const { pendingDecisions, workItems, strings = STRINGS } = params;
+  if (pendingDecisions.length === 0) {
+    return {
+      totalCount: 0,
+      primary: null,
+      rest: [],
+      remainingCount: 0,
+    };
+  }
+
+  const workItemsById = new Map(workItems.map(item => [item.id, item] as const));
+  const sorted = [...pendingDecisions].sort((a, b) => a.seq - b.seq);
+  const items: DecisionTrayItemViewModel[] = sorted.map(entry => {
+    const workItem = entry.card.workItemId ? workItemsById.get(entry.card.workItemId) : undefined;
+    const originLabel = workItem ? workItem.title : strings.legibility.coordinatorOrigin;
+    const toolKind = entry.card.kind === "approval" ? entry.card.toolKind : undefined;
+    return {
+      entry,
+      kind: entry.card.kind,
+      originLabel,
+      workItemId: entry.card.workItemId,
+      taskNumber: workItem?.number,
+      toolKind,
+      toolKindLabel: formatToolKindLabel(toolKind, strings),
+    };
+  });
+
+  const [primary, ...rest] = items;
+  return {
+    totalCount: items.length,
+    primary: primary ?? null,
+    rest,
+    remainingCount: rest.length,
+  };
+}

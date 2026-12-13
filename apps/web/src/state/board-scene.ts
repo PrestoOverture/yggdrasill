@@ -3,6 +3,8 @@ import {
   type AcceptanceConcern,
   type BoardIntent,
   type BoardM8Intent,
+  type BoardM8Merged,
+  type BoardM8Working,
   type BoardPosition,
   type BoardSampleScene,
   type BoardScene,
@@ -16,6 +18,14 @@ import {
   type TestResultFailureKind,
   type WorkItem,
 } from "@ygg/protocol";
+import {
+  buildBoardFilterHud,
+  deriveBoardFeatureWorkStatus,
+  doesFeatureMatchBoardFilter,
+  type BoardFeatureWorkStatus,
+  type BoardFilterKey,
+  type BoardFilterPillItem,
+} from "./board-filters.js";
 import {
   BOARD_MAX_PX_PER_GU,
   computeCubicEdgeGeometry,
@@ -47,7 +57,7 @@ import {
 import type { BoardViewMode } from "./preferences.js";
 import { createAnchorChipFromBoard, type ComposerAnchorChip } from "./m8-anchors.js";
 
-import { STRINGS, type UiLocale } from "../i18n/strings.js";
+import { parseUiLocale, STRINGS, type UiLocale } from "../i18n/strings.js";
 
 export * from "./board-tree.js";
 export * from "./board-m8.js";
@@ -220,6 +230,10 @@ export type FormatBoardTimestampOptions = {
 
 export type HudViewModel = {
   counts: readonly HudCountItem[];
+  primaryFilters: readonly BoardFilterPillItem[];
+  moreFilters: readonly BoardFilterPillItem[];
+  activeFilter: BoardFilterKey | null;
+  activeMoreFilter: BoardFilterPillItem | null;
   head: string;
   running: boolean;
   runningVerify: RunningBoardVerify | null;
@@ -379,6 +393,8 @@ export type FeatureNodeViewModel = {
   hasOutgoingTwig: boolean;
   rawSalience: SalienceCode;
   effectiveSalience: SalienceCode;
+  workStatus: BoardFeatureWorkStatus;
+  filterDimmed: boolean;
   visibleLines: readonly FeatureVisibleLine[];
   signal: BoardScene["map"]["features"][number]["signal"];
   samples: readonly SampleNodeViewModel[];
@@ -511,6 +527,8 @@ export type L1RailViewModel = {
     sampleStatusChanges: readonly L1SampleStatusChangeViewModel[];
   } | null;
   workingNow: readonly { sessionId: string; title: string }[];
+  workingTasks: readonly BoardM8Working[];
+  mergedTasks: readonly BoardM8Merged[];
   waitingForYou: L1WaitingForYouViewModel | null;
   comingUp: L1ComingUpViewModel | null;
   relations: BoardScene["rail"]["features"][number]["relations"];
@@ -603,6 +621,7 @@ export type L2HistoryEntryViewModel = {
 
 export type L2RailViewModel = {
   level: "L2";
+  boardLocale: UiLocale;
   featureId: string;
   sampleId: string;
   featureTitle: string;
@@ -981,6 +1000,7 @@ export function buildHudViewModel(
   scene: BoardScene,
   lens: BoardLens,
   timestampOptions?: FormatBoardTimestampOptions,
+  activeFilter: BoardFilterKey | null = null,
 ): HudViewModel {
   const rawCounts = scene.hud.counts;
   const verifiedCount = rawCounts.passed_verified ?? 0;
@@ -1072,8 +1092,14 @@ export function buildHudViewModel(
       }
     : null;
 
+  const filterHud = buildBoardFilterHud(scene, activeFilter, STRINGS);
+
   return {
     counts,
+    primaryFilters: filterHud.primaryFilters,
+    moreFilters: filterHud.moreFilters,
+    activeFilter: filterHud.activeFilter,
+    activeMoreFilter: filterHud.activeMoreFilter,
     head: scene.hud.head,
     running: scene.hud.running,
     runningVerify,
@@ -1094,8 +1120,9 @@ export function buildBoardHeaderViewModel(
   lens: BoardLens,
   sampleScene: BoardSampleScene | null = null,
   timestampOptions?: FormatBoardTimestampOptions,
+  activeFilter: BoardFilterKey | null = null,
 ): BoardHeaderViewModel {
-  const hud = buildHudViewModel(scene, lens, timestampOptions);
+  const hud = buildHudViewModel(scene, lens, timestampOptions, activeFilter);
 
   const rootSegment = (isCurrent: boolean, intent: BoardIntent | null): BoardBreadcrumbSegment => ({
     kind: "root",
@@ -1324,6 +1351,8 @@ export function buildBranchNodeViewModels(
 export function buildFeatureNodeViewModels(
   scene: BoardScene,
   lens: BoardLens,
+  activeFilter: BoardFilterKey | null = null,
+  disconnected: boolean = false,
 ): readonly FeatureNodeViewModel[] {
   const railTitles = new Map(scene.rail.features.map(feature => [feature.featureId, feature.title]));
   return scene.map.features.map(feature => {
@@ -1396,6 +1425,10 @@ export function buildFeatureNodeViewModels(
     const fullTitle = railTitles.get(feature.featureId) ?? feature.name;
     const concern = getBoardConcern(scene.rail.attention, feature.featureId, feature.concern);
     const markers = buildFeatureMarkersViewModel(feature.markers);
+    const workStatus = deriveBoardFeatureWorkStatus(scene, feature.featureId, disconnected);
+    const filterDimmed =
+      activeFilter !== null &&
+      !doesFeatureMatchBoardFilter(scene, feature.featureId, activeFilter);
     const salience = resolveSalience(feature.salience, lens);
     const ariaLabel = [
       fullTitle,
@@ -1418,6 +1451,8 @@ export function buildFeatureNodeViewModels(
       rawSalience: feature.salience,
       effectiveSalience:
         lens === "attention" && concern?.emphasized && salience === "quiet" ? "normal" : salience,
+      workStatus,
+      filterDimmed,
       visibleLines,
       concern,
       ...(markers ? { markers } : {}),
@@ -1629,6 +1664,8 @@ export function buildL1RailViewModel(
     },
     sinceLastSeen,
     workingNow: feature.workingNow,
+    workingTasks: scene.m8?.working?.filter(entry => entry.featureId === featureId) ?? [],
+    mergedTasks: scene.m8?.merged?.filter(entry => entry.featureId === featureId) ?? [],
     waitingForYou: buildL1WaitingForYou(scene, feature),
     comingUp: buildL1ComingUp(scene, feature),
     relations: feature.relations,
@@ -1870,6 +1907,7 @@ export function buildL2RailViewModel(
 
   return {
     level: "L2",
+    boardLocale: scene ? deriveBoardSceneLocale(scene) : parseUiLocale(sample.language),
     featureId: sample.featureId,
     sampleId: sample.id,
     featureTitle,

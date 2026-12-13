@@ -89,6 +89,18 @@ describe("i18n strings (EN + ZH)", () => {
       ["zh.task.landUnreviewedConfirmBody", STRINGS_ZH.task.landUnreviewedConfirmBody("abc1234")],
       ["zh.task.landPartialChecksConfirmBody", STRINGS_ZH.task.landPartialChecksConfirmBody(2, "abc1234")],
       ["zh.checks.hostPassedWaivesPartial", STRINGS_ZH.checks.hostPassedWaivesPartial("abc1234")],
+      ["en.coordinatorActivity.usingTool", STRINGS_EN.coordinatorActivity.usingTool(STRINGS_EN.toolKinds.execute)],
+      ["en.legibility.attempt", STRINGS_EN.legibility.attempt(2)],
+      ["en.legibility.mergeConflict.retrying", STRINGS_EN.legibility.mergeConflict.retrying("bun.lock")],
+      ["en.legibility.liveCounts.ready", STRINGS_EN.legibility.liveCounts.ready(1)],
+      ["en.legibility.decisionsTray.heading", STRINGS_EN.legibility.decisionsTray.heading(3)],
+      ["en.legibility.decisionsTray.qaLine", STRINGS_EN.legibility.decisionsTray.qaLine("Run?", "Yes")],
+      ["zh.coordinatorActivity.usingTool", STRINGS_ZH.coordinatorActivity.usingTool(STRINGS_ZH.toolKinds.execute)],
+      ["zh.legibility.attempt", STRINGS_ZH.legibility.attempt(2)],
+      ["zh.legibility.mergeConflict.retrying", STRINGS_ZH.legibility.mergeConflict.retrying("bun.lock")],
+      ["zh.legibility.liveCounts.ready", STRINGS_ZH.legibility.liveCounts.ready(1)],
+      ["zh.legibility.decisionsTray.heading", STRINGS_ZH.legibility.decisionsTray.heading(3)],
+      ["zh.legibility.decisionsTray.qaLine", STRINGS_ZH.legibility.decisionsTray.qaLine("运行吗？", "是的")],
     ];
 
     for (const [label, text] of dynamicChecks) {
