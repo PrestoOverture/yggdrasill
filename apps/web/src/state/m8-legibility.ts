@@ -302,7 +302,7 @@ export function formatToolKindLabel(
 
 /**
  * Analyzes an approval command string to decide whether it fits inline (<= 2 lines)
- * or must be expanded before the approval action buttons enable.
+ * or should start collapsed behind a short preview with an optional "+N lines" hint.
  */
 export function analyzeApprovalCommand(
   commandText: string,
@@ -311,19 +311,59 @@ export function analyzeApprovalCommand(
 ): {
   lines: readonly string[];
   visualLineCount: number;
+  hiddenLineCount: number;
+  previewText: string;
   isLong: boolean;
 } {
   const normalized = commandText.replace(/\r\n?/g, "\n");
   const rawLines = normalized.split("\n");
+  const safeMaxLines = Math.max(1, maxInlineLines);
+  const safeMaxChars = Math.max(1, maxCharsPerLine);
   let visualLineCount = 0;
   for (const line of rawLines) {
-    visualLineCount += Math.max(1, Math.ceil(line.length / Math.max(1, maxCharsPerLine)));
+    visualLineCount += Math.max(1, Math.ceil(line.length / safeMaxChars));
   }
+  const isLong = rawLines.length > safeMaxLines || visualLineCount > safeMaxLines;
+  let previewText = commandText;
+  let hiddenLineCount = 0;
+
+  if (isLong) {
+    const headLines = rawLines.slice(0, safeMaxLines);
+    const maxPreviewChars = safeMaxLines * safeMaxChars;
+    const joined = headLines.join("\n");
+    const clipped =
+      joined.length > maxPreviewChars
+        ? joined.slice(0, maxPreviewChars).trimEnd()
+        : joined;
+    const shownLineCount = clipped.split("\n").length;
+    hiddenLineCount = Math.max(0, rawLines.length - shownLineCount);
+    previewText = `${clipped}…`;
+  }
+
   return {
     lines: rawLines,
     visualLineCount,
-    isLong: rawLines.length > maxInlineLines || visualLineCount > maxInlineLines,
+    hiddenLineCount,
+    previewText,
+    isLong,
   };
+}
+
+/**
+ * Pure per-card toggle helper for tracking which pending approval commands are expanded.
+ * Toggling one card ID never alters any other card's expanded state.
+ */
+export function toggleExpandedCommandId(
+  expandedIds: ReadonlySet<string>,
+  cardId: string,
+): ReadonlySet<string> {
+  const next = new Set(expandedIds);
+  if (next.has(cardId)) {
+    next.delete(cardId);
+  } else {
+    next.add(cardId);
+  }
+  return next;
 }
 
 function formatConflictFileList(files: readonly string[]): string {

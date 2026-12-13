@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
 import { renderToStaticMarkup } from "react-dom/server";
 import {
   conversationEntrySchema,
@@ -22,6 +23,7 @@ import {
   isLiveWorkItemForTimer,
   resolveDemoClockMs,
   resolveMergeConflictDisplay,
+  toggleExpandedCommandId,
 } from "./m8-legibility.js";
 import {
   applyConversationRefresh,
@@ -457,7 +459,7 @@ describe("Conversation legibility (27.3)", () => {
     expect(fallbackBar.activityText).toBe("Thinking…");
   });
 
-  test("SC2: Pending-decisions tray orders oldest first, collapses overflow, gates >2-line approval commands until expanded, and avoids HTML injection", () => {
+  test("SC2: Pending-decisions tray orders oldest first, collapses overflow, keeps long approval options enabled without expanding, and avoids HTML injection", () => {
     const shortCommand = "git status --short\ngit diff --stat";
     const longCommand = [
       "bun test apps/web/src/state/m8-legibility.test.tsx",
@@ -467,6 +469,7 @@ describe("Conversation legibility (27.3)", () => {
 
     expect(analyzeApprovalCommand(shortCommand).isLong).toBe(false);
     expect(analyzeApprovalCommand(longCommand).isLong).toBe(true);
+    expect(analyzeApprovalCommand(longCommand).hiddenLineCount).toBe(1);
 
     const shortPanelHtml = renderToStaticMarkup(
       <ApprovalDecisionPanel
@@ -485,8 +488,8 @@ describe("Conversation legibility (27.3)", () => {
     expect(shortPanelHtml).toContain("Run command");
     expect(shortPanelHtml).not.toContain('disabled=""');
 
-    // Long command: options MUST be disabled before expansion, and enabled after expand
-    const longLockedHtml = renderToStaticMarkup(
+    // Long command: renders collapsed, options are enabled immediately without expanding, no gate note
+    const longCollapsedHtml = renderToStaticMarkup(
       <ApprovalDecisionPanel
         commandText={longCommand}
         toolKind="execute"
@@ -499,12 +502,17 @@ describe("Conversation legibility (27.3)", () => {
         onSelectOption={() => {}}
       />,
     );
-    expect(longLockedHtml).toContain('data-command-long="true"');
-    expect(longLockedHtml).toContain('data-command-expanded="false"');
-    expect(longLockedHtml).toContain("Expand command to enable approval");
-    expect(longLockedHtml).not.toContain("<script>");
-    const allowBtnLocked = longLockedHtml.match(/<button[^>]*approval-allow_once[^>]*>/)?.[0] ?? "";
-    expect(allowBtnLocked).toContain("disabled");
+    expect(longCollapsedHtml).toContain('data-command-long="true"');
+    expect(longCollapsedHtml).toContain('data-command-expanded="false"');
+    expect(longCollapsedHtml).toContain('aria-expanded="false"');
+    expect(longCollapsedHtml).toContain("Show full command");
+    expect(longCollapsedHtml).toContain("+1 line");
+    expect(longCollapsedHtml).not.toContain("Expand command to enable approval");
+    expect(longCollapsedHtml).not.toContain("<script>");
+    const allowBtnCollapsed = longCollapsedHtml.match(/<button[^>]*approval-allow_once[^>]*>/)?.[0] ?? "";
+    const denyBtnCollapsed = longCollapsedHtml.match(/<button[^>]*approval-reject_once[^>]*>/)?.[0] ?? "";
+    expect(allowBtnCollapsed).not.toContain("disabled");
+    expect(denyBtnCollapsed).not.toContain("disabled");
 
     const longExpandedHtml = renderToStaticMarkup(
       <ApprovalDecisionPanel
@@ -520,11 +528,14 @@ describe("Conversation legibility (27.3)", () => {
       />,
     );
     expect(longExpandedHtml).toContain('data-command-expanded="true"');
+    expect(longExpandedHtml).toContain('aria-expanded="true"');
+    expect(longExpandedHtml).toContain(">Hide<");
+    expect(longExpandedHtml).toContain("is-expanded");
     // Escaped plain text (never dangerous HTML injection)
     expect(longExpandedHtml).not.toContain("<script>");
     expect(longExpandedHtml).toContain("&lt;script&gt;alert(1)&lt;/script&gt;");
-    const allowBtnUnlocked = longExpandedHtml.match(/<button[^>]*approval-allow_once[^>]*>/)?.[0] ?? "";
-    expect(allowBtnUnlocked).not.toContain("disabled");
+    const allowBtnExpanded = longExpandedHtml.match(/<button[^>]*approval-allow_once[^>]*>/)?.[0] ?? "";
+    expect(allowBtnExpanded).not.toContain("disabled");
 
     // Oldest-first ordering & tray collapse behind +N more
     const newerCoordApproval = conversationEntrySchema.parse({
@@ -1013,5 +1024,260 @@ describe("Conversation legibility (27.3)", () => {
     );
     expect(demoClock).toBe(Date.parse("2026-12-04T09:12:00.000Z"));
     expect(formatRelativeTimeAgo("2026-12-04T09:10:00.000Z", demoClock)).toBe("2m ago");
+  });
+
+  test("28.2 SC1: long command renders collapsed with short preview, +N lines hint, enabled allow/deny options, and no gate note (EN & ZH)", () => {
+    const multiLineCmd = [
+      "mkdir -p apps/web/src && cat > package.json <<'EOF'",
+      '{ "name": "demo", "private": true,',
+      '  "scripts": { "dev": "vite" },',
+      '  "dependencies": { "react": "^19.0.0" }',
+      "}",
+      "EOF",
+    ].join("\n");
+    const analysis = analyzeApprovalCommand(multiLineCmd);
+    expect(analysis.isLong).toBe(true);
+    expect(analysis.hiddenLineCount).toBe(4);
+    expect(analysis.previewText).toBe(
+      "mkdir -p apps/web/src && cat > package.json <<'EOF'\n{ \"name\": \"demo\", \"private\": true,…",
+    );
+
+    // Long single wrapped line has 0 hidden lines -> no "+N lines" hint
+    const singleLongLine = `bun run ${"a".repeat(220)}`;
+    const singleAnalysis = analyzeApprovalCommand(singleLongLine);
+    expect(singleAnalysis.isLong).toBe(true);
+    expect(singleAnalysis.hiddenLineCount).toBe(0);
+    expect(singleAnalysis.previewText.endsWith("…")).toBe(true);
+    expect(singleAnalysis.previewText.length).toBeLessThan(singleLongLine.length);
+
+    const singleLineHtml = renderToStaticMarkup(
+      <ApprovalDecisionPanel
+        commandText={singleLongLine}
+        toolKind="execute"
+        options={[
+          { optionId: "allow", name: "Yes, proceed", kind: "allow_once" },
+          { optionId: "deny", name: "No, reject", kind: "reject_once" },
+        ]}
+        busy={false}
+        onSelectOption={() => {}}
+      />,
+    );
+    expect(singleLineHtml).not.toContain("m8-command-lines-hint");
+
+    // EN collapsed view: enabled options, short preview, +4 lines hint, no gate note
+    setUiLocale("en");
+    const enHtml = renderToStaticMarkup(
+      <ApprovalDecisionPanel
+        commandText={multiLineCmd}
+        toolKind="execute"
+        options={[
+          { optionId: "allow", name: "Yes, proceed", kind: "allow_once" },
+          { optionId: "deny", name: "No, reject", kind: "reject_once" },
+        ]}
+        busy={false}
+        onSelectOption={() => {}}
+      />,
+    );
+    expect(enHtml).toContain('data-command-long="true"');
+    expect(enHtml).toContain('data-command-expanded="false"');
+    expect(enHtml).toContain('aria-expanded="false"');
+    expect(enHtml).toContain("m8-approval-command-pre is-collapsed");
+    expect(enHtml).toContain("Run command");
+    expect(enHtml).toContain("Show full command");
+    expect(enHtml).toContain("+4 lines");
+    expect(enHtml).not.toContain("dependencies");
+    expect(enHtml).not.toContain("Expand command to enable approval");
+    expect(enHtml).not.toContain("m8-command-gate-note");
+    const enAllow = enHtml.match(/<button[^>]*approval-allow_once[^>]*>/)?.[0] ?? "";
+    const enDeny = enHtml.match(/<button[^>]*approval-reject_once[^>]*>/)?.[0] ?? "";
+    expect(enAllow).not.toContain("disabled");
+    expect(enDeny).not.toContain("disabled");
+
+    // ZH collapsed view: enabled options, +4 行 hint, no gate note
+    setUiLocale("zh");
+    const zhHtml = renderToStaticMarkup(
+      <ApprovalDecisionPanel
+        commandText={multiLineCmd}
+        toolKind="execute"
+        options={[
+          { optionId: "allow", name: "允许", kind: "allow_once" },
+          { optionId: "deny", name: "拒绝", kind: "reject_once" },
+        ]}
+        busy={false}
+        onSelectOption={() => {}}
+      />,
+    );
+    expect(zhHtml).toContain("执行命令");
+    expect(zhHtml).toContain("展开完整命令");
+    expect(zhHtml).toContain("+4 行");
+    expect(zhHtml).not.toContain("展开命令后方可选择操作");
+    expect(zhHtml).not.toContain("m8-command-gate-note");
+    const zhAllow = zhHtml.match(/<button[^>]*approval-allow_once[^>]*>/)?.[0] ?? "";
+    const zhDeny = zhHtml.match(/<button[^>]*approval-reject_once[^>]*>/)?.[0] ?? "";
+    expect(zhAllow).not.toContain("disabled");
+    expect(zhDeny).not.toContain("disabled");
+  });
+
+  test("28.2 SC2: toggle expands then collapses again (aria-expanded true -> false), expanding one of two pending approvals leaves the other collapsed, and CSS bounds expanded box & tray height", () => {
+    const longCmdA = [
+      "mkdir -p apps/web/src",
+      "cat > apps/web/package.json <<'EOF'",
+      '{ "name": "web-a" }',
+      "EOF",
+      "bun install",
+    ].join("\n");
+    const longCmdB = [
+      "bun run scripts/check.ts \\",
+      "  --input fixtures/a.json \\",
+      "  --compare fixtures/b.json \\",
+      "  --strict",
+    ].join("\n");
+
+    const approvalA = conversationEntrySchema.parse({
+      id: "ap-a",
+      projectId: "proj-1",
+      seq: 1,
+      createdAt: "2026-12-13T10:00:00.000Z",
+      kind: "card",
+      card: {
+        kind: "approval",
+        workItemId: "task-1",
+        sessionId: "worker-1",
+        requestId: "req-a",
+        title: longCmdA,
+        toolKind: "execute",
+        options: [
+          { optionId: "allow", name: "Allow once", kind: "allow_once" },
+          { optionId: "deny", name: "Reject once", kind: "reject_once" },
+        ],
+        resolution: null,
+      },
+    }) as PendingDecisionEntry;
+
+    const approvalB = conversationEntrySchema.parse({
+      id: "ap-b",
+      projectId: "proj-1",
+      seq: 2,
+      createdAt: "2026-12-13T10:01:00.000Z",
+      kind: "card",
+      card: {
+        kind: "approval",
+        sessionId: "coord-1",
+        requestId: "req-b",
+        title: longCmdB,
+        toolKind: "execute",
+        options: [
+          { optionId: "allow", name: "Allow once", kind: "allow_once" },
+          { optionId: "deny", name: "Reject once", kind: "reject_once" },
+        ],
+        resolution: null,
+      },
+    }) as PendingDecisionEntry;
+
+    const tray = buildDecisionsTrayViewModel({
+      pendingDecisions: [approvalA, approvalB],
+      workItems: [makeWorkItem({ id: "task-1", number: 1, title: "Scaffold web app" })],
+    });
+
+    const extractCardHtml = (fullHtml: string, id: string) => {
+      const marker = `data-tray-decision="${id}"`;
+      const start = fullHtml.indexOf(marker);
+      expect(start).toBeGreaterThan(-1);
+      const nextCard = fullHtml.indexOf("data-tray-decision=", start + marker.length);
+      return nextCard === -1 ? fullHtml.slice(start) : fullHtml.slice(start, nextCard);
+    };
+
+    // 1. Both start collapsed
+    let expandedIds: ReadonlySet<string> = new Set();
+    const initialHtml = renderToStaticMarkup(
+      <PendingDecisionsTray
+        tray={tray}
+        disconnected={false}
+        initialShowAll={true}
+        expandedCommandIds={expandedIds}
+        onResolveApproval={async () => {}}
+        onAnswerQuestion={async () => {}}
+      />,
+    );
+    const cardA0 = extractCardHtml(initialHtml, "ap-a");
+    const cardB0 = extractCardHtml(initialHtml, "ap-b");
+    expect(cardA0).toContain('aria-expanded="false"');
+    expect(cardA0).toContain("Show full command");
+    expect(cardA0).toContain("+3 lines");
+    expect(cardB0).toContain('aria-expanded="false"');
+    expect(cardB0).toContain("Show full command");
+    expect(cardB0).toContain("+2 lines");
+
+    // 2. Toggle approval A -> A expands (aria-expanded="true", "Hide"), B stays collapsed (aria-expanded="false")
+    expandedIds = toggleExpandedCommandId(expandedIds, "ap-a");
+    expect(expandedIds.has("ap-a")).toBe(true);
+    expect(expandedIds.has("ap-b")).toBe(false);
+
+    const expandedAHtml = renderToStaticMarkup(
+      <PendingDecisionsTray
+        tray={tray}
+        disconnected={false}
+        initialShowAll={true}
+        expandedCommandIds={expandedIds}
+        onResolveApproval={async () => {}}
+        onAnswerQuestion={async () => {}}
+      />,
+    );
+    const cardA1 = extractCardHtml(expandedAHtml, "ap-a");
+    const cardB1 = extractCardHtml(expandedAHtml, "ap-b");
+    expect(cardA1).toContain('aria-expanded="true"');
+    expect(cardA1).toContain('data-command-expanded="true"');
+    expect(cardA1).toContain(">Hide<");
+    expect(cardA1).toContain("is-expanded");
+    expect(cardA1).toContain("bun install");
+    expect(cardB1).toContain('aria-expanded="false"');
+    expect(cardB1).toContain('data-command-expanded="false"');
+    expect(cardB1).toContain("Show full command");
+    expect(cardB1).toContain("is-collapsed");
+    expect(cardB1).not.toContain("--strict");
+
+    // 3. Toggle approval A again -> collapses back (aria-expanded true -> false), B remains collapsed
+    expandedIds = toggleExpandedCommandId(expandedIds, "ap-a");
+    expect(expandedIds.has("ap-a")).toBe(false);
+    expect(expandedIds.has("ap-b")).toBe(false);
+
+    const collapsedAgainHtml = renderToStaticMarkup(
+      <PendingDecisionsTray
+        tray={tray}
+        disconnected={false}
+        initialShowAll={true}
+        expandedCommandIds={expandedIds}
+        onResolveApproval={async () => {}}
+        onAnswerQuestion={async () => {}}
+      />,
+    );
+    const cardA2 = extractCardHtml(collapsedAgainHtml, "ap-a");
+    const cardB2 = extractCardHtml(collapsedAgainHtml, "ap-b");
+    expect(cardA2).toContain('aria-expanded="false"');
+    expect(cardA2).toContain('data-command-expanded="false"');
+    expect(cardA2).toContain("Show full command");
+    expect(cardA2).toContain("is-collapsed");
+    expect(cardB2).toContain('aria-expanded="false"');
+
+    // ZH toggle label expands to "收起"
+    setUiLocale("zh");
+    const zhExpandedHtml = renderToStaticMarkup(
+      <PendingDecisionsTray
+        tray={tray}
+        disconnected={false}
+        initialShowAll={true}
+        expandedCommandIds={new Set(["ap-a"])}
+        onResolveApproval={async () => {}}
+        onAnswerQuestion={async () => {}}
+      />,
+    );
+    expect(extractCardHtml(zhExpandedHtml, "ap-a")).toContain(">收起<");
+    expect(extractCardHtml(zhExpandedHtml, "ap-b")).toContain("展开完整命令");
+
+    // CSS bounds expanded command box and tray list so controls cannot be clipped off-screen
+    const css = readFileSync(new URL("../views/M8Shell.css", import.meta.url), "utf8");
+    expect(css).toMatch(/\.m8-approval-command-pre\.is-expanded\s*\{[^}]*max-height:[^;]+;[^}]*overflow:\s*auto;/su);
+    expect(css).toMatch(/\.m8-decisions-tray\s*\{[^}]*max-height:/su);
+    expect(css).toMatch(/\.m8-decisions-tray-list\s*\{[^}]*overflow-y:\s*auto;/su);
   });
 });

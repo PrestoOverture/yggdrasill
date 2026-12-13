@@ -1,10 +1,11 @@
 import { useState } from "react";
 import type { PendingDecisionEntry } from "@ygg/protocol";
 import { STRINGS } from "../i18n/strings.js";
-import type {
-  DecisionTrayItemViewModel,
-  DecisionsTrayViewModel,
-  LiveBarViewModel,
+import {
+  toggleExpandedCommandId,
+  type DecisionTrayItemViewModel,
+  type DecisionsTrayViewModel,
+  type LiveBarViewModel,
 } from "../state/m8-legibility.js";
 import { ApprovalDecisionPanel, QuestionAnswerForm } from "./M8DecisionControls.js";
 
@@ -13,6 +14,8 @@ function DecisionTrayCard({
   busy,
   error,
   canResolve,
+  commandExpanded,
+  onToggleCommandExpanded,
   onOpenTask,
   onResolveApproval,
   onAnswerQuestion,
@@ -21,6 +24,8 @@ function DecisionTrayCard({
   busy: boolean;
   error: string | null;
   canResolve: boolean;
+  commandExpanded: boolean;
+  onToggleCommandExpanded: (cardId: string) => void;
   onOpenTask?: (workItemId: string) => void;
   onResolveApproval: (cardId: string, optionId: string) => Promise<void>;
   onAnswerQuestion: (cardId: string, text: string) => Promise<boolean>;
@@ -69,6 +74,8 @@ function DecisionTrayCard({
           options={entry.card.options}
           busy={busy}
           canResolve={canResolve}
+          expanded={commandExpanded}
+          onToggleExpanded={() => onToggleCommandExpanded(entry.id)}
           onSelectOption={optionId => onResolveApproval(entry.id, optionId)}
         />
       ) : (
@@ -97,22 +104,42 @@ function DecisionTrayCard({
 export function PendingDecisionsTray({
   tray,
   disconnected,
+  initialShowAll = false,
+  expandedCommandIds: expandedCommandIdsProp,
+  onToggleCommandExpanded,
   onOpenTask,
   onResolveApproval,
   onAnswerQuestion,
 }: {
   tray: DecisionsTrayViewModel;
   disconnected: boolean;
+  initialShowAll?: boolean;
+  expandedCommandIds?: ReadonlySet<string>;
+  onToggleCommandExpanded?: (cardId: string) => void;
   onOpenTask?: (workItemId: string) => void;
   onResolveApproval: (cardId: string, optionId: string) => Promise<void>;
   onAnswerQuestion: (cardId: string, text: string) => Promise<void>;
 }) {
-  const [showAll, setShowAll] = useState(false);
+  const [showAll, setShowAll] = useState(initialShowAll);
+  const [localExpandedCommandIds, setLocalExpandedCommandIds] = useState<ReadonlySet<string>>(
+    () => new Set(),
+  );
   const [busyCardId, setBusyCardId] = useState<string | null>(null);
   const [errorsByCardId, setErrorsByCardId] = useState<ReadonlyMap<string, string>>(new Map());
 
   if (tray.totalCount === 0 || !tray.primary) {
     return null;
+  }
+
+  const effectiveExpandedCommandIds = expandedCommandIdsProp ?? localExpandedCommandIds;
+
+  function handleToggleCommandExpanded(cardId: string) {
+    if (onToggleCommandExpanded) {
+      onToggleCommandExpanded(cardId);
+    }
+    if (expandedCommandIdsProp === undefined) {
+      setLocalExpandedCommandIds(prev => toggleExpandedCommandId(prev, cardId));
+    }
   }
 
   const visibleItems: readonly DecisionTrayItemViewModel[] = showAll
@@ -191,6 +218,8 @@ export function PendingDecisionsTray({
             busy={busyCardId === item.entry.id}
             error={errorsByCardId.get(item.entry.id) ?? null}
             canResolve={!disconnected}
+            commandExpanded={effectiveExpandedCommandIds.has(item.entry.id)}
+            onToggleCommandExpanded={handleToggleCommandExpanded}
             onOpenTask={onOpenTask}
             onResolveApproval={handleResolveApproval}
             onAnswerQuestion={handleAnswerQuestion}
