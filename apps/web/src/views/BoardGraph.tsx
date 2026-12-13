@@ -18,7 +18,7 @@ import {
   type BoardViewportMeasurement,
 } from "../state/board-scene.js";
 import { STRINGS } from "../i18n/strings.js";
-import { BoardNodeMarkers, ConcernMarker, FeatureName, FeatureSignal, TreeStatusGlyph } from "./BoardNodeContent.js";
+import { BoardEvidenceMark, BoardNodeMarkers, FeatureName, FeatureSignal } from "./BoardNodeContent.js";
 
 type GraphLayout = ReturnType<typeof layoutBoardGraph>;
 type GraphEdge = GraphLayout["edges"][number];
@@ -275,12 +275,12 @@ export function BoardGraph({
                 }}
               >
                 <span className="board-graph-node-name-line">
-                  <span className="board-tree-status-mark"><TreeStatusGlyph visual={node.dotVisual} /></span>
+                  <BoardEvidenceMark mark={node.nodeMarks.evidenceMark} />
                   <FeatureName name={node.name} className="board-graph-node-name" />
-                  <ConcernMarker concern={node.concern} />
-                  <BoardNodeMarkers markers={node.markers} workStatus={node.workStatus} />
+                  <BoardNodeMarkers nodeMarks={node.nodeMarks} />
                 </span>
-                {node.signal ? (
+                {node.signal &&
+                !(node.signal.code === "active" && node.nodeMarks.workMark?.kind === "working") ? (
                   <FeatureSignal
                     signal={node.signal}
                     className="board-graph-node-signal"

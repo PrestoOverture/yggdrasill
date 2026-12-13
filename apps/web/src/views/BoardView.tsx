@@ -46,6 +46,7 @@ import {
   executeBoardSampleVerify,
   findDraftSession,
   formatShortSha,
+  getRevealedSampleFeatureIds,
   getSelectedTreeNode,
   getStatusVisual,
   getTreeNodeActivationIntent,
@@ -480,7 +481,12 @@ export function FeatureNode({
   onDragEnd: () => void;
 }) {
   const line1 = feature.visibleLines.find(line => line.line === 1);
-  const line2 = feature.visibleLines.find(line => line.line === 2);
+  const rawLine2 = feature.visibleLines.find(line => line.line === 2);
+  const line2 =
+    rawLine2 &&
+    !(rawLine2.signal.code === "active" && feature.nodeMarks.workMark?.kind === "working")
+      ? rawLine2
+      : undefined;
   const canDrag = Boolean(feature.moveIntent?.enabled && !mutationBusy);
 
   return (
@@ -538,20 +544,33 @@ export function FeatureNode({
       >
         {line1 && (
           <div className="board-tree-feature-line-1">
-            <span
-              className="board-tree-status-mark"
-              data-board-status={line1.status.token.code}
-              data-executing={feature.workStatus.isExecuting ? "true" : "false"}
-              role="img"
-              aria-label={line1.status.accessibleLabel}
-              title={line1.status.accessibleLabel}
-            >
-              <TreeStatusGlyph visual={line1.status.dotVisual} />
-            </span>
+            {feature.nodeMarks.evidenceMark.kind === "concern" ? (
+              <span
+                className="board-tree-status-mark board-concern-status-mark"
+                data-concern={feature.nodeMarks.evidenceMark.code}
+                data-emphasized={feature.nodeMarks.evidenceMark.emphasized}
+                data-evidence-mark="concern"
+                role="img"
+                aria-label={feature.nodeMarks.evidenceMark.label}
+                title={feature.nodeMarks.evidenceMark.label}
+              >
+                <ConcernIcon />
+              </span>
+            ) : (
+              <span
+                className="board-tree-status-mark"
+                data-board-status={feature.nodeMarks.evidenceMark.code}
+                data-evidence-mark="status"
+                role="img"
+                aria-label={feature.nodeMarks.evidenceMark.label}
+                title={feature.nodeMarks.evidenceMark.label}
+              >
+                <TreeStatusGlyph visual={feature.nodeMarks.evidenceMark.dotVisual} />
+              </span>
+            )}
             <FeatureName className="board-tree-feature-name" fullTitle={feature.fullTitle} name={line1.title} />
-            <ConcernMarker concern={feature.concern} />
-            <BoardNodeMarkers markers={feature.markers} workStatus={feature.workStatus} />
-            {feature.hasOutgoingTwig && (
+            <BoardNodeMarkers nodeMarks={feature.nodeMarks} />
+            {feature.hasOutgoingTwig && feature.nodeMarks.showSamples && (
               <span
                 className={`board-tree-leader ${leaderHighlighted ? "is-path-highlighted" : ""}`}
                 data-salience={feature.effectiveSalience}
@@ -1945,9 +1964,32 @@ export function BoardView({
     () => (scene ? buildBranchNodeViewModels(scene, lens) : []),
     [scene, lens],
   );
+  const effectiveRovingNode = useMemo(
+    () => reconcileTreeFocus(rovingNode, scene),
+    [rovingNode, scene],
+  );
+  const selectedTreeNode = useMemo(() => getSelectedTreeNode(nav), [nav]);
+  const revealedSampleFeatureIds = useMemo(
+    () =>
+      getRevealedSampleFeatureIds({
+        selectedNode: selectedTreeNode,
+        hoveredNode,
+        focusedNode: treeHasFocus ? effectiveRovingNode : null,
+      }),
+    [selectedTreeNode, hoveredNode, treeHasFocus, effectiveRovingNode],
+  );
   const featureNodeVms = useMemo(
-    () => (scene ? buildFeatureNodeViewModels(scene, lens, activeFilter, disconnected) : []),
-    [scene, lens, activeFilter, disconnected],
+    () =>
+      scene
+        ? buildFeatureNodeViewModels(
+            scene,
+            lens,
+            activeFilter,
+            disconnected,
+            revealedSampleFeatureIds,
+          )
+        : [],
+    [scene, lens, activeFilter, disconnected, revealedSampleFeatureIds],
   );
   const edgeVms = useMemo(() => (scene ? buildEdgeViewModels(scene, lens) : []), [scene, lens]);
   const l0RailVm = useMemo(() => (scene ? buildL0RailViewModel(scene) : null), [scene]);
@@ -1996,11 +2038,6 @@ export function BoardView({
     verifySubmittingKey,
   ]);
 
-  const effectiveRovingNode = useMemo(
-    () => reconcileTreeFocus(rovingNode, scene),
-    [rovingNode, scene],
-  );
-  const selectedTreeNode = useMemo(() => getSelectedTreeNode(nav), [nav]);
   const activeTreeNode = hoveredNode ?? (treeHasFocus ? effectiveRovingNode : null);
   const pathHighlightNode = activeTreeNode ?? selectedTreeNode;
   const highlightPath = useMemo(
@@ -2764,6 +2801,7 @@ export function BoardView({
                     <g className="board-tree-twigs" aria-hidden="true">
                       {layout.features.map(posFeature => {
                         const featureVm = featureById.get(posFeature.featureId);
+                        if (!featureVm?.nodeMarks.showSamples) return null;
                         const highlighted =
                           highlightPath?.twigFeatureIds.has(posFeature.featureId) ?? false;
                         return (
@@ -2776,7 +2814,7 @@ export function BoardView({
                                 x2={posFeature.twigBridge.pxTo.x}
                                 y2={posFeature.twigBridge.pxTo.y}
                                 strokeWidth={BOARD_TWIG_STROKE_WIDTH_PX}
-                                data-salience={featureVm?.effectiveSalience ?? "normal"}
+                                data-salience={featureVm.effectiveSalience}
                               />
                             )}
                             {posFeature.twigs.map((twig, idx) => (
@@ -2788,7 +2826,7 @@ export function BoardView({
                                 x2={twig.pxTo.x}
                                 y2={twig.pxTo.y}
                                 strokeWidth={BOARD_TWIG_STROKE_WIDTH_PX}
-                                data-salience={featureVm?.effectiveSalience ?? "normal"}
+                                data-salience={featureVm.effectiveSalience}
                               />
                             ))}
                           </g>
@@ -2799,85 +2837,119 @@ export function BoardView({
                     <g className="board-tree-samples">
                       {layout.features.map(posFeature => {
                         const featureVm = featureById.get(posFeature.featureId);
-                        if (!featureVm) return null;
+                        if (!featureVm || !featureVm.nodeMarks.showSamples) return null;
                         const sampleVmById = new Map(
                           featureVm.samples.map(sample => [sample.sampleId, sample]),
                         );
-                        return posFeature.samples.map(posSample => {
-                          const sampleVm = sampleVmById.get(posSample.sampleId);
-                          if (!sampleVm) return null;
-                          const sampleNode: TreeNodeId = {
-                            kind: "sample",
-                            featureId: posSample.featureId,
-                            sampleId: posSample.sampleId,
-                          };
-                          const nodeKey = treeNodeKey(sampleNode);
-                          const sampleKey = sampleNodeKey(
-                            posSample.featureId,
-                            posSample.sampleId,
-                          );
-                          const selected = sameTreeNode(selectedTreeNode, sampleNode);
-                          const highlighted = highlightPath?.sampleKeys.has(sampleKey) ?? false;
-                          const isFocused =
-                            treeHasFocus && sameTreeNode(effectiveRovingNode, sampleNode);
-                          const isTooltipTarget =
-                            activeSampleTooltip?.meta.featureId === posSample.featureId &&
-                            activeSampleTooltip.meta.sampleId === posSample.sampleId;
-
-                          return (
-                            <g
-                              key={nodeKey}
-                              ref={registerTreeRef(nodeKey)}
-                              role="treeitem"
-                              tabIndex={tabIndices.get(nodeKey) ?? -1}
-                              aria-label={sampleVm.ariaLabel}
-                              aria-selected={selected}
-                              aria-describedby={isTooltipTarget ? tooltipId : undefined}
-                              className={[
-                                "board-sample-dot",
-                                selected ? "is-selected" : "",
-                                isFocused ? "is-focused" : "",
-                                highlighted ? "is-path-highlighted" : "",
-                              ]
-                                .filter(Boolean)
-                                .join(" ")}
-                              data-feature-id={posSample.featureId}
-                              data-sample-id={posSample.sampleId}
-                              data-board-status={sampleVm.status.token.code}
-                              data-sample-shape={sampleVm.dotVisual.shape}
-                              data-salience={sampleVm.effectiveSalience}
-                              transform={`translate(${posSample.alignedPoint.x}, ${posSample.alignedPoint.y})`}
-                              onClick={() => {
-                                if (sampleVm.selectIntent) {
-                                  void dispatchIntent(sampleVm.selectIntent);
+                        const featureHoverNode: TreeNodeId = {
+                          kind: "feature",
+                          featureId: posFeature.featureId,
+                        };
+                        let minY = posFeature.pxRect.top;
+                        let maxY = posFeature.pxRect.top + posFeature.pxRect.height;
+                        let maxX = posFeature.pxRect.left + posFeature.pxRect.width;
+                        for (const posSample of posFeature.samples) {
+                          minY = Math.min(minY, posSample.alignedPoint.y - 10);
+                          maxY = Math.max(maxY, posSample.alignedPoint.y + 10);
+                          maxX = Math.max(maxX, posSample.alignedPoint.x + 10);
+                        }
+                        const bridgeLeft = posFeature.pxRect.left + posFeature.pxRect.width;
+                        const bridgeWidth = Math.max(0, maxX - bridgeLeft);
+                        return (
+                          <g key={`samples-${posFeature.featureId}`}>
+                            {bridgeWidth > 0 && (
+                              <rect
+                                x={bridgeLeft}
+                                y={minY}
+                                width={bridgeWidth}
+                                height={Math.max(1, maxY - minY)}
+                                fill="transparent"
+                                pointerEvents="all"
+                                onMouseEnter={() => setHoveredNode(featureHoverNode)}
+                                onMouseLeave={() =>
+                                  setHoveredNode(prev =>
+                                    sameTreeNode(prev, featureHoverNode) ? null : prev,
+                                  )
                                 }
-                              }}
-                              onKeyDown={event => handleTreeKeyDown(sampleNode, event)}
-                              onMouseEnter={() => setHoveredNode(sampleNode)}
-                              onMouseLeave={() =>
-                                setHoveredNode(prev =>
-                                  sameTreeNode(prev, sampleNode) ? null : prev,
-                                )
-                              }
-                              onFocus={() => {
-                                setTreeHasFocus(true);
-                                setRovingNode(sampleNode);
-                              }}
-                            >
-                              <circle cx={0} cy={0} r={7.5} fill="transparent" />
-                              {(selected || isFocused) && (
-                                <circle
-                                  className="board-sample-ring"
-                                  cx={0}
-                                  cy={0}
-                                  r={8.5}
-                                  fill="none"
-                                />
-                              )}
-                              <SampleDotGlyph visual={sampleVm.dotVisual} />
-                            </g>
-                          );
-                        });
+                              />
+                            )}
+                            {posFeature.samples.map(posSample => {
+                              const sampleVm = sampleVmById.get(posSample.sampleId);
+                              if (!sampleVm) return null;
+                              const sampleNode: TreeNodeId = {
+                                kind: "sample",
+                                featureId: posSample.featureId,
+                                sampleId: posSample.sampleId,
+                              };
+                              const nodeKey = treeNodeKey(sampleNode);
+                              const sampleKey = sampleNodeKey(
+                                posSample.featureId,
+                                posSample.sampleId,
+                              );
+                              const selected = sameTreeNode(selectedTreeNode, sampleNode);
+                              const highlighted = highlightPath?.sampleKeys.has(sampleKey) ?? false;
+                              const isFocused =
+                                treeHasFocus && sameTreeNode(effectiveRovingNode, sampleNode);
+                              const isTooltipTarget =
+                                activeSampleTooltip?.meta.featureId === posSample.featureId &&
+                                activeSampleTooltip.meta.sampleId === posSample.sampleId;
+
+                              return (
+                                <g
+                                  key={nodeKey}
+                                  ref={registerTreeRef(nodeKey)}
+                                  role="treeitem"
+                                  tabIndex={tabIndices.get(nodeKey) ?? -1}
+                                  aria-label={sampleVm.ariaLabel}
+                                  aria-selected={selected}
+                                  aria-describedby={isTooltipTarget ? tooltipId : undefined}
+                                  className={[
+                                    "board-sample-dot",
+                                    selected ? "is-selected" : "",
+                                    isFocused ? "is-focused" : "",
+                                    highlighted ? "is-path-highlighted" : "",
+                                  ]
+                                    .filter(Boolean)
+                                    .join(" ")}
+                                  data-feature-id={posSample.featureId}
+                                  data-sample-id={posSample.sampleId}
+                                  data-board-status={sampleVm.status.token.code}
+                                  data-sample-shape={sampleVm.dotVisual.shape}
+                                  data-salience={sampleVm.effectiveSalience}
+                                  transform={`translate(${posSample.alignedPoint.x}, ${posSample.alignedPoint.y})`}
+                                  onClick={() => {
+                                    if (sampleVm.selectIntent) {
+                                      void dispatchIntent(sampleVm.selectIntent);
+                                    }
+                                  }}
+                                  onKeyDown={event => handleTreeKeyDown(sampleNode, event)}
+                                  onMouseEnter={() => setHoveredNode(sampleNode)}
+                                  onMouseLeave={() =>
+                                    setHoveredNode(prev =>
+                                      sameTreeNode(prev, sampleNode) ? null : prev,
+                                    )
+                                  }
+                                  onFocus={() => {
+                                    setTreeHasFocus(true);
+                                    setRovingNode(sampleNode);
+                                  }}
+                                >
+                                  <circle cx={0} cy={0} r={7.5} fill="transparent" />
+                                  {(selected || isFocused) && (
+                                    <circle
+                                      className="board-sample-ring"
+                                      cx={0}
+                                      cy={0}
+                                      r={8.5}
+                                      fill="none"
+                                    />
+                                  )}
+                                  <SampleDotGlyph visual={sampleVm.dotVisual} />
+                                </g>
+                              );
+                            })}
+                          </g>
+                        );
                       })}
                     </g>
                   </svg>

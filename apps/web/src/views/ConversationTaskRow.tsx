@@ -210,9 +210,13 @@ export function ConversationTaskRow({
               {displayAttempt}
             </span>
           )}
-          {row.elapsedLabel && (
-            <span className="m8-live-task-elapsed" title={row.elapsedTitle ?? undefined}>
-              {row.elapsedLabel}
+          {row.timeLabel && (
+            <span
+              className="m8-live-task-elapsed"
+              data-time-kind={row.timeKind ?? undefined}
+              title={row.timeTitle ?? undefined}
+            >
+              {row.timeLabel}
             </span>
           )}
         </button>

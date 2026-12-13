@@ -4327,7 +4327,7 @@ pre {
   background: var(--accent-bg);
 }
 
-.board-tree-feature[data-salience="active"]:not([data-executing="false"]) .board-tree-status-mark {
+.board-tree-feature[data-salience="active"]:not([data-work-status="working"]):not([data-executing="false"]) .board-tree-status-mark {
   animation: pulse 1.2s ease-in-out infinite;
 }
 
@@ -4430,16 +4430,21 @@ pre {
 }
 
 .board-tree-feature[data-work-status="working"] .board-tree-feature-btn {
-  box-shadow: 0 0 0 1px rgba(37, 99, 235, 0.35);
+  background: color-mix(in srgb, var(--accent) 5%, transparent);
 }
 
 .board-tree-feature[data-work-status="working"][data-executing="true"] .board-tree-feature-btn {
-  box-shadow: 0 0 0 1.5px rgba(37, 99, 235, 0.55);
+  background: color-mix(in srgb, var(--accent) 7%, transparent);
 }
 
-.board-tree-feature[data-planned="true"]:not([data-work-status="working"]) .board-tree-feature-btn {
-  outline: 1px dashed rgba(100, 116, 139, 0.55);
-  outline-offset: 1px;
+.board-concern-status-mark {
+  color: var(--warning);
+}
+
+.board-concern-status-mark .board-concern-icon {
+  width: 12px;
+  height: 12px;
+  display: block;
 }
 
 .board-marker-working {
@@ -4448,6 +4453,11 @@ pre {
 
 .board-marker-working[data-executing="true"] svg {
   animation: m8-spin 2.2s linear infinite;
+}
+
+.board-marker-planned {
+  color: var(--text-muted);
+  opacity: 0.78;
 }
 
 .board-marker-merged {
@@ -4593,7 +4603,7 @@ pre {
 }
 
 .board-marker-needs-you {
-  color: var(--accent, var(--text));
+  color: var(--warning);
 }
 
 .board-marker-upcoming {

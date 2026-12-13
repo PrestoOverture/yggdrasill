@@ -1,11 +1,14 @@
 import type { BoardScene } from "@ygg/protocol";
+import { getStrings } from "../i18n/strings.js";
 import {
   deriveBoardFeatureWorkStatus,
+  deriveBoardNodeMarks,
   doesFeatureMatchBoardFilter,
   type BoardFilterKey,
 } from "./board-filters.js";
 import {
   buildFeatureMarkersViewModel,
+  deriveBoardSceneLocale,
   getBoardConcern,
   getSampleDotVisual,
   projectBoardGeometry,
@@ -92,6 +95,7 @@ export function buildGraphViewModel(
 
   const features = new Map(scene.map.features.map(feature => [feature.featureId, feature]));
   const titles = new Map(scene.rail.features.map(feature => [feature.featureId, feature.title]));
+  const boardStrings = getStrings(deriveBoardSceneLocale(scene));
   const nodes = scene.graph.nodes.map(node => {
     const feature = features.get(node.featureId)!;
     const title = titles.get(node.featureId) ?? feature.name;
@@ -103,6 +107,19 @@ export function buildGraphViewModel(
       node.featureId,
       Boolean(interaction.disconnected),
     );
+    const dotVisual = getSampleDotVisual(feature.status.code);
+    const nodeMarks = deriveBoardNodeMarks({
+      status: {
+        code: feature.status.code,
+        text: feature.status.text,
+        dotVisual,
+      },
+      concern,
+      workStatus,
+      markers,
+      showSamples: false,
+      strings: boardStrings,
+    });
     const activeFilter = interaction.activeFilter ?? null;
     const filterDimmed =
       activeFilter !== null &&
@@ -119,11 +136,12 @@ export function buildGraphViewModel(
       title,
       name: feature.name,
       status: feature.status,
-      dotVisual: getSampleDotVisual(feature.status.code),
+      dotVisual,
       signal: feature.signal,
       concern,
       ...(markers ? { markers } : {}),
       workStatus,
+      nodeMarks,
       filterDimmed,
       branchName: node.branchName,
       salience,

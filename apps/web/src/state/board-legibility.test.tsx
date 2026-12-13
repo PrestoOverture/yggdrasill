@@ -6,8 +6,10 @@ import {
   applyBoardSceneM8,
   compileBoardScene,
   compileBoardSceneM8,
+  conversationEntrySchema,
   type BoardM8TaskContext,
   type BoardView,
+  type ConversationCardEntry,
   workItemSchema,
 } from "@ygg/protocol";
 import { setUiLocale } from "../i18n/strings.js";
@@ -22,12 +24,14 @@ import {
   buildHudViewModel,
   buildL1RailViewModel,
   buildL2RailViewModel,
+  getRevealedSampleFeatureIds,
   layoutBoardScene,
 } from "./board-scene.js";
 import { buildGraphViewModel, layoutBoardGraph } from "./board-graph.js";
 import { getStatusVisual } from "./board-tree.js";
 import { BoardNodeMarkers, StatusTokenBadge } from "../views/BoardNodeContent.js";
 import { BoardGraph } from "../views/BoardGraph.js";
+import { FeatureNode } from "../views/BoardView.js";
 
 const SHA_A = "a".repeat(40);
 const SHA_B = "b".repeat(40);
@@ -490,5 +494,361 @@ describe("Board legibility & work status filters (27.3)", () => {
     };
     const l2 = buildL2RailViewModel(l2SampleScene, zhScene);
     expect(l2.boardLocale).toBe("zh");
+  });
+
+  test("27.4 SC2: Board nodes strictly cap marks at 1 evidence + <=1 work + <=1 needs-you (decision only) in Tree & Graph, hide passive samples until hover/focus/select, and keep details reachable in L1", () => {
+    const view = makeSampleBoardView("en");
+    // Add an acceptance concern on plannedFeature (untested) and on problemFeature (failed)
+    const baseScene = compileBoardScene(view);
+    baseScene.map.features = baseScene.map.features.map(f =>
+      f.featureId === "plannedFeature" || f.featureId === "problemFeature"
+        ? {
+            ...f,
+            concern: {
+              code: "acceptance_overridden" as const,
+              workItemId: "w-force",
+              taskNumber: 30,
+              failingCount: 2,
+            },
+          }
+        : f,
+    );
+    baseScene.graph.nodes = baseScene.graph.nodes.map(n =>
+      n.featureId === "plannedFeature" || n.featureId === "problemFeature"
+        ? {
+            ...n,
+            concern: {
+              code: "acceptance_overridden" as const,
+              workItemId: "w-force",
+              taskNumber: 30,
+              failingCount: 2,
+            },
+          }
+        : n,
+    );
+    baseScene.rail.features = baseScene.rail.features.map(f =>
+      f.featureId === "plannedFeature" || f.featureId === "problemFeature"
+        ? {
+            ...f,
+            concern: {
+              code: "acceptance_overridden" as const,
+              workItemId: "w-force",
+              taskNumber: 30,
+              failingCount: 2,
+            },
+          }
+        : f,
+    );
+
+    // Overlap EVERY possible state on `lookup`: working + planned + merged + pending approval decision + samples!
+    // Give `problemFeature` a Ready task (NOT a pending decision) + executing working task.
+    // Give `plannedFeature` a Ready task + planned task + merged task + acceptance concern.
+    const workItems = [
+      workItemSchema.parse({
+        id: "w-working-1",
+        projectId: "proj-1",
+        number: 1,
+        title: "Speed up record lookup",
+        brief: "Index lookup",
+        profileId: "default:codex",
+        branch: "ygg/w1",
+        targetBranch: "main",
+        featureIds: ["lookup", "problemFeature"],
+        dependsOn: [],
+        overlappingWorkItemIds: [],
+        createdAt: "2026-12-13T09:00:00.000Z",
+        updatedAt: "2026-12-13T09:05:00.000Z",
+        state: "working",
+        phase: "worker",
+      }),
+      workItemSchema.parse({
+        id: "w-planned-1",
+        projectId: "proj-1",
+        number: 2,
+        title: "Add JSON stream export",
+        brief: "Stream JSON",
+        profileId: "default:codex",
+        branch: "ygg/w2",
+        targetBranch: "main",
+        featureIds: ["lookup", "plannedFeature"],
+        dependsOn: [],
+        overlappingWorkItemIds: [],
+        createdAt: "2026-12-13T09:00:00.000Z",
+        updatedAt: "2026-12-13T09:01:00.000Z",
+        state: "queued",
+      }),
+      workItemSchema.parse({
+        id: "w-ready-only",
+        projectId: "proj-1",
+        number: 3,
+        title: "Ready CSV tweak",
+        brief: "CSV tweak",
+        profileId: "default:codex",
+        branch: "ygg/w3",
+        targetBranch: "main",
+        featureIds: ["problemFeature", "plannedFeature"],
+        dependsOn: [],
+        overlappingWorkItemIds: [],
+        createdAt: "2026-12-13T08:00:00.000Z",
+        updatedAt: "2026-12-13T08:20:00.000Z",
+        state: "ready",
+        baseSha: SHA_A,
+        tipSha: SHA_B,
+        targetSha: SHA_C,
+        candidateSha: SHA_D,
+        diffStat: "1 file",
+        checks: {
+          outcome: "passed",
+          candidateSha: SHA_D,
+          command: "bun test",
+          cwd: ".",
+          timeoutSec: 900,
+          exitCode: 0,
+          finishedAt: "2026-12-13T08:15:00.000Z",
+        },
+      }),
+      workItemSchema.parse({
+        id: "w-merged-1",
+        projectId: "proj-1",
+        number: 4,
+        title: "Verify audit log writes",
+        brief: "Audit trail",
+        profileId: "default:codex",
+        branch: "ygg/w4",
+        targetBranch: "main",
+        featureIds: ["lookup", "plannedFeature", "verifiedFeature"],
+        dependsOn: [],
+        overlappingWorkItemIds: [],
+        createdAt: "2026-12-13T08:00:00.000Z",
+        updatedAt: "2026-12-13T08:40:00.000Z",
+        state: "landed",
+        landedAt: "2026-12-13T08:40:00.000Z",
+        baseSha: SHA_A,
+        tipSha: SHA_B,
+        targetSha: SHA_C,
+        candidateSha: SHA_D,
+        diffStat: "1 file",
+        checks: {
+          outcome: "passed",
+          candidateSha: SHA_D,
+          command: "bun test",
+          cwd: ".",
+          timeoutSec: 900,
+          exitCode: 0,
+          finishedAt: "2026-12-13T08:35:00.000Z",
+        },
+      }),
+      workItemSchema.parse({
+        id: "w-approval",
+        projectId: "proj-1",
+        number: 5,
+        title: "Run index migration",
+        brief: "Migrate index",
+        profileId: "default:codex",
+        sessionId: "worker-5",
+        branch: "ygg/w5",
+        targetBranch: "main",
+        featureIds: ["lookup"],
+        dependsOn: [],
+        overlappingWorkItemIds: [],
+        createdAt: "2026-12-13T09:02:00.000Z",
+        updatedAt: "2026-12-13T09:03:00.000Z",
+        state: "waiting",
+        wait: {
+          reason: "approval",
+          detail: "Needs approval",
+          owner: { kind: "user" },
+          since: "2026-12-13T09:03:00.000Z",
+          nextCheckAt: "2026-12-13T09:08:00.000Z",
+        },
+      }),
+    ];
+
+    const approvalCard = conversationEntrySchema.parse({
+      id: "card-approval-5",
+      projectId: "proj-1",
+      seq: 1,
+      createdAt: "2026-12-13T09:03:00.000Z",
+      kind: "card",
+      card: {
+        kind: "approval",
+        workItemId: "w-approval",
+        sessionId: "worker-5",
+        requestId: "req-5",
+        title: "bun run migrate",
+        toolKind: "execute",
+        options: [{ optionId: "allow", name: "Allow once", kind: "allow_once" }],
+        resolution: null,
+      },
+    }) as ConversationCardEntry;
+
+    const tasks = new Map<string, BoardM8TaskContext>([
+      ["w-working-1", { executing: true }],
+      ["w-merged-1", { mergedFeatureIds: ["lookup", "plannedFeature", "verifiedFeature"] }],
+    ]);
+
+    const section = compileBoardSceneM8(
+      baseScene,
+      { revision: 2, workItems, cards: [approvalCard], tasks, includeWorkStatus: true },
+      "en",
+    );
+    const scene = applyBoardSceneM8(baseScene, section);
+
+    // Passive view: Tree and Graph both enforce the mark budget
+    const treeNodes = buildFeatureNodeViewModels(scene, "all", null, false);
+    const graphVm = buildGraphViewModel(scene, { level: "L0" }, "all");
+
+    const decisionFeatureIds = new Set(["lookup"]);
+    for (const [mode, nodes] of [
+      ["tree", treeNodes],
+      ["graph", graphVm.nodes],
+    ] as const) {
+      for (const node of nodes) {
+        const hasDecision = decisionFeatureIds.has(node.featureId);
+        // Strictly 1 evidence mark + <= 1 work mark + (1 needs-you mark iff pending decision)
+        expect(node.nodeMarks.evidenceMark, `${mode}:${node.featureId}`).toBeDefined();
+        expect(Boolean(node.nodeMarks.needsYouMark), `${mode}:${node.featureId} needsYou`).toBe(
+          hasDecision,
+        );
+        expect(node.nodeMarks.visibleMarkCount, `${mode}:${node.featureId} budget`).toBeLessThanOrEqual(
+          hasDecision ? 3 : 2,
+        );
+        expect(node.nodeMarks.showSamples, `${mode}:${node.featureId} passive samples hidden`).toBe(
+          false,
+        );
+      }
+
+      // lookup: working > planned > merged -> 1 work mark ("working", static because decision pending) + 1 needs-you
+      const lookupNode = nodes.find(n => n.featureId === "lookup")!;
+      expect(lookupNode.nodeMarks.evidenceMark.kind).toBe("status");
+      expect(lookupNode.nodeMarks.workMark).toMatchObject({ kind: "working", executing: false });
+      expect(lookupNode.nodeMarks.needsYouMark?.kind).toBe("needs_you");
+      expect(lookupNode.nodeMarks.visibleMarkCount).toBe(3);
+
+      // problemFeature: failed + concern -> 1 evidence mark (failed status, not double!) + 1 work mark (working, executing!) + NO needs-you (Ready-only!)
+      const problemNode = nodes.find(n => n.featureId === "problemFeature")!;
+      expect(problemNode.nodeMarks.evidenceMark).toMatchObject({ kind: "status", code: "failed" });
+      expect(problemNode.nodeMarks.workMark).toMatchObject({ kind: "working", executing: true });
+      expect(problemNode.nodeMarks.needsYouMark).toBeNull();
+      expect(problemNode.nodeMarks.visibleMarkCount).toBe(2);
+
+      // plannedFeature: untested + concern -> 1 evidence mark (concern diamond replaces untested!) + 1 work mark (planned > merged) + NO needs-you (Ready-only!)
+      const plannedNode = nodes.find(n => n.featureId === "plannedFeature")!;
+      expect(plannedNode.nodeMarks.evidenceMark).toMatchObject({
+        kind: "concern",
+        code: "acceptance_overridden",
+      });
+      expect(plannedNode.nodeMarks.workMark?.kind).toBe("planned");
+      expect(plannedNode.nodeMarks.needsYouMark).toBeNull();
+      expect(plannedNode.nodeMarks.visibleMarkCount).toBe(2);
+
+      // verifiedFeature: verified + merged -> 1 evidence mark + 1 work mark (merged) + NO needs-you
+      const verifiedNode = nodes.find(n => n.featureId === "verifiedFeature")!;
+      expect(verifiedNode.nodeMarks.evidenceMark).toMatchObject({
+        kind: "status",
+        code: "passed_verified",
+      });
+      expect(verifiedNode.nodeMarks.workMark?.kind).toBe("merged");
+      expect(verifiedNode.nodeMarks.needsYouMark).toBeNull();
+      expect(verifiedNode.nodeMarks.visibleMarkCount).toBe(2);
+
+      // staleFeature: neutral (no tasks) -> 1 evidence mark only
+      const staleNode = nodes.find(n => n.featureId === "staleFeature")!;
+      expect(staleNode.nodeMarks.evidenceMark).toMatchObject({ kind: "status", code: "stale" });
+      expect(staleNode.nodeMarks.workMark).toBeNull();
+      expect(staleNode.nodeMarks.needsYouMark).toBeNull();
+      expect(staleNode.nodeMarks.visibleMarkCount).toBe(1);
+    }
+
+    // Samples reveal ONLY for hovered / focused / selected feature in Tree view
+    const revealed = getRevealedSampleFeatureIds({
+      selectedNode: { kind: "feature", featureId: "lookup" },
+      hoveredNode: { kind: "sample", featureId: "problemFeature", sampleId: "s5" },
+      focusedNode: null,
+    });
+    const activeTreeNodes = buildFeatureNodeViewModels(scene, "all", null, false, revealed);
+    expect(activeTreeNodes.find(n => n.featureId === "lookup")?.nodeMarks.showSamples).toBe(true);
+    expect(activeTreeNodes.find(n => n.featureId === "problemFeature")?.nodeMarks.showSamples).toBe(
+      true,
+    );
+    expect(activeTreeNodes.find(n => n.featureId === "verifiedFeature")?.nodeMarks.showSamples).toBe(
+      false,
+    );
+
+    // SSR markup check: Tree FeatureNode renders strictly 1 evidence mark, <= 1 work mark, no duplicate "Working now" line 2, and no leader passively
+    const treeLayout = layoutBoardScene(scene, 1100, "L0");
+    const noop = () => {};
+    for (const feature of treeNodes) {
+      const positioned = treeLayout.features.find(f => f.featureId === feature.featureId)!;
+      const html = renderToStaticMarkup(
+        <FeatureNode
+          feature={feature}
+          positioned={positioned}
+          selected={false}
+          highlighted={false}
+          leaderHighlighted={false}
+          tabIndex={0}
+          mutationBusy={false}
+          isDragging={false}
+          isDropTarget={false}
+          setNodeRef={noop}
+          onDispatchIntent={noop}
+          onKeyDown={noop}
+          onMouseEnter={noop}
+          onMouseLeave={noop}
+          onFocus={noop}
+          onDragStart={noop}
+          onDragOver={noop}
+          onDragLeave={noop}
+          onDrop={noop}
+          onDragEnd={noop}
+        />,
+      );
+      expect((html.match(/data-evidence-mark="/g) ?? []).length, feature.featureId).toBe(1);
+      expect((html.match(/data-work-mark="/g) ?? []).length, feature.featureId).toBeLessThanOrEqual(
+        1,
+      );
+      expect((html.match(/data-needs-you-mark="/g) ?? []).length, feature.featureId).toBe(
+        decisionFeatureIds.has(feature.featureId) ? 1 : 0,
+      );
+      expect(html, `${feature.featureId} passive leader hidden`).not.toContain("board-tree-leader");
+      if (feature.nodeMarks.workMark?.kind === "working") {
+        expect(html, `${feature.featureId} no duplicate Working now line`).not.toContain(
+          "board-tree-feature-signal",
+        );
+      }
+    }
+
+    // SSR markup check: BoardGraph obeys the exact same mark budget per node
+    const graphHtml = renderToStaticMarkup(
+      <BoardGraph
+        scene={scene}
+        nav={{ level: "L0" }}
+        lens="all"
+        viewport={{ containerWidthPx: 1200, mapClientWidthPx: 900 }}
+        paneRef={{ current: null }}
+        projectName="Records"
+        mutationBusy={false}
+        onDispatchIntent={noop}
+      />,
+    );
+    expect((graphHtml.match(/data-evidence-mark="/g) ?? []).length).toBe(graphVm.nodes.length);
+    expect((graphHtml.match(/data-needs-you-mark="/g) ?? []).length).toBe(1);
+    expect(graphHtml).not.toContain("board-graph-node-signal");
+
+    // Moved details remain fully reachable in L1 inspector
+    const l1Lookup = buildL1RailViewModel(scene, "lookup")!;
+    expect(l1Lookup.waitingForYou?.decisions).toHaveLength(1);
+    expect(l1Lookup.comingUp?.items).toHaveLength(1);
+    expect(l1Lookup.workingTasks).toHaveLength(1);
+    expect(l1Lookup.mergedTasks).toHaveLength(1);
+    expect(l1Lookup.samples.items).toHaveLength(1);
+
+    const l1Planned = buildL1RailViewModel(scene, "plannedFeature")!;
+    expect(l1Planned.header.concern?.code).toBe("acceptance_overridden");
+    expect(l1Planned.waitingForYou?.ready).toHaveLength(1);
+    expect(l1Planned.comingUp?.items).toHaveLength(1);
+    expect(l1Planned.mergedTasks).toHaveLength(1);
+    expect(l1Planned.samples.items).toHaveLength(1);
   });
 });

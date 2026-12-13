@@ -3212,6 +3212,11 @@
   flex-shrink: 0;
 }
 
+.m8-live-task-elapsed[data-time-kind="relative"] {
+  color: var(--text-subtle);
+  font-variant-numeric: normal;
+}
+
 .m8-live-task-actions {
   display: inline-flex;
   align-items: center;

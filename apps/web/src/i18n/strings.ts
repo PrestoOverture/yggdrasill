@@ -916,6 +916,12 @@ export const STRINGS_EN = {
       minutes: (m: number) => `${m}m`,
       hoursMinutes: (h: number, m: number) => `${h}h ${m}m`,
     },
+    relativeTime: {
+      justNow: "just now",
+      minutesAgo: (m: number) => `${m}m ago`,
+      hoursAgo: (h: number) => `${h}h ago`,
+      daysAgo: (d: number) => `${d}d ago`,
+    },
   },
   boardFilters: {
     working: "Working",
@@ -1787,6 +1793,12 @@ export const STRINGS_ZH: StringsCatalog = {
       minutesSeconds: (m: number, s: number) => `${m} 分 ${s} 秒`,
       minutes: (m: number) => `${m} 分钟`,
       hoursMinutes: (h: number, m: number) => `${h} 小时 ${m} 分`,
+    },
+    relativeTime: {
+      justNow: "刚刚",
+      minutesAgo: (m: number) => `${m} 分钟前`,
+      hoursAgo: (h: number) => `${h} 小时前`,
+      daysAgo: (d: number) => `${d} 天前`,
     },
   },
   boardFilters: {

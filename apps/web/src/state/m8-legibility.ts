@@ -35,11 +35,35 @@ export const TERMINAL_WORK_ITEM_STATES = new Set<WorkItem["state"]>([
   "discarded",
 ]);
 
+export const FINISHED_WORK_ITEM_STATES = new Set<WorkItem["state"]>([
+  "ready",
+  "landed",
+  "failed",
+  "interrupted",
+  "cancelled",
+  "discarded",
+]);
+
+export const LIVE_TIMER_TONES = new Set<TaskRowVisualTone>([
+  "working",
+  "needs_you",
+  "stalled",
+]);
+
+export const FINISHED_TIME_TONES = new Set<TaskRowVisualTone>([
+  "ready",
+  "merged",
+  "failed",
+  "stopped",
+]);
+
 export const ANIMATED_WORK_ITEM_STATES = new Set<WorkItem["state"]>([
   "working",
   "reviewing",
   "landing",
 ]);
+
+export type TaskRowTimeKind = "elapsed" | "relative" | null;
 
 export const APPROVAL_INLINE_MAX_LINES = 2;
 export const APPROVAL_INLINE_MAX_CHARS_PER_LINE = 84;
@@ -75,8 +99,12 @@ export type TaskRowViewModel = {
   needsYouKind: TaskRowNeedsYouKind;
   needsYouLabel: string | null;
   animated: boolean;
+  timeKind: TaskRowTimeKind;
+  timeLabel: string | null;
+  timeTitle: string | null;
   elapsedLabel: string | null;
   elapsedTitle: string | null;
+  relativeTimeLabel: string | null;
   attempt: number;
   showAttempt: boolean;
   attemptLabel: string | null;
@@ -189,6 +217,76 @@ export function formatElapsedDuration(
   const hours = Math.floor(totalMins / 60);
   const remMins = totalMins % 60;
   return strings.legibility.elapsed.hoursMinutes(hours, remMins);
+}
+
+/**
+ * Formats a quiet relative completion time ("just now", "5m ago", "2h ago", "3d ago")
+ * for finished Task rows so they never display a ticking timer or "0s".
+ */
+export function formatRelativeTimeAgo(
+  atIso: string | undefined,
+  nowMs: number,
+  strings: StringsCatalog = STRINGS,
+): string | null {
+  if (!atIso) return null;
+  const atMs = Date.parse(atIso);
+  if (!Number.isFinite(atMs) || !Number.isFinite(nowMs)) return null;
+  const diffSec = Math.max(0, Math.floor((nowMs - atMs) / 1000));
+  if (diffSec < 60) {
+    return strings.legibility.relativeTime.justNow;
+  }
+  const totalMins = Math.floor(diffSec / 60);
+  if (totalMins < 60) {
+    return strings.legibility.relativeTime.minutesAgo(totalMins);
+  }
+  const totalHours = Math.floor(totalMins / 60);
+  if (totalHours < 24) {
+    return strings.legibility.relativeTime.hoursAgo(totalHours);
+  }
+  const totalDays = Math.floor(totalHours / 24);
+  return strings.legibility.relativeTime.daysAgo(totalDays);
+}
+
+/**
+ * Returns true only for WorkItems that currently display a running elapsed timer
+ * (Working / Reviewing / Merging / Needs you / Stalled).
+ */
+export function isLiveWorkItemForTimer(
+  item: WorkItem,
+  pendingDecisions: readonly PendingDecisionEntry[] = [],
+): boolean {
+  if (item.stall) return true;
+  if (item.state === "working" || item.state === "reviewing" || item.state === "landing") {
+    return true;
+  }
+  if (item.state === "waiting" && (item.wait.reason === "approval" || item.wait.reason === "input")) {
+    return true;
+  }
+  return pendingDecisions.some(decision => decision.card.workItemId === item.id);
+}
+
+/**
+ * Computes a stable demo reference clock slightly after the newest demo timestamp
+ * so demo Task rows display realistic durations instead of multi-day wall-clock drift.
+ */
+export function resolveDemoClockMs(
+  workItems: readonly WorkItem[],
+  entries: readonly ConversationEntry[],
+  fallbackNowMs: number,
+): number {
+  let latest = 0;
+  for (const item of workItems) {
+    for (const iso of [item.updatedAt, item.createdAt, item.state === "landed" ? item.landedAt : undefined]) {
+      if (!iso) continue;
+      const ts = Date.parse(iso);
+      if (Number.isFinite(ts) && ts > latest) latest = ts;
+    }
+  }
+  for (const entry of entries) {
+    const ts = Date.parse(entry.createdAt);
+    if (Number.isFinite(ts) && ts > latest) latest = ts;
+  }
+  return latest > 0 ? latest + 2 * 60_000 : fallbackNowMs;
 }
 
 /**
@@ -641,12 +739,31 @@ export function deriveTaskRowViewModel(params: {
     animated = !disconnected;
   }
 
-  const startIso = activeStall?.since ?? item?.createdAt;
-  const endMs =
-    item && TERMINAL_WORK_ITEM_STATES.has(item.state)
-      ? Date.parse(item.state === "landed" ? item.landedAt : item.updatedAt) || nowMs
-      : nowMs;
-  const elapsedLabel = formatElapsedDuration(startIso, endMs, strings);
+  let timeKind: TaskRowTimeKind = null;
+  let elapsedLabel: string | null = null;
+  let relativeTimeLabel: string | null = null;
+  let timeTitle: string | null = null;
+
+  if (LIVE_TIMER_TONES.has(tone)) {
+    const startIso =
+      activeStall?.since ??
+      (tone === "needs_you" && item?.state === "waiting" ? item.wait.since : undefined) ??
+      item?.createdAt;
+    elapsedLabel = formatElapsedDuration(startIso, nowMs, strings);
+    timeKind = elapsedLabel ? "elapsed" : null;
+    timeTitle = startIso ?? null;
+  } else if (FINISHED_TIME_TONES.has(tone)) {
+    const finishedAtIso = item
+      ? item.state === "landed"
+        ? item.landedAt
+        : item.updatedAt
+      : undefined;
+    relativeTimeLabel = formatRelativeTimeAgo(finishedAtIso, nowMs, strings);
+    timeKind = relativeTimeLabel ? "relative" : null;
+    timeTitle = finishedAtIso ?? null;
+  }
+
+  const timeLabel = elapsedLabel ?? relativeTimeLabel;
 
   const hasWarningMark =
     item?.state === "ready" &&
@@ -666,8 +783,12 @@ export function deriveTaskRowViewModel(params: {
     needsYouKind,
     needsYouLabel,
     animated,
+    timeKind,
+    timeLabel,
+    timeTitle,
     elapsedLabel,
-    elapsedTitle: startIso ?? null,
+    elapsedTitle: timeTitle,
+    relativeTimeLabel,
     attempt,
     showAttempt,
     attemptLabel,

@@ -39,7 +39,8 @@ import {
   buildConversationTimeline,
   buildDecisionsTrayViewModel,
   buildLiveBarViewModel,
-  TERMINAL_WORK_ITEM_STATES,
+  isLiveWorkItemForTimer,
+  resolveDemoClockMs,
   type RoutedChipViewModel,
 } from "../state/m8-legibility.js";
 import { derivePendingDecisionsFromEntries } from "../state/m8-store.js";
@@ -360,24 +361,10 @@ export function ConversationView({
 
   // Elapsed timer ticks every 15s only while live work is running and connected.
   const hasLiveWorkItems = useMemo(
-    () => workItems.some(item => !TERMINAL_WORK_ITEM_STATES.has(item.state)),
-    [workItems],
+    () => workItems.some(item => isLiveWorkItemForTimer(item, pendingDecisions)),
+    [workItems, pendingDecisions],
   );
-  const [clockMs, setClockMs] = useState(() => {
-    if (isDemoMode) {
-      let latest = Date.now();
-      for (const item of workItems) {
-        const ts = Date.parse(item.updatedAt);
-        if (Number.isFinite(ts) && ts > latest) latest = ts;
-      }
-      for (const entry of entries) {
-        const ts = Date.parse(entry.createdAt);
-        if (Number.isFinite(ts) && ts > latest) latest = ts;
-      }
-      return latest;
-    }
-    return Date.now();
-  });
+  const [clockMs, setClockMs] = useState(() => Date.now());
 
   useEffect(() => {
     if (disconnected || isDemoMode || !hasLiveWorkItems) return;
@@ -385,6 +372,11 @@ export function ConversationView({
     const id = window.setInterval(() => setClockMs(Date.now()), 15_000);
     return () => window.clearInterval(id);
   }, [disconnected, isDemoMode, hasLiveWorkItems]);
+
+  const effectiveNowMs = useMemo(
+    () => (isDemoMode ? resolveDemoClockMs(workItems, entries, clockMs) : clockMs),
+    [isDemoMode, workItems, entries, clockMs],
+  );
 
   const timeline = useMemo(
     () =>
@@ -394,9 +386,9 @@ export function ConversationView({
         outcomes: taskOutcomes,
         pendingDecisions,
         disconnected,
-        nowMs: clockMs,
+        nowMs: effectiveNowMs,
       }),
-    [entries, workItems, taskOutcomes, pendingDecisions, disconnected, clockMs],
+    [entries, workItems, taskOutcomes, pendingDecisions, disconnected, effectiveNowMs],
   );
 
   const liveBar = useMemo(

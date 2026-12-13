@@ -4,7 +4,13 @@ import {
   type StatusVisual,
 } from "../state/board-tree.js";
 import { getStrings, type UiLocale } from "../i18n/strings.js";
-import type { BoardFeatureWorkStatus } from "../state/board-filters.js";
+import type {
+  BoardFeatureWorkStatus,
+  BoardNodeEvidenceMark,
+  BoardNodeMarksViewModel,
+  BoardNodeNeedsYouMark,
+  BoardNodeWorkMark,
+} from "../state/board-filters.js";
 import type { BoardConcernViewModel } from "../state/board-scene.js";
 import type { BoardFeatureMarkersViewModel } from "../state/board-m8.js";
 import type { BoardScene } from "@ygg/protocol";
@@ -158,6 +164,43 @@ export function SampleDotGlyph({ visual }: { visual: SampleDotVisual }) {
   }
 }
 
+export function BoardEvidenceMark({
+  mark,
+  executing,
+}: {
+  mark: BoardNodeEvidenceMark;
+  executing?: boolean;
+}) {
+  if (mark.kind === "concern") {
+    return (
+      <span
+        className="board-tree-status-mark board-concern-status-mark"
+        data-concern={mark.code}
+        data-emphasized={mark.emphasized}
+        data-evidence-mark="concern"
+        role="img"
+        aria-label={mark.label}
+        title={mark.label}
+      >
+        <ConcernIcon />
+      </span>
+    );
+  }
+  return (
+    <span
+      className="board-tree-status-mark"
+      data-board-status={mark.code}
+      data-evidence-mark="status"
+      data-executing={executing === undefined ? undefined : executing ? "true" : "false"}
+      role="img"
+      aria-label={mark.label}
+      title={mark.label}
+    >
+      <TreeStatusGlyph visual={mark.dotVisual} />
+    </span>
+  );
+}
+
 export function TreeStatusGlyph({ visual }: { visual: SampleDotVisual }) {
   return (
     <svg
@@ -297,82 +340,118 @@ export function WorkingRingIcon({ executing }: { executing: boolean }) {
   );
 }
 
+/** Crisp git-merge glyph: distinct from test-pass checkmarks in both color and grayscale. */
 export function MergedCheckIcon() {
   return (
     <svg className="board-marker-svg" viewBox="0 0 12 12" width="11" height="11" aria-hidden="true">
+      <circle cx="3.2" cy="2.9" r="1.45" fill="none" stroke="currentColor" strokeWidth="1.35" />
+      <circle cx="3.2" cy="9.1" r="1.45" fill="none" stroke="currentColor" strokeWidth="1.35" />
+      <circle cx="8.8" cy="6.1" r="1.45" fill="none" stroke="currentColor" strokeWidth="1.35" />
       <path
-        d="M2.5 6.2L4.9 8.6L9.5 3.6"
+        d="M3.2 4.35V7.65M3.2 4.35C3.2 6.0 5.9 6.1 7.35 6.1"
         fill="none"
         stroke="currentColor"
-        strokeWidth="1.6"
+        strokeWidth="1.35"
         strokeLinecap="round"
-        strokeLinejoin="round"
       />
     </svg>
   );
 }
 
 export function BoardNodeMarkers({
+  nodeMarks,
   markers,
   workStatus,
   locale,
 }: {
+  nodeMarks?: BoardNodeMarksViewModel;
   markers?: BoardFeatureMarkersViewModel;
   workStatus?: BoardFeatureWorkStatus;
   locale?: UiLocale;
 }) {
-  const showWorking = Boolean(workStatus?.isWorking && !markers?.needsYou);
-  const showMerged = Boolean(workStatus?.isMerged);
-  if (!markers?.needsYou && !markers?.upcoming && !showWorking && !showMerged) return null;
   const strings = getStrings(locale);
-  const workingLabel = workStatus?.isExecuting
-    ? strings.boardStatus.executing
-    : strings.boardStatus.working;
+
+  let workMark: BoardNodeWorkMark | null = nodeMarks?.workMark ?? null;
+  let needsYouMark: BoardNodeNeedsYouMark | null = nodeMarks?.needsYouMark ?? null;
+
+  if (!nodeMarks) {
+    if (workStatus?.isWorking) {
+      workMark = {
+        kind: "working",
+        executing: workStatus.isExecuting,
+        label: workStatus.isExecuting ? strings.boardStatus.executing : strings.boardStatus.working,
+      };
+    } else if (workStatus?.isPlanned || markers?.upcoming) {
+      workMark = {
+        kind: "planned",
+        label: markers?.upcoming?.text ?? strings.boardStatus.planned,
+      };
+    } else if (workStatus?.isMerged) {
+      workMark = {
+        kind: "merged",
+        label: strings.boardStatus.merged,
+      };
+    }
+
+    if (workStatus?.hasNeedsYou || (!workStatus && markers?.needsYou)) {
+      needsYouMark = {
+        kind: "needs_you",
+        label: markers?.needsYou?.text ?? strings.boardStatus.needsYou,
+      };
+    }
+  }
+
+  if (!workMark && !needsYouMark) return null;
+
   return (
     <span className="board-node-markers">
-      {markers?.needsYou && (
-        <span
-          className="board-marker board-marker-needs-you"
-          data-board-marker="needs-you"
-          role="img"
-          aria-label={markers.needsYou.text}
-          title={markers.needsYou.text}
-        >
-          <NeedsYouIcon />
-        </span>
-      )}
-      {showWorking && workStatus && (
+      {workMark?.kind === "working" && (
         <span
           className="board-marker board-marker-working"
           data-board-marker="working"
-          data-executing={workStatus.isExecuting ? "true" : "false"}
+          data-work-mark="working"
+          data-executing={workMark.executing ? "true" : "false"}
           role="img"
-          aria-label={workingLabel}
-          title={workingLabel}
+          aria-label={workMark.label}
+          title={workMark.label}
         >
-          <WorkingRingIcon executing={workStatus.isExecuting} />
+          <WorkingRingIcon executing={workMark.executing} />
         </span>
       )}
-      {showMerged && (
+      {workMark?.kind === "planned" && (
+        <span
+          className="board-marker board-marker-planned"
+          data-board-marker="planned"
+          data-work-mark="planned"
+          role="img"
+          aria-label={workMark.label}
+          title={workMark.label}
+        >
+          <UpcomingIcon />
+        </span>
+      )}
+      {workMark?.kind === "merged" && (
         <span
           className="board-marker board-marker-merged"
           data-board-marker="merged"
+          data-work-mark="merged"
           role="img"
-          aria-label={strings.boardStatus.merged}
-          title={strings.boardStatus.merged}
+          aria-label={workMark.label}
+          title={workMark.label}
         >
           <MergedCheckIcon />
         </span>
       )}
-      {markers?.upcoming && (
+      {needsYouMark && (
         <span
-          className="board-marker board-marker-upcoming"
-          data-board-marker="upcoming"
+          className="board-marker board-marker-needs-you"
+          data-board-marker="needs-you"
+          data-needs-you-mark="true"
           role="img"
-          aria-label={markers.upcoming.text}
-          title={markers.upcoming.text}
+          aria-label={needsYouMark.label}
+          title={needsYouMark.label}
         >
-          <UpcomingIcon />
+          <NeedsYouIcon />
         </span>
       )}
     </span>
