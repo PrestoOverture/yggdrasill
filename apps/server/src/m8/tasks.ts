@@ -119,7 +119,15 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
   function update(record: TaskRecord, patch: Partial<WorkItem>): TaskRecord {
     const item = { ...record.item, ...patch, updatedAt: date() } as WorkItem;
     if (item.state !== "waiting" && "wait" in item) delete (item as Partial<typeof item>).wait;
+    if (patch.lastActivityAt || record.item.state !== item.state || record.workerFinished && item.state === "working") {
+      delete item.stall;
+    }
     const pending = record.pendingAcceptance;
+    if (item.state !== "working") delete item.phase;
+    else if (pending) item.phase = "acceptance";
+    else if (record.workerFinished) item.phase = item.candidateSha ? "checking" : "integrating";
+    else if (record.integrationRepairSent || record.reworkFrom) item.phase = "repairing";
+    else item.phase = "worker";
     if (item.state === "working" && pending) {
       item.acceptanceActivity = pending.revision === undefined ? "candidate" : "base_revision";
     } else {
@@ -343,6 +351,7 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
 
   async function fail(record: TaskRecord, detail: string) {
     projectState.write(record.item.projectId, tx => {
+      clearStalls(tx, record.item);
       const failed = update({ ...record, activeDelivery: undefined, pendingFinish: undefined }, { state: "failed", detail });
       tx.task(failed);
       db.outcomes.append(failed, date(), "failed", "worker_error");
@@ -533,9 +542,9 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
     const allowed = () => !stopped && !signal.aborted && current().workerFinished && current().item.state === "working";
 
     function integrationFailed(caughtBy: TaskOutcomeCaughtBy, detail: string, evidence?: Partial<WorkItem>,
-      canRepair = true, failure?: TaskFailure) {
+      canRepair = true, failure?: TaskFailure, conflictPrompt?: string) {
       const record = current();
-      const repairText = caughtBy === "merge_conflict" ? detail :
+      const repairText = conflictPrompt ??
         `Integration of your committed work failed. Fix the issue in your worker worktree.\n\n${detail}`;
       if (canRepair) {
         try {
@@ -547,6 +556,7 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
       }
       const messageId = canRepair ? randomUUID() : undefined;
       const paused = !canRepair || record.integrationRepairSent;
+      if (failure?.kind === "merge_conflict" && paused) failure = { ...failure, repair: "paused" };
       const checks = evidence?.checks;
       projectState.write(id, tx => {
         tx.card({ kind: "task_failed", ...cardFields(record.item), detail, ...(failure && { failure }), ...(checks && { checks }) });
@@ -567,7 +577,7 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
         if (paused) {
           const summary = canRepair ? "Integration still needs attention after a worker retry" :
             "The integration check needs attention before the Task can continue";
-          if (caughtBy === "merge_conflict") wake(tx, record, `${summary}\n${detail}`);
+          if (conflictPrompt) wake(tx, record, `${summary}\n${conflictPrompt}`);
           else wake(tx, record, summary, detail);
           refreshDependents(tx, rejected.item);
         }
@@ -618,13 +628,16 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
             undefined, true, { kind: "conflict_markers", tipSha, files });
         } else if (error instanceof IntegrationConflict) {
           const { targetSha, files } = error;
-          integrationFailed("merge_conflict", [
-            `Merge conflicts with ${JSON.stringify(current().item.targetBranch)} at ${targetSha}.`,
+          const { targetBranch } = current().item;
+          const prompt = [
+            `Merge conflicts with ${JSON.stringify(targetBranch)} at ${targetSha}.`,
             `Read each listed file's target version with git show ${targetSha}:<file> (quote the argument if needed).`,
             "Edit the files in your worktree to include the target version plus your Task's changes. Keep both sides' intent and account for any files deleted on the target.",
             "Do not use git merge, git rebase, or git checkout of other refs. Finish the turn as usual. The server commits your edits.",
             "Conflicting files:", ...files.map(file => JSON.stringify(file)),
-          ].join("\n"));
+          ].join("\n");
+          integrationFailed("merge_conflict", "Merge conflict", undefined, true,
+            { kind: "merge_conflict", files, targetBranch, repair: "retrying" }, prompt);
         } else {
           const detail = error instanceof BoardError || error instanceof WorktreeError ? error.message : "Could not build the integration candidate";
           integrationFailed("runner", detail);
@@ -1146,7 +1159,10 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
       ...record, landOverride: failed ? "acceptance_failed" : reviewing ? "unreviewed" : undefined,
       suppressAcceptanceProof: record.acceptance ? failed || reviewing : undefined,
     }, { state: "landing", detail: undefined });
-    const item = projectState.write(project.id, tx => tx.task(prepared));
+    const item = projectState.write(project.id, tx => {
+      clearStalls(tx, record.item);
+      return tx.task(prepared);
+    });
     const landing = { ...prepared, item: item as Landable };
     const done = Promise.resolve().then(async () => {
       await mutateWorktrees(project.path, async () => {
@@ -1344,7 +1360,7 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
     if (!isTurnActivity(event)) return;
     if (item.state !== "working" || record.workerFinished) return;
     const last = item.lastActivityAt ? Date.parse(item.lastActivityAt) : 0;
-    if (now() - last < 1000) return;
+    if (!item.stall && now() - last < 1000) return;
     projectState.write(project.id, tx => { clearStalls(tx, item); tx.task(update(record, { lastActivityAt: date() })); });
   }
 
@@ -1390,6 +1406,15 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
   async function reconcile(project: Project, activityMs: number) {
     for (let record of records(project.id)) {
       if (stopped) return;
+      // Older records carry the watchdog alert only in conversation history.
+      if (["working", "waiting", "ready"].includes(record.item.state)) {
+        const alert = projectState.cards(project.id, record.item.id).find(({ card }) =>
+          card.kind === "task_stalled" && !card.clearedAt)?.card;
+        if (alert?.kind === "task_stalled" && !record.item.stall) {
+          record.item.stall = { reason: alert.reason, since: alert.since };
+          projectState.write(project.id, tx => tx.task(record));
+        }
+      }
       if (record.hostCheckId) {
         await removeHostCheck(record.hostCheckId).catch(() => console.error("Could not remove the interrupted host check checkout"));
         record = update({ ...record, hostCheckId: undefined }, {
@@ -1444,7 +1469,7 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
         });
         projectState.write(project.id, tx => tx.task(record));
       }
-      if (item.state === "working" && record.pendingAcceptance && !record.item.acceptanceActivity) {
+      if (item.state === "working" && (!item.phase || (record.pendingAcceptance && !item.acceptanceActivity))) {
         // Pending gates saved by earlier versions can resume with their activity exposed.
         record = update(record, {});
         projectState.write(project.id, tx => tx.task(record));
@@ -1465,9 +1490,12 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
           .catch(() => console.error("Could not remove the interrupted falsification checkout"));
       }
       if (record.activeDelivery || (item.state === "working" && !record.workerFinished && !record.pendingFinish)) {
-        projectState.write(project.id, tx => tx.task(update({ ...record, activeDelivery: undefined }, {
-          state: "interrupted", detail: "Worker turn interrupted by a server restart",
-        })));
+        projectState.write(project.id, tx => {
+          clearStalls(tx, item);
+          tx.task(update({ ...record, activeDelivery: undefined }, {
+            state: "interrupted", detail: "Worker turn interrupted by a server restart",
+          }));
+        });
       }
     }
     watchReviews(project, activityMs);
@@ -1539,18 +1567,27 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
         card.kind === "task_stalled" && card.reason === reason && !card.clearedAt)) continue;
       projectState.write(id, tx => {
         tx.card({ kind: "task_stalled", ...cardFields(item), reason, since });
+        tx.task({ ...record, item: { ...item, stall: { reason, since } } });
         if (reason === "no_activity") wake(tx, record, "Worker has stopped reporting activity");
       });
     }
   }
 
-  /** Server facts for a Ready Task on the Board, decided as the Merge route decides them. */
+  /** Only the exact running review turn counts. Other coordinator work leaves that Task static. */
   function boardContext(record: TaskRecord): BoardM8TaskContext {
-    const { item } = record;
-    const stall = projectState.cards(item.projectId, item.id).find(({ card }) =>
-      card.kind === "task_stalled" && card.reason === "ready_overdue" && !card.clearedAt);
+    const { item, review } = record;
+    const running = (id?: string) => !!id && sessions.connected(id) && store.getSession(id)?.status === "running";
+    if (item.state !== "ready") {
+      if (stopped || stopping.has(item.id) || item.stall || item.acceptance?.stalled) return { executing: false };
+      if (item.state === "reviewing") {
+        return { executing: !!review && running(review.sessionId) && db.project(item.projectId).turn?.id === review.turnId };
+      }
+      if (item.state === "landing") return { executing: landings.has(item.id) };
+      return { executing: record.workerFinished ? integrations.has(item.id) :
+        !!record.activeDelivery && running(item.sessionId) };
+    }
     return {
-      ...(stall?.card.kind === "task_stalled" && { readyOverdueSince: stall.card.since }),
+      ...(item.stall?.reason === "ready_overdue" && { readyOverdueSince: item.stall.since }),
       ...(acceptanceFailed(record) && { acceptanceFailed: true }),
       ...((hasFollowUp(record) || (record.acceptanceRebuild && !record.acceptanceRebuild.decision) ||
         stopping.has(item.id) || landings.has(item.id)) && { mergeBlocked: true }),

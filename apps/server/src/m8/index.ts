@@ -3,7 +3,7 @@ import type {
   AgentEvent, AskCoordinatorQuestionRequest, ConversationHistoryQuery, ConversationMessageEntry, CreateWorkItemRequest, EventEnvelope,
   Project, SendConversationMessageRequest, UpdateProjectSettingsRequest,
 } from "@ygg/protocol";
-import { DEFAULT_CONVERSATION_PAGE_SIZE } from "@ygg/protocol";
+import { DEFAULT_CONVERSATION_PAGE_SIZE, toolKindSchema } from "@ygg/protocol";
 import { DockerContainerEngine } from "../acceptance/docker.js";
 import { createAcceptancePackages } from "../acceptance/packages.js";
 import type { AcceptanceRunOptions, ContainerEngine } from "../acceptance/runner.js";
@@ -17,7 +17,7 @@ import { createBoardM8Signals, readBoardM8Snapshot } from "./board-snapshot.js";
 import { createCoordinator, personTurnText } from "./coordinator.js";
 import { createProjectState } from "./project-state.js";
 import { loadScopeBoard, validateFeatureIds } from "./task-git.js";
-import { createTasks } from "./tasks.js";
+import { createTasks, isTurnActivity } from "./tasks.js";
 
 export type M8Timings = {
   now: () => number;
@@ -41,7 +41,7 @@ export function createM8Engine(store: Store, sessions: SessionManager, hub: Retu
   dataDir: string, overrides?: Partial<M8Timings>, engine: ContainerEngine = new DockerContainerEngine(),
   acceptanceOptions?: AcceptanceRunOptions) {
   const timings = { ...defaults, ...overrides };
-  const boardSignals = createBoardM8Signals(store, hub.publishBoardM8);
+  const boardSignals = createBoardM8Signals(hub.publishBoardM8);
   const projectState = createProjectState(store, frame => {
     hub.publishM8(frame);
     boardSignals.frame(frame);
@@ -78,6 +78,7 @@ export function createM8Engine(store: Store, sessions: SessionManager, hub: Retu
       projectState.write(id, tx => {
         tx.card({
           kind: "approval", sessionId, workItemId: taskId, requestId: event.requestId, title: event.title,
+          toolKind: toolKindSchema.safeParse(event.toolKind).data,
           options: event.options, toolCallId: event.toolCallId, subagentId: event.subagentId, resolution: null,
         });
         if (taskId) tasks.refreshWait(tx, tasks.check(id, taskId));
@@ -98,7 +99,10 @@ export function createM8Engine(store: Store, sessions: SessionManager, hub: Retu
     const current = store.getProject(session.projectId);
     if (!current) return;
     const record = tasks.fromSession(current.id, sessionId);
-    const isCoordinator = db.project(current.id).conversation.coordinator?.sessionId === sessionId;
+    const { conversation, revision } = db.project(current.id);
+    const isCoordinator = conversation.coordinator?.sessionId === sessionId;
+    // A location may arrive between throttled lastActivityAt writes, even as the last event of a burst.
+    if (record && (isTurnActivity(event) || event.kind === "status")) boardSignals.schedule(current.id, revision);
     if (!record && !isCoordinator) return;
     if (event.kind === "approval_request" || event.kind === "approval_resolved") {
       approvalEvent(current, sessionId, record?.item.id, event);
@@ -350,7 +354,8 @@ export function createM8Engine(store: Store, sessions: SessionManager, hub: Retu
       const { revision, conversation } = coordinator.snapshot(current.id);
       const page = db.history(current.id, beforeSeq, limit + 1);
       const entries = page.slice(-limit);
-      return { revision, conversation, entries, nextBeforeSeq: page.length > limit ? entries[0].seq : null };
+      return { revision, conversation, entries, pendingDecisions: db.pendingDecisionCards(current.id),
+        nextBeforeSeq: page.length > limit ? entries[0].seq : null };
     },
     list(current: Project) {
       return { revision: db.project(current.id).revision, workItems: tasks.records(current.id).map(({ item }) => item) };

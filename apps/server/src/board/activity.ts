@@ -4,7 +4,7 @@ import type { Board, FeatureView, SessionInfo } from "@ygg/protocol";
 import { readManagedWorktrees } from "../orchestration/worktrees.js";
 import type { Store } from "../store/index.js";
 import { isMissing, reportFile } from "./files.js";
-import { git, gitLine, type Repository } from "./git.js";
+import { git, gitFields, gitLine, type Repository } from "./git.js";
 import { matchFeaturesByPaths } from "./pathspecs.js";
 
 type Activity = Map<string, NonNullable<FeatureView["activeBy"]>[number][]>;
@@ -34,14 +34,12 @@ async function worktreeMatches(path: string, mainHead: string, features: Feature
     const base = reflog.split("\n").at(-1) || commonBase;
     if (head !== base && head === commonBase) return [];
 
-    const matches = await Promise.all(features.map(async ({ id, paths }) => {
-      const [tracked, untracked] = await Promise.all([
-        git(path, "diff", "--name-only", "--no-renames", "-z", base, "--", ...paths),
-        git(path, "ls-files", "--others", "--exclude-standard", "-z", "--", ...paths),
-      ]);
-      return tracked || untracked ? [id] : [];
-    }));
-    return matches.flat();
+    // Read each path once, even on Boards with many features.
+    const [tracked, untracked] = await Promise.all([
+      git(path, "diff", "--name-only", "--no-renames", "-z", base, "--"),
+      git(path, "ls-files", "--others", "--exclude-standard", "-z", "--"),
+    ]);
+    return await matchFeaturesByPaths(path, [...gitFields(tracked), ...gitFields(untracked)], features, head);
   } catch (error) {
     // A run can discard its worktree while the board is being read.
     const exists = await stat(path).then(() => true, statError => {
@@ -53,8 +51,8 @@ async function worktreeMatches(path: string, mainHead: string, features: Feature
   }
 }
 
-// An M8 Task worker's worktree diff counts while its worker can still change it.
-const liveTaskStates = new Set(["working", "waiting"]);
+// Keep observed scope through candidate review and Merge.
+const liveTaskStates = new Set(["working", "waiting", "reviewing", "landing"]);
 const liveSession = (session: SessionInfo) => session.status === "running" || session.status === "awaiting_approval";
 
 /** Sessions whose managed worktree diff counts as activity: M2 run workers and live M8 Task workers. */
@@ -68,10 +66,10 @@ export function worktreeSessionIds(store: Store, projectId: string, sessions = s
 
 export async function readBoardActivity(
   repo: Repository, features: Features, store: Store, projectId: string,
-): Promise<Activity> {
-  const activity: Activity = new Map();
+) {
+  const observed: Activity = new Map();
   const mapped = features.filter(feature => feature.paths.length);
-  if (!mapped.length) return activity;
+
   const sessions = store.listSessions(projectId);
   const diffSessions = worktreeSessionIds(store, projectId, sessions);
   // A live Task worker reports tool-call paths inside its worktree, also during a follow-up on a Ready Task.
@@ -80,7 +78,7 @@ export async function readBoardActivity(
   const runPaths = new Set(worktreeSessions.map(session => session.cwd));
   const managedPaths = new Set<string>();
   const worktrees = new Map<string, Promise<string[]>>();
-  if (runPaths.size) {
+  if (mapped.length && runPaths.size) {
     const { mainPath, managed } = await readManagedWorktrees(repo, runPaths);
     if (managed.length) {
       const mainHead = await gitLine(mainPath, "rev-parse", "--verify", "HEAD");
@@ -116,10 +114,24 @@ export async function readBoardActivity(
   for (const [index, ids] of touched.entries()) {
     const { id: sessionId, title } = sessions[index];
     for (const id of ids) {
-      const sources = activity.get(id) ?? [];
+      const sources = observed.get(id) ?? [];
       sources.push({ sessionId, title });
-      activity.set(id, sources);
+      observed.set(id, sources);
     }
   }
-  return activity;
+  // Declared scope also lights up unmapped features. Never attribute it to a tool or diff.
+  const active = new Map(observed);
+  const bySession = new Map(sessions.map(session => [session.id, session]));
+  for (const { item } of store.m8.tasks.list(projectId)) {
+    if (!item.sessionId || !["working", "reviewing", "landing"].includes(item.state)) continue;
+    const session = bySession.get(item.sessionId);
+    if (!session) continue;
+    for (const id of item.featureIds) {
+      const sources = active.get(id) ?? [];
+      if (!sources.some(source => source.sessionId === session.id)) {
+        active.set(id, [...sources, { sessionId: session.id, title: session.title }]);
+      }
+    }
+  }
+  return { active, observed };
 }

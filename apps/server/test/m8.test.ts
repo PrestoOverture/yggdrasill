@@ -26,6 +26,7 @@ import { appendBoardRun, boardStatePath, readBoardState } from "../src/board/sta
 import { updateBoard } from "../src/board/write.js";
 import { startServer } from "../src/index.js";
 import { confine, confineProfileCheck } from "../src/m8/confinement.js";
+import { createProjectState } from "../src/m8/project-state.js";
 import { isQuietCoordinatorRead } from "../src/m8/coordinator-reads.js";
 import { candidateDiffEvidence, candidateDiffFlags } from "../src/m8/diff-flags.js";
 import { falsificationRecord, summarizeFalsification } from "../src/m8/falsification.js";
@@ -2450,6 +2451,8 @@ sandboxTest("conflict repair gives the worker and coordinator the exact target a
     for (const file of files) await writeFile(join(h.root, file), "original header\n" + shared);
     await commitFiles(h.root, "Seed the shared files");
     await h.select();
+    const frames = h.connect(true);
+    await until("connected", () => frames.find(frame => frame.type === "m8_ready"));
     await h.create({ title: "Conflicting worker", brief: "conflict repair" });
     const worker = await h.item(1, item => Boolean(item.sessionId));
     for (const file of files) await writeFile(join(h.root, file), `target change to ${file}\n` + shared);
@@ -2462,6 +2465,12 @@ sandboxTest("conflict repair gives the worker and coordinator the exact target a
     expect(await h.outcomes()).toMatchObject([1, 2].map(attempt =>
       ({ event: "failed", workItemId: worker.id, caughtBy: "merge_conflict", attempt })));
     expect(detail.messages.map(({ delivery }) => delivery)).toEqual(["delivered", "queued"]);
+    const failures = detail.cards.flatMap(({ card }) => card.kind === "task_failed" ? [card] : []);
+    expect(failures).toMatchObject(["retrying", "paused"].map(repair => ({
+      detail: "Merge conflict", failure: { kind: "merge_conflict", files: [...files].sort(), targetBranch, repair },
+    })));
+    expect(JSON.stringify([failures, parked.detail])).not.toContain("git show");
+    expect(frames.some(frame => frame.type === "m8_work_item" && frame.workItem.phase === "repairing")).toBeTrue();
     const repair = detail.messages[0].text;
     expect(repair).toContain(`Merge conflicts with "${targetBranch}" at ${target}.`);
     expect(repair).toContain(`git show ${target}:<file>`);
@@ -2998,7 +3007,7 @@ sandboxTest("an integration rebuild waits for another Task's Land to release the
   const release = join(h.dir, "finish-land");
   try {
     await h.select();
-    await h.create({ title: "Alpha", brief: "file:alpha.txt" }, { title: "Beta", brief: "file:beta.txt" });
+    await h.create({ title: "Alpha", brief: "file:alpha.txt", featureIds: ["one"] }, { title: "Beta", brief: "file:beta.txt" });
     const [alpha, beta] = await Promise.all([h.ready(1), h.ready(2)]);
     restoreGit = await traceGit(h.dir, `
       case " $* " in
@@ -3016,11 +3025,60 @@ sandboxTest("an integration rebuild waits for another Task's Land to release the
     await h.api("POST", `${h.taskPath(beta)}/rebase-retest`, 202, { candidateSha: beta.candidateSha });
     await until("integration opening the same repository", () => marked("integration-opened-repo"));
     expect((await h.item(1)).state).toBe("landing");
+    const landing = (await h.boardRefresh()).scene.m8!;
+    expect(landing.working).toMatchObject([{ featureId: "one", executing: true, task: { workItemId: alpha.id } }]);
+    expect(landing.merged).toEqual([]);
     await writeFile(release, "");
     await h.item(1, item => item.state === "landed");
     const rebuilt = await h.ready(2, item => item.candidateSha !== beta.candidateSha);
     expect(rebuilt.targetSha).toBe(alpha.candidateSha);
     expect((await h.history()).entries.some(entry => entry.kind === "card" && entry.card.kind === "task_failed")).toBeFalse();
+  } finally {
+    await writeFile(release, "");
+    restoreGit?.();
+    await h.close();
+  }
+}, testTimeout);
+
+sandboxTest("27.2 a Task whose candidate already moved HEAD stays in Working and out of Merged until it lands", async () => {
+  const h = await harness();
+  let restoreGit: (() => void) | undefined;
+  const release = join(h.dir, "finish-land");
+  try {
+    const path = join(h.root, checkoutBoard);
+    const board = JSON.parse(await readFile(path, "utf8"));
+    board.features[0].paths = ["alpha.txt"];
+    await writeFile(path, JSON.stringify(board));
+    await commitFiles(h.root, "Map feature one to alpha.txt");
+    await h.select();
+    // Declared scope is "two"; the actual candidate diff touches only "one".
+    await h.create({ title: "Alpha", brief: "file:alpha.txt", featureIds: ["two"] }, { title: "Beta", brief: "file:beta.txt" });
+    const [alpha] = await Promise.all([h.ready(1), h.ready(2)]);
+    // Hold once, after the target ref already points at Alpha's candidate (the Ready sibling's behind count).
+    restoreGit = await traceGit(h.dir, `
+      case " $* " in
+        *" rev-list --count "*"..${alpha.candidateSha} "*)
+          if mkdir "$fixture/land-held" 2>/dev/null; then
+            while [ ! -f "$fixture/finish-land" ]; do sleep 0.02; done
+          fi
+          ;;
+      esac`);
+    await h.land(alpha, true);
+    await until("Land past the ref update", () => access(join(h.dir, "land-held")).then(() => true, () => undefined));
+    expect(await gitLine(h.root, "rev-parse", "HEAD")).toBe(alpha.candidateSha);
+    expect((await h.item(1)).state).toBe("landing");
+    const landing = (await h.boardRefresh()).scene.m8!;
+    expect(landing.working).toMatchObject([
+      { featureId: "one", declared: false, observed: true, executing: true, task: { workItemId: alpha.id } },
+      { featureId: "two", declared: true, observed: false, executing: true, task: { workItemId: alpha.id } },
+    ]);
+    expect(landing.merged).toEqual([]);
+    expect(landing.filterCounts).toMatchObject({ working: 2, merged: 0 });
+    await writeFile(release, "");
+    await h.item(1, item => item.state === "landed");
+    const landed = (await h.boardRefresh()).scene.m8!;
+    expect(landed.working).toEqual([]);
+    expect(landed.merged).toEqual([{ featureId: "one", task: expect.objectContaining({ workItemId: alpha.id }) }]);
   } finally {
     await writeFile(release, "");
     restoreGit?.();
@@ -3362,7 +3420,23 @@ sandboxTest("posts all watchdog thresholds with fake time and without duplicate 
     h.advance(25 * 60_000);
     await h.card("task_stalled", card => card.kind === "task_stalled" && card.reason === "ready_overdue" && card.workItemId === fakeReady.id);
     h.advance(1);
+    expect((await h.list()).workItems.map(item => item.stall?.reason)).toEqual(["no_activity", "waiting_overdue", "ready_overdue"]);
     expect((await h.history()).entries.filter(entry => entry.kind === "card" && entry.card.kind === "task_stalled")).toHaveLength(3);
+
+    // `stall` follows the open card whichever order a write clears it in: card only, or after the Task.
+    const state = createProjectState(h.store, () => {}, Date.now);
+    const stalled = (await h.history()).entries.flatMap(entry =>
+      entry.kind === "card" && entry.card.kind === "task_stalled" ? [{ ...entry, card: entry.card }] : []);
+    const clear = (workItemId: string) => {
+      const entry = stalled.find(({ card }) => card.workItemId === workItemId)!;
+      return { ...entry, card: { ...entry.card, clearedAt: new Date().toISOString() } };
+    };
+    state.write(h.project.id, tx => tx.entry(clear(quiet.id)));
+    state.write(h.project.id, tx => {
+      tx.task(h.store.m8.tasks.get(h.project.id, fakeReady.id)!);
+      tx.entry(clear(fakeReady.id));
+    });
+    expect((await h.list()).workItems.map(item => item.stall?.reason)).toEqual([undefined, "waiting_overdue", undefined]);
   } finally { await h.close(); }
 }, testTimeout);
 
@@ -5084,14 +5158,14 @@ for (const reviseFromReady of [false, true]) {
       await until("revision base container", () => engine.running?.volume.endsWith("-v2") || undefined);
       for (let i = 0; i < 2; i++) h.advance(3 * 60_000 + 1);
       expect((await h.item(task.number))).toMatchObject({
-        state: "working", candidateSha: exact.candidateSha, acceptanceActivity: "base_revision",
+        state: "working", phase: "acceptance", candidateSha: exact.candidateSha, acceptanceActivity: "base_revision",
         acceptance: { version: 2, state: "checking" },
       });
       baseGate.resolve();
       await until("revision candidate container", () => engine.runs.length === 6 && engine.running || undefined);
       for (let i = 0; i < 2; i++) h.advance(3 * 60_000 + 1);
       expect((await h.item(task.number))).toMatchObject({
-        state: "working", candidateSha: exact.candidateSha, acceptanceActivity: "candidate",
+        state: "working", phase: "acceptance", candidateSha: exact.candidateSha, acceptanceActivity: "candidate",
         acceptance: { version: 2, state: "frozen" },
       });
       candidateGate.resolve();
@@ -5476,6 +5550,8 @@ sandboxTest("M12 a worker approval is one Board decision on both Task features a
     await h.send("MCP permissions");
     const coordinator = await h.card("approval", card => card.kind === "approval" && !card.workItemId && !card.resolution);
 
+    expect((await h.history("?limit=1")).pendingDecisions?.map(entry => entry.id)).toEqual([approval.id, coordinator.id]);
+    expect(coordinator.card).toMatchObject({ toolKind: "other" });
     const { scene } = await h.boardScene();
     expect(scene.m8?.decisions).toHaveLength(1);
     const decision = scene.m8!.decisions[0];
@@ -5484,7 +5560,7 @@ sandboxTest("M12 a worker approval is one Board decision on both Task features a
       .map(optionId => ({ optionId, intent: { code: "resolve_approval", params: { cardId: approval.id, optionId }, enabled: true, disabledReason: null } })));
     const { params } = decision.options[0].intent;
     expect({ ...decision, options: [] }).toMatchObject({
-      cardId: approval.id, kind: "approval", featureIds: ["one", "two"], task: { number: 1 },
+      cardId: approval.id, kind: "approval", toolKind: "execute", featureIds: ["one", "two"], task: { number: 1 },
     });
     expect(JSON.stringify(scene.m8)).not.toContain(coordinator.id);
     for (const featureId of ["one", "two"]) expect(mapFeature(scene, featureId).markers?.needsYou?.count).toBe(1);
@@ -5492,6 +5568,7 @@ sandboxTest("M12 a worker approval is one Board decision on both Task features a
     await h.api("POST", `${h.conversation}/cards/${params.cardId}/approval`, 200, { optionId: params.optionId });
     const after = await h.boardRefresh();
     expect(after.scene.m8?.decisions).toEqual([]);
+    expect((await h.history("?limit=1")).pendingDecisions?.map(entry => entry.id)).toEqual([coordinator.id]);
     expect(mapFeature(after.scene, "one").markers).toBeUndefined();
 
     // A stale click on the resolved card is refused and changes nothing.
@@ -5584,7 +5661,9 @@ sandboxTest("M12 a Task-only change refreshes the Board's M8 section on the cach
         kind: "message", message: { role: "user", text: `padding ${index}`, anchors: [] } });
     }
     h.store.m8.saveProject(state);
-    expect((await h.history()).entries.some(entry => entry.id === question.id)).toBeFalse();
+    const page = await h.history();
+    expect(page.entries.some(entry => entry.id === question.id)).toBeFalse();
+    expect(page.pendingDecisions?.map(entry => entry.id)).toEqual([question.id]);
     await idle(h);
 
     const full = await h.boardScene();
@@ -6079,4 +6158,106 @@ sandboxTest("only four checks start together and a late result cannot undo inval
     await Promise.allSettled(requests);
     await h.close();
   }
+}, testTimeout);
+
+sandboxTest("27.2 coordinator streams only thinking and ACP tool kinds and clears activity at idle", async () => {
+  const h = await harness();
+  try {
+    await h.select();
+    const frames = h.connect(true);
+    await until("connected", () => frames.find(frame => frame.type === "m8_ready"));
+    await h.send("show coordinator activity");
+    await until("idle", () => frames.find(frame =>
+      frame.type === "m8_conversation" && frame.conversation.coordinator?.status === "idle"));
+    expect(frames.flatMap(frame => frame.type === "m8_conversation" ? [frame.conversation.coordinator?.activity] : []))
+      .toEqual([{ kind: "thinking" }, { kind: "tool", toolKind: "search" }, { kind: "thinking" }, undefined]);
+    expect((await h.history()).conversation.coordinator?.activity).toBeUndefined();
+  } finally { await h.close(); }
+}, testTimeout);
+
+sandboxTest("27.2 live scope, watchdog, approvals, review and actual landed diff follow the Task across Board refreshes", async () => {
+  const h = await harness({ reviewMode: "scripted" });
+  try {
+    const path = join(h.root, checkoutBoard);
+    const board = JSON.parse(await readFile(path, "utf8"));
+    board.features[1].paths = ["staged.txt"];
+    board.features.push({ ...board.features[1], id: "unmapped", place: 2, paths: [] });
+    await writeFile(path, JSON.stringify(board));
+    const target = await h.configureChecks("grep -q 'worker change' tracked.txt");
+    await h.select();
+    const frames = h.connect(true);
+    await until("connected", () => frames.find(frame => frame.type === "m8_ready"));
+    await h.boardScene();
+    const start = Date.now();
+    await h.create({ title: "Update tracked data", brief: "live work status", featureIds: ["unmapped"] });
+    const task = await h.item(1, item => item.phase === "worker" && !!item.sessionId &&
+      h.store.getSession(item.sessionId)?.status === "running");
+    const first = await h.boardRefresh();
+    expect(first.scene.m8?.working).toMatchObject([
+      { featureId: "unmapped", declared: true, observed: false, executing: true, task: { workItemId: task.id } },
+    ]);
+    expect(mapFeature(first.scene, "unmapped").salience).toBe("active");
+    expect(Date.now() - start).toBeLessThan(5000);
+
+    // With HEAD, session and Task state unchanged, a timestamp-only update must refresh the cached scene.
+    h.advance(1500);
+    const edit = Date.now();
+    await writeFile(h.root + ".edit", "");
+    const event = await until("activity timestamp", () => frames.find(frame => frame.type === "m8_work_item" &&
+      frame.workItem.id === task.id && frame.revision > first.revision && frame.workItem.lastActivityAt !== task.lastActivityAt));
+    if (event.type !== "m8_work_item" || !event.workItem.lastActivityAt) throw new Error("Expected worker activity");
+    await until("activity-only signal", () => frames.find(frame => frame.type === "board_m8" &&
+      frame.projectId === h.project.id && frame.revision >= event.revision));
+    const edited = await h.boardRefresh();
+    expect(edited.base.head).toBe(first.base.head);
+    expect(mapFeature(edited.scene, "one").salience).toBe("active");
+    expect(edited.scene.m8?.working?.find(ref => ref.featureId === "one"))
+      .toMatchObject({ declared: false, observed: true, executing: true });
+    expect(edited.scene.m8?.filterCounts?.working).toBe(2);
+    expect(Date.now() - edit).toBeLessThan(5000);
+
+    h.advance(180_000);
+    const stalled = await h.item(1);
+    expect(stalled.stall).toEqual({ reason: "no_activity", since: event.workItem.lastActivityAt });
+    expect((await h.boardRefresh()).scene.m8?.working?.map(ref => ref.executing)).toEqual([false, false]);
+    await writeFile(h.root + ".resume", "");
+    await h.item(1, item => !item.stall);
+    expect((await h.card("task_stalled")).card).toHaveProperty("clearedAt");
+    expect((await h.boardRefresh()).scene.m8?.working?.find(ref => ref.featureId === "two"))
+      .toMatchObject({ observed: true, executing: true });
+
+    await writeFile(h.root + ".approval", "");
+    const approval = await h.card("approval");
+    expect(approval.card).toMatchObject({ toolKind: "execute", workItemId: task.id });
+    expect((await h.history()).pendingDecisions?.map(entry => entry.id)).toEqual([approval.id]);
+    expect((await h.boardRefresh()).scene.m8?.working).toEqual([]);
+    await h.send("hold at coordinator approval");
+    const coordinator = await h.card("approval", card => !card.workItemId);
+    const resolve = (id: string) => h.api("POST", `${h.conversation}/cards/${id}/approval`, 200, { optionId: "allow-current" });
+    await resolve(approval.id);
+    const reviewing = await h.item(1, item => item.state === "reviewing");
+    expect((await h.history()).pendingDecisions?.map(entry => entry.id)).toEqual([coordinator.id]);
+    for (const phase of ["integrating", "checking"]) {
+      expect(frames.some(frame => frame.type === "m8_work_item" && frame.workItem.phase === phase)).toBeTrue();
+    }
+    expect((await h.boardRefresh()).scene.m8?.working?.map(ref => ref.executing)).toEqual([false, false]);
+    await resolve(coordinator.id);
+    await until("review running", () => reviewTurns(h, reviewing).find(turn => turn.state === "running"));
+    expect((await h.history()).pendingDecisions).toEqual([]);
+    expect((await h.boardRefresh()).scene.m8?.working?.map(ref => ref.executing)).toEqual([true, true]);
+    await approveReview(h, reviewing);
+    const ready = await h.ready(1);
+    expect(ready.phase).toBeUndefined();
+    expect((await h.boardRefresh()).scene.m8).toMatchObject({ merged: [], working: [] });
+    await h.land(ready);
+    await h.card("task_landed");
+    const merged = await h.boardRefresh();
+    expect(merged.scene.m8?.merged).toMatchObject([{ featureId: "one", task: { workItemId: task.id } }]);
+    expect(merged.scene.m8?.filterCounts).toEqual({ working: 0, planned: 0, merged: 1, problems: 0, verified: 0 });
+    await writeFile(join(h.root, "later.txt"), "later commit");
+    await commitFiles(h.root, "Descendant of the landed candidate");
+    expect((await h.boardRefresh()).scene.m8?.merged).toEqual(merged.scene.m8?.merged);
+    await gitLine(h.root, "switch", "--detach", target);
+    expect((await h.boardRefresh()).scene.m8?.merged).toEqual([]);
+  } finally { await h.close(); }
 }, testTimeout);
