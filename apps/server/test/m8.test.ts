@@ -26,6 +26,7 @@ import { appendBoardRun, boardStatePath, readBoardState } from "../src/board/sta
 import { updateBoard } from "../src/board/write.js";
 import { startServer } from "../src/index.js";
 import { confine, confineProfileCheck } from "../src/m8/confinement.js";
+import { createProjectState } from "../src/m8/project-state.js";
 import { isQuietCoordinatorRead } from "../src/m8/coordinator-reads.js";
 import { candidateDiffEvidence, candidateDiffFlags } from "../src/m8/diff-flags.js";
 import { falsificationRecord, summarizeFalsification } from "../src/m8/falsification.js";
@@ -3039,6 +3040,52 @@ sandboxTest("an integration rebuild waits for another Task's Land to release the
   }
 }, testTimeout);
 
+sandboxTest("27.2 a Task whose candidate already moved HEAD stays in Working and out of Merged until it lands", async () => {
+  const h = await harness();
+  let restoreGit: (() => void) | undefined;
+  const release = join(h.dir, "finish-land");
+  try {
+    const path = join(h.root, checkoutBoard);
+    const board = JSON.parse(await readFile(path, "utf8"));
+    board.features[0].paths = ["alpha.txt"];
+    await writeFile(path, JSON.stringify(board));
+    await commitFiles(h.root, "Map feature one to alpha.txt");
+    await h.select();
+    // Declared scope is "two"; the actual candidate diff touches only "one".
+    await h.create({ title: "Alpha", brief: "file:alpha.txt", featureIds: ["two"] }, { title: "Beta", brief: "file:beta.txt" });
+    const [alpha] = await Promise.all([h.ready(1), h.ready(2)]);
+    // Hold once, after the target ref already points at Alpha's candidate (the Ready sibling's behind count).
+    restoreGit = await traceGit(h.dir, `
+      case " $* " in
+        *" rev-list --count "*"..${alpha.candidateSha} "*)
+          if mkdir "$fixture/land-held" 2>/dev/null; then
+            while [ ! -f "$fixture/finish-land" ]; do sleep 0.02; done
+          fi
+          ;;
+      esac`);
+    await h.land(alpha, true);
+    await until("Land past the ref update", () => access(join(h.dir, "land-held")).then(() => true, () => undefined));
+    expect(await gitLine(h.root, "rev-parse", "HEAD")).toBe(alpha.candidateSha);
+    expect((await h.item(1)).state).toBe("landing");
+    const landing = (await h.boardRefresh()).scene.m8!;
+    expect(landing.working).toMatchObject([
+      { featureId: "one", declared: false, observed: true, executing: true, task: { workItemId: alpha.id } },
+      { featureId: "two", declared: true, observed: false, executing: true, task: { workItemId: alpha.id } },
+    ]);
+    expect(landing.merged).toEqual([]);
+    expect(landing.filterCounts).toMatchObject({ working: 2, merged: 0 });
+    await writeFile(release, "");
+    await h.item(1, item => item.state === "landed");
+    const landed = (await h.boardRefresh()).scene.m8!;
+    expect(landed.working).toEqual([]);
+    expect(landed.merged).toEqual([{ featureId: "one", task: expect.objectContaining({ workItemId: alpha.id }) }]);
+  } finally {
+    await writeFile(release, "");
+    restoreGit?.();
+    await h.close();
+  }
+}, testTimeout);
+
 sandboxTest("legacy worktree discard cannot remove an in-flight integration checkout", async () => {
   const h = await harness();
   try {
@@ -3375,6 +3422,21 @@ sandboxTest("posts all watchdog thresholds with fake time and without duplicate 
     h.advance(1);
     expect((await h.list()).workItems.map(item => item.stall?.reason)).toEqual(["no_activity", "waiting_overdue", "ready_overdue"]);
     expect((await h.history()).entries.filter(entry => entry.kind === "card" && entry.card.kind === "task_stalled")).toHaveLength(3);
+
+    // `stall` follows the open card whichever order a write clears it in: card only, or after the Task.
+    const state = createProjectState(h.store, () => {}, Date.now);
+    const stalled = (await h.history()).entries.flatMap(entry =>
+      entry.kind === "card" && entry.card.kind === "task_stalled" ? [{ ...entry, card: entry.card }] : []);
+    const clear = (workItemId: string) => {
+      const entry = stalled.find(({ card }) => card.workItemId === workItemId)!;
+      return { ...entry, card: { ...entry.card, clearedAt: new Date().toISOString() } };
+    };
+    state.write(h.project.id, tx => tx.entry(clear(quiet.id)));
+    state.write(h.project.id, tx => {
+      tx.task(h.store.m8.tasks.get(h.project.id, fakeReady.id)!);
+      tx.entry(clear(fakeReady.id));
+    });
+    expect((await h.list()).workItems.map(item => item.stall?.reason)).toEqual([undefined, "waiting_overdue", undefined]);
   } finally { await h.close(); }
 }, testTimeout);
 

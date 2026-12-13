@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
 import type {
   ConversationCard, ConversationCardEntry, ConversationEntry, ConversationMessage, ConversationMessageEntry,
   M8ServerUpdate, WorkItemMessage,
@@ -14,9 +15,12 @@ export function createProjectState(store: Store, publish: (frame: M8ServerUpdate
     const project = db.project(projectId);
     const frames: M8ServerUpdate[] = [];
     const revision = ++project.revision;
+    // Tasks whose `stall` must match their uncleared watchdog cards when this write ends.
+    const stallChecks = new Set<string>();
 
     function entry<T extends ConversationEntry>(value: T): T {
       db.entries.set(projectId, value.id, value);
+      if (value.kind === "card" && value.card.kind === "task_stalled") stallChecks.add(value.card.workItemId);
       frames.push({ type: "m8_conversation_entry", revision, entry: value });
       return value;
     }
@@ -31,6 +35,7 @@ export function createProjectState(store: Store, publish: (frame: M8ServerUpdate
       message: (message): ConversationMessageEntry => entry({ ...newEntry(), kind: "message", message }),
       card: (card): ConversationCardEntry => entry({ ...newEntry(), kind: "card", card }),
       task(record) {
+        if (record.item.stall) stallChecks.add(record.item.id);
         db.tasks.set(projectId, record.item.id, record);
         frames.push({ type: "m8_work_item", revision, workItem: record.item });
         return record.item;
@@ -53,8 +58,31 @@ export function createProjectState(store: Store, publish: (frame: M8ServerUpdate
         frames.push({ type: "m8_conversation", revision, conversation: project.conversation });
       },
     });
+    for (const workItemId of stallChecks) syncStall(projectId, workItemId, revision, frames);
     db.saveProject(project);
     return { result, publish: () => frames.forEach(publish) };
+  }
+
+  /** `WorkItem.stall` mirrors the open watchdog card, whichever order a write cleared or raised it in. */
+  function syncStall(projectId: string, workItemId: string, revision: number, frames: M8ServerUpdate[]) {
+    const record = db.tasks.get(projectId, workItemId);
+    if (!record) return;
+    const open = cards(projectId, workItemId).flatMap(({ card }) =>
+      card.kind === "task_stalled" && !card.clearedAt ? [card] : []);
+    const card = open.find(({ reason }) => reason === record.item.stall?.reason) ?? open.at(-1);
+    const stall = card && { reason: card.reason, since: card.since };
+    if (isDeepStrictEqual(record.item.stall, stall)) return;
+    const item = { ...record.item };
+    if (stall) item.stall = stall;
+    else delete item.stall;
+    db.tasks.set(projectId, workItemId, { ...record, item });
+    frames.push({ type: "m8_work_item", revision, workItem: item });
+  }
+
+  function cards(projectId: string, workItemId?: string): ConversationCardEntry[] {
+    const entries = workItemId === undefined
+      ? db.entries.list(projectId) : db.entries.byField(projectId, "$.card.workItemId", workItemId);
+    return entries.filter((entry): entry is ConversationCardEntry => entry.kind === "card");
   }
 
   return {
@@ -64,11 +92,7 @@ export function createProjectState(store: Store, publish: (frame: M8ServerUpdate
       transaction.publish();
       return transaction.result;
     },
-    cards(projectId: string, workItemId?: string): ConversationCardEntry[] {
-      const entries = workItemId === undefined
-        ? db.entries.list(projectId) : db.entries.byField(projectId, "$.card.workItemId", workItemId);
-      return entries.filter((entry): entry is ConversationCardEntry => entry.kind === "card");
-    },
+    cards,
   };
 }
 
