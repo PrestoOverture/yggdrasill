@@ -1111,7 +1111,7 @@ for (const swapAgents of [false, true]) {
           expect(launch.pluginMcp).toBe("1");
           expect(launch.userSettings).toBe("EPERM");
           expect(launch.meta).toEqual({ claudeCode: { options: {
-            settingSources: ["project"],
+            settingSources: ["project"], strictMcpConfig: true,
             settings: { disableClaudeAiConnectors: true, syncClaudeAiPlugins: false, syncClaudeAiSkills: false },
           } } });
         } else {
@@ -5729,7 +5729,8 @@ sandboxTest("isolated profile checks join, sanitize, discover models, expire on 
     const trace = (await readFile(h.claudeSessionTrace, "utf8")).trim().split("\n");
     expect(trace).toHaveLength(1);
     expect(JSON.parse(trace[0])).toMatchObject({ method: "session/options", connectors: "false", pluginMcp: "1",
-      userSettings: "EPERM", meta: { claudeCode: { options: { settingSources: ["project"], settings: { disableAllHooks: true } } } } });
+      userSettings: "EPERM", meta: { claudeCode: { options: { settingSources: ["project"], strictMcpConfig: true,
+        settings: { disableAllHooks: true } } } } });
     expect(await h.api("GET", "/profiles/checks", 200)).toEqual({ checks: [one] });
     await h.api("PATCH", path, 200, { env: env("unauthenticated") });
     expect(await h.api("GET", "/profiles/checks", 200)).toEqual({ checks: [] });

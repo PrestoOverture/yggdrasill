@@ -19,9 +19,12 @@ type Launch = {
 
 // The pinned Claude adapter passes these options through on both new and loaded sessions.
 // The "local" source also enables per-checkout MCP entries stored in the person's .claude.json.
+// strictMcpConfig (--strict-mcp-config) keeps only the MCP servers this launch hands over. Without it Claude
+// Code adds its account-attached `claude-artifacts` server (`/api/artifacts/mcp`) for any claude.ai login.
 const claudeWorkerMeta = (profileCheck: boolean) => ({
   claudeCode: { options: {
     settingSources: ["project"],
+    strictMcpConfig: true,
     settings: {
       disableClaudeAiConnectors: true, syncClaudeAiPlugins: false, syncClaudeAiSkills: false,
       ...(profileCheck && { disableAllHooks: true }),
