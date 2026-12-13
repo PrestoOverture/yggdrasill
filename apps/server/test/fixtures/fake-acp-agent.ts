@@ -402,6 +402,11 @@ const connection = new AgentApp()
         await message(`Direct writes: ${results.join(", ")}`);
       } else if (prompt.text === "always option approval") {
         await message(`Always option: ${await alwaysPermission()}`);
+      } else if (prompt.text === "show coordinator activity") {
+        await update({ sessionUpdate: "tool_call", toolCallId: "find", kind: "search", status: "in_progress",
+          title: "Private search title" });
+        await update({ sessionUpdate: "tool_call_update", toolCallId: "find", status: "completed" });
+        await message("Search finished");
       } else if (prompt.text === "hold at coordinator approval") {
         await permission("read");
         await message("Coordinator approval settled");
@@ -575,6 +580,20 @@ const connection = new AgentApp()
         await exerciseMcpPermissions("ask_question", "create_task");
         const outcome = await requestPermission({ toolCallId: "execute", title: "Run a command", kind: "execute" });
         await message(`Execute option: ${outcome}`);
+      } else if (brief === "live work status") {
+        const gate = async (step: string) => {
+          while (!(await Bun.file(`${process.env.FAKE_M8_CHECKOUT}.${step}`).exists())) await Bun.sleep(10);
+        };
+        await message("Started without editing");
+        await gate("edit");
+        await writeFile("tracked.txt", "worker change\n");
+        await message("Made an edit");
+        await gate("resume");
+        await update({ sessionUpdate: "tool_call", toolCallId: "read", kind: "read", status: "completed",
+          title: "Reading a file", locations: [{ path: "staged.txt" }] });
+        await gate("approval");
+        await requestPermission({ toolCallId: "execute", title: "Run a command", kind: "execute" });
+        await message("Finished the change");
       } else if (brief === "edit and hold") {
         await writeFile("tracked.txt", "worker edit in progress\n");
         await message("Edited tracked.txt and holding");

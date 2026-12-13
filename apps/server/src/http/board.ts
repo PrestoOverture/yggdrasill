@@ -47,8 +47,8 @@ export async function handleBoard(
     const verifications = () => store.m8.verifications.listAll(projectId);
     async function view(board: Board, state?: BoardState) {
       state ??= readBoardState(await boardStatePath(repo));
-      const activity = await readBoardActivity(repo, board.features, store, projectId);
-      return createBoardView(repo.root, board, state, activity, getRunningBoardRun(repo), verifications(), getRunningBoardVerify(repo));
+      const { active } = await readBoardActivity(repo, board.features, store, projectId);
+      return createBoardView(repo.root, board, state, active, getRunningBoardRun(repo), verifications(), getRunningBoardVerify(repo));
     }
 
     if (action === "move") {

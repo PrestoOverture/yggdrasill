@@ -14,20 +14,16 @@ export function readBoardM8Snapshot(
   const records = store.m8.tasks.list(projectId);
   const cards = store.m8.pendingDecisionCards(projectId).filter(({ card }) =>
     card.kind === "question" || (card.kind === "approval" && Boolean(card.workItemId)));
-  const tasks = new Map(records.filter(({ item }) => item.state === "ready")
+  const tasks = new Map(records.filter(({ item }) => ["ready", "working", "reviewing", "landing"].includes(item.state))
     .map(record => [record.item.id, boardContext(record)] as const));
-  return { revision, workItems: records.map(({ item }) => item), cards, tasks };
+  return { revision, includeWorkStatus: true, workItems: records.map(({ item }) => item), cards, tasks };
 }
 
 const decisionCards = new Set(["approval", "question", "task_stalled"]);
 
-/**
- * Coalesces M8 changes that the Board's M8 section shows into one `board_m8` frame per project.
- * Activity-only Task updates (`lastActivityAt`) are not signalled.
- */
-export function createBoardM8Signals(store: Store, publish: (projectId: string, revision: number) => void, delayMs = 100) {
+/** Coalesce activity, delivery and state changes without delaying a busy project's trailing update. */
+export function createBoardM8Signals(publish: (projectId: string, revision: number) => void, delayMs = 350) {
   const pending = new Map<string, number>();
-  const signatures = new Map<string, string>();
   let timer: ReturnType<typeof setTimeout> | undefined;
 
   function schedule(projectId: string, revision: number) {
@@ -43,17 +39,13 @@ export function createBoardM8Signals(store: Store, publish: (projectId: string, 
   }
 
   return {
+    schedule,
     frame(frame: M8ServerUpdate) {
       if (frame.type === "m8_work_item") {
-        const { updatedAt: _updated, lastActivityAt: _activity, ...item } = frame.workItem;
-        // A queued follow-up blocks Merge without changing the Task itself.
-        const queued = store.m8.messages.byField(item.projectId, "$.workItemId", item.id)
-          .filter(message => message.delivery === "queued").length;
-        const key = `${item.projectId}\0${item.id}`;
-        const signature = JSON.stringify([item, queued]);
-        if (signatures.get(key) === signature) return;
-        signatures.set(key, signature);
-        schedule(item.projectId, frame.revision);
+        schedule(frame.workItem.projectId, frame.revision);
+      } else if (frame.type === "m8_conversation") {
+        // A queued review can start or stop without a Task state change.
+        schedule(frame.conversation.projectId, frame.revision);
       } else if (frame.type === "m8_conversation_entry" && frame.entry.kind === "card" &&
           decisionCards.has(frame.entry.card.kind)) {
         schedule(frame.entry.projectId, frame.revision);

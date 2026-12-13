@@ -1,7 +1,9 @@
 import { randomBytes, randomUUID } from "node:crypto";
-import { acceptanceCheckDescription } from "@ygg/protocol";
+import { isDeepStrictEqual } from "node:util";
+import { acceptanceCheckDescription, toolKindSchema } from "@ygg/protocol";
 import type {
-  AgentEvent, UpdateProjectSettingsRequest, ConversationMessageEntry, Project, ProviderChangeConfirmationRequired, SelectCoordinatorRequest,
+  AgentEvent, ConversationMessageEntry, Project, ProjectCoordinatorActivity, ProviderChangeConfirmationRequired,
+  SelectCoordinatorRequest, ToolKind, UpdateProjectSettingsRequest,
 } from "@ygg/protocol";
 import type { PackageWake } from "../acceptance/packages.js";
 import { ApiError } from "../http/errors.js";
@@ -41,8 +43,17 @@ export function createCoordinator(store: Store, projectState: ProjectStateManage
   const blocked = new Set<string>();
   const confirmations = new Map<string, Confirmation>();
   const streams = new Map<string, string>();
+  const tools = new Map<string, Map<string, ToolKind | undefined>>();
+
   let stopped = false;
   const provider = (profile: string) => sessions.providerFingerprint(profile, db.providerKey);
+
+  function activity(sessionId: string): ProjectCoordinatorActivity {
+    const calls = tools.get(sessionId);
+    if (!calls?.size) return { kind: "thinking" };
+    const toolKind = [...calls.values()].at(-1);
+    return { kind: "tool", ...(toolKind && { toolKind }) };
+  }
 
   function snapshot(id: string) {
     const state = db.project(id);
@@ -488,7 +499,7 @@ export function createCoordinator(store: Store, projectState: ProjectStateManage
         projectState.write(id, tx => {
           const coordinator = tx.project.conversation.coordinator;
           if (coordinator) {
-            tx.project.conversation.coordinator = { ...coordinator, status: "error",
+            tx.project.conversation.coordinator = { ...coordinator, status: "error", activity: undefined,
               detail: error instanceof ApiError ? error.message : "Coordinator could not start a turn" };
             tx.conversation();
           }
@@ -512,11 +523,26 @@ export function createCoordinator(store: Store, projectState: ProjectStateManage
         db.turns.set(id, turn.id, { ...turn, lastActivityAt: now() });
       }
     }
-    if (event.kind === "status") {
+    if (event.kind === "tool_call") {
+      const calls = tools.get(sessionId) ?? new Map<string, ToolKind | undefined>();
+      const key = JSON.stringify([event.subagentId, event.toolCallId]);
+      if (event.status === "completed" || event.status === "failed") calls.delete(key);
+      else calls.set(key, toolKindSchema.safeParse(event.toolKind).data);
+      tools.set(sessionId, calls);
+      const current = db.project(id).conversation.coordinator;
+      const next = activity(sessionId);
+      if (current?.status !== "running" || isDeepStrictEqual(current.activity, next)) return;
+      projectState.write(id, tx => {
+        tx.project.conversation.coordinator = { ...current, activity: next };
+        tx.conversation();
+      });
+    } else if (event.kind === "status") {
+      if (event.status !== "running" && event.status !== "awaiting_approval") tools.delete(sessionId);
       projectState.write(id, tx => {
         const coordinator = tx.project.conversation.coordinator;
         if (coordinator?.sessionId !== sessionId) return;
         tx.project.conversation.coordinator = { ...coordinator, status: event.status, detail: event.detail,
+          activity: event.status === "running" ? activity(sessionId) : undefined,
           quotaError: event.detail === "quota" ? coordinator.quotaError : undefined };
         tx.conversation();
       });
@@ -593,7 +619,7 @@ export function createCoordinator(store: Store, projectState: ProjectStateManage
         const interrupted = Boolean(turns.length || streams.length || session?.status === "interrupted");
         if (interrupted || old.status !== "error") {
           tx.project.conversation.coordinator = {
-            ...old, status: interrupted ? "interrupted" : "closed", detail: restartDetail, quotaError: undefined,
+            ...old, activity: undefined, status: interrupted ? "interrupted" : "closed", detail: restartDetail, quotaError: undefined,
           };
         }
         tx.conversation();

@@ -1,7 +1,7 @@
 import { randomBytes, randomUUID } from "node:crypto";
 import type { Database } from "bun:sqlite";
 import {
-  DEFAULT_MAX_CONCURRENT_TASKS, DEFAULT_WORKER_AUTONOMY, type AgentSettingsResponse, type AcceptanceRunReport, type ConversationCardEntry, type ConversationEntry,
+  DEFAULT_MAX_CONCURRENT_TASKS, DEFAULT_WORKER_AUTONOMY, type AgentSettingsResponse, type AcceptanceRunReport, type PendingDecisionEntry, type ConversationEntry,
   type ConversationMessageEntry, type CreateWorkItemRequest,
   type ProjectConversation, type ProjectSettings, type TaskOutcome, type TaskOutcomeCaughtBy,
   type WorkItem, type WorkItemCandidate, type WorkItemCandidateDiffFlags, type WorkItemMessage, type WorkItemReviewVerdict,
@@ -289,7 +289,7 @@ export function openM8Store(db: Database) {
     },
     saveProject: (state: ProjectState) => projects.set(state.settings.projectId, state.settings.projectId, state),
     entries, tasks, messages, turns, decisions, coordinatorQuestions, acceptance,
-    pendingDecisionCards: (projectId: string): ConversationCardEntry[] =>
+    pendingDecisionCards: (projectId: string): PendingDecisionEntry[] =>
       pendingDecisions.all(projectId).map(row => JSON.parse(row.body)),
     verifications: {
       ...verifications,
