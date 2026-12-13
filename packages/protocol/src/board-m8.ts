@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { acceptanceRunSummarySchema } from "./acceptance.js";
 import type { BoardScene } from "./board-scene.js";
-import { approvalOptionSchema } from "./events.js";
+import { approvalOptionSchema, toolKindSchema } from "./events.js";
 import { landWorkItemRequestSchema } from "./m8-api.js";
 import type { ConversationCardEntry } from "./project-conversation.js";
 import {
@@ -56,6 +56,7 @@ export const boardM8DecisionSchema = z.discriminatedUnion("kind", [
   decisionFields.extend({
     kind: z.literal("approval"),
     title: z.string(),
+    toolKind: toolKindSchema.optional(),
     options: z.array(approvalOptionSchema.extend({
       intent: approvalCode.and(availabilitySchema),
     })),
@@ -96,6 +97,20 @@ export const boardM8UpcomingSchema = taskRefSchema.extend({
   dependsOnNumbers: z.array(z.int().positive()),
 });
 
+const featureTaskRef = { featureId: id, task: taskRefSchema };
+export const boardM8WorkingSchema = z.strictObject({
+  ...featureTaskRef,
+  declared: z.boolean(),
+  observed: z.boolean(),
+  executing: z.boolean(),
+}).refine(ref => ref.declared || ref.observed, "Working scope must be declared or observed");
+export const boardM8MergedSchema = z.strictObject(featureTaskRef);
+
+const featureCount = z.int().nonnegative();
+export const boardM8FilterCountsSchema = z.strictObject({
+  working: featureCount, planned: featureCount, merged: featureCount, problems: featureCount, verified: featureCount,
+});
+
 export const boardSceneM8Schema = z.object({
   /** The M8 revision the section was built from. Clients drop sections older than the revision they hold. */
   revision: z.int().nonnegative(),
@@ -110,6 +125,10 @@ export const boardSceneM8Schema = z.object({
   ready: z.array(boardM8ReadySchema),
   /** Queued and dependency-waiting Tasks with declared Board features, by number. */
   upcoming: z.array(boardM8UpcomingSchema),
+  /** One reference per Task/feature pair. A feature can match multiple filters and Tasks. */
+  working: z.array(boardM8WorkingSchema).optional(),
+  merged: z.array(boardM8MergedSchema).optional(),
+  filterCounts: boardM8FilterCountsSchema.optional(),
 });
 
 /** Map and Graph node markers. Present only with M8 input; rects never change. */
@@ -134,6 +153,9 @@ export type BoardM8Intent = z.infer<typeof boardM8IntentSchema>;
 export type BoardM8Decision = z.infer<typeof boardM8DecisionSchema>;
 export type BoardM8Ready = z.infer<typeof boardM8ReadySchema>;
 export type BoardM8Upcoming = z.infer<typeof boardM8UpcomingSchema>;
+export type BoardM8Working = z.infer<typeof boardM8WorkingSchema>;
+export type BoardM8Merged = z.infer<typeof boardM8MergedSchema>;
+export type BoardM8FilterCounts = z.infer<typeof boardM8FilterCountsSchema>;
 export type BoardSceneM8 = z.infer<typeof boardSceneM8Schema>;
 export type BoardM8Markers = z.infer<typeof boardM8MarkersSchema>;
 
@@ -141,6 +163,10 @@ export type BoardM8Markers = z.infer<typeof boardM8MarkersSchema>;
 export type BoardM8TaskContext = {
   /** Board feature IDs the Task's live activity or candidate diff touches. Unknown IDs are ignored. */
   observedFeatureIds?: readonly string[];
+  /** True during execution, including before the first edit. A queued review stays static. */
+  executing?: boolean;
+  /** Actual target..candidate diff matches, only after the server confirms the candidate is in HEAD history. */
+  mergedFeatureIds?: readonly string[];
   /** Start of an uncleared `ready_overdue` stall. */
   readyOverdueSince?: string;
   /** The Merge route's acceptance decision for the current candidate (`acceptanceFailed(record)`). */
@@ -160,6 +186,8 @@ export type BoardM8Snapshot = {
    */
   cards: readonly ConversationCardEntry[];
   tasks?: ReadonlyMap<string, BoardM8TaskContext>;
+  /** Opt in once the server supplies execution and merged-diff facts, even for an empty project. */
+  includeWorkStatus?: boolean;
 };
 
 const TEXT = {
@@ -334,6 +362,7 @@ export function compileBoardSceneM8(
     };
     decisions.push(card.kind === "approval" ? {
       ...fields, kind: "approval", title: card.title,
+      ...(card.toolKind && { toolKind: card.toolKind }),
       options: card.options.map(({ optionId, name, kind }) => ({
         optionId, name, kind, intent: { code: "resolve_approval", params: { cardId, optionId }, ...available },
       })),
@@ -365,5 +394,34 @@ export function compileBoardSceneM8(
     }];
   });
 
-  return { revision: snapshot.revision, titles: { ...text.titles, coordinator: text.coordinator }, decisions, ready, upcoming };
+  const section = { revision: snapshot.revision, titles: { ...text.titles, coordinator: text.coordinator }, decisions, ready, upcoming };
+  if (!snapshot.includeWorkStatus) return section;
+
+  const working: BoardM8Working[] = [];
+  const merged: BoardM8Merged[] = [];
+  for (const item of byNumber) {
+    const facts = context(item.id);
+    if (item.state === "landed") {
+      for (const featureId of onBoard(facts?.mergedFeatureIds ?? [])) {
+        merged.push({ featureId, task: taskRef(item, text) });
+      }
+    } else if (item.state === "working" || item.state === "reviewing" || item.state === "landing") {
+      const declared = new Set(item.featureIds);
+      const observed = new Set(facts?.observedFeatureIds);
+      for (const featureId of linked(item)) {
+        working.push({
+          featureId, task: taskRef(item, text), declared: declared.has(featureId), observed: observed.has(featureId),
+          executing: facts?.executing === true && !item.stall,
+        });
+      }
+    }
+  }
+  const filterCounts = {
+    working: new Set(working.map(ref => ref.featureId)).size,
+    planned: new Set(upcoming.flatMap(item => item.featureIds)).size,
+    merged: new Set(merged.map(ref => ref.featureId)).size,
+    problems: base.map.features.filter(feature => feature.status.code === "failed" || feature.concern).length,
+    verified: base.map.features.filter(feature => feature.status.code === "passed_verified").length,
+  };
+  return { ...section, working, merged, filterCounts };
 }

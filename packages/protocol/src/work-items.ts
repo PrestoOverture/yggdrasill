@@ -12,6 +12,13 @@ export const workItemStateSchema = z.enum([
   "failed", "interrupted", "cancelled", "discarded",
 ]);
 
+export const workItemPhaseSchema = z.enum(["worker", "integrating", "checking", "acceptance", "repairing"]);
+
+export const workItemStallSchema = z.strictObject({
+  reason: z.enum(["no_activity", "waiting_overdue", "ready_overdue"]),
+  since: z.iso.datetime(),
+});
+
 export const workItemWaitReasonSchema = z.enum(["approval", "input", "dependency"]);
 
 export const workItemWaitOwnerSchema = z.discriminatedUnion("kind", [
@@ -158,6 +165,8 @@ const workItemFields = z.object({
   createdAt: z.iso.datetime(),
   updatedAt: z.iso.datetime(),
   lastActivityAt: z.iso.datetime().optional(),
+  phase: workItemPhaseSchema.optional(),
+  stall: workItemStallSchema.optional(),
   baseBehindBy: z.int().positive().optional(),
   detail: z.string().optional(),
   baseSha: gitShaSchema.optional(),
@@ -237,6 +246,8 @@ export const workItemMessageSchema = z.object({
 });
 
 export type WorkItemState = z.infer<typeof workItemStateSchema>;
+export type WorkItemPhase = z.infer<typeof workItemPhaseSchema>;
+export type WorkItemStall = z.infer<typeof workItemStallSchema>;
 export type WorkItemWaitReason = z.infer<typeof workItemWaitReasonSchema>;
 export type WorkItemWaitOwner = z.infer<typeof workItemWaitOwnerSchema>;
 export type WorkItemWaitBlocker = z.infer<typeof workItemWaitBlockerSchema>;
