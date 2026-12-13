@@ -72,6 +72,9 @@ export const agentEventSchema = z.discriminatedUnion("kind", [
     ...subagentTag,
     requestId: z.string(),
     optionId: z.string().nullable(),
+    automatic: z.boolean().optional(),
+    // An automatic answer can be logged without first publishing a pending request.
+    toolCallId: z.string().optional(),
   }),
   z.object({
     kind: z.literal("turn_end"),

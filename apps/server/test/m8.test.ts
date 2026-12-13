@@ -150,7 +150,7 @@ const codexSessionConfig = JSON.stringify({
 
 async function harness(options: {
   swapAgents?: boolean; traceModes?: boolean; driftOnLoad?: boolean; noModeReport?: boolean; workerEnv?: Record<string, string>;
-  omitWorkerMode?: string; codexLaunchProbe?: boolean; rgFixture?: boolean;
+  omitWorkerMode?: string; geminiWorker?: boolean; codexLaunchProbe?: boolean; rgFixture?: boolean;
   holdBriefing?: boolean; checkTimeoutMs?: number;
   gateCoordinatorStartup?: boolean;
   reviewMode?: "scripted" | "idle" | "stall" | "exit" | "error";
@@ -173,7 +173,7 @@ async function harness(options: {
     await symlink("/bin/false", join(readBin, "rg"));
   }
   const coordinatorId = options.swapAgents ? "codex" : "claude";
-  const workerId = options.swapAgents ? "claude" : "codex";
+  const workerId = options.geminiWorker ? "gemini" : options.swapAgents ? "claude" : "codex";
   const coordinatorProfileId = `default:${coordinatorId}`;
   const workerProfileId = `default:${workerId}`;
   const npx = join(dir, "npx");
@@ -1059,6 +1059,50 @@ for (const swapAgents of [false, true]) {
   const autonomousMode = swapAgents ? "bypassPermissions" : "agent-full-access";
   const askMode = swapAgents ? "default" : "workspace-write";
   const setMethod = swapAgents ? "session/set_mode" : "session/set_config_option";
+  sandboxTest(`${agentId} switches live approvals to allow-once and back to Ask in one worker turn`, async () => {
+    const h = await harness({ swapAgents, traceModes: true });
+    try {
+      await h.select();
+      await h.create({ title: "Live permissions", brief: "live approvals" });
+      const first = await h.card("approval");
+      if (first.card.kind !== "approval") throw new Error("Expected a worker approval");
+      const { sessionId, requestId } = first.card;
+      expect(first.card.options.map(option => option.kind)).toContain("allow_always");
+      expect(h.store.getSession(sessionId)?.status).toBe("awaiting_approval");
+      const patch = (workerAutonomy: string) => h.api("PATCH", `${h.base}/settings`, 200, { workerAutonomy });
+      await patch("autonomous");
+      expect(h.store.getSession(sessionId)?.status).toBe("running");
+      expect(h.store.m8.entries.get(h.project.id, first.id)).toMatchObject({ card: { resolution: { optionId: "allow-current" } } });
+      const events = () => h.store.replayEvents(0, sessionId).map(({ event }) => event);
+      await until("second automatic answer", () => events().find(event =>
+        event.kind === "agent_message" && event.text === "Second choice: allow-current"));
+      expect(events()).toContainEqual(expect.objectContaining({ kind: "agent_message", text: "First choice: allow-current" }));
+      expect(events().filter(event => event.kind === "approval_request")).toHaveLength(1);
+      expect(events().filter(event => event.kind === "approval_resolved")).toMatchObject([
+        { requestId, automatic: true, optionId: "allow-current" },
+        { automatic: true, optionId: "allow-current" },
+      ]);
+      expect((await h.history()).pendingDecisions).toEqual([]);
+      await h.item(1, item => item.state === "working" && item.effectiveMode?.id === autonomousMode);
+
+      await patch("ask");
+      await writeFile(h.root + ".release", "");
+      const next = await h.card("approval", card => card.kind === "approval" && !card.resolution);
+      expect(next.card).toMatchObject({ sessionId, title: "Write a file" });
+      expect(h.store.getSession(sessionId)?.status).toBe("awaiting_approval");
+      expect(events().some(event => event.kind === "turn_end")).toBeFalse();
+      await h.item(1, item => item.state === "waiting" && item.effectiveMode?.id === askMode);
+      expect((await h.modeTrace("worker")).slice(2)).toEqual([
+        { method: "session/prompt", mode: askMode },
+        { method: setMethod, mode: autonomousMode },
+        { method: setMethod, mode: askMode },
+      ]);
+      await h.api("POST", `${h.conversation}/cards/${next.id}/approval`, 200, { optionId: "reject-current" });
+      await until("person's answer", () => events().find(event =>
+        event.kind === "agent_message" && event.text === "Third choice: reject-current"));
+    } finally { await h.close(); }
+  }, testTimeout);
+
   sandboxTest(`${agentId} sets and verifies project worker autonomy on startup, reload, and the next turn after a settings change`, async () => {
     const h = await harness({ swapAgents, traceModes: true });
     try {
@@ -1173,6 +1217,86 @@ sandboxTest("launches a Codex coordinator with its original arguments and config
     await h.select();
     expect((await readFile(h.codexLaunchTrace, "utf8")).trim().split("\n")).toEqual(["0", codexSessionConfig, "app-server"]);
     expect(await readFile(join(h.codexHome, "config.toml"), "utf8")).toBe(codexUserConfig);
+  } finally { await h.close(); }
+}, testTimeout);
+
+sandboxTest("live approvals keep using allow-once when the adapter rejects the autonomous mode", async () => {
+  const h = await harness({ traceModes: true, workerEnv: { FAKE_REJECT_MODE: "agent-full-access" } });
+  try {
+    await h.select();
+    await h.create({ title: "Refused mode", brief: "live approvals" });
+    const task = await h.item(1, item => item.state === "waiting");
+    await h.api("PATCH", `${h.base}/settings`, 200, { workerAutonomy: "autonomous" });
+    await until("autonomous mode attempt", async () => (await h.modeTrace("worker")).find(entry =>
+      entry.method === "session/set_config_option" && entry.mode === "agent-full-access"));
+    await writeFile(h.root + ".release", "");
+    await until("automatic answer after rejection", () => h.store.replayEvents(0, task.sessionId!).find(({ event }) =>
+      event.kind === "agent_message" && event.text === "Third choice: allow-current"));
+    expect(h.store.getSession(task.sessionId!)?.mode?.currentId).toBe("workspace-write");
+    expect((await h.history()).pendingDecisions).toEqual([]);
+  } finally { await h.close(); }
+}, testTimeout);
+
+sandboxTest("live approvals follow only their project and return to Ask before a slow ACP change finishes", async () => {
+  const h = await harness({ traceModes: true, workerEnv: { FAKE_HOLD_MODE: "agent-full-access" } });
+  try {
+    await h.select();
+    const profile = await h.api("POST", "/profiles", 201, {
+      agentId: "codex", name: "Manual override", env: [], defaultMode: "read-only",
+    });
+    await h.call({ name: "create_task", args: { title: "Slow mode", brief: "live approvals", profileId: profile.id } });
+    const first = await h.card("approval");
+    const path = join(h.dir, "other");
+    await repository(path);
+    const other = projectSchema.parse(await h.api("POST", "/projects", 201, { path }));
+    await h.api("PATCH", `/projects/${other.id}/settings`, 200, { workerAutonomy: "autonomous" });
+    expect((await h.history()).pendingDecisions?.map(entry => entry.id)).toEqual([first.id]);
+    await h.api("PATCH", `${h.base}/settings`, 200, { workerAutonomy: "autonomous" });
+    const task = await h.item(1, item => item.state === "working");
+    await until("answer during slow change", () => h.store.replayEvents(0, task.sessionId!).find(({ event }) =>
+      event.kind === "agent_message" && event.text === "Second choice: allow-current"));
+    await h.api("PATCH", `${h.base}/settings`, 200, { workerAutonomy: "ask" });
+    await writeFile(h.root + ".release", "");
+    await h.card("approval", card => card.kind === "approval" && card.title === "Write a file" && !card.resolution);
+    await writeFile(h.root + ".mode", "");
+    await until("manual mode restored", async () => (await h.modeTrace("worker")).length === 5 || undefined);
+    await h.item(1, item => item.state === "waiting" && item.effectiveMode?.id === "read-only");
+    expect((await h.modeTrace("worker")).slice(-2).map(entry => entry.mode)).toEqual(["agent-full-access", "read-only"]);
+  } finally { await h.close(); }
+}, testTimeout);
+
+sandboxTest("live approvals without allow-once stay pending before and after switching to autonomous", async () => {
+  const h = await harness();
+  try {
+    await h.select();
+    await h.create({ title: "Persistent option", brief: "always only" });
+    const first = await h.card("approval");
+    await h.api("PATCH", `${h.base}/settings`, 200, { workerAutonomy: "autonomous" });
+    expect((await h.history()).pendingDecisions?.map(entry => entry.id)).toEqual([first.id]);
+    await h.api("POST", `${h.conversation}/cards/${first.id}/approval`, 200, { optionId: "reject-current" });
+    const next = await h.card("approval", card => card.kind === "approval" && !card.resolution);
+    expect(next.id).not.toBe(first.id);
+    expect(next.card).toMatchObject({ options: [{ kind: "allow_always" }, { kind: "reject_once" }] });
+  } finally { await h.close(); }
+}, testTimeout);
+
+sandboxTest("live approvals leave Gemini workers and coordinators waiting for the person", async () => {
+  const h = await harness({ geminiWorker: true });
+  try {
+    await h.select();
+    const profile = await h.api("POST", "/profiles", 201, {
+      agentId: "gemini", name: "Gemini worker", env: [], defaultMode: "default",
+    });
+    await h.api("POST", `/profiles/${profile.id}/check`, 200);
+    await h.call({ name: "create_task", args: { title: "Ask only", brief: "live approvals", profileId: profile.id } });
+    const first = await h.card("approval", card => Boolean(card.workItemId));
+    await h.send("hold at coordinator approval");
+    const coordinator = await h.card("approval", card => !card.workItemId);
+    await h.api("PATCH", `${h.base}/settings`, 200, { workerAutonomy: "autonomous" });
+    expect((await h.history()).pendingDecisions?.map(entry => entry.id)).toEqual([first.id, coordinator.id]);
+    await h.api("POST", `${h.conversation}/cards/${first.id}/approval`, 200, { optionId: "reject-current" });
+    const next = await h.card("approval", card => card.kind === "approval" && Boolean(card.workItemId) && !card.resolution);
+    expect((await h.history()).pendingDecisions?.map(entry => entry.id)).toEqual([coordinator.id, next.id]);
   } finally { await h.close(); }
 }, testTimeout);
 

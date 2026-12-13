@@ -49,6 +49,7 @@ export interface SessionManager {
   promptAndWait(sessionId: string, text: string, accept?: () => (() => void) | void, transcriptText?: string): Promise<TurnResult>;
   cancel(sessionId: string): Promise<void>;
   setMode(sessionId: string, modeId: string): Promise<void>;
+  applyWorkerAutonomy(projectId: string, autonomy: WorkerAutonomy): void;
   resolveApproval(sessionId: string, request: ResolveApprovalRequest): Promise<void>;
   resume(sessionId: string): Promise<SessionInfo>;
   close(sessionId: string): Promise<void>;
@@ -78,7 +79,8 @@ type LiveSession = {
   backgroundTimer?: ReturnType<typeof setTimeout>;
   settingMode?: boolean;
   coordinatorShellChanged?: boolean;
-  workerAutonomy?: WorkerAutonomy;
+  launchAutonomy?: WorkerAutonomy;
+  applyAutonomy?: (autonomy: WorkerAutonomy) => void;
   dispose?: () => Promise<void>;
 };
 type TurnEnd = Extract<AgentEvent, { kind: "turn_end" }>;
@@ -213,10 +215,22 @@ export function createSessionManager({
   }
   for (const session of interrupted) transition(session, "interrupted");
 
-  function settleApproval(id: string, runtime: LiveSession, { request, resolve }: PendingApproval, optionId: string | null): void {
-    emit(id, { kind: "approval_resolved", requestId: request.requestId, optionId, subagentId: request.subagentId });
+  function recordApproval(id: string, request: PermissionRequest, optionId: string | null, automatic = false) {
+    emit(id, {
+      kind: "approval_resolved", requestId: request.requestId, optionId, subagentId: request.subagentId,
+      ...(automatic && { automatic, toolCallId: request.toolCallId }),
+    });
+  }
+
+  function settleApproval(id: string, runtime: LiveSession, { request, resolve }: PendingApproval, optionId: string | null, automatic = false): void {
+    recordApproval(id, request, optionId, automatic);
     runtime.approvals.delete(request.requestId);
     resolve(optionId);
+  }
+
+  function afterApproval(id: string, runtime: LiveSession) {
+    if (!runtime.turn) noteBackgroundActivity(id, runtime);
+    else if (!runtime.approvals.size) transition(get(id), "running");
   }
 
   function noteBackgroundActivity(id: string, runtime: LiveSession): void {
@@ -302,7 +316,7 @@ export function createSessionManager({
   async function start(session: SessionInfo, config: ReturnType<typeof launch>, restoring: boolean, requireMcp = false) {
     const { id } = session;
     const role = managedRole(session);
-    const workerAutonomy = workerAutonomyFor(session);
+    let workerAutonomy = workerAutonomyFor(session);
     const autonomous = workerAutonomy === "autonomous";
     const autonomousModes = autonomousWorkerEligible(session.agentId)
       ? autonomousWorkerModes[session.agentId] : [];
@@ -341,7 +355,7 @@ export function createSessionManager({
       });
       const owned: LiveSession = {
         connection, model: connection.redact(config.selectedModel ?? "agent default"), managedRole: role, secretValues, mcpAccess, approvals: new Map(),
-        dispose: boundary?.dispose, workerAutonomy,
+        dispose: boundary?.dispose, launchAutonomy: workerAutonomy,
       };
       runtime = owned;
       live.set(id, owned);
@@ -376,8 +390,7 @@ export function createSessionManager({
         onPermissionRequest?.(id);
         const turn = owned.turn;
         if (live.get(id) !== owned || !published || turn?.cancelled || (!turn && !request.subagentId)) return null;
-        const current = get(id);
-        if (current.status === "starting") return null;
+        if (get(id).status === "starting") return null;
         request = withoutUnsavableAlways(role, session.agentId, request);
         const allow = request.options.find(option => option.kind === "allow_once");
         if (allow && mcpTool && mcpAccess?.matchesTool(mcpTool)) return allow.optionId;
@@ -401,9 +414,13 @@ export function createSessionManager({
           if (live.get(id) === owned && !turn?.cancelled) return allow.optionId;
         }
         if (live.get(id) !== owned || turn?.cancelled) return null;
+        if (allow && workerAutonomy === "autonomous") {
+          recordApproval(id, request, allow.optionId, true);
+          return allow.optionId;
+        }
         return new Promise<string | null>(resolve => {
           owned.approvals.set(request.requestId, { request, resolve });
-          if (turn) transition(current, "awaiting_approval");
+          if (turn) transition(get(id), "awaiting_approval");
           else noteBackgroundActivity(id, owned);
           emit(id, { kind: "approval_request", ...request });
         });
@@ -436,9 +453,10 @@ export function createSessionManager({
       }
       let modeNote: string | undefined;
       let requiredMode: string | undefined;
+      const autonomousMode = () => autonomousModes.find(mode => connection.mode?.available.some(option => option.id === mode));
       if (role) {
         if (autonomous) {
-          requiredMode = autonomousModes.find(mode => connection.mode?.available.some(option => option.id === mode));
+          requiredMode = autonomousMode();
           if (!requiredMode) throw ineligible(`It did not advertise ${autonomousModes.join(" or ")}.`);
         } else if (role === "task-worker") {
           requiredMode = manualWorkerMode(session.agentId, config.defaultMode);
@@ -474,9 +492,15 @@ export function createSessionManager({
         }
       }
       if (live.get(id) !== owned) throw new Error("Agent disconnected during startup");
+      let switchingTo: string | undefined;
       connection.onModeChange(mode => {
         if (live.get(id) !== owned) return;
         const next = { ...get(id), mode };
+        if (switchingTo && mode?.currentId === switchingTo && requiredMode !== switchingTo) {
+          requiredMode = switchingTo;
+          transition(next, next.status, `Effective agent mode is ${JSON.stringify(requiredMode)}.`);
+          return;
+        }
         if (requiredMode && mode?.currentId !== requiredMode) {
           const detail = modeMismatch(connection.redact(requiredMode), mode);
           live.delete(id);
@@ -490,6 +514,42 @@ export function createSessionManager({
         store.saveSession(next);
         hub.publishSession(next);
       });
+      if (role === "task-worker" && autonomousModes.length) {
+        const workerSessionId = agentSessionId;
+        // Serialize ACP writes. A newer setting takes effect for permissions immediately,
+        // even while the adapter is still answering the previous mode request.
+        const syncMode = async () => {
+          if (switchingTo) return;
+          const desired = workerAutonomy;
+          const mode = desired === "autonomous" ? autonomousMode() : manualWorkerMode(session.agentId, config.defaultMode);
+          if (!mode || !connection.mode?.available.some(option => option.id === mode)) return;
+          switchingTo = mode;
+          try {
+            await connection.setMode(workerSessionId, mode, true);
+          } catch {
+            // Some adapters refuse a change during a turn. Keep the last reported mode
+            // and let the permission handler enforce the project setting independently.
+          } finally {
+            switchingTo = undefined;
+          }
+          if (live.get(id) === owned && desired !== workerAutonomy) await syncMode();
+        };
+        owned.applyAutonomy = autonomy => {
+          if (workerAutonomy === autonomy) return;
+          workerAutonomy = autonomy;
+          // Require a verified launch again before the next prompt, even after a
+          // rapid round trip to the original setting with an ACP write in flight.
+          owned.launchAutonomy = undefined;
+          if (autonomy === "autonomous" && owned.approvals.size) {
+            for (const pending of owned.approvals.values()) {
+              const allow = pending.request.options.find(option => option.kind === "allow_once");
+              if (allow) settleApproval(id, owned, pending, allow.optionId, true);
+            }
+            afterApproval(id, owned);
+          }
+          void syncMode();
+        };
+      }
       const contextNote = restoring && !restored ? role ? "Context could not be restored." : "context not restored" : undefined;
       const detail = [contextNote, modeNote].filter(Boolean).join(role ? " " : ". ");
       return transition({ ...session, agentSessionId, mode: connection.mode }, "idle", detail || undefined);
@@ -614,7 +674,7 @@ export function createSessionManager({
         (existing && (session.status === "running" || session.status === "awaiting_approval"))) {
       throw new ApiError(409, "Session cannot be resumed in its current state");
     }
-    if (existing && session.status === "idle" && existing.workerAutonomy === workerAutonomyFor(session)) return session;
+    if (existing && session.status === "idle" && existing.launchAutonomy === workerAutonomyFor(session)) return session;
 
     const config = launch(session.profileId, session.model);
     if (session.role === "coordinator") throw new ApiError(409, "Select the coordinator in the project conversation");
@@ -640,7 +700,7 @@ export function createSessionManager({
     }
     if (!text.trim()) throw new ApiError(400, "Prompt text is required");
     const existing = live.get(id);
-    if (!existing || existing.workerAutonomy !== workerAutonomyFor(session)) {
+    if (!existing || existing.launchAutonomy !== workerAutonomyFor(session)) {
       // Reserve the first turn even after startup publishes idle.
       resumingForPrompt.add(id);
       try {
@@ -652,7 +712,7 @@ export function createSessionManager({
     }
     const runtime = live.get(id);
     if (!runtime || !session.agentSessionId || session.status !== "idle" ||
-        runtime.workerAutonomy !== workerAutonomyFor(session)) {
+        runtime.launchAutonomy !== workerAutonomyFor(session)) {
       throw new ApiError(409, "Session is not ready for a prompt");
     }
     const { promise, resolve } = Promise.withResolvers<TurnResult>();
@@ -746,6 +806,13 @@ export function createSessionManager({
         runtime.settingMode = false;
       }
     },
+    applyWorkerAutonomy(projectId, autonomy) {
+      for (const [id, runtime] of live) {
+        if (runtime.applyAutonomy && store.getProject(get(id).projectId)?.id === projectId) {
+          runtime.applyAutonomy(autonomy);
+        }
+      }
+    },
     async resolveApproval(id, { requestId, optionId }) {
       const session = get(id);
       const runtime = live.get(id);
@@ -761,8 +828,7 @@ export function createSessionManager({
         runtime.coordinatorShellChanged = true;
       }
       settleApproval(id, runtime, pending, optionId);
-      if (runtime.turn && !runtime.approvals.size) transition(session, "running");
-      if (!runtime.turn) noteBackgroundActivity(id, runtime);
+      afterApproval(id, runtime);
     },
     resume,
     async close(id) {

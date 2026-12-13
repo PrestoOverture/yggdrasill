@@ -1347,14 +1347,14 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
   function activity(project: Project, record: TaskRecord, event: AgentEvent, mode: SessionMode | undefined) {
     const { item } = record;
     if (closedStates.has(item.state)) return;
-    if (event.kind === "status" && event.status === "idle") {
-      // Managed startup and resume become idle only after verifying the reported mode.
+    if (event.kind === "status" && ["idle", "running", "awaiting_approval"].includes(event.status)) {
+      // Startup, resume and live permission changes publish the verified adapter mode.
       const effectiveMode = mode?.available.find(option => option.id === mode.currentId);
       if (effectiveMode && (effectiveMode.id !== item.effectiveMode?.id || effectiveMode.name !== item.effectiveMode.name)) {
         const { id, name } = effectiveMode;
         projectState.write(project.id, tx => tx.task(update(record, { effectiveMode: { id, name } })));
       }
-      queueMicrotask(() => pump(project));
+      if (event.status === "idle") queueMicrotask(() => pump(project));
       return;
     }
     if (!isTurnActivity(event)) return;
