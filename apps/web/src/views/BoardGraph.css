@@ -151,7 +151,7 @@
   background: var(--surface);
 }
 
-.board-graph-node[data-salience="active"]:not([data-executing="false"]) .board-tree-status-mark {
+.board-graph-node[data-salience="active"]:not([data-work-status="working"]):not([data-executing="false"]) .board-tree-status-mark {
   animation: pulse 1.2s ease-in-out infinite;
 }
 
@@ -160,11 +160,7 @@
 }
 
 .board-graph-node[data-work-status="working"] {
-  box-shadow: 0 0 0 1px rgba(37, 99, 235, 0.35);
-}
-
-.board-graph-node[data-planned="true"]:not([data-work-status="working"]) {
-  border-style: dashed;
+  border-color: color-mix(in srgb, var(--accent) 55%, var(--border-strong));
 }
 
 .board-graph-node-name-line,

@@ -21,10 +21,15 @@ import {
 import {
   buildBoardFilterHud,
   deriveBoardFeatureWorkStatus,
+  deriveBoardNodeMarks,
   doesFeatureMatchBoardFilter,
   type BoardFeatureWorkStatus,
   type BoardFilterKey,
   type BoardFilterPillItem,
+  type BoardNodeEvidenceMark,
+  type BoardNodeMarksViewModel,
+  type BoardNodeNeedsYouMark,
+  type BoardNodeWorkMark,
 } from "./board-filters.js";
 import {
   BOARD_MAX_PX_PER_GU,
@@ -39,6 +44,7 @@ import {
   type SampleDotVisual,
   type SceneStatusCode,
   type StatusVisual,
+  type TreeNodeId,
 } from "./board-tree.js";
 import {
   buildFeatureMarkersViewModel,
@@ -57,10 +63,17 @@ import {
 import type { BoardViewMode } from "./preferences.js";
 import { createAnchorChipFromBoard, type ComposerAnchorChip } from "./m8-anchors.js";
 
-import { parseUiLocale, STRINGS, type UiLocale } from "../i18n/strings.js";
+import { getStrings, parseUiLocale, STRINGS, type UiLocale } from "../i18n/strings.js";
 
 export * from "./board-tree.js";
 export * from "./board-m8.js";
+export {
+  deriveBoardNodeMarks,
+  type BoardNodeEvidenceMark,
+  type BoardNodeMarksViewModel,
+  type BoardNodeNeedsYouMark,
+  type BoardNodeWorkMark,
+};
 export type BoardAnchorSelection = ComposerAnchorChip;
 
 export type BoardLevel = "L0" | "branch" | "L1" | "L2";
@@ -394,6 +407,7 @@ export type FeatureNodeViewModel = {
   rawSalience: SalienceCode;
   effectiveSalience: SalienceCode;
   workStatus: BoardFeatureWorkStatus;
+  nodeMarks: BoardNodeMarksViewModel;
   filterDimmed: boolean;
   visibleLines: readonly FeatureVisibleLine[];
   signal: BoardScene["map"]["features"][number]["signal"];
@@ -1348,13 +1362,29 @@ export function buildBranchNodeViewModels(
   });
 }
 
+export function getRevealedSampleFeatureIds(params: {
+  selectedNode: TreeNodeId | null;
+  hoveredNode: TreeNodeId | null;
+  focusedNode: TreeNodeId | null;
+}): ReadonlySet<string> {
+  const ids = new Set<string>();
+  for (const node of [params.selectedNode, params.hoveredNode, params.focusedNode]) {
+    if (node && (node.kind === "feature" || node.kind === "sample")) {
+      ids.add(node.featureId);
+    }
+  }
+  return ids;
+}
+
 export function buildFeatureNodeViewModels(
   scene: BoardScene,
   lens: BoardLens,
   activeFilter: BoardFilterKey | null = null,
   disconnected: boolean = false,
+  revealedSampleFeatureIds?: ReadonlySet<string>,
 ): readonly FeatureNodeViewModel[] {
   const railTitles = new Map(scene.rail.features.map(feature => [feature.featureId, feature.title]));
+  const boardStrings = getStrings(deriveBoardSceneLocale(scene));
   return scene.map.features.map(feature => {
     const visibleLines: FeatureVisibleLine[] = [
       {
@@ -1426,6 +1456,21 @@ export function buildFeatureNodeViewModels(
     const concern = getBoardConcern(scene.rail.attention, feature.featureId, feature.concern);
     const markers = buildFeatureMarkersViewModel(feature.markers);
     const workStatus = deriveBoardFeatureWorkStatus(scene, feature.featureId, disconnected);
+    const showSamples = Boolean(
+      feature.samples.length > 0 && revealedSampleFeatureIds?.has(feature.featureId),
+    );
+    const nodeMarks = deriveBoardNodeMarks({
+      status: {
+        code: feature.status.code,
+        text: feature.status.text,
+        dotVisual: getSampleDotVisual(feature.status.code),
+      },
+      concern,
+      workStatus,
+      markers,
+      showSamples,
+      strings: boardStrings,
+    });
     const filterDimmed =
       activeFilter !== null &&
       !doesFeatureMatchBoardFilter(scene, feature.featureId, activeFilter);
@@ -1452,6 +1497,7 @@ export function buildFeatureNodeViewModels(
       effectiveSalience:
         lens === "attention" && concern?.emphasized && salience === "quiet" ? "normal" : salience,
       workStatus,
+      nodeMarks,
       filterDimmed,
       visibleLines,
       concern,

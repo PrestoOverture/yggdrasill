@@ -18,6 +18,9 @@ import {
   buildDecisionsTrayViewModel,
   buildLiveBarViewModel,
   deriveTaskRowViewModel,
+  formatRelativeTimeAgo,
+  isLiveWorkItemForTimer,
+  resolveDemoClockMs,
   resolveMergeConflictDisplay,
 } from "./m8-legibility.js";
 import {
@@ -30,6 +33,7 @@ import {
 import { ApprovalDecisionPanel } from "../views/M8DecisionControls.js";
 import { ConversationView } from "../views/ConversationView.js";
 import { ConversationCardView } from "../views/ConversationCardView.js";
+import { ConversationTaskRow } from "../views/ConversationTaskRow.js";
 import { ConversationLiveBar, PendingDecisionsTray } from "../views/PendingDecisionsTray.js";
 
 const SHA_A = "a".repeat(40);
@@ -734,5 +738,280 @@ describe("Conversation legibility (27.3)", () => {
       nextBeforeSeq: 50,
     });
     expect(refreshed.pendingDecisions.map(d => d.id)).toEqual(["old-pending-approval"]);
+  });
+
+  test("27.4 SC1: finished Task rows show quiet relative time (never a running elapsed timer or 0s) while live rows still tick across all states", () => {
+    const t0 = Date.parse("2026-12-13T10:05:30.000Z");
+    const tLater = t0 + 15_000;
+
+    // 1. Live states: working, reviewing, landing (merging), waiting(approval), waiting(input), and stalled
+    const liveCases: Array<{ label: string; item: WorkItem }> = [
+      {
+        label: "working",
+        item: makeWorkItem({
+          state: "working",
+          phase: "worker",
+          createdAt: "2026-12-13T10:03:00.000Z",
+          updatedAt: "2026-12-13T10:04:00.000Z",
+        }),
+      },
+      {
+        label: "reviewing",
+        item: makeWorkItem({
+          state: "reviewing",
+          createdAt: "2026-12-13T10:02:00.000Z",
+          updatedAt: "2026-12-13T10:04:00.000Z",
+        }),
+      },
+      {
+        label: "landing",
+        item: makeWorkItem({
+          state: "landing",
+          createdAt: "2026-12-13T10:01:00.000Z",
+          updatedAt: "2026-12-13T10:04:00.000Z",
+        }),
+      },
+      {
+        label: "waiting(approval)",
+        item: makeWorkItem({
+          state: "waiting",
+          wait: {
+            reason: "approval",
+            detail: "Needs permission",
+            owner: { kind: "user" },
+            since: "2026-12-13T10:04:00.000Z",
+            nextCheckAt: "2026-12-13T10:09:00.000Z",
+          },
+        }),
+      },
+      {
+        label: "waiting(input)",
+        item: makeWorkItem({
+          state: "waiting",
+          wait: {
+            reason: "input",
+            detail: "Needs reply",
+            owner: { kind: "user" },
+            since: "2026-12-13T10:04:10.000Z",
+            nextCheckAt: "2026-12-13T10:09:10.000Z",
+          },
+        }),
+      },
+      {
+        label: "stalled(working)",
+        item: makeWorkItem({
+          state: "working",
+          stall: { reason: "no_activity", since: "2026-12-13T10:01:20.000Z" },
+        }),
+      },
+      {
+        label: "stalled(ready_overdue)",
+        item: makeWorkItem({
+          state: "ready",
+          stall: { reason: "ready_overdue", since: "2026-12-13T10:01:20.000Z" },
+        }),
+      },
+    ];
+
+    for (const { label, item } of liveCases) {
+      expect(isLiveWorkItemForTimer(item), label).toBe(true);
+      const rowNow = deriveTaskRowViewModel({
+        workItemId: item.id,
+        taskNumber: item.number,
+        item,
+        lifecycleCards: [],
+        nowMs: t0,
+      });
+      const rowLater = deriveTaskRowViewModel({
+        workItemId: item.id,
+        taskNumber: item.number,
+        item,
+        lifecycleCards: [],
+        nowMs: tLater,
+      });
+      expect(rowNow.timeKind, label).toBe("elapsed");
+      expect(rowNow.elapsedLabel, label).not.toBeNull();
+      expect(rowNow.relativeTimeLabel, label).toBeNull();
+      expect(rowNow.timeLabel, label).toBe(rowNow.elapsedLabel);
+      // Running timer advances when nowMs moves forward
+      expect(rowLater.elapsedLabel, `${label} ticks forward`).not.toBe(rowNow.elapsedLabel);
+    }
+
+    // 2. Finished states: ready, landed, failed, interrupted, cancelled, discarded
+    const finishedNowMs = Date.parse("2026-12-13T12:05:00.000Z");
+    const finishedCases: Array<{ label: string; item: WorkItem; expectedEn: string; expectedZh: string }> = [
+      {
+        label: "ready",
+        item: makeWorkItem({
+          state: "ready",
+          createdAt: "2026-12-04T09:00:00.000Z",
+          updatedAt: "2026-12-13T10:05:00.000Z",
+        }),
+        expectedEn: "2h ago",
+        expectedZh: "2 小时前",
+      },
+      {
+        label: "landed (instantaneous createdAt === landedAt never shows 0s)",
+        item: makeWorkItem({
+          state: "landed",
+          createdAt: "2026-12-13T12:05:00.000Z",
+          updatedAt: "2026-12-13T12:05:00.000Z",
+          landedAt: "2026-12-13T12:05:00.000Z",
+        }),
+        expectedEn: "just now",
+        expectedZh: "刚刚",
+      },
+      {
+        label: "landed (older)",
+        item: makeWorkItem({
+          state: "landed",
+          createdAt: "2026-12-13T11:30:00.000Z",
+          updatedAt: "2026-12-13T11:55:00.000Z",
+          landedAt: "2026-12-13T11:55:00.000Z",
+        }),
+        expectedEn: "10m ago",
+        expectedZh: "10 分钟前",
+      },
+      {
+        label: "failed",
+        item: makeWorkItem({
+          state: "failed",
+          createdAt: "2026-12-12T10:00:00.000Z",
+          updatedAt: "2026-12-12T10:05:00.000Z",
+        }),
+        expectedEn: "1d ago",
+        expectedZh: "1 天前",
+      },
+      {
+        label: "interrupted",
+        item: makeWorkItem({
+          state: "interrupted",
+          createdAt: "2026-12-13T08:00:00.000Z",
+          updatedAt: "2026-12-13T09:00:00.000Z",
+        }),
+        expectedEn: "3h ago",
+        expectedZh: "3 小时前",
+      },
+      {
+        label: "cancelled",
+        item: makeWorkItem({
+          state: "cancelled",
+          createdAt: "2026-12-13T11:50:00.000Z",
+          updatedAt: "2026-12-13T12:00:00.000Z",
+        }),
+        expectedEn: "5m ago",
+        expectedZh: "5 分钟前",
+      },
+      {
+        label: "discarded",
+        item: makeWorkItem({
+          state: "discarded",
+          createdAt: "2026-12-10T10:00:00.000Z",
+          updatedAt: "2026-12-10T10:05:00.000Z",
+        }),
+        expectedEn: "3d ago",
+        expectedZh: "3 天前",
+      },
+    ];
+
+    for (const { label, item, expectedEn, expectedZh } of finishedCases) {
+      expect(isLiveWorkItemForTimer(item), label).toBe(false);
+      setUiLocale("en");
+      const rowEn = deriveTaskRowViewModel({
+        workItemId: item.id,
+        taskNumber: item.number,
+        item,
+        lifecycleCards: [],
+        nowMs: finishedNowMs,
+      });
+      const rowEn15sLater = deriveTaskRowViewModel({
+        workItemId: item.id,
+        taskNumber: item.number,
+        item,
+        lifecycleCards: [],
+        nowMs: finishedNowMs + 15_000,
+      });
+      expect(rowEn.timeKind, label).toBe("relative");
+      expect(rowEn.elapsedLabel, `${label} never has a running elapsed timer`).toBeNull();
+      expect(rowEn.relativeTimeLabel, label).toBe(expectedEn);
+      expect(rowEn.timeLabel, label).toBe(expectedEn);
+      expect(rowEn.timeLabel, `${label} never shows 0s`).not.toBe("0s");
+      // Does not tick every 15s
+      expect(rowEn15sLater.timeLabel, `${label} stays steady over 15s`).toBe(expectedEn);
+
+      // SSR renders quiet relative timestamp attribute
+      const rowHtml = renderToStaticMarkup(
+        <ConversationTaskRow
+          row={rowEn}
+          workItem={item}
+          disconnected={false}
+          landBusy={false}
+          landConfirmation={null}
+          onOpenTask={() => {}}
+          onLandClick={() => {}}
+          onConfirmLand={() => {}}
+          onCancelLand={() => {}}
+        />,
+      );
+      expect(rowHtml).toContain('data-time-kind="relative"');
+      expect(rowHtml).toContain(expectedEn);
+
+      setUiLocale("zh");
+      const rowZh = deriveTaskRowViewModel({
+        workItemId: item.id,
+        taskNumber: item.number,
+        item,
+        lifecycleCards: [],
+        nowMs: finishedNowMs,
+      });
+      expect(rowZh.timeKind, `${label} ZH`).toBe("relative");
+      expect(rowZh.elapsedLabel, `${label} ZH`).toBeNull();
+      expect(rowZh.relativeTimeLabel, `${label} ZH`).toBe(expectedZh);
+    }
+
+    setUiLocale("en");
+    // 3. Queued & dependency-waiting states: not running yet -> neither elapsed timer nor finished time
+    const queuedCases: WorkItem[] = [
+      makeWorkItem({ state: "queued" }),
+      makeWorkItem({
+        state: "waiting",
+        wait: {
+          reason: "dependency",
+          detail: "Waiting on #1",
+          owner: { kind: "work_item", workItemId: "task-0" },
+          since: "2026-12-13T10:00:00.000Z",
+          nextCheckAt: "2026-12-13T10:05:00.000Z",
+        },
+      }),
+    ];
+    for (const item of queuedCases) {
+      expect(isLiveWorkItemForTimer(item)).toBe(false);
+      const row = deriveTaskRowViewModel({
+        workItemId: item.id,
+        taskNumber: item.number,
+        item,
+        lifecycleCards: [],
+        nowMs: finishedNowMs,
+      });
+      expect(row.timeKind).toBeNull();
+      expect(row.elapsedLabel).toBeNull();
+      expect(row.relativeTimeLabel).toBeNull();
+      expect(row.timeLabel).toBeNull();
+    }
+
+    // 4. Demo clock anchors cleanly near the newest stub timestamp instead of wall-clock drift
+    const demoClock = resolveDemoClockMs(
+      [
+        makeWorkItem({
+          state: "ready",
+          createdAt: "2026-12-04T09:00:00.000Z",
+          updatedAt: "2026-12-04T09:10:00.000Z",
+        }),
+      ],
+      [],
+      Date.parse("2026-12-13T12:00:00.000Z"),
+    );
+    expect(demoClock).toBe(Date.parse("2026-12-04T09:12:00.000Z"));
+    expect(formatRelativeTimeAgo("2026-12-04T09:10:00.000Z", demoClock)).toBe("2m ago");
   });
 });

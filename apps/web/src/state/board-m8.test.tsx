@@ -741,7 +741,7 @@ describe("M12 Board state (18.3)", () => {
 
       for (const mapHtml of [treeHtml, graphHtml]) {
         expect(mapHtml).toContain('data-board-marker="needs-you"');
-        expect(mapHtml).toContain('data-board-marker="upcoming"');
+        expect(mapHtml).toContain('data-board-marker="planned"');
         expect(mapHtml).toContain(`aria-label="${scene.m8!.titles.needsYou}"`);
         expect(mapHtml).toContain(`aria-label="${scene.m8!.titles.upcomingMarker}"`);
       }

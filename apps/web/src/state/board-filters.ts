@@ -1,6 +1,7 @@
-import type { BoardM8Merged, BoardM8Working, BoardScene } from "@ygg/protocol";
+import type { AcceptanceConcern, BoardM8Merged, BoardM8Working, BoardScene } from "@ygg/protocol";
 import type { StringsCatalog } from "../i18n/strings.js";
 import { STRINGS } from "../i18n/strings.js";
+import type { SampleDotVisual, SceneStatusCode } from "./board-tree.js";
 
 export type BoardPrimaryFilterKey = "working" | "planned" | "merged" | "problems" | "verified";
 export type BoardMoreFilterKey = "failed" | "stale" | "untested" | "changed" | "unmapped";
@@ -32,6 +33,56 @@ export type BoardFeatureWorkStatus = {
   isVerified: boolean;
   workingRefs: readonly BoardM8Working[];
   mergedRefs: readonly BoardM8Merged[];
+};
+
+export type BoardNodeEvidenceMark =
+  | {
+      kind: "status";
+      code: SceneStatusCode;
+      label: string;
+      dotVisual: SampleDotVisual;
+    }
+  | {
+      kind: "concern";
+      code: AcceptanceConcern["code"];
+      label: string;
+      emphasized: boolean;
+    };
+
+export type BoardNodeWorkMark =
+  | {
+      kind: "working";
+      executing: boolean;
+      label: string;
+    }
+  | {
+      kind: "planned";
+      label: string;
+    }
+  | {
+      kind: "merged";
+      label: string;
+    };
+
+export type BoardNodeNeedsYouMark = {
+  kind: "needs_you";
+  label: string;
+};
+
+/**
+ * Calmer Board node mark budget (27.4):
+ * - Strictly 1 evidence-status mark (status glyph, or acceptance concern diamond when non-failed).
+ * - At most 1 work-status mark (priority: working > planned > merged).
+ * - At most 1 needs-you mark, shown ONLY when a decision (approval / question) is pending.
+ * - Per-sample twigs and sample dots stay hidden passively (`showSamples: false`) and reveal
+ *   only on hover, focus, or selection.
+ */
+export type BoardNodeMarksViewModel = {
+  evidenceMark: BoardNodeEvidenceMark;
+  workMark: BoardNodeWorkMark | null;
+  needsYouMark: BoardNodeNeedsYouMark | null;
+  showSamples: boolean;
+  visibleMarkCount: number;
 };
 
 export type BoardFilterHudModel = {
@@ -71,9 +122,15 @@ export function deriveBoardFeatureWorkStatus(
   const workingRefs = scene.m8?.working?.filter(entry => entry.featureId === featureId) ?? [];
   const mergedRefs = scene.m8?.merged?.filter(entry => entry.featureId === featureId) ?? [];
 
-  const hasNeedsYou = Boolean(
-    mapFeature?.markers?.needsYou && mapFeature.markers.needsYou.count > 0,
-  );
+  const hasExplicitDecision =
+    scene.m8?.decisions.some(decision => decision.featureIds.includes(featureId)) ?? false;
+  const hasReadyOnly =
+    !hasExplicitDecision &&
+    (scene.m8?.ready.some(ready => ready.featureIds.includes(featureId)) ?? false);
+  const hasNeedsYou =
+    hasExplicitDecision ||
+    (!hasReadyOnly &&
+      Boolean(mapFeature?.markers?.needsYou && mapFeature.markers.needsYou.count > 0));
   const hasWorkingSignal =
     scene.m8?.working !== undefined
       ? workingRefs.length > 0
@@ -107,6 +164,76 @@ export function deriveBoardFeatureWorkStatus(
     isVerified,
     workingRefs,
     mergedRefs,
+  };
+}
+
+/**
+ * Derives the bounded mark set rendered on a Tree or Graph feature node.
+ * Guarantees at most 1 evidence-status mark + at most 1 work-status mark,
+ * plus 1 needs-you mark only when a decision is pending.
+ */
+export function deriveBoardNodeMarks(params: {
+  status: { code: SceneStatusCode; text: string; dotVisual: SampleDotVisual };
+  concern?: { code: AcceptanceConcern["code"]; label: string; emphasized: boolean };
+  workStatus: BoardFeatureWorkStatus;
+  markers?: {
+    needsYou?: { count: number; text: string } | null;
+    upcoming?: { count: number; text: string } | null;
+  };
+  showSamples?: boolean;
+  strings?: StringsCatalog;
+}): BoardNodeMarksViewModel {
+  const { status, concern, workStatus, markers, showSamples = false, strings = STRINGS } = params;
+
+  const evidenceMark: BoardNodeEvidenceMark =
+    concern && status.code !== "failed"
+      ? {
+          kind: "concern",
+          code: concern.code,
+          label: concern.label,
+          emphasized: concern.emphasized,
+        }
+      : {
+          kind: "status",
+          code: status.code,
+          label: status.text,
+          dotVisual: status.dotVisual,
+        };
+
+  let workMark: BoardNodeWorkMark | null = null;
+  if (workStatus.isWorking) {
+    workMark = {
+      kind: "working",
+      executing: workStatus.isExecuting,
+      label: workStatus.isExecuting ? strings.boardStatus.executing : strings.boardStatus.working,
+    };
+  } else if (workStatus.isPlanned) {
+    workMark = {
+      kind: "planned",
+      label: markers?.upcoming?.text ?? strings.boardStatus.planned,
+    };
+  } else if (workStatus.isMerged) {
+    workMark = {
+      kind: "merged",
+      label: strings.boardStatus.merged,
+    };
+  }
+
+  const needsYouMark: BoardNodeNeedsYouMark | null = workStatus.hasNeedsYou
+    ? {
+        kind: "needs_you",
+        label: markers?.needsYou?.text ?? strings.boardStatus.needsYou,
+      }
+    : null;
+
+  const visibleMarkCount = 1 + (workMark ? 1 : 0) + (needsYouMark ? 1 : 0);
+
+  return {
+    evidenceMark,
+    workMark,
+    needsYouMark,
+    showSamples: Boolean(showSamples),
+    visibleMarkCount,
   };
 }
 
