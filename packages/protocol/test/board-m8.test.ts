@@ -43,6 +43,95 @@ test("M8 golden is byte-identical and schema-valid", async () => {
   expect(boardSceneSchema.parse(scene)).toEqual(scene);
 });
 
+test("work status links executing and paused Tasks to scope, and landed Tasks only to confirmed diff matches", async () => {
+  const facts = await view();
+  const snap = await snapshot();
+  const ready = snap.workItems.find(item => item.state === "ready")!;
+  const worker = snap.workItems.find(item => item.state === "working")!;
+  const landed = { ...ready, state: "landed", landedAt: ready.updatedAt };
+  const tasks = new Map(snap.tasks);
+  tasks.set(worker.id, { executing: true, observedFeatureIds: ["move", "save", "save", "gone"] });
+  tasks.set("review", { executing: false });
+  tasks.set("landing", { executing: true, mergedFeatureIds: ["draft"] });
+  tasks.set("stalled", { executing: true });
+  tasks.set("landed", { mergedFeatureIds: ["move", "move", "gone"] });
+  tasks.set("other-branch", { observedFeatureIds: ["draft"] });
+  const m8: BoardM8Snapshot = {
+    ...snap, tasks, includeWorkStatus: true,
+    workItems: [
+      ...snap.workItems,
+      workItemSchema.parse({ ...ready, id: "review", number: 9, state: "reviewing" }),
+      workItemSchema.parse({ ...ready, id: "landing", number: 10, state: "landing" }),
+      workItemSchema.parse({ ...worker, id: "stalled", number: 11, stall: { reason: "no_activity", since: worker.updatedAt } }),
+      workItemSchema.parse({ ...landed, id: "landed", number: 12 }),
+      workItemSchema.parse({ ...landed, id: "other-branch", number: 13 }),
+    ],
+  };
+  const scene = compileBoardScene(facts, { m8 });
+  const section = scene.m8!;
+  expect(boardSceneSchema.parse(scene)).toEqual(scene);
+  expect(compileBoardSceneM8(compileBoardScene(facts), m8)).toEqual(section);
+  expect(section.working).toMatchObject([
+    { featureId: "move", task: { workItemId: worker.id }, declared: true, observed: true, executing: true },
+    { featureId: "save", task: { workItemId: worker.id }, declared: false, observed: true, executing: true },
+    { featureId: "draft", task: { workItemId: "review" }, declared: true, observed: false, executing: false },
+    { featureId: "draft", task: { workItemId: "landing" }, declared: true, observed: false, executing: true },
+    { featureId: "move", task: { workItemId: "stalled" }, executing: false },
+  ]);
+  expect(section.merged).toMatchObject([{
+    featureId: "move", task: { workItemId: "landed", number: 12, title: ready.title, openIntent: { code: "open_task" } },
+  }]);
+  expect(section.filterCounts).toEqual({ working: 3, planned: 2, merged: 1, problems: 3, verified: 0 });
+});
+
+test("filter counts include overlapping evidence and outstanding overrides, excluding stale and unfalsified", async () => {
+  const facts = await view();
+  const [move, save, draft] = facts.features;
+  save.status = "passed_verified";
+  for (const sample of save.samples) sample.status = "passed_verified";
+  draft.status = draft.samples[0].status = "stale";
+  const concern = { code: "acceptance_overridden" as const, workItemId: "old", taskNumber: 9, failingCount: 1 };
+  const scene = compileBoardScene(facts, {
+    m8: { revision: 0, workItems: [], cards: [], includeWorkStatus: true },
+    acceptanceConcerns: new Map([move, save].map(({ id }) => [id, { concern, unseen: false }])),
+  });
+  // One feature has two verified samples and an override. The failure with an override counts just once.
+  expect(scene.m8).toMatchObject({
+    working: [], merged: [], filterCounts: { working: 0, planned: 0, merged: 0, problems: 3, verified: 1 },
+  });
+});
+
+test("older M8 sections omit work status and new sections reject invalid refs and counts", async () => {
+  const base = compileBoardScene(await view());
+  const legacy = compileBoardSceneM8(base, await snapshot());
+  expect(boardSceneM8Schema.parse(legacy)).toEqual(legacy);
+  const task = legacy.decisions[0].task!;
+  const ref = { featureId: "move", task };
+  const working = { ...ref, declared: true, observed: false, executing: true };
+  const filterCounts = { working: 1, planned: 2, merged: 1, problems: 3, verified: 0 };
+  const section = { ...legacy, working: [working], merged: [ref], filterCounts };
+  expect(boardSceneM8Schema.parse(section)).toEqual(section);
+  for (const invalid of [
+    { working: [{ ...working, declared: false }] }, { working: [{ ...working, executing: undefined }] },
+    { working: [{ ...working, observed: "yes" }] }, { working: [{ ...working, task: undefined }] },
+    { merged: [{ featureId: "move" }] }, { merged: [{ ...ref, featureId: "" }] },
+    { filterCounts: { ...filterCounts, problems: -1 } }, { filterCounts: { ...filterCounts, planned: 0.5 } },
+    { filterCounts: { ...filterCounts, verified: undefined } }, { filterCounts: { ...filterCounts, stale: 0 } },
+  ]) {
+    expect(boardSceneM8Schema.safeParse({ ...section, ...invalid }).success).toBe(false);
+  }
+});
+
+test("the Board carries an approval's tool kind when supplied", async () => {
+  const snap = await snapshot();
+  const cards = snap.cards.map(entry => entry.card.kind === "approval"
+    ? { ...entry, card: { ...entry.card, toolKind: "edit" as const } } : entry);
+  const section = compileBoardSceneM8(compileBoardScene(await view()), { ...snap, cards });
+  expect(boardSceneM8Schema.parse(section).decisions[0]).toMatchObject({ kind: "approval", toolKind: "edit" });
+  const invalid = { ...section.decisions[0], toolKind: "write file" };
+  expect(boardSceneM8Schema.safeParse({ ...section, decisions: [invalid] }).success).toBe(false);
+});
+
 test("M8 input changes no rect, point, status or sample salience", async () => {
   for (const name of ["failed", "calm", "twelve", "relations", "tree"]) {
     const facts = await view(name);

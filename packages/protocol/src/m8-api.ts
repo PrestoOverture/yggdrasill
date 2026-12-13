@@ -3,7 +3,8 @@ import { agentChoiceSchema } from "./agent-settings.js";
 import { apiErrorSchema, clientMessageSchema, serverMessageSchema } from "./api.js";
 import {
   approvalCardSchema, boardAnchorSchema, conversationCardEntrySchema, conversationEntrySchema,
-  conversationMessageEntrySchema, projectConversationSchema, projectSettingsSchema, taskRoutedCardSchema,
+  conversationMessageEntrySchema, pendingDecisionEntrySchema, projectConversationSchema, projectSettingsSchema,
+  taskRoutedCardSchema,
 } from "./project-conversation.js";
 import { gitShaSchema, taskOutcomeSchema, workItemMessageSchema, workItemSchema } from "./work-items.js";
 
@@ -34,6 +35,11 @@ export const projectConversationResponseSchema = z.object({
   conversation: projectConversationSchema,
   entries: z.array(conversationEntrySchema),
   nextBeforeSeq: z.int().positive().nullable(),
+  /** All unresolved decisions, including coordinator approvals, independent of this page. */
+  pendingDecisions: z.array(pendingDecisionEntrySchema).refine(
+    entries => entries.every((entry, index) => index === 0 || entries[index - 1].seq < entry.seq),
+    "Pending decisions must be in ascending conversation order",
+  ).optional(),
 });
 
 export const sendConversationMessageRequestSchema = z.strictObject({

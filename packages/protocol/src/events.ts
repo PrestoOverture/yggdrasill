@@ -10,6 +10,11 @@ export const approvalOptionSchema = z.object({
   kind: z.enum(["allow_once", "allow_always", "reject_once", "reject_always"]),
 });
 
+// Only standard ACP tool kinds reach the live UI. Historical session events still accept arbitrary strings.
+export const toolKindSchema = z.enum([
+  "read", "edit", "delete", "move", "search", "execute", "think", "fetch", "switch_mode", "other",
+]);
+
 const subagentTag = { subagentId: z.string().optional() };
 
 const coordinatorTurnKindSchema = z.enum(["user", "briefing", "wake", "review_wake"]);
@@ -101,6 +106,7 @@ export const eventEnvelopeSchema = z.object({
 
 export type SessionStatus = z.infer<typeof sessionStatusSchema>;
 export type ApprovalOption = z.infer<typeof approvalOptionSchema>;
+export type ToolKind = z.infer<typeof toolKindSchema>;
 export type PermissionRequest = z.infer<typeof permissionRequestSchema>;
 export type CoordinatorTurnKind = z.infer<typeof coordinatorTurnKindSchema>;
 export type AgentEvent = z.infer<typeof agentEventSchema>;

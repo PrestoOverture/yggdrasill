@@ -1,9 +1,10 @@
 import { z } from "zod";
 import { acceptanceSettingsSchema } from "./acceptance.js";
 import { agentChoiceSchema, agentSettingsSchema } from "./agent-settings.js";
-import { agentQuotaErrorSchema, approvalOptionSchema, sessionStatusSchema } from "./events.js";
+import { agentQuotaErrorSchema, approvalOptionSchema, sessionStatusSchema, toolKindSchema } from "./events.js";
 import {
   gitShaSchema, workItemCandidateSchema, workItemCheckSchema, workItemMessageDeliverySchema, workItemSchema,
+  workItemStallSchema,
 } from "./work-items.js";
 
 export const DEFAULT_MAX_CONCURRENT_TASKS = 2;
@@ -23,10 +24,16 @@ export const projectSettingsSchema = z.object({
   acceptance: acceptanceSettingsSchema.optional(),
 });
 
+export const projectCoordinatorActivitySchema = z.discriminatedUnion("kind", [
+  z.strictObject({ kind: z.literal("thinking") }),
+  z.strictObject({ kind: z.literal("tool"), toolKind: toolKindSchema.optional() }),
+]);
+
 export const projectCoordinatorSchema = z.object({
   ...agentChoiceSchema.shape,
   sessionId: z.string().min(1).nullable(),
   status: sessionStatusSchema,
+  activity: projectCoordinatorActivitySchema.optional(),
   detail: z.string().optional(),
   quotaError: agentQuotaErrorSchema.optional(),
 });
@@ -73,6 +80,7 @@ export const approvalCardSchema = cardOrigin.extend({
   requestId: z.string().min(1),
   title: z.string(),
   toolCallId: z.string().min(1).optional(),
+  toolKind: toolKindSchema.optional(),
   subagentId: z.string().min(1).optional(),
   options: z.array(approvalOptionSchema),
   resolution: z.object({
@@ -106,7 +114,7 @@ export const taskRoutedCardSchema = taskCard.extend({
   previousWorkItemId: taskCard.shape.workItemId.optional(),
 });
 
-const conflictMarkerFileSchema = z.string().min(1).refine(path => (
+const conflictFileSchema = z.string().min(1).refine(path => (
   !/^(?:[/\\]|[a-z]:)/i.test(path) && !path.includes("\0") && !path.split(/[\\/]/).includes("..") && path !== "."
 ), "Expected a repository-relative file path");
 
@@ -115,8 +123,15 @@ export const taskFailureSchema = z.discriminatedUnion("kind", [
   z.object({
     kind: z.literal("conflict_markers"),
     tipSha: gitShaSchema,
-    files: z.array(conflictMarkerFileSchema).min(1).max(50),
+    files: z.array(conflictFileSchema).min(1).max(50),
     // Callers can still read failure.candidateSha on a parsed card before narrowing its kind.
+    candidateSha: z.never().optional(),
+  }),
+  z.strictObject({
+    kind: z.literal("merge_conflict"),
+    files: z.array(conflictFileSchema).min(1),
+    targetBranch: z.string().min(1),
+    repair: z.enum(["retrying", "paused"]),
     candidateSha: z.never().optional(),
   }),
 ]);
@@ -143,8 +158,7 @@ export const conversationCardSchema = z.discriminatedUnion("kind", [
   }),
   taskCard.extend({
     kind: z.literal("task_stalled"),
-    reason: z.enum(["no_activity", "waiting_overdue", "ready_overdue"]),
-    since: z.iso.datetime(),
+    ...workItemStallSchema.shape,
     clearedAt: z.iso.datetime().optional(),
   }),
   taskCard.extend({
@@ -175,12 +189,20 @@ export const conversationCardEntrySchema = entryFields.extend({
   card: conversationCardSchema,
 });
 
+export const pendingDecisionEntrySchema = conversationCardEntrySchema.extend({
+  card: z.discriminatedUnion("kind", [
+    approvalCardSchema.safeExtend({ resolution: z.null() }),
+    questionCardSchema.extend({ resolution: z.null() }),
+  ]),
+});
+
 export const conversationEntrySchema = z.discriminatedUnion("kind", [
   conversationMessageEntrySchema,
   conversationCardEntrySchema,
 ]);
 
 export type ProjectSettings = z.infer<typeof projectSettingsSchema>;
+export type ProjectCoordinatorActivity = z.infer<typeof projectCoordinatorActivitySchema>;
 export type ProjectCoordinator = z.infer<typeof projectCoordinatorSchema>;
 export type ProjectConversation = z.infer<typeof projectConversationSchema>;
 export type BoardAnchor = z.infer<typeof boardAnchorSchema>;
@@ -192,4 +214,5 @@ export type TaskFailure = z.infer<typeof taskFailureSchema>;
 export type ConversationCard = z.infer<typeof conversationCardSchema>;
 export type ConversationMessageEntry = z.infer<typeof conversationMessageEntrySchema>;
 export type ConversationCardEntry = z.infer<typeof conversationCardEntrySchema>;
+export type PendingDecisionEntry = z.infer<typeof pendingDecisionEntrySchema>;
 export type ConversationEntry = z.infer<typeof conversationEntrySchema>;

@@ -60,6 +60,104 @@ test("Tasks round-trip with either acceptance activity or without it", () => {
   }
 });
 
+test("live Task rows carry optional phase and the watchdog's current stall", () => {
+  const legacy = golden.workItems.find((item: { state: string }) => item.state === "working");
+  expect(workItemSchema.parse(legacy)).toEqual(legacy);
+  for (const phase of ["worker", "integrating", "checking", "acceptance", "repairing"]) {
+    const item = { ...legacy, phase };
+    expect(workItemSchema.parse(item)).toEqual(item);
+  }
+  expect(workItemSchema.safeParse({ ...legacy, phase: "running tests" }).success).toBe(false);
+
+  const since = legacy.updatedAt;
+  for (const reason of ["no_activity", "waiting_overdue", "ready_overdue"]) {
+    const stall = { reason, since };
+    const state = reason === "no_activity" ? "working" : reason === "waiting_overdue" ? "waiting" : "ready";
+    const workItem = { ...golden.workItems.find((item: { state: string }) => item.state === state), stall };
+    const frame = { type: "m8_work_item", revision: 1, workItem } as const;
+    expect(m8ServerMessageSchema.parse(frame)).toEqual(frame);
+  }
+  for (const stall of [
+    { reason: "blocked", since }, { reason: "no_activity" }, { reason: "ready_overdue", since: "yesterday" },
+    { reason: "no_activity", since, clearedAt: since },
+  ]) {
+    expect(workItemSchema.safeParse({ ...legacy, stall }).success).toBe(false);
+  }
+});
+
+test("coordinator activity carries a structured signal with an optional ACP tool kind", () => {
+  const legacy = golden.conversation;
+  expect(projectConversationSchema.parse(legacy)).toEqual(legacy);
+  const withActivity = (activity: unknown) => ({
+    ...legacy, coordinator: { ...legacy.coordinator, status: "running", activity },
+  });
+  for (const activity of [{ kind: "thinking" }, { kind: "tool" }, { kind: "tool", toolKind: "read" }]) {
+    const frame = { type: "m8_conversation", revision: 1, conversation: withActivity(activity) } as const;
+    expect(m8ServerMessageSchema.parse(frame)).toEqual(frame);
+  }
+  for (const activity of [
+    { kind: "working" }, { kind: "thinking", toolKind: "read" }, { kind: "tool", toolKind: "reading file" },
+    { kind: "tool", output: "private" },
+  ]) {
+    expect(projectConversationSchema.safeParse(withActivity(activity)).success).toBe(false);
+  }
+});
+
+test("pending decisions include older Task and coordinator cards independently of the conversation page", () => {
+  const { revision, conversation, entries } = golden;
+  const page = { revision, conversation, entries: entries.slice(-1), nextBeforeSeq: entries.at(-1).seq };
+  expect(projectConversationResponseSchema.parse(page)).toEqual(page);
+  const entry = (id: string) => entries.find((e: { id: string }) => e.id === id);
+  const approval = entry("approval");
+  const question = entry("question");
+  const answered = entry("coordinator-question");
+  const { workItemId, ...origin } = approval.card;
+  const coordinatorApproval = {
+    ...approval, id: "coord-approval", seq: 11,
+    card: { ...origin, sessionId: conversation.coordinator.sessionId, toolKind: "execute" },
+  };
+  const coordinatorQuestion = { ...answered, card: { ...answered.card, resolution: null } };
+  const pending = [approval, coordinatorApproval, question, coordinatorQuestion];
+  for (const pendingDecisions of [[], pending]) {
+    const response = { ...page, pendingDecisions };
+    expect(projectConversationResponseSchema.parse(response)).toEqual(response);
+  }
+  const resolved = { ...approval, card: {
+    ...approval.card, resolution: { optionId: null, resolvedAt: approval.createdAt },
+  } };
+  for (const pendingDecisions of [[answered], [resolved], [entry("ready")], [entry("prompt")], [question, approval]]) {
+    expect(projectConversationResponseSchema.safeParse({ ...page, pendingDecisions }).success).toBe(false);
+  }
+});
+
+test("approval tool kinds are optional ACP codes and cannot carry commands", () => {
+  const { card } = golden.entries.find((e: { id: string }) => e.id === "approval");
+  expect(approvalCardSchema.parse(card)).toEqual(card);
+  const edit = { ...card, toolKind: "edit" };
+  expect(approvalCardSchema.parse(edit)).toEqual(edit);
+  for (const toolKind of ["", "git status", null]) {
+    expect(approvalCardSchema.safeParse({ ...card, toolKind }).success).toBe(false);
+  }
+});
+
+test("a merge conflict names the files, target and repair disposition on a failure card", () => {
+  const legacy = golden.entries.find((e: { id: string }) => e.id === "failed");
+  expect(conversationCardEntrySchema.parse(legacy)).toEqual(legacy);
+  const withFailure = (failure: unknown) => ({ ...legacy, card: { ...legacy.card, failure } });
+  const conflict = { kind: "merge_conflict", files: ["bun.lock", "src/a b.ts"], targetBranch: "main" };
+  for (const repair of ["retrying", "paused"]) {
+    const entry = withFailure({ ...conflict, repair });
+    expect(conversationCardEntrySchema.parse(entry)).toEqual(entry);
+  }
+  const failure = { ...conflict, repair: "paused" };
+  for (const invalid of [
+    conflict, { ...conflict, repair: "done" }, { ...failure, targetBranch: "" }, { ...failure, files: [] },
+    { ...failure, files: ["/tmp/a"] }, { ...failure, files: ["src/../a"] }, { ...failure, output: "worker text" },
+  ]) {
+    expect(conversationCardEntrySchema.safeParse(withFailure(invalid)).success).toBe(false);
+  }
+});
+
 test("a zero-exit check with skipped cases is partial and requires report counts", () => {
   const legacyPassed = golden.workItems[0].checks;
   const counts = { passed: 33, failed: 0, skipped: 2 };
