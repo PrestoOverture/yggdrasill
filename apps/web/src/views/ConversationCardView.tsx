@@ -101,6 +101,7 @@ export function ConversationCardView({
   );
   const [pendingHostCheckConfirm, setPendingHostCheckConfirm] =
     useState<PendingHostCheckConfirmation | null>(null);
+  const [confirmDiscardOpen, setConfirmDiscardOpen] = useState(false);
 
   const liveWorkItem =
     "workItemId" in card && card.workItemId ? workItemsById.get(card.workItemId) : undefined;
@@ -531,12 +532,49 @@ export function ConversationCardView({
                     type="button"
                     className="btn btn-sm btn-danger-subtle"
                     disabled={busy}
-                    onClick={() => void runBusy(() => callbacks.onDiscardTask(card.workItemId))}
+                    aria-expanded={confirmDiscardOpen}
+                    onClick={() => setConfirmDiscardOpen(true)}
                   >
                     {STRINGS.cards.discardButton}
                   </button>
                 )}
               </div>
+              {confirmDiscardOpen && actions.canDiscard && (
+                <div
+                  className="m8-confirm-box m8-discard-confirm-box"
+                  role="alertdialog"
+                  data-discard-confirm="true"
+                  aria-label={STRINGS.task.discardConfirmTitle(card.taskNumber)}
+                >
+                  <strong>{STRINGS.task.discardConfirmTitle(card.taskNumber)}</strong>
+                  <p>{STRINGS.task.discardConfirmBody(liveWorkItem?.branch)}</p>
+                  <div className="m8-card-actions">
+                    <button
+                      type="button"
+                      className="btn btn-sm m8-btn-danger-solid"
+                      data-action="confirm-discard"
+                      disabled={busy}
+                      onClick={() =>
+                        void runBusy(async () => {
+                          await callbacks.onDiscardTask(card.workItemId);
+                          setConfirmDiscardOpen(false);
+                        })
+                      }
+                    >
+                      {STRINGS.task.discardConfirmProceed}
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-sm btn-subtle"
+                      data-action="cancel-discard"
+                      disabled={busy}
+                      onClick={() => setConfirmDiscardOpen(false)}
+                    >
+                      {STRINGS.task.discardConfirmCancel}
+                    </button>
+                  </div>
+                </div>
+              )}
             </>
           ) : (
             <>
@@ -555,12 +593,49 @@ export function ConversationCardView({
                     type="button"
                     className="btn btn-sm btn-danger-subtle"
                     disabled={busy}
-                    onClick={() => void runBusy(() => callbacks.onDiscardTask(card.workItemId))}
+                    aria-expanded={confirmDiscardOpen}
+                    onClick={() => setConfirmDiscardOpen(true)}
                   >
                     {STRINGS.cards.discardButton}
                   </button>
                 )}
               </div>
+              {confirmDiscardOpen && actions.canDiscard && (
+                <div
+                  className="m8-confirm-box m8-discard-confirm-box"
+                  role="alertdialog"
+                  data-discard-confirm="true"
+                  aria-label={STRINGS.task.discardConfirmTitle(card.taskNumber)}
+                >
+                  <strong>{STRINGS.task.discardConfirmTitle(card.taskNumber)}</strong>
+                  <p>{STRINGS.task.discardConfirmBody(liveWorkItem?.branch)}</p>
+                  <div className="m8-card-actions">
+                    <button
+                      type="button"
+                      className="btn btn-sm m8-btn-danger-solid"
+                      data-action="confirm-discard"
+                      disabled={busy}
+                      onClick={() =>
+                        void runBusy(async () => {
+                          await callbacks.onDiscardTask(card.workItemId);
+                          setConfirmDiscardOpen(false);
+                        })
+                      }
+                    >
+                      {STRINGS.task.discardConfirmProceed}
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-sm btn-subtle"
+                      data-action="cancel-discard"
+                      disabled={busy}
+                      onClick={() => setConfirmDiscardOpen(false)}
+                    >
+                      {STRINGS.task.discardConfirmCancel}
+                    </button>
+                  </div>
+                </div>
+              )}
             </>
           )}
         </div>

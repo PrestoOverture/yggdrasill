@@ -26,15 +26,22 @@ import {
   executeAppAgentSettingsSave,
   executeProjectAgentSettingsSave,
   getAgentProfileStatusLabel,
+  isAppAgentDraftDirty,
+  isModelIdPendingDisplayName,
+  isProjectAgentDraftDirty,
+  readCachedModelDisplayNames,
   removeWorkerDraftRow,
   resolveEffectiveCoordinatorChoice,
   resolveModelDisplayName,
   updateWorkerDraftRow,
-  type AgentProfileStatus,
+  writeCachedModelDisplayNames,
+  type AgentRowStatus,
   type AgentsSettingsScope,
+  type ModelNameCache,
   type OrchestrationDraft,
   type ProfileChecksController,
   type ProfileChecksState,
+  type UnverifiedReasonKind,
 } from "../state/agent-settings.js";
 import type { AgentCatalogEntry } from "../state/catalog.js";
 import type { SelectCoordinatorOutcome } from "../state/m8-coordinator.js";
@@ -50,9 +57,11 @@ type PendingSwitchState = {
 function AgentStatusBadge({
   status,
   title,
+  unverifiedReasonKind,
 }: {
-  status: AgentProfileStatus;
+  status: AgentRowStatus;
   title?: string;
+  unverifiedReasonKind?: UnverifiedReasonKind;
 }) {
   const label = getAgentProfileStatusLabel(status);
   const toneClass =
@@ -68,6 +77,7 @@ function AgentStatusBadge({
       className={`m8-agent-pill ${toneClass}`}
       data-agent-status={status}
       data-checking={status === "checking" ? "true" : undefined}
+      data-unverified-reason={unverifiedReasonKind}
       data-auth={
         status === "unverified"
           ? "unknown"
@@ -93,6 +103,8 @@ export type AgentSettingsPanelProps = {
   initialScope?: AgentsSettingsScope;
   initialAppSettings?: AgentSettings | null;
   initialProfileChecks?: readonly ProfileCheckResult[];
+  initialCheckingProfileIds?: readonly string[];
+  initialCachedModelNames?: ModelNameCache;
   pendingProviderChange: ProviderChangeConfirmationRequired | null;
   pendingProviderChangeModel?: string | null;
   onGetAgentSettings?: () => Promise<AgentSettingsResponse>;
@@ -106,6 +118,7 @@ export type AgentSettingsPanelProps = {
   onCancelProviderChange: () => void;
   onUpdateProjectSettings: (payload: UpdateProjectSettingsRequest) => Promise<void>;
   onAppAgentSettingsLoaded?: (settings: AgentSettings) => void;
+  onDirtyChange?: (dirty: boolean) => void;
   onOpenProfilesTab: () => void;
 };
 
@@ -119,6 +132,8 @@ export function AgentSettingsPanel({
   initialScope,
   initialAppSettings = null,
   initialProfileChecks = [],
+  initialCheckingProfileIds = [],
+  initialCachedModelNames,
   pendingProviderChange,
   pendingProviderChangeModel = null,
   onGetAgentSettings,
@@ -129,6 +144,7 @@ export function AgentSettingsPanel({
   onCancelProviderChange,
   onUpdateProjectSettings,
   onAppAgentSettingsLoaded,
+  onDirtyChange,
   onOpenProfilesTab,
 }: AgentSettingsPanelProps) {
   const rowSeqRef = useRef(0);
@@ -140,10 +156,12 @@ export function AgentSettingsPanel({
   const [scope, setScope] = useState<AgentsSettingsScope>(
     () => initialScope ?? (project ? "project" : "app"),
   );
+  const [savedAppSettings, setSavedAppSettings] = useState<AgentSettings | null>(
+    () => initialAppSettings,
+  );
   const [appDraft, setAppDraft] = useState<OrchestrationDraft>(() =>
     createOrchestrationDraft(initialAppSettings?.orchestration, nextRowId),
   );
-  const [appDraftDirty, setAppDraftDirty] = useState(false);
 
   const effectiveProjectCoordinator = useMemo(
     () => resolveEffectiveCoordinatorChoice(projectSettings, conversation),
@@ -157,8 +175,16 @@ export function AgentSettingsPanel({
     ),
   );
 
-  const [checksState, setChecksState] = useState<ProfileChecksState>(() =>
-    createInitialProfileChecksState(initialProfileChecks),
+  const [checksState, setChecksState] = useState<ProfileChecksState>(() => {
+    const initial = createInitialProfileChecksState(initialProfileChecks);
+    if (initialCheckingProfileIds.length === 0) return initial;
+    return {
+      ...initial,
+      checkingProfileIds: new Set(initialCheckingProfileIds),
+    };
+  });
+  const [cachedModelNames, setCachedModelNames] = useState<ModelNameCache>(
+    () => initialCachedModelNames ?? readCachedModelDisplayNames(),
   );
   const [pendingSwitch, setPendingSwitch] = useState<PendingSwitchState | null>(null);
   const [saving, setSaving] = useState(false);
@@ -166,10 +192,20 @@ export function AgentSettingsPanel({
   const [notice, setNotice] = useState<string | null>(null);
   const [copiedHintProfileId, setCopiedHintProfileId] = useState<string | null>(null);
 
+  const appDirty = useMemo(
+    () => isAppAgentDraftDirty(savedAppSettings, appDraft),
+    [savedAppSettings, appDraft],
+  );
+  const projectDirty = useMemo(
+    () => (project ? isProjectAgentDraftDirty(projectSettings, conversation, projectDraft) : false),
+    [project, projectSettings, conversation, projectDraft],
+  );
+  const hasAnyUnsavedChanges = appDirty || projectDirty;
+
   const checksControllerRef = useRef<ProfileChecksController | null>(null);
   const openedChecksRef = useRef(false);
-  const appDraftDirtyRef = useRef(false);
-  appDraftDirtyRef.current = appDraftDirty;
+  const appDirtyRef = useRef(false);
+  appDirtyRef.current = appDirty;
 
   const onGetAgentSettingsRef = useRef(onGetAgentSettings);
   onGetAgentSettingsRef.current = onGetAgentSettings;
@@ -179,7 +215,33 @@ export function AgentSettingsPanel({
   onCheckProfileRef.current = onCheckProfile;
   const onAppAgentSettingsLoadedRef = useRef(onAppAgentSettingsLoaded);
   onAppAgentSettingsLoadedRef.current = onAppAgentSettingsLoaded;
+  const onDirtyChangeRef = useRef(onDirtyChange);
+  onDirtyChangeRef.current = onDirtyChange;
   const hasCheckCallbacks = Boolean(onListProfileChecks && onCheckProfile);
+
+  useEffect(() => {
+    onDirtyChangeRef.current?.(hasAnyUnsavedChanges);
+  }, [hasAnyUnsavedChanges]);
+
+  useEffect(() => {
+    return () => {
+      onDirtyChangeRef.current?.(false);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (initialAppSettings !== null) {
+      setSavedAppSettings(initialAppSettings);
+      if (!appDirtyRef.current) {
+        setAppDraft(createOrchestrationDraft(initialAppSettings.orchestration, nextRowId));
+      }
+    }
+  }, [initialAppSettings]);
+
+  useEffect(() => {
+    if (checksState.checksByProfileId.size === 0) return;
+    setCachedModelNames(writeCachedModelDisplayNames(checksState.checksByProfileId.values()));
+  }, [checksState.checksByProfileId]);
 
   useEffect(() => {
     if (initialScope) {
@@ -218,8 +280,9 @@ export function AgentSettingsPanel({
     void getSettings()
       .then(res => {
         if (cancelled) return;
+        setSavedAppSettings(res.settings);
         onAppAgentSettingsLoadedRef.current?.(res.settings);
-        if (!appDraftDirtyRef.current) {
+        if (!appDirtyRef.current) {
           setAppDraft(createOrchestrationDraft(res.settings.orchestration, nextRowId));
         }
       })
@@ -263,7 +326,6 @@ export function AgentSettingsPanel({
     setError(null);
     setNotice(null);
     if (scope === "app") {
-      setAppDraftDirty(true);
       setAppDraft(updater);
     } else {
       setProjectDraft(updater);
@@ -312,6 +374,15 @@ export function AgentSettingsPanel({
         entry => entry.profile.id === draft.coordinatorProfileId,
       ),
   );
+  const coordSelectedMissingFromOptions = Boolean(
+    draft.coordinatorProfileId &&
+      !viewModel.coordinatorOptions.some(
+        option => option.entry.profile.id === draft.coordinatorProfileId,
+      ),
+  );
+  const coordCachedModelNames = draft.coordinatorProfileId
+    ? (cachedModelNames[draft.coordinatorProfileId] ?? null)
+    : null;
   const coordModelOptions = useMemo(
     () =>
       deriveModelComboboxOptions({
@@ -320,6 +391,22 @@ export function AgentSettingsPanel({
       }),
     [selectedCoordEntry?.check, selectedCoordEntry?.profile],
   );
+  const coordModelResolving = isModelIdPendingDisplayName({
+    value: draft.coordinatorModel,
+    options: coordModelOptions,
+    checking: Boolean(selectedCoordEntry?.checking),
+    hasCachedCheck: Boolean(selectedCoordEntry?.check),
+    cachedModelNames: coordCachedModelNames,
+  });
+
+  const isCheckingAny =
+    checksState.loadingList || activeCheckingCount > 0 || viewModel.checking.length > 0;
+  const topbarCheckingLabel =
+    activeCheckingCount > 0
+      ? STRINGS.agents.checkingCount(activeCheckingCount)
+      : isCheckingAny
+        ? STRINGS.agents.checking
+        : null;
 
   const isAutonomousWorkers =
     scope === "project" && resolveWorkerAutonomy(projectSettings) === "autonomous";
@@ -376,7 +463,7 @@ export function AgentSettingsPanel({
           updateAgentSettings: onUpdateAgentSettings,
         });
         if (res.ok) {
-          setAppDraftDirty(false);
+          setSavedAppSettings(res.response.settings);
           onAppAgentSettingsLoaded?.(res.response.settings);
           setAppDraft(createOrchestrationDraft(res.response.settings.orchestration, nextRowId));
           setNotice(res.notice);
@@ -440,13 +527,15 @@ export function AgentSettingsPanel({
 
   const canSave =
     scope === "app"
-      ? Boolean(onUpdateAgentSettings) && !saving
-      : Boolean(project) &&
-        !saving &&
-        (Boolean(projectDraft.coordinatorProfileId) || projectDraft.workersTouched);
+      ? Boolean(onUpdateAgentSettings) && !saving && appDirty
+      : Boolean(project) && !saving && projectDirty;
 
   return (
-    <div className="m8-settings-pane m8-agents-panel" data-agents-scope={scope}>
+    <div
+      className="m8-settings-pane m8-agents-panel"
+      data-agents-scope={scope}
+      data-agents-dirty={hasAnyUnsavedChanges ? "true" : "false"}
+    >
       <div className="m8-agents-topbar">
         <div className="segmented" role="tablist" aria-label={STRINGS.agents.scopeLabel}>
           <button
@@ -482,12 +571,23 @@ export function AgentSettingsPanel({
         </div>
 
         <div className="m8-agents-topbar-actions">
-          {activeCheckingCount > 0 && (
-            <span className="m8-agent-pill is-checking" data-checking="true">
-              <span className="m8-agent-spinner" aria-hidden="true" />
-              <span>{STRINGS.agents.checkingCount(activeCheckingCount)}</span>
-            </span>
-          )}
+          <span
+            className={`m8-agent-pill is-checking m8-agents-topbar-progress ${
+              topbarCheckingLabel ? "is-visible" : "is-hidden"
+            }`}
+            data-checking={topbarCheckingLabel ? "true" : "false"}
+            aria-live="polite"
+            aria-hidden={topbarCheckingLabel ? undefined : true}
+          >
+            {topbarCheckingLabel ? (
+              <>
+                <span className="m8-agent-spinner" aria-hidden="true" />
+                <span>{topbarCheckingLabel}</span>
+              </>
+            ) : (
+              "\u00A0"
+            )}
+          </span>
           <button
             type="button"
             className="btn btn-sm btn-subtle"
@@ -619,14 +719,21 @@ export function AgentSettingsPanel({
                 }}
               >
                 <option value="">{STRINGS.agents.selectCoordinatorPlaceholder}</option>
-                {coordSelectedIneligible && (
+                {coordSelectedMissingFromOptions && (
                   <option value={draft.coordinatorProfileId} disabled>
                     {selectedCoordEntry?.displayName ?? draft.coordinatorProfileId}
                   </option>
                 )}
-                {viewModel.eligibleCoordinators.map(entry => (
-                  <option key={entry.profile.id} value={entry.profile.id}>
-                    {entry.displayName}
+                {viewModel.coordinatorOptions.map(option => (
+                  <option
+                    key={option.entry.profile.id}
+                    value={option.entry.profile.id}
+                    disabled={!option.selectable}
+                    data-checking={option.checking ? "true" : undefined}
+                  >
+                    {option.checking
+                      ? STRINGS.agents.optionChecking(option.entry.displayName)
+                      : option.entry.displayName}
                   </option>
                 ))}
               </select>
@@ -636,6 +743,8 @@ export function AgentSettingsPanel({
                 ariaLabel={STRINGS.agents.coordinatorModelAriaLabel}
                 value={draft.coordinatorModel}
                 options={coordModelOptions}
+                cachedModelNames={coordCachedModelNames}
+                resolvingName={coordModelResolving}
                 disabled={saving || !draft.coordinatorProfileId}
                 onChange={nextModel =>
                   setDraft(prev => ({ ...prev, coordinatorModel: nextModel }))
@@ -646,18 +755,25 @@ export function AgentSettingsPanel({
                 {selectedCoordEntry ? (
                   <AgentStatusBadge
                     status={selectedCoordEntry.status}
-                    title={selectedCoordEntry.checkError ?? selectedCoordEntry.unavailableReason}
+                    title={
+                      selectedCoordEntry.unverifiedReason?.text ??
+                      selectedCoordEntry.checkError ??
+                      selectedCoordEntry.unavailableReason
+                    }
+                    unverifiedReasonKind={selectedCoordEntry.unverifiedReason?.kind}
                   />
                 ) : draft.coordinatorProfileId ? (
                   <AgentStatusBadge status="unavailable" />
-                ) : null}
+                ) : (
+                  <AgentStatusBadge status="not_set" />
+                )}
               </div>
 
               <div className="m8-agent-row-actions">
                 {selectedCoordEntry?.installed ? (
                   <button
                     type="button"
-                    className="btn btn-sm btn-subtle"
+                    className="btn btn-sm btn-subtle m8-agent-recheck-btn"
                     disabled={!onCheckProfile || selectedCoordEntry.checking}
                     onClick={() =>
                       handleRecheckProfile(
@@ -673,18 +789,26 @@ export function AgentSettingsPanel({
                 )}
                 <span className="m8-agent-remove-spacer" aria-hidden="true" />
               </div>
+
+              {selectedCoordEntry?.unverifiedReason && (
+                <div className="m8-agent-row-sub">
+                  <span
+                    className="m8-agent-unverified-reason"
+                    data-unverified-reason={selectedCoordEntry.unverifiedReason.kind}
+                  >
+                    {selectedCoordEntry.unverifiedReason.text}
+                  </span>
+                </div>
+              )}
             </div>
 
             {coordSelectedIneligible && selectedCoordEntry?.status !== "checking" && (
               <p className="m8-settings-hint">{STRINGS.agents.currentCoordinatorIneligibleNote}</p>
             )}
-            {viewModel.eligibleCoordinators.length === 0 &&
-              (checksState.loadingList || activeCheckingCount > 0 || viewModel.checking.length > 0 ? (
-                <p className="m8-settings-hint">{STRINGS.agents.checkingCoordinatorsHint}</p>
-              ) : (
-                <p className="m8-settings-hint">{STRINGS.agents.noEligibleCoordinators}</p>
-              ))}
-            {selectedCoordEntry?.checkError && (
+            {viewModel.eligibleCoordinators.length === 0 && !isCheckingAny && (
+              <p className="m8-settings-hint">{STRINGS.agents.noEligibleCoordinators}</p>
+            )}
+            {selectedCoordEntry?.checkError && !selectedCoordEntry.unverifiedReason && (
               <p className="m8-settings-hint">{selectedCoordEntry.checkError}</p>
             )}
           </div>
@@ -717,15 +841,25 @@ export function AgentSettingsPanel({
               <div className="m8-worker-list">
                 {draft.workers.map((row, index) => {
                   const entry = viewModel.entriesByProfileId.get(row.profileId);
-                  const rowIneligible = Boolean(
+                  const rowMissingFromOptions = Boolean(
                     row.profileId &&
-                      !viewModel.eligibleWorkers.some(
-                        item => item.profile.id === row.profileId,
+                      !viewModel.workerOptions.some(
+                        option => option.entry.profile.id === row.profileId,
                       ),
                   );
+                  const workerCachedModelNames = row.profileId
+                    ? (cachedModelNames[row.profileId] ?? null)
+                    : null;
                   const workerModelOptions = deriveModelComboboxOptions({
                     check: entry?.check,
                     profile: entry?.profile,
+                  });
+                  const workerModelResolving = isModelIdPendingDisplayName({
+                    value: row.model,
+                    options: workerModelOptions,
+                    checking: Boolean(entry?.checking),
+                    hasCachedCheck: Boolean(entry?.check),
+                    cachedModelNames: workerCachedModelNames,
                   });
                   const requiresAskMode = Boolean(
                     isAutonomousWorkers && entry && !entry.autonomousEligible,
@@ -746,14 +880,21 @@ export function AgentSettingsPanel({
                           )
                         }
                       >
-                        {rowIneligible && (
+                        {rowMissingFromOptions && (
                           <option value={row.profileId} disabled>
                             {entry?.displayName ?? row.profileId}
                           </option>
                         )}
-                        {viewModel.eligibleWorkers.map(item => (
-                          <option key={item.profile.id} value={item.profile.id}>
-                            {item.displayName}
+                        {viewModel.workerOptions.map(option => (
+                          <option
+                            key={option.entry.profile.id}
+                            value={option.entry.profile.id}
+                            disabled={!option.selectable}
+                            data-checking={option.checking ? "true" : undefined}
+                          >
+                            {option.checking
+                              ? STRINGS.agents.optionChecking(option.entry.displayName)
+                              : option.entry.displayName}
                           </option>
                         ))}
                       </select>
@@ -762,6 +903,8 @@ export function AgentSettingsPanel({
                         ariaLabel={STRINGS.agents.workerModelAriaLabel(index + 1)}
                         value={row.model}
                         options={workerModelOptions}
+                        cachedModelNames={workerCachedModelNames}
+                        resolvingName={workerModelResolving}
                         disabled={saving}
                         onChange={nextModel =>
                           setDraft(prev =>
@@ -773,7 +916,12 @@ export function AgentSettingsPanel({
                       <div className="m8-agent-row-status">
                         <AgentStatusBadge
                           status={entry ? entry.status : "unavailable"}
-                          title={entry?.checkError ?? entry?.unavailableReason}
+                          title={
+                            entry?.unverifiedReason?.text ??
+                            entry?.checkError ??
+                            entry?.unavailableReason
+                          }
+                          unverifiedReasonKind={entry?.unverifiedReason?.kind}
                         />
                       </div>
 
@@ -781,7 +929,7 @@ export function AgentSettingsPanel({
                         {entry?.installed ? (
                           <button
                             type="button"
-                            className="btn btn-sm btn-subtle"
+                            className="btn btn-sm btn-subtle m8-agent-recheck-btn"
                             disabled={!onCheckProfile || entry.checking}
                             onClick={() => handleRecheckProfile(entry.profile.id, row.model)}
                           >
@@ -804,14 +952,24 @@ export function AgentSettingsPanel({
                         </button>
                       </div>
 
-                      {requiresAskMode && (
+                      {(requiresAskMode || entry?.unverifiedReason) && (
                         <div className="m8-agent-row-sub">
-                          <span
-                            className="m8-agent-pill is-warning"
-                            data-requires-ask-mode="true"
-                          >
-                            {STRINGS.agents.requiresAskMode}
-                          </span>
+                          {requiresAskMode && (
+                            <span
+                              className="m8-agent-pill is-warning"
+                              data-requires-ask-mode="true"
+                            >
+                              {STRINGS.agents.requiresAskMode}
+                            </span>
+                          )}
+                          {entry?.unverifiedReason && (
+                            <span
+                              className="m8-agent-unverified-reason"
+                              data-unverified-reason={entry.unverifiedReason.kind}
+                            >
+                              {entry.unverifiedReason.text}
+                            </span>
+                          )}
                         </div>
                       )}
                     </div>

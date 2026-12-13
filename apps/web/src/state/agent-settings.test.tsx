@@ -22,6 +22,7 @@ import { MiddleHeader } from "../views/MiddleHeader.js";
 import { ModelCombobox } from "../views/ModelCombobox.js";
 import { ProjectSettingsDialog } from "../views/ProjectSettingsDialog.js";
 import { SidebarContent } from "../views/Sidebar.js";
+import { TaskPanel } from "../views/TaskPanel.js";
 import {
   PROFILE_CHECK_FRESH_MS,
   addWorkerDraftRow,
@@ -30,29 +31,43 @@ import {
   createProfileChecksController,
   deriveAgentSettingsViewModel,
   deriveModelComboboxOptions,
+  evaluateSettingsCloseAttempt,
   executeAppAgentSettingsSave,
   executeProjectAgentSettingsSave,
   filterModelComboboxOptions,
   formatCoordinatorHeaderLabel,
   getAgentProfileStatusLabel,
+  isAppAgentDraftDirty,
+  isModelIdPendingDisplayName,
+  isProjectAgentDraftDirty,
   normalizeWorkerChoices,
+  readCachedModelDisplayNames,
   refreshProjectAfterAppDefaultsSave,
   removeWorkerDraftRow,
   resolveCoordinatorHeaderModelId,
   resolveEffectiveCoordinatorChoice,
   resolveModelComboboxDisplay,
   resolveModelDisplayName,
+  resolveUnverifiedReason,
   updateWorkerDraftRow,
+  writeCachedModelDisplayNames,
 } from "./agent-settings.js";
 import type { AgentCatalogEntry } from "./catalog.js";
 import { applyComposerSubmitResult, executeComposerSubmit } from "./m8-cards.js";
+import { isProjectSettingsDraftDirty } from "./m8-settings.js";
 import {
   applyConversationSnapshot,
   applyM8Frame,
   applySettingsSnapshot,
   createInitialM8ProjectState,
 } from "./m8-store.js";
-import { classifyWorkItemGroup, groupWorkItemsForSidebar } from "./m8-tasks.js";
+import {
+  classifyWorkItemGroup,
+  createDiscardConfirmation,
+  executeConfirmedTaskDiscard,
+  groupWorkItemsForSidebar,
+  resolveVisibleDiscardConfirmation,
+} from "./m8-tasks.js";
 
 const REPO_ROOT = resolve(import.meta.dir, "../../../..");
 
@@ -1386,7 +1401,9 @@ describe("Settings -> Agents and no-picker project open (23.3)", () => {
       /<select id="m8-agents-coordinator-profile"[^>]*>([\s\S]*?)<\/select>/,
     );
     expect(coordSelectMatch?.[1]).toContain('value="default:claude"');
-    expect(coordSelectMatch?.[1]).not.toContain('value="default:gemini"');
+    expect(coordSelectMatch?.[1]).toContain(
+      '<option value="default:gemini" disabled="" data-checking="true">Gemini CLI — Checking…</option>',
+    );
     expect(checkingHtml).toContain('data-agent-status="checking"');
     expect(checkingHtml).toContain("m8-agent-spinner");
     expect(checkingHtml).not.toContain(STRINGS_EN.agents.statusUnverified);
@@ -1916,5 +1933,880 @@ describe("Settings -> Agents and no-picker project open (23.3)", () => {
     );
     expect(zhHtml).not.toContain('data-sidebar-group="done"');
     expect(zhHtml).toContain(STRINGS_ZH.sidebar.groups.discarded);
+  });
+});
+
+describe("Settings polish, Esc guard, and Task discard confirmation (25.2)", () => {
+  afterEach(() => {
+    setUiLocale("en");
+  });
+
+  it("guards Escape, backdrop click, and × when Settings has unsaved changes, and closes immediately when clean (25.2 fix 1)", () => {
+    // Clean dialog closes immediately on all three triggers
+    expect(
+      evaluateSettingsCloseAttempt({
+        trigger: "escape",
+        hasUnsavedChanges: false,
+        confirmDiscardOpen: false,
+      }),
+    ).toEqual({ action: "close", confirmDiscardOpen: false });
+    expect(
+      evaluateSettingsCloseAttempt({
+        trigger: "backdrop",
+        hasUnsavedChanges: false,
+        confirmDiscardOpen: false,
+      }),
+    ).toEqual({ action: "close", confirmDiscardOpen: false });
+    expect(
+      evaluateSettingsCloseAttempt({
+        trigger: "close_button",
+        hasUnsavedChanges: false,
+        confirmDiscardOpen: false,
+      }),
+    ).toEqual({ action: "close", confirmDiscardOpen: false });
+
+    // Dirty dialog asks before discarding on Escape, backdrop, and ×
+    for (const trigger of ["escape", "backdrop", "close_button"] as const) {
+      expect(
+        evaluateSettingsCloseAttempt({
+          trigger,
+          hasUnsavedChanges: true,
+          confirmDiscardOpen: false,
+        }),
+      ).toEqual({ action: "ask_discard", confirmDiscardOpen: true });
+    }
+
+    // Escape handled by an open dropdown (defaultPrevented) must NOT close or ask
+    expect(
+      evaluateSettingsCloseAttempt({
+        trigger: "escape",
+        hasUnsavedChanges: true,
+        confirmDiscardOpen: false,
+        eventDefaultPrevented: true,
+      }),
+    ).toEqual({ action: "dismiss_confirm", confirmDiscardOpen: false });
+    expect(
+      evaluateSettingsCloseAttempt({
+        trigger: "escape",
+        hasUnsavedChanges: false,
+        confirmDiscardOpen: false,
+        eventDefaultPrevented: true,
+      }),
+    ).toEqual({ action: "dismiss_confirm", confirmDiscardOpen: false });
+
+    // When confirmation is open: second Escape returns to editing; backdrop/× keep confirmation open
+    expect(
+      evaluateSettingsCloseAttempt({
+        trigger: "escape",
+        hasUnsavedChanges: true,
+        confirmDiscardOpen: true,
+      }),
+    ).toEqual({ action: "dismiss_confirm", confirmDiscardOpen: false });
+    expect(
+      evaluateSettingsCloseAttempt({
+        trigger: "backdrop",
+        hasUnsavedChanges: true,
+        confirmDiscardOpen: true,
+      }),
+    ).toEqual({ action: "keep_confirm", confirmDiscardOpen: true });
+    expect(
+      evaluateSettingsCloseAttempt({
+        trigger: "close_button",
+        hasUnsavedChanges: true,
+        confirmDiscardOpen: true,
+      }),
+    ).toEqual({ action: "keep_confirm", confirmDiscardOpen: true });
+
+    // Project tab dirty detection also recognizes edits and clean state
+    const baseSettings: ProjectSettings = {
+      projectId: SAMPLE_PROJECT.id,
+      coordinatorProfileId: "default:claude",
+      instructions: "Keep links stable",
+      decisions: "Use SQLite",
+      maxConcurrentTasks: 2,
+      workerAutonomy: "ask",
+      autoFalsify: false,
+    };
+    expect(
+      isProjectSettingsDraftDirty(baseSettings, {
+        instructions: "Keep links stable",
+        decisions: "Use SQLite",
+        maxConcurrentTasks: "2",
+        workerAutonomy: "ask",
+        autoFalsify: false,
+      }),
+    ).toBe(false);
+    expect(
+      isProjectSettingsDraftDirty(baseSettings, {
+        instructions: "Updated instructions",
+        decisions: "Use SQLite",
+        maxConcurrentTasks: "2",
+        workerAutonomy: "ask",
+        autoFalsify: false,
+      }),
+    ).toBe(true);
+
+    // Discard confirmation UI renders in EN and ZH with Discard and Keep editing actions
+    const { agents, profiles, checks } = makeTestCatalog();
+    const renderDialog = (confirmOpen: boolean) =>
+      renderToStaticMarkup(
+        <ProjectSettingsDialog
+          initialTab="agents"
+          initialConfirmDiscard={confirmOpen}
+          project={SAMPLE_PROJECT}
+          settings={baseSettings}
+          conversation={null}
+          initialProfileChecks={checks}
+          profiles={profiles}
+          agents={agents}
+          catalogLoading={false}
+          profilesUnavailable={false}
+          agentsUnavailable={false}
+          catalogError={null}
+          legacySessions={[]}
+          legacyRuns={[]}
+          timelines={new Map()}
+          pendingProviderChange={null}
+          onRefreshCatalog={() => {}}
+          onSelectCoordinator={async () => {}}
+          onCancelProviderChange={() => {}}
+          onUpdateSettings={async () => {}}
+          onCreateProfile={async p => ({ ...p, id: "p-new" })}
+          onUpdateProfile={async (id, p) => ({ id, name: p.name ?? "p", agentId: "claude", env: [] })}
+          onDeleteProfile={async () => {}}
+          onClose={() => {}}
+        />,
+      );
+
+    expect(renderDialog(false)).not.toContain('data-settings-discard-confirm="true"');
+
+    const enConfirmHtml = renderDialog(true);
+    expect(enConfirmHtml).toContain('data-settings-discard-confirm="true"');
+    expect(enConfirmHtml).toContain(STRINGS_EN.settings.discardChangesTitle);
+    expect(enConfirmHtml).toContain(STRINGS_EN.settings.discardChangesConfirm);
+    expect(enConfirmHtml).toContain(STRINGS_EN.settings.keepEditing);
+
+    setUiLocale("zh");
+    const zhConfirmHtml = renderDialog(true);
+    expect(zhConfirmHtml).toContain('data-settings-discard-confirm="true"');
+    expect(zhConfirmHtml).toContain(STRINGS_ZH.settings.discardChangesTitle);
+    expect(zhConfirmHtml).toContain(STRINGS_ZH.settings.discardChangesConfirm);
+    expect(zhConfirmHtml).toContain(STRINGS_ZH.settings.keepEditing);
+  });
+
+  it("asks before discarding a Ready Task, states changes/worktree are lost, separates Discard from tabs, and only discards on confirm (25.2 fix 2)", async () => {
+    const sha = "a".repeat(40);
+    const readyTask: import("@ygg/protocol").WorkItem = {
+      id: "task-ready-1",
+      projectId: SAMPLE_PROJECT.id,
+      number: 7,
+      title: "Add export filter",
+      brief: "Support filtering exported records.",
+      profileId: "default:codex",
+      branch: "ygg/task-7",
+      targetBranch: "main",
+      featureIds: [],
+      dependsOn: [],
+      overlappingWorkItemIds: [],
+      createdAt: "2026-12-13T06:00:00.000Z",
+      updatedAt: "2026-12-13T06:10:00.000Z",
+      state: "ready",
+      baseSha: sha,
+      tipSha: sha,
+      targetSha: sha,
+      candidateSha: sha,
+      diffStat: " 1 file changed, 12 insertions(+)",
+      checks: {
+        outcome: "passed",
+        candidateSha: sha,
+        command: "bun test",
+        cwd: ".",
+        timeoutSec: 900,
+        exitCode: 0,
+        finishedAt: "2026-12-13T06:09:00.000Z",
+      },
+    };
+
+    const confirm = createDiscardConfirmation(readyTask);
+    expect(confirm).toEqual({
+      workItemId: "task-ready-1",
+      taskNumber: 7,
+      taskTitle: "Add export filter",
+      branch: "ygg/task-7",
+    });
+
+    // Confirmation hides automatically if Task changes or becomes non-discardable (e.g. landed)
+    expect(resolveVisibleDiscardConfirmation(confirm, readyTask)).toEqual(confirm);
+    expect(
+      resolveVisibleDiscardConfirmation(confirm, { ...readyTask, state: "landed", landedAt: "2026-12-13T06:12:00.000Z" }),
+    ).toBeNull();
+    expect(resolveVisibleDiscardConfirmation(confirm, { ...readyTask, id: "other-task" })).toBeNull();
+
+    // Cancelling confirmation does NOT call onDiscard; confirming DOES call onDiscard
+    const discardedIds: string[] = [];
+    const onDiscard = async (taskId: string) => {
+      discardedIds.push(taskId);
+    };
+    expect(
+      await executeConfirmedTaskDiscard({
+        confirmation: confirm,
+        workItem: readyTask,
+        confirmed: false,
+        onDiscard,
+      }),
+    ).toBe("cancelled");
+    expect(discardedIds).toEqual([]);
+
+    expect(
+      await executeConfirmedTaskDiscard({
+        confirmation: confirm,
+        workItem: readyTask,
+        confirmed: true,
+        onDiscard,
+      }),
+    ).toBe("discarded");
+    expect(discardedIds).toEqual(["task-ready-1"]);
+
+    // Rendered TaskPanel separates destructive actions from tabs and renders confirmation in EN + ZH
+    const renderTaskPanel = (confirmDiscard: boolean) =>
+      renderToStaticMarkup(
+        <TaskPanel
+          workItem={readyTask}
+          detail={null}
+          detailLoading={false}
+          detailError={null}
+          workerEvents={[]}
+          workItems={[readyTask]}
+          activeTab="thread"
+          onChangeTab={() => {}}
+          onBoardMode={false}
+          onClose={() => {}}
+          onSendMessage={async () => {}}
+          onCancel={async () => {}}
+          onDiscard={onDiscard}
+          onRebaseRetest={async () => {}}
+          onLand={async () => ({ status: "accepted" })}
+          cardCallbacks={noopCallbacks}
+          initialConfirmDiscard={confirmDiscard}
+        />,
+      );
+
+    const idleHtml = renderTaskPanel(false);
+    expect(idleHtml).toContain('data-task-actions-bar="true"');
+    expect(idleHtml).toContain('data-destructive-actions="true"');
+    expect(idleHtml).not.toContain('data-discard-confirm="true"');
+
+    const enConfirmHtml = renderTaskPanel(true);
+    expect(enConfirmHtml).toContain('data-discard-confirm="true"');
+    expect(enConfirmHtml).toContain(STRINGS_EN.task.discardConfirmTitle(7));
+    expect(enConfirmHtml).toContain("changes");
+    expect(enConfirmHtml).toContain("worktree");
+    expect(enConfirmHtml).toContain("ygg/task-7");
+    expect(enConfirmHtml).toContain(STRINGS_EN.task.discardConfirmProceed);
+    expect(enConfirmHtml).toContain(STRINGS_EN.task.discardConfirmCancel);
+
+    setUiLocale("zh");
+    const zhConfirmHtml = renderTaskPanel(true);
+    expect(zhConfirmHtml).toContain('data-discard-confirm="true"');
+    expect(zhConfirmHtml).toContain(STRINGS_ZH.task.discardConfirmTitle(7));
+    expect(zhConfirmHtml).toContain("改动");
+    expect(zhConfirmHtml).toContain("工作树");
+    expect(zhConfirmHtml).toContain(STRINGS_ZH.task.discardConfirmProceed);
+    expect(zhConfirmHtml).toContain(STRINGS_ZH.task.discardConfirmCancel);
+
+    const css = readFileSync(resolve(REPO_ROOT, "apps/web/src/views/M8Shell.css"), "utf8");
+    expect(css).toMatch(/\.m8-task-panel-destructive-actions\s*\{[^}]*margin-left:\s*auto;/);
+    expect(css).toMatch(/\.m8-task-panel-actions\s*\{[^}]*border-bottom:\s*1px solid var\(--border\);/);
+  });
+
+  it("keeps checking rows listed and disabled in coordinator/worker lists without changing list length or jumping layout (25.2 fix 3)", () => {
+    const { agents, profiles, checks } = makeTestCatalog();
+    const checksMap = new Map(checks.map(c => [c.profileId, c]));
+
+    // Before Recheck all: 4 eligible coordinators (claude, codex, deepseek, kimi)
+    const beforeVm = deriveAgentSettingsViewModel({
+      profiles,
+      agents,
+      checksByProfileId: checksMap,
+    });
+    expect(beforeVm.coordinatorOptions.map(o => o.entry.profile.id)).toEqual([
+      "default:claude",
+      "default:codex",
+      "prof:deepseek",
+      "default:kimi",
+    ]);
+    expect(beforeVm.coordinatorOptions.every(o => o.selectable && !o.checking)).toBe(true);
+
+    // Mid Recheck all: claude & codex checking, deepseek queued -> SAME 4 rows in exact order, checking ones disabled!
+    const midVm = deriveAgentSettingsViewModel({
+      profiles,
+      agents,
+      checksByProfileId: checksMap,
+      checkingProfileIds: new Set(["default:claude", "default:codex"]),
+      queuedProfileIds: new Set(["prof:deepseek"]),
+    });
+    expect(midVm.coordinatorOptions.map(o => o.entry.profile.id)).toEqual([
+      "default:claude",
+      "default:codex",
+      "prof:deepseek",
+      "default:kimi",
+    ]);
+    expect(
+      midVm.coordinatorOptions.map(o => ({
+        id: o.entry.profile.id,
+        selectable: o.selectable,
+        checking: o.checking,
+      })),
+    ).toEqual([
+      { id: "default:claude", selectable: false, checking: true },
+      { id: "default:codex", selectable: false, checking: true },
+      { id: "prof:deepseek", selectable: false, checking: true },
+      { id: "default:kimi", selectable: true, checking: false },
+    ]);
+    // Checking entries remain excluded from eligibleCoordinators (cannot be selected)
+    expect(midVm.eligibleCoordinators.map(e => e.profile.id)).toEqual(["default:kimi"]);
+    // Needs-login (qwen) and non-MCP (opencode) do NOT creep into coordinatorOptions while rechecking
+    expect(midVm.coordinatorOptions.map(o => o.entry.profile.id)).not.toContain("default:qwen");
+    expect(midVm.coordinatorOptions.map(o => o.entry.profile.id)).not.toContain("default:opencode");
+
+    // Rendered select shows disabled checking options with "Checking..." and NO jumping line under coordinator
+    const midHtml = renderToStaticMarkup(
+      <AgentSettingsPanel
+        project={SAMPLE_PROJECT}
+        projectSettings={{
+          projectId: SAMPLE_PROJECT.id,
+          coordinatorProfileId: null,
+          instructions: "",
+          decisions: "",
+          maxConcurrentTasks: 2,
+        }}
+        conversation={{ projectId: SAMPLE_PROJECT.id, coordinator: null }}
+        profiles={profiles}
+        agents={agents}
+        catalogLoading={false}
+        initialScope="project"
+        initialProfileChecks={checks}
+        initialCheckingProfileIds={["default:claude", "default:codex"]}
+        pendingProviderChange={null}
+        onSelectCoordinator={async () => {}}
+        onCancelProviderChange={() => {}}
+        onUpdateProjectSettings={async () => {}}
+        onOpenProfilesTab={() => {}}
+      />,
+    );
+    const coordSelect = midHtml.match(
+      /<select id="m8-agents-coordinator-profile"[^>]*>([\s\S]*?)<\/select>/,
+    )?.[1];
+    expect(coordSelect).toContain(
+      '<option value="default:claude" disabled="" data-checking="true">Claude Code — Checking…</option>',
+    );
+    expect(coordSelect).toContain(
+      '<option value="default:codex" disabled="" data-checking="true">Codex — Checking…</option>',
+    );
+    expect(coordSelect).toContain('<option value="default:kimi">Kimi Code</option>');
+    // Progress is in the fixed topbar slot, never as a jumping line under coordinator
+    expect(midHtml).toContain("m8-agents-topbar-progress is-visible");
+    expect(midHtml).not.toContain(STRINGS_EN.agents.checkingCoordinatorsHint);
+
+    // ZH checking option label
+    setUiLocale("zh");
+    const zhMidHtml = renderToStaticMarkup(
+      <AgentSettingsPanel
+        project={SAMPLE_PROJECT}
+        projectSettings={{
+          projectId: SAMPLE_PROJECT.id,
+          coordinatorProfileId: null,
+          instructions: "",
+          decisions: "",
+          maxConcurrentTasks: 2,
+        }}
+        conversation={{ projectId: SAMPLE_PROJECT.id, coordinator: null }}
+        profiles={profiles}
+        agents={agents}
+        catalogLoading={false}
+        initialScope="project"
+        initialProfileChecks={checks}
+        initialCheckingProfileIds={["default:claude"]}
+        pendingProviderChange={null}
+        onSelectCoordinator={async () => {}}
+        onCancelProviderChange={() => {}}
+        onUpdateProjectSettings={async () => {}}
+        onOpenProfilesTab={() => {}}
+      />,
+    );
+    expect(zhMidHtml).toContain(STRINGS_ZH.agents.optionChecking("Claude Code"));
+  });
+
+  it("shows last known model display name when cached while checking, else muted ID with checking hint (25.2 fix 4)", () => {
+    const { agents, profiles, checks } = makeTestCatalog();
+    const claudeCheck = checks.find(c => c.profileId === "default:claude")!;
+    const claudeOpts = deriveModelComboboxOptions({ check: claudeCheck });
+
+    // 1. Cached check exists while checking -> show display name, NOT muted/checking
+    expect(
+      isModelIdPendingDisplayName({
+        value: "claude-opus-4-6",
+        options: claudeOpts,
+        checking: true,
+        hasCachedCheck: true,
+      }),
+    ).toBe(false);
+
+    // 2. No cached check, but last-known cached display name exists -> show display name, NOT muted/checking
+    const store = new Map<string, string>();
+    const mockStorage: Pick<Storage, "getItem" | "setItem"> = {
+      getItem: key => store.get(key) ?? null,
+      setItem: (key, val) => {
+        store.set(key, val);
+      },
+    };
+    const written = writeCachedModelDisplayNames([claudeCheck], mockStorage);
+    expect(written["default:claude"]?.["claude-opus-4-6"]).toBe("Claude Opus 4.6");
+    expect(readCachedModelDisplayNames(mockStorage)).toEqual(written);
+
+    const emptyOpts = deriveModelComboboxOptions({ check: null });
+    expect(
+      resolveModelComboboxDisplay("claude-opus-4-6", emptyOpts, written["default:claude"]),
+    ).toEqual({
+      displayText: "Claude Opus 4.6",
+      modelId: "claude-opus-4-6",
+      hasDistinctName: true,
+    });
+    expect(
+      isModelIdPendingDisplayName({
+        value: "claude-opus-4-6",
+        options: emptyOpts,
+        checking: true,
+        hasCachedCheck: false,
+        cachedModelNames: written["default:claude"],
+      }),
+    ).toBe(false);
+
+    // 3. No cached check AND no cached display name while checking -> muted ID with "checking" hint
+    expect(
+      isModelIdPendingDisplayName({
+        value: "opus",
+        options: emptyOpts,
+        checking: true,
+        hasCachedCheck: false,
+      }),
+    ).toBe(true);
+    // Empty value (Agent default) is never muted-pending
+    expect(
+      isModelIdPendingDisplayName({
+        value: "",
+        options: emptyOpts,
+        checking: true,
+        hasCachedCheck: false,
+      }),
+    ).toBe(false);
+
+    const uncachedCheckingHtml = renderToStaticMarkup(
+      <AgentSettingsPanel
+        project={SAMPLE_PROJECT}
+        projectSettings={{
+          projectId: SAMPLE_PROJECT.id,
+          coordinatorProfileId: "default:claude",
+          agents: {
+            orchestration: {
+              coordinator: { profileId: "default:claude", model: "opus" },
+              workers: [{ profileId: "default:codex", model: "gpt-6.3-astra" }],
+            },
+          },
+          instructions: "",
+          decisions: "",
+          maxConcurrentTasks: 2,
+        }}
+        conversation={null}
+        profiles={profiles}
+        agents={agents}
+        catalogLoading={false}
+        initialScope="project"
+        initialProfileChecks={[]}
+        initialCachedModelNames={{}}
+        pendingProviderChange={null}
+        onSelectCoordinator={async () => {}}
+        onCancelProviderChange={() => {}}
+        onUpdateProjectSettings={async () => {}}
+        onOpenProfilesTab={() => {}}
+      />,
+    );
+    expect(uncachedCheckingHtml).toContain('data-model-resolving="true"');
+    expect(uncachedCheckingHtml).toContain("is-muted-id");
+    expect(uncachedCheckingHtml).toContain(`data-model-checking="true">${STRINGS_EN.agents.modelCheckingHint}</span>`);
+
+    // With cached check while rechecking: shows display name, NOT muted/checking hint
+    const cachedRecheckingHtml = renderToStaticMarkup(
+      <AgentSettingsPanel
+        project={SAMPLE_PROJECT}
+        projectSettings={{
+          projectId: SAMPLE_PROJECT.id,
+          coordinatorProfileId: "default:claude",
+          agents: {
+            orchestration: {
+              coordinator: { profileId: "default:claude", model: "claude-opus-4-6" },
+              workers: [],
+            },
+          },
+          instructions: "",
+          decisions: "",
+          maxConcurrentTasks: 2,
+        }}
+        conversation={null}
+        profiles={profiles}
+        agents={agents}
+        catalogLoading={false}
+        initialScope="project"
+        initialProfileChecks={checks}
+        initialCheckingProfileIds={["default:claude"]}
+        initialCachedModelNames={{}}
+        pendingProviderChange={null}
+        onSelectCoordinator={async () => {}}
+        onCancelProviderChange={() => {}}
+        onUpdateProjectSettings={async () => {}}
+        onOpenProfilesTab={() => {}}
+      />,
+    );
+    expect(cachedRecheckingHtml).toContain('value="Claude Opus 4.6"');
+    expect(cachedRecheckingHtml).not.toContain('data-model-resolving="true"');
+    expect(cachedRecheckingHtml).not.toContain('data-model-checking="true"');
+
+    // ZH model checking hint
+    setUiLocale("zh");
+    const zhComboHtml = renderToStaticMarkup(
+      <ModelCombobox
+        ariaLabel="主 Agent 模型"
+        value="opus"
+        options={emptyOpts}
+        resolvingName={true}
+        onChange={() => {}}
+      />,
+    );
+    expect(zhComboHtml).toContain(`data-model-checking="true">${STRINGS_ZH.agents.modelCheckingHint}</span>`);
+  });
+
+  it("shows Not set / 未设置 status and shortened coordinator placeholder before a choice, with tighter row gaps (25.2 fixes 5 & 6)", () => {
+    expect(getAgentProfileStatusLabel("not_set", "en")).toBe("Not set");
+    expect(getAgentProfileStatusLabel("not_set", "zh")).toBe("未设置");
+    expect(STRINGS_EN.agents.selectCoordinatorPlaceholder).toBe("Choose coordinator");
+    expect(STRINGS_ZH.agents.selectCoordinatorPlaceholder).toBe("选择主 Agent");
+
+    const { agents, profiles, checks } = makeTestCatalog();
+    const renderUnset = () =>
+      renderToStaticMarkup(
+        <AgentSettingsPanel
+          project={SAMPLE_PROJECT}
+          projectSettings={{
+            projectId: SAMPLE_PROJECT.id,
+            coordinatorProfileId: null,
+            instructions: "",
+            decisions: "",
+            maxConcurrentTasks: 2,
+          }}
+          conversation={{ projectId: SAMPLE_PROJECT.id, coordinator: null }}
+          profiles={profiles}
+          agents={agents}
+          catalogLoading={false}
+          initialScope="project"
+          initialProfileChecks={checks}
+          pendingProviderChange={null}
+          onSelectCoordinator={async () => {}}
+          onCancelProviderChange={() => {}}
+          onUpdateProjectSettings={async () => {}}
+          onOpenProfilesTab={() => {}}
+        />,
+      );
+
+    const enHtml = renderUnset();
+    expect(enHtml).toContain('data-agent-status="not_set"');
+    expect(enHtml).toContain(STRINGS_EN.agents.statusNotSet);
+    expect(enHtml).toContain(
+      `<option value="" selected="">${STRINGS_EN.agents.selectCoordinatorPlaceholder}</option>`,
+    );
+
+    setUiLocale("zh");
+    const zhHtml = renderUnset();
+    expect(zhHtml).toContain('data-agent-status="not_set"');
+    expect(zhHtml).toContain(STRINGS_ZH.agents.statusNotSet);
+    expect(zhHtml).toContain(
+      `<option value="" selected="">${STRINGS_ZH.agents.selectCoordinatorPlaceholder}</option>`,
+    );
+
+    // Tighter status and actions columns remove the wide gap between status chip and Recheck
+    const css = readFileSync(resolve(REPO_ROOT, "apps/web/src/views/M8Shell.css"), "utf8");
+    expect(css).toMatch(/\.m8-agent-row-status\s*\{[^}]*justify-content:\s*flex-end;/);
+    expect(css).toMatch(
+      /\.m8-agent-choice-row,\s*\.m8-worker-row\s*\{[^}]*grid-template-columns:\s*204px\s+minmax\(180px,\s*1fr\)\s+90px\s+96px;/,
+    );
+  });
+
+  it("disables Save when unchanged in both App defaults and This project (including right after restart) and enables after an edit (25.2 fix 7)", () => {
+    let seq = 0;
+    const nextRowId = () => `r-${++seq}`;
+
+    // App defaults scope: normalized comparison
+    const savedApp: AgentSettings = {
+      orchestration: {
+        coordinator: { profileId: "default:claude", model: "opus" },
+        workers: [{ profileId: "default:codex", model: "gpt-6.3-astra" }],
+      },
+    };
+    const unchangedAppDraft = createOrchestrationDraft(savedApp.orchestration, nextRowId);
+    expect(isAppAgentDraftDirty(savedApp, unchangedAppDraft)).toBe(false);
+
+    // Whitespace-only model difference normalizes to unchanged
+    expect(
+      isAppAgentDraftDirty(savedApp, { ...unchangedAppDraft, coordinatorModel: "  opus  " }),
+    ).toBe(false);
+
+    // Real model edit makes it dirty
+    expect(
+      isAppAgentDraftDirty(savedApp, { ...unchangedAppDraft, coordinatorModel: "sonnet" }),
+    ).toBe(true);
+
+    // Reverting back makes it clean again
+    expect(
+      isAppAgentDraftDirty(savedApp, { ...unchangedAppDraft, coordinatorModel: "opus" }),
+    ).toBe(false);
+
+    // Worker addition/removal makes it dirty; empty saved vs empty draft is clean
+    expect(isAppAgentDraftDirty(null, createOrchestrationDraft(undefined, nextRowId))).toBe(false);
+    expect(
+      isAppAgentDraftDirty(savedApp, { ...unchangedAppDraft, workers: [], workersTouched: true }),
+    ).toBe(true);
+
+    // This project scope (including right after restart with saved coordinator & workers, before checks finish)
+    const savedProject: ProjectSettings = {
+      projectId: SAMPLE_PROJECT.id,
+      coordinatorProfileId: "default:claude",
+      agents: savedApp,
+      instructions: "",
+      decisions: "",
+      maxConcurrentTasks: 2,
+    };
+    const restartConv: ProjectConversation = {
+      projectId: SAMPLE_PROJECT.id,
+      coordinator: {
+        profileId: "default:claude",
+        model: "opus",
+        sessionId: null,
+        status: "closed",
+      },
+    };
+    const unchangedProjDraft = createOrchestrationDraft(
+      savedProject.agents?.orchestration,
+      nextRowId,
+      resolveEffectiveCoordinatorChoice(savedProject, restartConv),
+    );
+    expect(isProjectAgentDraftDirty(savedProject, restartConv, unchangedProjDraft)).toBe(false);
+    expect(
+      isProjectAgentDraftDirty(savedProject, restartConv, {
+        ...unchangedProjDraft,
+        coordinatorModel: "sonnet",
+      }),
+    ).toBe(true);
+
+    // Unconfigured project with no edits is clean
+    const emptyProjSettings: ProjectSettings = {
+      projectId: SAMPLE_PROJECT.id,
+      coordinatorProfileId: null,
+      instructions: "",
+      decisions: "",
+      maxConcurrentTasks: 2,
+    };
+    const emptyProjDraft = createOrchestrationDraft(undefined, nextRowId, null);
+    expect(isProjectAgentDraftDirty(emptyProjSettings, null, emptyProjDraft)).toBe(false);
+    expect(
+      isProjectAgentDraftDirty(emptyProjSettings, null, {
+        ...emptyProjDraft,
+        coordinatorProfileId: "default:claude",
+      }),
+    ).toBe(true);
+
+    // Rendered Save button is disabled in both App defaults and This project when unchanged
+    const { agents, profiles, checks } = makeTestCatalog();
+    const appHtml = renderToStaticMarkup(
+      <AgentSettingsPanel
+        project={SAMPLE_PROJECT}
+        projectSettings={savedProject}
+        conversation={restartConv}
+        profiles={profiles}
+        agents={agents}
+        catalogLoading={false}
+        initialScope="app"
+        initialAppSettings={savedApp}
+        initialProfileChecks={checks}
+        pendingProviderChange={null}
+        onUpdateAgentSettings={async () => ({ revision: 2, settings: savedApp })}
+        onSelectCoordinator={async () => {}}
+        onCancelProviderChange={() => {}}
+        onUpdateProjectSettings={async () => {}}
+        onOpenProfilesTab={() => {}}
+      />,
+    );
+    expect(appHtml).toContain(
+      `<button type="submit" class="btn btn-primary" disabled="">${STRINGS_EN.agents.saveAppDefaults}</button>`,
+    );
+
+    const projectRestartHtml = renderToStaticMarkup(
+      <AgentSettingsPanel
+        project={SAMPLE_PROJECT}
+        projectSettings={savedProject}
+        conversation={restartConv}
+        profiles={profiles}
+        agents={agents}
+        catalogLoading={false}
+        initialScope="project"
+        initialProfileChecks={[]}
+        pendingProviderChange={null}
+        onSelectCoordinator={async () => {}}
+        onCancelProviderChange={() => {}}
+        onUpdateProjectSettings={async () => {}}
+        onOpenProfilesTab={() => {}}
+      />,
+    );
+    expect(projectRestartHtml).toContain(
+      `<button type="submit" class="btn btn-primary" disabled="">${STRINGS_EN.agents.saveProjectAgents}</button>`,
+    );
+  });
+
+  it("shows localized Unverified reasons (timeout, could not complete, no login status) on hover and as secondary text in EN + ZH (25.2 fix 8)", () => {
+    const checkedAt = "2026-12-13T07:00:00.000Z";
+    const timeoutCheck: ProfileCheckResult = {
+      profileId: "default:gemini",
+      auth: "unknown",
+      mcp: true,
+      error: "Profile check timed out",
+      checkedAt,
+    };
+    const incompleteCheck: ProfileCheckResult = {
+      profileId: "default:qwen",
+      auth: "unknown",
+      mcp: true,
+      error: "Could not complete the isolated profile check",
+      checkedAt,
+    };
+    const noStatusCheck: ProfileCheckResult = {
+      profileId: "default:kimi",
+      auth: "unknown",
+      mcp: true,
+      checkedAt,
+    };
+    const loggedInCheck: ProfileCheckResult = {
+      profileId: "default:claude",
+      auth: "authenticated",
+      mcp: true,
+      checkedAt,
+    };
+
+    // EN reasons
+    expect(resolveUnverifiedReason(timeoutCheck, "en")).toEqual({
+      kind: "timeout",
+      text: "Check timed out",
+    });
+    expect(resolveUnverifiedReason(incompleteCheck, "en")).toEqual({
+      kind: "incomplete",
+      text: "Check could not complete",
+    });
+    expect(resolveUnverifiedReason(noStatusCheck, "en")).toEqual({
+      kind: "no_login_status",
+      text: "This agent does not report login status",
+    });
+    expect(resolveUnverifiedReason(loggedInCheck, "en")).toBeNull();
+
+    // ZH reasons
+    expect(resolveUnverifiedReason(timeoutCheck, "zh")).toEqual({
+      kind: "timeout",
+      text: "检查超时",
+    });
+    expect(resolveUnverifiedReason(incompleteCheck, "zh")).toEqual({
+      kind: "incomplete",
+      text: "检查未能完成",
+    });
+    expect(resolveUnverifiedReason(noStatusCheck, "zh")).toEqual({
+      kind: "no_login_status",
+      text: "该 Agent 未报告登录状态",
+    });
+
+    // Rendered on Coordinator and Worker rows in EN and ZH (both badge hover title and secondary text)
+    const { agents, profiles } = makeTestCatalog();
+    const geminiAgent: AgentCatalogEntry = {
+      id: "gemini",
+      name: "Gemini CLI",
+      command: "gemini",
+      available: true,
+      mcpSupported: true,
+    };
+    const geminiProfile: Profile = {
+      id: "default:gemini",
+      name: "Gemini CLI · default",
+      agentId: "gemini",
+      env: [],
+    };
+    const allAgents = [...agents, geminiAgent];
+    const allProfiles = [...profiles, geminiProfile];
+    const allChecks = [loggedInCheck, timeoutCheck, incompleteCheck, noStatusCheck];
+
+    const settings: ProjectSettings = {
+      projectId: SAMPLE_PROJECT.id,
+      coordinatorProfileId: "default:gemini",
+      agents: {
+        orchestration: {
+          coordinator: { profileId: "default:gemini" },
+          workers: [{ profileId: "default:qwen" }, { profileId: "default:kimi" }],
+        },
+      },
+      instructions: "",
+      decisions: "",
+      maxConcurrentTasks: 2,
+    };
+
+    const renderPanel = () =>
+      renderToStaticMarkup(
+        <AgentSettingsPanel
+          project={SAMPLE_PROJECT}
+          projectSettings={settings}
+          conversation={null}
+          profiles={allProfiles}
+          agents={allAgents}
+          catalogLoading={false}
+          initialScope="project"
+          initialProfileChecks={allChecks}
+          pendingProviderChange={null}
+          onSelectCoordinator={async () => {}}
+          onCancelProviderChange={() => {}}
+          onUpdateProjectSettings={async () => {}}
+          onOpenProfilesTab={() => {}}
+        />,
+      );
+
+    const enHtml = renderPanel();
+    expect(enHtml).toContain(`title="${STRINGS_EN.agents.unverifiedReasons.timeout}"`);
+    expect(enHtml).toContain(
+      `class="m8-agent-unverified-reason" data-unverified-reason="timeout">${STRINGS_EN.agents.unverifiedReasons.timeout}</span>`,
+    );
+    expect(enHtml).toContain(`title="${STRINGS_EN.agents.unverifiedReasons.incomplete}"`);
+    expect(enHtml).toContain(
+      `class="m8-agent-unverified-reason" data-unverified-reason="incomplete">${STRINGS_EN.agents.unverifiedReasons.incomplete}</span>`,
+    );
+    expect(enHtml).toContain(`title="${STRINGS_EN.agents.unverifiedReasons.noLoginStatus}"`);
+    expect(enHtml).toContain(
+      `class="m8-agent-unverified-reason" data-unverified-reason="no_login_status">${STRINGS_EN.agents.unverifiedReasons.noLoginStatus}</span>`,
+    );
+
+    setUiLocale("zh");
+    const zhHtml = renderPanel();
+    expect(zhHtml).toContain(`title="${STRINGS_ZH.agents.unverifiedReasons.timeout}"`);
+    expect(zhHtml).toContain(
+      `class="m8-agent-unverified-reason" data-unverified-reason="timeout">${STRINGS_ZH.agents.unverifiedReasons.timeout}</span>`,
+    );
+    expect(zhHtml).toContain(`title="${STRINGS_ZH.agents.unverifiedReasons.incomplete}"`);
+    expect(zhHtml).toContain(
+      `class="m8-agent-unverified-reason" data-unverified-reason="incomplete">${STRINGS_ZH.agents.unverifiedReasons.incomplete}</span>`,
+    );
+    expect(zhHtml).toContain(`title="${STRINGS_ZH.agents.unverifiedReasons.noLoginStatus}"`);
+    expect(zhHtml).toContain(
+      `class="m8-agent-unverified-reason" data-unverified-reason="no_login_status">${STRINGS_ZH.agents.unverifiedReasons.noLoginStatus}</span>`,
+    );
   });
 });
