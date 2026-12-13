@@ -177,7 +177,9 @@ async function harness(extraAgents: AgentDef[] = []) {
 }
 
 for (const [action, detached] of [["close", false], ["close", true], ["--fail-on-start", false], ["--reject-session", false]] as const) {
-  test.skipIf(process.platform === "win32")(`session ${action} reaps a ${detached ? "detached " : ""}descendant that ignores SIGTERM`, async () => {
+  // A descendant outside the group is found through /bin/ps, which Seatbelt denies.
+  const skip = process.platform === "win32" || (detached && process.env.YGG_CONFINED === "1");
+  test.skipIf(skip)(`session ${action} reaps a ${detached ? "detached " : ""}descendant that ignores SIGTERM`, async () => {
     const h = await harness([{ ...fakeAgent, id: "launcher", args: [fixture, ...(action === "close" ? [] : [action])] }]);
     try {
       const trace = join(h.dir, "descendant");

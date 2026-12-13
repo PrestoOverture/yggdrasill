@@ -334,18 +334,20 @@ export function spawnAcp({ agentId, command, args, cwd, env, secretValues, priva
 
   // The adapter may be a thin launcher. Its exit (even before close) says
   // nothing about children still running in the group or holding our pipes.
-  function signalGroup(signal: NodeJS.Signals | 0): boolean {
+  // Darwin reports EPERM when no member can be signalled, e.g. when only
+  // zombies remain that their parent (or launchd) has not reaped yet.
+  function groupState(signal: NodeJS.Signals | 0): "live" | "zombie" | "gone" {
     try {
       process.kill(-child.pid, signal);
-      return true;
+      return "live";
     } catch (error) {
-      // Darwin reports EPERM when no member can be signalled, e.g. when only
-      // zombies remain that their parent has not reaped yet.
       const code = (error as NodeJS.ErrnoException).code;
-      if (code === "ESRCH" || code === "EPERM") return false;
+      if (code === "ESRCH") return "gone";
+      if (code === "EPERM") return "zombie";
       throw error;
     }
   }
+  const signalGroup = (signal: NodeJS.Signals | 0) => groupState(signal) === "live";
 
   function signalPid(pid: number, signal: NodeJS.Signals | 0): boolean {
     try {
@@ -400,6 +402,10 @@ export function spawnAcp({ agentId, command, args, cwd, env, secretValues, priva
       }
     }
     await child.exited;
+    // Without ps (e.g. inside Seatbelt) only the group is known. Its killed
+    // members stay visible as zombies until reaped; wait briefly for that.
+    const zombieDeadline = performance.now() + 1000;
+    while (groupState(0) === "zombie" && performance.now() < zombieDeadline) await Bun.sleep(10);
   }
 
   function stopProcess(): Promise<void> {

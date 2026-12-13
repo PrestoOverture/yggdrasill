@@ -123,7 +123,7 @@ interface AgentConnection {
 
 The ACP adapter spawns the process with the profile's env merged over `process.env`, speaks ACP over stdio via `@agentclientprotocol/sdk`, maps `session/update` (`agent_message_chunk`, `agent_thought_chunk`, `tool_call`, `tool_call_update`, `plan`, `subagent_update`) and `session/request_permission` to `AgentEvent`s, and derives capabilities from `initialize`. The client declares `subagents: {}` and leaves fs/terminal capabilities disabled. Updates and permissions for announced children route to the root ACP session and retain their child ID. Unknown session IDs are logged and their messages discarded. Process exit → `status: error` with stderr tail.
 
-On POSIX each ACP adapter starts in its own process group. Closing the connection, losing stdio or losing the launcher terminates the group with SIGTERM, then SIGKILL for survivors after 500 ms. The server waits for the group to disappear before removing its scratch and any profile-check working directory. Server shutdown (including SIGINT and SIGTERM) stops active checks and closes all live adapters.
+On POSIX each ACP adapter starts in its own process group. Closing the connection, losing stdio or losing the launcher terminates the group with SIGTERM, then SIGKILL for survivors after 500 ms. Descendants that left the group (`setsid`, detached spawns) are found through their parent links in `/bin/ps` and signalled with it. The server waits for the group and those descendants to disappear, including reaping of killed members, before removing its scratch and any profile-check working directory. Server shutdown (including SIGINT and SIGTERM) stops active checks and closes all live adapters.
 
 ## Profiles (`apps/server/src/profiles`)
 
