@@ -347,6 +347,7 @@ export function createM8Engine(store: Store, sessions: SessionManager, hub: Retu
         throw new ApiError(409, "The limit cannot be lower than the number of occupied Task slots");
       }
       const { revision, settings } = coordinator.save(current, patch);
+      if (patch.workerAutonomy !== undefined) sessions.applyWorkerAutonomy(current.id, patch.workerAutonomy);
       tasks.pump(current);
       return { revision, settings };
     },

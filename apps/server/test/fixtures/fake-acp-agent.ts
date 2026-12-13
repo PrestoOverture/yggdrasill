@@ -124,8 +124,12 @@ function modeState() {
 
 async function setMode(method: string, id: string, modeId: string) {
   if (id !== sessionId || !availableModes.some(mode => mode.id === modeId)) throw new Error("Unexpected mode");
-  currentModeId = loaded && process.env.FAKE_MODE_DRIFT_ON_LOAD === "1" ? inheritedMode : modeId;
   await traceMode(method, modeId);
+  if (modeId === process.env.FAKE_REJECT_MODE) throw new Error("Fixture refused mode change");
+  if (modeId === process.env.FAKE_HOLD_MODE) {
+    while (!(await Bun.file(`${process.env.FAKE_M8_CHECKOUT}.mode`).exists())) await Bun.sleep(10);
+  }
+  currentModeId = loaded && process.env.FAKE_MODE_DRIFT_ON_LOAD === "1" ? inheritedMode : modeId;
   if (process.env.FAKE_MODE_REQUEST_FILE) {
     await writeFile(process.env.FAKE_MODE_REQUEST_FILE, JSON.stringify({ method, sessionId: id, modeId }));
   }
@@ -287,11 +291,11 @@ const connection = new AgentApp()
       return outcome.outcome === "selected" ? outcome.optionId : null;
     }
 
-    async function alwaysPermission() {
+    async function alwaysPermission(offerOnce = true) {
       const { outcome } = await client.request<RequestPermissionResponse>("session/request_permission", {
         sessionId, toolCall: { toolCallId: "always-option", title: "Run with an always option", kind: "execute" },
         options: [
-          { optionId: "allow-current", name: "Allow", kind: "allow_once" },
+          ...(offerOnce ? [{ optionId: "allow-current", name: "Allow", kind: "allow_once" as const }] : []),
           { optionId: "allow-always", name: "Always allow", kind: "allow_always" },
           { optionId: "reject-current", name: "Reject", kind: "reject_once" },
         ],
@@ -601,6 +605,14 @@ const connection = new AgentApp()
         return { stopReason: "cancelled" };
       } else if (brief === "always option approval") {
         await message(`Always option: ${await alwaysPermission()}`);
+      } else if (brief === "live approvals") {
+        await message(`First choice: ${await alwaysPermission()}`);
+        await message(`Second choice: ${await alwaysPermission()}`);
+        while (!(await Bun.file(`${process.env.FAKE_M8_CHECKOUT}.release`).exists())) await Bun.sleep(10);
+        await message(`Third choice: ${await permission("execute")}`);
+      } else if (brief === "always only") {
+        await message(`First choice: ${await alwaysPermission(false)}`);
+        await message(`Second choice: ${await alwaysPermission(false)}`);
       } else if (brief === "approval and hold") {
         const outcome = await requestPermission({ toolCallId: "execute", title: "Run a command", kind: "execute" });
         await message(`Execute option: ${outcome}`);
