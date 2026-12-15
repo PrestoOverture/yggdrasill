@@ -145,3 +145,61 @@ export function resolveTaskWorkerMark(params: {
     resolved,
   };
 }
+
+export type WorkerTooltipPlacement = "above" | "below" | "right";
+
+export const WORKER_TOOLTIP_MIN_SPACE_PX = 40;
+
+/**
+ * Chooses whether a worker tooltip opens above or below its trigger so it never
+ * obscures the row's own text and flips below when there is no room above
+ * (for example on the first row near the top of the transcript).
+ */
+export function resolveWorkerTooltipPlacement(params: {
+  preferred: WorkerTooltipPlacement;
+  triggerTop: number;
+  containerTop: number;
+  triggerBottom?: number;
+  containerBottom?: number;
+  requiredHeightPx?: number;
+}): WorkerTooltipPlacement {
+  if (params.preferred !== "above") {
+    return params.preferred;
+  }
+  const needed = params.requiredHeightPx ?? WORKER_TOOLTIP_MIN_SPACE_PX;
+  const spaceAbove = params.triggerTop - params.containerTop;
+  if (spaceAbove >= needed) {
+    return "above";
+  }
+  if (params.triggerBottom !== undefined && params.containerBottom !== undefined) {
+    const spaceBelow = params.containerBottom - params.triggerBottom;
+    if (spaceBelow < spaceAbove) {
+      return "above";
+    }
+  }
+  return "below";
+}
+
+export type WorkerMarkKeyEventLike = {
+  key: string;
+  preventDefault: () => void;
+  stopPropagation?: () => void;
+};
+
+/**
+ * Activates an interactive WorkerMark on Enter or Space, preventing default button
+ * activation / page scroll so activation fires exactly once.
+ */
+export function handleWorkerMarkKeyDown(
+  event: WorkerMarkKeyEventLike,
+  onActivate?: () => void,
+): boolean {
+  if (!onActivate) return false;
+  if (event.key === "Enter" || event.key === " " || event.key === "Spacebar") {
+    event.preventDefault();
+    event.stopPropagation?.();
+    onActivate();
+    return true;
+  }
+  return false;
+}

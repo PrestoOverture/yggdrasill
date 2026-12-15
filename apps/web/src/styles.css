@@ -753,6 +753,13 @@ pre {
 .msg-text,
 .m8-task-brief-text {
   min-width: 0;
+  max-width: 100%;
+}
+
+.msg-text pre {
+  max-width: 100%;
+  overflow-x: auto;
+  box-sizing: border-box;
 }
 
 /* Agent Markdown */
@@ -773,6 +780,16 @@ pre {
 .md-root.md-plain .md-body {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+
+.md-user-plain {
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.md-user-plain + .md-code-block,
+.md-code-block + .md-user-plain {
+  margin-top: 0.45em;
 }
 
 .md-body > :first-child,
@@ -906,6 +923,7 @@ pre {
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
   background: var(--surface-2);
+  min-width: 0;
   max-width: 100%;
   overflow: hidden;
 }
@@ -930,6 +948,7 @@ pre {
   white-space: pre;
   overflow-x: auto;
   max-width: 100%;
+  box-sizing: border-box;
   font-family: var(--font-mono);
   font-size: 12px;
   line-height: 1.45;

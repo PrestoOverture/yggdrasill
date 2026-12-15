@@ -14,7 +14,7 @@ import { readCachedModelDisplayNames } from "../state/agent-settings.js";
 import type { AgentCatalogEntry } from "../state/catalog.js";
 import { resolveTaskWorkerMark } from "../state/worker-mark.js";
 import { AgentQuotaHint } from "./AgentQuotaHint.js";
-import { CopyMarkdownButton, MarkdownText } from "./MarkdownText.js";
+import { CopyMarkdownButton, MarkdownText, UserMessageText } from "./MarkdownText.js";
 import { WorkerMark } from "./WorkerMark.js";
 import { isCheckingAcceptance } from "../state/m8-acceptance.js";
 import { formatShortSha } from "../state/board.js";
@@ -186,7 +186,9 @@ function WorkerTimelineItem({
     case "user_message":
       return (
         <div className="msg msg-user">
-          <div className="msg-text">{item.text}</div>
+          <div className="msg-text">
+            <UserMessageText text={item.text} />
+          </div>
         </div>
       );
     case "agent_message":
@@ -704,7 +706,7 @@ export function TaskPanel({
                       {msg.source === "coordinator" ? (
                         <MarkdownText text={msg.text} showCopy={false} />
                       ) : (
-                        msg.text
+                        <UserMessageText text={msg.text} />
                       )}
                     </div>
                   </div>

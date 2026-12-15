@@ -567,6 +567,80 @@ export function parseMarkdownDocument(text: string): MarkdownDocument {
   }
 }
 
+export type UserMessageSegment =
+  | { kind: "text"; text: string }
+  | { kind: "code"; lang: string | null; text: string };
+
+const FENCE_OPEN_RE = /^[ \t]{0,3}(`{3,})([^`]*)$/;
+const FENCE_CLOSE_RE = /^[ \t]{0,3}(`{3,})[ \t]*$/;
+
+/**
+ * Splits a user message into literal text segments and fenced code blocks when
+ * triple-backtick fences are present. Returns `null` when no fenced code block
+ * is found (or above `MAX_MARKDOWN_LENGTH`) so ordinary user messages stay verbatim.
+ */
+export function parseUserMessageSegments(text: string): readonly UserMessageSegment[] | null {
+  if (!text || text.length > MAX_MARKDOWN_LENGTH || !text.includes("```")) {
+    return null;
+  }
+
+  const normalized = text.replace(/\r\n?/g, "\n");
+  const lines = normalized.split("\n");
+  const segments: UserMessageSegment[] = [];
+  let textLines: string[] = [];
+  let inFence = false;
+  let fenceLen = 0;
+  let fenceLang: string | null = null;
+  let codeLines: string[] = [];
+  let sawCodeBlock = false;
+
+  const flushText = () => {
+    if (textLines.length === 0) return;
+    const joined = textLines.join("\n");
+    if (joined.length > 0) {
+      segments.push({ kind: "text", text: joined });
+    }
+    textLines = [];
+  };
+
+  for (const line of lines) {
+    if (!inFence) {
+      const openMatch = line.match(FENCE_OPEN_RE);
+      if (openMatch) {
+        flushText();
+        inFence = true;
+        sawCodeBlock = true;
+        fenceLen = openMatch[1]!.length;
+        const rawInfo = openMatch[2]!.trim();
+        fenceLang = rawInfo ? (rawInfo.split(/\s+/)[0] ?? null) : null;
+        codeLines = [];
+        continue;
+      }
+      textLines.push(line);
+      continue;
+    }
+
+    const closeMatch = line.match(FENCE_CLOSE_RE);
+    if (closeMatch && closeMatch[1]!.length >= fenceLen) {
+      segments.push({ kind: "code", lang: fenceLang, text: codeLines.join("\n") });
+      inFence = false;
+      fenceLen = 0;
+      fenceLang = null;
+      codeLines = [];
+      continue;
+    }
+    codeLines.push(line);
+  }
+
+  if (inFence) {
+    segments.push({ kind: "code", lang: fenceLang, text: codeLines.join("\n") });
+  } else {
+    flushText();
+  }
+
+  return sawCodeBlock ? segments : null;
+}
+
 export type MarkdownCopyState = "idle" | "copied" | "failed";
 
 export const MARKDOWN_COPY_FEEDBACK_MS = 1800;
