@@ -175,6 +175,21 @@ describe("i18n strings (EN + ZH)", () => {
     expect(STRINGS_ZH.conversation.composerPlaceholder).toContain("主 Agent");
   });
 
+  it("uses one consistent ZH pending-approval term (需要审批) across Task row, tray, card, and panel", () => {
+    const zhLeaves = collectLeafStrings(STRINGS_ZH);
+    for (const { path, text } of zhLeaves) {
+      expect(text.includes("需要批准"), `ZH string at ${path} still contains 需要批准: ${text}`).toBe(
+        false,
+      );
+    }
+
+    expect(STRINGS_ZH.cards.kinds.approval).toBe("需要审批");
+    expect(STRINGS_ZH.task.status.needsApproval).toBe("需要审批");
+    expect(STRINGS_ZH.legibility.states.needsApproval).toBe("需要审批");
+    expect(STRINGS_EN.legibility.startedAt("20:31:36")).toBe("Started 20:31:36");
+    expect(STRINGS_ZH.legibility.startedAt("20:31:36")).toBe("开始于 20:31:36");
+  });
+
   it("switches live STRINGS proxy between EN and ZH locales", () => {
     expect(getUiLocale()).toBe("en");
     expect(STRINGS.cards.landButton).toBe("Merge");

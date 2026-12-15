@@ -15,22 +15,29 @@ import {
   workItemCandidateSchema,
   workItemSchema,
 } from "@ygg/protocol";
-import { setUiLocale, STRINGS } from "../i18n/strings.js";
+import { setUiLocale, STRINGS, STRINGS_EN, STRINGS_ZH } from "../i18n/strings.js";
 import {
   analyzeApprovalCommand,
   buildConversationTimeline,
   buildDecisionsTrayViewModel,
   buildLiveBarViewModel,
+  CLOCK_TICK_FINISHED_MS,
+  CLOCK_TICK_LIVE_FAST_MS,
+  CLOCK_TICK_LIVE_SLOW_MS,
   deriveTaskRowViewModel,
   formatRelativeTimeAgo,
+  formatTaskStartTooltip,
+  formatTaskTimestamp,
   isLiveWorkItemForTimer,
   resolveDemoClockMs,
   resolveMergeConflictDisplay,
+  resolveTaskRowClockIntervalMs,
   toggleExpandedCommandId,
 } from "./m8-legibility.js";
 import {
   applyConversationRefresh,
   applyConversationSnapshot,
+  applyCoordinatorSessionStatus,
   applyM8Frame,
   applyRestConversationEntry,
   createInitialM8ProjectState,
@@ -1749,5 +1756,329 @@ describe("Conversation legibility (27.3)", () => {
 
     const indexHtml = readFileSync(new URL("../../index.html", import.meta.url), "utf8");
     expect(indexHtml).toContain('rel="icon"');
+  });
+
+  test("30.2 items 2 & 3: shared clock interval picks 1s for <1m live timers, slower for >=1m live timers, slow tick for finished-only rows, and null when no timed rows exist", () => {
+    const nowMs = Date.parse("2026-12-15T12:32:30.000Z");
+
+    // No rows -> no timer
+    expect(
+      resolveTaskRowClockIntervalMs({
+        workItems: [],
+        nowMs,
+      }),
+    ).toBeNull();
+
+    // Queued / dependency-waiting rows show no time -> no timer
+    expect(
+      resolveTaskRowClockIntervalMs({
+        workItems: [
+          makeWorkItem({ id: "q1", number: 1, state: "queued", createdAt: "2026-12-15T12:32:20.000Z" }),
+          makeWorkItem({
+            id: "dep1",
+            number: 2,
+            state: "waiting",
+            createdAt: "2026-12-15T12:32:25.000Z",
+            wait: {
+              reason: "dependency",
+              detail: "Waiting for #1",
+              owner: { kind: "coordinator" },
+              since: "2026-12-15T12:32:25.000Z",
+              nextCheckAt: "2026-12-15T12:37:25.000Z",
+            },
+          }),
+        ],
+        nowMs,
+      }),
+    ).toBeNull();
+
+    // Live timer under 1 minute -> 1s tick
+    const shortLive = makeWorkItem({
+      id: "live-short",
+      number: 3,
+      state: "working",
+      createdAt: "2026-12-15T12:32:00.000Z", // 30s elapsed
+    });
+    expect(
+      resolveTaskRowClockIntervalMs({
+        workItems: [shortLive],
+        nowMs,
+      }),
+    ).toBe(CLOCK_TICK_LIVE_FAST_MS);
+    expect(CLOCK_TICK_LIVE_FAST_MS).toBe(1_000);
+
+    // Boundary: 59s elapsed -> 1s; 60s elapsed -> slower live tick
+    expect(
+      resolveTaskRowClockIntervalMs({
+        workItems: [
+          makeWorkItem({
+            id: "live-59s",
+            number: 4,
+            state: "reviewing",
+            createdAt: "2026-12-15T12:31:31.000Z",
+          }),
+        ],
+        nowMs,
+      }),
+    ).toBe(CLOCK_TICK_LIVE_FAST_MS);
+
+    const longLive = makeWorkItem({
+      id: "live-long",
+      number: 5,
+      state: "working",
+      createdAt: "2026-12-15T12:31:30.000Z", // exactly 60s elapsed
+    });
+    expect(
+      resolveTaskRowClockIntervalMs({
+        workItems: [longLive],
+        nowMs,
+      }),
+    ).toBe(CLOCK_TICK_LIVE_SLOW_MS);
+    expect(CLOCK_TICK_LIVE_SLOW_MS).toBeGreaterThan(CLOCK_TICK_LIVE_FAST_MS);
+
+    // Mixed short + long live timers -> fastest needed (1s)
+    expect(
+      resolveTaskRowClockIntervalMs({
+        workItems: [longLive, shortLive],
+        nowMs,
+      }),
+    ).toBe(CLOCK_TICK_LIVE_FAST_MS);
+
+    // Only finished rows (ready / landed) -> slow relative-time tick so "just now" ages to "1m ago"
+    const finishedMerged = makeWorkItem({
+      id: "done-1",
+      number: 6,
+      state: "landed",
+      createdAt: "2026-12-15T12:30:00.000Z",
+      landedAt: "2026-12-15T12:32:20.000Z",
+    });
+    const finishedReady = makeWorkItem({
+      id: "ready-1",
+      number: 7,
+      state: "ready",
+      createdAt: "2026-12-15T12:30:00.000Z",
+      updatedAt: "2026-12-15T12:32:10.000Z",
+    });
+    expect(
+      resolveTaskRowClockIntervalMs({
+        workItems: [finishedMerged],
+        nowMs,
+      }),
+    ).toBe(CLOCK_TICK_FINISHED_MS);
+    expect(
+      resolveTaskRowClockIntervalMs({
+        workItems: [finishedReady],
+        nowMs,
+      }),
+    ).toBe(CLOCK_TICK_FINISHED_MS);
+    expect(CLOCK_TICK_FINISHED_MS).toBeGreaterThanOrEqual(30_000);
+  });
+
+  test("30.2 item 4: live bar clears Thinking… when coordinator leaves running via m8_conversation or live session status, even if stale activity lingers", () => {
+    // 1. Stale activity on an idle / closed / error coordinator must never show Thinking…
+    const idleWithStaleActivity = projectConversationSchema.parse({
+      projectId: "proj-1",
+      coordinator: {
+        profileId: "default:claude",
+        sessionId: "coord-1",
+        status: "idle",
+        activity: { kind: "thinking" },
+      },
+    }).coordinator;
+
+    const bar = buildLiveBarViewModel({
+      coordinator: idleWithStaleActivity,
+      workItems: [makeWorkItem({ state: "landed" })],
+      pendingDecisions: [],
+      disconnected: false,
+    });
+    expect(bar.activityText).toBeNull();
+    expect(bar.visible).toBe(false);
+
+    // 2. Live { type: "session" } transition running -> idle clears coordinator status + activity
+    //    without blocking subsequent m8_conversation frames.
+    let state = applyConversationSnapshot(createInitialM8ProjectState("proj-1"), {
+      revision: 10,
+      conversation: {
+        projectId: "proj-1",
+        coordinator: {
+          profileId: "default:claude",
+          sessionId: "coord-1",
+          status: "running",
+          activity: { kind: "thinking" },
+        },
+      },
+      entries: [],
+      nextBeforeSeq: null,
+    });
+    expect(
+      buildLiveBarViewModel({
+        coordinator: state.conversation?.coordinator ?? null,
+        workItems: [makeWorkItem({ state: "landed" })],
+        pendingDecisions: [],
+      }).activityText,
+    ).toBe("Thinking…");
+
+    state = applyCoordinatorSessionStatus(state, { id: "coord-1", status: "idle" });
+    expect(state.conversation?.coordinator?.status).toBe("idle");
+    expect(state.conversation?.coordinator?.activity).toBeUndefined();
+    const afterSessionIdleBar = buildLiveBarViewModel({
+      coordinator: state.conversation?.coordinator ?? null,
+      workItems: [makeWorkItem({ state: "landed" })],
+      pendingDecisions: [],
+    });
+    expect(afterSessionIdleBar.visible).toBe(false);
+    expect(afterSessionIdleBar.activityText).toBeNull();
+
+    // Unrelated session ID leaves coordinator untouched
+    const runningAgain = applyM8Frame(state, {
+      type: "m8_conversation",
+      revision: 11,
+      conversation: {
+        projectId: "proj-1",
+        coordinator: {
+          profileId: "default:claude",
+          sessionId: "coord-1",
+          status: "running",
+          activity: { kind: "tool", toolKind: "read" },
+        },
+      },
+    });
+    expect(runningAgain.conversation?.coordinator?.status).toBe("running");
+    const afterWorkerIdle = applyCoordinatorSessionStatus(runningAgain, {
+      id: "worker-1",
+      status: "idle",
+    });
+    expect(afterWorkerIdle.conversation?.coordinator?.status).toBe("running");
+
+    // Subsequent m8_conversation idle frame also clears cleanly
+    const afterM8Idle = applyM8Frame(afterWorkerIdle, {
+      type: "m8_conversation",
+      revision: 12,
+      conversation: {
+        projectId: "proj-1",
+        coordinator: {
+          profileId: "default:claude",
+          sessionId: "coord-1",
+          status: "idle",
+        },
+      },
+    });
+    expect(
+      buildLiveBarViewModel({
+        coordinator: afterM8Idle.conversation?.coordinator ?? null,
+        workItems: [makeWorkItem({ state: "landed" })],
+        pendingDecisions: [],
+      }).visible,
+    ).toBe(false);
+  });
+
+  test("30.2 item 5: start-time tooltip formats localized EN/ZH human time (with date when not today) plus stall/wait notes and never raw ISO", () => {
+    const startIso = "2026-12-15T12:31:36.330Z"; // 20:31:36 in Asia/Shanghai (+08:00)
+    const sameDayNow = Date.parse("2026-12-15T12:40:00.000Z");
+    const nextDayNow = Date.parse("2026-12-16T01:00:00.000Z");
+    const nextYearNow = Date.parse("2027-01-02T01:00:00.000Z");
+
+    // EN formatting
+    expect(
+      formatTaskStartTooltip(startIso, {
+        nowMs: sameDayNow,
+        timeZone: "Asia/Shanghai",
+        strings: STRINGS_EN,
+      }),
+    ).toBe("Started 20:31:36");
+    expect(
+      formatTaskStartTooltip(startIso, {
+        nowMs: nextDayNow,
+        timeZone: "Asia/Shanghai",
+        strings: STRINGS_EN,
+      }),
+    ).toBe("Started Dec 15, 20:31:36");
+    expect(
+      formatTaskStartTooltip(startIso, {
+        nowMs: nextYearNow,
+        timeZone: "Asia/Shanghai",
+        strings: STRINGS_EN,
+      }),
+    ).toBe("Started Dec 15, 2026, 20:31:36");
+
+    // ZH formatting
+    expect(
+      formatTaskStartTooltip(startIso, {
+        nowMs: sameDayNow,
+        timeZone: "Asia/Shanghai",
+        strings: STRINGS_ZH,
+      }),
+    ).toBe("开始于 20:31:36");
+    expect(
+      formatTaskStartTooltip(startIso, {
+        nowMs: nextDayNow,
+        timeZone: "Asia/Shanghai",
+        strings: STRINGS_ZH,
+      }),
+    ).toBe("开始于 12月15日 20:31:36");
+    expect(
+      formatTaskStartTooltip(startIso, {
+        nowMs: nextYearNow,
+        timeZone: "Asia/Shanghai",
+        strings: STRINGS_ZH,
+      }),
+    ).toBe("开始于 2026年12月15日 20:31:36");
+
+    // Finished timestamp also avoids raw ISO
+    expect(
+      formatTaskTimestamp(startIso, {
+        nowMs: sameDayNow,
+        timeZone: "Asia/Shanghai",
+        strings: STRINGS_EN,
+      }),
+    ).toBe("20:31:36");
+
+    // deriveTaskRowViewModel never emits raw ISO in timeTitle and keeps stall/wait note
+    const stalledItem = makeWorkItem({
+      createdAt: startIso,
+      state: "working",
+      phase: "worker",
+      stall: { reason: "no_activity", since: "2026-12-15T12:34:00.000Z" },
+    });
+    setUiLocale("en");
+    const enRow = deriveTaskRowViewModel({
+      workItemId: stalledItem.id,
+      taskNumber: stalledItem.number,
+      item: stalledItem,
+      lifecycleCards: [],
+      nowMs: Date.parse("2026-12-15T12:34:25.000Z"),
+    });
+    expect(enRow.timeTitle).toMatch(/^Started \d{2}:\d{2}:\d{2} · Stalled for 25s$/);
+    expect(enRow.timeTitle).not.toContain("2026-12-15T12:31:36");
+
+    setUiLocale("zh");
+    const zhRow = deriveTaskRowViewModel({
+      workItemId: stalledItem.id,
+      taskNumber: stalledItem.number,
+      item: stalledItem,
+      lifecycleCards: [],
+      nowMs: Date.parse("2026-12-15T12:34:25.000Z"),
+    });
+    expect(zhRow.timeTitle).toMatch(/^开始于 \d{2}:\d{2}:\d{2} · 已停滞 25 秒$/);
+    expect(zhRow.timeTitle).not.toContain("2026-12-15T12:31:36");
+
+    // Rendered Task row keeps elapsed text clean while exposing tooltip via data-time-tooltip and title
+    const rowHtml = renderToStaticMarkup(
+      <ConversationTaskRow
+        row={enRow}
+        workItem={stalledItem}
+        disconnected={false}
+        landBusy={false}
+        landConfirmation={null}
+        onOpenTask={() => {}}
+        onLandClick={() => {}}
+        onConfirmLand={() => {}}
+        onCancelLand={() => {}}
+      />,
+    );
+    expect(rowHtml).toContain(`data-time-tooltip="${enRow.timeTitle}"`);
+    expect(rowHtml).toContain(`title="${enRow.timeTitle}"`);
+    expect(rowHtml).toContain(`>${enRow.timeLabel}</span>`);
   });
 });

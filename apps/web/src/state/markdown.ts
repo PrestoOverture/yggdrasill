@@ -571,8 +571,109 @@ export type UserMessageSegment =
   | { kind: "text"; text: string }
   | { kind: "code"; lang: string | null; text: string };
 
+export type UserInlineNode =
+  | { kind: "text"; text: string }
+  | { kind: "codespan"; text: string };
+
 const FENCE_OPEN_RE = /^[ \t]{0,3}(`{3,})([^`]*)$/;
 const FENCE_CLOSE_RE = /^[ \t]{0,3}(`{3,})[ \t]*$/;
+
+/**
+ * Parses backtick-delimited inline code spans in person-authored prose while keeping
+ * all other syntax (bold, links, headings, HTML-like text, newlines) completely literal.
+ * Runs in O(n) worst-case time and returns `null` when no balanced inline code span exists
+ * (or when `text` exceeds `MAX_MARKDOWN_LENGTH`).
+ */
+export function parseUserInlineNodes(text: string): readonly UserInlineNode[] | null {
+  if (!text || text.length > MAX_MARKDOWN_LENGTH || !text.includes("`")) {
+    return null;
+  }
+
+  const runs: Array<{ start: number; len: number }> = [];
+  for (let i = 0; i < text.length; ) {
+    if (text.charCodeAt(i) === 96 /* ` */) {
+      const start = i;
+      while (i < text.length && text.charCodeAt(i) === 96) {
+        i += 1;
+      }
+      runs.push({ start, len: i - start });
+    } else {
+      i += 1;
+    }
+  }
+
+  if (runs.length < 2) {
+    return null;
+  }
+
+  const indicesByLen = new Map<number, number[]>();
+  for (let idx = 0; idx < runs.length; idx += 1) {
+    const len = runs[idx]!.len;
+    const list = indicesByLen.get(len);
+    if (list) {
+      list.push(idx);
+    } else {
+      indicesByLen.set(len, [idx]);
+    }
+  }
+
+  const cursorByLen = new Map<number, number>();
+  const nodes: UserInlineNode[] = [];
+  let pos = 0;
+  let sawCodeSpan = false;
+
+  for (let r = 0; r < runs.length; r += 1) {
+    const open = runs[r]!;
+    const list = indicesByLen.get(open.len);
+    if (!list) continue;
+
+    let cursor = cursorByLen.get(open.len) ?? 0;
+    while (cursor < list.length && list[cursor]! <= r) {
+      cursor += 1;
+    }
+    cursorByLen.set(open.len, cursor);
+
+    if (cursor >= list.length) {
+      continue;
+    }
+
+    const closeIdx = list[cursor]!;
+    const close = runs[closeIdx]!;
+    const raw = text.slice(open.start + open.len, close.start);
+    // Do not let an unclosed backtick span across a blank-line paragraph break.
+    if (raw.includes("\n\n") || raw.includes("\r\n\r\n")) {
+      continue;
+    }
+
+    if (open.start > pos) {
+      nodes.push({ kind: "text", text: text.slice(pos, open.start) });
+    }
+
+    let content = raw;
+    if (
+      content.length >= 2 &&
+      content.startsWith(" ") &&
+      content.endsWith(" ") &&
+      /[^ ]/.test(content)
+    ) {
+      content = content.slice(1, -1);
+    }
+    nodes.push({ kind: "codespan", text: content });
+    sawCodeSpan = true;
+    pos = close.start + close.len;
+    r = closeIdx;
+  }
+
+  if (!sawCodeSpan) {
+    return null;
+  }
+
+  if (pos < text.length) {
+    nodes.push({ kind: "text", text: text.slice(pos) });
+  }
+
+  return nodes;
+}
 
 /**
  * Splits a user message into literal text segments and fenced code blocks when

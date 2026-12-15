@@ -21,6 +21,7 @@ import {
   evaluateMarkdownUrl,
   isExternalHostname,
   parseMarkdownDocument,
+  parseUserInlineNodes,
   parseUserMessageSegments,
   type MarkdownCopyState,
 } from "./markdown.js";
@@ -1095,5 +1096,60 @@ describe("Copy Markdown control (21.2)", () => {
     const shellCss = readFileSync(resolve(import.meta.dir, "../views/M8Shell.css"), "utf8");
     expect(stylesCss).toMatch(/\.msg-text\s+pre\s*\{[^}]*max-width:\s*100%;[^}]*overflow-x:\s*auto;/su);
     expect(shellCss).toMatch(/\.m8-task-msg\s*\{[^}]*min-width:\s*0;[^}]*max-width:\s*100%;/su);
+  });
+
+  it("renders inline code spans in user messages like agent messages while keeping plain prose, Shift+Enter newlines, and HTML-like text literal", () => {
+    // Plain text without balanced backticks returns null and renders verbatim
+    expect(parseUserInlineNodes("Plain text with **bold** and [link](https://example.com)")).toBeNull();
+    expect(parseUserInlineNodes("Unclosed ` backtick stays literal")).toBeNull();
+    expect(renderToStaticMarkup(<UserMessageText text={"Line 1\nLine 2 **bold**"} />)).toBe(
+      "Line 1\nLine 2 **bold**",
+    );
+
+    // Inline code only (no fenced block): renders <code class="md-codespan"> without backticks and preserves newlines
+    const inlineOnly = "Call `myHelperFn()` on line 1\nand `<b>not html</b>` plus **literal** <script>alert(1)</script>.";
+    expect(parseUserInlineNodes(inlineOnly)).toEqual([
+      { kind: "text", text: "Call " },
+      { kind: "codespan", text: "myHelperFn()" },
+      { kind: "text", text: " on line 1\nand " },
+      { kind: "codespan", text: "<b>not html</b>" },
+      { kind: "text", text: " plus **literal** <script>alert(1)</script>." },
+    ]);
+
+    const inlineHtml = renderToStaticMarkup(<UserMessageText text={inlineOnly} />);
+    expect(inlineHtml).toContain('<code class="md-codespan">myHelperFn()</code>');
+    expect(inlineHtml).toContain('<code class="md-codespan">&lt;b&gt;not html&lt;/b&gt;</code>');
+    expect(inlineHtml).toContain("on line 1\nand ");
+    expect(inlineHtml).toContain("plus **literal** &lt;script&gt;alert(1)&lt;/script&gt;.");
+    expect(inlineHtml).not.toContain("`myHelperFn()`");
+    expect(inlineHtml).not.toContain("<strong>");
+    expect(inlineHtml).not.toMatch(/<script\b/i);
+    expect(inlineHtml).not.toMatch(/<b\b/i);
+    expect(inlineHtml).not.toContain("md-root");
+
+    // Multi-backtick span preserves inner backtick
+    const multiHtml = renderToStaticMarkup(
+      <UserMessageText text={"Wrap ``a ` b`` cleanly"} />,
+    );
+    expect(multiHtml).toContain('<code class="md-codespan">a ` b</code>');
+
+    // Combined fenced code block + inline code span in surrounding prose
+    const combined = [
+      "Inspect `myHelperFn()` before editing:",
+      "```ts",
+      `export const x = "${"a".repeat(200)}";`,
+      "```",
+      "Keep `renderCode()` safe and **literal** <img src=x onerror=alert(1)>.",
+    ].join("\n");
+    const combinedHtml = renderToStaticMarkup(<UserMessageText text={combined} />);
+    expect(combinedHtml).toContain('<code class="md-codespan">myHelperFn()</code>');
+    expect(combinedHtml).toContain('<code class="md-codespan">renderCode()</code>');
+    expect(combinedHtml).toContain('<div class="md-code-block" data-lang="ts">');
+    expect(combinedHtml).toContain('<pre class="md-pre"><code>');
+    expect(combinedHtml).not.toContain("`myHelperFn()`");
+    expect(combinedHtml).not.toContain("`renderCode()`");
+    expect(combinedHtml).toContain("**literal** &lt;img src=x onerror=alert(1)&gt;.");
+    expect(combinedHtml).not.toContain("<strong>");
+    expect(combinedHtml).not.toMatch(/<img\b/i);
   });
 });

@@ -921,6 +921,7 @@ export const STRINGS_EN = {
     },
     stalledFor: (duration: string) => `Stalled for ${duration}`,
     waitingFor: (duration: string) => `Waiting for ${duration}`,
+    startedAt: (time: string) => `Started ${time}`,
     relativeTime: {
       justNow: "just now",
       minutesAgo: (m: number) => `${m}m ago`,
@@ -1755,7 +1756,7 @@ export const STRINGS_ZH: StringsCatalog = {
       working: "进行中",
       reviewing: "审查中",
       waiting: "需要你处理",
-      needsApproval: "需要批准",
+      needsApproval: "需要审批",
       needsReply: "需要回复",
       ready: "已就绪",
       merging: "正在合并",
@@ -1805,6 +1806,7 @@ export const STRINGS_ZH: StringsCatalog = {
     },
     stalledFor: (duration: string) => `已停滞 ${duration}`,
     waitingFor: (duration: string) => `已等待 ${duration}`,
+    startedAt: (time: string) => `开始于 ${time}`,
     relativeTime: {
       justNow: "刚刚",
       minutesAgo: (m: number) => `${m} 分钟前`,

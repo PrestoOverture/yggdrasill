@@ -43,8 +43,8 @@ import {
   buildConversationTimeline,
   buildDecisionsTrayViewModel,
   buildLiveBarViewModel,
-  isLiveWorkItemForTimer,
   resolveDemoClockMs,
+  resolveTaskRowClockIntervalMs,
   type RoutedChipViewModel,
 } from "../state/m8-legibility.js";
 import { derivePendingDecisionsFromEntries } from "../state/m8-store.js";
@@ -367,19 +367,27 @@ export function ConversationView({
     [propPendingDecisions, entries],
   );
 
-  // Elapsed timer ticks every 15s only while live work is running and connected.
-  const hasLiveWorkItems = useMemo(
-    () => workItems.some(item => isLiveWorkItemForTimer(item, pendingDecisions)),
-    [workItems, pendingDecisions],
-  );
+  // Single shared clock: 1s while any live timer is < 1m, 15s for longer live timers,
+  // 30s while finished rows show relative completion times, and off when idle with no timed rows.
   const [clockMs, setClockMs] = useState(() => Date.now());
+  const clockIntervalMs = useMemo(
+    () =>
+      disconnected || isDemoMode
+        ? null
+        : resolveTaskRowClockIntervalMs({
+            workItems,
+            pendingDecisions,
+            nowMs: clockMs,
+          }),
+    [disconnected, isDemoMode, workItems, pendingDecisions, clockMs],
+  );
 
   useEffect(() => {
-    if (disconnected || isDemoMode || !hasLiveWorkItems) return;
+    if (clockIntervalMs === null) return;
     setClockMs(Date.now());
-    const id = window.setInterval(() => setClockMs(Date.now()), 15_000);
+    const id = window.setInterval(() => setClockMs(Date.now()), clockIntervalMs);
     return () => window.clearInterval(id);
-  }, [disconnected, isDemoMode, hasLiveWorkItems]);
+  }, [clockIntervalMs]);
 
   const effectiveNowMs = useMemo(
     () => (isDemoMode ? resolveDemoClockMs(workItems, entries, clockMs) : clockMs),

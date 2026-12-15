@@ -7,6 +7,7 @@ import type {
   ProjectConversationResponse,
   ProjectSettings,
   ProjectSettingsResponse,
+  SessionInfo,
   TaskOutcome,
   WorkItem,
   WorkItemDetailResponse,
@@ -648,6 +649,40 @@ export function applyWorkItemsSnapshot(
     nextState = applyM8Frame(nextState, frame);
   }
   return nextState;
+}
+
+/**
+ * Synchronizes a live WebSocket `{ type: "session", session }` status update into
+ * `state.conversation.coordinator` when the session matches the active coordinator.
+ * Does not advance `conversationMetaRev`, so subsequent `m8_conversation` frames still
+ * take precedence while guaranteeing non-running transitions immediately clear `activity`.
+ */
+export function applyCoordinatorSessionStatus(
+  state: M8ProjectState,
+  session: Pick<SessionInfo, "id" | "status">,
+): M8ProjectState {
+  if (state.syncing.conversation) {
+    return state;
+  }
+  const coordinator = state.conversation?.coordinator;
+  if (!coordinator || coordinator.sessionId !== session.id) {
+    return state;
+  }
+  const nextActivity = session.status === "running" ? coordinator.activity : undefined;
+  if (coordinator.status === session.status && coordinator.activity === nextActivity) {
+    return state;
+  }
+  const nextCoordinator = { ...coordinator, status: session.status };
+  if (session.status !== "running") {
+    delete nextCoordinator.activity;
+  }
+  return {
+    ...state,
+    conversation: {
+      ...state.conversation!,
+      coordinator: nextCoordinator,
+    },
+  };
 }
 
 /**

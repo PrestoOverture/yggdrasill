@@ -1,7 +1,12 @@
+import { useCallback, useRef, useState } from "react";
 import type { WorkItem } from "@ygg/protocol";
 import { STRINGS } from "../i18n/strings.js";
 import type { TaskRowViewModel } from "../state/m8-legibility.js";
 import type { PendingLandConfirmation } from "../state/m8-checks.js";
+import {
+  resolveWorkerTooltipPlacement,
+  type WorkerTooltipPlacement,
+} from "../state/worker-mark.js";
 import { LandConfirmationBox } from "./CheckEvidence.js";
 import { WorkerMark } from "./WorkerMark.js";
 
@@ -163,6 +168,32 @@ export function ConversationTaskRow({
 }: ConversationTaskRowProps) {
   const showConfirmation = landConfirmation !== null && workItem !== undefined;
   const displayAttempt = row.showAttempt && row.attemptLabel ? row.attemptLabel : null;
+  const timeRef = useRef<HTMLSpanElement | null>(null);
+  const [timeTooltipPlacement, setTimeTooltipPlacement] =
+    useState<WorkerTooltipPlacement>("above");
+
+  const updateTimeTooltipPlacement = useCallback(() => {
+    const el = timeRef.current;
+    if (!el) return;
+    const triggerRect = el.getBoundingClientRect();
+    const scrollContainer = el.closest(".m8-transcript");
+    const containerRect = scrollContainer?.getBoundingClientRect();
+    const containerTop = containerRect ? containerRect.top : 0;
+    const containerBottom = containerRect
+      ? containerRect.bottom
+      : typeof window !== "undefined"
+        ? window.innerHeight
+        : triggerRect.bottom + 100;
+    setTimeTooltipPlacement(
+      resolveWorkerTooltipPlacement({
+        preferred: "above",
+        triggerTop: triggerRect.top,
+        containerTop,
+        triggerBottom: triggerRect.bottom,
+        containerBottom,
+      }),
+    );
+  }, []);
 
   return (
     <div
@@ -222,9 +253,13 @@ export function ConversationTaskRow({
           )}
           {row.timeLabel && (
             <span
+              ref={timeRef}
               className="m8-live-task-elapsed"
               data-time-kind={row.timeKind ?? undefined}
+              data-tooltip-placement={timeTooltipPlacement}
+              data-time-tooltip={row.timeTitle ?? undefined}
               title={row.timeTitle ?? undefined}
+              onMouseEnter={updateTimeTooltipPlacement}
             >
               {row.timeLabel}
             </span>
