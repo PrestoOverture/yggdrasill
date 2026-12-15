@@ -3,6 +3,7 @@ import { STRINGS } from "../i18n/strings.js";
 import type { TaskRowViewModel } from "../state/m8-legibility.js";
 import type { PendingLandConfirmation } from "../state/m8-checks.js";
 import { LandConfirmationBox } from "./CheckEvidence.js";
+import { WorkerMark } from "./WorkerMark.js";
 
 function TaskRowStatusIcon({
   tone,
@@ -173,6 +174,14 @@ export function ConversationTaskRow({
       data-task-animated={row.animated && !disconnected ? "true" : "false"}
     >
       <div className="m8-live-task-row">
+        <WorkerMark
+          worker={row.worker}
+          size="md"
+          interactive
+          tooltipId={`m8-worker-tip-${row.workItemId}`}
+          tooltipPlacement="right"
+          onActivate={() => onOpenTask(row.workItemId, "thread")}
+        />
         <button
           type="button"
           className="m8-live-task-row-btn"

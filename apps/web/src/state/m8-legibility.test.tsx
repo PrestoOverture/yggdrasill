@@ -3,10 +3,13 @@ import { readFileSync } from "node:fs";
 import { renderToStaticMarkup } from "react-dom/server";
 import {
   conversationEntrySchema,
+  profileCheckResultSchema,
   projectConversationSchema,
   type ConversationCardEntry,
   type ConversationEntry,
   type PendingDecisionEntry,
+  type Profile,
+  type ProfileCheckResult,
   type ProjectConversationResponse,
   type WorkItem,
   workItemCandidateSchema,
@@ -37,6 +40,8 @@ import { ConversationView } from "../views/ConversationView.js";
 import { ConversationCardView } from "../views/ConversationCardView.js";
 import { ConversationTaskRow } from "../views/ConversationTaskRow.js";
 import { ConversationLiveBar, PendingDecisionsTray } from "../views/PendingDecisionsTray.js";
+import { TaskPanel } from "../views/TaskPanel.js";
+import { resolveTaskWorkerMark } from "./worker-mark.js";
 
 const SHA_A = "a".repeat(40);
 const SHA_B = "b".repeat(40);
@@ -1279,5 +1284,198 @@ describe("Conversation legibility (27.3)", () => {
     expect(css).toMatch(/\.m8-approval-command-pre\.is-expanded\s*\{[^}]*max-height:[^;]+;[^}]*overflow:\s*auto;/su);
     expect(css).toMatch(/\.m8-decisions-tray\s*\{[^}]*max-height:/su);
     expect(css).toMatch(/\.m8-decisions-tray-list\s*\{[^}]*overflow-y:\s*auto;/su);
+  });
+
+  test("29.1 SC1: worker mark renders for Claude, Codex, and an unknown profile with EN/ZH accessible names and keeps one state signal per row", () => {
+    const profiles: Profile[] = [
+      { id: "default:claude", name: "Claude Code · default", agentId: "claude", env: [] },
+      { id: "default:codex", name: "Codex · default", agentId: "codex", env: [] },
+    ];
+    const agents = [
+      { id: "claude", name: "Claude Code" },
+      { id: "codex", name: "Codex" },
+    ];
+    const checksByProfileId = new Map<string, ProfileCheckResult>([
+      [
+        "default:claude",
+        profileCheckResultSchema.parse({
+          profileId: "default:claude",
+          auth: "authenticated",
+          mcp: true,
+          models: [{ id: "claude-opus-4-6", name: "Claude Opus 4.6" }],
+          checkedAt: "2026-12-15T08:00:00.000Z",
+        }),
+      ],
+      [
+        "default:codex",
+        profileCheckResultSchema.parse({
+          profileId: "default:codex",
+          auth: "authenticated",
+          mcp: true,
+          models: [{ id: "gpt-5.4", name: "GPT-5.4" }],
+          checkedAt: "2026-12-15T08:00:00.000Z",
+        }),
+      ],
+    ]);
+
+    const claudeItem = makeWorkItem({
+      id: "task-claude",
+      number: 11,
+      title: "Build API routes",
+      profileId: "default:claude",
+      model: "claude-opus-4-6",
+      state: "working",
+    });
+    const codexItem = makeWorkItem({
+      id: "task-codex",
+      number: 12,
+      title: "Add health check",
+      profileId: "default:codex",
+      model: "gpt-5.4",
+      state: "landed",
+    });
+    const unknownItem = makeWorkItem({
+      id: "task-unknown",
+      number: 13,
+      title: "Legacy task",
+      profileId: "prof:removed-agent",
+      state: "failed",
+    });
+
+    // EN accessible names & tooltips
+    setUiLocale("en");
+    const claudeRowEn = deriveTaskRowViewModel({
+      workItemId: claudeItem.id,
+      taskNumber: claudeItem.number,
+      item: claudeItem,
+      lifecycleCards: [],
+      profiles,
+      agents,
+      checksByProfileId,
+    });
+    const codexRowEn = deriveTaskRowViewModel({
+      workItemId: codexItem.id,
+      taskNumber: codexItem.number,
+      item: codexItem,
+      lifecycleCards: [],
+      profiles,
+      agents,
+      checksByProfileId,
+    });
+    const unknownRowEn = deriveTaskRowViewModel({
+      workItemId: unknownItem.id,
+      taskNumber: unknownItem.number,
+      item: unknownItem,
+      lifecycleCards: [],
+      profiles,
+      agents,
+      checksByProfileId,
+    });
+
+    expect(claudeRowEn.worker.kind).toBe("claude");
+    expect(claudeRowEn.worker.monogram).toBe("Cl");
+    expect(claudeRowEn.worker.tooltip).toBe("Worker: Claude Code · Claude Opus 4.6");
+
+    expect(codexRowEn.worker.kind).toBe("codex");
+    expect(codexRowEn.worker.monogram).toBe("Cx");
+    expect(codexRowEn.worker.tooltip).toBe("Worker: Codex · GPT-5.4");
+
+    expect(unknownRowEn.worker.kind).toBe("unknown");
+    expect(unknownRowEn.worker.resolved).toBe(false);
+    expect(unknownRowEn.worker.monogram).toBeNull();
+    expect(unknownRowEn.worker.tooltip).toBe("Agent worker");
+
+    for (const [row, item, expectedKind, expectedLabel] of [
+      [claudeRowEn, claudeItem, "claude", "Worker: Claude Code · Claude Opus 4.6"],
+      [codexRowEn, codexItem, "codex", "Worker: Codex · GPT-5.4"],
+      [unknownRowEn, unknownItem, "unknown", "Agent worker"],
+    ] as const) {
+      const html = renderToStaticMarkup(
+        <ConversationTaskRow
+          row={row}
+          workItem={item}
+          disconnected={false}
+          landBusy={false}
+          landConfirmation={null}
+          onOpenTask={() => {}}
+          onLandClick={() => {}}
+          onConfirmLand={() => {}}
+          onCancelLand={() => {}}
+        />,
+      );
+      expect(html).toContain('data-worker-mark="true"');
+      expect(html).toContain(`data-worker-kind="${expectedKind}"`);
+      expect(html).toContain(`aria-label="${expectedLabel}"`);
+      expect(html).toContain(`role="tooltip">${expectedLabel}</span>`);
+      // Exactly one state icon per row (worker mark does not duplicate state)
+      const stateIconMatches = html.match(/class="m8-task-row-icon/g) ?? [];
+      expect(stateIconMatches).toHaveLength(1);
+    }
+
+    // Task panel header shows the same worker mark and name
+    const panelHtmlEn = renderToStaticMarkup(
+      <TaskPanel
+        workItem={claudeItem}
+        detail={null}
+        detailLoading={false}
+        detailError={null}
+        workerEvents={[]}
+        workItems={[claudeItem]}
+        profiles={profiles}
+        agents={agents}
+        profileChecksByProfileId={checksByProfileId}
+        activeTab="thread"
+        onChangeTab={() => {}}
+        onBoardMode={false}
+        onClose={() => {}}
+        onSendMessage={async () => {}}
+        onCancel={async () => {}}
+        onDiscard={async () => {}}
+        onRebaseRetest={async () => {}}
+        onLand={async () => ({ status: "accepted" })}
+        cardCallbacks={noopCardCallbacks}
+      />,
+    );
+    expect(panelHtmlEn).toContain('data-task-panel-worker="true"');
+    expect(panelHtmlEn).toContain('data-worker-kind="claude"');
+    expect(panelHtmlEn).toContain("Claude Code · Claude Opus 4.6");
+
+    // ZH accessible names & tooltips
+    setUiLocale("zh");
+    const claudeZh = resolveTaskWorkerMark({
+      choice: { profileId: "default:claude", model: "claude-opus-4-6" },
+      profiles,
+      agents,
+      checksByProfileId,
+    });
+    const codexZh = resolveTaskWorkerMark({
+      choice: { profileId: "default:codex", model: "gpt-5.4" },
+      profiles,
+      agents,
+      checksByProfileId,
+    });
+    const unknownZh = resolveTaskWorkerMark({
+      choice: { profileId: "prof:removed-agent" },
+      profiles,
+      agents,
+      checksByProfileId,
+    });
+    expect(claudeZh.tooltip).toBe("执行 Agent：Claude Code · Claude Opus 4.6");
+    expect(codexZh.tooltip).toBe("执行 Agent：Codex · GPT-5.4");
+    expect(unknownZh.tooltip).toBe("执行 Agent");
+  });
+
+  test("29.1 SC2: CSS keeps positioned .sr-only copy announcements contained and locks the viewport to one scroll area", () => {
+    const stylesCss = readFileSync(new URL("../styles.css", import.meta.url), "utf8");
+    const shellCss = readFileSync(new URL("../views/M8Shell.css", import.meta.url), "utf8");
+
+    // Viewport root cannot produce an outer page scrollbar
+    expect(stylesCss).toMatch(/html,\s*body,\s*#root\s*\{[^}]*height:\s*100%;[^}]*overflow:\s*hidden;/su);
+    // Shell establishes a containing block and clips descendants
+    expect(shellCss).toMatch(/\.m8-app-shell\s*\{[^}]*position:\s*relative;[^}]*overflow:\s*hidden;/su);
+    // Message header actions establishes a containing block for CopyMarkdownButton's abspos .sr-only span
+    expect(shellCss).toMatch(/\.m8-msg-header-actions\s*\{[^}]*position:\s*relative;/su);
+    // Worker tooltip stays positioned relative to its trigger rather than escaping to body
+    expect(shellCss).toMatch(/\.m8-worker-mark-trigger\s*\{[^}]*position:\s*relative;/su);
   });
 });

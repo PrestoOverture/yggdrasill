@@ -1,14 +1,21 @@
 import { useMemo, useState, type KeyboardEvent } from "react";
 import type {
   AgentEvent,
+  Profile,
+  ProfileCheckResult,
+  PublicProfile,
   SessionInfo,
   TaskOutcome,
   WorkItem,
   WorkItemDetailResponse,
 } from "@ygg/protocol";
 import { STRINGS } from "../i18n/strings.js";
+import { readCachedModelDisplayNames } from "../state/agent-settings.js";
+import type { AgentCatalogEntry } from "../state/catalog.js";
+import { resolveTaskWorkerMark } from "../state/worker-mark.js";
 import { AgentQuotaHint } from "./AgentQuotaHint.js";
 import { CopyMarkdownButton, MarkdownText } from "./MarkdownText.js";
+import { WorkerMark } from "./WorkerMark.js";
 import { isCheckingAcceptance } from "../state/m8-acceptance.js";
 import { formatShortSha } from "../state/board.js";
 import {
@@ -82,6 +89,9 @@ export type TaskPanelProps = {
   detailError: string | null;
   workerEvents: readonly AgentEvent[];
   workItems: readonly WorkItem[];
+  profiles?: readonly (Profile | PublicProfile)[];
+  agents?: readonly Pick<AgentCatalogEntry, "id" | "name">[];
+  profileChecksByProfileId?: ReadonlyMap<string, ProfileCheckResult>;
   activeTab: TaskPanelTab;
   onChangeTab: (tab: TaskPanelTab) => void;
   onBoardMode: boolean;
@@ -253,6 +263,9 @@ export function TaskPanel({
   detailError,
   workerEvents,
   workItems,
+  profiles,
+  agents,
+  profileChecksByProfileId,
   activeTab,
   onChangeTab,
   onBoardMode,
@@ -296,6 +309,24 @@ export function TaskPanel({
   );
   const headerBase = useMemo(() => getWorkItemHeaderBase(workItem), [workItem]);
   const effectiveMode = getWorkItemEffectiveMode(workItem);
+  const cachedModelNames = useMemo(
+    () => readCachedModelDisplayNames(),
+    [profileChecksByProfileId],
+  );
+  const workerMark = useMemo(
+    () =>
+      resolveTaskWorkerMark({
+        choice: {
+          profileId: workItem.profileId,
+          ...(workItem.model ? { model: workItem.model } : {}),
+        },
+        profiles,
+        agents,
+        checksByProfileId: profileChecksByProfileId,
+        cachedModelNames,
+      }),
+    [workItem.profileId, workItem.model, profiles, agents, profileChecksByProfileId, cachedModelNames],
+  );
   const workItemDiffFlags = useMemo(() => getWorkItemDiffFlags(workItem), [workItem]);
   const matchingHostCheck = useMemo(
     () =>
@@ -449,6 +480,17 @@ export function TaskPanel({
             <span className="m8-tone-dot" data-tone={statusMeta.tone} aria-hidden="true" />
             <span>{statusMeta.label}</span>
           </span>
+        </div>
+
+        <div
+          className="m8-task-panel-worker"
+          data-task-panel-worker="true"
+          data-worker-kind={workerMark.kind}
+          title={workerMark.tooltip}
+        >
+          <WorkerMark worker={workerMark} size="sm" />
+          <span className="m8-task-panel-worker-label">{STRINGS.task.workerLabel}</span>
+          <span className="m8-task-panel-worker-name">{workerMark.label}</span>
         </div>
 
         <div className="m8-task-panel-branch">
