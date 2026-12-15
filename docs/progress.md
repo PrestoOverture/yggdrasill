@@ -1038,3 +1038,9 @@ RealWorld reset again (2026-12-14): `~/projects/conduit` back to `43e3e06` (spec
 ## 2026-12-15 — Third RealWorld run: worker mark on Task rows, double scrollbar
 
 The person's fresh RealWorld run: (1) Task rows show only a title ("后端骨架与健康检查 · Merged"); they want an icon so it is clear an agent worker is doing it; (2) two scrollbars on the right; the outer one scrolls the whole app up and leaves a large empty area below the composer. Mode: orchestrator. 29.1 (Gemini) fixes both; scenarios `docs/ui-acceptance/29.md`, run in a separate Gemini acceptance pass afterwards.
+
+| Task | Owner | Review |
+|---|---|---|
+| 29.1 (`cd783d6`): web — every conversation Task row starts with a small worker mark (generic bot glyph, per-agent tint and two-letter monogram: Cl Claude, Cx Codex, …; neutral mark when unresolved; no brand logos) beside the one existing state icon; hover / focus tooltip "Worker: Claude Code · <model>" (EN / ZH); same mark in the Task panel header. Double scrollbar root cause: 28.3 moved Copy into the message header, whose `.sr-only` live region (`position: absolute`) had no positioned ancestor, so it anchored to `body` at its transcript Y and made the document ~2420 px tall; fixed with `position: relative` on the header actions and the shell, `.sr-only` anchored, and `html, body, #root { overflow: hidden }`. Screenshots `docs/ui-acceptance/shots/29/impl-*.png` with per-case `scrollHeight` measurements | Gemini (gemini-4-neon, T3 worktree) | Claude looked at the screenshots, checked scope (`apps/web` + shots) and no `dangerouslySetInnerHTML`, and re-ran all checks in the worktree: 890 pass, 4 skips; typecheck; build. Merged (tree identical). Lesson: acceptance 28 had no long-conversation case; 29 checks that the page never scrolls |
+
+Next: separate Gemini acceptance run of `docs/ui-acceptance/29.md`, then RealWorld reset for the person.
