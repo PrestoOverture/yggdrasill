@@ -1034,3 +1034,7 @@ The person restarted RealWorld and found: (1) "Show full command" opens the long
 | 28.3 (`bbcb0da`): web — Settings → Project autonomy help text says the switch applies at once, also to running Claude / Codex Tasks (EN / ZH); Copy moved into the coordinator message header beside the time, shown on hover / focus, never over text; Task panel mode badge reads Ask / Autonomous (询问 / 自主) with the adapter's raw mode in the tooltip; ZH uses 主 Agent everywhere (协调器 gone); "Automatic revert falsification" checkbox aligned. Screenshots `docs/ui-acceptance/shots/28/fix-*.png` | Gemini (gemini-4-neon, T3 worktree) | Claude looked at the screenshots, checked scope (`apps/web` + shots), no `dangerouslySetInnerHTML`, and re-ran all checks in the worktree: 888 pass, 4 skips; typecheck; build. Merged (code identical) |
 
 RealWorld reset again (2026-12-14): `~/projects/conduit` back to `43e3e06` (spec only), its records removed from `~/.yggdrasill/ygg.db` (presets and sign-ins kept); Gemini's acceptance folders removed. Next: the person's fresh RealWorld run on the real server.
+
+## 2026-12-15 — Third RealWorld run: worker mark on Task rows, double scrollbar
+
+The person's fresh RealWorld run: (1) Task rows show only a title ("后端骨架与健康检查 · Merged"); they want an icon so it is clear an agent worker is doing it; (2) two scrollbars on the right; the outer one scrolls the whole app up and leaves a large empty area below the composer. Mode: orchestrator. 29.1 (Gemini) fixes both; scenarios `docs/ui-acceptance/29.md`, run in a separate Gemini acceptance pass afterwards.
