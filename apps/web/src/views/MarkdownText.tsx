@@ -14,6 +14,7 @@ import {
   getCopyMarkdownAriaLabel,
   getCopyMarkdownLabel,
   parseMarkdownDocument,
+  parseUserInlineNodes,
   parseUserMessageSegments,
   type CopyMarkdownController,
   type MarkdownBlockNode,
@@ -350,15 +351,30 @@ export const MarkdownText = memo(function MarkdownText({
   );
 });
 
+function renderUserPlainText(text: string): ReactNode {
+  const inlineNodes = parseUserInlineNodes(text);
+  if (!inlineNodes) {
+    return text;
+  }
+  return renderInlineNodes(inlineNodes, false, false);
+}
+
 /**
- * Renders person-authored messages safely: ordinary messages stay verbatim plain text,
- * while triple-backtick fenced blocks render as horizontally scrollable code blocks
- * matching agent messages.
+ * Renders person-authored messages safely: ordinary prose stays literal (preserving
+ * Shift+Enter newlines and escaping HTML), while inline `code` spans and triple-backtick
+ * fenced blocks render with the same code styling as agent messages.
  */
 export const UserMessageText = memo(function UserMessageText({ text }: { text: string }) {
   const segments = useMemo(() => parseUserMessageSegments(text), [text]);
+  const inlineNodes = useMemo(
+    () => (segments ? null : parseUserInlineNodes(text)),
+    [segments, text],
+  );
   if (!segments) {
-    return <>{text}</>;
+    if (!inlineNodes) {
+      return <>{text}</>;
+    }
+    return <>{renderInlineNodes(inlineNodes, false, false)}</>;
   }
   return (
     <div className="md-root md-user-fenced">
@@ -376,7 +392,7 @@ export const UserMessageText = memo(function UserMessageText({ text }: { text: s
           }
           return (
             <div key={index} className="md-user-plain">
-              {segment.text}
+              {renderUserPlainText(segment.text)}
             </div>
           );
         })}

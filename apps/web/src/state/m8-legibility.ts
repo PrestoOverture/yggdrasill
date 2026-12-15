@@ -14,8 +14,14 @@ import type {
   WorkItemPhase,
   WorkItemStall,
 } from "@ygg/protocol";
-import type { StringsCatalog } from "../i18n/strings.js";
-import { STRINGS } from "../i18n/strings.js";
+import {
+  getUiLocale,
+  STRINGS,
+  STRINGS_EN,
+  STRINGS_ZH,
+  type StringsCatalog,
+  type UiLocale,
+} from "../i18n/strings.js";
 import type { ModelNameCache } from "./agent-settings.js";
 import type { AgentCatalogEntry } from "./catalog.js";
 import { isLandRefusedCard } from "./m8-cards.js";
@@ -257,6 +263,129 @@ export function formatRelativeTimeAgo(
   return strings.legibility.relativeTime.daysAgo(totalDays);
 }
 
+export const CLOCK_TICK_LIVE_FAST_MS = 1_000;
+export const CLOCK_TICK_LIVE_SLOW_MS = 15_000;
+export const CLOCK_TICK_FINISHED_MS = 30_000;
+
+export type FormatTaskTimeOptions = {
+  nowMs?: number;
+  locale?: UiLocale;
+  timeZone?: string;
+  strings?: StringsCatalog;
+};
+
+function resolveTimestampLocale(
+  locale: UiLocale | undefined,
+  strings: StringsCatalog,
+): UiLocale {
+  if (locale) return locale;
+  if (strings === STRINGS_ZH) return "zh";
+  if (strings === STRINGS_EN) return "en";
+  return getUiLocale();
+}
+
+function extractDateTimeParts(
+  date: Date,
+  localeTag: string,
+  timeZone?: string,
+): {
+  year: string;
+  month: string;
+  monthShort: string;
+  day: string;
+  hour: string;
+  minute: string;
+  second: string;
+} | null {
+  const opts = timeZone !== undefined ? { timeZone } : {};
+  const numericParts = new Intl.DateTimeFormat("en-US", {
+    year: "numeric",
+    month: "numeric",
+    day: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+    hourCycle: "h23",
+    ...opts,
+  }).formatToParts(date);
+
+  const year = numericParts.find(part => part.type === "year")?.value;
+  const month = numericParts.find(part => part.type === "month")?.value;
+  const day = numericParts.find(part => part.type === "day")?.value;
+  const hour = numericParts.find(part => part.type === "hour")?.value;
+  const minute = numericParts.find(part => part.type === "minute")?.value;
+  const second = numericParts.find(part => part.type === "second")?.value;
+  if (!year || !month || !day || !hour || !minute || !second) {
+    return null;
+  }
+
+  const monthShort =
+    new Intl.DateTimeFormat(localeTag, { month: "short", ...opts })
+      .formatToParts(date)
+      .find(part => part.type === "month")?.value ?? month;
+
+  return { year, month, monthShort, day, hour, minute, second };
+}
+
+/**
+ * Formats an ISO timestamp as a human-readable local time ("20:31:36"),
+ * adding the date when it is not on the same local calendar day as `nowMs`.
+ */
+export function formatTaskTimestamp(
+  iso: string | undefined,
+  options: FormatTaskTimeOptions = {},
+): string | null {
+  if (!iso) return null;
+  const trimmed = iso.trim();
+  if (!trimmed) return null;
+  const date = new Date(trimmed);
+  if (Number.isNaN(date.getTime())) return null;
+
+  const strings = options.strings ?? STRINGS;
+  const locale = resolveTimestampLocale(options.locale, strings);
+  const nowMs = options.nowMs ?? Date.now();
+  const nowDate = Number.isFinite(nowMs) ? new Date(nowMs) : new Date();
+
+  const localeTag = locale === "zh" ? "zh-CN" : "en-US";
+  const targetParts = extractDateTimeParts(date, localeTag, options.timeZone);
+  const nowParts = extractDateTimeParts(nowDate, localeTag, options.timeZone);
+  if (!targetParts) return null;
+
+  const timeText = `${targetParts.hour}:${targetParts.minute}:${targetParts.second}`;
+  const isSameDay =
+    nowParts !== null &&
+    targetParts.year === nowParts.year &&
+    targetParts.month === nowParts.month &&
+    targetParts.day === nowParts.day;
+  if (isSameDay) {
+    return timeText;
+  }
+
+  const isSameYear = nowParts !== null && targetParts.year === nowParts.year;
+  if (locale === "zh") {
+    return isSameYear
+      ? `${targetParts.month}月${targetParts.day}日 ${timeText}`
+      : `${targetParts.year}年${targetParts.month}月${targetParts.day}日 ${timeText}`;
+  }
+  return isSameYear
+    ? `${targetParts.monthShort} ${targetParts.day}, ${timeText}`
+    : `${targetParts.monthShort} ${targetParts.day}, ${targetParts.year}, ${timeText}`;
+}
+
+/**
+ * Formats a localized Task start-time tooltip ("Started 20:31:36" / "开始于 20:31:36",
+ * with date added when not today).
+ */
+export function formatTaskStartTooltip(
+  iso: string | undefined,
+  options: FormatTaskTimeOptions = {},
+): string | null {
+  const strings = options.strings ?? STRINGS;
+  const formatted = formatTaskTimestamp(iso, options);
+  if (!formatted) return null;
+  return strings.legibility.startedAt(formatted);
+}
+
 /**
  * Returns true only for WorkItems that currently display a running elapsed timer
  * (Working / Reviewing / Merging / Needs you / Stalled).
@@ -273,6 +402,46 @@ export function isLiveWorkItemForTimer(
     return true;
   }
   return pendingDecisions.some(decision => decision.card.workItemId === item.id);
+}
+
+/**
+ * Chooses a single shared clock interval for all visible Task rows:
+ * - 1 s while any live elapsed timer is under a minute (seconds ticking live)
+ * - 15 s when live timers exist and all are at least a minute old
+ * - 30 s when only finished rows show relative completion times ("just now" -> "1m ago" ...)
+ * - `null` when no timed Task rows exist (e.g. empty or only queued/dependency-waiting rows)
+ */
+export function resolveTaskRowClockIntervalMs(params: {
+  workItems: readonly WorkItem[];
+  pendingDecisions?: readonly PendingDecisionEntry[];
+  nowMs: number;
+}): number | null {
+  const { workItems, pendingDecisions = [], nowMs } = params;
+  let hasLiveSlow = false;
+  let hasFinishedRelative = false;
+
+  for (const item of workItems) {
+    if (isLiveWorkItemForTimer(item, pendingDecisions)) {
+      const startMs = Date.parse(item.createdAt);
+      if (Number.isFinite(startMs) && Number.isFinite(nowMs) && nowMs - startMs < 60_000) {
+        return CLOCK_TICK_LIVE_FAST_MS;
+      }
+      hasLiveSlow = true;
+      continue;
+    }
+
+    if (FINISHED_WORK_ITEM_STATES.has(item.state)) {
+      const finishedAtIso = item.state === "landed" ? item.landedAt : item.updatedAt;
+      const finishedMs = finishedAtIso ? Date.parse(finishedAtIso) : Number.NaN;
+      if (Number.isFinite(finishedMs)) {
+        hasFinishedRelative = true;
+      }
+    }
+  }
+
+  if (hasLiveSlow) return CLOCK_TICK_LIVE_SLOW_MS;
+  if (hasFinishedRelative) return CLOCK_TICK_FINISHED_MS;
+  return null;
 }
 
 /**
@@ -821,7 +990,8 @@ export function deriveTaskRowViewModel(params: {
       }
     }
     const titleParts: string[] = [];
-    if (startIso) titleParts.push(startIso);
+    const startedTooltip = formatTaskStartTooltip(startIso, { nowMs, strings });
+    if (startedTooltip) titleParts.push(startedTooltip);
     if (secondaryDurationNote) titleParts.push(secondaryDurationNote);
     timeTitle = titleParts.length > 0 ? titleParts.join(" · ") : null;
   } else if (FINISHED_TIME_TONES.has(tone)) {
@@ -832,7 +1002,7 @@ export function deriveTaskRowViewModel(params: {
       : undefined;
     relativeTimeLabel = formatRelativeTimeAgo(finishedAtIso, nowMs, strings);
     timeKind = relativeTimeLabel ? "relative" : null;
-    timeTitle = finishedAtIso ?? null;
+    timeTitle = formatTaskTimestamp(finishedAtIso, { nowMs, strings });
   }
 
   const timeLabel = elapsedLabel ?? relativeTimeLabel;
@@ -1217,20 +1387,17 @@ export function buildLiveBarViewModel(params: {
   if (disconnected) {
     activityText = strings.legibility.reconnectingLastKnown;
     activityAnimated = false;
-  } else if (coordinator?.activity) {
-    if (coordinator.activity.kind === "thinking") {
-      activityText = strings.coordinatorActivity.thinking;
-      activityAnimated = true;
-    } else {
+  } else if (coordinator?.status === "running") {
+    if (coordinator.activity?.kind === "tool") {
       const toolLabel =
         formatToolKindLabel(coordinator.activity.toolKind, strings) ??
         strings.toolKinds.other;
       activityText = strings.coordinatorActivity.usingTool(toolLabel);
       activityAnimated = true;
+    } else {
+      activityText = strings.coordinatorActivity.thinking;
+      activityAnimated = true;
     }
-  } else if (coordinator?.status === "running") {
-    activityText = strings.coordinatorActivity.thinking;
-    activityAnimated = true;
   }
 
   const visible = disconnected || activityText !== null || countsText !== null;

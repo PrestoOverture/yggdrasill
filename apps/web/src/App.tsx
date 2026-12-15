@@ -81,6 +81,7 @@ import { computeShellLayout } from "./state/m8-layout.js";
 import {
   applyConversationOlderPage,
   applyConversationRefresh,
+  applyCoordinatorSessionStatus,
   applyM8Frame,
   applyRestConversationEntry,
   applyRestWorkItem,
@@ -593,6 +594,21 @@ export function App({
           void loadTaskDetail(frameProjectId, openPanel.taskId, false);
         }
         return;
+      }
+
+      if (message.type === "session") {
+        setM8States(prev => {
+          let changed = false;
+          const next = new Map(prev);
+          for (const [projectId, projectState] of prev) {
+            const updated = applyCoordinatorSessionStatus(projectState, message.session);
+            if (updated !== projectState) {
+              next.set(projectId, updated);
+              changed = true;
+            }
+          }
+          return changed ? next : prev;
+        });
       }
 
       dispatch(message);
