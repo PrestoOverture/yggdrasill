@@ -14,6 +14,7 @@ import {
   getCopyMarkdownAriaLabel,
   getCopyMarkdownLabel,
   parseMarkdownDocument,
+  parseUserMessageSegments,
   type CopyMarkdownController,
   type MarkdownBlockNode,
   type MarkdownCopyState,
@@ -345,6 +346,41 @@ export const MarkdownText = memo(function MarkdownText({
     <div className={rootClass}>
       <div className="md-body">{renderBlockNodes(doc.blocks, streaming)}</div>
       {!streaming && showCopy && <CopyMarkdownButton text={text} />}
+    </div>
+  );
+});
+
+/**
+ * Renders person-authored messages safely: ordinary messages stay verbatim plain text,
+ * while triple-backtick fenced blocks render as horizontally scrollable code blocks
+ * matching agent messages.
+ */
+export const UserMessageText = memo(function UserMessageText({ text }: { text: string }) {
+  const segments = useMemo(() => parseUserMessageSegments(text), [text]);
+  if (!segments) {
+    return <>{text}</>;
+  }
+  return (
+    <div className="md-root md-user-fenced">
+      <div className="md-body">
+        {segments.map((segment, index) => {
+          if (segment.kind === "code") {
+            return (
+              <div key={index} className="md-code-block" data-lang={segment.lang ?? undefined}>
+                {segment.lang && <div className="md-code-lang">{segment.lang}</div>}
+                <pre className="md-pre">
+                  <code>{segment.text}</code>
+                </pre>
+              </div>
+            );
+          }
+          return (
+            <div key={index} className="md-user-plain">
+              {segment.text}
+            </div>
+          );
+        })}
+      </div>
     </div>
   );
 });

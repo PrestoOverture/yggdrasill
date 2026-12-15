@@ -179,7 +179,7 @@ export function ConversationTaskRow({
           size="md"
           interactive
           tooltipId={`m8-worker-tip-${row.workItemId}`}
-          tooltipPlacement="right"
+          tooltipPlacement="above"
           onActivate={() => onOpenTask(row.workItemId, "thread")}
         />
         <button
@@ -206,6 +206,7 @@ export function ConversationTaskRow({
             className="m8-live-task-status"
             data-tone={row.tone}
             data-merge-conflict={row.mergeConflict ? "true" : undefined}
+            title={row.statusLabel}
           >
             {row.statusLabel}
           </span>

@@ -1,11 +1,17 @@
-import type { TaskWorkerMarkViewModel } from "../state/worker-mark.js";
+import { useCallback, useRef, useState } from "react";
+import {
+  handleWorkerMarkKeyDown,
+  resolveWorkerTooltipPlacement,
+  type TaskWorkerMarkViewModel,
+  type WorkerTooltipPlacement,
+} from "../state/worker-mark.js";
 
 export type WorkerMarkProps = {
   worker: TaskWorkerMarkViewModel;
   size?: "sm" | "md";
   interactive?: boolean;
   tooltipId?: string;
-  tooltipPlacement?: "right" | "below";
+  tooltipPlacement?: WorkerTooltipPlacement;
   onActivate?: () => void;
 };
 
@@ -70,17 +76,45 @@ function WorkerMarkGlyph({
 /**
  * Compact geometric agent-worker mark with distinct per-agent tint and monogram
  * (neutral visor dots when unresolved). Renders a hover + keyboard-focus tooltip
- * when `interactive` is true.
+ * and button activation when `interactive` is true.
  */
 export function WorkerMark({
   worker,
   size = "md",
   interactive = false,
   tooltipId,
-  tooltipPlacement = "right",
+  tooltipPlacement = "above",
   onActivate,
 }: WorkerMarkProps) {
   const pixelSize = size === "sm" ? 18 : 20;
+  const triggerRef = useRef<HTMLButtonElement | null>(null);
+  const [resolvedPlacement, setResolvedPlacement] =
+    useState<WorkerTooltipPlacement>(tooltipPlacement);
+
+  const updatePlacement = useCallback(() => {
+    const el = triggerRef.current;
+    if (!el || tooltipPlacement !== "above") {
+      setResolvedPlacement(tooltipPlacement);
+      return;
+    }
+    const triggerRect = el.getBoundingClientRect();
+    const scrollContainer = el.closest(".m8-transcript");
+    const containerRect = scrollContainer?.getBoundingClientRect();
+    const containerTop = containerRect ? containerRect.top : 0;
+    const containerBottom = containerRect
+      ? containerRect.bottom
+      : typeof window !== "undefined"
+        ? window.innerHeight
+        : triggerRect.bottom + 100;
+    const next = resolveWorkerTooltipPlacement({
+      preferred: tooltipPlacement,
+      triggerTop: triggerRect.top,
+      containerTop,
+      triggerBottom: triggerRect.bottom,
+      containerBottom,
+    });
+    setResolvedPlacement(next);
+  }, [tooltipPlacement]);
 
   if (!interactive) {
     return (
@@ -99,22 +133,30 @@ export function WorkerMark({
   }
 
   return (
-    <span
+    <button
+      ref={triggerRef}
+      type="button"
       className={`m8-worker-mark m8-worker-mark-${size} m8-worker-mark-trigger`}
       data-worker-mark="true"
       data-worker-kind={worker.kind}
       data-worker-resolved={worker.resolved ? "true" : "false"}
-      data-tooltip-placement={tooltipPlacement}
-      tabIndex={0}
-      role="img"
+      data-tooltip-placement={resolvedPlacement}
       aria-label={worker.tooltip}
       aria-describedby={tooltipId}
-      onClick={onActivate}
+      onMouseEnter={updatePlacement}
+      onFocus={updatePlacement}
+      onClick={event => {
+        event.stopPropagation();
+        onActivate?.();
+      }}
+      onKeyDown={event => {
+        handleWorkerMarkKeyDown(event, onActivate);
+      }}
     >
       <WorkerMarkGlyph worker={worker} pixelSize={pixelSize} />
       <span id={tooltipId} className="m8-worker-tooltip" role="tooltip">
         {worker.tooltip}
       </span>
-    </span>
+    </button>
   );
 }

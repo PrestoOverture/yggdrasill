@@ -60,7 +60,7 @@ import type { CardActionCallbacks } from "./ConversationCardView.js";
 import { ConversationTaskRow } from "./ConversationTaskRow.js";
 import { ConversationLiveBar, PendingDecisionsTray } from "./PendingDecisionsTray.js";
 import { AgentQuotaHint } from "./AgentQuotaHint.js";
-import { CopyMarkdownButton, MarkdownText } from "./MarkdownText.js";
+import { CopyMarkdownButton, MarkdownText, UserMessageText } from "./MarkdownText.js";
 
 export function ClosedTaskOfferBanner({
   offer,
@@ -790,7 +790,9 @@ export function ConversationView({
                       </div>
                     )}
 
-                    <div className="msg-text">{message.text}</div>
+                    <div className="msg-text">
+                      <UserMessageText text={message.text} />
+                    </div>
 
                     {routedChip && (
                       <RoutedChipInline

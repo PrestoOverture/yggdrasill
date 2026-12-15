@@ -41,7 +41,12 @@ import { ConversationCardView } from "../views/ConversationCardView.js";
 import { ConversationTaskRow } from "../views/ConversationTaskRow.js";
 import { ConversationLiveBar, PendingDecisionsTray } from "../views/PendingDecisionsTray.js";
 import { TaskPanel } from "../views/TaskPanel.js";
-import { resolveTaskWorkerMark } from "./worker-mark.js";
+import {
+  handleWorkerMarkKeyDown,
+  resolveTaskWorkerMark,
+  resolveWorkerTooltipPlacement,
+} from "./worker-mark.js";
+import { createM8StubRuntime } from "../api/m8-stub.js";
 
 const SHA_A = "a".repeat(40);
 const SHA_B = "b".repeat(40);
@@ -1477,5 +1482,272 @@ describe("Conversation legibility (27.3)", () => {
     expect(shellCss).toMatch(/\.m8-msg-header-actions\s*\{[^}]*position:\s*relative;/su);
     // Worker tooltip stays positioned relative to its trigger rather than escaping to body
     expect(shellCss).toMatch(/\.m8-worker-mark-trigger\s*\{[^}]*position:\s*relative;/su);
+  });
+
+  test("30.1 item 1: narrow Task rows cap status width with ellipsis and expose full status text on hover", () => {
+    const shellCss = readFileSync(new URL("../views/M8Shell.css", import.meta.url), "utf8");
+    expect(shellCss).toMatch(
+      /\.m8-live-task-status\s*\{[^}]*overflow:\s*hidden;[^}]*text-overflow:\s*ellipsis;[^}]*min-width:\s*0;[^}]*max-width:\s*40%;/su,
+    );
+    expect(shellCss).toMatch(/\.m8-live-task-title\s*\{[^}]*flex:\s*0\s+1\s+auto;[^}]*min-width:\s*0;/su);
+
+    const failedItem = makeWorkItem({
+      id: "task-20",
+      number: 20,
+      title: "Merge tag filter helpers",
+      state: "failed",
+      detail: "Conflict markers were left in 2 files.",
+    });
+    const failedCard = conversationEntrySchema.parse({
+      id: "c-conflict-20",
+      projectId: "proj-1",
+      seq: 20,
+      createdAt: "2026-12-13T10:02:00.000Z",
+      kind: "card",
+      card: {
+        kind: "task_failed",
+        workItemId: "task-20",
+        taskNumber: 20,
+        detail: "Conflict markers were left in 2 files.",
+        failure: {
+          kind: "conflict_markers",
+          tipSha: SHA_B,
+          files: ["src/records.ts", "test/records.test.ts"],
+        },
+      },
+    }) as ConversationCardEntry;
+
+    const row = deriveTaskRowViewModel({
+      workItemId: failedItem.id,
+      taskNumber: failedItem.number,
+      item: failedItem,
+      lifecycleCards: [failedCard.card],
+      nowMs: Date.parse("2026-12-13T10:05:00.000Z"),
+    });
+    const html = renderToStaticMarkup(
+      <ConversationTaskRow
+        row={row}
+        workItem={failedItem}
+        disconnected={false}
+        landBusy={false}
+        landConfirmation={null}
+        onOpenTask={() => {}}
+        onLandClick={() => {}}
+        onConfirmLand={() => {}}
+        onCancelLand={() => {}}
+      />,
+    );
+    expect(html).toContain('title="Failed: merge conflict in src/records.ts, test/records.test.ts"');
+  });
+
+  test("30.1 items 2 & 3: WorkerMark renders button semantics, activates on Enter/Space once, and places tooltip above (flipping below near top)", () => {
+    const calls: string[] = [];
+    const makeKeyEvent = (key: string) => {
+      let defaultPrevented = false;
+      let stopped = false;
+      return {
+        key,
+        preventDefault: () => {
+          defaultPrevented = true;
+        },
+        stopPropagation: () => {
+          stopped = true;
+        },
+        get defaultPrevented() {
+          return defaultPrevented;
+        },
+        get stopped() {
+          return stopped;
+        },
+      };
+    };
+
+    const enterEv = makeKeyEvent("Enter");
+    expect(handleWorkerMarkKeyDown(enterEv, () => calls.push("enter"))).toBe(true);
+    expect(enterEv.defaultPrevented).toBe(true);
+    expect(enterEv.stopped).toBe(true);
+
+    const spaceEv = makeKeyEvent(" ");
+    expect(handleWorkerMarkKeyDown(spaceEv, () => calls.push("space"))).toBe(true);
+    expect(spaceEv.defaultPrevented).toBe(true);
+    expect(spaceEv.stopped).toBe(true);
+
+    const tabEv = makeKeyEvent("Tab");
+    expect(handleWorkerMarkKeyDown(tabEv, () => calls.push("tab"))).toBe(false);
+    expect(tabEv.defaultPrevented).toBe(false);
+    expect(calls).toEqual(["enter", "space"]);
+
+    // Tooltip placement defaults to above and flips to below when near the top of the transcript
+    expect(
+      resolveWorkerTooltipPlacement({
+        preferred: "above",
+        triggerTop: 180,
+        containerTop: 60,
+        triggerBottom: 202,
+        containerBottom: 600,
+      }),
+    ).toBe("above");
+    expect(
+      resolveWorkerTooltipPlacement({
+        preferred: "above",
+        triggerTop: 74,
+        containerTop: 60,
+        triggerBottom: 96,
+        containerBottom: 600,
+      }),
+    ).toBe("below");
+
+    const item = makeWorkItem({ id: "task-kb", number: 24, state: "reviewing" });
+    const row = deriveTaskRowViewModel({
+      workItemId: item.id,
+      taskNumber: item.number,
+      item,
+      lifecycleCards: [],
+    });
+    const html = renderToStaticMarkup(
+      <ConversationTaskRow
+        row={row}
+        workItem={item}
+        disconnected={false}
+        landBusy={false}
+        landConfirmation={null}
+        onOpenTask={() => {}}
+        onLandClick={() => {}}
+        onConfirmLand={() => {}}
+        onCancelLand={() => {}}
+      />,
+    );
+    expect(html).toContain('<button type="button" class="m8-worker-mark m8-worker-mark-md m8-worker-mark-trigger"');
+    expect(html).toContain('data-tooltip-placement="above"');
+
+    const shellCss = readFileSync(new URL("../views/M8Shell.css", import.meta.url), "utf8");
+    expect(shellCss).toMatch(/\.m8-worker-tooltip\s*\{[^}]*bottom:\s*calc\(100%\s*\+\s*8px\);/su);
+    expect(shellCss).toMatch(
+      /\.m8-worker-mark-trigger\[data-tooltip-placement="below"\]\s+\.m8-worker-tooltip\s*\{[^}]*top:\s*calc\(100%\s*\+\s*8px\);/su,
+    );
+  });
+
+  test("30.1 item 5: Task row elapsed timer counts continuously across phases, waits, and stalls without resetting to 0s", () => {
+    const createdAt = "2026-12-13T10:00:00.000Z";
+    const phases: Array<{ label: string; item: WorkItem; nowIso: string; expected: string }> = [
+      {
+        label: "working(worker)",
+        item: makeWorkItem({ createdAt, state: "working", phase: "worker" }),
+        nowIso: "2026-12-13T10:01:30.000Z",
+        expected: "1m 30s",
+      },
+      {
+        label: "waiting(approval)",
+        item: makeWorkItem({
+          createdAt,
+          state: "waiting",
+          wait: {
+            reason: "approval",
+            detail: "Needs permission",
+            owner: { kind: "user" },
+            since: "2026-12-13T10:02:10.000Z",
+            nextCheckAt: "2026-12-13T10:07:10.000Z",
+          },
+        }),
+        nowIso: "2026-12-13T10:02:15.000Z",
+        expected: "2m 15s",
+      },
+      {
+        label: "working(stalled)",
+        item: makeWorkItem({
+          createdAt,
+          state: "working",
+          phase: "worker",
+          stall: { reason: "no_activity", since: "2026-12-13T10:03:00.000Z" },
+        }),
+        nowIso: "2026-12-13T10:03:20.000Z",
+        expected: "3m 20s",
+      },
+      {
+        label: "working(checking)",
+        item: makeWorkItem({ createdAt, state: "working", phase: "checking" }),
+        nowIso: "2026-12-13T10:04:05.000Z",
+        expected: "4m 5s",
+      },
+      {
+        label: "reviewing",
+        item: makeWorkItem({ createdAt, state: "reviewing" }),
+        nowIso: "2026-12-13T10:05:10.000Z",
+        expected: "5m 10s",
+      },
+      {
+        label: "landing(merging)",
+        item: makeWorkItem({ createdAt, state: "landing" }),
+        nowIso: "2026-12-13T10:06:00.000Z",
+        expected: "6m",
+      },
+    ];
+
+    for (const step of phases) {
+      const row = deriveTaskRowViewModel({
+        workItemId: step.item.id,
+        taskNumber: step.item.number,
+        item: step.item,
+        lifecycleCards: [],
+        nowMs: Date.parse(step.nowIso),
+      });
+      expect(row.timeKind, step.label).toBe("elapsed");
+      expect(row.elapsedLabel, step.label).toBe(step.expected);
+      expect(row.elapsedLabel, `${step.label} never resets`).not.toBe("0s");
+    }
+
+    // Stall and wait durations appear in tooltips (EN & ZH) rather than replacing the main timer
+    const stalledItem = phases[2]!.item;
+    setUiLocale("en");
+    const stalledEn = deriveTaskRowViewModel({
+      workItemId: stalledItem.id,
+      taskNumber: stalledItem.number,
+      item: stalledItem,
+      lifecycleCards: [],
+      nowMs: Date.parse("2026-12-13T10:03:20.000Z"),
+    });
+    expect(stalledEn.elapsedLabel).toBe("3m 20s");
+    expect(stalledEn.timeTitle).toContain("Stalled for 20s");
+    expect(stalledEn.tooltip).toContain("Stalled for 20s");
+
+    const waitingItem = phases[1]!.item;
+    setUiLocale("zh");
+    const waitingZh = deriveTaskRowViewModel({
+      workItemId: waitingItem.id,
+      taskNumber: waitingItem.number,
+      item: waitingItem,
+      lifecycleCards: [],
+      nowMs: Date.parse("2026-12-13T10:02:15.000Z"),
+    });
+    expect(waitingZh.elapsedLabel).toBe("2 分 15 秒");
+    expect(waitingZh.timeTitle).toContain("已等待 5 秒");
+    expect(waitingZh.tooltip).toContain("已等待 5 秒");
+  });
+
+  test("30.1 items 6, 7 & 8: demo stub has Needs-you and Interrupted conversation rows, collapsed preview clamps to 2 lines cleanly, and index.html defines an inline icon", async () => {
+    const stub = createM8StubRuntime();
+    const [{ entries, pendingDecisions }, { workItems }] = await Promise.all([
+      stub.m8.getConversation("records"),
+      stub.m8.listWorkItems("records"),
+    ]);
+    const timeline = buildConversationTimeline({
+      entries,
+      workItems,
+      pendingDecisions,
+      nowMs: resolveDemoClockMs(workItems, entries, Date.now()),
+    });
+    const taskRows = timeline.filter(
+      (item): item is Extract<typeof item, { kind: "task_row" }> => item.kind === "task_row",
+    );
+    expect(taskRows.some(item => item.row.tone === "needs_you")).toBe(true);
+    expect(taskRows.some(item => item.row.state === "interrupted")).toBe(true);
+
+    const shellCss = readFileSync(new URL("../views/M8Shell.css", import.meta.url), "utf8");
+    expect(shellCss).toMatch(
+      /\.m8-approval-command-pre\.is-collapsed\s*>\s*code\s*\{[^}]*-webkit-line-clamp:\s*2;[^}]*overflow:\s*hidden;/su,
+    );
+
+    const indexHtml = readFileSync(new URL("../../index.html", import.meta.url), "utf8");
+    expect(indexHtml).toContain('rel="icon"');
   });
 });

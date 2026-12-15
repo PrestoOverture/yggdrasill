@@ -919,6 +919,8 @@ export const STRINGS_EN = {
       minutes: (m: number) => `${m}m`,
       hoursMinutes: (h: number, m: number) => `${h}h ${m}m`,
     },
+    stalledFor: (duration: string) => `Stalled for ${duration}`,
+    waitingFor: (duration: string) => `Waiting for ${duration}`,
     relativeTime: {
       justNow: "just now",
       minutesAgo: (m: number) => `${m}m ago`,
@@ -1801,6 +1803,8 @@ export const STRINGS_ZH: StringsCatalog = {
       minutes: (m: number) => `${m} 分钟`,
       hoursMinutes: (h: number, m: number) => `${h} 小时 ${m} 分`,
     },
+    stalledFor: (duration: string) => `已停滞 ${duration}`,
+    waitingFor: (duration: string) => `已等待 ${duration}`,
     relativeTime: {
       justNow: "刚刚",
       minutesAgo: (m: number) => `${m} 分钟前`,

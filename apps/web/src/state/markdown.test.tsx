@@ -21,6 +21,7 @@ import {
   evaluateMarkdownUrl,
   isExternalHostname,
   parseMarkdownDocument,
+  parseUserMessageSegments,
   type MarkdownCopyState,
 } from "./markdown.js";
 import { deriveSessionViewModel } from "./viewModels.js";
@@ -30,7 +31,7 @@ import {
 } from "../views/ConversationCardView.js";
 import { ConversationView } from "../views/ConversationView.js";
 import { HistoryView } from "../views/HistoryView.js";
-import { CopyMarkdownButtonView, MarkdownText } from "../views/MarkdownText.js";
+import { CopyMarkdownButtonView, MarkdownText, UserMessageText } from "../views/MarkdownText.js";
 import { TaskPanel } from "../views/TaskPanel.js";
 
 const noopCallbacks: CardActionCallbacks = {
@@ -1061,5 +1062,38 @@ describe("Copy Markdown control (21.2)", () => {
     expect(css).toContain(".m8-msg-coordinator:focus-within .md-copy-btn");
     expect(css).toContain(".md-copy-btn:focus-visible");
     expect(shellCss).toMatch(/\.m8-msg-header\s+\.md-copy-btn\s*\{[^}]*position:\s*static;/);
+  });
+
+  it("renders triple-backtick fenced code blocks in user messages safely while keeping ordinary prose literal and allowing wide pre blocks to scroll", () => {
+    expect(parseUserMessageSegments("**plain** [no link](https://example.com)")).toBeNull();
+
+    const fencedText = [
+      "Check this wide snippet:",
+      "```ts",
+      `const x = "${"Z".repeat(200)}"; // <script>alert(1)</script>`,
+      "```",
+      "And **keep asterisks literal**.",
+    ].join("\n");
+
+    const segments = parseUserMessageSegments(fencedText);
+    expect(segments).toEqual([
+      { kind: "text", text: "Check this wide snippet:" },
+      { kind: "code", lang: "ts", text: `const x = "${"Z".repeat(200)}"; // <script>alert(1)</script>` },
+      { kind: "text", text: "And **keep asterisks literal**." },
+    ]);
+
+    const html = renderToStaticMarkup(<UserMessageText text={fencedText} />);
+    expect(html).toContain('<div class="md-code-block" data-lang="ts">');
+    expect(html).toContain('<div class="md-code-lang">ts</div>');
+    expect(html).toContain('<pre class="md-pre"><code>');
+    expect(html).toContain("&lt;script&gt;alert(1)&lt;/script&gt;");
+    expect(html).not.toMatch(/<script\b/i);
+    expect(html).toContain("And **keep asterisks literal**.");
+    expect(html).not.toContain("<strong>");
+
+    const stylesCss = readFileSync(resolve(import.meta.dir, "../styles.css"), "utf8");
+    const shellCss = readFileSync(resolve(import.meta.dir, "../views/M8Shell.css"), "utf8");
+    expect(stylesCss).toMatch(/\.msg-text\s+pre\s*\{[^}]*max-width:\s*100%;[^}]*overflow-x:\s*auto;/su);
+    expect(shellCss).toMatch(/\.m8-task-msg\s*\{[^}]*min-width:\s*0;[^}]*max-width:\s*100%;/su);
   });
 });

@@ -656,6 +656,7 @@ export function deriveTaskRowViewModel(params: {
   workItemId: string;
   taskNumber: number;
   item?: WorkItem;
+  createdAt?: string;
   lifecycleCards: readonly ConversationCard[];
   outcomes?: readonly TaskOutcome[];
   pendingDecisions?: readonly PendingDecisionEntry[];
@@ -672,6 +673,7 @@ export function deriveTaskRowViewModel(params: {
     workItemId,
     taskNumber,
     item,
+    createdAt,
     lifecycleCards,
     outcomes = [],
     pendingDecisions = [],
@@ -801,15 +803,27 @@ export function deriveTaskRowViewModel(params: {
   let elapsedLabel: string | null = null;
   let relativeTimeLabel: string | null = null;
   let timeTitle: string | null = null;
+  let secondaryDurationNote: string | null = null;
 
   if (LIVE_TIMER_TONES.has(tone)) {
-    const startIso =
-      activeStall?.since ??
-      (tone === "needs_you" && item?.state === "waiting" ? item.wait.since : undefined) ??
-      item?.createdAt;
+    const startIso = item?.createdAt ?? createdAt;
     elapsedLabel = formatElapsedDuration(startIso, nowMs, strings);
     timeKind = elapsedLabel ? "elapsed" : null;
-    timeTitle = startIso ?? null;
+    if (activeStall?.since) {
+      const stallDuration = formatElapsedDuration(activeStall.since, nowMs, strings);
+      if (stallDuration) {
+        secondaryDurationNote = strings.legibility.stalledFor(stallDuration);
+      }
+    } else if (tone === "needs_you" && item?.state === "waiting") {
+      const waitDuration = formatElapsedDuration(item.wait.since, nowMs, strings);
+      if (waitDuration) {
+        secondaryDurationNote = strings.legibility.waitingFor(waitDuration);
+      }
+    }
+    const titleParts: string[] = [];
+    if (startIso) titleParts.push(startIso);
+    if (secondaryDurationNote) titleParts.push(secondaryDurationNote);
+    timeTitle = titleParts.length > 0 ? titleParts.join(" · ") : null;
   } else if (FINISHED_TIME_TONES.has(tone)) {
     const finishedAtIso = item
       ? item.state === "landed"
@@ -836,9 +850,14 @@ export function deriveTaskRowViewModel(params: {
     strings,
   });
 
-  const tooltip = worker.resolved
-    ? `${strings.legibility.taskNumberTitle(taskNumber, title)} · ${statusLabel} · ${worker.label}`
-    : `${strings.legibility.taskNumberTitle(taskNumber, title)} · ${statusLabel}`;
+  const tooltipParts = [strings.legibility.taskNumberTitle(taskNumber, title), statusLabel];
+  if (secondaryDurationNote) {
+    tooltipParts.push(secondaryDurationNote);
+  }
+  if (worker.resolved) {
+    tooltipParts.push(worker.label);
+  }
+  const tooltip = tooltipParts.join(" · ");
 
   return {
     workItemId,
@@ -1044,6 +1063,7 @@ export function buildConversationTimeline(params: {
         workItemId,
         taskNumber,
         item,
+        createdAt: entry.createdAt,
         lifecycleCards,
         outcomes,
         pendingDecisions,
