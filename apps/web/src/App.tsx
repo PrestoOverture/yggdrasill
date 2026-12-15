@@ -1241,6 +1241,9 @@ export function App({
       detailError: taskDetailState.error,
       workerEvents,
       workItems: activeM8State?.workItems ?? [],
+      profiles,
+      agents,
+      profileChecksByProfileId,
       activeTab: rightPanel.tab,
       onChangeTab: tab => setRightPanel({ kind: "task", taskId: workItem.id, tab }),
       onBoardMode,
@@ -1520,6 +1523,7 @@ export function App({
                 boardScene={activeBoardScene}
                 profiles={profiles}
                 agents={agents}
+                profileChecksByProfileId={profileChecksByProfileId}
                 composerAnchors={activeAnchors}
                 onOpenAgentSettings={() => openAgentSettings("project")}
                 onOpenProfilesSettings={() => {

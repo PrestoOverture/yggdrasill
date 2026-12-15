@@ -404,6 +404,7 @@ export const STRINGS_EN = {
     candidateBaseLabel: "Candidate base",
     dispatchBaseLabel: "Dispatch base",
     effectiveModeLabel: "Mode",
+    workerLabel: "Worker",
     waitHeading: "Waiting",
     blockedStatusLabel: "Blocked",
     blockedHeading: "Blocked",
@@ -856,6 +857,8 @@ export const STRINGS_EN = {
   legibility: {
     reconnectingLastKnown: "Reconnecting · last known state",
     coordinatorOrigin: "Coordinator",
+    unknownWorker: "Agent worker",
+    workerTooltip: (label: string) => `Worker: ${label}`,
     phases: {
       worker: "Working",
       integrating: "Integrating",
@@ -1306,6 +1309,7 @@ export const STRINGS_ZH: StringsCatalog = {
     candidateBaseLabel: "候选基准",
     dispatchBaseLabel: "派发基准",
     effectiveModeLabel: "模式",
+    workerLabel: "执行 Agent",
     waitHeading: "等待中",
     blockedStatusLabel: "已阻塞",
     blockedHeading: "已阻塞",
@@ -1735,6 +1739,8 @@ export const STRINGS_ZH: StringsCatalog = {
   legibility: {
     reconnectingLastKnown: "正在重新连接 · 显示最近已知状态",
     coordinatorOrigin: "主 Agent",
+    unknownWorker: "执行 Agent",
+    workerTooltip: (label: string) => `执行 Agent：${label}`,
     phases: {
       worker: "执行中",
       integrating: "集成中",

@@ -4,7 +4,10 @@ import type {
   ConversationEntry,
   ConversationMessageEntry,
   PendingDecisionEntry,
+  Profile,
+  ProfileCheckResult,
   ProjectCoordinator,
+  PublicProfile,
   ToolKind,
   TaskOutcome,
   WorkItem,
@@ -13,8 +16,14 @@ import type {
 } from "@ygg/protocol";
 import type { StringsCatalog } from "../i18n/strings.js";
 import { STRINGS } from "../i18n/strings.js";
+import type { ModelNameCache } from "./agent-settings.js";
+import type { AgentCatalogEntry } from "./catalog.js";
 import { isLandRefusedCard } from "./m8-cards.js";
 import { derivePendingDecisionsFromEntries } from "./m8-store.js";
+import {
+  resolveTaskWorkerMark,
+  type TaskWorkerMarkViewModel,
+} from "./worker-mark.js";
 
 export const LIFECYCLE_CARD_KINDS = new Set<ConversationCard["kind"]>([
   "task_created",
@@ -114,6 +123,7 @@ export type TaskRowViewModel = {
   stallSince: string | null;
   mergeConflict: TaskRowMergeConflict | null;
   failureOneLine: string | null;
+  worker: TaskWorkerMarkViewModel;
   tooltip: string;
 };
 
@@ -649,6 +659,10 @@ export function deriveTaskRowViewModel(params: {
   lifecycleCards: readonly ConversationCard[];
   outcomes?: readonly TaskOutcome[];
   pendingDecisions?: readonly PendingDecisionEntry[];
+  profiles?: readonly (Profile | PublicProfile)[];
+  agents?: readonly Pick<AgentCatalogEntry, "id" | "name">[];
+  checksByProfileId?: ReadonlyMap<string, ProfileCheckResult>;
+  cachedModelNames?: ModelNameCache | null;
   duplicateTitle?: boolean;
   disconnected?: boolean;
   nowMs?: number;
@@ -661,6 +675,10 @@ export function deriveTaskRowViewModel(params: {
     lifecycleCards,
     outcomes = [],
     pendingDecisions = [],
+    profiles = [],
+    agents = [],
+    checksByProfileId,
+    cachedModelNames,
     duplicateTitle = false,
     disconnected = false,
     nowMs = Date.now(),
@@ -809,7 +827,18 @@ export function deriveTaskRowViewModel(params: {
     item?.state === "ready" &&
     (item.checks.outcome === "partial" || item.reviewVerdict?.outcome === "concern");
 
-  const tooltip = `${strings.legibility.taskNumberTitle(taskNumber, title)} · ${statusLabel}`;
+  const worker = resolveTaskWorkerMark({
+    choice: item ? { profileId: item.profileId, ...(item.model ? { model: item.model } : {}) } : null,
+    profiles,
+    agents,
+    checksByProfileId,
+    cachedModelNames,
+    strings,
+  });
+
+  const tooltip = worker.resolved
+    ? `${strings.legibility.taskNumberTitle(taskNumber, title)} · ${statusLabel} · ${worker.label}`
+    : `${strings.legibility.taskNumberTitle(taskNumber, title)} · ${statusLabel}`;
 
   return {
     workItemId,
@@ -838,6 +867,7 @@ export function deriveTaskRowViewModel(params: {
     stallSince: activeStall?.since ?? null,
     mergeConflict,
     failureOneLine,
+    worker,
     tooltip,
   };
 }
@@ -887,6 +917,10 @@ export function buildConversationTimeline(params: {
   workItems: readonly WorkItem[];
   outcomes?: readonly TaskOutcome[];
   pendingDecisions?: readonly PendingDecisionEntry[];
+  profiles?: readonly (Profile | PublicProfile)[];
+  agents?: readonly Pick<AgentCatalogEntry, "id" | "name">[];
+  checksByProfileId?: ReadonlyMap<string, ProfileCheckResult>;
+  cachedModelNames?: ModelNameCache | null;
   disconnected?: boolean;
   nowMs?: number;
   strings?: StringsCatalog;
@@ -896,6 +930,10 @@ export function buildConversationTimeline(params: {
     workItems,
     outcomes = [],
     pendingDecisions: passedPending,
+    profiles = [],
+    agents = [],
+    checksByProfileId,
+    cachedModelNames,
     disconnected = false,
     nowMs = Date.now(),
     strings = STRINGS,
@@ -1009,6 +1047,10 @@ export function buildConversationTimeline(params: {
         lifecycleCards,
         outcomes,
         pendingDecisions,
+        profiles,
+        agents,
+        checksByProfileId,
+        cachedModelNames,
         duplicateTitle,
         disconnected,
         nowMs,

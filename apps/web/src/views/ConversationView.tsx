@@ -3,6 +3,7 @@ import type {
   AgentChoice,
   BoardScene,
   PendingDecisionEntry,
+  ProfileCheckResult,
   TaskOutcome,
   ConversationEntry,
   Profile,
@@ -13,7 +14,10 @@ import type {
   WorkItemDetailResponse,
 } from "@ygg/protocol";
 import { STRINGS } from "../i18n/strings.js";
-import { resolveEffectiveCoordinatorChoice } from "../state/agent-settings.js";
+import {
+  readCachedModelDisplayNames,
+  resolveEffectiveCoordinatorChoice,
+} from "../state/agent-settings.js";
 import { formatBoardTimestamp } from "../state/board.js";
 import {
   resolveHistoricalAnchor,
@@ -268,6 +272,7 @@ type ConversationViewProps = {
   boardScene: BoardScene | null;
   profiles?: readonly (Profile | PublicProfile)[];
   agents?: readonly CoordinatorAgentInfo[];
+  profileChecksByProfileId?: ReadonlyMap<string, ProfileCheckResult>;
   composerAnchors: readonly ComposerAnchorChip[];
   coordinatorBusy?: boolean;
   coordinatorError?: string | null;
@@ -297,6 +302,9 @@ export function ConversationView({
   workItems,
   taskOutcomes,
   boardScene,
+  profiles,
+  agents,
+  profileChecksByProfileId,
   composerAnchors,
   initialCoordinatorRequired = false,
   onOpenAgentSettings,
@@ -378,6 +386,11 @@ export function ConversationView({
     [isDemoMode, workItems, entries, clockMs],
   );
 
+  const cachedModelNames = useMemo(
+    () => readCachedModelDisplayNames(),
+    [profileChecksByProfileId],
+  );
+
   const timeline = useMemo(
     () =>
       buildConversationTimeline({
@@ -385,10 +398,25 @@ export function ConversationView({
         workItems,
         outcomes: taskOutcomes,
         pendingDecisions,
+        profiles,
+        agents,
+        checksByProfileId: profileChecksByProfileId,
+        cachedModelNames,
         disconnected,
         nowMs: effectiveNowMs,
       }),
-    [entries, workItems, taskOutcomes, pendingDecisions, disconnected, effectiveNowMs],
+    [
+      entries,
+      workItems,
+      taskOutcomes,
+      pendingDecisions,
+      profiles,
+      agents,
+      profileChecksByProfileId,
+      cachedModelNames,
+      disconnected,
+      effectiveNowMs,
+    ],
   );
 
   const liveBar = useMemo(
