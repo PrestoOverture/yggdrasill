@@ -39,6 +39,11 @@ function isKeyboardFocusVisible(el: HTMLElement | undefined): boolean {
   }
 }
 
+/** The tray and Task panel scroll, so a preview mounted under the last button can start off-screen. */
+function scrollPreviewIntoView(el: HTMLElement | null): void {
+  el?.scrollIntoView?.({ block: "nearest" });
+}
+
 export function ApprovalAlwaysConfirmBox({
   confirm,
   busy,
@@ -412,6 +417,7 @@ export function ApprovalDecisionPanel({
 
       {focusedShortenedOption && (
         <div
+          ref={scrollPreviewIntoView}
           id={focusPreviewId}
           className="m8-approval-option-focus-preview"
           role="tooltip"

@@ -680,7 +680,7 @@ export function ConversationCardView({
         <div className="m8-card-body">
           <div className="m8-card-main-text">{STRINGS.cards.stallReasons[card.reason]}</div>
           <div className="muted-note">
-            Since {formatBoardTimestamp(card.since)}
+            {STRINGS.cards.stallSince(formatBoardTimestamp(card.since))}
             {card.clearedAt ? ` · ${STRINGS.cards.stallCleared} ${formatBoardTimestamp(card.clearedAt)}` : ""}
           </div>
           <div className="m8-card-actions">

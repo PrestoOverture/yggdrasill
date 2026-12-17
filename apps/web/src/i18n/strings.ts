@@ -352,6 +352,7 @@ export const STRINGS_EN = {
       ready_overdue: "Ready to merge for 30+ minutes",
     },
     stallCleared: "Cleared",
+    stallSince: (time: string) => `Since ${time}`,
     baseBehindSummary: (branch: string, count: number) =>
       `${branch} advanced by ${count} commit${count === 1 ? "" : "s"}`,
     approvalResolved: "Resolved",
@@ -1271,6 +1272,7 @@ export const STRINGS_ZH: StringsCatalog = {
       ready_overdue: "可以合并已超过 30 分钟",
     },
     stallCleared: "已恢复",
+    stallSince: (time: string) => `自 ${time} 起`,
     baseBehindSummary: (branch: string, count: number) => `${branch} 已前进 ${count} 次提交`,
     approvalResolved: "已处理",
     approvalCancelled: "已取消",
