@@ -1084,3 +1084,5 @@ The person asked for every acceptance-29 note to be fixed, then a fresh RealWorl
 **31.3 (`40e8fb6`, Claude, a few lines in review).** The focus preview scrolls into view when it appears; the stalled card's "Since" is localized. Checked by Claude in headless Chrome at 1280×800 (EN, ZH), 900×700 and 640×500, tray and Task panel: preview fully visible, Enter opens the confirm step, page does not scroll, no page errors. The localized stalled text was not looked at in the browser. All checks: 908 pass, 4 skips, 0 fail; typecheck; build. Test folders and merged worktrees deleted.
 
 Open question for the person: "don't ask again" with a Codex worker changes their global Codex rules, not only this project.
+
+**Person's decision (2026-12-17):** keep Codex's "don't ask again" approval option as it is. Agent approval prompts barely matter now; what matters is whether the person can align with the agent before a Task is sent.
