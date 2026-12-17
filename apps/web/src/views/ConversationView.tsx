@@ -43,6 +43,7 @@ import {
   buildConversationTimeline,
   buildDecisionsTrayViewModel,
   buildLiveBarViewModel,
+  formatLocalizedDateTime,
   resolveDemoClockMs,
   resolveTaskRowClockIntervalMs,
   type RoutedChipViewModel,
@@ -756,9 +757,18 @@ export function ConversationView({
                   <div key={entry.id} className="msg msg-user m8-msg-user">
                     <div className="m8-msg-header">
                       <span className="msg-label">{STRINGS.conversation.youLabel}</span>
-                      <span className="m8-card-time" title={entry.createdAt}>
-                        {formatBoardTimestamp(entry.createdAt)}
-                      </span>
+                      {(() => {
+                        const timeTooltip = formatLocalizedDateTime(entry.createdAt) ?? undefined;
+                        return (
+                          <span
+                            className="m8-card-time"
+                            title={timeTooltip}
+                            data-time-tooltip={timeTooltip}
+                          >
+                            {formatBoardTimestamp(entry.createdAt)}
+                          </span>
+                        );
+                      })()}
                     </div>
 
                     {message.anchors.length > 0 && (
@@ -848,9 +858,18 @@ export function ConversationView({
                     )}
                     <div className="m8-msg-header-actions">
                       {canCopyMarkdown && <CopyMarkdownButton text={message.text} />}
-                      <span className="m8-card-time" title={entry.createdAt}>
-                        {formatBoardTimestamp(entry.createdAt)}
-                      </span>
+                      {(() => {
+                        const timeTooltip = formatLocalizedDateTime(entry.createdAt) ?? undefined;
+                        return (
+                          <span
+                            className="m8-card-time"
+                            title={timeTooltip}
+                            data-time-tooltip={timeTooltip}
+                          >
+                            {formatBoardTimestamp(entry.createdAt)}
+                          </span>
+                        );
+                      })()}
                     </div>
                   </div>
                   <div className="msg-text">

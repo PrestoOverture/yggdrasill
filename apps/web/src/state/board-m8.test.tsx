@@ -1882,9 +1882,11 @@ describe("M12 Board rail UI fixes (m1–m3)", () => {
     expect(zhL0Html).not.toContain(">Project-wide<");
     expect(zhL0Html).not.toContain(">needs you<");
     expect(zhL0Html).not.toContain(">NEEDS YOU<");
-    // Agent-supplied approval option names stay verbatim
-    expect(zhL0Html).toContain(">Allow once<");
-    expect(zhL0Html).toContain(">Reject<");
+    // Plain agent approval options localize to the Board language while keeping original wording on hover
+    expect(zhL0Html).toContain('title="Allow once"');
+    expect(zhL0Html).toContain(">允许一次<");
+    expect(zhL0Html).toContain('title="Reject"');
+    expect(zhL0Html).toContain(">拒绝一次<");
 
     // L1 rail (Waiting for you + Coming up + scoped coordinator question) under EN UI + ZH Board
     const l1BothFeature = zhScene.rail.features.find(

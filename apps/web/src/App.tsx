@@ -77,7 +77,12 @@ import {
   type ComposerAnchorChip,
 } from "./state/m8-anchors.js";
 import { findWorkItemIdsNeedingFalsificationDiff } from "./state/m8-checks.js";
-import { computeShellLayout } from "./state/m8-layout.js";
+import {
+  computeShellLayout,
+  resolveDrawerTabWrapIndex,
+  shouldCloseRightPanelOnEscape,
+  updateTaskMessageDraft,
+} from "./state/m8-layout.js";
 import {
   applyConversationOlderPage,
   applyConversationRefresh,
@@ -211,6 +216,8 @@ export function App({
     typeof window !== "undefined" ? window.innerWidth : 1280,
   );
   const [sidebarCollapsedInChat, setSidebarCollapsedInChat] = useState(false);
+  const [sidebarDrawerOpen, setSidebarDrawerOpen] = useState(false);
+  const [taskDraftsById, setTaskDraftsById] = useState<Readonly<Record<string, string>>>({});
 
   const [agents, setAgents] = useState<readonly CoordinatorAgentInfo[]>([]);
   const [profiles, setProfiles] = useState<readonly (Profile | PublicProfile)[]>([]);
@@ -385,6 +392,9 @@ export function App({
 
   const rightPanelRef = useRef<RightPanelSelection>(rightPanel);
   rightPanelRef.current = rightPanel;
+  const rightPanelOpenerRef = useRef<HTMLElement | null>(null);
+  const rightPanelContainerRef = useRef<HTMLElement | null>(null);
+  const wasStandaloneRightPanelOpenRef = useRef(false);
   const lastRequestedTaskKeyRef = useRef<string | null>(null);
   const syncSeqRef = useRef(0);
   const activeSyncIdByProjectRef = useRef<Map<string, number>>(new Map());
@@ -748,8 +758,29 @@ export function App({
     return stubRuntime.stubFiles[selectedProjectId] ?? [];
   }, [selectedProjectId, stubRuntime]);
 
+  const captureRightPanelOpener = useCallback(() => {
+    if (rightPanelRef.current !== null || typeof document === "undefined") return;
+    const active = document.activeElement;
+    if (
+      active instanceof HTMLElement &&
+      active !== document.body &&
+      active !== document.documentElement
+    ) {
+      rightPanelOpenerRef.current = active;
+    }
+  }, []);
+
+  const handleCloseRightPanel = useCallback(() => {
+    setRightPanel(null);
+  }, []);
+
+  const handleChangeTaskDraft = useCallback((taskId: string, draft: string) => {
+    setTaskDraftsById(prev => updateTaskMessageDraft(prev, taskId, draft));
+  }, []);
+
   function handleSelectProject(projectId: string) {
     setPreferences(prev => ({ ...prev, selectedProjectId: projectId || null }));
+    rightPanelOpenerRef.current = null;
     setRightPanel(null);
     setTaskDetailState(prev => selectTaskDetail(prev, null, null));
     setPendingProviderChange(null);
@@ -761,6 +792,7 @@ export function App({
   }
 
   function handleOpenTask(taskId: string, tab: TaskPanelTab = "thread") {
+    captureRightPanelOpener();
     setRightPanel({ kind: "task", taskId, tab });
     if (selectedProjectId) {
       setTaskDetailState(prev => selectTaskDetail(prev, selectedProjectId, taskId));
@@ -769,6 +801,7 @@ export function App({
   }
 
   function handleSelectFile(filePath: string) {
+    captureRightPanelOpener();
     setRightPanel({ kind: "file", filePath });
   }
 
@@ -1235,7 +1268,7 @@ export function App({
           filePath={rightPanel.filePath}
           fileEntry={entry}
           onBoardMode={onBoardMode}
-          onClose={() => setRightPanel(null)}
+          onClose={handleCloseRightPanel}
         />
       );
     }
@@ -1263,7 +1296,7 @@ export function App({
       activeTab: rightPanel.tab,
       onChangeTab: tab => setRightPanel({ kind: "task", taskId: workItem.id, tab }),
       onBoardMode,
-      onClose: () => setRightPanel(null),
+      onClose: handleCloseRightPanel,
       onSendMessage: handleMessageTask,
       onCancel: cardCallbacks.onCancelTask,
       onDiscard: cardCallbacks.onDiscardTask,
@@ -1273,8 +1306,105 @@ export function App({
       cardCallbacks,
       connectionStatus,
       isDemoMode: demoEnabled,
+      messageDraft: taskDraftsById[workItem.id] ?? "",
+      onChangeMessageDraft: handleChangeTaskDraft,
     });
   }
+
+  const modalOpen = addProjectState.fallbackDialogOpen || settingsOpen;
+  const hasOpenRightPanelItem =
+    rightPanel !== null &&
+    (rightPanel.kind === "file" ||
+      Boolean(activeM8State?.workItems.some(item => item.id === rightPanel.taskId)));
+  const isStandaloneRightPanelOpen = mode === "chat" && hasOpenRightPanelItem;
+  const isRightPanelDrawer = shellLayout.rightPanelIsDrawer && isStandaloneRightPanelOpen;
+
+  useEffect(() => {
+    const wasOpen = wasStandaloneRightPanelOpenRef.current;
+    wasStandaloneRightPanelOpenRef.current = isStandaloneRightPanelOpen;
+
+    if (isRightPanelDrawer && !modalOpen && !sidebarDrawerOpen) {
+      const panelEl = rightPanelContainerRef.current;
+      if (panelEl && typeof document !== "undefined" && !panelEl.contains(document.activeElement)) {
+        panelEl.focus({ preventScroll: true });
+      }
+      return;
+    }
+
+    if (wasOpen && !isStandaloneRightPanelOpen) {
+      const opener = rightPanelOpenerRef.current;
+      rightPanelOpenerRef.current = null;
+      if (mode === "chat" && opener && opener.isConnected) {
+        opener.focus({ preventScroll: true });
+      }
+    }
+  }, [isRightPanelDrawer, isStandaloneRightPanelOpen, modalOpen, mode, sidebarDrawerOpen]);
+
+  useEffect(() => {
+    if (!isRightPanelDrawer || typeof window === "undefined") return;
+
+    function hasOverlayAboveDrawer(): boolean {
+      const panelEl = rightPanelContainerRef.current;
+      const overlays = document.querySelectorAll(
+        '[role="dialog"][aria-modal="true"], [role="menu"], [role="listbox"], dialog[open]',
+      );
+      for (const el of overlays) {
+        if (el !== panelEl) return true;
+      }
+      return false;
+    }
+
+    function handleKeyDown(event: KeyboardEvent) {
+      if (event.key === "Escape") {
+        if (
+          shouldCloseRightPanelOnEscape({
+            rightPanelIsDrawer: true,
+            eventKey: event.key,
+            eventDefaultPrevented: event.defaultPrevented,
+            eventIsComposing: event.isComposing,
+            modalOpen,
+            sidebarDrawerOpen,
+            hasOpenOverlayAbove: hasOverlayAboveDrawer(),
+          })
+        ) {
+          event.preventDefault();
+          handleCloseRightPanel();
+        }
+        return;
+      }
+
+      if (event.key === "Tab") {
+        if (modalOpen || sidebarDrawerOpen || hasOverlayAboveDrawer()) return;
+        const panelEl = rightPanelContainerRef.current;
+        if (!panelEl) return;
+        const candidates = Array.from(
+          panelEl.querySelectorAll<HTMLElement>(
+            'a[href], button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])',
+          ),
+        ).filter(el => el.getClientRects().length > 0 && !el.closest("[inert]"));
+
+        if (candidates.length === 0) {
+          event.preventDefault();
+          panelEl.focus({ preventScroll: true });
+          return;
+        }
+        const active = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+        const currentIndex = active ? candidates.indexOf(active) : -1;
+        const nextIndex = resolveDrawerTabWrapIndex({
+          count: candidates.length,
+          currentIndex,
+          shiftKey: event.shiftKey,
+        });
+        if (nextIndex !== null) {
+          event.preventDefault();
+          candidates[nextIndex]?.focus();
+        }
+      }
+    }
+
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [handleCloseRightPanel, isRightPanelDrawer, modalOpen, sidebarDrawerOpen]);
 
   if (!demoEnabled) {
     if (authState.kind === "checking") {
@@ -1366,6 +1496,8 @@ export function App({
         connectionStatus={connectionStatus}
         isDemoMode={demoEnabled}
         files={activeFiles}
+        modalOpen={modalOpen}
+        onDrawerOpenChange={setSidebarDrawerOpen}
       />
 
       <div className="m8-middle-column">
@@ -1384,7 +1516,7 @@ export function App({
           rightPanelOpen={standaloneRightPanel !== null}
           onToggleRightPanel={() => {
             if (standaloneRightPanel) {
-              setRightPanel(null);
+              handleCloseRightPanel();
             } else {
               const firstTask =
                 taskGroups.needsYou[0] ??
@@ -1401,7 +1533,11 @@ export function App({
         <ConnectionBanner connectionStatus={connectionStatus} isDemoMode={demoEnabled} />
 
         <div className="m8-middle-body">
-          <main className="m8-center-pane">
+          <main
+            className="m8-center-pane"
+            inert={isRightPanelDrawer}
+            aria-hidden={isRightPanelDrawer || undefined}
+          >
             {!selectedProject ? (
               <div className="m8-empty-state">
                 <h2>{STRINGS.shell.noProjectTitle}</h2>
@@ -1562,8 +1698,33 @@ export function App({
             )}
           </main>
 
+          {isRightPanelDrawer && (
+            <div
+              className="m8-right-panel-backdrop"
+              data-right-panel-backdrop="true"
+              aria-hidden="true"
+              onMouseDown={event => {
+                event.preventDefault();
+                event.stopPropagation();
+              }}
+              onClick={event => {
+                event.preventDefault();
+                event.stopPropagation();
+                handleCloseRightPanel();
+              }}
+            />
+          )}
+
           {standaloneRightPanel && (
-            <aside className="m8-right-panel" aria-label="Inspector panel">
+            <aside
+              ref={rightPanelContainerRef}
+              className={`m8-right-panel ${isRightPanelDrawer ? "is-drawer" : ""}`}
+              data-right-panel-drawer={isRightPanelDrawer ? "true" : "false"}
+              role={isRightPanelDrawer ? "dialog" : undefined}
+              aria-modal={isRightPanelDrawer ? true : undefined}
+              aria-label={STRINGS.shell.inspectorPanelLabel}
+              tabIndex={isRightPanelDrawer ? -1 : undefined}
+            >
               {standaloneRightPanel}
             </aside>
           )}

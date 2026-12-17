@@ -600,6 +600,7 @@
 }
 
 .m8-middle-body {
+  position: relative;
   flex: 1 1 0;
   min-width: 0;
   min-height: 0;
@@ -1378,7 +1379,15 @@
   gap: 6px;
 }
 
-/* Right Panel (340px) */
+/* Right Panel (340px side-by-side; overlay drawer at <= 760px) */
+.m8-right-panel-backdrop {
+  position: absolute;
+  inset: 0;
+  z-index: 19;
+  background: rgba(15, 23, 42, 0.34);
+  cursor: pointer;
+}
+
 .m8-right-panel {
   width: 340px;
   flex-shrink: 0;
@@ -1388,6 +1397,33 @@
   flex-direction: column;
   min-height: 0;
   overflow: hidden;
+}
+
+.m8-right-panel.is-drawer {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: auto;
+  width: min(440px, calc(100% - 56px));
+  max-width: calc(100% - 48px);
+  z-index: 20;
+  border-left: 1px solid var(--border-strong);
+  box-shadow: -8px 0 24px rgba(15, 23, 42, 0.22);
+}
+
+.m8-right-panel.is-drawer:focus {
+  outline: none;
+}
+
+@media (prefers-color-scheme: dark) {
+  .m8-right-panel-backdrop {
+    background: rgba(0, 0, 0, 0.56);
+  }
+
+  .m8-right-panel.is-drawer {
+    box-shadow: -10px 0 28px rgba(0, 0, 0, 0.55);
+  }
 }
 
 .m8-right-content {
@@ -2848,10 +2884,14 @@
 
   .m8-right-panel {
     position: absolute;
-    inset: 0;
-    width: 100%;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    left: auto;
+    width: min(440px, calc(100% - 56px));
+    max-width: calc(100% - 48px);
     z-index: 20;
-    border-left: 0;
+    border-left: 1px solid var(--border-strong);
   }
 
   .m8-settings-tabs {
@@ -3481,6 +3521,44 @@
 }
 
 .m8-live-task-elapsed[data-time-tooltip]:hover::after {
+  opacity: 1;
+  visibility: visible;
+}
+
+.m8-card-time[data-time-tooltip],
+.board-history-time[data-time-tooltip] {
+  position: relative;
+}
+
+.m8-card-time[data-time-tooltip]::after,
+.board-history-time[data-time-tooltip]::after {
+  content: attr(data-time-tooltip);
+  position: absolute;
+  right: 0;
+  top: calc(100% + 6px);
+  z-index: 30;
+  padding: 4px 8px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-strong);
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: var(--shadow);
+  font-size: 11.5px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.35;
+  white-space: nowrap;
+  max-width: min(320px, calc(100vw - 32px));
+  overflow: hidden;
+  text-overflow: ellipsis;
+  pointer-events: none;
+  opacity: 0;
+  visibility: hidden;
+  transition: opacity 0.12s ease;
+}
+
+.m8-card-time[data-time-tooltip]:hover::after,
+.board-history-time[data-time-tooltip]:hover::after {
   opacity: 1;
   visibility: visible;
 }

@@ -10,6 +10,7 @@ import type {
 } from "@ygg/protocol";
 import { STRINGS, getStrings, type UiLocale } from "../i18n/strings.js";
 import { formatBoardTimestamp, formatShortSha } from "../state/board.js";
+import { formatLocalizedDateTime } from "../state/m8-legibility.js";
 import { describeAcceptance } from "../state/m8-acceptance.js";
 import type { ConflictMarkersSummary } from "../state/m8-cards.js";
 import {
@@ -374,7 +375,14 @@ export function CheckDetailsCard({
         </div>
         <div className="m8-kv-row">
           <span>{STRINGS.task.checksFinishedLabel}</span>
-          <span>{formatBoardTimestamp(check.finishedAt)}</span>
+          {(() => {
+            const timeTooltip = formatLocalizedDateTime(check.finishedAt) ?? undefined;
+            return (
+              <span className="m8-card-time" title={timeTooltip} data-time-tooltip={timeTooltip}>
+                {formatBoardTimestamp(check.finishedAt)}
+              </span>
+            );
+          })()}
         </div>
       </div>
       {boundary === "confined" && check.detail && (
@@ -673,11 +681,15 @@ export function FalsificationEvidence({
         >
           {vm.outcomeLabel}
         </span>
-        {!compact && (
-          <span className="m8-card-time" title={vm.finishedAt}>
-            {formatBoardTimestamp(vm.finishedAt)}
-          </span>
-        )}
+        {!compact &&
+          (() => {
+            const timeTooltip = formatLocalizedDateTime(vm.finishedAt) ?? undefined;
+            return (
+              <span className="m8-card-time" title={timeTooltip} data-time-tooltip={timeTooltip}>
+                {formatBoardTimestamp(vm.finishedAt)}
+              </span>
+            );
+          })()}
       </div>
       {vm.provisionalLabel && (
         <div className="m8-falsification-provisional">{vm.provisionalLabel}</div>

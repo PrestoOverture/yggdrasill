@@ -4,7 +4,12 @@ import type { ConversationCardEntry, TaskOutcome, WorkItem, WorkItemDetailRespon
 import { wasForceLanded } from "../state/m8-acceptance.js";
 import { STRINGS } from "../i18n/strings.js";
 import { formatBoardTimestamp, formatShortSha } from "../state/board.js";
-import { formatToolKindLabel, resolveMergeConflictDisplay } from "../state/m8-legibility.js";
+import {
+  formatLocalizedDateTime,
+  formatToolKindLabel,
+  resolveApprovalOptionLabels,
+  resolveMergeConflictDisplay,
+} from "../state/m8-legibility.js";
 import {
   deriveCardActions,
   formatConflictMarkersFailure,
@@ -216,9 +221,14 @@ export function ConversationCardView({
           )}
           {card.kind === "task_rebuilding" && <span className="muted-note">{card.detail}</span>}
         </div>
-        <span className="m8-card-time" title={entry.createdAt}>
-          {formatBoardTimestamp(entry.createdAt)}
-        </span>
+        {(() => {
+          const timeTooltip = formatLocalizedDateTime(entry.createdAt) ?? undefined;
+          return (
+            <span className="m8-card-time" title={timeTooltip} data-time-tooltip={timeTooltip}>
+              {formatBoardTimestamp(entry.createdAt)}
+            </span>
+          );
+        })()}
       </header>
 
       {card.kind === "task_created" && actions.kind === "task_created" && (
@@ -737,14 +747,20 @@ export function ConversationCardView({
                 <code>{card.title}</code>
               </div>
               <div className="m8-card-resolved">
-                <span className="meta-pill">
-                  {card.resolution.optionId === null
-                    ? STRINGS.cards.approvalCancelled
-                    : `${STRINGS.cards.approvalResolved}: ${
-                        card.options.find(opt => opt.optionId === card.resolution?.optionId)?.name ??
-                        card.resolution.optionId
-                      }`}
-                </span>
+                {(() => {
+                  const chosenOptionId = card.resolution.optionId;
+                  if (chosenOptionId === null) {
+                    return <span className="meta-pill">{STRINGS.cards.approvalCancelled}</span>;
+                  }
+                  const resolvedOptions = resolveApprovalOptionLabels(card.options);
+                  const chosen = resolvedOptions.find(opt => opt.optionId === chosenOptionId);
+                  const label = chosen?.label ?? chosenOptionId;
+                  return (
+                    <span className="meta-pill" title={chosen?.tooltip}>
+                      {`${STRINGS.cards.approvalResolved}: ${label}`}
+                    </span>
+                  );
+                })()}
               </div>
             </>
           ) : (

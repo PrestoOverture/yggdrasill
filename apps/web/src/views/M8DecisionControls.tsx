@@ -1,7 +1,11 @@
 import { useState, type FormEvent } from "react";
 import type { ToolKind } from "@ygg/protocol";
 import { getStrings, type UiLocale } from "../i18n/strings.js";
-import { analyzeApprovalCommand, formatToolKindLabel } from "../state/m8-legibility.js";
+import {
+  analyzeApprovalCommand,
+  formatToolKindLabel,
+  resolveApprovalOptionLabels,
+} from "../state/m8-legibility.js";
 
 export type ApprovalOptionControlItem = {
   optionId: string;
@@ -15,27 +19,34 @@ export function ApprovalOptionButtons({
   options,
   busy,
   canResolve = true,
+  locale,
   onSelectOption,
 }: {
   options: readonly ApprovalOptionControlItem[];
   busy: boolean;
   canResolve?: boolean;
+  locale?: UiLocale;
   onSelectOption: (optionId: string) => void | Promise<void>;
 }) {
+  const strings = getStrings(locale);
+  const resolved = resolveApprovalOptionLabels(options, strings);
   return (
     <div className="approval-actions">
-      {options.map(option => (
-        <button
-          key={option.optionId}
-          type="button"
-          disabled={!canResolve || busy || option.disabled}
-          title={option.title}
-          className={`btn btn-sm approval-btn approval-${option.kind}`}
-          onClick={() => void onSelectOption(option.optionId)}
-        >
-          {option.name}
-        </button>
-      ))}
+      {options.map((option, index) => {
+        const display = resolved[index]!;
+        return (
+          <button
+            key={option.optionId}
+            type="button"
+            disabled={!canResolve || busy || option.disabled}
+            title={display.tooltip}
+            className={`btn btn-sm approval-btn approval-${option.kind}`}
+            onClick={() => void onSelectOption(option.optionId)}
+          >
+            {display.label}
+          </button>
+        );
+      })}
     </div>
   );
 }
@@ -118,6 +129,7 @@ export function ApprovalDecisionPanel({
             options={options}
             busy={busy}
             canResolve={canResolve}
+            locale={locale}
             onSelectOption={onSelectOption}
           />
         )}
@@ -147,6 +159,7 @@ export function ApprovalDecisionPanel({
             options={options}
             busy={busy}
             canResolve={canResolve}
+            locale={locale}
             onSelectOption={onSelectOption}
           />
         </div>

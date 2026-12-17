@@ -193,6 +193,7 @@ export const STRINGS_EN = {
     openSettings: "Settings",
     openTaskPanel: "Task panel",
     closeRightPanel: "Close panel",
+    inspectorPanelLabel: "Inspector panel",
     retry: "Retry",
   },
   sidebar: {
@@ -355,6 +356,12 @@ export const STRINGS_EN = {
       `${branch} advanced by ${count} commit${count === 1 ? "" : "s"}`,
     approvalResolved: "Resolved",
     approvalCancelled: "Cancelled",
+    approvalOptions: {
+      allow_once: "Allow once",
+      allow_always: "Always allow",
+      reject_once: "Reject once",
+      reject_always: "Always reject",
+    },
     approvalButtonsOnlyNote: "Choose an option button to resolve (typed replies are ignored).",
     questionPlaceholder: "Type your answer…",
     questionSubmit: "Answer",
@@ -1111,6 +1118,7 @@ export const STRINGS_ZH: StringsCatalog = {
     openSettings: "设置",
     openTaskPanel: "任务面板",
     closeRightPanel: "关闭面板",
+    inspectorPanelLabel: "详情面板",
     retry: "重试",
   },
   sidebar: {
@@ -1263,6 +1271,12 @@ export const STRINGS_ZH: StringsCatalog = {
     baseBehindSummary: (branch: string, count: number) => `${branch} 已前进 ${count} 次提交`,
     approvalResolved: "已处理",
     approvalCancelled: "已取消",
+    approvalOptions: {
+      allow_once: "允许一次",
+      allow_always: "始终允许",
+      reject_once: "拒绝一次",
+      reject_always: "始终拒绝",
+    },
     approvalButtonsOnlyNote: "请点击选项按钮处理（直接输入文字不会生效）。",
     questionPlaceholder: "输入你的回复…",
     questionSubmit: "回复",

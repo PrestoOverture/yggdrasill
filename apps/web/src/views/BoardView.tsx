@@ -24,6 +24,7 @@ import type {
 import type { ApiClient } from "../api/client.js";
 import { STRINGS, getStrings } from "../i18n/strings.js";
 import { toggleBoardFilter, type BoardFilterKey } from "../state/board-filters.js";
+import { formatLocalizedDateTime } from "../state/m8-legibility.js";
 import {
   BOARD_REFETCH_DEBOUNCE_MS,
   BOARD_TWIG_STROKE_WIDTH_PX,
@@ -1558,9 +1559,18 @@ export function L2SampleRail({
                     <code className="board-sha" title={entry.commit}>
                       {formatShortSha(entry.commit)}
                     </code>
-                    <span className="board-history-time" title={entry.startedAt}>
-                      {entry.startedAtLabel}
-                    </span>
+                    {(() => {
+                      const timeTooltip = formatLocalizedDateTime(entry.startedAt) ?? undefined;
+                      return (
+                        <span
+                          className="board-history-time"
+                          title={timeTooltip}
+                          data-time-tooltip={timeTooltip}
+                        >
+                          {entry.startedAtLabel}
+                        </span>
+                      );
+                    })()}
                     <code className="board-history-duration">{entry.durationLabel}</code>
                   </li>
                 ))}
@@ -2651,14 +2661,22 @@ export function BoardView({
               </span>
             )}
             {hudVm.lastRun ? (
-              <span
-                className={`board-meta-item is-last-run ${
-                  hudVm.lastRun.isFailure ? "is-run-failure" : ""
-                }`}
-                title={`${hudVm.lastRun.text} (${hudVm.lastRun.startedAt})`}
-              >
-                {hudVm.lastRun.text}
-              </span>
+              (() => {
+                const formattedLastRunTime = formatLocalizedDateTime(hudVm.lastRun.startedAt);
+                const lastRunTitle = formattedLastRunTime
+                  ? `${hudVm.lastRun.text} (${formattedLastRunTime})`
+                  : hudVm.lastRun.text;
+                return (
+                  <span
+                    className={`board-meta-item is-last-run ${
+                      hudVm.lastRun.isFailure ? "is-run-failure" : ""
+                    }`}
+                    title={lastRunTitle}
+                  >
+                    {hudVm.lastRun.text}
+                  </span>
+                );
+              })()
             ) : !hudVm.running ? (
               <span className="board-meta-item">{STRINGS.board.noRunsYet}</span>
             ) : null}

@@ -373,6 +373,34 @@ export function formatTaskTimestamp(
 }
 
 /**
+ * Formats an ISO timestamp as a full localized local date and time tooltip
+ * (e.g. "Dec 15, 2026, 20:31:36" in EN, "2026年12月15日 20:31:36" in ZH),
+ * so message, card, check, and history tooltips never expose raw UTC ISO strings.
+ */
+export function formatLocalizedDateTime(
+  iso: string | undefined,
+  options: Omit<FormatTaskTimeOptions, "nowMs"> = {},
+): string | null {
+  if (!iso) return null;
+  const trimmed = iso.trim();
+  if (!trimmed) return null;
+  const date = new Date(trimmed);
+  if (Number.isNaN(date.getTime())) return null;
+
+  const strings = options.strings ?? STRINGS;
+  const locale = resolveTimestampLocale(options.locale, strings);
+  const localeTag = locale === "zh" ? "zh-CN" : "en-US";
+  const targetParts = extractDateTimeParts(date, localeTag, options.timeZone);
+  if (!targetParts) return null;
+
+  const timeText = `${targetParts.hour}:${targetParts.minute}:${targetParts.second}`;
+  if (locale === "zh") {
+    return `${targetParts.year}年${targetParts.month}月${targetParts.day}日 ${timeText}`;
+  }
+  return `${targetParts.monthShort} ${targetParts.day}, ${targetParts.year}, ${timeText}`;
+}
+
+/**
  * Formats a localized Task start-time tooltip ("Started 20:31:36" / "开始于 20:31:36",
  * with date added when not today).
  */
@@ -445,27 +473,32 @@ export function resolveTaskRowClockIntervalMs(params: {
 }
 
 /**
- * Computes a stable demo reference clock slightly after the newest demo timestamp
- * so demo Task rows display realistic durations instead of multi-day wall-clock drift.
+ * Computes a stable demo reference clock slightly after the newest demo Task timestamp
+ * so demo Task rows display realistic durations instead of multi-day wall-clock drift,
+ * and sending new conversation messages never causes existing Task times to jump.
  */
 export function resolveDemoClockMs(
   workItems: readonly WorkItem[],
   entries: readonly ConversationEntry[],
   fallbackNowMs: number,
 ): number {
-  let latest = 0;
+  let latestWorkItemTs = 0;
   for (const item of workItems) {
     for (const iso of [item.updatedAt, item.createdAt, item.state === "landed" ? item.landedAt : undefined]) {
       if (!iso) continue;
       const ts = Date.parse(iso);
-      if (Number.isFinite(ts) && ts > latest) latest = ts;
+      if (Number.isFinite(ts) && ts > latestWorkItemTs) latestWorkItemTs = ts;
     }
   }
+  if (latestWorkItemTs > 0) {
+    return latestWorkItemTs + 2 * 60_000;
+  }
+  let latestEntryTs = 0;
   for (const entry of entries) {
     const ts = Date.parse(entry.createdAt);
-    if (Number.isFinite(ts) && ts > latest) latest = ts;
+    if (Number.isFinite(ts) && ts > latestEntryTs) latestEntryTs = ts;
   }
-  return latest > 0 ? latest + 2 * 60_000 : fallbackNowMs;
+  return latestEntryTs > 0 ? latestEntryTs + 2 * 60_000 : fallbackNowMs;
 }
 
 /**
@@ -477,6 +510,176 @@ export function formatToolKindLabel(
 ): string | null {
   if (!toolKind) return null;
   return strings.toolKinds[toolKind] ?? strings.toolKinds.other;
+}
+
+export type ApprovalOptionKindKey = "allow_once" | "allow_always" | "reject_once" | "reject_always";
+
+export type ApprovalOptionLabelInput = {
+  optionId: string;
+  name: string;
+  kind: string;
+  title?: string;
+};
+
+export type ResolvedApprovalOptionLabel = {
+  optionId: string;
+  label: string;
+  originalName: string;
+  localized: boolean;
+  tooltip: string | undefined;
+};
+
+const PLAIN_APPROVAL_OPTION_NAMES: Readonly<Record<ApprovalOptionKindKey, ReadonlySet<string>>> = {
+  allow_once: new Set([
+    "",
+    "allow",
+    "allow once",
+    "allow this time",
+    "approve",
+    "approve once",
+    "yes",
+    "yes, allow",
+    "yes, allow once",
+    "yes, proceed",
+    "允许",
+    "允许一次",
+    "批准",
+    "同意",
+  ]),
+  allow_always: new Set([
+    "",
+    "always",
+    "always allow",
+    "allow always",
+    "always approve",
+    "approve always",
+    "始终允许",
+    "总是允许",
+    "永久允许",
+  ]),
+  reject_once: new Set([
+    "",
+    "reject",
+    "reject once",
+    "deny",
+    "deny once",
+    "decline",
+    "decline once",
+    "no",
+    "no, reject",
+    "no, deny",
+    "cancel",
+    "拒绝",
+    "拒绝一次",
+    "不允许",
+  ]),
+  reject_always: new Set([
+    "",
+    "always reject",
+    "reject always",
+    "always deny",
+    "deny always",
+    "always decline",
+    "decline always",
+    "never allow",
+    "始终拒绝",
+    "总是拒绝",
+    "永久拒绝",
+  ]),
+};
+
+function isKnownApprovalOptionKind(kind: string): kind is ApprovalOptionKindKey {
+  return (
+    kind === "allow_once" ||
+    kind === "allow_always" ||
+    kind === "reject_once" ||
+    kind === "reject_always"
+  );
+}
+
+function normalizeApprovalOptionName(name: string): string {
+  return name.trim().replace(/\s+/g, " ").replace(/[.!。！]+$/u, "").toLowerCase();
+}
+
+/**
+ * Returns true only when `name` is a recognized plain/generic wording for `kind`.
+ * Anything carrying extra scope (e.g. "Always allow `npm test`") or unfamiliar phrasing
+ * returns false so the caller keeps the agent's original wording visible.
+ */
+export function isPlainApprovalOptionName(kind: string, name: string): boolean {
+  if (!isKnownApprovalOptionKind(kind)) return false;
+  return PLAIN_APPROVAL_OPTION_NAMES[kind].has(normalizeApprovalOptionName(name));
+}
+
+/**
+ * Resolves safe localized button labels for ACP approval options:
+ * - Uses the UI-language label for `option.kind` only when the agent's `option.name`
+ *   is a recognized plain wording of that kind (never hiding extra scope).
+ * - If two options would collide on the same label, reverts localized colliding options
+ *   back to the agent's own wording so options remain distinguishable.
+ * - Exposes the agent's original wording in `tooltip` whenever the shown label differs.
+ */
+export function resolveApprovalOptionLabels(
+  options: readonly ApprovalOptionLabelInput[],
+  strings: StringsCatalog = STRINGS,
+): ResolvedApprovalOptionLabel[] {
+  const provisional = options.map(option => {
+    const kind = option.kind;
+    if (isKnownApprovalOptionKind(kind) && isPlainApprovalOptionName(kind, option.name)) {
+      return {
+        option,
+        label: strings.cards.approvalOptions[kind],
+        localized: true,
+      };
+    }
+    return {
+      option,
+      label: option.name,
+      localized: false,
+    };
+  });
+
+  // Fixed-point collision guard: never allow localization to collapse two options onto one label.
+  let changed = true;
+  while (changed) {
+    changed = false;
+    const counts = new Map<string, number>();
+    for (const entry of provisional) {
+      const key = normalizeApprovalOptionName(entry.label);
+      counts.set(key, (counts.get(key) ?? 0) + 1);
+    }
+    for (const entry of provisional) {
+      if (!entry.localized) continue;
+      const key = normalizeApprovalOptionName(entry.label);
+      if ((counts.get(key) ?? 0) > 1) {
+        entry.label = entry.option.name;
+        entry.localized = false;
+        changed = true;
+      }
+    }
+  }
+
+  return provisional.map(({ option, label, localized }) => {
+    const originalTrimmed = option.name.trim();
+    const differs = originalTrimmed.length > 0 && label !== option.name;
+    let tooltip = option.title;
+    if (differs) {
+      if (tooltip) {
+        if (!tooltip.includes(option.name)) {
+          tooltip = `${tooltip} (${option.name})`;
+        }
+      } else {
+        tooltip = option.name;
+      }
+    }
+    return {
+      optionId: option.optionId,
+      label,
+      originalName: option.name,
+      localized: localized && differs,
+      tooltip,
+    };
+  });
 }
 
 /**

@@ -3837,6 +3837,33 @@ export function createM8StubRuntime(): M8StubRuntime {
     return entries;
   }
 
+  const demoClockByProject = new Map<string, number>();
+  function nextDemoTimestamp(projectId: string): string {
+    let cursor = demoClockByProject.get(projectId);
+    if (cursor === undefined) {
+      let latest = 0;
+      for (const item of workItemsByProject.get(projectId) ?? []) {
+        for (const iso of [
+          item.updatedAt,
+          item.createdAt,
+          item.state === "landed" ? item.landedAt : undefined,
+        ]) {
+          if (!iso) continue;
+          const ts = Date.parse(iso);
+          if (Number.isFinite(ts) && ts > latest) latest = ts;
+        }
+      }
+      for (const entry of entriesByProject.get(projectId) ?? []) {
+        const ts = Date.parse(entry.createdAt);
+        if (Number.isFinite(ts) && ts > latest) latest = ts;
+      }
+      cursor = latest > 0 ? latest : Date.now();
+    }
+    const next = cursor + 1_000;
+    demoClockByProject.set(projectId, next);
+    return new Date(next).toISOString();
+  }
+
   const lastEmittedBoardM8Rev = new Map<string, number>();
   const seenCommitByProject = new Map<string, string | null>([["records", SHA_C]]);
   const boardBaseCache = new Map<
@@ -4019,7 +4046,7 @@ export function createM8StubRuntime(): M8StubRuntime {
       const rev = nextRev(projectId);
       const seq = (entries.at(-1)?.seq ?? 0) + 1;
       const msgId = `msg-${++nextIdCounter}`;
-      const now = new Date().toISOString();
+      const now = nextDemoTimestamp(projectId);
 
       const pendingApprovals =
         !forceCoordinator && !targetTask && isAffirmativeApprovalText(payload.text)
@@ -4217,7 +4244,7 @@ export function createM8StubRuntime(): M8StubRuntime {
       }
 
       const rev = nextRev(projectId);
-      const now = new Date().toISOString();
+      const now = nextDemoTimestamp(projectId);
       const updatedEntry: ConversationCardEntry & { card: Extract<ConversationCardEntry["card"], { kind: "approval" }> } = {
         ...target,
         card: {
@@ -4253,7 +4280,7 @@ export function createM8StubRuntime(): M8StubRuntime {
       }
 
       const rev = nextRev(projectId);
-      const now = new Date().toISOString();
+      const now = nextDemoTimestamp(projectId);
       const answerId = `msg-${++nextIdCounter}`;
       const seq = (entries.at(-1)?.seq ?? 0) + 1;
       const answerEntry: ConversationMessageEntry = {
@@ -4367,7 +4394,7 @@ export function createM8StubRuntime(): M8StubRuntime {
       if (task.hostCheckRunning) {
         throw new ApiClientError(409, "A host check is already running for this Task");
       }
-      const now = new Date().toISOString();
+      const now = nextDemoTimestamp(projectId);
       const rev = nextRev(projectId);
       const message: WorkItemMessage = workItemMessageSchema.parse({
         id: `wm-${++nextIdCounter}`,
@@ -4450,7 +4477,7 @@ export function createM8StubRuntime(): M8StubRuntime {
       const routeCard = routeEntry.card;
       const oldTaskId = routeCard.workItemId;
       const rev = nextRev(projectId);
-      const now = new Date().toISOString();
+      const now = nextDemoTimestamp(projectId);
 
       const oldMsgs = taskMessagesByTaskId.get(oldTaskId) ?? [];
       const movedMsgIdx = oldMsgs.findIndex(m => m.id === routeCard.workItemMessageId);
@@ -4491,7 +4518,7 @@ export function createM8StubRuntime(): M8StubRuntime {
       if (!task) throw new Error(`Task ${taskId} not found`);
       if (task.state === "cancelled") return task;
       const rev = nextRev(projectId);
-      const now = new Date().toISOString();
+      const now = nextDemoTimestamp(projectId);
       const { wait: _wait, ...rest } = task as WorkItem & { wait?: unknown };
       const cancelled = workItemSchema.parse({
         ...rest,
@@ -4511,7 +4538,7 @@ export function createM8StubRuntime(): M8StubRuntime {
       }
       if (task.state === "discarded") return task;
       const rev = nextRev(projectId);
-      const now = new Date().toISOString();
+      const now = nextDemoTimestamp(projectId);
       const { wait: _wait, ...rest } = task as WorkItem & { wait?: unknown };
       const discarded = workItemSchema.parse({
         ...rest,
@@ -4540,7 +4567,7 @@ export function createM8StubRuntime(): M8StubRuntime {
         throw new ApiClientError(409, "A host check is already running for this Task");
       }
       const rev = nextRev(projectId);
-      const now = new Date().toISOString();
+      const now = nextDemoTimestamp(projectId);
       const { baseBehindBy: _bb, hostCheck: _hc, hostCheckRunning: _hcr, falsification: _f, ...rest } = task;
       const nextCandidate = SHA_3;
       const updated = workItemSchema.parse({
@@ -4609,7 +4636,7 @@ export function createM8StubRuntime(): M8StubRuntime {
       }
 
       const rev = nextRev(projectId);
-      const now = new Date().toISOString();
+      const now = nextDemoTimestamp(projectId);
       const runningTask = workItemSchema.parse({
         ...task,
         hostCheckRunning: true,
@@ -4625,7 +4652,7 @@ export function createM8StubRuntime(): M8StubRuntime {
             return;
           }
           const finishRev = nextRev(projectId);
-          const finishedAt = new Date().toISOString();
+          const finishedAt = nextDemoTimestamp(projectId);
           const passedTotal =
             latest.checks.outcome === "partial"
               ? latest.checks.counts.passed + latest.checks.counts.skipped
@@ -4749,7 +4776,7 @@ export function createM8StubRuntime(): M8StubRuntime {
       }
 
       const rev = nextRev(projectId);
-      const now = new Date().toISOString();
+      const now = nextDemoTimestamp(projectId);
       const landed = workItemSchema.parse({
         ...task,
         state: "landed",
