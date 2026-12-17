@@ -381,6 +381,9 @@ export function TaskPanel({
 
   const taskCards = detail?.cards ?? [];
   const taskMessages = detail?.messages ?? [];
+  const hasPendingApprovalCard = taskCards.some(
+    entry => entry.card.kind === "approval" && entry.card.resolution === null,
+  );
   const cardSuperseding = useMemo(() => deriveCardSupersedingMaps(taskCards), [taskCards]);
   const activeConflictMarkers = useMemo(
     () => getActiveConflictMarkersFailure(workItem, taskCards),
@@ -1139,7 +1142,7 @@ export function TaskPanel({
 
       {activeTab === "thread" && actions.canMessage && (
         <footer className="m8-task-panel-footer">
-          {yesNudge && (
+          {yesNudge && hasPendingApprovalCard && (
             <div className="m8-yes-nudge" role="alert">
               <div className="m8-yes-nudge-copy">
                 <strong>{STRINGS.conversation.yesNudgeTitle}</strong>

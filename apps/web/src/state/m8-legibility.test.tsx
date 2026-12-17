@@ -29,14 +29,27 @@ import {
   formatRelativeTimeAgo,
   formatTaskStartTooltip,
   formatTaskTimestamp,
+  handleApprovalOptionClick,
   isLiveWorkItemForTimer,
   isPlainApprovalOptionName,
+  prepareApprovalOptions,
+  resolveActivePendingApprovalPointerId,
   resolveApprovalOptionLabels,
   resolveDemoClockMs,
   resolveMergeConflictDisplay,
   resolveTaskRowClockIntervalMs,
+  resolveVisibleAlwaysConfirm,
+  shortenApprovalAlwaysLabel,
   toggleExpandedCommandId,
+  type PendingAlwaysApprovalConfirm,
 } from "./m8-legibility.js";
+import {
+  buildHudViewModel,
+  buildL0RailViewModel,
+  buildL2RailViewModel,
+  formatBoardTimestamp,
+} from "./board-scene.js";
+import { formatSessionTimestamp } from "./browser-auth.js";
 import {
   computeShellLayout,
   isRightPanelDrawerViewport,
@@ -53,7 +66,11 @@ import {
   applyRestConversationEntry,
   createInitialM8ProjectState,
 } from "./m8-store.js";
-import { ApprovalDecisionPanel, ApprovalOptionButtons } from "../views/M8DecisionControls.js";
+import {
+  ApprovalDecisionPanel,
+  ApprovalOptionButtons,
+  ApprovalResolvedPanel,
+} from "../views/M8DecisionControls.js";
 import { CheckDetailsCard, FalsificationEvidence } from "../views/CheckEvidence.js";
 import { BoardM8DecisionCard } from "../views/BoardM8Cards.js";
 import { ConversationView } from "../views/ConversationView.js";
@@ -2604,7 +2621,7 @@ describe("Conversation legibility (27.3)", () => {
 
     // 2. Sending through the demo stub leaves every existing Task row's time label identical
     await stub.m8.sendConversationMessage("records", { text: "Check demo timer stability" });
-    const [{ entries: afterEntries, pendingDecisions: afterPending }, { workItems: afterItems }] =
+    const [{ entries: afterEntries, pendingDecisions: afterPending = [] }, { workItems: afterItems }] =
       await Promise.all([
         stub.m8.getConversation("records"),
         stub.m8.listWorkItems("records"),
@@ -2624,5 +2641,508 @@ describe("Conversation legibility (27.3)", () => {
         .map(item => [item.row.workItemId, item.row.timeLabel]),
     );
     expect(afterLabels).toEqual(beforeLabels);
+  });
+
+  test("31.2 item 1: orders always after one-time options, keeps primary only on allow_once, shortens long always options with two-step confirm, and keeps short/one-time options one-click", () => {
+    const longAlwaysName =
+      "Yes, and don't ask again for commands that start with `pwd && git --no-optional-locks status --short && bun run scripts/verify-export-snapshots.ts --input fixtures/records-sample.json --expected fixtures/expected-export.csv --strict-utf8`";
+    const codexOptions = [
+      { optionId: "allow_once", name: "Yes, proceed", kind: "allow_once" },
+      { optionId: "accept_execpolicy_amendment", name: longAlwaysName, kind: "allow_always" },
+      { optionId: "cancel", name: "No, and tell Codex what to do differently", kind: "reject_once" },
+    ];
+
+    // 1. Ordering & prominence in ZH and EN: allow_once first (primary), reject_once second (danger), allow_always last (secondary, shortened)
+    const zhPrepared = prepareApprovalOptions(codexOptions, STRINGS_ZH);
+    expect(zhPrepared.map(o => o.kind)).toEqual(["allow_once", "reject_once", "allow_always"]);
+    expect(zhPrepared.map(o => o.prominence)).toEqual(["primary", "danger", "secondary"]);
+    expect(zhPrepared[0]?.displayLabel).toBe("允许一次");
+    expect(zhPrepared[0]?.tooltip).toBe("Yes, proceed");
+    expect(zhPrepared[1]?.displayLabel).toBe("No, and tell Codex what to do differently");
+    expect(zhPrepared[2]?.isShortened).toBe(true);
+    expect(zhPrepared[2]?.requiresConfirm).toBe(true);
+    expect(zhPrepared[2]?.displayLabel.endsWith("…")).toBe(true);
+    expect(zhPrepared[2]?.displayLabel.length).toBeLessThan(longAlwaysName.length);
+    expect(zhPrepared[2]?.fullLabel).toBe(longAlwaysName);
+    expect(zhPrepared[2]?.tooltip).toBe(longAlwaysName);
+
+    // 2. When no allow_once is offered, nothing is promoted to primary
+    const noAllowOnce = prepareApprovalOptions(
+      [
+        { optionId: "always-only", name: "Always allow", kind: "allow_always" },
+        { optionId: "reject-only", name: "Reject once", kind: "reject_once" },
+      ],
+      STRINGS_EN,
+    );
+    expect(noAllowOnce.map(o => o.kind)).toEqual(["reject_once", "allow_always"]);
+    expect(noAllowOnce.some(o => o.prominence === "primary")).toBe(false);
+    expect(noAllowOnce[1]?.prominence).toBe("secondary");
+    expect(noAllowOnce[1]?.isShortened).toBe(false);
+    expect(noAllowOnce[1]?.requiresConfirm).toBe(false);
+
+    // 3. Short "always" options stay one click; shortened "always" requires confirm
+    const shortScoped = shortenApprovalAlwaysLabel("Always allow `npm test`");
+    expect(shortScoped.isShortened).toBe(false);
+    expect(shortScoped.displayLabel).toBe("Always allow `npm test`");
+
+    const sent: string[] = [];
+    const requestedConfirms: PendingAlwaysApprovalConfirm[] = [];
+    const tree = ApprovalOptionButtons({
+      options: codexOptions,
+      approvalKey: "card-codex-1",
+      busy: false,
+      locale: "zh",
+      onRequestConfirm: confirm => requestedConfirms.push(confirm),
+      onSelectOption: id => {
+        sent.push(id);
+      },
+    });
+    const buttons = tree.props.children as Array<{
+      props: {
+        "data-approval-kind": string;
+        "data-approval-prominence": string;
+        "data-option-shortened": string;
+        "aria-label"?: string;
+        title?: string;
+        onClick: () => void;
+      };
+    }>;
+    expect(buttons.map(b => b.props["data-approval-kind"])).toEqual([
+      "allow_once",
+      "reject_once",
+      "allow_always",
+    ]);
+    expect(buttons.map(b => b.props["data-approval-prominence"])).toEqual([
+      "primary",
+      "danger",
+      "secondary",
+    ]);
+    expect(buttons[2]?.props["data-option-shortened"]).toBe("true");
+    expect(buttons[2]?.props.title).toBe(longAlwaysName);
+    expect(buttons[2]?.props["aria-label"]).toBe(longAlwaysName);
+
+    // First click on shortened always sends NOTHING and opens confirm
+    buttons[2]?.props.onClick();
+    expect(sent).toEqual([]);
+    expect(requestedConfirms).toHaveLength(1);
+    expect(requestedConfirms[0]?.optionId).toBe("accept_execpolicy_amendment");
+    expect(requestedConfirms[0]?.fullLabel).toBe(longAlwaysName);
+
+    // Confirm step renders complete wording; Back sends nothing, Confirm sends exact optionId
+    let backedOut = false;
+    const confirmTree = ApprovalOptionButtons({
+      options: codexOptions,
+      approvalKey: "card-codex-1",
+      busy: false,
+      locale: "zh",
+      activeConfirm: requestedConfirms[0]!,
+      onCancelConfirm: () => {
+        backedOut = true;
+      },
+      onConfirmOption: id => {
+        sent.push(id);
+      },
+      onSelectOption: id => {
+        sent.push(id);
+      },
+    });
+    const confirmHtml = renderToStaticMarkup(confirmTree);
+    expect(confirmHtml).toContain('data-always-confirm="true"');
+    expect(confirmHtml).toContain(STRINGS_ZH.cards.approvalAlwaysConfirmTitle);
+    expect(confirmHtml).toContain(STRINGS_ZH.cards.approvalAlwaysConfirmProceed);
+    expect(confirmHtml).toContain(STRINGS_ZH.cards.approvalAlwaysConfirmBack);
+    expect(confirmHtml).toContain("verify-export-snapshots.ts");
+
+    // Back leaves approval pending (sends nothing)
+    const confirmBoxProps = confirmTree.props as {
+      onConfirm: (id: string) => void;
+      onBack: () => void;
+    };
+    confirmBoxProps.onBack();
+    expect(backedOut).toBe(true);
+    expect(sent).toEqual([]);
+
+    // Confirm sends exact optionId
+    confirmBoxProps.onConfirm("accept_execpolicy_amendment");
+    expect(sent).toEqual(["accept_execpolicy_amendment"]);
+
+    // Allow once, reject once, and short allow_always all stay one click
+    sent.length = 0;
+    buttons[0]?.props.onClick();
+    buttons[1]?.props.onClick();
+    expect(sent).toEqual(["allow_once", "cancel"]);
+
+    const shortAlwaysDecision = handleApprovalOptionClick("card-short", noAllowOnce[1]!);
+    expect(shortAlwaysDecision).toEqual({ action: "send", optionId: "always-only" });
+
+    // Confirm state belongs to one approval and is dropped if resolved or replaced
+    expect(
+      resolveVisibleAlwaysConfirm(requestedConfirms[0]!, "card-codex-1", zhPrepared, true),
+    ).toEqual(requestedConfirms[0]!);
+    expect(
+      resolveVisibleAlwaysConfirm(requestedConfirms[0]!, "card-codex-2", zhPrepared, true),
+    ).toBeNull();
+    expect(
+      resolveVisibleAlwaysConfirm(requestedConfirms[0]!, "card-codex-1", zhPrepared, false),
+    ).toBeNull();
+
+    // CSS gives primary fill only to .approval-allow_once, secondary + 2-line clamp to .approval-allow_always
+    const stylesCss = readFileSync(new URL("../styles.css", import.meta.url), "utf8");
+    expect(stylesCss).toMatch(/\.approval-allow_once\s*\{[^}]*background:\s*var\(--accent\)/su);
+    expect(stylesCss).not.toMatch(/\.approval-allow_once,\s*\.approval-allow_always\s*\{/su);
+    expect(stylesCss).toMatch(/\.approval-allow_always\s*\{[^}]*background:\s*var\(--surface-2\)/su);
+    expect(stylesCss).toMatch(/\.approval-allow_always\s+\.approval-btn-label\s*\{[^}]*-webkit-line-clamp:\s*2;/su);
+
+    // Tray, Conversation card, and Board card all apply the same ordering & confirm rules
+    const boardHtml = renderToStaticMarkup(
+      <BoardM8DecisionCard
+        decision={{
+          kind: "approval",
+          cardId: "card-board-codex",
+          title: "pwd && git status",
+          text: "pwd && git status",
+          toolKind: "execute",
+          featureIds: [],
+          options: codexOptions.map(opt => ({
+            optionId: opt.optionId,
+            name: opt.name,
+            kind: opt.kind as "allow_once" | "allow_always" | "reject_once" | "reject_always",
+            intent: {
+              code: "resolve_approval" as const,
+              enabled: true as const,
+              disabledReason: null,
+              params: { cardId: "card-board-codex", optionId: opt.optionId },
+            },
+          })),
+        }}
+        features={[]}
+        boardLocale="zh"
+        mutationBusy={false}
+        onDispatchIntent={() => {}}
+        onDispatchM8={async () => ({ ok: true, kind: "resolved" as const })}
+      />,
+    );
+    const onceIdx = boardHtml.indexOf('data-approval-kind="allow_once"');
+    const rejectIdx = boardHtml.indexOf('data-approval-kind="reject_once"');
+    const alwaysIdx = boardHtml.indexOf('data-approval-kind="allow_always"');
+    expect(onceIdx).toBeGreaterThan(-1);
+    expect(rejectIdx).toBeGreaterThan(onceIdx);
+    expect(alwaysIdx).toBeGreaterThan(rejectIdx);
+    expect(boardHtml).toContain('data-option-shortened="true"');
+  });
+
+  test("31.2 item 2: resolved approval card with a long command starts collapsed to 2 lines with expand/collapse and result visible right away", () => {
+    const longSql = [
+      "mkdir -p src/records/migrations && cat > src/records/migrations/004_record_lookup_idx.sql <<'EOF'",
+      "BEGIN;",
+      "CREATE TABLE IF NOT EXISTS record_lookup_aliases (id TEXT PRIMARY KEY);",
+      "CREATE INDEX IF NOT EXISTS idx_records_lookup_prefix ON records (record_key);",
+      "COMMIT;",
+      "EOF",
+    ].join("\n");
+
+    const resolvedEntry: ConversationCardEntry = {
+      id: "card-resolved-long",
+      projectId: "proj-1",
+      seq: 21,
+      createdAt: "2026-12-17T10:25:00.000Z",
+      kind: "card",
+      card: {
+        kind: "approval",
+        workItemId: "task-3",
+        sessionId: "worker-3",
+        requestId: "req-resolved-1",
+        title: longSql,
+        toolCallId: "tc-resolved-1",
+        toolKind: "execute",
+        options: [
+          { optionId: "allow", name: "Allow once", kind: "allow_once" },
+          { optionId: "deny", name: "Reject once", kind: "reject_once" },
+        ],
+        resolution: {
+          optionId: "allow",
+          resolvedAt: "2026-12-17T10:25:10.000Z",
+        },
+      },
+    };
+
+    setUiLocale("zh");
+    const collapsedHtml = renderToStaticMarkup(
+      <ConversationCardView
+        entry={resolvedEntry}
+        workItemsById={new Map()}
+        callbacks={noopCardCallbacks}
+      />,
+    );
+    expect(collapsedHtml).toContain('data-command-long="true"');
+    expect(collapsedHtml).toContain('data-command-expanded="false"');
+    expect(collapsedHtml).toContain("m8-approval-command-pre is-collapsed");
+    expect(collapsedHtml).toContain('data-command-expand="true"');
+    expect(collapsedHtml).toContain(STRINGS_ZH.legibility.decisionsTray.showFullCommand);
+    expect(collapsedHtml).toContain("已处理: 允许一次");
+    expect(collapsedHtml).not.toContain("CREATE INDEX IF NOT EXISTS");
+
+    const expandedHtml = renderToStaticMarkup(
+      <ApprovalResolvedPanel
+        commandText={longSql}
+        toolKind="execute"
+        resolutionLabel="已处理: 允许一次"
+        initialExpanded={true}
+        locale="zh"
+      />,
+    );
+    expect(expandedHtml).toContain('data-command-expanded="true"');
+    expect(expandedHtml).toContain("m8-approval-command-pre is-expanded");
+    expect(expandedHtml).toContain(STRINGS_ZH.legibility.decisionsTray.hideFullCommand);
+    expect(expandedHtml).toContain("CREATE INDEX IF NOT EXISTS");
+    expect(expandedHtml).toContain("已处理: 允许一次");
+
+    const shellCss = readFileSync(new URL("../views/M8Shell.css", import.meta.url), "utf8");
+    expect(shellCss).toMatch(
+      /\.m8-approval-command-pre\s*\{[^}]*overflow-wrap:\s*anywhere;[^}]*word-break:\s*break-word;/su,
+    );
+  });
+
+  test("31.2 item 3: inline dates follow UI language (ZH 12月17日 18:25, EN Dec 17, 18:25) while Board keeps following its own locale", () => {
+    const iso = "2026-12-17T10:25:00.000Z";
+
+    // Explicit locale overrides
+    expect(formatBoardTimestamp(iso, { locale: "en", timeZone: "Asia/Shanghai" })).toBe(
+      "Dec 17, 18:25",
+    );
+    expect(formatBoardTimestamp(iso, { locale: "zh", timeZone: "Asia/Shanghai" })).toBe(
+      "12月17日 18:25",
+    );
+
+    // Follows active UI locale when locale is omitted
+    setUiLocale("en");
+    expect(formatBoardTimestamp(iso, { timeZone: "Asia/Shanghai" })).toBe("Dec 17, 18:25");
+    setUiLocale("zh");
+    expect(formatBoardTimestamp(iso, { timeZone: "Asia/Shanghai" })).toBe("12月17日 18:25");
+    expect(formatSessionTimestamp(iso)).toContain("月");
+    expect(formatSessionTimestamp(iso)).toContain("日");
+
+    // Rendered .m8-card-time in ConversationView and ConversationCardView follows UI locale
+    const userMsgEntry: ConversationEntry = {
+      id: "msg-date-zh",
+      projectId: "proj-1",
+      seq: 1,
+      createdAt: iso,
+      kind: "message",
+      message: { role: "user", text: "Hello", anchors: [] },
+    };
+    const convZhHtml = renderToStaticMarkup(
+      <ConversationView
+        conversation={projectConversationSchema.parse({
+          projectId: "proj-1",
+          coordinator: { profileId: "default:claude", sessionId: "coord-1", status: "idle" },
+        })}
+        entries={[userMsgEntry]}
+        nextBeforeSeq={null}
+        loadingHistory={false}
+        workItems={[]}
+        boardScene={null}
+        composerAnchors={[]}
+        onLoadEarlier={async () => {}}
+        onSendMessage={async () => {
+          throw new Error("unused");
+        }}
+        onRemoveAnchor={() => {}}
+        onOpenBoardAnchor={() => {}}
+        cardCallbacks={noopCardCallbacks}
+      />,
+    );
+    expect(convZhHtml).toMatch(/class="m8-card-time"[^>]*>\d+月\d+日 \d{2}:\d{2}<\/span>/u);
+
+    setUiLocale("en");
+    const convEnHtml = renderToStaticMarkup(
+      <ConversationView
+        conversation={projectConversationSchema.parse({
+          projectId: "proj-1",
+          coordinator: { profileId: "default:claude", sessionId: "coord-1", status: "idle" },
+        })}
+        entries={[userMsgEntry]}
+        nextBeforeSeq={null}
+        loadingHistory={false}
+        workItems={[]}
+        boardScene={null}
+        composerAnchors={[]}
+        onLoadEarlier={async () => {}}
+        onSendMessage={async () => {
+          throw new Error("unused");
+        }}
+        onRemoveAnchor={() => {}}
+        onOpenBoardAnchor={() => {}}
+        cardCallbacks={noopCardCallbacks}
+      />,
+    );
+    expect(convEnHtml).toMatch(/class="m8-card-time"[^>]*>[A-Z][a-z]{2} \d+, \d{2}:\d{2}<\/span>/u);
+
+    // Board keeps following its own scene.language even when UI locale is ZH
+    setUiLocale("zh");
+    const enBoardScene = {
+      rev: 1,
+      language: "en",
+      hud: {
+        head: SHA_A,
+        counts: {
+          failed: 0,
+          stale: 0,
+          untested: 0,
+          passed_verified: 1,
+          passed_unfalsified: 0,
+          changed: 0,
+          active: 0,
+          unmapped: 0,
+        },
+        running: false,
+        coverageGap: { count: 0, paths: [] },
+        lenses: [],
+        intents: [],
+        lastRun: {
+          id: "run-1",
+          commit: SHA_A,
+          startedAt: iso,
+          exitCode: 0,
+          resultCount: 5,
+          text: `Last run ${iso}`,
+        },
+      },
+      map: {
+        trunk: { label: "App" },
+        branches: [],
+        features: [],
+        edges: [],
+        intents: [],
+        bounds: { width: 100, height: 100 },
+      },
+      rail: {
+        titles: { attention: "Needs attention" },
+        attention: [],
+        branches: [],
+        features: [],
+        empty: { text: "All clear", lastRunLine: `Last run ${iso}` },
+      },
+    } as unknown as Parameters<typeof buildHudViewModel>[0];
+
+    const hudVm = buildHudViewModel(enBoardScene, "all", { timeZone: "Asia/Shanghai" });
+    expect(hudVm.lastRun?.text).toBe("Last run Dec 17, 18:25");
+    const l0Vm = buildL0RailViewModel(enBoardScene, { timeZone: "Asia/Shanghai" });
+    expect(l0Vm.empty?.lastRunLine).toBe("Last run Dec 17, 18:25");
+
+    const zhBoardScene = { ...enBoardScene, language: "zh" as const };
+    const zhHudVm = buildHudViewModel(zhBoardScene, "all", { timeZone: "Asia/Shanghai" });
+    expect(zhHudVm.lastRun?.text).toBe("Last run 12月17日 18:25");
+
+    const enSample = {
+      id: "sample-1",
+      featureId: "f1",
+      language: "en",
+      text: "Sample",
+      layer: "intent",
+      status: { code: "passed_verified", text: "Verified" },
+      reasons: [],
+      source: { code: "not_bound", text: "No test bound" },
+      history: [{ commit: SHA_A, startedAt: iso, result: { code: "passed", text: "Passed" }, durationMs: 10 }],
+      intents: [],
+    } as unknown as Parameters<typeof buildL2RailViewModel>[0];
+    const l2En = buildL2RailViewModel(enSample, null, { timeZone: "Asia/Shanghai" });
+    expect(l2En.history[0]?.startedAtLabel).toBe("Dec 17, 18:25");
+    const l2Zh = buildL2RailViewModel({ ...enSample, language: "zh" }, null, {
+      timeZone: "Asia/Shanghai",
+    });
+    expect(l2Zh.history[0]?.startedAtLabel).toBe("12月17日 18:25");
+  });
+
+  test("31.2 item 4 & item 5: pending approval hint disappears once approvals are resolved (both real entries and demo stub), and demo includes Codex-shaped approval", async () => {
+    const stub = createM8StubRuntime();
+    const [{ conversation, entries, pendingDecisions = [] }, { workItems }] = await Promise.all([
+      stub.m8.getConversation("records"),
+      stub.m8.listWorkItems("records"),
+    ]);
+
+    // Item 5: demo includes Codex-shaped approval with exact option shapes
+    const codexApproval = pendingDecisions.find(d => d.id === "approval-codex");
+    expect(codexApproval).toBeDefined();
+    expect(codexApproval?.card.kind).toBe("approval");
+    if (codexApproval?.card.kind === "approval") {
+      expect(codexApproval.card.workItemId).toBe("task-34");
+      expect(codexApproval.card.options.map(o => ({ kind: o.kind, name: o.name }))).toEqual([
+        { kind: "allow_once", name: "Yes, proceed" },
+        {
+          kind: "allow_always",
+          name: expect.stringMatching(/^Yes, and don't ask again for commands that start with `.+`$/u),
+        },
+        { kind: "reject_once", name: "No, and tell Codex what to do differently" },
+      ]);
+      const prepared = prepareApprovalOptions(codexApproval.card.options, STRINGS_ZH);
+      expect(prepared.map(o => o.kind)).toEqual(["allow_once", "reject_once", "allow_always"]);
+      expect(prepared[2]?.isShortened).toBe(true);
+    }
+
+    // Item 4: helper returns active pointer while pending, null once resolved
+    expect(resolveActivePendingApprovalPointerId(["approval"], pendingDecisions)).toBe("approval");
+    expect(resolveActivePendingApprovalPointerId(["approval"], [])).toBeNull();
+
+    // Before resolving: hint under "Yes" message is shown
+    setUiLocale("zh");
+    const beforeHtml = renderToStaticMarkup(
+      <ConversationView
+        conversation={conversation}
+        entries={entries}
+        pendingDecisions={pendingDecisions}
+        nextBeforeSeq={null}
+        loadingHistory={false}
+        isDemoMode={true}
+        workItems={workItems}
+        boardScene={null}
+        composerAnchors={[]}
+        onLoadEarlier={async () => {}}
+        onSendMessage={async () => {
+          throw new Error("unused");
+        }}
+        onRemoveAnchor={() => {}}
+        onOpenBoardAnchor={() => {}}
+        cardCallbacks={noopCardCallbacks}
+      />,
+    );
+    expect(beforeHtml).toContain(STRINGS_ZH.conversation.pendingApprovalJumpHint);
+
+    // Resolve all pending approvals in demo (including the Codex one via its allow_always optionId)
+    await stub.m8.resolveApprovalCard("records", "approval", { optionId: "allow" });
+    await stub.m8.resolveApprovalCard("records", "approval-2", { optionId: "allow" });
+    await stub.m8.resolveApprovalCard("records", "approval-codex", {
+      optionId: "accept_execpolicy_amendment",
+    });
+
+    const [{ entries: afterEntries, pendingDecisions: afterPending = [] }, { workItems: afterItems }] =
+      await Promise.all([
+        stub.m8.getConversation("records"),
+        stub.m8.listWorkItems("records"),
+      ]);
+    expect(afterPending.filter(d => d.card.kind === "approval")).toHaveLength(0);
+
+    const afterHtml = renderToStaticMarkup(
+      <ConversationView
+        conversation={conversation}
+        entries={afterEntries}
+        pendingDecisions={afterPending}
+        nextBeforeSeq={null}
+        loadingHistory={false}
+        isDemoMode={true}
+        workItems={afterItems}
+        boardScene={null}
+        composerAnchors={[]}
+        onLoadEarlier={async () => {}}
+        onSendMessage={async () => {
+          throw new Error("unused");
+        }}
+        onRemoveAnchor={() => {}}
+        onOpenBoardAnchor={() => {}}
+        cardCallbacks={noopCardCallbacks}
+      />,
+    );
+    expect(afterHtml).not.toContain(STRINGS_ZH.conversation.pendingApprovalJumpHint);
+    expect(afterHtml).not.toContain("m8-pending-approval-pointer");
   });
 });

@@ -681,6 +681,235 @@ export function resolveApprovalOptionLabels(
   });
 }
 
+export const APPROVAL_ALWAYS_MAX_CHARS = 68;
+export const APPROVAL_ALWAYS_MAX_LINES = 2;
+
+export type ApprovalOptionProminence = "primary" | "secondary" | "danger";
+
+export type ApprovalOptionPrepareInput = ApprovalOptionLabelInput & {
+  disabled?: boolean;
+};
+
+export type PreparedApprovalOption = ResolvedApprovalOptionLabel & {
+  kind: string;
+  disabled?: boolean;
+  prominence: ApprovalOptionProminence;
+  displayLabel: string;
+  fullLabel: string;
+  isShortened: boolean;
+  requiresConfirm: boolean;
+};
+
+export type PendingAlwaysApprovalConfirm = {
+  approvalKey: string;
+  optionId: string;
+  fullLabel: string;
+  originalName: string;
+};
+
+const WIDE_CHAR_PATTERN =
+  /[\u1100-\u115F\u2E80-\u9FFF\uAC00-\uD7A3\uF900-\uFAFF\uFE10-\uFE19\uFE30-\uFE6F\uFF00-\uFF60\uFFE0-\uFFE6]/u;
+
+function measureWeightedDisplayLength(text: string): number {
+  let width = 0;
+  for (const ch of text) {
+    width += WIDE_CHAR_PATTERN.test(ch) ? 1.8 : 1;
+  }
+  return width;
+}
+
+/**
+ * Shortens an `allow_always` option label to fit within at most two lines in narrow
+ * panels (e.g. 340 px Task panel). Never strips scope silently: shortened text always
+ * ends in "…" and sets `isShortened: true` so the caller exposes the full wording on
+ * hover, keyboard focus, and a deliberate confirm step.
+ */
+export function shortenApprovalAlwaysLabel(
+  text: string,
+  maxWeightedChars: number = APPROVAL_ALWAYS_MAX_CHARS,
+  maxLines: number = APPROVAL_ALWAYS_MAX_LINES,
+): { displayLabel: string; isShortened: boolean } {
+  const normalized = text.replace(/\r\n?/g, "\n");
+  const lines = normalized.split("\n");
+  const safeMaxChars = Math.max(8, maxWeightedChars);
+  const safeMaxLines = Math.max(1, maxLines);
+
+  const totalWidth = lines.reduce((sum, line) => sum + measureWeightedDisplayLength(line), 0);
+  if (lines.length <= safeMaxLines && totalWidth <= safeMaxChars) {
+    return { displayLabel: text, isShortened: false };
+  }
+
+  const boundedLines = lines.slice(0, safeMaxLines).join("\n");
+  const budget = Math.max(4, safeMaxChars - 1);
+  let used = 0;
+  const kept: string[] = [];
+  for (const ch of boundedLines) {
+    const chWidth = ch === "\n" ? 0 : WIDE_CHAR_PATTERN.test(ch) ? 1.8 : 1;
+    if (used + chWidth > budget) {
+      break;
+    }
+    kept.push(ch);
+    used += chWidth;
+  }
+
+  const trimmed = kept.join("").trimEnd();
+  return {
+    displayLabel: `${trimmed}…`,
+    isShortened: true,
+  };
+}
+
+function approvalOptionSortRank(kind: string): number {
+  switch (kind) {
+    case "allow_once":
+      return 0;
+    case "reject_once":
+      return 1;
+    case "allow_always":
+      return 2;
+    case "reject_always":
+      return 3;
+    default:
+      return 4;
+  }
+}
+
+/**
+ * Prepares approval options for rendering across tray, conversation, Task panel, and Board:
+ * - Applies 31.1's safe localization rules (plain wordings localized; scoped/specific kept verbatim).
+ * - Places one-time options (`allow_once`, `reject_once`) before `allow_always` / `reject_always`.
+ * - Marks ONLY `allow_once` as `"primary"` (never promoting another option when `allow_once` is absent).
+ * - Shortens long `allow_always` labels with "…", requires a confirm step for shortened ones,
+ *   and guarantees `tooltip` carries the complete wording whenever shortened.
+ */
+export function prepareApprovalOptions(
+  options: readonly ApprovalOptionPrepareInput[],
+  strings: StringsCatalog = STRINGS,
+  maxAlwaysChars: number = APPROVAL_ALWAYS_MAX_CHARS,
+): PreparedApprovalOption[] {
+  const resolved = resolveApprovalOptionLabels(options, strings);
+  const indexed = options.map((option, index) => {
+    const labelInfo = resolved[index]!;
+    const prominence: ApprovalOptionProminence =
+      option.kind === "allow_once"
+        ? "primary"
+        : option.kind === "reject_once" || option.kind === "reject_always"
+          ? "danger"
+          : "secondary";
+
+    const fullLabel = labelInfo.label;
+    let displayLabel = fullLabel;
+    let isShortened = false;
+    let requiresConfirm = false;
+    let tooltip = labelInfo.tooltip;
+
+    if (option.kind === "allow_always") {
+      const shortened = shortenApprovalAlwaysLabel(fullLabel, maxAlwaysChars);
+      displayLabel = shortened.displayLabel;
+      isShortened = shortened.isShortened;
+      requiresConfirm = shortened.isShortened;
+      if (isShortened) {
+        if (!tooltip) {
+          tooltip = fullLabel;
+        } else if (!tooltip.includes(fullLabel)) {
+          tooltip = `${tooltip} (${fullLabel})`;
+        }
+      }
+    }
+
+    return {
+      index,
+      rank: approvalOptionSortRank(option.kind),
+      prepared: {
+        ...labelInfo,
+        tooltip,
+        kind: option.kind,
+        disabled: option.disabled,
+        prominence,
+        displayLabel,
+        fullLabel,
+        isShortened,
+        requiresConfirm,
+      } satisfies PreparedApprovalOption,
+    };
+  });
+
+  indexed.sort((a, b) => a.rank - b.rank || a.index - b.index);
+  return indexed.map(item => item.prepared);
+}
+
+/**
+ * Decides what clicking an approval option does:
+ * - Shortened `allow_always` options open a confirm step and send nothing on the first click.
+ * - Short `allow_always` options, `allow_once`, and reject options send immediately in one click.
+ */
+export function handleApprovalOptionClick(
+  approvalKey: string,
+  option: PreparedApprovalOption,
+  visuallyShortened = false,
+):
+  | { action: "confirm"; confirm: PendingAlwaysApprovalConfirm }
+  | { action: "send"; optionId: string } {
+  if (option.kind === "allow_always" && (option.requiresConfirm || visuallyShortened)) {
+    return {
+      action: "confirm",
+      confirm: {
+        approvalKey,
+        optionId: option.optionId,
+        fullLabel: option.fullLabel,
+        originalName: option.originalName,
+      },
+    };
+  }
+  return {
+    action: "send",
+    optionId: option.optionId,
+  };
+}
+
+/**
+ * Reconciles an open "always" confirm step against the live approval identity and options,
+ * dropping it immediately if the approval was resolved, disabled, or replaced.
+ */
+export function resolveVisibleAlwaysConfirm(
+  pending: PendingAlwaysApprovalConfirm | null,
+  approvalKey: string,
+  preparedOptions: readonly PreparedApprovalOption[],
+  canResolve: boolean,
+): PendingAlwaysApprovalConfirm | null {
+  if (!pending || !canResolve || pending.approvalKey !== approvalKey) {
+    return null;
+  }
+  const match = preparedOptions.find(
+    opt =>
+      opt.optionId === pending.optionId &&
+      opt.kind === "allow_always" &&
+      !opt.disabled &&
+      opt.fullLabel === pending.fullLabel,
+  );
+  return match ? pending : null;
+}
+
+/**
+ * Returns the first referenced approval card ID that is still unresolved in `pendingDecisions`,
+ * or `null` once all referenced approvals have been resolved or cancelled.
+ */
+export function resolveActivePendingApprovalPointerId(
+  referencedCardIds: readonly string[] | undefined,
+  pendingDecisions: readonly PendingDecisionEntry[],
+): string | null {
+  if (!referencedCardIds || referencedCardIds.length === 0) return null;
+  const activeApprovalIds = new Set(
+    pendingDecisions
+      .filter(entry => entry.card.kind === "approval" && entry.card.resolution === null)
+      .map(entry => entry.id),
+  );
+  for (const id of referencedCardIds) {
+    if (activeApprovalIds.has(id)) return id;
+  }
+  return null;
+}
+
 /**
  * Analyzes an approval command string to decide whether it fits inline (<= 2 lines)
  * or should start collapsed behind a short preview with an optional "+N lines" hint.

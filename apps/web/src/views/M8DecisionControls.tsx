@@ -1,10 +1,14 @@
-import { useState, type FormEvent } from "react";
+import { useEffect, useId, useState, type FocusEvent, type FormEvent, type MouseEvent } from "react";
 import type { ToolKind } from "@ygg/protocol";
 import { getStrings, type UiLocale } from "../i18n/strings.js";
 import {
   analyzeApprovalCommand,
   formatToolKindLabel,
-  resolveApprovalOptionLabels,
+  handleApprovalOptionClick,
+  prepareApprovalOptions,
+  resolveVisibleAlwaysConfirm,
+  type PendingAlwaysApprovalConfirm,
+  type PreparedApprovalOption,
 } from "../state/m8-legibility.js";
 
 export type ApprovalOptionControlItem = {
@@ -15,35 +19,178 @@ export type ApprovalOptionControlItem = {
   title?: string;
 };
 
-export function ApprovalOptionButtons({
-  options,
+function deriveFallbackApprovalKey(options: readonly ApprovalOptionControlItem[]): string {
+  return options.map(opt => `${opt.optionId}\u0000${opt.kind}\u0000${opt.name}`).join("\u0001");
+}
+
+function isOptionLabelVisuallyClipped(buttonEl: HTMLButtonElement | undefined): boolean {
+  if (!buttonEl) return false;
+  const labelEl = buttonEl.querySelector<HTMLElement>(".approval-btn-label");
+  if (!labelEl) return false;
+  return labelEl.clientHeight > 0 && labelEl.scrollHeight > labelEl.clientHeight + 1;
+}
+
+function isKeyboardFocusVisible(el: HTMLElement | undefined): boolean {
+  if (!el || typeof el.matches !== "function") return true;
+  try {
+    return el.matches(":focus-visible");
+  } catch {
+    return true;
+  }
+}
+
+export function ApprovalAlwaysConfirmBox({
+  confirm,
   busy,
   canResolve = true,
   locale,
-  onSelectOption,
+  onConfirm,
+  onBack,
 }: {
-  options: readonly ApprovalOptionControlItem[];
+  confirm: PendingAlwaysApprovalConfirm;
   busy: boolean;
   canResolve?: boolean;
   locale?: UiLocale;
+  onConfirm: (optionId: string) => void | Promise<void>;
+  onBack: () => void;
+}) {
+  const strings = getStrings(locale);
+  return (
+    <div
+      className="m8-confirm-box m8-approval-always-confirm"
+      role="region"
+      data-always-confirm="true"
+      data-confirm-option-id={confirm.optionId}
+      aria-label={strings.cards.approvalAlwaysConfirmTitle}
+    >
+      <strong className="m8-approval-always-confirm-title">
+        {strings.cards.approvalAlwaysConfirmTitle}
+      </strong>
+      <div className="m8-approval-always-confirm-text" tabIndex={0}>
+        {confirm.fullLabel}
+      </div>
+      <div className="m8-approval-always-confirm-actions">
+        <button
+          type="button"
+          className="btn btn-sm m8-approval-always-confirm-proceed"
+          data-action="confirm-always"
+          disabled={!canResolve || busy}
+          onClick={() => void onConfirm(confirm.optionId)}
+        >
+          {strings.cards.approvalAlwaysConfirmProceed}
+        </button>
+        <button
+          type="button"
+          className="btn btn-sm btn-subtle"
+          data-action="cancel-always"
+          disabled={busy}
+          onClick={onBack}
+        >
+          {strings.cards.approvalAlwaysConfirmBack}
+        </button>
+      </div>
+    </div>
+  );
+}
+
+export function ApprovalOptionButtons({
+  options,
+  preparedOptions,
+  approvalKey,
+  busy,
+  canResolve = true,
+  locale,
+  activeConfirm = null,
+  focusedOptionId = null,
+  focusPreviewId,
+  onRequestConfirm,
+  onConfirmOption,
+  onCancelConfirm,
+  onFocusShortenedOption,
+  onBlurShortenedOption,
+  onSelectOption,
+}: {
+  options: readonly ApprovalOptionControlItem[];
+  preparedOptions?: readonly PreparedApprovalOption[];
+  approvalKey?: string;
+  busy: boolean;
+  canResolve?: boolean;
+  locale?: UiLocale;
+  activeConfirm?: PendingAlwaysApprovalConfirm | null;
+  focusedOptionId?: string | null;
+  focusPreviewId?: string;
+  onRequestConfirm?: (confirm: PendingAlwaysApprovalConfirm) => void;
+  onConfirmOption?: (optionId: string) => void | Promise<void>;
+  onCancelConfirm?: () => void;
+  onFocusShortenedOption?: (optionId: string) => void;
+  onBlurShortenedOption?: (optionId: string) => void;
   onSelectOption: (optionId: string) => void | Promise<void>;
 }) {
   const strings = getStrings(locale);
-  const resolved = resolveApprovalOptionLabels(options, strings);
+  const prepared = preparedOptions ?? prepareApprovalOptions(options, strings);
+  const effectiveKey = approvalKey ?? deriveFallbackApprovalKey(options);
+
+  if (activeConfirm) {
+    return (
+      <ApprovalAlwaysConfirmBox
+        confirm={activeConfirm}
+        busy={busy}
+        canResolve={canResolve}
+        locale={locale}
+        onConfirm={optionId =>
+          onConfirmOption ? onConfirmOption(optionId) : onSelectOption(optionId)
+        }
+        onBack={() => onCancelConfirm?.()}
+      />
+    );
+  }
+
   return (
     <div className="approval-actions">
-      {options.map((option, index) => {
-        const display = resolved[index]!;
+      {prepared.map(option => {
+        const isShortened = option.isShortened;
+        const describedBy =
+          isShortened && focusedOptionId === option.optionId && focusPreviewId
+            ? focusPreviewId
+            : undefined;
         return (
           <button
             key={option.optionId}
             type="button"
             disabled={!canResolve || busy || option.disabled}
-            title={display.tooltip}
-            className={`btn btn-sm approval-btn approval-${option.kind}`}
-            onClick={() => void onSelectOption(option.optionId)}
+            title={option.tooltip}
+            aria-label={isShortened ? option.fullLabel : undefined}
+            aria-describedby={describedBy}
+            data-approval-kind={option.kind}
+            data-approval-prominence={option.prominence}
+            data-option-id={option.optionId}
+            data-option-shortened={isShortened ? "true" : "false"}
+            className={`btn btn-sm approval-btn approval-${option.kind} approval-prominence-${option.prominence}`}
+            onFocus={(event?: FocusEvent<HTMLButtonElement>) => {
+              if (isShortened && isKeyboardFocusVisible(event?.currentTarget)) {
+                onFocusShortenedOption?.(option.optionId);
+              }
+            }}
+            onBlur={() => {
+              if (isShortened) onBlurShortenedOption?.(option.optionId);
+            }}
+            onClick={(event?: MouseEvent<HTMLButtonElement>) => {
+              const visuallyClipped =
+                option.kind === "allow_always" &&
+                isOptionLabelVisuallyClipped(event?.currentTarget);
+              const decision = handleApprovalOptionClick(effectiveKey, option, visuallyClipped);
+              if (decision.action === "confirm") {
+                onRequestConfirm?.(decision.confirm);
+                return;
+              }
+              void onSelectOption(decision.optionId);
+            }}
           >
-            {display.label}
+            {option.kind === "allow_always" ? (
+              <span className="approval-btn-label">{option.displayLabel}</span>
+            ) : (
+              option.displayLabel
+            )}
           </button>
         );
       })}
@@ -57,6 +204,7 @@ export function ApprovalOptionButtons({
  * that can be expanded and collapsed at any time without gating approval options.
  */
 export function ApprovalDecisionPanel({
+  approvalKey,
   commandText,
   toolKind,
   headlineId,
@@ -65,11 +213,13 @@ export function ApprovalDecisionPanel({
   busy,
   canResolve = true,
   initialExpanded = false,
+  initialConfirmOptionId,
   expanded: expandedProp,
   onToggleExpanded,
   locale,
   onSelectOption,
 }: {
+  approvalKey?: string;
   commandText: string;
   toolKind?: ToolKind;
   headlineId?: string;
@@ -78,20 +228,58 @@ export function ApprovalDecisionPanel({
   busy: boolean;
   canResolve?: boolean;
   initialExpanded?: boolean;
+  initialConfirmOptionId?: string;
   expanded?: boolean;
   onToggleExpanded?: () => void;
   locale?: UiLocale;
   onSelectOption: (optionId: string) => void | Promise<void>;
 }) {
   const strings = getStrings(locale);
+  const focusPreviewId = useId();
   const analysis = analyzeApprovalCommand(commandText);
+  const effectiveApprovalKey = approvalKey ?? deriveFallbackApprovalKey(options);
+  const preparedOptions = prepareApprovalOptions(options, strings);
+
   const [localExpanded, setLocalExpanded] = useState(initialExpanded);
+  const [pendingConfirm, setPendingConfirm] = useState<PendingAlwaysApprovalConfirm | null>(() => {
+    if (!initialConfirmOptionId) return null;
+    const match = preparedOptions.find(
+      opt => opt.optionId === initialConfirmOptionId && opt.kind === "allow_always",
+    );
+    return match
+      ? {
+          approvalKey: effectiveApprovalKey,
+          optionId: match.optionId,
+          fullLabel: match.fullLabel,
+          originalName: match.originalName,
+        }
+      : null;
+  });
+  const [focusedShortenedOptionId, setFocusedShortenedOptionId] = useState<string | null>(null);
+
+  useEffect(() => {
+    setPendingConfirm(null);
+    setFocusedShortenedOptionId(null);
+  }, [effectiveApprovalKey]);
+
   const isControlled = expandedProp !== undefined;
   const expanded = isControlled ? expandedProp : localExpanded;
   const isExpanded = !analysis.isLong || expanded;
   const toolLabel = formatToolKindLabel(toolKind, strings);
-
   const previewText = analysis.isLong && !expanded ? analysis.previewText : commandText;
+
+  const activeConfirm = resolveVisibleAlwaysConfirm(
+    pendingConfirm,
+    effectiveApprovalKey,
+    preparedOptions,
+    canResolve,
+  );
+  const focusedShortenedOption =
+    !activeConfirm && focusedShortenedOptionId
+      ? preparedOptions.find(
+          opt => opt.optionId === focusedShortenedOptionId && opt.isShortened,
+        ) ?? null
+      : null;
 
   function handleToggleExpanded() {
     if (onToggleExpanded) {
@@ -101,6 +289,29 @@ export function ApprovalDecisionPanel({
       setLocalExpanded(prev => !prev);
     }
   }
+
+  function handleRequestConfirm(confirm: PendingAlwaysApprovalConfirm) {
+    setFocusedShortenedOptionId(null);
+    setPendingConfirm(confirm);
+  }
+
+  function handleConfirmOption(optionId: string) {
+    setPendingConfirm(null);
+    setFocusedShortenedOptionId(null);
+    return onSelectOption(optionId);
+  }
+
+  function handleCancelConfirm() {
+    setPendingConfirm(null);
+  }
+
+  function handleDirectSelect(optionId: string) {
+    setPendingConfirm(null);
+    setFocusedShortenedOptionId(null);
+    return onSelectOption(optionId);
+  }
+
+  const inlineButtons = !analysis.isLong && !activeConfirm;
 
   return (
     <div
@@ -124,16 +335,38 @@ export function ApprovalDecisionPanel({
             <code>{previewText}</code>
           </pre>
         </div>
-        {!analysis.isLong && (
+        {inlineButtons && (
           <ApprovalOptionButtons
             options={options}
+            preparedOptions={preparedOptions}
+            approvalKey={effectiveApprovalKey}
             busy={busy}
             canResolve={canResolve}
             locale={locale}
-            onSelectOption={onSelectOption}
+            focusedOptionId={focusedShortenedOptionId}
+            focusPreviewId={focusPreviewId}
+            onRequestConfirm={handleRequestConfirm}
+            onConfirmOption={handleConfirmOption}
+            onCancelConfirm={handleCancelConfirm}
+            onFocusShortenedOption={setFocusedShortenedOptionId}
+            onBlurShortenedOption={optionId =>
+              setFocusedShortenedOptionId(prev => (prev === optionId ? null : prev))
+            }
+            onSelectOption={handleDirectSelect}
           />
         )}
       </div>
+
+      {!analysis.isLong && activeConfirm && (
+        <ApprovalAlwaysConfirmBox
+          confirm={activeConfirm}
+          busy={busy}
+          canResolve={canResolve}
+          locale={locale}
+          onConfirm={handleConfirmOption}
+          onBack={handleCancelConfirm}
+        />
+      )}
 
       {analysis.isLong && (
         <div className="m8-approval-long-footer">
@@ -157,13 +390,134 @@ export function ApprovalDecisionPanel({
           </div>
           <ApprovalOptionButtons
             options={options}
+            preparedOptions={preparedOptions}
+            approvalKey={effectiveApprovalKey}
             busy={busy}
             canResolve={canResolve}
             locale={locale}
-            onSelectOption={onSelectOption}
+            activeConfirm={activeConfirm}
+            focusedOptionId={focusedShortenedOptionId}
+            focusPreviewId={focusPreviewId}
+            onRequestConfirm={handleRequestConfirm}
+            onConfirmOption={handleConfirmOption}
+            onCancelConfirm={handleCancelConfirm}
+            onFocusShortenedOption={setFocusedShortenedOptionId}
+            onBlurShortenedOption={optionId =>
+              setFocusedShortenedOptionId(prev => (prev === optionId ? null : prev))
+            }
+            onSelectOption={handleDirectSelect}
           />
         </div>
       )}
+
+      {focusedShortenedOption && (
+        <div
+          id={focusPreviewId}
+          className="m8-approval-option-focus-preview"
+          role="tooltip"
+          data-option-focus-preview="true"
+        >
+          {focusedShortenedOption.fullLabel}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/**
+ * Renders a resolved approval's command using the same collapsible 2-line preview as
+ * pending approvals so long commands never push the resolution pill off screen or clip
+ * long tokens at the panel edge.
+ */
+export function ApprovalResolvedPanel({
+  commandText,
+  toolKind,
+  resolutionLabel,
+  resolutionTooltip,
+  initialExpanded = false,
+  expanded: expandedProp,
+  onToggleExpanded,
+  locale,
+}: {
+  commandText: string;
+  toolKind?: ToolKind;
+  resolutionLabel: string;
+  resolutionTooltip?: string;
+  initialExpanded?: boolean;
+  expanded?: boolean;
+  onToggleExpanded?: () => void;
+  locale?: UiLocale;
+}) {
+  const strings = getStrings(locale);
+  const analysis = analyzeApprovalCommand(commandText);
+  const [localExpanded, setLocalExpanded] = useState(initialExpanded);
+  const isControlled = expandedProp !== undefined;
+  const expanded = isControlled ? expandedProp : localExpanded;
+  const isExpanded = !analysis.isLong || expanded;
+  const toolLabel = formatToolKindLabel(toolKind, strings);
+  const previewText = analysis.isLong && !expanded ? analysis.previewText : commandText;
+
+  function handleToggleExpanded() {
+    if (onToggleExpanded) {
+      onToggleExpanded();
+    }
+    if (!isControlled) {
+      setLocalExpanded(prev => !prev);
+    }
+  }
+
+  return (
+    <div
+      className={`m8-approval-decision m8-approval-resolved-decision ${
+        analysis.isLong ? "is-long" : "is-inline"
+      }`}
+      data-command-long={analysis.isLong ? "true" : "false"}
+      data-command-expanded={isExpanded ? "true" : "false"}
+    >
+      <div className="m8-approval-command-row">
+        {toolLabel && (
+          <span className="m8-tool-kind-badge" data-tool-kind={toolKind}>
+            {toolLabel}
+          </span>
+        )}
+        <div>
+          <pre
+            className={`m8-approval-command-pre ${
+              analysis.isLong ? (expanded ? "is-expanded" : "is-collapsed") : ""
+            }`}
+          >
+            <code>{previewText}</code>
+          </pre>
+        </div>
+      </div>
+
+      <div className="m8-approval-long-footer m8-approval-resolved-footer">
+        {analysis.isLong && (
+          <div className="m8-approval-expand-row">
+            <button
+              type="button"
+              className="btn btn-xs btn-subtle m8-command-expand-btn"
+              data-command-expand="true"
+              aria-expanded={expanded}
+              onClick={handleToggleExpanded}
+            >
+              {expanded
+                ? strings.legibility.decisionsTray.hideFullCommand
+                : strings.legibility.decisionsTray.showFullCommand}
+            </button>
+            {!expanded && analysis.hiddenLineCount > 0 && (
+              <span className="muted-note m8-command-lines-hint">
+                {strings.legibility.decisionsTray.hiddenLines(analysis.hiddenLineCount)}
+              </span>
+            )}
+          </div>
+        )}
+        <div className="m8-card-resolved">
+          <span className="meta-pill" title={resolutionTooltip}>
+            {resolutionLabel}
+          </span>
+        </div>
+      </div>
     </div>
   );
 }

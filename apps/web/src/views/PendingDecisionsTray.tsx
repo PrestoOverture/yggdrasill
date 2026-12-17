@@ -68,6 +68,7 @@ function DecisionTrayCard({
 
       {entry.card.kind === "approval" ? (
         <ApprovalDecisionPanel
+          approvalKey={entry.id}
           commandText={entry.card.title}
           toolKind={entry.card.toolKind}
           headlineId={headingId}
