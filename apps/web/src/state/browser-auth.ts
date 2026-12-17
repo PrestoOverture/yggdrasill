@@ -4,6 +4,7 @@ import type {
   PairingLinkResponse,
 } from "@ygg/protocol";
 import { STRINGS } from "../i18n/strings.js";
+import { formatBoardTimestamp } from "./board-scene.js";
 
 export type PairingFailureKind = PairingFailureReason | "missing" | "network" | "unknown";
 
@@ -198,14 +199,7 @@ export function summarizeUserAgent(userAgent: string | null): string {
 }
 
 export function formatSessionTimestamp(iso: string): string {
-  const parsed = new Date(iso);
-  if (Number.isNaN(parsed.getTime())) return iso;
-  return parsed.toLocaleString(undefined, {
-    month: "short",
-    day: "numeric",
-    hour: "2-digit",
-    minute: "2-digit",
-  });
+  return formatBoardTimestamp(iso);
 }
 
 export function deriveBrowserSessionRows(

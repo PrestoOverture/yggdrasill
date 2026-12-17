@@ -1300,17 +1300,34 @@ pre {
   line-height: 1.35;
 }
 
-.approval-allow_once,
-.approval-allow_always {
+.approval-allow_once {
   background: var(--accent);
   border-color: var(--accent);
   color: var(--accent-text);
 }
 
-.approval-allow_once:hover:not(:disabled),
-.approval-allow_always:hover:not(:disabled) {
+.approval-allow_once:hover:not(:disabled) {
   background: var(--accent-hover);
   border-color: var(--accent-hover);
+}
+
+.approval-allow_always {
+  background: var(--surface-2);
+  border-color: var(--border-strong);
+  color: var(--text);
+}
+
+.approval-allow_always:hover:not(:disabled) {
+  background: var(--surface);
+  border-color: var(--text-muted);
+}
+
+.approval-allow_always .approval-btn-label {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  max-height: calc(1.35em * 2);
+  overflow: hidden;
 }
 
 .approval-reject_once,

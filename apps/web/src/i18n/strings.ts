@@ -356,6 +356,9 @@ export const STRINGS_EN = {
       `${branch} advanced by ${count} commit${count === 1 ? "" : "s"}`,
     approvalResolved: "Resolved",
     approvalCancelled: "Cancelled",
+    approvalAlwaysConfirmTitle: "Allow without asking again?",
+    approvalAlwaysConfirmProceed: "Confirm",
+    approvalAlwaysConfirmBack: "Back",
     approvalOptions: {
       allow_once: "Allow once",
       allow_always: "Always allow",
@@ -1271,6 +1274,9 @@ export const STRINGS_ZH: StringsCatalog = {
     baseBehindSummary: (branch: string, count: number) => `${branch} 已前进 ${count} 次提交`,
     approvalResolved: "已处理",
     approvalCancelled: "已取消",
+    approvalAlwaysConfirmTitle: "确认不再询问？",
+    approvalAlwaysConfirmProceed: "确认",
+    approvalAlwaysConfirmBack: "返回",
     approvalOptions: {
       allow_once: "允许一次",
       allow_always: "始终允许",

@@ -63,7 +63,7 @@ import {
 import type { BoardViewMode } from "./preferences.js";
 import { createAnchorChipFromBoard, type ComposerAnchorChip } from "./m8-anchors.js";
 
-import { getStrings, parseUiLocale, STRINGS, type UiLocale } from "../i18n/strings.js";
+import { getStrings, getUiLocale, parseUiLocale, STRINGS, type UiLocale } from "../i18n/strings.js";
 
 export * from "./board-tree.js";
 export * from "./board-m8.js";
@@ -703,13 +703,38 @@ export function formatBoardTimestamp(
   const date = new Date(trimmed);
   if (Number.isNaN(date.getTime())) return iso;
 
-  const formatter = new Intl.DateTimeFormat(options.locale ?? "en-US", {
+  const rawLocale = options.locale ?? getUiLocale();
+  const isZh = /^zh(?:-|$)/i.test(rawLocale.trim());
+  const timeZoneOpt = options.timeZone !== undefined ? { timeZone: options.timeZone } : {};
+
+  if (isZh) {
+    const zhFormatter = new Intl.DateTimeFormat("en-US", {
+      month: "numeric",
+      day: "numeric",
+      hour: "2-digit",
+      minute: "2-digit",
+      hourCycle: "h23",
+      ...timeZoneOpt,
+    });
+    const parts = zhFormatter.formatToParts(date);
+    const month = parts.find(part => part.type === "month")?.value;
+    const day = parts.find(part => part.type === "day")?.value;
+    const hour = parts.find(part => part.type === "hour")?.value;
+    const minute = parts.find(part => part.type === "minute")?.value;
+    if (month && day && hour && minute) {
+      return `${month}月${day}日 ${hour}:${minute}`;
+    }
+    return zhFormatter.format(date);
+  }
+
+  const localeTag = rawLocale.trim().toLowerCase() === "en" ? "en-US" : rawLocale;
+  const formatter = new Intl.DateTimeFormat(localeTag, {
     month: "short",
     day: "numeric",
     hour: "2-digit",
     minute: "2-digit",
     hourCycle: "h23",
-    ...(options.timeZone !== undefined ? { timeZone: options.timeZone } : {}),
+    ...timeZoneOpt,
   });
 
   const parts = formatter.formatToParts(date);
@@ -1090,12 +1115,17 @@ export function buildHudViewModel(
     return { ...formatted, intent };
   });
 
+  const effectiveTimestampOptions: FormatBoardTimestampOptions =
+    timestampOptions?.locale !== undefined
+      ? timestampOptions
+      : { ...timestampOptions, locale: deriveBoardSceneLocale(scene) };
+
   const lastRun = scene.hud.lastRun
     ? {
         text: formatSceneLastRunText(
           scene.hud.lastRun.text,
           scene.hud.lastRun.startedAt,
-          timestampOptions,
+          effectiveTimestampOptions,
         ),
         startedAt: scene.hud.lastRun.startedAt,
         isFailure: Boolean(
@@ -1537,9 +1567,14 @@ export function buildL0RailViewModel(
   scene: BoardScene,
   timestampOptions?: FormatBoardTimestampOptions,
 ): L0RailViewModel {
+  const boardLocale = deriveBoardSceneLocale(scene);
+  const effectiveTimestampOptions: FormatBoardTimestampOptions =
+    timestampOptions?.locale !== undefined
+      ? timestampOptions
+      : { ...timestampOptions, locale: boardLocale };
   return {
     level: "L0",
-    boardLocale: deriveBoardSceneLocale(scene),
+    boardLocale,
     title: scene.rail.titles.attention,
     m8Titles: scene.m8?.titles ?? null,
     attention: scene.rail.attention,
@@ -1552,7 +1587,7 @@ export function buildL0RailViewModel(
             ? formatSceneLastRunText(
                 scene.rail.empty.lastRunLine,
                 scene.hud.lastRun.startedAt,
-                timestampOptions,
+                effectiveTimestampOptions,
               )
             : scene.rail.empty.lastRunLine,
         }
@@ -1951,9 +1986,15 @@ export function buildL2RailViewModel(
   );
   const verify = deriveL2VerifyControl(sample, scene, options);
 
+  const boardLocale = scene ? deriveBoardSceneLocale(scene) : parseUiLocale(sample.language);
+  const effectiveTimestampOptions: FormatBoardTimestampOptions =
+    timestampOptions?.locale !== undefined
+      ? timestampOptions
+      : { ...timestampOptions, locale: boardLocale };
+
   return {
     level: "L2",
-    boardLocale: scene ? deriveBoardSceneLocale(scene) : parseUiLocale(sample.language),
+    boardLocale,
     featureId: sample.featureId,
     sampleId: sample.id,
     featureTitle,
@@ -1976,7 +2017,7 @@ export function buildL2RailViewModel(
       return {
         commit: entry.commit,
         startedAt: entry.startedAt,
-        startedAtLabel: formatBoardTimestamp(entry.startedAt, timestampOptions),
+        startedAtLabel: formatBoardTimestamp(entry.startedAt, effectiveTimestampOptions),
         result: {
           code: entry.result.code,
           text: formatL2HistoryResultText(entry.result),

@@ -208,6 +208,7 @@ export function BoardM8DecisionCard({
 
       {decision.kind === "approval" ? (
         <ApprovalDecisionPanel
+          approvalKey={decision.cardId}
           commandText={decision.title}
           toolKind={decision.toolKind}
           headlineId={headlineId}

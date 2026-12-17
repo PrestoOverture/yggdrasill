@@ -44,6 +44,7 @@ import {
   buildDecisionsTrayViewModel,
   buildLiveBarViewModel,
   formatLocalizedDateTime,
+  resolveActivePendingApprovalPointerId,
   resolveDemoClockMs,
   resolveTaskRowClockIntervalMs,
   type RoutedChipViewModel,
@@ -821,18 +822,25 @@ export function ConversationView({
                       />
                     )}
 
-                    {message.pendingApprovalCardIds && message.pendingApprovalCardIds.length > 0 && (
-                      <div className="m8-pending-approval-pointer" role="status">
-                        <span>{STRINGS.conversation.pendingApprovalJumpHint}</span>
-                        <button
-                          type="button"
-                          className="btn btn-sm btn-subtle"
-                          onClick={() => jumpToCard(message.pendingApprovalCardIds![0]!)}
-                        >
-                          {STRINGS.conversation.jumpToApprovalCard}
-                        </button>
-                      </div>
-                    )}
+                    {(() => {
+                      const activePointerId = resolveActivePendingApprovalPointerId(
+                        message.pendingApprovalCardIds,
+                        pendingDecisions,
+                      );
+                      if (!activePointerId) return null;
+                      return (
+                        <div className="m8-pending-approval-pointer" role="status">
+                          <span>{STRINGS.conversation.pendingApprovalJumpHint}</span>
+                          <button
+                            type="button"
+                            className="btn btn-sm btn-subtle"
+                            onClick={() => jumpToCard(activePointerId)}
+                          >
+                            {STRINGS.conversation.jumpToApprovalCard}
+                          </button>
+                        </div>
+                      );
+                    })()}
                   </div>
                 );
               }
@@ -911,40 +919,44 @@ export function ConversationView({
           />
         )}
 
-        {composer.pendingYesNudge && (
-          <div className="m8-yes-nudge" role="alert">
-            <div className="m8-yes-nudge-copy">
-              <strong>{STRINGS.conversation.yesNudgeTitle}</strong>
-              <p>{STRINGS.conversation.yesNudgeBody}</p>
+        {(() => {
+          const activeNudgeCardId = resolveActivePendingApprovalPointerId(
+            composer.pendingYesNudge?.pendingApprovalCardIds,
+            pendingDecisions,
+          );
+          if (!composer.pendingYesNudge || !activeNudgeCardId) return null;
+          return (
+            <div className="m8-yes-nudge" role="alert">
+              <div className="m8-yes-nudge-copy">
+                <strong>{STRINGS.conversation.yesNudgeTitle}</strong>
+                <p>{STRINGS.conversation.yesNudgeBody}</p>
+              </div>
+              <div className="m8-yes-nudge-actions">
+                <button
+                  type="button"
+                  className="btn btn-sm btn-primary"
+                  onClick={() => jumpToCard(activeNudgeCardId)}
+                >
+                  {STRINGS.conversation.jumpToApprovalCard}
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-sm btn-subtle"
+                  onClick={() => void handleSubmit(true)}
+                >
+                  {STRINGS.conversation.sendAsTextAnyway}
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-sm btn-subtle"
+                  onClick={() => setComposer(prev => ({ ...prev, pendingYesNudge: null }))}
+                >
+                  {STRINGS.conversation.dismissNudge}
+                </button>
+              </div>
             </div>
-            <div className="m8-yes-nudge-actions">
-              <button
-                type="button"
-                className="btn btn-sm btn-primary"
-                onClick={() => {
-                  const first = composer.pendingYesNudge?.pendingApprovalCardIds[0];
-                  if (first) jumpToCard(first);
-                }}
-              >
-                {STRINGS.conversation.jumpToApprovalCard}
-              </button>
-              <button
-                type="button"
-                className="btn btn-sm btn-subtle"
-                onClick={() => void handleSubmit(true)}
-              >
-                {STRINGS.conversation.sendAsTextAnyway}
-              </button>
-              <button
-                type="button"
-                className="btn btn-sm btn-subtle"
-                onClick={() => setComposer(prev => ({ ...prev, pendingYesNudge: null }))}
-              >
-                {STRINGS.conversation.dismissNudge}
-              </button>
-            </div>
-          </div>
-        )}
+          );
+        })()}
 
         {composer.sendError && (
           <ComposerErrorBanner

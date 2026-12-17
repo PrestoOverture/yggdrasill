@@ -1,12 +1,15 @@
 import { useState } from "react";
-import { ApprovalDecisionPanel, QuestionAnswerForm } from "./M8DecisionControls.js";
+import {
+  ApprovalDecisionPanel,
+  ApprovalResolvedPanel,
+  QuestionAnswerForm,
+} from "./M8DecisionControls.js";
 import type { ConversationCardEntry, TaskOutcome, WorkItem, WorkItemDetailResponse } from "@ygg/protocol";
 import { wasForceLanded } from "../state/m8-acceptance.js";
 import { STRINGS } from "../i18n/strings.js";
 import { formatBoardTimestamp, formatShortSha } from "../state/board.js";
 import {
   formatLocalizedDateTime,
-  formatToolKindLabel,
   resolveApprovalOptionLabels,
   resolveMergeConflictDisplay,
 } from "../state/m8-legibility.js";
@@ -737,34 +740,32 @@ export function ConversationCardView({
       {card.kind === "approval" && actions.kind === "approval" && (
         <div className="m8-card-body">
           {card.resolution ? (
-            <>
-              <div className="m8-card-main-text">
-                {card.toolKind && (
-                  <span className="m8-tool-kind-badge" data-tool-kind={card.toolKind}>
-                    {formatToolKindLabel(card.toolKind)}
-                  </span>
-                )}
-                <code>{card.title}</code>
-              </div>
-              <div className="m8-card-resolved">
-                {(() => {
-                  const chosenOptionId = card.resolution.optionId;
-                  if (chosenOptionId === null) {
-                    return <span className="meta-pill">{STRINGS.cards.approvalCancelled}</span>;
-                  }
-                  const resolvedOptions = resolveApprovalOptionLabels(card.options);
-                  const chosen = resolvedOptions.find(opt => opt.optionId === chosenOptionId);
-                  const label = chosen?.label ?? chosenOptionId;
-                  return (
-                    <span className="meta-pill" title={chosen?.tooltip}>
-                      {`${STRINGS.cards.approvalResolved}: ${label}`}
-                    </span>
-                  );
-                })()}
-              </div>
-            </>
+            (() => {
+              const chosenOptionId = card.resolution.optionId;
+              if (chosenOptionId === null) {
+                return (
+                  <ApprovalResolvedPanel
+                    commandText={card.title}
+                    toolKind={card.toolKind}
+                    resolutionLabel={STRINGS.cards.approvalCancelled}
+                  />
+                );
+              }
+              const resolvedOptions = resolveApprovalOptionLabels(card.options);
+              const chosen = resolvedOptions.find(opt => opt.optionId === chosenOptionId);
+              const label = chosen?.label ?? chosenOptionId;
+              return (
+                <ApprovalResolvedPanel
+                  commandText={card.title}
+                  toolKind={card.toolKind}
+                  resolutionLabel={`${STRINGS.cards.approvalResolved}: ${label}`}
+                  resolutionTooltip={chosen?.tooltip}
+                />
+              );
+            })()
           ) : (
             <ApprovalDecisionPanel
+              approvalKey={entry.id}
               commandText={card.title}
               toolKind={card.toolKind}
               options={card.options}
