@@ -568,7 +568,6 @@ const PLAIN_APPROVAL_OPTION_NAMES: Readonly<Record<ApprovalOptionKindKey, Readon
     "no",
     "no, reject",
     "no, deny",
-    "cancel",
     "拒绝",
     "拒绝一次",
     "不允许",

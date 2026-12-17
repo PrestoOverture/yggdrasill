@@ -2274,6 +2274,7 @@ describe("Conversation legibility (27.3)", () => {
 
     // Safety rule: scoped agent wording is never hidden
     expect(isPlainApprovalOptionName("allow_always", "Always allow `npm test`")).toBe(false);
+    expect(isPlainApprovalOptionName("reject_once", "Cancel")).toBe(false);
     const scopedZh = resolveApprovalOptionLabels(
       [
         { optionId: "once", name: "Allow once", kind: "allow_once" },
