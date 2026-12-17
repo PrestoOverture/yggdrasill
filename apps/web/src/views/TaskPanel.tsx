@@ -106,6 +106,8 @@ export type TaskPanelProps = {
   connectionStatus?: ConnectionStatus;
   isDemoMode?: boolean;
   initialConfirmDiscard?: boolean;
+  messageDraft?: string;
+  onChangeMessageDraft?: (taskId: string, draft: string) => void;
 };
 
 function renderDiffLines(diff: string) {
@@ -283,8 +285,19 @@ export function TaskPanel({
   connectionStatus = "Connected",
   isDemoMode = false,
   initialConfirmDiscard = false,
+  messageDraft: controlledMessageDraft,
+  onChangeMessageDraft,
 }: TaskPanelProps) {
-  const [messageDraft, setMessageDraft] = useState("");
+  const [localMessageDraft, setLocalMessageDraft] = useState("");
+  const isDraftControlled = controlledMessageDraft !== undefined && onChangeMessageDraft !== undefined;
+  const messageDraft = isDraftControlled ? controlledMessageDraft : localMessageDraft;
+  const setMessageDraft = (next: string) => {
+    if (isDraftControlled) {
+      onChangeMessageDraft(workItem.id, next);
+    } else {
+      setLocalMessageDraft(next);
+    }
+  };
   const [actionBusy, setActionBusy] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
   const [messageErrorCanRetry, setMessageErrorCanRetry] = useState(false);

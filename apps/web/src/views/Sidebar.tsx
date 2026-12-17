@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type { Project, WorkItem } from "@ygg/protocol";
 import type { StubFileEntry } from "../api/m8-stub.js";
 import type { ConnectionStatus } from "../api/socket.js";
@@ -28,6 +28,8 @@ export type SidebarProps = {
   connectionStatus: ConnectionStatus;
   isDemoMode: boolean;
   files: readonly StubFileEntry[];
+  modalOpen?: boolean;
+  onDrawerOpenChange?: (open: boolean) => void;
 };
 
 function TaskGroupList({
@@ -519,5 +521,28 @@ export function SidebarView(props: SidebarViewProps) {
 
 export function Sidebar(props: SidebarProps) {
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const { sidebarMode, modalOpen = false, onDrawerOpenChange } = props;
+
+  useEffect(() => {
+    if (sidebarMode === "expanded" && drawerOpen) {
+      setDrawerOpen(false);
+    }
+  }, [sidebarMode, drawerOpen]);
+
+  useEffect(() => {
+    onDrawerOpenChange?.(sidebarMode === "rail" && drawerOpen);
+  }, [sidebarMode, drawerOpen, onDrawerOpenChange]);
+
+  useEffect(() => {
+    if (!drawerOpen || sidebarMode !== "rail" || modalOpen) return;
+    function handleKeyDown(event: KeyboardEvent) {
+      if (event.key !== "Escape" || event.defaultPrevented || event.isComposing) return;
+      event.preventDefault();
+      setDrawerOpen(false);
+    }
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [drawerOpen, sidebarMode, modalOpen]);
+
   return <SidebarView {...props} drawerOpen={drawerOpen} onSetDrawerOpen={setDrawerOpen} />;
 }

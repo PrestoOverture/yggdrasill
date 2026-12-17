@@ -25,15 +25,26 @@ import {
   CLOCK_TICK_LIVE_FAST_MS,
   CLOCK_TICK_LIVE_SLOW_MS,
   deriveTaskRowViewModel,
+  formatLocalizedDateTime,
   formatRelativeTimeAgo,
   formatTaskStartTooltip,
   formatTaskTimestamp,
   isLiveWorkItemForTimer,
+  isPlainApprovalOptionName,
+  resolveApprovalOptionLabels,
   resolveDemoClockMs,
   resolveMergeConflictDisplay,
   resolveTaskRowClockIntervalMs,
   toggleExpandedCommandId,
 } from "./m8-legibility.js";
+import {
+  computeShellLayout,
+  isRightPanelDrawerViewport,
+  resolveDrawerTabWrapIndex,
+  SHELL_RIGHT_PANEL_DRAWER_MAX_WIDTH_PX,
+  shouldCloseRightPanelOnEscape,
+  updateTaskMessageDraft,
+} from "./m8-layout.js";
 import {
   applyConversationRefresh,
   applyConversationSnapshot,
@@ -42,7 +53,9 @@ import {
   applyRestConversationEntry,
   createInitialM8ProjectState,
 } from "./m8-store.js";
-import { ApprovalDecisionPanel } from "../views/M8DecisionControls.js";
+import { ApprovalDecisionPanel, ApprovalOptionButtons } from "../views/M8DecisionControls.js";
+import { CheckDetailsCard, FalsificationEvidence } from "../views/CheckEvidence.js";
+import { BoardM8DecisionCard } from "../views/BoardM8Cards.js";
 import { ConversationView } from "../views/ConversationView.js";
 import { ConversationCardView } from "../views/ConversationCardView.js";
 import { ConversationTaskRow } from "../views/ConversationTaskRow.js";
@@ -2080,5 +2093,536 @@ describe("Conversation legibility (27.3)", () => {
     expect(rowHtml).toContain(`data-time-tooltip="${enRow.timeTitle}"`);
     expect(rowHtml).toContain(`title="${enRow.timeTitle}"`);
     expect(rowHtml).toContain(`>${enRow.timeLabel}</span>`);
+  });
+
+  test("31 item 1: narrow-window drawer state applies only at <= 760px in chat mode, Escape closes only the topmost layer, Tab wraps inside drawer, and Task drafts survive close/reopen", () => {
+    expect(SHELL_RIGHT_PANEL_DRAWER_MAX_WIDTH_PX).toBe(760);
+
+    // Drawer applies ONLY at <= 760px when right panel is open in chat mode
+    for (const width of [480, 640, 760]) {
+      expect(isRightPanelDrawerViewport(width)).toBe(true);
+      expect(computeShellLayout(width, "chat", true).rightPanelIsDrawer).toBe(true);
+      expect(computeShellLayout(width, "chat", false).rightPanelIsDrawer).toBe(false);
+      expect(computeShellLayout(width, "board", true).rightPanelIsDrawer).toBe(false);
+      expect(computeShellLayout(width, "board", false).rightPanelIsDrawer).toBe(false);
+    }
+
+    for (const width of [761, 900, 1280]) {
+      expect(isRightPanelDrawerViewport(width)).toBe(false);
+      expect(computeShellLayout(width, "chat", true).rightPanelIsDrawer).toBe(false);
+      expect(computeShellLayout(width, "board", true).rightPanelIsDrawer).toBe(false);
+    }
+
+    // Escape closes drawer only when it is the topmost overlay
+    expect(
+      shouldCloseRightPanelOnEscape({
+        rightPanelIsDrawer: true,
+        eventKey: "Escape",
+        eventDefaultPrevented: false,
+        modalOpen: false,
+        sidebarDrawerOpen: false,
+        hasOpenOverlayAbove: false,
+      }),
+    ).toBe(true);
+    expect(
+      shouldCloseRightPanelOnEscape({
+        rightPanelIsDrawer: false,
+        eventKey: "Escape",
+        eventDefaultPrevented: false,
+        modalOpen: false,
+      }),
+    ).toBe(false);
+    expect(
+      shouldCloseRightPanelOnEscape({
+        rightPanelIsDrawer: true,
+        eventKey: "Escape",
+        eventDefaultPrevented: false,
+        modalOpen: true,
+      }),
+    ).toBe(false);
+    expect(
+      shouldCloseRightPanelOnEscape({
+        rightPanelIsDrawer: true,
+        eventKey: "Escape",
+        eventDefaultPrevented: false,
+        modalOpen: false,
+        sidebarDrawerOpen: true,
+      }),
+    ).toBe(false);
+    expect(
+      shouldCloseRightPanelOnEscape({
+        rightPanelIsDrawer: true,
+        eventKey: "Escape",
+        eventDefaultPrevented: false,
+        modalOpen: false,
+        hasOpenOverlayAbove: true,
+      }),
+    ).toBe(false);
+    expect(
+      shouldCloseRightPanelOnEscape({
+        rightPanelIsDrawer: true,
+        eventKey: "Escape",
+        eventDefaultPrevented: true,
+        modalOpen: false,
+      }),
+    ).toBe(false);
+    expect(
+      shouldCloseRightPanelOnEscape({
+        rightPanelIsDrawer: true,
+        eventKey: "Escape",
+        eventDefaultPrevented: false,
+        eventIsComposing: true,
+        modalOpen: false,
+      }),
+    ).toBe(false);
+
+    // Tab wrap keeps keyboard focus inside the drawer
+    expect(resolveDrawerTabWrapIndex({ count: 4, currentIndex: 3, shiftKey: false })).toBe(0);
+    expect(resolveDrawerTabWrapIndex({ count: 4, currentIndex: 0, shiftKey: true })).toBe(3);
+    expect(resolveDrawerTabWrapIndex({ count: 4, currentIndex: 1, shiftKey: false })).toBeNull();
+    expect(resolveDrawerTabWrapIndex({ count: 4, currentIndex: -1, shiftKey: false })).toBe(0);
+    expect(resolveDrawerTabWrapIndex({ count: 4, currentIndex: -1, shiftKey: true })).toBe(3);
+
+    // Per-Task unsent drafts survive drawer close/reopen without leaking across Tasks
+    let drafts: Record<string, string> = {};
+    drafts = updateTaskMessageDraft(drafts, "task-a", "Unsent note for A");
+    expect(drafts["task-a"]).toBe("Unsent note for A");
+    expect(drafts["task-b"]).toBeUndefined();
+    drafts = updateTaskMessageDraft(drafts, "task-b", "Draft for B");
+    expect(drafts["task-a"]).toBe("Unsent note for A");
+    expect(drafts["task-b"]).toBe("Draft for B");
+    drafts = updateTaskMessageDraft(drafts, "task-a", "");
+    expect(drafts["task-a"]).toBeUndefined();
+    expect(drafts["task-b"]).toBe("Draft for B");
+
+    // TaskPanel reflects controlled draft without losing it when re-rendered after reopen
+    const taskItem = makeWorkItem({ id: "task-draft-1", number: 5, state: "working" });
+    const panelHtml = renderToStaticMarkup(
+      <TaskPanel
+        workItem={taskItem}
+        detail={null}
+        detailLoading={false}
+        detailError={null}
+        workerEvents={[]}
+        workItems={[taskItem]}
+        activeTab="thread"
+        onChangeTab={() => {}}
+        onBoardMode={false}
+        onClose={() => {}}
+        onSendMessage={async () => {}}
+        onCancel={async () => {}}
+        onDiscard={async () => {}}
+        onRebaseRetest={async () => {}}
+        onLand={async () => ({ status: "accepted" })}
+        cardCallbacks={{
+          onOpenTask: () => {},
+          onResolveApproval: async () => {},
+          onAnswerQuestion: async () => {},
+          onReassignRoute: async () => {},
+          onLandTask: async () => ({ status: "accepted" }),
+          onRunHostCheckTask: async () => {},
+          onRebaseRetestTask: async () => {},
+          onCancelTask: async () => {},
+          onDiscardTask: async () => {},
+        }}
+        messageDraft="Remember to check edge case"
+        onChangeMessageDraft={() => {}}
+      />,
+    );
+    expect(panelHtml).toContain("Remember to check edge case");
+
+    // CSS defines backdrop + drawer width leaving >= 48px visible conversation strip
+    const shellCss = readFileSync(new URL("../views/M8Shell.css", import.meta.url), "utf8");
+    expect(shellCss).toContain(".m8-right-panel-backdrop");
+    expect(shellCss).toMatch(/\.m8-right-panel\.is-drawer\s*\{[^}]*max-width:\s*calc\(100%\s*-\s*48px\)/su);
+    expect(shellCss).not.toMatch(/@media\s*\(max-width:\s*760px\)\s*\{[^}]*\.m8-right-panel\s*\{[^}]*inset:\s*0;[^}]*width:\s*100%/su);
+  });
+
+  test("31 item 2: approval option labels localize all four kinds in EN/ZH, preserve scoped/duplicate agent wording, show original wording on hover, and keep optionId unchanged", () => {
+    const fourPlain = [
+      { optionId: "opt-allow-1", name: "Allow", kind: "allow_once" },
+      { optionId: "opt-allow-all", name: "Always allow", kind: "allow_always" },
+      { optionId: "opt-reject-1", name: "Deny", kind: "reject_once" },
+      { optionId: "opt-reject-all", name: "Always reject", kind: "reject_always" },
+    ];
+
+    const enResolved = resolveApprovalOptionLabels(fourPlain, STRINGS_EN);
+    expect(enResolved.map(r => r.label)).toEqual([
+      "Allow once",
+      "Always allow",
+      "Reject once",
+      "Always reject",
+    ]);
+    expect(enResolved[0]?.tooltip).toBe("Allow");
+    expect(enResolved[1]?.tooltip).toBeUndefined();
+    expect(enResolved[2]?.tooltip).toBe("Deny");
+    expect(enResolved[3]?.tooltip).toBeUndefined();
+
+    const zhResolved = resolveApprovalOptionLabels(fourPlain, STRINGS_ZH);
+    expect(zhResolved.map(r => r.label)).toEqual([
+      "允许一次",
+      "始终允许",
+      "拒绝一次",
+      "始终拒绝",
+    ]);
+    expect(zhResolved.map(r => r.tooltip)).toEqual([
+      "Allow",
+      "Always allow",
+      "Deny",
+      "Always reject",
+    ]);
+
+    // Safety rule: scoped agent wording is never hidden
+    expect(isPlainApprovalOptionName("allow_always", "Always allow `npm test`")).toBe(false);
+    expect(isPlainApprovalOptionName("reject_once", "Cancel")).toBe(false);
+    const scopedZh = resolveApprovalOptionLabels(
+      [
+        { optionId: "once", name: "Allow once", kind: "allow_once" },
+        { optionId: "scoped", name: "Always allow `npm test`", kind: "allow_always" },
+        { optionId: "deny", name: "Reject once", kind: "reject_once" },
+      ],
+      STRINGS_ZH,
+    );
+    expect(scopedZh.map(r => r.label)).toEqual([
+      "允许一次",
+      "Always allow `npm test`",
+      "拒绝一次",
+    ]);
+    expect(scopedZh[0]?.tooltip).toBe("Allow once");
+    expect(scopedZh[1]?.tooltip).toBeUndefined();
+    expect(scopedZh[2]?.tooltip).toBe("Reject once");
+
+    // Safety rule: duplicate kinds that would collapse to the same label stay distinguishable
+    const duplicateZh = resolveApprovalOptionLabels(
+      [
+        { optionId: "a1", name: "Allow", kind: "allow_once" },
+        { optionId: "a2", name: "Allow once", kind: "allow_once" },
+        { optionId: "r1", name: "Reject once", kind: "reject_once" },
+      ],
+      STRINGS_ZH,
+    );
+    expect(duplicateZh.map(r => r.label)).toEqual(["Allow", "Allow once", "拒绝一次"]);
+    expect(duplicateZh[0]?.tooltip).toBeUndefined();
+    expect(duplicateZh[1]?.tooltip).toBeUndefined();
+    expect(duplicateZh[2]?.tooltip).toBe("Reject once");
+
+    // Rendered button click still forwards exact optionId unchanged
+    const clicked: string[] = [];
+    setUiLocale("zh");
+    const tree = ApprovalOptionButtons({
+      options: [
+        { optionId: "server-allow-42", name: "Allow once", kind: "allow_once" },
+        { optionId: "server-reject-99", name: "Reject once", kind: "reject_once" },
+      ],
+      busy: false,
+      onSelectOption: id => {
+        clicked.push(id);
+      },
+    });
+    const buttons = tree.props.children as Array<{
+      props: { children: string; title?: string; onClick: () => void };
+    }>;
+    expect(buttons[0]?.props.children).toBe("允许一次");
+    expect(buttons[0]?.props.title).toBe("Allow once");
+    expect(buttons[1]?.props.children).toBe("拒绝一次");
+    expect(buttons[1]?.props.title).toBe("Reject once");
+    buttons[0]?.props.onClick();
+    buttons[1]?.props.onClick();
+    expect(clicked).toEqual(["server-allow-42", "server-reject-99"]);
+
+    // Tray, conversation card, and Board card all apply the localized labels
+    const approvalEntry: ConversationCardEntry = {
+      id: "card-app-zh",
+      projectId: "proj-1",
+      seq: 20,
+      createdAt: "2026-12-15T12:31:36.330Z",
+      kind: "card",
+      card: {
+        kind: "approval",
+        sessionId: "sess-1",
+        requestId: "req-zh-1",
+        title: "bun test",
+        toolKind: "execute",
+        options: [
+          { optionId: "allow-id", name: "Allow once", kind: "allow_once" },
+          { optionId: "deny-id", name: "Reject once", kind: "reject_once" },
+        ],
+        resolution: null,
+      },
+    };
+    const cardHtml = renderToStaticMarkup(
+      <ConversationCardView
+        entry={approvalEntry}
+        workItemsById={new Map()}
+        callbacks={{
+          onOpenTask: () => {},
+          onResolveApproval: async () => {},
+          onAnswerQuestion: async () => {},
+          onReassignRoute: async () => {},
+          onLandTask: async () => ({ status: "accepted" }),
+          onRunHostCheckTask: async () => {},
+          onRebaseRetestTask: async () => {},
+          onCancelTask: async () => {},
+          onDiscardTask: async () => {},
+        }}
+      />,
+    );
+    expect(cardHtml).toContain(">允许一次</button>");
+    expect(cardHtml).toContain(">拒绝一次</button>");
+    expect(cardHtml).toContain('title="Allow once"');
+    expect(cardHtml).toContain('title="Reject once"');
+
+    const trayHtml = renderToStaticMarkup(
+      <PendingDecisionsTray
+        tray={buildDecisionsTrayViewModel({
+          pendingDecisions: [approvalEntry as PendingDecisionEntry],
+          workItems: [],
+        })}
+        disconnected={false}
+        onResolveApproval={async () => {}}
+        onAnswerQuestion={async () => {}}
+      />,
+    );
+    expect(trayHtml).toContain(">允许一次</button>");
+    expect(trayHtml).toContain(">拒绝一次</button>");
+
+    const boardCardHtml = renderToStaticMarkup(
+      <BoardM8DecisionCard
+        decision={{
+          kind: "approval",
+          cardId: "card-app-zh",
+          title: "bun test",
+          text: "bun test",
+          toolKind: "execute",
+          featureIds: [],
+          options: [
+            {
+              optionId: "allow-id",
+              name: "Allow once",
+              kind: "allow_once",
+              intent: {
+                code: "resolve_approval",
+                enabled: true,
+                disabledReason: null,
+                params: { cardId: "card-app-zh", optionId: "allow-id" },
+              },
+            },
+            {
+              optionId: "deny-id",
+              name: "Reject once",
+              kind: "reject_once",
+              intent: {
+                code: "resolve_approval",
+                enabled: true,
+                disabledReason: null,
+                params: { cardId: "card-app-zh", optionId: "deny-id" },
+              },
+            },
+          ],
+        }}
+        features={[]}
+        boardLocale="zh"
+        mutationBusy={false}
+        onDispatchIntent={() => {}}
+        onDispatchM8={async () => ({ ok: true, kind: "resolved" })}
+      />,
+    );
+    expect(boardCardHtml).toContain(">允许一次</button>");
+    expect(boardCardHtml).toContain(">拒绝一次</button>");
+    expect(boardCardHtml).toContain('title="Allow once"');
+  });
+
+  test("31 item 3: localized date-and-time tooltips format cleanly in EN/ZH with zero raw ISO strings across messages, cards, and checks", () => {
+    const iso = "2026-12-15T12:31:36.330Z";
+    const isoRegex = /\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}/;
+
+    expect(
+      formatLocalizedDateTime(iso, { timeZone: "Asia/Shanghai", strings: STRINGS_EN }),
+    ).toBe("Dec 15, 2026, 20:31:36");
+    expect(
+      formatLocalizedDateTime(iso, { timeZone: "Asia/Shanghai", strings: STRINGS_ZH }),
+    ).toBe("2026年12月15日 20:31:36");
+    expect(formatLocalizedDateTime("not-a-date")).toBeNull();
+    expect(formatLocalizedDateTime(undefined)).toBeNull();
+
+    for (const locale of ["en", "zh"] as const) {
+      setUiLocale(locale);
+      const userEntry: ConversationEntry = {
+        id: "msg-u-1",
+        projectId: "proj-1",
+        seq: 1,
+        createdAt: iso,
+        kind: "message",
+        message: { role: "user", text: "Hello", anchors: [] },
+      };
+      const coordEntry: ConversationEntry = {
+        id: "msg-c-1",
+        projectId: "proj-1",
+        seq: 2,
+        createdAt: iso,
+        kind: "message",
+        message: { role: "coordinator", text: "Hi there", sessionId: "s-1", status: "complete" },
+      };
+      const convHtml = renderToStaticMarkup(
+        <ConversationView
+          conversation={{
+            projectId: "proj-1",
+            coordinator: { profileId: "default:claude", sessionId: "s-1", status: "idle" },
+          }}
+          entries={[userEntry, coordEntry]}
+          nextBeforeSeq={null}
+          loadingHistory={false}
+          historyError={null}
+          workItems={[]}
+          boardScene={null}
+          profiles={[]}
+          agents={[]}
+          composerAnchors={[]}
+          onOpenProfilesSettings={() => {}}
+          onLoadEarlier={async () => {}}
+          onSendMessage={async () => {}}
+          onRemoveAnchor={() => {}}
+          onOpenBoardAnchor={() => {}}
+          cardCallbacks={{
+            onOpenTask: () => {},
+            onResolveApproval: async () => {},
+            onAnswerQuestion: async () => {},
+            onReassignRoute: async () => {},
+            onLandTask: async () => ({ status: "accepted" }),
+            onRunHostCheckTask: async () => {},
+            onRebaseRetestTask: async () => {},
+            onCancelTask: async () => {},
+            onDiscardTask: async () => {},
+          }}
+        />,
+      );
+      expect(convHtml).not.toMatch(isoRegex);
+
+      const cardEntry: ConversationCardEntry = {
+        id: "card-ev-1",
+        projectId: "proj-1",
+        seq: 3,
+        createdAt: iso,
+        kind: "card",
+        card: {
+          kind: "task_failed",
+          workItemId: "task-1",
+          taskNumber: 1,
+          detail: "Check failed",
+        },
+      };
+      const cardHtml = renderToStaticMarkup(
+        <ConversationCardView
+          entry={cardEntry}
+          workItemsById={new Map()}
+          callbacks={{
+            onOpenTask: () => {},
+            onResolveApproval: async () => {},
+            onAnswerQuestion: async () => {},
+            onReassignRoute: async () => {},
+            onLandTask: async () => ({ status: "accepted" }),
+            onRunHostCheckTask: async () => {},
+            onRebaseRetestTask: async () => {},
+            onCancelTask: async () => {},
+            onDiscardTask: async () => {},
+          }}
+        />,
+      );
+      expect(cardHtml).not.toMatch(isoRegex);
+
+      const checkHtml = renderToStaticMarkup(
+        <CheckDetailsCard
+          boundary="confined"
+          check={{
+            outcome: "passed",
+            candidateSha: SHA_A,
+            command: "bun test",
+            cwd: ".",
+            timeoutSec: 600,
+            exitCode: 0,
+            finishedAt: iso,
+            counts: { passed: 10, failed: 0, skipped: 0 },
+          }}
+        />,
+      );
+      expect(checkHtml).not.toMatch(isoRegex);
+
+      const falsificationHtml = renderToStaticMarkup(
+        <FalsificationEvidence
+          falsification={{
+            outcome: "completed",
+            finishedAt: iso,
+            counts: { falsified: 1, unfalsified: 0, error: 0, missing: 0 },
+            cases: [],
+          }}
+        />,
+      );
+      expect(falsificationHtml).not.toMatch(isoRegex);
+      if (locale === "zh") {
+        expect(convHtml).toContain("年");
+        expect(cardHtml).toContain("年");
+        expect(checkHtml).toContain("年");
+        expect(falsificationHtml).toContain("年");
+      }
+    }
+  });
+
+  test("31 item 4: sending a message in demo mode does not shift resolveDemoClockMs or existing Task row time labels", async () => {
+    const stub = createM8StubRuntime();
+    const [{ entries: beforeEntries, pendingDecisions: beforePending }, { workItems: beforeItems }] =
+      await Promise.all([
+        stub.m8.getConversation("records"),
+        stub.m8.listWorkItems("records"),
+      ]);
+
+    const beforeClock = resolveDemoClockMs(beforeItems, beforeEntries, Date.now());
+    const beforeTimeline = buildConversationTimeline({
+      entries: beforeEntries,
+      workItems: beforeItems,
+      pendingDecisions: beforePending,
+      nowMs: beforeClock,
+    });
+    const beforeLabels = new Map(
+      beforeTimeline
+        .filter((item): item is Extract<typeof item, { kind: "task_row" }> => item.kind === "task_row")
+        .map(item => [item.row.workItemId, item.row.timeLabel]),
+    );
+    expect(beforeLabels.size).toBeGreaterThan(0);
+
+    // 1. Even if a real-time message entry is appended directly, resolveDemoClockMs ignores it
+    const realTimeMsg: ConversationEntry = {
+      id: "msg-realtime-jump-test",
+      projectId: "records",
+      seq: 9999,
+      createdAt: "2026-12-17T09:00:00.000Z",
+      kind: "message",
+      message: { role: "user", text: "Real-time stamped message", anchors: [] },
+    };
+    expect(resolveDemoClockMs(beforeItems, [...beforeEntries, realTimeMsg], Date.now())).toBe(
+      beforeClock,
+    );
+
+    // 2. Sending through the demo stub leaves every existing Task row's time label identical
+    await stub.m8.sendConversationMessage("records", { text: "Check demo timer stability" });
+    const [{ entries: afterEntries, pendingDecisions: afterPending }, { workItems: afterItems }] =
+      await Promise.all([
+        stub.m8.getConversation("records"),
+        stub.m8.listWorkItems("records"),
+      ]);
+    const afterClock = resolveDemoClockMs(afterItems, afterEntries, Date.now());
+    expect(afterClock).toBe(beforeClock);
+
+    const afterTimeline = buildConversationTimeline({
+      entries: afterEntries,
+      workItems: afterItems,
+      pendingDecisions: afterPending,
+      nowMs: afterClock,
+    });
+    const afterLabels = new Map(
+      afterTimeline
+        .filter((item): item is Extract<typeof item, { kind: "task_row" }> => item.kind === "task_row")
+        .map(item => [item.row.workItemId, item.row.timeLabel]),
+    );
+    expect(afterLabels).toEqual(beforeLabels);
   });
 });
