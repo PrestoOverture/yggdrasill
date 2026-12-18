@@ -148,6 +148,18 @@ export const workItemCandidateSchema = z.object({
   message: "Host checks must refer to this candidate",
 });
 
+export const MAX_LAND_REFUSAL_PATHS = 50;
+export const landRefusalDetailsSchema = z.object({
+  kind: z.enum(["local_changes", "ignored_overlap", "wrong_branch", "git_operation", "hidden_index",
+    "conflicts", "recovery_needed", "candidate_changed", "other"]),
+  paths: z.array(z.string().min(1)).max(MAX_LAND_REFUSAL_PATHS).optional(),
+  more: z.int().nonnegative().optional(),
+  hasTracked: z.boolean().optional(),
+  currentBranch: z.string().min(1).optional(),
+  expectedBranch: z.string().min(1).optional(),
+});
+export type LandRefusalDetails = z.infer<typeof landRefusalDetailsSchema>;
+
 const workItemFields = z.object({
   id: z.string().min(1),
   projectId: z.string().min(1),
@@ -170,7 +182,9 @@ const workItemFields = z.object({
   stall: workItemStallSchema.optional(),
   baseBehindBy: z.int().positive().optional(),
   detail: z.string().optional(),
-  landRefusal: z.object({ candidateSha: gitShaSchema, reason: z.string().min(1), at: z.iso.datetime() }).optional(),
+  landRefusal: landRefusalDetailsSchema.partial().extend({
+    candidateSha: gitShaSchema, reason: z.string().min(1), at: z.iso.datetime(),
+  }).optional(),
   baseSha: gitShaSchema.optional(),
   tipSha: gitShaSchema.optional(),
   targetSha: gitShaSchema.optional(),
