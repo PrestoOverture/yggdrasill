@@ -11,13 +11,23 @@ import { STRINGS, type StringsCatalog } from "../i18n/strings.js";
 import type { ComposerAnchorChip } from "./m8-anchors.js";
 import { hasPassedHostCheck } from "./m8-checks.js";
 import {
+  getActiveMergeRebuild,
   getActiveMergeRefusal,
   getLatestLandRefusedByWorkItem,
+  getLatestTaskRebuildingByWorkItem,
   getWorkItemActions,
+  type ActiveMergeRebuild,
   type ActiveMergeRefusal,
 } from "./m8-tasks.js";
 
-export { getActiveMergeRefusal, getLatestLandRefusedByWorkItem, type ActiveMergeRefusal };
+export {
+  getActiveMergeRebuild,
+  getActiveMergeRefusal,
+  getLatestLandRefusedByWorkItem,
+  getLatestTaskRebuildingByWorkItem,
+  type ActiveMergeRebuild,
+  type ActiveMergeRefusal,
+};
 import { formatSendError, type ConnectionStatus } from "./reconnect.js";
 
 export type CardActionState =
@@ -381,6 +391,11 @@ export type DeriveCardActionsOptions = {
    */
   latestLandRefusedByWorkItem?: ReadonlyMap<string, ActiveMergeRefusal>;
   /**
+   * Map of `workItemId -> latest active task_rebuilding card` (by highest `seq`) so
+   * Ready cards can show why Merge started a rebuild instead of a generic not-ready note.
+   */
+  latestTaskRebuildingByWorkItem?: ReadonlyMap<string, ActiveMergeRebuild>;
+  /**
    * When rendered inside an already-open Task panel, the ID of that open Task so
    * `task_created` cards for the same Task do not offer a redundant "Open Task" action.
    */
@@ -465,6 +480,7 @@ export function deriveCardSupersedingMaps(
     latestOutcomeCardIdByWorkItem: getLatestOutcomeCardIdByWorkItem(entries),
     latestBaseBehindCardIdByWorkItem: getLatestBaseBehindCardIdByWorkItem(entries),
     latestLandRefusedByWorkItem: getLatestLandRefusedByWorkItem(entries),
+    latestTaskRebuildingByWorkItem: getLatestTaskRebuildingByWorkItem(entries),
   };
 }
 
@@ -527,11 +543,20 @@ export function deriveCardActions(
           workItem.state === "ready" &&
           workItem.candidateSha === card.candidate.candidateSha,
       );
+      const rebuildMatch = !candidateMatches
+        ? getActiveMergeRebuild(workItem, undefined, {
+            candidateSha: card.candidate.candidateSha,
+            isLatestReadyCard: !supersededByNewerCard,
+            latestTaskRebuildingByWorkItem: options?.latestTaskRebuildingByWorkItem,
+          })
+        : null;
       const hostCheckRunning = Boolean(candidateMatches && workItem?.hostCheckRunning);
       let disabledReason: string | null = null;
       if (!candidateMatches) {
         if (!workItem) {
           disabledReason = STRINGS.cards.taskUnavailableReason;
+        } else if (rebuildMatch) {
+          disabledReason = null;
         } else if (workItem.state === "landed") {
           disabledReason = STRINGS.cards.alreadyLandedReason;
         } else if (workItem.state === "landing") {

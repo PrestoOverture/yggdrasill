@@ -23,10 +23,10 @@ import type {
   WorkItem,
 } from "@ygg/protocol";
 import type { ApiClient } from "../api/client.js";
-import { STRINGS, getStrings } from "../i18n/strings.js";
+import { STRINGS, getStrings, getUiLocale } from "../i18n/strings.js";
 import { toggleBoardFilter, type BoardFilterKey } from "../state/board-filters.js";
 import { formatLocalizedDateTime } from "../state/m8-legibility.js";
-import { getActiveMergeRefusal } from "../state/m8-tasks.js";
+import { getActiveMergeRebuild, getActiveMergeRefusal } from "../state/m8-tasks.js";
 import {
   BOARD_REFETCH_DEBOUNCE_MS,
   BOARD_TWIG_STROKE_WIDTH_PX,
@@ -85,8 +85,8 @@ import {
   type PositionedTrunkNode,
   type TreeArrowKey,
   createBoardSceneSyncController,
-  deriveBoardSceneLocale,
   dispatchBoardM8Intent,
+  localizeBoardDisabledReason,
   type BoardM8IntentHandlers,
   type BoardSceneM8State,
   type TreeNodeId,
@@ -102,8 +102,10 @@ import {
   BoardM8ComingUpSection,
   BoardM8DecisionCard,
   BoardM8ReadyCard,
+  BoardM8RebuildingCard,
   type BoardM8DispatchFn,
 } from "./BoardM8Cards.js";
+import { MergeRebuildNotice } from "./CheckEvidence.js";
 import { BoardNodeMarkers, ConcernIcon, ConcernMarker, FeatureName, FeatureSignal, SampleDotGlyph, StatusIcon, StatusTokenBadge, TreeStatusGlyph } from "./BoardNodeContent.js";
 import type { TaskPanelTab } from "./ConversationCardView.js";
 import { DraftBoardDialog } from "./DraftBoardDialog.js";
@@ -161,23 +163,12 @@ type SampleLoadState =
   | { kind: "error"; featureId: string; sampleId: string; message: string }
   | { kind: "ready"; sample: BoardSampleScene };
 
-function sampleCountLabel(code: SampleStatus): string {
-  switch (code) {
-    case "failed":
-      return "Failed";
-    case "stale":
-      return "Stale";
-    case "untested":
-      return "Untested";
-    case "passed_verified":
-      return "Verified";
-    case "passed_unfalsified":
-      return "Unfalsified";
-  }
+function sampleCountLabel(code: SampleStatus, strings = STRINGS): string {
+  return strings.board.counts[code];
 }
 
 function getLatestDraftActivity(session: SessionViewModel | null): string {
-  if (!session) return "Starting board draft session…";
+  if (!session) return STRINGS.board.empty.draftStatusStarting;
   for (let i = session.items.length - 1; i >= 0; i -= 1) {
     const item = session.items[i];
     if (item?.kind === "tool_call" && item.status === "in_progress") {
@@ -185,10 +176,10 @@ function getLatestDraftActivity(session: SessionViewModel | null): string {
     }
   }
   if (session.statusDetail) return session.statusDetail;
-  if (session.status === "idle") return "Board update finished.";
-  if (session.status === "error") return "Draft session reported an error.";
-  if (session.status === "awaiting_approval") return "Waiting for approval in Chat mode.";
-  return "Inspecting repository and drafting features…";
+  if (session.status === "idle") return STRINGS.board.empty.draftStatusFinished;
+  if (session.status === "error") return STRINGS.board.empty.draftStatusError;
+  if (session.status === "awaiting_approval") return STRINGS.board.empty.draftStatusWaitingApproval;
+  return STRINGS.board.empty.draftStatusInspecting;
 }
 
 function countCompletedToolCalls(session: SessionViewModel | null): number {
@@ -232,10 +223,10 @@ function DraftSessionStatusInline({
 }) {
   const badge = session?.statusBadge ?? {
     status: "starting" as const,
-    label: "Starting",
+    label: STRINGS.coordinatorActivity.starting,
     tone: "active" as const,
   };
-  const title = session?.title ?? "Draft board";
+  const title = session?.title ?? STRINGS.board.empty.draftStatusTitle;
   const activity = getLatestDraftActivity(session);
   const canDismiss =
     Boolean(onDismiss) &&
@@ -264,7 +255,7 @@ function DraftSessionStatusInline({
           className="btn btn-sm btn-subtle"
           onClick={() => onJumpToSession(sessionId)}
         >
-          Open in Chat →
+          {STRINGS.board.empty.draftStatusOpenInChat}
         </button>
         {canDismiss && onDismiss && (
           <button
@@ -602,14 +593,17 @@ export function FeatureNode({
           className="btn btn-sm btn-subtle board-feature-move-btn"
           draggable={false}
           disabled={!feature.moveIntent.enabled || mutationBusy}
-          title={feature.moveIntent.disabledReason ?? "Move feature (M)"}
-          aria-label={`Move ${feature.fullTitle}`}
+          title={
+            localizeBoardDisabledReason(feature.moveIntent.disabledReason) ??
+            STRINGS.board.moveFeatureHint
+          }
+          aria-label={`${STRINGS.board.moveButton} ${feature.fullTitle}`}
           onClick={event => {
             event.stopPropagation();
             if (feature.moveIntent) onDispatchIntent(feature.moveIntent);
           }}
         >
-          Move
+          {STRINGS.board.moveButton}
         </button>
       )}
     </div>
@@ -635,7 +629,20 @@ export function L0AttentionRail({
   const dispatchM8: BoardM8DispatchFn =
     onDispatchM8 ??
     (async () => ({ ok: false, error: boardStrings.board.m8.actionFailedFallback }));
-  const hasReadyItems = Boolean(rail.readyToMerge && rail.readyToMerge.items.length > 0);
+  const readyWorkItemIds = new Set(rail.readyToMerge?.items.map(item => item.workItemId) ?? []);
+  const extraRebuildingItems = workItemsById
+    ? [...workItemsById.values()]
+        .filter(item => !readyWorkItemIds.has(item.id))
+        .map(item => {
+          const rebuild = getActiveMergeRebuild(item, conversationEntries);
+          return rebuild ? { workItem: item, rebuild } : null;
+        })
+        .filter((entry): entry is NonNullable<typeof entry> => entry !== null)
+        .sort((a, b) => a.workItem.number - b.workItem.number)
+    : [];
+  const hasReadyItems =
+    Boolean(rail.readyToMerge && rail.readyToMerge.items.length > 0) ||
+    extraRebuildingItems.length > 0;
   const hasEntries = rail.attentionEntries.length > 0 || hasReadyItems;
 
   return (
@@ -697,19 +704,24 @@ export function L0AttentionRail({
               </ul>
             )}
 
-            {rail.readyToMerge && rail.readyToMerge.items.length > 0 && (
+            {hasReadyItems && (
               <section
                 className="board-rail-section board-m8-ready-section"
                 data-board-section="ready-to-merge"
               >
-                <h3 className="board-rail-section-title">{rail.readyToMerge.title}</h3>
+                <h3 className="board-rail-section-title">
+                  {rail.readyToMerge?.title ?? boardStrings.board.m8.titles.readyToMerge}
+                </h3>
                 <div className="board-m8-ready-list">
-                  {rail.readyToMerge.items.map(ready => {
+                  {rail.readyToMerge?.items.map(ready => {
                     const liveItem = workItemsById?.get(ready.workItemId);
                     const mergeRefusal = liveItem
                       ? getActiveMergeRefusal(liveItem, conversationEntries, {
                           candidateSha: ready.candidateSha,
                         })
+                      : null;
+                    const mergeRebuild = liveItem
+                      ? getActiveMergeRebuild(liveItem, conversationEntries)
                       : null;
                     return (
                       <BoardM8ReadyCard
@@ -719,12 +731,24 @@ export function L0AttentionRail({
                         boardLocale={rail.boardLocale}
                         mutationBusy={mutationBusy}
                         mergeRefusal={mergeRefusal}
+                        mergeRebuild={mergeRebuild}
                         isLanding={liveItem?.state === "landing"}
                         onDispatchIntent={onDispatchIntent}
                         onDispatchM8={dispatchM8}
                       />
                     );
                   })}
+                  {extraRebuildingItems.map(({ workItem, rebuild }) => (
+                    <BoardM8RebuildingCard
+                      key={`rebuilding-${workItem.id}`}
+                      workItem={workItem}
+                      rebuild={rebuild}
+                      boardLocale={rail.boardLocale}
+                      mutationBusy={mutationBusy}
+                      onDispatchIntent={onDispatchIntent}
+                      onDispatchM8={dispatchM8}
+                    />
+                  ))}
                 </div>
               </section>
             )}
@@ -742,6 +766,8 @@ export function BranchRail({
   rail: BranchRailViewModel;
   onDispatchIntent: (intent: BoardIntent) => void;
 }) {
+  const uiLocale = getUiLocale();
+  const strings = getStrings(uiLocale);
   return (
     <div className="board-rail-content" data-rail-level="branch">
       <div className="board-rail-header">
@@ -751,10 +777,10 @@ export function BranchRail({
               type="button"
               className="board-back-link"
               disabled={!rail.backIntent.enabled}
-              title={rail.backIntent.disabledReason ?? undefined}
+              title={localizeBoardDisabledReason(rail.backIntent.disabledReason, uiLocale) ?? undefined}
               onClick={() => onDispatchIntent(rail.backIntent!)}
             >
-              ← Board
+              {strings.board.backToBoard}
             </button>
           )}
           {rail.zoomOutIntent && (
@@ -762,8 +788,11 @@ export function BranchRail({
               type="button"
               className="btn-icon"
               disabled={!rail.zoomOutIntent.enabled}
-              title={rail.zoomOutIntent.disabledReason ?? "Close branch panel (Esc)"}
-              aria-label="Close branch panel"
+              title={
+                localizeBoardDisabledReason(rail.zoomOutIntent.disabledReason, uiLocale) ??
+                strings.board.closeBranchPanelHint
+              }
+              aria-label={strings.board.closeBranchPanel}
               onClick={() => onDispatchIntent(rail.zoomOutIntent!)}
             >
               ×
@@ -773,7 +802,7 @@ export function BranchRail({
 
         <div className="board-detail-title-row">
           <h2 className="board-detail-title">{rail.name}</h2>
-          <StatusTokenBadge token={rail.status.token} visual={rail.status.visual} />
+          <StatusTokenBadge token={rail.status.token} visual={rail.status.visual} locale={uiLocale} />
         </div>
 
         {rail.summary && <p className="board-rail-summary">{rail.summary}</p>}
@@ -785,7 +814,7 @@ export function BranchRail({
                   key={item.code}
                   className="board-sample-count"
                   data-board-status={item.code}
-                  title={`${sampleCountLabel(item.code)}: ${item.count}`}
+                  title={`${sampleCountLabel(item.code, strings)}: ${item.count}`}
                 >
                   <StatusIcon visual={item.visual} />
                   {item.count}
@@ -799,7 +828,7 @@ export function BranchRail({
 
       <div className="board-rail-scroll">
         {rail.leaves.length === 0 ? (
-          <p className="muted-note">No features on this branch.</p>
+          <p className="muted-note">{strings.board.railEmpty.noBranchFeatures}</p>
         ) : (
           <ul className="board-branch-leaf-list">
             {rail.leaves.map(leaf => (
@@ -808,7 +837,7 @@ export function BranchRail({
                   type="button"
                   className="board-branch-leaf-item"
                   disabled={!leaf.intent.enabled}
-                  title={leaf.intent.disabledReason ?? undefined}
+                  title={localizeBoardDisabledReason(leaf.intent.disabledReason, uiLocale) ?? undefined}
                   onClick={() => onDispatchIntent(leaf.intent)}
                 >
                   <div className="board-branch-leaf-top">
@@ -817,6 +846,7 @@ export function BranchRail({
                     <StatusTokenBadge
                       token={leaf.status.token}
                       visual={leaf.status.visual}
+                      locale={uiLocale}
                       compact
                     />
                   </div>
@@ -884,8 +914,11 @@ export function L1FeatureRail({
               type="button"
               className="btn-icon"
               disabled={!rail.header.zoomOutIntent.enabled}
-              title={rail.header.zoomOutIntent.disabledReason ?? "Back to branch (Esc)"}
-              aria-label="Back to branch"
+              title={
+                localizeBoardDisabledReason(rail.header.zoomOutIntent.disabledReason, rail.boardLocale) ??
+                boardStrings.board.backToBranchHint
+              }
+              aria-label={boardStrings.board.backToBranch}
               onClick={() => onDispatchIntent(rail.header.zoomOutIntent!)}
             >
               ×
@@ -919,7 +952,7 @@ export function L1FeatureRail({
                     key={item.code}
                     className="board-sample-count"
                     data-board-status={item.code}
-                    title={`${sampleCountLabel(item.code)}: ${item.count}`}
+                    title={`${sampleCountLabel(item.code, boardStrings)}: ${item.count}`}
                   >
                     <StatusIcon visual={item.visual} />
                     {item.count}
@@ -945,7 +978,10 @@ export function L1FeatureRail({
                   control.tone === "primary" ? "btn-primary" : "btn-subtle"
                 }`}
                 disabled={!control.intent.enabled || mutationBusy}
-                title={control.intent.disabledReason ?? undefined}
+                title={
+                  localizeBoardDisabledReason(control.intent.disabledReason, rail.boardLocale) ??
+                  undefined
+                }
                 onClick={() => onDispatchIntent(control.intent)}
               >
                 {control.label}
@@ -984,6 +1020,9 @@ export function L1FeatureRail({
                         candidateSha: entry.ready.candidateSha,
                       })
                     : null;
+                  const mergeRebuild = liveItem
+                    ? getActiveMergeRebuild(liveItem, conversationEntries)
+                    : null;
                   return (
                     <BoardM8ReadyCard
                       key={`ready-${entry.ready.workItemId}`}
@@ -993,6 +1032,7 @@ export function L1FeatureRail({
                       boardLocale={rail.boardLocale}
                       mutationBusy={mutationBusy}
                       mergeRefusal={mergeRefusal}
+                      mergeRebuild={mergeRebuild}
                       isLanding={liveItem?.state === "landing"}
                       onDispatchIntent={onDispatchIntent}
                       onDispatchM8={dispatchM8}
@@ -1032,8 +1072,9 @@ export function L1FeatureRail({
                 ))}
                 {rail.sinceLastSeen.remainingCommits > 0 && (
                   <li className="muted-note">
-                    +{rail.sinceLastSeen.remainingCommits} more{" "}
-                    {rail.sinceLastSeen.remainingCommits === 1 ? "commit" : "commits"}
+                    {boardStrings.board.railControls.moreCommits(
+                      rail.sinceLastSeen.remainingCommits,
+                    )}
                   </li>
                 )}
               </ul>
@@ -1055,12 +1096,14 @@ export function L1FeatureRail({
                         <StatusTokenBadge
                           token={change.before}
                           visual={change.beforeVisual}
+                          locale={rail.boardLocale}
                           compact
                         />
                         <span aria-hidden="true">→</span>
                         <StatusTokenBadge
                           token={change.now}
                           visual={change.nowVisual}
+                          locale={rail.boardLocale}
                           compact
                         />
                       </span>
@@ -1078,7 +1121,10 @@ export function L1FeatureRail({
             <div className="board-working-list">
               {rail.workingTasks.length > 0
                 ? rail.workingTasks.map(entry => {
-                    const boardStrings = getStrings(rail.boardLocale);
+                    const liveItem = workItemsById?.get(entry.task.workItemId);
+                    const mergeRebuild = liveItem
+                      ? getActiveMergeRebuild(liveItem, conversationEntries)
+                      : null;
                     return (
                       <div key={entry.task.workItemId} className="board-m8-working-item">
                         <button
@@ -1109,6 +1155,7 @@ export function L1FeatureRail({
                             </span>
                           )}
                         </div>
+                        <MergeRebuildNotice rebuild={mergeRebuild} locale={rail.boardLocale} compact />
                       </div>
                     );
                   })
@@ -1118,7 +1165,7 @@ export function L1FeatureRail({
                       type="button"
                       className="board-pulse-link"
                       onClick={() => onJumpToSession(session.sessionId)}
-                      title="Jump to session in Chat mode"
+                      title={boardStrings.board.railControls.jumpToSession}
                     >
                       <span className="board-pulse-dot" aria-hidden="true" />
                       <span>{session.title}</span>
@@ -1165,7 +1212,7 @@ export function L1FeatureRail({
             {rail.titles.behaviours} ({rail.behaviours.count})
           </h3>
           {rail.behaviours.count === 0 ? (
-            <p className="muted-note">No expected behaviours recorded.</p>
+            <p className="muted-note">{boardStrings.board.railEmpty.noBehaviours}</p>
           ) : (
             <>
               <ul className="board-layer-list">
@@ -1187,7 +1234,7 @@ export function L1FeatureRail({
                   className="btn btn-sm btn-subtle board-collapse-toggle"
                   onClick={() => setShowAllBehaviours(true)}
                 >
-                  Show {hiddenBehaviours} more
+                  {boardStrings.board.railControls.showMore(hiddenBehaviours)}
                 </button>
               )}
               {showAllBehaviours && rail.behaviours.count > rail.behaviours.visibleCount && (
@@ -1196,7 +1243,7 @@ export function L1FeatureRail({
                   className="btn btn-sm btn-subtle board-collapse-toggle"
                   onClick={() => setShowAllBehaviours(false)}
                 >
-                  Show fewer
+                  {boardStrings.board.railControls.showFewer}
                 </button>
               )}
             </>
@@ -1208,7 +1255,7 @@ export function L1FeatureRail({
             {rail.titles.samples} ({rail.samples.count})
           </h3>
           {rail.samples.count === 0 ? (
-            <p className="muted-note">No samples attached to this feature.</p>
+            <p className="muted-note">{boardStrings.board.railEmpty.noSamples}</p>
           ) : (
             <>
               <ul className="board-sample-list">
@@ -1222,7 +1269,12 @@ export function L1FeatureRail({
                       data-layer={sample.layer.code}
                       data-layer-rail={sample.layer.railStyle}
                       disabled={!sample.intent?.enabled}
-                      title={sample.intent?.disabledReason ?? undefined}
+                      title={
+                        localizeBoardDisabledReason(
+                          sample.intent?.disabledReason,
+                          rail.boardLocale,
+                        ) ?? undefined
+                      }
                       onClick={() => {
                         if (sample.intent) onDispatchIntent(sample.intent);
                       }}
@@ -1234,6 +1286,7 @@ export function L1FeatureRail({
                           <StatusTokenBadge
                             token={sample.status.token}
                             visual={sample.status.visual}
+                            locale={rail.boardLocale}
                             compact
                           />
                         </div>
@@ -1260,7 +1313,7 @@ export function L1FeatureRail({
                   className="btn btn-sm btn-subtle board-collapse-toggle"
                   onClick={() => setShowAllSamples(true)}
                 >
-                  Show {hiddenSamples} more
+                  {boardStrings.board.railControls.showMore(hiddenSamples)}
                 </button>
               )}
               {showAllSamples && rail.samples.count > rail.samples.visibleCount && (
@@ -1269,7 +1322,7 @@ export function L1FeatureRail({
                   className="btn btn-sm btn-subtle board-collapse-toggle"
                   onClick={() => setShowAllSamples(false)}
                 >
-                  Show fewer
+                  {boardStrings.board.railControls.showFewer}
                 </button>
               )}
             </>
@@ -1292,7 +1345,7 @@ export function L1FeatureRail({
           </button>
           {pathsExpanded &&
             (rail.paths.count === 0 ? (
-              <p className="muted-note">No paths mapped.</p>
+              <p className="muted-note">{boardStrings.board.railEmpty.noPaths}</p>
             ) : (
               <div className="board-path-list">
                 {rail.paths.items.map(path => (
@@ -1319,8 +1372,9 @@ export function L2SampleRail({
   onOpenTask?: (taskId: string, tab?: TaskPanelTab) => void;
   onDispatchIntent: (intent: BoardIntent) => void;
 }) {
+  const boardStrings = getStrings(rail.boardLocale);
   const verification = rail.verification;
-  const verificationLabel = verification?.referenceLabel ?? STRINGS.boardEvidence.verification;
+  const verificationLabel = verification?.referenceLabel ?? boardStrings.boardEvidence.verification;
   const taskId = verification?.workItemId;
   const taskLabel = verification?.taskLabel;
   const taskLink = taskLabel && (
@@ -1356,8 +1410,11 @@ export function L2SampleRail({
               type="button"
               className="btn-icon"
               disabled={!rail.zoomOutIntent.enabled}
-              title={rail.zoomOutIntent.disabledReason ?? "Back to feature (Esc)"}
-              aria-label="Back to feature"
+              title={
+                localizeBoardDisabledReason(rail.zoomOutIntent.disabledReason, rail.boardLocale) ??
+                boardStrings.board.backToFeatureHint
+              }
+              aria-label={boardStrings.board.backToFeature}
               onClick={() => onDispatchIntent(rail.zoomOutIntent!)}
             >
               ×
@@ -1387,10 +1444,15 @@ export function L2SampleRail({
                 type="button"
                 className="btn btn-sm btn-primary"
                 disabled={!rail.askAgentIntent.enabled}
-                title={rail.askAgentIntent.disabledReason ?? undefined}
+                title={
+                  localizeBoardDisabledReason(
+                    rail.askAgentIntent.disabledReason,
+                    rail.boardLocale,
+                  ) ?? undefined
+                }
                 onClick={() => onDispatchIntent(rail.askAgentIntent!)}
               >
-                Ask an agent
+                {boardStrings.board.actions.askAgent}
               </button>
             )}
             {rail.verify && (
@@ -1400,7 +1462,7 @@ export function L2SampleRail({
                 data-action="verify-sample"
                 data-verify-state={rail.verify.state}
                 disabled={!rail.verify.enabled}
-                title={rail.verify.disabledReason ?? STRINGS.boardEvidence.verifyHint}
+                title={rail.verify.disabledReason ?? boardStrings.boardEvidence.verifyHint}
                 onClick={() => {
                   const params = rail.verify?.intent?.params ?? {
                     featureId: rail.featureId,
@@ -1431,7 +1493,7 @@ export function L2SampleRail({
       <div className="board-rail-scroll">
         {(rail.input !== undefined || rail.output !== undefined) && (
           <section className="board-section">
-            <h3 className="board-section-title">Example</h3>
+            <h3 className="board-section-title">{boardStrings.board.l2.example}</h3>
             <div
               className={`board-layer-item board-l2-io ${
                 rail.layer.code === "verdict" ? "is-highlighted" : ""
@@ -1440,14 +1502,14 @@ export function L2SampleRail({
               data-layer-rail={rail.layer.railStyle}
             >
               <div>
-                <span className="board-kv-label">Input</span>
+                <span className="board-kv-label">{boardStrings.board.l2.input}</span>
                 <div className="board-kv-val">{rail.input ?? "—"}</div>
               </div>
               <span className="board-io-arrow" aria-hidden="true">
                 →
               </span>
               <div>
-                <span className="board-kv-label">Output</span>
+                <span className="board-kv-label">{boardStrings.board.l2.output}</span>
                 <div className="board-kv-val">{rail.output ?? "—"}</div>
               </div>
             </div>
@@ -1455,8 +1517,8 @@ export function L2SampleRail({
         )}
 
         {rail.reasons.length > 0 && (
-          <section className="board-section" aria-label="Status reasons">
-            <h3 className="board-section-title">Reasons</h3>
+          <section className="board-section" aria-label={boardStrings.board.l2.reasons}>
+            <h3 className="board-section-title">{boardStrings.board.l2.reasons}</h3>
             <ul className="board-reason-list">
               {rail.reasons.map(reason => (
                 <li key={reason.code} className="board-reason-item">
@@ -1518,10 +1580,10 @@ export function L2SampleRail({
         {(rail.failureKind !== null || rail.failureMessage !== null) && (
           <section
             className="board-section"
-            aria-label={rail.failureKind ? rail.failureKind.label : "Failure message"}
+            aria-label={rail.failureKind ? rail.failureKind.label : boardStrings.board.l2.failureMessage}
           >
             <h3 className="board-section-title">
-              {rail.failureKind ? rail.failureKind.label : "Failure message"}
+              {rail.failureKind ? rail.failureKind.label : boardStrings.board.l2.failureMessage}
             </h3>
             {rail.failureKind && (
               <p
@@ -1538,8 +1600,8 @@ export function L2SampleRail({
         )}
 
         {!acceptanceOnly && (
-          <section className="board-section" aria-label="Test source">
-            <h3 className="board-section-title">Test source</h3>
+          <section className="board-section" aria-label={boardStrings.board.l2.testSource}>
+            <h3 className="board-section-title">{boardStrings.board.l2.testSource}</h3>
             {rail.source.code === "found" ? (
               <div className="board-source-card">
                 <div className="board-source-meta">
@@ -1572,10 +1634,12 @@ export function L2SampleRail({
         )}
 
         {(!acceptanceOnly || rail.history.length > 0) && (
-          <section className="board-section" aria-label="Run history">
-            <h3 className="board-section-title">History ({rail.history.length})</h3>
+          <section className="board-section" aria-label={boardStrings.board.l2.historyHeading(rail.history.length)}>
+            <h3 className="board-section-title">
+              {boardStrings.board.l2.historyHeading(rail.history.length)}
+            </h3>
             {rail.history.length === 0 ? (
-              <p className="muted-note">No run history recorded for this sample.</p>
+              <p className="muted-note">{boardStrings.board.railEmpty.noHistory}</p>
             ) : (
               <ul className="board-history-list">
                 {rail.history.map((entry, idx) => (
@@ -1611,6 +1675,57 @@ export function L2SampleRail({
         )}
       </div>
     </div>
+  );
+}
+
+export function BoardNotFoundState({
+  project,
+  draftSession,
+  activeDraftSessionId,
+  onJumpToSession,
+  onOpenDraftPicker,
+  onRefresh,
+}: {
+  project: Project;
+  draftSession?: SessionViewModel | null;
+  activeDraftSessionId?: string | null;
+  onJumpToSession: (sessionId: string) => void;
+  onOpenDraftPicker: () => void;
+  onRefresh: () => void;
+}) {
+  return (
+    <section className="board-empty" aria-label={STRINGS.shell.modes.board}>
+      <div className="board-empty-card">
+        <h2>{STRINGS.board.empty.noBoardTitle(project.name)}</h2>
+        <p>
+          {STRINGS.board.empty.noBoardBodyPrefix}
+          <code>.yggdrasill/board.json</code>
+          {STRINGS.board.empty.noBoardBodySuffix}
+        </p>
+        <p className="muted-note">
+          {STRINGS.board.empty.noBoardHintPrefix}
+          <code>{project.path}/.yggdrasill/board.json</code>
+          {STRINGS.board.empty.noBoardHintSuffix}
+        </p>
+
+        {activeDraftSessionId && (
+          <DraftSessionStatusInline
+            session={draftSession ?? null}
+            sessionId={activeDraftSessionId}
+            onJumpToSession={onJumpToSession}
+          />
+        )}
+
+        <div className="board-empty-actions">
+          <button type="button" className="btn btn-primary" onClick={onOpenDraftPicker}>
+            {STRINGS.board.empty.draftBoard}
+          </button>
+          <button type="button" className="btn btn-subtle" onClick={onRefresh}>
+            {STRINGS.board.empty.refresh}
+          </button>
+        </div>
+      </div>
+    </section>
   );
 }
 
@@ -1891,12 +2006,11 @@ export function BoardView({
     }
   }, [m8RefreshTick, projectId, refreshSceneM8]);
 
-  const boardLocale =
-    sceneState.kind === "ready" ? deriveBoardSceneLocale(sceneState.scene) : undefined;
+  const uiLocale = getUiLocale();
 
   const fallbackM8Handlers: BoardM8IntentHandlers = useMemo(
     () => {
-      const actionFailed = getStrings(boardLocale).board.m8.actionFailedFallback;
+      const actionFailed = getStrings(uiLocale).board.m8.actionFailedFallback;
       return {
         resolveApproval: async () => {
           throw new Error(actionFailed);
@@ -1910,13 +2024,13 @@ export function BoardView({
         openTask: (workItemId, tab) => onOpenTask?.(workItemId, tab),
       };
     },
-    [boardLocale, onOpenTask],
+    [uiLocale, onOpenTask],
   );
 
   const handleDispatchM8Intent: BoardM8DispatchFn = useCallback(
     async opts => {
       if (!projectId) {
-        return { ok: false, error: getStrings(boardLocale).board.m8.actionFailedFallback };
+        return { ok: false, error: getStrings(uiLocale).board.m8.actionFailedFallback };
       }
       const handlers = m8Handlers ?? fallbackM8Handlers;
       return dispatchBoardM8Intent({
@@ -1927,11 +2041,11 @@ export function BoardView({
         acceptedConfirmations: opts.acceptedConfirmations,
         requiredConfirmations: opts.requiredConfirmations,
         extraConfirm: opts.extraConfirm,
-        locale: boardLocale,
+        locale: uiLocale,
         onRefreshM8: refreshSceneM8,
       });
     },
-    [boardLocale, fallbackM8Handlers, m8Handlers, projectId, refreshSceneM8],
+    [uiLocale, fallbackM8Handlers, m8Handlers, projectId, refreshSceneM8],
   );
 
   const revisionTick = sceneState.kind === "ready" ? sceneState.revisionTick : 0;
@@ -2388,7 +2502,7 @@ export function BoardView({
     return (
       <div className="empty-workspace">
         <h2>{STRINGS.shell.noProjectTitle}</h2>
-        <p>Add a local Git repository to view its feature board.</p>
+        <p>{STRINGS.board.empty.noProjectBody}</p>
         <button
           type="button"
           className="btn btn-primary"
@@ -2419,10 +2533,10 @@ export function BoardView({
 
   if (sceneState.kind === "loading" || sceneState.kind === "idle") {
     return (
-      <section className="board-empty" aria-label="Board mode">
+      <section className="board-empty" aria-label={STRINGS.shell.modes.board}>
         <div className="board-empty-card">
-          <h2>Loading board…</h2>
-          <p>Fetching board scene for {project.name}.</p>
+          <h2>{STRINGS.board.empty.loadingTitle}</h2>
+          <p>{STRINGS.board.empty.loadingBody(project.name)}</p>
         </div>
       </section>
     );
@@ -2430,39 +2544,15 @@ export function BoardView({
 
   if (sceneState.kind === "not_found") {
     return (
-      <section className="board-empty" aria-label="Board mode">
-        <div className="board-empty-card">
-          <h2>No board for {project.name}</h2>
-          <p>
-            Board mode reads <code>.yggdrasill/board.json</code> in the repository root to map
-            features, behaviours, and live test samples.
-          </p>
-          <p className="muted-note">
-            Have an agent inspect the repository and draft the initial feature map, or create{" "}
-            <code>{project.path}/.yggdrasill/board.json</code> manually.
-          </p>
-
-          {activeDraftSessionId && (
-            <DraftSessionStatusInline
-              session={draftSession}
-              sessionId={activeDraftSessionId}
-              onJumpToSession={onJumpToSession}
-            />
-          )}
-
-          <div className="board-empty-actions">
-            <button type="button" className="btn btn-primary" onClick={openDraftPicker}>
-              Draft the board
-            </button>
-            <button
-              type="button"
-              className="btn btn-subtle"
-              onClick={() => void fetchScene(project.id, true)}
-            >
-              Refresh
-            </button>
-          </div>
-        </div>
+      <>
+        <BoardNotFoundState
+          project={project}
+          draftSession={draftSession}
+          activeDraftSessionId={activeDraftSessionId}
+          onJumpToSession={onJumpToSession}
+          onOpenDraftPicker={openDraftPicker}
+          onRefresh={() => void fetchScene(project.id, true)}
+        />
 
         {draftDialogOpen && (
           <DraftBoardDialog
@@ -2476,22 +2566,22 @@ export function BoardView({
             onClose={() => setDraftDialogOpen(false)}
           />
         )}
-      </section>
+      </>
     );
   }
 
   if (sceneState.kind === "error" || !scene || !headerVm || !hudVm || !l0RailVm || !trunkNodeVm) {
     return (
-      <section className="board-empty" aria-label="Board mode">
+      <section className="board-empty" aria-label={STRINGS.shell.modes.board}>
         <div className="board-empty-card">
-          <h2>Could not load board</h2>
-          <p>{sceneState.kind === "error" ? sceneState.message : "Unknown error"}</p>
+          <h2>{STRINGS.board.empty.loadErrorTitle}</h2>
+          <p>{sceneState.kind === "error" ? sceneState.message : STRINGS.board.empty.unknownError}</p>
           <button
             type="button"
             className="btn btn-primary"
             onClick={() => void fetchScene(project.id, true)}
           >
-            Retry
+            {STRINGS.shell.retry}
           </button>
         </div>
       </section>
@@ -2553,7 +2643,7 @@ export function BoardView({
             ))}
 
             {headerVm.showEscHint && (
-              <span className="board-esc-hint" title="Press Escape to zoom out">
+              <span className="board-esc-hint" title={STRINGS.board.escHintTitle}>
                 Esc ↑
               </span>
             )}
@@ -2600,7 +2690,7 @@ export function BoardView({
                     control.tone === "primary" ? "btn-primary" : "btn-subtle"
                   }`}
                   disabled={!control.intent.enabled || actionBusy}
-                  title={control.intent.disabledReason ?? undefined}
+                  title={localizeBoardDisabledReason(control.intent.disabledReason, uiLocale) ?? undefined}
                   onClick={() => void dispatchIntent(control.intent)}
                 >
                   {control.label}
@@ -2782,11 +2872,8 @@ export function BoardView({
           ) : isMapEmpty ? (
             <div className="board-empty-map">
               <div className="board-empty-card">
-                <h2>No features on this board yet</h2>
-                <p>
-                  Draft the board with an available agent to map user-visible features and bind live
-                  tests.
-                </p>
+                <h2>{STRINGS.board.empty.noFeaturesTitle}</h2>
+                <p>{STRINGS.board.empty.noFeaturesBody}</p>
 
                 {activeDraftSessionId && (
                   <DraftSessionStatusInline
@@ -2802,10 +2889,13 @@ export function BoardView({
                       type="button"
                       className="btn btn-primary"
                       disabled={!draftAction.intent.enabled || actionBusy}
-                      title={draftAction.intent.disabledReason ?? undefined}
+                      title={
+                        localizeBoardDisabledReason(draftAction.intent.disabledReason, uiLocale) ??
+                        undefined
+                      }
                       onClick={() => void dispatchIntent(draftAction.intent)}
                     >
-                      Draft the board
+                      {STRINGS.board.empty.draftBoard}
                     </button>
                   </div>
                 )}
@@ -3168,6 +3258,7 @@ export function BoardView({
                         <StatusTokenBadge
                           token={activeSampleTooltip.meta.status.token}
                           visual={activeSampleTooltip.meta.status.visual}
+                          locale={uiLocale}
                           compact
                         />
                       </div>
@@ -3273,11 +3364,11 @@ export function BoardView({
                         )
                       }
                     >
-                      ← {l1RailVm?.header.title ?? "Back to feature"}
+                      ← {l1RailVm?.header.title ?? STRINGS.board.backToFeature}
                     </button>
                   </div>
                   <div className="board-rail-empty">
-                    <p className="board-rail-empty-title">Could not load sample</p>
+                    <p className="board-rail-empty-title">{STRINGS.board.l2.loadErrorTitle}</p>
                     <p className="board-rail-empty-meta">{sampleState.message}</p>
                     <button
                       type="button"
@@ -3286,7 +3377,7 @@ export function BoardView({
                         void fetchSampleScene(project.id, nav.featureId, nav.sampleId, true)
                       }
                     >
-                      Retry
+                      {STRINGS.board.l2.retry}
                     </button>
                   </div>
                 </div>
@@ -3306,11 +3397,11 @@ export function BoardView({
                         )
                       }
                     >
-                      ← {l1RailVm?.header.title ?? "Back to feature"}
+                      ← {l1RailVm?.header.title ?? STRINGS.board.backToFeature}
                     </button>
                   </div>
                   <div className="board-rail-empty">
-                    <p className="board-rail-empty-title">Loading sample…</p>
+                    <p className="board-rail-empty-title">{STRINGS.board.l2.loading}</p>
                   </div>
                 </div>
               )}

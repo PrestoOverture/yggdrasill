@@ -684,9 +684,9 @@ test("Chinese UI locale (?lang=zh) renders acceptance, confirmation, settings, c
   const revertOnEnBoard = describeL2Verification(revertVerdict, taskNumbers, undefined, "en");
   expect(revertOnEnBoard).toMatchObject({
     referenceLabel: "回退检查记录",
-    headline: "Revert-checked @aaaaaaa (reference only)",
+    headline: "已做回退检查 @aaaaaaa（仅供参考）",
     taskLabel: "来自任务 #8",
-    fullText: "Revert-checked @aaaaaaa (reference only) 来自任务 #8",
+    fullText: "已做回退检查 @aaaaaaa（仅供参考） 来自任务 #8",
   });
 
   const revertOnZhBoard = describeL2Verification(revertVerdict, taskNumbers, undefined, "zh-CN");
@@ -1037,16 +1037,28 @@ test("L2 distinguishes structural acceptance proofs (with and without compiler t
       text: "验收（结构）@abc1234",
     },
   });
-  const zhStructureRail = buildL2RailViewModel(zhStructureSample, null, undefined, { acceptanceTasksById: tasks });
-  expect(zhStructureRail.status.token).toEqual({ code: "passed_verified", text: "通过 · 已验证" });
-  expect(zhStructureRail.verification?.headline).toBe("验收（结构）@abc1234");
-  expect(zhStructureRail.verification?.acceptance?.proofLabel).toBeUndefined();
-  const zhStructureHtml = renderToStaticMarkup(
-    <L2SampleRail rail={zhStructureRail} onDispatchIntent={noop} onOpenTask={noop} />,
+  const zhStructureRailEnUi = buildL2RailViewModel(zhStructureSample, null, undefined, { acceptanceTasksById: tasks });
+  expect(zhStructureRailEnUi.status.token).toEqual({ code: "passed_verified", text: "通过 · 已验证" });
+  expect(zhStructureRailEnUi.verification?.headline).toBe("Acceptance (structure) @abc1234");
+  expect(zhStructureRailEnUi.verification?.acceptance?.proofLabel).toBeUndefined();
+  const zhStructureEnHtml = renderToStaticMarkup(
+    <L2SampleRail rail={zhStructureRailEnUi} onDispatchIntent={noop} onOpenTask={noop} />,
   );
-  expect(zhStructureHtml).toContain("验收（结构）@abc1234");
-  expect(zhStructureHtml).not.toContain("board-verification-proof-kind");
-  expect(zhStructureHtml).toContain('data-board-status="passed_verified"');
+  expect(zhStructureEnHtml).toContain("Acceptance (structure) @abc1234");
+  expect(zhStructureEnHtml).not.toContain("board-verification-proof-kind");
+  expect(zhStructureEnHtml).toContain('data-board-status="passed_verified"');
+
+  setUiLocale("zh");
+  try {
+    const zhStructureRail = buildL2RailViewModel(zhStructureSample, null, undefined, { acceptanceTasksById: tasks });
+    expect(zhStructureRail.verification?.headline).toBe("验收（结构）@abc1234");
+    const zhStructureHtml = renderToStaticMarkup(
+      <L2SampleRail rail={zhStructureRail} onDispatchIntent={noop} onOpenTask={noop} />,
+    );
+    expect(zhStructureHtml).toContain("验收（结构）@abc1234");
+  } finally {
+    setUiLocale("en");
+  }
 
   // 2. Structural proof WITHOUT compiler text (older payload) — EN & ZH UI locales
   const legacyStructureSample = boardSampleSceneSchema.parse({

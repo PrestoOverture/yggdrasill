@@ -12,7 +12,11 @@ import { STRINGS, getStrings, type UiLocale } from "../i18n/strings.js";
 import { formatBoardTimestamp, formatShortSha } from "../state/board.js";
 import { formatLocalizedDateTime } from "../state/m8-legibility.js";
 import { describeAcceptance } from "../state/m8-acceptance.js";
-import type { ActiveMergeRefusal, ConflictMarkersSummary } from "../state/m8-cards.js";
+import type {
+  ActiveMergeRebuild,
+  ActiveMergeRefusal,
+  ConflictMarkersSummary,
+} from "../state/m8-cards.js";
 import {
   buildFalsificationViewModel,
   buildReviewVerdictViewModel,
@@ -840,6 +844,33 @@ export function MergeRefusalNotice({
     >
       <strong className="m8-merge-refusal-label">{strings.cards.landRefusedTitle}</strong>
       <p className="m8-merge-refusal-reason">{refusal.reason}</p>
+    </div>
+  );
+}
+
+export function MergeRebuildNotice({
+  rebuild,
+  locale,
+  compact = false,
+}: {
+  rebuild: ActiveMergeRebuild | null | undefined;
+  locale?: UiLocale;
+  compact?: boolean;
+}) {
+  if (!rebuild) return null;
+  const strings = getStrings(locale);
+  return (
+    <div
+      className={`m8-merge-rebuild-notice ${compact ? "is-compact" : ""}`}
+      role="status"
+      data-merge-rebuilding="true"
+      data-target-branch={rebuild.targetBranch}
+      data-refused-candidate-sha={rebuild.refusedCandidateSha}
+    >
+      <strong className="m8-merge-rebuild-label">{strings.cards.mergeRebuildingTitle}</strong>
+      <p className="m8-merge-rebuild-reason">
+        {strings.cards.mergeRebuildingNotice(rebuild.targetBranch)}
+      </p>
     </div>
   );
 }

@@ -44,6 +44,7 @@ import {
   filterWorkerSessionEventsForTaskThread,
   formatBlockedDependencyDetail,
   formatWorkItemEffectiveModeTitle,
+  getActiveMergeRebuild,
   getActiveMergeRefusal,
   getWorkItemActions,
   getWorkItemDependencyBlocker,
@@ -75,6 +76,7 @@ import {
   HostCheckRunningPill,
   HostCheckStatusPill,
   LandConfirmationBox,
+  MergeRebuildNotice,
   MergeRefusalNotice,
   ReviewVerdictLine,
 } from "./CheckEvidence.js";
@@ -342,9 +344,18 @@ export function TaskPanel({
     () => getActiveMergeRefusal(workItem, mergedRefusalEntries, { inFlight: landBusy }),
     [workItem, mergedRefusalEntries, landBusy],
   );
+  const activeMergeRebuild = useMemo(
+    () => getActiveMergeRebuild(workItem, mergedRefusalEntries),
+    [workItem, mergedRefusalEntries],
+  );
   const statusMeta = useMemo(
-    () => getWorkItemStatusMeta(workItem, { disconnected, mergeRefusal: activeMergeRefusal }),
-    [workItem, disconnected, activeMergeRefusal],
+    () =>
+      getWorkItemStatusMeta(workItem, {
+        disconnected,
+        mergeRefusal: activeMergeRefusal,
+        mergeRebuild: activeMergeRebuild,
+      }),
+    [workItem, disconnected, activeMergeRefusal, activeMergeRebuild],
   );
   const headerBase = useMemo(() => getWorkItemHeaderBase(workItem), [workItem]);
   const effectiveMode = getWorkItemEffectiveMode(workItem);
@@ -719,7 +730,7 @@ export function TaskPanel({
                   />
                 </div>
               )}
-              {workItem.detail && !activeConflictMarkers && !activeMergeRefusal && (
+              {workItem.detail && !activeConflictMarkers && !activeMergeRefusal && !activeMergeRebuild && (
                 <div className="muted-note">{workItem.detail}</div>
               )}
             </div>
@@ -1068,6 +1079,8 @@ export function TaskPanel({
                       {STRINGS.task.actions.landing}
                     </button>
                   </div>
+                ) : activeMergeRebuild ? (
+                  <MergeRebuildNotice rebuild={activeMergeRebuild} />
                 ) : (
                   <p className="muted-note">{STRINGS.task.landNotReadyNote(workItem.state)}</p>
                 )
@@ -1149,6 +1162,7 @@ export function TaskPanel({
               )}
 
               <MergeRefusalNotice refusal={activeMergeRefusal} />
+              {actions.canLand && <MergeRebuildNotice rebuild={activeMergeRebuild} />}
 
               {activeHostCheckConfirm && (
                 <HostCheckConfirmationBox

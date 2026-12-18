@@ -12,6 +12,7 @@ import {
   type GraphNavigationKey,
 } from "../state/board-graph.js";
 import {
+  localizeBoardDisabledReason,
   type BoardLens,
   type BoardPoint,
   type BoardSceneNavState,
@@ -170,7 +171,7 @@ export function BoardGraph({
     <>
       <div className="board-graph-toolbar">
         <p id={helpId}>
-          {scene.graph.empty ? scene.graph.empty.text : (
+          {scene.graph.empty ? STRINGS.board.railControls.noRelations : (
             <>{STRINGS.board.graphHelpSummary(overviewCount, scene.graph.edges.length)}<br /><kbd>R</kbd> {STRINGS.board.graphHelpShortcutSuffix}</>
           )}
         </p>
@@ -181,7 +182,7 @@ export function BoardGraph({
               type="button"
               className="btn btn-sm btn-subtle"
               disabled={!draft.enabled || mutationBusy}
-              title={draft.disabledReason ?? undefined}
+              title={localizeBoardDisabledReason(draft.disabledReason) ?? undefined}
               onClick={() => onDispatchIntent(draft)}
             >
               {STRINGS.board.actions.draftBoard}
@@ -192,7 +193,7 @@ export function BoardGraph({
               type="button"
               className="btn btn-sm btn-subtle"
               disabled={!rearrange.enabled || mutationBusy}
-              title={rearrange.disabledReason ?? undefined}
+              title={localizeBoardDisabledReason(rearrange.disabledReason) ?? undefined}
               onClick={() => onDispatchIntent(rearrange)}
             >
               {STRINGS.board.actions.rearrange}
@@ -237,7 +238,7 @@ export function BoardGraph({
                 data-filter-dimmed={node.filterDimmed ? "true" : undefined}
                 aria-label={[
                   node.title,
-                  node.status.text,
+                  node.nodeMarks.evidenceMark.label,
                   node.concern?.label,
                   node.markers?.needsYou?.text,
                   node.markers?.upcoming?.text,

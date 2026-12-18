@@ -106,14 +106,29 @@ export function decodeHtmlEntities(input: string): string {
   );
 }
 
-function decodeBasicHtmlEntities(input: string): string {
+const BASIC_HTML_ENTITY_RE = /&(?:lt|gt|quot|apos|amp|#39|#x27);/gi;
+const BARE_HTML_BR_RE = /^<br\s*\/?>$/i;
+
+export function decodeBasicHtmlEntities(input: string): string {
   if (!input.includes("&")) return input;
-  return input
-    .replace(/&lt;/g, "<")
-    .replace(/&gt;/g, ">")
-    .replace(/&quot;/g, '"')
-    .replace(/&#39;|&#x27;|&apos;/gi, "'")
-    .replace(/&amp;/g, "&");
+  return input.replace(BASIC_HTML_ENTITY_RE, match => {
+    switch (match.toLowerCase()) {
+      case "&lt;":
+        return "<";
+      case "&gt;":
+        return ">";
+      case "&quot;":
+        return '"';
+      case "&apos;":
+      case "&#39;":
+      case "&#x27;":
+        return "'";
+      case "&amp;":
+        return "&";
+      default:
+        return match;
+    }
+  });
 }
 
 export function isExternalHostname(rawHostname: string): boolean {
@@ -248,7 +263,7 @@ export function evaluateMarkdownUrl(
 }
 
 function extractInlinePlainText(tokens: readonly Token[] | undefined, fallback: string): string {
-  if (!tokens || tokens.length === 0) return fallback;
+  if (!tokens || tokens.length === 0) return decodeBasicHtmlEntities(fallback);
   let out = "";
   for (const token of tokens) {
     switch (token.type) {
@@ -257,7 +272,7 @@ function extractInlinePlainText(tokens: readonly Token[] | undefined, fallback: 
         if (textToken.tokens && textToken.tokens.length > 0) {
           out += extractInlinePlainText(textToken.tokens, textToken.text);
         } else {
-          out += textToken.escaped ? decodeBasicHtmlEntities(textToken.text) : textToken.text;
+          out += decodeBasicHtmlEntities(textToken.text);
         }
         break;
       }
@@ -286,7 +301,15 @@ function extractInlinePlainText(tokens: readonly Token[] | undefined, fallback: 
   return out;
 }
 
-function normalizeInlineTokens(tokens: readonly Token[] | undefined, depth: number): MarkdownInlineNode[] {
+type NormalizeInlineOptions = {
+  allowHtmlBr?: boolean;
+};
+
+function normalizeInlineTokens(
+  tokens: readonly Token[] | undefined,
+  depth: number,
+  opts?: NormalizeInlineOptions,
+): MarkdownInlineNode[] {
   if (!tokens || tokens.length === 0) return [];
   if (depth > MAX_NESTING_DEPTH) {
     return [{ kind: "text", text: tokens.map(token => token.raw ?? "").join("") }];
@@ -298,9 +321,9 @@ function normalizeInlineTokens(tokens: readonly Token[] | undefined, depth: numb
       case "text": {
         const textToken = token as Tokens.Text;
         if (textToken.tokens && textToken.tokens.length > 0) {
-          result.push(...normalizeInlineTokens(textToken.tokens, depth + 1));
+          result.push(...normalizeInlineTokens(textToken.tokens, depth + 1, opts));
         } else {
-          const text = textToken.escaped ? decodeBasicHtmlEntities(textToken.text) : textToken.text;
+          const text = decodeBasicHtmlEntities(textToken.text);
           if (text) result.push({ kind: "text", text });
         }
         break;
@@ -312,14 +335,18 @@ function normalizeInlineTokens(tokens: readonly Token[] | undefined, depth: numb
       }
       case "html": {
         const htmlToken = token as Tokens.HTML | Tokens.Tag;
-        if (htmlToken.text) result.push({ kind: "text", text: htmlToken.text });
+        if (opts?.allowHtmlBr && BARE_HTML_BR_RE.test(htmlToken.text.trim())) {
+          result.push({ kind: "br" });
+        } else if (htmlToken.text) {
+          result.push({ kind: "text", text: htmlToken.text });
+        }
         break;
       }
       case "strong": {
         const strongToken = token as Tokens.Strong;
         result.push({
           kind: "strong",
-          children: normalizeInlineTokens(strongToken.tokens, depth + 1),
+          children: normalizeInlineTokens(strongToken.tokens, depth + 1, opts),
         });
         break;
       }
@@ -327,7 +354,7 @@ function normalizeInlineTokens(tokens: readonly Token[] | undefined, depth: numb
         const emToken = token as Tokens.Em;
         result.push({
           kind: "em",
-          children: normalizeInlineTokens(emToken.tokens, depth + 1),
+          children: normalizeInlineTokens(emToken.tokens, depth + 1, opts),
         });
         break;
       }
@@ -335,7 +362,7 @@ function normalizeInlineTokens(tokens: readonly Token[] | undefined, depth: numb
         const delToken = token as Tokens.Del;
         result.push({
           kind: "del",
-          children: normalizeInlineTokens(delToken.tokens, depth + 1),
+          children: normalizeInlineTokens(delToken.tokens, depth + 1, opts),
         });
         break;
       }
@@ -365,12 +392,15 @@ function normalizeInlineTokens(tokens: readonly Token[] | undefined, depth: numb
         const safeLink = evaluateMarkdownUrl(linkToken.href, { autolink });
         const children = autolink
           ? [{ kind: "text" as const, text: linkToken.text }]
-          : normalizeInlineTokens(linkToken.tokens, depth + 1);
+          : normalizeInlineTokens(linkToken.tokens, depth + 1, opts);
         result.push({
           kind: "link",
           href: linkToken.href,
           safeLink,
-          children: children.length > 0 ? children : [{ kind: "text", text: linkToken.text }],
+          children:
+            children.length > 0
+              ? children
+              : [{ kind: "text", text: decodeBasicHtmlEntities(linkToken.text) }],
         });
         break;
       }
@@ -416,7 +446,7 @@ function normalizeListItemTokens(tokens: readonly Token[], depth: number): Markd
       if (textToken.tokens && textToken.tokens.length > 0) {
         pendingInline.push(...normalizeInlineTokens(textToken.tokens, depth + 1));
       } else {
-        const text = textToken.escaped ? decodeBasicHtmlEntities(textToken.text) : textToken.text;
+        const text = decodeBasicHtmlEntities(textToken.text);
         if (text) pendingInline.push({ kind: "text", text });
       }
       continue;
@@ -495,14 +525,15 @@ function normalizeBlockTokens(tokens: readonly Token[], depth: number): Markdown
       }
       case "table": {
         const tableToken = token as Tokens.Table;
+        const tableInlineOpts: NormalizeInlineOptions = { allowHtmlBr: true };
         const header: MarkdownTableCell[] = tableToken.header.map(cell => ({
           align: cell.align ?? null,
-          children: normalizeInlineTokens(cell.tokens, depth + 1),
+          children: normalizeInlineTokens(cell.tokens, depth + 1, tableInlineOpts),
         }));
         const rows: MarkdownTableCell[][] = tableToken.rows.map(row =>
           row.map(cell => ({
             align: cell.align ?? null,
-            children: normalizeInlineTokens(cell.tokens, depth + 1),
+            children: normalizeInlineTokens(cell.tokens, depth + 1, tableInlineOpts),
           })),
         );
         blocks.push({ kind: "table", header, rows });
@@ -523,7 +554,7 @@ function normalizeBlockTokens(tokens: readonly Token[], depth: number): Markdown
         const textToken = token as Tokens.Text;
         const children = textToken.tokens
           ? normalizeInlineTokens(textToken.tokens, depth + 1)
-          : [{ kind: "text" as const, text: textToken.escaped ? decodeBasicHtmlEntities(textToken.text) : textToken.text }];
+          : [{ kind: "text" as const, text: decodeBasicHtmlEntities(textToken.text) }];
         blocks.push({ kind: "paragraph", children });
         break;
       }

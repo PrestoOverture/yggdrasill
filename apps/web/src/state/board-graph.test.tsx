@@ -139,9 +139,11 @@ describe("Graph rendering", () => {
           if (visible.length) expect(markup).toContain('refX="8" refY="3" orient="auto"');
           expect(markup).not.toContain('role="tooltip"');
           if (scene.graph.empty) {
-            expect(markup).toContain(scene.graph.empty.text);
+            expect(markup).toContain("There are no relations on this board yet.");
             expect(markup).toContain("Draft board");
-            expect(markup).toContain(`disabled="" title="${scene.graph.empty.text}">Re-arrange`);
+            expect(markup).toContain(
+              'disabled="" title="There are no relations on this board yet.">Re-arrange',
+            );
           }
         }
       }

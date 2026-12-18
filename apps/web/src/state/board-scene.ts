@@ -52,7 +52,7 @@ import {
   buildL0ReadyGroup,
   buildL1ComingUp,
   buildL1WaitingForYou,
-  deriveBoardSceneLocale,
+  localizeBoardDisabledReason,
   type BoardFeatureMarkersViewModel,
   type L0AttentionEntry,
   type L0ReadyGroupViewModel,
@@ -63,7 +63,7 @@ import {
 import type { BoardViewMode } from "./preferences.js";
 import { createAnchorChipFromBoard, type ComposerAnchorChip } from "./m8-anchors.js";
 
-import { getStrings, getUiLocale, parseUiLocale, STRINGS, type UiLocale } from "../i18n/strings.js";
+import { getStrings, getUiLocale, STRINGS, type UiLocale } from "../i18n/strings.js";
 
 export * from "./board-tree.js";
 export * from "./board-m8.js";
@@ -998,12 +998,121 @@ export function layoutBoardScene(
   };
 }
 
-export function getLayerVisual(layer: { code: Layer; text: string | null }): LayerVisual {
+export function getLayerVisual(
+  layer: { code: Layer; text: string | null },
+  locale: UiLocale = getUiLocale(),
+): LayerVisual {
+  const strings = getStrings(locale);
+  const visibleLabel =
+    layer.code === "fact"
+      ? strings.board.layers.fact
+      : layer.code === "hypothesis"
+        ? strings.board.layers.hypothesis
+        : layer.code === "verdict"
+          ? strings.board.layers.verdict
+          : null;
   return {
     code: layer.code,
-    visibleLabel: layer.text,
+    visibleLabel,
     railStyle: LAYER_RAIL_STYLE[layer.code],
   };
+}
+
+export function localizeBoardReason(
+  reason: { code: string; text: string },
+  locale: UiLocale = getUiLocale(),
+): { code: string; text: string } {
+  const table: Readonly<Record<string, string>> = getStrings(locale).board.reasons;
+  if (Object.hasOwn(table, reason.code)) {
+    return { code: reason.code, text: table[reason.code]! };
+  }
+  return reason;
+}
+
+export function localizeBoardSignal(
+  signal: BoardScene["map"]["features"][number]["signal"],
+  locale: UiLocale = getUiLocale(),
+): BoardScene["map"]["features"][number]["signal"] {
+  if (!signal) return null;
+  const strings = getStrings(locale);
+  switch (signal.code) {
+    case "failed_since_seen":
+      return { ...signal, text: strings.board.failedSinceSeen };
+    case "active":
+      return { ...signal, text: strings.board.railTitles.workingNow };
+    case "changed_since_seen":
+      return {
+        ...signal,
+        text:
+          signal.commitCount > 0
+            ? strings.board.commits(signal.commitCount)
+            : strings.board.changedSinceSeen,
+      };
+  }
+}
+
+export function localizeBoardStatusText(
+  code: SceneStatusCode,
+  locale: UiLocale = getUiLocale(),
+): string {
+  const strings = getStrings(locale);
+  switch (code) {
+    case "failed":
+      return strings.boardStatus.failed;
+    case "stale":
+      return strings.boardStatus.recheck;
+    case "untested":
+      return strings.boardStatus.untested;
+    case "passed_unfalsified":
+      return strings.boardStatus.passedUnfalsified;
+    case "passed_verified":
+      return strings.boardStatus.passedVerified;
+  }
+}
+
+export function localizeBranchName(branchId: string, name: string, locale: UiLocale = getUiLocale()): string {
+  return branchId === "_unsorted" ? getStrings(locale).board.unsortedBranch : name;
+}
+
+function formatLocalizedBranchStatusLine(
+  featureCount: number,
+  featureStatusCounts: Readonly<Record<SampleStatus, number>>,
+  verifiedSamples: number,
+  unfalsifiedSamples: number,
+  locale: UiLocale = getUiLocale(),
+): string {
+  const strings = getStrings(locale);
+  const parts: string[] = [strings.board.featureCount(featureCount)];
+  for (const status of ["failed", "stale", "untested"] as const) {
+    if (featureStatusCounts[status] > 0) {
+      parts.push(strings.board.branchStatusCount(featureStatusCounts[status], status));
+    }
+  }
+  if (verifiedSamples > 0) {
+    parts.push(strings.board.branchStatusCount(verifiedSamples, "passed_verified"));
+    if (unfalsifiedSamples > 0) {
+      parts.push(strings.board.branchStatusCount(unfalsifiedSamples, "passed_unfalsified"));
+    }
+  }
+  return parts.join(" · ");
+}
+
+function localizeBoardLastRunText(
+  run: NonNullable<BoardScene["hud"]["lastRun"]>,
+  timestampOptions: FormatBoardTimestampOptions,
+  locale: UiLocale = getUiLocale(),
+): string {
+  const strings = getStrings(locale);
+  const startedAtLabel = formatBoardTimestamp(run.startedAt, timestampOptions);
+  return strings.board.lastRun({
+    commit: run.commit,
+    startedAtLabel,
+    exitCode: run.exitCode,
+    timedOut: run.timedOut,
+    timeoutSec: run.timeoutSec,
+    error: run.error,
+    resultCount: run.resultCount,
+  });
 }
 
 export function resolveSalience(salience: SalienceCode, lens: BoardLens): SalienceCode {
@@ -1115,17 +1224,18 @@ export function buildHudViewModel(
     return { ...formatted, intent };
   });
 
+  const uiLocale = getUiLocale();
   const effectiveTimestampOptions: FormatBoardTimestampOptions =
     timestampOptions?.locale !== undefined
       ? timestampOptions
-      : { ...timestampOptions, locale: deriveBoardSceneLocale(scene) };
+      : { ...timestampOptions, locale: uiLocale };
 
   const lastRun = scene.hud.lastRun
     ? {
-        text: formatSceneLastRunText(
-          scene.hud.lastRun.text,
-          scene.hud.lastRun.startedAt,
+        text: localizeBoardLastRunText(
+          scene.hud.lastRun,
           effectiveTimestampOptions,
+          uiLocale,
         ),
         startedAt: scene.hud.lastRun.startedAt,
         isFailure: Boolean(
@@ -1191,6 +1301,7 @@ export function buildBoardHeaderViewModel(
       };
     }
     const branchToMap = branch.intents.find(intent => intent.code === "zoom_to_map") ?? null;
+    const branchLabel = localizeBranchName(branch.branchId, branch.name);
     return {
       breadcrumbLineCount: 1,
       rowCount: 2,
@@ -1200,8 +1311,8 @@ export function buildBoardHeaderViewModel(
         {
           kind: "branch",
           role: "current",
-          text: branch.name,
-          title: branch.name,
+          text: branchLabel,
+          title: branchLabel,
           ellipsize: true,
           isCurrent: true,
           intent: null,
@@ -1235,6 +1346,9 @@ export function buildBoardHeaderViewModel(
   }
 
   if (nav.level === "L1") {
+    const branchId =
+      feature.branch.intent.code === "zoom_to_branch" ? feature.branch.intent.params.branchId : "";
+    const branchLabel = localizeBranchName(branchId, feature.branch.text);
     return {
       breadcrumbLineCount: 1,
       rowCount: 2,
@@ -1244,8 +1358,8 @@ export function buildBoardHeaderViewModel(
         {
           kind: "branch",
           role: "middle",
-          text: feature.branch.text,
-          title: feature.branch.text,
+          text: branchLabel,
+          title: branchLabel,
           ellipsize: true,
           isCurrent: false,
           intent: feature.branch.intent,
@@ -1278,6 +1392,10 @@ export function buildBoardHeaderViewModel(
     mapFeature?.intents.find(intent => intent.code === "zoom_to_feature") ??
     null;
 
+  const l2BranchId =
+    feature.branch.intent.code === "zoom_to_branch" ? feature.branch.intent.params.branchId : "";
+  const l2BranchLabel = localizeBranchName(l2BranchId, feature.branch.text);
+
   return {
     breadcrumbLineCount: 1,
     rowCount: 2,
@@ -1287,8 +1405,8 @@ export function buildBoardHeaderViewModel(
       {
         kind: "branch",
         role: "middle",
-        text: feature.branch.text,
-        title: feature.branch.text,
+        text: l2BranchLabel,
+        title: l2BranchLabel,
         ellipsize: true,
         isCurrent: false,
         intent: feature.branch.intent,
@@ -1356,14 +1474,46 @@ export function buildBranchNodeViewModels(
   scene: BoardScene,
   lens: BoardLens,
 ): readonly BranchNodeViewModel[] {
+  const uiLocale = getUiLocale();
   const railNames = new Map(scene.rail.branches.map(branch => [branch.branchId, branch.name]));
+  const railFeaturesById = new Map(scene.rail.features.map(f => [f.featureId, f] as const));
   const branchesWithEdges = new Set(
     scene.map.edges
       .filter(edge => edge.kind === "branch_feature")
       .map(edge => edge.branchId),
   );
   return scene.map.branches.map(branch => {
-    const fullName = railNames.get(branch.branchId) ?? branch.name;
+    const localizedName = localizeBranchName(branch.branchId, branch.name, uiLocale);
+    const fullName = localizeBranchName(
+      branch.branchId,
+      railNames.get(branch.branchId) ?? branch.name,
+      uiLocale,
+    );
+    const branchFeatures = scene.map.features.filter(f => f.branchId === branch.branchId);
+    const featureStatusCounts: Record<SampleStatus, number> = {
+      failed: 0,
+      stale: 0,
+      untested: 0,
+      passed_verified: 0,
+      passed_unfalsified: 0,
+    };
+    let verifiedSamples = 0;
+    let unfalsifiedSamples = 0;
+    for (const f of branchFeatures) {
+      featureStatusCounts[f.status.code] += 1;
+      const detail = railFeaturesById.get(f.featureId);
+      if (detail) {
+        verifiedSamples += detail.sampleCounts.passed_verified ?? 0;
+        unfalsifiedSamples += detail.sampleCounts.passed_unfalsified;
+      }
+    }
+    const statusLine = formatLocalizedBranchStatusLine(
+      branchFeatures.length,
+      featureStatusCounts,
+      verifiedSamples,
+      unfalsifiedSamples,
+      uiLocale,
+    );
     const selectIntent =
       branch.intents.find(
         (intent): intent is Extract<BoardIntent, { code: "zoom_to_branch" }> =>
@@ -1373,9 +1523,9 @@ export function buildBranchNodeViewModels(
     if (selectIntent) controls.push({ role: "select", intent: selectIntent });
     return {
       branchId: branch.branchId,
-      name: branch.name,
+      name: localizedName,
       fullName,
-      statusLine: branch.statusLine,
+      statusLine,
       sampleCount: branch.sampleCount,
       hasOutgoingEdges: branchesWithEdges.has(branch.branchId),
       status: {
@@ -1387,7 +1537,7 @@ export function buildBranchNodeViewModels(
       effectiveSalience: resolveSalience(branch.salience, lens),
       selectIntent,
       controls,
-      ariaLabel: `${fullName} — ${branch.statusLine} (${branch.status.text})`,
+      ariaLabel: `${fullName} — ${statusLine} (${localizeBoardStatusText(branch.status.code, uiLocale)})`,
     };
   });
 }
@@ -1413,9 +1563,12 @@ export function buildFeatureNodeViewModels(
   disconnected: boolean = false,
   revealedSampleFeatureIds?: ReadonlySet<string>,
 ): readonly FeatureNodeViewModel[] {
+  const uiLocale = getUiLocale();
   const railTitles = new Map(scene.rail.features.map(feature => [feature.featureId, feature.title]));
-  const boardStrings = getStrings(deriveBoardSceneLocale(scene));
+  const boardStrings = getStrings(uiLocale);
   return scene.map.features.map(feature => {
+    const localizedSignal = localizeBoardSignal(feature.signal, uiLocale);
+    const localizedStatusText = localizeBoardStatusText(feature.status.code, uiLocale);
     const visibleLines: FeatureVisibleLine[] = [
       {
         line: 1,
@@ -1431,8 +1584,8 @@ export function buildFeatureNodeViewModels(
         },
       },
     ];
-    if (feature.signal) {
-      visibleLines.push({ line: 2, kind: "signal", signal: feature.signal });
+    if (localizedSignal) {
+      visibleLines.push({ line: 2, kind: "signal", signal: localizedSignal });
     }
 
     const selectIntent =
@@ -1478,13 +1631,13 @@ export function buildFeatureNodeViewModels(
         effectiveSalience: resolveSalience(sample.salience, lens),
         selectIntent: sampleSelectIntent,
         controls: sampleControls,
-        ariaLabel: meta?.ariaLabel ?? `${text} — ${sample.status.text}`,
+        ariaLabel: meta?.ariaLabel ?? `${text} — ${localizeBoardStatusText(sample.status.code, uiLocale)}`,
       };
     });
 
     const fullTitle = railTitles.get(feature.featureId) ?? feature.name;
     const concern = getBoardConcern(scene.rail.attention, feature.featureId, feature.concern);
-    const markers = buildFeatureMarkersViewModel(feature.markers);
+    const markers = buildFeatureMarkersViewModel(feature.markers, uiLocale);
     const workStatus = deriveBoardFeatureWorkStatus(scene, feature.featureId, disconnected);
     const showSamples = Boolean(
       feature.samples.length > 0 && revealedSampleFeatureIds?.has(feature.featureId),
@@ -1492,7 +1645,7 @@ export function buildFeatureNodeViewModels(
     const nodeMarks = deriveBoardNodeMarks({
       status: {
         code: feature.status.code,
-        text: feature.status.text,
+        text: localizedStatusText,
         dotVisual: getSampleDotVisual(feature.status.code),
       },
       concern,
@@ -1507,11 +1660,11 @@ export function buildFeatureNodeViewModels(
     const salience = resolveSalience(feature.salience, lens);
     const ariaLabel = [
       fullTitle,
-      feature.status.text,
+      localizedStatusText,
       concern?.label,
       markers?.needsYou?.text,
       markers?.upcoming?.text,
-      feature.signal?.text,
+      localizedSignal?.text,
     ]
       .filter(Boolean).join(" — ");
 
@@ -1532,7 +1685,7 @@ export function buildFeatureNodeViewModels(
       visibleLines,
       concern,
       ...(markers ? { markers } : {}),
-      signal: feature.signal,
+      signal: localizedSignal,
       samples,
       selectIntent,
       moveIntent,
@@ -1567,29 +1720,26 @@ export function buildL0RailViewModel(
   scene: BoardScene,
   timestampOptions?: FormatBoardTimestampOptions,
 ): L0RailViewModel {
-  const boardLocale = deriveBoardSceneLocale(scene);
+  const uiLocale = getUiLocale();
+  const strings = getStrings(uiLocale);
   const effectiveTimestampOptions: FormatBoardTimestampOptions =
     timestampOptions?.locale !== undefined
       ? timestampOptions
-      : { ...timestampOptions, locale: boardLocale };
+      : { ...timestampOptions, locale: uiLocale };
   return {
     level: "L0",
-    boardLocale,
-    title: scene.rail.titles.attention,
-    m8Titles: scene.m8?.titles ?? null,
+    boardLocale: uiLocale,
+    title: strings.board.railTitles.attention,
+    m8Titles: scene.m8 ? { ...strings.board.m8.titles } : null,
     attention: scene.rail.attention,
-    attentionEntries: buildL0AttentionEntries(scene),
-    readyToMerge: buildL0ReadyGroup(scene),
+    attentionEntries: buildL0AttentionEntries(scene, uiLocale),
+    readyToMerge: buildL0ReadyGroup(scene, uiLocale),
     empty: scene.rail.empty
       ? {
-          text: scene.rail.empty.text,
+          text: strings.board.railEmpty.nothingNeedsYou,
           lastRunLine: scene.hud.lastRun
-            ? formatSceneLastRunText(
-                scene.rail.empty.lastRunLine,
-                scene.hud.lastRun.startedAt,
-                effectiveTimestampOptions,
-              )
-            : scene.rail.empty.lastRunLine,
+            ? localizeBoardLastRunText(scene.hud.lastRun, effectiveTimestampOptions, uiLocale)
+            : strings.board.noRunsYet,
         }
       : null,
   };
@@ -1601,6 +1751,7 @@ export function buildBranchRailViewModel(
 ): BranchRailViewModel | null {
   const branch = scene.rail.branches.find(entry => entry.branchId === branchId);
   if (!branch) return null;
+  const uiLocale = getUiLocale();
 
   const summary = branch.summary?.trim()
     ? branch.summary.trim().replace(/\s+/gu, " ")
@@ -1608,6 +1759,19 @@ export function buildBranchRailViewModel(
   const placeByFeature = new Map(
     scene.map.features.map(feature => [feature.featureId, feature.place] as const),
   );
+  const mapFeatureById = new Map(
+    scene.map.features.map(feature => [feature.featureId, feature] as const),
+  );
+  const railFeatureById = new Map(
+    scene.rail.features.map(feature => [feature.featureId, feature] as const),
+  );
+  const leafStatusCounts: Record<SampleStatus, number> = {
+    failed: 0,
+    stale: 0,
+    untested: 0,
+    passed_verified: 0,
+    passed_unfalsified: 0,
+  };
   const leaves: BranchRailLeafViewModel[] = branch.leaves
     .map((leaf, index) => ({
       leaf,
@@ -1615,15 +1779,25 @@ export function buildBranchRailViewModel(
       place: placeByFeature.get(leaf.featureId) ?? Number.MAX_SAFE_INTEGER,
     }))
     .sort((a, b) => a.place - b.place || a.index - b.index)
-    .map(({ leaf, place }) => ({
-      featureId: leaf.featureId,
-      name: leaf.name,
-      concern: getBoardConcern(scene.rail.attention, leaf.featureId, leaf.concern),
-      place,
-      status: { token: leaf.status, visual: getStatusVisual(leaf.status.code) },
-      line: leaf.line,
-      intent: leaf.intent,
-    }));
+    .map(({ leaf, place }) => {
+      leafStatusCounts[leaf.status.code] += 1;
+      const mapFeature = mapFeatureById.get(leaf.featureId);
+      const railFeature = railFeatureById.get(leaf.featureId);
+      const localizedSignal = mapFeature ? localizeBoardSignal(mapFeature.signal, uiLocale) : null;
+      const localizedReason = railFeature?.primaryReason
+        ? localizeBoardReason(railFeature.primaryReason, uiLocale)
+        : null;
+      const line = localizedSignal?.text ?? localizedReason?.text ?? leaf.line;
+      return {
+        featureId: leaf.featureId,
+        name: leaf.name,
+        concern: getBoardConcern(scene.rail.attention, leaf.featureId, leaf.concern),
+        place,
+        status: { token: leaf.status, visual: getStatusVisual(leaf.status.code) },
+        line,
+        intent: leaf.intent,
+      };
+    });
 
   const leafIds = new Set(branch.leaves.map(leaf => leaf.featureId));
   const sampleCountTotals: BranchSampleCounts = {
@@ -1657,9 +1831,15 @@ export function buildBranchRailViewModel(
   return {
     level: "branch",
     branchId: branch.branchId,
-    name: branch.name,
+    name: localizeBranchName(branch.branchId, branch.name, uiLocale),
     summary,
-    statusLine: branch.statusLine,
+    statusLine: formatLocalizedBranchStatusLine(
+      leaves.length,
+      leafStatusCounts,
+      sampleCountTotals.passed_verified,
+      sampleCountTotals.passed_unfalsified,
+      uiLocale,
+    ),
     status: { token: branch.status, visual: getStatusVisual(branch.status.code) },
     sampleCounts,
     sampleCountTotals,
@@ -1669,12 +1849,21 @@ export function buildBranchRailViewModel(
   };
 }
 
-function formatL1Action(intent: BoardIntent, running: boolean): L1ActionControl {
+function formatL1Action(
+  intent: BoardIntent,
+  running: boolean,
+  locale: UiLocale = getUiLocale(),
+): L1ActionControl {
+  const strings = getStrings(locale);
   switch (intent.code) {
     case "ask_agent":
-      return { label: "Ask an agent", tone: "primary", intent };
+      return { label: strings.board.actions.askAgent, tone: "primary", intent };
     case "run_tests":
-      return { label: running ? "Running tests…" : "Run tests", tone: "subtle", intent };
+      return {
+        label: running ? strings.board.actions.runningTests : strings.board.actions.runTests,
+        tone: "subtle",
+        intent,
+      };
     default:
       return { label: intent.code, tone: "subtle", intent };
   }
@@ -1686,13 +1875,15 @@ export function buildL1RailViewModel(
 ): L1RailViewModel | null {
   const feature = scene.rail.features.find(entry => entry.featureId === featureId);
   if (!feature) return null;
+  const uiLocale = getUiLocale();
+  const strings = getStrings(uiLocale);
 
   const backIntent = feature.intents.find(intent => intent.code === "zoom_to_map") ?? null;
   const zoomOutIntent = feature.intents.find(intent => intent.code === "zoom_out") ?? null;
   const runningTests = scene.hud.running && !scene.hud.runningVerify;
   const actionControls = feature.intents
     .filter(intent => intent.code !== "zoom_out" && intent.code !== "zoom_to_map")
-    .map(intent => formatL1Action(intent, runningTests));
+    .map(intent => formatL1Action(intent, runningTests, uiLocale));
 
   const summary = feature.summary?.trim()
     ? feature.summary.trim().replace(/\s+/gu, " ")
@@ -1724,59 +1915,118 @@ export function buildL1RailViewModel(
       }
     : null;
 
+  const primaryReason = feature.primaryReason
+    ? localizeBoardReason(feature.primaryReason, uiLocale)
+    : null;
+  const statusCount = feature.sampleCounts[feature.status.code] ?? 0;
+  const statusSentence =
+    feature.samples.count > 0
+      ? strings.board.statusSentence(
+          statusCount,
+          feature.samples.count,
+          feature.status.code,
+          primaryReason?.text,
+        )
+      : strings.board.noSamplesSentence;
+  const branchId =
+    feature.branch.intent.code === "zoom_to_branch" ? feature.branch.intent.params.branchId : "";
+  const localizedBranch = {
+    ...feature.branch,
+    text: localizeBranchName(branchId, feature.branch.text, uiLocale),
+  };
+
+  const localizeRelationGroup = (
+    group: BoardScene["rail"]["features"][number]["relations"]["checkNext"],
+  ) => ({
+    ...group,
+    items: group.items.map(item => ({
+      ...item,
+      recheck: item.recheck ? strings.board.railControls.recheckRelation : null,
+    })),
+  });
+
+  const workingTasks = (scene.m8?.working?.filter(entry => entry.featureId === featureId) ?? []).map(
+    entry => ({
+      ...entry,
+      task: { ...entry.task, label: strings.boardEvidence.taskRef(entry.task.number) },
+    }),
+  );
+  const mergedTasks = (scene.m8?.merged?.filter(entry => entry.featureId === featureId) ?? []).map(
+    entry => ({
+      ...entry,
+      task: { ...entry.task, label: strings.boardEvidence.taskRef(entry.task.number) },
+    }),
+  );
+
   return {
     level: "L1",
-    boardLocale: deriveBoardSceneLocale(scene),
+    boardLocale: uiLocale,
     featureId: feature.featureId,
-    titles: scene.rail.titles,
+    titles: { ...strings.board.railTitles },
     header: {
       title: feature.title,
       concern: getBoardConcern(scene.rail.attention, feature.featureId, feature.concern),
-      branch: feature.branch,
+      branch: localizedBranch,
       summary,
       status: { token: feature.status, visual: getStatusVisual(feature.status.code) },
       sampleCounts,
       sampleCountTotals: feature.sampleCounts,
-      primaryReason: feature.primaryReason,
-      statusSentence: feature.statusSentence,
+      primaryReason,
+      statusSentence,
       backIntent,
       zoomOutIntent,
       actionControls,
     },
     sinceLastSeen,
     workingNow: feature.workingNow,
-    workingTasks: scene.m8?.working?.filter(entry => entry.featureId === featureId) ?? [],
-    mergedTasks: scene.m8?.merged?.filter(entry => entry.featureId === featureId) ?? [],
-    waitingForYou: buildL1WaitingForYou(scene, feature),
-    comingUp: buildL1ComingUp(scene, feature),
-    relations: feature.relations,
+    workingTasks,
+    mergedTasks,
+    waitingForYou: buildL1WaitingForYou(scene, feature, uiLocale),
+    comingUp: buildL1ComingUp(scene, feature, uiLocale),
+    relations: {
+      checkNext: localizeRelationGroup(feature.relations.checkNext),
+      dependsOn: localizeRelationGroup(feature.relations.dependsOn),
+    },
     behaviours: {
       count: feature.behaviours.count,
       visibleCount: feature.behaviours.visibleCount,
       items: feature.behaviours.items.map(item => ({
         id: item.id,
         text: item.text,
-        layer: getLayerVisual(item.layer),
+        layer: getLayerVisual(item.layer, uiLocale),
       })),
     },
     samples: {
       count: feature.samples.count,
       visibleCount: feature.samples.visibleCount,
-      items: feature.samples.items.map(sample => ({
-        id: sample.id,
-        text: sample.text,
-        ...(sample.input !== undefined && { input: sample.input }),
-        ...(sample.output !== undefined && { output: sample.output }),
-        layer: getLayerVisual(sample.layer),
-        status: { token: sample.status, visual: getStatusVisual(sample.status.code) },
-        reasons: sample.reasons,
-        summary: sample.summary ?? sample.reasons[0]?.text ?? null,
-        intent:
-          sample.intents.find(
-            (intent): intent is Extract<BoardIntent, { code: "zoom_to_sample" }> =>
-              intent.code === "zoom_to_sample",
-          ) ?? null,
-      })),
+      items: feature.samples.items.map(sample => {
+        const localizedReasons = sample.reasons.map(r => localizeBoardReason(r, uiLocale));
+        let summaryText = sample.summary;
+        if (summaryText === "The test failed." || summaryText === "测试失败。") {
+          summaryText = strings.board.testFailed;
+        } else if (
+          summaryText &&
+          sample.reasons[0] &&
+          summaryText === sample.reasons[0].text
+        ) {
+          summaryText = localizedReasons[0]?.text ?? summaryText;
+        }
+        return {
+          id: sample.id,
+          text: sample.text,
+          ...(sample.input !== undefined && { input: sample.input }),
+          ...(sample.output !== undefined && { output: sample.output }),
+          layer: getLayerVisual(sample.layer, uiLocale),
+          status: { token: sample.status, visual: getStatusVisual(sample.status.code) },
+          reasons: localizedReasons,
+          summary: summaryText ?? localizedReasons[0]?.text ?? null,
+          intent:
+            sample.intents.find(
+              (intent): intent is Extract<BoardIntent, { code: "zoom_to_sample" }> =>
+                intent.code === "zoom_to_sample",
+            ) ?? null,
+        };
+      }),
     },
     paths: feature.paths,
   };
@@ -1784,19 +2034,21 @@ export function buildL1RailViewModel(
 
 export function describeL2FailureKind(
   failureKind: TestResultFailureKind | null | undefined,
+  locale: UiLocale = getUiLocale(),
 ): L2FailureKindMeta | null {
+  const strings = getStrings(locale).board.l2.failureKinds;
   if (failureKind === "error") {
     return {
       kind: "error",
-      label: "Error (did not reach assertion)",
-      description: "Error — the test threw an error and did not reach its assertion.",
+      label: strings.errorLabel,
+      description: strings.errorDescription,
     };
   }
   if (failureKind === "assertion") {
     return {
       kind: "assertion",
-      label: "Assertion failure",
-      description: "Assertion failure — the test reached its assertion and failed.",
+      label: strings.assertionLabel,
+      description: strings.assertionDescription,
     };
   }
   return null;
@@ -1804,24 +2056,29 @@ export function describeL2FailureKind(
 
 export function formatL2HistoryResultText(
   result: BoardSampleScene["history"][number]["result"],
+  locale: UiLocale = getUiLocale(),
 ): string {
-  if (result.code !== "failed") return result.text;
+  const strings = getStrings(locale).board.l2.historyResult;
+  if (result.code === "passed") return strings.passed;
+  if (result.code === "skipped") return strings.skipped;
   if (result.failureKind === "error") {
-    return "error (did not reach assertion)";
+    return strings.error;
   }
   if (result.failureKind === "assertion") {
-    return "assertion failure";
+    return strings.assertion;
   }
-  return result.text;
+  return strings.failed;
 }
 
 export function describeL2Verification(
   verification: BoardSampleScene["verification"],
   taskNumberById?: ReadonlyMap<string, number>,
   acceptanceTasksById?: ReadonlyMap<string, WorkItem>,
-  language?: string,
+  _language?: string,
 ): L2VerificationViewModel | null {
   if (!verification) return null;
+  const uiLocale = getUiLocale();
+  const uiStrings = getStrings(uiLocale);
   const sha = verification.commit ?? verification.candidateSha;
   const shortSha = sha ? sha.slice(0, 7) : null;
   const reason = verification.reason?.trim() || null;
@@ -1830,13 +2087,21 @@ export function describeL2Verification(
     const compilerText = verification.text?.trim() || null;
     const isStructure = verification.proofKind === "structure";
     const verified = verification.state === "verified";
-    const label = verified ? STRINGS.acceptance.provenance : STRINGS.acceptance.noProof;
-    const headline = compilerText ?? (shortSha ? `${label} @${shortSha}` : label);
-    const proofLabel = !compilerText && isStructure ? STRINGS.acceptance.structureProof : undefined;
+    const label = verified ? uiStrings.acceptance.provenance : uiStrings.acceptance.noProof;
+    const isCompilerStructureText = Boolean(
+      compilerText &&
+        isStructure &&
+        /^(?:Acceptance \(structure\)|验收（结构）)\s*@/u.test(compilerText),
+    );
+    const headline =
+      isCompilerStructureText && shortSha
+        ? uiStrings.boardEvidence.structureProof(shortSha)
+        : compilerText ?? (shortSha ? `${label} @${shortSha}` : label);
+    const proofLabel = !compilerText && isStructure ? uiStrings.acceptance.structureProof : undefined;
     const id = verification.workItemId;
     const task = id ? acceptanceTasksById?.get(id) : undefined;
     const taskNumber = id ? task?.number ?? taskNumberById?.get(id) ?? null : null;
-    const taskLabel = taskNumber === null ? null : STRINGS.boardEvidence.taskRef(taskNumber);
+    const taskLabel = taskNumber === null ? null : uiStrings.boardEvidence.taskRef(taskNumber);
     const version = task?.state === "landed" && task.candidateSha === (verification.candidateSha ?? verification.commit)
       ? task.acceptance?.version
       : undefined;
@@ -1844,7 +2109,7 @@ export function describeL2Verification(
     const context = taskLabel ? ` (${taskLabel}${version === undefined ? "" : `, v${version}`})` : "";
     const parts = [`${headline}${context}`];
     if (proofLabel) parts.push(proofLabel);
-    if (inProcess) parts.push(STRINGS.acceptance.isolation["in-process"]);
+    if (inProcess) parts.push(uiStrings.acceptance.isolation["in-process"]);
     return {
       state: verification.state,
       acceptance: {
@@ -1862,14 +2127,14 @@ export function describeL2Verification(
     };
   }
 
-  const strings = revertEvidenceStrings(language);
+  const strings = revertEvidenceStrings(uiLocale);
   const { state, workItemId } = verification;
   const headline = strings.headline(shortSha, state === "verified");
   const taskNumber = workItemId ? taskNumberById?.get(workItemId) ?? null : null;
-  const taskLabel = taskNumber === null ? null : STRINGS.boardEvidence.viaTaskRef(taskNumber);
+  const taskLabel = taskNumber === null ? null : uiStrings.boardEvidence.viaTaskRef(taskNumber);
   return {
     state,
-    referenceLabel: STRINGS.boardEvidence.revertHeading,
+    referenceLabel: uiStrings.boardEvidence.revertHeading,
     headline,
     taskNumber,
     taskLabel,
@@ -1888,6 +2153,8 @@ export function deriveL2VerifyControl(
   scene: Pick<BoardScene, "hud"> | null = null,
   options: L2RailOptions = {},
 ): L2VerifyControlViewModel | null {
+  const uiLocale = getUiLocale();
+  const l2Strings = getStrings(uiLocale).board.l2;
   const runningVerify = sample.runningVerify ?? scene?.hud.runningVerify ?? null;
   const verifyIntent = sample.verifyIntent ?? null;
   const error = options.verifyError?.trim() || null;
@@ -1897,12 +2164,17 @@ export function deriveL2VerifyControl(
     runningVerify.featureId === sample.featureId &&
     runningVerify.sampleId === sample.id
   ) {
-    const statusNote = `Verifying @${runningVerify.head.slice(0, 7)} against @${runningVerify.baseSha.slice(0, 7)}…`;
+    const statusNote = l2Strings.verifyRunningNote(
+      runningVerify.head.slice(0, 7),
+      runningVerify.baseSha.slice(0, 7),
+    );
     return {
       state: "running",
       enabled: false,
-      label: "Verifying…",
-      disabledReason: verifyIntent?.disabledReason ?? "Board verification is already running.",
+      label: l2Strings.verifying,
+      disabledReason:
+        localizeBoardDisabledReason(verifyIntent?.disabledReason, uiLocale) ??
+        l2Strings.verifyAlreadyRunning,
       statusNote,
       error,
       intent: verifyIntent,
@@ -1917,21 +2189,22 @@ export function deriveL2VerifyControl(
     return {
       state: "running",
       enabled: false,
-      label: "Verifying…",
-      disabledReason: "Starting verification…",
-      statusNote: "Starting verification…",
+      label: l2Strings.verifying,
+      disabledReason: l2Strings.startingVerification,
+      statusNote: l2Strings.startingVerification,
       error,
       intent: verifyIntent,
     };
   }
 
   if (!verifyIntent.enabled) {
+    const localizedReason = localizeBoardDisabledReason(verifyIntent.disabledReason, uiLocale);
     return {
       state: "disabled",
       enabled: false,
-      label: "Verify",
-      disabledReason: verifyIntent.disabledReason,
-      statusNote: error ? null : verifyIntent.disabledReason,
+      label: l2Strings.verify,
+      disabledReason: localizedReason,
+      statusNote: error ? null : localizedReason,
       error,
       intent: verifyIntent,
     };
@@ -1940,7 +2213,7 @@ export function deriveL2VerifyControl(
   return {
     state: "idle",
     enabled: true,
-    label: "Verify",
+    label: l2Strings.verify,
     disabledReason: null,
     statusNote: null,
     error,
@@ -1954,6 +2227,8 @@ export function buildL2RailViewModel(
   timestampOptions?: FormatBoardTimestampOptions,
   options: L2RailOptions = {},
 ): L2RailViewModel {
+  const uiLocale = getUiLocale();
+  const l2Strings = getStrings(uiLocale).board.l2;
   const feature = scene?.rail.features.find(feature => feature.featureId === sample.featureId);
   const featureTitle = feature?.title ?? sample.featureId;
   const backIntent = sample.intents.find(intent => intent.code === "zoom_to_feature") ?? null;
@@ -1976,25 +2251,32 @@ export function buildL2RailViewModel(
         }
       : {
           code: "not_found",
-          text: rawSource.text,
+          text:
+            rawSource.text === "Source not found." || rawSource.text === "未找到测试源码。"
+              ? l2Strings.sourceNotFound
+              : rawSource.text,
         };
 
   const failureKind =
-    sample.status.code === "failed" ? describeL2FailureKind(sample.failureKind) : null;
+    sample.status.code === "failed" ? describeL2FailureKind(sample.failureKind, uiLocale) : null;
   const verification = describeL2Verification(
-    sample.verification, options.taskNumberById, options.acceptanceTasksById, sample.language,
+    sample.verification, options.taskNumberById, options.acceptanceTasksById, uiLocale,
   );
   const verify = deriveL2VerifyControl(sample, scene, options);
 
-  const boardLocale = scene ? deriveBoardSceneLocale(scene) : parseUiLocale(sample.language);
   const effectiveTimestampOptions: FormatBoardTimestampOptions =
     timestampOptions?.locale !== undefined
       ? timestampOptions
-      : { ...timestampOptions, locale: boardLocale };
+      : { ...timestampOptions, locale: uiLocale };
+
+  const boundBy =
+    sample.boundBy === "Binding author unknown." || sample.boundBy === "绑定者未知。"
+      ? l2Strings.bindingAuthorUnknown
+      : sample.boundBy;
 
   return {
     level: "L2",
-    boardLocale,
+    boardLocale: uiLocale,
     featureId: sample.featureId,
     sampleId: sample.id,
     featureTitle,
@@ -2002,10 +2284,10 @@ export function buildL2RailViewModel(
     text: sample.text,
     ...(sample.input !== undefined && { input: sample.input }),
     ...(sample.output !== undefined && { output: sample.output }),
-    layer: getLayerVisual(sample.layer),
-    boundBy: sample.boundBy,
+    layer: getLayerVisual(sample.layer, uiLocale),
+    boundBy,
     status: { token: sample.status, visual: getStatusVisual(sample.status.code) },
-    reasons: sample.reasons,
+    reasons: sample.reasons.map(r => localizeBoardReason(r, uiLocale)),
     verification,
     verify,
     failureKind,
@@ -2020,7 +2302,7 @@ export function buildL2RailViewModel(
         startedAtLabel: formatBoardTimestamp(entry.startedAt, effectiveTimestampOptions),
         result: {
           code: entry.result.code,
-          text: formatL2HistoryResultText(entry.result),
+          text: formatL2HistoryResultText(entry.result, uiLocale),
           ...(entryFailureKind !== undefined ? { failureKind: entryFailureKind } : {}),
         },
         durationLabel: entry.durationMs === null ? "—" : formatDuration(entry.durationMs),

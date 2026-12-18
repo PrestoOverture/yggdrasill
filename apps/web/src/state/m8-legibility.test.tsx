@@ -2978,7 +2978,7 @@ describe("Conversation legibility (27.3)", () => {
     );
     expect(convEnHtml).toMatch(/class="m8-card-time"[^>]*>[A-Z][a-z]{2} \d+, \d{2}:\d{2}<\/span>/u);
 
-    // Board keeps following its own scene.language even when UI locale is ZH
+    // Board UI chrome & dates follow the UI locale, not scene.language
     setUiLocale("zh");
     const enBoardScene = {
       rev: 1,
@@ -3026,14 +3026,12 @@ describe("Conversation legibility (27.3)", () => {
     } as unknown as Parameters<typeof buildHudViewModel>[0];
 
     const hudVm = buildHudViewModel(enBoardScene, "all", { timeZone: "Asia/Shanghai" });
-    expect(hudVm.lastRun?.text).toBe("Last run Dec 17, 18:25");
+    expect(hudVm.lastRun?.text).toContain("12月17日 18:25");
+    expect(hudVm.lastRun?.text).toContain("上次运行");
     const l0Vm = buildL0RailViewModel(enBoardScene, { timeZone: "Asia/Shanghai" });
-    expect(l0Vm.empty?.lastRunLine).toBe("Last run Dec 17, 18:25");
+    expect(l0Vm.empty?.lastRunLine).toContain("12月17日 18:25");
 
     const zhBoardScene = { ...enBoardScene, language: "zh" as const };
-    const zhHudVm = buildHudViewModel(zhBoardScene, "all", { timeZone: "Asia/Shanghai" });
-    expect(zhHudVm.lastRun?.text).toBe("Last run 12月17日 18:25");
-
     const enSample = {
       id: "sample-1",
       featureId: "f1",
@@ -3046,12 +3044,17 @@ describe("Conversation legibility (27.3)", () => {
       history: [{ commit: SHA_A, startedAt: iso, result: { code: "passed", text: "Passed" }, durationMs: 10 }],
       intents: [],
     } as unknown as Parameters<typeof buildL2RailViewModel>[0];
-    const l2En = buildL2RailViewModel(enSample, null, { timeZone: "Asia/Shanghai" });
-    expect(l2En.history[0]?.startedAtLabel).toBe("Dec 17, 18:25");
-    const l2Zh = buildL2RailViewModel({ ...enSample, language: "zh" }, null, {
+    const l2InZhUi = buildL2RailViewModel(enSample, null, { timeZone: "Asia/Shanghai" });
+    expect(l2InZhUi.history[0]?.startedAtLabel).toBe("12月17日 18:25");
+
+    setUiLocale("en");
+    const zhHudInEnUi = buildHudViewModel(zhBoardScene, "all", { timeZone: "Asia/Shanghai" });
+    expect(zhHudInEnUi.lastRun?.text).toContain("Dec 17, 18:25");
+    expect(zhHudInEnUi.lastRun?.text).toContain("Last run");
+    const l2ZhBoardInEnUi = buildL2RailViewModel({ ...enSample, language: "zh" }, null, {
       timeZone: "Asia/Shanghai",
     });
-    expect(l2Zh.history[0]?.startedAtLabel).toBe("12月17日 18:25");
+    expect(l2ZhBoardInEnUi.history[0]?.startedAtLabel).toBe("Dec 17, 18:25");
   });
 
   test("31.2 item 4 & item 5: pending approval hint disappears once approvals are resolved (both real entries and demo stub), and demo includes Codex-shaped approval", async () => {
