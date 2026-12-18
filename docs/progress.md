@@ -1140,3 +1140,26 @@ Ranked list, skill comparison and the skill's gaps are in `docs/dogfood/2026-12-
   - **Merge refusal.** The notice reads `landRefusal` when it matches the current candidate.
   - **Checks.** Merged with main in the worktree: 943 pass / 4 skip / 0 fail; typecheck and build OK.
   - **Screenshots.** In `docs/ui-acceptance/32-composer-stop/`. Claude checked the Stop and chip screenshots.
+
+**UI acceptance 32 (Gemini, demo stub + live server on port 4495 with a real Claude coordinator and workers): 17 PASS, 2 FAIL.**
+- **Passed:**
+  - Merge with `.DS_Store`, `junit.xml` and a README edit present: merged, and the files were kept byte for byte.
+  - Merge with an overlapping edit: refused, and the reason, which names `package.json`, is shown on all surfaces and survives a reload.
+  - Stop: one click; the running Task kept going, and the coordinator still knew the project afterwards.
+  - Leading `#n` and its chip; a mid-sentence `#n` goes to the coordinator.
+  - A `#1` redirect was kept in review, with "你的指令 · 1" shown.
+  - Vague request: the coordinator proposed a plan and asked before doing anything.
+- **D9 FAIL:**
+  - The refusal reason is English in the ZH UI.
+  - The Board rail's chrome follows the language in `board.json`, not the UI language.
+- **L2 FAIL:** after "go", the coordinator froze acceptance and ran a baseline check that showed nothing in the UI (0 Tasks). It then asked for an unexplained `docker info` approval. After the test's Stop it had lost the package ID, because the briefing doesn't list acceptance packages.
+- **Also found:**
+  - A Merge click on a Ready Task whose base fell behind (Board commits) silently flips it to Working while it rebuilds.
+  - The empty Board screen is in English.
+  - `<br>` in Markdown tables shows as text, and `&lt;` is double-escaped.
+  - A ZH spacing slip.
+- **L1 is not a clean test of align-first.** The tester's SPEC.md said stack and persistence should be discussed first, so the coordinator was prompted to ask. Re-test with a spec that doesn't hint, e.g. the Conduit spec, in the next round.
+- **Rework:**
+  - 33.1 (Codex): a structured `landRefusal` (kind, paths, branches); acceptance packages in the coordinator briefing; project-level acceptance check activity exposed to the web.
+  - 33.2 (Gemini): Board chrome follows the UI language; a rebuild notice where Merge was; Markdown fixes; ZH copy.
+  - Then 33.3 (Gemini): a localized refusal reason and a visible acceptance check, built on 33.1.
