@@ -599,17 +599,19 @@ describe("M8 Web Shell SSR rendering against stubbed runtime", () => {
       />,
     );
 
-    // ConversationView folds lifecycle cards into one live row per Task (no separate lifecycle cards)
+    // ConversationView folds lifecycle cards into one live row per Task while keeping land_refused visible
     for (const lifecycleKind of [
       "task_created",
       "task_ready",
-      "task_failed",
       "task_stalled",
       "task_base_behind",
       "task_landed",
     ] as const) {
       expect(html).not.toContain(`data-card-kind="${lifecycleKind}"`);
     }
+    expect(html).not.toContain('data-card-id="failed"');
+    expect(html).toContain('data-card-id="land-refused"');
+    expect(html).toContain('data-card-variant="land_refused"');
     expect(html).toContain('data-task-row="task-6"');
     expect(html).toContain('data-task-row="task-1"');
     expect(html).toContain('data-task-row="task-8"');

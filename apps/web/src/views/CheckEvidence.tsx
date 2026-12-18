@@ -12,7 +12,7 @@ import { STRINGS, getStrings, type UiLocale } from "../i18n/strings.js";
 import { formatBoardTimestamp, formatShortSha } from "../state/board.js";
 import { formatLocalizedDateTime } from "../state/m8-legibility.js";
 import { describeAcceptance } from "../state/m8-acceptance.js";
-import type { ConflictMarkersSummary } from "../state/m8-cards.js";
+import type { ActiveMergeRefusal, ConflictMarkersSummary } from "../state/m8-cards.js";
 import {
   buildFalsificationViewModel,
   buildReviewVerdictViewModel,
@@ -816,6 +816,30 @@ export function ReviewVerdictLine({
           {reworkLabel}
         </span>
       )}
+    </div>
+  );
+}
+
+export function MergeRefusalNotice({
+  refusal,
+  locale,
+  compact = false,
+}: {
+  refusal: ActiveMergeRefusal | null | undefined;
+  locale?: UiLocale;
+  compact?: boolean;
+}) {
+  if (!refusal) return null;
+  const strings = getStrings(locale);
+  return (
+    <div
+      className={`m8-merge-refusal-notice ${compact ? "is-compact" : ""}`}
+      role="alert"
+      data-merge-refused="true"
+      data-candidate-sha={refusal.candidateSha}
+    >
+      <strong className="m8-merge-refusal-label">{strings.cards.landRefusedTitle}</strong>
+      <p className="m8-merge-refusal-reason">{refusal.reason}</p>
     </div>
   );
 }

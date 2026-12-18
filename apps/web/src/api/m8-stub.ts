@@ -711,6 +711,8 @@ export function createM8StubRuntime(): M8StubRuntime {
       createdAt: "2026-12-03T09:00:00.000Z",
       updatedAt: "2026-12-03T09:05:00.000Z",
       state: "ready",
+      detail:
+        "Registered checkout has local modifications. Commit or stash changes before merging.",
       sessionId: "worker-1",
       effectiveMode: { id: "workspace-write", name: "Workspace write" },
       worktreeId: "tree-1",
@@ -4641,7 +4643,14 @@ export function createM8StubRuntime(): M8StubRuntime {
       }
       const rev = nextRev(projectId);
       const now = nextDemoTimestamp(projectId);
-      const { baseBehindBy: _bb, hostCheck: _hc, hostCheckRunning: _hcr, falsification: _f, ...rest } = task;
+      const {
+        baseBehindBy: _bb,
+        hostCheck: _hc,
+        hostCheckRunning: _hcr,
+        falsification: _f,
+        detail: _detail,
+        ...rest
+      } = task;
       const nextCandidate = SHA_3;
       const updated = workItemSchema.parse({
         ...rest,
@@ -4850,8 +4859,66 @@ export function createM8StubRuntime(): M8StubRuntime {
 
       const rev = nextRev(projectId);
       const now = nextDemoTimestamp(projectId);
+
+      // Demo scenario: Merge on Task #1's initial candidate is refused because the checkout is dirty.
+      if (projectId === "records" && task.id === "task-1" && task.candidateSha === SHA_D) {
+        const refusalDetail =
+          "Merge needs a clean checkout. Local changes in: .DS_Store. Commit, stash or remove them, then click Merge again.";
+        const { detail: _prevDetail, ...cleanTask } = task;
+        const applyRefusal = (refuseRev: number, refusedAt: string) => {
+          const refusedTask = workItemSchema.parse({
+            ...cleanTask,
+            state: "ready",
+            detail: refusalDetail,
+            updatedAt: refusedAt,
+          });
+          updateWorkItem(refusedTask, refuseRev);
+          const entries = getProjectEntries(projectId);
+          const refusedCard: ConversationCardEntry = {
+            id: `card-${++nextCardCounter}`,
+            projectId,
+            seq: (entries.at(-1)?.seq ?? 0) + 1,
+            createdAt: refusedAt,
+            kind: "card",
+            card: {
+              kind: "task_failed",
+              workItemId: refusedTask.id,
+              taskNumber: refusedTask.number,
+              detail: refusalDetail,
+              failure: {
+                kind: "land_refused",
+                candidateSha: refusedTask.candidateSha!,
+              },
+            },
+          };
+          appendEntry(projectId, refusedCard, refuseRev);
+          return refusedTask;
+        };
+
+        if (typeof window !== "undefined") {
+          const landingTask = workItemSchema.parse({
+            ...cleanTask,
+            state: "landing",
+            updatedAt: now,
+          });
+          updateWorkItem(landingTask, rev);
+          window.setTimeout(() => {
+            const latest = getProjectWorkItems(projectId).find(item => item.id === taskId);
+            if (!latest || latest.state !== "landing" || latest.candidateSha !== payload.candidateSha) {
+              return;
+            }
+            applyRefusal(nextRev(projectId), nextDemoTimestamp(projectId));
+          }, 250);
+          return { status: "accepted", workItem: landingTask };
+        }
+
+        const refusedTask = applyRefusal(rev, now);
+        return { status: "accepted", workItem: refusedTask };
+      }
+
+      const { detail: _clearedDetail, ...landableTask } = task;
       const landed = workItemSchema.parse({
-        ...task,
+        ...landableTask,
         state: "landed",
         landedAt: now,
         updatedAt: now,

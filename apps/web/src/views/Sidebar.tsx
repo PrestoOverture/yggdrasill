@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import type { Project, WorkItem } from "@ygg/protocol";
+import type { ConversationEntry, Project, WorkItem } from "@ygg/protocol";
 import type { StubFileEntry } from "../api/m8-stub.js";
 import type { ConnectionStatus } from "../api/socket.js";
 import { STRINGS } from "../i18n/strings.js";
@@ -11,6 +11,7 @@ export type SidebarProps = {
   projects: readonly Project[];
   selectedProjectId: string | null;
   taskGroups: TaskSidebarGroups;
+  conversationEntries?: readonly ConversationEntry[];
   selectedTaskId: string | null;
   selectedFilePath: string | null;
   sidebarMode: SidebarDisplayMode;
@@ -35,12 +36,14 @@ export type SidebarProps = {
 function TaskGroupList({
   title,
   items,
+  conversationEntries,
   selectedTaskId,
   disconnected,
   onSelectTask,
 }: {
   title: string;
   items: readonly WorkItem[];
+  conversationEntries?: readonly ConversationEntry[];
   selectedTaskId: string | null;
   disconnected: boolean;
   onSelectTask: (taskId: string) => void;
@@ -54,7 +57,7 @@ function TaskGroupList({
       </div>
       <ul className="m8-sidebar-list">
         {items.map(item => {
-          const meta = getWorkItemStatusMeta(item, { disconnected });
+          const meta = getWorkItemStatusMeta(item, { disconnected, entries: conversationEntries });
           const active = item.id === selectedTaskId;
           return (
             <li key={item.id}>
@@ -85,6 +88,7 @@ export function SidebarContent({
   projects,
   selectedProjectId,
   taskGroups,
+  conversationEntries,
   selectedTaskId,
   selectedFilePath,
   onSelectProject,
@@ -223,6 +227,7 @@ export function SidebarContent({
               <TaskGroupList
                 title={STRINGS.sidebar.groups.needs_you}
                 items={taskGroups.needsYou}
+                conversationEntries={conversationEntries}
                 selectedTaskId={selectedTaskId}
                 disconnected={disconnected}
                 onSelectTask={onSelectTask}
@@ -234,6 +239,7 @@ export function SidebarContent({
                     : STRINGS.sidebar.groups.working
                 }
                 items={taskGroups.working}
+                conversationEntries={conversationEntries}
                 selectedTaskId={selectedTaskId}
                 disconnected={disconnected}
                 onSelectTask={onSelectTask}
@@ -241,6 +247,7 @@ export function SidebarContent({
               <TaskGroupList
                 title={STRINGS.sidebar.groups.ready}
                 items={taskGroups.ready}
+                conversationEntries={conversationEntries}
                 selectedTaskId={selectedTaskId}
                 disconnected={disconnected}
                 onSelectTask={onSelectTask}

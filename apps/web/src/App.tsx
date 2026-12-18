@@ -1290,6 +1290,7 @@ export function App({
       detailError: taskDetailState.error,
       workerEvents,
       workItems: activeM8State?.workItems ?? [],
+      conversationEntries: activeM8State?.entries ?? [],
       profiles,
       agents,
       profileChecksByProfileId,
@@ -1479,6 +1480,7 @@ export function App({
         projects={workspace.projects}
         selectedProjectId={selectedProjectId}
         taskGroups={taskGroups}
+        conversationEntries={activeM8State?.entries ?? []}
         selectedTaskId={rightPanel?.kind === "task" ? rightPanel.taskId : null}
         selectedFilePath={rightPanel?.kind === "file" ? rightPanel.filePath : null}
         sidebarMode={shellLayout.sidebarMode}
@@ -1583,6 +1585,7 @@ export function App({
                 onRefreshCatalog={() => void refreshCatalog()}
                 sessions={sessionVms}
                 workItems={activeM8State?.workItems ?? []}
+                conversationEntries={activeM8State?.entries ?? []}
                 boardSignal={workspace.boardSignal}
                 modalOpen={addProjectState.fallbackDialogOpen || settingsOpen}
                 onOpenAddProject={handleStartAddProject}

@@ -1,6 +1,8 @@
 import type {
   AgentEvent,
+  ConversationCard,
   ConversationCardEntry,
+  ConversationEntry,
   WorkItem,
   WorkItemWaitBlocker,
 } from "@ygg/protocol";
@@ -38,6 +40,163 @@ export type WorkItemStatusMeta = {
   tone: WorkItemStatusTone;
   sublabel?: string;
 };
+
+export type ActiveMergeRefusal = {
+  candidateSha: string;
+  reason: string;
+  cardEntryId?: string;
+};
+
+export type MergeRefusalSource =
+  | readonly ConversationEntry[]
+  | readonly ConversationCard[];
+
+const HOST_CHECK_RESTART_DETAIL_RE = /server restarted before saving a host check result/i;
+
+function isConversationEntryItem(
+  item: ConversationEntry | ConversationCard,
+): item is ConversationEntry {
+  return "kind" in item && (item.kind === "card" || item.kind === "message");
+}
+
+/**
+ * Finds the latest `land_refused` card per `workItemId` from conversation entries.
+ * Preserves the card's `candidateSha` so callers can match it against the live Task candidate.
+ */
+export function getLatestLandRefusedByWorkItem(
+  entries: readonly ConversationEntry[],
+): ReadonlyMap<string, ActiveMergeRefusal> {
+  const latest = new Map<string, { seq: number; refusal: ActiveMergeRefusal }>();
+  for (const entry of entries) {
+    if (entry.kind !== "card") continue;
+    const { card } = entry;
+    if (card.kind !== "task_failed" || card.failure?.kind !== "land_refused") continue;
+    const reason = card.detail.trim();
+    if (!reason) continue;
+    const prev = latest.get(card.workItemId);
+    if (!prev || entry.seq >= prev.seq) {
+      latest.set(card.workItemId, {
+        seq: entry.seq,
+        refusal: {
+          candidateSha: card.failure.candidateSha,
+          reason,
+          cardEntryId: entry.id,
+        },
+      });
+    }
+  }
+  return new Map([...latest.entries()].map(([workItemId, info]) => [workItemId, info.refusal]));
+}
+
+/**
+ * Resolves the latest active Merge refusal for a Task's current candidate.
+ * Active only while the Task is still `ready` or `reviewing` with the same `candidateSha`
+ * and no new Merge click is in flight. Clears automatically when the candidate changes,
+ * the Task merges (`landed`), enters `landing`, or leaves ready/reviewing.
+ */
+export function getActiveMergeRefusal(
+  workItem: WorkItem | null | undefined,
+  source?: MergeRefusalSource,
+  options?: {
+    candidateSha?: string;
+    inFlight?: boolean;
+    latestLandRefusedByWorkItem?: ReadonlyMap<string, ActiveMergeRefusal>;
+  },
+): ActiveMergeRefusal | null {
+  if (!workItem || (workItem.state !== "ready" && workItem.state !== "reviewing")) {
+    return null;
+  }
+  if (options?.inFlight) {
+    return null;
+  }
+  const currentCandidateSha = workItem.candidateSha;
+  if (options?.candidateSha && options.candidateSha !== currentCandidateSha) {
+    return null;
+  }
+
+  let latestMatching: { seq: number; refusal: ActiveMergeRefusal } | null = null;
+  let latestAny: { seq: number; refusal: ActiveMergeRefusal } | null = null;
+
+  if (source && source.length > 0) {
+    for (let index = 0; index < source.length; index += 1) {
+      const raw = source[index]!;
+      let card: ConversationCard;
+      let seq = index;
+      let cardEntryId: string | undefined;
+
+      if (isConversationEntryItem(raw)) {
+        if (raw.kind !== "card") continue;
+        card = raw.card;
+        seq = raw.seq;
+        cardEntryId = raw.id;
+      } else {
+        card = raw;
+      }
+
+      if (
+        card.kind !== "task_failed" ||
+        card.workItemId !== workItem.id ||
+        card.failure?.kind !== "land_refused"
+      ) {
+        continue;
+      }
+      const reason = card.detail.trim();
+      if (!reason) continue;
+      const refusal: ActiveMergeRefusal = {
+        candidateSha: card.failure.candidateSha,
+        reason,
+        ...(cardEntryId ? { cardEntryId } : {}),
+      };
+      if (!latestAny || seq >= latestAny.seq) {
+        latestAny = { seq, refusal };
+      }
+      if (card.failure.candidateSha === currentCandidateSha) {
+        if (!latestMatching || seq >= latestMatching.seq) {
+          latestMatching = { seq, refusal };
+        }
+      }
+    }
+  } else if (options?.latestLandRefusedByWorkItem) {
+    const mapped = options.latestLandRefusedByWorkItem.get(workItem.id);
+    if (mapped) {
+      latestAny = { seq: 0, refusal: mapped };
+      if (mapped.candidateSha === currentCandidateSha) {
+        latestMatching = { seq: 0, refusal: mapped };
+      }
+    }
+  }
+
+  const itemDetail = workItem.detail?.trim() ?? "";
+  const isItemDetailHostRestart =
+    itemDetail.length > 0 && HOST_CHECK_RESTART_DETAIL_RE.test(itemDetail);
+  const isItemDetailStaleRefusal =
+    itemDetail.length > 0 &&
+    latestAny !== null &&
+    latestAny.refusal.candidateSha !== currentCandidateSha &&
+    latestAny.refusal.reason === itemDetail;
+
+  if (latestMatching) {
+    if (itemDetail.length > 0 && !isItemDetailHostRestart && !isItemDetailStaleRefusal) {
+      return {
+        candidateSha: currentCandidateSha,
+        reason: itemDetail,
+        ...(latestMatching.refusal.cardEntryId
+          ? { cardEntryId: latestMatching.refusal.cardEntryId }
+          : {}),
+      };
+    }
+    return latestMatching.refusal;
+  }
+
+  if (itemDetail.length > 0 && !isItemDetailHostRestart && !isItemDetailStaleRefusal) {
+    return {
+      candidateSha: currentCandidateSha,
+      reason: itemDetail,
+    };
+  }
+
+  return null;
+}
 
 export type WorkItemActionState = {
   canMessage: boolean;
@@ -349,9 +508,17 @@ export function groupWorkItemsForSidebar(items: readonly WorkItem[]): TaskSideba
  */
 export function getWorkItemStatusMeta(
   item: WorkItem,
-  options?: { disconnected?: boolean },
+  options?: {
+    disconnected?: boolean;
+    entries?: MergeRefusalSource;
+    mergeRefusal?: ActiveMergeRefusal | null;
+  },
 ): WorkItemStatusMeta {
-  const base = getLiveWorkItemStatusMeta(item);
+  const mergeRefusal =
+    options?.mergeRefusal !== undefined
+      ? options.mergeRefusal
+      : getActiveMergeRefusal(item, options?.entries);
+  const base = getLiveWorkItemStatusMeta(item, mergeRefusal);
   if (!options?.disconnected) return base;
 
   const isInFlight =
@@ -371,13 +538,19 @@ export function getWorkItemStatusMeta(
   };
 }
 
-function getLiveWorkItemStatusMeta(item: WorkItem): WorkItemStatusMeta {
+function getLiveWorkItemStatusMeta(
+  item: WorkItem,
+  mergeRefusal: ActiveMergeRefusal | null,
+): WorkItemStatusMeta {
   switch (item.state) {
     case "queued":
       return { label: STRINGS.task.status.queued, tone: "neutral" };
     case "working":
       return { label: STRINGS.task.status.working, tone: "active" };
     case "reviewing":
+      if (mergeRefusal) {
+        return { label: STRINGS.task.status.reviewingMergeRefused, tone: "danger" };
+      }
       return { label: STRINGS.task.status.reviewing, tone: "active" };
     case "waiting": {
       if (item.wait.blocker) {
@@ -405,6 +578,12 @@ function getLiveWorkItemStatusMeta(item: WorkItem): WorkItemStatusMeta {
           label: STRINGS.task.status.ready,
           tone: "active",
           sublabel: STRINGS.checks.hostCheckRunningLabel,
+        };
+      }
+      if (mergeRefusal) {
+        return {
+          label: STRINGS.task.status.readyMergeRefused,
+          tone: "danger",
         };
       }
       const behind = item.baseBehindBy ?? 0;

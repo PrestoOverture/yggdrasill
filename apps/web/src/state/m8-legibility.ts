@@ -25,6 +25,7 @@ import {
 import type { ModelNameCache } from "./agent-settings.js";
 import type { AgentCatalogEntry } from "./catalog.js";
 import { isLandRefusedCard } from "./m8-cards.js";
+import { getActiveMergeRefusal, type ActiveMergeRefusal } from "./m8-tasks.js";
 import { derivePendingDecisionsFromEntries } from "./m8-store.js";
 import {
   resolveTaskWorkerMark,
@@ -128,6 +129,7 @@ export type TaskRowViewModel = {
   hasWarningMark: boolean;
   stallSince: string | null;
   mergeConflict: TaskRowMergeConflict | null;
+  mergeRefusal: ActiveMergeRefusal | null;
   failureOneLine: string | null;
   worker: TaskWorkerMarkViewModel;
   tooltip: string;
@@ -177,6 +179,13 @@ export type ConversationTimelineItem =
       seq: number;
       createdAt: string;
       chip: RoutedChipViewModel;
+    }
+  | {
+      kind: "card";
+      id: string;
+      seq: number;
+      createdAt: string;
+      entry: ConversationCardEntry;
     };
 
 export type LiveBarViewModel = {
@@ -1140,7 +1149,10 @@ export function computeTaskAttempt(params: {
       continue;
     }
     if (card.kind === "task_failed") {
-      if (sawFailureNeedingRetry || (sawCandidateOrFailure && card.failure?.kind !== "land_refused")) {
+      if (card.failure?.kind === "land_refused") {
+        continue;
+      }
+      if (sawFailureNeedingRetry || sawCandidateOrFailure) {
         seqAttempt += 1;
       }
       sawCandidateOrFailure = true;
@@ -1341,6 +1353,8 @@ export function deriveTaskRowViewModel(params: {
       ? resolveMergeConflictDisplay({ card: latestFailedCard, item, strings })
       : null;
 
+  const mergeRefusal = getActiveMergeRefusal(item, lifecycleCards);
+
   const failureOneLine =
     state === "failed"
       ? formatTaskFailureOneLine({ item, latestFailedCard, strings })
@@ -1357,8 +1371,13 @@ export function deriveTaskRowViewModel(params: {
     tone = "needs_you";
     statusLabel = needsYouLabel ?? strings.legibility.states.waiting;
   } else if (state === "ready") {
-    tone = activeStall ? "stalled" : "ready";
-    statusLabel = activeStall ? getStallLabel(activeStall, strings) : strings.legibility.states.ready;
+    if (mergeRefusal) {
+      tone = "ready";
+      statusLabel = strings.legibility.states.readyMergeRefused;
+    } else {
+      tone = activeStall ? "stalled" : "ready";
+      statusLabel = activeStall ? getStallLabel(activeStall, strings) : strings.legibility.states.ready;
+    }
   } else if (state === "landing") {
     tone = activeStall ? "stalled" : "working";
     statusLabel = activeStall
@@ -1384,7 +1403,11 @@ export function deriveTaskRowViewModel(params: {
     statusLabel = getStallLabel(activeStall, strings);
   } else if (state === "reviewing") {
     tone = "working";
-    statusLabel = phase ? getPhaseLabel(phase, strings) : strings.legibility.states.reviewing;
+    statusLabel = mergeRefusal
+      ? strings.legibility.states.reviewingMergeRefused
+      : phase
+        ? getPhaseLabel(phase, strings)
+        : strings.legibility.states.reviewing;
     animated = !disconnected;
   } else {
     // Working (including repairing)
@@ -1440,7 +1463,9 @@ export function deriveTaskRowViewModel(params: {
 
   const hasWarningMark =
     item?.state === "ready" &&
-    (item.checks.outcome === "partial" || item.reviewVerdict?.outcome === "concern");
+    (mergeRefusal !== null ||
+      item.checks.outcome === "partial" ||
+      item.reviewVerdict?.outcome === "concern");
 
   const worker = resolveTaskWorkerMark({
     choice: item ? { profileId: item.profileId, ...(item.model ? { model: item.model } : {}) } : null,
@@ -1486,6 +1511,7 @@ export function deriveTaskRowViewModel(params: {
     hasWarningMark,
     stallSince: activeStall?.since ?? null,
     mergeConflict,
+    mergeRefusal,
     failureOneLine,
     worker,
     tooltip,
@@ -1494,12 +1520,14 @@ export function deriveTaskRowViewModel(params: {
 
 function inferFallbackStateFromCards(cards: readonly ConversationCard[]): WorkItem["state"] {
   for (let idx = cards.length - 1; idx >= 0; idx -= 1) {
-    const kind = cards[idx]!.kind;
-    if (kind === "task_landed") return "landed";
-    if (kind === "task_failed") return "failed";
-    if (kind === "task_ready") return "ready";
-    if (kind === "task_worker_finished") return "reviewing";
-    if (kind === "task_created") return "working";
+    const card = cards[idx]!;
+    if (card.kind === "task_landed") return "landed";
+    if (card.kind === "task_failed") {
+      return isLandRefusedCard(card) ? "ready" : "failed";
+    }
+    if (card.kind === "task_ready") return "ready";
+    if (card.kind === "task_worker_finished") return "reviewing";
+    if (card.kind === "task_created") return "working";
   }
   return "working";
 }
@@ -1646,44 +1674,52 @@ export function buildConversationTimeline(params: {
 
     if (LIFECYCLE_CARD_KINDS.has(card.kind) && "workItemId" in card && card.workItemId) {
       const workItemId = card.workItemId;
-      if (anchorEntryIdByWorkItem.get(workItemId) !== entry.id || emittedTaskRowIds.has(workItemId)) {
-        continue;
+      if (anchorEntryIdByWorkItem.get(workItemId) === entry.id && !emittedTaskRowIds.has(workItemId)) {
+        emittedTaskRowIds.add(workItemId);
+        const item = workItemsById.get(workItemId);
+        const lifecycleCards = lifecycleByWorkItem.get(workItemId) ?? [];
+        const createdCard = lifecycleCards.find(
+          (c): c is Extract<ConversationCard, { kind: "task_created" }> => c.kind === "task_created",
+        );
+        const taskNumber =
+          item?.number ??
+          ("taskNumber" in card ? card.taskNumber : createdCard?.taskNumber ?? 0);
+        const rawTitle = item?.title ?? createdCard?.title ?? strings.legibility.shortNumber(taskNumber);
+        const duplicateTitle = (titleCounts.get(rawTitle.trim().toLowerCase()) ?? 0) > 1;
+        const row = deriveTaskRowViewModel({
+          workItemId,
+          taskNumber,
+          item,
+          createdAt: entry.createdAt,
+          lifecycleCards,
+          outcomes,
+          pendingDecisions,
+          profiles,
+          agents,
+          checksByProfileId,
+          cachedModelNames,
+          duplicateTitle,
+          disconnected,
+          nowMs,
+          strings,
+        });
+        items.push({
+          kind: "task_row",
+          id: `task-row:${workItemId}`,
+          seq: entry.seq,
+          createdAt: item?.createdAt ?? entry.createdAt,
+          row,
+        });
       }
-      emittedTaskRowIds.add(workItemId);
-      const item = workItemsById.get(workItemId);
-      const lifecycleCards = lifecycleByWorkItem.get(workItemId) ?? [];
-      const createdCard = lifecycleCards.find(
-        (c): c is Extract<ConversationCard, { kind: "task_created" }> => c.kind === "task_created",
-      );
-      const taskNumber =
-        item?.number ??
-        ("taskNumber" in card ? card.taskNumber : createdCard?.taskNumber ?? 0);
-      const rawTitle = item?.title ?? createdCard?.title ?? strings.legibility.shortNumber(taskNumber);
-      const duplicateTitle = (titleCounts.get(rawTitle.trim().toLowerCase()) ?? 0) > 1;
-      const row = deriveTaskRowViewModel({
-        workItemId,
-        taskNumber,
-        item,
-        createdAt: entry.createdAt,
-        lifecycleCards,
-        outcomes,
-        pendingDecisions,
-        profiles,
-        agents,
-        checksByProfileId,
-        cachedModelNames,
-        duplicateTitle,
-        disconnected,
-        nowMs,
-        strings,
-      });
-      items.push({
-        kind: "task_row",
-        id: `task-row:${workItemId}`,
-        seq: entry.seq,
-        createdAt: item?.createdAt ?? entry.createdAt,
-        row,
-      });
+      if (isLandRefusedCard(card)) {
+        items.push({
+          kind: "card",
+          id: entry.id,
+          seq: entry.seq,
+          createdAt: entry.createdAt,
+          entry,
+        });
+      }
       continue;
     }
 

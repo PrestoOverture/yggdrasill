@@ -1,6 +1,7 @@
 import { useMemo, useState, type KeyboardEvent } from "react";
 import type {
   AgentEvent,
+  ConversationEntry,
   Profile,
   ProfileCheckResult,
   PublicProfile,
@@ -43,6 +44,7 @@ import {
   filterWorkerSessionEventsForTaskThread,
   formatBlockedDependencyDetail,
   formatWorkItemEffectiveModeTitle,
+  getActiveMergeRefusal,
   getWorkItemActions,
   getWorkItemDependencyBlocker,
   getWorkItemEffectiveMode,
@@ -73,6 +75,7 @@ import {
   HostCheckRunningPill,
   HostCheckStatusPill,
   LandConfirmationBox,
+  MergeRefusalNotice,
   ReviewVerdictLine,
 } from "./CheckEvidence.js";
 import {
@@ -89,6 +92,7 @@ export type TaskPanelProps = {
   detailError: string | null;
   workerEvents: readonly AgentEvent[];
   workItems: readonly WorkItem[];
+  conversationEntries?: readonly ConversationEntry[];
   profiles?: readonly (Profile | PublicProfile)[];
   agents?: readonly Pick<AgentCatalogEntry, "id" | "name">[];
   profileChecksByProfileId?: ReadonlyMap<string, ProfileCheckResult>;
@@ -267,6 +271,7 @@ export function TaskPanel({
   detailError,
   workerEvents,
   workItems,
+  conversationEntries = [],
   profiles,
   agents,
   profileChecksByProfileId,
@@ -299,6 +304,7 @@ export function TaskPanel({
     }
   };
   const [actionBusy, setActionBusy] = useState(false);
+  const [landBusy, setLandBusy] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
   const [messageErrorCanRetry, setMessageErrorCanRetry] = useState(false);
   const [pendingLandConfirm, setPendingLandConfirm] = useState<{
@@ -318,9 +324,27 @@ export function TaskPanel({
   const disconnected = isConnectionDisconnected(connectionStatus, isDemoMode);
   const runHostCheck = onRunHostCheck ?? cardCallbacks.onRunHostCheckTask;
   const actions = useMemo(() => getWorkItemActions(workItem), [workItem]);
+  const taskCards = detail?.cards ?? [];
+  const taskMessages = detail?.messages ?? [];
+  const mergedRefusalEntries = useMemo(() => {
+    if (conversationEntries.length === 0) return taskCards;
+    if (taskCards.length === 0) return conversationEntries;
+    const byId = new Map<string, ConversationEntry>();
+    for (const entry of conversationEntries) {
+      byId.set(entry.id, entry);
+    }
+    for (const card of taskCards) {
+      byId.set(card.id, card);
+    }
+    return [...byId.values()].sort((a, b) => a.seq - b.seq);
+  }, [conversationEntries, taskCards]);
+  const activeMergeRefusal = useMemo(
+    () => getActiveMergeRefusal(workItem, mergedRefusalEntries, { inFlight: landBusy }),
+    [workItem, mergedRefusalEntries, landBusy],
+  );
   const statusMeta = useMemo(
-    () => getWorkItemStatusMeta(workItem, { disconnected }),
-    [workItem, disconnected],
+    () => getWorkItemStatusMeta(workItem, { disconnected, mergeRefusal: activeMergeRefusal }),
+    [workItem, disconnected, activeMergeRefusal],
   );
   const headerBase = useMemo(() => getWorkItemHeaderBase(workItem), [workItem]);
   const effectiveMode = getWorkItemEffectiveMode(workItem);
@@ -379,12 +403,13 @@ export function TaskPanel({
   const matchingCandidateDiff =
     detail && detail.workItem.candidateSha === workItem.candidateSha ? detail.diff : null;
 
-  const taskCards = detail?.cards ?? [];
-  const taskMessages = detail?.messages ?? [];
   const hasPendingApprovalCard = taskCards.some(
     entry => entry.card.kind === "approval" && entry.card.resolution === null,
   );
-  const cardSuperseding = useMemo(() => deriveCardSupersedingMaps(taskCards), [taskCards]);
+  const cardSuperseding = useMemo(
+    () => deriveCardSupersedingMaps(mergedRefusalEntries),
+    [mergedRefusalEntries],
+  );
   const activeConflictMarkers = useMemo(
     () => getActiveConflictMarkersFailure(workItem, taskCards),
     [workItem, taskCards],
@@ -415,8 +440,9 @@ export function TaskPanel({
     return deriveSessionViewModel(syntheticSession, filteredEvents);
   }, [taskCards, workerEvents, workItem]);
 
-  async function runTaskAction(fn: () => Promise<void>) {
+  async function runTaskAction(fn: () => Promise<void>, opts?: { isLand?: boolean }) {
     setActionBusy(true);
+    if (opts?.isLand) setLandBusy(true);
     setActionError(null);
     setMessageErrorCanRetry(false);
     try {
@@ -425,6 +451,7 @@ export function TaskPanel({
       setActionError(err instanceof Error ? err.message : "Task action failed");
     } finally {
       setActionBusy(false);
+      if (opts?.isLand) setLandBusy(false);
     }
   }
 
@@ -692,7 +719,7 @@ export function TaskPanel({
                   />
                 </div>
               )}
-              {workItem.detail && !activeConflictMarkers && (
+              {workItem.detail && !activeConflictMarkers && !activeMergeRefusal && (
                 <div className="muted-note">{workItem.detail}</div>
               )}
             </div>
@@ -1022,7 +1049,15 @@ export function TaskPanel({
                 )}
 
               {!actions.canLand && !workItem.hostCheckRunning && (
-                <p className="muted-note">{STRINGS.task.landNotReadyNote(workItem.state)}</p>
+                workItem.state === "landing" ? (
+                  <div className="m8-land-actions">
+                    <button type="button" className="btn btn-primary" disabled>
+                      {STRINGS.task.actions.landing}
+                    </button>
+                  </div>
+                ) : (
+                  <p className="muted-note">{STRINGS.task.landNotReadyNote(workItem.state)}</p>
+                )
               )}
 
               {actions.needsUnreviewedConfirm && (
@@ -1054,25 +1089,28 @@ export function TaskPanel({
                         });
                         return;
                       }
-                      void runTaskAction(async () => {
-                        const { pendingConfirmation } = await executeLandAttempt({
-                          workItemId: workItem.id,
-                          candidateSha: actions.landCandidateSha!,
-                          checks: workItem.checks,
-                          diffFlags: workItemDiffFlags,
-                          hostCheck: workItem.hostCheck,
-                          liveWorkItem: workItem,
-                          onLand,
-                        });
-                        setPendingLandConfirm(
-                          pendingConfirmation
-                            ? { workItemId: workItem.id, confirmation: pendingConfirmation }
-                            : null,
-                        );
-                      });
+                      void runTaskAction(
+                        async () => {
+                          const { pendingConfirmation } = await executeLandAttempt({
+                            workItemId: workItem.id,
+                            candidateSha: actions.landCandidateSha!,
+                            checks: workItem.checks,
+                            diffFlags: workItemDiffFlags,
+                            hostCheck: workItem.hostCheck,
+                            liveWorkItem: workItem,
+                            onLand,
+                          });
+                          setPendingLandConfirm(
+                            pendingConfirmation
+                              ? { workItemId: workItem.id, confirmation: pendingConfirmation }
+                              : null,
+                          );
+                        },
+                        { isLand: true },
+                      );
                     }}
                   >
-                    {actionBusy ? STRINGS.task.actions.landing : STRINGS.task.actions.land}
+                    {landBusy || actionBusy ? STRINGS.task.actions.landing : STRINGS.task.actions.land}
                   </button>
                   {actions.canRunHostCheck && actions.hostCheckCandidateSha && (
                     <button
@@ -1097,6 +1135,8 @@ export function TaskPanel({
                 </div>
               )}
 
+              <MergeRefusalNotice refusal={activeMergeRefusal} />
+
               {activeHostCheckConfirm && (
                 <HostCheckConfirmationBox
                   confirmation={activeHostCheckConfirm}
@@ -1117,20 +1157,23 @@ export function TaskPanel({
                   confirmation={activeLandConfirm}
                   busy={actionBusy}
                   onConfirm={() =>
-                    void runTaskAction(async () => {
-                      const { pendingConfirmation } = await executeLandConfirmation({
-                        workItemId: workItem.id,
-                        pending: activeLandConfirm,
-                        liveWorkItem: workItem,
-                        fallbackDiffFlags: workItemDiffFlags,
-                        onLand,
-                      });
-                      setPendingLandConfirm(
-                        pendingConfirmation
-                          ? { workItemId: workItem.id, confirmation: pendingConfirmation }
-                          : null,
-                      );
-                    })
+                    void runTaskAction(
+                      async () => {
+                        const { pendingConfirmation } = await executeLandConfirmation({
+                          workItemId: workItem.id,
+                          pending: activeLandConfirm,
+                          liveWorkItem: workItem,
+                          fallbackDiffFlags: workItemDiffFlags,
+                          onLand,
+                        });
+                        setPendingLandConfirm(
+                          pendingConfirmation
+                            ? { workItemId: workItem.id, confirmation: pendingConfirmation }
+                            : null,
+                        );
+                      },
+                      { isLand: true },
+                    )
                   }
                   onCancel={() => setPendingLandConfirm(null)}
                 />

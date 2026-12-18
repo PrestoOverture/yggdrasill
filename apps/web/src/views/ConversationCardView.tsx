@@ -16,6 +16,7 @@ import {
 import {
   deriveCardActions,
   formatConflictMarkersFailure,
+  getActiveMergeRefusal,
   getQuestionResolutionLabel,
   isConflictMarkersCard,
   isLandRefusedCard,
@@ -48,6 +49,7 @@ import {
   HostCheckRunningPill,
   HostCheckStatusPill,
   LandConfirmationBox,
+  MergeRefusalNotice,
   ReviewVerdictLine,
 } from "./CheckEvidence.js";
 
@@ -102,6 +104,7 @@ export function ConversationCardView({
   const { card } = entry;
 
   const [busy, setBusy] = useState(false);
+  const [landBusy, setLandBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [reassignOpen, setReassignOpen] = useState(false);
   const [reassignTargetId, setReassignTargetId] = useState("");
@@ -121,6 +124,14 @@ export function ConversationCardView({
     : undefined;
   const landRefused = isLandRefusedCard(card);
   const conflictMarkers = isConflictMarkersCard(card);
+  const activeMergeRefusal =
+    card.kind === "task_ready" && !actions.isSettled
+      ? getActiveMergeRefusal(liveWorkItem, undefined, {
+          candidateSha: card.candidate.candidateSha,
+          inFlight: landBusy,
+          latestLandRefusedByWorkItem: mergedSuperseding?.latestLandRefusedByWorkItem,
+        })
+      : null;
   const activeLandConfirm =
     card.kind === "task_ready" && !actions.isSettled
       ? resolveVisibleLandConfirmation(
@@ -161,8 +172,9 @@ export function ConversationCardView({
       ? resolveMergeConflictDisplay({ card, item: liveWorkItem })
       : null;
 
-  async function runBusy(fn: () => Promise<void>) {
+  async function runBusy(fn: () => Promise<void>, opts?: { isLand?: boolean }) {
     setBusy(true);
+    if (opts?.isLand) setLandBusy(true);
     setError(null);
     try {
       await fn();
@@ -170,6 +182,7 @@ export function ConversationCardView({
       setError(err instanceof Error ? err.message : "Action failed");
     } finally {
       setBusy(false);
+      if (opts?.isLand) setLandBusy(false);
     }
   }
 
@@ -415,22 +428,27 @@ export function ConversationCardView({
                   setPendingLandConfirm(initialConfirm);
                   return;
                 }
-                void runBusy(async () => {
-                  const { pendingConfirmation } = await executeLandAttempt({
-                    workItemId: card.workItemId,
-                    candidateSha: actions.candidateSha,
-                    checks: card.candidate.checks,
-                    diffFlags: card.candidate.diffFlags,
-                    hostCheck: effectiveHostCheck,
-                    acceptance: readyAcceptance,
-                    liveWorkItem,
-                    onLand: callbacks.onLandTask,
-                  });
-                  setPendingLandConfirm(pendingConfirmation);
-                });
+                void runBusy(
+                  async () => {
+                    const { pendingConfirmation } = await executeLandAttempt({
+                      workItemId: card.workItemId,
+                      candidateSha: actions.candidateSha,
+                      checks: card.candidate.checks,
+                      diffFlags: card.candidate.diffFlags,
+                      hostCheck: effectiveHostCheck,
+                      acceptance: readyAcceptance,
+                      liveWorkItem,
+                      onLand: callbacks.onLandTask,
+                    });
+                    setPendingLandConfirm(pendingConfirmation);
+                  },
+                  { isLand: true },
+                );
               }}
             >
-              {STRINGS.cards.landButton}
+              {landBusy || liveWorkItem?.state === "landing"
+                ? STRINGS.task.actions.landing
+                : STRINGS.cards.landButton}
             </button>
             {actions.canRunHostCheck && (
               <button
@@ -480,6 +498,8 @@ export function ConversationCardView({
             )}
           </div>
 
+          <MergeRefusalNotice refusal={activeMergeRefusal} />
+
           {activeHostCheckConfirm && (
             <HostCheckConfirmationBox
               confirmation={activeHostCheckConfirm}
@@ -503,17 +523,20 @@ export function ConversationCardView({
               confirmation={activeLandConfirm}
               busy={busy}
               onConfirm={() =>
-                void runBusy(async () => {
-                  const { pendingConfirmation } = await executeLandConfirmation({
-                    workItemId: card.workItemId,
-                    pending: activeLandConfirm,
-                    liveWorkItem,
-                    fallbackDiffFlags: card.candidate.diffFlags,
-                    fallbackAcceptance: readyAcceptance,
-                    onLand: callbacks.onLandTask,
-                  });
-                  setPendingLandConfirm(pendingConfirmation);
-                })
+                void runBusy(
+                  async () => {
+                    const { pendingConfirmation } = await executeLandConfirmation({
+                      workItemId: card.workItemId,
+                      pending: activeLandConfirm,
+                      liveWorkItem,
+                      fallbackDiffFlags: card.candidate.diffFlags,
+                      fallbackAcceptance: readyAcceptance,
+                      onLand: callbacks.onLandTask,
+                    });
+                    setPendingLandConfirm(pendingConfirmation);
+                  },
+                  { isLand: true },
+                )
               }
               onCancel={() => setPendingLandConfirm(null)}
             />
