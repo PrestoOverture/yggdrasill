@@ -9,11 +9,14 @@ import {
   compileBoardScene,
   compileBoardSceneM8,
   conversationEntrySchema,
+  parseTaskAddress,
   pickDirectoryResponseSchema,
   profileCheckResultSchema,
   profileChecksResponseSchema,
   projectConversationSchema,
   projectSettingsSchema,
+  stopCoordinatorTurnRequestSchema,
+  stopCoordinatorTurnResponseSchema,
   updateAgentSettingsRequestSchema,
   updateProjectSettingsRequestSchema,
   workItemCandidateSchema,
@@ -49,7 +52,6 @@ import {
 } from "@ygg/protocol";
 import type { CoordinatorAgentInfo } from "../state/m8-coordinator.js";
 import {
-  extractExplicitTaskNumber,
   isAffirmativeApprovalText,
   isTaskClosedForMessages,
 } from "../state/m8-cards.js";
@@ -680,7 +682,8 @@ export function createM8StubRuntime(): M8StubRuntime {
           profileId: "default:claude",
           model: "claude-opus-4-6",
           sessionId: "coordinator-1",
-          status: "idle",
+          status: "running",
+          activeTurnId: "turn-demo-1",
           activity: { kind: "tool", toolKind: "search" },
         },
       }),
@@ -738,6 +741,7 @@ export function createM8StubRuntime(): M8StubRuntime {
         },
       },
       baseBehindBy: 2,
+      personInstructionCount: 2,
     },
     {
       id: "task-2",
@@ -2049,6 +2053,46 @@ export function createM8StubRuntime(): M8StubRuntime {
         nextCheckAt: "2026-12-04T09:14:30.000Z",
       },
     }),
+    workItemSchema.parse({
+      id: "task-35",
+      projectId: "records",
+      number: 35,
+      title: "Trim whitespace in record tags",
+      brief: "Normalize leading and trailing whitespace when saving record tags.",
+      profileId: "default:codex",
+      model: "gpt-5.4",
+      sessionId: "worker-35",
+      worktreeId: "tree-35",
+      branch: "ygg/task-35",
+      targetBranch: "main",
+      featureIds: ["edit"],
+      dependsOn: [],
+      overlappingWorkItemIds: [],
+      createdAt: "2026-12-04T09:07:30.000Z",
+      updatedAt: "2026-12-04T09:09:45.000Z",
+      lastActivityAt: "2026-12-04T09:09:45.000Z",
+      state: "ready",
+      baseSha: SHA_A,
+      tipSha: SHA_27,
+      targetSha: SHA_E,
+      candidateSha: SHA_28,
+      diffStat: " src/edit.ts | 6 +++++-\n 1 file changed, 5 insertions(+), 1 deletion(-)",
+      checks: {
+        outcome: "passed",
+        candidateSha: SHA_28,
+        command: "bun test",
+        cwd: ".",
+        timeoutSec: 900,
+        exitCode: 0,
+        finishedAt: "2026-12-04T09:09:15.000Z",
+      },
+      landRefusal: {
+        candidateSha: SHA_28,
+        reason:
+          "Merge refused: local changes overlap src/edit.ts. Commit, stash or remove them, then click Merge again.",
+        at: "2026-12-04T09:09:45.000Z",
+      },
+    }),
   );
 
   const forcedAcceptanceOutcomes = new Map<string, TaskOutcome[]>();
@@ -2152,6 +2196,7 @@ export function createM8StubRuntime(): M8StubRuntime {
         messageId: "followup",
         workItemMessageId: "worker-msg-1",
         delivery: "queued",
+        source: "user",
       },
     },
     {
@@ -2170,6 +2215,7 @@ export function createM8StubRuntime(): M8StubRuntime {
           targetSha: SHA_C,
           candidateSha: SHA_D,
           diffStat: " src/records.ts | 11 +++++++++--\n test/records.test.ts | 8 ++++++++\n 2 files changed, 17 insertions(+), 2 deletions(-)",
+          personInstructionCount: 2,
           checks: {
             outcome: "passed",
             candidateSha: SHA_D,
@@ -3507,6 +3553,27 @@ export function createM8StubRuntime(): M8StubRuntime {
 
   const taskMessagesByTaskId = new Map<string, WorkItemMessage[]>([
     [
+      "task-1",
+      [
+        workItemMessageSchema.parse({
+          id: "worker-msg-t1-1",
+          workItemId: "task-1",
+          source: "user",
+          text: "Trim whitespace around the record ID before comparing.",
+          createdAt: "2026-12-03T09:01:00.000Z",
+          delivery: "delivered",
+        }),
+        workItemMessageSchema.parse({
+          id: "worker-msg-t1-2",
+          workItemId: "task-1",
+          source: "user",
+          text: "Return null for empty IDs instead of throwing.",
+          createdAt: "2026-12-03T09:02:30.000Z",
+          delivery: "delivered",
+        }),
+      ],
+    ],
+    [
       "task-2",
       [
         workItemMessageSchema.parse({
@@ -4098,7 +4165,7 @@ export function createM8StubRuntime(): M8StubRuntime {
       const entries = getProjectEntries(projectId);
       const items = getProjectWorkItems(projectId);
       const forceCoordinator = payload.route === "coordinator";
-      const explicitTaskNum = forceCoordinator ? null : extractExplicitTaskNumber(payload.text);
+      const explicitTaskNum = forceCoordinator ? null : parseTaskAddress(payload.text);
       const targetTask =
         explicitTaskNum !== null
           ? items.find(item => item.number === explicitTaskNum)
@@ -4107,8 +4174,12 @@ export function createM8StubRuntime(): M8StubRuntime {
       if (explicitTaskNum !== null && !targetTask) {
         throw new ApiClientError(404, `Task #${explicitTaskNum} not found`);
       }
-      if (targetTask && isTaskClosedForMessages(targetTask)) {
-        throw new ApiClientError(409, "Task cannot accept messages in its current state");
+      if (targetTask && (isTaskClosedForMessages(targetTask) || targetTask.hostCheckRunning)) {
+        throw new ApiClientError(
+          409,
+          "Task cannot accept messages in its current state",
+          "task_unavailable",
+        );
       }
       if (!targetTask && !configuredCoord) {
         throw new ApiClientError(
@@ -4178,6 +4249,7 @@ export function createM8StubRuntime(): M8StubRuntime {
             messageId: msgId,
             workItemMessageId: wmId,
             delivery: "queued",
+            source: "user",
           },
         };
         appendEntry(projectId, routeCard, rev);
@@ -4224,6 +4296,42 @@ export function createM8StubRuntime(): M8StubRuntime {
       }
 
       return userEntry;
+    },
+
+    async stopCoordinatorTurn(projectId, payload) {
+      findProject(projectId);
+      const parsed = stopCoordinatorTurnRequestSchema.parse(payload);
+      const current = conversationsByProject.get(projectId);
+      const coordinator = current?.coordinator;
+      if (!coordinator || coordinator.activeTurnId !== parsed.turnId) {
+        throw new ApiClientError(409, "This coordinator turn is no longer active");
+      }
+
+      const rev = nextRev(projectId);
+      const { activeTurnId: _turnId, activity: _activity, ...restCoord } = coordinator;
+      const nextConversation: ProjectConversation = projectConversationSchema.parse({
+        projectId,
+        coordinator: {
+          ...restCoord,
+          sessionId: null,
+          status: "closed",
+          detail: "Your next message starts the coordinator.",
+        },
+      });
+      conversationsByProject.set(projectId, nextConversation);
+      emit({ type: "m8_conversation", revision: rev, conversation: nextConversation });
+
+      const items = getProjectWorkItems(projectId);
+      const workingTaskNumbers = items
+        .filter(item => item.state === "working" || item.state === "landing" || item.hostCheckRunning)
+        .map(item => item.number)
+        .sort((a, b) => a - b);
+
+      return stopCoordinatorTurnResponseSchema.parse({
+        turnId: parsed.turnId,
+        workingTaskNumbers,
+        runningAcceptanceChecks: 0,
+      });
     },
 
     async selectCoordinator(projectId, payload) {
@@ -4496,6 +4604,8 @@ export function createM8StubRuntime(): M8StubRuntime {
           falsification: _f,
           reviewVerdict: _rv,
           baseBehindBy: _bb,
+          landRefusal: _lr,
+          personInstructionCount: _pic,
           ...rest
         } = task;
         updateWorkItem(
@@ -4543,16 +4653,67 @@ export function createM8StubRuntime(): M8StubRuntime {
       if (!routeEntry || routeEntry.card.kind !== "task_routed") {
         throw new Error(`Route card ${payload.routeCardId} not found`);
       }
+
+      const routeCard = routeEntry.card;
+      const oldTaskId = routeCard.workItemId;
       const items = getProjectWorkItems(projectId);
+      const rev = nextRev(projectId);
+      const now = nextDemoTimestamp(projectId);
+
+      if ("target" in payload && payload.target === "coordinator") {
+        if (routeCard.delivery !== "queued" || routeCard.source === "coordinator") {
+          throw new ApiClientError(409, "Only a queued person message can be redirected to the coordinator");
+        }
+        const oldMsgs = taskMessagesByTaskId.get(oldTaskId) ?? [];
+        const movedMsgIdx = oldMsgs.findIndex(m => m.id === routeCard.workItemMessageId);
+        if (movedMsgIdx >= 0 && oldMsgs[movedMsgIdx]) {
+          oldMsgs[movedMsgIdx] = { ...oldMsgs[movedMsgIdx]!, delivery: "cancelled" };
+        }
+        const updatedCard: ConversationCardEntry & {
+          card: Extract<ConversationCardEntry["card"], { kind: "task_routed" }>;
+        } = {
+          ...routeEntry,
+          card: {
+            ...routeCard,
+            delivery: "cancelled",
+            reassignedTo: "coordinator",
+          },
+        };
+        const entryIdx = entries.findIndex(entry => entry.id === routeEntry.id);
+        entries[entryIdx] = updatedCard;
+        emit({ type: "m8_conversation_entry", revision: rev, entry: updatedCard });
+
+        const prevTask = items.find(item => item.id === oldTaskId);
+        if (prevTask) updateWorkItem({ ...prevTask, updatedAt: now }, rev);
+
+        const conv = conversationsByProject.get(projectId);
+        if (conv?.coordinator) {
+          const origMsg = entries.find(
+            (e): e is ConversationMessageEntry => e.kind === "message" && e.id === routeCard.messageId,
+          );
+          const coordEntry: ConversationMessageEntry = {
+            id: `msg-${++nextIdCounter}`,
+            projectId,
+            seq: (entries.at(-1)?.seq ?? 0) + 1,
+            createdAt: now,
+            kind: "message",
+            message: {
+              role: "coordinator",
+              text: `Received redirected message from Task #${routeCard.taskNumber}: "${origMsg?.message.text ?? ""}".`,
+              sessionId: conv.coordinator.sessionId ?? "coordinator-1",
+              status: "complete",
+            },
+          };
+          appendEntry(projectId, coordEntry, rev);
+        }
+
+        return updatedCard;
+      }
+
       const targetTask = items.find(item => item.id === payload.targetWorkItemId);
       if (!targetTask) {
         throw new Error(`Target task ${payload.targetWorkItemId} not found`);
       }
-
-      const routeCard = routeEntry.card;
-      const oldTaskId = routeCard.workItemId;
-      const rev = nextRev(projectId);
-      const now = nextDemoTimestamp(projectId);
 
       const oldMsgs = taskMessagesByTaskId.get(oldTaskId) ?? [];
       const movedMsgIdx = oldMsgs.findIndex(m => m.id === routeCard.workItemMessageId);
@@ -4649,6 +4810,7 @@ export function createM8StubRuntime(): M8StubRuntime {
         hostCheckRunning: _hcr,
         falsification: _f,
         detail: _detail,
+        landRefusal: _lr,
         ...rest
       } = task;
       const nextCandidate = SHA_3;
@@ -4864,12 +5026,17 @@ export function createM8StubRuntime(): M8StubRuntime {
       if (projectId === "records" && task.id === "task-1" && task.candidateSha === SHA_D) {
         const refusalDetail =
           "Merge needs a clean checkout. Local changes in: .DS_Store. Commit, stash or remove them, then click Merge again.";
-        const { detail: _prevDetail, ...cleanTask } = task;
+        const { detail: _prevDetail, landRefusal: _prevRefusal, ...cleanTask } = task;
         const applyRefusal = (refuseRev: number, refusedAt: string) => {
           const refusedTask = workItemSchema.parse({
             ...cleanTask,
             state: "ready",
             detail: refusalDetail,
+            landRefusal: {
+              candidateSha: cleanTask.candidateSha!,
+              reason: refusalDetail,
+              at: refusedAt,
+            },
             updatedAt: refusedAt,
           });
           updateWorkItem(refusedTask, refuseRev);
@@ -4916,7 +5083,7 @@ export function createM8StubRuntime(): M8StubRuntime {
         return { status: "accepted", workItem: refusedTask };
       }
 
-      const { detail: _clearedDetail, ...landableTask } = task;
+      const { detail: _clearedDetail, landRefusal: _clearedRefusal, ...landableTask } = task;
       const landed = workItemSchema.parse({
         ...landableTask,
         state: "landed",

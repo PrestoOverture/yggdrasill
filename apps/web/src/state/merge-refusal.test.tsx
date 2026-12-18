@@ -537,7 +537,7 @@ describe("Merge refusal rendering across all three surfaces (EN & ZH) and demo s
         onDispatchIntent={() => {}}
       />,
     );
-    expect(l0AfterRebaseHtml).not.toContain('data-merge-refused="true"');
+    expect(l0AfterRebaseHtml).not.toContain('data-work-item-id="task-1" data-merge-refused="true"');
     expect(l0AfterRebaseHtml).not.toContain(REFUSAL_REASON);
 
     // 3. Task lands -> refusal does not show

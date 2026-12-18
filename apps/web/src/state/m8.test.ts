@@ -1689,13 +1689,17 @@ describe("M8 partial checks, diff flags, failure kinds, and Land confirmation fl
   });
 });
 
-describe("M8 closed-Task #n coordinator fallback (12.8)", () => {
-  it("matches the server's #n detection anywhere in text while ignoring embedded tokens", () => {
+describe("M8 closed-Task #n coordinator fallback (12.8 + 32.5 leading-#n)", () => {
+  it("agrees with @ygg/protocol parseTaskAddress: only leading #n routes; mid-sentence #n is prose", () => {
     expect(extractExplicitTaskNumber("#2 fix the check")).toBe(2);
-    expect(extractExplicitTaskNumber("please ask #2 to retry")).toBe(2);
-    expect(extractExplicitTaskNumber("check (#12) and #3")).toBe(12);
-    expect(extractExplicitTaskNumber("see #2.")).toBe(2);
-    expect(extractExplicitTaskNumber("line1\n#42 done")).toBe(42);
+    expect(extractExplicitTaskNumber("#2: fix the check")).toBe(2);
+    expect(extractExplicitTaskNumber("  #12 retry")).toBe(12);
+    expect(extractExplicitTaskNumber("please ask #2 to retry")).toBeNull();
+    expect(extractExplicitTaskNumber("check (#12) and #3")).toBeNull();
+    expect(extractExplicitTaskNumber("see #2.")).toBeNull();
+    expect(extractExplicitTaskNumber("line1\n#42 done")).toBeNull();
+    expect(extractExplicitTaskNumber("#2")).toBeNull();
+    expect(extractExplicitTaskNumber("#2   ")).toBeNull();
     expect(extractExplicitTaskNumber("foo#2")).toBeNull();
     expect(extractExplicitTaskNumber("#2abc")).toBeNull();
     expect(extractExplicitTaskNumber("_#2")).toBeNull();
@@ -1703,73 +1707,86 @@ describe("M8 closed-Task #n coordinator fallback (12.8)", () => {
     expect(extractExplicitTaskNumber("no task reference here")).toBeNull();
   });
 
-  it("blocks #2 (start or mid-sentence) for closed states, offers coordinator send with unchanged text, and keeps text on Keep editing", async () => {
+  it("blocks leading #2 for closed states, lets mid-sentence #2 go to coordinator, and keeps text on Keep editing", async () => {
     const closedStates = ["failed", "landed", "discarded", "cancelled", "landing"] as const;
-    const sampleTexts = ["#2 retry with the updated test", "please ask #2 why it failed"];
+    const leadingText = "#2 retry with the updated test";
+    const midSentenceText = "please ask #2 why it failed";
 
     for (const state of closedStates) {
       const workItems = [makeWorkItem({ id: "t-2", number: 2, title: "Indexed search", state })];
 
-      for (const text of sampleTexts) {
-        const sentPayloads: ReturnType<typeof buildConversationMessagePayload>[] = [];
-        const onSendMessage = async (
-          msgText: string,
-          anchors: readonly Parameters<typeof buildConversationMessagePayload>[1][number][],
-          options?: { route?: "coordinator" },
-        ) => {
-          sentPayloads.push(buildConversationMessagePayload(msgText, anchors, options));
-        };
+      // Mid-sentence #2 is prose for the coordinator — never blocked by closed-task offer
+      const midPayloads: ReturnType<typeof buildConversationMessagePayload>[] = [];
+      const midResult = await executeComposerSubmit({
+        text: midSentenceText,
+        entries: [],
+        workItems,
+        anchors: [],
+        onSendMessage: async (msgText, anchors, options) => {
+          midPayloads.push(buildConversationMessagePayload(msgText, anchors, options));
+        },
+      });
+      expect(midResult).toEqual({ status: "sent" });
+      expect(midPayloads).toEqual([{ text: midSentenceText }]);
 
-        const initialDraftState: ComposerDraftState = {
-          draft: text,
-          sendError: null,
-          pendingYesNudge: null,
-          pendingClosedTaskOffer: null,
-        };
+      const sentPayloads: ReturnType<typeof buildConversationMessagePayload>[] = [];
+      const onSendMessage = async (
+        msgText: string,
+        anchors: readonly Parameters<typeof buildConversationMessagePayload>[1][number][],
+        options?: { route?: "coordinator" },
+      ) => {
+        sentPayloads.push(buildConversationMessagePayload(msgText, anchors, options));
+      };
 
-        // 1. Initial submit does NOT call the Task route and produces the coordinator offer
-        const attempt = await executeComposerSubmit({
-          text,
-          entries: [],
-          workItems,
-          anchors: [],
-          onSendMessage,
-        });
-        expect(sentPayloads).toHaveLength(0);
-        expect(attempt.status).toBe("offer_coordinator");
-        const offeredState = applyComposerSubmitResult(initialDraftState, attempt);
-        expect(offeredState.pendingClosedTaskOffer).not.toBeNull();
-        expect(offeredState.pendingClosedTaskOffer?.taskNumber).toBe(2);
-        expect(offeredState.pendingClosedTaskOffer?.taskState).toBe(state);
-        expect(offeredState.pendingClosedTaskOffer?.text).toBe(text);
-        expect(offeredState.pendingClosedTaskOffer?.source).toBe("local");
-        expect(offeredState.draft).toBe(text);
+      const initialDraftState: ComposerDraftState = {
+        draft: leadingText,
+        sendError: null,
+        pendingYesNudge: null,
+        pendingClosedTaskOffer: null,
+      };
 
-        // 2. "Keep editing" sends nothing, dismisses the notice, and keeps the draft text unchanged
-        const keptEditing = keepEditingClosedTaskOffer(offeredState);
-        expect(sentPayloads).toHaveLength(0);
-        expect(keptEditing.pendingClosedTaskOffer).toBeNull();
-        expect(keptEditing.draft).toBe(text);
+      // 1. Initial submit does NOT call the Task route and produces the coordinator offer
+      const attempt = await executeComposerSubmit({
+        text: leadingText,
+        entries: [],
+        workItems,
+        anchors: [],
+        onSendMessage,
+      });
+      expect(sentPayloads).toHaveLength(0);
+      expect(attempt.status).toBe("offer_coordinator");
+      const offeredState = applyComposerSubmitResult(initialDraftState, attempt);
+      expect(offeredState.pendingClosedTaskOffer).not.toBeNull();
+      expect(offeredState.pendingClosedTaskOffer?.taskNumber).toBe(2);
+      expect(offeredState.pendingClosedTaskOffer?.taskState).toBe(state);
+      expect(offeredState.pendingClosedTaskOffer?.text).toBe(leadingText);
+      expect(offeredState.pendingClosedTaskOffer?.source).toBe("local");
+      expect(offeredState.draft).toBe(leadingText);
 
-        // 3. "Send to coordinator instead" sends { text: <unchanged>, route: "coordinator" }
-        const coordAttempt = await executeComposerSubmit({
-          text: offeredState.pendingClosedTaskOffer!.text,
-          entries: [],
-          workItems,
-          anchors: [],
-          route: "coordinator",
-          onSendMessage,
-        });
-        expect(coordAttempt).toEqual({ status: "sent" });
-        expect(sentPayloads).toEqual([{ text, route: "coordinator" }]);
-        const afterSent = applyComposerSubmitResult(offeredState, coordAttempt);
-        expect(afterSent.draft).toBe("");
-        expect(afterSent.pendingClosedTaskOffer).toBeNull();
-      }
+      // 2. "Keep editing" sends nothing, dismisses the notice, and keeps the draft text unchanged
+      const keptEditing = keepEditingClosedTaskOffer(offeredState);
+      expect(sentPayloads).toHaveLength(0);
+      expect(keptEditing.pendingClosedTaskOffer).toBeNull();
+      expect(keptEditing.draft).toBe(leadingText);
+
+      // 3. "Send to Coordinator" sends { text: <unchanged>, route: "coordinator" }
+      const coordAttempt = await executeComposerSubmit({
+        text: offeredState.pendingClosedTaskOffer!.text,
+        entries: [],
+        workItems,
+        anchors: [],
+        route: "coordinator",
+        onSendMessage,
+      });
+      expect(coordAttempt).toEqual({ status: "sent" });
+      expect(sentPayloads).toEqual([{ text: leadingText, route: "coordinator" }]);
+      const afterSent = applyComposerSubmitResult(offeredState, coordAttempt);
+      expect(afterSent.draft).toBe("");
+      expect(afterSent.pendingClosedTaskOffer).toBeNull();
     }
   });
 
-  it("sends #2 normally for accepting states and preserves existing behavior for unknown #99", async () => {
+  it("sends leading #2 normally for accepting states and reports non-existent #99 on 404", async () => {
     const acceptingStates = ["queued", "working", "waiting", "ready", "interrupted"] as const;
 
     for (const state of acceptingStates) {
@@ -1790,7 +1807,7 @@ describe("M8 closed-Task #n coordinator fallback (12.8)", () => {
       expect(sentPayloads).toEqual([{ text }]);
     }
 
-    // Unknown #99 is not intercepted locally and surfaces the server's 404 error as before
+    // Unknown #99 is not intercepted locally and reports that Task #99 does not exist on 404
     const workItems = [makeWorkItem({ id: "t-2", number: 2, state: "failed" })];
     const unknownSent: ReturnType<typeof buildConversationMessagePayload>[] = [];
     const unknownResult = await executeComposerSubmit({
@@ -1804,14 +1821,18 @@ describe("M8 closed-Task #n coordinator fallback (12.8)", () => {
       },
     });
     expect(unknownSent).toEqual([{ text: "#99 hello" }]);
-    expect(unknownResult).toEqual({ status: "error", message: "Task #99 not found" });
+    expect(unknownResult).toEqual({
+      status: "error",
+      message: "Task #99 does not exist.",
+      canRetry: false,
+    });
   });
 
-  it("shows the same coordinator fallback offer after a 409 'cannot accept messages' response", async () => {
-    // Shell thinks Task #2 is working (accepting), but server answers 409 (e.g. Task is stopping)
+  it("shows the same coordinator fallback offer after a 409 task_unavailable response", async () => {
+    // Shell thinks Task #2 is working (accepting), but server answers 409 task_unavailable (e.g. Task is stopping)
     const workItems = [makeWorkItem({ id: "t-2", number: 2, title: "Improve help", state: "working" })];
     const sentPayloads: ReturnType<typeof buildConversationMessagePayload>[] = [];
-    const text = "please ask #2 to wrap up";
+    const text = "#2 please wrap up";
 
     const onSendMessage = async (
       msgText: string,
@@ -1821,7 +1842,11 @@ describe("M8 closed-Task #n coordinator fallback (12.8)", () => {
       const payload = buildConversationMessagePayload(msgText, anchors, options);
       sentPayloads.push(payload);
       if (payload.route !== "coordinator") {
-        throw new ApiClientError(409, "Task cannot accept messages in its current state");
+        throw new ApiClientError(
+          409,
+          "Task cannot accept messages in its current state",
+          "task_unavailable",
+        );
       }
     };
 
@@ -1854,7 +1879,7 @@ describe("M8 closed-Task #n coordinator fallback (12.8)", () => {
       source: "server_409",
     });
 
-    // Clicking "Send to coordinator instead" sends verbatim text with route: "coordinator"
+    // Clicking "Send to Coordinator" sends verbatim text with route: "coordinator"
     const retryAttempt = await executeComposerSubmit({
       text: after409.pendingClosedTaskOffer!.text,
       entries: [],
@@ -1869,7 +1894,7 @@ describe("M8 closed-Task #n coordinator fallback (12.8)", () => {
       { text, route: "coordinator" },
     ]);
 
-    // A 409 without #n or when already routing to coordinator stays a plain error (no offer loop)
+    // A 409 without leading #n or when already routing to coordinator stays a plain error (no offer loop)
     expect(
       buildClosedTaskOfferFromError(
         new ApiClientError(409, "Coordinator is busy"),
@@ -1902,7 +1927,10 @@ describe("M8 closed-Task #n coordinator fallback (12.8)", () => {
         const parsed = body ? (JSON.parse(body) as { text: string; route?: string }) : { text: "" };
         if (parsed.route !== "coordinator") {
           return new Response(
-            JSON.stringify({ error: "Task cannot accept messages in its current state" }),
+            JSON.stringify({
+              error: "Task cannot accept messages in its current state",
+              code: "task_unavailable",
+            }),
             { status: 409, headers: { "Content-Type": "application/json" } },
           );
         }
@@ -1923,6 +1951,7 @@ describe("M8 closed-Task #n coordinator fallback (12.8)", () => {
         client.sendConversationMessage("proj-1", { text: "#2 retry" }),
       ).rejects.toMatchObject({
         status: 409,
+        code: "task_unavailable",
         message: "Task cannot accept messages in its current state",
       });
 
@@ -1948,15 +1977,18 @@ describe("M8 closed-Task #n coordinator fallback (12.8)", () => {
     const task9 = workItems.find(item => item.number === 9);
     expect(task9?.state).toBe("failed");
 
-    // Pre-send check catches #9 locally without hitting stub
-    const localDecision = evaluateComposerSubmission("please investigate #9", [], workItems);
-    expect(localDecision.action).toBe("offer_coordinator_for_closed_task");
+    // Pre-send check catches leading #9 locally without hitting stub; mid-sentence #9 goes to coordinator
+    expect(evaluateComposerSubmission("#9 investigate", [], workItems).action).toBe(
+      "offer_coordinator_for_closed_task",
+    );
+    expect(evaluateComposerSubmission("please investigate #9", [], workItems).action).toBe("send");
 
-    // Direct unrouted send to failed #9 throws 409 (matching server)
+    // Direct unrouted send to failed #9 throws 409 task_unavailable (matching server)
     await expect(
-      stub.m8.sendConversationMessage("records", { text: "please investigate #9" }),
+      stub.m8.sendConversationMessage("records", { text: "#9 investigate" }),
     ).rejects.toMatchObject({
       status: 409,
+      code: "task_unavailable",
       message: "Task cannot accept messages in its current state",
     });
 
@@ -1968,24 +2000,32 @@ describe("M8 closed-Task #n coordinator fallback (12.8)", () => {
       message: "Task #99 not found",
     });
 
-    // Coordinator override delivers verbatim text (including #9) to coordinator without routing to Task #9
+    // Coordinator override delivers verbatim text (including leading #9) to coordinator without routing to Task #9
     const beforeConv = await stub.m8.getConversation("records");
     const sentToCoord = await stub.m8.sendConversationMessage("records", {
-      text: "please investigate #9",
+      text: "#9 investigate",
       route: "coordinator",
     });
     expect(sentToCoord.message.role).toBe("user");
     if (sentToCoord.message.role === "user") {
-      expect(sentToCoord.message.text).toBe("please investigate #9");
+      expect(sentToCoord.message.text).toBe("#9 investigate");
     }
     const afterConv = await stub.m8.getConversation("records");
     const added = afterConv.entries.slice(beforeConv.entries.length);
     expect(added.some(e => e.kind === "card" && e.card.kind === "task_routed")).toBe(false);
     expect(added.some(e => e.kind === "message" && e.message.role === "coordinator")).toBe(true);
 
-    // Accepting Task #2 still routes via task_routed card
-    const beforeRoute2 = await stub.m8.getConversation("records");
+    // Mid-sentence #2 goes to coordinator without creating a task_routed card
+    const beforeMid2 = await stub.m8.getConversation("records");
     await stub.m8.sendConversationMessage("records", { text: "please ask #2 to add examples" });
+    const afterMid2 = await stub.m8.getConversation("records");
+    const addedMid2 = afterMid2.entries.slice(beforeMid2.entries.length);
+    expect(addedMid2.some(e => e.kind === "card" && e.card.kind === "task_routed")).toBe(false);
+    expect(addedMid2.some(e => e.kind === "message" && e.message.role === "coordinator")).toBe(true);
+
+    // Leading #2 still routes via task_routed card
+    const beforeRoute2 = await stub.m8.getConversation("records");
+    await stub.m8.sendConversationMessage("records", { text: "#2 add examples" });
     const afterRoute2 = await stub.m8.getConversation("records");
     const added2 = afterRoute2.entries.slice(beforeRoute2.entries.length);
     expect(
@@ -3621,7 +3661,7 @@ describe("Task 14.6 M8 web review defect regressions", () => {
       },
     }) as ConversationCardEntry;
 
-    // Only t2 (hostCheckRunning) is available -> cannot reassign
+    // Only t2 (hostCheckRunning) is present -> no Task reassign targets, but queued person route can still move to Coordinator
     const onlyHostRunning = deriveCardActions(
       routeCard,
       new Map([
@@ -3632,7 +3672,27 @@ describe("Task 14.6 M8 web review defect regressions", () => {
     expect(onlyHostRunning.kind).toBe("task_routed");
     if (onlyHostRunning.kind === "task_routed") {
       expect(onlyHostRunning.reassignTargets).toHaveLength(0);
-      expect(onlyHostRunning.canReassign).toBe(false);
+      expect(onlyHostRunning.canReassignToCoordinator).toBe(true);
+      expect(onlyHostRunning.canReassign).toBe(true);
+    }
+
+    // A non-person route (source: "coordinator") with only hostCheckRunning Tasks cannot reassign
+    const coordRouteCard: ConversationCardEntry = {
+      ...routeCard,
+      card: { ...routeCard.card, source: "coordinator" },
+    } as ConversationCardEntry;
+    const coordOnlyHostRunning = deriveCardActions(
+      coordRouteCard,
+      new Map([
+        [task1.id, task1],
+        [task2HostRunning.id, task2HostRunning],
+      ]),
+    );
+    expect(coordOnlyHostRunning.kind).toBe("task_routed");
+    if (coordOnlyHostRunning.kind === "task_routed") {
+      expect(coordOnlyHostRunning.reassignTargets).toHaveLength(0);
+      expect(coordOnlyHostRunning.canReassignToCoordinator).toBe(false);
+      expect(coordOnlyHostRunning.canReassign).toBe(false);
     }
 
     // With t2 (hostCheckRunning) and t3 (eligible) -> only t3 appears

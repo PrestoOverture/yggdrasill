@@ -113,6 +113,19 @@ export function getActiveMergeRefusal(
     return null;
   }
 
+  // Prefer the Task's own landRefusal record (added in 32.4) when present, comparing its
+  // candidateSha with the Task's current candidate so stale/candidate_changed refusals stay hidden.
+  if (workItem.landRefusal) {
+    const reason = workItem.landRefusal.reason.trim();
+    if (workItem.landRefusal.candidateSha === currentCandidateSha && reason.length > 0) {
+      return {
+        candidateSha: workItem.landRefusal.candidateSha,
+        reason,
+      };
+    }
+    return null;
+  }
+
   let latestMatching: { seq: number; refusal: ActiveMergeRefusal } | null = null;
 
   if (source && source.length > 0) {

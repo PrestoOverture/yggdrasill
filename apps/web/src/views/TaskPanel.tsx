@@ -974,6 +974,19 @@ export function TaskPanel({
                 <HostCheckDetailBlock hostCheck={matchingHostCheck} />
               )}
 
+              {(workItem.personInstructionCount ?? 0) > 0 && (
+                <div className="m8-person-instructions-row">
+                  <button
+                    type="button"
+                    className="m8-person-instructions-link"
+                    data-person-instructions={workItem.personInstructionCount}
+                    onClick={() => onChangeTab("thread")}
+                  >
+                    {STRINGS.cards.personInstructionsCount(workItem.personInstructionCount!)}
+                  </button>
+                </div>
+              )}
+
               <DiffFlagChips diffFlags={workItemDiffFlags} />
 
               {workItem.diffStat && <pre className="m8-diffstat-box">{workItem.diffStat}</pre>}

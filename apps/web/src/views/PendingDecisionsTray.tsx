@@ -233,35 +233,104 @@ export function PendingDecisionsTray({
 
 export function ConversationLiveBar({
   liveBar,
+  stopping = false,
+  stopNotice = null,
+  stopError = null,
+  onStop,
+  onDismissStopNotice,
 }: {
   liveBar: LiveBarViewModel;
+  stopping?: boolean;
+  stopNotice?: string | null;
+  stopError?: string | null;
+  onStop?: (turnId: string) => void;
+  onDismissStopNotice?: () => void;
 }) {
-  if (!liveBar.visible) {
+  const showStopButton = Boolean(liveBar.canStop && liveBar.activeTurnId && onStop);
+  const hasNotice = Boolean(stopNotice || stopError);
+
+  if (!liveBar.visible && !hasNotice) {
     return null;
   }
 
   return (
     <div
-      className="m8-live-bar"
-      role="status"
-      aria-live="polite"
-      data-disconnected={liveBar.disconnected ? "true" : undefined}
-      data-animated={liveBar.activityAnimated && !liveBar.disconnected ? "true" : "false"}
+      className="m8-live-bar-wrap"
+      data-has-stop-notice={stopNotice ? "true" : undefined}
     >
-      {liveBar.activityText && (
-        <div className="m8-live-bar-activity">
-          <span
-            className={`m8-live-bar-dot ${
-              liveBar.activityAnimated && !liveBar.disconnected ? "is-animated" : ""
-            }`}
-            data-disconnected={liveBar.disconnected ? "true" : undefined}
-            aria-hidden="true"
-          />
-          <span className="m8-live-bar-activity-text">{liveBar.activityText}</span>
+      {liveBar.visible && (
+        <div
+          className="m8-live-bar"
+          role="status"
+          aria-live="polite"
+          data-disconnected={liveBar.disconnected ? "true" : undefined}
+          data-animated={liveBar.activityAnimated && !liveBar.disconnected ? "true" : "false"}
+          data-can-stop={showStopButton ? "true" : "false"}
+        >
+          <div className="m8-live-bar-left">
+            {liveBar.activityText && (
+              <div className="m8-live-bar-activity">
+                <span
+                  className={`m8-live-bar-dot ${
+                    liveBar.activityAnimated && !liveBar.disconnected ? "is-animated" : ""
+                  }`}
+                  data-disconnected={liveBar.disconnected ? "true" : undefined}
+                  aria-hidden="true"
+                />
+                <span className="m8-live-bar-activity-text">{liveBar.activityText}</span>
+              </div>
+            )}
+            {showStopButton && (
+              <button
+                type="button"
+                className="btn btn-xs btn-subtle m8-live-bar-stop-btn"
+                data-action="stop-coordinator"
+                data-turn-id={liveBar.activeTurnId ?? undefined}
+                disabled={stopping}
+                onClick={() => {
+                  if (liveBar.activeTurnId && onStop) {
+                    onStop(liveBar.activeTurnId);
+                  }
+                }}
+              >
+                {stopping ? STRINGS.conversation.stopping : STRINGS.conversation.stop}
+              </button>
+            )}
+          </div>
+          {liveBar.countsText && (
+            <span className="m8-live-bar-counts">{liveBar.countsText}</span>
+          )}
         </div>
       )}
-      {liveBar.countsText && (
-        <span className="m8-live-bar-counts">{liveBar.countsText}</span>
+      {stopNotice && (
+        <div className="m8-live-bar-stop-notice" role="status" data-stop-notice="true">
+          <span>{stopNotice}</span>
+          {onDismissStopNotice && (
+            <button
+              type="button"
+              className="btn-icon m8-live-bar-notice-dismiss"
+              aria-label={STRINGS.conversation.dismissNotice}
+              onClick={onDismissStopNotice}
+            >
+              ×
+            </button>
+          )}
+        </div>
+      )}
+      {stopError && (
+        <div className="inline-error m8-live-bar-stop-error" role="alert" data-stop-error="true">
+          <span>{stopError}</span>
+          {onDismissStopNotice && (
+            <button
+              type="button"
+              className="btn-icon m8-live-bar-notice-dismiss"
+              aria-label={STRINGS.conversation.dismissNotice}
+              onClick={onDismissStopNotice}
+            >
+              ×
+            </button>
+          )}
+        </div>
       )}
     </div>
   );

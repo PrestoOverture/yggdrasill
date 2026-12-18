@@ -1,11 +1,13 @@
-import type {
-  ConversationCard,
-  ConversationCardEntry,
-  ConversationEntry,
-  SendConversationMessageRequest,
-  WorkItem,
+import {
+  parseTaskAddress,
+  type ConversationCard,
+  type ConversationCardEntry,
+  type ConversationEntry,
+  type SendConversationMessageRequest,
+  type StopCoordinatorTurnResponse,
+  type WorkItem,
 } from "@ygg/protocol";
-import { STRINGS } from "../i18n/strings.js";
+import { STRINGS, type StringsCatalog } from "../i18n/strings.js";
 import type { ComposerAnchorChip } from "./m8-anchors.js";
 import { hasPassedHostCheck } from "./m8-checks.js";
 import {
@@ -28,6 +30,7 @@ export type CardActionState =
       kind: "task_routed";
       isSettled: boolean;
       canReassign: boolean;
+      canReassignToCoordinator: boolean;
       reassignTargets: readonly WorkItem[];
     }
   | {
@@ -84,7 +87,61 @@ export type CardActionState =
       canInspect: boolean;
     };
 
-export const EXPLICIT_TASK_REF_RE = /(?:^|[^\p{L}\p{N}_])#([0-9]+)(?![\p{L}\p{N}_])/u;
+export const REASSIGN_COORDINATOR_VALUE = "__coordinator__";
+
+export type ReassignRouteTarget =
+  | { target: "coordinator" }
+  | { targetWorkItemId: string };
+
+export type ReassignOption =
+  | {
+      value: typeof REASSIGN_COORDINATOR_VALUE;
+      kind: "coordinator";
+      label: string;
+    }
+  | {
+      value: string;
+      kind: "task";
+      workItem: WorkItem;
+      label: string;
+    };
+
+export type ComposerDestinationChip =
+  | {
+      mode: "task";
+      taskNumber: number;
+      taskId?: string;
+      taskTitle?: string;
+      taskState?: WorkItem["state"];
+      exists: boolean;
+      warnsReadyReset: boolean;
+      unavailable: boolean;
+      label: string;
+      warning: string | null;
+    }
+  | {
+      mode: "coordinator";
+      taskNumber: number;
+      label: string;
+    };
+
+export type StopCoordinatorTurnResult =
+  | {
+      status: "stopped";
+      turnId: string;
+      notice: string;
+      response: StopCoordinatorTurnResponse;
+    }
+  | {
+      status: "already_stopped";
+      turnId: string;
+      notice: string;
+    }
+  | {
+      status: "error";
+      turnId: string;
+      message: string;
+    };
 
 export const CLOSED_TASK_STATES: ReadonlySet<WorkItem["state"]> = new Set<WorkItem["state"]>([
   "failed",
@@ -123,6 +180,7 @@ export type ComposerSubmitResult =
 
 export type ComposerDraftState = {
   draft: string;
+  routeOverride?: "coordinator" | null;
   sendError: string | null;
   sendErrorCanRetry?: boolean;
   coordinatorRequired?: boolean;
@@ -132,6 +190,64 @@ export type ComposerDraftState = {
   } | null;
   pendingClosedTaskOffer: ClosedTaskFallbackOffer | null;
 };
+
+export function canReassignRouteToCoordinator(
+  card: Pick<Extract<ConversationCard, { kind: "task_routed" }>, "delivery" | "source">,
+): boolean {
+  return card.delivery === "queued" && card.source !== "coordinator";
+}
+
+export function getReassignOptions(
+  card: Pick<
+    Extract<ConversationCard, { kind: "task_routed" }>,
+    "workItemId" | "delivery" | "source"
+  >,
+  workItemsById: ReadonlyMap<string, WorkItem>,
+  options?: {
+    formatTaskLabel?: (item: WorkItem) => string;
+    strings?: StringsCatalog;
+  },
+): readonly ReassignOption[] {
+  const strings = options?.strings ?? STRINGS;
+  const formatTaskLabel =
+    options?.formatTaskLabel ??
+    ((item: WorkItem) => `${item.title} (${strings.legibility.shortNumber(item.number)})`);
+  const list: ReassignOption[] = [];
+  if (canReassignRouteToCoordinator(card)) {
+    list.push({
+      value: REASSIGN_COORDINATOR_VALUE,
+      kind: "coordinator",
+      label: strings.conversation.coordinatorLabel,
+    });
+  }
+  for (const target of getReassignTargets(card.workItemId, workItemsById)) {
+    list.push({
+      value: target.id,
+      kind: "task",
+      workItem: target,
+      label: formatTaskLabel(target),
+    });
+  }
+  return list;
+}
+
+export function resolveReassignSelection(
+  selectedValue: string,
+  options: readonly ReassignOption[],
+): string {
+  if (options.some(option => option.value === selectedValue)) {
+    return selectedValue;
+  }
+  return options[0]?.value ?? "";
+}
+
+export function toReassignRouteTarget(selectedValue: string): ReassignRouteTarget | null {
+  if (!selectedValue) return null;
+  if (selectedValue === REASSIGN_COORDINATOR_VALUE) {
+    return { target: "coordinator" };
+  }
+  return { targetWorkItemId: selectedValue };
+}
 
 export function getReassignTargets(
   workItemId: string,
@@ -389,10 +505,12 @@ export function deriveCardActions(
     case "task_routed": {
       const reassignTargets = getReassignTargets(card.workItemId, workItemsById);
       const isQueued = card.delivery === "queued";
+      const canReassignToCoordinator = canReassignRouteToCoordinator(card);
       return {
         kind: "task_routed",
         isSettled: !isQueued,
-        canReassign: isQueued && reassignTargets.length > 0,
+        canReassign: isQueued && (canReassignToCoordinator || reassignTargets.length > 0),
+        canReassignToCoordinator,
         reassignTargets,
       };
     }
@@ -666,14 +784,137 @@ export function isAffirmativeApprovalText(text: string): boolean {
 }
 
 /**
- * Extracts the first explicit `#n` Task reference anywhere in `text`,
- * matching the server's routing regex in `apps/server/src/m8/index.ts`.
+ * Extracts a leading `#n` Task address using the shared `@ygg/protocol` parser so the web
+ * composer and server always agree: only a leading `#n` routes; mid-sentence `#n` is prose.
  */
 export function extractExplicitTaskNumber(text: string): number | null {
-  const match = EXPLICIT_TASK_REF_RE.exec(text);
-  if (!match?.[1]) return null;
-  const num = Number(match[1]);
-  return Number.isSafeInteger(num) ? num : null;
+  return parseTaskAddress(text);
+}
+
+/**
+ * Derives the destination chip shown above the composer textarea when the draft starts with `#n`.
+ * Returns `null` when the draft does not start with a Task address (including mid-sentence `#n`).
+ */
+export function deriveComposerDestinationChip(params: {
+  draft: string;
+  workItems: readonly WorkItem[];
+  routeOverride?: "coordinator" | null;
+  strings?: StringsCatalog;
+}): ComposerDestinationChip | null {
+  const { draft, workItems, routeOverride = null, strings = STRINGS } = params;
+  const taskNumber = parseTaskAddress(draft);
+  if (taskNumber === null) return null;
+
+  if (routeOverride === "coordinator") {
+    return {
+      mode: "coordinator",
+      taskNumber,
+      label: `${strings.legibility.routedPrefix} ${strings.conversation.coordinatorLabel}`,
+    };
+  }
+
+  const target = workItems.find(item => item.number === taskNumber);
+  if (!target) {
+    return {
+      mode: "task",
+      taskNumber,
+      exists: false,
+      warnsReadyReset: false,
+      unavailable: false,
+      label: `${strings.legibility.routedPrefix} #${taskNumber}`,
+      warning: strings.conversation.destinationTaskNotFoundNote,
+    };
+  }
+
+  const warnsReadyReset = target.state === "ready" || target.state === "reviewing";
+  const unavailable = isTaskClosedForMessages(target) || Boolean(target.hostCheckRunning);
+  return {
+    mode: "task",
+    taskNumber,
+    taskId: target.id,
+    taskTitle: target.title,
+    taskState: target.state,
+    exists: true,
+    warnsReadyReset,
+    unavailable,
+    label: `${strings.legibility.routedPrefix} #${taskNumber} · ${target.title}`,
+    warning: warnsReadyReset ? strings.conversation.destinationReadyResetWarning : null,
+  };
+}
+
+/**
+ * Updates the composer draft and clears coordinator route override once the draft
+ * no longer starts with a `#n` Task address.
+ */
+export function updateComposerDraft(
+  state: ComposerDraftState,
+  nextDraft: string,
+): ComposerDraftState {
+  const stillAddressed = parseTaskAddress(nextDraft) !== null;
+  return {
+    ...state,
+    draft: nextDraft,
+    routeOverride: stillAddressed ? (state.routeOverride ?? null) : null,
+    pendingYesNudge: null,
+    pendingClosedTaskOffer: null,
+  };
+}
+
+export function setComposerRouteOverride(
+  state: ComposerDraftState,
+  override: "coordinator" | null,
+): ComposerDraftState {
+  return {
+    ...state,
+    routeOverride: override,
+    sendError: null,
+    sendErrorCanRetry: false,
+    pendingClosedTaskOffer: null,
+  };
+}
+
+export function formatStopCoordinatorResult(
+  response: StopCoordinatorTurnResponse,
+  strings: StringsCatalog = STRINGS,
+): string {
+  return strings.conversation.stoppedSummary(
+    response.workingTaskNumbers,
+    response.runningAcceptanceChecks,
+  );
+}
+
+export async function executeStopCoordinatorTurn(params: {
+  turnId: string;
+  onStopTurn: (turnId: string) => Promise<StopCoordinatorTurnResponse>;
+  strings?: StringsCatalog;
+}): Promise<StopCoordinatorTurnResult> {
+  const { turnId, onStopTurn, strings = STRINGS } = params;
+  try {
+    const response = await onStopTurn(turnId);
+    return {
+      status: "stopped",
+      turnId,
+      notice: formatStopCoordinatorResult(response, strings),
+      response,
+    };
+  } catch (err) {
+    if (getErrorStatus(err) === 409) {
+      return {
+        status: "already_stopped",
+        turnId,
+        notice: strings.conversation.alreadyStoppedNotice,
+      };
+    }
+    const message =
+      err instanceof Error && err.message.trim().length > 0
+        ? err.message.trim()
+        : strings.conversation.stopFailedGeneric;
+    return {
+      status: "error",
+      turnId,
+      message,
+    };
+  }
 }
 
 /**
@@ -833,6 +1074,16 @@ export async function executeComposerSubmit(params: {
     if (offer) {
       return { status: "offer_coordinator", offer };
     }
+    if (route !== "coordinator" && getErrorStatus(err) === 404) {
+      const taskNumber = parseTaskAddress(text);
+      if (taskNumber !== null) {
+        return {
+          status: "error",
+          message: STRINGS.conversation.taskNotFoundError(taskNumber),
+          canRetry: false,
+        };
+      }
+    }
     const formatted = formatSendError(err, connectionStatus);
     return {
       status: "error",
@@ -850,6 +1101,7 @@ export function applyComposerSubmitResult(
     case "sent":
       return {
         draft: "",
+        routeOverride: null,
         sendError: null,
         sendErrorCanRetry: false,
         coordinatorRequired: false,

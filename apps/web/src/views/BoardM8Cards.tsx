@@ -383,6 +383,20 @@ export function BoardM8ReadyCard({
             {item.acceptance.text}
           </div>
         )}
+        {(item.personInstructionCount ?? 0) > 0 && (
+          <div className="board-m8-status-line">
+            <button
+              type="button"
+              className="board-m8-instructions-link"
+              data-person-instructions={item.personInstructionCount}
+              disabled={disabledAll || !item.openIntent.enabled}
+              title={item.openIntent.disabledReason ?? item.title}
+              onClick={() => void onDispatchM8({ intent: item.openIntent })}
+            >
+              {strings.cards.personInstructionsCount(item.personInstructionCount!)}
+            </button>
+          </div>
+        )}
         {item.baseBehind && <div className="board-m8-status-note">{item.baseBehind.text}</div>}
         {item.overdue && <div className="board-m8-status-note">{item.overdue.text}</div>}
       </div>

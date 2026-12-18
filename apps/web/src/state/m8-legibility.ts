@@ -142,7 +142,9 @@ export type RoutedChipViewModel = {
   title: string;
   showNumber: boolean;
   delivery: Extract<ConversationCard, { kind: "task_routed" }>["delivery"];
+  source?: Extract<ConversationCard, { kind: "task_routed" }>["source"];
   previousWorkItemId?: string;
+  reassignedTo?: Extract<ConversationCard, { kind: "task_routed" }>["reassignedTo"];
 };
 
 export type ConversationTimelineItem =
@@ -193,6 +195,8 @@ export type LiveBarViewModel = {
   disconnected: boolean;
   activityText: string | null;
   activityAnimated: boolean;
+  activeTurnId: string | null;
+  canStop: boolean;
   countsText: string | null;
   workingCount: number;
   needsYouCount: number;
@@ -1630,7 +1634,9 @@ export function buildConversationTimeline(params: {
         title,
         showNumber: isDuplicate || !routedItem,
         delivery: card.delivery,
+        ...(card.source ? { source: card.source } : {}),
         previousWorkItemId: card.previousWorkItemId,
+        ...(card.reassignedTo ? { reassignedTo: card.reassignedTo } : {}),
       });
     }
   }
@@ -1848,6 +1854,9 @@ export function buildLiveBarViewModel(params: {
   if (readyCount > 0) countParts.push(strings.legibility.liveCounts.ready(readyCount));
   const countsText = countParts.length > 0 ? countParts.join(" · ") : null;
 
+  const activeTurnId = !disconnected && coordinator?.activeTurnId ? coordinator.activeTurnId : null;
+  const canStop = activeTurnId !== null;
+
   let activityText: string | null = null;
   let activityAnimated = false;
 
@@ -1865,15 +1874,28 @@ export function buildLiveBarViewModel(params: {
       activityText = strings.coordinatorActivity.thinking;
       activityAnimated = true;
     }
+  } else if (canStop) {
+    if (coordinator?.status === "starting") {
+      activityText = strings.coordinatorActivity.starting;
+      activityAnimated = true;
+    } else if (coordinator?.status === "awaiting_approval") {
+      activityText = strings.coordinatorActivity.awaitingApproval;
+      activityAnimated = false;
+    } else {
+      activityText = strings.coordinatorActivity.thinking;
+      activityAnimated = true;
+    }
   }
 
-  const visible = disconnected || activityText !== null || countsText !== null;
+  const visible = disconnected || activityText !== null || countsText !== null || canStop;
 
   return {
     visible,
     disconnected,
     activityText,
     activityAnimated,
+    activeTurnId,
+    canStop,
     countsText,
     workingCount,
     needsYouCount,
