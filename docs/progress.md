@@ -1132,3 +1132,11 @@ Ranked list, skill comparison and the skill's gaps are in `docs/dogfood/2026-12-
   - **Person instructions.** They go into `get_task`, review wakes and restart briefings as authoritative amendments, capped at the latest 12. `personInstructionCount` is set on the candidate, the WorkItem, `task_ready` and Board Ready.
   - **Checks.** Merged with main (32.4) in the worktree: 934 pass / 4 skip / 0 fail; typecheck and build OK.
   - Until 32.5 lands, the web still predicts `#n` anywhere.
+- 32.5 (`3c2bee3`, Gemini; merged): web side of Q2–Q4.
+  - **Stop.** It sits in the live bar beside the coordinator's activity and appears while a turn is active. One click, no dialog. Afterwards a line says "Stopped. Tasks #… keep running."
+  - **`#n` routing.** The web uses the shared `parseTaskAddress`. A leading `#n` shows a chip, "→ #n · title", that warns when sending would reset a Ready result. Its "Send to Coordinator" control sends the same text to the coordinator instead. A 409 `task_unavailable` keeps the draft and offers that option; a 404 says the Task doesn't exist.
+  - **Reassign.** Coordinator is listed first.
+  - **Your instructions.** "Your instructions · N" appears on the Ready card, the Merge tab and the Board Ready card.
+  - **Merge refusal.** The notice reads `landRefusal` when it matches the current candidate.
+  - **Checks.** Merged with main in the worktree: 943 pass / 4 skip / 0 fail; typecheck and build OK.
+  - **Screenshots.** In `docs/ui-acceptance/32-composer-stop/`. Claude checked the Stop and chip screenshots.
