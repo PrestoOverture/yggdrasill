@@ -1168,3 +1168,9 @@ Ranked list, skill comparison and the skill's gaps are in `docs/dogfood/2026-12-
   - **The coordinator briefing lists acceptance packages.** It shows non-retired packages (newest 24) with version, state, active version and linked Tasks, so after Stop or a restart the coordinator still knows them.
   - **Running acceptance checks not tied to a Task are visible.** `ProjectConversation.acceptanceChecks [{packageId, phase: baseline | revision, since}]` is sent over REST and WS.
   - **Checks:** merged with main in the worktree: 946 pass / 4 skip / 0 fail; typecheck and build OK.
+- 33.2 (`0d807b9`, Gemini; merged):
+  - **Board chrome follows the UI language.** This covers the rail, HUD, every level, the graph and the empty Board screen. Agent-written Board content stays as written.
+  - **Rebuild notice.** When a Merge click leads to a rebuild because main moved, a plain notice ("main moved since this was checked. Rebuilding and retesting; click Merge again when it's ready.") appears on the row, the Ready card, the Merge tab and the Board rail.
+  - **Markdown.** A bare `<br>` inside a table cell renders as a line break. Entities are decoded once: `&lt;id&gt;` shows as `<id>`. The renderer creates React elements and never injects HTML.
+  - **ZH spacing** after `#n` is fixed.
+  - **Checks.** After merging main in the worktree: 950 pass / 4 skip / 0 fail; typecheck and build OK.
