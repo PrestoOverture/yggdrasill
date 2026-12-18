@@ -14,7 +14,7 @@ import {
   partialChecksConfirmationRequiredSchema, providerChangeConfirmationRequiredSchema, reassignWorkItemResponseSchema, resolveApprovalCardResponseSchema,
   selectCoordinatorResponseSchema, sessionInfoSchema, stopCoordinatorTurnResponseSchema, taskUnavailableSchema, taskOutcomesResponseSchema, unreviewedConfirmationRequiredSchema,
   workItemCandidateChangedSchema, workItemDetailResponseSchema, workItemListResponseSchema,
-  workItemMessageSchema, workItemSchema, type ConversationCard, type ConversationCardEntry, type M8ServerMessage, type WorkItem,
+  workItemMessageSchema, workItemSchema, type ConversationCard, type ConversationCardEntry, type LandRefusalDetails, type M8ServerMessage, type WorkItem,
 } from "@ygg/protocol";
 import { beginBoardCommit } from "../src/board/commit.js";
 import { DockerCli, DockerContainerEngine } from "../src/acceptance/docker.js";
@@ -835,19 +835,41 @@ sandboxTest("Stop keeps a submitted acceptance check but refuses a late freeze",
   try {
     const id = (await h.select()).conversation.coordinator!.sessionId!;
     const input = { files: { "run.sh": "exit 0" }, image: "fixture-image" };
+    const frames = h.connect(true);
+    await until("M8 subscription", () => frames.find(frame => frame.type === "m8_ready"));
     await h.send("M8 gated " + JSON.stringify([{ name: "acceptance_freeze", args: input }]));
     const before = await h.card("approval", card => card.kind === "approval" && card.title === "Before coordinator tools");
     await h.api("POST", `${h.conversation}/cards/${before.id}/approval`, 200, { optionId: "allow-current" });
     await h.card("approval", card => card.kind === "approval" && card.title === "After coordinator tools");
     const tools = h.engine.tools(h.project, id, "coordinator");
     if (tools?.kind !== "coordinator") throw new Error("Expected coordinator tools");
-    const turnId = (await h.history()).conversation.coordinator?.activeTurnId;
+    const { conversation } = await h.history();
+    const turnId = conversation.coordinator?.activeTurnId;
+    const { packageId } = h.store.m8.acceptance.list(h.project.id)[0];
+    const checks = [{ packageId, phase: "baseline" as const, since: before.createdAt }];
+    expect(conversation.acceptanceChecks).toEqual(checks);
+    const started = await until("baseline started", () => frames.find(frame => frame.type === "m8_conversation" &&
+      frame.conversation.acceptanceChecks?.some(check => check.packageId === packageId)));
+    expect(started).toMatchObject({ conversation: { acceptanceChecks: checks } });
     const stopped = stopCoordinatorTurnResponseSchema.parse(await h.api("POST", `${h.conversation}/stop`, 200, { turnId }));
     expect(stopped.runningAcceptanceChecks).toBe(1);
+    expect((await h.history()).conversation.acceptanceChecks).toEqual(checks);
+    frames.length = 0;
     expect(() => tools.acceptance.freeze(input)).toThrow("active coordinator");
     gate.resolve();
     await until("submitted check finished", () => h.store.m8.acceptance.list(h.project.id)[0]?.activeVersion);
     expect(h.store.m8.acceptance.list(h.project.id)).toHaveLength(1);
+    const finished = await h.history();
+    expect(finished.conversation.acceptanceChecks).toEqual([]);
+    await until("baseline finished", () => frames.find(frame => frame.type === "m8_conversation" &&
+      frame.revision === finished.revision && frame.conversation.acceptanceChecks?.length === 0));
+    await h.send("Continue after Stop");
+    const next = await until("fresh coordinator briefing", async () => {
+      const sessionId = (await h.history()).conversation.coordinator?.sessionId;
+      if (sessionId && sessionId !== id) return coordinatorPrompts(h, sessionId)[0];
+    });
+    expect(next.text).toContain(JSON.stringify({ packageId, version: 1, state: "frozen", activeVersion: 1, taskIds: [] }));
+    expect(next.text).not.toContain(newRed.test);
   } finally {
     gate.resolve();
     await h.close();
@@ -2871,7 +2893,8 @@ async function mergeFixture(h: Awaited<ReturnType<typeof harness>>, files: strin
   return h.ready(1);
 }
 
-async function expectCheckoutRefusal(h: Awaited<ReturnType<typeof harness>>, ready: { id: string; number: number; candidateSha: string }) {
+async function expectCheckoutRefusal(h: Awaited<ReturnType<typeof harness>>, ready: { id: string; number: number; candidateSha: string },
+  refusal: LandRefusalDetails) {
   const index = await readFile(join(h.root, ".git", "index"));
   const head = await gitLine(h.root, "rev-parse", "HEAD");
   const landing = workItemSchema.parse(await h.land(ready, true));
@@ -2881,13 +2904,13 @@ async function expectCheckoutRefusal(h: Awaited<ReturnType<typeof harness>>, rea
   expect(await gitLine(h.root, "rev-parse", "HEAD")).toBe(head);
   expect(await readFile(join(h.root, ".git", "index"))).toEqual(index);
   expect(refused.candidateSha).toBe(ready.candidateSha);
-  expect(refused.detail).toContain("click Merge again");
+  if (refusal.kind !== "other") expect(refused.detail).toContain("click Merge again");
   const { cards } = await h.detail(refused);
   expect(cards.at(-1)?.card).toMatchObject({
     kind: "task_failed", workItemId: ready.id, detail: refused.detail,
-    failure: { kind: "land_refused", candidateSha: ready.candidateSha },
+    failure: { kind: "land_refused", candidateSha: ready.candidateSha, refusal },
   });
-  expect(refused.landRefusal).toEqual({ candidateSha: ready.candidateSha, reason: refused.detail!, at: cards.at(-1)!.createdAt });
+  expect(refused.landRefusal).toEqual({ ...refusal, candidateSha: ready.candidateSha, reason: refused.detail!, at: cards.at(-1)!.createdAt });
   return refused.detail!;
 }
 
@@ -2929,8 +2952,10 @@ sandboxTest("Merge names only overlapping unstaged edits and clears the refusal 
     const ready = await h.ready(1);
     await writeFile(join(h.root, "tracked.txt"), "local edit");
     await writeFile(join(h.root, "junit.xml"), "unrelated");
-    const detail = await expectCheckoutRefusal(h, ready);
-    expect(detail).toContain("tracked.txt");
+    const detail = await expectCheckoutRefusal(h, ready, {
+      kind: "local_changes", paths: ["tracked.txt"], more: 0, hasTracked: true,
+    });
+    expect(detail).toBe("The checkout has local changes in tracked.txt. Commit or move the listed changes, then click Merge again.");
     expect(detail).not.toContain("junit.xml");
     expect(await readFile(join(h.root, "tracked.txt"), "utf8")).toBe("local edit");
     const rebuilding = workItemSchema.parse(await h.api("POST", `${h.taskPath(ready)}/rebase-retest`, 202, { candidateSha: ready.candidateSha }));
@@ -2948,7 +2973,9 @@ sandboxTest("Merge names a case alias of a candidate addition when core.ignoreca
     await h.create({ title: "Add extra", brief: "file:extra.txt" });
     const ready = await h.ready(1);
     await writeFile(join(h.root, "EXTRA.txt"), "person's version");
-    expect(await expectCheckoutRefusal(h, ready)).toContain("EXTRA.txt");
+    expect(await expectCheckoutRefusal(h, ready, {
+      kind: "local_changes", paths: ["EXTRA.txt"], more: 0, hasTracked: false,
+    })).toContain("EXTRA.txt");
     expect(await readFile(join(h.root, "EXTRA.txt"), "utf8")).toBe("person's version");
   } finally { await h.close(); }
 }, testTimeout);
@@ -2962,10 +2989,12 @@ sandboxTest("Merge records a stale click, replaces it on refusal and clears it o
     await h.api("POST", `${h.taskPath(ready)}/land`, 409, { candidateSha: h.head });
     const stale = await h.card("task_failed");
     expect((await h.ready(1)).landRefusal).toEqual({
-      candidateSha: h.head, reason: "The Task candidate changed", at: stale.createdAt,
+      candidateSha: h.head, kind: "candidate_changed", reason: "The Task candidate changed", at: stale.createdAt,
     });
     await gitLine(h.root, "mv", "tracked.txt", "elsewhere.txt");
-    const detail = await expectCheckoutRefusal(h, ready);
+    const detail = await expectCheckoutRefusal(h, ready, {
+      kind: "local_changes", paths: ["tracked.txt"], more: 0, hasTracked: true,
+    });
     expect(detail).toContain("tracked.txt");
     expect(detail).not.toContain("elsewhere.txt");
     await gitLine(h.root, "mv", "elsewhere.txt", "tracked.txt");
@@ -2982,7 +3011,9 @@ sandboxTest("Merge names an untracked file on the ready Task and refusal card", 
     const ready = await mergeFixture(h, ["junit.xml"]);
     const file = join(h.root, "junit.xml");
     await writeFile(file, "local report");
-    const detail = await expectCheckoutRefusal(h, ready);
+    const detail = await expectCheckoutRefusal(h, ready, {
+      kind: "local_changes", paths: ["junit.xml"], more: 0, hasTracked: false,
+    });
     expect(detail).toContain("junit.xml");
     expect(detail).toContain("Move");
     expect(await readFile(file, "utf8")).toBe("local report");
@@ -2996,10 +3027,17 @@ sandboxTest("Merge quotes and lists only five dirty paths with the remaining cou
     const ready = await mergeFixture(h, ["reports"]);
     await mkdir(join(h.root, "reports"));
     for (let i = 1; i <= 7; i++) await writeFile(join(h.root, `reports/run ${i}.xml`), "report");
-    const detail = await expectCheckoutRefusal(h, ready);
+    const detail = await expectCheckoutRefusal(h, ready, {
+      kind: "local_changes", paths: Array.from({ length: 7 }, (_, i) => `reports/run ${i + 1}.xml`), more: 0, hasTracked: false,
+    });
     expect(detail).toContain('"reports/run 1.xml", "reports/run 2.xml", "reports/run 3.xml", "reports/run 4.xml", "reports/run 5.xml" and 2 more');
     expect(detail).not.toContain("6.xml");
     expect(detail).not.toContain("7.xml");
+    const paths = Array.from({ length: 52 }, (_, i) => `reports/run ${i + 1}.xml`);
+    for (const path of paths.slice(7)) await writeFile(join(h.root, path), "report");
+    await expectCheckoutRefusal(h, ready, {
+      kind: "local_changes", paths: paths.sort().slice(0, 50), more: 2, hasTracked: false,
+    });
     for (let i = 1; i <= 7; i++) expect(await readFile(join(h.root, `reports/run ${i}.xml`), "utf8")).toBe("report");
   } finally { await h.close(); }
 }, testTimeout);
@@ -3012,7 +3050,9 @@ sandboxTest("Merge lists both sides of a rename and skips unrelated ignored file
     await mkdir(join(h.root, ".git", "info"), { recursive: true });
     await writeFile(join(h.root, ".git", "info", "exclude"), "ignored.log\n");
     await writeFile(join(h.root, "ignored.log"), "ignored");
-    const detail = await expectCheckoutRefusal(h, ready);
+    const detail = await expectCheckoutRefusal(h, ready, {
+      kind: "local_changes", paths: ["new name.txt", "staged.txt"], more: 0, hasTracked: true,
+    });
     expect(detail).toContain('"new name.txt"');
     expect(detail).toContain("staged.txt");
     expect(detail).not.toContain("ignored.log");
@@ -3028,12 +3068,79 @@ sandboxTest("Merge names the current and expected branches even when their commi
     await gitLine(h.root, "switch", "-c", "feature-x");
     await writeFile(join(h.root, "staged.txt"), "feature work");
     const head = await commitFiles(h.root, "Advance feature-x");
-    const detail = await expectCheckoutRefusal(h, ready);
+    const detail = await expectCheckoutRefusal(h, ready, {
+      kind: "wrong_branch", currentBranch: "feature-x", expectedBranch: "main",
+    });
     expect(detail).toContain("on branch feature-x");
     expect(detail).toContain("Switch to main");
     expect(await gitLine(h.root, "rev-parse", "HEAD")).toBe(head);
     expect(await gitLine(h.root, "rev-parse", "main")).toBe(h.head);
   } finally { await h.close(); }
+}, testTimeout);
+
+sandboxTest("Merge identifies a detached HEAD, Git operations, branch locks and unmerged index entries", async () => {
+  const h = await harness();
+  try {
+    const ready = await mergeFixture(h, []);
+    await gitLine(h.root, "switch", "--detach");
+    expect(await expectCheckoutRefusal(h, ready, { kind: "wrong_branch", expectedBranch: "main" }))
+      .toBe("The checkout is not on a branch. Switch to main, then click Merge again.");
+    await gitLine(h.root, "switch", "main");
+    const lock = join(h.root, ".git", "refs", "heads", "main.lock");
+    await writeFile(lock, "");
+    expect(await expectCheckoutRefusal(h, ready, { kind: "other" })).toBe("Git could not lock the target branch for the merge");
+    await rm(lock);
+    const marker = join(h.root, ".git", "MERGE_HEAD");
+    await writeFile(marker, h.head);
+    expect(await expectCheckoutRefusal(h, ready, { kind: "git_operation" }))
+      .toBe("Finish the Git operation in the checkout, then click Merge again.");
+    await rm(marker);
+    const blob = await gitLine(h.root, "rev-parse", "HEAD:tracked.txt");
+    const conflict = Bun.spawn(["git", "-C", h.root, "update-index", "--index-info"], {
+      stdin: new Blob([`0 ${"0".repeat(blob.length)}\ttracked.txt\n100644 ${blob} 1\ttracked.txt\n100644 ${blob} 2\ttracked.txt\n`]),
+      stdout: "ignore", stderr: "inherit",
+    });
+    expect(await conflict.exited).toBe(0);
+    expect(await expectCheckoutRefusal(h, ready, { kind: "conflicts", paths: ["tracked.txt"], more: 0 }))
+      .toBe("Resolve the Git conflicts in tracked.txt, then click Merge again.");
+  } finally { await h.close(); }
+}, testTimeout);
+
+sandboxTest("Merge keeps fallback messages for unexpected Git, checkout and ref transaction failures", async () => {
+  const h = await harness();
+  let restoreGit;
+  try {
+    const ready = await mergeFixture(h, []);
+    restoreGit = await traceGit(h.dir, `
+      case "$(cat "$fixture/failure") $*" in
+        "ancestor "*' merge-base --is-ancestor '*|"checkout "*' read-tree -m -u '*) exit 1 ;;
+        "commit "*' update-ref --stdin '*)
+          read start
+          read command
+          read prepare
+          echo "start: ok"
+          echo "prepare: ok"
+          read end
+          case "$command" in update*) exit 1 ;; esac
+          echo "commit: ok"
+          exit 0 ;;
+      esac
+    `);
+    for (const [failure, reason] of [
+      ["ancestor", "Could not merge the candidate. Check the registered checkout and target branch"],
+      ["checkout", "Git could not safely update the checkout. Check for local files, submodule changes or Git locks"],
+      ["commit", "Git could not finish the merge. Check the index and working tree before retrying"],
+    ]) {
+      await writeFile(join(h.dir, "failure"), failure);
+      await h.land(ready, true);
+      const refused = await h.ready(1, item => !!item.landRefusal);
+      expect(refused.landRefusal).toMatchObject({ kind: "other", reason });
+      expect(await gitLine(h.root, "rev-parse", "HEAD")).toBe(h.head);
+    }
+  } finally {
+    restoreGit?.();
+    await h.close();
+  }
 }, testTimeout);
 
 sandboxTest("Merge identifies tracked files hidden from Git status", async () => {
@@ -3044,7 +3151,9 @@ sandboxTest("Merge identifies tracked files hidden from Git status", async () =>
     const ready = await h.ready(1);
     await gitLine(h.root, "update-index", "--assume-unchanged", "tracked.txt");
     await writeFile(join(h.root, "tracked.txt"), "hidden edit");
-    expect(await expectCheckoutRefusal(h, ready)).toContain("tracked.txt");
+    expect(await expectCheckoutRefusal(h, ready, {
+      kind: "hidden_index", paths: ["tracked.txt"], more: 0,
+    })).toContain("tracked.txt");
     expect(await readFile(join(h.root, "tracked.txt"), "utf8")).toBe("hidden edit");
   } finally { await h.close(); }
 }, testTimeout);
@@ -3100,7 +3209,9 @@ sandboxTest("refuses to overwrite an ignored local file that the candidate adds"
     await mkdir(join(h.root, ".git", "info"), { recursive: true });
     await writeFile(join(h.root, ".git", "info", "exclude"), "extra.txt\n");
     await writeFile(file, "ignored local contents\n");
-    const detail = await expectCheckoutRefusal(h, ready);
+    const detail = await expectCheckoutRefusal(h, ready, {
+      kind: "ignored_overlap", paths: ["extra.txt"], more: 0, hasTracked: false,
+    });
     expect(detail).toContain("ignored local file");
     expect(detail).toContain("extra.txt");
     expect(detail).toContain("Move");
@@ -3756,7 +3867,10 @@ for (const scenario of ["complete", "edited", "partial", "moved target"] as cons
         expect(refused.candidateSha).toBe(ready.candidateSha);
         expect(refused.detail).toContain("checkout needs inspection");
         if (scenario !== "moved target") expect(refused.detail).toContain("second.txt");
-        expect(refused.landRefusal).toMatchObject({ candidateSha: ready.candidateSha, reason: refused.detail });
+        expect(refused.landRefusal).toMatchObject({
+          kind: "recovery_needed", candidateSha: ready.candidateSha, reason: refused.detail,
+          ...(scenario !== "moved target" && { paths: ["second.txt"], more: 0 }),
+        });
         expect(await readFile(join(h.root, ".git", "index"))).toEqual(index);
         expect(await readFile(join(h.root, "worker.txt"), "utf8")).toBe("worker file: worker.txt\n");
         if (scenario === "partial") expect(await Bun.file(join(h.root, "second.txt")).exists()).toBeFalse();
@@ -5447,6 +5561,41 @@ async function packagedTask(h: ReviewHarness, packageId: string, brief = "quick"
   return workItemSchema.parse(outputs[0].structuredContent);
 }
 
+sandboxTest("Project acceptance tracks concurrent checks until cancellation or Task attachment", async () => {
+  const engine = new FakePackageEngine();
+  const gate = Promise.withResolvers<void>();
+  const h = await harness({ containerEngine: engine });
+  try {
+    await h.select();
+    const retired = await freezeForTask(h);
+    h.engine.acceptance.retire(h.project.id, retired);
+    const packageId = await freezeForTask(h);
+    engine.hold = gate.promise;
+    const { outputs } = await h.callResults(
+      { name: "acceptance_revise", args: { packageId, fromVersion: 1, reason: "Check again" } },
+      { name: "acceptance_freeze", args: { image: "fixture-image", files: { "run.sh": "exit 0" } } },
+    );
+    const other = acceptanceFreezeOutputSchema.parse(outputs[1].structuredContent).packageId;
+    const checks = (await h.history()).conversation.acceptanceChecks;
+    expect(checks).toMatchObject([{ packageId, phase: "revision" }, { packageId: other, phase: "baseline" }]);
+    await h.callResults({ name: "acceptance_cancel", args: { packageId: other } });
+    expect((await h.history()).conversation.acceptanceChecks).toEqual(checks!.slice(0, 1));
+    const task = await packagedTask(h, packageId, "hold");
+    expect((await h.history()).conversation.acceptanceChecks).toEqual([]);
+    await h.send("hold at coordinator approval");
+    await h.card("approval", card => card.kind === "approval" && !card.workItemId);
+    const turnId = (await h.history()).conversation.coordinator?.activeTurnId;
+    await h.api("POST", `${h.conversation}/stop`, 200, { turnId });
+    const sessionId = (await h.select()).conversation.coordinator!.sessionId!;
+    const briefing = coordinatorPrompts(h, sessionId)[0].text;
+    expect(briefing).toContain(JSON.stringify({ packageId, version: 2, state: "checking", activeVersion: 1, taskIds: [task.id] }));
+    expect(briefing).not.toContain(retired);
+  } finally {
+    gate.resolve();
+    await h.close();
+  }
+}, testTimeout);
+
 async function acceptanceBoard(h: ReviewHarness) {
   return boardViewSchema.parse(await h.api("GET", `${h.base}/board`, 200));
 }
@@ -5782,6 +5931,7 @@ for (const reviseFromReady of [false, true]) {
       const [revision] = reviseFromReady ? (await h.callResults(revise)).outputs : await h.scriptReview(reviewing, revise);
       expect(revision.structuredContent).toMatchObject({ version: 2, state: "checking" });
       await until("revision base container", () => engine.running?.volume.endsWith("-v2") || undefined);
+      expect((await h.history()).conversation.acceptanceChecks).toEqual([]);
       for (let i = 0; i < 2; i++) h.advance(3 * 60_000 + 1);
       expect((await h.item(task.number))).toMatchObject({
         state: "working", phase: "acceptance", candidateSha: exact.candidateSha, acceptanceActivity: "base_revision",

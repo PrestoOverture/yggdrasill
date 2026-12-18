@@ -55,7 +55,8 @@ export function createM8Engine(store: Store, sessions: SessionManager, hub: Retu
       tasks.pump(project);
       coordinator.pump(project);
     }); });
-  }, acceptanceOptions);
+  }, acceptanceOptions, (project, packageId, version): (() => void) | undefined =>
+    tasks.stageAcceptanceCheck(project, packageId, version));
   const tasks = createTasks(store, projectState, sessions, coordinator, timings.waitingMs, dataDir, hub.publishBoard, acceptance);
   let stopped = false;
 
@@ -415,8 +416,7 @@ export function createM8Engine(store: Store, sessions: SessionManager, hub: Retu
             status: (packageId: string) => acceptance.status(id, packageId),
             revise(input: Parameters<typeof acceptance.revise>[1]) {
               requireActiveReviewCoordinator(current, sessionId);
-              return acceptance.revise(current, input, activeCoordinator(current, sessionId).chainId,
-                version => tasks.stageRevision(current, input.packageId, version));
+              return acceptance.revise(current, input, activeCoordinator(current, sessionId).chainId);
             },
             cancel(input: Parameters<typeof acceptance.cancel>[1]) {
               return acceptance.cancel(current, input, activeCoordinator(current, sessionId).chainId);

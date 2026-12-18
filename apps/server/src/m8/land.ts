@@ -2,7 +2,7 @@ import { spawn } from "node:child_process";
 import { lstat } from "node:fs/promises";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
-import type { Project, WorkItem } from "@ygg/protocol";
+import { MAX_LAND_REFUSAL_PATHS, type LandRefusalDetails, type Project, type WorkItem } from "@ygg/protocol";
 import { isMissing } from "../board/files.js";
 import { git, gitFields, gitLine, repositoryEnv } from "../board/git.js";
 import { ApiError } from "../http/errors.js";
@@ -10,6 +10,17 @@ import { targetRef, targetTip } from "./integration.js";
 
 type Landable = Extract<WorkItem, { state: "ready" | "landing" }>;
 const gitOptions = ["-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false"];
+
+export class LandRefusal extends ApiError {
+  constructor(readonly details: LandRefusalDetails, message: string) {
+    super(409, message);
+  }
+}
+
+function blockingPaths(paths: string[]) {
+  const shown = paths.slice(0, MAX_LAND_REFUSAL_PATHS);
+  return { paths: shown, more: paths.length - shown.length };
+}
 
 function listPaths(paths: string[]) {
   const shown = paths.slice(0, 5).map(path => /[\s,"\\\p{Cc}]/u.test(path) ? JSON.stringify(path) : path);
@@ -20,8 +31,10 @@ function listPaths(paths: string[]) {
 async function checkCheckoutBranch(root: string, item: Landable) {
   const ref = await gitLine(root, "symbolic-ref", "--quiet", "HEAD").catch(() => "");
   if (ref === targetRef(item)) return;
-  const current = ref ? `on branch ${ref.replace(/^refs\/heads\//, "")}` : "not on a branch";
-  throw new ApiError(409, `The checkout is ${current}. Switch to ${item.targetBranch}, then click Merge again.`);
+  const currentBranch = ref ? ref.replace(/^refs\/heads\//, "") : undefined;
+  const current = currentBranch ? `on branch ${currentBranch}` : "not on a branch";
+  throw new LandRefusal({ kind: "wrong_branch", currentBranch, expectedBranch: item.targetBranch },
+    `The checkout is ${current}. Switch to ${item.targetBranch}, then click Merge again.`);
 }
 
 async function checkCheckoutIndex(root: string) {
@@ -31,16 +44,19 @@ async function checkCheckoutIndex(root: string) {
     const present = await lstat(join(gitDir, marker)).catch(error => {
       if (!isMissing(error)) throw error;
     });
-    if (present) throw new ApiError(409, "Finish the Git operation in the checkout, then click Merge again.");
+    if (present) throw new LandRefusal({ kind: "git_operation" }, "Finish the Git operation in the checkout, then click Merge again.");
   }
   const index = gitFields(await git(root, "ls-files", "-v", "-z"));
   const conflicts = index.filter(entry => entry.startsWith("M ")).map(entry => entry.slice(2));
   if (conflicts.length) {
-    throw new ApiError(409, `Resolve the Git conflicts in ${listPaths([...new Set(conflicts)])}, then click Merge again.`);
+    const paths = [...new Set(conflicts)];
+    throw new LandRefusal({ kind: "conflicts", ...blockingPaths(paths) },
+      `Resolve the Git conflicts in ${listPaths(paths)}, then click Merge again.`);
   }
   const hidden = index.filter(entry => /^[Sa-z] /.test(entry)).map(entry => entry.slice(2));
   if (hidden.length) {
-    throw new ApiError(409, `Git skips changes to ${listPaths(hidden)}. Set Git to check these files again, then click Merge again.`);
+    throw new LandRefusal({ kind: "hidden_index", ...blockingPaths(hidden) },
+      `Git skips changes to ${listPaths(hidden)}. Set Git to check these files again, then click Merge again.`);
   }
 }
 
@@ -115,11 +131,11 @@ async function withLockedHead(root: string, item: Landable, command: string, act
     prepared = (await replies.next()).value === "start: ok" && (await replies.next()).value === "prepare: ok";
     // A different branch can itself cause prepare to fail when its tip differs.
     await checkCheckoutBranch(root, item);
-    if (!prepared) throw new ApiError(409, "Git could not lock the target branch for the merge");
+    if (!prepared) throw new LandRefusal({ kind: "other" }, "Git could not lock the target branch for the merge");
     await action();
     child.stdin.end("commit\n");
     if ((await replies.next()).value !== "commit: ok" || await exit !== 0) {
-      throw new ApiError(409, "Git could not finish the merge. Check the index and working tree before retrying");
+      throw new LandRefusal({ kind: "other" }, "Git could not finish the merge. Check the index and working tree before retrying");
     }
   } finally {
     if (!child.stdin.writableEnded) child.stdin.end(prepared ? "abort\n" : undefined);
@@ -135,13 +151,16 @@ async function updateCheckout(root: string, item: Landable, direction: "advance"
   if (paths.length) {
     const listed = listPaths(paths);
     if (direction === "restore") {
-      throw new ApiError(409, `The index or working tree differs from the candidate at ${listed}. Review these paths before retrying Merge.`);
+      throw new LandRefusal({ kind: "recovery_needed", ...blockingPaths(paths), hasTracked },
+        `The index or working tree differs from the candidate at ${listed}. Review these paths before retrying Merge.`);
     }
     if (onlyIgnored) {
-      throw new ApiError(409, `Merge would overwrite ignored local files (${listed}). Move them out of the checkout, then click Merge again.`);
+      throw new LandRefusal({ kind: "ignored_overlap", ...blockingPaths(paths), hasTracked },
+        `Merge would overwrite ignored local files (${listed}). Move them out of the checkout, then click Merge again.`);
     }
     const action = hasTracked ? "Commit or move the listed changes" : "Move the files out of the checkout";
-    throw new ApiError(409, `The checkout has local changes in ${listed}. ${action}, then click Merge again.`);
+    throw new LandRefusal({ kind: "local_changes", ...blockingPaths(paths), hasTracked },
+      `The checkout has local changes in ${listed}. ${action}, then click Merge again.`);
   }
   try {
     // After preflight, refresh stat data only. read-tree otherwise rejects
@@ -149,7 +168,7 @@ async function updateCheckout(root: string, item: Landable, direction: "advance"
     await git(root, ...gitOptions, "update-index", "-q", "--refresh");
     await git(root, ...gitOptions, "read-tree", "-m", "-u", "--no-sparse-checkout", "--recurse-submodules", from, to);
   } catch {
-    throw new ApiError(409, "Git could not safely update the checkout. Check for local files, submodule changes or Git locks");
+    throw new LandRefusal({ kind: "other" }, "Git could not safely update the checkout. Check for local files, submodule changes or Git locks");
   }
 }
 

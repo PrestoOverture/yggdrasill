@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { MAX_CHANGED_TEST_FILES, workItemCandidateSchema } from "@ygg/protocol";
 import type {
-  AgentEvent, BoardM8TaskContext, BoardRun, CreateWorkItemRequest, LandWorkItemRequest, Project, SessionMode, TaskFailure, TaskOutcomeCaughtBy,
+  AgentEvent, BoardM8TaskContext, BoardRun, CreateWorkItemRequest, LandRefusalDetails, LandWorkItemRequest, Project, SessionMode, TaskFailure, TaskOutcomeCaughtBy,
   ReassignWorkItemResponse, WorkItem, WorkItemCandidate, WorkItemCheck, WorkItemMessage, WorkItemReviewVerdict, WorkItemWait,
 } from "@ygg/protocol";
 import { makeAcceptanceLand } from "../acceptance/board-evidence.js";
@@ -23,7 +23,7 @@ import {
   removeHostCheck, removeIntegration, targetTip,
 } from "./integration.js";
 import { falsifyCandidate, identifiedCases, summarizeFalsification } from "./falsification.js";
-import { advanceCandidate, candidateLanded, restorePreparedCheckout } from "./land.js";
+import { advanceCandidate, candidateLanded, LandRefusal, restorePreparedCheckout } from "./land.js";
 import type { ProjectStateManager, ProjectStateWrite } from "./project-state.js";
 import { sweepWorkerTemp } from "./worker-temp.js";
 import {
@@ -212,6 +212,8 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
       const item: WorkItem = wait ? { ...base, state: "waiting", wait } : { ...base, state: "queued" };
       const record = update({ item, chainId, relatedChainIds, acceptance: attachment() }, {});
       tx.task(record);
+      // A Task can attach the previous frozen version while its revision is checking.
+      if (record.acceptance) clearProjectCheck(tx, record.acceptance.packageId);
       if (wait?.blocker) wake(tx, record, wait.detail);
       for (const other of overlapping) {
         tx.task(update(other, { overlappingWorkItemIds: [...other.item.overlappingWorkItemIds, taskId] }));
@@ -662,16 +664,18 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
     void done.catch(error => console.error("Task integration failed", error));
   }
 
-  function postLandRefusal(tx: ProjectStateWrite, record: TaskRecord, candidateSha: string, detail: string) {
-    const card = tx.card({ kind: "task_failed", ...cardFields(record.item), detail, failure: { kind: "land_refused", candidateSha } });
-    tx.task(update(record, { landRefusal: { candidateSha, reason: detail, at: card.createdAt } }));
+  function postLandRefusal(tx: ProjectStateWrite, record: TaskRecord, candidateSha: string, detail: string, refusal: LandRefusalDetails) {
+    const card = tx.card({
+      kind: "task_failed", ...cardFields(record.item), detail, failure: { kind: "land_refused", candidateSha, refusal },
+    });
+    tx.task(update(record, { landRefusal: { ...refusal, candidateSha, reason: detail, at: card.createdAt } }));
   }
 
-  function refuseLanding(landing: TaskRecord & { item: Landable }, detail: string) {
+  function refuseLanding(landing: TaskRecord & { item: Landable }, detail: string, refusal: LandRefusalDetails) {
     const refused = update({ ...landing, checkoutPrepared: undefined }, {
       state: landing.review ? "reviewing" : "ready", detail,
     });
-    projectState.write(landing.item.projectId, tx => postLandRefusal(tx, refused, landing.item.candidateSha, detail));
+    projectState.write(landing.item.projectId, tx => postLandRefusal(tx, refused, landing.item.candidateSha, detail, refusal));
   }
 
   async function recoverCheckout(project: Project, landing: TaskRecord & { item: Landable }) {
@@ -680,7 +684,9 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
       return true;
     } catch (error) {
       const reason = error instanceof ApiError ? error.message : "Check the branch, index and files before retrying Merge.";
-      refuseLanding(landing, `Merge was interrupted. The checkout needs inspection. ${reason}`);
+      refuseLanding(landing, `Merge was interrupted. The checkout needs inspection. ${reason}`, {
+        ...(error instanceof LandRefusal && error.details), kind: "recovery_needed",
+      });
       return false;
     }
   }
@@ -746,8 +752,28 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
     return pending;
   }
 
-  function stageRevision(project: Project, packageId: string, version: number) {
-    const candidates = records(project.id).filter(record => record.acceptance?.packageId === packageId &&
+  function clearProjectCheck(tx: ProjectStateWrite, packageId: string) {
+    const { conversation } = tx.project;
+    if (!conversation.acceptanceChecks?.some(check => check.packageId === packageId)) return;
+    conversation.acceptanceChecks = conversation.acceptanceChecks.filter(check => check.packageId !== packageId);
+    tx.conversation();
+  }
+
+  // Stage public changes in the package transaction and publish only after it commits.
+  function stageAcceptanceCheck(project: Project, packageId: string, version?: number) {
+    if (version === undefined) {
+      if (!db.project(project.id).conversation.acceptanceChecks?.some(check => check.packageId === packageId)) return;
+      return projectState.stage(project.id, tx => clearProjectCheck(tx, packageId)).publish;
+    }
+    const attached = version === 1 ? [] : records(project.id).filter(record => record.acceptance?.packageId === packageId);
+    if (!attached.length) {
+      return projectState.stage(project.id, tx => {
+        const checks = tx.project.conversation.acceptanceChecks ??= [];
+        checks.push({ packageId, phase: version === 1 ? "baseline" : "revision", since: date() });
+        tx.conversation();
+      }).publish;
+    }
+    const candidates = attached.filter(record =>
       !active.has(record.item.id) && !stopping.has(record.item.id) && canStageRevision(record));
     if (!candidates.length) return;
     return projectState.stage(project.id, tx => {
@@ -1160,7 +1186,7 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
     } catch (error) {
       if (error instanceof CandidateActionError && error.code === "candidate_changed") {
         const current = check(project.id, taskId);
-        projectState.write(project.id, tx => postLandRefusal(tx, current, request.candidateSha, error.message));
+        projectState.write(project.id, tx => postLandRefusal(tx, current, request.candidateSha, error.message, { kind: "candidate_changed" }));
       }
       throw error;
     }
@@ -1213,7 +1239,8 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
           } else if (head && head !== landing.item.targetSha) {
             rebuild(project, landing, head);
           } else {
-            refuseLanding(landing, error instanceof ApiError ? error.message : "Could not merge the candidate. Check the registered checkout and target branch");
+            refuseLanding(landing, error instanceof ApiError ? error.message : "Could not merge the candidate. Check the registered checkout and target branch",
+              error instanceof LandRefusal ? error.details : { kind: "other" });
           }
           return;
         }
@@ -1623,7 +1650,7 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
   return {
     check, records, occupied, prepare, boardContext, queue, queuedRoute, reassign, cancel, discard, rebaseRetest, land, activity, refreshWait, reconcile, watchdog, pump,
     sweepTemp,
-    runHostCheck, approveCandidate, requestRework, decideAcceptance, retryAcceptance, stageRevision, watchReviews, guardWorkerText, scanWorkerEvent,
+    runHostCheck, approveCandidate, requestRework, decideAcceptance, retryAcceptance, stageAcceptanceCheck, watchReviews, guardWorkerText, scanWorkerEvent,
     stop() {
       stopped = true;
       const checks = [...integrations.values(), ...hostChecks.values()];
