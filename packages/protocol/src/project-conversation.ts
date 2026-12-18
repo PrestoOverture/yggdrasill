@@ -3,7 +3,7 @@ import { acceptanceSettingsSchema } from "./acceptance.js";
 import { agentChoiceSchema, agentSettingsSchema } from "./agent-settings.js";
 import { agentQuotaErrorSchema, approvalOptionSchema, sessionStatusSchema, toolKindSchema } from "./events.js";
 import {
-  gitShaSchema, workItemCandidateSchema, workItemCheckSchema, workItemMessageDeliverySchema, workItemMessageSchema, workItemSchema,
+  gitShaSchema, landRefusalDetailsSchema, workItemCandidateSchema, workItemCheckSchema, workItemMessageDeliverySchema, workItemMessageSchema, workItemSchema,
   workItemStallSchema,
 } from "./work-items.js";
 
@@ -42,6 +42,11 @@ export const projectCoordinatorSchema = z.object({
 export const projectConversationSchema = z.object({
   projectId: projectSettingsSchema.shape.projectId,
   coordinator: projectCoordinatorSchema.nullable(),
+  acceptanceChecks: z.array(z.object({
+    packageId: z.string().min(1),
+    phase: z.enum(["baseline", "revision"]),
+    since: z.iso.datetime(),
+  })).optional(),
 });
 
 export const boardAnchorSchema = z.object({
@@ -122,7 +127,7 @@ const conflictFileSchema = z.string().min(1).refine(path => (
 ), "Expected a repository-relative file path");
 
 export const taskFailureSchema = z.discriminatedUnion("kind", [
-  z.object({ kind: z.literal("land_refused"), candidateSha: gitShaSchema }),
+  z.object({ kind: z.literal("land_refused"), candidateSha: gitShaSchema, refusal: landRefusalDetailsSchema.optional() }),
   z.object({
     kind: z.literal("conflict_markers"),
     tipSha: gitShaSchema,

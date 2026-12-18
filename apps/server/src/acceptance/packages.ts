@@ -80,7 +80,8 @@ function statusFields({ volume: _volume, digest: _digest, settings: _settings, c
 }
 
 export function createAcceptancePackages(store: Store, engine: ContainerEngine, dataDir: string,
-  wake: (project: Project, signal: PackageWake, chainId: string) => void, runOptions?: AcceptanceRunOptions) {
+  wake: (project: Project, signal: PackageWake, chainId: string) => void, runOptions?: AcceptanceRunOptions,
+  stageCheck?: (project: Project, packageId: string, checkingVersion?: number) => (() => void) | undefined) {
   const db = store.m8;
   const active = new Map<string, { controller: AbortController; done: Promise<void> }>();
   let stopped = false;
@@ -101,15 +102,17 @@ export function createAcceptancePackages(store: Store, engine: ContainerEngine, 
 
   function finish(project: Project, record: PackageRecord, version: PackageVersion, chainId: string) {
     const { packageId, state, infraError, problems } = version;
-    store.transaction(() => {
+    const publish = store.transaction(() => {
       save(project.id, record, { ...version, step: undefined, stalled: undefined });
       wake(project, { packageId, version: version.version, state, infraError,
         problems: problems && [...new Set(problems.map(problem => problem.code))] }, chainId);
+      return stageCheck?.(project, packageId);
     });
+    publish?.();
   }
 
   function launch(project: Project, record: PackageRecord, input: Omit<PackageVersion, "digest" | "version" | "volume" | "state">,
-    files: Freeze["files"], chainId: string, onChecking?: (version: number) => (() => void) | undefined,
+    files: Freeze["files"], chainId: string,
     copy?: { source: PackageVersion; deleteFiles: string[] }):
       z.infer<typeof acceptanceFreezeOutputSchema> {
     if (stopped) throw new ApiError(409, "Server is stopping");
@@ -119,7 +122,7 @@ export function createAcceptancePackages(store: Store, engine: ContainerEngine, 
     const initial: PackageVersion = { ...input, packageId, version, volume, digest: "", chainId, state: "checking", step: "container" };
     const publish = store.transaction(() => {
       save(project.id, record, initial);
-      return onChecking?.(version);
+      return stageCheck?.(project, packageId, version);
     });
     publish?.();
     const controller = new AbortController();
@@ -256,8 +259,7 @@ export function createAcceptancePackages(store: Store, engine: ContainerEngine, 
       return { packageId, retired: true as const };
     },
 
-    revise(project: Project, input: z.infer<typeof acceptanceReviseInputSchema>, chainId: string,
-      onChecking?: (version: number) => (() => void) | undefined) {
+    revise(project: Project, input: z.infer<typeof acceptanceReviseInputSchema>, chainId: string) {
       const record = get(project.id, input.packageId);
       const latest = record.versions.at(-1)!;
       if (latest.state === "checking") throw new ApiError(409, "An acceptance check is still running");
@@ -268,7 +270,7 @@ export function createAcceptancePackages(store: Store, engine: ContainerEngine, 
       return launch(project, record, { packageId, baseSha, isolation,
         settings: { ...settings, cacheMounts: db.project(project.id).settings.acceptance?.cacheMounts },
         privateReport: { bindings: input.bindings ?? original.privateReport.bindings, reason: input.reason },
-      }, input.files ?? {}, chainId, onChecking,
+      }, input.files ?? {}, chainId,
       input.fromVersion === undefined ? undefined : { source: original, deleteFiles: input.deleteFiles ?? [] });
     },
 

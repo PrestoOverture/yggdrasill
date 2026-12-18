@@ -207,7 +207,8 @@ export function createCoordinator(store: Store, projectState: ProjectStateManage
   async function briefing(project: Project) {
     const { id } = project;
     const { instructions, decisions } = db.project(id).settings;
-    const all = db.tasks.list(id).map(({ item }) => item);
+    const records = db.tasks.list(id);
+    const all = records.map(({ item }) => item);
     const open = all.filter(item => !["landed", "failed", "cancelled", "discarded"].includes(item.state)).slice(-16);
     const recent = all.slice(-8).filter(item => !open.some(task => task.id === item.id));
     const tasks = [...open, ...recent].map(item => ({
@@ -216,6 +217,15 @@ export function createCoordinator(store: Store, projectState: ProjectStateManage
     }));
     const summary = await readBoardTool(project.path, "summary", undefined, undefined, db.verifications.listAll(id))
       .catch(() => ({ detail: "Board unavailable. Call get_board for details." }));
+    const packages = db.acceptance.list(id).filter(record => !record.retired);
+    const acceptance = packages.slice(-24).map(({ packageId, versions, activeVersion }) => {
+      const { version, state } = versions.at(-1)!;
+      const linked = records.filter(record => record.acceptance?.packageId === packageId);
+      return {
+        packageId, version, state, activeVersion, taskIds: linked.slice(-8).map(record => record.item.id),
+        ...(linked.length > 8 && { omittedTasks: linked.length - 8 }),
+      };
+    });
     // Only messages assigned to coordinator turns can be requests. A routed message or a
     // worker answer also has a conversation entry, even when its delivery is cancelled.
     const userTurns = db.turns.list(id).filter(turn => turn.kind === "user" && turn.state !== "stopped");
@@ -265,6 +275,10 @@ export function createCoordinator(store: Store, projectState: ProjectStateManage
       `Project decisions (Markdown):\n${decisions.slice(0, 2400)}`,
       `get_board summary (call the tool for full details):\n${JSON.stringify(summary).slice(0, 5000)}`,
       `Open and recent Tasks:\n${JSON.stringify(tasks).slice(0, 4800)}`,
+      ...(acceptance.length ? [
+        `Acceptance packages (latest version and state, activeVersion is frozen, use acceptance_status for details):\n${JSON.stringify(acceptance)}`,
+        ...(packages.length > acceptance.length ? [`${packages.length - acceptance.length} older packages omitted.`] : []),
+      ] : []),
       instructionText(personInstructions(db, sessions, id, tasks)),
       `Recent conversation turns:\n${JSON.stringify(turns).slice(0, 4800)}`,
       ...(questions.length ? [`Open coordinator questions (already posted):\n${JSON.stringify(questions)}`] : []),

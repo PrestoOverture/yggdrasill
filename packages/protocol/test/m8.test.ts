@@ -207,7 +207,10 @@ test("WorkItem carries a Merge refusal for the attempted SHA, including a stale 
   const landRefusal = { candidateSha: "a".repeat(40), reason: "The Task candidate changed", at: task.updatedAt };
   const item = { ...task, landRefusal };
   expect(workItemSchema.parse(item)).toEqual(item);
-  for (const invalid of [{ candidateSha: "HEAD" }, { reason: "" }, { at: "today" }]) {
+  const structured = { ...landRefusal, kind: "local_changes", paths: ["a b"], more: 2, hasTracked: false };
+  expect(workItemSchema.parse({ ...task, landRefusal: structured }).landRefusal).toEqual(structured);
+  for (const invalid of [{ candidateSha: "HEAD" }, { reason: "" }, { at: "today" }, { kind: "unknown" },
+    { paths: Array(51).fill("path") }, { more: -1 }, { hasTracked: 1 }]) {
     expect(workItemSchema.safeParse({ ...task, landRefusal: { ...landRefusal, ...invalid } }).success).toBeFalse();
   }
 });
