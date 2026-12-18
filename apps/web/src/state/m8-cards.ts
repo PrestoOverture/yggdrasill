@@ -3,6 +3,7 @@ import {
   type ConversationCard,
   type ConversationCardEntry,
   type ConversationEntry,
+  type LandRefusalDetails,
   type SendConversationMessageRequest,
   type StopCoordinatorTurnResponse,
   type WorkItem,
@@ -11,6 +12,7 @@ import { STRINGS, type StringsCatalog } from "../i18n/strings.js";
 import type { ComposerAnchorChip } from "./m8-anchors.js";
 import { hasPassedHostCheck } from "./m8-checks.js";
 import {
+  formatMergeRefusalReason,
   getActiveMergeRebuild,
   getActiveMergeRefusal,
   getLatestLandRefusedByWorkItem,
@@ -21,6 +23,7 @@ import {
 } from "./m8-tasks.js";
 
 export {
+  formatMergeRefusalReason,
   getActiveMergeRebuild,
   getActiveMergeRefusal,
   getLatestLandRefusedByWorkItem,
@@ -309,7 +312,7 @@ export type ActiveConflictMarkersFailure = {
 export function isLandRefusedCard(
   card: ConversationCard,
 ): card is Extract<ConversationCard, { kind: "task_failed" }> & {
-  failure: { kind: "land_refused"; candidateSha: string };
+  failure: { kind: "land_refused"; candidateSha: string; refusal?: LandRefusalDetails };
 } {
   return card.kind === "task_failed" && card.failure?.kind === "land_refused";
 }

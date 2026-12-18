@@ -6,6 +6,7 @@ import type {
   PendingDecisionEntry,
   Profile,
   ProfileCheckResult,
+  ProjectConversation,
   ProjectCoordinator,
   PublicProfile,
   ToolKind,
@@ -196,6 +197,15 @@ export type ConversationTimelineItem =
       entry: ConversationCardEntry;
     };
 
+export type LiveBarAcceptanceCheck = {
+  count: number;
+  phase: "baseline" | "revision" | "mixed";
+  since: string | null;
+  elapsedLabel: string | null;
+  startedTitle: string | null;
+  text: string;
+};
+
 export type LiveBarViewModel = {
   visible: boolean;
   disconnected: boolean;
@@ -203,6 +213,7 @@ export type LiveBarViewModel = {
   activityAnimated: boolean;
   activeTurnId: string | null;
   canStop: boolean;
+  acceptanceCheck: LiveBarAcceptanceCheck | null;
   countsText: string | null;
   workingCount: number;
   needsYouCount: number;
@@ -461,11 +472,22 @@ export function isLiveWorkItemForTimer(
 export function resolveTaskRowClockIntervalMs(params: {
   workItems: readonly WorkItem[];
   pendingDecisions?: readonly PendingDecisionEntry[];
+  acceptanceChecks?: ProjectConversation["acceptanceChecks"];
   nowMs: number;
 }): number | null {
-  const { workItems, pendingDecisions = [], nowMs } = params;
+  const { workItems, pendingDecisions = [], acceptanceChecks = [], nowMs } = params;
   let hasLiveSlow = false;
   let hasFinishedRelative = false;
+
+  for (const check of acceptanceChecks) {
+    const startMs = Date.parse(check.since);
+    if (Number.isFinite(startMs) && Number.isFinite(nowMs)) {
+      if (nowMs - startMs < 60_000) {
+        return CLOCK_TICK_LIVE_FAST_MS;
+      }
+      hasLiveSlow = true;
+    }
+  }
 
   for (const item of workItems) {
     if (isLiveWorkItemForTimer(item, pendingDecisions)) {
@@ -500,6 +522,7 @@ export function resolveDemoClockMs(
   workItems: readonly WorkItem[],
   entries: readonly ConversationEntry[],
   fallbackNowMs: number,
+  acceptanceChecks?: ProjectConversation["acceptanceChecks"],
 ): number {
   let latestWorkItemTs = 0;
   for (const item of workItems) {
@@ -517,7 +540,15 @@ export function resolveDemoClockMs(
     const ts = Date.parse(entry.createdAt);
     if (Number.isFinite(ts) && ts > latestEntryTs) latestEntryTs = ts;
   }
-  return latestEntryTs > 0 ? latestEntryTs + 2 * 60_000 : fallbackNowMs;
+  if (latestEntryTs > 0) {
+    return latestEntryTs + 2 * 60_000;
+  }
+  let latestCheckTs = 0;
+  for (const check of acceptanceChecks ?? []) {
+    const ts = Date.parse(check.since);
+    if (Number.isFinite(ts) && ts > latestCheckTs) latestCheckTs = ts;
+  }
+  return latestCheckTs > 0 ? latestCheckTs + 2 * 60_000 : fallbackNowMs;
 }
 
 /**
@@ -1815,22 +1846,83 @@ export function buildConversationTimeline(params: {
   return items;
 }
 
+function resolveLiveBarAcceptanceCheck(
+  acceptanceChecks: ProjectConversation["acceptanceChecks"],
+  nowMs: number,
+  strings: StringsCatalog,
+): LiveBarAcceptanceCheck | null {
+  if (!acceptanceChecks || acceptanceChecks.length === 0) {
+    return null;
+  }
+  const count = acceptanceChecks.length;
+  let hasBaseline = false;
+  let hasRevision = false;
+  let earliestSince: string | null = null;
+  let earliestMs = Number.POSITIVE_INFINITY;
+
+  for (const check of acceptanceChecks) {
+    if (check.phase === "baseline") {
+      hasBaseline = true;
+    } else {
+      hasRevision = true;
+    }
+    const ms = Date.parse(check.since);
+    if (Number.isFinite(ms) && ms < earliestMs) {
+      earliestMs = ms;
+      earliestSince = check.since;
+    }
+  }
+
+  const phase: LiveBarAcceptanceCheck["phase"] =
+    hasBaseline && hasRevision ? "mixed" : hasRevision ? "revision" : "baseline";
+  const elapsedLabel = earliestSince
+    ? formatElapsedDuration(earliestSince, nowMs, strings)
+    : null;
+  const startedTitle = earliestSince
+    ? formatTaskStartTooltip(earliestSince, { nowMs, strings })
+    : null;
+
+  const baseText =
+    count === 1
+      ? phase === "revision"
+        ? strings.coordinatorActivity.acceptanceCheckingRevision
+        : strings.coordinatorActivity.acceptanceCheckingBaseline
+      : phase === "baseline"
+        ? strings.coordinatorActivity.acceptanceCheckingBaselineMany(count)
+        : phase === "revision"
+          ? strings.coordinatorActivity.acceptanceCheckingRevisionMany(count)
+          : strings.coordinatorActivity.acceptanceCheckingMixedMany(count);
+
+  return {
+    count,
+    phase,
+    since: earliestSince,
+    elapsedLabel,
+    startedTitle,
+    text: elapsedLabel ? `${baseText} · ${elapsedLabel}` : baseText,
+  };
+}
+
 /**
  * Builds the view model for the single compact live bar above the composer.
- * Hidden when disconnected is false and both coordinator activity and active task counts are idle.
+ * Hidden when disconnected is false and coordinator activity, acceptance checks, and active task counts are idle.
  */
 export function buildLiveBarViewModel(params: {
   coordinator: ProjectCoordinator | null;
+  acceptanceChecks?: ProjectConversation["acceptanceChecks"];
   workItems: readonly WorkItem[];
   pendingDecisions: readonly PendingDecisionEntry[];
   disconnected?: boolean;
+  nowMs?: number;
   strings?: StringsCatalog;
 }): LiveBarViewModel {
   const {
     coordinator,
+    acceptanceChecks,
     workItems,
     pendingDecisions,
     disconnected = false,
+    nowMs = Date.now(),
     strings = STRINGS,
   } = params;
 
@@ -1897,7 +1989,14 @@ export function buildLiveBarViewModel(params: {
     }
   }
 
-  const visible = disconnected || activityText !== null || countsText !== null || canStop;
+  const acceptanceCheck = resolveLiveBarAcceptanceCheck(acceptanceChecks, nowMs, strings);
+
+  const visible =
+    disconnected ||
+    activityText !== null ||
+    countsText !== null ||
+    canStop ||
+    acceptanceCheck !== null;
 
   return {
     visible,
@@ -1906,6 +2005,7 @@ export function buildLiveBarViewModel(params: {
     activityAnimated,
     activeTurnId,
     canStop,
+    acceptanceCheck,
     countsText,
     workingCount,
     needsYouCount,

@@ -498,9 +498,10 @@ export function ConversationView({
         : resolveTaskRowClockIntervalMs({
             workItems,
             pendingDecisions,
+            acceptanceChecks: conversation?.acceptanceChecks,
             nowMs: clockMs,
           }),
-    [disconnected, isDemoMode, workItems, pendingDecisions, clockMs],
+    [disconnected, isDemoMode, workItems, pendingDecisions, conversation?.acceptanceChecks, clockMs],
   );
 
   useEffect(() => {
@@ -511,8 +512,11 @@ export function ConversationView({
   }, [clockIntervalMs]);
 
   const effectiveNowMs = useMemo(
-    () => (isDemoMode ? resolveDemoClockMs(workItems, entries, clockMs) : clockMs),
-    [isDemoMode, workItems, entries, clockMs],
+    () =>
+      isDemoMode
+        ? resolveDemoClockMs(workItems, entries, clockMs, conversation?.acceptanceChecks)
+        : clockMs,
+    [isDemoMode, workItems, entries, clockMs, conversation?.acceptanceChecks],
   );
 
   const cachedModelNames = useMemo(
@@ -552,11 +556,20 @@ export function ConversationView({
     () =>
       buildLiveBarViewModel({
         coordinator: conversation?.coordinator ?? null,
+        acceptanceChecks: conversation?.acceptanceChecks,
         workItems,
         pendingDecisions,
         disconnected,
+        nowMs: effectiveNowMs,
       }),
-    [conversation?.coordinator, workItems, pendingDecisions, disconnected],
+    [
+      conversation?.coordinator,
+      conversation?.acceptanceChecks,
+      workItems,
+      pendingDecisions,
+      disconnected,
+      effectiveNowMs,
+    ],
   );
 
   useEffect(() => {

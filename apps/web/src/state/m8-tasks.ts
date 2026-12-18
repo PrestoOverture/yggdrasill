@@ -3,10 +3,11 @@ import type {
   ConversationCard,
   ConversationCardEntry,
   ConversationEntry,
+  LandRefusalDetails,
   WorkItem,
   WorkItemWaitBlocker,
 } from "@ygg/protocol";
-import { STRINGS } from "../i18n/strings.js";
+import { getStrings, STRINGS, type StringsCatalog, type UiLocale } from "../i18n/strings.js";
 import { formatShortSha } from "./board.js";
 import {
   canRunHostCheckForWorkItem,
@@ -44,8 +45,99 @@ export type WorkItemStatusMeta = {
 export type ActiveMergeRefusal = {
   candidateSha: string;
   reason: string;
+  refusal?: Partial<LandRefusalDetails>;
   cardEntryId?: string;
 };
+
+export const MAX_VISIBLE_REFUSAL_PATHS = 5;
+
+function extractLandRefusalDetails(
+  record: Partial<LandRefusalDetails> | null | undefined,
+): Partial<LandRefusalDetails> | undefined {
+  if (!record?.kind) return undefined;
+  const details: Partial<LandRefusalDetails> = { kind: record.kind };
+  if (record.paths !== undefined) details.paths = record.paths;
+  if (record.more !== undefined) details.more = record.more;
+  if (record.hasTracked !== undefined) details.hasTracked = record.hasTracked;
+  if (record.currentBranch !== undefined) details.currentBranch = record.currentBranch;
+  if (record.expectedBranch !== undefined) details.expectedBranch = record.expectedBranch;
+  return details;
+}
+
+/**
+ * Formats up to 5 refusal paths (quoting paths containing spaces or control chars)
+ * followed by a localized remaining count when more paths were omitted.
+ */
+export function formatMergeRefusalPaths(
+  paths: readonly string[] | undefined,
+  more: number | undefined,
+  localeOrStrings?: UiLocale | StringsCatalog,
+): string | null {
+  if (!paths || paths.length === 0) return null;
+  const strings =
+    typeof localeOrStrings === "string"
+      ? getStrings(localeOrStrings)
+      : (localeOrStrings ?? STRINGS);
+  const shown = paths
+    .slice(0, MAX_VISIBLE_REFUSAL_PATHS)
+    .map(path => (/[\s,"\\\p{Cc}]/u.test(path) ? JSON.stringify(path) : path));
+  const remaining = Math.max(0, paths.length - shown.length) + Math.max(0, more ?? 0);
+  const joined = shown.join(strings.cards.landRefusal.pathSeparator);
+  return remaining > 0 ? strings.cards.landRefusal.pathsWithMore(joined, remaining) : joined;
+}
+
+/**
+ * Formats a structured Merge refusal into a localized EN or ZH sentence,
+ * keeping file and branch names verbatim and falling back to the server `reason`
+ * when `kind` is missing or `"other"`.
+ */
+export function formatMergeRefusalReason(
+  input: {
+    refusal?: Partial<LandRefusalDetails> | null;
+    reason: string;
+  },
+  localeOrStrings?: UiLocale | StringsCatalog,
+): string {
+  const strings =
+    typeof localeOrStrings === "string"
+      ? getStrings(localeOrStrings)
+      : (localeOrStrings ?? STRINGS);
+  const fallback = input.reason.trim();
+  const details = input.refusal;
+  if (!details?.kind || details.kind === "other") {
+    return fallback;
+  }
+
+  const copy = strings.cards.landRefusal;
+  const pathsText = formatMergeRefusalPaths(details.paths, details.more, strings);
+
+  switch (details.kind) {
+    case "local_changes":
+      if (details.hasTracked) {
+        return pathsText ? copy.localChangesTracked(pathsText) : copy.localChangesTrackedNoPaths;
+      }
+      return pathsText ? copy.localChangesUntracked(pathsText) : copy.localChangesUntrackedNoPaths;
+    case "ignored_overlap":
+      return pathsText ? copy.ignoredOverlap(pathsText) : copy.ignoredOverlapNoPaths;
+    case "wrong_branch":
+      if (details.expectedBranch) {
+        return details.currentBranch
+          ? copy.wrongBranch(details.currentBranch, details.expectedBranch)
+          : copy.wrongBranchDetached(details.expectedBranch);
+      }
+      return fallback || copy.wrongBranchUnknown;
+    case "git_operation":
+      return copy.gitOperation;
+    case "hidden_index":
+      return pathsText ? copy.hiddenIndex(pathsText) : copy.hiddenIndexNoPaths;
+    case "conflicts":
+      return pathsText ? copy.conflicts(pathsText) : copy.conflictsNoPaths;
+    case "recovery_needed":
+      return pathsText ? copy.recoveryNeeded(pathsText) : copy.recoveryNeededNoPaths;
+    case "candidate_changed":
+      return copy.candidateChanged;
+  }
+}
 
 export type ActiveMergeRebuild = {
   targetBranch: string;
@@ -85,11 +177,13 @@ export function getLatestLandRefusedByWorkItem(
     if (!reason) continue;
     const prev = latest.get(card.workItemId);
     if (!prev || entry.seq >= prev.seq) {
+      const refusal = extractLandRefusalDetails(card.failure.refusal);
       latest.set(card.workItemId, {
         seq: entry.seq,
         refusal: {
           candidateSha: card.failure.candidateSha,
           reason,
+          ...(refusal ? { refusal } : {}),
           cardEntryId: entry.id,
         },
       });
@@ -128,10 +222,15 @@ export function getActiveMergeRefusal(
   // candidateSha with the Task's current candidate so stale/candidate_changed refusals stay hidden.
   if (workItem.landRefusal) {
     const reason = workItem.landRefusal.reason.trim();
-    if (workItem.landRefusal.candidateSha === currentCandidateSha && reason.length > 0) {
+    const refusal = extractLandRefusalDetails(workItem.landRefusal);
+    if (
+      workItem.landRefusal.candidateSha === currentCandidateSha &&
+      (reason.length > 0 || refusal !== undefined)
+    ) {
       return {
         candidateSha: workItem.landRefusal.candidateSha,
         reason,
+        ...(refusal ? { refusal } : {}),
       };
     }
     return null;
@@ -163,10 +262,12 @@ export function getActiveMergeRefusal(
         continue;
       }
       const reason = card.detail.trim();
-      if (!reason) continue;
+      const refusalDetails = extractLandRefusalDetails(card.failure.refusal);
+      if (!reason && !refusalDetails) continue;
       const refusal: ActiveMergeRefusal = {
         candidateSha: card.failure.candidateSha,
         reason,
+        ...(refusalDetails ? { refusal: refusalDetails } : {}),
         ...(cardEntryId ? { cardEntryId } : {}),
       };
       if (card.failure.candidateSha === currentCandidateSha) {

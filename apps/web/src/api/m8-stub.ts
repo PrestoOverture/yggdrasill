@@ -686,6 +686,13 @@ export function createM8StubRuntime(): M8StubRuntime {
           activeTurnId: "turn-demo-1",
           activity: { kind: "tool", toolKind: "search" },
         },
+        acceptanceChecks: [
+          {
+            packageId: "acc-baseline-demo",
+            phase: "baseline",
+            since: ACCEPTANCE_DEMO_DATE,
+          },
+        ],
       }),
     ],
     [
@@ -715,7 +722,17 @@ export function createM8StubRuntime(): M8StubRuntime {
       updatedAt: "2026-12-03T09:05:00.000Z",
       state: "ready",
       detail:
-        "Registered checkout has local modifications. Commit or stash changes before merging.",
+        "The checkout has local changes in src/records.ts. Commit or move these changes, then click Merge again.",
+      landRefusal: {
+        candidateSha: SHA_D,
+        kind: "local_changes",
+        paths: ["src/records.ts"],
+        more: 0,
+        hasTracked: true,
+        reason:
+          "The checkout has local changes in src/records.ts. Commit or move these changes, then click Merge again.",
+        at: "2026-12-03T09:08:30.000Z",
+      },
       sessionId: "worker-1",
       effectiveMode: { id: "workspace-write", name: "Workspace write" },
       worktreeId: "tree-1",
@@ -2088,8 +2105,12 @@ export function createM8StubRuntime(): M8StubRuntime {
       },
       landRefusal: {
         candidateSha: SHA_28,
+        kind: "local_changes",
+        paths: ["src/edit.ts"],
+        more: 0,
+        hasTracked: true,
         reason:
-          "Merge refused: local changes overlap src/edit.ts. Commit, stash or remove them, then click Merge again.",
+          "The checkout has local changes in src/edit.ts. Commit or move these changes, then click Merge again.",
         at: "2026-12-04T09:09:45.000Z",
       },
     }),
@@ -2856,10 +2877,17 @@ export function createM8StubRuntime(): M8StubRuntime {
         kind: "task_failed",
         workItemId: "task-1",
         taskNumber: 1,
-        detail: "Registered checkout has local modifications. Commit or stash changes before merging.",
+        detail:
+          "The checkout has local changes in src/records.ts. Commit or move these changes, then click Merge again.",
         failure: {
           kind: "land_refused",
           candidateSha: SHA_D,
+          refusal: {
+            kind: "local_changes",
+            paths: ["src/records.ts"],
+            more: 0,
+            hasTracked: true,
+          },
         },
       },
     },
@@ -4268,6 +4296,9 @@ export function createM8StubRuntime(): M8StubRuntime {
               sessionId: `coordinator-${++nextIdCounter}`,
               status: "idle",
             },
+            ...(liveConversation?.acceptanceChecks
+              ? { acceptanceChecks: liveConversation.acceptanceChecks }
+              : {}),
           };
           conversationsByProject.set(projectId, liveConversation);
           emit({ type: "m8_conversation", revision: rev, conversation: liveConversation });
@@ -4317,6 +4348,7 @@ export function createM8StubRuntime(): M8StubRuntime {
           status: "closed",
           detail: "Your next message starts the coordinator.",
         },
+        ...(current?.acceptanceChecks ? { acceptanceChecks: current.acceptanceChecks } : {}),
       });
       conversationsByProject.set(projectId, nextConversation);
       emit({ type: "m8_conversation", revision: rev, conversation: nextConversation });
@@ -4330,7 +4362,7 @@ export function createM8StubRuntime(): M8StubRuntime {
       return stopCoordinatorTurnResponseSchema.parse({
         turnId: parsed.turnId,
         workingTaskNumbers,
-        runningAcceptanceChecks: 0,
+        runningAcceptanceChecks: current?.acceptanceChecks?.length ?? 0,
       });
     },
 
@@ -4393,6 +4425,7 @@ export function createM8StubRuntime(): M8StubRuntime {
           },
         },
       });
+      const prevConversation = conversationsByProject.get(projectId);
       const nextConversation: ProjectConversation = {
         projectId,
         coordinator: {
@@ -4401,6 +4434,9 @@ export function createM8StubRuntime(): M8StubRuntime {
           sessionId: `coordinator-${++nextIdCounter}`,
           status: "idle",
         },
+        ...(prevConversation?.acceptanceChecks
+          ? { acceptanceChecks: prevConversation.acceptanceChecks }
+          : {}),
       };
       settingsByProject.set(projectId, nextSettings);
       conversationsByProject.set(projectId, nextConversation);
@@ -5024,8 +5060,14 @@ export function createM8StubRuntime(): M8StubRuntime {
 
       // Demo scenario: Merge on Task #1's initial candidate is refused because the checkout is dirty.
       if (projectId === "records" && task.id === "task-1" && task.candidateSha === SHA_D) {
+        const refusalDetails = {
+          kind: "local_changes" as const,
+          paths: [".DS_Store"],
+          more: 0,
+          hasTracked: false,
+        };
         const refusalDetail =
-          "Merge needs a clean checkout. Local changes in: .DS_Store. Commit, stash or remove them, then click Merge again.";
+          "The checkout has local files in .DS_Store. Move these files out of the checkout, then click Merge again.";
         const { detail: _prevDetail, landRefusal: _prevRefusal, ...cleanTask } = task;
         const applyRefusal = (refuseRev: number, refusedAt: string) => {
           const refusedTask = workItemSchema.parse({
@@ -5033,6 +5075,7 @@ export function createM8StubRuntime(): M8StubRuntime {
             state: "ready",
             detail: refusalDetail,
             landRefusal: {
+              ...refusalDetails,
               candidateSha: cleanTask.candidateSha!,
               reason: refusalDetail,
               at: refusedAt,
@@ -5055,6 +5098,7 @@ export function createM8StubRuntime(): M8StubRuntime {
               failure: {
                 kind: "land_refused",
                 candidateSha: refusedTask.candidateSha!,
+                refusal: refusalDetails,
               },
             },
           };

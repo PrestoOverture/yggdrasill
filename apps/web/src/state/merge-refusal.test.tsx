@@ -17,6 +17,7 @@ import {
   deriveTaskRowViewModel,
 } from "./m8-legibility.js";
 import {
+  formatMergeRefusalReason,
   getActiveMergeRefusal,
   getWorkItemStatusMeta,
   groupWorkItemsForSidebar,
@@ -34,7 +35,9 @@ const SHA_D = "d".repeat(40);
 const SHA_E = "e".repeat(40);
 
 const REFUSAL_REASON =
-  "Merge needs a clean checkout. Local changes in: .DS_Store. Commit, stash or remove them, then click Merge again.";
+  "The checkout has local files in .DS_Store. Move these files out of the checkout, then click Merge again.";
+const REFUSAL_REASON_ZH =
+  "项目文件夹中有本地文件 .DS_Store。把这些文件移出项目文件夹后，再点一次合并。";
 
 const noopCallbacks: CardActionCallbacks = {
   onOpenTask: () => {},
@@ -437,7 +440,7 @@ describe("Merge refusal rendering across all three surfaces (EN & ZH) and demo s
     );
     expect(sidebarHtml).toContain(STRINGS_EN.task.status.readyMergeRefused);
 
-    // Chinese locale check across surfaces
+    // Chinese locale check across surfaces (no English refusal text leaks in ZH)
     setUiLocale("zh");
     const zhTaskPanelHtml = renderToStaticMarkup(
       <TaskPanel
@@ -462,7 +465,8 @@ describe("Merge refusal rendering across all three surfaces (EN & ZH) and demo s
     );
     expect(zhTaskPanelHtml).toContain(STRINGS_ZH.task.status.readyMergeRefused);
     expect(zhTaskPanelHtml).toContain(STRINGS_ZH.cards.landRefusedTitle);
-    expect(zhTaskPanelHtml).toContain(REFUSAL_REASON);
+    expect(zhTaskPanelHtml).toContain(REFUSAL_REASON_ZH);
+    expect(zhTaskPanelHtml).not.toContain(REFUSAL_REASON);
 
     const zhConvHtml = renderToStaticMarkup(
       <ConversationView
@@ -483,6 +487,51 @@ describe("Merge refusal rendering across all three surfaces (EN & ZH) and demo s
     );
     expect(zhConvHtml).toContain(STRINGS_ZH.legibility.states.readyMergeRefused);
     expect(zhConvHtml).toContain(STRINGS_ZH.cards.landRefusedTitle);
+    expect(zhConvHtml).toContain(REFUSAL_REASON_ZH);
+    expect(zhConvHtml).not.toContain(REFUSAL_REASON);
+
+    const zhReadyCardHtml = renderToStaticMarkup(
+      <ConversationCardView
+        entry={readyCard1}
+        workItemsById={workItemsById}
+        cardSuperseding={deriveCardSupersedingMaps(detail1.cards)}
+        callbacks={noopCallbacks}
+      />,
+    );
+    expect(zhReadyCardHtml).toContain(REFUSAL_REASON_ZH);
+    expect(zhReadyCardHtml).not.toContain(REFUSAL_REASON);
+
+    const zhLandRefusedCard = conv.entries
+      .filter(
+        (e): e is ConversationCardEntry =>
+          e.kind === "card" &&
+          e.card.kind === "task_failed" &&
+          e.card.workItemId === "task-1" &&
+          e.card.failure?.kind === "land_refused",
+      )
+      .at(-1)!;
+    const zhLandRefusedCardHtml = renderToStaticMarkup(
+      <ConversationCardView
+        entry={zhLandRefusedCard}
+        workItemsById={workItemsById}
+        callbacks={noopCallbacks}
+      />,
+    );
+    expect(zhLandRefusedCardHtml).toContain(REFUSAL_REASON_ZH);
+    expect(zhLandRefusedCardHtml).not.toContain(REFUSAL_REASON);
+
+    const zhL0Html = renderToStaticMarkup(
+      <L0AttentionRail
+        rail={buildL0RailViewModel(sceneRes.scene)}
+        workItemsById={workItemsById}
+        conversationEntries={conv.entries}
+        onDispatchIntent={() => {}}
+      />,
+    );
+    expect(zhL0Html).toContain(REFUSAL_REASON_ZH);
+    expect(zhL0Html).not.toContain(REFUSAL_REASON);
+    // Task #35 also uses structured local_changes (hasTracked: true) in ZH on Board rail
+    expect(zhL0Html).toContain("项目文件夹在 src/edit.ts 有本地改动。提交或移走这些改动后，再点一次合并。");
     setUiLocale("en");
 
     // 2. Candidate SHA changes (via Rebase & retest) -> refusal clears in all three places
@@ -580,5 +629,215 @@ describe("Merge refusal rendering across all three surfaces (EN & ZH) and demo s
     );
     expect(taskPanelAfterLandHtml).not.toContain('data-merge-refused="true"');
     expect(taskPanelAfterLandHtml).not.toContain(STRINGS_EN.task.status.readyMergeRefused);
+  });
+
+  it("formats every structured refusal kind in EN and ZH with verbatim paths/branches, >5 path truncation, and fallback for other/missing kind", () => {
+    const serverFallback = "Server fallback reason text.";
+
+    // 1. local_changes (tracked)
+    const trackedEn = formatMergeRefusalReason(
+      {
+        refusal: { kind: "local_changes", paths: ["package.json", "src/app.ts"], hasTracked: true },
+        reason: serverFallback,
+      },
+      "en",
+    );
+    const trackedZh = formatMergeRefusalReason(
+      {
+        refusal: { kind: "local_changes", paths: ["package.json", "src/app.ts"], hasTracked: true },
+        reason: serverFallback,
+      },
+      "zh",
+    );
+    expect(trackedEn).toContain("package.json, src/app.ts");
+    expect(trackedEn).toContain("Commit or move these changes");
+    expect(trackedZh).toContain("package.json、src/app.ts");
+    expect(trackedZh).toContain("提交或移走这些改动后，再点一次合并");
+
+    // 2. local_changes (untracked)
+    const untrackedEn = formatMergeRefusalReason(
+      {
+        refusal: { kind: "local_changes", paths: [".DS_Store"], hasTracked: false },
+        reason: serverFallback,
+      },
+      "en",
+    );
+    const untrackedZh = formatMergeRefusalReason(
+      {
+        refusal: { kind: "local_changes", paths: [".DS_Store"], hasTracked: false },
+        reason: serverFallback,
+      },
+      "zh",
+    );
+    expect(untrackedEn).toContain(".DS_Store");
+    expect(untrackedEn).toContain("Move these files out of the checkout");
+    expect(untrackedZh).toContain(".DS_Store");
+    expect(untrackedZh).toContain("把这些文件移出项目文件夹后，再点一次合并");
+
+    // 3. ignored_overlap
+    const ignoredEn = formatMergeRefusalReason(
+      {
+        refusal: { kind: "ignored_overlap", paths: ["dist/bundle.js"] },
+        reason: serverFallback,
+      },
+      "en",
+    );
+    const ignoredZh = formatMergeRefusalReason(
+      {
+        refusal: { kind: "ignored_overlap", paths: ["dist/bundle.js"] },
+        reason: serverFallback,
+      },
+      "zh",
+    );
+    expect(ignoredEn).toContain("dist/bundle.js");
+    expect(ignoredEn).toContain("ignored local files");
+    expect(ignoredZh).toContain("dist/bundle.js");
+    expect(ignoredZh).toContain("被忽略的本地文件");
+
+    // 4. wrong_branch (named branch & detached HEAD)
+    const branchEn = formatMergeRefusalReason(
+      {
+        refusal: { kind: "wrong_branch", currentBranch: "feature/wip", expectedBranch: "main" },
+        reason: serverFallback,
+      },
+      "en",
+    );
+    const branchZh = formatMergeRefusalReason(
+      {
+        refusal: { kind: "wrong_branch", currentBranch: "feature/wip", expectedBranch: "main" },
+        reason: serverFallback,
+      },
+      "zh",
+    );
+    expect(branchEn).toContain("feature/wip");
+    expect(branchEn).toContain("main");
+    expect(branchZh).toBe("项目文件夹当前在 feature/wip 分支，切到 main 后再点合并。");
+
+    const detachedEn = formatMergeRefusalReason(
+      {
+        refusal: { kind: "wrong_branch", expectedBranch: "main" },
+        reason: serverFallback,
+      },
+      "en",
+    );
+    const detachedZh = formatMergeRefusalReason(
+      {
+        refusal: { kind: "wrong_branch", expectedBranch: "main" },
+        reason: serverFallback,
+      },
+      "zh",
+    );
+    expect(detachedEn).toContain("not on a branch");
+    expect(detachedEn).toContain("main");
+    expect(detachedZh).toContain("不在任何分支上");
+    expect(detachedZh).toContain("main");
+
+    // 5. git_operation
+    const gitOpEn = formatMergeRefusalReason(
+      { refusal: { kind: "git_operation" }, reason: serverFallback },
+      "en",
+    );
+    const gitOpZh = formatMergeRefusalReason(
+      { refusal: { kind: "git_operation" }, reason: serverFallback },
+      "zh",
+    );
+    expect(gitOpEn).toContain("Finish the Git operation");
+    expect(gitOpZh).toContain("Git 操作");
+
+    // 6. hidden_index
+    const hiddenEn = formatMergeRefusalReason(
+      { refusal: { kind: "hidden_index", paths: ["config/local.json"] }, reason: serverFallback },
+      "en",
+    );
+    const hiddenZh = formatMergeRefusalReason(
+      { refusal: { kind: "hidden_index", paths: ["config/local.json"] }, reason: serverFallback },
+      "zh",
+    );
+    expect(hiddenEn).toContain("config/local.json");
+    expect(hiddenEn).toContain("skips changes");
+    expect(hiddenZh).toContain("config/local.json");
+    expect(hiddenZh).toContain("跳过");
+
+    // 7. conflicts
+    const conflictsEn = formatMergeRefusalReason(
+      { refusal: { kind: "conflicts", paths: ["src/index.ts", "README.md"] }, reason: serverFallback },
+      "en",
+    );
+    const conflictsZh = formatMergeRefusalReason(
+      { refusal: { kind: "conflicts", paths: ["src/index.ts", "README.md"] }, reason: serverFallback },
+      "zh",
+    );
+    expect(conflictsEn).toContain("src/index.ts, README.md");
+    expect(conflictsEn).toContain("Git conflicts");
+    expect(conflictsZh).toContain("src/index.ts、README.md");
+    expect(conflictsZh).toContain("Git 冲突");
+
+    // 8. recovery_needed (with paths and without paths)
+    const recoveryWithPathsEn = formatMergeRefusalReason(
+      { refusal: { kind: "recovery_needed", paths: ["src/a.ts", "src/b.ts"] }, reason: serverFallback },
+      "en",
+    );
+    const recoveryWithPathsZh = formatMergeRefusalReason(
+      { refusal: { kind: "recovery_needed", paths: ["src/a.ts", "src/b.ts"] }, reason: serverFallback },
+      "zh",
+    );
+    expect(recoveryWithPathsEn).toContain("interrupted");
+    expect(recoveryWithPathsEn).toContain("src/a.ts, src/b.ts");
+    expect(recoveryWithPathsZh).toContain("中断");
+    expect(recoveryWithPathsZh).toContain("src/a.ts、src/b.ts");
+
+    const recoveryNoPathsZh = formatMergeRefusalReason(
+      { refusal: { kind: "recovery_needed" }, reason: serverFallback },
+      "zh",
+    );
+    expect(recoveryNoPathsZh).toContain("中断");
+    expect(recoveryNoPathsZh).toContain("分支");
+
+    // 9. candidate_changed
+    const candEn = formatMergeRefusalReason(
+      { refusal: { kind: "candidate_changed" }, reason: serverFallback },
+      "en",
+    );
+    const candZh = formatMergeRefusalReason(
+      { refusal: { kind: "candidate_changed" }, reason: serverFallback },
+      "zh",
+    );
+    expect(candEn).toContain("newer candidate");
+    expect(candZh).toContain("新的候选提交");
+
+    // 10. >5 paths + server `more` count -> first 5 paths + "and N more" / "等另外 N 个"
+    const sevenPaths = ["a.ts", "b.ts", "c.ts", "d.ts", "e.ts", "f.ts", "g.ts"];
+    const truncatedEn = formatMergeRefusalReason(
+      {
+        refusal: { kind: "local_changes", paths: sevenPaths, more: 3, hasTracked: true },
+        reason: serverFallback,
+      },
+      "en",
+    );
+    const truncatedZh = formatMergeRefusalReason(
+      {
+        refusal: { kind: "local_changes", paths: sevenPaths, more: 3, hasTracked: true },
+        reason: serverFallback,
+      },
+      "zh",
+    );
+    expect(truncatedEn).toContain("a.ts, b.ts, c.ts, d.ts, e.ts and 5 more");
+    expect(truncatedEn).not.toContain("f.ts");
+    expect(truncatedZh).toContain("a.ts、b.ts、c.ts、d.ts、e.ts 等另外 5 个");
+    expect(truncatedZh).not.toContain("f.ts");
+
+    // 11. `other` and missing `kind` fall back to server `reason`
+    expect(
+      formatMergeRefusalReason({ refusal: { kind: "other" }, reason: serverFallback }, "en"),
+    ).toBe(serverFallback);
+    expect(
+      formatMergeRefusalReason({ refusal: { kind: "other" }, reason: serverFallback }, "zh"),
+    ).toBe(serverFallback);
+    expect(
+      formatMergeRefusalReason({ refusal: undefined, reason: serverFallback }, "zh"),
+    ).toBe(serverFallback);
+    expect(
+      formatMergeRefusalReason({ refusal: {}, reason: serverFallback }, "zh"),
+    ).toBe(serverFallback);
   });
 });
