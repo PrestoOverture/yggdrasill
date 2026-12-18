@@ -3971,6 +3971,71 @@
   font-size: 11px;
 }
 
+/* Inline Merge refusal notice (Conversation Ready row/card, Task panel Merge tab, Board rail) */
+.m8-merge-refusal-notice {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 8px 10px;
+  border-radius: 6px;
+  border: 1px solid var(--danger);
+  background: var(--danger-bg);
+  color: var(--text);
+  font-size: 12.5px;
+  line-height: 1.45;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.m8-merge-refusal-notice.is-compact {
+  padding: 7px 9px;
+  font-size: 12px;
+}
+
+.m8-merge-refusal-label {
+  color: var(--danger);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.3;
+}
+
+.m8-merge-refusal-reason {
+  margin: 0;
+  color: var(--text);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.m8-live-task-row-wrap[data-merge-refused="true"] .m8-live-task-row {
+  border-color: var(--danger);
+}
+
+.m8-live-task-row-wrap[data-merge-refused="true"] .m8-task-row-icon {
+  color: var(--danger);
+}
+
+.m8-live-task-status[data-merge-refused="true"],
+.board-m8-status-line[data-merge-refused="true"] {
+  color: var(--danger);
+  font-weight: 600;
+}
+
+.m8-live-task-refusal {
+  padding-left: 26px;
+  min-width: 0;
+}
+
+@media (max-width: 640px) {
+  .m8-live-task-refusal {
+    padding-left: 0;
+  }
+}
+
+.board-m8-ready-card[data-merge-refused="true"] {
+  border-color: var(--danger);
+}
+
 @media (prefers-reduced-motion: reduce) {
   .m8-task-row-icon.is-animated svg,
   .m8-live-bar-dot.is-animated {

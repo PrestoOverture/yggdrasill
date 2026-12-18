@@ -58,7 +58,7 @@ import {
   isConnectionDisconnected,
   type ConnectionStatus,
 } from "../state/reconnect.js";
-import type { CardActionCallbacks } from "./ConversationCardView.js";
+import { ConversationCardView, type CardActionCallbacks } from "./ConversationCardView.js";
 import { ConversationTaskRow } from "./ConversationTaskRow.js";
 import { ConversationLiveBar, PendingDecisionsTray } from "./PendingDecisionsTray.js";
 import { AgentQuotaHint } from "./AgentQuotaHint.js";
@@ -747,6 +747,18 @@ export function ConversationView({
                     workItemsById={workItemsById}
                     onOpenTask={id => cardCallbacks.onOpenTask(id, "thread")}
                     onReassignRoute={cardCallbacks.onReassignRoute}
+                  />
+                );
+              }
+
+              if (item.kind === "card") {
+                return (
+                  <ConversationCardView
+                    key={item.id}
+                    entry={item.entry}
+                    workItemsById={workItemsById}
+                    taskOutcomes={taskOutcomes}
+                    callbacks={cardCallbacks}
                   />
                 );
               }

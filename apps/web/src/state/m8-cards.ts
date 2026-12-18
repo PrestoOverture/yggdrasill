@@ -8,7 +8,14 @@ import type {
 import { STRINGS } from "../i18n/strings.js";
 import type { ComposerAnchorChip } from "./m8-anchors.js";
 import { hasPassedHostCheck } from "./m8-checks.js";
-import { getWorkItemActions } from "./m8-tasks.js";
+import {
+  getActiveMergeRefusal,
+  getLatestLandRefusedByWorkItem,
+  getWorkItemActions,
+  type ActiveMergeRefusal,
+} from "./m8-tasks.js";
+
+export { getActiveMergeRefusal, getLatestLandRefusedByWorkItem, type ActiveMergeRefusal };
 import { formatSendError, type ConnectionStatus } from "./reconnect.js";
 
 export type CardActionState =
@@ -253,6 +260,11 @@ export type DeriveCardActionsOptions = {
    */
   latestBaseBehindCardIdByWorkItem?: ReadonlyMap<string, string>;
   /**
+   * Map of `workItemId -> latest land_refused card` (by highest `seq`) so Ready cards
+   * can display an active Merge refusal for the matching candidate SHA.
+   */
+  latestLandRefusedByWorkItem?: ReadonlyMap<string, ActiveMergeRefusal>;
+  /**
    * When rendered inside an already-open Task panel, the ID of that open Task so
    * `task_created` cards for the same Task do not offer a redundant "Open Task" action.
    */
@@ -336,6 +348,7 @@ export function deriveCardSupersedingMaps(
     latestReadyCardIdByWorkItem: getLatestReadyCardIdByWorkItem(entries),
     latestOutcomeCardIdByWorkItem: getLatestOutcomeCardIdByWorkItem(entries),
     latestBaseBehindCardIdByWorkItem: getLatestBaseBehindCardIdByWorkItem(entries),
+    latestLandRefusedByWorkItem: getLatestLandRefusedByWorkItem(entries),
   };
 }
 

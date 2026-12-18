@@ -15,6 +15,7 @@ import type {
   BoardIntent,
   BoardSampleScene,
   BoardScene,
+  ConversationEntry,
   Profile,
   Project,
   PublicProfile,
@@ -25,6 +26,7 @@ import type { ApiClient } from "../api/client.js";
 import { STRINGS, getStrings } from "../i18n/strings.js";
 import { toggleBoardFilter, type BoardFilterKey } from "../state/board-filters.js";
 import { formatLocalizedDateTime } from "../state/m8-legibility.js";
+import { getActiveMergeRefusal } from "../state/m8-tasks.js";
 import {
   BOARD_REFETCH_DEBOUNCE_MS,
   BOARD_TWIG_STROKE_WIDTH_PX,
@@ -120,6 +122,7 @@ type BoardViewProps = {
   onRefreshCatalog: () => void;
   sessions: readonly SessionViewModel[];
   workItems?: readonly WorkItem[];
+  conversationEntries?: readonly ConversationEntry[];
   boardSignal: BoardSignal | null;
   modalOpen: boolean;
   onOpenAddProject: () => void;
@@ -616,11 +619,15 @@ export function FeatureNode({
 export function L0AttentionRail({
   rail,
   mutationBusy = false,
+  workItemsById,
+  conversationEntries,
   onDispatchIntent,
   onDispatchM8,
 }: {
   rail: L0RailViewModel;
   mutationBusy?: boolean;
+  workItemsById?: ReadonlyMap<string, WorkItem>;
+  conversationEntries?: readonly ConversationEntry[];
   onDispatchIntent: (intent: BoardIntent) => void;
   onDispatchM8?: BoardM8DispatchFn;
 }) {
@@ -697,17 +704,27 @@ export function L0AttentionRail({
               >
                 <h3 className="board-rail-section-title">{rail.readyToMerge.title}</h3>
                 <div className="board-m8-ready-list">
-                  {rail.readyToMerge.items.map(ready => (
-                    <BoardM8ReadyCard
-                      key={ready.workItemId}
-                      item={ready}
-                      features={ready.features}
-                      boardLocale={rail.boardLocale}
-                      mutationBusy={mutationBusy}
-                      onDispatchIntent={onDispatchIntent}
-                      onDispatchM8={dispatchM8}
-                    />
-                  ))}
+                  {rail.readyToMerge.items.map(ready => {
+                    const liveItem = workItemsById?.get(ready.workItemId);
+                    const mergeRefusal = liveItem
+                      ? getActiveMergeRefusal(liveItem, conversationEntries, {
+                          candidateSha: ready.candidateSha,
+                        })
+                      : null;
+                    return (
+                      <BoardM8ReadyCard
+                        key={ready.workItemId}
+                        item={ready}
+                        features={ready.features}
+                        boardLocale={rail.boardLocale}
+                        mutationBusy={mutationBusy}
+                        mergeRefusal={mergeRefusal}
+                        isLanding={liveItem?.state === "landing"}
+                        onDispatchIntent={onDispatchIntent}
+                        onDispatchM8={dispatchM8}
+                      />
+                    );
+                  })}
                 </div>
               </section>
             )}
@@ -817,12 +834,16 @@ export function BranchRail({
 export function L1FeatureRail({
   rail,
   mutationBusy,
+  workItemsById,
+  conversationEntries,
   onDispatchIntent,
   onDispatchM8,
   onJumpToSession,
 }: {
   rail: L1RailViewModel;
   mutationBusy: boolean;
+  workItemsById?: ReadonlyMap<string, WorkItem>;
+  conversationEntries?: readonly ConversationEntry[];
   onDispatchIntent: (intent: BoardIntent) => void;
   onDispatchM8?: BoardM8DispatchFn;
   onJumpToSession: (sessionId: string) => void;
@@ -956,18 +977,28 @@ export function L1FeatureRail({
                     onDispatchIntent={onDispatchIntent}
                     onDispatchM8={dispatchM8}
                   />
-                ) : (
-                  <BoardM8ReadyCard
-                    key={`ready-${entry.ready.workItemId}`}
-                    item={entry.ready}
-                    features={entry.ready.otherFeatures}
-                    featurePrefix={rail.waitingForYou!.alsoAffectsTitle}
-                    boardLocale={rail.boardLocale}
-                    mutationBusy={mutationBusy}
-                    onDispatchIntent={onDispatchIntent}
-                    onDispatchM8={dispatchM8}
-                  />
-                ),
+                ) : (() => {
+                  const liveItem = workItemsById?.get(entry.ready.workItemId);
+                  const mergeRefusal = liveItem
+                    ? getActiveMergeRefusal(liveItem, conversationEntries, {
+                        candidateSha: entry.ready.candidateSha,
+                      })
+                    : null;
+                  return (
+                    <BoardM8ReadyCard
+                      key={`ready-${entry.ready.workItemId}`}
+                      item={entry.ready}
+                      features={entry.ready.otherFeatures}
+                      featurePrefix={rail.waitingForYou!.alsoAffectsTitle}
+                      boardLocale={rail.boardLocale}
+                      mutationBusy={mutationBusy}
+                      mergeRefusal={mergeRefusal}
+                      isLanding={liveItem?.state === "landing"}
+                      onDispatchIntent={onDispatchIntent}
+                      onDispatchM8={dispatchM8}
+                    />
+                  );
+                })(),
               )}
             </div>
           </section>
@@ -1596,6 +1627,7 @@ export function BoardView({
   onRefreshCatalog,
   sessions,
   workItems,
+  conversationEntries = [],
   boardSignal,
   modalOpen,
   onOpenAddProject,
@@ -1618,6 +1650,10 @@ export function BoardView({
   const [verifySubmittingKey, setVerifySubmittingKey] = useState<string | null>(null);
   const [verifyErrorBySample, setVerifyErrorBySample] = useState<Readonly<Record<string, string>>>({});
   const [nav, dispatchNav] = useReducer(reduceBoardNav, initialBoardNav);
+  const workItemsById = useMemo(
+    () => new Map((workItems ?? []).map(item => [item.id, item] as const)),
+    [workItems],
+  );
   const [lens, setLens] = useState<BoardLens>("all");
   const [activeFilter, setActiveFilter] = useState<BoardFilterKey | null>(null);
   const [moreMenuOpen, setMoreMenuOpen] = useState(false);
@@ -3161,6 +3197,8 @@ export function BoardView({
             <L0AttentionRail
               rail={l0RailVm}
               mutationBusy={actionBusy}
+              workItemsById={workItemsById}
+              conversationEntries={conversationEntries}
               onDispatchIntent={intent => void dispatchIntent(intent)}
               onDispatchM8={handleDispatchM8Intent}
             />
@@ -3178,6 +3216,8 @@ export function BoardView({
             <L0AttentionRail
               rail={l0RailVm}
               mutationBusy={actionBusy}
+              workItemsById={workItemsById}
+              conversationEntries={conversationEntries}
               onDispatchIntent={intent => void dispatchIntent(intent)}
               onDispatchM8={handleDispatchM8Intent}
             />
@@ -3188,6 +3228,8 @@ export function BoardView({
               key={`L1:${l1RailVm.featureId}`}
               rail={l1RailVm}
               mutationBusy={actionBusy}
+              workItemsById={workItemsById}
+              conversationEntries={conversationEntries}
               onDispatchIntent={intent => void dispatchIntent(intent)}
               onDispatchM8={handleDispatchM8Intent}
               onJumpToSession={onJumpToSession}
@@ -3198,6 +3240,8 @@ export function BoardView({
             <L0AttentionRail
               rail={l0RailVm}
               mutationBusy={actionBusy}
+              workItemsById={workItemsById}
+              conversationEntries={conversationEntries}
               onDispatchIntent={intent => void dispatchIntent(intent)}
               onDispatchM8={handleDispatchM8Intent}
             />

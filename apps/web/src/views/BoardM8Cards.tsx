@@ -15,7 +15,8 @@ import {
   type DispatchBoardM8IntentResult,
   type L1ComingUpViewModel,
 } from "../state/board-m8.js";
-import { DiffFlagChips, LandConfirmationBox } from "./CheckEvidence.js";
+import type { ActiveMergeRefusal } from "../state/m8-tasks.js";
+import { DiffFlagChips, LandConfirmationBox, MergeRefusalNotice } from "./CheckEvidence.js";
 import { ApprovalDecisionPanel, QuestionAnswerForm } from "./M8DecisionControls.js";
 
 export type BoardM8DispatchFn = (opts: {
@@ -259,6 +260,8 @@ export function BoardM8ReadyCard({
   featurePrefix,
   boardLocale,
   mutationBusy,
+  mergeRefusal = null,
+  isLanding = false,
   onDispatchIntent,
   onDispatchM8,
 }: {
@@ -267,6 +270,8 @@ export function BoardM8ReadyCard({
   featurePrefix?: string;
   boardLocale?: UiLocale;
   mutationBusy: boolean;
+  mergeRefusal?: ActiveMergeRefusal | null;
+  isLanding?: boolean;
   onDispatchIntent: (intent: BoardIntent) => void;
   onDispatchM8: BoardM8DispatchFn;
 }) {
@@ -282,8 +287,13 @@ export function BoardM8ReadyCard({
     setError(null);
   }, [item.workItemId, item.candidateSha]);
 
-  const disabledAll = busy || mutationBusy;
+  const isMerging = busy || isLanding;
+  const disabledAll = isMerging || mutationBusy;
   const allConfirmed = hasAcceptedAllBoardConfirmations(item.requiredConfirmations, accepted);
+  const visibleRefusal =
+    !isMerging && mergeRefusal && mergeRefusal.candidateSha === item.candidateSha
+      ? mergeRefusal
+      : null;
 
   async function runMerge(extraConfirm?: LandConfirmOptions) {
     if (disabledAll) return;
@@ -322,6 +332,7 @@ export function BoardM8ReadyCard({
       className="board-m8-card board-m8-ready-card"
       data-board-m8-card="ready"
       data-work-item-id={item.workItemId}
+      data-merge-refused={visibleRefusal ? "true" : undefined}
     >
       <div className="board-m8-card-top">
         <button
@@ -345,6 +356,11 @@ export function BoardM8ReadyCard({
       />
 
       <div className="board-m8-status-rows">
+        {visibleRefusal && (
+          <div className="board-m8-status-line" data-merge-refused="true">
+            {strings.task.status.readyMergeRefused}
+          </div>
+        )}
         <div className="board-m8-status-line" data-checks-code={item.checks.code}>
           <span>{item.checks.text}</span>
           {item.checks.counts && (
@@ -419,7 +435,7 @@ export function BoardM8ReadyCard({
           }
           onClick={() => void runMerge()}
         >
-          {busy ? strings.task.actions.landing : strings.task.actions.land}
+          {isMerging ? strings.task.actions.landing : strings.task.actions.land}
         </button>
         <button
           type="button"
@@ -431,6 +447,8 @@ export function BoardM8ReadyCard({
           {strings.board.m8.diffLinkLabel}
         </button>
       </div>
+
+      <MergeRefusalNotice refusal={visibleRefusal} locale={boardLocale} compact />
 
       {error && (
         <div className="form-error board-m8-error" role="alert">
