@@ -1086,3 +1086,19 @@ The person asked for every acceptance-29 note to be fixed, then a fresh RealWorl
 Open question for the person: "don't ask again" with a Codex worker changes their global Codex rules, not only this project.
 
 **Person's decision (2026-12-17):** keep Codex's "don't ask again" approval option as it is. Agent approval prompts barely matter now; what matters is whether the person can align with the agent before a Task is sent.
+
+**Dogfood round (2026-12-17/18).** Four fresh testers with no source access built the Conduit backend through Yggdrasill from the README alone:
+- run-a: Claude with the `dogfood` skill;
+- run-b: Claude without it (control);
+- run-c: Codex with the skill;
+- run-d: Gemini with the skill.
+
+All four ended with a working API on conduit `main`. The three with the skill gave the verdict "Fix first". Top problems, each seen by several runs:
+- Merge refused silently on a dirty checkout (all four);
+- a vague request is dispatched without alignment (b, d);
+- `#n` mid-sentence routes the message to a Task (a, b, d);
+- the coordinator can't see `#n` messages and reverts them in review (b, c, d);
+- the Board is wrong after merges (all four);
+- coordinator approvals are invisible from the Board (all four).
+
+Ranked list, skill comparison and the skill's gaps are in `docs/dogfood/2026-12-18/summary.md`, with the four reports alongside. Environment notes: from run-c on, the test servers ran with the native folder window off, via a local switch that is not on `main`. The test checkouts and data are deleted; reports and screenshots are kept in `~/projects/dogfood-runs/`. Nothing fixed yet; waiting for the person to choose.
