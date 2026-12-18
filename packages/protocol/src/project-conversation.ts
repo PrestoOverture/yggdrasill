@@ -3,7 +3,7 @@ import { acceptanceSettingsSchema } from "./acceptance.js";
 import { agentChoiceSchema, agentSettingsSchema } from "./agent-settings.js";
 import { agentQuotaErrorSchema, approvalOptionSchema, sessionStatusSchema, toolKindSchema } from "./events.js";
 import {
-  gitShaSchema, workItemCandidateSchema, workItemCheckSchema, workItemMessageDeliverySchema, workItemSchema,
+  gitShaSchema, workItemCandidateSchema, workItemCheckSchema, workItemMessageDeliverySchema, workItemMessageSchema, workItemSchema,
   workItemStallSchema,
 } from "./work-items.js";
 
@@ -34,6 +34,7 @@ export const projectCoordinatorSchema = z.object({
   sessionId: z.string().min(1).nullable(),
   status: sessionStatusSchema,
   activity: projectCoordinatorActivitySchema.optional(),
+  activeTurnId: z.string().min(1).optional(),
   detail: z.string().optional(),
   quotaError: agentQuotaErrorSchema.optional(),
 });
@@ -111,7 +112,9 @@ export const taskRoutedCardSchema = taskCard.extend({
   messageId: z.string().min(1),
   workItemMessageId: z.string().min(1),
   delivery: workItemMessageDeliverySchema,
+  source: workItemMessageSchema.shape.source.optional(),
   previousWorkItemId: taskCard.shape.workItemId.optional(),
+  reassignedTo: z.literal("coordinator").optional(),
 });
 
 const conflictFileSchema = z.string().min(1).refine(path => (

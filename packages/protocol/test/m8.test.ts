@@ -6,7 +6,7 @@ import {
   conversationEntrySchema, conversationHistoryQuerySchema, createWorkItemRequestSchema,
   landWorkItemRequestSchema, m8ClientMessageSchema, m8InvalidRequestBodySchema,
   m8ServerMessageSchema, messageWorkItemRequestSchema, partialChecksConfirmationRequiredSchema,
-  presetSchema, projectConversationResponseSchema, projectConversationSchema,
+  parseTaskAddress, presetSchema, projectConversationResponseSchema, projectConversationSchema,
   projectSettingsResponseSchema, projectSettingsSchema, providerChangeConfirmationRequiredSchema,
   reassignWorkItemRequestSchema, reassignWorkItemResponseSchema, rebaseWorkItemRequestSchema,
   resolveApprovalCardRequestSchema, resolveApprovalCardResponseSchema, selectCoordinatorRequestSchema,
@@ -17,6 +17,16 @@ import {
   workItemHostCheckSchema, workItemMessageSchema, workItemSchema,
   workItemStateSchema, workItemWaitReasonSchema,
 } from "../src/index.js";
+
+test("only a leading Task address with a message routes", () => {
+  expect(parseTaskAddress("#2 fix the slug")).toBe(2);
+  expect(parseTaskAddress("  #2: fix")).toBe(2);
+  expect(parseTaskAddress("#23:fix")).toBe(23);
+  expect(parseTaskAddress("\n #1\nfix #2")).toBe(1);
+  for (const prose of ["please cancel #2 and tell #1", "#2", " #2:  ", "#12abc", "##2 fix"]) {
+    expect(parseTaskAddress(prose)).toBeNull();
+  }
+});
 
 const golden = await Bun.file(new URL("../fixtures/m8/project.json", import.meta.url)).json();
 
@@ -322,6 +332,9 @@ test("Task messages and redirects preserve the routed conversation entry", () =>
     card: { ...route.card, workItemId: request.targetWorkItemId, taskNumber: 6, previousWorkItemId: route.card.workItemId },
   };
   expect(reassignWorkItemRequestSchema.parse(request)).toEqual(request);
+  const redirect = { routeCardId: request.routeCardId, target: "coordinator" };
+  expect(reassignWorkItemRequestSchema.parse(redirect)).toEqual(redirect);
+  expect(reassignWorkItemRequestSchema.safeParse({ ...request, ...redirect }).success).toBeFalse();
   expect(reassignWorkItemResponseSchema.parse(reply)).toEqual(reply);
   expect(messageWorkItemRequestSchema.parse({ text: "Include the keyboard shortcut." }))
     .toEqual({ text: "Include the keyboard shortcut." });

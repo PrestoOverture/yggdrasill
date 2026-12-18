@@ -17,7 +17,7 @@ export type CoordinatorTurn = {
   relatedChainIds?: string[];
   text: string;
   kind: "user" | "wake" | "briefing";
-  state: "queued" | "running" | "complete" | "interrupted";
+  state: "queued" | "running" | "complete" | "interrupted" | "stopped";
   availableAt: number;
   conversationMessageId?: string;
   // A briefing that delivered unanswered person messages in place of their queued user turns.
@@ -181,6 +181,13 @@ export function openM8Store(db: Database) {
     SELECT body FROM m8_entries WHERE project = ? AND json_extract(body, '$.kind') = 'message'
     ORDER BY json_extract(body, '$.seq') DESC LIMIT ?
   `);
+  // Filtering before the limit keeps cancelled routes and coordinator deliveries out of the budget.
+  const instructionFilter = `FROM m8_messages WHERE project = ?
+    AND json_extract(body, '$.source') = 'user' AND json_extract(body, '$.delivery') = 'delivered'
+    AND json_extract(body, '$.workItemId') IN (SELECT value FROM json_each(?))`;
+  const instructionCount = db.query<{ count: number }, [string, string]>(`SELECT count(*) AS count ${instructionFilter}`);
+  const instructions = db.query<{ body: string }, [string, string, number]>(
+    `SELECT body ${instructionFilter} ORDER BY rowid DESC LIMIT ?`);
   const lastCoordinatorReply = db.query<{ seq: number | null }, [string]>(`
     SELECT max(json_extract(body, '$.seq')) AS seq FROM m8_entries
     WHERE project = ? AND json_extract(body, '$.message.role') = 'coordinator'
@@ -339,6 +346,9 @@ export function openM8Store(db: Database) {
       page.all(id, before ?? Number.MAX_SAFE_INTEGER, limit).reverse().map(row => JSON.parse(row.body)),
     recentMessages: (id: string, limit: number): ConversationEntry[] =>
       recent.all(id, limit).reverse().map(row => JSON.parse(row.body)),
+    personInstructionCount: (id: string, taskIds: string[]) => instructionCount.get(id, JSON.stringify(taskIds))!.count,
+    personInstructions: (id: string, taskIds: string[], limit: number): WorkItemMessage[] =>
+      instructions.all(id, JSON.stringify(taskIds), limit).reverse().map(row => JSON.parse(row.body)),
     lastCoordinatorReplySeq: (id: string): number => lastCoordinatorReply.get(id)?.seq ?? 0,
     *unansweredMessages(id: string, after: number) {
       for (const row of unanswered.iterate(id, after)) yield JSON.parse(row.body) as ConversationMessageEntry;

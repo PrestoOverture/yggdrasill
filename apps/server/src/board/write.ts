@@ -22,11 +22,12 @@ export async function updateBoard(
   update: "rearrangeGraph" | ((board: Board) => void | Promise<void>),
   onWrite?: (rev: number) => void,
   summary = "update board",
+  authorize?: () => void,
 ): Promise<{ board: Board; conflict: boolean }> {
   const path = await boardPath(root, boardFile);
   // Serialize the check and rename across sessions targeting the same board file.
   const result = (pendingWrites.get(path) ?? Promise.resolve()).then(async () => {
-    const commit = await beginBoardCommit(root, path);
+    const commit = await beginBoardCommit(root, path, authorize);
     const board: Board = await loadBoard(root).catch(error => {
       if (error instanceof BoardError && error.status === 404) {
         return { version: 1 as const, rev: 0, branches: [], features: [] };

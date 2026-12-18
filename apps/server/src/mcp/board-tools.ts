@@ -406,10 +406,12 @@ export function registerBoardReadTool(server: McpServer, projectPath: string, au
 
 export function registerBoardTools(
   server: McpServer,
-  { projectPath, onBoardWrite, authorize = () => {}, redact = text => text }: {
+  { projectPath, onBoardWrite, authorize = () => {}, redact = text => text, guidance }: {
+    guidance?: string;
     projectPath: string; onBoardWrite?: (rev: number) => void; authorize?: () => void; redact?: (text: string) => string;
   },
 ): void {
+  const describe = (description: string) => guidance ? `${guidance} ${description}` : description;
   function subject(summary: string | undefined, fallback: string) {
     const text = summary && summary.trim().toLowerCase() !== "update board" ? summary : fallback;
     const cleaned = redact(text).replace(/[\p{Cc}\p{Zl}\p{Zp}]+/gu, " ").trim();
@@ -427,7 +429,7 @@ export function registerBoardTools(
       const result: Partial<BindingResult> = {};
       const { board, conflict } = await updateBoard(projectPath, rev, async board => {
         Object.assign(result, await update(board));
-      }, onBoardWrite, subject(commitSummary, summary));
+      }, onBoardWrite, subject(commitSummary, summary), authorize);
       return toolResult({
         ...(conflict && { error: "Revision mismatch" }),
         rev: board.rev,
@@ -447,7 +449,7 @@ export function registerBoardTools(
   ) {
     try {
       authorize();
-      const { board, conflict } = await updateBoard(projectPath, rev, update, onBoardWrite, subject(commitSummary, summary));
+      const { board, conflict } = await updateBoard(projectPath, rev, update, onBoardWrite, subject(commitSummary, summary), authorize);
       return toolResult({ ...(conflict && { error: "Revision mismatch" }), rev: board.rev, ...result(board) });
     } catch (error) {
       return error instanceof BoardError ? toolResult({ error: error.message, status: error.status })
@@ -456,68 +458,68 @@ export function registerBoardTools(
   }
 
   server.registerTool("set_board_meta", {
-    description: "Set the trunk sentence, board language (BCP 47), and coverage-ignore Git pathspecs.",
+    description: describe("Set the trunk sentence, board language (BCP 47), and coverage-ignore Git pathspecs."),
     inputSchema: z.strictObject({ ...boardWriteFields, ...setBoardMetaFields }),
   }, args => writeBoardFields(args, "set board metadata", board => setBoardMeta(projectPath, board, args), boardMeta));
 
   server.registerTool("upsert_branch", {
-    description: "Update a branch's name and summary, or append a new branch.",
+    description: describe("Update a branch's name and summary, or append a new branch."),
     inputSchema: z.strictObject({ ...boardWriteFields, ...upsertBranchFields }),
   }, args => writeBoardFields(args, `upsert branch ${args.branchId}`, board => upsertBranch(board, args),
     board => ({ branches: board.branches })));
 
   server.registerTool("remove_branch", {
-    description: "Remove an empty branch by ID.",
+    description: describe("Remove an empty branch by ID."),
     inputSchema: z.strictObject({ ...boardWriteFields, ...removeBranchFields }),
   }, args => writeBoardFields(args, `remove branch ${args.branchId}`, board => removeBranch(board, args.branchId),
     board => ({ branches: board.branches })));
 
   server.registerTool("upsert_relation", {
-    description: `Create or replace the ordered relation "featureId relies on reliesOn". ${relationEvidenceRule}`,
+    description: describe(`Create or replace the ordered relation "featureId relies on reliesOn". ${relationEvidenceRule}`),
     inputSchema: z.strictObject({ ...boardWriteFields, ...upsertRelationFields }),
   }, args => writeBoardFields(args, `upsert relation ${args.featureId} → ${args.reliesOn}`, board => upsertRelation(projectPath, board, args),
     board => ({ relation: board.relations?.[relationIndex(board, args)] ?? null })));
 
   server.registerTool("remove_relation", {
-    description: 'Remove the ordered relation "featureId relies on reliesOn". To replace it, use upsert_relation with a sentence naming the behaviour and 1–3 verbatim quotes from tracked files.',
+    description: describe('Remove the ordered relation "featureId relies on reliesOn". To replace it, use upsert_relation with a sentence naming the behaviour and 1–3 verbatim quotes from tracked files.'),
     inputSchema: z.strictObject({ ...boardWriteFields, ...removeRelationFields }),
   }, args => writeBoardFields(args, `remove relation ${args.featureId} → ${args.reliesOn}`, board => removeRelation(board, args),
     board => ({ relation: board.relations?.[relationIndex(board, args)] ?? null })));
 
   server.registerTool("upsert_feature", {
-    description: "Create or update a feature immediately. A feature added to a branch is placed at its end. Behaviours and samples are merged by ID.",
+    description: describe("Create or update a feature immediately. A feature added to a branch is placed at its end. Behaviours and samples are merged by ID."),
     inputSchema: z.strictObject({ ...boardWriteFields, ...upsertFeatureFields }),
   }, args => write(args, `upsert feature ${args.featureId}`, board => { upsertFeature(board, args); }, args.branchId !== undefined));
 
   server.registerTool("remove_item", {
-    description: "Remove a behaviour or sample by ID. Supply kind when the ID is shared. Fact and verdict items are protected.",
+    description: describe("Remove a behaviour or sample by ID. Supply kind when the ID is shared. Fact and verdict items are protected."),
     inputSchema: z.strictObject({ ...boardWriteFields, ...removeItemFields }),
   }, args => write(args, `remove ${args.kind ?? "item"} ${args.itemId} from ${args.featureId}`, ({ features }) => removeItem(features, args), true));
 
   server.registerTool("remove_feature", {
-    description: "Remove a feature and all its incoming and outgoing relations, leaving its place vacant. Features containing fact or verdict items are protected.",
+    description: describe("Remove a feature and all its incoming and outgoing relations, leaving its place vacant. Features containing fact or verdict items are protected."),
     inputSchema: z.strictObject({ ...boardWriteFields, ...removeFeatureFields }),
   }, args => write(args, `remove feature ${args.featureId}`, board => removeFeature(board, args), true));
 
   server.registerTool("set_mapping", {
-    description: "Replace a feature's Git pathspecs with repository-relative paths.",
+    description: describe("Replace a feature's Git pathspecs with repository-relative paths."),
     inputSchema: z.strictObject({ ...boardWriteFields, ...setMappingFields }),
   }, args => write(args, `set path mapping for ${args.featureId}`, async ({ features }) => { await setMapping(projectPath, features, args); }));
 
   server.registerTool("bind_sample", {
-    description: "Bind an existing sample to a repository-relative test file and full test name.",
+    description: describe("Bind an existing sample to a repository-relative test file and full test name."),
     inputSchema: z.strictObject({ ...boardWriteFields, ...bindSampleFields }),
   }, args => write(args, `bind sample ${args.sampleId} in ${args.featureId}`, ({ features }) => bindSample(projectPath, features, args)));
 
   server.registerTool("no_semantic_change", {
-    description: "Acknowledge a feature at the expected board revision without changing its contents.",
+    description: describe("Acknowledge a feature at the expected board revision without changing its contents."),
     inputSchema: z.strictObject({ ...target, commitSummary }),
   }, args => write(args, `acknowledge feature ${args.featureId}`, ({ features }) => {
     requireFeature(features.find(feature => feature.id === args.featureId));
   }));
 
   server.registerTool("set_test_command", {
-    description: "Store the repository test command, optional repo-relative working directory (testCwd), optional repo-relative JUnit report path, and optional timeout in whole seconds (testTimeoutSec, 10–3600, default 900) without running it.",
+    description: describe("Store the repository test command, optional repo-relative working directory (testCwd), optional repo-relative JUnit report path, and optional timeout in whole seconds (testTimeoutSec, 10–3600, default 900) without running it."),
     inputSchema: z.strictObject({ ...boardWriteFields, ...setTestCommandFields }),
   }, async args => {
     try {
@@ -527,7 +529,7 @@ export function registerBoardTools(
         args.expectedRev,
         board => setTestCommand(projectPath, board, args),
         onBoardWrite,
-        subject(args.commitSummary, "set test command"),
+        subject(args.commitSummary, "set test command"), authorize,
       );
       return toolResult({
         ...(conflict && { error: "Revision mismatch" }),
@@ -543,7 +545,7 @@ export function registerBoardTools(
   });
 
   server.registerTool("apply_board_changes", {
-    description: `Apply feature, item, mapping, test command, binding, board metadata, branch, and relation changes atomically in one write and revision bump. A relation means "featureId relies on reliesOn". Use upsert_relation to write it. ${relationEvidenceRule}`,
+    description: describe(`Apply feature, item, mapping, test command, binding, board metadata, branch, and relation changes atomically in one write and revision bump. A relation means "featureId relies on reliesOn". Use upsert_relation to write it. ${relationEvidenceRule}`),
     inputSchema: z.strictObject({ ...boardWriteFields, changes: z.array(boardChangeSchema).min(1) }),
   }, async args => {
     try {
@@ -572,7 +574,7 @@ export function registerBoardTools(
         if (draft.testCwd === undefined) delete board.testCwd;
         if (draft.junitPath === undefined) delete board.junitPath;
         if (draft.testTimeoutSec === undefined) delete board.testTimeoutSec;
-      }, onBoardWrite, subject(args.commitSummary, [...new Set(args.changes.map(change => change.op.replaceAll("_", " ")))].join(", ")));
+      }, onBoardWrite, subject(args.commitSummary, [...new Set(args.changes.map(change => change.op.replaceAll("_", " ")))].join(", ")), authorize);
       const touchedMeta = args.changes.some(change => change.op === "set_board_meta");
       const touchedBranches = args.changes.some(change => change.op === "upsert_branch" || change.op === "remove_branch");
       const touchedRelations = args.changes.some(change => change.op === "upsert_relation" || change.op === "remove_relation");

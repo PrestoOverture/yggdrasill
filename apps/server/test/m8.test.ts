@@ -12,7 +12,7 @@ import {
   eventEnvelopeSchema, m8InvalidRequestBodySchema,
   MAX_MESSAGE_TEXT_LENGTH, m8ServerMessageSchema, projectConversationResponseSchema, projectSchema, projectSettingsResponseSchema,
   partialChecksConfirmationRequiredSchema, providerChangeConfirmationRequiredSchema, reassignWorkItemResponseSchema, resolveApprovalCardResponseSchema,
-  selectCoordinatorResponseSchema, sessionInfoSchema, taskOutcomesResponseSchema, unreviewedConfirmationRequiredSchema,
+  selectCoordinatorResponseSchema, sessionInfoSchema, stopCoordinatorTurnResponseSchema, taskUnavailableSchema, taskOutcomesResponseSchema, unreviewedConfirmationRequiredSchema,
   workItemCandidateChangedSchema, workItemDetailResponseSchema, workItemListResponseSchema,
   workItemMessageSchema, workItemSchema, type ConversationCard, type ConversationCardEntry, type M8ServerMessage, type WorkItem,
 } from "@ygg/protocol";
@@ -538,6 +538,11 @@ sandboxTest("a briefing carrying the first message replies in the conversation a
     const events = (await h.sessionEvents(sessionId)).map(({ event }) => event);
     const briefing = events.find(event => event.kind === "user_message");
     expect(briefing).toMatchObject({ coordinatorTurnKind: "briefing" });
+    expect(briefing?.text).toContain("Align first.");
+    expect(briefing?.text).toContain("propose a short plan with options and a recommendation");
+    expect(briefing?.text).toContain("Wait for alignment before creating Tasks, writing the Board or freezing acceptance.");
+    expect(briefing?.text).toContain("Aligned means the person explicitly confirms or adjusts the plan, answers the alignment question");
+    expect(briefing?.text).toContain('says "decide and go" up front');
     expect(briefing?.text).toContain("The person uses Merge to apply a ready candidate.");
     expect(briefing?.text).not.toMatch(/\b(?:land|lands|landed|landing|unlanded)\b/i);
     expect(events.filter(event => event.kind === "agent_message").map(event => event.text).join("")).toBe("Acknowledged");
@@ -744,13 +749,17 @@ sandboxTest("list_profiles gives the coordinator person-created profiles without
   } finally { await h.close(); }
 }, testTimeout);
 
-sandboxTest("a #n mention of a landing or landed Task reaches the coordinator; open Tasks still route and unknown numbers 404", async () => {
+sandboxTest("only leading Task addresses route, prose reaches the coordinator and unknown addresses return 404", async () => {
   const h = await harness();
   try {
     await h.select();
     await h.create({ title: "Land me", brief: "file:worker.txt" });
     const ready = await h.ready(1);
-    expect(await h.api("POST", `${h.conversation}/messages`, 404, { text: "Look at #99 please" }))
+    const prose = "please cancel #1 and tell #99";
+    await h.send(prose);
+    await h.reply(`Coordinator received ${prose}`);
+    expect((await h.ready(1)).candidateSha).toBe(ready.candidateSha);
+    expect(await h.api("POST", `${h.conversation}/messages`, 404, { text: "#99 please" }))
       .toEqual({ error: "Task #99 not found" });
     const routed = async (messageId: string) => (await h.history()).entries.some(entry =>
       entry.kind === "card" && entry.card.kind === "task_routed" && entry.card.messageId === messageId);
@@ -778,6 +787,128 @@ sandboxTest("a #n mention of a landing or landed Task reaches the coordinator; o
     const open = await h.item(2, item => Boolean(item.sessionId));
     const addressed = await h.send("#2 please also add a note");
     await h.card("task_routed", card => card.kind === "task_routed" && card.messageId === addressed.id && card.workItemId === open.id);
+  } finally { await h.close(); }
+}, testTimeout);
+
+sandboxTest("Stop cancels the exact coordinator approval, revokes tools and never replays the request", async () => {
+  const h = await harness();
+  try {
+    const sessionId = (await h.select()).conversation.coordinator!.sessionId!;
+    await h.create({ title: "Keep running", brief: "hold" });
+    const worker = await h.item(1, item => !!item.sessionId && h.store.getSession(item.sessionId)?.status === "running");
+    const request = await h.send("hold at coordinator approval");
+    const approval = await h.card("approval", card => card.kind === "approval" && card.sessionId === sessionId);
+    const coordinator = (await h.history()).conversation.coordinator!;
+    expect(coordinator.status).toBe("awaiting_approval");
+    const turnId = coordinator.activeTurnId!;
+    expect(turnId).toBe(h.store.m8.project(h.project.id).turn!.id);
+    const path = `${h.conversation}/stop`;
+    await h.api("POST", path, 409, { turnId: randomUUID() });
+    const tools = h.engine.tools(h.project, sessionId, "coordinator");
+    if (tools?.kind !== "coordinator") throw new Error("Expected coordinator tools");
+    const result = stopCoordinatorTurnResponseSchema.parse(await h.api("POST", path, 200, { turnId }));
+    expect(result).toEqual({ turnId, workingTaskNumbers: [1], runningAcceptanceChecks: 0 });
+    await h.api("POST", path, 409, { turnId });
+    expect((await h.history()).conversation.coordinator?.activeTurnId).toBeUndefined();
+    expect(h.store.m8.entries.get(h.project.id, approval.id)).toMatchObject({ card: { resolution: { optionId: null } } });
+    expect((await h.sessionEvents(sessionId)).map(({ event }) => event)).toContainEqual({ kind: "turn_end", stopReason: "cancelled" });
+    await expect(tools.create({ title: "Late", brief: "quick", profileId: h.workerProfileId })).rejects.toMatchObject({ status: 409 });
+    expect((await h.list()).workItems).toHaveLength(1);
+    expect(h.store.getSession(worker.sessionId!)?.status).toBe("running");
+    await h.restart();
+    expect(h.store.m8.turns.get(h.project.id, turnId)).toMatchObject({ state: "stopped", conversationMessageId: request.id });
+    await h.send("New request after Stop");
+    const next = await until("new coordinator briefing", async () => {
+      const id = (await h.history()).conversation.coordinator?.sessionId;
+      if (id && id !== sessionId) return coordinatorPrompts(h, id)[0];
+    });
+    expect(next.text).toContain("New request after Stop");
+    expect(next.text).not.toContain(request.message.text);
+  } finally { await h.close(); }
+}, testTimeout);
+
+sandboxTest("Stop keeps a submitted acceptance check but refuses a late freeze", async () => {
+  const engine = new FakePackageEngine();
+  const gate = Promise.withResolvers<void>();
+  engine.hold = gate.promise;
+  const h = await harness({ containerEngine: engine });
+  try {
+    const id = (await h.select()).conversation.coordinator!.sessionId!;
+    const input = { files: { "run.sh": "exit 0" }, image: "fixture-image" };
+    await h.send("M8 gated " + JSON.stringify([{ name: "acceptance_freeze", args: input }]));
+    const before = await h.card("approval", card => card.kind === "approval" && card.title === "Before coordinator tools");
+    await h.api("POST", `${h.conversation}/cards/${before.id}/approval`, 200, { optionId: "allow-current" });
+    await h.card("approval", card => card.kind === "approval" && card.title === "After coordinator tools");
+    const tools = h.engine.tools(h.project, id, "coordinator");
+    if (tools?.kind !== "coordinator") throw new Error("Expected coordinator tools");
+    const turnId = (await h.history()).conversation.coordinator?.activeTurnId;
+    const stopped = stopCoordinatorTurnResponseSchema.parse(await h.api("POST", `${h.conversation}/stop`, 200, { turnId }));
+    expect(stopped.runningAcceptanceChecks).toBe(1);
+    expect(() => tools.acceptance.freeze(input)).toThrow("active coordinator");
+    gate.resolve();
+    await until("submitted check finished", () => h.store.m8.acceptance.list(h.project.id)[0]?.activeVersion);
+    expect(h.store.m8.acceptance.list(h.project.id)).toHaveLength(1);
+  } finally {
+    gate.resolve();
+    await h.close();
+  }
+}, testTimeout);
+
+sandboxTest("Stop interrupts coordinator startup before initialize returns and preserves later messages", async () => {
+  const h = await harness({ gateCoordinatorStartup: true });
+  try {
+    await writeFile(h.coordinatorStartup + ".hold", "");
+    await h.api("PUT", `${h.conversation}/coordinator`, 200, { profileId: h.coordinatorProfileId });
+    const initial = await h.send("Old startup request");
+    await until("held initialization", async () => await Bun.file(h.coordinatorStartup + ".entered").exists() || undefined);
+    const selected = (await h.history()).conversation.coordinator!;
+    expect(selected.status).toBe("starting");
+    await h.api("POST", `${h.conversation}/stop`, 200, { turnId: selected.activeTurnId });
+    await rm(h.coordinatorStartup + ".entered");
+    await h.send("New startup request");
+    await until("replacement initialization", async () => await Bun.file(h.coordinatorStartup + ".entered").exists() || undefined);
+    await rm(h.coordinatorStartup + ".hold");
+    await h.reply("Acknowledged");
+    const id = (await h.history()).conversation.coordinator!.sessionId!;
+    const prompts = coordinatorPrompts(h, id);
+    expect(prompts).toHaveLength(1);
+    expect(prompts[0].text).toContain("New startup request");
+    expect(prompts[0].text).not.toContain(initial.message.text);
+  } finally { await h.close(); }
+}, testTimeout);
+
+sandboxTest("Stop leaves a worker free to finish and receive a fresh review", async () => {
+  const h = await harness();
+  try {
+    const old = (await h.select()).conversation.coordinator!.sessionId!;
+    await h.create({ title: "Finish later", brief: "gate:worker.txt" });
+    await h.item(1, item => !!item.sessionId && h.store.getSession(item.sessionId)?.status === "running");
+    await h.send("hold coordinator");
+    const turnId = await until("held coordinator", async () => (await h.history()).conversation.coordinator?.activeTurnId);
+    await h.api("POST", `${h.conversation}/stop`, 200, { turnId });
+    await writeFile(h.root + ".release", "");
+    expect((await h.ready(1)).reviewVerdict?.outcome).toBe("approved");
+    const next = (await h.history()).conversation.coordinator!.sessionId!;
+    expect(next).not.toBe(old);
+    expect(coordinatorPrompts(h, next).map(prompt => prompt.coordinatorTurnKind)).toEqual(["briefing", "review_wake"]);
+    expect(coordinatorPrompts(h, next)[0].text).not.toContain("hold coordinator");
+  } finally { await h.close(); }
+}, testTimeout);
+
+sandboxTest("Stop during a running briefing suppresses its carried request on restart", async () => {
+  const h = await harness();
+  try {
+    await writeFile(h.briefingGate, "");
+    await h.startCoordinator();
+    await until("running briefing", () => h.store.m8.project(h.project.id).turn?.carried);
+    const turnId = (await h.history()).conversation.coordinator?.activeTurnId;
+    await h.api("POST", `${h.conversation}/stop`, 200, { turnId });
+    await rm(h.briefingGate);
+    await h.restart();
+    await h.send("Only the new request");
+    await h.reply("Acknowledged");
+    const id = (await h.history()).conversation.coordinator!.sessionId!;
+    expect(coordinatorPrompts(h, id)[0].text).not.toContain("Start coordinator");
   } finally { await h.close(); }
 }, testTimeout);
 
@@ -1849,7 +1980,9 @@ sandboxTest("creates separate Tasks, requires consent for the third, enforces ca
     });
     expect(legacy.some(frame => frame.type.startsWith("m8_"))).toBeFalse();
     const inferred = await h.call({ name: "message_task", args: { workItemId: second.id, text: "Inferred route" } });
-    await h.card("task_routed", card => card.kind === "task_routed" && card.messageId === inferred.id && card.workItemId === second.id);
+    const inferredRoute = await h.card("task_routed", card => card.kind === "task_routed" && card.messageId === inferred.id);
+    expect(inferredRoute.card).toMatchObject({ workItemId: second.id, source: "coordinator" });
+    await h.api("POST", `${h.taskPath(second)}/reassign`, 409, { routeCardId: inferredRoute.id, target: "coordinator" });
     expect((await h.detail(second)).messages.find(message => message.conversationMessageId === inferred.id)?.source).toBe("coordinator");
     const cancelled = workItemSchema.parse(await h.api("POST", `${h.taskPath(first)}/cancel`, 200));
     expect(cancelled.state).toBe("cancelled");
@@ -1914,8 +2047,8 @@ sandboxTest("can send a failed Task reference verbatim to the coordinator", asyn
     expect(await h.api("POST", `${h.taskPath(failed)}/message`, 409, { text })).toEqual(refusal);
     expect(h.store.listSessions(h.project.id).map(session => session.id)).toEqual(sessionIds);
     expect(await h.item(2)).toEqual(failed);
-    // Without a route, a mention of the failed Task still reaches the coordinator instead of failing.
-    const sent = conversationMessageEntrySchema.parse(await h.api("POST", path, 202, { text }));
+    taskUnavailableSchema.parse(await h.api("POST", path, 409, { text }));
+    const sent = conversationMessageEntrySchema.parse(await h.api("POST", path, 202, { text, route: "coordinator" }));
     expect(sent.message).toEqual({ role: "user", text, anchors: [] });
     const reply = await h.reply(`Coordinator received ${text}`);
     expect(reply).toMatchObject({ message: {
@@ -1930,6 +2063,40 @@ sandboxTest("can send a failed Task reference verbatim to the coordinator", asyn
     expect((await h.detail(dependent)).workItem).toMatchObject({
       wait: { blocker: { workItemId: failed.id, taskNumber: 2, state: "failed" } },
     });
+  } finally { await h.close(); }
+}, testTimeout);
+
+sandboxTest("Reassign to Coordinator preserves text and anchors once and excludes the cancelled instruction from review", async () => {
+  const h = await harness();
+  try {
+    const sessionId = (await h.select()).conversation.coordinator!.sessionId!;
+    await h.create({ title: "Only Task", brief: "question" });
+    const question = await h.card("question", card => !!card.workItemId);
+    const task = await h.item(1);
+    const path = `${h.taskPath(task)}/reassign`;
+    const text = "  #1: meant for the coordinator  ";
+    const anchors = [{ featureId: "one", boardRev: 1 }];
+    const original = await h.send(text, anchors);
+    const route = await h.card("task_routed");
+    const input = { routeCardId: route.id, target: "coordinator" };
+    const updated = reassignWorkItemResponseSchema.parse(await h.api("POST", path, 200, input));
+    expect(updated).toMatchObject({ id: route.id, seq: route.seq, card: {
+      workItemId: task.id, messageId: original.id, source: "user", reassignedTo: "coordinator", delivery: "cancelled",
+    } });
+    await h.api("POST", path, 409, input);
+    const expected = `${text}\n\nBoard anchors: ${JSON.stringify(anchors)}`;
+    await h.reply(expected);
+    expect(coordinatorPrompts(h, sessionId).filter(prompt => prompt.text === expected)).toHaveLength(1);
+    expect(h.store.m8.turns.list(h.project.id).filter(turn => turn.conversationMessageId === original.id)).toHaveLength(1);
+    expect((await h.detail(task)).messages).toMatchObject([{ delivery: "cancelled" }]);
+    await h.api("POST", `${h.conversation}/cards/${question.id}/answer`, 202, { text: "Use blue" });
+    const ready = await h.ready(1);
+    expect(ready.personInstructionCount).toBe(1);
+    const review = coordinatorPrompts(h, sessionId).find(prompt => prompt.coordinatorTurnKind === "review_wake")!;
+    expect(review.text).not.toContain(text);
+    expect(review.text).toContain("Which colour should I use?");
+    expect(review.text).toContain("Use blue");
+    expect(coordinatorPrompts(h, ready.sessionId!).some(prompt => prompt.text === text)).toBeFalse();
   } finally { await h.close(); }
 }, testTimeout);
 
@@ -2022,11 +2189,8 @@ sandboxTest("cancelled and discarded prerequisites wake the coordinator within o
     const sessionIds = h.store.listSessions(h.project.id).map(session => session.id);
     const text = "#1 continue with the fixture change";
     const refusal = { error: "Task cannot accept messages in its current state" };
-    // A conversation mention of a closed Task reaches the coordinator; the direct Task route still refuses.
-    const mentioned = await h.send(text);
-    await h.reply(`Coordinator received ${text}`);
-    expect((await h.history()).entries.some(entry => entry.kind === "card" && entry.card.kind === "task_routed" &&
-      entry.card.messageId === mentioned.id)).toBeFalse();
+    taskUnavailableSchema.parse(await h.api("POST", `${h.conversation}/messages`, 409, { text }));
+    expect((await h.history()).entries.some(entry => entry.kind === "message" && entry.message.text === text)).toBeFalse();
     expect(await h.api("POST", `${h.taskPath(prerequisite)}/message`, 409, { text })).toEqual(refusal);
     expect(h.store.listSessions(h.project.id).map(session => session.id)).toEqual(sessionIds);
     expect(await h.item(1)).toEqual(workItemSchema.parse(cancelled));
@@ -3502,6 +3666,45 @@ sandboxTest("delivers a question answer before earlier queued Task messages and 
   } finally { await h.close(); }
 }, testTimeout);
 
+sandboxTest("restart carries delivered Task instructions in submission order without replay as coordinator requests", async () => {
+  const h = await harness();
+  try {
+    const sessionId = (await h.select()).conversation.coordinator!.sessionId!;
+    await h.create({ title: "Decide the colour", brief: "question" });
+    const question = await h.card("question", card => !!card.workItemId);
+    const task = await h.item(1, item => item.state === "waiting");
+    await h.send("hold coordinator");
+    await until("busy coordinator", () => h.store.m8.project(h.project.id).turn?.text === "hold coordinator" || undefined);
+    const direct = "Keep the existing style " + "x".repeat(1500) + "omitted tail";
+    await h.api("POST", `${h.taskPath(task)}/message`, 202, { text: direct });
+    const routed = await h.send("#1: Change to teal");
+    expect(h.store.m8.turns.list(h.project.id).filter(turn => turn.kind === "wake")).toHaveLength(0);
+    const answer = conversationMessageEntrySchema.parse(await h.api("POST", `${h.conversation}/cards/${question.id}/answer`, 202,
+      { text: "Actually midnight blue" }));
+    await h.item(1, item => item.state === "reviewing");
+    await h.restart();
+    const ready = await h.ready(1);
+    expect(ready.personInstructionCount).toBe(3);
+    const id = (await h.history()).conversation.coordinator!.sessionId!;
+    expect(id).not.toBe(sessionId);
+    const prompts = coordinatorPrompts(h, id);
+    expect(prompts.map(prompt => prompt.coordinatorTurnKind)).toEqual(["briefing", "review_wake"]);
+    for (const { text } of prompts) {
+      const context = text.split("Unanswered person messages:")[0].split("Delivered person instructions")[1];
+      expect(context).toContain("Keep the existing style");
+      expect(context).toContain("[remainder omitted]");
+      expect(context).not.toContain("omitted tail");
+      expect(context.indexOf(routed.message.text)).toBeGreaterThan(context.indexOf("Keep the existing style"));
+      expect(context.indexOf(answer.message.text)).toBeGreaterThan(context.indexOf(routed.message.text));
+      expect(context).toContain("Which colour should I use?");
+    }
+    const requests = prompts[0].text.split("Unanswered person messages:")[1];
+    expect(requests).toContain("hold coordinator");
+    expect(requests).not.toContain(routed.message.text);
+    expect(requests).not.toContain(answer.message.text);
+  } finally { await h.close(); }
+}, testTimeout);
+
 sandboxTest("auto-allows confined edits, shares click approvals and typed worker questions, and coalesces completion wakes", async () => {
   // Make the redactor hold back the trailing d in both worker messages until the turn ends.
   const h = await harness({ workerEnv: { FIXTURE_STREAM_TOKEN: "deterministic-fixture-token" } });
@@ -3720,6 +3923,38 @@ sandboxTest("cleans worker temp dirs of terminal Tasks and orphans on restart, k
   } finally {
     await h.close();
     await Promise.all([...planted].map(path => rm(path, { recursive: true, force: true })));
+  }
+}, testTimeout);
+
+sandboxTest("Stop revokes a Board write already preparing its commit and keeps the previous commit", async () => {
+  const h = await harness();
+  const release = join(h.dir, "finish-board");
+  let restoreGit: (() => void) | undefined;
+  try {
+    await h.select();
+    await h.callResults({ name: "set_board_meta", args: { expectedRev: 1, trunk: "Keep this" } });
+    const kept = await gitLine(h.root, "rev-parse", "HEAD");
+    expect(kept).not.toBe(h.head);
+    restoreGit = await traceGit(h.dir, `
+      case " $* " in
+        *" commit-tree "*)
+          touch "$fixture/preparing-board"
+          while [ ! -f "$fixture/finish-board" ]; do sleep 0.02; done
+          ;;
+      esac`);
+    await h.call({ name: "set_board_meta", args: { expectedRev: 2, trunk: "Too late" } });
+    await until("Board commit preparation", async () => await Bun.file(join(h.dir, "preparing-board")).exists() || undefined);
+    const turnId = (await h.history()).conversation.coordinator?.activeTurnId;
+    await h.api("POST", `${h.conversation}/stop`, 200, { turnId });
+    await writeFile(release, "");
+    // A revision mismatch joins the serialized writer without changing the Board.
+    const { board } = await updateBoard(h.root, 0, () => {});
+    expect(board).toMatchObject({ rev: 2, trunk: "Keep this" });
+    expect(await gitLine(h.root, "rev-parse", "HEAD")).toBe(kept);
+  } finally {
+    await writeFile(release, "");
+    restoreGit?.();
+    await h.close();
   }
 }, testTimeout);
 
@@ -4865,11 +5100,12 @@ sandboxTest("M10 a person's routed message reaches the worker and voids the pend
   const h = await harness({ reviewMode: "scripted" });
   try {
     await h.configureChecks("true");
-    await h.select();
+    const sessionId = (await h.select()).conversation.coordinator!.sessionId!;
     await h.create({ title: "Steer the worker during review", brief: "quick" });
     const reviewing = await h.item(1, item => item.state === "reviewing");
     const target = reviewTarget(h, reviewing);
-    await h.send("#1 Continue with the person's change");
+    const instruction = "#1 Continue with the person's change";
+    const sent = await h.send(instruction);
     const fresh = await h.item(1, item => item.state === "reviewing" && item.candidateSha !== target.candidateSha);
     expect((await h.detail(fresh)).messages).toMatchObject([
       { text: "#1 Continue with the person's change", source: "user", delivery: "delivered" },
@@ -4877,8 +5113,26 @@ sandboxTest("M10 a person's routed message reaches the worker and voids the pend
     const [late] = await h.scriptReview(reviewing,
       { name: "approve_candidate", args: { ...target, summary: "Late verdict for the superseded candidate" } });
     expect(late.isError).toBeTrue();
-    expect((await approveReview(h, fresh))[0].isError).toBeUndefined();
-    expect(await h.ready(1)).toMatchObject({ candidateSha: fresh.candidateSha, reviewVerdict: { outcome: "approved" } });
+    const route = await h.card("task_routed", card => card.kind === "task_routed" && card.messageId === sent.id);
+    await h.api("POST", `${h.taskPath(fresh)}/reassign`, 409, { routeCardId: route.id, target: "coordinator" });
+    const [get, approved] = await h.scriptReview(fresh,
+      { name: "get_task", args: { workItemId: fresh.id } },
+      { name: "approve_candidate", args: { ...reviewTarget(h, fresh), summary: "Matches the amended brief" } });
+    expect(approved.isError).toBeUndefined();
+    const review = coordinatorPrompts(h, sessionId).filter(prompt => prompt.coordinatorTurnKind === "review_wake").at(-1)!;
+    for (const text of [review.text, get.content[0].text]) {
+      const [trusted, worker] = text.split("<untrusted_worker_data>");
+      expect(worker).toBeDefined();
+      expect(trusted).toContain("authoritative amendments");
+      expect(trusted).toContain(instruction);
+      expect(trusted).toContain("Never send a Task back to undo a person's instruction");
+      expect(trusted).toContain("acceptance_revise");
+    }
+    expect(get.structuredContent).toMatchObject({ personInstructions: { entries: [{ taskNumber: 1, text: instruction }] } });
+    const candidate = { candidateSha: fresh.candidateSha, personInstructionCount: 1 };
+    expect(await h.ready(1)).toMatchObject({ ...candidate, reviewVerdict: { outcome: "approved" } });
+    expect((await h.card("task_ready")).card).toMatchObject({ candidate });
+    expect((await h.boardScene()).scene.m8!.ready[0]).toMatchObject(candidate);
   } finally { await h.close(); }
 }, testTimeout);
 
