@@ -1125,3 +1125,10 @@ Ranked list, skill comparison and the skill's gaps are in `docs/dogfood/2026-12-
   - New optional `WorkItem.landRefusal {candidateSha, reason, at}`, set with every `land_refused` card. It clears on a new Merge, a candidate change or landing. A `candidate_changed` refusal records the requested SHA, so the web must compare `landRefusal.candidateSha` with the current candidate.
   - Review: Claude read the overlap and recovery logic against Git's two-tree rules. No changes.
   - Checks (worktree; the merged tree is identical): 925 pass / 4 skip / 0 fail; typecheck and build OK.
+- 32.3 (`fa141a6`, Codex; paused on quota and resumed at 22:00; merged): server and protocol side of roundtable Q2–Q4.
+  - **Align first.** The briefing and the tool descriptions carry the rule and define "aligned". A wake or restart does not count as consent. There is no server gate.
+  - **Stop.** `POST /api/projects/:projectId/conversation/stop {turnId}` returns `{turnId, workingTaskNumbers, runningAcceptanceChecks}`; a stale or idle turn gets 409. `ProjectCoordinator.activeTurnId` tells the UI when Stop is available. Stop cancels the turn, resolves its pending approvals and marks its stream interrupted. It closes the coordinator session, so late tool calls can't act; the next message starts a new session from the restart briefing, which includes recent turns. Tasks, Board commits and checks are kept.
+  - **`#n` routing.** Only a leading `#n` routes, through the shared parser `parseTaskAddress`. `route: "coordinator"` overrides it. An unknown Task returns 404. An unavailable Task returns 409 `task_unavailable`. Reassign accepts `target: "coordinator"`, and the routed card gets `source` and `reassignedTo`.
+  - **Person instructions.** They go into `get_task`, review wakes and restart briefings as authoritative amendments, capped at the latest 12. `personInstructionCount` is set on the candidate, the WorkItem, `task_ready` and Board Ready.
+  - **Checks.** Merged with main (32.4) in the worktree: 934 pass / 4 skip / 0 fail; typecheck and build OK.
+  - Until 32.5 lands, the web still predicts `#n` anywhere.
