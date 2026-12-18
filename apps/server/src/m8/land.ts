@@ -34,63 +34,66 @@ async function checkCheckoutIndex(root: string) {
     if (present) throw new ApiError(409, "Finish the Git operation in the checkout, then click Merge again.");
   }
   const index = gitFields(await git(root, "ls-files", "-v", "-z"));
+  const conflicts = index.filter(entry => entry.startsWith("M ")).map(entry => entry.slice(2));
+  if (conflicts.length) {
+    throw new ApiError(409, `Resolve the Git conflicts in ${listPaths([...new Set(conflicts)])}, then click Merge again.`);
+  }
   const hidden = index.filter(entry => /^[Sa-z] /.test(entry)).map(entry => entry.slice(2));
   if (hidden.length) {
     throw new ApiError(409, `Git skips changes to ${listPaths(hidden)}. Set Git to check these files again, then click Merge again.`);
   }
 }
 
-async function localChangesDetail(root: string, entries: string[], recovering: boolean) {
-  const tracked: string[] = [];
-  let untracked: string[] = [];
-  for (let i = 0; i < entries.length; i++) {
-    const entry = entries[i];
-    const status = entry.slice(0, 2);
-    if (status === "??") untracked.push(entry.slice(3));
-    else if (status !== "!!" && !recovering) tracked.push(entry.slice(3));
-    // In porcelain -z the source of a rename or copy follows as a bare path.
-    if (/[RC]/.test(status)) {
-      const source = entries[++i];
-      if (!recovering && status.includes("R")) tracked.push(source);
+function pathOverlap(changed: string[], ignoreCase: boolean) {
+  const normalize = (path: string) => ignoreCase ? path.toLowerCase() : path;
+  const files = new Set(changed.map(normalize));
+  const directories = new Set<string>();
+  for (const path of files) {
+    for (let i = path.indexOf("/"); i !== -1; i = path.indexOf("/", i + 1)) directories.add(path.slice(0, i));
+  }
+  return (local: string) => {
+    const path = normalize(local.replace(/\/$/, ""));
+    if (files.has(path) || directories.has(path)) return true;
+    for (let i = path.indexOf("/"); i !== -1; i = path.indexOf("/", i + 1)) {
+      if (files.has(path.slice(0, i))) return true;
     }
-  }
-  // Expand untracked directories only for the message. Fall back to the
-  // directory names if the listing is too large or the files have moved.
-  if (untracked.some(path => path.endsWith("/"))) {
-    const expanded = await git(root, ...gitOptions, "--no-optional-locks", "ls-files", "--others", "--exclude-standard", "-z")
-      .catch(() => "");
-    if (expanded) untracked = gitFields(expanded);
-  }
-  const paths = listPaths([...new Set([...tracked, ...untracked])]);
-  const action = tracked.length ? "Commit or stash all listed changes" : "Move the files out of the checkout";
-  return `The checkout has local changes in ${paths}. ${action}, then click Merge again.`;
+    return false;
+  };
 }
 
-async function checkLocalFiles(root: string, item: Landable, recovering = false) {
-  // read-tree protects ordinary untracked files but may replace ignored ones.
-  const [changed, status, ignoreCase] = await Promise.all([
-    git(root, "diff", "--name-only", "--no-renames", "-z", item.targetSha, item.candidateSha, "--"),
-    git(root, ...gitOptions, "--no-optional-locks", "status", "--porcelain=v1", "-z",
-      "--untracked-files=normal", "--ignored=matching", "--ignore-submodules=none"),
+async function checkoutBlockers(root: string, from: string, to: string) {
+  // Compare the index to the source tree explicitly. During recovery HEAD is
+  // still the target, but every affected index entry must match the candidate.
+  const diff = [...gitOptions, "--no-optional-locks", "diff", "--name-only", "--no-renames", "--ignore-submodules=none", "-z"];
+  const [changed, staged, status, ignoreCase] = await Promise.all([
+    git(root, ...diff, from, to, "--"),
+    git(root, ...diff, "--cached", from, "--"),
+    git(root, ...gitOptions, "--no-optional-locks", "status", "--porcelain=v1", "-z", "--no-renames",
+      "--untracked-files=all", "--ignored=matching", "--ignore-submodules=none"),
     gitLine(root, "config", "--bool", "--get", "core.ignorecase").catch(() => ""),
   ]);
-  const normalize = (path: string) => ignoreCase === "true" ? path.toLowerCase() : path;
-  const touched = gitFields(changed).map(normalize);
-  const entries = gitFields(status);
-  if (entries.some(entry => recovering ? entry.startsWith("?? ") : !entry.startsWith("!! "))) {
-    throw new ApiError(409, await localChangesDetail(root, entries, recovering));
-  }
-  const overlaps: string[] = [];
-  for (const entry of entries) {
-    if (!entry.startsWith("!! ")) continue;
-    const path = normalize(entry.slice(3).replace(/\/$/, ""));
-    if (touched.some(file => file === path || file.startsWith(path + "/") || path.startsWith(file + "/"))) {
-      overlaps.push(entry.slice(3));
+  const overlaps = pathOverlap(gitFields(changed), ignoreCase === "true");
+  const tracked = new Set(gitFields(staged).filter(overlaps));
+  const untracked: string[] = [];
+  const ignored: string[] = [];
+  for (const entry of gitFields(status)) {
+    const path = entry.slice(3);
+    if (!overlaps(path)) continue;
+    if (entry.startsWith("?? ")) untracked.push(path);
+    else if (entry.startsWith("!! ")) {
+      // Git can collapse a whole ignored directory. Expand only potential
+      // collisions so a sibling in it (or a large unrelated cache) is harmless.
+      if (path.endsWith("/")) {
+        const files = await git(root, ...gitOptions, "--literal-pathspecs", "ls-files", "--others", "-z", "--", path);
+        for (const file of gitFields(files)) if (overlaps(file)) ignored.push(file);
+      } else ignored.push(path);
+    } else if (entry[1] !== " ") {
+      // The second column compares the working tree to the index.
+      tracked.add(path);
     }
   }
-  if (overlaps.length) {
-    throw new ApiError(409, `Merge would overwrite ignored local files (${listPaths(overlaps)}). Move them out of the checkout, then click Merge again.`);
-  }
+  const paths = [...new Set([...tracked, ...untracked, ...ignored])];
+  return { paths, hasTracked: tracked.size > 0, onlyIgnored: !tracked.size && !untracked.length };
 }
 
 async function withLockedHead(root: string, item: Landable, command: string, action: () => Promise<void>) {
@@ -125,8 +128,25 @@ async function withLockedHead(root: string, item: Landable, command: string, act
   }
 }
 
-async function updateCheckout(root: string, from: string, to: string) {
+async function updateCheckout(root: string, item: Landable, direction: "advance" | "restore") {
+  await checkCheckoutIndex(root);
+  const [from, to] = direction === "advance" ? [item.targetSha, item.candidateSha] : [item.candidateSha, item.targetSha];
+  const { paths, hasTracked, onlyIgnored } = await checkoutBlockers(root, from, to);
+  if (paths.length) {
+    const listed = listPaths(paths);
+    if (direction === "restore") {
+      throw new ApiError(409, `The index or working tree differs from the candidate at ${listed}. Review these paths before retrying Merge.`);
+    }
+    if (onlyIgnored) {
+      throw new ApiError(409, `Merge would overwrite ignored local files (${listed}). Move them out of the checkout, then click Merge again.`);
+    }
+    const action = hasTracked ? "Commit or move the listed changes" : "Move the files out of the checkout";
+    throw new ApiError(409, `The checkout has local changes in ${listed}. ${action}, then click Merge again.`);
+  }
   try {
+    // After preflight, refresh stat data only. read-tree otherwise rejects
+    // files the person edited and then restored byte for byte.
+    await git(root, ...gitOptions, "update-index", "-q", "--refresh");
     await git(root, ...gitOptions, "read-tree", "-m", "-u", "--no-sparse-checkout", "--recurse-submodules", from, to);
   } catch {
     throw new ApiError(409, "Git could not safely update the checkout. Check for local files, submodule changes or Git locks");
@@ -141,9 +161,7 @@ export async function advanceCandidate(project: Project, item: Landable, checkou
   if (targetSha !== item.targetSha) return { kind: "moved", targetSha };
   await git(root, "merge-base", "--is-ancestor", item.targetSha, item.candidateSha);
   await withLockedHead(root, item, `update HEAD ${item.candidateSha} ${item.targetSha}`, async () => {
-    await checkCheckoutIndex(root);
-    await checkLocalFiles(root, item);
-    await updateCheckout(root, item.targetSha, item.candidateSha);
+    await updateCheckout(root, item, "advance");
     checkoutPrepared();
   });
   return { kind: "landed" };
@@ -152,13 +170,7 @@ export async function advanceCandidate(project: Project, item: Landable, checkou
 export async function restorePreparedCheckout(project: Project, item: Landable) {
   const root = project.path;
   await withLockedHead(root, item, `verify HEAD ${item.targetSha}`, async () => {
-    await checkCheckoutIndex(root);
-    await checkLocalFiles(root, item, true);
-    // Only reverse the completed checkout step if the index and files still
-    // match the candidate exactly. Preserve anything edited after the crash.
-    await git(root, ...gitOptions, "diff-index", "--cached", "--quiet", item.candidateSha, "--");
-    await git(root, ...gitOptions, "diff-files", "--quiet", "--ignore-submodules=none", "--");
-    await updateCheckout(root, item.candidateSha, item.targetSha);
+    await updateCheckout(root, item, "restore");
   });
 }
 

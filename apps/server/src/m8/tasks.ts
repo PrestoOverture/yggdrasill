@@ -118,6 +118,9 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
 
   function update(record: TaskRecord, patch: Partial<WorkItem>): TaskRecord {
     const item = { ...record.item, ...patch, updatedAt: date() } as WorkItem;
+    if (item.candidateSha !== record.item.candidateSha || patch.state === "landing" || patch.state === "landed") {
+      delete item.landRefusal;
+    }
     if (item.state !== "waiting" && "wait" in item) delete (item as Partial<typeof item>).wait;
     if (patch.lastActivityAt || record.item.state !== item.state || record.workerFinished && item.state === "working") {
       delete item.stall;
@@ -651,8 +654,27 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
     void done.catch(error => console.error("Task integration failed", error));
   }
 
-  function postLandRefusal(tx: ProjectStateWrite, item: WorkItem, candidateSha: string, detail: string) {
-    tx.card({ kind: "task_failed", ...cardFields(item), detail, failure: { kind: "land_refused", candidateSha } });
+  function postLandRefusal(tx: ProjectStateWrite, record: TaskRecord, candidateSha: string, detail: string) {
+    const card = tx.card({ kind: "task_failed", ...cardFields(record.item), detail, failure: { kind: "land_refused", candidateSha } });
+    tx.task(update(record, { landRefusal: { candidateSha, reason: detail, at: card.createdAt } }));
+  }
+
+  function refuseLanding(landing: TaskRecord & { item: Landable }, detail: string) {
+    const refused = update({ ...landing, checkoutPrepared: undefined }, {
+      state: landing.review ? "reviewing" : "ready", detail,
+    });
+    projectState.write(landing.item.projectId, tx => postLandRefusal(tx, refused, landing.item.candidateSha, detail));
+  }
+
+  async function recoverCheckout(project: Project, landing: TaskRecord & { item: Landable }) {
+    try {
+      await restorePreparedCheckout(project, landing.item);
+      return true;
+    } catch (error) {
+      const reason = error instanceof ApiError ? error.message : "Check the branch, index and files before retrying Merge.";
+      refuseLanding(landing, `Merge was interrupted. The checkout needs inspection. ${reason}`);
+      return false;
+    }
   }
 
   const notReviewed = (summary: string): WorkItemReviewVerdict => ({ outcome: "not_reviewed", summary });
@@ -1128,8 +1150,8 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
       record = selectedCandidate(project, taskId, request.candidateSha, "land");
     } catch (error) {
       if (error instanceof CandidateActionError && error.code === "candidate_changed") {
-        const { item } = check(project.id, taskId);
-        projectState.write(project.id, tx => postLandRefusal(tx, item, request.candidateSha, error.message));
+        const current = check(project.id, taskId);
+        projectState.write(project.id, tx => postLandRefusal(tx, current, request.candidateSha, error.message));
       }
       throw error;
     }
@@ -1177,15 +1199,12 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
           const head = await targetTip(project, landing.item).catch(() => undefined);
           if (head && await candidateLanded(project, landing.item, head)) {
             await finishLanding(project, landing, head);
+          } else if (check(project.id, taskId).checkoutPrepared && !await recoverCheckout(project, landing)) {
+            return;
           } else if (head && head !== landing.item.targetSha) {
             rebuild(project, landing, head);
           } else {
-            if (check(project.id, taskId).checkoutPrepared) await restorePreparedCheckout(project, landing.item).catch(() => {});
-            const detail = error instanceof ApiError ? error.message : "Could not merge the candidate. Check the registered checkout and target branch";
-            projectState.write(project.id, tx => {
-              tx.task(update(landing, { state: reviewing ? "reviewing" : "ready", detail }));
-              postLandRefusal(tx, landing.item, landing.item.candidateSha, detail);
-            });
+            refuseLanding(landing, error instanceof ApiError ? error.message : "Could not merge the candidate. Check the registered checkout and target branch");
           }
           return;
         }
@@ -1435,9 +1454,7 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
           await cleanupIntegration(project, record.integrationId).catch(() => {});
           continue;
         }
-        if (head === landing.item.targetSha && landing.checkoutPrepared) {
-          await restorePreparedCheckout(project, landing.item).catch(() => {});
-        }
+        if (landing.checkoutPrepared && !await recoverCheckout(project, landing)) continue;
         rebuild(project, record);
         record = check(project.id, record.item.id);
       }
