@@ -11,8 +11,17 @@ import { targetRef, targetTip } from "./integration.js";
 type Landable = Extract<WorkItem, { state: "ready" | "landing" }>;
 const gitOptions = ["-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false"];
 
-function checkoutBranch(root: string) {
-  return gitLine(root, "symbolic-ref", "--quiet", "HEAD").catch(() => "");
+function listPaths(paths: string[]) {
+  const shown = paths.slice(0, 5).map(path => /[\s,"\\\p{Cc}]/u.test(path) ? JSON.stringify(path) : path);
+  const remaining = paths.length - shown.length;
+  return shown.join(", ") + (remaining ? ` and ${remaining} more` : "");
+}
+
+async function checkCheckoutBranch(root: string, item: Landable) {
+  const ref = await gitLine(root, "symbolic-ref", "--quiet", "HEAD").catch(() => "");
+  if (ref === targetRef(item)) return;
+  const current = ref ? `on branch ${ref.replace(/^refs\/heads\//, "")}` : "not on a branch";
+  throw new ApiError(409, `The checkout is ${current}. Switch to ${item.targetBranch}, then click Merge again.`);
 }
 
 async function checkCheckoutIndex(root: string) {
@@ -22,12 +31,39 @@ async function checkCheckoutIndex(root: string) {
     const present = await lstat(join(gitDir, marker)).catch(error => {
       if (!isMissing(error)) throw error;
     });
-    if (present) throw new ApiError(409, "Finish the Git operation in the registered checkout before merging");
+    if (present) throw new ApiError(409, "Finish the Git operation in the checkout, then click Merge again.");
   }
   const index = gitFields(await git(root, "ls-files", "-v", "-z"));
-  if (index.some(entry => /^[Sa-z] /.test(entry))) {
-    throw new ApiError(409, "Merge requires a full checkout with no hidden index changes");
+  const hidden = index.filter(entry => /^[Sa-z] /.test(entry)).map(entry => entry.slice(2));
+  if (hidden.length) {
+    throw new ApiError(409, `Git skips changes to ${listPaths(hidden)}. Set Git to check these files again, then click Merge again.`);
   }
+}
+
+async function localChangesDetail(root: string, entries: string[], recovering: boolean) {
+  const tracked: string[] = [];
+  let untracked: string[] = [];
+  for (let i = 0; i < entries.length; i++) {
+    const entry = entries[i];
+    const status = entry.slice(0, 2);
+    if (status === "??") untracked.push(entry.slice(3));
+    else if (status !== "!!" && !recovering) tracked.push(entry.slice(3));
+    // In porcelain -z the source of a rename or copy follows as a bare path.
+    if (/[RC]/.test(status)) {
+      const source = entries[++i];
+      if (!recovering && status.includes("R")) tracked.push(source);
+    }
+  }
+  // Expand untracked directories only for the message. Fall back to the
+  // directory names if the listing is too large or the files have moved.
+  if (untracked.some(path => path.endsWith("/"))) {
+    const expanded = await git(root, ...gitOptions, "--no-optional-locks", "ls-files", "--others", "--exclude-standard", "-z")
+      .catch(() => "");
+    if (expanded) untracked = gitFields(expanded);
+  }
+  const paths = listPaths([...new Set([...tracked, ...untracked])]);
+  const action = tracked.length ? "Commit or stash all listed changes" : "Move the files out of the checkout";
+  return `The checkout has local changes in ${paths}. ${action}, then click Merge again.`;
 }
 
 async function checkLocalFiles(root: string, item: Landable, recovering = false) {
@@ -42,14 +78,18 @@ async function checkLocalFiles(root: string, item: Landable, recovering = false)
   const touched = gitFields(changed).map(normalize);
   const entries = gitFields(status);
   if (entries.some(entry => recovering ? entry.startsWith("?? ") : !entry.startsWith("!! "))) {
-    throw new ApiError(409, "The registered checkout has local changes. Commit or stash them before merging");
+    throw new ApiError(409, await localChangesDetail(root, entries, recovering));
   }
+  const overlaps: string[] = [];
   for (const entry of entries) {
     if (!entry.startsWith("!! ")) continue;
     const path = normalize(entry.slice(3).replace(/\/$/, ""));
     if (touched.some(file => file === path || file.startsWith(path + "/") || path.startsWith(file + "/"))) {
-      throw new ApiError(409, "An ignored local file overlaps the candidate. Move it out of the checkout before merging");
+      overlaps.push(entry.slice(3));
     }
+  }
+  if (overlaps.length) {
+    throw new ApiError(409, `Merge would overwrite ignored local files (${listPaths(overlaps)}). Move them out of the checkout, then click Merge again.`);
   }
 }
 
@@ -69,13 +109,10 @@ async function withLockedHead(root: string, item: Landable, command: string, act
   let prepared = false;
   try {
     child.stdin.write(`start\n${command}\nprepare\n`);
-    if ((await replies.next()).value !== "start: ok" || (await replies.next()).value !== "prepare: ok") {
-      throw new ApiError(409, "Git could not lock the target branch for the merge");
-    }
-    prepared = true;
-    if (await checkoutBranch(root) !== targetRef(item)) {
-      throw new ApiError(409, "The registered checkout must be on the Task's target branch");
-    }
+    prepared = (await replies.next()).value === "start: ok" && (await replies.next()).value === "prepare: ok";
+    // A different branch can itself cause prepare to fail when its tip differs.
+    await checkCheckoutBranch(root, item);
+    if (!prepared) throw new ApiError(409, "Git could not lock the target branch for the merge");
     await action();
     child.stdin.end("commit\n");
     if ((await replies.next()).value !== "commit: ok" || await exit !== 0) {
