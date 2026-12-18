@@ -1174,3 +1174,7 @@ Ranked list, skill comparison and the skill's gaps are in `docs/dogfood/2026-12-
   - **Markdown.** A bare `<br>` inside a table cell renders as a line break. Entities are decoded once: `&lt;id&gt;` shows as `<id>`. The renderer creates React elements and never injects HTML.
   - **ZH spacing** after `#n` is fixed.
   - **Checks.** After merging main in the worktree: 950 pass / 4 skip / 0 fail; typecheck and build OK.
+- 33.3 (`56dcc62`, Gemini; merged): web side of 33.1.
+  - A Merge refusal is written per kind, in EN and ZH, on every surface. It names up to five paths, then "等另外 N 个", and says what to do. When the reason has no kind (or the kind is `other`), the server's English reason is shown.
+  - The live bar shows project-level acceptance checks in one quiet line with the elapsed time, e.g. "正在 main 上跑隐藏验收测试 · 3 分 2 秒". The line shows even when the coordinator turn has ended, and the Stop summary counts these checks.
+  - Checks: after merging main in the worktree, 954 pass / 4 skip / 0 fail; typecheck and build OK.
