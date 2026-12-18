@@ -51,7 +51,6 @@ export type MergeRefusalSource =
   | readonly ConversationEntry[]
   | readonly ConversationCard[];
 
-const HOST_CHECK_RESTART_DETAIL_RE = /server restarted before saving a host check result/i;
 
 function isConversationEntryItem(
   item: ConversationEntry | ConversationCard,
@@ -115,7 +114,6 @@ export function getActiveMergeRefusal(
   }
 
   let latestMatching: { seq: number; refusal: ActiveMergeRefusal } | null = null;
-  let latestAny: { seq: number; refusal: ActiveMergeRefusal } | null = null;
 
   if (source && source.length > 0) {
     for (let index = 0; index < source.length; index += 1) {
@@ -147,9 +145,6 @@ export function getActiveMergeRefusal(
         reason,
         ...(cardEntryId ? { cardEntryId } : {}),
       };
-      if (!latestAny || seq >= latestAny.seq) {
-        latestAny = { seq, refusal };
-      }
       if (card.failure.candidateSha === currentCandidateSha) {
         if (!latestMatching || seq >= latestMatching.seq) {
           latestMatching = { seq, refusal };
@@ -159,43 +154,16 @@ export function getActiveMergeRefusal(
   } else if (options?.latestLandRefusedByWorkItem) {
     const mapped = options.latestLandRefusedByWorkItem.get(workItem.id);
     if (mapped) {
-      latestAny = { seq: 0, refusal: mapped };
       if (mapped.candidateSha === currentCandidateSha) {
         latestMatching = { seq: 0, refusal: mapped };
       }
     }
   }
 
-  const itemDetail = workItem.detail?.trim() ?? "";
-  const isItemDetailHostRestart =
-    itemDetail.length > 0 && HOST_CHECK_RESTART_DETAIL_RE.test(itemDetail);
-  const isItemDetailStaleRefusal =
-    itemDetail.length > 0 &&
-    latestAny !== null &&
-    latestAny.refusal.candidateSha !== currentCandidateSha &&
-    latestAny.refusal.reason === itemDetail;
-
-  if (latestMatching) {
-    if (itemDetail.length > 0 && !isItemDetailHostRestart && !isItemDetailStaleRefusal) {
-      return {
-        candidateSha: currentCandidateSha,
-        reason: itemDetail,
-        ...(latestMatching.refusal.cardEntryId
-          ? { cardEntryId: latestMatching.refusal.cardEntryId }
-          : {}),
-      };
-    }
-    return latestMatching.refusal;
-  }
-
-  if (itemDetail.length > 0 && !isItemDetailHostRestart && !isItemDetailStaleRefusal) {
-    return {
-      candidateSha: currentCandidateSha,
-      reason: itemDetail,
-    };
-  }
-
-  return null;
+  // Only a land_refused card for the current candidate counts. Task.detail
+  // carries other notices too (restart recovery, host checks), so it is never
+  // read as a refusal on its own.
+  return latestMatching?.refusal ?? null;
 }
 
 export type WorkItemActionState = {
