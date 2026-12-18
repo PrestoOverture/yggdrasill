@@ -1178,3 +1178,10 @@ Ranked list, skill comparison and the skill's gaps are in `docs/dogfood/2026-12-
   - A Merge refusal is written per kind, in EN and ZH, on every surface. It names up to five paths, then "等另外 N 个", and says what to do. When the reason has no kind (or the kind is `other`), the server's English reason is shown.
   - The live bar shows project-level acceptance checks in one quiet line with the elapsed time, e.g. "正在 main 上跑隐藏验收测试 · 3 分 2 秒". The line shows even when the coordinator turn has ended, and the Stop summary counts these checks.
   - Checks: after merging main in the worktree, 954 pass / 4 skip / 0 fail; typecheck and build OK.
+
+**UI acceptance 33: stopped on Gemini's quota (resets in about 38 h, around 2026-12-20 15:45).**
+- Part D, the demo stub, has screenshots for D1–D6 in the worktree `t3/ui-acceptance-33`, but no report. Claude looked at D1 and D2 in ZH:
+  - the refusal reason is Chinese on the Board rail;
+  - the rail chrome is Chinese at L0 and L1.
+- Part L, the live server, was not run. Claude stopped the server the run had started (port 4497) and deleted its throwaway repo and data dir.
+- The clean align-first test (L1 and L2) is still open.
