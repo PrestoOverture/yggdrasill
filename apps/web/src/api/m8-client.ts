@@ -22,6 +22,8 @@ import {
   selectCoordinatorRequestSchema,
   selectCoordinatorResponseSchema,
   sendConversationMessageRequestSchema,
+  stopCoordinatorTurnRequestSchema,
+  stopCoordinatorTurnResponseSchema,
   unreviewedConfirmationRequiredSchema,
   updateProjectSettingsRequestSchema,
   workItemCandidateChangedSchema,
@@ -47,6 +49,8 @@ import {
   type SelectCoordinatorRequest,
   type SelectCoordinatorResponse,
   type SendConversationMessageRequest,
+  type StopCoordinatorTurnRequest,
+  type StopCoordinatorTurnResponse,
   type UpdateProjectSettingsRequest,
   type WorkItem,
   type WorkItemCandidateChanged,
@@ -92,6 +96,10 @@ export interface M8Client {
     projectId: string,
     payload: SendConversationMessageRequest,
   ): Promise<ConversationMessageEntry>;
+  stopCoordinatorTurn(
+    projectId: string,
+    payload: StopCoordinatorTurnRequest,
+  ): Promise<StopCoordinatorTurnResponse>;
   selectCoordinator(
     projectId: string,
     payload: SelectCoordinatorRequest,
@@ -235,6 +243,15 @@ export function createHttpM8Client(token: string | null, options: HttpM8ClientOp
         body: JSON.stringify(body),
       });
       return conversationMessageEntrySchema.parse(raw);
+    },
+
+    async stopCoordinatorTurn(projectId, payload) {
+      const body = stopCoordinatorTurnRequestSchema.parse(payload);
+      const raw = await requestJson(`${projectBase(projectId)}/conversation/stop`, {
+        method: "POST",
+        body: JSON.stringify(body),
+      });
+      return stopCoordinatorTurnResponseSchema.parse(raw);
     },
 
     async selectCoordinator(projectId, payload) {

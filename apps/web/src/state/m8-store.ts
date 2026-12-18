@@ -668,13 +668,25 @@ export function applyCoordinatorSessionStatus(
   if (!coordinator || coordinator.sessionId !== session.id) {
     return state;
   }
+  const isTurnActiveStatus =
+    session.status === "starting" ||
+    session.status === "running" ||
+    session.status === "awaiting_approval";
   const nextActivity = session.status === "running" ? coordinator.activity : undefined;
-  if (coordinator.status === session.status && coordinator.activity === nextActivity) {
+  const nextActiveTurnId = isTurnActiveStatus ? coordinator.activeTurnId : undefined;
+  if (
+    coordinator.status === session.status &&
+    coordinator.activity === nextActivity &&
+    coordinator.activeTurnId === nextActiveTurnId
+  ) {
     return state;
   }
   const nextCoordinator = { ...coordinator, status: session.status };
   if (session.status !== "running") {
     delete nextCoordinator.activity;
+  }
+  if (!isTurnActiveStatus) {
+    delete nextCoordinator.activeTurnId;
   }
   return {
     ...state,

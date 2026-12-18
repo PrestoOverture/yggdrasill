@@ -10,6 +10,7 @@ import type {
   PublicProfile,
   ProjectConversation,
   SendConversationMessageRequest,
+  StopCoordinatorTurnResponse,
   WorkItem,
   WorkItemDetailResponse,
 } from "@ygg/protocol";
@@ -25,12 +26,19 @@ import {
 } from "../state/m8-anchors.js";
 import {
   applyComposerSubmitResult,
+  deriveComposerDestinationChip,
   executeComposerSubmit,
-  getReassignTargets,
+  executeStopCoordinatorTurn,
+  getReassignOptions,
   keepEditingClosedTaskOffer,
-  resolveReassignTargetId,
+  resolveReassignSelection,
+  setComposerRouteOverride,
+  toReassignRouteTarget,
+  updateComposerDraft,
   type ClosedTaskFallbackOffer,
+  type ComposerDestinationChip,
   type ComposerDraftState,
+  type ReassignRouteTarget,
   type SendConversationMessageFn,
 } from "../state/m8-cards.js";
 import {
@@ -151,6 +159,73 @@ export function ComposerErrorBanner({
   );
 }
 
+export function ComposerDestinationChipBar({
+  chip,
+  disabled = false,
+  onSendToCoordinator,
+  onRouteToTask,
+}: {
+  chip: ComposerDestinationChip;
+  disabled?: boolean;
+  onSendToCoordinator: () => void;
+  onRouteToTask: () => void;
+}) {
+  if (chip.mode === "coordinator") {
+    return (
+      <div
+        className="m8-dest-chip is-coordinator"
+        role="status"
+        data-dest-chip="true"
+        data-dest-mode="coordinator"
+        data-dest-task-number={chip.taskNumber}
+      >
+        <span className="m8-dest-chip-label">{chip.label}</span>
+        <button
+          type="button"
+          className="btn btn-xs btn-subtle m8-dest-chip-toggle"
+          data-action="route-to-task"
+          disabled={disabled}
+          onClick={onRouteToTask}
+        >
+          {STRINGS.conversation.destinationRouteToTask(chip.taskNumber)}
+        </button>
+      </div>
+    );
+  }
+
+  return (
+    <div
+      className={`m8-dest-chip ${chip.warnsReadyReset ? "is-warning" : ""} ${
+        !chip.exists ? "is-missing" : ""
+      }`}
+      role="status"
+      data-dest-chip="true"
+      data-dest-mode="task"
+      data-dest-task-number={chip.taskNumber}
+      data-dest-exists={chip.exists ? "true" : "false"}
+      data-dest-warns-reset={chip.warnsReadyReset ? "true" : undefined}
+    >
+      <div className="m8-dest-chip-main">
+        <span className="m8-dest-chip-label">{chip.label}</span>
+        {chip.warning && (
+          <span className="m8-dest-chip-warning" data-dest-warning="true">
+            {chip.warning}
+          </span>
+        )}
+      </div>
+      <button
+        type="button"
+        className="btn btn-xs btn-subtle m8-dest-chip-toggle"
+        data-action="send-to-coordinator"
+        disabled={disabled}
+        onClick={onSendToCoordinator}
+      >
+        {STRINGS.conversation.destinationToCoordinator}
+      </button>
+    </div>
+  );
+}
+
 function RoutedChipInline({
   chip,
   workItemsById,
@@ -160,18 +235,45 @@ function RoutedChipInline({
   chip: RoutedChipViewModel;
   workItemsById: ReadonlyMap<string, WorkItem>;
   onOpenTask: (workItemId: string) => void;
-  onReassignRoute: (currentWorkItemId: string, routeCardId: string, targetWorkItemId: string) => Promise<void>;
+  onReassignRoute: (
+    currentWorkItemId: string,
+    routeCardId: string,
+    target: ReassignRouteTarget,
+  ) => Promise<void>;
 }) {
   const [reassignOpen, setReassignOpen] = useState(false);
   const [reassignTargetId, setReassignTargetId] = useState("");
   const [reassignBusy, setReassignBusy] = useState(false);
 
-  const reassignTargets = useMemo(
-    () => getReassignTargets(chip.workItemId, workItemsById),
-    [chip.workItemId, workItemsById],
+  const reassignOptions = useMemo(
+    () =>
+      getReassignOptions(
+        {
+          workItemId: chip.workItemId,
+          delivery: chip.delivery,
+          source: chip.source,
+        },
+        workItemsById,
+      ),
+    [chip.workItemId, chip.delivery, chip.source, workItemsById],
   );
-  const canReassign = chip.delivery === "queued" && reassignTargets.length > 0;
-  const effectiveTargetId = resolveReassignTargetId(reassignTargetId, reassignTargets);
+  const canReassign = chip.delivery === "queued" && reassignOptions.length > 0;
+  const effectiveTargetId = resolveReassignSelection(reassignTargetId, reassignOptions);
+
+  if (chip.reassignedTo === "coordinator") {
+    return (
+      <div
+        className="m8-routed-inline"
+        data-routed-entry={chip.entryId}
+        data-reassigned-to="coordinator"
+      >
+        <span className="m8-routed-inline-chip is-coordinator">
+          <span aria-hidden="true">{STRINGS.legibility.routedPrefix}</span>
+          <span>{STRINGS.conversation.coordinatorLabel}</span>
+        </span>
+      </div>
+    );
+  }
 
   return (
     <div className="m8-routed-inline" data-routed-entry={chip.entryId}>
@@ -195,7 +297,7 @@ function RoutedChipInline({
           aria-expanded={reassignOpen}
           onClick={() => {
             setReassignOpen(open => !open);
-            setReassignTargetId(reassignTargets[0]?.id ?? "");
+            setReassignTargetId(reassignOptions[0]?.value ?? "");
           }}
         >
           {STRINGS.legibility.reassign}
@@ -212,9 +314,9 @@ function RoutedChipInline({
             value={effectiveTargetId}
             onChange={event => setReassignTargetId(event.target.value)}
           >
-            {reassignTargets.map(target => (
-              <option key={target.id} value={target.id}>
-                {target.title} ({STRINGS.legibility.shortNumber(target.number)})
+            {reassignOptions.map(option => (
+              <option key={option.value} value={option.value}>
+                {option.label}
               </option>
             ))}
           </select>
@@ -223,9 +325,10 @@ function RoutedChipInline({
             className="btn btn-sm btn-primary"
             disabled={reassignBusy || !effectiveTargetId}
             onClick={() => {
-              if (!effectiveTargetId) return;
+              const target = toReassignRouteTarget(effectiveTargetId);
+              if (!target) return;
               setReassignBusy(true);
-              void onReassignRoute(chip.workItemId, chip.entryId, effectiveTargetId).finally(() => {
+              void onReassignRoute(chip.workItemId, chip.entryId, target).finally(() => {
                 setReassignBusy(false);
                 setReassignOpen(false);
               });
@@ -249,6 +352,7 @@ function RoutedChipInline({
 
 const INITIAL_COMPOSER_STATE: ComposerDraftState = {
   draft: "",
+  routeOverride: null,
   sendError: null,
   sendErrorCanRetry: false,
   coordinatorRequired: false,
@@ -279,11 +383,14 @@ type ConversationViewProps = {
   coordinatorBusy?: boolean;
   coordinatorError?: string | null;
   initialCoordinatorRequired?: boolean;
+  initialDraft?: string;
+  initialRouteOverride?: "coordinator" | null;
   onSelectCoordinator?: (profileId: string) => Promise<void>;
   onOpenAgentSettings?: () => void;
   onOpenProfilesSettings?: () => void;
   onLoadEarlier: () => Promise<void>;
   onSendMessage: SendConversationMessageFn;
+  onStopCoordinatorTurn?: (turnId: string) => Promise<StopCoordinatorTurnResponse>;
   onRemoveAnchor: (anchor: { featureId: string; sampleId?: string }) => void;
   onOpenBoardAnchor: (target: { featureId: string; sampleId?: string }) => void;
   cardCallbacks: CardActionCallbacks;
@@ -309,19 +416,28 @@ export function ConversationView({
   profileChecksByProfileId,
   composerAnchors,
   initialCoordinatorRequired = false,
+  initialDraft = "",
+  initialRouteOverride = null,
   onOpenAgentSettings,
   onOpenProfilesSettings,
   onLoadEarlier,
   onSendMessage,
+  onStopCoordinatorTurn,
   onRemoveAnchor,
   onOpenBoardAnchor,
   cardCallbacks,
 }: ConversationViewProps) {
   const [composer, setComposer] = useState<ComposerDraftState>(() => ({
     ...INITIAL_COMPOSER_STATE,
+    draft: initialDraft,
+    routeOverride: initialRouteOverride,
     coordinatorRequired: initialCoordinatorRequired,
   }));
   const [sending, setSending] = useState(false);
+  const [stopping, setStopping] = useState(false);
+  const [stopNotice, setStopNotice] = useState<string | null>(null);
+  const [stopError, setStopError] = useState<string | null>(null);
+  const stoppedTurnIdRef = useRef<string | null>(null);
   const [landBusyTaskId, setLandBusyTaskId] = useState<string | null>(null);
   const [pendingLandConfirm, setPendingLandConfirm] = useState<{
     workItemId: string;
@@ -355,6 +471,9 @@ export function ConversationView({
     }));
     setPendingLandConfirm(null);
     setLandError(null);
+    setStopNotice(null);
+    setStopError(null);
+    stoppedTurnIdRef.current = null;
   }, [projectId, coordinatorKey]);
 
   const needsCoordinator = !hasCoordinator || Boolean(composer.coordinatorRequired);
@@ -438,6 +557,23 @@ export function ConversationView({
         disconnected,
       }),
     [conversation?.coordinator, workItems, pendingDecisions, disconnected],
+  );
+
+  useEffect(() => {
+    if (liveBar.activeTurnId && liveBar.activeTurnId !== stoppedTurnIdRef.current) {
+      setStopNotice(null);
+      setStopError(null);
+    }
+  }, [liveBar.activeTurnId]);
+
+  const destinationChip = useMemo(
+    () =>
+      deriveComposerDestinationChip({
+        draft: composer.draft,
+        workItems,
+        routeOverride: composer.routeOverride ?? null,
+      }),
+    [composer.draft, composer.routeOverride, workItems],
   );
 
   const decisionsTray = useMemo(
@@ -534,12 +670,35 @@ export function ConversationView({
     }
   }
 
+  async function handleStopCoordinator(turnId: string) {
+    if (!onStopCoordinatorTurn || stopping) return;
+    setStopping(true);
+    setStopError(null);
+    try {
+      const result = await executeStopCoordinatorTurn({
+        turnId,
+        onStopTurn: onStopCoordinatorTurn,
+      });
+      if (result.status === "stopped" || result.status === "already_stopped") {
+        stoppedTurnIdRef.current = turnId;
+        setStopNotice(result.notice);
+        setStopError(null);
+      } else {
+        setStopError(result.message);
+      }
+    } finally {
+      setStopping(false);
+    }
+  }
+
   async function submitText(
     text: string,
     opts: { bypassYesGuard?: boolean; route?: SendConversationMessageRequest["route"] } = {},
   ) {
     if (!text || sending || needsCoordinator) return;
     setSending(true);
+    setStopNotice(null);
+    setStopError(null);
     setComposer(prev => ({ ...prev, sendError: null }));
     try {
       const result = await executeComposerSubmit({
@@ -565,7 +724,8 @@ export function ConversationView({
   async function handleSubmit(bypassYesGuard = false) {
     const trimmed = composer.draft.trim();
     if (!trimmed || sending || needsCoordinator) return;
-    await submitText(trimmed, { bypassYesGuard });
+    const route = composer.routeOverride === "coordinator" ? "coordinator" : undefined;
+    await submitText(trimmed, { bypassYesGuard, route });
   }
 
   async function handleSendToCoordinatorInstead() {
@@ -921,7 +1081,17 @@ export function ConversationView({
           onAnswerQuestion={cardCallbacks.onAnswerQuestion}
         />
 
-        <ConversationLiveBar liveBar={liveBar} />
+        <ConversationLiveBar
+          liveBar={liveBar}
+          stopping={stopping}
+          stopNotice={stopNotice}
+          stopError={stopError}
+          onStop={onStopCoordinatorTurn ? turnId => void handleStopCoordinator(turnId) : undefined}
+          onDismissStopNotice={() => {
+            setStopNotice(null);
+            setStopError(null);
+          }}
+        />
         {composer.pendingClosedTaskOffer && (
           <ClosedTaskOfferBanner
             offer={composer.pendingClosedTaskOffer}
@@ -1046,6 +1216,21 @@ export function ConversationView({
           </div>
         )}
 
+        {destinationChip && !needsCoordinator && (
+          <ComposerDestinationChipBar
+            chip={destinationChip}
+            disabled={sending}
+            onSendToCoordinator={() => {
+              setComposer(prev => setComposerRouteOverride(prev, "coordinator"));
+              textareaRef.current?.focus();
+            }}
+            onRouteToTask={() => {
+              setComposer(prev => setComposerRouteOverride(prev, null));
+              textareaRef.current?.focus();
+            }}
+          />
+        )}
+
         <div className={`prompt-box m8-composer-box ${needsCoordinator ? "is-disabled" : ""}`}>
           <textarea
             ref={textareaRef}
@@ -1056,12 +1241,7 @@ export function ConversationView({
             title={needsCoordinator ? STRINGS.agents.composerDisabledReason : undefined}
             onChange={event => {
               const nextDraft = event.target.value;
-              setComposer(prev => ({
-                ...prev,
-                draft: nextDraft,
-                pendingYesNudge: null,
-                pendingClosedTaskOffer: null,
-              }));
+              setComposer(prev => updateComposerDraft(prev, nextDraft));
             }}
             onKeyDown={handleKeyDown}
             placeholder={

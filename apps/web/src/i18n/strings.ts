@@ -255,9 +255,47 @@ export const STRINGS_EN = {
     emptyBody:
       "Ask the coordinator to explore the codebase, update the Board, or spin up background Tasks.",
     composerPlaceholder:
-      "Message coordinator… (use #n to route to a Task, Enter to send, Shift+Enter for newline)",
+      "Message coordinator… (start with #n to route to a Task, Enter to send, Shift+Enter for newline)",
     send: "Send",
     sending: "Sending…",
+    stop: "Stop",
+    stopping: "Stopping…",
+    stoppedSummary: (workingTaskNumbers: readonly number[], runningAcceptanceChecks: number) => {
+      const taskPart =
+        workingTaskNumbers.length === 1
+          ? `Task #${workingTaskNumbers[0]}`
+          : workingTaskNumbers.length > 1
+            ? `Tasks ${workingTaskNumbers.map(n => `#${n}`).join(", ")}`
+            : null;
+      const checkPart =
+        runningAcceptanceChecks === 1
+          ? "1 acceptance check"
+          : runningAcceptanceChecks > 1
+            ? `${runningAcceptanceChecks} acceptance checks`
+            : null;
+      if (taskPart && checkPart) {
+        return `Stopped. ${taskPart} and ${checkPart} keep running.`;
+      }
+      if (taskPart) {
+        return workingTaskNumbers.length === 1
+          ? `Stopped. ${taskPart} keeps running.`
+          : `Stopped. ${taskPart} keep running.`;
+      }
+      if (checkPart) {
+        return runningAcceptanceChecks === 1
+          ? `Stopped. ${checkPart} keeps running.`
+          : `Stopped. ${checkPart} keep running.`;
+      }
+      return "Stopped.";
+    },
+    alreadyStoppedNotice: "Already stopped.",
+    stopFailedGeneric: "Could not stop the coordinator turn.",
+    dismissNotice: "Dismiss notice",
+    destinationToCoordinator: "Send to Coordinator",
+    destinationRouteToTask: (taskNumber: number) => `Route to #${taskNumber}`,
+    destinationReadyResetWarning: "Sending resets its Ready result.",
+    destinationTaskNotFoundNote: "Task does not exist.",
+    taskNotFoundError: (taskNumber: number) => `Task #${taskNumber} does not exist.`,
     retrySend: "Try again",
     sendFailedRestarted:
       "Could not send message because this browser is signed out. Open the link printed in the terminal.",
@@ -288,7 +326,7 @@ export const STRINGS_EN = {
       `Task #${taskNumber} cannot accept messages in its current state.`,
     closedTaskOfferHint:
       "Send the same message to the coordinator instead, or keep editing.",
-    sendToCoordinatorInstead: "Send to coordinator instead",
+    sendToCoordinatorInstead: "Send to Coordinator",
     keepEditing: "Keep editing",
     anchorRemoveLabel: "Remove Board anchor",
     historicalAnchorNote: "Historical reference",
@@ -374,6 +412,7 @@ export const STRINGS_EN = {
     questionCancelled: "Cancelled",
     questionSuperseded: "Replaced by your message",
     landedSummary: (branch: string) => `Merged into ${branch}`,
+    personInstructionsCount: (count: number) => `Your instructions · ${count}`,
   },
   task: {
     backToBoardInspector: "← Board inspector",
@@ -863,7 +902,9 @@ export const STRINGS_EN = {
   },
   coordinatorActivity: {
     idle: "Coordinator idle",
+    starting: "Starting…",
     thinking: "Thinking…",
+    awaitingApproval: "Awaiting approval",
     usingTool: (toolLabel: string) => `Using ${toolLabel}…`,
     responding: "Responding…",
   },
@@ -1185,9 +1226,37 @@ export const STRINGS_ZH: StringsCatalog = {
     loadEarlierFailed: "加载更早的消息失败",
     emptyTitle: "对话已就绪",
     emptyBody: "向主 Agent 提问、更新看板，或分派后台任务。",
-    composerPlaceholder: "向主 Agent 发消息…（输入 #n 直接转给指定任务，Enter 发送，Shift+Enter 换行）",
+    composerPlaceholder: "向主 Agent 发消息…（以 #n 开头直接发给指定任务，Enter 发送，Shift+Enter 换行）",
     send: "发送",
     sending: "发送中…",
+    stop: "停止",
+    stopping: "停止中…",
+    stoppedSummary: (workingTaskNumbers: readonly number[], runningAcceptanceChecks: number) => {
+      const taskPart =
+        workingTaskNumbers.length > 0
+          ? `任务 ${workingTaskNumbers.map(n => `#${n}`).join("、")}`
+          : null;
+      const checkPart =
+        runningAcceptanceChecks > 0 ? `${runningAcceptanceChecks} 项验收检查` : null;
+      if (taskPart && checkPart) {
+        return `已停止。${taskPart}和 ${checkPart}仍在运行。`;
+      }
+      if (taskPart) {
+        return `已停止。${taskPart}仍在运行。`;
+      }
+      if (checkPart) {
+        return `已停止。${checkPart}仍在运行。`;
+      }
+      return "已停止。";
+    },
+    alreadyStoppedNotice: "该轮次已停止。",
+    stopFailedGeneric: "无法停止主 Agent 当前轮次。",
+    dismissNotice: "关闭提示",
+    destinationToCoordinator: "发给主 Agent",
+    destinationRouteToTask: (taskNumber: number) => `发给 #${taskNumber}`,
+    destinationReadyResetWarning: "发送会重置当前的就绪结果。",
+    destinationTaskNotFoundNote: "任务不存在。",
+    taskNotFoundError: (taskNumber: number) => `任务 #${taskNumber} 不存在。`,
     retrySend: "重试",
     sendFailedRestarted: "无法发送消息：当前浏览器已退出登录，请打开终端打印的链接。",
     sendFailedUnreachable: "无法发送消息：连接不到服务端，请确认 Yggdrasill 正在运行后重试。",
@@ -1214,7 +1283,7 @@ export const STRINGS_ZH: StringsCatalog = {
     closedTaskGenericReason: (taskNumber: number) =>
       `任务 #${taskNumber} 当前状态无法接收消息。`,
     closedTaskOfferHint: "你可以把这条消息发给主 Agent，或继续编辑。",
-    sendToCoordinatorInstead: "改发给主 Agent",
+    sendToCoordinatorInstead: "发给主 Agent",
     keepEditing: "继续编辑",
     anchorRemoveLabel: "移除看板引用",
     historicalAnchorNote: "历史引用",
@@ -1297,6 +1366,7 @@ export const STRINGS_ZH: StringsCatalog = {
     questionCancelled: "已取消",
     questionSuperseded: "已由你的消息替代",
     landedSummary: (branch: string) => `已合并到 ${branch}`,
+    personInstructionsCount: (count: number) => `你的指令 · ${count}`,
   },
   task: {
     backToBoardInspector: "← 返回看板",
@@ -1763,7 +1833,9 @@ export const STRINGS_ZH: StringsCatalog = {
   },
   coordinatorActivity: {
     idle: "主 Agent 空闲",
+    starting: "正在启动…",
     thinking: "思考中…",
+    awaitingApproval: "等待审批",
     usingTool: (toolLabel: string) => `正在使用${toolLabel}…`,
     responding: "正在回复…",
   },

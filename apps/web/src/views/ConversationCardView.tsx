@@ -18,11 +18,14 @@ import {
   formatConflictMarkersFailure,
   getActiveMergeRefusal,
   getQuestionResolutionLabel,
+  getReassignOptions,
   isConflictMarkersCard,
   isLandRefusedCard,
   isSupersededCoordinatorQuestion,
-  resolveReassignTargetId,
+  resolveReassignSelection,
+  toReassignRouteTarget,
   type DeriveCardActionsOptions,
+  type ReassignRouteTarget,
 } from "../state/m8-cards.js";
 import {
   createHostCheckConfirmation,
@@ -59,7 +62,11 @@ export type CardActionCallbacks = {
   onOpenTask: (taskId: string, tab?: TaskPanelTab) => void;
   onResolveApproval: (cardId: string, optionId: string) => Promise<void>;
   onAnswerQuestion: (cardId: string, text: string) => Promise<void>;
-  onReassignRoute: (currentWorkItemId: string, routeCardId: string, targetWorkItemId: string) => Promise<void>;
+  onReassignRoute: (
+    currentWorkItemId: string,
+    routeCardId: string,
+    target: ReassignRouteTarget,
+  ) => Promise<void>;
   onLandTask: LandTaskFn;
   onRunHostCheckTask: RunHostCheckFn;
   onRebaseRetestTask: (taskId: string, candidateSha: string) => Promise<void>;
@@ -156,10 +163,24 @@ export function ConversationCardView({
           isSettled: actions.isSettled,
         })
       : null;
+  const reassignOptions =
+    card.kind === "task_routed"
+      ? getReassignOptions(card, workItemsById, {
+          formatTaskLabel: target => `#${target.number} ${target.title}`,
+        })
+      : [];
   const effectiveReassignTargetId =
     actions.kind === "task_routed"
-      ? resolveReassignTargetId(reassignTargetId, actions.reassignTargets)
+      ? resolveReassignSelection(reassignTargetId, reassignOptions)
       : "";
+  const readyPersonInstructionCount =
+    card.kind === "task_ready"
+      ? (card.candidate.personInstructionCount ??
+          (liveWorkItem?.candidateSha === card.candidate.candidateSha
+            ? liveWorkItem.personInstructionCount
+            : undefined) ??
+          0)
+      : 0;
 
   const taskNumberById = (workItemId: string): number | string =>
     workItemsById.get(workItemId)?.number ?? workItemId;
@@ -274,13 +295,22 @@ export function ConversationCardView({
       {card.kind === "task_routed" && actions.kind === "task_routed" && (
         <div className="m8-card-body">
           <div className="m8-routing-row">
-            <button
-              type="button"
-              className="m8-routing-chip"
-              onClick={() => callbacks.onOpenTask(card.workItemId, "thread")}
-            >
-              {STRINGS.cards.routedChipPrefix} #{card.taskNumber}
-            </button>
+            {card.reassignedTo === "coordinator" ? (
+              <span
+                className="m8-routing-chip is-coordinator"
+                data-reassigned-to="coordinator"
+              >
+                {STRINGS.cards.routedChipPrefix} {STRINGS.conversation.coordinatorLabel}
+              </span>
+            ) : (
+              <button
+                type="button"
+                className="m8-routing-chip"
+                onClick={() => callbacks.onOpenTask(card.workItemId, "thread")}
+              >
+                {STRINGS.cards.routedChipPrefix} #{card.taskNumber}
+              </button>
+            )}
             <span className="meta-pill" data-delivery={card.delivery}>
               {STRINGS.cards.deliveryLabels[card.delivery]}
             </span>
@@ -296,7 +326,7 @@ export function ConversationCardView({
                 disabled={busy}
                 onClick={() => {
                   setReassignOpen(open => !open);
-                  setReassignTargetId(actions.reassignTargets[0]?.id ?? "");
+                  setReassignTargetId(reassignOptions[0]?.value ?? "");
                 }}
               >
                 {STRINGS.cards.reassignButton}
@@ -315,9 +345,9 @@ export function ConversationCardView({
                 value={effectiveReassignTargetId}
                 onChange={event => setReassignTargetId(event.target.value)}
               >
-                {actions.reassignTargets.map(target => (
-                  <option key={target.id} value={target.id}>
-                    #{target.number} {target.title}
+                {reassignOptions.map(option => (
+                  <option key={option.value} value={option.value}>
+                    {option.label}
                   </option>
                 ))}
               </select>
@@ -327,12 +357,9 @@ export function ConversationCardView({
                 disabled={busy || !effectiveReassignTargetId}
                 onClick={() =>
                   void runBusy(async () => {
-                    if (!effectiveReassignTargetId) return;
-                    await callbacks.onReassignRoute(
-                      card.workItemId,
-                      entry.id,
-                      effectiveReassignTargetId,
-                    );
+                    const target = toReassignRouteTarget(effectiveReassignTargetId);
+                    if (!target) return;
+                    await callbacks.onReassignRoute(card.workItemId, entry.id, target);
                     setReassignOpen(false);
                   })
                 }
@@ -382,6 +409,18 @@ export function ConversationCardView({
             verdict={card.candidate.reviewVerdict}
             reworkCount={card.candidate.reworkCount}
           />
+          {readyPersonInstructionCount > 0 && (
+            <div className="m8-person-instructions-row">
+              <button
+                type="button"
+                className="m8-person-instructions-link"
+                data-person-instructions={readyPersonInstructionCount}
+                onClick={() => callbacks.onOpenTask(card.workItemId, "thread")}
+              >
+                {STRINGS.cards.personInstructionsCount(readyPersonInstructionCount)}
+              </button>
+            </div>
+          )}
           {showAcceptance && <AcceptanceEvidence acceptance={readyAcceptance} />}
           <DiffFlagChips diffFlags={card.candidate.diffFlags} />
           <FalsificationEvidence

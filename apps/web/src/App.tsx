@@ -1015,6 +1015,31 @@ export function App({
     setAnchorsByProject(prev => ({ ...prev, [selectedProjectId]: [] }));
   }
 
+  async function handleStopCoordinatorTurn(turnId: string) {
+    if (!m8 || !selectedProjectId) {
+      throw new Error("M8 API unavailable");
+    }
+    const projectId = selectedProjectId;
+    try {
+      const response = await m8.stopCoordinatorTurn(projectId, { turnId });
+      void m8
+        .getConversation(projectId)
+        .then(convRes =>
+          updateProjectM8State(projectId, state => applyConversationRefresh(state, convRes)),
+        )
+        .catch(() => {});
+      return response;
+    } catch (err) {
+      void m8
+        .getConversation(projectId)
+        .then(convRes =>
+          updateProjectM8State(projectId, state => applyConversationRefresh(state, convRes)),
+        )
+        .catch(() => {});
+      throw err;
+    }
+  }
+
   const cardCallbacks: CardActionCallbacks = {
     onOpenTask: handleOpenTask,
 
@@ -1057,17 +1082,27 @@ export function App({
       setM8BoardRefreshTick(tick => tick + 1);
     },
 
-    async onReassignRoute(currentWorkItemId, routeCardId, targetWorkItemId) {
+    async onReassignRoute(currentWorkItemId, routeCardId, target) {
       if (!m8 || !selectedProjectId) return;
-      const updatedCard = await m8.reassignWorkItem(selectedProjectId, currentWorkItemId, {
-        routeCardId,
-        targetWorkItemId,
-      });
-      updateProjectM8State(selectedProjectId, state =>
-        applyRestConversationEntry(state, updatedCard),
+      const projectId = selectedProjectId;
+      const updatedCard = await m8.reassignWorkItem(
+        projectId,
+        currentWorkItemId,
+        "target" in target
+          ? { routeCardId, target: target.target }
+          : { routeCardId, targetWorkItemId: target.targetWorkItemId },
       );
+      updateProjectM8State(projectId, state => applyRestConversationEntry(state, updatedCard));
+      if ("target" in target) {
+        void m8
+          .getConversation(projectId)
+          .then(convRes =>
+            updateProjectM8State(projectId, state => applyConversationRefresh(state, convRes)),
+          )
+          .catch(() => {});
+      }
       if (rightPanel?.kind === "task") {
-        void loadTaskDetail(selectedProjectId, rightPanel.taskId, false);
+        void loadTaskDetail(projectId, rightPanel.taskId, false);
       }
     },
 
@@ -1688,6 +1723,7 @@ export function App({
                 }}
                 onLoadEarlier={handleLoadEarlier}
                 onSendMessage={handleSendConversationMessage}
+                onStopCoordinatorTurn={handleStopCoordinatorTurn}
                 onRemoveAnchor={target => {
                   if (!selectedProjectId) return;
                   setAnchorsByProject(prev => ({
