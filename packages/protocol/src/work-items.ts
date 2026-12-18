@@ -170,6 +170,7 @@ const workItemFields = z.object({
   stall: workItemStallSchema.optional(),
   baseBehindBy: z.int().positive().optional(),
   detail: z.string().optional(),
+  landRefusal: z.object({ candidateSha: gitShaSchema, reason: z.string().min(1), at: z.iso.datetime() }).optional(),
   baseSha: gitShaSchema.optional(),
   tipSha: gitShaSchema.optional(),
   targetSha: gitShaSchema.optional(),

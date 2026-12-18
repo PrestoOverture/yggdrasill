@@ -3,7 +3,7 @@ import { Database } from "bun:sqlite";
 import { randomUUID } from "node:crypto";
 import { access, link, mkdir, mkdtemp, readdir, readFile, realpath, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   acceptanceFreezeOutputSchema, BOARD_SCENE_BASE_SEQ_HEADER, boardM8SignalSchema, boardSceneM8RefreshResponseSchema, type BoardM8Signal,
@@ -2858,9 +2858,28 @@ sandboxTest("worker-added conflict markers stop integration before checks while 
   } finally { await h.close(); }
 }, testTimeout);
 
+async function mergeFixture(h: Awaited<ReturnType<typeof harness>>, files: string[]) {
+  await h.select();
+  await h.create({ title: "Merge several files", brief: "gate:worker.txt" });
+  const task = await h.item(1, item => Boolean(item.sessionId));
+  const cwd = h.store.getSession(task.sessionId!)!.cwd;
+  for (const file of files) {
+    await mkdir(dirname(join(cwd, file)), { recursive: true });
+    await writeFile(join(cwd, file), "candidate version\n");
+  }
+  await writeFile(h.root + ".release", "");
+  return h.ready(1);
+}
+
 async function expectCheckoutRefusal(h: Awaited<ReturnType<typeof harness>>, ready: { id: string; number: number; candidateSha: string }) {
-  await h.land(ready, true);
+  const index = await readFile(join(h.root, ".git", "index"));
+  const head = await gitLine(h.root, "rev-parse", "HEAD");
+  const landing = workItemSchema.parse(await h.land(ready, true));
+  expect(landing.state).toBe("landing");
+  expect(landing.landRefusal).toBeUndefined();
   const refused = await h.ready(ready.number, item => Boolean(item.detail));
+  expect(await gitLine(h.root, "rev-parse", "HEAD")).toBe(head);
+  expect(await readFile(join(h.root, ".git", "index"))).toEqual(index);
   expect(refused.candidateSha).toBe(ready.candidateSha);
   expect(refused.detail).toContain("click Merge again");
   const { cards } = await h.detail(refused);
@@ -2868,15 +2887,99 @@ async function expectCheckoutRefusal(h: Awaited<ReturnType<typeof harness>>, rea
     kind: "task_failed", workItemId: ready.id, detail: refused.detail,
     failure: { kind: "land_refused", candidateSha: ready.candidateSha },
   });
+  expect(refused.landRefusal).toEqual({ candidateSha: ready.candidateSha, reason: refused.detail!, at: cards.at(-1)!.createdAt });
   return refused.detail!;
 }
+
+sandboxTest("Merge preserves unrelated staged, unstaged, untracked and ignored files, including siblings", async () => {
+  const h = await harness();
+  try {
+    await gitLine(h.root, "config", "core.excludesFile", "/dev/null");
+    const ready = await mergeFixture(h, ["out/new.txt", "cache/new.txt"]);
+    await mkdir(join(h.root, ".git", "info"), { recursive: true });
+    await writeFile(join(h.root, ".git", "info", "exclude"), "cache/\n");
+    const files = [".DS_Store", "junit.xml", "tracked.txt", "staged.txt", "cache/ignored", "out/local.txt"];
+    const contents = files.map(file => Buffer.from(`person's ${file}\0\r\n`));
+    for (const [i, file] of files.entries()) {
+      await mkdir(dirname(join(h.root, file)), { recursive: true });
+      await writeFile(join(h.root, file), contents[i]);
+    }
+    await gitLine(h.root, "add", "staged.txt");
+    const before = await gitLine(h.root, "--no-optional-locks", "status", "--porcelain", "-uall", "--ignored");
+    expect(before).toContain("?? .DS_Store");
+    expect(before).toContain("?? junit.xml");
+    expect(before).toContain(" M tracked.txt");
+    expect(before).toContain("M  staged.txt");
+    expect(before).toContain("!! cache/ignored");
+    await h.land(ready, true);
+    await h.item(1, item => item.state === "landed");
+    expect(await gitLine(h.root, "rev-parse", "HEAD")).toBe(ready.candidateSha);
+    expect(await gitLine(h.root, "status", "--porcelain", "-uall", "--ignored")).toBe(before);
+    expect(await gitBytes(h.root, "show", ":staged.txt")).toEqual(contents[files.indexOf("staged.txt")]);
+    for (const [i, file] of files.entries()) expect(await readFile(join(h.root, file))).toEqual(contents[i]);
+    for (const file of ["out/new.txt", "cache/new.txt"]) expect(await readFile(join(h.root, file), "utf8")).toBe("candidate version\n");
+  } finally { await h.close(); }
+}, testTimeout);
+
+sandboxTest("Merge names only overlapping unstaged edits and clears the refusal on rebuild", async () => {
+  const h = await harness();
+  try {
+    await h.select();
+    await h.create({ title: "Edit the tracked file", brief: "quick" });
+    const ready = await h.ready(1);
+    await writeFile(join(h.root, "tracked.txt"), "local edit");
+    await writeFile(join(h.root, "junit.xml"), "unrelated");
+    const detail = await expectCheckoutRefusal(h, ready);
+    expect(detail).toContain("tracked.txt");
+    expect(detail).not.toContain("junit.xml");
+    expect(await readFile(join(h.root, "tracked.txt"), "utf8")).toBe("local edit");
+    const rebuilding = workItemSchema.parse(await h.api("POST", `${h.taskPath(ready)}/rebase-retest`, 202, { candidateSha: ready.candidateSha }));
+    expect(rebuilding.landRefusal).toBeUndefined();
+    const rebuilt = await h.ready(1, item => item.candidateSha !== ready.candidateSha);
+    expect(rebuilt.landRefusal).toBeUndefined();
+  } finally { await h.close(); }
+}, testTimeout);
+
+sandboxTest("Merge names a case alias of a candidate addition when core.ignorecase is true", async () => {
+  const h = await harness();
+  try {
+    await gitLine(h.root, "config", "core.ignorecase", "true");
+    await h.select();
+    await h.create({ title: "Add extra", brief: "file:extra.txt" });
+    const ready = await h.ready(1);
+    await writeFile(join(h.root, "EXTRA.txt"), "person's version");
+    expect(await expectCheckoutRefusal(h, ready)).toContain("EXTRA.txt");
+    expect(await readFile(join(h.root, "EXTRA.txt"), "utf8")).toBe("person's version");
+  } finally { await h.close(); }
+}, testTimeout);
+
+sandboxTest("Merge records a stale click, replaces it on refusal and clears it on retry and landing", async () => {
+  const h = await harness();
+  try {
+    await h.select();
+    await h.create({ title: "Edit tracked", brief: "quick" });
+    const ready = await h.ready(1);
+    await h.api("POST", `${h.taskPath(ready)}/land`, 409, { candidateSha: h.head });
+    const stale = await h.card("task_failed");
+    expect((await h.ready(1)).landRefusal).toEqual({
+      candidateSha: h.head, reason: "The Task candidate changed", at: stale.createdAt,
+    });
+    await gitLine(h.root, "mv", "tracked.txt", "elsewhere.txt");
+    const detail = await expectCheckoutRefusal(h, ready);
+    expect(detail).toContain("tracked.txt");
+    expect(detail).not.toContain("elsewhere.txt");
+    await gitLine(h.root, "mv", "elsewhere.txt", "tracked.txt");
+    const landing = workItemSchema.parse(await h.land(ready, true));
+    expect(landing.state).toBe("landing");
+    expect(landing.landRefusal).toBeUndefined();
+    expect((await h.item(1, item => item.state === "landed")).landRefusal).toBeUndefined();
+  } finally { await h.close(); }
+}, testTimeout);
 
 sandboxTest("Merge names an untracked file on the ready Task and refusal card", async () => {
   const h = await harness();
   try {
-    await h.select();
-    await h.create({ title: "Untracked report", brief: "quick" });
-    const ready = await h.ready(1);
+    const ready = await mergeFixture(h, ["junit.xml"]);
     const file = join(h.root, "junit.xml");
     await writeFile(file, "local report");
     const detail = await expectCheckoutRefusal(h, ready);
@@ -2890,24 +2993,21 @@ sandboxTest("Merge names an untracked file on the ready Task and refusal card", 
 sandboxTest("Merge quotes and lists only five dirty paths with the remaining count", async () => {
   const h = await harness();
   try {
-    await h.select();
-    await h.create({ title: "Local reports", brief: "quick" });
-    const ready = await h.ready(1);
+    const ready = await mergeFixture(h, ["reports"]);
     await mkdir(join(h.root, "reports"));
     for (let i = 1; i <= 7; i++) await writeFile(join(h.root, `reports/run ${i}.xml`), "report");
     const detail = await expectCheckoutRefusal(h, ready);
     expect(detail).toContain('"reports/run 1.xml", "reports/run 2.xml", "reports/run 3.xml", "reports/run 4.xml", "reports/run 5.xml" and 2 more');
     expect(detail).not.toContain("6.xml");
     expect(detail).not.toContain("7.xml");
+    for (let i = 1; i <= 7; i++) expect(await readFile(join(h.root, `reports/run ${i}.xml`), "utf8")).toBe("report");
   } finally { await h.close(); }
 }, testTimeout);
 
 sandboxTest("Merge lists both sides of a rename and skips unrelated ignored files", async () => {
   const h = await harness();
   try {
-    await h.select();
-    await h.create({ title: "Local rename", brief: "quick" });
-    const ready = await h.ready(1);
+    const ready = await mergeFixture(h, ["staged.txt", "new name.txt"]);
     await gitLine(h.root, "mv", "staged.txt", "new name.txt");
     await mkdir(join(h.root, ".git", "info"), { recursive: true });
     await writeFile(join(h.root, ".git", "info", "exclude"), "ignored.log\n");
@@ -3618,6 +3718,59 @@ sandboxTest("restart rebuilds interrupted integration and Land attempts, and rec
     expect(await gitLine(h.root, "status", "--porcelain")).toBe("");
   } finally { await h.close(); }
 }, testTimeout);
+
+for (const scenario of ["complete", "edited", "partial", "moved target"] as const) {
+  sandboxTest(`Merge recovery preserves local work after a journaled checkout update (${scenario})`, async () => {
+    const h = await harness();
+    try {
+      const ready = await mergeFixture(h, ["second.txt"]);
+      await writeFile(join(h.root, "staged.txt"), "local staged\n");
+      await gitLine(h.root, "add", "staged.txt");
+      await writeFile(join(h.root, "tracked.txt"), "local unstaged\n");
+      await writeFile(join(h.root, "junit.xml"), "local report\n");
+      await gitLine(h.root, "read-tree", "-m", "-u", ready.targetSha, ready.candidateSha);
+      const record = h.store.m8.tasks.get(h.project.id, ready.id)!;
+      h.store.m8.tasks.set(h.project.id, ready.id, {
+        ...record, checkoutPrepared: true, item: { ...ready, state: "landing" },
+      });
+      if (scenario === "edited") await writeFile(join(h.root, "second.txt"), "edited after crash\n");
+      if (scenario === "partial") {
+        // One path still matches HEAD in both the index and the working tree.
+        await gitLine(h.root, "restore", "--source=HEAD", "--staged", "--worktree", "--", "second.txt");
+      }
+      if (scenario === "moved target") {
+        const other = await gitLine(h.root, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.test",
+          "commit-tree", "HEAD^{tree}", "-p", "HEAD", "-m", "Advance the target independently");
+        await gitLine(h.root, "update-ref", "HEAD", other, ready.targetSha);
+      }
+      const head = await gitLine(h.root, "rev-parse", "HEAD");
+      const index = await readFile(join(h.root, ".git", "index"));
+      await h.restart();
+      if (scenario === "complete") {
+        const rebuilt = await h.ready(1, item => item.candidateSha !== ready.candidateSha);
+        expect(rebuilt.landRefusal).toBeUndefined();
+        expect(await gitLine(h.root, "status", "--porcelain")).toBe("M  staged.txt\n M tracked.txt\n?? junit.xml");
+        expect(await Bun.file(join(h.root, "worker.txt")).exists()).toBeFalse();
+      } else {
+        const refused = await h.ready(1);
+        expect(refused.candidateSha).toBe(ready.candidateSha);
+        expect(refused.detail).toContain("checkout needs inspection");
+        if (scenario !== "moved target") expect(refused.detail).toContain("second.txt");
+        expect(refused.landRefusal).toMatchObject({ candidateSha: ready.candidateSha, reason: refused.detail });
+        expect(await readFile(join(h.root, ".git", "index"))).toEqual(index);
+        expect(await readFile(join(h.root, "worker.txt"), "utf8")).toBe("worker file: worker.txt\n");
+        if (scenario === "partial") expect(await Bun.file(join(h.root, "second.txt")).exists()).toBeFalse();
+        else expect(await readFile(join(h.root, "second.txt"), "utf8")).toBe(
+          scenario === "edited" ? "edited after crash\n" : "candidate version\n");
+      }
+      expect(await gitLine(h.root, "rev-parse", "HEAD")).toBe(head);
+      expect(await gitLine(h.root, "show", ":staged.txt")).toBe("local staged");
+      expect(await readFile(join(h.root, "staged.txt"), "utf8")).toBe("local staged\n");
+      expect(await readFile(join(h.root, "tracked.txt"), "utf8")).toBe("local unstaged\n");
+      expect(await readFile(join(h.root, "junit.xml"), "utf8")).toBe("local report\n");
+    } finally { await h.close(); }
+  }, testTimeout);
+}
 
 sandboxTest("Land and restart preserve a dirty worker checkout, then restart removes the clean leftover", async () => {
   const h = await harness();
@@ -5080,11 +5233,11 @@ sandboxTest("M10 Land during review requires exact confirmation, preserves Git g
       .toMatchObject({ candidateSha: target.candidateSha });
     expect(await h.outcomes()).toEqual([]);
     const override = { candidateSha: target.candidateSha, confirmUnreviewed: true };
-    await writeFile(join(h.root, "staged.txt"), "Unsaved person change\n");
+    await writeFile(join(h.root, "tracked.txt"), "Unsaved person change\n");
     await h.api("POST", path, 202, override);
     await h.item(1, item => item.state === "reviewing" && Boolean(item.detail?.includes("local changes")));
     expect(await gitLine(h.root, "rev-parse", "HEAD")).toBe(head);
-    await writeFile(join(h.root, "staged.txt"), "original\n");
+    await writeFile(join(h.root, "tracked.txt"), "main checkout\n");
     await h.api("POST", path, 202, override);
     const landed = await h.item(1, item => item.state === "landed");
     expect(await gitLine(h.root, "rev-parse", "HEAD")).toBe(landed.candidateSha!);

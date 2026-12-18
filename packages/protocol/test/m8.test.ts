@@ -202,6 +202,16 @@ test("M8 follow-up fields round-trip and remain optional for existing Tasks, che
   expect(workItemCheckSchema.safeParse({ ...task.checks, setup: { ...setup, durationMs: -1 } }).success).toBe(false);
 });
 
+test("WorkItem carries a Merge refusal for the attempted SHA, including a stale click", () => {
+  const task = golden.workItems[0];
+  const landRefusal = { candidateSha: "a".repeat(40), reason: "The Task candidate changed", at: task.updatedAt };
+  const item = { ...task, landRefusal };
+  expect(workItemSchema.parse(item)).toEqual(item);
+  for (const invalid of [{ candidateSha: "HEAD" }, { reason: "" }, { at: "today" }]) {
+    expect(workItemSchema.safeParse({ ...task, landRefusal: { ...landRefusal, ...invalid } }).success).toBeFalse();
+  }
+});
+
 test("failed checks can distinguish setup, runner and test failures", () => {
   const legacyFailed = golden.workItems[8].checks;
   expect(workItemCheckSchema.parse(legacyFailed)).toEqual(legacyFailed);
