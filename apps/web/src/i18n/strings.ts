@@ -43,6 +43,7 @@ export const STRINGS_EN = {
     verifyHint: "Run a diagnostic check (reference only)",
     taskRef: (number: number) => `Task #${number}`,
     viaTaskRef: (number: number) => `via Task #${number}`,
+    structureProof: (shortSha: string) => `Acceptance (structure) @${shortSha}`,
     revert: {
       en: {
         headline: (sha: string | null, checked: boolean) =>
@@ -66,6 +67,17 @@ export const STRINGS_EN = {
   },
   board: {
     rootBreadcrumb: "Board",
+    backToBoard: "← Board",
+    closeBranchPanel: "Close branch panel",
+    closeBranchPanelHint: "Close branch panel (Esc)",
+    backToBranch: "Back to branch",
+    backToBranchHint: "Back to branch (Esc)",
+    backToFeature: "Back to feature",
+    backToFeatureHint: "Back to feature (Esc)",
+    escHintTitle: "Press Escape to zoom out",
+    moveButton: "Move",
+    moveFeatureHint: "Move feature (M)",
+    unsortedBranch: "Unsorted",
     views: {
       tree: "Tree",
       graph: "Graph",
@@ -80,6 +92,7 @@ export const STRINGS_EN = {
       markAsRead: "Mark as read",
       draftBoard: "Draft board",
       rearrange: "Re-arrange",
+      askAgent: "Ask an agent",
     },
     counts: {
       failed: "Failed",
@@ -99,6 +112,182 @@ export const STRINGS_EN = {
       active: "active",
       pending_decision: "needs you",
     },
+    railTitles: {
+      attention: "Needs your attention",
+      sinceLastSeen: "Since you last looked",
+      workingNow: "Working now",
+      checkNext: "Check next",
+      dependsOn: "Depends on",
+      behaviours: "Expected behaviours",
+      samples: "Samples",
+      paths: "Paths",
+    },
+    layers: {
+      fact: "fact",
+      hypothesis: "unverified",
+      verdict: "decided by human",
+    },
+    reasons: {
+      test_changed_since_binding: "The test changed after it was bound.",
+      test_changed_since_run: "The test changed after it ran.",
+      feature_code_changed_since_run: "The feature code changed after the test ran.",
+      run_had_uncommitted_changes: "The test run included uncommitted changes.",
+      no_test_bound: "No test is bound to this sample.",
+      not_in_last_run: "The test was absent from the last run.",
+      skipped: "The test was skipped.",
+      no_run_yet: "The tests have not run yet.",
+    },
+    railEmpty: {
+      nothingNeedsYou: "Nothing needs you.",
+      noBranchFeatures: "No features on this branch.",
+      noBehaviours: "No expected behaviours recorded.",
+      noSamples: "No samples attached to this feature.",
+      noPaths: "No paths mapped.",
+      noHistory: "No run history recorded for this sample.",
+    },
+    railControls: {
+      showMore: (count: number) => `Show ${count} more`,
+      showFewer: "Show fewer",
+      moreCommits: (count: number) => `+${count} more ${count === 1 ? "commit" : "commits"}`,
+      moreRelations: (count: number) => `${count} more`,
+      evidence: "Evidence",
+      quoteMissing: "Quote missing from this file",
+      recheckRelation: "This relation needs rechecking.",
+      noRelations: "There are no relations on this board yet.",
+      jumpToSession: "Jump to session in Chat mode",
+    },
+    l2: {
+      example: "Example",
+      input: "Input",
+      output: "Output",
+      reasons: "Reasons",
+      failureMessage: "Failure message",
+      testSource: "Test source",
+      sourceNotFound: "Source not found.",
+      bindingAuthorUnknown: "Binding author unknown.",
+      historyHeading: (count: number) => `History (${count})`,
+      verify: "Verify",
+      verifying: "Verifying…",
+      startingVerification: "Starting verification…",
+      verifyRunningNote: (head: string, base: string) => `Verifying @${head} against @${base}…`,
+      verifyAlreadyRunning: "Board verification is already running.",
+      loadErrorTitle: "Could not load sample",
+      loading: "Loading sample…",
+      retry: "Retry",
+      failureKinds: {
+        errorLabel: "Error (did not reach assertion)",
+        errorDescription: "Error — the test threw an error and did not reach its assertion.",
+        assertionLabel: "Assertion failure",
+        assertionDescription: "Assertion failure — the test reached its assertion and failed.",
+      },
+      historyResult: {
+        passed: "passed",
+        failed: "failed",
+        skipped: "skipped",
+        error: "error (did not reach assertion)",
+        assertion: "assertion failure",
+      },
+    },
+    commits: (count: number) => `+${count} ${count === 1 ? "commit" : "commits"}`,
+    changedSinceSeen: "Changed since you last looked",
+    failedSinceSeen: "Failed since you last looked",
+    testFailed: "The test failed.",
+    featureCount: (count: number) => `${count} ${count === 1 ? "feature" : "features"}`,
+    branchStatusCount: (
+      count: number,
+      status: "failed" | "stale" | "untested" | "passed_verified" | "passed_unfalsified",
+    ) =>
+      `${count} ${
+        status === "passed_verified"
+          ? "verified"
+          : status === "passed_unfalsified"
+            ? "unfalsified"
+            : status
+      }`,
+    noSamplesSentence: "No samples yet.",
+    statusSentence: (
+      count: number,
+      total: number,
+      status: "failed" | "stale" | "untested" | "passed_verified" | "passed_unfalsified",
+      explanation?: string,
+    ) => {
+      const phrase =
+        status === "passed_unfalsified"
+          ? `passed and ${count === 1 ? "remains" : "remain"} unfalsified`
+          : status === "passed_verified"
+            ? "passed and earned verification"
+            : status === "failed"
+              ? "failed"
+              : `${count === 1 ? "is" : "are"} ${status}`;
+      const subject = `${count} of ${total} ${total === 1 ? "sample" : "samples"} ${phrase}`;
+      return explanation
+        ? `${subject}: ${explanation[0]!.toLowerCase()}${explanation.slice(1)}`
+        : `${subject}.`;
+    },
+    lastRun: (run: {
+      commit: string;
+      startedAtLabel: string;
+      exitCode: number | null;
+      timedOut?: boolean;
+      timeoutSec?: number;
+      error?: string;
+      resultCount: number;
+    }) => {
+      const results = `${run.resultCount} ${run.resultCount === 1 ? "result" : "results"}`;
+      const outcome = run.timedOut
+        ? `timed out${run.timeoutSec === undefined ? "" : ` after ${run.timeoutSec} s`}`
+        : run.exitCode
+          ? `failed (exit ${run.exitCode})`
+          : run.error
+            ? "failed"
+            : run.exitCode === null
+              ? "did not finish"
+              : "completed";
+      const base = `Last run ${outcome} · ${run.commit.slice(0, 7)} · ${run.startedAtLabel} · ${results}`;
+      return run.error ? `${base} · ${run.error}` : base;
+    },
+    disabledReasons: {
+      testsRunning: "Tests are already running.",
+      verifyRunning: "Board verification is already running.",
+      noTestCommand: "No test command is configured.",
+      noCommit: "There is no project commit to mark.",
+      hostCheckRunning: "A host check is running.",
+      mergeBlocked: "Open the Task to see what blocks Merge.",
+    },
+    empty: {
+      noProjectBody: "Add a local Git repository to view its feature board.",
+      loadingTitle: "Loading board…",
+      loadingBody: (projectName: string) => `Fetching board scene for ${projectName}.`,
+      noBoardTitle: (projectName: string) => `No board for ${projectName}`,
+      noBoardBodyPrefix: "Board mode reads ",
+      noBoardBodySuffix:
+        " in the repository root to map features, behaviours, and live test samples.",
+      noBoardHintPrefix:
+        "Have an agent inspect the repository and draft the initial feature map, or create ",
+      noBoardHintSuffix: " manually.",
+      draftBoard: "Draft the board",
+      refresh: "Refresh",
+      loadErrorTitle: "Could not load board",
+      unknownError: "Unknown error",
+      noFeaturesTitle: "No features on this board yet",
+      noFeaturesBody:
+        "Draft the board with an available agent to map user-visible features and bind live tests.",
+      draftDialogSubtitle: (projectName: string) =>
+        `${projectName} · An agent will inspect the repository and add 5–12 user-visible features to the board.`,
+      draftDialogChooseProfile: "Choose an available agent profile",
+      draftDialogRefreshing: "Refreshing…",
+      draftDialogCheckingProfiles: "Checking available agents and profiles…",
+      draftDialogNoProfiles:
+        "No profiles with an available agent were found. Install an agent CLI or configure a profile first.",
+      draftDialogStarting: "Starting draft…",
+      draftStatusStarting: "Starting board draft session…",
+      draftStatusTitle: "Draft board",
+      draftStatusFinished: "Board update finished.",
+      draftStatusError: "Draft session reported an error.",
+      draftStatusWaitingApproval: "Waiting for approval in Chat mode.",
+      draftStatusInspecting: "Inspecting repository and drafting features…",
+      draftStatusOpenInChat: "Open in Chat →",
+    },
     noRunsYet: "No test runs yet",
     runningTestsMeta: "Running tests…",
     verifyingSampleMeta: "Verifying sample…",
@@ -106,6 +295,49 @@ export const STRINGS_EN = {
       `Arrows point to what to check. ${shown} of ${total} relations shown.`,
     graphHelpShortcutSuffix: "reads a focused feature’s relations.",
     m8: {
+      titles: {
+        needsYou: "Needs you",
+        readyToMerge: "Ready to merge",
+        waitingForYou: "Waiting for you",
+        comingUp: "Coming up",
+        alsoAffects: "Also affects",
+        upcomingMarker: "Planned work coming up",
+        projectWide: "Project-wide",
+        coordinator: "Coordinator",
+      },
+      review: {
+        approved: "Review approved",
+        concern: "Review raised a concern",
+        not_reviewed: "Not reviewed",
+      },
+      checksPartial: (skipped: number) => `Checks passed · ${skipped} skipped`,
+      hostCheckPassed: "host check passed",
+      acceptance: (
+        outcome: "pass" | "fail" | "error" | "infra_error",
+        counts: { pass: number; fail: number; error: number },
+      ) => {
+        const total = counts.pass + counts.fail + counts.error;
+        if (outcome === "pass") return `Acceptance passed · ${counts.pass}/${total}`;
+        if (outcome === "fail") {
+          return `Acceptance failed · ${counts.fail + counts.error} of ${total} not passing`;
+        }
+        return outcome === "error" ? "Acceptance errored" : "Acceptance could not run";
+      },
+      baseBehind: (count: number) =>
+        `Base is ${count} ${count === 1 ? "commit" : "commits"} behind`,
+      overdue: "Waiting for Merge longer than expected",
+      confirm: {
+        confirmAcceptanceFailed: () => "Merge even though acceptance failed",
+        confirmChecksUnavailable: () => "Merge without checks",
+        confirmPartialChecks: (skipped: number) =>
+          `Merge with ${skipped} skipped ${skipped === 1 ? "check" : "checks"}`,
+      },
+      upcomingState: {
+        queued: "Queued",
+        waiting: "Waiting for dependencies",
+      },
+      blocker: (number: number, state: "failed" | "cancelled" | "discarded") =>
+        `Task #${number} ${state}`,
       confirmationsHeading: "Merge confirmations",
       acceptConfirmationsHint: "Accept all confirmations to merge.",
       emptyAnswerError: "Enter an answer first.",
@@ -377,6 +609,9 @@ export const STRINGS_EN = {
     notReadyReason: "Task is no longer ready",
     landRefusedTitle: "Merge refused",
     landRefusedCandidateLabel: "Candidate",
+    mergeRebuildingTitle: "Rebuilding",
+    mergeRebuildingNotice: (targetBranch: string) =>
+      `${targetBranch} moved since this was checked. Rebuilding and retesting; click Merge again when it's ready.`,
     openLandButton: "Open Merge",
     conflictMarkersBadge: "Conflict markers",
     conflictMarkersTipLabel: "Worker tip",
@@ -420,6 +655,7 @@ export const STRINGS_EN = {
     status: {
       queued: "Queued",
       working: "Working",
+      rebuilding: "Rebuilding",
       reviewing: "Reviewing",
       needsApproval: "Needs approval",
       needsInput: "Needs input",
@@ -923,6 +1159,7 @@ export const STRINGS_EN = {
     states: {
       queued: "Queued",
       working: "Working",
+      rebuilding: "Rebuilding",
       reviewing: "Reviewing",
       waiting: "Needs you",
       needsApproval: "Needs approval",
@@ -1006,6 +1243,8 @@ export const STRINGS_EN = {
     waiting: "Waiting",
     planned: "Planned",
     merged: "Merged",
+    failed: "Failed",
+    untested: "Untested",
     passedUnfalsified: "Passed · unverified",
     passedVerified: "Verified",
     recheck: "Re-check",
@@ -1036,10 +1275,22 @@ export const STRINGS_ZH: StringsCatalog = {
     verifyHint: "运行诊断性检查（仅供参考）",
     taskRef: (number: number) => `任务 #${number}`,
     viaTaskRef: (number: number) => `来自任务 #${number}`,
+    structureProof: (shortSha: string) => `验收（结构）@${shortSha}`,
     revert: STRINGS_EN.boardEvidence.revert,
   },
   board: {
     rootBreadcrumb: "看板",
+    backToBoard: "← 看板",
+    closeBranchPanel: "关闭分支面板",
+    closeBranchPanelHint: "关闭分支面板（Esc）",
+    backToBranch: "返回分支",
+    backToBranchHint: "返回分支（Esc）",
+    backToFeature: "返回功能",
+    backToFeatureHint: "返回功能（Esc）",
+    escHintTitle: "按 Esc 返回上一级",
+    moveButton: "移动",
+    moveFeatureHint: "移动功能（M）",
+    unsortedBranch: "未分类",
     views: {
       tree: "分支树",
       graph: "关系图",
@@ -1054,6 +1305,7 @@ export const STRINGS_ZH: StringsCatalog = {
       markAsRead: "标为已读",
       draftBoard: "起草看板",
       rearrange: "重新排列",
+      askAgent: "询问 Agent",
     },
     counts: {
       failed: "失败",
@@ -1073,6 +1325,177 @@ export const STRINGS_ZH: StringsCatalog = {
       active: "进行中",
       pending_decision: "等你处理",
     },
+    railTitles: {
+      attention: "需要关注",
+      sinceLastSeen: "自上次查看以来",
+      workingNow: "正在处理",
+      checkNext: "接下来检查",
+      dependsOn: "依赖于",
+      behaviours: "预期行为",
+      samples: "样例",
+      paths: "路径",
+    },
+    layers: {
+      fact: "事实",
+      hypothesis: "待验证",
+      verdict: "由人裁决",
+    },
+    reasons: {
+      test_changed_since_binding: "测试在绑定后发生了变化。",
+      test_changed_since_run: "测试在运行后发生了变化。",
+      feature_code_changed_since_run: "功能代码在测试运行后发生了变化。",
+      run_had_uncommitted_changes: "测试运行时有未提交的更改。",
+      no_test_bound: "此样例尚未绑定测试。",
+      not_in_last_run: "上次运行未包含此测试。",
+      skipped: "此测试被跳过了。",
+      no_run_yet: "尚未运行测试。",
+    },
+    railEmpty: {
+      nothingNeedsYou: "暂无需要关注的事项。",
+      noBranchFeatures: "此分支暂无功能。",
+      noBehaviours: "暂无预期行为记录。",
+      noSamples: "此功能尚未关联样例。",
+      noPaths: "尚未映射文件路径。",
+      noHistory: "此样例暂无运行历史。",
+    },
+    railControls: {
+      showMore: (count: number) => `展开其余 ${count} 项`,
+      showFewer: "收起",
+      moreCommits: (count: number) => `另有 ${count} 次提交`,
+      moreRelations: (count: number) => `其余 ${count} 项`,
+      evidence: "依据",
+      quoteMissing: "文件中未找到该引用",
+      recheckRelation: "此关系需要重新核查。",
+      noRelations: "此看板暂无功能关系。",
+      jumpToSession: "在对话模式中打开会话",
+    },
+    l2: {
+      example: "示例",
+      input: "输入",
+      output: "输出",
+      reasons: "原因",
+      failureMessage: "失败信息",
+      testSource: "测试源码",
+      sourceNotFound: "未找到测试源码。",
+      bindingAuthorUnknown: "绑定者未知。",
+      historyHeading: (count: number) => `运行历史 (${count})`,
+      verify: "验证",
+      verifying: "正在验证…",
+      startingVerification: "正在启动验证…",
+      verifyRunningNote: (head: string, base: string) => `正在将 @${head} 与 @${base} 对比验证…`,
+      verifyAlreadyRunning: "看板验证正在运行。",
+      loadErrorTitle: "无法加载样例",
+      loading: "正在加载样例…",
+      retry: "重试",
+      failureKinds: {
+        errorLabel: "错误（未到达断言）",
+        errorDescription: "错误 — 测试抛出异常，未到达断言。",
+        assertionLabel: "断言失败",
+        assertionDescription: "断言失败 — 测试到达断言但结果不匹配。",
+      },
+      historyResult: {
+        passed: "通过",
+        failed: "失败",
+        skipped: "跳过",
+        error: "错误（未到达断言）",
+        assertion: "断言失败",
+      },
+    },
+    commits: (count: number) => `+${count} 次提交`,
+    changedSinceSeen: "上次查看后有更改",
+    failedSinceSeen: "上次查看后失败",
+    testFailed: "测试失败。",
+    featureCount: (count: number) => `${count} 项`,
+    branchStatusCount: (
+      count: number,
+      status: "failed" | "stale" | "untested" | "passed_verified" | "passed_unfalsified",
+    ) =>
+      `${count} 项${
+        ({
+          failed: "失败",
+          stale: "已过期",
+          untested: "没测",
+          passed_unfalsified: "通过且未证伪",
+          passed_verified: "已验证",
+        })[status]
+      }`,
+    noSamplesSentence: "暂无样例。",
+    statusSentence: (
+      count: number,
+      total: number,
+      status: "failed" | "stale" | "untested" | "passed_verified" | "passed_unfalsified",
+      explanation?: string,
+    ) => {
+      const outcome = ({
+        failed: "失败",
+        stale: "已过期",
+        untested: "没测",
+        passed_unfalsified: "通过且未证伪",
+        passed_verified: "通过且已验证",
+      })[status];
+      return `${total} 个样例中有 ${count} 个${outcome}${explanation ? `：${explanation}` : "。"}`;
+    },
+    lastRun: (run: {
+      commit: string;
+      startedAtLabel: string;
+      exitCode: number | null;
+      timedOut?: boolean;
+      timeoutSec?: number;
+      error?: string;
+      resultCount: number;
+    }) => {
+      const outcome = run.timedOut
+        ? run.timeoutSec === undefined
+          ? "超时"
+          : `在 ${run.timeoutSec} 秒后超时`
+        : run.exitCode
+          ? `失败（退出码 ${run.exitCode}）`
+          : run.error
+            ? "失败"
+            : run.exitCode === null
+              ? "未完成"
+              : "已完成";
+      const base = `上次运行${outcome} · ${run.commit.slice(0, 7)} · ${run.startedAtLabel} · ${run.resultCount} 条结果`;
+      return run.error ? `${base} · ${run.error}` : base;
+    },
+    disabledReasons: {
+      testsRunning: "测试正在运行。",
+      verifyRunning: "看板验证正在运行。",
+      noTestCommand: "未配置测试命令。",
+      noCommit: "项目暂无可标记的提交。",
+      hostCheckRunning: "本机检查正在运行。",
+      mergeBlocked: "打开任务查看阻止合并的原因。",
+    },
+    empty: {
+      noProjectBody: "添加本地 Git 仓库以查看功能看板。",
+      loadingTitle: "正在加载看板…",
+      loadingBody: (projectName: string) => `正在获取 ${projectName} 的看板数据。`,
+      noBoardTitle: (projectName: string) => `${projectName} 暂无看板`,
+      noBoardBodyPrefix: "看板模式会读取仓库根目录中的 ",
+      noBoardBodySuffix: " 来展示功能、预期行为与实时测试样例。",
+      noBoardHintPrefix: "可以让 Agent 检查仓库并起草初始功能地图，或手动创建 ",
+      noBoardHintSuffix: "。",
+      draftBoard: "起草看板",
+      refresh: "刷新",
+      loadErrorTitle: "无法加载看板",
+      unknownError: "未知错误",
+      noFeaturesTitle: "此看板暂无功能",
+      noFeaturesBody: "使用可用 Agent 起草看板，以梳理用户可见功能并绑定测试。",
+      draftDialogSubtitle: (projectName: string) =>
+        `${projectName} · Agent 会检查仓库并在看板中添加 5–12 个用户可见功能。`,
+      draftDialogChooseProfile: "选择可用的 Agent 配置",
+      draftDialogRefreshing: "正在刷新…",
+      draftDialogCheckingProfiles: "正在检查可用的 Agent 和配置…",
+      draftDialogNoProfiles: "未找到可用 Agent 对应的配置，请先安装 Agent CLI 或新增配置。",
+      draftDialogStarting: "正在启动起草…",
+      draftStatusStarting: "正在启动看板起草会话…",
+      draftStatusTitle: "起草看板",
+      draftStatusFinished: "看板更新已完成。",
+      draftStatusError: "起草会话报告了错误。",
+      draftStatusWaitingApproval: "正在对话模式中等待审批。",
+      draftStatusInspecting: "正在检查仓库并起草功能…",
+      draftStatusOpenInChat: "在对话中打开 →",
+    },
     noRunsYet: "尚无测试运行记录",
     runningTestsMeta: "正在运行测试…",
     verifyingSampleMeta: "正在验证样例…",
@@ -1080,6 +1503,49 @@ export const STRINGS_ZH: StringsCatalog = {
       `箭头指向改动后需要顺带检查的功能。当前显示 ${shown} / ${total} 条关系。`,
     graphHelpShortcutSuffix: "查看当前聚焦功能的关系。",
     m8: {
+      titles: {
+        needsYou: "需要你处理",
+        readyToMerge: "可合并",
+        waitingForYou: "等你处理",
+        comingUp: "即将开始",
+        alsoAffects: "也影响",
+        upcomingMarker: "计划中的工作即将开始",
+        projectWide: "全项目",
+        coordinator: "主 Agent",
+      },
+      review: {
+        approved: "评审通过",
+        concern: "评审提出疑虑",
+        not_reviewed: "未评审",
+      },
+      checksPartial: (skipped: number) => `检查通过 · 跳过 ${skipped} 项`,
+      hostCheckPassed: "本机检查通过",
+      acceptance: (
+        outcome: "pass" | "fail" | "error" | "infra_error",
+        counts: { pass: number; fail: number; error: number },
+      ) => {
+        const total = counts.pass + counts.fail + counts.error;
+        if (outcome === "pass") return `验收通过 · ${counts.pass}/${total}`;
+        if (outcome === "fail") {
+          return `验收失败 · ${total} 项中 ${counts.fail + counts.error} 项未通过`;
+        }
+        return outcome === "error" ? "验收出错" : "验收无法运行";
+      },
+      baseBehind: (count: number) => `基准落后 ${count} 个提交`,
+      overdue: "等待合并的时间超出预期",
+      confirm: {
+        confirmAcceptanceFailed: () => "验收失败，仍要合并",
+        confirmChecksUnavailable: () => "没有检查结果，仍要合并",
+        confirmPartialChecks: (skipped: number) => `跳过了 ${skipped} 项检查，仍要合并`,
+      },
+      upcomingState: {
+        queued: "排队中",
+        waiting: "等待依赖任务",
+      },
+      blocker: (number: number, state: "failed" | "cancelled" | "discarded") =>
+        `任务 #${number} ${
+          ({ failed: "已失败", cancelled: "已取消", discarded: "已丢弃" })[state]
+        }`,
       confirmationsHeading: "合并确认",
       acceptConfirmationsHint: "请先逐项确认后再合并。",
       emptyAnswerError: "请先输入回复内容。",
@@ -1239,10 +1705,10 @@ export const STRINGS_ZH: StringsCatalog = {
       const checkPart =
         runningAcceptanceChecks > 0 ? `${runningAcceptanceChecks} 项验收检查` : null;
       if (taskPart && checkPart) {
-        return `已停止。${taskPart}和 ${checkPart}仍在运行。`;
+        return `已停止。${taskPart} 和 ${checkPart}仍在运行。`;
       }
       if (taskPart) {
-        return `已停止。${taskPart}仍在运行。`;
+        return `已停止。${taskPart} 仍在运行。`;
       }
       if (checkPart) {
         return `已停止。${checkPart}仍在运行。`;
@@ -1334,6 +1800,9 @@ export const STRINGS_ZH: StringsCatalog = {
     notReadyReason: "任务已不再就绪",
     landRefusedTitle: "合并被拒绝",
     landRefusedCandidateLabel: "候选提交",
+    mergeRebuildingTitle: "正在重建并重测",
+    mergeRebuildingNotice: (targetBranch: string) =>
+      `上次检查后 ${targetBranch} 分支已有新提交，正在重建并重新测试；就绪后再点击“合并”。`,
     openLandButton: "打开合并",
     conflictMarkersBadge: "存在冲突标记",
     conflictMarkersTipLabel: "Worker 提交",
@@ -1374,6 +1843,7 @@ export const STRINGS_ZH: StringsCatalog = {
     status: {
       queued: "排队中",
       working: "进行中",
+      rebuilding: "正在重建",
       reviewing: "审查中",
       needsApproval: "需要审批",
       needsInput: "需要回复",
@@ -1854,6 +2324,7 @@ export const STRINGS_ZH: StringsCatalog = {
     states: {
       queued: "排队中",
       working: "进行中",
+      rebuilding: "正在重建",
       reviewing: "审查中",
       waiting: "需要你处理",
       needsApproval: "需要审批",
@@ -1937,6 +2408,8 @@ export const STRINGS_ZH: StringsCatalog = {
     waiting: "等待中",
     planned: "已规划",
     merged: "已合并",
+    failed: "失败",
+    untested: "未测试",
     passedUnfalsified: "已通过 · 未验证",
     passedVerified: "已验证",
     recheck: "待重检",

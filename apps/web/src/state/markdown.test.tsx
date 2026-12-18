@@ -18,6 +18,7 @@ import {
   MAX_MARKDOWN_LENGTH,
   copyMarkdownSource,
   createCopyMarkdownController,
+  decodeBasicHtmlEntities,
   evaluateMarkdownUrl,
   isExternalHostname,
   parseMarkdownDocument,
@@ -25,6 +26,8 @@ import {
   parseUserMessageSegments,
   type MarkdownCopyState,
 } from "./markdown.js";
+import { buildReviewVerdictViewModel } from "./m8-checks.js";
+import { ReviewVerdictLine } from "../views/CheckEvidence.js";
 import { deriveSessionViewModel } from "./viewModels.js";
 import {
   ConversationCardView,
@@ -1151,5 +1154,72 @@ describe("Copy Markdown control (21.2)", () => {
     expect(combinedHtml).toContain("**literal** &lt;img src=x onerror=alert(1)&gt;.");
     expect(combinedHtml).not.toContain("<strong>");
     expect(combinedHtml).not.toMatch(/<img\b/i);
+  });
+});
+
+describe("Markdown table <br> and pre-escaped HTML entities", () => {
+  it("renders bare <br> tags inside table cells as line breaks without literal tags while keeping inline code and attribute-bearing tags safe", () => {
+    const md = [
+      "| Column<br>Header | Details |",
+      "| --- | --- |",
+      "| a<br>b | c<br/>d<br />e<BR>f |",
+      "| **bold<br>break** | literal `<br>` and <br onclick=alert(1)> |",
+    ].join("\n");
+
+    const html = renderToStaticMarkup(<MarkdownText text={md} />);
+
+    expect(html).toContain("Column<br/>Header");
+    expect(html).toContain("<td>a<br/>b</td>");
+    expect(html).toContain("<td>c<br/>d<br/>e<br/>f</td>");
+    expect(html).toContain("<strong>bold<br/>break</strong>");
+    expect(html).toContain('<code class="md-codespan">&lt;br&gt;</code>');
+    expect(html).toContain("&lt;br onclick=alert(1)&gt;");
+    expect(html).not.toMatch(/<br\s+onclick/i);
+    expect(html).not.toContain("&lt;br&gt;Header");
+    expect(html).not.toContain("a&lt;br&gt;b");
+  });
+
+  it("decodes pre-escaped HTML entities once in Markdown and review summaries without allowing raw HTML injection", () => {
+    const md = [
+      "Todo &lt;id&gt; not found in &quot;backlog&quot; &amp; archive.",
+      "",
+      "| Error | Raw |",
+      "| --- | --- |",
+      "| Todo &lt;id&gt; not found | &amp;lt;stay-escaped&amp;gt; |",
+      "",
+      "&lt;script&gt;alert(1)&lt;/script&gt;",
+      "",
+      "<script>alert(2)</script>",
+    ].join("\n");
+
+    const html = renderToStaticMarkup(<MarkdownText text={md} />);
+
+    // Renders once-escaped in HTML (browser displays `Todo <id> not found`, never `&lt;id&gt;`)
+    expect(html).toContain(
+      "Todo &lt;id&gt; not found in &quot;backlog&quot; &amp; archive.",
+    );
+    expect(html).toContain("<td>Todo &lt;id&gt; not found</td>");
+    expect(html).not.toContain("Todo &amp;lt;id&amp;gt;");
+    // Double-escaped entity decodes only once
+    expect(html).toContain("<td>&amp;lt;stay-escaped&amp;gt;</td>");
+    // Script tags (both pre-escaped and raw) never render as executable HTML
+    expect(html).not.toMatch(/<script\b/i);
+    expect(html).toContain("&lt;script&gt;alert(1)&lt;/script&gt;");
+    expect(html).toContain("&lt;script&gt;alert(2)&lt;/script&gt;");
+
+    // Review verdict summary decodes `Todo &lt;id&gt; not found` once and stays safe
+    const verdict = buildReviewVerdictViewModel({
+      outcome: "concern",
+      summary: "Returns 404 Todo &lt;id&gt; not found; check &lt;script&gt;x&lt;/script&gt;.",
+    });
+    expect(verdict?.summary).toBe("Returns 404 Todo <id> not found; check <script>x</script>.");
+    const verdictHtml = renderToStaticMarkup(<ReviewVerdictLine verdict={verdict!} />);
+    expect(verdictHtml).toContain("Todo &lt;id&gt; not found");
+    expect(verdictHtml).not.toContain("&amp;lt;id&amp;gt;");
+    expect(verdictHtml).not.toMatch(/<script\b/i);
+
+    // Direct helper check: single-pass decoding never double-decodes
+    expect(decodeBasicHtmlEntities("Todo &lt;id&gt; not found")).toBe("Todo <id> not found");
+    expect(decodeBasicHtmlEntities("&amp;lt;id&amp;gt;")).toBe("&lt;id&gt;");
   });
 });

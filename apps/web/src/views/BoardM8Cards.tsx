@@ -1,6 +1,6 @@
 import { useEffect, useId, useState } from "react";
-import type { BoardIntent, BoardM8Decision, BoardM8Intent, BoardM8Ready } from "@ygg/protocol";
-import { STRINGS, getStrings, type UiLocale } from "../i18n/strings.js";
+import type { BoardIntent, BoardM8Decision, BoardM8Intent, BoardM8Ready, WorkItem } from "@ygg/protocol";
+import { getStrings, type UiLocale } from "../i18n/strings.js";
 import {
   buildConfirmLandOptions,
   formatCheckCounts,
@@ -10,13 +10,20 @@ import {
 } from "../state/m8-checks.js";
 import {
   hasAcceptedAllBoardConfirmations,
+  localizeBoardDisabledReason,
   type BoardFeatureLinkViewModel,
   type BoardM8ConfirmationFlag,
   type DispatchBoardM8IntentResult,
   type L1ComingUpViewModel,
 } from "../state/board-m8.js";
-import type { ActiveMergeRefusal } from "../state/m8-tasks.js";
-import { DiffFlagChips, LandConfirmationBox, MergeRefusalNotice } from "./CheckEvidence.js";
+import { decodeBasicHtmlEntities } from "../state/markdown.js";
+import type { ActiveMergeRebuild, ActiveMergeRefusal } from "../state/m8-tasks.js";
+import {
+  DiffFlagChips,
+  LandConfirmationBox,
+  MergeRebuildNotice,
+  MergeRefusalNotice,
+} from "./CheckEvidence.js";
 import { ApprovalDecisionPanel, QuestionAnswerForm } from "./M8DecisionControls.js";
 
 export type BoardM8DispatchFn = (opts: {
@@ -172,7 +179,7 @@ export function BoardM8DecisionCard({
 
   const headline = decision.kind === "approval" ? decision.title : decision.question;
   const badgeLabel = needsYouTitle ?? strings.board.attentionTags.pending_decision;
-  const coordinatorOriginLabel = coordinatorTitle || STRINGS.conversation.coordinatorLabel;
+  const coordinatorOriginLabel = coordinatorTitle || strings.conversation.coordinatorLabel;
 
   return (
     <article
@@ -261,6 +268,7 @@ export function BoardM8ReadyCard({
   boardLocale,
   mutationBusy,
   mergeRefusal = null,
+  mergeRebuild = null,
   isLanding = false,
   onDispatchIntent,
   onDispatchM8,
@@ -271,6 +279,7 @@ export function BoardM8ReadyCard({
   boardLocale?: UiLocale;
   mutationBusy: boolean;
   mergeRefusal?: ActiveMergeRefusal | null;
+  mergeRebuild?: ActiveMergeRebuild | null;
   isLanding?: boolean;
   onDispatchIntent: (intent: BoardIntent) => void;
   onDispatchM8: BoardM8DispatchFn;
@@ -291,9 +300,10 @@ export function BoardM8ReadyCard({
   const disabledAll = isMerging || mutationBusy;
   const allConfirmed = hasAcceptedAllBoardConfirmations(item.requiredConfirmations, accepted);
   const visibleRefusal =
-    !isMerging && mergeRefusal && mergeRefusal.candidateSha === item.candidateSha
+    !isMerging && !mergeRebuild && mergeRefusal && mergeRefusal.candidateSha === item.candidateSha
       ? mergeRefusal
       : null;
+  const visibleRebuild = !isMerging ? mergeRebuild : null;
 
   async function runMerge(extraConfirm?: LandConfirmOptions) {
     if (disabledAll) return;
@@ -333,6 +343,7 @@ export function BoardM8ReadyCard({
       data-board-m8-card="ready"
       data-work-item-id={item.workItemId}
       data-merge-refused={visibleRefusal ? "true" : undefined}
+      data-merge-rebuilding={visibleRebuild ? "true" : undefined}
     >
       <div className="board-m8-card-top">
         <button
@@ -373,7 +384,11 @@ export function BoardM8ReadyCard({
           <div
             className="board-m8-status-line"
             data-review-verdict={item.reviewVerdict.code}
-            title={item.reviewVerdict.summary ?? undefined}
+            title={
+              item.reviewVerdict.summary
+                ? decodeBasicHtmlEntities(item.reviewVerdict.summary)
+                : undefined
+            }
           >
             {item.reviewVerdict.text}
           </div>
@@ -442,9 +457,9 @@ export function BoardM8ReadyCard({
         <button
           type="button"
           className="btn btn-sm btn-primary"
-          disabled={disabledAll || !item.mergeIntent.enabled || !allConfirmed}
+          disabled={disabledAll || Boolean(visibleRebuild) || !item.mergeIntent.enabled || !allConfirmed}
           title={
-            item.mergeIntent.disabledReason ??
+            localizeBoardDisabledReason(item.mergeIntent.disabledReason, boardLocale) ??
             (!allConfirmed ? strings.board.m8.acceptConfirmationsHint : undefined)
           }
           onClick={() => void runMerge()}
@@ -455,7 +470,7 @@ export function BoardM8ReadyCard({
           type="button"
           className="btn btn-sm btn-ghost"
           disabled={disabledAll || !item.diffIntent.enabled}
-          title={item.diffIntent.disabledReason ?? undefined}
+          title={localizeBoardDisabledReason(item.diffIntent.disabledReason, boardLocale) ?? undefined}
           onClick={() => void onDispatchM8({ intent: item.diffIntent })}
         >
           {strings.board.m8.diffLinkLabel}
@@ -463,12 +478,71 @@ export function BoardM8ReadyCard({
       </div>
 
       <MergeRefusalNotice refusal={visibleRefusal} locale={boardLocale} compact />
+      <MergeRebuildNotice rebuild={visibleRebuild} locale={boardLocale} compact />
 
       {error && (
         <div className="form-error board-m8-error" role="alert">
           {error}
         </div>
       )}
+    </article>
+  );
+}
+
+export function BoardM8RebuildingCard({
+  workItem,
+  rebuild,
+  features = [],
+  featurePrefix,
+  boardLocale,
+  mutationBusy,
+  onDispatchIntent,
+  onDispatchM8,
+}: {
+  workItem: WorkItem;
+  rebuild: ActiveMergeRebuild;
+  features?: readonly BoardFeatureLinkViewModel[];
+  featurePrefix?: string;
+  boardLocale?: UiLocale;
+  mutationBusy: boolean;
+  onDispatchIntent: (intent: BoardIntent) => void;
+  onDispatchM8: BoardM8DispatchFn;
+}) {
+  const strings = getStrings(boardLocale);
+  const openIntent: BoardM8Intent = {
+    code: "open_task",
+    params: { workItemId: workItem.id },
+    enabled: true,
+    disabledReason: null,
+  };
+  return (
+    <article
+      className="board-m8-card board-m8-ready-card board-m8-rebuilding-card"
+      data-board-m8-card="rebuilding"
+      data-work-item-id={workItem.id}
+      data-merge-rebuilding="true"
+    >
+      <div className="board-m8-card-top">
+        <button
+          type="button"
+          className="board-m8-task-link"
+          disabled={mutationBusy}
+          title={workItem.title}
+          onClick={() => void onDispatchM8({ intent: openIntent })}
+        >
+          <span className="board-m8-task-number">{strings.boardEvidence.taskRef(workItem.number)}</span>
+          <span className="board-m8-task-title">{workItem.title}</span>
+        </button>
+      </div>
+
+      <BoardM8FeatureChips
+        features={features}
+        prefix={featurePrefix}
+        boardLocale={boardLocale}
+        onDispatchIntent={onDispatchIntent}
+      />
+
+      <MergeRebuildNotice rebuild={rebuild} locale={boardLocale} compact />
     </article>
   );
 }

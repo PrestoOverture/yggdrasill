@@ -5083,6 +5083,68 @@ export function createM8StubRuntime(): M8StubRuntime {
         return { status: "accepted", workItem: refusedTask };
       }
 
+      // Demo scenario: Merge on Task #19 hits a moved target branch and rebuilds/retests.
+      if (projectId === "records" && task.id === "task-19" && task.candidateSha === SHA_9) {
+        const rebuildDetail = "Rebuilding and checking on the current target";
+        const rebuildCardDetail = "The target branch moved. Rebuilding and retesting on the new target.";
+        const {
+          detail: _prevDetail,
+          landRefusal: _prevRefusal,
+          candidateSha: _prevCandidateSha,
+          checks: _prevChecks,
+          ...baseTask
+        } = task;
+        const applyRebuild = (rebuildRev: number, rebuiltAt: string) => {
+          const rebuildingTask = workItemSchema.parse({
+            ...baseTask,
+            state: "working",
+            phase: "integrating",
+            targetSha: SHA_E,
+            detail: rebuildDetail,
+            updatedAt: rebuiltAt,
+          });
+          updateWorkItem(rebuildingTask, rebuildRev);
+          const entries = getProjectEntries(projectId);
+          const rebuildingCard: ConversationCardEntry = {
+            id: `card-${++nextCardCounter}`,
+            projectId,
+            seq: (entries.at(-1)?.seq ?? 0) + 1,
+            createdAt: rebuiltAt,
+            kind: "card",
+            card: {
+              kind: "task_rebuilding",
+              workItemId: rebuildingTask.id,
+              taskNumber: rebuildingTask.number,
+              refusedCandidateSha: SHA_9,
+              newTargetSha: SHA_E,
+              detail: rebuildCardDetail,
+            },
+          };
+          appendEntry(projectId, rebuildingCard, rebuildRev);
+          return rebuildingTask;
+        };
+
+        if (typeof window !== "undefined") {
+          const landingTask = workItemSchema.parse({
+            ...task,
+            state: "landing",
+            updatedAt: now,
+          });
+          updateWorkItem(landingTask, rev);
+          window.setTimeout(() => {
+            const latest = getProjectWorkItems(projectId).find(item => item.id === taskId);
+            if (!latest || latest.state !== "landing" || latest.candidateSha !== payload.candidateSha) {
+              return;
+            }
+            applyRebuild(nextRev(projectId), nextDemoTimestamp(projectId));
+          }, 250);
+          return { status: "accepted", workItem: landingTask };
+        }
+
+        const rebuildingTask = applyRebuild(rev, now);
+        return { status: "accepted", workItem: rebuildingTask };
+      }
+
       const { detail: _clearedDetail, landRefusal: _clearedRefusal, ...landableTask } = task;
       const landed = workItemSchema.parse({
         ...landableTask,

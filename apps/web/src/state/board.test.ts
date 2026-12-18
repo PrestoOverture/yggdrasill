@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { setUiLocale } from "../i18n/strings.js";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import {
@@ -2247,8 +2248,12 @@ describe("Restored scene v3 coverage from main (Finding 7)", () => {
 
       for (const rawBranch of scene.map.branches) {
         const node = branchNodes.find(b => b.branchId === rawBranch.branchId)!;
-        expect(node.name).toBe(rawBranch.name);
-        expect(node.statusLine).toBe(rawBranch.statusLine);
+        expect(node.name).toBe(rawBranch.branchId === "_unsorted" ? "Unsorted" : rawBranch.name);
+        if (scene.language === "en") {
+          expect(node.statusLine).toBe(rawBranch.statusLine);
+        } else {
+          expect(node.statusLine).toMatch(/\bfeatures?\b/);
+        }
         expect(node.selectIntent?.code).toBe("zoom_to_branch");
 
         const railBranch = buildBranchRailViewModel(scene, rawBranch.branchId)!;
@@ -2263,13 +2268,14 @@ describe("Restored scene v3 coverage from main (Finding 7)", () => {
       }
     }
 
-    // Verify branch rail explicitly sorts by map feature place even if rail.branches leaves are reversed
+    // Verify branch rail explicitly sorts by map feature place even if rail.branches leaves are reversed.
+    // Agent-written Chinese branch name/summary stay Chinese while UI chrome follows the active UI locale.
     const shuffledTree = structuredClone(GOLDEN_SCENES.get("tree")!);
     shuffledTree.rail.branches[0]!.leaves.reverse();
     const sortedRecordsRail = buildBranchRailViewModel(shuffledTree, "records")!;
     expect(sortedRecordsRail.name).toBe("共享记录查阅和管理");
     expect(sortedRecordsRail.summary).toBe("查找、编辑和归档共享记录。");
-    expect(sortedRecordsRail.statusLine).toBe("6 项 · 1 项失败 · 1 项已过期 · 1 项没测");
+    expect(sortedRecordsRail.statusLine).toBe("6 features · 1 failed · 1 stale · 1 untested");
     expect(sortedRecordsRail.leaves.map(l => [l.featureId, l.place])).toEqual([
       ["search", 0],
       ["lookup", 1],
@@ -2280,8 +2286,18 @@ describe("Restored scene v3 coverage from main (Finding 7)", () => {
     ]);
 
     const unsortedRail = buildBranchRailViewModel(shuffledTree, "_unsorted")!;
-    expect(unsortedRail.name).toBe("未分类");
+    expect(unsortedRail.name).toBe("Unsorted");
     expect(unsortedRail.leaves.map(l => l.featureId)).toEqual(["import"]);
+
+    setUiLocale("zh");
+    try {
+      expect(buildBranchRailViewModel(shuffledTree, "records")!.statusLine).toBe(
+        "6 项 · 1 项失败 · 1 项已过期 · 1 项没测",
+      );
+      expect(buildBranchRailViewModel(shuffledTree, "_unsorted")!.name).toBe("未分类");
+    } finally {
+      setUiLocale("en");
+    }
 
     const treeL1 = buildL1RailViewModel(shuffledTree, "search")!;
     expect(treeL1.header.branch).toEqual({
@@ -2299,9 +2315,22 @@ describe("Restored scene v3 coverage from main (Finding 7)", () => {
     ]);
     expect(treeL1.header.primaryReason).toEqual({
       code: "feature_code_changed_since_run",
-      text: "功能代码在测试运行后发生了变化。",
+      text: "The feature code changed after the test ran.",
     });
-    expect(treeL1.titles.samples).toBe("样例");
+    expect(treeL1.titles.samples).toBe("Samples");
+
+    setUiLocale("zh");
+    try {
+      const treeL1Zh = buildL1RailViewModel(shuffledTree, "search")!;
+      expect(treeL1Zh.header.summary).toBe("输入关键字即可找到对应的记录。");
+      expect(treeL1Zh.header.primaryReason).toEqual({
+        code: "feature_code_changed_since_run",
+        text: "功能代码在测试运行后发生了变化。",
+      });
+      expect(treeL1Zh.titles.samples).toBe("样例");
+    } finally {
+      setUiLocale("en");
+    }
   });
 
   test("dispatchBoardIntent maps every board renderer intent code, respects disabledReason, and handles 409 conflicts", async () => {

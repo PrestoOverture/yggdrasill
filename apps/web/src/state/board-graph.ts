@@ -1,5 +1,5 @@
 import type { BoardScene } from "@ygg/protocol";
-import { getStrings } from "../i18n/strings.js";
+import { getStrings, getUiLocale } from "../i18n/strings.js";
 import {
   deriveBoardFeatureWorkStatus,
   deriveBoardNodeMarks,
@@ -8,9 +8,11 @@ import {
 } from "./board-filters.js";
 import {
   buildFeatureMarkersViewModel,
-  deriveBoardSceneLocale,
   getBoardConcern,
   getSampleDotVisual,
+  localizeBoardSignal,
+  localizeBoardStatusText,
+  localizeBranchName,
   projectBoardGeometry,
   resolveSalience,
   type BoardLens,
@@ -93,25 +95,28 @@ export function buildGraphViewModel(
     }
   }
 
+  const uiLocale = getUiLocale();
   const features = new Map(scene.map.features.map(feature => [feature.featureId, feature]));
   const titles = new Map(scene.rail.features.map(feature => [feature.featureId, feature.title]));
-  const boardStrings = getStrings(deriveBoardSceneLocale(scene));
+  const boardStrings = getStrings(uiLocale);
   const nodes = scene.graph.nodes.map(node => {
     const feature = features.get(node.featureId)!;
     const title = titles.get(node.featureId) ?? feature.name;
     const related = neighbours.has(node.featureId);
     const concern = getBoardConcern(scene.rail.attention, node.featureId, node.concern);
-    const markers = buildFeatureMarkersViewModel(node.markers);
+    const markers = buildFeatureMarkersViewModel(node.markers, uiLocale);
+    const localizedSignal = localizeBoardSignal(feature.signal, uiLocale);
     const workStatus = deriveBoardFeatureWorkStatus(
       scene,
       node.featureId,
       Boolean(interaction.disconnected),
     );
     const dotVisual = getSampleDotVisual(feature.status.code);
+    const localizedStatusText = localizeBoardStatusText(feature.status.code, uiLocale);
     const nodeMarks = deriveBoardNodeMarks({
       status: {
         code: feature.status.code,
-        text: feature.status.text,
+        text: localizedStatusText,
         dotVisual,
       },
       concern,
@@ -137,13 +142,13 @@ export function buildGraphViewModel(
       name: feature.name,
       status: feature.status,
       dotVisual,
-      signal: feature.signal,
+      signal: localizedSignal,
       concern,
       ...(markers ? { markers } : {}),
       workStatus,
       nodeMarks,
       filterDimmed,
-      branchName: node.branchName,
+      branchName: localizeBranchName(feature.branchId, node.branchName, uiLocale),
       salience,
       selected: selectedId === node.featureId,
       related,

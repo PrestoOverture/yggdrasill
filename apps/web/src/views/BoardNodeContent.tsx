@@ -234,9 +234,15 @@ export function StatusTokenBadge({
   const displayText =
     token.code === "passed_unfalsified"
       ? strings.boardStatus.passedUnfalsified
-      : token.code === "stale"
-        ? strings.boardStatus.recheck
-        : token.text;
+      : token.code === "passed_verified"
+        ? strings.boardStatus.passedVerified
+        : token.code === "stale"
+          ? strings.boardStatus.recheck
+          : token.code === "failed"
+            ? strings.boardStatus.failed
+            : token.code === "untested"
+              ? strings.boardStatus.untested
+              : token.text;
   const label = accessibleLabel ?? displayText;
   return (
     <span

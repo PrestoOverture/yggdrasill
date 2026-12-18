@@ -47,6 +47,17 @@ export type ActiveMergeRefusal = {
   cardEntryId?: string;
 };
 
+export type ActiveMergeRebuild = {
+  targetBranch: string;
+  refusedCandidateSha?: string;
+  newTargetSha?: string;
+  detail: string;
+  cardEntryId?: string;
+};
+
+const REBUILDING_DETAIL_PATTERN =
+  /\b(?:target branch moved|rebuilding and (?:retesting|checking))\b/i;
+
 export type MergeRefusalSource =
   | readonly ConversationEntry[]
   | readonly ConversationCard[];
@@ -177,6 +188,148 @@ export function getActiveMergeRefusal(
   // carries other notices too (restart recovery, host checks), so it is never
   // read as a refusal on its own.
   return latestMatching?.refusal ?? null;
+}
+
+/**
+ * Finds the latest active `task_rebuilding` card per `workItemId` from conversation entries.
+ * Clears whenever a newer `task_ready`, `task_landed`, or non-`land_refused` `task_failed` card
+ * appears for that Task.
+ */
+export function getLatestTaskRebuildingByWorkItem(
+  entries: readonly ConversationEntry[],
+): ReadonlyMap<string, ActiveMergeRebuild> {
+  const sorted = [...entries].sort((a, b) => a.seq - b.seq);
+  const latest = new Map<string, ActiveMergeRebuild | null>();
+  for (const entry of sorted) {
+    if (entry.kind !== "card") continue;
+    const { card } = entry;
+    if (card.kind === "task_rebuilding") {
+      latest.set(card.workItemId, {
+        targetBranch: "main",
+        refusedCandidateSha: card.refusedCandidateSha,
+        newTargetSha: card.newTargetSha,
+        detail: card.detail.trim(),
+        cardEntryId: entry.id,
+      });
+    } else if (
+      card.kind === "task_ready" ||
+      card.kind === "task_landed" ||
+      (card.kind === "task_failed" && card.failure?.kind !== "land_refused")
+    ) {
+      latest.set(card.workItemId, null);
+    }
+  }
+  const result = new Map<string, ActiveMergeRebuild>();
+  for (const [workItemId, rebuild] of latest.entries()) {
+    if (rebuild) result.set(workItemId, rebuild);
+  }
+  return result;
+}
+
+/**
+ * Resolves an active Merge-triggered rebuild notice for a Task whose target branch moved
+ * when Merge was clicked. Active while the Task is rebuilding (`working`, `queued`, or
+ * `reviewing` before a new `task_ready` card arrives) and its latest outcome/lifecycle card
+ * is `task_rebuilding` (or its live `detail` carries the server rebuild notice when cards
+ * are absent). Clears once a new `task_ready`, `task_landed`, or non-`land_refused` failure
+ * supersedes it or when the Task reaches Ready/terminal state.
+ */
+export function getActiveMergeRebuild(
+  workItem: WorkItem | null | undefined,
+  source?: MergeRefusalSource,
+  options?: {
+    candidateSha?: string;
+    isLatestReadyCard?: boolean;
+    latestTaskRebuildingByWorkItem?: ReadonlyMap<string, ActiveMergeRebuild>;
+  },
+): ActiveMergeRebuild | null {
+  if (
+    !workItem ||
+    (workItem.state !== "working" &&
+      workItem.state !== "queued" &&
+      workItem.state !== "reviewing")
+  ) {
+    return null;
+  }
+
+  const targetBranch = workItem.targetBranch || "main";
+  let resolved: ActiveMergeRebuild | null = null;
+  let sawSupersedingCard = false;
+
+  if (source && source.length > 0) {
+    let latestSeq = -1;
+    for (let index = 0; index < source.length; index += 1) {
+      const raw = source[index]!;
+      let card: ConversationCard;
+      let seq = index;
+      let cardEntryId: string | undefined;
+
+      if (isConversationEntryItem(raw)) {
+        if (raw.kind !== "card") continue;
+        card = raw.card;
+        seq = raw.seq;
+        cardEntryId = raw.id;
+      } else {
+        card = raw;
+      }
+
+      if (!("workItemId" in card) || card.workItemId !== workItem.id) continue;
+
+      if (card.kind === "task_rebuilding") {
+        if (seq >= latestSeq) {
+          latestSeq = seq;
+          sawSupersedingCard = false;
+          resolved = {
+            targetBranch,
+            refusedCandidateSha: card.refusedCandidateSha,
+            newTargetSha: card.newTargetSha,
+            detail: card.detail.trim(),
+            ...(cardEntryId ? { cardEntryId } : {}),
+          };
+        }
+      } else if (
+        card.kind === "task_ready" ||
+        card.kind === "task_landed" ||
+        (card.kind === "task_failed" && card.failure?.kind !== "land_refused")
+      ) {
+        if (seq >= latestSeq) {
+          latestSeq = seq;
+          sawSupersedingCard = true;
+          resolved = null;
+        }
+      }
+    }
+  } else if (options?.latestTaskRebuildingByWorkItem) {
+    const mapped = options.latestTaskRebuildingByWorkItem.get(workItem.id);
+    if (mapped) {
+      resolved = { ...mapped, targetBranch };
+    }
+  }
+
+  if (
+    !resolved &&
+    !sawSupersedingCard &&
+    workItem.state === "working" &&
+    workItem.detail &&
+    REBUILDING_DETAIL_PATTERN.test(workItem.detail)
+  ) {
+    resolved = {
+      targetBranch,
+      detail: workItem.detail.trim(),
+    };
+  }
+
+  if (!resolved) return null;
+
+  if (options?.candidateSha) {
+    if (resolved.refusedCandidateSha) {
+      if (resolved.refusedCandidateSha !== options.candidateSha) return null;
+    } else if (options.isLatestReadyCard === false) {
+      return null;
+    }
+  }
+
+  return resolved;
 }
 
 export type WorkItemActionState = {
@@ -493,13 +646,18 @@ export function getWorkItemStatusMeta(
     disconnected?: boolean;
     entries?: MergeRefusalSource;
     mergeRefusal?: ActiveMergeRefusal | null;
+    mergeRebuild?: ActiveMergeRebuild | null;
   },
 ): WorkItemStatusMeta {
   const mergeRefusal =
     options?.mergeRefusal !== undefined
       ? options.mergeRefusal
       : getActiveMergeRefusal(item, options?.entries);
-  const base = getLiveWorkItemStatusMeta(item, mergeRefusal);
+  const mergeRebuild =
+    options?.mergeRebuild !== undefined
+      ? options.mergeRebuild
+      : getActiveMergeRebuild(item, options?.entries);
+  const base = getLiveWorkItemStatusMeta(item, mergeRefusal, mergeRebuild);
   if (!options?.disconnected) return base;
 
   const isInFlight =
@@ -522,11 +680,15 @@ export function getWorkItemStatusMeta(
 function getLiveWorkItemStatusMeta(
   item: WorkItem,
   mergeRefusal: ActiveMergeRefusal | null,
+  mergeRebuild: ActiveMergeRebuild | null,
 ): WorkItemStatusMeta {
   switch (item.state) {
     case "queued":
       return { label: STRINGS.task.status.queued, tone: "neutral" };
     case "working":
+      if (mergeRebuild) {
+        return { label: STRINGS.task.status.rebuilding, tone: "active" };
+      }
       return { label: STRINGS.task.status.working, tone: "active" };
     case "reviewing":
       if (mergeRefusal) {

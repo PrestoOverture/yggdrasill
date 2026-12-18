@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState, type FormEvent } from "react";
 import type { Profile, Project, PublicProfile } from "@ygg/protocol";
+import { STRINGS } from "../i18n/strings.js";
 import { deriveDraftEligibleProfiles } from "../state/board.js";
 import type { AgentCatalogEntry } from "../state/catalog.js";
 
@@ -74,13 +75,17 @@ export function DraftBoardDialog({
       <div className="modal" role="dialog" aria-modal="true" aria-labelledby="draft-board-title">
         <div className="modal-header">
           <div>
-            <h2 id="draft-board-title">Draft the board</h2>
+            <h2 id="draft-board-title">{STRINGS.board.empty.draftBoard}</h2>
             <p className="modal-subtitle">
-              {project.name} · An agent will inspect the repository and add 5–12 user-visible features
-              to the board.
+              {STRINGS.board.empty.draftDialogSubtitle(project.name)}
             </p>
           </div>
-          <button type="button" className="btn-icon" onClick={onClose} aria-label="Close dialog">
+          <button
+            type="button"
+            className="btn-icon"
+            onClick={onClose}
+            aria-label={STRINGS.addProject.closeDialog}
+          >
             ×
           </button>
         </div>
@@ -88,14 +93,14 @@ export function DraftBoardDialog({
         <form className="modal-body" onSubmit={event => void handleSubmit(event)}>
           <div className="field">
             <div className="field-header">
-              <span>Choose an available agent profile</span>
+              <span>{STRINGS.board.empty.draftDialogChooseProfile}</span>
               <button
                 type="button"
                 className="btn btn-sm btn-subtle"
                 onClick={onRefresh}
                 disabled={loading}
               >
-                {loading ? "Refreshing…" : "Refresh"}
+                {loading ? STRINGS.board.empty.draftDialogRefreshing : STRINGS.board.empty.refresh}
               </button>
             </div>
 
@@ -104,8 +109,8 @@ export function DraftBoardDialog({
             {eligible.length === 0 ? (
               <p className="empty-list-note">
                 {loading
-                  ? "Checking available agents and profiles…"
-                  : "No profiles with an available agent were found. Install an agent CLI or configure a profile first."}
+                  ? STRINGS.board.empty.draftDialogCheckingProfiles
+                  : STRINGS.board.empty.draftDialogNoProfiles}
               </p>
             ) : (
               <div className="profile-list" role="radiogroup" aria-label="Draft-eligible profiles">
@@ -147,14 +152,14 @@ export function DraftBoardDialog({
 
           <div className="modal-footer">
             <button type="button" className="btn btn-subtle" onClick={onClose}>
-              Cancel
+              {STRINGS.addProject.cancel}
             </button>
             <button
               type="submit"
               className="btn btn-primary"
               disabled={!selectedProfileId || submitting}
             >
-              {submitting ? "Starting draft…" : "Draft the board"}
+              {submitting ? STRINGS.board.empty.draftDialogStarting : STRINGS.board.empty.draftBoard}
             </button>
           </div>
         </form>

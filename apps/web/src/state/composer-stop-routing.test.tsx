@@ -490,13 +490,25 @@ describe("SC2: Stop button in live bar, stop endpoint, summary line, and 409 alr
         notice: "Already stopped.",
       });
 
-      // ZH formatting
+      // ZH formatting (space after last #n before Chinese text)
       expect(
         formatStopCoordinatorResult(
           { turnId: "t", workingTaskNumbers: [2, 3], runningAcceptanceChecks: 0 },
           STRINGS_ZH,
         ),
-      ).toBe("已停止。任务 #2、#3仍在运行。");
+      ).toBe("已停止。任务 #2、#3 仍在运行。");
+      expect(
+        formatStopCoordinatorResult(
+          { turnId: "t", workingTaskNumbers: [2, 7], runningAcceptanceChecks: 0 },
+          STRINGS_ZH,
+        ),
+      ).toBe("已停止。任务 #2、#7 仍在运行。");
+      expect(
+        formatStopCoordinatorResult(
+          { turnId: "t", workingTaskNumbers: [2, 7], runningAcceptanceChecks: 1 },
+          STRINGS_ZH,
+        ),
+      ).toBe("已停止。任务 #2、#7 和 1 项验收检查仍在运行。");
       expect(
         formatStopCoordinatorResult(
           { turnId: "t", workingTaskNumbers: [], runningAcceptanceChecks: 1 },

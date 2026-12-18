@@ -16,7 +16,7 @@ import {
   type WorkItem,
   type WorkItemCandidateChanged,
 } from "@ygg/protocol";
-import { getStrings, type UiLocale } from "../i18n/strings.js";
+import { getStrings, getUiLocale, type UiLocale } from "../i18n/strings.js";
 import {
   ApiClientError,
   type BoardSceneFetchResult,
@@ -223,13 +223,156 @@ export function deriveBoardSceneLocale(scene: BoardScene): UiLocale {
   return "en";
 }
 
-/** Map scene markers verbatim without deriving status or counts in the renderer. */
+/**
+ * Translate known compiler-generated disabled reasons into the active UI locale
+ * while preserving custom/unknown reasons verbatim.
+ */
+export function localizeBoardDisabledReason(
+  reason: string | null | undefined,
+  locale: UiLocale = getUiLocale(),
+): string | null {
+  if (!reason) return null;
+  const strings = getStrings(locale);
+  switch (reason) {
+    case "Tests are already running.":
+    case "测试正在运行。":
+      return strings.board.disabledReasons.testsRunning;
+    case "Board verification is already running":
+      return locale === "en" ? reason : strings.board.disabledReasons.verifyRunning;
+    case "Board verification is already running.":
+    case "看板验证正在运行。":
+    case "看板验证正在运行":
+      return strings.board.disabledReasons.verifyRunning;
+    case "No test command is configured.":
+    case "未配置测试命令。":
+      return strings.board.disabledReasons.noTestCommand;
+    case "There is no project commit to mark.":
+    case "项目暂无可标记的提交。":
+      return strings.board.disabledReasons.noCommit;
+    case "A host check is running.":
+    case "主机检查正在运行。":
+    case "本机检查正在运行。":
+      return strings.board.disabledReasons.hostCheckRunning;
+    case "Open the Task to see what blocks Merge.":
+    case "打开任务查看阻止合并的原因。":
+      return strings.board.disabledReasons.mergeBlocked;
+    case "There are no relations on this board yet.":
+    case "此看板暂无功能关系。":
+      return strings.board.railControls.noRelations;
+    default:
+      return reason;
+  }
+}
+
+export function localizeBoardM8Ready(
+  entry: BoardM8Ready,
+  locale: UiLocale = getUiLocale(),
+): BoardM8Ready {
+  const strings = getStrings(locale);
+  const skipped = entry.checks.counts?.skipped ?? 0;
+  const checksText =
+    entry.checks.code === "partial"
+      ? `${strings.board.m8.checksPartial(skipped)}${
+          entry.checks.hostCheckPassed ? ` · ${strings.board.m8.hostCheckPassed}` : ""
+        }`
+      : strings.checks.outcomes[entry.checks.code];
+  return {
+    ...entry,
+    label: strings.boardEvidence.taskRef(entry.number),
+    checks: {
+      ...entry.checks,
+      text: checksText,
+    },
+    ...(entry.reviewVerdict
+      ? {
+          reviewVerdict: {
+            ...entry.reviewVerdict,
+            text: strings.board.m8.review[entry.reviewVerdict.code],
+          },
+        }
+      : {}),
+    ...(entry.acceptance
+      ? {
+          acceptance: {
+            ...entry.acceptance,
+            text: strings.board.m8.acceptance(entry.acceptance.outcome, entry.acceptance.counts),
+          },
+        }
+      : {}),
+    ...(entry.baseBehind
+      ? {
+          baseBehind: {
+            ...entry.baseBehind,
+            text: strings.board.m8.baseBehind(entry.baseBehind.commits),
+          },
+        }
+      : {}),
+    ...(entry.overdue
+      ? {
+          overdue: {
+            ...entry.overdue,
+            text: strings.board.m8.overdue,
+          },
+        }
+      : {}),
+    requiredConfirmations: entry.requiredConfirmations.map(conf => ({
+      ...conf,
+      text: strings.board.m8.confirm[conf.flag](skipped),
+    })),
+  };
+}
+
+export function localizeBoardM8Decision(
+  decision: BoardM8Decision,
+  locale: UiLocale = getUiLocale(),
+): BoardM8Decision {
+  const strings = getStrings(locale);
+  if (!decision.task) return decision;
+  return {
+    ...decision,
+    task: {
+      ...decision.task,
+      label: strings.boardEvidence.taskRef(decision.task.number),
+    },
+  };
+}
+
+export function localizeBoardM8Upcoming(
+  entry: BoardM8Upcoming,
+  locale: UiLocale = getUiLocale(),
+): BoardM8Upcoming {
+  const strings = getStrings(locale);
+  return {
+    ...entry,
+    label: strings.boardEvidence.taskRef(entry.number),
+    state: {
+      ...entry.state,
+      text: strings.board.m8.upcomingState[entry.state.code],
+    },
+    ...(entry.blocker
+      ? {
+          blocker: {
+            ...entry.blocker,
+            text: strings.board.m8.blocker(entry.blocker.taskNumber, entry.blocker.state),
+          },
+        }
+      : {}),
+  };
+}
+
+/** Map scene markers with UI-locale chrome labels without deriving status or counts in the renderer. */
 export function buildFeatureMarkersViewModel(
   markers?: BoardM8Markers,
+  locale: UiLocale = getUiLocale(),
 ): BoardFeatureMarkersViewModel | undefined {
   if (!markers) return undefined;
-  const needsYou = markers.needsYou ?? null;
-  const upcoming = markers.upcoming ?? null;
+  const strings = getStrings(locale);
+  const needsYou = markers.needsYou
+    ? { ...markers.needsYou, text: strings.board.m8.titles.needsYou }
+    : null;
+  const upcoming = markers.upcoming
+    ? { ...markers.upcoming, text: strings.board.m8.titles.upcomingMarker }
+    : null;
   if (!needsYou && !upcoming) return undefined;
   return { needsYou, upcoming };
 }
@@ -265,11 +408,52 @@ export function resolveBoardFeatureLinks(
   return links;
 }
 
+function localizeL0AttentionItem(
+  scene: BoardScene,
+  item: BoardScene["rail"]["attention"][number],
+  locale: UiLocale,
+): BoardScene["rail"]["attention"][number] {
+  const strings = getStrings(locale);
+  const featureTitleById = new Map(scene.rail.features.map(f => [f.featureId, f.title] as const));
+  if (item.code === "acceptance_overridden") {
+    const title = featureTitleById.get(item.featureId);
+    if (!title) return item;
+    return {
+      ...item,
+      text: `${title} · ${strings.acceptance.concern(
+        item.taskNumber,
+        item.failingCount > 0 ? item.failingCount : undefined,
+      )}`,
+    };
+  }
+  if (item.code === "active") {
+    const featureId = item.intent.code === "zoom_to_feature" ? item.intent.params.featureId : null;
+    const title = featureId ? featureTitleById.get(featureId) : null;
+    if (!title) return item;
+    const workingText = item.sessions.length
+      ? `${strings.board.railTitles.workingNow} · ${item.sessions.map(s => s.title).join(", ")}`
+      : strings.board.railTitles.workingNow;
+    return { ...item, text: `${title} · ${workingText}` };
+  }
+  if (item.code === "changed_since_seen") {
+    const featureId = item.intent.code === "zoom_to_feature" ? item.intent.params.featureId : null;
+    const title = featureId ? featureTitleById.get(featureId) : null;
+    if (!title) return item;
+    const changedText =
+      item.commitCount > 0 ? strings.board.commits(item.commitCount) : strings.board.changedSinceSeen;
+    return { ...item, text: `${title} · ${changedText}` };
+  }
+  return item;
+}
+
 /**
  * Group L0 attention items so `pending_decision` entries render inline controls
  * and deduplicate multi-feature decisions by `cardId`.
  */
-export function buildL0AttentionEntries(scene: BoardScene): readonly L0AttentionEntry[] {
+export function buildL0AttentionEntries(
+  scene: BoardScene,
+  locale: UiLocale = getUiLocale(),
+): readonly L0AttentionEntry[] {
   const decisions = scene.m8?.decisions ?? [];
   const decisionsByCardId = new Map(decisions.map(d => [d.cardId, d] as const));
   const seenCardIds = new Set<string>();
@@ -278,7 +462,7 @@ export function buildL0AttentionEntries(scene: BoardScene): readonly L0Attention
 
   for (const item of scene.rail.attention) {
     if (item.code !== "pending_decision") {
-      entries.push({ kind: "attention", item });
+      entries.push({ kind: "attention", item: localizeL0AttentionItem(scene, item, locale) });
       continue;
     }
 
@@ -298,7 +482,7 @@ export function buildL0AttentionEntries(scene: BoardScene): readonly L0Attention
       entries.push({
         kind: "decision",
         item,
-        decision: matchedDecision,
+        decision: localizeBoardM8Decision(matchedDecision, locale),
         features: resolveBoardFeatureLinks(scene, matchedDecision.featureIds),
       });
       lastDecisionInsertIdx = entries.length;
@@ -320,7 +504,7 @@ export function buildL0AttentionEntries(scene: BoardScene): readonly L0Attention
     trailingDecisions.push({
       kind: "decision",
       item: null,
-      decision,
+      decision: localizeBoardM8Decision(decision, locale),
       features: resolveBoardFeatureLinks(scene, decision.featureIds),
     });
   }
@@ -333,9 +517,13 @@ export function buildL0AttentionEntries(scene: BoardScene): readonly L0Attention
 }
 
 /** Build the calm L0 "Ready to merge" group separated from attention items. */
-export function buildL0ReadyGroup(scene: BoardScene): L0ReadyGroupViewModel | null {
+export function buildL0ReadyGroup(
+  scene: BoardScene,
+  locale: UiLocale = getUiLocale(),
+): L0ReadyGroupViewModel | null {
   const ready = scene.m8?.ready ?? [];
   if (ready.length === 0 || !scene.m8) return null;
+  const strings = getStrings(locale);
 
   const seenWorkItemIds = new Set<string>();
   const items: L0ReadyGroupViewModel["items"][number][] = [];
@@ -343,13 +531,13 @@ export function buildL0ReadyGroup(scene: BoardScene): L0ReadyGroupViewModel | nu
     if (seenWorkItemIds.has(entry.workItemId)) continue;
     seenWorkItemIds.add(entry.workItemId);
     items.push({
-      ...entry,
+      ...localizeBoardM8Ready(entry, locale),
       features: resolveBoardFeatureLinks(scene, entry.featureIds),
     });
   }
   if (items.length === 0) return null;
   return {
-    title: scene.m8.titles.readyToMerge,
+    title: strings.board.m8.titles.readyToMerge,
     items,
   };
 }
@@ -358,10 +546,12 @@ export function buildL0ReadyGroup(scene: BoardScene): L0ReadyGroupViewModel | nu
 export function buildL1WaitingForYou(
   scene: BoardScene,
   feature: BoardScene["rail"]["features"][number],
+  locale: UiLocale = getUiLocale(),
 ): L1WaitingForYouViewModel | null {
   const refs = feature.waitingForYou;
   const m8 = scene.m8;
   if (!m8 || !refs || refs.items.length === 0) return null;
+  const strings = getStrings(locale);
 
   const decisionsByCardId = new Map(m8.decisions.map(d => [d.cardId, d] as const));
   const readyByWorkItemId = new Map(m8.ready.map(r => [r.workItemId, r] as const));
@@ -381,7 +571,7 @@ export function buildL1WaitingForYou(
       const otherFeatureIds =
         ref.alsoAffects.length > 0 ? ref.alsoAffects : decision.featureIds;
       const vm: L1WaitingDecisionViewModel = {
-        ...decision,
+        ...localizeBoardM8Decision(decision, locale),
         otherFeatures: resolveBoardFeatureLinks(scene, otherFeatureIds, feature.featureId),
       };
       decisions.push(vm);
@@ -396,7 +586,7 @@ export function buildL1WaitingForYou(
     const otherFeatureIds =
       ref.alsoAffects.length > 0 ? ref.alsoAffects : readyEntry.featureIds;
     const vm: L1WaitingReadyViewModel = {
-      ...readyEntry,
+      ...localizeBoardM8Ready(readyEntry, locale),
       otherFeatures: resolveBoardFeatureLinks(scene, otherFeatureIds, feature.featureId),
     };
     ready.push(vm);
@@ -405,10 +595,10 @@ export function buildL1WaitingForYou(
 
   if (items.length === 0) return null;
   return {
-    title: refs.title || m8.titles.waitingForYou,
-    needsYouTitle: m8.titles.needsYou,
-    alsoAffectsTitle: m8.titles.alsoAffects,
-    ...(m8.titles.coordinator ? { coordinatorTitle: m8.titles.coordinator } : {}),
+    title: strings.board.m8.titles.waitingForYou,
+    needsYouTitle: strings.board.m8.titles.needsYou,
+    alsoAffectsTitle: strings.board.m8.titles.alsoAffects,
+    coordinatorTitle: strings.board.m8.titles.coordinator,
     items,
     decisions,
     ready,
@@ -419,10 +609,12 @@ export function buildL1WaitingForYou(
 export function buildL1ComingUp(
   scene: BoardScene,
   feature: BoardScene["rail"]["features"][number],
+  locale: UiLocale = getUiLocale(),
 ): L1ComingUpViewModel | null {
   const refs = feature.comingUp;
   const m8 = scene.m8;
   if (!m8 || !refs || refs.items.length === 0) return null;
+  const strings = getStrings(locale);
 
   const upcomingByWorkItemId = new Map(m8.upcoming.map(u => [u.workItemId, u] as const));
   const seen = new Set<string>();
@@ -434,15 +626,15 @@ export function buildL1ComingUp(
     const entry = upcomingByWorkItemId.get(ref.workItemId);
     if (!entry) continue;
     items.push({
-      ...entry,
+      ...localizeBoardM8Upcoming(entry, locale),
       otherFeatures: resolveBoardFeatureLinks(scene, entry.featureIds, feature.featureId),
     });
   }
 
   if (items.length === 0) return null;
   return {
-    title: refs.title || m8.titles.comingUp,
-    alsoAffectsTitle: m8.titles.alsoAffects,
+    title: strings.board.m8.titles.comingUp,
+    alsoAffectsTitle: strings.board.m8.titles.alsoAffects,
     items,
   };
 }

@@ -15,6 +15,7 @@ import type {
 } from "@ygg/protocol";
 import type { LandConfirmationRequired } from "../api/m8-client.js";
 import { STRINGS, getStrings, type UiLocale } from "../i18n/strings.js";
+import { decodeBasicHtmlEntities } from "./markdown.js";
 
 import { acceptanceFailingCount, acceptanceResult } from "./m8-acceptance.js";
 
@@ -1086,7 +1087,7 @@ export function buildReviewVerdictViewModel(
   verdict: WorkItemReviewVerdict | undefined,
 ): ReviewVerdictViewModel | null {
   if (!verdict) return null;
-  const summary = verdict.summary.trim();
+  const summary = decodeBasicHtmlEntities(verdict.summary.trim());
   if (!summary) return null;
   const tone: ReviewVerdictTone =
     verdict.outcome === "approved"

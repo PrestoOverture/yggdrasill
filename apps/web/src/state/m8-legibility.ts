@@ -25,7 +25,12 @@ import {
 import type { ModelNameCache } from "./agent-settings.js";
 import type { AgentCatalogEntry } from "./catalog.js";
 import { isLandRefusedCard } from "./m8-cards.js";
-import { getActiveMergeRefusal, type ActiveMergeRefusal } from "./m8-tasks.js";
+import {
+  getActiveMergeRebuild,
+  getActiveMergeRefusal,
+  type ActiveMergeRebuild,
+  type ActiveMergeRefusal,
+} from "./m8-tasks.js";
 import { derivePendingDecisionsFromEntries } from "./m8-store.js";
 import {
   resolveTaskWorkerMark,
@@ -130,6 +135,7 @@ export type TaskRowViewModel = {
   stallSince: string | null;
   mergeConflict: TaskRowMergeConflict | null;
   mergeRefusal: ActiveMergeRefusal | null;
+  mergeRebuild: ActiveMergeRebuild | null;
   failureOneLine: string | null;
   worker: TaskWorkerMarkViewModel;
   tooltip: string;
@@ -1358,6 +1364,7 @@ export function deriveTaskRowViewModel(params: {
       : null;
 
   const mergeRefusal = getActiveMergeRefusal(item, lifecycleCards);
+  const mergeRebuild = getActiveMergeRebuild(item, lifecycleCards);
 
   const failureOneLine =
     state === "failed"
@@ -1418,6 +1425,8 @@ export function deriveTaskRowViewModel(params: {
     tone = "working";
     if (mergeConflict) {
       statusLabel = mergeConflict.label;
+    } else if (mergeRebuild) {
+      statusLabel = strings.legibility.states.rebuilding;
     } else if (phase) {
       statusLabel = getPhaseLabel(phase, strings);
     } else {
@@ -1516,6 +1525,7 @@ export function deriveTaskRowViewModel(params: {
     stallSince: activeStall?.since ?? null,
     mergeConflict,
     mergeRefusal,
+    mergeRebuild,
     failureOneLine,
     worker,
     tooltip,

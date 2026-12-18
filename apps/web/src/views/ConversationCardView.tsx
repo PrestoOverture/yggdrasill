@@ -16,6 +16,7 @@ import {
 import {
   deriveCardActions,
   formatConflictMarkersFailure,
+  getActiveMergeRebuild,
   getActiveMergeRefusal,
   getQuestionResolutionLabel,
   getReassignOptions,
@@ -52,6 +53,7 @@ import {
   HostCheckRunningPill,
   HostCheckStatusPill,
   LandConfirmationBox,
+  MergeRebuildNotice,
   MergeRefusalNotice,
   ReviewVerdictLine,
 } from "./CheckEvidence.js";
@@ -137,6 +139,17 @@ export function ConversationCardView({
           candidateSha: card.candidate.candidateSha,
           inFlight: landBusy,
           latestLandRefusedByWorkItem: mergedSuperseding?.latestLandRefusedByWorkItem,
+        })
+      : null;
+  const activeMergeRebuild =
+    card.kind === "task_ready"
+      ? getActiveMergeRebuild(liveWorkItem, undefined, {
+          candidateSha: card.candidate.candidateSha,
+          isLatestReadyCard: !(
+            mergedSuperseding?.latestReadyCardIdByWorkItem &&
+            mergedSuperseding.latestReadyCardIdByWorkItem.get(card.workItemId) !== entry.id
+          ),
+          latestTaskRebuildingByWorkItem: mergedSuperseding?.latestTaskRebuildingByWorkItem,
         })
       : null;
   const activeLandConfirm =
@@ -538,6 +551,7 @@ export function ConversationCardView({
           </div>
 
           <MergeRefusalNotice refusal={activeMergeRefusal} />
+          <MergeRebuildNotice rebuild={activeMergeRebuild} />
 
           {activeHostCheckConfirm && (
             <HostCheckConfirmationBox

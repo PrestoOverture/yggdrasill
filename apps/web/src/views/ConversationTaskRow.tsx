@@ -7,7 +7,7 @@ import {
   resolveWorkerTooltipPlacement,
   type WorkerTooltipPlacement,
 } from "../state/worker-mark.js";
-import { LandConfirmationBox, MergeRefusalNotice } from "./CheckEvidence.js";
+import { LandConfirmationBox, MergeRebuildNotice, MergeRefusalNotice } from "./CheckEvidence.js";
 import { WorkerMark } from "./WorkerMark.js";
 
 function TaskRowStatusIcon({
@@ -169,6 +169,7 @@ export function ConversationTaskRow({
   const showConfirmation = landConfirmation !== null && workItem !== undefined;
   const displayAttempt = row.showAttempt && row.attemptLabel ? row.attemptLabel : null;
   const visibleMergeRefusal = !landBusy && !row.isMerging ? row.mergeRefusal : null;
+  const visibleMergeRebuild = !landBusy && !row.isMerging ? row.mergeRebuild : null;
   const displayedStatusLabel =
     landBusy && row.canMerge
       ? STRINGS.legibility.states.merging
@@ -208,6 +209,7 @@ export function ConversationTaskRow({
       data-task-state={row.state}
       data-task-tone={row.tone}
       data-merge-refused={visibleMergeRefusal ? "true" : undefined}
+      data-merge-rebuilding={visibleMergeRebuild ? "true" : undefined}
       data-task-animated={row.animated && !disconnected ? "true" : "false"}
     >
       <div className="m8-live-task-row">
@@ -301,6 +303,15 @@ export function ConversationTaskRow({
           onClick={event => event.stopPropagation()}
         >
           <MergeRefusalNotice refusal={visibleMergeRefusal} compact />
+        </div>
+      )}
+
+      {visibleMergeRebuild && (
+        <div
+          className="m8-live-task-rebuild"
+          onClick={event => event.stopPropagation()}
+        >
+          <MergeRebuildNotice rebuild={visibleMergeRebuild} compact />
         </div>
       )}
 

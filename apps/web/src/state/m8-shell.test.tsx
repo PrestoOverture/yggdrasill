@@ -3063,9 +3063,20 @@ describe("M8 Web Shell SSR rendering against stubbed runtime", () => {
     );
     expect(legacyL2Html).toContain("Revert evidence");
     expect(legacyL2Html).toContain('data-reference-only="true"');
-    expect(legacyL2Html).toContain("已做回退检查 @eeeeeee（仅供参考）");
+    expect(legacyL2Html).toContain("Revert-checked @eeeeeee (reference only)");
     expect(legacyL2Html).toContain('data-status-symbol="solid-tick"');
     expect(legacyL2Html).not.toContain('data-status-symbol="hollow-tick"');
+
+    setUiLocale("zh");
+    try {
+      const legacyL2ZhHtml = renderToStaticMarkup(
+        <L2SampleRail rail={buildL2RailViewModel(legacySample)} onDispatchIntent={() => {}} />,
+      );
+      expect(legacyL2ZhHtml).toContain("回退检查记录");
+      expect(legacyL2ZhHtml).toContain("已做回退检查 @eeeeeee（仅供参考）");
+    } finally {
+      setUiLocale("en");
+    }
 
     const runningL2Html = renderToStaticMarkup(
       <L2SampleRail
