@@ -2694,6 +2694,97 @@ sandboxTest("worker-added conflict markers stop integration before checks while 
   } finally { await h.close(); }
 }, testTimeout);
 
+async function expectCheckoutRefusal(h: Awaited<ReturnType<typeof harness>>, ready: { id: string; number: number; candidateSha: string }) {
+  await h.land(ready, true);
+  const refused = await h.ready(ready.number, item => Boolean(item.detail));
+  expect(refused.candidateSha).toBe(ready.candidateSha);
+  expect(refused.detail).toContain("click Merge again");
+  const { cards } = await h.detail(refused);
+  expect(cards.at(-1)?.card).toMatchObject({
+    kind: "task_failed", workItemId: ready.id, detail: refused.detail,
+    failure: { kind: "land_refused", candidateSha: ready.candidateSha },
+  });
+  return refused.detail!;
+}
+
+sandboxTest("Merge names an untracked file on the ready Task and refusal card", async () => {
+  const h = await harness();
+  try {
+    await h.select();
+    await h.create({ title: "Untracked report", brief: "quick" });
+    const ready = await h.ready(1);
+    const file = join(h.root, "junit.xml");
+    await writeFile(file, "local report");
+    const detail = await expectCheckoutRefusal(h, ready);
+    expect(detail).toContain("junit.xml");
+    expect(detail).toContain("Move");
+    expect(await readFile(file, "utf8")).toBe("local report");
+    expect(await gitLine(h.root, "rev-parse", "HEAD")).toBe(h.head);
+  } finally { await h.close(); }
+}, testTimeout);
+
+sandboxTest("Merge quotes and lists only five dirty paths with the remaining count", async () => {
+  const h = await harness();
+  try {
+    await h.select();
+    await h.create({ title: "Local reports", brief: "quick" });
+    const ready = await h.ready(1);
+    await mkdir(join(h.root, "reports"));
+    for (let i = 1; i <= 7; i++) await writeFile(join(h.root, `reports/run ${i}.xml`), "report");
+    const detail = await expectCheckoutRefusal(h, ready);
+    expect(detail).toContain('"reports/run 1.xml", "reports/run 2.xml", "reports/run 3.xml", "reports/run 4.xml", "reports/run 5.xml" and 2 more');
+    expect(detail).not.toContain("6.xml");
+    expect(detail).not.toContain("7.xml");
+  } finally { await h.close(); }
+}, testTimeout);
+
+sandboxTest("Merge lists both sides of a rename and skips unrelated ignored files", async () => {
+  const h = await harness();
+  try {
+    await h.select();
+    await h.create({ title: "Local rename", brief: "quick" });
+    const ready = await h.ready(1);
+    await gitLine(h.root, "mv", "staged.txt", "new name.txt");
+    await mkdir(join(h.root, ".git", "info"), { recursive: true });
+    await writeFile(join(h.root, ".git", "info", "exclude"), "ignored.log\n");
+    await writeFile(join(h.root, "ignored.log"), "ignored");
+    const detail = await expectCheckoutRefusal(h, ready);
+    expect(detail).toContain('"new name.txt"');
+    expect(detail).toContain("staged.txt");
+    expect(detail).not.toContain("ignored.log");
+  } finally { await h.close(); }
+}, testTimeout);
+
+sandboxTest("Merge names the current and expected branches even when their commits differ", async () => {
+  const h = await harness();
+  try {
+    await h.select();
+    await h.create({ title: "Wrong branch", brief: "quick" });
+    const ready = await h.ready(1);
+    await gitLine(h.root, "switch", "-c", "feature-x");
+    await writeFile(join(h.root, "staged.txt"), "feature work");
+    const head = await commitFiles(h.root, "Advance feature-x");
+    const detail = await expectCheckoutRefusal(h, ready);
+    expect(detail).toContain("on branch feature-x");
+    expect(detail).toContain("Switch to main");
+    expect(await gitLine(h.root, "rev-parse", "HEAD")).toBe(head);
+    expect(await gitLine(h.root, "rev-parse", "main")).toBe(h.head);
+  } finally { await h.close(); }
+}, testTimeout);
+
+sandboxTest("Merge identifies tracked files hidden from Git status", async () => {
+  const h = await harness();
+  try {
+    await h.select();
+    await h.create({ title: "Hidden changes", brief: "quick" });
+    const ready = await h.ready(1);
+    await gitLine(h.root, "update-index", "--assume-unchanged", "tracked.txt");
+    await writeFile(join(h.root, "tracked.txt"), "hidden edit");
+    expect(await expectCheckoutRefusal(h, ready)).toContain("tracked.txt");
+    expect(await readFile(join(h.root, "tracked.txt"), "utf8")).toBe("hidden edit");
+  } finally { await h.close(); }
+}, testTimeout);
+
 sandboxTest("requires confirmation for unavailable checks and refuses a touched dirty file without changing the index", async () => {
   const h = await harness();
   try {
@@ -2715,6 +2806,8 @@ sandboxTest("requires confirmation for unavailable checks and refuses a touched 
     const index = await readFile(join(h.root, ".git", "index"));
     await h.land(ready, true);
     const refused = await h.ready(1, item => Boolean(item.detail?.includes("local changes")));
+    expect(refused.detail).toContain("tracked.txt");
+    expect(refused.detail).toContain("click Merge again");
     expect(refused.candidateSha).toBe(ready.candidateSha);
     const card = await h.card("task_failed", card => card.kind === "task_failed" && card.failure?.candidateSha === ready.candidateSha);
     expect(card.card).toMatchObject({
@@ -2743,8 +2836,10 @@ sandboxTest("refuses to overwrite an ignored local file that the candidate adds"
     await mkdir(join(h.root, ".git", "info"), { recursive: true });
     await writeFile(join(h.root, ".git", "info", "exclude"), "extra.txt\n");
     await writeFile(file, "ignored local contents\n");
-    await h.land(ready, true);
-    await h.ready(1, item => Boolean(item.detail?.includes("ignored local file")));
+    const detail = await expectCheckoutRefusal(h, ready);
+    expect(detail).toContain("ignored local file");
+    expect(detail).toContain("extra.txt");
+    expect(detail).toContain("Move");
     expect(await readFile(file, "utf8")).toBe("ignored local contents\n");
     expect(await gitLine(h.root, "rev-parse", "HEAD")).toBe(h.head);
   } finally { await h.close(); }
