@@ -1102,3 +1102,11 @@ All four ended with a working API on conduit `main`. The three with the skill ga
 - coordinator approvals are invisible from the Board (all four).
 
 Ranked list, skill comparison and the skill's gaps are in `docs/dogfood/2026-12-18/summary.md`, with the four reports alongside. Environment notes: from run-c on, the test servers ran with the native folder window off, via a local switch that is not on `main`. The test checkouts and data are deleted; reports and screenshots are kept in `~/projects/dogfood-runs/`. Nothing fixed yet; waiting for the person to choose.
+
+**Milestone 32: dogfood fixes (started 2026-12-18).**
+- In progress: 32.1 (Codex) makes a Merge refusal name the files and the fix. 32.2 (Gemini) shows the refusal next to Merge on the Ready card, in the Task panel and on the Board.
+- Roundtable (`docs/dogfood-fixes-roundtable/`, consensus after round 2, see `decision.md`):
+  - Merge allows local changes that don't overlap the candidate's paths.
+  - Align first through the briefing. There is no server gate until a blind vague-request rerun shows one is needed. A Stop control sits beside coordinator activity.
+  - `#n` routes only when it leads the message, with a destination chip and Reassign to Coordinator.
+  - Person instructions to a Task reach the coordinator at review, and the Ready surfaces show a count.
