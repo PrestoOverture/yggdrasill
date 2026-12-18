@@ -1,9 +1,9 @@
 import { randomUUID } from "node:crypto";
 import type {
   AgentEvent, AskCoordinatorQuestionRequest, ConversationHistoryQuery, ConversationMessageEntry, CreateWorkItemRequest, EventEnvelope,
-  Project, SendConversationMessageRequest, UpdateProjectSettingsRequest,
+  Project, ReassignWorkItemRequest, SendConversationMessageRequest, UpdateProjectSettingsRequest,
 } from "@ygg/protocol";
-import { DEFAULT_CONVERSATION_PAGE_SIZE, toolKindSchema } from "@ygg/protocol";
+import { DEFAULT_CONVERSATION_PAGE_SIZE, parseTaskAddress, toolKindSchema } from "@ygg/protocol";
 import { DockerContainerEngine } from "../acceptance/docker.js";
 import { createAcceptancePackages } from "../acceptance/packages.js";
 import type { AcceptanceRunOptions, ContainerEngine } from "../acceptance/runner.js";
@@ -15,7 +15,8 @@ import type { CoordinatorTurn } from "../store/m8.js";
 import type { createWebSocketHub } from "../ws/hub.js";
 import { createBoardM8Signals, readBoardM8Snapshot } from "./board-snapshot.js";
 import { createCoordinator, personTurnText } from "./coordinator.js";
-import { createProjectState } from "./project-state.js";
+import { personInstructions } from "./person-instructions.js";
+import { createProjectState, type ProjectStateWrite } from "./project-state.js";
 import { loadScopeBoard, validateFeatureIds } from "./task-git.js";
 import { createTasks, isTurnActivity } from "./tasks.js";
 
@@ -176,27 +177,47 @@ export function createM8Engine(store: Store, sessions: SessionManager, hub: Retu
     db.turns.set(current.id, turn.id, turn);
   }
 
+  function enqueueCoordinatorMessage(tx: ProjectStateWrite, current: Project, entry: ConversationMessageEntry) {
+    coordinator.activate(tx);
+    for (const { entry: questionEntry, question } of coordinator.openQuestions(current.id)) {
+      tx.entry({ ...questionEntry, card: { ...questionEntry.card, resolution: { status: "cancelled", resolvedAt: date() } } });
+      db.coordinatorQuestions.set(current.id, question.cardId, { ...question, supersededByMessageId: entry.id });
+    }
+    userTurn(current, entry);
+  }
+
+  function reassign(current: Project, taskId: string, { routeCardId, targetWorkItemId }: ReassignWorkItemRequest) {
+    const { route, message } = tasks.queuedRoute(current.id, taskId, routeCardId);
+    if (targetWorkItemId !== undefined) return tasks.reassign(current, route, message, targetWorkItemId);
+    const entry = db.entries.get(current.id, route.card.messageId);
+    if (message.source !== "user" || entry?.kind !== "message" || entry.message.role !== "user" ||
+        message.conversationMessageId !== entry.id) {
+      throw new ApiError(409, "Only a queued person message can be redirected to the coordinator");
+    }
+    const updated = projectState.write(current.id, tx => {
+      enqueueCoordinatorMessage(tx, current, entry);
+      const revised = tx.entry({ ...route, card: { ...route.card, delivery: "cancelled" as const, reassignedTo: "coordinator" as const } });
+      tx.delivery({ ...message, delivery: "cancelled" });
+      return revised;
+    });
+    tasks.pump(current);
+    coordinator.unblock(current.id);
+    coordinator.pump(current);
+    return updated;
+  }
+
   function send(current: Project, { text, anchors = [], route }: SendConversationMessageRequest) {
     const id = current.id;
     const forceCoordinator = route === "coordinator";
-    const explicit = forceCoordinator ? null : /(?:^|[^\p{L}\p{N}_])#([0-9]+)(?![\p{L}\p{N}_])/u.exec(text);
-    const referenced = explicit && tasks.records(id).find(({ item }) => item.number === Number(explicit[1]));
-    if (explicit && !referenced) throw new ApiError(404, `Task #${explicit[1]} not found`);
-    // A closed Task mentioned in passing ("I landed #4.") leaves the message with the coordinator.
-    const target = referenced && !tasks.closedToMessages(referenced) ? referenced : undefined;
+    const number = forceCoordinator ? null : parseTaskAddress(text);
+    const target = number === null ? undefined : tasks.records(id).find(({ item }) => item.number === number);
+    if (number !== null && !target) throw new ApiError(404, `Task #${number} not found`);
     const pending = !forceCoordinator && !target && approvalReply.test(text.trim()) ? projectState.cards(id).filter(({ card }) =>
       card.kind === "approval" && !card.resolution).map(entry => entry.id) : [];
     const message = projectState.write(id, tx => {
-      if (!target && !pending.length) coordinator.activate(tx);
       const entry = tx.message({ role: "user", text, anchors, ...(pending.length && { pendingApprovalCardIds: pending }) });
       if (target) tasks.queue(tx, target, text, "user", { conversationMessageId: entry.id, route: true });
-      else if (!pending.length) {
-        for (const { entry: questionEntry, question } of coordinator.openQuestions(id)) {
-          tx.entry({ ...questionEntry, card: { ...questionEntry.card, resolution: { status: "cancelled", resolvedAt: date() } } });
-          db.coordinatorQuestions.set(id, question.cardId, { ...question, supersededByMessageId: entry.id });
-        }
-        userTurn(current, entry);
-      }
+      else if (!pending.length) enqueueCoordinatorMessage(tx, current, entry);
       return entry;
     });
     if (target) tasks.pump(current);
@@ -364,7 +385,7 @@ export function createM8Engine(store: Store, sessions: SessionManager, hub: Retu
     outcomes(current: Project) {
       return { outcomes: db.outcomes.list(current.id, store.projectIds(current.id)) };
     },
-    send, answer,
+    send, answer, reassign,
     async approve(current: Project, cardId: string, optionId: string) {
       const { id } = current;
       const entry = db.entries.get(id, cardId);
@@ -423,7 +444,7 @@ export function createM8Engine(store: Store, sessions: SessionManager, hub: Retu
           get(taskId: string) {
             const { item } = tasks.check(id, taskId);
             const failedCheckCards = projectState.cards(id, taskId).filter(({ card }) => card.kind === "task_failed" && card.checks);
-            return failedCheckCards.length ? { ...item, failedCheckCards } : item;
+            return { ...item, ...(failedCheckCards.length && { failedCheckCards }), personInstructions: personInstructions(db, sessions, id, [item]) };
           },
           diff: (taskId: string) => tasks.candidateDiff(current, taskId),
           approveCandidate(taskId: string, sha: string, attempt: number, summary: string) {

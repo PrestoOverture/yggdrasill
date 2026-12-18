@@ -42,6 +42,20 @@ export const projectConversationResponseSchema = z.object({
   ).optional(),
 });
 
+/** Only an address at the start of the composer selects a Task. Preserve the original text on send. */
+export function parseTaskAddress(text: string): number | null {
+  const match = /^#([0-9]+)(?::\s*|\s+)\S/.exec(text.trim());
+  return match ? Number(match[1]) : null;
+}
+
+export const taskUnavailableSchema = apiErrorSchema.extend({ code: z.literal("task_unavailable") });
+export const stopCoordinatorTurnRequestSchema = z.strictObject({ turnId: id });
+export const stopCoordinatorTurnResponseSchema = z.object({
+  turnId: id,
+  workingTaskNumbers: z.array(z.int().positive()),
+  runningAcceptanceChecks: z.int().nonnegative(),
+});
+
 export const sendConversationMessageRequestSchema = z.strictObject({
   text: boundedMessageText,
   anchors: z.array(boardAnchorSchema).optional(),
@@ -91,7 +105,10 @@ export const workItemDetailResponseSchema = z.object({
 });
 
 export const messageWorkItemRequestSchema = z.strictObject({ text: boundedMessageText });
-export const reassignWorkItemRequestSchema = z.strictObject({ routeCardId: id, targetWorkItemId: id });
+export const reassignWorkItemRequestSchema = z.union([
+  z.strictObject({ routeCardId: id, targetWorkItemId: id }),
+  z.strictObject({ routeCardId: id, target: z.literal("coordinator"), targetWorkItemId: z.never().optional() }),
+]);
 export const reassignWorkItemResponseSchema = conversationCardEntrySchema.extend({ card: taskRoutedCardSchema });
 export const rebaseWorkItemRequestSchema = z.strictObject({ candidateSha: gitShaSchema });
 export const runWorkItemHostCheckRequestSchema = z.strictObject({ candidateSha: gitShaSchema });
@@ -167,6 +184,9 @@ export const m8ServerMessageSchema = z.discriminatedUnion("type", [serverMessage
 export type M8InvalidRequestBody = z.infer<typeof m8InvalidRequestBodySchema>;
 export type ConversationHistoryQuery = z.infer<typeof conversationHistoryQuerySchema>;
 export type ProjectConversationResponse = z.infer<typeof projectConversationResponseSchema>;
+export type TaskUnavailable = z.infer<typeof taskUnavailableSchema>;
+export type StopCoordinatorTurnRequest = z.infer<typeof stopCoordinatorTurnRequestSchema>;
+export type StopCoordinatorTurnResponse = z.infer<typeof stopCoordinatorTurnResponseSchema>;
 export type SendConversationMessageRequest = z.infer<typeof sendConversationMessageRequestSchema>;
 export type SelectCoordinatorRequest = z.infer<typeof selectCoordinatorRequestSchema>;
 export type SelectCoordinatorResponse = z.infer<typeof selectCoordinatorResponseSchema>;

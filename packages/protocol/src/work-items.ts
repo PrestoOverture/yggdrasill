@@ -137,6 +137,7 @@ export const workItemCandidateSchema = z.object({
   hostCheck: workItemHostCheckSchema.optional(),
   falsification: falsificationSummarySchema.optional(),
   reviewVerdict: workItemReviewVerdictSchema.optional(),
+  personInstructionCount: z.int().nonnegative().optional(),
   reworkCount: z.int().nonnegative().optional(),
   acceptance: acceptanceSummarySchema.optional(),
 }).refine(candidate => candidate.checks.candidateSha === candidate.candidateSha, {
@@ -180,6 +181,7 @@ const workItemFields = z.object({
   hostCheck: workItemCandidateSchema.shape.hostCheck,
   falsification: workItemCandidateSchema.shape.falsification,
   reviewVerdict: workItemCandidateSchema.shape.reviewVerdict,
+  personInstructionCount: workItemCandidateSchema.shape.personInstructionCount,
   reworkCount: workItemCandidateSchema.shape.reworkCount,
   acceptance: workItemCandidateSchema.shape.acceptance,
   acceptanceActivity: z.enum(["candidate", "base_revision"]).optional(),

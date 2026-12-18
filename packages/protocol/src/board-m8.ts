@@ -70,6 +70,7 @@ export const boardM8DecisionSchema = z.discriminatedUnion("kind", [
 
 const tokenSchema = <T extends z.ZodType>(code: T) => z.object({ code, text: z.string() });
 export const boardM8ReadySchema = taskRefSchema.extend({
+  personInstructionCount: z.int().nonnegative().optional(),
   featureIds: z.array(id),
   candidateSha: gitShaSchema,
   diffStat: z.string(),
@@ -300,6 +301,7 @@ function readyEntry(item: ReadyItem, featureIds: string[], context: BoardM8TaskC
   return {
     ...taskRef(item, text), featureIds, candidateSha, diffStat: item.diffStat,
     ...(item.diffFlags && { diffFlags: workItemCandidateDiffFlagsSchema.parse(item.diffFlags) }),
+    ...(item.personInstructionCount !== undefined && { personInstructionCount: item.personInstructionCount }),
     ...(reviewVerdict && { reviewVerdict: {
       code: reviewVerdict.outcome, text: text.review[reviewVerdict.outcome], summary: reviewVerdict.summary,
     } }),

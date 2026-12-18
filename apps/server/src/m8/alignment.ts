@@ -1,0 +1,3 @@
+export const alignFirst = "Align first. If a request leaves material, hard-to-reverse choices open (scope, stack, architecture, or a broad spec-only goal), read the repository, propose a short plan with options and a recommendation, ask for the person's decision and end the turn. Wait for alignment before creating Tasks, writing the Board or freezing acceptance. Small, specific requests can proceed directly.";
+
+export const aligned = 'Aligned means the person explicitly confirms or adjusts the plan, answers the alignment question, or gives scope and stack or says "decide and go" up front. A wake or restart does not imply consent.';

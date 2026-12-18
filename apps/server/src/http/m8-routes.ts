@@ -2,7 +2,7 @@ import {
   answerQuestionCardRequestSchema, conversationHistoryQuerySchema, landWorkItemRequestSchema,
   messageWorkItemRequestSchema, reassignWorkItemRequestSchema, rebaseWorkItemRequestSchema,
   resolveApprovalCardRequestSchema, selectCoordinatorRequestSchema, sendConversationMessageRequestSchema,
-  runWorkItemHostCheckRequestSchema, taskOutcomesResponseSchema,
+  runWorkItemHostCheckRequestSchema, stopCoordinatorTurnRequestSchema, taskOutcomesResponseSchema,
   updateProjectSettingsRequestSchema, type Project,
 } from "@ygg/protocol";
 import type { M8Engine } from "../m8/index.js";
@@ -38,6 +38,8 @@ export function m8Routes(engine: M8Engine) {
     }),
     route("POST", "/conversation/messages", async (req, project) =>
       Response.json(engine.send(project, await readRequestBody(req, sendConversationMessageRequestSchema)), { status: 202 })),
+    route("POST", "/conversation/stop", async (req, project) =>
+      Response.json(engine.coordinator.stopTurn(project, await readRequestBody(req, stopCoordinatorTurnRequestSchema)))),
     route("PUT", "/conversation/coordinator", async (req, project) =>
       Response.json(await engine.coordinator.select(project, await readRequestBody(req, selectCoordinatorRequestSchema)))),
     route("POST", "/conversation/cards/:cardId/approval", async (req, project, _, cardId) =>
@@ -53,10 +55,8 @@ export function m8Routes(engine: M8Engine) {
       Response.json(await engine.tasks.detail(project, taskId))),
     route("POST", "/tasks/:taskId/message", async (req, project, taskId) =>
       Response.json(engine.direct(project, taskId, (await readRequestBody(req, messageWorkItemRequestSchema)).text), { status: 202 })),
-    route("POST", "/tasks/:taskId/reassign", async (req, project, taskId) => {
-      const { routeCardId, targetWorkItemId } = await readRequestBody(req, reassignWorkItemRequestSchema);
-      return Response.json(engine.tasks.reassign(project, taskId, routeCardId, targetWorkItemId));
-    }),
+    route("POST", "/tasks/:taskId/reassign", async (req, project, taskId) =>
+      Response.json(engine.reassign(project, taskId, await readRequestBody(req, reassignWorkItemRequestSchema)))),
     route("POST", "/tasks/:taskId/cancel", async (_, project, taskId) =>
       Response.json(await engine.tasks.cancel(project, taskId))),
     route("POST", "/tasks/:taskId/discard", async (_, project, taskId) =>

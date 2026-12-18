@@ -5,6 +5,7 @@ import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/
 import type { AgentCapabilities, SessionInfo } from "@ygg/protocol";
 import type { McpToolIdentity } from "../agents/connection.js";
 import { BoardError } from "../board/git.js";
+import { alignFirst } from "../m8/alignment.js";
 import { limitRequestBody } from "../http/errors.js";
 import type { Store } from "../store/index.js";
 import { registerBoardReadTool, registerBoardTools } from "./board-tools.js";
@@ -44,8 +45,18 @@ export function createMcpService(options: {
     const context = { sessionId, projectId, projectPath, role, authorize };
     registerBoardReadTool(server, projectPath, authorize, () => options.store.m8.verifications.listAll(projectId));
     if (role === "coordinator" || (role !== "task-worker" && session.access !== "ro")) {
+      // Each MCP request has its own registration. Recheck that same turn before Git
+      // advances the ref, even if the write waited on another Board mutation.
+      const turnId = role === "coordinator" ? options.store.m8.project(projectId).turn?.id : undefined;
       registerBoardTools(server, {
-        ...context, onBoardWrite: rev => options.publishBoard?.(projectId, rev),
+        ...context, guidance: role === "coordinator" ? alignFirst : undefined,
+        authorize() {
+          authorize();
+          if (role === "coordinator" && (!turnId || options.store.m8.project(projectId).turn?.id !== turnId)) {
+            throw new BoardError(409, "Board writes require an active coordinator turn");
+          }
+        },
+        onBoardWrite: rev => options.publishBoard?.(projectId, rev),
         redact: text => options.redact?.(sessionId, text) ?? text,
       });
     }

@@ -27,6 +27,7 @@ type RunSession = Pick<SessionInfo, "worktreeId" | "access"> & {
 };
 type ManagedSession = {
   role: ManagedRole;
+  startupSignal?: AbortSignal;
   model?: string;
   worktreeId?: string;
   onCreated?: (session: SessionInfo) => void;
@@ -313,7 +314,7 @@ export function createSessionManager({
     }
   }
 
-  async function start(session: SessionInfo, config: ReturnType<typeof launch>, restoring: boolean, requireMcp = false) {
+  async function start(session: SessionInfo, config: ReturnType<typeof launch>, restoring: boolean, requireMcp = false, startupSignal?: AbortSignal) {
     const { id } = session;
     const role = managedRole(session);
     let workerAutonomy = workerAutonomyFor(session);
@@ -328,7 +329,17 @@ export function createSessionManager({
     let exitDetail: string | undefined;
     let boundary: Awaited<ReturnType<typeof confine>> | undefined;
     let agentSessionId = session.agentSessionId;
+    // MCP sessions are unpublished until initialization succeeds, so close(id)
+    // alone cannot interrupt a stalled handshake.
+    function abortStartup() {
+      if (!runtime || live.get(id) !== runtime) return;
+      live.delete(id);
+      mcpAccess?.revoke();
+      if (published) transition(get(id), "closed");
+      void closeRuntime(runtime).catch(() => {});
+    }
     try {
+      startupSignal?.throwIfAborted();
       // Only adapters that can exclude personal MCP servers and connectors may skip approvals.
       if (role === "task-worker" && autonomous && !autonomousModes.length) {
         throw ineligible("Autonomous Task workers require an adapter with personal MCP and connector isolation (Claude or Codex).");
@@ -345,6 +356,7 @@ export function createSessionManager({
         await beforeWorkerLaunch({ cwd: session.cwd, launcher, env });
       }
       if (stopping) throw new ApiError(409, "Server is stopping");
+      startupSignal?.throwIfAborted();
       if (published && get(id).status !== "starting") throw new ApiError(409, "Session was closed");
       const connection = spawnAcp({
         ...config, cwd: session.cwd, secretValues, env,
@@ -359,6 +371,7 @@ export function createSessionManager({
       };
       runtime = owned;
       live.set(id, owned);
+      startupSignal?.addEventListener("abort", abortStartup, { once: true });
 
       connection.onActivity(() => {
         if (published) noteBackgroundActivity(id, owned);
@@ -574,6 +587,8 @@ export function createSessionManager({
       }
       if (published && !stopping && get(id).status === "closed") throw new ApiError(409, "Session was closed");
       throw failure;
+    } finally {
+      startupSignal?.removeEventListener("abort", abortStartup);
     }
   }
 
@@ -664,7 +679,7 @@ export function createSessionManager({
         throw error;
       }
     }
-    return start(session, config, false, requireMcp);
+    return start(session, config, false, requireMcp, managed?.startupSignal);
   }
 
   async function resume(id: string): Promise<SessionInfo> {

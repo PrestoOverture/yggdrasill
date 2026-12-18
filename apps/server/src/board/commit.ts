@@ -65,7 +65,7 @@ async function followBoardInIndex(root: string, previous: string, next: string) 
   }
 }
 
-export async function beginBoardCommit(root: string, path: string, beforeRefUpdate?: () => Promise<void>) {
+export async function beginBoardCommit(root: string, path: string, beforeRefUpdate?: () => void | Promise<void>) {
   if (path !== join(root, boardFile)) throw new BoardError(409, "Cannot commit a symlinked Board path");
   const branch = await checkBranch(root);
   const before = await readCheckout(path);
@@ -96,7 +96,8 @@ export async function beginBoardCommit(root: string, path: string, beforeRefUpda
         throw new BoardError(409, "board.json changed during the Board write");
       }
       const old = parent || "0".repeat(commit.length);
-      await beforeRefUpdate?.();
+      const pending = beforeRefUpdate?.();
+      if (pending) await pending;
       await git("update-ref", "-m", "ygg board", branch, commit, old);
       try {
         await rename(temporary, path);

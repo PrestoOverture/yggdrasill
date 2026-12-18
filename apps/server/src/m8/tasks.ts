@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { MAX_CHANGED_TEST_FILES, workItemCandidateSchema } from "@ygg/protocol";
 import type {
   AgentEvent, BoardM8TaskContext, BoardRun, CreateWorkItemRequest, LandWorkItemRequest, Project, SessionMode, TaskFailure, TaskOutcomeCaughtBy,
-  TaskRoutedCard, WorkItem, WorkItemCandidate, WorkItemCheck, WorkItemMessage, WorkItemReviewVerdict, WorkItemWait,
+  ReassignWorkItemResponse, WorkItem, WorkItemCandidate, WorkItemCheck, WorkItemMessage, WorkItemReviewVerdict, WorkItemWait,
 } from "@ygg/protocol";
 import { makeAcceptanceLand } from "../acceptance/board-evidence.js";
 import { exposesPackage, type createAcceptancePackages } from "../acceptance/packages.js";
@@ -41,7 +41,7 @@ const discardable = new Set(["queued", "ready", "failed", "interrupted", "cancel
 const clearCandidate = {
   candidateSha: undefined, targetSha: undefined, checks: undefined, hostCheck: undefined,
   baseBehindBy: undefined, diffStat: undefined, diffFlags: undefined, changedTestFiles: undefined,
-  falsification: undefined, reviewVerdict: undefined,
+  falsification: undefined, reviewVerdict: undefined, personInstructionCount: undefined,
 };
 type Landable = Extract<WorkItem, { state: "ready" | "landing" }>;
 
@@ -221,15 +221,16 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
     };
   }
 
-  function acceptsMessages(record: TaskRecord, source?: WorkItemMessage["source"]) {
-    requireNoHostCheck(record.item.id);
-    if (record.recoveryBlocked) throw new ApiError(409, "Repair the Task worktree and restart the server before continuing");
+  function acceptsMessages(record: TaskRecord, source?: WorkItemMessage["source"], routed = false) {
+    const code = routed && source === "user" ? "task_unavailable" : undefined;
+    requireNoHostCheck(record.item.id, code);
+    if (record.recoveryBlocked) throw new ApiError(409, "Repair the Task worktree and restart the server before continuing", undefined, code);
     if (closedStates.has(record.item.state) || stopping.has(record.item.id)) {
       if (source === "coordinator") {
         const state = stopping.has(record.item.id) ? "stopping" : record.item.state;
         throw new ApiError(409, `Task #${record.item.number} is ${state} and cannot accept messages`);
       }
-      throw new ApiError(409, "Task cannot accept messages in its current state");
+      throw new ApiError(409, "Task cannot accept messages in its current state", undefined, code);
     }
   }
 
@@ -237,7 +238,7 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
     conversationMessageId?: string; questionCardId?: string; route?: boolean;
   } = {}) {
     const { item } = record;
-    acceptsMessages(record, source);
+    acceptsMessages(record, source, opts.route);
     guardWorkerText(record, text);
     const target = supersedeReview(record);
     if (target !== record) tx.task(target);
@@ -249,7 +250,7 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
     if (opts.route && opts.conversationMessageId) {
       tx.card({
         kind: "task_routed", ...cardFields(item), messageId: opts.conversationMessageId,
-        workItemMessageId: message.id, delivery: "queued",
+        workItemMessageId: message.id, delivery: "queued", source,
       });
     }
     return message;
@@ -270,18 +271,25 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
     });
   }
 
-  function reassign(project: Project, taskId: string, routeId: string, targetId: string) {
-    const id = project.id;
+  function queuedRoute(id: string, taskId: string, routeId: string) {
     const route = db.entries.get(id, routeId);
     if (route?.kind !== "card" || route.card.kind !== "task_routed" || route.card.workItemId !== taskId) {
       throw new ApiError(404, "Route not found on this Task");
     }
     const message = db.messages.get(id, route.card.workItemMessageId);
-    if (!message || message.delivery !== "queued") throw new ApiError(409, "Only queued routes can be reassigned");
+    if (!message || message.workItemId !== taskId || message.delivery !== "queued") {
+      throw new ApiError(409, "Only queued routes can be reassigned");
+    }
+    return { route: { ...route, card: route.card }, message };
+  }
+
+  function reassign(project: Project, route: ReassignWorkItemResponse, message: WorkItemMessage, targetId: string) {
+    const { id } = project;
+    const { card } = route;
+    const taskId = card.workItemId;
     const target = check(id, targetId);
     acceptsMessages(target);
     guardWorkerText(target, message.text);
-    const card: TaskRoutedCard = route.card;
     if (taskId === targetId) return { ...route, card };
     const updated = projectState.write(id, tx => {
       tx.task(check(id, taskId));
@@ -938,6 +946,7 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
         : changedTestFiles;
       const evidence: WorkItemCandidate = {
         ...candidate, reviewVerdict: pendingReady.verdict,
+        personInstructionCount: db.personInstructionCount(projectId, [id]),
         ...(falsification && { falsification: summarizeFalsification(falsification, taskTestFiles) }),
       };
       await mutateWorktrees(project.path, async () => {
@@ -1021,9 +1030,9 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
     return { ...record, item: record.item };
   }
 
-  function requireNoHostCheck(taskId: string) {
+  function requireNoHostCheck(taskId: string, code?: string) {
     if (hostChecks.has(taskId)) {
-      throw new ApiError(409, "A host check is already running for this Task. This request left it running. Wait for the result, then try again.");
+      throw new ApiError(409, "A host check is already running for this Task. This request left it running. Wait for the result, then try again.", undefined, code);
     }
   }
 
@@ -1612,7 +1621,7 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
   }
 
   return {
-    check, records, occupied, prepare, boardContext, queue, reassign, cancel, discard, rebaseRetest, land, activity, refreshWait, reconcile, watchdog, pump,
+    check, records, occupied, prepare, boardContext, queue, queuedRoute, reassign, cancel, discard, rebaseRetest, land, activity, refreshWait, reconcile, watchdog, pump,
     sweepTemp,
     runHostCheck, approveCandidate, requestRework, decideAcceptance, retryAcceptance, stageRevision, watchReviews, guardWorkerText, scanWorkerEvent,
     stop() {
@@ -1622,8 +1631,6 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
       return Promise.allSettled([...active.values(), ...landings.values(), ...checks.map(run => run.done)]);
     },
     fromSession: (id: string, sessionId: string) => db.tasks.byField(id, "$.item.sessionId", sessionId)[0],
-    /** True when the Task is closed or stopping, so it can never take another message. */
-    closedToMessages: (record: TaskRecord) => closedStates.has(record.item.state) || stopping.has(record.item.id),
     async candidateDiff(project: Project, taskId: string) {
       const { item, integrationAttempt, integrationId } = check(project.id, taskId);
       const { candidateSha, targetSha, diffFlags, checks, hostCheck, falsification } = item;
