@@ -609,6 +609,44 @@ export const STRINGS_EN = {
     notReadyReason: "Task is no longer ready",
     landRefusedTitle: "Merge refused",
     landRefusedCandidateLabel: "Candidate",
+    landRefusal: {
+      pathSeparator: ", ",
+      pathsWithMore: (paths: string, remaining: number) => `${paths} and ${remaining} more`,
+      localChangesTracked: (paths: string) =>
+        `The checkout has local changes in ${paths}. Commit or move these changes, then click Merge again.`,
+      localChangesTrackedNoPaths:
+        "The checkout has local changes. Commit or move these changes, then click Merge again.",
+      localChangesUntracked: (paths: string) =>
+        `The checkout has local files in ${paths}. Move these files out of the checkout, then click Merge again.`,
+      localChangesUntrackedNoPaths:
+        "The checkout has local files. Move these files out of the checkout, then click Merge again.",
+      ignoredOverlap: (paths: string) =>
+        `Merge would overwrite ignored local files (${paths}). Move them out of the checkout, then click Merge again.`,
+      ignoredOverlapNoPaths:
+        "Merge would overwrite ignored local files. Move them out of the checkout, then click Merge again.",
+      wrongBranch: (currentBranch: string, expectedBranch: string) =>
+        `The checkout is on branch ${currentBranch}. Switch to ${expectedBranch}, then click Merge again.`,
+      wrongBranchDetached: (expectedBranch: string) =>
+        `The checkout is not on a branch. Switch to ${expectedBranch}, then click Merge again.`,
+      wrongBranchUnknown:
+        "The checkout is on the wrong branch. Switch to the target branch, then click Merge again.",
+      gitOperation:
+        "Finish the Git operation in the checkout, then click Merge again.",
+      hiddenIndex: (paths: string) =>
+        `Git skips changes to ${paths}. Set Git to check these files again, then click Merge again.`,
+      hiddenIndexNoPaths:
+        "Git skips changes to some files in the index. Set Git to check them again, then click Merge again.",
+      conflicts: (paths: string) =>
+        `Resolve the Git conflicts in ${paths}, then click Merge again.`,
+      conflictsNoPaths:
+        "Resolve the Git conflicts in the checkout, then click Merge again.",
+      recoveryNeeded: (paths: string) =>
+        `The last Merge was interrupted. Check ${paths} in the checkout, then click Merge again.`,
+      recoveryNeededNoPaths:
+        "The last Merge was interrupted. Check the branch, index, and files in the checkout, then click Merge again.",
+      candidateChanged:
+        "The Task has a newer candidate since you clicked Merge. Review the latest candidate, then click Merge again.",
+    },
     mergeRebuildingTitle: "Rebuilding",
     mergeRebuildingNotice: (targetBranch: string) =>
       `${targetBranch} moved since this was checked. Rebuilding and retesting; click Merge again when it's ready.`,
@@ -1143,6 +1181,14 @@ export const STRINGS_EN = {
     awaitingApproval: "Awaiting approval",
     usingTool: (toolLabel: string) => `Using ${toolLabel}…`,
     responding: "Responding…",
+    acceptanceCheckingBaseline: "Checking hidden acceptance tests on main",
+    acceptanceCheckingRevision: "Checking a revised acceptance package",
+    acceptanceCheckingBaselineMany: (count: number) =>
+      `Checking ${count} hidden acceptance packages on main`,
+    acceptanceCheckingRevisionMany: (count: number) =>
+      `Checking ${count} revised acceptance packages`,
+    acceptanceCheckingMixedMany: (count: number) =>
+      `Checking ${count} hidden acceptance packages`,
   },
   legibility: {
     reconnectingLastKnown: "Reconnecting · last known state",
@@ -1800,6 +1846,44 @@ export const STRINGS_ZH: StringsCatalog = {
     notReadyReason: "任务已不再就绪",
     landRefusedTitle: "合并被拒绝",
     landRefusedCandidateLabel: "候选提交",
+    landRefusal: {
+      pathSeparator: "、",
+      pathsWithMore: (paths: string, remaining: number) => `${paths} 等另外 ${remaining} 个`,
+      localChangesTracked: (paths: string) =>
+        `项目文件夹在 ${paths} 有本地改动。提交或移走这些改动后，再点一次合并。`,
+      localChangesTrackedNoPaths:
+        "项目文件夹中有本地改动。提交或移走这些改动后，再点一次合并。",
+      localChangesUntracked: (paths: string) =>
+        `项目文件夹中有本地文件 ${paths}。把这些文件移出项目文件夹后，再点一次合并。`,
+      localChangesUntrackedNoPaths:
+        "项目文件夹中有本地文件。把这些文件移出项目文件夹后，再点一次合并。",
+      ignoredOverlap: (paths: string) =>
+        `合并会覆盖被忽略的本地文件（${paths}）。把这些文件移出项目文件夹后，再点一次合并。`,
+      ignoredOverlapNoPaths:
+        "合并会覆盖被忽略的本地文件。把这些文件移出项目文件夹后，再点一次合并。",
+      wrongBranch: (currentBranch: string, expectedBranch: string) =>
+        `项目文件夹当前在 ${currentBranch} 分支，切到 ${expectedBranch} 后再点合并。`,
+      wrongBranchDetached: (expectedBranch: string) =>
+        `项目文件夹当前不在任何分支上，切到 ${expectedBranch} 后再点合并。`,
+      wrongBranchUnknown:
+        "项目文件夹当前不在目标分支上，切到目标分支后再点合并。",
+      gitOperation:
+        "请先完成项目文件夹中正在进行的 Git 操作，再点一次合并。",
+      hiddenIndex: (paths: string) =>
+        `Git 正在跳过对 ${paths} 的改动。让 Git 重新检查这些文件后，再点一次合并。`,
+      hiddenIndexNoPaths:
+        "Git 正在跳过索引中部分文件的改动。让 Git 重新检查这些文件后，再点一次合并。",
+      conflicts: (paths: string) =>
+        `先解决 ${paths} 中的 Git 冲突，再点一次合并。`,
+      conflictsNoPaths:
+        "先解决项目文件夹中的 Git 冲突，再点一次合并。",
+      recoveryNeeded: (paths: string) =>
+        `上一次合并被中断，需要检查 ${paths}。确认无误后，再点一次合并。`,
+      recoveryNeededNoPaths:
+        "上一次合并被中断，需要检查项目文件夹的分支、暂存区和文件。确认无误后，再点一次合并。",
+      candidateChanged:
+        "点击合并后任务已有新的候选提交，请查看最新候选提交后再点合并。",
+    },
     mergeRebuildingTitle: "正在重建并重测",
     mergeRebuildingNotice: (targetBranch: string) =>
       `上次检查后 ${targetBranch} 分支已有新提交，正在重建并重新测试；就绪后再点击“合并”。`,
@@ -2308,6 +2392,14 @@ export const STRINGS_ZH: StringsCatalog = {
     awaitingApproval: "等待审批",
     usingTool: (toolLabel: string) => `正在使用${toolLabel}…`,
     responding: "正在回复…",
+    acceptanceCheckingBaseline: "正在 main 上跑隐藏验收测试",
+    acceptanceCheckingRevision: "正在检查修订后的隐藏验收测试",
+    acceptanceCheckingBaselineMany: (count: number) =>
+      `正在 main 上跑 ${count} 套隐藏验收测试`,
+    acceptanceCheckingRevisionMany: (count: number) =>
+      `正在检查 ${count} 套修订后的隐藏验收测试`,
+    acceptanceCheckingMixedMany: (count: number) =>
+      `正在跑 ${count} 套隐藏验收测试`,
   },
   legibility: {
     reconnectingLastKnown: "正在重新连接 · 显示最近已知状态",

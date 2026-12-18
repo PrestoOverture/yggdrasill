@@ -16,6 +16,7 @@ import {
 import {
   deriveCardActions,
   formatConflictMarkersFailure,
+  formatMergeRefusalReason,
   getActiveMergeRebuild,
   getActiveMergeRefusal,
   getQuestionResolutionLabel,
@@ -607,7 +608,12 @@ export function ConversationCardView({
                   {formatShortSha(card.failure.candidateSha)}
                 </code>
               </div>
-              <div className="m8-card-error-text">{card.detail}</div>
+              <div className="m8-card-error-text">
+                {formatMergeRefusalReason({
+                  refusal: card.failure.refusal,
+                  reason: card.detail,
+                })}
+              </div>
               <div className="m8-card-actions">
                 <button
                   type="button"

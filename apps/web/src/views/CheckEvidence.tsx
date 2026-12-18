@@ -12,10 +12,11 @@ import { STRINGS, getStrings, type UiLocale } from "../i18n/strings.js";
 import { formatBoardTimestamp, formatShortSha } from "../state/board.js";
 import { formatLocalizedDateTime } from "../state/m8-legibility.js";
 import { describeAcceptance } from "../state/m8-acceptance.js";
-import type {
-  ActiveMergeRebuild,
-  ActiveMergeRefusal,
-  ConflictMarkersSummary,
+import {
+  formatMergeRefusalReason,
+  type ActiveMergeRebuild,
+  type ActiveMergeRefusal,
+  type ConflictMarkersSummary,
 } from "../state/m8-cards.js";
 import {
   buildFalsificationViewModel,
@@ -835,15 +836,17 @@ export function MergeRefusalNotice({
 }) {
   if (!refusal) return null;
   const strings = getStrings(locale);
+  const formattedReason = formatMergeRefusalReason(refusal, strings);
   return (
     <div
       className={`m8-merge-refusal-notice ${compact ? "is-compact" : ""}`}
       role="alert"
       data-merge-refused="true"
       data-candidate-sha={refusal.candidateSha}
+      data-refusal-kind={refusal.refusal?.kind ?? undefined}
     >
       <strong className="m8-merge-refusal-label">{strings.cards.landRefusedTitle}</strong>
-      <p className="m8-merge-refusal-reason">{refusal.reason}</p>
+      <p className="m8-merge-refusal-reason">{formattedReason}</p>
     </div>
   );
 }

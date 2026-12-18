@@ -1902,7 +1902,7 @@ describe("M8 Web Shell SSR rendering against stubbed runtime", () => {
     expect(refusedHtml).toContain('data-card-variant="land_refused"');
     expect(refusedHtml).toContain(STRINGS.cards.landRefusedTitle);
     expect(refusedHtml).not.toContain(STRINGS.cards.kinds.task_failed);
-    expect(refusedHtml).toContain("Registered checkout has local modifications");
+    expect(refusedHtml).toContain("The checkout has local changes in src/records.ts.");
     expect(refusedHtml).toContain("ddddddd");
     expect(refusedHtml).toContain("d".repeat(40));
     expect(refusedHtml).toContain(STRINGS.cards.openLandButton);

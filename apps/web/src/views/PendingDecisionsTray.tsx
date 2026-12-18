@@ -248,10 +248,36 @@ export function ConversationLiveBar({
 }) {
   const showStopButton = Boolean(liveBar.canStop && liveBar.activeTurnId && onStop);
   const hasNotice = Boolean(stopNotice || stopError);
+  const hasLeftActivity = Boolean(liveBar.activityText || showStopButton);
+  const hasAcceptanceRow = Boolean(liveBar.acceptanceCheck);
+  const inlineAcceptanceInMainRow = hasAcceptanceRow && !hasLeftActivity;
+  const hasMainRow = Boolean(hasLeftActivity || liveBar.countsText || inlineAcceptanceInMainRow);
+  const isAnimated =
+    (liveBar.activityAnimated || hasAcceptanceRow) && !liveBar.disconnected;
 
   if (!liveBar.visible && !hasNotice) {
     return null;
   }
+
+  const acceptanceNode = liveBar.acceptanceCheck ? (
+    <div
+      className={`m8-live-bar-acceptance ${
+        !inlineAcceptanceInMainRow && hasMainRow ? "has-divider" : ""
+      }`}
+      data-acceptance-checks-count={liveBar.acceptanceCheck.count}
+      data-acceptance-phase={liveBar.acceptanceCheck.phase}
+      title={liveBar.acceptanceCheck.startedTitle ?? undefined}
+    >
+      <span
+        className={`m8-live-bar-dot m8-live-bar-acceptance-dot ${
+          !liveBar.disconnected ? "is-animated" : ""
+        }`}
+        data-disconnected={liveBar.disconnected ? "true" : undefined}
+        aria-hidden="true"
+      />
+      <span className="m8-live-bar-acceptance-text">{liveBar.acceptanceCheck.text}</span>
+    </div>
+  ) : null;
 
   return (
     <div
@@ -264,42 +290,49 @@ export function ConversationLiveBar({
           role="status"
           aria-live="polite"
           data-disconnected={liveBar.disconnected ? "true" : undefined}
-          data-animated={liveBar.activityAnimated && !liveBar.disconnected ? "true" : "false"}
+          data-animated={isAnimated ? "true" : "false"}
           data-can-stop={showStopButton ? "true" : "false"}
+          data-has-acceptance-checks={hasAcceptanceRow ? "true" : undefined}
         >
-          <div className="m8-live-bar-left">
-            {liveBar.activityText && (
-              <div className="m8-live-bar-activity">
-                <span
-                  className={`m8-live-bar-dot ${
-                    liveBar.activityAnimated && !liveBar.disconnected ? "is-animated" : ""
-                  }`}
-                  data-disconnected={liveBar.disconnected ? "true" : undefined}
-                  aria-hidden="true"
-                />
-                <span className="m8-live-bar-activity-text">{liveBar.activityText}</span>
+          {hasMainRow && (
+            <div className="m8-live-bar-main">
+              <div className="m8-live-bar-left">
+                {liveBar.activityText && (
+                  <div className="m8-live-bar-activity">
+                    <span
+                      className={`m8-live-bar-dot ${
+                        liveBar.activityAnimated && !liveBar.disconnected ? "is-animated" : ""
+                      }`}
+                      data-disconnected={liveBar.disconnected ? "true" : undefined}
+                      aria-hidden="true"
+                    />
+                    <span className="m8-live-bar-activity-text">{liveBar.activityText}</span>
+                  </div>
+                )}
+                {showStopButton && (
+                  <button
+                    type="button"
+                    className="btn btn-xs btn-subtle m8-live-bar-stop-btn"
+                    data-action="stop-coordinator"
+                    data-turn-id={liveBar.activeTurnId ?? undefined}
+                    disabled={stopping}
+                    onClick={() => {
+                      if (liveBar.activeTurnId && onStop) {
+                        onStop(liveBar.activeTurnId);
+                      }
+                    }}
+                  >
+                    {stopping ? STRINGS.conversation.stopping : STRINGS.conversation.stop}
+                  </button>
+                )}
+                {inlineAcceptanceInMainRow && acceptanceNode}
               </div>
-            )}
-            {showStopButton && (
-              <button
-                type="button"
-                className="btn btn-xs btn-subtle m8-live-bar-stop-btn"
-                data-action="stop-coordinator"
-                data-turn-id={liveBar.activeTurnId ?? undefined}
-                disabled={stopping}
-                onClick={() => {
-                  if (liveBar.activeTurnId && onStop) {
-                    onStop(liveBar.activeTurnId);
-                  }
-                }}
-              >
-                {stopping ? STRINGS.conversation.stopping : STRINGS.conversation.stop}
-              </button>
-            )}
-          </div>
-          {liveBar.countsText && (
-            <span className="m8-live-bar-counts">{liveBar.countsText}</span>
+              {liveBar.countsText && (
+                <span className="m8-live-bar-counts">{liveBar.countsText}</span>
+              )}
+            </div>
           )}
+          {!inlineAcceptanceInMainRow && acceptanceNode}
         </div>
       )}
       {stopNotice && (
