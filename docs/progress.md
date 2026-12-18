@@ -1110,3 +1110,10 @@ Ranked list, skill comparison and the skill's gaps are in `docs/dogfood/2026-12-
   - Align first through the briefing. There is no server gate until a blind vague-request rerun shows one is needed. A Stop control sits beside coordinator activity.
   - `#n` routes only when it leads the message, with a destination chip and Reassign to Coordinator.
   - Person instructions to a Task reach the coordinator at review, and the Ready surfaces show a count.
+- 32.1 (`065c72a`, Codex, merged `7169b10`): Merge refusals now say what to fix.
+  - They name up to five blocking paths and the remaining count.
+  - Covered: untracked files, modified files, renames (both sides), files Git skips, and ignored files the candidate would overwrite.
+  - A wrong branch names the current and expected branch.
+  - Each message ends with what to do and "then click Merge again". The merge rules are unchanged.
+  - Checks: worktree and `main` 913 pass / 4 skip / 0 fail; typecheck and build OK.
+- 32.3 (Codex): stopped partway on a Codex usage limit (resets 21:55). The partial work stays in its worktree; it resumes at 22:00, together with 32.4 (Q1 Merge rule, Codex).
