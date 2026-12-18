@@ -1163,3 +1163,8 @@ Ranked list, skill comparison and the skill's gaps are in `docs/dogfood/2026-12-
   - 33.1 (Codex): a structured `landRefusal` (kind, paths, branches); acceptance packages in the coordinator briefing; project-level acceptance check activity exposed to the web.
   - 33.2 (Gemini): Board chrome follows the UI language; a rebuild notice where Merge was; Markdown fixes; ZH copy.
   - Then 33.3 (Gemini): a localized refusal reason and a visible acceptance check, built on 33.1.
+- 33.1 (`0e89e88`, Codex; merged): three server additions, each with an English fallback.
+  - **Merge refusals carry structured details.** `landRefusal` and the `land_refused` card gain `kind` (`local_changes`, `ignored_overlap`, `wrong_branch`, `git_operation`, `hidden_index`, `conflicts`, `recovery_needed`, `candidate_changed`, `other`). They can also carry `paths` (at most 50, plus a `more` count), `hasTracked`, `currentBranch` and `expectedBranch`. The English `reason` stays as the fallback.
+  - **The coordinator briefing lists acceptance packages.** It shows non-retired packages (newest 24) with version, state, active version and linked Tasks, so after Stop or a restart the coordinator still knows them.
+  - **Running acceptance checks not tied to a Task are visible.** `ProjectConversation.acceptanceChecks [{packageId, phase: baseline | revision, since}]` is sent over REST and WS.
+  - **Checks:** merged with main in the worktree: 946 pass / 4 skip / 0 fail; typecheck and build OK.
