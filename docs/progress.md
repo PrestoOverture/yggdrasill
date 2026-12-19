@@ -1185,3 +1185,35 @@ Ranked list, skill comparison and the skill's gaps are in `docs/dogfood/2026-12-
   - the rail chrome is Chinese at L0 and L1.
 - Part L, the live server, was not run. Claude stopped the server the run had started (port 4497) and deleted its throwaway repo and data dir.
 - The clean align-first test (L1 and L2) is still open.
+
+**UI acceptance 33 (a Claude worker, Opus 5.5, in Gemini's place; demo stub + live server on port 4497 with Docker off): 8 PASS, 4 FAIL, 1 not testable.**
+
+**Passed:**
+- **Clean align-first test (L1).** The vague request "照着 SPEC.md 把后端做出来" got a plan with recommendations and a question in about 26 s, with 0 Tasks, no Board and no acceptance package. The spec gave no hint to discuss anything first.
+- **ZH Merge refusal (L4).** The reason names only the overlapping `README.md`, not `.DS_Store`.
+- **Merge after undoing the edit (L5).** `.DS_Store` was kept byte for byte.
+- **Stop (L3).** The coordinator knew the acceptance package's state without asking for an ID.
+
+**Failed:**
+- **L2.** The hidden acceptance package went to `infra_error` because Docker was off, so no acceptance line ever showed. The coordinator ran an unexplained `docker info`, then asked in prose whether to start Docker or skip. Nothing ran for 3.5 min, and the first Task appeared only after a second answer.
+- **D4.** Every timer is frozen in the demo, so the acceptance line's time doesn't move.
+- **D3.** The Task thread shows an English rebuild event in ZH, and the card header still reads "可以合并" during the rebuild.
+- **D2.** The tool-call card in the Board rail shows English `completed` / `Output`.
+- **D5** was not testable: no seeded table or `<id>` message.
+
+**Other findings:**
+- A review came in English in a Chinese conversation.
+- Autonomous worker permission doesn't stick without "保存设置", though the dialog says it takes effect at once.
+- After Stop, the coordinator asked again for a choice the person had already made.
+- After a merge, the last card is still the refusal.
+- Coordinator approval cards don't say why.
+- The run left Claude CLI transcripts in `~/.claude/projects/-Users-kwang-projects-ygg-accept-33-repo*`.
+
+**Next:** 34.1 (Codex) covers:
+- acceptance readiness (Docker) in the briefing, offered as a choice inside the alignment proposal;
+- a visible card when acceptance can't run;
+- blocking decisions through `ask_question`;
+- Stop context keeping the last proposal, the person's reply and who created each Task;
+- the person's language in reviews.
+
+The frontend items wait for the person's choice of seat while Gemini is out.
