@@ -1223,3 +1223,10 @@ The frontend items wait for the person's choice of seat while Gemini is out.
   - **`acceptance_blocked` card.** A new card `{packageId, version, state: infra_error | rejected, detail}` is posted once per version, and it wakes the coordinator. Codex added minimal web rendering for it; 34.2's seat styles it later.
   - **Stop context.** The briefing after Stop carries the last proposal and the person's reply verbatim (within bounds), plus which request and turn created each Task.
   - **Checks.** After merging main in the worktree: 959 pass / 4 skip / 0 fail. Typecheck and build OK.
+- 34.2 (`9b84cba`, a Claude worker in the Gemini seat; Gemini reviews it on return; merged):
+  - **Localized rebuild text.** The rebuild event and the Ready header ("正在重建") during a rebuild are now localized.
+  - **Localized Task thread timeline.** Tool status, Output, Thought, Plan and the other timeline labels are localized, which also covers the Board rail's Task view.
+  - **Worker permission saves on choice.** Choosing a worker permission saves it at once and shows "已保存 · 已生效". The old value comes back if the save fails.
+  - **Merged Tasks.** A refusal followed by a merge is muted and tagged "后来已合并". A merged Task's Merge tab reads "已合并到 main · sha".
+  - **Demo stub.** The demo clock ticks. The stub seeds a table with `<br>` and a review that contains `&lt;id&gt;`.
+  - **Checks.** After merging main (34.1) in the worktree: 971 pass, 4 skip, 0 fail. Typecheck and build pass.
