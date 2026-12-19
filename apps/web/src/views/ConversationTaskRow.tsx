@@ -9,6 +9,7 @@ import {
 } from "../state/worker-mark.js";
 import { LandConfirmationBox, MergeRebuildNotice, MergeRefusalNotice } from "./CheckEvidence.js";
 import { WorkerMark } from "./WorkerMark.js";
+import { jumpToApprovalCard } from "./approval-jump.js";
 
 function TaskRowStatusIcon({
   tone,
@@ -293,6 +294,23 @@ export function ConversationTaskRow({
             {row.isMerging && (
               <span className="meta-pill">{STRINGS.legibility.states.merging}</span>
             )}
+          </div>
+        )}
+
+        {row.reviewBlockedByCardId && (
+          <div className="m8-live-task-actions">
+            <button
+              type="button"
+              className="btn btn-xs m8-live-task-approval-link"
+              data-review-blocked-by={row.reviewBlockedByCardId}
+              title={STRINGS.approvalContext.reviewWaitingForApproval}
+              onClick={event => {
+                event.stopPropagation();
+                if (row.reviewBlockedByCardId) jumpToApprovalCard(row.reviewBlockedByCardId);
+              }}
+            >
+              {STRINGS.approvalContext.showApproval}
+            </button>
           </div>
         )}
       </div>

@@ -29,6 +29,7 @@ import { isLandRefusedCard } from "./m8-cards.js";
 import {
   getActiveMergeRebuild,
   getActiveMergeRefusal,
+  getReviewApprovalBlockerCardId,
   type ActiveMergeRebuild,
   type ActiveMergeRefusal,
 } from "./m8-tasks.js";
@@ -138,6 +139,8 @@ export type TaskRowViewModel = {
   mergeRefusal: ActiveMergeRefusal | null;
   mergeRebuild: ActiveMergeRebuild | null;
   failureOneLine: string | null;
+  /** Card id of the coordinator approval a Reviewing Task's review is waiting on, if any. */
+  reviewBlockedByCardId: string | null;
   worker: TaskWorkerMarkViewModel;
   tooltip: string;
 };
@@ -1369,6 +1372,7 @@ export function deriveTaskRowViewModel(params: {
         ? strings.legibility.states.needsReply
         : null;
 
+  const reviewBlockedByCardId = getReviewApprovalBlockerCardId(item);
   const activeStall = findActiveUnclearedStall(item, lifecycleCards);
   let lastFailedIdx = -1;
   for (let i = 0; i < lifecycleCards.length; i += 1) {
@@ -1412,6 +1416,9 @@ export function deriveTaskRowViewModel(params: {
   } else if (needsYouKind !== null) {
     tone = "needs_you";
     statusLabel = needsYouLabel ?? strings.legibility.states.waiting;
+  } else if (reviewBlockedByCardId !== null) {
+    tone = "needs_you";
+    statusLabel = strings.approvalContext.reviewWaitingForApproval;
   } else if (state === "ready") {
     if (mergeRefusal) {
       tone = "ready";
@@ -1558,6 +1565,7 @@ export function deriveTaskRowViewModel(params: {
     mergeRefusal,
     mergeRebuild,
     failureOneLine,
+    reviewBlockedByCardId,
     worker,
     tooltip,
   };

@@ -70,6 +70,8 @@ function DecisionTrayCard({
         <ApprovalDecisionPanel
           approvalKey={entry.id}
           commandText={entry.card.title}
+          purpose={entry.card.purpose}
+          touchesCheckout={entry.card.touchesCheckout}
           toolKind={entry.card.toolKind}
           headlineId={headingId}
           options={entry.card.options}

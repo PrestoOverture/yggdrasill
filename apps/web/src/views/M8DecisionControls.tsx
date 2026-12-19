@@ -208,9 +208,46 @@ export function ApprovalOptionButtons({
  * approval option buttons. Long commands start collapsed behind a short preview
  * that can be expanded and collapsed at any time without gating approval options.
  */
+/**
+ * The agent's own one-line purpose and a checkout warning shown above a pending approval command.
+ * Renders nothing when the server sent neither, or when the purpose only repeats the command.
+ */
+export function ApprovalContextLines({
+  commandText,
+  purpose,
+  touchesCheckout,
+  locale,
+}: {
+  commandText: string;
+  purpose?: string;
+  touchesCheckout?: boolean;
+  locale?: UiLocale;
+}) {
+  const strings = getStrings(locale);
+  const line = purpose?.replace(/\s+/g, " ").trim() ?? "";
+  const showPurpose = line !== "" && line !== commandText.replace(/\s+/g, " ").trim();
+  if (!showPurpose && !touchesCheckout) return null;
+  return (
+    <div className="m8-approval-context">
+      {showPurpose && (
+        <p className="m8-approval-purpose" data-approval-purpose="true" title={line}>
+          {line}
+        </p>
+      )}
+      {touchesCheckout && (
+        <p className="m8-approval-checkout-warning" data-approval-touches-checkout="true" role="note">
+          <span aria-hidden="true">⚠</span> {strings.approvalContext.touchesCheckout}
+        </p>
+      )}
+    </div>
+  );
+}
+
 export function ApprovalDecisionPanel({
   approvalKey,
   commandText,
+  purpose,
+  touchesCheckout,
   toolKind,
   headlineId,
   headlineClassName,
@@ -226,6 +263,8 @@ export function ApprovalDecisionPanel({
 }: {
   approvalKey?: string;
   commandText: string;
+  purpose?: string;
+  touchesCheckout?: boolean;
   toolKind?: ToolKind;
   headlineId?: string;
   headlineClassName?: string;
@@ -324,6 +363,12 @@ export function ApprovalDecisionPanel({
       data-command-long={analysis.isLong ? "true" : "false"}
       data-command-expanded={isExpanded ? "true" : "false"}
     >
+      <ApprovalContextLines
+        commandText={commandText}
+        purpose={purpose}
+        touchesCheckout={touchesCheckout}
+        locale={locale}
+      />
       <div className="m8-approval-command-row">
         {toolLabel && (
           <span className="m8-tool-kind-badge" data-tool-kind={toolKind}>

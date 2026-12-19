@@ -5,7 +5,7 @@ import type {
   SessionInfo,
   SessionStatus,
 } from "@ygg/protocol";
-import { STRINGS } from "../i18n/strings.js";
+import { STRINGS, STRINGS_ZH, getStrings, type StringsCatalog } from "../i18n/strings.js";
 import type { WorkspaceState } from "./workspace.js";
 
 export type PlanEntry = {
@@ -131,6 +131,30 @@ export function getSessionModeControl({ mode, status }: Pick<SessionInfo, "mode"
   };
 }
 
+const AUTONOMOUS_MODE_IDS = new Set(["bypassPermissions", "agent-full-access"]);
+const ASK_MODE_IDS = new Set(["default", "workspace-write", "read-only", "plan"]);
+
+/**
+ * Localized text for a status event's coded mode note. Known modes get the person-facing autonomy
+ * label with the raw id; unknown modes show the raw id. Unknown codes return null so the caller keeps
+ * the server's English `detail`.
+ */
+export function formatModeNote(
+  note: { code: string; mode: string } | undefined,
+  strings: StringsCatalog = getStrings(),
+): string | null {
+  if (!note || note.code !== "effective_mode" || !note.mode.trim()) return null;
+  const mode = note.mode.trim();
+  const friendly = AUTONOMOUS_MODE_IDS.has(mode)
+    ? strings.settings.workerAutonomyAutonomousLabel
+    : ASK_MODE_IDS.has(mode)
+      ? strings.settings.workerAutonomyAskLabel
+      : null;
+  const open = strings === STRINGS_ZH ? "（" : " (";
+  const close = strings === STRINGS_ZH ? "）" : ")";
+  return strings.codedNotices.modeNote(friendly ? `${friendly}${open}${mode}${close}` : mode);
+}
+
 export function deriveSessionStatus(
   fallbackStatus: SessionStatus,
   events: readonly AgentEvent[],
@@ -138,9 +162,9 @@ export function deriveSessionStatus(
   for (let i = events.length - 1; i >= 0; i -= 1) {
     const event = events[i];
     if (event?.kind === "status") {
-      return event.detail !== undefined
-        ? { status: event.status, detail: event.detail }
-        : { status: event.status };
+      if (event.detail === undefined) return { status: event.status };
+      const sentinel = event.detail === "background" || event.detail === "no_output";
+      return { status: event.status, detail: (!sentinel && formatModeNote(event.modeNote)) || event.detail };
     }
   }
   return { status: fallbackStatus };
@@ -328,7 +352,7 @@ export function deriveSessionViewModel(
         if (event.detail && event.detail !== "background") {
           const detail = event.detail === "no_output"
             ? ["Agent returned nothing — it may need login", ...(event.authDescriptions ?? [])].join("\n")
-            : event.detail;
+            : formatModeNote(event.modeNote) ?? event.detail;
           timeline.push({
             kind: "status_notice",
             key: `st-${index}`,

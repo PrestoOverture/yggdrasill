@@ -327,14 +327,20 @@ export function localizeBoardM8Decision(
   locale: UiLocale = getUiLocale(),
 ): BoardM8Decision {
   const strings = getStrings(locale);
-  if (!decision.task) return decision;
+  const reviewTask = decision.kind === "approval" ? decision.reviewTask : undefined;
+  if (!decision.task && !reviewTask) return decision;
   return {
     ...decision,
-    task: {
-      ...decision.task,
-      label: strings.boardEvidence.taskRef(decision.task.number),
-    },
-  };
+    ...(decision.task && {
+      task: {
+        ...decision.task,
+        label: strings.boardEvidence.taskRef(decision.task.number),
+      },
+    }),
+    ...(reviewTask && {
+      reviewTask: { ...reviewTask, label: strings.boardEvidence.taskRef(reviewTask.number) },
+    }),
+  } as BoardM8Decision;
 }
 
 export function localizeBoardM8Upcoming(
