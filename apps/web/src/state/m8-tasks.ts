@@ -753,6 +753,14 @@ export function groupWorkItemsForSidebar(items: readonly WorkItem[]): TaskSideba
 }
 
 /**
+ * Card id of the coordinator approval that a Reviewing Task's review waits on (`blockedBy`), or null.
+ */
+export function getReviewApprovalBlockerCardId(item: WorkItem | undefined | null): string | null {
+  if (item?.state !== "reviewing" || item.blockedBy?.kind !== "coordinator_approval") return null;
+  return item.blockedBy.cardId || null;
+}
+
+/**
  * Derives human-readable status label, visual tone, and optional sublabel for a WorkItem.
  * When `options.disconnected` is true, in-flight live states are presented as disconnected
  * rather than falsely appearing live.
@@ -810,6 +818,9 @@ function getLiveWorkItemStatusMeta(
     case "reviewing":
       if (mergeRefusal) {
         return { label: STRINGS.task.status.reviewingMergeRefused, tone: "danger" };
+      }
+      if (item.blockedBy?.kind === "coordinator_approval") {
+        return { label: STRINGS.approvalContext.reviewWaitingForApproval, tone: "warning" };
       }
       return { label: STRINGS.task.status.reviewing, tone: "active" };
     case "waiting": {

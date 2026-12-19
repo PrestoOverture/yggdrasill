@@ -3466,7 +3466,8 @@ describe("M8 Web Shell SSR rendering against stubbed runtime", () => {
     );
     expect(sidebarHtml).toContain("#24");
     expect(sidebarHtml).toContain("Add prefix fallback to lookup");
-    expect(sidebarHtml).toContain("Reviewing");
+    // 35.2: the demo's #24 review waits on a coordinator approval, so the Reviewing label says so.
+    expect(sidebarHtml).toContain(STRINGS.approvalContext.reviewWaitingForApproval);
 
     const reviewingPanelHtml = renderToStaticMarkup(
       <TaskPanel
@@ -3488,7 +3489,7 @@ describe("M8 Web Shell SSR rendering against stubbed runtime", () => {
         cardCallbacks={noopCallbacks}
       />,
     );
-    expect(reviewingPanelHtml).toContain("Reviewing");
+    expect(reviewingPanelHtml).toContain(STRINGS.approvalContext.reviewWaitingForApproval);
     expect(reviewingPanelHtml).toContain(STRINGS.task.landReviewingNote);
     expect(reviewingPanelHtml).toContain(STRINGS.task.actions.land);
     expect(reviewingPanelHtml).not.toContain("m8-review-verdict-row");

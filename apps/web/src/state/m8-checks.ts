@@ -1034,7 +1034,10 @@ export function buildFalsificationViewModel(
               ? "warning"
               : "neutral";
   const isProvisional = !options?.isLanded;
-  const reason = falsification.reason?.trim() || null;
+  const reason =
+    falsification.reasonCode === "auto_falsify_disabled"
+      ? STRINGS.codedNotices.autoFalsifyDisabled
+      : falsification.reason?.trim() || null;
 
   const visibleTaskCases = scopedToTask ? taskCases.slice(0, MAX_INLINE_TASK_CASES) : [];
   const hiddenTaskCaseCount = scopedToTask ? Math.max(0, taskCases.length - visibleTaskCases.length) : 0;

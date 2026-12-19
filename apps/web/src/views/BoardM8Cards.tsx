@@ -214,10 +214,25 @@ export function BoardM8DecisionCard({
         onDispatchIntent={onDispatchIntent}
       />
 
+      {decision.kind === "approval" && decision.reviewTask && (
+        <button
+          type="button"
+          className="board-m8-review-task-line"
+          data-review-task={decision.reviewTask.workItemId}
+          disabled={disabledAll || !decision.reviewTask.openIntent.enabled}
+          title={decision.reviewTask.openIntent.disabledReason ?? decision.reviewTask.title}
+          onClick={() => decision.reviewTask && void onDispatchM8({ intent: decision.reviewTask.openIntent })}
+        >
+          {strings.approvalContext.reviewTaskWaiting(decision.reviewTask.number)}
+        </button>
+      )}
+
       {decision.kind === "approval" ? (
         <ApprovalDecisionPanel
           approvalKey={decision.cardId}
           commandText={decision.title}
+          purpose={decision.purpose}
+          touchesCheckout={decision.touchesCheckout}
           toolKind={decision.toolKind}
           headlineId={headlineId}
           headlineClassName="board-m8-card-title"

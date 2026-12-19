@@ -871,6 +871,8 @@ export function ConversationCardView({
             <ApprovalDecisionPanel
               approvalKey={entry.id}
               commandText={card.title}
+              purpose={card.purpose}
+              touchesCheckout={card.touchesCheckout}
               toolKind={card.toolKind}
               options={card.options}
               busy={busy}

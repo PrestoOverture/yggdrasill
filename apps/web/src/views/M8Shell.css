@@ -4309,3 +4309,83 @@
   background: var(--success-bg);
   border-color: transparent;
 }
+
+/* 35.2 — what an approval is for, and reviews waiting on a coordinator approval. */
+.m8-approval-context {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.m8-approval-purpose {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.4;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+.m8-approval-checkout-warning {
+  margin: 0;
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--warning);
+}
+
+.board-m8-review-task-line,
+.board-m8-review-blocked,
+.m8-task-review-blocked {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px;
+  width: fit-content;
+  max-width: 100%;
+  padding: 2px 8px;
+  border: 1px solid var(--warning);
+  border-radius: 999px;
+  background: var(--warning-bg);
+  color: var(--warning);
+  font-size: 11.5px;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+}
+
+.board-m8-review-task-line:disabled {
+  cursor: default;
+  opacity: 0.7;
+}
+
+.board-m8-review-task-line:hover:not(:disabled),
+.board-m8-review-task-line:focus-visible,
+.board-m8-review-blocked:hover,
+.board-m8-review-blocked:focus-visible,
+.m8-task-review-blocked:hover,
+.m8-task-review-blocked:focus-visible {
+  text-decoration: underline;
+}
+
+.board-m8-review-blocked-link,
+.m8-task-review-blocked-link {
+  font-weight: 500;
+  opacity: 0.85;
+}
+
+.board-m8-review-blocked-link::after,
+.m8-task-review-blocked-link::after {
+  content: " →";
+}
+
+.m8-task-review-blocked {
+  margin-top: 4px;
+}
+
+.board-m8-working-item:has(.board-m8-review-blocked-row) {
+  flex-wrap: wrap;
+}
+
+.board-m8-review-blocked-row {
+  flex: 1 0 100%;
+  min-width: 0;
+}

@@ -110,6 +110,7 @@ import { BoardNodeMarkers, ConcernIcon, ConcernMarker, FeatureName, FeatureSigna
 import type { TaskPanelTab } from "./ConversationCardView.js";
 import { DraftBoardDialog } from "./DraftBoardDialog.js";
 import { MoveFeatureDialog } from "./MoveFeatureDialog.js";
+import { jumpToApprovalCard } from "./approval-jump.js";
 
 type BoardViewProps = {
   api: ApiClient;
@@ -1155,6 +1156,21 @@ export function L1FeatureRail({
                             </span>
                           )}
                         </div>
+                        {entry.blockedBy?.kind === "coordinator_approval" && (
+                          <div className="board-m8-review-blocked-row">
+                            <button
+                              type="button"
+                              className="board-m8-review-blocked"
+                              data-review-blocked-by={entry.blockedBy.cardId}
+                              onClick={() => entry.blockedBy && jumpToApprovalCard(entry.blockedBy.cardId)}
+                            >
+                              <span>{boardStrings.approvalContext.reviewWaitingForApproval}</span>
+                              <span className="board-m8-review-blocked-link">
+                                {boardStrings.approvalContext.showApproval}
+                              </span>
+                            </button>
+                          </div>
+                        )}
                         <MergeRebuildNotice rebuild={mergeRebuild} locale={rail.boardLocale} compact />
                       </div>
                     );

@@ -17,6 +17,7 @@ import { resolveTaskWorkerMark } from "../state/worker-mark.js";
 import { AgentQuotaHint } from "./AgentQuotaHint.js";
 import { CopyMarkdownButton, MarkdownText, UserMessageText } from "./MarkdownText.js";
 import { WorkerMark } from "./WorkerMark.js";
+import { jumpToApprovalCard } from "./approval-jump.js";
 import { isCheckingAcceptance } from "../state/m8-acceptance.js";
 import { formatShortSha } from "../state/board.js";
 import {
@@ -46,6 +47,7 @@ import {
   formatWorkItemEffectiveModeTitle,
   getActiveMergeRebuild,
   getActiveMergeRefusal,
+  getReviewApprovalBlockerCardId,
   getWorkItemActions,
   getWorkItemDependencyBlocker,
   getWorkItemEffectiveMode,
@@ -367,6 +369,7 @@ export function TaskPanel({
     [workItem, disconnected, activeMergeRefusal, activeMergeRebuild],
   );
   const headerBase = useMemo(() => getWorkItemHeaderBase(workItem), [workItem]);
+  const reviewBlockedByCardId = getReviewApprovalBlockerCardId(workItem);
   const effectiveMode = getWorkItemEffectiveMode(workItem);
   const cachedModelNames = useMemo(
     () => readCachedModelDisplayNames(),
@@ -546,6 +549,18 @@ export function TaskPanel({
             <span>{statusMeta.label}</span>
           </span>
         </div>
+
+        {reviewBlockedByCardId && (
+          <button
+            type="button"
+            className="m8-task-review-blocked"
+            data-review-blocked-by={reviewBlockedByCardId}
+            title={STRINGS.approvalContext.reviewWaitingForApproval}
+            onClick={() => jumpToApprovalCard(reviewBlockedByCardId)}
+          >
+            <span className="m8-task-review-blocked-link">{STRINGS.approvalContext.showApproval}</span>
+          </button>
+        )}
 
         <div
           className="m8-task-panel-worker"

@@ -1670,6 +1670,7 @@ export function createM8StubRuntime(): M8StubRuntime {
       createdAt: "2026-12-04T09:00:00.000Z",
       updatedAt: "2026-12-04T09:01:00.000Z",
       state: "reviewing",
+      blockedBy: { kind: "coordinator_approval", cardId: "approval-review-24" },
       sessionId: "worker-24",
       effectiveMode: { id: "agent-full-access", name: "Full access" },
       worktreeId: "tree-24",
@@ -3462,6 +3463,35 @@ export function createM8StubRuntime(): M8StubRuntime {
     }
   }
 
+  // A coordinator approval that Task #24's review is waiting on (35.2): purpose, checkout warning, blockedBy.
+  seedEntries.push(
+    conversationEntrySchema.parse(
+      {
+        id: "approval-review-24",
+        projectId: "records",
+        seq: (seedEntries.at(-1)?.seq ?? 0) + 1,
+        createdAt: "2026-12-04T09:01:30.000Z",
+        kind: "card",
+        card: {
+          kind: "approval",
+          sessionId: "coordinator-1",
+          requestId: "permission-review-24",
+          title: "git worktree add ../records-review-24 ygg/task-24 && cd ../records-review-24 && bun test",
+          purpose: "Re-run Task #24's tests in a separate worktree before finishing its review",
+          touchesCheckout: true,
+          toolCallId: "review-24-tests",
+          toolKind: "execute",
+          options: [
+            { optionId: "allow", name: "Allow once", kind: "allow_once" },
+            { optionId: "allow-always", name: "Always allow git worktree add", kind: "allow_always" },
+            { optionId: "deny", name: "Reject once", kind: "reject_once" },
+          ],
+          resolution: null,
+        },
+      }
+    ),
+  );
+
   seedEntries.push(
     conversationEntrySchema.parse({
       id: "created-33",
@@ -4511,6 +4541,12 @@ export function createM8StubRuntime(): M8StubRuntime {
         if (task && task.state === "waiting") {
           const { wait: _wait, ...rest } = task;
           updateWorkItem({ ...rest, state: "working", updatedAt: now, lastActivityAt: now }, rev);
+        }
+      }
+      for (const item of getProjectWorkItems(projectId)) {
+        if (item.state === "reviewing" && item.blockedBy?.cardId === cardId) {
+          const { blockedBy: _blockedBy, ...rest } = item;
+          updateWorkItem({ ...rest, updatedAt: now, lastActivityAt: now }, rev);
         }
       }
       emitBoardM8(projectId, rev);

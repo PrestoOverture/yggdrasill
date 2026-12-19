@@ -1229,6 +1229,16 @@ export const STRINGS_EN = {
     acceptanceCheckingMixedMany: (count: number) =>
       `Checking ${count} hidden acceptance packages`,
   },
+  approvalContext: {
+    touchesCheckout: "Writes in your project folder",
+    reviewTaskWaiting: (taskNumber: number) => `Review of #${taskNumber} is waiting for this approval`,
+    reviewWaitingForApproval: "Review waiting for your approval",
+    showApproval: "Show approval",
+  },
+  codedNotices: {
+    modeNote: (label: string) => `Effective mode: ${label}`,
+    autoFalsifyDisabled: "Automatic falsification is disabled",
+  },
   legibility: {
     reconnectingLastKnown: "Reconnecting · last known state",
     coordinatorOrigin: "Coordinator",
@@ -2478,6 +2488,16 @@ export const STRINGS_ZH: StringsCatalog = {
       `正在检查 ${count} 套修订后的隐藏验收测试`,
     acceptanceCheckingMixedMany: (count: number) =>
       `正在跑 ${count} 套隐藏验收测试`,
+  },
+  approvalContext: {
+    touchesCheckout: "会写入你的项目文件夹",
+    reviewTaskWaiting: (taskNumber: number) => `#${taskNumber} 的审查正在等这项批准`,
+    reviewWaitingForApproval: "审查在等你批准",
+    showApproval: "查看审批",
+  },
+  codedNotices: {
+    modeNote: (label: string) => `有效模式：${label}`,
+    autoFalsifyDisabled: "自动证伪检查已关闭",
   },
   legibility: {
     reconnectingLastKnown: "正在重新连接 · 显示最近已知状态",

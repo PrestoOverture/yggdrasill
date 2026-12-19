@@ -3114,6 +3114,7 @@ describe("Conversation legibility (27.3)", () => {
     // Resolve all pending approvals in demo (including the Codex one via its allow_always optionId)
     await stub.m8.resolveApprovalCard("records", "approval", { optionId: "allow" });
     await stub.m8.resolveApprovalCard("records", "approval-2", { optionId: "allow" });
+    await stub.m8.resolveApprovalCard("records", "approval-review-24", { optionId: "allow" });
     await stub.m8.resolveApprovalCard("records", "approval-codex", {
       optionId: "accept_execpolicy_amendment",
     });
