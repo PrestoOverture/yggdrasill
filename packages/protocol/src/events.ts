@@ -23,8 +23,16 @@ export const agentQuotaErrorSchema = z.object({
 });
 export type AgentQuotaError = z.infer<typeof agentQuotaErrorSchema>;
 
+export const modeNoteSchema = z.object({ code: z.literal("effective_mode"), mode: z.string() });
+
+export const approvalContext = {
+  purpose: z.string().optional(),
+  touchesCheckout: z.literal(true).optional(),
+};
+
 export const permissionRequestSchema = z.object({
   ...subagentTag,
+  ...approvalContext,
   requestId: z.string(),
   toolCallId: z.string().optional(),
   toolKind: z.string().optional(),
@@ -86,6 +94,7 @@ export const agentEventSchema = z.discriminatedUnion("kind", [
   }),
   z.object({
     kind: z.literal("status"), status: sessionStatusSchema, detail: z.string().optional(),
+    modeNote: modeNoteSchema.optional(),
     authDescriptions: z.array(z.string()).optional(),
   }),
   z.object({ kind: z.literal("error"), message: z.string(), quota: agentQuotaErrorSchema.optional() }),

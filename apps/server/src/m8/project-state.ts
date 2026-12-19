@@ -17,10 +17,15 @@ export function createProjectState(store: Store, publish: (frame: M8ServerUpdate
     const revision = ++project.revision;
     // Tasks whose `stall` must match their uncleared watchdog cards when this write ends.
     const stallChecks = new Set<string>();
+    const reviewTurn = project.turn?.review && project.turn;
+    let coordinatorApprovalChanged = false;
 
     function entry<T extends ConversationEntry>(value: T): T {
       db.entries.set(projectId, value.id, value);
       if (value.kind === "card" && value.card.kind === "task_stalled") stallChecks.add(value.card.workItemId);
+      if (value.kind === "card" && value.card.kind === "approval" && !value.card.workItemId) {
+        coordinatorApprovalChanged = true;
+      }
       frames.push({ type: "m8_conversation_entry", revision, entry: value });
       return value;
     }
@@ -59,6 +64,24 @@ export function createProjectState(store: Store, publish: (frame: M8ServerUpdate
       },
     });
     for (const workItemId of stallChecks) syncStall(projectId, workItemId, revision, frames);
+    // A queued review can share the coordinator session. Only the active review owns the wait.
+    if (reviewTurn?.review && (coordinatorApprovalChanged || project.turn?.id !== reviewTurn.id)) {
+      const record = db.tasks.get(projectId, reviewTurn.review.workItemId);
+      if (record?.item.state === "reviewing" && record.review?.turnId === reviewTurn.id) {
+        const sessionId = project.conversation.coordinator?.sessionId;
+        const card = project.turn?.id === reviewTurn.id && sessionId === record.review.sessionId
+          ? db.pendingDecisionCards(projectId).find(({ card }) =>
+            card.kind === "approval" && !card.workItemId && card.sessionId === sessionId)
+          : undefined;
+        if (record.item.blockedBy?.cardId !== card?.id) {
+          const item = { ...record.item };
+          if (card) item.blockedBy = { kind: "coordinator_approval", cardId: card.id };
+          else delete item.blockedBy;
+          db.tasks.set(projectId, item.id, { ...record, item });
+          frames.push({ type: "m8_work_item", revision, workItem: item });
+        }
+      }
+    }
     db.saveProject(project);
     return { result, publish: () => frames.forEach(publish) };
   }

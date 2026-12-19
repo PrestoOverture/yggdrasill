@@ -419,7 +419,7 @@ test("POST approval resolves a persisted permission request and sends the chosen
     const approval = await h.waitForEvent(id, "approval_request");
     expect(h.store.getSession(id)?.status).toBe("awaiting_approval");
     expect(h.sessions.listPendingApprovals()).toEqual([{
-      sessionId: id, requestId: approval.requestId, toolCallId: "tool-approval", title: "Write a file",
+      sessionId: id, requestId: approval.requestId, toolCallId: "tool-approval", title: "Write a file", purpose: "Write a file",
       options: [
         { optionId: "allow-current", name: "Allow", kind: "allow_once" },
         { optionId: "reject-current", name: "Reject", kind: "reject_once" },
@@ -440,6 +440,19 @@ test("POST approval resolves a persisted permission request and sends the chosen
   } finally {
     await h.close();
   }
+});
+
+test("missing ACP description and title leave purpose absent, including on the fallback title", async () => {
+  const h = await harness();
+  try {
+    const { id } = await h.createSession();
+    await h.api("POST", `/sessions/${id}/prompt`, { text: "approve without purpose" });
+    const approval = await h.waitForEvent(id, "approval_request");
+    expect(approval.title).toBe("Tool call");
+    expect(approval).not.toHaveProperty("purpose");
+    await h.api("POST", `/sessions/${id}/approval`, { requestId: approval.requestId, optionId: "reject-current" });
+    await h.waitForEvent(id, "turn_end");
+  } finally { await h.close(); }
 });
 
 test("announced ACP subagents route nested activity into the parent stream", async () => {

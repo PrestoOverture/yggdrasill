@@ -174,6 +174,7 @@ export function createCoordinator(store: Store, projectState: ProjectStateManage
       tx.project.conversation.coordinator = {
         profileId, model: session.model, sessionId: session.id, status: "starting",
         activeTurnId: turn.id,
+        modeNote: session.mode && { code: "effective_mode", mode: session.mode.currentId },
         detail: session.mode && `Effective agent mode is ${JSON.stringify(session.mode.currentId)}.`,
       };
       tx.conversation();
@@ -230,10 +231,10 @@ export function createCoordinator(store: Store, projectState: ProjectStateManage
     const recent = records.slice(-8).filter(record => !open.includes(record));
     const origins = open.map(({ item, chainId, creationMessageId, createdByTurnId }) => {
       const request = db.entries.get(id, chainId);
-      return {
-        taskNumber: item.number, requestId: chainId, createdByTurnId, creationMessageId,
-        request: request?.kind === "message" && request.message.role === "user" ? request.message.text.slice(0, 160) : undefined,
-      };
+      const said = request?.kind === "message" && request.message.role === "user"
+        ? ` after the person said ${JSON.stringify(request.message.text.slice(0, 160))}${request.message.text.length > 160 ? "…" : ""}` : "";
+      const ids = { taskNumber: item.number, requestId: chainId, createdByTurnId, creationMessageId };
+      return `You created #${item.number} on ${item.createdAt.slice(0, 10)}${said}. ${JSON.stringify(ids)}`;
     });
     const tasks = [...open, ...recent].map(({ item }) => ({
       id: item.id, number: item.number, title: item.title.slice(0, 150), brief: item.brief.slice(0, 180),
@@ -301,7 +302,7 @@ export function createCoordinator(store: Store, projectState: ProjectStateManage
       `Project decisions (Markdown):\n${decisions.slice(0, 2400)}`,
       `get_board summary (call the tool for full details):\n${JSON.stringify(summary).slice(0, 5000)}`,
       `Open and recent Tasks:\n${JSON.stringify(tasks).slice(0, 4800)}`,
-      ...(origins.length ? [`You created these open Tasks as coordinator. Their originating person requests and turns (history only):\n${JSON.stringify(origins)}`] : []),
+      ...(origins.length ? [`You created these open Tasks as coordinator. When recapping the plan or progress, say explicitly which Tasks you dispatched. Origins (history only):\n${origins.join("\n")}`] : []),
       ...(acceptance.length ? [
         `Acceptance packages (latest version and state, activeVersion is frozen, use acceptance_status for details):\n${JSON.stringify(acceptance)}`,
         ...(packages.length > acceptance.length ? [`${packages.length - acceptance.length} older packages omitted.`] : []),
@@ -536,7 +537,7 @@ export function createCoordinator(store: Store, projectState: ProjectStateManage
       starting.add(id);
       projectState.write(id, tx => {
         tx.project.conversation.coordinator = { ...conversation.coordinator!, status: "starting",
-          activeTurnId: turn.id, activity: undefined, detail: undefined, quotaError: undefined };
+          activeTurnId: turn.id, activity: undefined, modeNote: undefined, detail: undefined, quotaError: undefined };
         tx.conversation();
       });
     }
@@ -561,7 +562,7 @@ export function createCoordinator(store: Store, projectState: ProjectStateManage
           const coordinator = tx.project.conversation.coordinator;
           if (coordinator) {
             tx.project.conversation.coordinator = { ...coordinator, status: "error", activity: undefined, activeTurnId: undefined,
-              detail: error instanceof ApiError ? error.message : "Coordinator could not start a turn" };
+              modeNote: undefined, detail: error instanceof ApiError ? error.message : "Coordinator could not start a turn" };
             tx.conversation();
           }
         });
@@ -606,7 +607,7 @@ export function createCoordinator(store: Store, projectState: ProjectStateManage
       db.turns.set(id, turnId, { ...active, state: "stopped" });
       tx.project.turn = undefined;
       tx.project.conversation.coordinator = { ...selected, sessionId: null, activeTurnId: undefined,
-        status: "closed", activity: undefined, detail: restartDetail };
+        status: "closed", activity: undefined, modeNote: undefined, detail: restartDetail };
       tx.conversation();
       for (const entry of db.pendingDecisionCards(id)) {
         if (entry.card.kind === "approval" && entry.card.sessionId === selected.sessionId) {
@@ -664,6 +665,7 @@ export function createCoordinator(store: Store, projectState: ProjectStateManage
         const coordinator = tx.project.conversation.coordinator;
         if (coordinator?.sessionId !== sessionId) return;
         tx.project.conversation.coordinator = { ...coordinator, status: event.status, detail: event.detail,
+          modeNote: event.modeNote,
           activeTurnId: event.detail !== "background" && (event.status === "running" || event.status === "awaiting_approval")
             ? tx.project.turn?.id : undefined,
           activity: event.status === "running" ? activity(sessionId) : undefined,
@@ -743,7 +745,7 @@ export function createCoordinator(store: Store, projectState: ProjectStateManage
         const interrupted = Boolean(turns.length || streams.length || session?.status === "interrupted");
         if (interrupted || old.status !== "error") {
           tx.project.conversation.coordinator = {
-            ...old, activity: undefined, activeTurnId: undefined, status: interrupted ? "interrupted" : "closed", detail: restartDetail, quotaError: undefined,
+            ...old, activity: undefined, activeTurnId: undefined, status: interrupted ? "interrupted" : "closed", modeNote: undefined, detail: restartDetail, quotaError: undefined,
           };
         }
         tx.conversation();

@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { acceptanceSettingsSchema } from "./acceptance.js";
 import { agentChoiceSchema, agentSettingsSchema } from "./agent-settings.js";
-import { agentQuotaErrorSchema, approvalOptionSchema, sessionStatusSchema, toolKindSchema } from "./events.js";
+import { agentQuotaErrorSchema, approvalContext, approvalOptionSchema, modeNoteSchema, sessionStatusSchema, toolKindSchema } from "./events.js";
 import {
   gitShaSchema, landRefusalDetailsSchema, workItemCandidateSchema, workItemCheckSchema, workItemMessageDeliverySchema, workItemMessageSchema, workItemSchema,
   workItemStallSchema,
@@ -33,6 +33,7 @@ export const projectCoordinatorSchema = z.object({
   ...agentChoiceSchema.shape,
   sessionId: z.string().min(1).nullable(),
   status: sessionStatusSchema,
+  modeNote: modeNoteSchema.optional(),
   activity: projectCoordinatorActivitySchema.optional(),
   activeTurnId: z.string().min(1).optional(),
   detail: z.string().optional(),
@@ -82,6 +83,7 @@ const cardOrigin = z.object({
 });
 
 export const approvalCardSchema = cardOrigin.extend({
+  ...approvalContext,
   kind: z.literal("approval"),
   requestId: z.string().min(1),
   title: z.string(),

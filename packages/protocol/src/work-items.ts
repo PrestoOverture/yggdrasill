@@ -202,12 +202,16 @@ const workItemFields = z.object({
   hostCheckRunning: z.literal(true).optional(),
 });
 
+export const reviewBlockerSchema = z.object({
+  kind: z.literal("coordinator_approval"), cardId: z.string().min(1),
+});
+
 export const workItemSchema = z.discriminatedUnion("state", [
   workItemFields.extend({ state: workItemStateSchema.extract([
     "queued", "working", "failed", "interrupted", "cancelled", "discarded",
   ]) }),
   workItemFields.extend({ state: z.literal("waiting"), wait: workItemWaitSchema }),
-  workItemFields.extend({ state: z.literal("reviewing"), ...workItemCandidateSchema.shape }),
+  workItemFields.extend({ state: z.literal("reviewing"), blockedBy: reviewBlockerSchema.optional(), ...workItemCandidateSchema.shape }),
   workItemFields.extend({ state: z.enum(["ready", "landing"]), ...workItemCandidateSchema.shape }),
   workItemFields.extend({
     state: z.literal("landed"),

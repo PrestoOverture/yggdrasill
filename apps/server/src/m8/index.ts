@@ -80,6 +80,7 @@ export function createM8Engine(store: Store, sessions: SessionManager, hub: Retu
         tx.card({
           kind: "approval", sessionId, workItemId: taskId, requestId: event.requestId, title: event.title,
           toolKind: toolKindSchema.safeParse(event.toolKind).data,
+          purpose: event.purpose, touchesCheckout: event.touchesCheckout,
           options: event.options, toolCallId: event.toolCallId, subagentId: event.subagentId, resolution: null,
         });
         if (taskId) tasks.refreshWait(tx, tasks.check(id, taskId));

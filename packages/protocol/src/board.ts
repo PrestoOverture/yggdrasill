@@ -173,6 +173,7 @@ export const falsificationCaseSchema = testIdentitySchema.extend({
 export const falsificationSummarySchema = z.object({
   outcome: z.enum(["completed", "declined", "skipped", "error"]),
   reason: z.string().optional(),
+  reasonCode: z.literal("auto_falsify_disabled").optional(),
   counts: z.object({
     falsified: z.int().nonnegative(), unfalsified: z.int().nonnegative(),
     error: z.int().nonnegative(), missing: z.int().nonnegative(),

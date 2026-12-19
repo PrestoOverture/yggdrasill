@@ -4,16 +4,14 @@ import type { TaskRecord } from "../store/m8.js";
 
 /**
  * Board mode (M12): the M8 records the Board scene compiles from. Synchronous, so every record shares one revision.
- * Pending cards come from SQLite, never a conversation page. Coordinator permission (shell) approvals carry no
- * Task and stay in the conversation.
+ * Pending worker and coordinator cards come from SQLite, independently of conversation pagination.
  */
 export function readBoardM8Snapshot(
   store: Store, projectId: string, boardContext: (record: TaskRecord) => BoardM8TaskContext,
 ): BoardM8Snapshot {
   const { revision } = store.m8.project(projectId);
   const records = store.m8.tasks.list(projectId);
-  const cards = store.m8.pendingDecisionCards(projectId).filter(({ card }) =>
-    card.kind === "question" || (card.kind === "approval" && Boolean(card.workItemId)));
+  const cards = store.m8.pendingDecisionCards(projectId);
   const tasks = new Map(records.filter(({ item }) => ["ready", "working", "reviewing", "landing"].includes(item.state))
     .map(record => [record.item.id, boardContext(record)] as const));
   return { revision, includeWorkStatus: true, workItems: records.map(({ item }) => item), cards, tasks };
