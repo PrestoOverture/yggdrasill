@@ -5,6 +5,9 @@ export const newRed = { test: "private feature check", kind: "new", outcome: "fa
 export const keepGreen = { test: "existing behavior", kind: "keep", outcome: "pass" } as const;
 
 export class FakePackageEngine implements ContainerEngine {
+  probeResult: Awaited<ReturnType<ContainerEngine["probe"]>> = "ready";
+  async probe() { return this.probeResult; }
+
   readonly volumes = new Map<string, Record<string, string>>();
   readonly uploads: { volume: string; image: string; files: Record<string, string> }[] = [];
   readonly copies: PackageVolumeRevision[] = [];

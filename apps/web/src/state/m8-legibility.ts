@@ -1787,6 +1787,11 @@ export function buildConversationTimeline(params: {
       continue;
     }
 
+    if (card.kind === "acceptance_blocked") {
+      items.push({ kind: "card", id: entry.id, seq: entry.seq, createdAt: entry.createdAt, entry });
+      continue;
+    }
+
     if (card.kind === "approval") {
       // Pending approvals belong in the tray; resolved approvals live in the Task panel.
       continue;

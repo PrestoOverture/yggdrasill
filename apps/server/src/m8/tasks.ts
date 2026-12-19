@@ -5,7 +5,7 @@ import type {
   ReassignWorkItemResponse, WorkItem, WorkItemCandidate, WorkItemCheck, WorkItemMessage, WorkItemReviewVerdict, WorkItemWait,
 } from "@ygg/protocol";
 import { makeAcceptanceLand } from "../acceptance/board-evidence.js";
-import { exposesPackage, type createAcceptancePackages } from "../acceptance/packages.js";
+import { exposesPackage, type createAcceptancePackages, type PackageVersion } from "../acceptance/packages.js";
 import { acceptanceFailed, acceptanceFailingCount, acceptanceSummary } from "../acceptance/task-evidence.js";
 import { BoardError, gitLine, openRepository } from "../board/git.js";
 import { committedBoard } from "../board/files.js";
@@ -196,7 +196,7 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
     attachment();
     const dependsOn = [...new Set(request.dependsOn)];
     for (const dependency of dependsOn) check(id, dependency);
-    return (tx: ProjectStateWrite, chainId: string, relatedChainIds?: string[]): WorkItem => {
+    return (tx: ProjectStateWrite, chainId: string, relatedChainIds?: string[], confirmationId?: string): WorkItem => {
       sessions.agents.worker(tx.project.settings, request, true);
       const others = records(id);
       const overlapping = others.filter(({ item }) =>
@@ -210,7 +210,11 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
         createdAt: date(), updatedAt: date(),
       };
       const item: WorkItem = wait ? { ...base, state: "waiting", wait } : { ...base, state: "queued" };
-      const record = update({ item, chainId, relatedChainIds, acceptance: attachment() }, {});
+      const turn = confirmationId ? undefined : tx.project.turn;
+      const record = update({ item, chainId, relatedChainIds, acceptance: attachment(),
+        createdByTurnId: turn?.id,
+        creationMessageId: confirmationId ?? turn?.conversationMessageId ?? turn?.carried?.messageIds[0],
+      }, {});
       tx.task(record);
       // A Task can attach the previous frozen version while its revision is checking.
       if (record.acceptance) clearProjectCheck(tx, record.acceptance.packageId);
@@ -760,10 +764,20 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
   }
 
   // Stage public changes in the package transaction and publish only after it commits.
-  function stageAcceptanceCheck(project: Project, packageId: string, version?: number) {
-    if (version === undefined) {
-      if (!db.project(project.id).conversation.acceptanceChecks?.some(check => check.packageId === packageId)) return;
-      return projectState.stage(project.id, tx => clearProjectCheck(tx, packageId)).publish;
+  function stageAcceptanceCheck(project: Project, check: Pick<PackageVersion, "packageId" | "version" | "state" | "infraError">) {
+    const { packageId, state, version, infraError } = check;
+    if (state !== "checking") {
+      if (state === "frozen" && !db.project(project.id).conversation.acceptanceChecks?.some(check => check.packageId === packageId)) return;
+      return projectState.stage(project.id, tx => {
+        clearProjectCheck(tx, packageId);
+        if (state === "frozen") return;
+        // Only server-authored reasons belong on a public card. Keep test data private.
+        const detail = state === "rejected" ? "Hidden acceptance tests did not meet the baseline requirements."
+          : infraError === "cancelled" ? "The hidden acceptance check was cancelled."
+          : infraError === "interrupted" ? "The hidden acceptance check was interrupted."
+          : `Hidden acceptance tests could not run: ${infraError ?? "The runner failed."}`;
+        tx.card({ kind: "acceptance_blocked", packageId, version, state, detail });
+      }).publish;
     }
     const attached = version === 1 ? [] : records(project.id).filter(record => record.acceptance?.packageId === packageId);
     if (!attached.length) {

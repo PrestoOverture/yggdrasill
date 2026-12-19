@@ -281,6 +281,7 @@ export function ConversationCardView({
           );
         })()}
       </header>
+      {card.kind === "acceptance_blocked" && <p>{card.detail}</p>}
 
       {card.kind === "task_created" && actions.kind === "task_created" && (
         <div className="m8-card-body">

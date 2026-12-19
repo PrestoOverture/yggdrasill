@@ -1,5 +1,5 @@
 import {
-  type AgentChoice, acceptanceCancelInputSchema, acceptanceCancelOutputSchema, acceptanceFreezeInputSchema, acceptanceFreezeOutputSchema,
+  type AgentChoice, acceptanceReadinessSchema, acceptanceCancelInputSchema, acceptanceCancelOutputSchema, acceptanceFreezeInputSchema, acceptanceFreezeOutputSchema,
   acceptanceRetireInputSchema, acceptanceRetireOutputSchema,
   acceptanceReviseInputSchema, acceptanceReviseOutputSchema, acceptanceStatusInputSchema, acceptanceStatusOutputSchema,
   approveCandidateRequestSchema, askCoordinatorQuestionRequestSchema, askWorkItemQuestionRequestSchema,
@@ -11,7 +11,7 @@ import { acceptancePackageContract } from "../acceptance/contract.js";
 import { autonomousWorkerEligible } from "../agents/registry.js";
 import { BoardError } from "../board/git.js";
 import { ApiError } from "../http/errors.js";
-import { alignFirst } from "../m8/alignment.js";
+import { alignFirst, blockingDecision } from "../m8/alignment.js";
 import { instructionText } from "../m8/person-instructions.js";
 import type { M8Engine } from "../m8/index.js";
 import type { Profiles } from "../profiles/store.js";
@@ -67,11 +67,15 @@ export function registerTaskTools(mcp: McpService, engine: M8Engine, profiles?: 
       return;
     }
     server.registerTool("ask_question", {
-      description: "Post a question only when work needs the person's decision. Use Board feature IDs from get_board for a scoped question. The answer arrives as a coordinator turn.",
+      description: `${blockingDecision} Use the person's language and Board feature IDs from get_board for a scoped question. The answer arrives as a coordinator turn.`,
       inputSchema: askCoordinatorQuestionRequestSchema,
     }, request => result(() => tools.ask(request)));
+    server.registerTool("acceptance_readiness", {
+      description: "Check local Docker availability and the project default image before proposing hidden acceptance. No network or image pull.",
+      inputSchema: z.object({}), annotations: { readOnlyHint: true },
+    }, () => result(() => tools.acceptance.readiness(), value => JSON.stringify(acceptanceReadinessSchema.parse(value))));
     server.registerTool("acceptance_freeze", {
-      description: `${alignFirst} Submit private acceptance files inline and start two checks on the base commit. Wait for the completion wake. ${acceptancePackageContract}`,
+      description: `${alignFirst} Check the briefing or acceptance_readiness first. Submit private acceptance files inline for two checks on the base commit. The result includes readiness (ready or a reason). Checking means submitted, not proof of execution. Wait for the completion wake. ${blockingDecision} ${acceptancePackageContract}`,
       inputSchema: acceptanceFreezeInputSchema.omit({ cacheMounts: true }), outputSchema: acceptanceFreezeOutputSchema,
     }, input => result(() => tools.acceptance.freeze(input)));
     server.registerTool("acceptance_status", {
@@ -132,12 +136,12 @@ export function registerTaskTools(mcp: McpService, engine: M8Engine, profiles?: 
       inputSchema: workItemToolTargetSchema, annotations: { readOnlyHint: true },
     }, ({ workItemId }) => result(() => tools.diff(workItemId), workerData));
     server.registerTool("approve_candidate", {
-      description: "Approve an exact reviewing candidate against its Task brief as amended by the person. Supply a one-line verdict for the person.",
+      description: "Approve an exact reviewing candidate against its Task brief as amended by the person. Supply a one-line verdict in the person's language.",
       inputSchema: approveCandidateRequestSchema,
     }, ({ workItemId, candidateSha, attempt, summary }) =>
       result(() => tools.approveCandidate(workItemId, candidateSha, attempt, summary)));
     server.registerTool("request_rework", {
-      description: "Send actionable findings about an exact reviewing candidate to its worker for rework. Never undo a person's instruction. Use acceptance_revise for a conflicting hidden package.",
+      description: "Send actionable findings in the person's language about an exact reviewing candidate to its worker for rework. Never undo a person's instruction. Use acceptance_revise for a conflicting hidden package.",
       inputSchema: requestReworkRequestSchema,
     }, ({ workItemId, candidateSha, attempt, findings }) =>
       result(() => tools.requestRework(workItemId, candidateSha, attempt, findings)));

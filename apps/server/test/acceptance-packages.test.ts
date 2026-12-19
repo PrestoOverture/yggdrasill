@@ -53,6 +53,19 @@ async function until<T>(find: () => T | undefined | false): Promise<T> {
   }
 }
 
+test("readiness shares the short daemon probe but evaluates image settings per request", async () => {
+  const f = await fixture();
+  try {
+    let probes = 0;
+    f.engine.probe = async () => { probes++; return "ready"; };
+    const sibling = f.store.addProject(join(f.root, "another-project")).project;
+    const snapshots = await Promise.all([f.packages.readiness(f.project.id), f.packages.readiness(sibling.id),
+      f.packages.readiness(sibling.id, "override")]);
+    expect(snapshots).toEqual([{ ready: true }, { ready: false, reason: expect.stringContaining("No default acceptance image") }, { ready: true }]);
+    expect(probes).toBe(1);
+  } finally { await f.close(); }
+});
+
 test("streams inline bytes to a volume, records two reports, and wakes on freeze", async () => {
   const f = await fixture();
   const gate = Promise.withResolvers<void>();
@@ -67,7 +80,8 @@ test("streams inline bytes to a volume, records two reports, and wakes on freeze
     const status = f.status(ref);
     expect(status).toMatchObject({ state: "frozen", baseRuns: [{ tests: [keepGreen, newRed] }, { tests: [keepGreen, newRed] }] });
     expect(status.stalled).toBeUndefined();
-    expect(f.wakes).toEqual([{ ...ref, state: "frozen", infraError: undefined, problems: [] }]);
+    expect(ref.readiness).toEqual({ ready: true });
+    expect(f.wakes).toEqual([{ packageId: ref.packageId, version: 1, state: "frozen", infraError: undefined, problems: [] }]);
     const volume = `ygg-acc-${ref.packageId}-v1`;
     expect(f.engine.uploads).toEqual([{ volume, image: "override", files: f.files }]);
     expect(f.engine.runs).toHaveLength(2);
