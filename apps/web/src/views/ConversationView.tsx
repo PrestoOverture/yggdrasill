@@ -29,6 +29,7 @@ import {
   deriveComposerDestinationChip,
   executeComposerSubmit,
   executeStopCoordinatorTurn,
+  getLatestLandedSeqByWorkItem,
   getReassignOptions,
   keepEditingClosedTaskOffer,
   resolveReassignSelection,
@@ -67,6 +68,7 @@ import {
   type ConnectionStatus,
 } from "../state/reconnect.js";
 import { ConversationCardView, type CardActionCallbacks } from "./ConversationCardView.js";
+import { DEMO_CLOCK_TICK_MS, tickDemoClock, type DemoClockAnchor } from "../state/demo-clock.js";
 import { ConversationTaskRow } from "./ConversationTaskRow.js";
 import { ConversationLiveBar, PendingDecisionsTray } from "./PendingDecisionsTray.js";
 import { AgentQuotaHint } from "./AgentQuotaHint.js";
@@ -394,6 +396,8 @@ type ConversationViewProps = {
   onRemoveAnchor: (anchor: { featureId: string; sampleId?: string }) => void;
   onOpenBoardAnchor: (target: { featureId: string; sampleId?: string }) => void;
   cardCallbacks: CardActionCallbacks;
+  /** Real clock; injectable so tests can drive the (demo) timers. */
+  now?: () => number;
 };
 
 export function ConversationView({
@@ -426,6 +430,7 @@ export function ConversationView({
   onRemoveAnchor,
   onOpenBoardAnchor,
   cardCallbacks,
+  now = Date.now,
 }: ConversationViewProps) {
   const [composer, setComposer] = useState<ComposerDraftState>(() => ({
     ...INITIAL_COMPOSER_STATE,
@@ -487,13 +492,20 @@ export function ConversationView({
     () => propPendingDecisions ?? derivePendingDecisionsFromEntries(entries),
     [propPendingDecisions, entries],
   );
+  const cardSuperseding = useMemo(
+    () => ({ latestLandedSeqByWorkItem: getLatestLandedSeqByWorkItem(entries) }),
+    [entries],
+  );
 
   // Single shared clock: 1s while any live timer is < 1m, 15s for longer live timers,
   // 30s while finished rows show relative completion times, and off when idle with no timed rows.
-  const [clockMs, setClockMs] = useState(() => Date.now());
+  // In demo mode the clock ticks too (see demo-clock.ts); `now` is injectable for tests.
+  const [clockMs, setClockMs] = useState(() => now());
   const clockIntervalMs = useMemo(
     () =>
-      disconnected || isDemoMode
+      isDemoMode
+        ? DEMO_CLOCK_TICK_MS
+        : disconnected
         ? null
         : resolveTaskRowClockIntervalMs({
             workItems,
@@ -506,18 +518,19 @@ export function ConversationView({
 
   useEffect(() => {
     if (clockIntervalMs === null) return;
-    setClockMs(Date.now());
-    const id = window.setInterval(() => setClockMs(Date.now()), clockIntervalMs);
+    setClockMs(now());
+    const id = window.setInterval(() => setClockMs(now()), clockIntervalMs);
     return () => window.clearInterval(id);
-  }, [clockIntervalMs]);
+  }, [clockIntervalMs, now]);
 
-  const effectiveNowMs = useMemo(
-    () =>
-      isDemoMode
-        ? resolveDemoClockMs(workItems, entries, clockMs, conversation?.acceptanceChecks)
-        : clockMs,
-    [isDemoMode, workItems, entries, clockMs, conversation?.acceptanceChecks],
-  );
+  const demoClockAnchorRef = useRef<DemoClockAnchor | null>(null);
+  const effectiveNowMs = useMemo(() => {
+    if (!isDemoMode) return clockMs;
+    const stable = resolveDemoClockMs(workItems, entries, clockMs, conversation?.acceptanceChecks);
+    const ticked = tickDemoClock(demoClockAnchorRef.current, stable, clockMs);
+    demoClockAnchorRef.current = ticked.anchor;
+    return ticked.nowMs;
+  }, [isDemoMode, workItems, entries, clockMs, conversation?.acceptanceChecks]);
 
   const cachedModelNames = useMemo(
     () => readCachedModelDisplayNames(),
@@ -931,6 +944,7 @@ export function ConversationView({
                     entry={item.entry}
                     workItemsById={workItemsById}
                     taskOutcomes={taskOutcomes}
+                    cardSuperseding={cardSuperseding}
                     callbacks={cardCallbacks}
                   />
                 );

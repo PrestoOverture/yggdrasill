@@ -1871,7 +1871,7 @@ describe("M8 Web Shell SSR rendering against stubbed runtime", () => {
       <ConversationCardView entry={entry} workItemsById={new Map()} callbacks={noopCallbacks} />,
     );
     expect(html).toContain('data-card-kind="task_rebuilding"');
-    expect(html).toContain(`<span class="muted-note">${detail}</span>`);
+    expect(html).toContain(`<span class="muted-note" data-rebuilding-event="true">${detail}</span>`);
     expect(html).not.toContain("m8-card-kind-label");
     expect(html).not.toContain("m8-card-body");
     expect(html).not.toContain("m8-card-error-text");

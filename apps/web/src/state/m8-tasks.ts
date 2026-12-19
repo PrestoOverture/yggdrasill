@@ -150,6 +150,22 @@ export type ActiveMergeRebuild = {
 const REBUILDING_DETAIL_PATTERN =
   /\b(?:target branch moved|rebuilding and (?:retesting|checking))\b/i;
 
+/**
+ * Person-facing text for a `task_rebuilding` card. The server's detail for a moved target
+ * branch is a fixed English sentence, so it is replaced with the localized one; any other
+ * (unknown) detail is shown as the server wrote it.
+ */
+export function formatTaskRebuildingDetail(
+  detail: string,
+  strings: { cards: { rebuildingEvent: string } } = STRINGS,
+): string {
+  const trimmed = detail.trim();
+  if (trimmed.length === 0 || REBUILDING_DETAIL_PATTERN.test(trimmed)) {
+    return strings.cards.rebuildingEvent;
+  }
+  return trimmed;
+}
+
 export type MergeRefusalSource =
   | readonly ConversationEntry[]
   | readonly ConversationCard[];

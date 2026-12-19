@@ -71,6 +71,8 @@ export type CardActionState =
       isLandRefused: boolean;
       candidateSha: string | null;
       canInspectLand: boolean;
+      /** A `land_refused` card whose Task merged afterwards: shown as settled history. */
+      mergedLater?: boolean;
     }
   | {
       kind: "task_stalled";
@@ -399,6 +401,11 @@ export type DeriveCardActionsOptions = {
    */
   latestTaskRebuildingByWorkItem?: ReadonlyMap<string, ActiveMergeRebuild>;
   /**
+   * Map of `workItemId -> seq of the latest task_landed card`, so an earlier `land_refused`
+   * card for a Task that merged afterwards reads as settled ("Merged later").
+   */
+  latestLandedSeqByWorkItem?: ReadonlyMap<string, number>;
+  /**
    * When rendered inside an already-open Task panel, the ID of that open Task so
    * `task_created` cards for the same Task do not offer a redundant "Open Task" action.
    */
@@ -484,7 +491,23 @@ export function deriveCardSupersedingMaps(
     latestBaseBehindCardIdByWorkItem: getLatestBaseBehindCardIdByWorkItem(entries),
     latestLandRefusedByWorkItem: getLatestLandRefusedByWorkItem(entries),
     latestTaskRebuildingByWorkItem: getLatestTaskRebuildingByWorkItem(entries),
+    latestLandedSeqByWorkItem: getLatestLandedSeqByWorkItem(entries),
   };
+}
+
+/**
+ * Finds the `seq` of the newest `task_landed` card for each `workItemId`.
+ */
+export function getLatestLandedSeqByWorkItem(
+  entries: readonly ConversationEntry[],
+): ReadonlyMap<string, number> {
+  const latest = new Map<string, number>();
+  for (const entry of entries) {
+    if (entry.kind !== "card" || entry.card.kind !== "task_landed") continue;
+    const prev = latest.get(entry.card.workItemId);
+    if (prev === undefined || entry.seq > prev) latest.set(entry.card.workItemId, entry.seq);
+  }
+  return latest;
 }
 
 /**
@@ -618,8 +641,12 @@ export function deriveCardActions(
     case "task_failed": {
       const workItem = workItemsById.get(card.workItemId);
       if (card.failure?.kind === "land_refused") {
+        const landedSeq = options?.latestLandedSeqByWorkItem?.get(card.workItemId);
+        const mergedLater =
+          workItem?.state === "landed" || (landedSeq !== undefined && landedSeq > entry.seq);
         const stillRelevant = Boolean(
-          workItem &&
+          !mergedLater &&
+            workItem &&
             (workItem.state === "ready" || workItem.state === "reviewing") &&
             workItem.candidateSha === card.failure.candidateSha,
         );
@@ -630,6 +657,7 @@ export function deriveCardActions(
           isLandRefused: true,
           candidateSha: card.failure.candidateSha,
           canInspectLand: workItemsById.has(card.workItemId),
+          ...(mergedLater ? { mergedLater: true } : {}),
         };
       }
       const latestOutcomeCardId = options?.latestOutcomeCardIdByWorkItem?.get(card.workItemId);

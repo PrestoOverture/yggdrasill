@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import type {
   AgentChoice,
   AgentEvent,
@@ -41,9 +41,12 @@ import {
   applyProjectSettingsSaveResult,
   executeProjectSettingsSave,
   createAcceptanceSettingsDraft,
+  executeWorkerAutonomySave,
   isProjectSettingsDraftDirty,
   resolveAutoFalsify,
   resolveWorkerAutonomy,
+  resyncDraftField,
+  type WorkerAutonomySaveStatus,
 } from "../state/m8-settings.js";
 import type { SessionViewModel } from "../state/viewModels.js";
 import { AcceptanceSettingsFields } from "./AcceptanceSettingsFields.js";
@@ -152,6 +155,7 @@ export function ProjectSettingsDialog({
   const [workerAutonomy, setWorkerAutonomy] = useState<WorkerAutonomy>(() =>
     resolveWorkerAutonomy(settings),
   );
+  const [autonomySave, setAutonomySave] = useState<WorkerAutonomySaveStatus>({ status: "idle" });
   const [autoFalsify, setAutoFalsify] = useState<boolean>(() => resolveAutoFalsify(settings));
   const [acceptance, setAcceptance] = useState(() => createAcceptanceSettingsDraft(settings?.acceptance));
   const [saving, setSaving] = useState(false);
@@ -191,14 +195,49 @@ export function ProjectSettingsDialog({
     }
   }, [tab, refreshBrowserSessions]);
 
+  // When the saved settings change (e.g. the Task worker permission saved on its own), only
+  // fields the person has not edited follow the new saved values; other drafts are kept.
+  const lastSettingsRef = useRef(settings);
   useEffect(() => {
-    setInstructions(settings?.instructions ?? "");
-    setDecisions(settings?.decisions ?? "");
-    setMaxConcurrentTasks(String(settings?.maxConcurrentTasks ?? 2));
-    setWorkerAutonomy(resolveWorkerAutonomy(settings));
-    setAutoFalsify(resolveAutoFalsify(settings));
-    setAcceptance(createAcceptanceSettingsDraft(settings?.acceptance));
+    const prev = lastSettingsRef.current;
+    lastSettingsRef.current = settings;
+    if (prev === settings) return;
+    if (!prev || !settings || prev.projectId !== settings.projectId) {
+      setInstructions(settings?.instructions ?? "");
+      setDecisions(settings?.decisions ?? "");
+      setMaxConcurrentTasks(String(settings?.maxConcurrentTasks ?? 2));
+      setWorkerAutonomy(resolveWorkerAutonomy(settings));
+      setAutoFalsify(resolveAutoFalsify(settings));
+      setAcceptance(createAcceptanceSettingsDraft(settings?.acceptance));
+      setAutonomySave({ status: "idle" });
+      return;
+    }
+    setInstructions(draft => resyncDraftField(draft, prev.instructions, settings.instructions));
+    setDecisions(draft => resyncDraftField(draft, prev.decisions, settings.decisions));
+    setMaxConcurrentTasks(draft =>
+      resyncDraftField(draft, String(prev.maxConcurrentTasks), String(settings.maxConcurrentTasks)),
+    );
+    setWorkerAutonomy(draft =>
+      resyncDraftField(draft, resolveWorkerAutonomy(prev), resolveWorkerAutonomy(settings)),
+    );
+    setAutoFalsify(draft =>
+      resyncDraftField(draft, resolveAutoFalsify(prev), resolveAutoFalsify(settings)),
+    );
+    setAcceptance(draft =>
+      JSON.stringify(draft) === JSON.stringify(createAcceptanceSettingsDraft(prev.acceptance))
+        ? createAcceptanceSettingsDraft(settings.acceptance)
+        : draft,
+    );
   }, [settings]);
+
+  async function handleChooseWorkerAutonomy(next: WorkerAutonomy) {
+    if (!settings || autonomySave.status === "saving" || next === workerAutonomy) return;
+    setWorkerAutonomy(next);
+    setAutonomySave({ status: "saving", value: next });
+    const result = await executeWorkerAutonomySave({ current: settings, next, onUpdateSettings });
+    setAutonomySave(result);
+    if (result.status === "error") setWorkerAutonomy(result.previous);
+  }
 
   useEffect(() => {
     if (pendingProviderChange) {
@@ -522,8 +561,8 @@ export function ProjectSettingsDialog({
                           name="workerAutonomy"
                           value="ask"
                           checked={workerAutonomy === "ask"}
-                          disabled={saving}
-                          onChange={() => setWorkerAutonomy("ask")}
+                          disabled={saving || autonomySave.status === "saving"}
+                          onChange={() => void handleChooseWorkerAutonomy("ask")}
                         />
                         <span className="m8-autonomy-option-body">
                           <span className="m8-autonomy-option-title">
@@ -546,8 +585,8 @@ export function ProjectSettingsDialog({
                           name="workerAutonomy"
                           value="autonomous"
                           checked={workerAutonomy === "autonomous"}
-                          disabled={saving}
-                          onChange={() => setWorkerAutonomy("autonomous")}
+                          disabled={saving || autonomySave.status === "saving"}
+                          onChange={() => void handleChooseWorkerAutonomy("autonomous")}
                         />
                         <span className="m8-autonomy-option-body">
                           <span className="m8-autonomy-option-title">
@@ -565,6 +604,21 @@ export function ProjectSettingsDialog({
                         </span>
                       </label>
                     </div>
+                    {autonomySave.status !== "idle" && (
+                      <p
+                        className={`m8-autonomy-save-status ${
+                          autonomySave.status === "error" ? "is-error" : ""
+                        }`}
+                        data-autonomy-save={autonomySave.status}
+                        role={autonomySave.status === "error" ? "alert" : "status"}
+                      >
+                        {autonomySave.status === "saving"
+                          ? STRINGS.settings.workerAutonomySaving
+                          : autonomySave.status === "saved"
+                            ? STRINGS.settings.workerAutonomySaved
+                            : STRINGS.settings.workerAutonomySaveFailed(autonomySave.error)}
+                      </p>
+                    )}
                     <p className="m8-autonomy-shared-details">
                       <strong>{STRINGS.settings.workerAutonomyStillProtectedLabel}</strong>{" "}
                       {STRINGS.settings.workerAutonomyStillProtectedBody}

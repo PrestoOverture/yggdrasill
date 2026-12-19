@@ -6,6 +6,7 @@ import {
 } from "./M8DecisionControls.js";
 import type { ConversationCardEntry, TaskOutcome, WorkItem, WorkItemDetailResponse } from "@ygg/protocol";
 import { wasForceLanded } from "../state/m8-acceptance.js";
+import { formatTaskRebuildingDetail } from "../state/m8-tasks.js";
 import { STRINGS } from "../i18n/strings.js";
 import { formatBoardTimestamp, formatShortSha } from "../state/board.js";
 import {
@@ -153,6 +154,9 @@ export function ConversationCardView({
           latestTaskRebuildingByWorkItem: mergedSuperseding?.latestTaskRebuildingByWorkItem,
         })
       : null;
+  const readyHeaderRebuilding = card.kind === "task_ready" && activeMergeRebuild !== null;
+  const refusalMergedLater =
+    landRefused && actions.kind === "task_failed" && actions.mergedLater === true;
   const activeLandConfirm =
     card.kind === "task_ready" && !actions.isSettled
       ? resolveVisibleLandConfirmation(
@@ -228,6 +232,7 @@ export function ConversationCardView({
       data-card-kind={card.kind}
       data-card-variant={landRefused ? "land_refused" : conflictMarkers ? "conflict_markers" : undefined}
       data-settled={actions.isSettled ? "true" : "false"}
+      data-merged-later={refusalMergedLater ? "true" : undefined}
       className={`m8-card m8-card-${card.kind} ${landRefused ? "m8-card-land-refused" : ""} ${
         conflictMarkers ? "m8-card-conflict-markers" : ""
       } ${actions.isSettled ? "is-settled" : ""} ${highlighted ? "is-highlighted" : ""}`}
@@ -235,8 +240,20 @@ export function ConversationCardView({
       <header className="m8-card-header">
         <div className="m8-card-title-row">
           {card.kind !== "task_rebuilding" && (
-            <span className="m8-card-kind-label">
-              {landRefused ? STRINGS.cards.landRefusedTitle : STRINGS.cards.kinds[card.kind]}
+            <span
+              className="m8-card-kind-label"
+              data-merge-rebuilding={readyHeaderRebuilding ? "true" : undefined}
+            >
+              {landRefused
+                ? STRINGS.cards.landRefusedTitle
+                : readyHeaderRebuilding
+                  ? STRINGS.task.status.rebuilding
+                  : STRINGS.cards.kinds[card.kind]}
+            </span>
+          )}
+          {refusalMergedLater && (
+            <span className="meta-pill m8-merged-later-pill" data-merged-later="true">
+              {STRINGS.cards.landRefusedMergedLater}
             </span>
           )}
           {"taskNumber" in card && (
@@ -270,7 +287,11 @@ export function ConversationCardView({
               {STRINGS.conversation.coordinatorLabel}
             </span>
           )}
-          {card.kind === "task_rebuilding" && <span className="muted-note">{card.detail}</span>}
+          {card.kind === "task_rebuilding" && (
+            <span className="muted-note" data-rebuilding-event="true">
+              {formatTaskRebuildingDetail(card.detail)}
+            </span>
+          )}
         </div>
         {(() => {
           const timeTooltip = formatLocalizedDateTime(entry.createdAt) ?? undefined;
