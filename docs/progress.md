@@ -1246,3 +1246,13 @@ The frontend items wait for the person's choice of seat while Gemini is out.
   - The coordinator's approval cards don't say what each command is for. Two of them ran `git worktree add` in the person's repo.
   - The coordinator built a Board without a check command, so platform checks were unavailable. This is dogfood problem 5.
 - **Leftovers:** Claude CLI transcripts under `~/.claude/projects/-Users-kwang-projects-ygg-accept-34-repo*`.
+
+**Pushed `b215e45..58e514c` (person's OK after acceptance 34).**
+
+**Milestone 35 (the person's picks, 2026-12-19): Board after merges (problem 5), coordinator approvals invisible (problem 6), Board commits on `main` (problem 7), English left in the ZH UI.**
+- Problems 5 and 7 change Board storage and status definitions, so they go to a roundtable: `docs/board-truth-roundtable/`.
+  - Brief and Claude's round 1 are written.
+  - Codex's round 1 is running.
+  - Gemini's round 1 is scheduled for 2026-12-20 16:00, after its quota reset.
+- 35.1 (Codex) is running: coordinator approvals in the Board's attention list, a "review waiting for your approval" link, the agent's own `purpose` on approval cards, codes for the mode and falsification notices, and the coordinator owning the Tasks it created after Stop.
+- 35.2 (web) follows 35.1. A Claude worker does it while Gemini is out.
