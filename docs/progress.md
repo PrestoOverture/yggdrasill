@@ -1256,3 +1256,11 @@ The frontend items wait for the person's choice of seat while Gemini is out.
   - Gemini's round 1 is scheduled for 2026-12-20 16:00, after its quota reset.
 - 35.1 (Codex) is running: coordinator approvals in the Board's attention list, a "review waiting for your approval" link, the agent's own `purpose` on approval cards, codes for the mode and falsification notices, and the coordinator owning the Tasks it created after Stop.
 - 35.2 (web) follows 35.1. A Claude worker does it while Gemini is out.
+- 35.1 (`ca37054`, Codex; merged):
+  - **Coordinator approvals on the Board.** They now appear in `scene.m8.decisions` and resolve through the existing endpoint.
+  - **Reviews waiting on an approval.** A Reviewing Task whose coordinator waits on an approval carries `blockedBy: {kind: "coordinator_approval", cardId}`. An approval decision carries `reviewTask`.
+  - **What an approval is for.** Approval cards and decisions carry the agent's own `purpose`, taken from description, reason or title and redacted. They also carry `touchesCheckout: true` when it is determinable, conservatively.
+  - **Codes for localization.** The mode note now has `modeNote {code: "effective_mode", mode}`, and the falsification summary has `reasonCode: "auto_falsify_disabled"`.
+  - **Briefing after Stop.** The restart briefing names the Tasks the coordinator created, when, and in answer to which request.
+  - **Review.** Claude read the purpose extraction: it comes only from agent-supplied fields, and nothing is invented.
+  - **Checks.** After merging main in the worktree: 975 pass, 4 skip, 0 fail. Typecheck and build pass.
