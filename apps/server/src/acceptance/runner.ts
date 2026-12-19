@@ -40,6 +40,7 @@ interface ExecOptions {
 }
 
 export interface ContainerEngine {
+  probe(): Promise<"unreachable" | "missing" | "remote" | "ready">;
   writePackage(volume: string, image: string, files: Record<string, string>, signal?: AbortSignal): Promise<void>;
   revisePackage(revision: PackageVolumeRevision, signal?: AbortSignal): Promise<string>;
   removePackage(volume: string): Promise<void>;

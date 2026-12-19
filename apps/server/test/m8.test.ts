@@ -261,7 +261,7 @@ printf '%s\n' "$write_status" "$CODEX_CONFIG" "$@" >> "$FAKE_CODEX_LAUNCH_TRACE"
   function start() {
     store = openStore(filename);
     running = startServer({ store, agentEnvironment: { ...testAgentEnvironment, HOME: home }, dataDir, port: 0,
-      checkTimeoutMs: options.checkTimeoutMs, containerEngine: options.containerEngine, acceptanceOptions: { minFreeGb: 0 },
+      checkTimeoutMs: options.checkTimeoutMs, containerEngine: options.containerEngine ?? new FakePackageEngine(), acceptanceOptions: { minFreeGb: 0 },
       m8Timings: { tickMs: 0, now: () => currentTime } });
   }
   async function stop() {
@@ -539,6 +539,11 @@ sandboxTest("a briefing carrying the first message replies in the conversation a
     const briefing = events.find(event => event.kind === "user_message");
     expect(briefing).toMatchObject({ coordinatorTurnKind: "briefing" });
     expect(briefing?.text).toContain("Align first.");
+    expect(briefing?.text).toContain("Hidden acceptance readiness: not ready. No default acceptance image");
+    expect(briefing?.text).toContain("skip hidden tests in that same proposal");
+    expect(briefing?.text).toContain("must post a visible card with ask_question");
+    expect(briefing?.text).toContain("Write every person-visible text in the language the person writes in");
+    expect(briefing?.text).toContain("Board text you author, review messages, approve_candidate summaries and request_rework findings");
     expect(briefing?.text).toContain("propose a short plan with options and a recommendation");
     expect(briefing?.text).toContain("Wait for alignment before creating Tasks, writing the Board or freezing acceptance.");
     expect(briefing?.text).toContain("Aligned means the person explicitly confirms or adjusts the plan, answers the alignment question");
@@ -823,7 +828,41 @@ sandboxTest("Stop cancels the exact coordinator approval, revokes tools and neve
       if (id && id !== sessionId) return coordinatorPrompts(h, id)[0];
     });
     expect(next.text).toContain("New request after Stop");
-    expect(next.text).not.toContain(request.message.text);
+    expect(next.text.split("Unanswered person messages:")[1]).not.toContain(request.message.text);
+    expect(h.store.m8.turns.get(h.project.id, turnId)?.state).toBe("stopped");
+  } finally { await h.close(); }
+}, testTimeout);
+
+sandboxTest("Stop preserves the proposal, the person's decision and the Task you created without replaying the decision", async () => {
+  const h = await harness();
+  try {
+    const id = (await h.select()).conversation.coordinator!.sessionId!;
+    const plan = "建议按以下方案实现：\n" + "项目使用 TypeScript。".repeat(80) + "\n要启动 Docker 还是跳过隐藏测试？";
+    await h.send(plan);
+    const proposal = "Coordinator received " + plan;
+    await h.reply(proposal);
+    const decision = "hold coordinator\n" + "按上述方案开始。".repeat(80) + "\n先不用这套验收测试，直接派 worker 吧";
+    const reply = await h.send(decision);
+    const turnId = await until("person's decision delivered", () => {
+      const turn = h.store.m8.project(h.project.id).turn;
+      if (turn?.conversationMessageId === reply.id) return turn.id;
+    });
+    const tools = h.engine.tools(h.project, id, "coordinator");
+    if (tools?.kind !== "coordinator") throw new Error("Expected coordinator tools");
+    await tools.create({ title: "实现书签接口", brief: "hold", profileId: h.workerProfileId });
+    await h.item(1);
+    await h.api("POST", `${h.conversation}/stop`, 200, { turnId });
+    await h.send("验收测试现在是什么状态？");
+    const fresh = await until("replacement briefing", async () => {
+      const session = (await h.history()).conversation.coordinator?.sessionId;
+      if (session && session !== id) return coordinatorPrompts(h, session)[0];
+    });
+    expect(fresh.text).toContain(proposal);
+    expect(fresh.text).toContain(decision);
+    expect(fresh.text).toContain("You created these open Tasks as coordinator");
+    expect(fresh.text).toContain(`"taskNumber":1,"requestId":"${reply.id}","createdByTurnId":"${turnId}"`);
+    expect(fresh.text.split("Unanswered person messages:")[1]).not.toContain(decision);
+    expect(h.store.m8.turns.get(h.project.id, turnId)?.state).toBe("stopped");
   } finally { await h.close(); }
 }, testTimeout);
 
@@ -913,7 +952,11 @@ sandboxTest("Stop leaves a worker free to finish and receive a fresh review", as
     const next = (await h.history()).conversation.coordinator!.sessionId!;
     expect(next).not.toBe(old);
     expect(coordinatorPrompts(h, next).map(prompt => prompt.coordinatorTurnKind)).toEqual(["briefing", "review_wake"]);
-    expect(coordinatorPrompts(h, next)[0].text).not.toContain("hold coordinator");
+    const [briefing, review] = coordinatorPrompts(h, next);
+    expect(briefing.text).not.toContain("Unanswered person messages:");
+    expect(review.text).not.toContain("hold coordinator");
+    expect(review.text).toContain("Write every person-visible text in the language the person writes in");
+    expect(h.store.m8.turns.get(h.project.id, turnId)?.state).toBe("stopped");
   } finally { await h.close(); }
 }, testTimeout);
 
@@ -5403,6 +5446,53 @@ sandboxTest("M10 a person's routed message reaches the worker and voids the pend
   } finally { await h.close(); }
 }, testTimeout);
 
+sandboxTest("Docker offline gives one visible failure card and a durable wake for the version", async () => {
+  const engine = new FakePackageEngine();
+  engine.probeResult = "unreachable";
+  engine.writePackage = async () => { throw new Error("private Docker diagnostic"); };
+  const h = await harness({ containerEngine: engine });
+  try {
+    const id = (await h.select()).conversation.coordinator!.sessionId!;
+    const reason = "Docker is not running or cannot be reached.";
+    expect(coordinatorPrompts(h, id)[0].text).toContain("Hidden acceptance readiness: not ready. " + reason);
+    const frames = h.connect(true);
+    await until("M8 subscription", () => frames.find(frame => frame.type === "m8_ready"));
+    const { outputs } = await h.callResults({ name: "acceptance_readiness" }, { name: "acceptance_freeze",
+      args: { image: "fixture-image", files: { "run.sh": "private script" } } });
+    const ref = acceptanceFreezeOutputSchema.parse(outputs[1].structuredContent);
+    expect(ref.readiness).toEqual({ ready: false, reason });
+    expect(outputs[0].structuredContent).toEqual(ref.readiness);
+    const entry = await h.card("acceptance_blocked");
+    expect(entry.card).toEqual({ kind: "acceptance_blocked", packageId: ref.packageId, version: 1, state: "infra_error",
+      detail: "Hidden acceptance tests could not run: " + reason });
+    await until("failure broadcast", () => frames.find(frame => frame.type === "m8_conversation_entry" && frame.entry.id === entry.id));
+    expect((await h.history()).conversation.acceptanceChecks).toEqual([]);
+    h.engine.acceptance.reconcile(h.project);
+    h.engine.acceptance.cancel(h.project, { packageId: ref.packageId }, "repeat");
+    const wakes = h.store.m8.turns.list(h.project.id).filter(t => t.state === "queued" && t.kind === "wake");
+    expect(wakes.flatMap(t => t.acceptanceSignals ?? [])).toMatchObject([
+      { packageId: ref.packageId, version: 1, state: "infra_error", infraError: reason },
+    ]);
+    expect((await h.history()).entries.filter(e => e.kind === "card" && e.card.kind === "acceptance_blocked")).toHaveLength(1);
+    h.advance(2100);
+    const wake = await h.reply('"infraError":"' + reason + '"');
+    expect(wake.kind === "message" && wake.message.text).toContain("must post a visible card with ask_question");
+  } finally { await h.close(); }
+}, testTimeout);
+
+sandboxTest("a rejected baseline posts a public reason without private tests", async () => {
+  const engine = new FakePackageEngine();
+  engine.reports = [[keepGreen], [keepGreen]];
+  const h = await harness({ containerEngine: engine });
+  try {
+    await h.select();
+    await h.callResults({ name: "acceptance_freeze", args: { image: "fixture-image", files: { "run.sh": "exit 0" } } });
+    const { card } = await h.card("acceptance_blocked");
+    expect(card).toMatchObject({ state: "rejected", detail: expect.stringContaining("baseline requirements") });
+    expect(JSON.stringify(card)).not.toContain(keepGreen.test);
+  } finally { await h.close(); }
+}, testTimeout);
+
 sandboxTest("acceptance MCP checks wake the coordinator and only attach a frozen package for the dispatch base", async () => {
   const engine = new FakePackageEngine();
   const gate = Promise.withResolvers<void>();
@@ -5410,7 +5500,8 @@ sandboxTest("acceptance MCP checks wake the coordinator and only attach a frozen
   const h = await harness({ containerEngine: engine });
   try {
     await h.api("PATCH", `${h.base}/settings`, 200, { acceptance: { image: "fixture-image" } });
-    await h.select();
+    const id = (await h.select()).conversation.coordinator!.sessionId!;
+    expect(coordinatorPrompts(h, id)[0].text).toContain("Hidden acceptance readiness: ready");
     const freeze = { name: "acceptance_freeze", args: { files: { "run.sh": "exit 0" } } };
     const { names, outputs } = await h.callResults(freeze);
     expect(names).toEqual(expect.arrayContaining([
@@ -5423,7 +5514,8 @@ sandboxTest("acceptance MCP checks wake the coordinator and only attach a frozen
     });
     const status = { name: "acceptance_status", args: { packageId } };
     const pending = (await h.callResults(status, create(packageId))).outputs;
-    expect(pending[0].structuredContent).toMatchObject(ref);
+    expect(ref.readiness).toEqual({ ready: true });
+    expect(pending[0].structuredContent).toMatchObject({ packageId, version: ref.version, state: ref.state });
     expect(pending[1]).toMatchObject({ isError: true, content: [{ text: expect.stringContaining("no frozen version") }] });
     gate.resolve();
     await until("frozen in SQLite", () => h.store.m8.acceptance.get(h.project.id, packageId)?.activeVersion === 1 || undefined);

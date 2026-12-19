@@ -102,6 +102,22 @@ export class DockerContainerEngine implements ContainerEngine {
 
   constructor(private readonly docker = new DockerCli(), private readonly pull: "missing" | "never" = "missing") {}
 
+  async probe(env: NodeJS.ProcessEnv = process.env): ReturnType<ContainerEngine["probe"]> {
+    const signal = AbortSignal.timeout(1500);
+    try {
+      // Inspect context metadata locally. Pin the sampled socket so a context switch
+      // cannot turn this read-only check into a remote Docker request.
+      const host = env.DOCKER_HOST && !env.DOCKER_CONTEXT ? env.DOCKER_HOST :
+        (await this.docker.require(["context", "inspect", "--format", "{{.Endpoints.docker.Host}}"],
+          { capture: true, signal })).toString().trim();
+      if (!host.startsWith("unix:///")) return "remote";
+      const result = await this.docker.run(["--host", host, "version", "--format", "{{.Server.Version}}"], { signal });
+      return result.exitCode === 0 ? "ready" : "unreachable";
+    } catch (error) {
+      return (error as NodeJS.ErrnoException).code === "ENOENT" ? "missing" : "unreachable";
+    }
+  }
+
   async writePackage(volume: string, image: string, files: Record<string, string>, signal?: AbortSignal) {
     const name = `${volume}-upload`;
     const packageId = volume.slice("ygg-acc-".length, volume.lastIndexOf("-v"));

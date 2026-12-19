@@ -1217,3 +1217,9 @@ Ranked list, skill comparison and the skill's gaps are in `docs/dogfood/2026-12-
 - the person's language in reviews.
 
 The frontend items wait for the person's choice of seat while Gemini is out.
+- 34.1 (`ce82d69`, Codex; merged):
+  - **Acceptance readiness.** The server probes whether Docker is reachable and an image is set. The result is local, cached for 5 s, and only advisory. It appears in the briefing, in a new coordinator tool `acceptance_readiness` and in the `acceptance_freeze` result.
+  - **Briefing rules.** When the plan includes hidden acceptance and it can't run here, the align-first rule makes the coordinator offer "start Docker / skip" inside the proposal. Decisions that block work go through `ask_question`. Person-visible text, including reviews, follows the person's language.
+  - **`acceptance_blocked` card.** A new card `{packageId, version, state: infra_error | rejected, detail}` is posted once per version, and it wakes the coordinator. Codex added minimal web rendering for it; 34.2's seat styles it later.
+  - **Stop context.** The briefing after Stop carries the last proposal and the person's reply verbatim (within bounds), plus which request and turn created each Task.
+  - **Checks.** After merging main in the worktree: 959 pass / 4 skip / 0 fail. Typecheck and build OK.

@@ -115,7 +115,15 @@ export const acceptanceFreezeInputSchema = acceptanceSettingsSchema.extend({
   network: acceptanceSettingsSchema.shape.network
     .describe("Network during setup only. run.sh always runs with the external network off."),
 });
-export const acceptanceFreezeOutputSchema = packageRef.extend({ state: z.literal("checking") });
+export const acceptanceReadinessSchema = z.discriminatedUnion("ready", [
+  z.object({ ready: z.literal(true) }),
+  z.object({ ready: z.literal(false), reason: z.string().min(1) }),
+]);
+export type AcceptanceReadiness = z.infer<typeof acceptanceReadinessSchema>;
+export const acceptanceFreezeOutputSchema = packageRef.extend({
+  state: z.literal("checking"),
+  readiness: acceptanceReadinessSchema.optional(),
+});
 
 export const acceptanceStatusInputSchema = packageTarget;
 export const acceptanceStatusOutputSchema = packageRef.extend({
