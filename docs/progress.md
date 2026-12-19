@@ -1230,3 +1230,19 @@ The frontend items wait for the person's choice of seat while Gemini is out.
   - **Merged Tasks.** A refusal followed by a merge is muted and tagged "后来已合并". A merged Task's Merge tab reads "已合并到 main · sha".
   - **Demo stub.** The demo clock ticks. The stub seeds a table with `<br>` and a review that contains `&lt;id&gt;`.
   - **Checks.** After merging main (34.1) in the worktree: 971 pass, 4 skip, 0 fail. Typecheck and build pass.
+
+**UI acceptance 34 (Claude worker in Gemini's place, demo + live port 4497, Docker off): 7 PASS, 3 FAIL.**
+- **Align-first passes end to end on a spec with no hints.**
+  - L1: the plan with recommendations came in about 20 s, with 0 Tasks and no Board. It already asked "start Docker or skip hidden tests".
+  - L2: the first Task came 20 s after "开始吧". There was no second Docker question and something was always visible.
+  - L4: the review is in Chinese.
+  - D1–D3 pass: the rebuild state is localized, the clock ticks, and the table and `<id>` fixes hold.
+- **Fails (all minor):**
+  - D4: the demo resets on reload. This is demo-only; on the live server the setting survives a reload.
+  - D5: no demo Task is refused and then merged. Only unit tests cover the settled refusal, not a browser run.
+  - L3: after Stop the coordinator restated the plan correctly but did not say it had created #1 itself.
+- **Other findings:**
+  - Some English remains in the ZH UI: one coordinator message about a missing Board, "Automatic falsification is disabled" on the Ready card, and a thread line `Effective agent mode is "bypassPermissions"`.
+  - The coordinator's approval cards don't say what each command is for. Two of them ran `git worktree add` in the person's repo.
+  - The coordinator built a Board without a check command, so platform checks were unavailable. This is dogfood problem 5.
+- **Leftovers:** Claude CLI transcripts under `~/.claude/projects/-Users-kwang-projects-ygg-accept-34-repo*`.
