@@ -1264,3 +1264,10 @@ The frontend items wait for the person's choice of seat while Gemini is out.
   - **Briefing after Stop.** The restart briefing names the Tasks the coordinator created, when, and in answer to which request.
   - **Review.** Claude read the purpose extraction: it comes only from agent-supplied fields, and nothing is invented.
   - **Checks.** After merging main in the worktree: 975 pass, 4 skip, 0 fail. Typecheck and build pass.
+- 35.2 (`da3a088`, a Claude worker in the Gemini seat; Gemini reviews on return; merged):
+  - **Coordinator approvals on the Board rail.** They show the 主 Agent origin, the purpose line and a "会写入你的项目文件夹" warning, and can be approved there. When an approval blocks a review, the card adds "#n 的审查正在等这项批准".
+  - **Blocked review.** A Reviewing Task blocked by an approval reads "审查在等你批准" on its row, the panel header and the Board L1 item. A "Show approval" link jumps to the card.
+  - **Purpose on every approval card.** The purpose and the checkout warning also show in the tray, the conversation and the Task panel.
+  - **Localized notices.** The mode note and the falsification skip are now localized.
+  - **For Gemini's review.** The web click tests call components with stubbed React hooks, because no DOM library is installed. This is fragile.
+  - **Checks.** After merging main in the worktree: 987 pass, 4 skip, 0 fail. Typecheck and build pass.
