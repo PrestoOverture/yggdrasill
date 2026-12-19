@@ -147,7 +147,7 @@ function planIcon(status: PlanEntry["status"]): string {
   }
 }
 
-function WorkerTimelineItem({
+export function WorkerTimelineItem({
   item,
   disconnected = false,
 }: {
@@ -159,8 +159,10 @@ function WorkerTimelineItem({
       return (
         <details className="thought-block">
           <summary className="thought-summary">
-            {item.title || "Subagent"}{" "}
-            {item.status && <span className="meta-pill">{item.status}</span>}
+            {item.title || STRINGS.task.timeline.subagent}{" "}
+            {item.status && (
+              <span className="meta-pill">{STRINGS.task.timeline.subagentStatus[item.status]}</span>
+            )}
           </summary>
           <div className="subagent-stream">
             {item.description && <div className="thought-text">{item.description}</div>}
@@ -174,7 +176,7 @@ function WorkerTimelineItem({
       return (
         <details className="plan-panel" open>
           <summary className="plan-summary">
-            <span>Plan</span>
+            <span>{STRINGS.task.timeline.plan}</span>
             <span className="plan-progress">
               {item.entries.filter(entry => entry.status === "completed").length}/{item.entries.length}
             </span>
@@ -211,7 +213,7 @@ function WorkerTimelineItem({
     case "agent_thought":
       return (
         <details className="thought-block">
-          <summary className="thought-summary">Thought</summary>
+          <summary className="thought-summary">{STRINGS.task.timeline.thought}</summary>
           <div className="thought-text">{item.text}</div>
         </details>
       );
@@ -221,7 +223,7 @@ function WorkerTimelineItem({
           <div className="tool-header">
             <span className="tool-title">{item.title || item.toolCallId}</span>
             <span className="tool-status" data-tool-status={item.status}>
-              {item.status.replace("_", " ")}
+              {STRINGS.task.timeline.toolStatus[item.status] ?? item.status.replace("_", " ")}
             </span>
           </div>
           {item.locations && item.locations.length > 0 && (
@@ -235,7 +237,7 @@ function WorkerTimelineItem({
           )}
           {item.output !== undefined && item.output !== "" && (
             <details className="tool-output">
-              <summary>Output</summary>
+              <summary>{STRINGS.task.timeline.output}</summary>
               <pre>{item.output}</pre>
             </details>
           )}
@@ -244,7 +246,10 @@ function WorkerTimelineItem({
     case "status_notice":
       return (
         <div className="status-notice" data-status={item.status}>
-          <strong>{item.status.replace("_", " ")}:</strong> {item.detail}
+          <strong>
+            {STRINGS.task.timeline.sessionStatus[item.status] ?? item.status.replace("_", " ")}:
+          </strong>{" "}
+          {item.detail}
         </div>
       );
     case "error":
@@ -258,7 +263,11 @@ function WorkerTimelineItem({
       if (item.stopReason === "end_turn") return null;
       return (
         <div className="turn-end">
-          <span>Turn ended: {item.stopReason.replace("_", " ")}</span>
+          <span>
+            {STRINGS.task.timeline.turnEnded(
+              STRINGS.task.timeline.stopReasons[item.stopReason] ?? item.stopReason.replace("_", " "),
+            )}
+          </span>
         </div>
       );
     case "approval":
@@ -735,7 +744,7 @@ export function TaskPanel({
               )}
             </div>
 
-            {detailLoading && !detail && <p className="muted-note">Loading task thread…</p>}
+            {detailLoading && !detail && <p className="muted-note">{STRINGS.task.threadLoading}</p>}
 
             {taskMessages.length > 0 && (
               <div className="m8-task-messages">
@@ -1081,6 +1090,11 @@ export function TaskPanel({
                   </div>
                 ) : activeMergeRebuild ? (
                   <MergeRebuildNotice rebuild={activeMergeRebuild} />
+                ) : workItem.state === "landed" ? (
+                  <p className="muted-note" data-land-merged="true">
+                    {STRINGS.cards.landedSummary(workItem.targetBranch || "main")}
+                    {workItem.candidateSha ? ` · ${formatShortSha(workItem.candidateSha)}` : ""}
+                  </p>
                 ) : (
                   <p className="muted-note">{STRINGS.task.landNotReadyNote(workItem.state)}</p>
                 )

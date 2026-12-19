@@ -453,6 +453,22 @@ function makeSeedBoardView(): BoardView {
   };
 }
 
+/**
+ * Seeded Markdown samples for acceptance (33 D5): a review summary that arrives with an
+ * HTML-escaped `<id>` and a coordinator table whose cells use `<br>` line breaks.
+ */
+export const DEMO_REVIEW_SUMMARY_WITH_ID =
+  "Adds formatBytes module with negative-input guard and four unit tests; errors name the record as &lt;id&gt;.";
+
+export const DEMO_COORDINATOR_TABLE_MESSAGE = [
+  "Here is where the open lookup work stands:",
+  "",
+  "| Task | Status | Next step |",
+  "| --- | --- | --- |",
+  "| #28 formatBytes | Ready<br>4 tests missing | Add the missing tests<br>then merge |",
+  "| #34 Export checksums | Needs approval | Approve the checksum command<br>(it only reads fixtures) |",
+].join("\n");
+
 export function createM8StubRuntime(): M8StubRuntime {
   const agents: CoordinatorAgentInfo[] = [
     {
@@ -1954,7 +1970,7 @@ export function createM8StubRuntime(): M8StubRuntime {
       },
       reviewVerdict: {
         outcome: "approved",
-        summary: "Adds formatBytes module with negative-input guard and four unit tests.",
+        summary: DEMO_REVIEW_SUMMARY_WITH_ID,
       },
     },
   ].map(item => workItemSchema.parse(item));
@@ -3423,7 +3439,7 @@ export function createM8StubRuntime(): M8StubRuntime {
           },
           reviewVerdict: {
             outcome: "approved",
-            summary: "Adds formatBytes module with negative-input guard and four unit tests.",
+            summary: DEMO_REVIEW_SUMMARY_WITH_ID,
           },
         },
       },
@@ -3565,6 +3581,20 @@ export function createM8StubRuntime(): M8StubRuntime {
           },
         ],
         resolution: null,
+      },
+    }),
+    // Markdown check (acceptance 33 D5): a table whose cells hold `<br>` line breaks.
+    conversationEntrySchema.parse({
+      id: "coordinator-table-br",
+      projectId: "records",
+      seq: (seedEntries.at(-1)?.seq ?? 0) + 8,
+      createdAt: "2026-12-04T09:10:00.000Z",
+      kind: "message",
+      message: {
+        role: "coordinator",
+        text: DEMO_COORDINATOR_TABLE_MESSAGE,
+        sessionId: "coordinator-1",
+        status: "complete",
       },
     }),
   );

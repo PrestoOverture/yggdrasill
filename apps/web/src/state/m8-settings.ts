@@ -251,3 +251,40 @@ export function applyProjectSettingsSaveResult(
     autoFalsify: result.previousAutoFalsify ?? state.autoFalsify,
   };
 }
+
+export type WorkerAutonomySaveStatus =
+  | { status: "idle" }
+  | { status: "saving"; value: WorkerAutonomy }
+  | { status: "saved"; value: WorkerAutonomy }
+  | { status: "error"; error: string; previous: WorkerAutonomy };
+
+/**
+ * Saves the Task worker permission the moment it is chosen (the dialog promises it takes
+ * effect immediately), sending only `workerAutonomy` so other unsaved fields stay drafts.
+ * On failure the caller restores `previous`.
+ */
+export async function executeWorkerAutonomySave(params: {
+  current: Pick<ProjectSettings, "workerAutonomy"> | null | undefined;
+  next: WorkerAutonomy;
+  onUpdateSettings: (payload: UpdateProjectSettingsRequest) => Promise<void>;
+}): Promise<WorkerAutonomySaveStatus> {
+  const previous = resolveWorkerAutonomy(params.current);
+  try {
+    await params.onUpdateSettings({ workerAutonomy: params.next });
+    return { status: "saved", value: params.next };
+  } catch (err) {
+    return {
+      status: "error",
+      error: err instanceof Error && err.message ? err.message : STRINGS.settings.saveFailedFallback,
+      previous,
+    };
+  }
+}
+
+/**
+ * Re-syncs one draft field after the saved settings change: the draft follows the new
+ * saved value only when the person had not edited it away from the old saved value.
+ */
+export function resyncDraftField<T>(draft: T, previousSaved: T, nextSaved: T): T {
+  return Object.is(draft, previousSaved) ? nextSaved : draft;
+}
