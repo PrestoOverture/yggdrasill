@@ -90,7 +90,10 @@ export async function falsifyCandidate(project: Project, candidate: WorkItemCand
   dataDir: string, signal: AbortSignal, date: () => string, onStart: () => void) {
   const { targetSha, candidateSha, diffFlags, checks } = candidate;
   try {
-    if (!autoFalsify) return falsificationRecord(date, "skipped", "Automatic falsification is disabled");
+    if (!autoFalsify) return {
+      ...falsificationRecord(date, "skipped", "Automatic falsification is disabled"),
+      reasonCode: "auto_falsify_disabled" as const,
+    };
     if (checks.outcome === "unavailable") return falsificationRecord(date, "skipped", "There is no confined candidate check");
     if (diffFlags?.testEntryPointsChanged) {
       return falsificationRecord(date, "declined", "The candidate changes test entry points or runner configuration");

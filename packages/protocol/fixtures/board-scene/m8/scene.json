@@ -960,6 +960,17 @@
         }
       },
       {
+        "code": "pending_decision",
+        "cardId": "card-shell",
+        "featureIds": [],
+        "text": "Coordinator · Run git status",
+        "intent": {
+          "code": "zoom_to_map",
+          "enabled": true,
+          "disabledReason": null
+        }
+      },
+      {
         "code": "active",
         "text": "Move a card · Working now · Board worker, QA agent",
         "sessions": [
@@ -2064,6 +2075,43 @@
           "enabled": true,
           "disabledReason": null
         }
+      },
+      {
+        "cardId": "card-shell",
+        "featureIds": [],
+        "text": "Coordinator · Run git status",
+        "kind": "approval",
+        "title": "Run git status",
+        "options": [
+          {
+            "optionId": "allow",
+            "name": "Allow once",
+            "kind": "allow_once",
+            "intent": {
+              "code": "resolve_approval",
+              "params": {
+                "cardId": "card-shell",
+                "optionId": "allow"
+              },
+              "enabled": true,
+              "disabledReason": null
+            }
+          },
+          {
+            "optionId": "reject",
+            "name": "Reject",
+            "kind": "reject_once",
+            "intent": {
+              "code": "resolve_approval",
+              "params": {
+                "cardId": "card-shell",
+                "optionId": "reject"
+              },
+              "enabled": true,
+              "disabledReason": null
+            }
+          }
+        ]
       }
     ],
     "ready": [

@@ -52,6 +52,32 @@ export function createUpdateMapper(
   privateAcceptance = false,
 ) {
   const tools = new Map<string, ToolEvent>();
+  const descriptions = new Map<string, string>();
+  const privateTool = /(?:^|[^a-z0-9])acceptance_(?:freeze|status|revise|cancel)\b/i;
+
+  function description(call: ToolCallUpdate, meta?: Record<string, unknown> | null) {
+    const input = call.rawInput as Record<string, unknown> | null;
+    for (const value of [input?.description, input?.reason, input?.justification, call._meta?.reason, meta?.reason]) {
+      if (typeof value === "string" && value.trim()) return redact(value.trim());
+    }
+  }
+
+  function permissionText(call: ToolCallUpdate, meta?: Record<string, unknown> | null) {
+    const id = toolId(call.toolCallId);
+    const prior = tools.get(id);
+    if (privateAcceptance && (prior?.title === "Private acceptance tool" ||
+        privateTool.test(claudePermissionTool(call)?.tool ?? call.title ?? ""))) {
+      return { title: "Private acceptance tool" };
+    }
+    const input = call.rawInput as Record<string, unknown> | null;
+    const command = (call.kind ?? prior?.toolKind) === "execute" && typeof input?.command === "string"
+      ? redact(input.command) : undefined;
+    const supplied = call.title && redact(call.title);
+    const title = command || supplied || prior?.title || "Tool call";
+    const purpose = description(call, meta) ?? descriptions.get(id) ??
+      [supplied, prior?.title].find(value => value?.trim() && value !== "Tool call" && value !== command);
+    return { title, ...(purpose && { purpose }) };
+  }
   const rawToolLocations = new Map<string, string[]>();
   const codexMcpTools = new Map<string, McpToolIdentity>();
   const toolIds = new Map<string, string>();
@@ -86,7 +112,6 @@ export function createUpdateMapper(
     const prior = tools.get(id);
     if (privateAcceptance) {
       const identity = claudePermissionTool(update) ?? codexMcpTools.get(id);
-      const privateTool = /(?:^|[^a-z0-9])acceptance_(?:freeze|status|revise|cancel)\b/i;
       if (prior?.title === "Private acceptance tool" || privateTool.test(identity?.tool ?? update.title ?? "")) {
         const event: ToolEvent = {
           kind: "tool_call", toolCallId: id, title: "Private acceptance tool",
@@ -96,6 +121,11 @@ export function createUpdateMapper(
         emit(event);
         return;
       }
+    }
+    if (update.status === "completed" || update.status === "failed") descriptions.delete(id);
+    else {
+      const purpose = description(update);
+      if (purpose) descriptions.set(id, purpose);
     }
     if (update.locations) rawToolLocations.set(id, update.locations.map(({ path }) => path));
     const text = update.content?.flatMap(item =>
@@ -118,7 +148,7 @@ export function createUpdateMapper(
   return {
     toolId,
     toolLocations: (id: string) => rawToolLocations.get(id),
-    toolTitle: (id: string) => tools.get(id)?.title,
+    permissionText,
     codexMcpTool: (id: string) => codexMcpTools.get(id),
     toolKind(id: string): string | undefined {
       return tools.get(id)?.toolKind;

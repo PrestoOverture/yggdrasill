@@ -153,7 +153,7 @@ async function harness(options: {
   omitWorkerMode?: string; geminiWorker?: boolean; codexLaunchProbe?: boolean; rgFixture?: boolean;
   holdBriefing?: boolean; checkTimeoutMs?: number;
   gateCoordinatorStartup?: boolean;
-  reviewMode?: "scripted" | "idle" | "stall" | "exit" | "error";
+  reviewMode?: "approval" | "scripted" | "idle" | "stall" | "exit" | "error";
   containerEngine?: ContainerEngine;
   npxWorker?: boolean;
 } = {}) {
@@ -850,7 +850,7 @@ sandboxTest("Stop preserves the proposal, the person's decision and the Task you
     const tools = h.engine.tools(h.project, id, "coordinator");
     if (tools?.kind !== "coordinator") throw new Error("Expected coordinator tools");
     await tools.create({ title: "实现书签接口", brief: "hold", profileId: h.workerProfileId });
-    await h.item(1);
+    const created = await h.item(1);
     await h.api("POST", `${h.conversation}/stop`, 200, { turnId });
     await h.send("验收测试现在是什么状态？");
     const fresh = await until("replacement briefing", async () => {
@@ -860,6 +860,7 @@ sandboxTest("Stop preserves the proposal, the person's decision and the Task you
     expect(fresh.text).toContain(proposal);
     expect(fresh.text).toContain(decision);
     expect(fresh.text).toContain("You created these open Tasks as coordinator");
+    expect(fresh.text).toContain(`You created #1 on ${created.createdAt.slice(0, 10)} after the person said ${JSON.stringify(decision.slice(0, 160))}`);
     expect(fresh.text).toContain(`"taskNumber":1,"requestId":"${reply.id}","createdByTurnId":"${turnId}"`);
     expect(fresh.text.split("Unanswered person messages:")[1]).not.toContain(decision);
     expect(h.store.m8.turns.get(h.project.id, turnId)?.state).toBe("stopped");
@@ -1175,19 +1176,21 @@ for (const swapAgents of [false, true]) {
       const allowed = [...reads.map(command => ({ title: command, command })), ...(swapAgents ? [codexSearch] : [])];
       const commands = [...allowed, ...manual.map(command => ({ title: command, command })), ...extra];
       await h.send("Review shell " + JSON.stringify(commands));
-      for (const { title } of commands.slice(allowed.length)) {
-        const entry = await h.card("approval", card => card.kind === "approval" && card.title === title && !card.resolution);
+      for (const { title, command } of commands.slice(allowed.length)) {
+        const entry = await h.card("approval", card => card.kind === "approval" && card.title === command && !card.resolution);
+        if (command !== title) expect(entry.card).toMatchObject({ purpose: title });
+        else expect(entry.card).not.toHaveProperty("purpose");
         await h.api("POST", `${h.conversation}/cards/${entry.id}/approval`, 200, { optionId: "reject-current" });
       }
       const result = await h.reply(`${extra.at(-1)!.title}: reject-current`);
       if (result.kind !== "message") throw new Error("Expected shell results");
       for (const { title } of allowed) expect(result.message.text).toContain(`${title}: allow-current`);
       expect(h.store.replayEvents(0, sessionId).flatMap(({ event }) =>
-        event.kind === "approval_request" ? [event.title] : [])).toEqual([...manual, ...extra.map(({ title }) => title)]);
+        event.kind === "approval_request" ? [event.title] : [])).toEqual([...manual, ...extra.map(({ command }) => command)]);
 
       await gitLine(h.root, "config", "diff.external", "false");
       await h.send('Review shell [{"title":"Uses a configured helper","command":"git diff"}]');
-      const helper = await h.card("approval", card => card.kind === "approval" && card.title === "Uses a configured helper");
+      const helper = await h.card("approval", card => card.kind === "approval" && card.purpose === "Uses a configured helper");
       await h.api("POST", `${h.conversation}/cards/${helper.id}/approval`, 200, { optionId: "reject-current" });
       await h.reply("Uses a configured helper: reject-current");
     } finally { await h.close(); }
@@ -1200,6 +1203,7 @@ for (const swapAgents of [false, true]) {
     try {
       const selected = await h.select();
       expect(selected.conversation.coordinator?.detail).toContain(coordinatorMode);
+      expect(selected.conversation.coordinator?.modeNote).toEqual({ code: "effective_mode", mode: coordinatorMode });
       expect(await h.modeTrace("coordinator")).toEqual([
         { method: "session/new", mode: swapAgents ? "agent-full-access" : "auto" },
         { method: swapAgents ? "session/set_config_option" : "session/set_mode", mode: coordinatorMode },
@@ -1233,6 +1237,7 @@ for (const swapAgents of [false, true]) {
       const workerEvents = () => h.store.replayEvents(0, task.sessionId!).map(({ event }) => event);
       expect(workerEvents()).toContainEqual({
         kind: "status", status: "idle", detail: `Effective agent mode is "${workerMode}".`,
+        modeNote: { code: "effective_mode", mode: workerMode },
       });
       expect(workerEvents()).toContainEqual(expect.objectContaining({ kind: "agent_message", text: "Scoped ask_question: allow-current" }));
       expect(workerEvents().some(event => event.kind === "turn_end" ||
@@ -5062,7 +5067,7 @@ sandboxTest("M11 coordinator approval reaches Ready with the default revert cont
     const ready = await h.ready(1);
     expect(ready).toMatchObject({
       state: "ready", candidateSha: reviewing.candidateSha, reviewVerdict: { outcome: "approved" },
-      falsification: { outcome: "skipped", reason: "Automatic falsification is disabled", cases: [] },
+      falsification: { outcome: "skipped", reason: "Automatic falsification is disabled", reasonCode: "auto_falsify_disabled", cases: [] },
     });
   } finally { await h.close(); }
 }, testTimeout);
@@ -6414,14 +6419,13 @@ sandboxTest("M12 a worker approval is one Board decision on both Task features a
     await h.select();
     await h.create({ title: "Needs a command", brief: "approval and hold", featureIds: ["one", "two"] });
     const approval = await h.card("approval", card => card.kind === "approval" && card.title === "Run a command");
-    // A coordinator permission (shell / MCP) approval stays in the conversation.
-    await h.send("MCP permissions");
+    await h.send("hold at coordinator approval");
     const coordinator = await h.card("approval", card => card.kind === "approval" && !card.workItemId && !card.resolution);
 
     expect((await h.history("?limit=1")).pendingDecisions?.map(entry => entry.id)).toEqual([approval.id, coordinator.id]);
-    expect(coordinator.card).toMatchObject({ toolKind: "other" });
+    expect(coordinator.card).toMatchObject({ toolKind: "read", purpose: "Write a file" });
     const { scene } = await h.boardScene();
-    expect(scene.m8?.decisions).toHaveLength(1);
+    expect(scene.m8?.decisions).toHaveLength(2);
     const decision = scene.m8!.decisions[0];
     if (decision.kind !== "approval") throw new Error("Expected an approval decision");
     expect(decision.options.map(({ optionId, intent }) => ({ optionId, intent }))).toEqual(["allow-current", "reject-current"]
@@ -6430,14 +6434,23 @@ sandboxTest("M12 a worker approval is one Board decision on both Task features a
     expect({ ...decision, options: [] }).toMatchObject({
       cardId: approval.id, kind: "approval", toolKind: "execute", featureIds: ["one", "two"], task: { number: 1 },
     });
-    expect(JSON.stringify(scene.m8)).not.toContain(coordinator.id);
+    const pending = scene.m8!.decisions[1];
+    expect(pending).toMatchObject({ kind: "approval", cardId: coordinator.id, featureIds: [], purpose: "Write a file" });
+    expect(pending).not.toHaveProperty("task");
     for (const featureId of ["one", "two"]) expect(mapFeature(scene, featureId).markers?.needsYou?.count).toBe(1);
 
     await h.api("POST", `${h.conversation}/cards/${params.cardId}/approval`, 200, { optionId: params.optionId });
     const after = await h.boardRefresh();
-    expect(after.scene.m8?.decisions).toEqual([]);
+    expect(after.scene.m8?.decisions).toEqual([pending]);
     expect((await h.history("?limit=1")).pendingDecisions?.map(entry => entry.id)).toEqual([coordinator.id]);
     expect(mapFeature(after.scene, "one").markers).toBeUndefined();
+
+    if (pending.kind !== "approval") throw new Error("Expected coordinator approval");
+    const { cardId, optionId } = pending.options[1].intent.params;
+    expect({ cardId, optionId }).toEqual({ cardId: coordinator.id, optionId: "reject-current" });
+    await h.api("POST", `${h.conversation}/cards/${cardId}/approval`, 200, { optionId });
+    await h.reply("Coordinator approval settled");
+    expect((await h.boardRefresh()).scene.m8?.decisions).toEqual([]);
 
     // A stale click on the resolved card is refused and changes nothing.
     const revision = h.store.m8.project(h.project.id).revision;
@@ -6447,6 +6460,37 @@ sandboxTest("M12 a worker approval is one Board decision on both Task features a
     expect(h.store.m8.project(h.project.id).revision).toBe(revision);
     expect(h.store.m8.entries.get(h.project.id, approval.id)).toMatchObject({ card: { resolution: { optionId: "allow-current" } } });
     expect((await h.boardRefresh()).scene.m8?.decisions).toEqual([]);
+  } finally { await h.close(); }
+}, testTimeout);
+
+sandboxTest("only the active review links its coordinator approval to the Task and Board until resolution", async () => {
+  const h = await harness({ reviewMode: "approval" });
+  try {
+    await h.select();
+    await h.create({ title: "Review a change", brief: "file:worker.txt", featureIds: ["one"] });
+    const entry = await h.card("approval", card => !card.workItemId);
+    const blockedBy = { kind: "coordinator_approval", cardId: entry.id };
+    const task = await h.item(1);
+    expect(task).toMatchObject({ state: "reviewing", blockedBy });
+    expect(entry.card).toMatchObject({
+      title: "git worktree add --detach /tmp/fixture HEAD", purpose: "Check the candidate in isolation", touchesCheckout: true,
+    });
+    const { scene } = await h.boardScene();
+    expect(scene.m8?.working).toMatchObject([{ featureId: "one", executing: false, blockedBy }]);
+    expect(scene.m8?.decisions).toMatchObject([{
+      cardId: entry.id, featureIds: ["one"], reviewTask: { workItemId: task.id },
+      purpose: "Check the candidate in isolation", touchesCheckout: true,
+    }]);
+    expect(scene.m8!.decisions[0]).not.toHaveProperty("task");
+    expect(mapFeature(scene, "one").markers?.needsYou?.count).toBe(1);
+    await h.api("POST", `${h.conversation}/cards/${entry.id}/approval`, 200, { optionId: "reject-current" });
+    const resumed = (await h.detail(task)).workItem;
+    expect(resumed.state).toBe("reviewing");
+    expect(resumed).not.toHaveProperty("blockedBy");
+    const after = (await h.boardRefresh()).scene;
+    expect(after.m8?.decisions).toEqual([]);
+    expect(after.m8?.working?.[0]).not.toHaveProperty("blockedBy");
+    expect(mapFeature(after, "one").markers).toBeUndefined();
   } finally { await h.close(); }
 }, testTimeout);
 
@@ -7109,6 +7153,8 @@ sandboxTest("27.2 live scope, watchdog, approvals, review and actual landed diff
       expect(frames.some(frame => frame.type === "m8_work_item" && frame.workItem.phase === phase)).toBeTrue();
     }
     expect((await h.boardRefresh()).scene.m8?.working?.map(ref => ref.executing)).toEqual([false, false]);
+    expect(reviewing).not.toHaveProperty("blockedBy");
+    expect((await h.boardRefresh()).scene.m8?.decisions[0]).not.toHaveProperty("reviewTask");
     await resolve(coordinator.id);
     await until("review running", () => reviewTurns(h, reviewing).find(turn => turn.state === "running"));
     expect((await h.history()).pendingDecisions).toEqual([]);

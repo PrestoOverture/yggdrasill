@@ -290,7 +290,7 @@ export function spawnAcp({ agentId, command, args, cwd, env, secretValues, priva
         ...(mapper !== updates && { subagentId: params.sessionId }),
         toolCallId,
         toolKind: params.toolCall.kind ?? mapper.toolKind(toolCallId),
-        title: params.toolCall.title == null ? mapper.toolTitle(toolCallId) ?? "Tool call" : redactor.redact(params.toolCall.title),
+        ...mapper.permissionText(params.toolCall, params._meta),
         options: params.options.map(({ optionId, name, kind }) => {
           const publicId = redactor.redact(optionId) === optionId ? optionId : randomUUID();
           optionIds.set(publicId, optionId);

@@ -12,6 +12,7 @@ import { createAgentPolicy } from "../profiles/settings.js";
 import { autonomousWorkerEligible, autonomousWorkerModes, validModel, type AgentRegistry } from "../agents/registry.js";
 import { ApiError } from "../http/errors.js";
 import { confine, isWorkerEditLocation, type ManagedRole } from "../m8/confinement.js";
+import { touchesCheckout } from "../m8/checkout-warning.js";
 import { isQuietCoordinatorRead } from "../m8/coordinator-reads.js";
 import type { McpService } from "../mcp/server.js";
 import type { Profiles } from "../profiles/store.js";
@@ -172,12 +173,13 @@ export function createSessionManager({
     for (const listener of listeners) listener(envelope);
   }
 
-  function transition(session: SessionInfo, status: SessionStatus, detail?: string): SessionInfo {
+  function transition(session: SessionInfo, status: SessionStatus, detail?: string, effectiveMode?: string): SessionInfo {
     const next = { ...session, status };
     if (detail === "no_output") checks.invalidate(session.profileId);
     const authDescriptions = detail === "no_output" ? live.get(session.id)?.connection.authDescriptions : undefined;
     const event: AgentEvent = {
       kind: "status", status, detail,
+      ...(effectiveMode && { modeNote: { code: "effective_mode", mode: effectiveMode } }),
       ...(authDescriptions?.length && { authDescriptions: [...authDescriptions] }),
     };
     const envelope = store.transaction(() => {
@@ -431,6 +433,11 @@ export function createSessionManager({
           recordApproval(id, request, allow.optionId, true);
           return allow.optionId;
         }
+        const root = boundary && store.getProject(session.projectId)?.path;
+        const cwd = owned.coordinatorShellChanged || request.subagentId ? undefined : session.cwd;
+        if (root && boundary && touchesCheckout(root, boundary.commonDir, cwd, env.HOME, request.toolKind, locations, shell)) {
+          request.touchesCheckout = true;
+        }
         return new Promise<string | null>(resolve => {
           owned.approvals.set(request.requestId, { request, resolve });
           if (turn) transition(get(id), "awaiting_approval");
@@ -511,7 +518,7 @@ export function createSessionManager({
         const next = { ...get(id), mode };
         if (switchingTo && mode?.currentId === switchingTo && requiredMode !== switchingTo) {
           requiredMode = switchingTo;
-          transition(next, next.status, `Effective agent mode is ${JSON.stringify(requiredMode)}.`);
+          transition(next, next.status, `Effective agent mode is ${JSON.stringify(requiredMode)}.`, requiredMode);
           return;
         }
         if (requiredMode && mode?.currentId !== requiredMode) {
@@ -565,7 +572,7 @@ export function createSessionManager({
       }
       const contextNote = restoring && !restored ? role ? "Context could not be restored." : "context not restored" : undefined;
       const detail = [contextNote, modeNote].filter(Boolean).join(role ? " " : ". ");
-      return transition({ ...session, agentSessionId, mode: connection.mode }, "idle", detail || undefined);
+      return transition({ ...session, agentSessionId, mode: connection.mode }, "idle", detail || undefined, requiredMode);
     } catch (error) {
       mcpAccess?.revoke();
       const failure = error instanceof ApiError ? error : new ApiError(502, exitDetail ?? (runtime

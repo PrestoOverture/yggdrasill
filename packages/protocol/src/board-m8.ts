@@ -1,11 +1,11 @@
 import { z } from "zod";
 import { acceptanceRunSummarySchema } from "./acceptance.js";
 import type { BoardScene } from "./board-scene.js";
-import { approvalOptionSchema, toolKindSchema } from "./events.js";
+import { approvalContext, approvalOptionSchema, toolKindSchema } from "./events.js";
 import { landWorkItemRequestSchema } from "./m8-api.js";
 import type { ConversationCardEntry } from "./project-conversation.js";
 import {
-  gitShaSchema, workItemCandidateDiffFlagsSchema, workItemCheckCountsSchema, workItemReviewVerdictSchema,
+  gitShaSchema, reviewBlockerSchema, workItemCandidateDiffFlagsSchema, workItemCheckCountsSchema, workItemReviewVerdictSchema,
   workItemWaitBlockerSchema, type WorkItem,
 } from "./work-items.js";
 
@@ -55,6 +55,8 @@ const decisionFields = z.object({
 export const boardM8DecisionSchema = z.discriminatedUnion("kind", [
   decisionFields.extend({
     kind: z.literal("approval"),
+    ...approvalContext,
+    reviewTask: taskRefSchema.optional(),
     title: z.string(),
     toolKind: toolKindSchema.optional(),
     options: z.array(approvalOptionSchema.extend({
@@ -104,6 +106,7 @@ export const boardM8WorkingSchema = z.strictObject({
   declared: z.boolean(),
   observed: z.boolean(),
   executing: z.boolean(),
+  blockedBy: reviewBlockerSchema.optional(),
 }).refine(ref => ref.declared || ref.observed, "Working scope must be declared or observed");
 export const boardM8MergedSchema = z.strictObject(featureTaskRef);
 
@@ -182,8 +185,7 @@ export type BoardM8Snapshot = {
   workItems: readonly WorkItem[];
   /**
    * Pending approval and question card entries from SQLite, including cards older than the loaded conversation page.
-   * Pass Task worker approvals, Task questions and coordinator questions only, never coordinator permission
-   * (shell) approvals. Resolved cards and other card kinds are ignored; approvals without a Task are dropped.
+   * Include both coordinator and worker decisions. Resolved cards and other card kinds are ignored.
    */
   cards: readonly ConversationCardEntry[];
   tasks?: ReadonlyMap<string, BoardM8TaskContext>;
@@ -346,12 +348,13 @@ export function compileBoardSceneM8(
   const linked = (item: WorkItem) => onBoard([...item.featureIds, ...context(item.id)?.observedFeatureIds ?? []]);
   const byNumber = [...items.values()].sort((a, b) => a.number - b.number);
 
+  const blockedReviews = new Map(byNumber.flatMap(item =>
+    item.state === "reviewing" && item.blockedBy ? [[item.blockedBy.cardId, item] as const] : []));
   const decisions: BoardM8Decision[] = [];
   const seen = new Set<string>();
   for (const { id: cardId, card } of [...snapshot.cards].sort((a, b) => a.seq - b.seq)) {
     if ((card.kind !== "approval" && card.kind !== "question") || card.resolution !== null || seen.has(cardId)) continue;
-    // Coordinator permission approvals stay in the conversation.
-    if (card.kind === "approval" && !card.workItemId) continue;
+    const review = card.kind === "approval" && !card.workItemId ? blockedReviews.get(cardId) : undefined;
     seen.add(cardId);
     const item = card.workItemId ? items.get(card.workItemId) : undefined;
     // A Task card whose Task is missing from the snapshot keeps its text without a misleading label.
@@ -359,12 +362,15 @@ export function compileBoardSceneM8(
     const line = oneLine(card.kind === "approval" ? card.title : card.text);
     const questionFeatures = card.kind === "question" && !card.workItemId ? card.featureIds ?? [] : [];
     const fields = {
-      cardId, featureIds: item ? linked(item) : onBoard(questionFeatures), text: label ? `${label} · ${line}` : line,
+      cardId, featureIds: review ? linked(review) : item ? linked(item) : onBoard(questionFeatures), text: label ? `${label} · ${line}` : line,
       ...(item && { task: taskRef(item, text) }),
     };
     decisions.push(card.kind === "approval" ? {
       ...fields, kind: "approval", title: card.title,
       ...(card.toolKind && { toolKind: card.toolKind }),
+      ...(card.purpose && { purpose: card.purpose }),
+      ...(card.touchesCheckout && { touchesCheckout: true }),
+      ...(review && { reviewTask: taskRef(review, text) }),
       options: card.options.map(({ optionId, name, kind }) => ({
         optionId, name, kind, intent: { code: "resolve_approval", params: { cardId, optionId }, ...available },
       })),
@@ -408,12 +414,14 @@ export function compileBoardSceneM8(
         merged.push({ featureId, task: taskRef(item, text) });
       }
     } else if (item.state === "working" || item.state === "reviewing" || item.state === "landing") {
+      const blockedBy = item.state === "reviewing" && item.blockedBy;
       const declared = new Set(item.featureIds);
       const observed = new Set(facts?.observedFeatureIds);
       for (const featureId of linked(item)) {
         working.push({
           featureId, task: taskRef(item, text), declared: declared.has(featureId), observed: observed.has(featureId),
-          executing: facts?.executing === true && !item.stall,
+          executing: facts?.executing === true && !item.stall && !blockedBy,
+          ...(blockedBy && { blockedBy }),
         });
       }
     }

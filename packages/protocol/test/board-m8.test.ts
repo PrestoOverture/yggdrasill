@@ -164,7 +164,7 @@ test("a multi-feature approval is one L0 entry with a marker and an L1 entry on 
   expect(detail(scene, "draft").waitingForYou!.title).toBe("Waiting for you");
 });
 
-test("an unscoped coordinator question appears in L0 only; resolved cards and coordinator shell approvals never do", async () => {
+test("unscoped coordinator approvals and questions appear in L0 and resolved cards disappear", async () => {
   const scene = compileBoardScene(await view(), { m8: await snapshot() });
   expect(scene.m8!.titles.projectWide).toBe("Project-wide");
   const question = scene.m8!.decisions.find(({ cardId }) => cardId === "card-question")!;
@@ -175,7 +175,10 @@ test("an unscoped coordinator question appears in L0 only; resolved cards and co
   for (const { waitingForYou } of scene.rail.features) {
     expect(waitingForYou?.items ?? []).not.toContainEqual(expect.objectContaining({ cardId: "card-question" }));
   }
-  expect(scene.m8!.decisions.map(({ cardId }) => cardId)).toEqual(["card-approval", "card-question", "card-task-question"]);
+  expect(scene.m8!.decisions.map(({ cardId }) => cardId)).toEqual(["card-approval", "card-question", "card-task-question", "card-shell"]);
+  expect(scene.m8!.decisions.at(-1)).toMatchObject({ kind: "approval", featureIds: [], text: "Coordinator · Run git status" });
+  expect(scene.m8!.decisions.at(-1)).not.toHaveProperty("task");
+  expect(scene.rail.attention.filter(item => item.code === "pending_decision" && item.cardId === "card-shell")).toHaveLength(1);
 });
 
 test("pending decisions rank after failed and before active, and Ready Tasks are not attention items", async () => {
@@ -185,7 +188,7 @@ test("pending decisions rank after failed and before active, and Ready Tasks are
   expect(codes.slice(0, first).every(code => code === "failed" || code === "acceptance_overridden")).toBe(true);
   expect(codes.slice(first, last + 1).every(code => code === "pending_decision")).toBe(true);
   expect(codes.slice(last + 1).every(code => code === "active" || code === "changed_since_seen")).toBe(true);
-  expect(codes.filter(code => code === "pending_decision")).toHaveLength(3);
+  expect(codes.filter(code => code === "pending_decision")).toHaveLength(4);
   expect(scene.rail.attention.some(item => item.text.includes("Rename exports"))).toBe(false);
 
   const concern = { code: "acceptance_overridden" as const, workItemId: "old", taskNumber: 9, failingCount: 1 };
@@ -331,7 +334,7 @@ test("M8 intents carry only what the write routes need and are never keyed by a 
   const { m8 } = compileBoardScene(await view(), { m8: await snapshot() });
   const intents = [
     ...m8!.decisions.flatMap(decision => decision.kind === "approval"
-      ? [...decision.options.map(({ intent }) => intent), decision.task!.openIntent] : [decision.intent]),
+      ? [...decision.options.map(({ intent }) => intent), ...(decision.task ? [decision.task.openIntent] : [])] : [decision.intent]),
     ...m8!.ready.flatMap(ready => [ready.mergeIntent, ready.diffIntent, ready.openIntent]),
     ...m8!.upcoming.map(({ openIntent }) => openIntent),
   ];

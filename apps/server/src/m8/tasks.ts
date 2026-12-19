@@ -121,6 +121,7 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
     if (item.candidateSha !== record.item.candidateSha || patch.state === "landing" || patch.state === "landed") {
       delete item.landRefusal;
     }
+    if (item.state !== "reviewing" && "blockedBy" in item) delete item.blockedBy;
     if (item.state !== "waiting" && "wait" in item) delete (item as Partial<typeof item>).wait;
     if (patch.lastActivityAt || record.item.state !== item.state || record.workerFinished && item.state === "working") {
       delete item.stall;

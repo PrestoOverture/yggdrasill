@@ -428,6 +428,17 @@ const connection = new AgentApp()
         if (!line) throw new Error("Missing candidate review context");
         const { workItemId, candidateSha, attempt } = JSON.parse(line);
         const mode = process.env.FAKE_M8_REVIEW_MODE;
+        if (mode === "approval") {
+          const command = "git worktree add --detach /tmp/fixture HEAD";
+          await requestPermission({
+            toolCallId: "review-command", title: command, kind: "execute",
+            rawInput: { command, description: "Check the candidate in isolation" },
+            _meta: { claudeCode: { toolName: "Bash" } },
+          });
+          await message("Resumed review");
+          await hold();
+          return { stopReason: "cancelled" };
+        }
         if (mode === "idle") await message("Review wake without verdict");
         else if (mode === "stall") {
           await message("Holding candidate review");
@@ -765,6 +776,9 @@ const connection = new AgentApp()
         break;
       case "empty refusal":
         return { stopReason: "refusal" };
+      case "approve without purpose":
+        await requestPermission({ toolCallId: "no-purpose", kind: "execute" });
+        break;
       case "approve": {
         const optionId = await permission(undefined);
         await message(optionId === null ? "approval cancelled" : `selected ${optionId}`);
