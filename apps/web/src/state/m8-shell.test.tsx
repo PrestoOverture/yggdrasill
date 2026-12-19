@@ -566,7 +566,12 @@ describe("M8 Web Shell SSR rendering against stubbed runtime", () => {
 
     // Trigger a "yes" message while an approval is pending so the transcript includes the pointer callout
     const yesEntry = await stub.m8.sendConversationMessage("records", { text: "yes" });
-    const entriesWithYes = [...conv.entries, yesEntry];
+    const blocked = {
+      id: "blocked", projectId: "records", seq: yesEntry.seq + 1, createdAt: yesEntry.createdAt, kind: "card",
+      card: { kind: "acceptance_blocked", packageId: "fixture", version: 1, state: "infra_error",
+        detail: "Hidden acceptance tests could not run: Docker is not running." },
+    } as const;
+    const entriesWithYes = [...conv.entries, yesEntry, blocked];
 
     const feature = boardRes.scene.rail.features[0]!;
     const sample = feature.samples.items[0]!;
@@ -610,6 +615,8 @@ describe("M8 Web Shell SSR rendering against stubbed runtime", () => {
       expect(html).not.toContain(`data-card-kind="${lifecycleKind}"`);
     }
     expect(html).not.toContain('data-card-id="failed"');
+    expect(html).toContain('data-card-kind="acceptance_blocked"');
+    expect(html).toContain(blocked.card.detail);
     expect(html).toContain('data-card-id="land-refused"');
     expect(html).toContain('data-card-variant="land_refused"');
     expect(html).toContain('data-task-row="task-6"');

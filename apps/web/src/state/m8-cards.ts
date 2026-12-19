@@ -47,7 +47,7 @@ export type CardActionState =
       reassignTargets: readonly WorkItem[];
     }
   | {
-      kind: "task_rebuilding";
+      kind: "task_rebuilding" | "acceptance_blocked";
       isSettled: true;
     }
   | {
@@ -709,8 +709,9 @@ export function deriveCardActions(
       };
     }
 
+    case "acceptance_blocked":
     case "task_rebuilding":
-      return { kind: "task_rebuilding", isSettled: true };
+      return { kind: card.kind, isSettled: true };
 
     case "task_worker_finished":
       return {

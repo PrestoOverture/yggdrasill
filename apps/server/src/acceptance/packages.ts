@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import type { Board, Project, AcceptanceRunReport, AcceptanceTestResult } from "@ygg/protocol";
+import type { Board, Project, AcceptanceReadiness, AcceptanceRunReport, AcceptanceTestResult } from "@ygg/protocol";
 import type {
   acceptanceCancelInputSchema, acceptanceFreezeInputSchema, acceptanceFreezeOutputSchema,
   acceptanceReviseInputSchema, acceptanceStatusOutputSchema, AcceptanceSettings,
@@ -31,6 +31,12 @@ export type PackageRecord = {
 };
 export type PackageAttachment = { packageId: string; version: number; baseSha: string };
 export type PackageWake = Pick<Status, "packageId" | "version" | "state" | "infraError"> & { problems?: Problem["code"][] };
+
+const probeReasons = {
+  missing: "Docker is not installed or not on PATH.",
+  unreachable: "Docker is not running or cannot be reached.",
+  remote: "The configured Docker endpoint cannot be checked locally.",
+};
 
 export const volumePrefix = "ygg-acc-";
 const packageIdPattern = /acc_[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}/i;
@@ -81,10 +87,22 @@ function statusFields({ volume: _volume, digest: _digest, settings: _settings, c
 
 export function createAcceptancePackages(store: Store, engine: ContainerEngine, dataDir: string,
   wake: (project: Project, signal: PackageWake, chainId: string) => void, runOptions?: AcceptanceRunOptions,
-  stageCheck?: (project: Project, packageId: string, checkingVersion?: number) => (() => void) | undefined) {
+  stageCheck?: (project: Project, check: Pick<PackageVersion, "packageId" | "version" | "state" | "infraError">) => (() => void) | undefined) {
   const db = store.m8;
   const active = new Map<string, { controller: AbortController; done: Promise<void> }>();
   let stopped = false;
+  let probe: { until: number; result: ReturnType<ContainerEngine["probe"]> } | undefined;
+
+  async function readiness(projectId: string, image = db.project(projectId).settings.acceptance?.image,
+    refresh = false): Promise<AcceptanceReadiness> {
+    if (!probe || refresh || Date.now() >= probe.until) {
+      probe = { until: Date.now() + 5000, result: engine.probe().catch(() => "unreachable" as const) };
+    }
+    const result = await probe.result;
+    if (result !== "ready") return { ready: false, reason: probeReasons[result] };
+    if (!image) return { ready: false, reason: "No default acceptance image. Supply an image in acceptance_freeze." };
+    return { ready: true };
+  }
 
   function get(projectId: string, packageId: string): PackageRecord {
     const record = db.acceptance.get(projectId, packageId);
@@ -106,7 +124,7 @@ export function createAcceptancePackages(store: Store, engine: ContainerEngine, 
       save(project.id, record, { ...version, step: undefined, stalled: undefined });
       wake(project, { packageId, version: version.version, state, infraError,
         problems: problems && [...new Set(problems.map(problem => problem.code))] }, chainId);
-      return stageCheck?.(project, packageId);
+      return stageCheck?.(project, version);
     });
     publish?.();
   }
@@ -122,7 +140,7 @@ export function createAcceptancePackages(store: Store, engine: ContainerEngine, 
     const initial: PackageVersion = { ...input, packageId, version, volume, digest: "", chainId, state: "checking", step: "container" };
     const publish = store.transaction(() => {
       save(project.id, record, initial);
-      return stageCheck?.(project, packageId, version);
+      return stageCheck?.(project, initial);
     });
     publish?.();
     const controller = new AbortController();
@@ -161,7 +179,9 @@ export function createAcceptancePackages(store: Store, engine: ContainerEngine, 
         const failure = baseRuns.find(run => run.outcome === "infra_error");
         if (failure) infraError = failure.infraError ?? "Acceptance run failed";
       } catch {
-        infraError = "Could not write or run the acceptance package";
+        // Probe again on failure: Docker may have stopped since the briefing.
+        const runner = !signal.aborted && await readiness(project.id, initial.settings.image, true);
+        infraError = runner && !runner.ready ? runner.reason : "Could not write or run the acceptance package.";
       }
       let problems: Problem[] | undefined;
       if (!signal.aborted && !infraError) {
@@ -198,6 +218,8 @@ export function createAcceptancePackages(store: Store, engine: ContainerEngine, 
   }
 
   return {
+    readiness,
+
     version(projectId: string, { packageId, version }: Pick<PackageAttachment, "packageId" | "version">) {
       const record = db.acceptance.get(projectId, packageId);
       return record?.versions[version - 1];
@@ -232,13 +254,16 @@ export function createAcceptancePackages(store: Store, engine: ContainerEngine, 
       authorize();
       const defaults = db.project(project.id).settings.acceptance;
       const image = input.image ?? defaults?.image;
-      if (!image) throw new ApiError(400, "Provide an acceptance image or set a project default");
+      if (!image) throw new ApiError(400, "Hidden acceptance is not ready. Provide an acceptance image or set a project default");
+      const snapshot = await readiness(project.id, image);
+      authorize();
       const packageId = `acc_${randomUUID()}`;
-      return launch(project, { packageId, versions: [] }, {
+      const ref = launch(project, { packageId, versions: [] }, {
         packageId, baseSha, isolation: input.isolation ?? "in-process", privateReport: { bindings: input.bindings },
         settings: { image, setupCommands: input.setupCommands ?? defaults?.setupCommands,
           network: input.network ?? defaults?.network, cacheMounts: defaults?.cacheMounts },
       }, input.files, chainId);
+      return { ...ref, readiness: snapshot };
     },
 
     status(projectId: string, packageId: string) {

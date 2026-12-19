@@ -41,6 +41,8 @@ export type ProjectState = {
   revision: number;
   seq: number;
   lastCoordinatorReplySeq?: number;
+  // History only. Never requeue a delivery because it appears here.
+  stoppedReplyId?: string;
   settings: ProjectSettings;
   conversation: ProjectConversation;
   provider?: string;
@@ -49,6 +51,8 @@ export type ProjectState = {
 };
 
 export type TaskRecord = {
+  createdByTurnId?: string;
+  creationMessageId?: string;
   item: WorkItem & { diffFlags?: WorkItemCandidateDiffFlags };
   acceptance?: PackageAttachment;
   packageExposed?: boolean;
@@ -176,6 +180,13 @@ export function openM8Store(db: Database) {
     SELECT body FROM m8_entries
     WHERE project = ? AND json_extract(body, '$.seq') < ?
     ORDER BY json_extract(body, '$.seq') DESC LIMIT ?
+  `);
+  const priorReply = db.query<{ text: string }, [string, number]>(`
+    SELECT json_extract(body, '$.message.text') AS text FROM m8_entries
+    WHERE project = ? AND json_extract(body, '$.seq') < ?
+      AND json_extract(body, '$.message.role') = 'coordinator'
+      AND json_extract(body, '$.message.status') = 'complete'
+    ORDER BY json_extract(body, '$.seq') DESC LIMIT 1
   `);
   const recent = db.query<{ body: string }, [string, number]>(`
     SELECT body FROM m8_entries WHERE project = ? AND json_extract(body, '$.kind') = 'message'
@@ -344,6 +355,7 @@ export function openM8Store(db: Database) {
     },
     history: (id: string, before: number | undefined, limit: number): ConversationEntry[] =>
       page.all(id, before ?? Number.MAX_SAFE_INTEGER, limit).reverse().map(row => JSON.parse(row.body)),
+    priorCoordinatorReply: (id: string, before: number) => priorReply.get(id, before)?.text,
     recentMessages: (id: string, limit: number): ConversationEntry[] =>
       recent.all(id, limit).reverse().map(row => JSON.parse(row.body)),
     personInstructionCount: (id: string, taskIds: string[]) => instructionCount.get(id, JSON.stringify(taskIds))!.count,

@@ -48,15 +48,14 @@ export function createM8Engine(store: Store, sessions: SessionManager, hub: Retu
     boardSignals.frame(frame);
   }, timings.now);
   const { db, date, now } = projectState;
-  const coordinator = createCoordinator(store, projectState, sessions, timings.wakeMs, reviewProgress);
+  const coordinator = createCoordinator(store, projectState, sessions, timings.wakeMs, reviewProgress, id => acceptance.readiness(id));
   const acceptance = createAcceptancePackages(store, engine, dataDir, (project, signal, chainId) => {
     coordinator.acceptanceWake(project, signal, chainId);
     queueMicrotask(() => { void ready.then(() => {
       tasks.pump(project);
       coordinator.pump(project);
     }); });
-  }, acceptanceOptions, (project, packageId, version): (() => void) | undefined =>
-    tasks.stageAcceptanceCheck(project, packageId, version));
+  }, acceptanceOptions, (project, check): (() => void) | undefined => tasks.stageAcceptanceCheck(project, check));
   const tasks = createTasks(store, projectState, sessions, coordinator, timings.waitingMs, dataDir, hub.publishBoard, acceptance);
   let stopped = false;
 
@@ -309,7 +308,7 @@ export function createM8Engine(store: Store, sessions: SessionManager, hub: Retu
       const entry = tx.message({ role: "user", text, anchors: [], questionCardId: cardId });
       tx.entry({ ...question, card: { ...card, resolution: { status: "answered", messageId: entry.id, resolvedAt: date() } } });
       if (decision) {
-        const task = create ? create(tx, decision.chainId, decision.relatedChainIds) : undefined;
+        const task = create ? create(tx, decision.chainId, decision.relatedChainIds, entry.id) : undefined;
         userTurn(current, entry, decision.chainId, decision.relatedChainIds, task
           ? `\n\nServer confirmation: Task #${task.number} has been created.`
           : "\n\nServer confirmation: The person declined the proposed Task.");
@@ -407,6 +406,7 @@ export function createM8Engine(store: Store, sessions: SessionManager, hub: Retu
           workerPool: () => db.project(id).settings.agents?.orchestration.workers,
           ask: (request: AskCoordinatorQuestionRequest) => askCoordinatorQuestion(current, sessionId, request),
           acceptance: {
+            readiness: () => acceptance.readiness(id),
             freeze(input: Parameters<typeof acceptance.freeze>[1]) {
               const turn = activeCoordinator(current, sessionId);
               return acceptance.freeze(current, input, turn.chainId, () => {

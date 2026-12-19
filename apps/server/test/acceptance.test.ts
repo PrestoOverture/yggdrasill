@@ -51,6 +51,7 @@ async function fixture(run: string) {
 type Fixture = Awaited<ReturnType<typeof fixture>>;
 
 class FakeContainerEngine implements ContainerEngine {
+  async probe() { return "ready" as const; }
   readonly steps: string[] = [];
   readonly testStarted = Promise.withResolvers<() => void>();
   readonly pendingTest = Promise.withResolvers<void>();
@@ -298,6 +299,28 @@ test("separated packages request distinct users, private package and output, and
   } finally {
     await f.dispose();
   }
+});
+
+test("the readiness probe checks only the selected local socket and skips remote Docker endpoints", async () => {
+  const calls: string[][] = [];
+  let endpoint = "ssh://remote";
+  const docker = new class extends DockerCli {
+    override async run(args: string[], options: Parameters<DockerCli["run"]>[1] = {}) {
+      calls.push(args);
+      expect(options.signal).toBeDefined();
+      return { exitCode: 0, stdout: Buffer.from(endpoint), stderr: "" };
+    }
+  }();
+  const engine = new DockerContainerEngine(docker);
+  expect(await engine.probe({ DOCKER_HOST: "tcp://remote:2375" })).toBe("remote");
+  expect(calls).toHaveLength(0);
+  expect(await engine.probe({})).toBe("remote");
+  expect(calls).toHaveLength(1);
+  expect(calls[0].slice(0, 2)).toEqual(["context", "inspect"]);
+  endpoint = "unix:///fixture/docker.sock";
+  expect(await engine.probe({})).toBe("ready");
+  expect(calls).toHaveLength(3);
+  expect(calls[2].slice(0, 3)).toEqual(["--host", endpoint, "version"]);
 });
 
 test("Docker revision mounts only named volumes and streams only the inline overlay", async () => {
