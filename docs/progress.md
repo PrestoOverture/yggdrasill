@@ -1288,3 +1288,11 @@ The frontend items wait for the person's choice of seat while Gemini is out.
     - A settled refusal card still offers Merge.
   - Rework goes to Gemini as 35.3, running now.
 - 36.1 (Codex, Board ref storage) and 36.2 (Codex, Board promises, report validation, check health and upkeep wake) are running.
+- 35.3 (`82d1c51`, Gemini; merged): all six review findings fixed.
+  - **"查看审批".** It now goes through `App`, backed by a pure navigation planner. It works from the Board Task panel (and zooms out from L2), from the collapsed tray, and from the narrow drawer. Gemini checked each case with real clicks in Chrome.
+  - **Tests.** No test touches React internals any more; the click logic moved into pure helpers.
+  - **Demo clock.** It is scoped per project and is no longer set during render.
+  - **Mode note.** It keeps "Context could not be restored", and ZH parentheses render through `strings`. The mode-ID map is shared.
+  - **Worker permission.** It is left out of the dialog's dirty check and its Save; Save is disabled while the permission is saving.
+  - **Wording.** ZH approval copy now says 审批 throughout. A settled refusal card no longer has a Merge button.
+  - **Checks.** After merging main in the worktree: 992 pass, 4 skip, 0 fail. Typecheck and build pass.
