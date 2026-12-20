@@ -23,7 +23,13 @@ export const sampleSchema = behaviourSchema.extend({
   place: z.int().nonnegative().optional().catch(undefined),
 });
 
+export const featureScopeSchema = z.discriminatedUnion("state", [
+  z.strictObject({ state: z.enum(["planned", "partial", "deferred"]) }),
+  z.strictObject({ state: z.literal("complete"), candidateSha: z.string().regex(/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/) }),
+]);
+
 export const featureSchema = z.object({
+  scope: featureScopeSchema.optional(),
   id: z.string(),
   title: z.string(),
   summary: z.string().optional(),
@@ -119,7 +125,20 @@ export const testResultSchema = testIdentitySchema.extend({
   message: "Only failed test results can include a failure kind",
 });
 
+export const reportProblemSchema = z.object({
+  kind: z.enum(["missing", "empty", "invalid", "unmatched"]), text: z.string(),
+});
+export type ReportProblem = z.infer<typeof reportProblemSchema>;
+export const checkHealthSchema = z.discriminatedUnion("state", [
+  z.object({ state: z.literal("not_set_up"), text: z.string() }),
+  reportProblemSchema.extend({ state: z.literal("report_problem") }),
+  z.object({ state: z.literal("runner_error"), text: z.string() }),
+]);
+export type CheckHealth = z.infer<typeof checkHealthSchema>;
+
 const boardRunBaseSchema = z.object({
+  reportProblem: reportProblemSchema.optional(),
+  runnerError: z.boolean().optional(),
   id: z.string(),
   commit: z.string(),
   startedAt: z.string(),
@@ -207,6 +226,7 @@ export const sampleViewSchema = sampleSchema.extend({
 });
 
 export const featureViewSchema = featureSchema.extend({
+  unboundTests: z.array(testIdentitySchema).optional(),
   status: sampleStatusSchema,
   changedSinceSeen: z.boolean(),
   active: z.boolean(),
@@ -228,6 +248,7 @@ export const boardViewSchema = z.object({
   boardSync: boardSyncSchema.optional(),
   head: z.string(),
   boardRev: z.number(),
+  hasTestCommand: z.boolean().optional(),
   ...treeFields,
   features: z.array(featureViewSchema),
   relations: z.array(relationViewSchema).optional(),
@@ -243,6 +264,8 @@ export const boardViewSchema = z.object({
     })).optional(),
   }).nullable(),
   lastRun: boardRunSummarySchema.optional(),
+  unboundTests: z.array(testIdentitySchema).optional(),
+  unscopedFailures: z.array(testIdentitySchema).optional(),
   runningRun: runningBoardRunSchema.optional(),
   runningVerify: runningBoardVerifySchema.optional(),
 });

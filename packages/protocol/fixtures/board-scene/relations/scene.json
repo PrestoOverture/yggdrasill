@@ -1444,7 +1444,7 @@
               "code": "untested",
               "text": "untested"
             },
-            "line": null,
+            "line": "No samples yet.",
             "intent": {
               "code": "zoom_to_feature",
               "params": {
@@ -1461,7 +1461,7 @@
               "code": "untested",
               "text": "untested"
             },
-            "line": null,
+            "line": "No samples yet.",
             "intent": {
               "code": "zoom_to_feature",
               "params": {
@@ -1502,7 +1502,7 @@
               "code": "untested",
               "text": "untested"
             },
-            "line": null,
+            "line": "No samples yet.",
             "intent": {
               "code": "zoom_to_feature",
               "params": {
@@ -1519,7 +1519,7 @@
               "code": "untested",
               "text": "untested"
             },
-            "line": null,
+            "line": "No samples yet.",
             "intent": {
               "code": "zoom_to_feature",
               "params": {
@@ -1560,7 +1560,7 @@
               "code": "untested",
               "text": "untested"
             },
-            "line": null,
+            "line": "No samples yet.",
             "intent": {
               "code": "zoom_to_feature",
               "params": {
@@ -1577,7 +1577,7 @@
               "code": "untested",
               "text": "untested"
             },
-            "line": null,
+            "line": "No samples yet.",
             "intent": {
               "code": "zoom_to_feature",
               "params": {
@@ -1594,7 +1594,7 @@
               "code": "untested",
               "text": "untested"
             },
-            "line": null,
+            "line": "No samples yet.",
             "intent": {
               "code": "zoom_to_feature",
               "params": {
@@ -1611,7 +1611,7 @@
               "code": "untested",
               "text": "untested"
             },
-            "line": null,
+            "line": "No samples yet.",
             "intent": {
               "code": "zoom_to_feature",
               "params": {
@@ -1628,7 +1628,7 @@
               "code": "untested",
               "text": "untested"
             },
-            "line": null,
+            "line": "No samples yet.",
             "intent": {
               "code": "zoom_to_feature",
               "params": {
@@ -2064,7 +2064,10 @@
           "passed_unfalsified": 0,
           "passed_verified": 0
         },
-        "primaryReason": null,
+        "primaryReason": {
+          "code": "no_samples",
+          "text": "No samples yet."
+        },
         "intents": [
           {
             "code": "zoom_out",
@@ -2203,7 +2206,10 @@
           "passed_unfalsified": 0,
           "passed_verified": 0
         },
-        "primaryReason": null,
+        "primaryReason": {
+          "code": "no_samples",
+          "text": "No samples yet."
+        },
         "intents": [
           {
             "code": "zoom_out",
@@ -2315,7 +2321,10 @@
           "passed_unfalsified": 0,
           "passed_verified": 0
         },
-        "primaryReason": null,
+        "primaryReason": {
+          "code": "no_samples",
+          "text": "No samples yet."
+        },
         "intents": [
           {
             "code": "zoom_out",
@@ -2427,7 +2436,10 @@
           "passed_unfalsified": 0,
           "passed_verified": 0
         },
-        "primaryReason": null,
+        "primaryReason": {
+          "code": "no_samples",
+          "text": "No samples yet."
+        },
         "intents": [
           {
             "code": "zoom_out",
@@ -2539,7 +2551,10 @@
           "passed_unfalsified": 0,
           "passed_verified": 0
         },
-        "primaryReason": null,
+        "primaryReason": {
+          "code": "no_samples",
+          "text": "No samples yet."
+        },
         "intents": [
           {
             "code": "zoom_out",
@@ -2651,7 +2666,10 @@
           "passed_unfalsified": 0,
           "passed_verified": 0
         },
-        "primaryReason": null,
+        "primaryReason": {
+          "code": "no_samples",
+          "text": "No samples yet."
+        },
         "intents": [
           {
             "code": "zoom_out",
@@ -2790,7 +2808,10 @@
           "passed_unfalsified": 0,
           "passed_verified": 0
         },
-        "primaryReason": null,
+        "primaryReason": {
+          "code": "no_samples",
+          "text": "No samples yet."
+        },
         "intents": [
           {
             "code": "zoom_out",
@@ -2902,7 +2923,10 @@
           "passed_unfalsified": 0,
           "passed_verified": 0
         },
-        "primaryReason": null,
+        "primaryReason": {
+          "code": "no_samples",
+          "text": "No samples yet."
+        },
         "intents": [
           {
             "code": "zoom_out",
@@ -3014,7 +3038,10 @@
           "passed_unfalsified": 0,
           "passed_verified": 0
         },
-        "primaryReason": null,
+        "primaryReason": {
+          "code": "no_samples",
+          "text": "No samples yet."
+        },
         "intents": [
           {
             "code": "zoom_out",

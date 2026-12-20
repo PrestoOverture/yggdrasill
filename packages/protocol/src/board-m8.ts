@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { acceptanceRunSummarySchema } from "./acceptance.js";
+import { checkHealthSchema, reportProblemSchema, type CheckHealth } from "./board.js";
 import type { BoardScene } from "./board-scene.js";
 import { approvalContext, approvalOptionSchema, toolKindSchema } from "./events.js";
 import { landWorkItemRequestSchema } from "./m8-api.js";
@@ -82,6 +83,7 @@ export const boardM8ReadySchema = taskRefSchema.extend({
   diffFlags: workItemCandidateDiffFlagsSchema.optional(),
   reviewVerdict: tokenSchema(workItemReviewVerdictSchema.shape.outcome).extend({ summary: z.string() }).optional(),
   checks: tokenSchema(z.enum(["passed", "partial", "unavailable"])).extend({
+    reportProblem: reportProblemSchema.optional(),
     counts: workItemCheckCountsSchema.optional(),
     hostCheckPassed: z.literal(true).optional(),
   }),
@@ -136,6 +138,21 @@ export const boardSceneM8Schema = z.object({
   working: z.array(boardM8WorkingSchema).optional(),
   merged: z.array(boardM8MergedSchema).optional(),
   filterCounts: boardM8FilterCountsSchema.optional(),
+  filterFeatureIds: z.object({
+    working: z.array(id), planned: z.array(id), merged: z.array(id), problems: z.array(id), verified: z.array(id),
+  }).optional(),
+  mergedTasks: z.array(taskRefSchema).optional(),
+  touched: z.array(boardM8MergedSchema).optional(),
+  problems: z.array(z.object({
+    kind: z.enum(["failure", "acceptance", "failed_task", "parked_task", "runner_error", "report_problem"]),
+    featureIds: z.array(id), task: taskRefSchema.optional(), text: z.string().optional(),
+  })).optional(),
+  verifiedReason: z.string().optional(),
+  checkHealth: checkHealthSchema.optional(),
+  decisionSummary: z.object({
+    text: z.string(), failedTasks: featureCount, planned: featureCount, untested: featureCount,
+    untestedFeatureIds: z.array(id),
+  }).optional(),
 });
 
 /** Map and Graph node markers. Present only with M8 input; rects never change. */
@@ -174,11 +191,13 @@ export type BoardM8TaskContext = {
   observedFeatureIds?: readonly string[];
   /** True during execution, including before the first edit. A queued review stays static. */
   executing?: boolean;
-  /** Actual target..candidate diff matches, only after the server confirms the candidate is in HEAD history. */
+  /** All raw path matches, present only for landed candidates in HEAD history (including an empty diff). */
+  touchedFeatureIds?: readonly string[];
+  /** Qualified matches supplied by the server. Legacy snapshots carry only this list. */
   mergedFeatureIds?: readonly string[];
   /** Start of an uncleared `ready_overdue` stall. */
   readyOverdueSince?: string;
-  /** The Merge route's acceptance decision for the current candidate (`acceptanceFailed(record)`). */
+  /** The Merge decision for a candidate, or a landed override with no remaining feature anchor. */
   acceptanceFailed?: boolean;
   /** A server gate blocks Merge now, such as a queued follow-up or a pending acceptance rebuild decision. */
   mergeBlocked?: boolean;
@@ -196,6 +215,7 @@ export type BoardM8Snapshot = {
   tasks?: ReadonlyMap<string, BoardM8TaskContext>;
   /** Opt in once the server supplies execution and merged-diff facts, even for an empty project. */
   includeWorkStatus?: boolean;
+  acceptanceUnavailable?: string;
 };
 
 const TEXT = {
@@ -318,6 +338,7 @@ function readyEntry(item: ReadyItem, featureIds: string[], context: BoardM8TaskC
     } }),
     checks: {
       code: checks.outcome,
+      ...(checks.outcome !== "unavailable" && checks.reportProblem && { reportProblem: checks.reportProblem }),
       text: checks.outcome === "partial"
         ? text.checks.partial(skipped) + (hostCheckPassed ? ` · ${text.checks.hostPassed}` : "")
         : text.checks[checks.outcome],
@@ -346,7 +367,7 @@ function readyEntry(item: ReadyItem, featureIds: string[], context: BoardM8TaskC
  * through these two functions equals a full compile.
  */
 export function compileBoardSceneM8(
-  base: Pick<BoardScene, "map">, snapshot: BoardM8Snapshot, language?: string,
+  base: Pick<BoardScene, "map"> & Partial<Pick<BoardScene, "hud">>, snapshot: BoardM8Snapshot, language?: string,
 ): BoardSceneM8 {
   const text = boardM8Text(language);
   const boardOrder = new Map(base.map.features.map(({ featureId }, index) => [featureId, index]));
@@ -414,19 +435,66 @@ export function compileBoardSceneM8(
   const section = { revision: snapshot.revision, titles: { ...text.titles, coordinator: text.coordinator }, decisions, ready, upcoming };
   if (!snapshot.includeWorkStatus) return section;
 
+  const features = base.map.features.filter(feature => feature.scope?.state !== "deferred");
+  const active = new Map(features.map(feature => [feature.featureId, feature]));
+  const visible = (ids: readonly string[]) => onBoard(ids).filter(id => active.has(id));
   const working: BoardM8Working[] = [];
+  const mergedTasks = [], touched: BoardM8Merged[] = [];
+  const problems: NonNullable<BoardSceneM8["problems"]> = [];
+  for (const feature of features) {
+    const featureIds = [feature.featureId];
+    if (feature.status.code === "failed") problems.push({ kind: "failure", featureIds });
+    if (feature.concern) problems.push({ kind: "acceptance", featureIds });
+  }
+  if (base.hud?.unscopedFailures?.length) problems.push({ kind: "failure", featureIds: [] });
+  const health = base.hud?.checkHealth;
+  if (health && health.state !== "not_set_up") problems.push({ kind: health.state, featureIds: [], text: health.text });
+  let failedTasks = 0;
+  let candidateHealth: { finishedAt: string; health: CheckHealth } | undefined;
   const merged: BoardM8Merged[] = [];
   for (const item of byNumber) {
     const facts = context(item.id);
+    const task = taskRef(item, text);
+    const featureIds = visible(linked(item));
+    if (item.state === "failed" || item.state === "interrupted") {
+      if (item.state === "failed") failedTasks++;
+      problems.push({ kind: item.state === "failed" ? "failed_task" : "parked_task", featureIds, task });
+    }
+    if (!["landed", "discarded", "cancelled"].includes(item.state)) {
+      if (facts?.acceptanceFailed || (item.acceptance?.patch && item.acceptance.patch.outcome !== "pass")) {
+        problems.push({ kind: "acceptance", task, featureIds });
+      }
+      for (const check of [item.checks, item.hostCheck]) {
+        if (!check || check.outcome === "unavailable") continue;
+        const broken = check.outcome === "timed_out" || check.outcome === "error" ||
+          (check.outcome === "failed" && check.failureKind !== "tests");
+        const issue: CheckHealth | undefined = broken ? {
+          state: "runner_error", text: check.outcome === "timed_out" ? "The check timed out." : "The check runner failed.",
+        } : check.reportProblem ? { state: "report_problem", ...check.reportProblem } : undefined;
+        if (!issue) continue;
+        problems.push({ kind: issue.state, task, featureIds, text: issue.text });
+        if (!candidateHealth || check.finishedAt > candidateHealth.finishedAt) {
+          candidateHealth = { finishedAt: check.finishedAt, health: issue };
+        }
+      }
+    }
     if (item.state === "landed") {
-      for (const featureId of onBoard(facts?.mergedFeatureIds ?? [])) {
-        merged.push({ featureId, task: taskRef(item, text) });
+      const touchedIds = facts?.touchedFeatureIds ?? facts?.mergedFeatureIds;
+      if (touchedIds) {
+        mergedTasks.push(task);
+        if (facts?.acceptanceFailed) problems.push({ kind: "acceptance", task, featureIds: [] });
+      }
+      for (const featureId of visible(touchedIds ?? [])) {
+        const { scope } = active.get(featureId)!;
+        const complete = scope?.state === "complete" && scope.candidateSha === item.candidateSha;
+        const qualifies = scope?.state !== "partial" && (complete || facts?.mergedFeatureIds?.includes(featureId));
+        (qualifies ? merged : touched).push({ featureId, task });
       }
     } else if (item.state === "working" || item.state === "reviewing" || item.state === "landing") {
       const blockedBy = item.state === "reviewing" && item.blockedBy;
       const declared = new Set(item.featureIds);
       const observed = new Set(facts?.observedFeatureIds);
-      for (const featureId of linked(item)) {
+      for (const featureId of featureIds) {
         working.push({
           featureId, task: taskRef(item, text), declared: declared.has(featureId), observed: observed.has(featureId),
           executing: facts?.executing === true && !item.stall && !blockedBy,
@@ -435,12 +503,29 @@ export function compileBoardSceneM8(
       }
     }
   }
-  const filterCounts = {
-    working: new Set(working.map(ref => ref.featureId)).size,
-    planned: new Set(upcoming.flatMap(item => item.featureIds)).size,
-    merged: new Set(merged.map(ref => ref.featureId)).size,
-    problems: base.map.features.filter(feature => feature.status.code === "failed" || feature.concern).length,
-    verified: base.map.features.filter(feature => feature.status.code === "passed_verified").length,
+  const mergedIds = visible(merged.map(ref => ref.featureId));
+  const planned = visible([...upcoming.flatMap(item => item.featureIds),
+    ...features.filter(feature => feature.scope && !mergedIds.includes(feature.featureId)).map(f => f.featureId)]);
+  const filterFeatureIds = {
+    working: visible(working.map(ref => ref.featureId)), planned, merged: mergedIds,
+    problems: visible(problems.flatMap(problem => problem.featureIds)),
+    verified: features.filter(f => f.sampleCount > 0 && f.samples.every(s => s.status.code === "passed_verified"))
+      .map(f => f.featureId),
   };
-  return { ...section, working, merged, filterCounts };
+  const filterCounts = {
+    working: filterFeatureIds.working.length, planned: planned.length, merged: mergedIds.length,
+    problems: filterFeatureIds.problems.length, verified: filterFeatureIds.verified.length,
+  };
+  const untestedFeatureIds = features.filter(f => f.status.code === "untested").map(f => f.featureId);
+  const zh = text === TEXT.zh;
+  return {
+    ...section, working, merged, mergedTasks, touched, problems, filterFeatureIds, filterCounts,
+    ...(!health && candidateHealth && { checkHealth: candidateHealth.health }),
+    ...(!filterCounts.verified && { verifiedReason: snapshot.acceptanceUnavailable ??
+      (zh ? "尚无功能的所有样例都有有效的独立验收证明。" : "No feature has fresh independent acceptance proof for every sample.") }),
+    ...(!ready.length && !decisions.length && { decisionSummary: {
+      text: zh ? "暂无待决定事项" : "No decisions pending", failedTasks, planned: planned.length,
+      untested: untestedFeatureIds.length, untestedFeatureIds,
+    } }),
+  };
 }

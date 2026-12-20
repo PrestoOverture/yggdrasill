@@ -9,7 +9,7 @@ import {
 import { noBrowserEnv } from "../no-browser.js";
 import { boardDir, boardPath, isMissing } from "./files.js";
 import { BoardError, git, gitLine, parsePorcelainDirtyFiles, repositoryEnv, type Repository } from "./git.js";
-import { parseJUnit } from "./junit.js";
+import { validateReport } from "./junit.js";
 import { appendBoardRun, boardStatePath } from "./state.js";
 
 export class BoardRunConflictError extends BoardError {
@@ -155,35 +155,6 @@ function resolveBoardTestTimeout(
   return { timeoutMs: timeoutSec * 1000, timeoutSec };
 }
 
-async function readFreshJUnit(
-  repo: Repository,
-  board: Board,
-  report: string,
-  before: string | undefined,
-  sampleFiles: readonly string[],
-): Promise<{ results: BoardRun["results"]; parseError?: string }> {
-  try {
-    const safeReport = board.junitPath === undefined
-      ? await boardPath(repo.commonDir, relative(repo.commonDir, report))
-      : await boardPath(repo.root, board.junitPath);
-    const xml = await readChangedReport(safeReport, before);
-    if (xml === undefined) {
-      return { results: [], parseError: "Board test command did not write a new JUnit report" };
-    }
-    return {
-      results: parseJUnit(xml, repo.root, {
-        testCwd: board.testCwd,
-        sampleFiles,
-      }),
-    };
-  } catch (error) {
-    if (error instanceof BoardError) {
-      return { results: [], parseError: error.message };
-    }
-    return { results: [], parseError: "Invalid JUnit report" };
-  }
-}
-
 export type StartBoardTestRunOptions = {
   timeoutMs?: number;
   onFinish?: (run?: BoardRun) => void | Promise<void>;
@@ -210,8 +181,8 @@ export async function startBoardTestRun(
   const id = randomUUID();
   const startedAt = new Date().toISOString();
   const { timeoutMs, timeoutSec } = resolveBoardTestTimeout(board, options.timeoutMs);
-  const sampleFiles = board.features.flatMap(feature =>
-    feature.samples.flatMap(sample => sample.test ? [sample.test.file] : []),
+  const bindings = board.features.flatMap(feature =>
+    feature.samples.flatMap(sample => sample.test ? [sample.test] : []),
   );
 
   const done = Promise.resolve().then(async (): Promise<BoardRun> => {
@@ -237,8 +208,13 @@ export async function startBoardTestRun(
       const headAfter = await gitLine(root, "rev-parse", "--verify", "HEAD").catch(() => commit);
       const headChanged = commit !== headAfter;
       const dirty = dirtyFiles.length > 0 || headChanged;
-      const { results, parseError } = await readFreshJUnit(repo, board, report, before, sampleFiles);
-      const error = outcome.timedOut ? undefined : outcome.error ?? parseError;
+      const { report: junit, problem } = await validateReport(async () => {
+        const safeReport = board.junitPath === undefined
+          ? await boardPath(repo.commonDir, relative(repo.commonDir, report))
+          : await boardPath(repo.root, board.junitPath);
+        return readChangedReport(safeReport, before);
+      }, root, board.testCwd, bindings);
+      const error = outcome.timedOut ? undefined : outcome.error ?? problem?.text;
       const run: BoardRun = {
         id,
         commit,
@@ -248,7 +224,9 @@ export async function startBoardTestRun(
         exitCode: outcome.exitCode,
         ...(outcome.timedOut ? { timedOut: true, timeoutSec } : {}),
         ...(error ? { error } : {}),
-        results,
+        ...(problem && { reportProblem: problem }),
+        ...(outcome.exitCode !== 0 && !junit?.counts.failed && { runnerError: true }),
+        results: junit?.cases.filter((row): row is BoardRun["results"][number] => Boolean(row.file && row.name)) ?? [],
       };
       appendBoardRun(statePath, run);
       recordedRun = run;

@@ -352,7 +352,7 @@ export function createM8Engine(store: Store, sessions: SessionManager, hub: Retu
     },
     /** The Board's M8 snapshot (M12), read synchronously so its records share one revision. */
     boardSnapshot(projectId: string) {
-      return readBoardM8Snapshot(store, projectId, tasks.boardContext);
+      return { ...readBoardM8Snapshot(store, projectId, tasks.boardContext), acceptanceUnavailable: acceptance.unavailableReason(projectId) };
     },
     status(current: Project) {
       const { revision, settings } = coordinator.snapshot(current.id);

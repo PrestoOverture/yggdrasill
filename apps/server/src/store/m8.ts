@@ -6,6 +6,7 @@ import {
   type ProjectConversation, type ProjectSettings, type TaskOutcome, type TaskOutcomeCaughtBy,
   type WorkItem, type WorkItemCandidate, type WorkItemCandidateDiffFlags, type WorkItemMessage, type WorkItemReviewVerdict,
 } from "@ygg/protocol";
+import type { BoardUpkeep } from "../board/upkeep.js";
 import type { JUnitCase } from "../board/junit.js";
 import type { BoardVerificationRecord } from "../board/verification.js";
 import type { FalsificationRecord } from "../m8/falsification.js";
@@ -24,6 +25,7 @@ export type CoordinatorTurn = {
   carried?: { messageIds: string[]; throughSeq: number };
   signals?: { taskNumber: number; detail: string; report?: string; readyCandidateSha?: string }[];
   acceptanceSignals?: PackageWake[];
+  upkeep?: BoardUpkeep;
   review?: { workItemId: string; candidateSha: string; attempt: number; nudge: boolean };
   lastActivityAt?: number;
   stallCancelAt?: number;

@@ -1860,7 +1860,7 @@
   "rail": {
     "attention": [],
     "empty": {
-      "text": "Nothing needs you.",
+      "text": "No decisions pending",
       "lastRunLine": "Last run did not finish · abcdef0 · 2026-11-26T04:00:00.000Z · 0 results"
     },
     "branches": [
@@ -2140,7 +2140,7 @@
               "code": "untested",
               "text": "untested"
             },
-            "line": null,
+            "line": "No samples yet.",
             "intent": {
               "code": "zoom_to_feature",
               "params": {
@@ -2183,7 +2183,7 @@
           "code": "passed_unfalsified",
           "text": "passed · not falsified"
         },
-        "statusSentence": "9 of 9 samples passed and remain unfalsified.",
+        "statusSentence": "9 of 9 samples passed without independent acceptance proof.",
         "branch": {
           "text": "Settings",
           "intent": {
@@ -2571,7 +2571,7 @@
           "code": "passed_unfalsified",
           "text": "passed · not falsified"
         },
-        "statusSentence": "1 of 1 sample passed and remains unfalsified.",
+        "statusSentence": "1 of 1 sample passed without independent acceptance proof.",
         "branch": {
           "text": "Settings",
           "intent": {
@@ -2682,7 +2682,7 @@
           "code": "passed_unfalsified",
           "text": "passed · not falsified"
         },
-        "statusSentence": "1 of 1 sample passed and remains unfalsified.",
+        "statusSentence": "1 of 1 sample passed without independent acceptance proof.",
         "branch": {
           "text": "Settings",
           "intent": {
@@ -2793,7 +2793,7 @@
           "code": "passed_unfalsified",
           "text": "passed · not falsified"
         },
-        "statusSentence": "1 of 1 sample passed and remains unfalsified.",
+        "statusSentence": "1 of 1 sample passed without independent acceptance proof.",
         "branch": {
           "text": "Settings",
           "intent": {
@@ -2904,7 +2904,7 @@
           "code": "passed_unfalsified",
           "text": "passed · not falsified"
         },
-        "statusSentence": "1 of 1 sample passed and remains unfalsified.",
+        "statusSentence": "1 of 1 sample passed without independent acceptance proof.",
         "branch": {
           "text": "Workspaces",
           "intent": {
@@ -3015,7 +3015,7 @@
           "code": "passed_unfalsified",
           "text": "passed · not falsified"
         },
-        "statusSentence": "1 of 1 sample passed and remains unfalsified.",
+        "statusSentence": "1 of 1 sample passed without independent acceptance proof.",
         "branch": {
           "text": "Workspaces",
           "intent": {
@@ -3126,7 +3126,7 @@
           "code": "passed_unfalsified",
           "text": "passed · not falsified"
         },
-        "statusSentence": "1 of 1 sample passed and remains unfalsified.",
+        "statusSentence": "1 of 1 sample passed without independent acceptance proof.",
         "branch": {
           "text": "Workspaces",
           "intent": {
@@ -3237,7 +3237,7 @@
           "code": "passed_unfalsified",
           "text": "passed · not falsified"
         },
-        "statusSentence": "1 of 1 sample passed and remains unfalsified.",
+        "statusSentence": "1 of 1 sample passed without independent acceptance proof.",
         "branch": {
           "text": "Workspaces",
           "intent": {
@@ -3348,7 +3348,7 @@
           "code": "passed_unfalsified",
           "text": "passed · not falsified"
         },
-        "statusSentence": "1 of 1 sample passed and remains unfalsified.",
+        "statusSentence": "1 of 1 sample passed without independent acceptance proof.",
         "branch": {
           "text": "Event log",
           "intent": {
@@ -3459,7 +3459,7 @@
           "code": "passed_unfalsified",
           "text": "passed · not falsified"
         },
-        "statusSentence": "1 of 1 sample passed and remains unfalsified.",
+        "statusSentence": "1 of 1 sample passed without independent acceptance proof.",
         "branch": {
           "text": "Event log",
           "intent": {
@@ -3570,7 +3570,7 @@
           "code": "passed_unfalsified",
           "text": "passed · not falsified"
         },
-        "statusSentence": "1 of 1 sample passed and remains unfalsified.",
+        "statusSentence": "1 of 1 sample passed without independent acceptance proof.",
         "branch": {
           "text": "Event reports",
           "intent": {
@@ -3701,7 +3701,10 @@
           "passed_unfalsified": 0,
           "passed_verified": 0
         },
-        "primaryReason": null,
+        "primaryReason": {
+          "code": "no_samples",
+          "text": "No samples yet."
+        },
         "intents": [
           {
             "code": "zoom_out",

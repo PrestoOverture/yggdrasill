@@ -12,6 +12,7 @@ import { committedBoard } from "../board/files.js";
 import { currentBoardRef } from "../board/ref.js";
 import type { JUnitCase } from "../board/junit.js";
 import { appendBoardRun, boardStatePath } from "../board/state.js";
+import { boardUpkeep, type BoardUpkeep } from "../board/upkeep.js";
 import { makeBoardVerification } from "../board/verification.js";
 import { ApiError } from "../http/errors.js";
 import { discardSnapshotWorktree, discardWorktree, mutateWorktrees, removeLandedWorktree, WorktreeError } from "../orchestration/worktrees.js";
@@ -56,7 +57,7 @@ export function checkSummary(check: WorkItemCheck | undefined, candidateSha: str
   if (check?.candidateSha !== candidateSha) return null;
   if (check.outcome === "unavailable") return { outcome: check.outcome };
   return {
-    outcome: check.outcome, counts: check.counts, finishedAt: check.finishedAt,
+    outcome: check.outcome, reportProblem: check.reportProblem, counts: check.counts, finishedAt: check.finishedAt,
     failureKind: "failureKind" in check ? check.failureKind : undefined,
     setupOutcome: check.setup?.outcome,
   };
@@ -79,6 +80,7 @@ class CandidateActionError extends ApiError {
 
 export function createTasks(store: Store, projectState: ProjectStateManager, sessions: SessionManager, coordinator: {
   wake: TaskSignal;
+  upkeepWake: (record: TaskRecord, upkeep: BoardUpkeep) => void;
   reviewWake: (project: Project, record: TaskRecord, nudge: boolean) => string;
   reviewStartPending: (projectId: string) => boolean;
   cancelStalledReview: (project: Project, turnId: string, sessionId: string) => void;
@@ -1133,6 +1135,10 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
     const board = await prepareBoardEvidence(project, record).catch(() => {
       console.warn(`Could not promote Board evidence for Task ${item.id}`);
     });
+    const upkeep = await boardUpkeep(project.path, item.number, item.targetSha, item.candidateSha,
+      board?.publicTests ?? [], text => sessions.redactTaskPatch(text, false)).catch(() => {
+        console.warn(`Could not prepare Board upkeep for Task ${item.id}`);
+      });
     if (stopped) return;
     projectState.write(project.id, tx => {
       for (const evidence of board?.evidence ?? []) db.verifications.set(project.id, evidence.id, evidence);
@@ -1142,6 +1148,7 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
         baseBehindBy: undefined,
       });
       tx.task(landed);
+      if (upkeep) coordinator.upkeepWake(landed, upkeep);
       const override = record.landOverride ?? (record.review ? "unreviewed" : undefined);
       db.outcomes.append(landed, date(), "landed", override === "acceptance_failed" ? "acceptance" : undefined, override);
       tx.card({ kind: "task_landed", ...cardFields(item), candidateSha: item.candidateSha, targetBranch: item.targetBranch });
@@ -1180,10 +1187,10 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
     });
     if (!board && !version) return;
     const cases = integrationId && db.checkResults.get(id, candidateSha, integrationId);
-    const run: BoardRun | undefined = cases && checks.outcome !== "unavailable" ? {
+    const run: BoardRun | undefined = integrationId && checks.outcome !== "unavailable" && (cases || checks.reportProblem) ? {
       id: `land-${integrationId}`, commit: candidateSha, source: "land", dirty: false,
       startedAt: record.acceptance ? item.updatedAt : new Date().toISOString(),
-      exitCode: checks.exitCode, results: identifiedCases(cases),
+      exitCode: checks.exitCode, reportProblem: checks.reportProblem, results: identifiedCases(cases || undefined),
     } : undefined;
     const falsification = run && integrationId && !record.packageExposed && !record.suppressAcceptanceProof
       ? db.falsifications.get(id, candidateSha, targetSha, integrationId) : undefined;
@@ -1200,7 +1207,7 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
     const live = await currentBoardRef(repo.root).catch(() => undefined);
     const latest = live?.sha && live.sha !== item.boardRefSha
       ? await committedBoard(repo.root, live.sha).catch(() => undefined) : undefined;
-    return { rev: latest?.rev ?? board?.rev, evidence };
+    return { rev: latest?.rev ?? board?.rev, evidence, publicTests: run?.results };
   }
 
   function land(project: Project, taskId: string, request: LandWorkItemRequest) {

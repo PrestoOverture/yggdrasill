@@ -3721,7 +3721,8 @@ sandboxTest("27.2 a Task whose candidate already moved HEAD stays in Working and
     await h.item(1, item => item.state === "landed");
     const landed = (await h.boardRefresh()).scene.m8!;
     expect(landed.working).toEqual([]);
-    expect(landed.merged).toEqual([{ featureId: "one", task: expect.objectContaining({ workItemId: alpha.id }) }]);
+    expect(landed.merged).toEqual([]);
+    expect(landed.touched).toEqual([{ featureId: "one", task: expect.objectContaining({ workItemId: alpha.id }) }]);
   } finally {
     await writeFile(release, "");
     restoreGit?.();
@@ -5616,6 +5617,7 @@ sandboxTest("Docker offline gives one visible failure card and a durable wake fo
     const id = (await h.select()).conversation.coordinator!.sessionId!;
     const reason = "Docker is not running or cannot be reached.";
     expect(coordinatorPrompts(h, id)[0].text).toContain("Hidden acceptance readiness: not ready. " + reason);
+    expect((await h.boardScene()).scene.hud).toMatchObject({ counts: { passed_verified: 0 }, verifiedReason: reason });
     const frames = h.connect(true);
     await until("M8 subscription", () => frames.find(frame => frame.type === "m8_ready"));
     const { outputs } = await h.callResults({ name: "acceptance_readiness" }, { name: "acceptance_freeze",
@@ -5992,7 +5994,7 @@ sandboxTest("M11 keeps earlier feature-only acceptance proof after another packa
     const { outputs } = await h.callResults({ name: "get_board", args: { detail: "summary", featureId: "one" } });
     expect(outputs[0].structuredContent).toMatchObject({ features: [{ sampleCounts: { passed_verified: 1, failed: 1 } }] });
     const scene = boardSceneSchema.parse(await h.api("GET", `${h.base}/board/scene`, 200));
-    expect(scene.hud.counts.passed_verified).toBe(1);
+    expect(scene.hud.counts.passed_verified).toBe(0);
     expect(scene.map.features[0].concern).toMatchObject({ workItemId: second.id, failingCount: 1 });
   } finally { await h.close(); }
 }, testTimeout);
@@ -7355,12 +7357,97 @@ sandboxTest("27.2 live scope, watchdog, approvals, review and actual landed diff
     await h.land(ready);
     await h.card("task_landed");
     const merged = await h.boardRefresh();
-    expect(merged.scene.m8?.merged).toMatchObject([{ featureId: "one", task: { workItemId: task.id } }]);
-    expect(merged.scene.m8?.filterCounts).toEqual({ working: 0, planned: 0, merged: 1, problems: 0, verified: 0 });
+    expect(merged.scene.m8?.touched).toMatchObject([{ featureId: "one", task: { workItemId: task.id } }]);
+    expect(merged.scene.m8?.filterCounts).toEqual({ working: 0, planned: 0, merged: 0, problems: 0, verified: 0 });
     await writeFile(join(h.root, "later.txt"), "later commit");
     await commitFiles(h.root, "Descendant of the landed candidate");
-    expect((await h.boardRefresh()).scene.m8?.merged).toEqual(merged.scene.m8?.merged);
+    expect((await h.boardRefresh()).scene.m8?.touched).toEqual(merged.scene.m8?.touched);
     await gitLine(h.root, "switch", "--detach", target);
-    expect((await h.boardRefresh()).scene.m8?.merged).toEqual([]);
+    expect((await h.boardRefresh()).scene.m8?.touched).toEqual([]);
+  } finally { await h.close(); }
+}, testTimeout);
+
+for (const [kind, xml] of [
+  ["missing", undefined], ["empty", "<testsuite/>"], ["invalid", "<testsuite>"],
+  ["unmatched", '<testsuite><testcase file="other.ts" name="other"/></testsuite>'],
+] as const) sandboxTest(`integration exposes ${kind} JUnit evidence on Ready and after Merge`, async () => {
+  const h = await harness();
+  try {
+    await h.configureChecks(xml ? `printf '%s' '${xml}' > "$YGG_JUNIT_PATH"` : "true");
+    await h.select();
+    await h.create({ title: "Check report", brief: "quick", featureIds: ["one"] });
+    const ready = await h.ready(1);
+    expect(ready.checks).toMatchObject({ outcome: "passed", reportProblem: { kind } });
+    const scene = (await h.boardScene()).scene;
+    expect(scene.m8?.ready[0].checks).toMatchObject({ reportProblem: { kind } });
+    expect(scene.hud.checkHealth).toMatchObject({ state: "report_problem", kind });
+    expect(scene.m8?.filterFeatureIds?.problems).toContain("one");
+    await h.land(ready);
+    await h.item(1, item => item.state === "landed");
+    expect((await h.boardScene()).scene.hud.checkHealth).toMatchObject({ state: "report_problem", kind });
+  } finally { await h.close(); }
+}, testTimeout);
+
+sandboxTest("two merges persist one upkeep wake with public test identities, paths and coverage gaps", async () => {
+  const h = await harness();
+  try {
+    const path = join(h.root, checkoutBoard);
+    const board = JSON.parse(await readFile(path, "utf8"));
+    board.features[0].paths = ["alpha.txt", "beta.txt"];
+    board.features[0].samples = [{ id: "case", layer: "intent", text: "works", test: { file: "public.ts", name: "works" } }];
+    await writeFile(path, JSON.stringify(board));
+    await writeFile(join(h.root, "package.json"), JSON.stringify({ scripts: { test: "bun test" } }));
+    await h.configureChecks(`printf '%s' '<testsuite><testcase file="public.ts" name="works"/></testsuite>' > "$YGG_JUNIT_PATH"`);
+    await h.select();
+    for (const [index, name] of ["alpha", "beta"].entries()) {
+      await h.create({ title: name, brief: `file:${name}.txt` });
+      const ready = await h.ready(index + 1);
+      await h.land(ready);
+      await h.item(index + 1, item => item.state === "landed");
+    }
+    const scene = (await h.boardScene()).scene;
+    expect(scene.m8?.filterCounts?.merged).toBe(1);
+    expect(scene.m8?.mergedTasks).toHaveLength(2);
+    const turns = h.store.m8.turns.list(h.project.id).filter(t => t.state === "queued" && t.upkeep);
+    expect(turns).toHaveLength(1);
+    expect(turns[0].upkeep).toMatchObject({
+      changedPaths: ["alpha.txt", "beta.txt"], publicTests: [{ file: "public.ts", name: "works" }],
+      coverageGap: { paths: expect.arrayContaining(["staged.txt"]) },
+      recipes: [expect.stringContaining("bun test")],
+    });
+    h.advance(2100);
+    const response = await h.reply("Post-merge Board upkeep");
+    if (response.kind !== "message") throw new Error("Expected an upkeep wake");
+    expect(response.message.text).toContain('"changedPaths":["alpha.txt","beta.txt"]');
+    expect(response.message.text).not.toContain("Integration is ready");
+  } finally { await h.close(); }
+}, testTimeout);
+
+sandboxTest("the coordinator persists agreed later phases before dispatch and qualifies a specific candidate after Merge", async () => {
+  const h = await harness();
+  try {
+    await h.select();
+    const { outputs } = await h.callResults({ name: "apply_board_changes", args: { expectedRev: 1, changes: [
+      { op: "upsert_feature", featureId: "one", title: "First", scope: { state: "planned" } },
+      { op: "upsert_feature", featureId: "wiring", title: "Wiring", scope: { state: "planned" } },
+      { op: "upsert_feature", featureId: "two", title: "Later", scope: { state: "deferred" } },
+      { op: "set_mapping", featureId: "one", paths: ["first.txt"] },
+    ] } });
+    expect(outputs[0].structuredContent).toMatchObject({ rev: 2 });
+    expect((await h.boardScene()).scene.m8?.decisionSummary).toMatchObject({ planned: 2, untested: 2 });
+    await h.create({ title: "First", brief: "file:first.txt", featureIds: ["one"] });
+    const ready = await h.ready(1);
+    expect((await h.boardScene()).scene.m8?.decisionSummary).toBeUndefined();
+    await h.land(ready, true);
+    await h.item(1, item => item.state === "landed");
+    const first = (await h.boardScene()).scene.m8!;
+    expect(first.touched).toMatchObject([{ featureId: "one" }]);
+    expect(first.filterCounts?.merged).toBe(0);
+    await h.callResults({ name: "upsert_feature", args: {
+      expectedRev: 2, featureId: "one", title: "First", scope: { state: "complete", candidateSha: ready.candidateSha },
+    } });
+    const after = (await h.boardScene()).scene.m8!;
+    expect(after.filterFeatureIds).toMatchObject({ merged: ["one"], planned: ["wiring"] });
+    expect(after.decisionSummary).toMatchObject({ failedTasks: 0, planned: 1 });
   } finally { await h.close(); }
 }, testTimeout);

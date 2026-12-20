@@ -2060,7 +2060,7 @@ test("set_test_command validates, stores without executing, and works standalone
       arguments: { expectedRev: 9, testCommand: "bun test" },
     });
     expect(clearedCwdAndJunit.isError).toBe(false);
-    expect(clearedCwdAndJunit.structuredContent).toEqual({ rev: 10, testCommand: "bun test" });
+    expect(clearedCwdAndJunit.structuredContent).toEqual({ rev: 10, testCommand: "bun test", warning: expect.stringContaining("$YGG_JUNIT_PATH") });
     const snapshotRev10 = await h.readBoard();
     expect(snapshotRev10).toEqual({ ...initialBoard, rev: 10, rowSpans: { _unsorted: [1, 1, 1] }, features: migratedInitialFeatures(), testCommand: "bun test" });
 

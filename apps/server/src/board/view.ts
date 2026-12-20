@@ -8,7 +8,7 @@ import { bodyHash } from "./body-hash.js";
 import { readTestSource, reportFile } from "./files.js";
 import { createGitReader, gitFields, gitLine, isBoardMetadataPath, isCommitId } from "./git.js";
 import { boundTestMatcher, boundTestResult } from "./junit.js";
-import { matchFeaturesByPaths } from "./pathspecs.js";
+import { matchFeatureFiles, matchFeaturesByPaths } from "./pathspecs.js";
 import { viewBoardRelations } from "./relations.js";
 import { boardVerificationReader, matchesBinding, type BoardVerificationRecord } from "./verification.js";
 
@@ -43,7 +43,7 @@ const lockfileNames = new Set([
   "Package.resolved", "pnpm-lock.yaml",
 ]);
 
-async function coverageGap(readGit: GitReader, { features, coverageIgnore }: Board): Promise<BoardView["coverageGap"]> {
+export async function coverageGap(readGit: GitReader, { features, coverageIgnore }: Board): Promise<BoardView["coverageGap"]> {
   const list = (...pathspecs: string[]) =>
     readGit("ls-files", "-z", "--deduplicate", "--", ...pathspecs).then(gitFields);
   // Match each feature separately so its exclusions do not affect other features.
@@ -152,7 +152,8 @@ export async function createBoardView(
     resultsByFile.set(result.file, results);
   }
 
-  const features = await Promise.all(board.features.map(async feature => {
+  const matchedResults = new Set<TestResult>();
+  const features: FeatureView[] = await Promise.all(board.features.map(async feature => {
     const featureDirty = dirtyEverywhere || dirtyFeatures.has(feature.id);
     const featureChanged = !!(range && changedFiles.size && feature.paths.length
       && (await diffPaths(range, feature.paths)).some(path => !isBoardMetadataPath(path)));
@@ -171,6 +172,7 @@ export async function createBoardView(
         ? await bodyChanges(readGit, () => readSource(file), file, test, run.commit) : undefined;
       const matches = matchesBinding({ file: file ?? "", name: test.name }, matcher);
       const boundResults = results?.filter(matches) ?? [];
+      for (const row of boundResults) matchedResults.add(row);
       const acceptance = await readAcceptance(feature, sample.id, file, changes?.current, boundResults, matches);
       const revert = acceptance?.verification.state === "verified" ? undefined :
         await readRevert({ featureId: feature.id, sampleId: sample.id }, test, file, feature.paths, changes?.current, boundResults, matches);
@@ -203,14 +205,40 @@ export async function createBoardView(
       statusRank[sample.status] > statusRank[worst] ? sample.status : worst, samples[0].status)
       : "untested";
     const activeBy = activity.get(feature.id);
-    return { ...feature, samples, status, changedSinceSeen: changedFeatures.has(feature.id),
+    return { ...feature, samples, status: feature.scope?.state === "deferred" ? "untested" : status, changedSinceSeen: changedFeatures.has(feature.id),
       active: !!activeBy?.length, ...(activeBy?.length && { activeBy }) };
   }));
 
+  // Suggest possible owners but never infer a binding from a path or a short name.
+  const unboundTests = [], unscopedFailures = [];
+  const inspect = [...resultsByFile].filter(([, rows]) =>
+    rows.some(row => !matchedResults.has(row) || (row.status === "failed" && run?.commit === head)));
+  const ownership = await matchFeatureFiles(root, inspect.map(([file]) => file), features, head);
+  for (const [file, rows] of inspect) {
+    const owners = features.filter(feature => ownership.get(feature.id)?.has(file));
+    const possible = features.filter(feature => owners.includes(feature) ||
+      feature.samples.some(sample => sample.test?.file === file || sample.test?.file.endsWith("/" + file)));
+    for (const row of rows) {
+      const test = { file, name: row.name };
+      if (!matchedResults.has(row)) {
+        unboundTests.push(test);
+        for (const feature of possible) (feature.unboundTests ??= []).push(test);
+      }
+      if (row.status !== "failed" || run?.commit !== head) continue;
+      const owner = owners.length === 1 ? owners[0] : undefined;
+      if (owner && !owner.samples.length && owner.scope?.state !== "deferred") owner.status = "failed";
+      else if (!matchedResults.has(row)) unscopedFailures.push(test);
+    }
+  }
+  // Upkeep can bind an already promoted case without rerunning a host command.
+  const resolved = run?.reportProblem?.kind === "unmatched" && matchedResults.size > 0;
   const statusChanges = state.lastSeen ? sampleStatusChanges(features, state.lastSeen) : [];
   return {
     head,
     boardRev: board.rev,
+    hasTestCommand: Boolean(board.testCommand?.trim()),
+    ...(unboundTests.length && { unboundTests }),
+    ...(unscopedFailures.length && { unscopedFailures }),
     trunk: board.trunk ?? "",
     language: board.language ?? "en",
     branches: board.branches ?? [],
@@ -232,8 +260,10 @@ export async function createBoardView(
         exitCode: run.exitCode,
         ...(run.timedOut !== undefined && { timedOut: run.timedOut }),
         ...(run.timeoutSec !== undefined && { timeoutSec: run.timeoutSec }),
-        ...(run.error !== undefined && { error: run.error }),
+        ...(run.error !== undefined && !(resolved && run.error === run.reportProblem?.text) && { error: run.error }),
         ...(run.source && { source: run.source }),
+        ...(!resolved && run.reportProblem && { reportProblem: run.reportProblem }),
+        ...(run.runnerError && { runnerError: true }),
         resultCount: run.results.length,
       },
     }),

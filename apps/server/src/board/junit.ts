@@ -3,7 +3,7 @@ import { resolve } from "node:path";
 import type { TestIdentity, TestResult, WorkItemCheckCounts } from "@ygg/protocol";
 import { SaxesParser } from "saxes";
 import { testDeclaration } from "./body-hash.js";
-import { reportFile, within } from "./files.js";
+import { readTestSource, reportFile, within } from "./files.js";
 
 export type ParseJUnitOptions = {
   testCwd?: string;
@@ -202,4 +202,38 @@ export function boundTestResult(
     ...(representative.message !== undefined && { message: representative.message }),
     ...(durations.length > 0 && { durationMs: durations.reduce((total, ms) => total + ms, 0) }),
   };
+}
+
+const problems = {
+  missing: "The check did not write a fresh JUnit report.",
+  empty: "The JUnit report contains no test cases.",
+  invalid: "The JUnit report could not be read as valid XML test results.",
+  unmatched: "No JUnit test case matched a Board sample. Check file paths, names and bindings.",
+};
+
+function reportProblem(kind: keyof typeof problems) {
+  return { kind, text: problems[kind] };
+}
+
+/** A suite can pass as a command while providing no evidence for any Board sample. */
+export async function validateReport(read: () => Promise<string | undefined>, root: string,
+  testCwd: string | undefined, bindings: TestIdentity[]) {
+  try {
+    const xml = await read();
+    if (xml === undefined) return { problem: reportProblem("missing") };
+    if (!xml.trim()) return { problem: reportProblem("empty") };
+    const report = parseJUnitReport(xml, root, { testCwd, sampleFiles: bindings.map(test => test.file) });
+    if (!report.cases.length) return { report, problem: reportProblem("empty") };
+    const results = report.cases.filter((row): row is TestResult => Boolean(row.file && row.name));
+    const files = new Set(results.map(result => result.file));
+    for (const test of bindings) {
+      const file = reportFile(root, test.file);
+      if (!file || !files.has(file)) continue;
+      const matcher = await boundTestMatcher(test, () => readTestSource(root, file).catch(() => undefined));
+      if (boundTestResult(results, { file, name: test.name }, matcher)) return { report };
+    }
+    return { report, problem: reportProblem("unmatched") };
+  } catch {
+    return { problem: reportProblem("invalid") };
+  }
 }

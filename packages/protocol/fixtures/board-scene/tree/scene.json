@@ -1684,7 +1684,7 @@
           "code": "passed_unfalsified",
           "text": "通过 · 未证伪"
         },
-        "statusSentence": "1 个样例中有 1 个通过且未证伪。",
+        "statusSentence": "1 个样例中有 1 个通过但无独立验收证明。",
         "branch": {
           "text": "共享记录查阅和管理",
           "intent": {
@@ -1906,7 +1906,7 @@
           "code": "passed_unfalsified",
           "text": "通过 · 未证伪"
         },
-        "statusSentence": "1 个样例中有 1 个通过且未证伪。",
+        "statusSentence": "1 个样例中有 1 个通过但无独立验收证明。",
         "branch": {
           "text": "共享记录查阅和管理",
           "intent": {
@@ -2017,7 +2017,7 @@
           "code": "passed_unfalsified",
           "text": "通过 · 未证伪"
         },
-        "statusSentence": "1 个样例中有 1 个通过且未证伪。",
+        "statusSentence": "1 个样例中有 1 个通过但无独立验收证明。",
         "branch": {
           "text": "共享记录查阅和管理",
           "intent": {
@@ -2128,7 +2128,7 @@
           "code": "passed_unfalsified",
           "text": "通过 · 未证伪"
         },
-        "statusSentence": "1 个样例中有 1 个通过且未证伪。",
+        "statusSentence": "1 个样例中有 1 个通过但无独立验收证明。",
         "branch": {
           "text": "报告",
           "intent": {

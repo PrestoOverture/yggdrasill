@@ -8,7 +8,7 @@ import { basename, dirname, join, relative } from "node:path";
 import { boardDir, boardPath, committedBoard, within } from "../board/files.js";
 import { boardFile, boardPosition, boardRef, optionalTip, snapshotTrailer } from "../board/ref.js";
 import { BoardError, git, gitFields, gitLine, openRepository, repositoryEnv } from "../board/git.js";
-import { parseJUnitReport, type JUnitCase } from "../board/junit.js";
+import { validateReport, type JUnitCase } from "../board/junit.js";
 import { readChangedReport, reportStamp, runCommand } from "../board/run.js";
 import { ApiError } from "../http/errors.js";
 import { createIntegrationWorktree, discardSnapshotWorktree } from "../orchestration/worktrees.js";
@@ -96,7 +96,7 @@ export function boardCheck(board: Board | undefined) {
     cwd: board?.testCwd ?? ".",
     timeoutSec: board?.testTimeoutSec ?? DEFAULT_TEST_TIMEOUT_SEC,
     junitPath: board?.junitPath,
-    sampleFiles: board?.features.flatMap(feature => feature.samples.flatMap(sample => sample.test ? [sample.test.file] : [])),
+    bindings: board?.features.flatMap(feature => feature.samples.flatMap(sample => sample.test ? [sample.test] : [])) ?? [],
   } : undefined;
 }
 
@@ -510,15 +510,11 @@ async function runCandidateCheck(path: string, candidateSha: string, check: Retu
     const result = await runCommand(command, directory, report, timeoutSec * 1000, {
       env, launcher: runtime.launcher, signal, output,
     });
-    const junit = await boardPath(reportRoot, reportName)
-      .then(safeReport => readChangedReport(safeReport, before))
-      .then(xml => xml === undefined ? undefined : parseJUnitReport(xml, path, {
-        testCwd: relative(path, directory), sampleFiles: check.sampleFiles,
-      }))
-      .catch(() => undefined);
+    const { report: junit, problem } = await validateReport(async () =>
+      readChangedReport(await boardPath(reportRoot, reportName), before), path, relative(path, directory), check.bindings);
     if (junit) onReport?.(junit.cases);
     const counts = junit?.counts;
-    const finished = { ...fields, finishedAt: date(), setup: setupEvidence, ...(counts && { counts }) };
+    const finished = { ...fields, finishedAt: date(), setup: setupEvidence, ...(problem && { reportProblem: problem }), ...(counts && { counts }) };
     const failed = counts?.failed ?? 0;
     if (result.exitCode === 0 && failed === 0) {
       if (counts?.skipped) return { ...finished, outcome: "partial", exitCode: 0, counts };

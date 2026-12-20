@@ -2,7 +2,7 @@ import { z } from "zod";
 import { acceptanceConcernSchema, type AcceptanceConcern } from "./acceptance.js";
 import { boardPositionSchema, boardVerifyRequestSchema, commitBoardRequestSchema, resolveBoardRequestSchema } from "./api.js";
 import {
-  boardViewSchema, graphCellSchema, GRAPH_COLS, layerSchema, placeBoardFeatures, placeBoardSamples,
+  boardViewSchema, featureScopeSchema, checkHealthSchema, testIdentitySchema, graphCellSchema, GRAPH_COLS, layerSchema, placeBoardFeatures, placeBoardSamples,
   relationViewSchema, resolveBoardRowSpans, runningBoardVerifySchema, SAMPLES_PER_ROW, sampleStatusSchema, sampleVerificationSchema,
   testResultFailureKindSchema, testResultSchema,
   UNSORTED_BRANCH_ID, validBoardRelations,
@@ -103,6 +103,8 @@ const railRelationSchema = featureParams.extend({
   recheck: z.string().nullable(), evidence: relationViewSchema.shape.evidence, intent: sceneControlIntentSchema,
 });
 const featureDetailSchema = z.object({
+  scope: featureScopeSchema.optional(),
+  unboundTests: z.array(testIdentitySchema).optional(),
   featureId: z.string(), title: z.string(), status: statusTokenSchema, statusSentence: z.string(), intents: intentsSchema,
   branch: intentLinkSchema,
   summary: z.string().nullable(),
@@ -126,6 +128,7 @@ const featureDetailSchema = z.object({
 
 const branchContentSchema = branchParams.extend({ name: z.string(), statusLine: z.string(), status: statusTokenSchema });
 const leafContentSchema = featureParams.extend({
+  scope: featureScopeSchema.optional(),
   name: z.string(), status: statusTokenSchema, concern: acceptanceConcernSchema.optional(),
 });
 const nodeSchema = z.object({ rect: rectSchema, status: statusTokenSchema, salience: salienceSchema, intents: intentsSchema });
@@ -161,6 +164,10 @@ export const boardSceneSchema = z.object({
   hud: z.object({
     boardSync: boardViewSchema.shape.boardSync,
     boardSyncIntents: z.array(boardSyncIntentSchema).optional(),
+    checkHealth: checkHealthSchema.optional(),
+    verifiedReason: z.string().optional(),
+    unboundTests: z.array(testIdentitySchema).optional(),
+    unscopedFailures: z.array(testIdentitySchema).optional(),
     counts: z.object({
       failed: z.number(), stale: z.number(), untested: z.number(),
       passed: z.number(), changed: z.number(), active: z.number(),
@@ -255,7 +262,7 @@ const TEXT = {
   en: {
     status: {
       failed: "failed", stale: "stale", untested: "untested",
-      passed_unfalsified: "passed · not falsified", passed_verified: "passed · verified",
+      passed_unfalsified: "passed · unverified", passed_verified: "passed · verified",
     },
     layer: { intent: null, fact: "fact", inference: null, hypothesis: "unverified", verdict: "decided by human" },
     reasons: {
@@ -282,10 +289,10 @@ const TEXT = {
     unsorted: "Unsorted",
     featureCount: (count: number) => `${count} ${count === 1 ? "feature" : "features"}`,
     statusCount: (count: number, status: SampleStatus) =>
-      `${count} ${status === "passed_verified" ? "verified" : status === "passed_unfalsified" ? "unfalsified" : status}`,
+      `${count} ${status === "passed_verified" ? "verified" : status === "passed_unfalsified" ? "unverified" : status}`,
     noSamples: "No samples yet.",
     statusSentence: (count: number, total: number, status: SampleStatus, explanation?: string) => {
-      const phrase = status === "passed_unfalsified" ? `passed and ${count === 1 ? "remains" : "remain"} unfalsified`
+      const phrase = status === "passed_unfalsified" ? "passed without independent acceptance proof"
         : status === "passed_verified" ? "passed and earned verification"
         : status === "failed" ? "failed" : `${count === 1 ? "is" : "are"} ${status}`;
       const subject = `${count} of ${total} ${total === 1 ? "sample" : "samples"} ${phrase}`;
@@ -307,13 +314,13 @@ const TEXT = {
     verifyRunning: "Board verification is already running.",
     noTestCommand: "No test command is configured.",
     noCommit: "There is no project commit to mark.",
-    nothingNeedsYou: "Nothing needs you.",
+    nothingNeedsYou: "No decisions pending",
     noRuns: "No test runs yet.",
     noRelations: "There are no relations on this board yet.",
     recheckRelation: "This relation needs rechecking.",
   },
   zh: {
-    status: { failed: "失败", stale: "已过期", untested: "没测", passed_unfalsified: "通过 · 未证伪", passed_verified: "通过 · 已验证" },
+    status: { failed: "失败", stale: "已过期", untested: "没测", passed_unfalsified: "通过 · 未验证", passed_verified: "通过 · 已验证" },
     layer: { intent: null, fact: "事实", inference: null, hypothesis: "待验证", verdict: "由人裁决" },
     reasons: {
       test_changed_since_binding: "测试在绑定后发生了变化。",
@@ -339,10 +346,10 @@ const TEXT = {
     unsorted: "未分类",
     featureCount: (count: number) => `${count} 项`,
     statusCount: (count: number, status: SampleStatus) =>
-      `${count} 项${({ failed: "失败", stale: "已过期", untested: "没测", passed_unfalsified: "通过且未证伪", passed_verified: "已验证" })[status]}`,
+      `${count} 项${({ failed: "失败", stale: "已过期", untested: "没测", passed_unfalsified: "通过但无独立验收证明", passed_verified: "已验证" })[status]}`,
     noSamples: "暂无样例。",
     statusSentence: (count: number, total: number, status: SampleStatus, explanation?: string) => {
-      const outcome = ({ failed: "失败", stale: "已过期", untested: "没测", passed_unfalsified: "通过且未证伪", passed_verified: "通过且已验证" })[status];
+      const outcome = ({ failed: "失败", stale: "已过期", untested: "没测", passed_unfalsified: "通过但无独立验收证明", passed_verified: "通过且已验证" })[status];
       return `${total} 个样例中有 ${count} 个${outcome}${explanation ? `：${explanation}` : "。"}`;
     },
     lastRun: (run: NonNullable<BoardView["lastRun"]>) => {
@@ -360,7 +367,7 @@ const TEXT = {
     verifyRunning: "看板验证正在运行。",
     noTestCommand: "未配置测试命令。",
     noCommit: "项目暂无可标记的提交。",
-    nothingNeedsYou: "暂无需要关注的事项。",
+    nothingNeedsYou: "暂无待决定事项",
     noRuns: "尚无测试运行记录。",
     noRelations: "此看板暂无功能关系。",
     recheckRelation: "此关系需要重新核查。",
@@ -395,7 +402,10 @@ function itemFields(item: Behaviour, text: SceneText) {
 }
 
 export function boardSampleSceneFields(sample: SampleView, language?: string): z.infer<typeof sampleSceneFields> {
-  const text = sceneText(language);
+  return sampleFields(sample, sceneText(language));
+}
+
+function sampleFields(sample: SampleView, text: SceneText) {
   return {
     ...itemFields(sample, text),
     ...(sample.input !== undefined && { input: sample.input }),
@@ -513,7 +523,7 @@ function edgeBetween(parent: MapFeature["rect"], child: Pick<MapFeature, "rect" 
 }
 
 function mapTree(view: BoardView, rowSpans: Record<string, number[]>, byBranch: Map<string, MapFeatureDraft[]>,
-  details: FeatureDetailDraft[], text: SceneText) {
+  details: FeatureDetailDraft[], text: SceneText, legacy: boolean) {
   let top = 0;
   const branches: BoardScene["map"]["branches"] = [];
   const railBranches: BoardScene["rail"]["branches"] = [];
@@ -530,16 +540,13 @@ function mapTree(view: BoardView, rowSpans: Record<string, number[]>, byBranch: 
     const ordered: MapFeature[] = [];
     let rows = 0;
     let sampleCount = 0;
-    let verified = 0, unfalsified = 0;
+
     for (let place = 0; place <= spans.length; place++) {
       const rowTop = top + ROW_H * rows;
       const feature = branchFeatures.get(place);
       if (feature) {
-        counts[feature.status.code]++;
+        if (feature.scope?.state !== "deferred") counts[feature.status.code]++;
         sampleCount += feature.sampleCount;
-        const { sampleCounts } = detailsById.get(feature.featureId)!;
-        verified += sampleCounts.passed_verified ?? 0;
-        unfalsified += sampleCounts.passed_unfalsified;
         ordered.push(positionMapFeature(feature, rowTop));
       } else {
         freePlaces.push({ branchId, place, rect: nodeRect(FEATURE_X, rowTop, FEATURE_W) });
@@ -549,12 +556,16 @@ function mapTree(view: BoardView, rowSpans: Record<string, number[]>, byBranch: 
     features.push(...ordered);
     const height = ROW_H * Math.max(1, rows);
     const worst = STATUS_WORST_FIRST.find(status => counts[status] > 0) ?? "untested";
+    const passedCount = (status: "passed_verified" | "passed_unfalsified") => legacy
+      ? ordered.reduce((sum, feature) => sum + (detailsById.get(feature.featureId)!.sampleCounts[status] ?? 0), 0)
+      : counts[status];
+    const verified = passedCount("passed_verified"), unverified = passedCount("passed_unfalsified");
     const statusLine = [
       text.featureCount(ordered.length),
       ...(["failed", "stale", "untested"] as const).flatMap(status =>
         counts[status] ? [text.statusCount(counts[status], status)] : []),
       ...(verified ? [text.statusCount(verified, "passed_verified")] : []),
-      ...(verified && unfalsified ? [text.statusCount(unfalsified, "passed_unfalsified")] : []),
+      ...(verified && unverified ? [text.statusCount(unverified, "passed_unfalsified")] : []),
     ].join(" · ");
     const content = { branchId, name, statusLine, status: statusToken(worst, text) };
     branches.push({ ...content, name: nodeName(name, 8, 24),
@@ -740,13 +751,23 @@ export function applyBoardSceneM8(base: BoardScene, m8: BoardSceneM8): BoardScen
     if (items) detail.waitingForYou = { title: m8.titles.waitingForYou, items };
     if (upcoming) detail.comingUp = { title: m8.titles.comingUp, items: upcoming.map(workItemId => ({ workItemId })) };
   }
+  if (m8.checkHealth) scene.hud.checkHealth = m8.checkHealth;
+  if (m8.verifiedReason) scene.hud.verifiedReason = m8.verifiedReason;
   scene.m8 = m8;
   return scene;
 }
 
 function compileBaseScene(view: BoardView, opts: Omit<BoardSceneOptions, "m8">): BoardScene {
   const language = sceneLanguage(view.language);
-  const text = TEXT[language];
+  const hasTestCommand = opts.hasTestCommand ?? view.hasTestCommand;
+  const current = TEXT[language];
+  // Standalone v4 views predate command availability. Preserve their token labels for older renderers.
+  const text: SceneText = hasTestCommand !== undefined ? current : {
+    ...current,
+    status: { ...current.status, passed_unfalsified: language === "zh" ? "通过 · 未证伪" : "passed · not falsified" },
+    statusCount: (count, status) => status === "passed_unfalsified" && language === "en"
+      ? `${count} unfalsified` : current.statusCount(count, status),
+  };
   const counts = { failed: 0, stale: 0, untested: 0, passed: 0, passed_verified: 0, passed_unfalsified: 0, changed: 0, active: 0 };
   const lastRun = view.lastRun ? lastRunSchema.parse({
     ...view.lastRun,
@@ -756,7 +777,7 @@ function compileBaseScene(view: BoardView, opts: Omit<BoardSceneOptions, "m8">):
   const runTests = {
     code: "run_tests" as const,
     ...availability(view.runningRun ? text.testsRunning : view.runningVerify ? text.verifyRunning
-      : opts.hasTestCommand === false ? text.noTestCommand : undefined),
+      : hasTestCommand === false ? text.noTestCommand : undefined),
   };
   const changedIds = new Set(view.sinceLastSeen?.changedFeatureIds);
   const changesByFeature = new Map<string, NonNullable<NonNullable<BoardView["sinceLastSeen"]>["sampleStatusChanges"]>>();
@@ -777,11 +798,13 @@ function compileBaseScene(view: BoardView, opts: Omit<BoardSceneOptions, "m8">):
   }));
   const rowSpans = resolveBoardRowSpans({ ...view, features: positioned });
   for (const feature of positioned) {
-    const { id: featureId, title, status, branchId, place } = feature;
-    const concern = opts.acceptanceConcerns?.get(featureId)?.concern;
+    const { id: featureId, title, branchId, place, scope } = feature;
+    const deferred = scope?.state === "deferred";
+    const status = deferred ? "untested" : feature.status;
+    const concern = deferred ? undefined : opts.acceptanceConcerns?.get(featureId)?.concern;
     const zoom = zoomToFeature(featureId);
     if (concern && opts.acceptanceConcerns?.get(featureId)?.unseen) {
-      const label = text === TEXT.zh ? `任务 #${concern.taskNumber} 验收失败后强制合并` :
+      const label = language === "zh" ? `任务 #${concern.taskNumber} 验收失败后强制合并` :
         `Task #${concern.taskNumber} landed with failed acceptance`;
       concerns.push({ ...concern, featureId, text: `${title} · ${label}`, intent: zoom });
     }
@@ -789,15 +812,21 @@ function compileBaseScene(view: BoardView, opts: Omit<BoardSceneOptions, "m8">):
     const sampleCounts = { failed: 0, stale: 0, untested: 0, passed_unfalsified: 0, passed_verified: 0 };
     const samples = feature.samples.map(sample => {
       sampleCounts[sample.status]++;
-      const fields = boardSampleSceneFields(sample, view.language);
+      const fields = sampleFields(sample, text);
       const sampleZoom = zoomToSample(featureId, sample.id);
-      if (sample.status === "failed") {
+      if (!deferred && sample.status === "failed") {
         failures.push({ code: "failed", text: `${title} · ${sample.text}`, intent: sampleZoom });
       }
       const summary = sample.status === "failed" ? sample.result?.message?.trim() || text.testFailed : fields.reasons[0]?.text;
       return { ...fields, summary: summary ? oneLine(summary) : null, intents: [sampleZoom] };
     });
-    const primaryReason = samples.find(sample => sample.status.code === status && sample.reasons.length)?.reasons[0] ?? null;
+    const primaryReason = deferred ? { code: "deferred", text: language === "zh" ? "已推迟。" : "Deferred." } :
+      samples.find(sample => sample.status.code === status && sample.reasons.length)?.reasons[0] ??
+      (status !== "untested" ? null : !samples.length ? { code: "no_samples", text: text.noSamples }
+        : { code: "not_in_last_run", text: text.reasons.not_in_last_run });
+    const ownedFailure = status === "failed" && !samples.length;
+    const failureText = language === "zh" ? "此功能独有路径下的测试失败。" : "A test under paths only this feature owns failed.";
+    if (ownedFailure) failures.push({ code: "failed", text: `${title} · ${failureText}`, intent: zoom });
     const samplesById = new Map(samples.map(sample => [sample.id, sample]));
     const statusChanges = (changesByFeature.get(featureId) ?? []).flatMap(({ sampleId, before, now }) => {
       const sample = samplesById.get(sampleId);
@@ -820,7 +849,7 @@ function compileBaseScene(view: BoardView, opts: Omit<BoardSceneOptions, "m8">):
       counts.changed++;
       changed.push({ code: "changed_since_seen", text: `${title} · ${changedText}`, commitCount: commits.length, intent: zoom });
     }
-    counts[status]++;
+    if (!deferred) counts[status]++;
     if (status === "passed_unfalsified" || status === "passed_verified") counts.passed++;
 
     const signal: Signal | null = statusChanges.some(({ now }) => now.code === "failed")
@@ -838,6 +867,7 @@ function compileBaseScene(view: BoardView, opts: Omit<BoardSceneOptions, "m8">):
     }));
     const branchFeatures = byBranch.get(branchId) ?? [];
     branchFeatures.push({
+      ...(scope && { scope }),
       featureId, branchId, place, name: nodeName(feature.shortName?.trim() || title, 6, 20), status: token, signal,
       ...(concern && { concern }),
       salience: status === "failed" ? "urgent" : feature.active ? "active"
@@ -848,7 +878,9 @@ function compileBaseScene(view: BoardView, opts: Omit<BoardSceneOptions, "m8">):
     byBranch.set(branchId, branchFeatures);
     features.push({
       featureId, title, status: token, ...(concern && { concern }),
-      statusSentence: samples.length
+      ...(scope && { scope }),
+      ...(feature.unboundTests && { unboundTests: feature.unboundTests }),
+      statusSentence: deferred ? primaryReason!.text : ownedFailure ? failureText : samples.length
         ? text.statusSentence(sampleCounts[status], samples.length, status, primaryReason?.text) : text.noSamples,
       branch: { text: branchNames.get(branchId)!, intent: zoomToBranch(branchId) },
       summary: feature.summary ?? null, sampleCounts, primaryReason,
@@ -878,9 +910,15 @@ function compileBaseScene(view: BoardView, opts: Omit<BoardSceneOptions, "m8">):
   }
 
   const attention = [...failures, ...concerns, ...active, ...changed];
-  // A verified sample still counts when a different sample sets the feature's status.
-  counts.passed_verified = features.reduce((total, feature) => total + (feature.sampleCounts.passed_verified ?? 0), 0);
-  const { railBranches, ...map } = mapTree(view, rowSpans, byBranch, features, text);
+  const run = view.lastRun;
+  const checkHealth = hasTestCommand === false
+    ? { state: "not_set_up" as const, text: language === "zh" ? "未配置检查" : "Checks not set up" }
+    : run?.timedOut || run?.runnerError || (run?.error && !run.reportProblem)
+    ? { state: "runner_error" as const, text: run.timedOut
+      ? (language === "zh" ? "检查超时" : "The check timed out.")
+      : (language === "zh" ? "检查运行出错" : "The check runner failed.") }
+    : run?.reportProblem ? { state: "report_problem" as const, ...run.reportProblem } : undefined;
+  const { railBranches, ...map } = mapTree(view, rowSpans, byBranch, features, text, hasTestCommand === undefined);
   const { graph, features: railFeatures } = compileGraph(view, map.features, features, changedOrFailed, text);
   return {
     version: 4,
@@ -888,6 +926,9 @@ function compileBaseScene(view: BoardView, opts: Omit<BoardSceneOptions, "m8">):
     hud: {
       counts, head: view.head, lastRun, running, coverageGap: view.coverageGap.count,
       ...(view.boardSync && { boardSync: view.boardSync, boardSyncIntents: syncIntents(view) }),
+      ...(checkHealth && { checkHealth }),
+      ...(view.unboundTests && { unboundTests: view.unboundTests }),
+      ...(view.unscopedFailures && { unscopedFailures: view.unscopedFailures }),
       ...(view.runningVerify && { runningVerify: runningBoardVerifySchema.parse(view.runningVerify) }),
       intents: [
         runTests,

@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, readdir, readFile, realpath, rm, symlink, writeFile } f
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import {
-  boardIntentSchema, boardSampleSceneSchema, boardSceneSchema, boardStateSchema, boardTestRunResponseSchema, boardViewSchema, resolveGraphPlaces,
+  compileBoardScene, boardIntentSchema, boardSampleSceneSchema, boardSceneSchema, boardStateSchema, boardTestRunResponseSchema, boardViewSchema, resolveGraphPlaces,
   type AcceptanceRunReport, type Board, type BoardRun, type Sample,
 } from "@ygg/protocol";
 import { makeAcceptanceLand } from "../src/acceptance/board-evidence.js";
@@ -19,6 +19,7 @@ import { boardStatePath, readBoardState, updateBoardState } from "../src/board/s
 import type { BoardVerificationRecord } from "../src/board/verification.js";
 import { createBoardVerifier, type BoardVerifier } from "../src/board/verify.js";
 import { createBoardView } from "../src/board/view.js";
+import { boardUpkeep, runnerRecipes } from "../src/board/upkeep.js";
 import { createRequestHandler } from "../src/http/handler.js";
 import { falsificationRecord, testCaseKey } from "../src/m8/falsification.js";
 import { readBoardTool } from "../src/mcp/board-tools.js";
@@ -170,7 +171,7 @@ test("Board view shares git reads across 800 samples while preserving results an
     try {
       const view = await createBoardView(root, board, { runs: [run] }, new Map(), undefined, [record]);
       expect(view).toEqual({
-        head, boardRev: board.rev, trunk: "", language: "en", branches: [], rowSpans: {},
+        head, boardRev: board.rev, hasTestCommand: Boolean(board.testCommand), trunk: "", language: "en", branches: [], rowSpans: {},
         graphPlaces: resolveGraphPlaces(board), relations: [], unlinked: { files: [], commits: [] }, sinceLastSeen: null,
         coverageGap: { count: 2, paths: [testFile, "unrelated.txt"] },
         lastRun: { id: run.id, commit: runCommit, startedAt: run.startedAt, exitCode: 0, resultCount: results.length },
@@ -426,7 +427,7 @@ test.each([["zh", "验收测试"], ["zh-Hant", "验收测试"], ["en", "Acceptan
   },
 );
 
-test("HUD and MCP summaries count verified acceptance samples on a mixed-status feature", async () => {
+test("HUD counts fully verified features while MCP retains sample detail on a mixed-status feature", async () => {
   await withRepository(async ({ root, board, store }) => {
     const { project } = await storeAcceptanceProofs(root, store, board, ["acceptance", "acceptance-2"]);
     const { request } = boardApi(store, root);
@@ -434,7 +435,7 @@ test("HUD and MCP summaries count verified acceptance samples on a mixed-status 
     const summary = await readBoardTool(root, "summary", undefined, undefined, store.m8.verifications.listAll(project.id));
     expect(scene.map.features.find(feature => feature.featureId === "mixed")?.status.code).toBe("untested");
     expect(summary.features.find(feature => feature.id === "mixed")).toMatchObject({ sampleCounts: { passed_verified: 2 } });
-    expect(scene.hud.counts.passed_verified).toBe(2);
+    expect(scene.hud.counts.passed_verified).toBe(0);
   });
 });
 
@@ -1210,6 +1211,7 @@ test("JUnit ingestion falls back to unique suffix match against sample files and
     const view = await api.get();
     expect(view.features[0].samples.map(s => s.status)).toEqual(["passed_unfalsified", "untested"]);
     expect(view.features[1].samples.map(s => s.status)).toEqual(["untested", "untested"]);
+    expect(view.features[1].unboundTests).toContainEqual({ file: "test/shared.test.ts", name: "s" });
   });
 });
 
@@ -1523,5 +1525,82 @@ test("legacy dirty runs without dirtyFiles stay stale everywhere, partial dirty 
     expect(headMoved.dirty).toBe(true);
     expect(headMoved.dirtyFiles).toBeUndefined();
     expect((await api.get()).features.map(f => f.status)).toEqual(["stale", "stale"]);
+  });
+});
+
+test("Board checks classify report problems independently of exit code and expose runner health", async () => {
+  await withRepository(async ({ root, board }) => {
+    await commit(root, "Tests");
+    const repo = await openRepository(root);
+    const scene = async (run?: BoardRun, hasTestCommand = true) =>
+      compileBoardScene(await createBoardView(root, board, { runs: run ? [run] : [] }, new Map()), { hasTestCommand });
+    expect((await scene(undefined, false)).hud.checkHealth?.state).toBe("not_set_up");
+    for (const [kind, xml] of [
+      ["missing", undefined], ["empty", ""], ["empty", "<testsuite/>"], ["invalid", "<bad>"],
+      ["unmatched", '<testsuite><testcase file="other.ts" name="other"/></testsuite>'],
+    ]) {
+      const testCommand = xml === undefined ? "true" : `printf '%s' '${xml}' > "$YGG_JUNIT_PATH"`;
+      const run = await runBoardTests(repo, { ...board, testCommand });
+      expect(run).toMatchObject({ exitCode: 0, reportProblem: { kind } });
+      expect((await scene(run)).hud.checkHealth).toEqual({ state: "report_problem", ...run.reportProblem! });
+    }
+    const broken = await runBoardTests(repo, { ...board, testCommand: "exit 7" });
+    expect(broken).toMatchObject({ exitCode: 7, reportProblem: { kind: "missing" } });
+    expect((await scene(broken)).hud.checkHealth?.state).toBe("runner_error");
+  });
+});
+
+test("only unique path ownership makes an unbound HEAD failure red without samples", async () => {
+  await withRepository(async ({ root, board }) => {
+    const head = await commit(root, "Tests");
+    board.features = ["one", "two"].map(id => ({ id, title: id, paths: [id, "shared"], behaviours: [], samples: [] }));
+    const run: BoardRun = { id: "run", commit: head, startedAt: "today", dirty: false, exitCode: 1,
+      results: ["one/fail.ts", "shared/fail.ts"].map(file => ({ file, name: "bad", status: "failed" })) };
+    const facts = await createBoardView(root, board, { runs: [run] }, new Map());
+    const scene = compileBoardScene(facts, { m8: { revision: 1, workItems: [], cards: [], includeWorkStatus: true } });
+    expect(scene.map.features.map(f => f.status.code)).toEqual(["failed", "untested"]);
+    expect(scene.rail.features[0].unboundTests).toHaveLength(2);
+    expect(scene.rail.features[1].primaryReason?.code).toBe("no_samples");
+    expect(scene.hud.unscopedFailures).toEqual([{ file: "shared/fail.ts", name: "bad" }]);
+    expect(scene.m8?.filterFeatureIds?.problems).toEqual(["one"]);
+  });
+});
+
+test("manifest recipes are suggestions only and unchanged or Board-only merges skip upkeep", async () => {
+  await withRepository(async ({ root }) => {
+    expect(await runnerRecipes(root)).toEqual([]);
+    await write(root, "package.json", JSON.stringify({ packageManager: "bun@1.4", scripts: { test: "node --test" },
+      devDependencies: { vitest: "1", jest: "1" } }));
+    await write(root, "pyproject.toml", "[tool.pytest.ini_options]");
+    await write(root, "go.mod", "module example.test/example");
+    const recipes = await runnerRecipes(root);
+    expect(recipes.map(recipe => recipe.includes("$YGG_JUNIT_PATH"))).toEqual(Array(6).fill(true));
+    for (const runner of ["bun test", "vitest", "jest", "node --test", "pytest", "gotestsum"])
+      expect(recipes.some(recipe => recipe.includes(runner))).toBeTrue();
+    const head = await commit(root, "Manifests");
+    expect(await boardUpkeep(root, 1, head, head, [])).toBeUndefined();
+    await write(root, ".yggdrasill/board.json", JSON.stringify({ version: 1, rev: 1, features: [] }));
+    const edited = await commit(root, "Metadata only");
+    expect(await boardUpkeep(root, 2, head, edited, [])).toBeUndefined();
+    expect((await loadBoard(root)).testCommand).toBeUndefined();
+    await write(root, "src/new.ts", "");
+    const landed = await commit(root, "Add code");
+    const payload = await boardUpkeep(root, 3, edited, landed, [{ file: "test.ts", name: "public SECRET" }],
+      text => text.replaceAll("SECRET", "••••"));
+    expect(payload?.publicTests).toEqual([{ file: "test.ts", name: "public ••••" }]);
+  });
+});
+
+test("binding a formerly unmatched result clears the live warning and keeps the run record", async () => {
+  await withRepository(async ({ root, board }) => {
+    await commit(root, "Tests");
+    const repo = await openRepository(root);
+    const testCommand = `printf '%s' '<testsuite file="${testFile}"><testcase name="${testName}"/></testsuite>' > "$YGG_JUNIT_PATH"`;
+    const run = await runBoardTests(repo, { ...board, features: [], testCommand });
+    expect(run.reportProblem?.kind).toBe("unmatched");
+    const view = await createBoardView(root, board, { runs: [run] }, new Map());
+    expect(view.features[0].status).toBe("passed_unfalsified");
+    expect(compileBoardScene(view).hud.checkHealth).toBeUndefined();
+    expect(readBoardState(await boardStatePath(repo)).runs[0].reportProblem?.kind).toBe("unmatched");
   });
 });
