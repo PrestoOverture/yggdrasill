@@ -1296,3 +1296,26 @@ The frontend items wait for the person's choice of seat while Gemini is out.
   - **Worker permission.** It is left out of the dialog's dirty check and its Save; Save is disabled while the permission is saving.
   - **Wording.** ZH approval copy now says 审批 throughout. A settled refusal card no longer has a Merge button.
   - **Checks.** After merging main in the worktree: 992 pass, 4 skip, 0 fail. Typecheck and build pass.
+- 36.1 (`79409d6`, Codex; it paused on Codex quota and resumed at 21:10; merged): Board edits move to `refs/yggdrasill/board/<branch>`.
+  - Writes are compare-and-swap updates on that ref. Branch HEAD, the index and the working tree no longer change, so there are no more `ygg board:` commits and no index patching.
+  - Integration pins `boardRefSha` and folds the Board into the candidate. Confined, host and control checks use the pinned Board. Later edits stay pending and don't invalidate Ready.
+  - Acceptance bindings are pinned at freeze. Changed bindings are reported as `frozenBindingRev`.
+  - `commit_board` publishes the Board with Merge's safety rules. `keep_board` and `use_branch` resolve a divergence, and both histories are kept.
+  - The HUD carries `boardSync {state: in_sync | pending | diverged, …}` and `boardSyncIntents`.
+  - Follow-up: publication has no recovery journal if the process is killed between preparing the checkout and advancing the branch. A Git failure in that window is rolled back.
+- 36.2 (`05f7ed1`, Codex; resumed after quota; merged): server side of roundtable Q2 and Q3.
+  - New fields:
+    - `m8.filterFeatureIds` makes every pill count features.
+    - Merged counts a feature only with evidence: a declared completion or a passing bound test. `m8.touched` and `mergedTasks` are reported separately.
+    - `m8.problems`.
+    - `m8.decisionSummary` carries "no decisions pending" plus the failed, planned and untested counts.
+    - `verifiedReason`.
+    - `checkHealth`: not set up, report problem or runner error.
+    - `reportProblem`: missing, empty, invalid or unmatched.
+    - Unbound tests and unscoped failures.
+    - Per-feature `scope`: planned, partial, deferred or complete.
+  - `set_test_command` warns when no JUnit report is configured, and the server suggests six runner recipes.
+  - A durable, coalesced upkeep wake follows each merge.
+- **Merging 36.2 onto 36.1.** Four conflicts: HUD fields, imports, the landing return value and two docs paragraphs. Claude resolved them by keeping both sides.
+  - Checks on `main` (`9c8b35a`): 1011 pass, 4 skip, 0 fail; typecheck and build OK.
+- **Stopped here at the person's request (they are shutting the computer down).** Next: 36.3 (Gemini), the Board UI for both. Then a UI acceptance run. Nothing from 32.x onwards after `58e514c` is pushed yet; push only on the person's word.
