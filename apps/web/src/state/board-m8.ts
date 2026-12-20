@@ -1148,3 +1148,51 @@ export async function dispatchBoardM8Intent(opts: {
     };
   }
 }
+
+/**
+ * Resolves the `resolve_approval` intent for clicking `optionId` on a Board decision card.
+ */
+export function resolveBoardDecisionOptionIntent(
+  decision: BoardM8Decision,
+  optionId: string,
+): BoardM8Intent | null {
+  if (decision.kind !== "approval") return null;
+  const option = decision.options.find(item => item.optionId === optionId);
+  return option ? option.intent : null;
+}
+
+/**
+ * Dispatches an approval option click on a Board decision card, skipping when disabled or missing.
+ */
+export async function executeBoardDecisionOptionClick(params: {
+  decision: BoardM8Decision;
+  optionId: string;
+  disabled?: boolean;
+  dispatch: (opts: { intent: BoardM8Intent }) => Promise<DispatchBoardM8IntentResult>;
+}): Promise<{ dispatched: boolean; error: string | null }> {
+  if (params.disabled) return { dispatched: false, error: null };
+  const intent = resolveBoardDecisionOptionIntent(params.decision, params.optionId);
+  if (!intent) return { dispatched: false, error: null };
+  const result = await params.dispatch({ intent });
+  return { dispatched: true, error: result.ok ? null : result.error };
+}
+
+/**
+ * Dispatches clicking the "Review of #n is waiting for this approval" pill on a Board decision card.
+ */
+export async function executeBoardDecisionReviewTaskClick(params: {
+  decision: BoardM8Decision;
+  disabled?: boolean;
+  dispatch: (opts: { intent: BoardM8Intent }) => Promise<DispatchBoardM8IntentResult>;
+}): Promise<{ dispatched: boolean; error: string | null }> {
+  if (
+    params.disabled ||
+    params.decision.kind !== "approval" ||
+    !params.decision.reviewTask ||
+    !params.decision.reviewTask.openIntent.enabled
+  ) {
+    return { dispatched: false, error: null };
+  }
+  const result = await params.dispatch({ intent: params.decision.reviewTask.openIntent });
+  return { dispatched: true, error: result.ok ? null : result.error };
+}

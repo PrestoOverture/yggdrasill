@@ -208,6 +208,11 @@ describe("i18n strings (EN + ZH)", () => {
     expect(STRINGS_ZH.cards.kinds.approval).toBe("需要审批");
     expect(STRINGS_ZH.task.status.needsApproval).toBe("需要审批");
     expect(STRINGS_ZH.legibility.states.needsApproval).toBe("需要审批");
+    expect(STRINGS_ZH.approvalContext.reviewTaskWaiting(24)).toBe("#24 的审查正在等这项审批");
+    expect(STRINGS_ZH.approvalContext.reviewWaitingForApproval).toBe("审查在等你审批");
+    expect(STRINGS_ZH.approvalContext.showApproval).toBe("查看审批");
+    expect(STRINGS_ZH.approvalContext.reviewTaskWaiting(24)).not.toContain("批准");
+    expect(STRINGS_ZH.approvalContext.reviewWaitingForApproval).not.toContain("批准");
     expect(STRINGS_EN.legibility.startedAt("20:31:36")).toBe("Started 20:31:36");
     expect(STRINGS_ZH.legibility.startedAt("20:31:36")).toBe("开始于 20:31:36");
   });

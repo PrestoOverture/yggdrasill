@@ -108,6 +108,8 @@ export function PendingDecisionsTray({
   tray,
   disconnected,
   initialShowAll = false,
+  showAll: showAllProp,
+  onShowAllChange,
   expandedCommandIds: expandedCommandIdsProp,
   onToggleCommandExpanded,
   onOpenTask,
@@ -117,13 +119,16 @@ export function PendingDecisionsTray({
   tray: DecisionsTrayViewModel;
   disconnected: boolean;
   initialShowAll?: boolean;
+  showAll?: boolean;
+  onShowAllChange?: (showAll: boolean) => void;
   expandedCommandIds?: ReadonlySet<string>;
   onToggleCommandExpanded?: (cardId: string) => void;
   onOpenTask?: (workItemId: string) => void;
   onResolveApproval: (cardId: string, optionId: string) => Promise<void>;
   onAnswerQuestion: (cardId: string, text: string) => Promise<void>;
 }) {
-  const [showAll, setShowAll] = useState(initialShowAll);
+  const [localShowAll, setLocalShowAll] = useState(initialShowAll);
+  const showAll = showAllProp ?? localShowAll;
   const [localExpandedCommandIds, setLocalExpandedCommandIds] = useState<ReadonlySet<string>>(
     () => new Set(),
   );
@@ -132,6 +137,16 @@ export function PendingDecisionsTray({
 
   if (tray.totalCount === 0 || !tray.primary) {
     return null;
+  }
+
+  function handleToggleShowAll() {
+    const next = !showAll;
+    if (onShowAllChange) {
+      onShowAllChange(next);
+    }
+    if (showAllProp === undefined) {
+      setLocalShowAll(next);
+    }
   }
 
   const effectiveExpandedCommandIds = expandedCommandIdsProp ?? localExpandedCommandIds;
@@ -204,7 +219,7 @@ export function PendingDecisionsTray({
             type="button"
             className="btn btn-xs btn-subtle m8-decisions-tray-toggle"
             aria-expanded={showAll}
-            onClick={() => setShowAll(prev => !prev)}
+            onClick={handleToggleShowAll}
           >
             {showAll
               ? STRINGS.legibility.decisionsTray.collapseExtra

@@ -18,11 +18,23 @@ import { ConversationCardView, type CardActionCallbacks } from "../views/Convers
 import { MarkdownText } from "../views/MarkdownText.js";
 import { ProjectSettingsDialog } from "../views/ProjectSettingsDialog.js";
 import { TaskPanel, WorkerTimelineItem } from "../views/TaskPanel.js";
-import { DEMO_CLOCK_TICK_MS, tickDemoClock } from "./demo-clock.js";
+import {
+  advanceScopedDemoClock,
+  DEMO_CLOCK_TICK_MS,
+  demoClockAnchorEquals,
+  tickDemoClock,
+} from "./demo-clock.js";
 import { deriveCardActions, deriveCardSupersedingMaps } from "./m8-cards.js";
 import { buildReviewVerdictViewModel } from "./m8-checks.js";
 import { buildLiveBarViewModel, resolveDemoClockMs } from "./m8-legibility.js";
-import { executeWorkerAutonomySave, resyncDraftField } from "./m8-settings.js";
+import {
+  buildProjectSettingsPatch,
+  executeWorkerAutonomySave,
+  isProjectSettingsDraftDirty,
+  isProjectSettingsSaveDisabled,
+  reconcileWorkerAutonomySaveStatus,
+  resyncDraftField,
+} from "./m8-settings.js";
 import { formatTaskRebuildingDetail } from "./m8-tasks.js";
 import type { TimelineItem } from "./viewModels.js";
 
@@ -265,6 +277,119 @@ describe("34.2: the Autonomous worker setting takes effect when chosen", () => {
     expect(resyncDraftField("old", "old", "new")).toBe("new");
     expect(resyncDraftField("my edit", "old", "new")).toBe("my edit");
   });
+
+  test("dirty check and Save payload exclude workerAutonomy; Save disables while saving; external update resets status", async () => {
+    const stub = createM8StubRuntime();
+    const { settings } = await stub.m8.getProjectSettings("records");
+
+    // Changing only workerAutonomy never dirties the Save form.
+    expect(
+      isProjectSettingsDraftDirty(settings, {
+        instructions: settings.instructions,
+        decisions: settings.decisions,
+        maxConcurrentTasks: String(settings.maxConcurrentTasks),
+        workerAutonomy: "autonomous",
+        autoFalsify: settings.autoFalsify,
+      }),
+    ).toBe(false);
+    expect(
+      isProjectSettingsDraftDirty(settings, {
+        instructions: `${settings.instructions}\nEdited`,
+        decisions: settings.decisions,
+        maxConcurrentTasks: String(settings.maxConcurrentTasks),
+        workerAutonomy: "ask",
+        autoFalsify: settings.autoFalsify,
+      }),
+    ).toBe(true);
+
+    // Omitting workerAutonomy from the form draft keeps it out of both minimal and no-op Save payloads.
+    const unchangedPatch = buildProjectSettingsPatch(settings, {
+      instructions: settings.instructions,
+      decisions: settings.decisions,
+      maxConcurrentTasks: String(settings.maxConcurrentTasks),
+      autoFalsify: settings.autoFalsify,
+    });
+    expect(unchangedPatch.ok).toBe(true);
+    if (unchangedPatch.ok) {
+      expect("workerAutonomy" in unchangedPatch.patch).toBe(false);
+    }
+
+    // Save button is disabled while workerAutonomy is saving.
+    expect(isProjectSettingsSaveDisabled(false, { status: "idle" })).toBe(false);
+    expect(isProjectSettingsSaveDisabled(false, { status: "saving", value: "autonomous" })).toBe(true);
+    expect(isProjectSettingsSaveDisabled(true, { status: "idle" })).toBe(true);
+
+    const [projectsRes, conv] = await Promise.all([
+      stub.api.listProjects(),
+      stub.m8.getConversation("records"),
+    ]);
+    const savingHtml = renderToStaticMarkup(
+      <ProjectSettingsDialog
+        initialTab="project"
+        initialAutonomySave={{ status: "saving", value: "autonomous" }}
+        project={projectsRes.data.find(p => p.id === "records") ?? null}
+        settings={settings}
+        conversation={conv.conversation}
+        profiles={[]}
+        agents={[]}
+        catalogLoading={false}
+        profilesUnavailable={false}
+        agentsUnavailable={false}
+        catalogError={null}
+        legacySessions={[]}
+        legacyRuns={[]}
+        timelines={new Map()}
+        pendingProviderChange={null}
+        onRefreshCatalog={() => {}}
+        onSelectCoordinator={async () => {}}
+        onCancelProviderChange={() => {}}
+        onUpdateSettings={async () => {}}
+        onCreateProfile={async p => ({ ...p, id: "x" })}
+        onUpdateProfile={async (id, p) => ({ id, name: p.name ?? "x", agentId: "claude", env: [] })}
+        onDeleteProfile={async () => {}}
+        onClose={() => {}}
+      />,
+    );
+    expect(savingHtml).toMatch(/<button type="submit"[^>]*disabled=""/);
+
+    // External settings update resets "saved" / "error" when workerAutonomy changes away,
+    // while keeping "saved" for the value we just saved and keeping in-flight "saving".
+    expect(
+      reconcileWorkerAutonomySaveStatus(
+        { status: "saved", value: "autonomous" },
+        "ask",
+        "autonomous",
+      ),
+    ).toEqual({ status: "saved", value: "autonomous" });
+    expect(
+      reconcileWorkerAutonomySaveStatus(
+        { status: "saved", value: "autonomous" },
+        "autonomous",
+        "ask",
+      ),
+    ).toEqual({ status: "idle" });
+    expect(
+      reconcileWorkerAutonomySaveStatus(
+        { status: "error", error: "Conflict", previous: "ask" },
+        "ask",
+        "autonomous",
+      ),
+    ).toEqual({ status: "idle" });
+    expect(
+      reconcileWorkerAutonomySaveStatus(
+        { status: "saving", value: "autonomous" },
+        "ask",
+        "autonomous",
+      ),
+    ).toEqual({ status: "saving", value: "autonomous" });
+    expect(
+      reconcileWorkerAutonomySaveStatus(
+        { status: "saved", value: "autonomous" },
+        "autonomous",
+        "autonomous",
+      ),
+    ).toEqual({ status: "saved", value: "autonomous" });
+  });
 });
 
 describe("34.2: a Merge refusal reads as settled once the Task merged", () => {
@@ -326,7 +451,12 @@ describe("34.2: a Merge refusal reads as settled once the Task merged", () => {
       new Map([["task-1", readyItem]]),
       deriveCardSupersedingMaps(entries),
     );
-    expect(actions).toMatchObject({ kind: "task_failed", isSettled: true, mergedLater: true });
+    expect(actions).toMatchObject({
+      kind: "task_failed",
+      isSettled: true,
+      mergedLater: true,
+      canInspectLand: false,
+    });
 
     // Before the merge it is still the live refusal.
     const live = deriveCardActions(
@@ -334,20 +464,28 @@ describe("34.2: a Merge refusal reads as settled once the Task merged", () => {
       new Map([["task-1", readyItem]]),
       deriveCardSupersedingMaps([refused]),
     );
-    expect(live).toMatchObject({ isSettled: false });
+    expect(live).toMatchObject({ isSettled: false, canInspectLand: true });
     expect("mergedLater" in live && live.mergedLater).toBeFalsy();
 
-    setUiLocale("zh");
-    const html = renderToStaticMarkup(
-      <ConversationCardView
-        entry={refused}
-        workItemsById={new Map([["task-1", { ...readyItem, state: "landed" } as WorkItem]])}
-        callbacks={noopCallbacks}
-      />,
-    );
-    expect(html).toContain('data-settled="true"');
-    expect(html).toContain('data-merged-later="true"');
-    expect(html).toContain(STRINGS_ZH.cards.landRefusedMergedLater);
+    for (const [locale, strings] of [["zh", STRINGS_ZH], ["en", STRINGS_EN]] as const) {
+      setUiLocale(locale);
+      const html = renderToStaticMarkup(
+        <ConversationCardView
+          entry={refused}
+          workItemsById={new Map([["task-1", { ...readyItem, state: "landed" } as WorkItem]])}
+          callbacks={noopCallbacks}
+        />,
+      );
+      expect(html).toContain('data-settled="true"');
+      expect(html).toContain(strings.cards.landRefusedMergedLater);
+      // Settled refusal card hides the Merge action button.
+      expect(html).not.toContain(strings.cards.openLandButton);
+      // data-merged-later="true" appears only on the <article>, never duplicated on the pill span.
+      const mergedLaterMatches = html.match(/data-merged-later="true"/g) ?? [];
+      expect(mergedLaterMatches).toHaveLength(1);
+      expect(html).toMatch(/<article[^>]*data-merged-later="true"/);
+      expect(html).not.toMatch(/m8-merged-later-pill[^>]*data-merged-later/);
+    }
   });
 });
 
@@ -392,6 +530,98 @@ describe("34.2: demo stub clock and Markdown seeds", () => {
     expect(bar(t0.nowMs)).toBeDefined();
     expect(bar(t1.nowMs)).toBeDefined();
     expect(bar(t1.nowMs)).not.toBe(bar(t0.nowMs));
+  });
+
+  test("switching demo projects and back leaves the acceptance timer at the seeded elapsed time (± the ticks)", async () => {
+    const stub = createM8StubRuntime();
+    const [recordsConv, recordsTasks, emptyConv, emptyTasks] = await Promise.all([
+      stub.m8.getConversation("records"),
+      stub.m8.listWorkItems("records"),
+      stub.m8.getConversation("empty-repo"),
+      stub.m8.listWorkItems("empty-repo"),
+    ]);
+
+    // Real wall clock is weeks ahead of the seeded 2026-12-04 records timestamps.
+    const real0 = Date.parse("2026-12-20T16:00:00.000Z");
+    const recordsStable = resolveDemoClockMs(
+      recordsTasks.workItems,
+      recordsConv.entries,
+      real0,
+      recordsConv.conversation.acceptanceChecks,
+    );
+    const step1 = advanceScopedDemoClock(null, {
+      enabled: true,
+      scopeKey: "records",
+      stableDemoMs: recordsStable,
+      realNowMs: real0,
+    });
+    expect(step1.nowMs).toBe(recordsStable);
+
+    // Tick 2s on records.
+    const step2 = advanceScopedDemoClock(step1.anchor, {
+      enabled: true,
+      scopeKey: "records",
+      stableDemoMs: recordsStable,
+      realNowMs: real0 + 2_000,
+    });
+    expect(step2.nowMs).toBe(recordsStable + 2_000);
+    expect(demoClockAnchorEquals(step1.anchor, step2.anchor)).toBe(true);
+
+    // Switch to empty-repo: its resolveDemoClockMs falls back to realNowMs (weeks later!).
+    const emptyStable = resolveDemoClockMs(
+      emptyTasks.workItems,
+      emptyConv.entries,
+      real0 + 3_000,
+      emptyConv.conversation.acceptanceChecks,
+    );
+    expect(emptyStable).toBe(real0 + 3_000);
+    const stepEmpty = advanceScopedDemoClock(step2.anchor, {
+      enabled: true,
+      scopeKey: "empty-repo",
+      stableDemoMs: emptyStable,
+      realNowMs: real0 + 3_000,
+    });
+    expect(stepEmpty.anchor?.scopeKey).toBe("empty-repo");
+    expect(stepEmpty.nowMs).toBe(real0 + 3_000);
+
+    // Switch back to records: anchor resets to records's seeded present (NOT empty-repo's 2026-12-20!).
+    const stepBack = advanceScopedDemoClock(stepEmpty.anchor, {
+      enabled: true,
+      scopeKey: "records",
+      stableDemoMs: recordsStable,
+      realNowMs: real0 + 5_000,
+    });
+    expect(stepBack.anchor?.scopeKey).toBe("records");
+    expect(stepBack.nowMs).toBe(recordsStable);
+
+    // Tick 4s after returning: elapsed time is seeded + 4s.
+    const stepBackTicked = advanceScopedDemoClock(stepBack.anchor, {
+      enabled: true,
+      scopeKey: "records",
+      stableDemoMs: recordsStable,
+      realNowMs: real0 + 9_000,
+    });
+    expect(stepBackTicked.nowMs).toBe(recordsStable + 4_000);
+
+    const barAt = (nowMs: number) =>
+      buildLiveBarViewModel({
+        coordinator: recordsConv.conversation.coordinator,
+        acceptanceChecks: recordsConv.conversation.acceptanceChecks,
+        workItems: recordsTasks.workItems,
+        pendingDecisions: [],
+        nowMs,
+        strings: STRINGS_EN,
+      }).acceptanceCheck?.text;
+    expect(barAt(stepBack.nowMs)).toBe(barAt(step1.nowMs));
+
+    // Disabling demo mode clears the anchor and returns realNowMs.
+    const disabled = advanceScopedDemoClock(stepBackTicked.anchor, {
+      enabled: false,
+      scopeKey: "records",
+      stableDemoMs: recordsStable,
+      realNowMs: real0 + 10_000,
+    });
+    expect(disabled).toEqual({ anchor: null, nowMs: real0 + 10_000 });
   });
 
   test("seeds a coordinator table with <br> cells that renders real line breaks", async () => {

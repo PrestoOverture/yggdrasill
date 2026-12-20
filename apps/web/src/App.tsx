@@ -52,7 +52,13 @@ import {
   type AddProjectFlowController,
   type AddProjectFlowState,
 } from "./state/add-project.js";
-import type { BoardAnchorSelection } from "./state/board.js";
+import { initialBoardNav, type BoardAnchorSelection, type BoardNavState } from "./state/board.js";
+import {
+  boardNavEquals,
+  isApprovalJumpReady,
+  planApprovalNavigation,
+} from "./state/approval-navigation.js";
+import { buildDecisionsTrayViewModel } from "./state/m8-legibility.js";
 import {
   executePairingExchange,
   resolveStartupAuth,
@@ -95,6 +101,7 @@ import {
   applyWorkItemsSnapshot,
   createInitialM8ProjectState,
   createInitialTaskDetailState,
+  derivePendingDecisionsFromEntries,
   executeM8ProjectSync,
   executeTaskDetailLoad,
   executeTaskOutcomesRefresh,
@@ -127,6 +134,7 @@ import {
   ServerUnreachableScreen,
   SignInScreen,
 } from "./views/AuthScreen.js";
+import { jumpToApprovalCard } from "./views/approval-jump.js";
 import { BoardView } from "./views/BoardView.js";
 import {
   createBoardM8IntentHandlersFromClient,
@@ -265,6 +273,21 @@ export function App({
     nonce: number;
   } | null>(null);
   const anchorNonceRef = useRef(0);
+  const [activeBoardNav, setActiveBoardNav] = useState<BoardNavState>(initialBoardNav);
+  const [targetBoardNav, setTargetBoardNav] = useState<{
+    nav: BoardNavState;
+    nonce: number;
+  } | null>(null);
+  const boardNavNonceRef = useRef(0);
+  const [decisionsTrayShowAll, setDecisionsTrayShowAll] = useState(false);
+  const [pendingApprovalJump, setPendingApprovalJump] = useState<{
+    cardId: string;
+    nonce: number;
+    closeRightPanel: boolean;
+    expectedBoardNav: BoardNavState | null;
+    expandTray: boolean;
+  } | null>(null);
+  const approvalJumpNonceRef = useRef(0);
 
   const [addProjectState, setAddProjectState] = useState<AddProjectFlowState>(
     createInitialAddProjectFlowState,
@@ -778,16 +801,25 @@ export function App({
     setTaskDraftsById(prev => updateTaskMessageDraft(prev, taskId, draft));
   }, []);
 
+  const handleBoardNavChange = useCallback((nextNav: BoardNavState) => {
+    setActiveBoardNav(prev => (boardNavEquals(prev, nextNav) ? prev : nextNav));
+  }, []);
+
   function handleSelectProject(projectId: string) {
     setPreferences(prev => ({ ...prev, selectedProjectId: projectId || null }));
     rightPanelOpenerRef.current = null;
     setRightPanel(null);
+    setActiveBoardNav(initialBoardNav);
+    setTargetBoardNav(null);
+    setDecisionsTrayShowAll(false);
+    setPendingApprovalJump(null);
     setTaskDetailState(prev => selectTaskDetail(prev, null, null));
     setPendingProviderChange(null);
     setPendingProviderChangeModel(null);
   }
 
   function handleChangeMode(nextMode: ViewMode) {
+    setPendingApprovalJump(null);
     setPreferences(prev => setProjectMode(prev, selectedProjectId, nextMode));
   }
 
@@ -1333,6 +1365,7 @@ export function App({
       onChangeTab: tab => setRightPanel({ kind: "task", taskId: workItem.id, tab }),
       onBoardMode,
       onClose: handleCloseRightPanel,
+      onShowApproval: handleShowApproval,
       onSendMessage: handleMessageTask,
       onCancel: cardCallbacks.onCancelTask,
       onDiscard: cardCallbacks.onDiscardTask,
@@ -1354,6 +1387,86 @@ export function App({
       Boolean(activeM8State?.workItems.some(item => item.id === rightPanel.taskId)));
   const isStandaloneRightPanelOpen = mode === "chat" && hasOpenRightPanelItem;
   const isRightPanelDrawer = shellLayout.rightPanelIsDrawer && isStandaloneRightPanelOpen;
+  const activeBoardScene = selectedProjectId ? (boardScenesByProject[selectedProjectId] ?? null) : null;
+  const activePendingDecisions = useMemo(
+    () =>
+      activeM8State?.pendingDecisions ??
+      derivePendingDecisionsFromEntries(activeM8State?.entries ?? []),
+    [activeM8State?.pendingDecisions, activeM8State?.entries],
+  );
+  const activeDecisionsTray = useMemo(
+    () =>
+      buildDecisionsTrayViewModel({
+        pendingDecisions: activePendingDecisions,
+        workItems: activeM8State?.workItems ?? [],
+      }),
+    [activePendingDecisions, activeM8State?.workItems],
+  );
+
+  const handleShowApproval = useCallback(
+    (cardId: string) => {
+      const plan = planApprovalNavigation({
+        mode,
+        cardId,
+        rightPanelOpen: hasOpenRightPanelItem,
+        rightPanelIsDrawer: isRightPanelDrawer,
+        boardNav: activeBoardNav,
+        boardScene: activeBoardScene,
+        tray: activeDecisionsTray,
+      });
+      if (plan.closeRightPanel) {
+        rightPanelOpenerRef.current = null;
+        setRightPanel(null);
+      }
+      if (plan.boardTargetNav) {
+        boardNavNonceRef.current += 1;
+        setTargetBoardNav({ nav: plan.boardTargetNav, nonce: boardNavNonceRef.current });
+      }
+      if (plan.expandTray) {
+        setDecisionsTrayShowAll(true);
+      }
+      approvalJumpNonceRef.current += 1;
+      setPendingApprovalJump({
+        cardId: plan.focusCardId,
+        nonce: approvalJumpNonceRef.current,
+        closeRightPanel: plan.closeRightPanel,
+        expectedBoardNav: plan.boardTargetNav,
+        expandTray: plan.expandTray,
+      });
+    },
+    [
+      activeBoardNav,
+      activeBoardScene,
+      activeDecisionsTray,
+      hasOpenRightPanelItem,
+      isRightPanelDrawer,
+      mode,
+    ],
+  );
+
+  useEffect(() => {
+    if (!pendingApprovalJump) return;
+    const ready = isApprovalJumpReady({
+      mode,
+      rightPanelOpen: hasOpenRightPanelItem,
+      rightPanelIsDrawer: isRightPanelDrawer,
+      activeBoardNav,
+      expectedBoardNav: pendingApprovalJump.expectedBoardNav,
+      closeRightPanel: pendingApprovalJump.closeRightPanel,
+      expandTray: pendingApprovalJump.expandTray,
+      trayShowAll: decisionsTrayShowAll,
+    });
+    if (!ready) return;
+    jumpToApprovalCard(pendingApprovalJump.cardId);
+    setPendingApprovalJump(null);
+  }, [
+    activeBoardNav,
+    decisionsTrayShowAll,
+    hasOpenRightPanelItem,
+    isRightPanelDrawer,
+    mode,
+    pendingApprovalJump,
+  ]);
 
   useEffect(() => {
     const wasOpen = wasStandaloneRightPanelOpenRef.current;
@@ -1465,7 +1578,6 @@ export function App({
     }
   }
 
-  const activeBoardScene = selectedProjectId ? (boardScenesByProject[selectedProjectId] ?? null) : null;
   const activeAnchors = selectedProjectId ? (anchorsByProject[selectedProjectId] ?? []) : [];
   const effectiveCoordinator = resolveEffectiveCoordinatorChoice(
     activeM8State?.settings,
@@ -1631,8 +1743,11 @@ export function App({
                 onAskAgent={handleAskAgentFromBoard}
                 onJumpToSession={handleJumpToSessionFromBoard}
                 onOpenTask={handleOpenTask}
+                onShowApproval={handleShowApproval}
                 rightPanelOverride={renderRightPanelContent(true)}
                 targetAnchor={targetBoardAnchor}
+                targetNav={targetBoardNav}
+                onNavChange={handleBoardNavChange}
                 m8Handlers={boardM8Handlers}
                 m8RefreshTick={m8BoardRefreshTick}
                 disconnected={isDisconnected}
@@ -1732,6 +1847,9 @@ export function App({
                   }));
                 }}
                 onOpenBoardAnchor={handleOpenBoardAnchor}
+                onShowApproval={handleShowApproval}
+                decisionsTrayShowAll={decisionsTrayShowAll}
+                onDecisionsTrayShowAllChange={setDecisionsTrayShowAll}
                 cardCallbacks={cardCallbacks}
               />
             )}

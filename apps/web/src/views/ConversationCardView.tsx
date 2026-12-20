@@ -252,7 +252,7 @@ export function ConversationCardView({
             </span>
           )}
           {refusalMergedLater && (
-            <span className="meta-pill m8-merged-later-pill" data-merged-later="true">
+            <span className="meta-pill m8-merged-later-pill">
               {STRINGS.cards.landRefusedMergedLater}
             </span>
           )}
@@ -636,16 +636,18 @@ export function ConversationCardView({
                   reason: card.detail,
                 })}
               </div>
-              <div className="m8-card-actions">
-                <button
-                  type="button"
-                  className="btn btn-sm btn-subtle"
-                  disabled={!actions.canInspectLand}
-                  onClick={() => callbacks.onOpenTask(card.workItemId, "land")}
-                >
-                  {STRINGS.cards.openLandButton}
-                </button>
-              </div>
+              {!refusalMergedLater && (
+                <div className="m8-card-actions">
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-subtle"
+                    disabled={!actions.canInspectLand}
+                    onClick={() => callbacks.onOpenTask(card.workItemId, "land")}
+                  >
+                    {STRINGS.cards.openLandButton}
+                  </button>
+                </div>
+              )}
             </>
           ) : conflictMarkers ? (
             <>

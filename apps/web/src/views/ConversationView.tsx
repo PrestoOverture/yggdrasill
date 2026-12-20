@@ -68,7 +68,12 @@ import {
   type ConnectionStatus,
 } from "../state/reconnect.js";
 import { ConversationCardView, type CardActionCallbacks } from "./ConversationCardView.js";
-import { DEMO_CLOCK_TICK_MS, tickDemoClock, type DemoClockAnchor } from "../state/demo-clock.js";
+import {
+  advanceScopedDemoClock,
+  DEMO_CLOCK_TICK_MS,
+  demoClockAnchorEquals,
+  type ScopedDemoClockAnchor,
+} from "../state/demo-clock.js";
 import { ConversationTaskRow } from "./ConversationTaskRow.js";
 import { ConversationLiveBar, PendingDecisionsTray } from "./PendingDecisionsTray.js";
 import { AgentQuotaHint } from "./AgentQuotaHint.js";
@@ -395,6 +400,9 @@ type ConversationViewProps = {
   onStopCoordinatorTurn?: (turnId: string) => Promise<StopCoordinatorTurnResponse>;
   onRemoveAnchor: (anchor: { featureId: string; sampleId?: string }) => void;
   onOpenBoardAnchor: (target: { featureId: string; sampleId?: string }) => void;
+  onShowApproval?: (cardId: string) => void;
+  decisionsTrayShowAll?: boolean;
+  onDecisionsTrayShowAllChange?: (showAll: boolean) => void;
   cardCallbacks: CardActionCallbacks;
   /** Real clock; injectable so tests can drive the (demo) timers. */
   now?: () => number;
@@ -429,6 +437,9 @@ export function ConversationView({
   onStopCoordinatorTurn,
   onRemoveAnchor,
   onOpenBoardAnchor,
+  onShowApproval,
+  decisionsTrayShowAll,
+  onDecisionsTrayShowAllChange,
   cardCallbacks,
   now = Date.now,
 }: ConversationViewProps) {
@@ -523,14 +534,30 @@ export function ConversationView({
     return () => window.clearInterval(id);
   }, [clockIntervalMs, now]);
 
-  const demoClockAnchorRef = useRef<DemoClockAnchor | null>(null);
-  const effectiveNowMs = useMemo(() => {
-    if (!isDemoMode) return clockMs;
-    const stable = resolveDemoClockMs(workItems, entries, clockMs, conversation?.acceptanceChecks);
-    const ticked = tickDemoClock(demoClockAnchorRef.current, stable, clockMs);
-    demoClockAnchorRef.current = ticked.anchor;
-    return ticked.nowMs;
-  }, [isDemoMode, workItems, entries, clockMs, conversation?.acceptanceChecks]);
+  const [demoClockAnchor, setDemoClockAnchor] = useState<ScopedDemoClockAnchor | null>(null);
+  const stableDemoMs = useMemo(
+    () =>
+      isDemoMode
+        ? resolveDemoClockMs(workItems, entries, clockMs, conversation?.acceptanceChecks)
+        : clockMs,
+    [isDemoMode, workItems, entries, clockMs, conversation?.acceptanceChecks],
+  );
+  const demoClockStep = useMemo(
+    () =>
+      advanceScopedDemoClock(demoClockAnchor, {
+        enabled: isDemoMode,
+        scopeKey: projectId,
+        stableDemoMs,
+        realNowMs: clockMs,
+      }),
+    [demoClockAnchor, isDemoMode, projectId, stableDemoMs, clockMs],
+  );
+  useEffect(() => {
+    if (!demoClockAnchorEquals(demoClockAnchor, demoClockStep.anchor)) {
+      setDemoClockAnchor(demoClockStep.anchor);
+    }
+  }, [demoClockAnchor, demoClockStep.anchor]);
+  const effectiveNowMs = demoClockStep.nowMs;
 
   const cachedModelNames = useMemo(
     () => readCachedModelDisplayNames(),
@@ -640,6 +667,10 @@ export function ConversationView({
   }, [entries]);
 
   function jumpToCard(cardId: string) {
+    if (onShowApproval) {
+      onShowApproval(cardId);
+      return;
+    }
     const el =
       document.querySelector(`[data-tray-decision="${cardId}"]`) ??
       document.getElementById(`m8-card-${cardId}`);
@@ -879,6 +910,7 @@ export function ConversationView({
                         : null
                     }
                     onOpenTask={cardCallbacks.onOpenTask}
+                    onShowApproval={onShowApproval}
                     onLandClick={wi => void handleLandRowClick(wi)}
                     onConfirmLand={(confirm, wi) => void handleConfirmRowLand(confirm, wi)}
                     onCancelLand={() => setPendingLandConfirm(null)}
@@ -1103,6 +1135,8 @@ export function ConversationView({
         <PendingDecisionsTray
           tray={decisionsTray}
           disconnected={disconnected}
+          showAll={decisionsTrayShowAll}
+          onShowAllChange={onDecisionsTrayShowAllChange}
           onOpenTask={workItemId => cardCallbacks.onOpenTask(workItemId, "thread")}
           onResolveApproval={cardCallbacks.onResolveApproval}
           onAnswerQuestion={cardCallbacks.onAnswerQuestion}

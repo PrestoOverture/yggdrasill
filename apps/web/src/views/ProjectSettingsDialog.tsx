@@ -43,6 +43,8 @@ import {
   createAcceptanceSettingsDraft,
   executeWorkerAutonomySave,
   isProjectSettingsDraftDirty,
+  isProjectSettingsSaveDisabled,
+  reconcileWorkerAutonomySaveStatus,
   resolveAutoFalsify,
   resolveWorkerAutonomy,
   resyncDraftField,
@@ -62,6 +64,7 @@ type ProjectSettingsDialogProps = {
   initialTab?: SettingsTab;
   initialAgentsScope?: AgentsSettingsScope;
   initialConfirmDiscard?: boolean;
+  initialAutonomySave?: WorkerAutonomySaveStatus;
   project: Project | null;
   settings: ProjectSettings | null;
   conversation: ProjectConversation | null;
@@ -108,6 +111,7 @@ export function ProjectSettingsDialog({
   initialTab = "agents",
   initialAgentsScope,
   initialConfirmDiscard = false,
+  initialAutonomySave = { status: "idle" },
   project,
   settings,
   conversation,
@@ -155,7 +159,7 @@ export function ProjectSettingsDialog({
   const [workerAutonomy, setWorkerAutonomy] = useState<WorkerAutonomy>(() =>
     resolveWorkerAutonomy(settings),
   );
-  const [autonomySave, setAutonomySave] = useState<WorkerAutonomySaveStatus>({ status: "idle" });
+  const [autonomySave, setAutonomySave] = useState<WorkerAutonomySaveStatus>(initialAutonomySave);
   const [autoFalsify, setAutoFalsify] = useState<boolean>(() => resolveAutoFalsify(settings));
   const [acceptance, setAcceptance] = useState(() => createAcceptanceSettingsDraft(settings?.acceptance));
   const [saving, setSaving] = useState(false);
@@ -217,8 +221,11 @@ export function ProjectSettingsDialog({
     setMaxConcurrentTasks(draft =>
       resyncDraftField(draft, String(prev.maxConcurrentTasks), String(settings.maxConcurrentTasks)),
     );
-    setWorkerAutonomy(draft =>
-      resyncDraftField(draft, resolveWorkerAutonomy(prev), resolveWorkerAutonomy(settings)),
+    const previousAutonomy = resolveWorkerAutonomy(prev);
+    const nextAutonomy = resolveWorkerAutonomy(settings);
+    setWorkerAutonomy(draft => resyncDraftField(draft, previousAutonomy, nextAutonomy));
+    setAutonomySave(status =>
+      reconcileWorkerAutonomySaveStatus(status, previousAutonomy, nextAutonomy),
     );
     setAutoFalsify(draft =>
       resyncDraftField(draft, resolveAutoFalsify(prev), resolveAutoFalsify(settings)),
@@ -251,12 +258,12 @@ export function ProjectSettingsDialog({
         instructions,
         decisions,
         maxConcurrentTasks,
-        workerAutonomy,
         autoFalsify,
         acceptance,
       }),
-    [settings, instructions, decisions, maxConcurrentTasks, workerAutonomy, autoFalsify, acceptance],
+    [settings, instructions, decisions, maxConcurrentTasks, autoFalsify, acceptance],
   );
+  const saveDisabled = isProjectSettingsSaveDisabled(saving, autonomySave);
   const hasUnsavedChanges = agentsDirty || projectTabDirty;
 
   useEffect(() => {
@@ -304,7 +311,7 @@ export function ProjectSettingsDialog({
 
   async function handleSaveSettings(event: FormEvent) {
     event.preventDefault();
-    if (!project || !settings || saving) return;
+    if (!project || !settings || saveDisabled) return;
     setSaving(true);
     setError(null);
     setNotice(null);
@@ -314,7 +321,6 @@ export function ProjectSettingsDialog({
         instructions,
         decisions,
         maxConcurrentTasks,
-        workerAutonomy,
         autoFalsify,
         acceptance,
       },
@@ -333,7 +339,6 @@ export function ProjectSettingsDialog({
       },
       result,
     );
-    setWorkerAutonomy(next.workerAutonomy);
     setAutoFalsify(next.autoFalsify);
     setError(next.error);
     setNotice(next.notice);
@@ -682,7 +687,7 @@ export function ProjectSettingsDialog({
                     <button type="button" className="btn btn-subtle" onClick={handleExportJson}>
                       {STRINGS.settings.exportJson}
                     </button>
-                    <button type="submit" className="btn btn-primary" disabled={saving}>
+                    <button type="submit" className="btn btn-primary" disabled={saveDisabled}>
                       {saving ? STRINGS.settings.savingSettings : STRINGS.settings.saveSettings}
                     </button>
                   </div>

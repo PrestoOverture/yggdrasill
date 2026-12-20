@@ -17,7 +17,6 @@ import { resolveTaskWorkerMark } from "../state/worker-mark.js";
 import { AgentQuotaHint } from "./AgentQuotaHint.js";
 import { CopyMarkdownButton, MarkdownText, UserMessageText } from "./MarkdownText.js";
 import { WorkerMark } from "./WorkerMark.js";
-import { jumpToApprovalCard } from "./approval-jump.js";
 import { isCheckingAcceptance } from "../state/m8-acceptance.js";
 import { formatShortSha } from "../state/board.js";
 import {
@@ -104,6 +103,7 @@ export type TaskPanelProps = {
   onChangeTab: (tab: TaskPanelTab) => void;
   onBoardMode: boolean;
   onClose: () => void;
+  onShowApproval?: (cardId: string) => void;
   onSendMessage: (taskId: string, text: string) => Promise<void>;
   onCancel: (taskId: string) => Promise<void>;
   onDiscard: (taskId: string) => Promise<void>;
@@ -292,6 +292,7 @@ export function TaskPanel({
   onChangeTab,
   onBoardMode,
   onClose,
+  onShowApproval,
   onSendMessage,
   onCancel,
   onDiscard,
@@ -556,7 +557,7 @@ export function TaskPanel({
             className="m8-task-review-blocked"
             data-review-blocked-by={reviewBlockedByCardId}
             title={STRINGS.approvalContext.reviewWaitingForApproval}
-            onClick={() => jumpToApprovalCard(reviewBlockedByCardId)}
+            onClick={() => onShowApproval?.(reviewBlockedByCardId)}
           >
             <span className="m8-task-review-blocked-link">{STRINGS.approvalContext.showApproval}</span>
           </button>

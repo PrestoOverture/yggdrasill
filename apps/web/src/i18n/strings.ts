@@ -1236,7 +1236,8 @@ export const STRINGS_EN = {
     showApproval: "Show approval",
   },
   codedNotices: {
-    modeNote: (label: string) => `Effective mode: ${label}`,
+    modeNote: (mode: string, friendlyLabel?: string | null) =>
+      friendlyLabel ? `Effective mode: ${friendlyLabel} (${mode})` : `Effective mode: ${mode}`,
     autoFalsifyDisabled: "Automatic falsification is disabled",
   },
   legibility: {
@@ -2491,12 +2492,13 @@ export const STRINGS_ZH: StringsCatalog = {
   },
   approvalContext: {
     touchesCheckout: "会写入你的项目文件夹",
-    reviewTaskWaiting: (taskNumber: number) => `#${taskNumber} 的审查正在等这项批准`,
-    reviewWaitingForApproval: "审查在等你批准",
+    reviewTaskWaiting: (taskNumber: number) => `#${taskNumber} 的审查正在等这项审批`,
+    reviewWaitingForApproval: "审查在等你审批",
     showApproval: "查看审批",
   },
   codedNotices: {
-    modeNote: (label: string) => `有效模式：${label}`,
+    modeNote: (mode: string, friendlyLabel?: string | null) =>
+      friendlyLabel ? `有效模式：${friendlyLabel}（${mode}）` : `有效模式：${mode}`,
     autoFalsifyDisabled: "自动证伪检查已关闭",
   },
   legibility: {

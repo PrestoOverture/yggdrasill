@@ -9,7 +9,6 @@ import {
 } from "../state/worker-mark.js";
 import { LandConfirmationBox, MergeRebuildNotice, MergeRefusalNotice } from "./CheckEvidence.js";
 import { WorkerMark } from "./WorkerMark.js";
-import { jumpToApprovalCard } from "./approval-jump.js";
 
 function TaskRowStatusIcon({
   tone,
@@ -151,6 +150,7 @@ export type ConversationTaskRowProps = {
   landBusy: boolean;
   landConfirmation: PendingLandConfirmation | null;
   onOpenTask: (workItemId: string, tab?: "thread" | "diff" | "checks" | "land") => void;
+  onShowApproval?: (cardId: string) => void;
   onLandClick: (workItem: WorkItem) => void;
   onConfirmLand: (confirmation: PendingLandConfirmation, workItem: WorkItem) => void;
   onCancelLand: () => void;
@@ -163,6 +163,7 @@ export function ConversationTaskRow({
   landBusy,
   landConfirmation,
   onOpenTask,
+  onShowApproval,
   onLandClick,
   onConfirmLand,
   onCancelLand,
@@ -306,7 +307,7 @@ export function ConversationTaskRow({
               title={STRINGS.approvalContext.reviewWaitingForApproval}
               onClick={event => {
                 event.stopPropagation();
-                if (row.reviewBlockedByCardId) jumpToApprovalCard(row.reviewBlockedByCardId);
+                if (row.reviewBlockedByCardId) onShowApproval?.(row.reviewBlockedByCardId);
               }}
             >
               {STRINGS.approvalContext.showApproval}

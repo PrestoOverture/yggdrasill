@@ -9,6 +9,8 @@ import {
   type PendingLandConfirmation,
 } from "../state/m8-checks.js";
 import {
+  executeBoardDecisionOptionClick,
+  executeBoardDecisionReviewTaskClick,
   hasAcceptedAllBoardConfirmations,
   localizeBoardDisabledReason,
   type BoardFeatureLinkViewModel,
@@ -148,17 +150,29 @@ export function BoardM8DecisionCard({
   const disabledAll = busy || mutationBusy;
 
   async function handleSelectOption(optionId: string) {
-    if (decision.kind !== "approval") return;
-    const option = decision.options.find(item => item.optionId === optionId);
-    if (!option || disabledAll) return;
+    if (disabledAll) return;
     setBusy(true);
     setError(null);
     try {
-      const res = await onDispatchM8({ intent: option.intent });
-      if (!res.ok) setError(res.error);
+      const res = await executeBoardDecisionOptionClick({
+        decision,
+        optionId,
+        disabled: disabledAll,
+        dispatch: onDispatchM8,
+      });
+      if (res.error) setError(res.error);
     } finally {
       setBusy(false);
     }
+  }
+
+  async function handleOpenReviewTask() {
+    const res = await executeBoardDecisionReviewTaskClick({
+      decision,
+      disabled: disabledAll,
+      dispatch: onDispatchM8,
+    });
+    if (res.error) setError(res.error);
   }
 
   async function handleAnswerSubmit(text: string): Promise<boolean> {
@@ -221,7 +235,7 @@ export function BoardM8DecisionCard({
           data-review-task={decision.reviewTask.workItemId}
           disabled={disabledAll || !decision.reviewTask.openIntent.enabled}
           title={decision.reviewTask.openIntent.disabledReason ?? decision.reviewTask.title}
-          onClick={() => decision.reviewTask && void onDispatchM8({ intent: decision.reviewTask.openIntent })}
+          onClick={() => void handleOpenReviewTask()}
         >
           {strings.approvalContext.reviewTaskWaiting(decision.reviewTask.number)}
         </button>
