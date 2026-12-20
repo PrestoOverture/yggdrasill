@@ -1,4 +1,4 @@
-export const draftBoardPrompt = `If a board already exists (.yggdrasill/board.json), call get_board({ detail: "summary" }) first, then get_board({ featureIds: [...] }) for the features you plan to change. Use the returned feature and sample IDs and rev in your changes. If there is no board yet, start with expectedRev: 0.
+export const draftBoardPrompt = `The live board can have local edits that are absent from the checkout. Call get_board({ detail: "summary" }) first, then get_board({ featureIds: [...] }) for the features you plan to change. Use the returned feature and sample IDs and rev in your changes. If get_board reports there is no board yet, start with expectedRev: 0.
 
 Read this repository thoroughly (source files, docs, test files, and package/build configuration) before writing anything.
 

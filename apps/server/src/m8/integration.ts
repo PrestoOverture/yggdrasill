@@ -6,6 +6,7 @@ import { lstat, mkdir, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, relative } from "node:path";
 import { boardDir, boardPath, committedBoard, within } from "../board/files.js";
+import { boardFile, boardPosition, boardRef, optionalTip, snapshotTrailer } from "../board/ref.js";
 import { BoardError, git, gitFields, gitLine, openRepository, repositoryEnv } from "../board/git.js";
 import { parseJUnitReport, type JUnitCase } from "../board/junit.js";
 import { readChangedReport, reportStamp, runCommand } from "../board/run.js";
@@ -19,9 +20,9 @@ import { checkoutLayout, dependencyKey } from "./setup-inputs.js";
 const gitOptions = ["-c", "core.hooksPath=/dev/null", "-c", "commit.gpgsign=false",
   "-c", "core.sparseCheckout=false", "-c", "user.name=Yggdrasill", "-c", "user.email=ygg@localhost"];
 
-export const targetRef = (item: WorkItem) => `refs/heads/${item.targetBranch}`;
+export const targetRef = (item: Pick<WorkItem, "targetBranch">) => `refs/heads/${item.targetBranch}`;
 
-export function targetTip(project: Project, item: WorkItem) {
+export function targetTip(project: Project, item: Pick<WorkItem, "targetBranch">) {
   return gitLine(project.path, "rev-parse", "--verify", `${targetRef(item)}^{commit}`);
 }
 
@@ -103,10 +104,13 @@ export function changedPaths(root: string, from: string, to: string) {
   return git(root, "diff", "--name-only", "-z", "--no-renames", from, to, "--").then(gitFields);
 }
 
-export async function buildControl(project: Project, attempt: string, base: string, head: string, signal: AbortSignal) {
+export async function buildControl(project: Project, attempt: string, base: string, head: string, signal: AbortSignal,
+  includeBoard = false) {
   signal.throwIfAborted();
   const { path } = await createIntegrationWorktree(project.path, `${attempt}-control`, base);
-  const paths = (await changedPaths(path, base, head)).filter(isTestPath);
+  // Carry the server-pinned Board too. A runner may read its own configuration
+  // from the file, so the control and candidate need identical Board bytes.
+  const paths = (await changedPaths(path, base, head)).filter(file => isTestPath(file) || (includeBoard && file === boardFile));
   if (!paths.length) return { path, sha: base };
   signal.throwIfAborted();
   const child = Bun.spawn(["git", "-C", path, ...gitOptions, "--literal-pathspecs", "restore",
@@ -131,7 +135,13 @@ export async function buildCandidate(project: Project, item: WorkItem, attempt: 
   const targetSha = await targetTip(project, item);
   const markers = await conflictMarkerFiles(project.path, targetSha, baseSha, tipSha);
   if (markers.length) throw new IntegrationConflictMarkers(tipSha, markers);
-  const board = await committedBoard(project.path, targetSha);
+  const sha = await optionalTip(project.path, boardRef(item.targetBranch));
+  const position = sha ? await boardPosition(project.path, targetSha, sha) : undefined;
+  if (position?.state === "diverged") {
+    throw new BoardError(409, "The Board diverged from the branch. Resolve it on the Board before integrating");
+  }
+  const boardRefSha = sha || targetSha;
+  const board = await committedBoard(project.path, boardRefSha);
   const check = boardCheck(board);
   const { path } = await createIntegrationWorktree(project.path, attempt, targetSha);
   let regeneration: string | undefined;
@@ -149,11 +159,15 @@ export async function buildCandidate(project: Project, item: WorkItem, attempt: 
     regeneration = `Regenerated ${files.length === 1 ? "lockfile" : "lockfiles"} from merged manifests (${names}).`;
   }
 
+  if (position?.refBlob) {
+    // Only the server can supply this blob. The worker never selects the check command.
+    await git(path, ...gitOptions, "update-index", "--add", "--cacheinfo", `100644,${position.refBlob},${boardFile}`);
+  }
   const tree = await gitLine(path, "write-tree");
   const mergeHead = await gitLine(path, "rev-parse", "--verify", "MERGE_HEAD").catch(() => undefined);
   const candidateSha = await gitLine(path, ...gitOptions, "commit-tree", tree, "-p", targetSha,
     ...(mergeHead ? ["-p", tipSha] : []), "-m", `ygg integration: task #${item.number} (${attempt})`,
-    ...(regeneration ? ["-m", regeneration] : []));
+    ...(regeneration ? ["-m", regeneration] : []), ...(sha ? ["-m", snapshotTrailer(sha)] : []));
   if (regeneration) {
     // Discard all installer side effects, including ignored files, before normal setup and checks.
     await discardSnapshotWorktree(project.path, `integration-${attempt}`);
@@ -163,11 +177,12 @@ export async function buildCandidate(project: Project, item: WorkItem, attempt: 
   }
   const [stat, { diffFlags, changedTestFiles }] = await Promise.all([
     gitLine(path, "diff", "--shortstat", "--no-ext-diff", "--no-textconv", targetSha, candidateSha, "--"),
-    candidateDiffEvidence(path, targetSha, candidateSha),
+    candidateDiffEvidence(path, targetSha, candidateSha, { boardIsEntryPoint: !position?.refBlob }),
   ]);
   await git(path, ...gitOptions, "update-ref", `refs/yggdrasill/candidates/${item.id}/${candidateSha}`, candidateSha);
   return { path, tree, check,
-    evidence: { baseSha, tipSha, targetSha, candidateSha, diffStat: [stat.trim(), regeneration].filter(Boolean).join("\n"), diffFlags,
+    evidence: { baseSha, tipSha, targetSha, boardRefSha, boardRev: board?.rev, candidateSha,
+      diffStat: [stat.trim(), regeneration].filter(Boolean).join("\n"), diffFlags,
       changedTestFiles: changedTestFiles.sort().slice(0, MAX_CHANGED_TEST_FILES) } };
 }
 
@@ -319,7 +334,7 @@ export async function checkHostCandidate(project: Project, candidate: WorkItemCa
   }
   let preparationDetail = hostCheckDetail("The host check could not read the Board test settings for this candidate.", rebuild);
   try {
-    const check = boardCheck(await committedBoard(project.path, targetSha));
+    const check = boardCheck(await committedBoard(project.path, candidate.boardRefSha ?? targetSha));
     if (!check) throw new Error("Missing pinned check");
     preparationDetail = hostCheckDetail("The server could not prepare a temporary checkout for the host check. The test command never started.",
       "Check that the temporary directory is writable, has free space and is outside the repository, then try again. Use Rebase & retest if the candidate needs to be rebuilt.");

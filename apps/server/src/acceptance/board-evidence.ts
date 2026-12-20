@@ -8,7 +8,7 @@ import { matchPaths } from "../board/pathspecs.js";
 import type { BoardVerificationRecord } from "../board/verification.js";
 import { testCaseKey } from "../m8/falsification.js";
 import type { TaskRecord } from "../store/m8.js";
-import type { PackageVersion } from "./packages.js";
+import type { FrozenBindings, PackageVersion } from "./packages.js";
 import { acceptanceFailingCount } from "./task-evidence.js";
 
 type Anchor = {
@@ -38,6 +38,7 @@ export type AcceptanceLandRecord = {
   isolation: AcceptanceIsolation;
   at: string;
   anchors: Anchor[];
+  frozenBindingRev?: number;
   unanchored?: {
     test: string;
     featureId: string;
@@ -67,6 +68,18 @@ export function mappedOutcome(report: AcceptanceRunReport, names: string[]): Anc
   if (outcomes.includes("fail")) return "fail";
   if (outcomes.includes("error")) return "error";
   return outcomes.every(outcome => outcome === "pass") ? "pass" : "missing";
+}
+
+export function changedBindingRev(frozen: FrozenBindings | undefined, features: Board["features"],
+  selected?: { featureId: string; sampleId: string }) {
+  if (!frozen) return;
+  for (const anchor of frozen.anchors) {
+    if (selected && (anchor.featureId !== selected.featureId || anchor.sampleId !== selected.sampleId)) continue;
+    const feature = features.find(feature => feature.id === anchor.featureId);
+    const sample = feature?.samples.find(sample => sample.id === anchor.sampleId);
+    if (!feature || !isDeepStrictEqual(feature.paths, anchor.paths) ||
+        (anchor.sampleId !== undefined && (!sample || !isDeepStrictEqual(sample.test, anchor.test)))) return frozen.rev;
+  }
 }
 
 export async function makeAcceptanceLand(root: string, board: Board | undefined | null, record: TaskRecord, version: PackageVersion,
@@ -105,18 +118,22 @@ export async function makeAcceptanceLand(root: string, board: Board | undefined 
       unanchored.push({ test: name, ...binding, reason: "binding_unknown_sample" });
       continue;
     }
+    const frozen = version.privateReport.frozen?.anchors.find(anchor =>
+      anchor.featureId === featureId && anchor.sampleId === sampleId);
     const anchorId = sampleId ?? availableAcceptanceSampleId(feature, item.number);
     const anchor = anchors.find(anchor => anchor.featureId === featureId && anchor.sampleId === anchorId);
     if (anchor) anchor.cases.push(name);
     else anchors.push({
-      featureId, sampleId: anchorId, synthetic: sample === undefined, paths: feature.paths,
-      cases: [name], test: sample?.test, outcome: "missing", proof: false,
+      featureId, sampleId: anchorId, synthetic: sample === undefined, paths: frozen?.paths ?? feature.paths,
+      cases: [name], test: frozen ? frozen.test : sample?.test, outcome: "missing", proof: false,
     });
   }
 
   for (const anchor of anchors) {
     if (exact && !record.packageExposed) anchor.outcome = mappedOutcome(result.report, anchor.cases);
     if (withheld || anchor.outcome !== "pass") continue;
+    const feature = features.find(feature => feature.id === anchor.featureId);
+    if (!feature || !acceptanceAnchorMatches(feature, anchor)) continue;
     const redOn = (report: AcceptanceRunReport, name: string) =>
       report.outcome !== "infra_error" && !report.infraError &&
       report.tests.some(test => test.test === name && test.kind === "new" && test.outcome === "fail");
@@ -159,6 +176,7 @@ export async function makeAcceptanceLand(root: string, board: Board | undefined 
     id: `acceptance-land-${integrationId}`, source: "acceptance", kind: "land", commit, candidateSha: commit,
     targetSha, workItemId: item.id, packageId: version.packageId, version: version.version,
     isolation: version.isolation, at: item.updatedAt, anchors, concern, affectedPaths, withheld,
+    ...(version.privateReport.frozen && { frozenBindingRev: version.privateReport.frozen.rev }),
     ...(unanchored.length && { unanchored }),
   };
 }

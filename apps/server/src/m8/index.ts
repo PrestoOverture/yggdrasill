@@ -7,7 +7,6 @@ import { DEFAULT_CONVERSATION_PAGE_SIZE, parseTaskAddress, toolKindSchema } from
 import { DockerContainerEngine } from "../acceptance/docker.js";
 import { createAcceptancePackages } from "../acceptance/packages.js";
 import type { AcceptanceRunOptions, ContainerEngine } from "../acceptance/runner.js";
-import { repairBoardCheckout } from "../board/commit.js";
 import { ApiError } from "../http/errors.js";
 import type { SessionManager } from "../sessions/manager.js";
 import type { Store } from "../store/index.js";
@@ -119,9 +118,6 @@ export function createM8Engine(store: Store, sessions: SessionManager, hub: Retu
   sessions.subscribe(sessionEvent);
 
   const projects = store.listProjects();
-  const boardRecovery = Promise.all(projects.map(project =>
-    repairBoardCheckout(project.path).catch(() => console.warn(`Board checkout recovery failed for project ${project.id}`)),
-  ));
   const ready = (async () => {
     for (const project of projects) {
       coordinator.reconcile(project);
@@ -138,7 +134,6 @@ export function createM8Engine(store: Store, sessions: SessionManager, hub: Retu
         }
       }
     }
-    await boardRecovery;
     if (!stopped) await Promise.all(projects.map(current => tasks.reconcile(current, timings.activityMs)));
     if (!stopped) for (const project of projects) coordinator.pump(project);
   })();
@@ -339,7 +334,7 @@ export function createM8Engine(store: Store, sessions: SessionManager, hub: Retu
   }
 
   return {
-    ready, boardRecovery, tempCleanup, tick, tasks, project, coordinator, acceptance,
+    ready, tempCleanup, tick, tasks, project, coordinator, acceptance,
     async shutdown() {
       stopped = true;
       clearInterval(timer);
@@ -348,7 +343,6 @@ export function createM8Engine(store: Store, sessions: SessionManager, hub: Retu
       const taskDrain = tasks.stop();
       coordinator.stop();
       const acceptanceDrain = acceptance.stop();
-      await boardRecovery;
       await sessions.shutdown();
       await taskDrain;
       await acceptanceDrain;

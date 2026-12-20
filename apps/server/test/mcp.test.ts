@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { McpServer } from "@agentclientprotocol/sdk";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
@@ -13,7 +13,7 @@ import { randomUUID } from "node:crypto";
 import {
   arrangeGraphPlaces, type AgentCapabilities, boardSchema, boardViewSchema, compileBoardScene, sessionInfoSchema, type Board, type Relation,
 } from "@ygg/protocol";
-import { loadBoard } from "../src/board/files.js";
+import { loadBoard, readBoardSource } from "../src/board/files.js";
 import { gitLine, openRepository } from "../src/board/git.js";
 import { parseJUnit } from "../src/board/junit.js";
 import { createBoardSampleScene } from "../src/board/scene-sample.js";
@@ -33,6 +33,12 @@ import { testAgentEnvironment } from "./fixtures/server-env.js";
 import { isolateServerTemp } from "./fixtures/temp-root.js";
 
 isolateServerTemp();
+
+// Inspect raw stored bytes (including legacy fields), without the loadBoard migrations.
+function storedBoard(file: string) {
+  const text = () => readBoardSource(dirname(dirname(file)));
+  return { text, json: async () => JSON.parse(await text()) };
+}
 
 const fixture = fileURLToPath(new URL("./fixtures/fake-acp-agent.ts", import.meta.url));
 const bridge = fileURLToPath(new URL("../src/mcp/bridge.ts", import.meta.url));
@@ -84,7 +90,7 @@ async function harness() {
   const readMcpConfig = async (): Promise<McpServer[]> => JSON.parse(await readFile(received, "utf8"));
   return {
     origin: server.url.origin, project, projectPath, dir, store, api, readMcpConfig,
-    readBoard: async () => boardSchema.parse(JSON.parse(await readFile(boardFile, "utf8"))),
+    readBoard: async () => boardSchema.parse(JSON.parse(await storedBoard(boardFile).text())),
     async startAgent(agentId: "http" | "stdio" | "none", projectId = project.id) {
       const response = await api("POST", "/sessions", { projectId, profileId: `default:${agentId}` });
       expect(response.status).toBe(201);
@@ -217,7 +223,7 @@ function withRelationBoard(run: Parameters<typeof withTrustBoard>[1]) {
 
 test("the first relation batch arranges its final board and later writes keep Graph positions", async () => {
   await withRelationBoard(async ({ client, root, boardFile, scene }) => {
-    const file = Bun.file(boardFile);
+    const file = storedBoard(boardFile);
     const stored = async (): Promise<Board> => file.json();
     const cells = async () => Object.fromEntries((await scene()).graph.nodes.map(({ featureId, cell }) => [featureId, cell]));
     const call = async (name: string, expectedRev: number, args: Record<string, unknown>) => {
@@ -244,7 +250,10 @@ test("the first relation batch arranges its final board and later writes keep Gr
     expect(Object.keys(graphPlaces)).toHaveLength(5);
     expect(await cells()).toEqual(graphPlaces);
 
-    await Bun.write(file, JSON.stringify(noPlaces));
+    // A separate branch has no local Board yet. Seed its legacy checkout.
+    await gitLine(root, "switch", "-c", "legacy-graph");
+    await Bun.write(boardFile, JSON.stringify(noPlaces));
+    await commitBoardFixture(root);
     expect(await cells()).toEqual(graphPlaces);
     expect(await stored()).not.toHaveProperty("graphPlaces");
     await call("set_board_meta", 9, { language: "en" });
@@ -295,8 +304,8 @@ test("the first relation batch arranges its final board and later writes keep Gr
 }, 20_000);
 
 test("hand-edited Graph cells repair in board and ID order, and clients cannot set positions via MCP", async () => {
-  await withRelationBoard(async ({ client, boardFile, scene }) => {
-    const file = Bun.file(boardFile);
+  await withRelationBoard(async ({ client, root, boardFile, scene }) => {
+    const file = storedBoard(boardFile);
     const initial = await file.json();
     const handEdited = {
       ...initial, graphPlaces: {
@@ -304,7 +313,8 @@ test("hand-edited Graph cells repair in board and ID order, and clients cannot s
         reports: { col: 0, row: 200 }, unknown: { col: 2, row: 0 },
       },
     };
-    await Bun.write(file, JSON.stringify(handEdited));
+    await Bun.write(boardFile, JSON.stringify(handEdited));
+    await commitBoardFixture(root);
     const expected = {
       plugins: { col: 2, row: 1 }, export: { col: 2, row: 0 }, policy: { col: 1, row: 0 }, reports: { col: 1, row: 1 },
     };
@@ -351,7 +361,7 @@ test("MCP writes, replaces, reads and removes ordered relations in standalone ca
 
     const upsert = (relation: Relation, expectedRev: number) =>
       client.callTool({ name: "upsert_relation", arguments: { ...relation, expectedRev } });
-    const stored = async () => boardSchema.parse(JSON.parse(await readFile(boardFile, "utf8")));
+    const stored = async () => boardSchema.parse(JSON.parse(await storedBoard(boardFile).text()));
     const { featureId, reliesOn } = pluginRelation;
     const pair = { featureId, reliesOn };
     const remove = (expectedRev: number) => client.callTool({
@@ -375,7 +385,7 @@ test("MCP writes, replaces, reads and removes ordered relations in standalone ca
     });
     expect(batch.isError).toBe(false);
     expect(batch.structuredContent).toMatchObject({ rev: 9, applied: 2, relations: [replacement, reverseRelation] });
-    const bytes = await readFile(boardFile, "utf8");
+    const bytes = await storedBoard(boardFile).text();
     const read = await client.callTool({ name: "get_board" });
     expect(read.isError).toBe(false);
     const relations = [replacement, reverseRelation].map(relation => ({
@@ -391,7 +401,7 @@ test("MCP writes, replaces, reads and removes ordered relations in standalone ca
     });
     expect(staleBatch.isError).toBe(true);
     expect(staleBatch.structuredContent).toMatchObject({ error: "Revision mismatch", rev: 9, relations: [replacement, reverseRelation] });
-    expect(await readFile(boardFile, "utf8")).toBe(bytes);
+    expect(await storedBoard(boardFile).text()).toBe(bytes);
 
     expect((await remove(9)).structuredContent).toEqual({ rev: 10, relation: null });
     expect((await stored()).relations).toEqual([reverseRelation]);
@@ -402,12 +412,12 @@ test("MCP writes, replaces, reads and removes ordered relations in standalone ca
     });
     expect(removedLast.isError).toBe(false);
     expect(removedLast.structuredContent).toMatchObject({ rev: 11, applied: 1, relations: [] });
-    const withoutRelations = await readFile(boardFile, "utf8");
+    const withoutRelations = await storedBoard(boardFile).text();
     expect(withoutRelations).not.toContain('"relations"');
     const missing = await remove(11);
     expect(missing.isError).toBe(true);
     expect(missing.structuredContent).toEqual({ error: "Relation not found", status: 404 });
-    expect(await readFile(boardFile, "utf8")).toBe(withoutRelations);
+    expect(await storedBoard(boardFile).text()).toBe(withoutRelations);
   });
 });
 
@@ -428,7 +438,7 @@ test("Invalid relation writes return status 400 and leave board bytes and revisi
     await rm(join(root, "-policy.py"));
     await symlink(evidencePath, join(root, "-policy.py"));
 
-    const initial = await readFile(boardFile, "utf8");
+    const initial = await storedBoard(boardFile).text();
     const cases: [string, Partial<Relation>][] = [
       ["unknown source", { featureId: "missing" }],
       ["unknown target", { reliesOn: "missing" }],
@@ -458,7 +468,7 @@ test("Invalid relation writes return status 400 and leave board bytes and revisi
       expect(rejected.isError, label).toBe(true);
       const error = patch.evidence?.length === 1 ? expect.stringContaining(patch.evidence[0].path) : expect.any(String);
       expect(rejected.structuredContent, label).toEqual({ status: 400, error });
-      expect(await readFile(boardFile, "utf8"), label).toBe(initial);
+      expect(await storedBoard(boardFile).text(), label).toBe(initial);
     }
     for (const arguments_ of [
       { ...pluginRelation, layer: "inference" },
@@ -469,7 +479,7 @@ test("Invalid relation writes return status 400 and leave board bytes and revisi
         name: "upsert_relation", arguments: { ...arguments_, expectedRev: 7 },
       });
       expect(rejected.isError).toBe(true);
-      expect(await readFile(boardFile, "utf8")).toBe(initial);
+      expect(await storedBoard(boardFile).text()).toBe(initial);
     }
 
     const batch = await client.callTool({
@@ -483,7 +493,7 @@ test("Invalid relation writes return status 400 and leave board bytes and revisi
     expect(batch.structuredContent).toEqual({ error: "Invalid board changes", errors: [
       { index: 2, op: "upsert_relation", status: 400, error: expect.stringContaining("untracked.py") },
     ] });
-    expect(await readFile(boardFile, "utf8")).toBe(initial);
+    expect(await storedBoard(boardFile).text()).toBe(initial);
   });
 });
 
@@ -496,7 +506,7 @@ test("Relation freshness uses current tracked working-tree quotes and recovers w
     };
     const upsert = await client.callTool({ name: "upsert_relation", arguments: { ...relation, expectedRev: 7 } });
     expect(upsert.isError).toBe(false);
-    const persisted = await readFile(boardFile, "utf8");
+    const persisted = await storedBoard(boardFile).text();
     expect(JSON.parse(persisted).relations).toEqual([relation]);
 
     async function checkFreshness(...flags: boolean[]) {
@@ -508,7 +518,7 @@ test("Relation freshness uses current tracked working-tree quotes and recovers w
       const read = await client.callTool({ name: "get_board" });
       expect(read.isError).toBe(false);
       expect(read.structuredContent).toEqual(expect.objectContaining({ relations: [expected] }));
-      expect(await readFile(boardFile, "utf8")).toBe(persisted);
+      expect(await storedBoard(boardFile).text()).toBe(persisted);
     }
 
     const file = join(root, evidencePath);
@@ -542,7 +552,7 @@ test("Relation freshness uses current tracked working-tree quotes and recovers w
 
 test("Relation lifecycle prunes hand-edited pairs, keeps feature edits, and filters by either endpoint", async () => {
   await withRelationBoard(async ({ client, root, boardFile }) => {
-    const stored = async () => JSON.parse(await readFile(boardFile, "utf8")) as Board;
+    const stored = async () => JSON.parse(await storedBoard(boardFile).text()) as Board;
     const handEdited: Board = {
       ...await stored(),
       relations: [
@@ -552,6 +562,7 @@ test("Relation lifecycle prunes hand-edited pairs, keeps feature edits, and filt
     };
     const bytes = JSON.stringify(handEdited);
     await writeFile(boardFile, bytes);
+    await commitBoardFixture(root);
     const read = async (featureId?: string) => {
       const result = await client.callTool({ name: "get_board", arguments: featureId ? { featureId } : {} });
       expect(result.isError).toBe(false);
@@ -564,7 +575,7 @@ test("Relation lifecycle prunes hand-edited pairs, keeps feature edits, and filt
     expect(await read()).toEqual(expect.objectContaining({ relations: live.map(verified) }));
     expect(await read("plugins")).toEqual(expect.objectContaining({ relations: [pluginRelation, reverseRelation].map(verified) }));
     expect(await read("reports")).toEqual(expect.objectContaining({ relations: [verified(reportRelation)] }));
-    expect(await readFile(boardFile, "utf8")).toBe(bytes);
+    expect(await storedBoard(boardFile).text()).toBe(bytes);
 
     const write = await client.callTool({
       name: "apply_board_changes", arguments: { expectedRev: 7, changes: [
@@ -594,7 +605,7 @@ test("Relation lifecycle prunes hand-edited pairs, keeps feature edits, and filt
     });
     expect(recreate.isError).toBe(false);
     expect((await stored()).rev).toBe(10);
-    expect(await readFile(boardFile, "utf8")).not.toContain('"relations"');
+    expect(await storedBoard(boardFile).text()).not.toContain('"relations"');
   });
 });
 
@@ -605,7 +616,7 @@ function sampleDraft(id: string) {
 }
 
 async function storedSamplePlaces(boardFile: string, featureId = legacyCard.id) {
-  const stored: Board = await Bun.file(boardFile).json();
+  const stored: Board = await storedBoard(boardFile).json();
   return stored.features.find(feature => feature.id === featureId)?.samples.map(({ id, place }) => [id, place]);
 }
 
@@ -614,13 +625,13 @@ test("row spans derive before the first write and survive removal of a legacy ta
   await withTrustBoard([legacyCard, { ...legacyCard, id: "tail", slot: { row: 0, col: 1 }, samples }],
     async ({ client, root, boardFile, scene }) => {
       expect((await loadBoard(root)).rowSpans).toEqual({ _unsorted: [1, 2] });
-      expect(await Bun.file(boardFile).json()).not.toHaveProperty("rowSpans");
+      expect(await storedBoard(boardFile).json()).not.toHaveProperty("rowSpans");
       await commitBoardFixture(root);
       const result = await client.callTool({
         name: "remove_feature", arguments: { expectedRev: 7, featureId: "tail" },
       });
       expect(result.isError).toBe(false);
-      expect(await Bun.file(boardFile).json()).toMatchObject({ rev: 8, rowSpans: { _unsorted: [1, 2] } });
+      expect(await storedBoard(boardFile).json()).toMatchObject({ rev: 8, rowSpans: { _unsorted: [1, 2] } });
       // Unsorted keeps its retained tail while it has a feature, and disappears once it is empty.
       expect((await scene()).map.branches).toMatchObject([{ branchId: "_unsorted" }]);
       const empty = await client.callTool({
@@ -628,7 +639,7 @@ test("row spans derive before the first write and survive removal of a legacy ta
       });
       expect(empty.isError).toBe(false);
       expect((await scene()).map).toMatchObject({ branches: [], features: [], freePlaces: [] });
-      expect(await Bun.file(boardFile).json()).toMatchObject({ rev: 9, rowSpans: { _unsorted: [] } });
+      expect(await storedBoard(boardFile).json()).toMatchObject({ rev: 9, rowSpans: { _unsorted: [] } });
     });
 });
 
@@ -645,7 +656,7 @@ test("upsert_feature expands a wrapped place and remove_item keeps its allocatio
       },
     });
     expect(wrap.isError).toBe(false);
-    expect(await Bun.file(boardFile).json()).toMatchObject({ rowSpans: { _unsorted: [2, 1] } });
+    expect(await storedBoard(boardFile).json()).toMatchObject({ rowSpans: { _unsorted: [2, 1] } });
     const wrapped = await scene();
     expect(wrapped.map.features[1].rect.y).toBe(3);
     expect(wrapped.map.features[0].samples.at(-1)).toMatchObject({ place: 48, point: { x: 17.75, y: 1.95 } });
@@ -653,7 +664,7 @@ test("upsert_feature expands a wrapped place and remove_item keeps its allocatio
       name: "remove_item", arguments: { expectedRev: 8, featureId: legacyCard.id, itemId: "last", kind: "sample" },
     });
     expect(remove.isError).toBe(false);
-    expect(await Bun.file(boardFile).json()).toMatchObject({ rev: 9, rowSpans: { _unsorted: [2, 1] } });
+    expect(await storedBoard(boardFile).json()).toMatchObject({ rev: 9, rowSpans: { _unsorted: [2, 1] } });
     const after = await scene();
     expect(after.map.bounds).toEqual(wrapped.map.bounds);
     expect(after.map.features[0].samples).toEqual(before.map.features[0].samples);
@@ -674,7 +685,7 @@ test("apply_board_changes repairs invalid stored row spans, preserves valid span
     await Bun.write(boardFile, JSON.stringify(stored));
     const expected = JSON.parse('{"work":[1,2,1,1,3],"empty":[],"__proto__":[2],"_unsorted":[]}');
     expect((await loadBoard(root)).rowSpans).toEqual(expected);
-    expect(await Bun.file(boardFile).text()).toBe(JSON.stringify(stored));
+    expect(await storedBoard(boardFile).text()).toBe(JSON.stringify(stored));
     const changes = ["two", "three", "four", "five"].map(featureId => ({
       op: "upsert_feature", featureId, title: featureId, branchId: "work",
     }));
@@ -682,14 +693,14 @@ test("apply_board_changes repairs invalid stored row spans, preserves valid span
     expect(write.isError).toBe(false);
     expect(write.structuredContent).toMatchObject({ rev: 8, applied: 4, features: [{ place: 2 }, { place: 3 }, { place: 4 }, { place: 5 }] });
     expected.work.push(1);
-    expect((await Bun.file(boardFile).json()).rowSpans).toEqual(expected);
+    expect((await storedBoard(boardFile).json()).rowSpans).toEqual(expected);
     expect((await loadBoard(root)).rowSpans).toEqual(expected);
   });
 });
 
 test("MCP writers reject injected row spans without changing the board", async () => {
   await withTrustBoard([legacyCard], async ({ client, boardFile }) => {
-    const before = await Bun.file(boardFile).text();
+    const before = await storedBoard(boardFile).text();
     const fields = { featureId: legacyCard.id, title: legacyCard.title };
     const rowSpans = { _unsorted: [50] };
     const change = { op: "upsert_feature", ...fields };
@@ -701,7 +712,7 @@ test("MCP writers reject injected row spans without changing the board", async (
       const result = await client.callTool({ name, arguments: { expectedRev: 7, ...args } });
       expect(result.isError).toBe(true);
     }
-    expect(await Bun.file(boardFile).text()).toBe(before);
+    expect(await storedBoard(boardFile).text()).toBe(before);
   });
 });
 
@@ -746,7 +757,7 @@ test.each(["upsert_feature", "apply_board_changes"])("%s preserves sample places
     });
     expect(updated.isError).toBe(false);
     expect(await storedSamplePlaces(boardFile)).toEqual([["a", 5], ["b", 2], ["c", 6], ["d", 7]]);
-    const stored: Board = await Bun.file(boardFile).json();
+    const stored: Board = await storedBoard(boardFile).json();
     expect(stored.features[0].samples).toMatchObject([
       { id: "a", layer: "hypothesis" }, { id: "b", text: "Revised text" }, { id: "c" }, { id: "d" },
     ]);
@@ -755,13 +766,13 @@ test.each(["upsert_feature", "apply_board_changes"])("%s preserves sample places
 
 test.each(["upsert_feature", "apply_board_changes"])("%s rejects an agent-supplied sample place", async name => {
   await withTrustBoard([{ ...legacyCard, samples: [{ ...sampleDraft("a"), place: 5 }] }], async ({ client, boardFile }) => {
-    const before = await Bun.file(boardFile).text();
+    const before = await storedBoard(boardFile).text();
     const fields = { featureId: legacyCard.id, title: legacyCard.title, samples: [{ ...sampleDraft("a"), place: 99 }] };
     const rejected = await client.callTool({ name, arguments: name === "upsert_feature" ? { expectedRev: 7, ...fields } : {
       expectedRev: 7, changes: [{ op: "upsert_feature", ...fields }],
     } });
     expect(rejected.isError).toBe(true);
-    expect(await Bun.file(boardFile).text()).toBe(before);
+    expect(await storedBoard(boardFile).text()).toBe(before);
   });
 });
 
@@ -838,7 +849,7 @@ test("v2 legacy slots migrate in row-major order with ID ties and are stripped b
       name: "no_semantic_change", arguments: { expectedRev: 7, featureId: "last" },
     });
     expect(write.isError).toBe(false);
-    const stored = await Bun.file(boardFile).json();
+    const stored = await storedBoard(boardFile).json();
     expect(stored.features).toMatchObject([3, 2, 0, 1].map(place => ({ branchId: "_unsorted", place })));
     for (const feature of stored.features) expect(feature).not.toHaveProperty("slot");
     const after = await scene();
@@ -882,7 +893,7 @@ test("agent upserts reuse a retained tail and rebranch without moving any other 
     expect(move.isError).toBe(false);
     expect(move.structuredContent).toMatchObject({ rev: 9, features: [{ branchId: "review", place: 2 }] });
     expect(rects(await scene())).toEqual(before);
-    expect(await Bun.file(boardFile).json()).toMatchObject({
+    expect(await storedBoard(boardFile).json()).toMatchObject({
       rowSpans: { work: [1, 1, 1, 1], review: [1, 1, 1], _unsorted: [] },
     });
     const read = await client.callTool({ name: "get_board", arguments: { featureId: "new" } });
@@ -910,7 +921,7 @@ test("remove_branch rejects non-empty branches atomically and drops the spans of
       ] },
     });
     expect(rejectedBatch.structuredContent).toMatchObject({ errors: [{ index: 1, op: "remove_branch", status: 400 }] });
-    expect(await Bun.file(boardFile).text()).toBe(before);
+    expect(await storedBoard(boardFile).text()).toBe(before);
     const rename = await client.callTool({
       name: "upsert_branch", arguments: { expectedRev: 7, branchId: "work", name: "Renamed", summary: "Still contains One." },
     });
@@ -923,10 +934,10 @@ test("remove_branch rejects non-empty branches atomically and drops the spans of
       ] },
     });
     expect(append.structuredContent).toMatchObject({ rev: 9, branches: [work, { id: "extra", name: "Extra" }] });
-    expect((await Bun.file(boardFile).json()).rowSpans).toEqual({ work: [1], extra: [], _unsorted: [] });
+    expect((await storedBoard(boardFile).json()).rowSpans).toEqual({ work: [1], extra: [], _unsorted: [] });
     const remove = await client.callTool({ name: "remove_branch", arguments: { expectedRev: 9, branchId: "extra" } });
     expect(remove.structuredContent).toMatchObject({ rev: 10, branches: [work] });
-    expect(await Bun.file(boardFile).json()).toEqual({
+    expect(await storedBoard(boardFile).json()).toEqual({
       ...document, rev: 10, branches: [work], rowSpans: { work: [1], _unsorted: [] },
     });
   });
@@ -1010,10 +1021,10 @@ test("v2 remove_item names both kinds for a shared ID and removes only the selec
       const rejected = await remove({});
       const error = { status: 400, error: expect.stringMatching(/intent.*behaviour.*sample/) };
       expect(rejected.structuredContent).toMatchObject(batched ? { errors: [error] } : error);
-      expect(await Bun.file(boardFile).json()).toEqual({ version: 1, rev: 7, features: [shared] });
+      expect(await storedBoard(boardFile).json()).toEqual({ version: 1, rev: 7, features: [shared] });
       const valid = await remove({ kind: batched ? "behaviour" : "sample" });
       expect(valid.structuredContent).toMatchObject({ rev: 8 });
-      expect((await Bun.file(boardFile).json()).features[0]).toMatchObject({
+      expect((await storedBoard(boardFile).json()).features[0]).toMatchObject({
         behaviours: batched ? [] : [expectedOutcome], samples: batched ? [expectedOutcome] : [],
       });
     });
@@ -1036,7 +1047,7 @@ test("v2 set_board_meta excludes coverageIgnore pathspecs and rejects repository
     expect((await get()).structuredContent).toMatchObject({
       ...meta, coverageGap: { count: 1, paths: ["feature.ts"] },
     });
-    const before = await Bun.file(boardFile).text();
+    const before = await storedBoard(boardFile).text();
     const invalid = { trunk: "Changed", coverageIgnore: [":(glob)../private/*.md"] };
     const rejected = await client.callTool({ name: "set_board_meta", arguments: { expectedRev: 8, ...invalid } });
     expect(rejected.structuredContent).toMatchObject({ status: 400, error: expect.stringContaining("repository") });
@@ -1049,7 +1060,7 @@ test("v2 set_board_meta excludes coverageIgnore pathspecs and rejects repository
       name: "apply_board_changes", arguments: { expectedRev: 8, changes: [{ op: "set_board_meta", ...invalid }] },
     });
     expect(rejectedBatch.structuredContent).toMatchObject({ errors: [{ status: 400 }] });
-    expect(await Bun.file(boardFile).text()).toBe(before);
+    expect(await storedBoard(boardFile).text()).toBe(before);
     const cleared = await client.callTool({
       name: "apply_board_changes", arguments: { expectedRev: 8, changes: [{ op: "set_board_meta", coverageIgnore: [] }] },
     });
@@ -1091,13 +1102,13 @@ test("trust board: legacy flags are ignored in the scene and stripped on the nex
     const read = await client.callTool({ name: "get_board", arguments: {} });
     expect(read.isError).toBe(false);
     expect(JSON.stringify(read.structuredContent)).not.toMatch(/"proposed"|"confirmed"/);
-    expect(await Bun.file(boardFile).json()).toEqual({ version: 1, rev: 7, features: [legacy] });
+    expect(await storedBoard(boardFile).json()).toEqual({ version: 1, rev: 7, features: [legacy] });
     const written = await client.callTool({
       name: "no_semantic_change", arguments: { expectedRev: 7, featureId: "card" },
     });
     expect(written.isError).toBe(false);
     const { confirmed: _confirmed, slot, ...feature } = legacyCard;
-    expect(await Bun.file(boardFile).json()).toEqual({
+    expect(await storedBoard(boardFile).json()).toEqual({
       version: 1, rev: 8, branches: [], rowSpans: { _unsorted: [1] },
       features: [{
         ...feature, branchId: "_unsorted", place: 0, behaviours: [expectedOutcome], samples: [{ ...expectedOutcome, place: 0 }],
@@ -1149,7 +1160,7 @@ test("trust board: standalone and batched removals protect facts and verdicts an
         });
         expect(failedBatch.structuredContent).toMatchObject({ errors: [{ index: 1, status: 400 }] });
       }
-      expect(await Bun.file(boardFile).json()).toEqual({ version: 1, rev: 7, features: [protectedCard, removable, neighbour] });
+      expect(await storedBoard(boardFile).json()).toEqual({ version: 1, rev: 7, features: [protectedCard, removable, neighbour] });
 
       const removedItem = await remove("remove_item", { featureId: "removable", itemId: "inference" });
       expect(removedItem.isError).toBe(false);
@@ -1381,7 +1392,7 @@ test("get_board over HTTP returns the current board view and selects a feature b
 
 test("get_board selects multiple features and their incident relations in full and summary reads", async () => {
   await withRelationBoard(async ({ client, boardFile }) => {
-    const board: Board = await Bun.file(boardFile).json();
+    const board: Board = await storedBoard(boardFile).json();
     const branches = [{ id: "config", name: "Configuration", summary: "Policy settings" }];
     const features = board.features.map(feature => feature.id === "policy" ? { ...feature, branchId: "config" } : feature);
     const unverified = { ...reportRelation, evidence: [{ path: evidencePath, quote: "A missing quote" }] };
@@ -1658,7 +1669,7 @@ test("board tools preserve facts and keep project-relative paths inside the sele
       name: "upsert_feature", arguments: { ...draft, expectedRev: 0 },
     });
     expect(created.isError).toBe(false);
-    const otherBoard = boardSchema.parse(await Bun.file(join(otherProjectPath, ".yggdrasill/board.json")).json());
+    const otherBoard = boardSchema.parse(await storedBoard(join(otherProjectPath, ".yggdrasill/board.json")).json());
     expect(otherBoard.rev).toBe(1);
     expect(await h.readBoard()).toEqual(initialBoard);
 
@@ -1933,7 +1944,7 @@ test("both upsert tools reject protected layers and write intents directly", asy
   const boardFile = join(root, ".yggdrasill", "board.json");
   const server = new BoardMcpServer({ name: "board", version: "1.0.0" });
   const client = new Client({ name: "ygg-mcp-test", version: "1.0.0" });
-  const readBoard = async () => boardSchema.parse(await Bun.file(boardFile).json());
+  const readBoard = async () => boardSchema.parse(await storedBoard(boardFile).json());
   try {
     const board = structuredClone(initialBoard);
     board.features[0].samples.push(
@@ -2200,7 +2211,7 @@ test("set_test_command validates, stores without executing, and works standalone
   } finally {
     await h.close();
   }
-});
+}, 20_000);
 
 test("MCP scopes coordinator profiles and denies ask_question from a foreign coordinator session", async () => {
   const dir = await realpath(await mkdtemp(join(tmpdir(), "ygg-mcp-profiles-")));

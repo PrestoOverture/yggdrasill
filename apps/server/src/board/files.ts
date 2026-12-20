@@ -3,7 +3,9 @@ import { dirname, isAbsolute, relative, resolve, sep, win32 } from "node:path";
 import {
   boardSchema, placeBoardFeatures, placeBoardSamples, resolveBoardRowSpans, resolveGraphPlaces, validBoardRelations, type Board,
 } from "@ygg/protocol";
-import { BoardError, git, gitLine } from "./git.js";
+import { BoardError, git } from "./git.js";
+import { boardBlob, boardFile, currentBoardRef } from "./ref.js";
+export { boardFile } from "./ref.js";
 
 export function isMissing(error: unknown): boolean {
   return (error as NodeJS.ErrnoException | undefined)?.code === "ENOENT";
@@ -96,13 +98,9 @@ export async function validatePathspec(root: string, pathspec: string): Promise<
   await boardPath(root, path);
 }
 
-export const boardFile = ".yggdrasill/board.json";
-
 export async function committedBoard(root: string, commit: string): Promise<Board | undefined> {
-  const entry = await gitLine(root, "ls-tree", commit, "--", boardFile);
-  if (!entry) return;
-  const blob = /^100(?:644|755) blob ([a-f0-9]+)\t/.exec(entry)?.[1];
-  if (!blob) throw new BoardError(409, "The committed Board must be a regular file");
+  const blob = await boardBlob(root, commit);
+  if (!blob) return;
   const source = await git(root, "cat-file", "blob", blob);
   try {
     return boardSchema.parse(JSON.parse(source));
@@ -111,12 +109,22 @@ export async function committedBoard(root: string, commit: string): Promise<Boar
   }
 }
 
-export async function loadBoard(root: string, { checkSamplePaths = true } = {}): Promise<Board> {
+export async function readBoardSource(root: string, sha?: string) {
+  sha ??= (await currentBoardRef(root)).sha;
+  if (sha) {
+    const blob = await boardBlob(root, sha);
+    if (!blob) throw new BoardError(404, "Board not found");
+    return git(root, "cat-file", "blob", blob);
+  }
   const path = await boardPath(root, boardFile);
-  const source = await readFile(path, "utf8").catch(error => {
+  return readFile(path, "utf8").catch(error => {
     if (isMissing(error)) throw new BoardError(404, "Board not found");
     throw error;
   });
+}
+
+export async function loadBoard(root: string, { checkSamplePaths = true, sha }: { checkSamplePaths?: boolean; sha?: string } = {}): Promise<Board> {
+  const source = await readBoardSource(root, sha);
   let board: Board;
   try {
     board = boardSchema.parse(JSON.parse(source));

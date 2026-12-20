@@ -4,7 +4,8 @@ import {
   boardSampleSceneFields, boardSampleSceneSchema, boardSampleSceneText,
   type BoardRun, type BoardSampleScene, type TestIdentity, type TestResult,
 } from "@ygg/protocol";
-import { acceptanceLandHistory, withAcceptanceSamples } from "../acceptance/board-evidence.js";
+import { acceptanceAnchorMatches, acceptanceLandHistory, changedBindingRev, withAcceptanceSamples } from "../acceptance/board-evidence.js";
+import type { FrozenBindings } from "../acceptance/packages.js";
 import { testSourceBlock } from "./body-hash.js";
 import { boardPath, isMissing, loadBoard, readTestSource, reportFile } from "./files.js";
 import { BoardError, git, gitLine, type Repository } from "./git.js";
@@ -52,7 +53,8 @@ function sampleHistory(
 }
 
 export async function createBoardSampleScene(repo: Repository, featureId: string, sampleId: string,
-  verifications: readonly BoardVerificationRecord[] = [], verifier?: BoardVerifier, projectId?: string): Promise<BoardSampleScene> {
+  verifications: readonly BoardVerificationRecord[] = [], verifier?: BoardVerifier, projectId?: string,
+  readyBindings: FrozenBindings[] = []): Promise<BoardSampleScene> {
   // The selected binding is validated below so an unsafe file can render as missing source.
   const board = await loadBoard(repo.root, { checkSamplePaths: false });
   const feature = board.features.find(feature => feature.id === featureId);
@@ -90,6 +92,10 @@ export async function createBoardSampleScene(repo: Repository, featureId: string
   const history = test && file ? sampleHistory(runs, { ...test, file: file.identity },
     await boundTestMatcher(test, () => readTestSource(repo.root, file.identity)), text.result) : [];
   const params = { featureId, sampleId };
+  const land = [...lands].reverse().find(land => land.anchors.some(a => a.featureId === featureId && a.sampleId === sampleId));
+  const anchor = land?.anchors.find(a => a.featureId === featureId && a.sampleId === sampleId);
+  const frozenBindingRev = readyBindings.map(pin => changedBindingRev(pin, [feature], params)).find(rev => rev !== undefined)
+    ?? (anchor && !acceptanceAnchorMatches(feature, anchor) ? land?.frozenBindingRev : undefined);
   const { disabledReason, runningVerify } = verifier ? await verifier.availability(repo, params, projectId) : {
     disabledReason: "Board verification service is unavailable",
     runningVerify: getRunningBoardVerify(repo),
@@ -97,6 +103,7 @@ export async function createBoardSampleScene(repo: Repository, featureId: string
   return boardSampleSceneSchema.parse({
     ...boardSampleSceneFields(sampleView, board.language),
     version: 1, featureId, language: board.language,
+    ...(frozenBindingRev !== undefined && { frozenBindingRev }),
     boundBy: test ? text.bindingAuthor : null,
     failureMessage: sampleView.status === "failed" ? sampleView.result?.message ?? null : null,
     ...(sampleView.status === "failed" && sampleView.result?.failureKind && { failureKind: sampleView.result.failureKind }),

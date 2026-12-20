@@ -9,6 +9,7 @@ import {
   arrangeGraphPlaces, boardSceneSchema, boardTestRunResponseSchema, boardViewSchema, serverMessageSchema, sessionInfoSchema,
   type Board, type ServerMessage,
 } from "@ygg/protocol";
+import { loadBoard } from "../src/board/files.js";
 import { gitLine } from "../src/board/git.js";
 import { startServer } from "../src/index.js";
 import { createWorktree } from "../src/orchestration/worktrees.js";
@@ -126,6 +127,7 @@ test("HTTP move swaps occupied places, keeps the larger spans, and rejects stale
     };
     const boardFile = join(h.root, ".yggdrasill/board.json");
     await writeFile(boardFile, JSON.stringify(tree));
+    await h.commit(h.root, "Seed tree placements");
     const moveFeature = (expectedRev: number) =>
       h.boardAPI("POST", "/features/a/move", {
         expectedRev, branchId: "second", place: 1, samples: [{ ...first, place: 99 }],
@@ -144,7 +146,7 @@ test("HTTP move swaps occupied places, keeps the larger spans, and rejects stale
     const move = await moveFeature(7);
     expect(move.status).toBe(200);
     const expectedSamples = [[first, { ...second, place: 97 }], [short]];
-    const stored: Board = await Bun.file(boardFile).json();
+    const stored = await loadBoard(h.root);
     expect(stored.features.map(feature => feature.samples)).toEqual(expectedSamples);
     expect(stored.rowSpans).toEqual({ first: [3], second: [1, 3], _unsorted: [] });
     expect(stored.graphPlaces).toEqual(tree.graphPlaces);
@@ -173,6 +175,7 @@ test("HTTP rearrange follows move authorization, returns conflicts and atomicall
       relations: [{ reliesOn: "a", featureId: "b", text: "B uses A.", evidence: [{ path: "src/a/track.ts", quote: "export {};" }] }],
     };
     await Bun.write(file, JSON.stringify(withRelation));
+    await h.commit(h.root, "Seed graph placements");
     for (const [headers, status] of [
       [{ Authorization: "" }, 401], [{ Origin: "https://other.example" }, 403],
     ] as const) {
@@ -198,7 +201,7 @@ test("HTTP rearrange follows move authorization, returns conflicts and atomicall
       expect(arranged.boardRev).toBe(8);
       expect(arranged.graphPlaces).toEqual(arrangeGraphPlaces(withRelation));
       expect(arranged.graphPlaces).not.toEqual(withRelation.graphPlaces);
-      expect(await file.json()).toMatchObject({ rev: 8, graphPlaces: arranged.graphPlaces });
+      expect(await loadBoard(h.root)).toMatchObject({ rev: 8, graphPlaces: arranged.graphPlaces });
       const boardMessages = () => messages.filter(message => message.type === "board");
       await until(() => boardMessages().length > 0);
       expect(boardMessages()).toEqual([{ type: "board", projectId: h.project.id, rev: 8 }]);

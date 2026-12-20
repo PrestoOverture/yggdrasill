@@ -4,11 +4,12 @@ import type {
   AgentEvent, BoardM8TaskContext, BoardRun, CreateWorkItemRequest, LandRefusalDetails, LandWorkItemRequest, Project, SessionMode, TaskFailure, TaskOutcomeCaughtBy,
   ReassignWorkItemResponse, WorkItem, WorkItemCandidate, WorkItemCheck, WorkItemMessage, WorkItemReviewVerdict, WorkItemWait,
 } from "@ygg/protocol";
-import { makeAcceptanceLand } from "../acceptance/board-evidence.js";
+import { changedBindingRev, makeAcceptanceLand } from "../acceptance/board-evidence.js";
 import { exposesPackage, type createAcceptancePackages, type PackageVersion } from "../acceptance/packages.js";
 import { acceptanceFailed, acceptanceFailingCount, acceptanceSummary } from "../acceptance/task-evidence.js";
 import { BoardError, gitLine, openRepository } from "../board/git.js";
 import { committedBoard } from "../board/files.js";
+import { currentBoardRef } from "../board/ref.js";
 import type { JUnitCase } from "../board/junit.js";
 import { appendBoardRun, boardStatePath } from "../board/state.js";
 import { makeBoardVerification } from "../board/verification.js";
@@ -39,6 +40,7 @@ const terminalStates = new Set(["cancelled", "discarded", "landed", "failed"]);
 const cancellable = new Set(["queued", "working", "waiting", "interrupted", "reviewing"]);
 const discardable = new Set(["queued", "ready", "failed", "interrupted", "cancelled"]);
 const clearCandidate = {
+  boardRefSha: undefined, boardRev: undefined, frozenBindingRev: undefined,
   candidateSha: undefined, targetSha: undefined, checks: undefined, hostCheck: undefined,
   baseBehindBy: undefined, diffStat: undefined, diffFlags: undefined, changedTestFiles: undefined,
   falsification: undefined, reviewVerdict: undefined, personInstructionCount: undefined,
@@ -985,8 +987,10 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
         (!changedTestFiles || changedTestFiles.length === MAX_CHANGED_TEST_FILES)
         ? (await changedPaths(project.path, targetSha, candidateSha)).filter(isTestPath)
         : changedTestFiles;
+      const frozen = record.acceptance && acceptance.version(projectId, record.acceptance)?.privateReport.frozen;
+      const frozenBindingRev = frozen && changedBindingRev(frozen, (await committedBoard(project.path, candidateSha))?.features ?? []);
       const evidence: WorkItemCandidate = {
-        ...candidate, reviewVerdict: pendingReady.verdict,
+        ...candidate, frozenBindingRev, reviewVerdict: pendingReady.verdict,
         personInstructionCount: db.personInstructionCount(projectId, [id]),
         ...(falsification && { falsification: summarizeFalsification(falsification, taskTestFiles) }),
       };
@@ -1187,11 +1191,16 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
     const paths = version || falsification ? await changedPaths(repo.root, targetSha, candidateSha) : [];
     if (version) evidence.push(await makeAcceptanceLand(repo.root, board, record, version, paths, run));
     if (board && run && falsification) {
-      const base = await committedBoard(repo.root, targetSha);
+      const base = await committedBoard(repo.root, item.boardRefSha ?? targetSha);
       evidence.push(await makeBoardVerification(repo.root, board, base, paths, run, falsification, id));
     }
     if (board && run) appendBoardRun(await boardStatePath(repo), run);
-    return { rev: board?.rev, evidence };
+    // Evidence belongs to the candidate. A refresh advertises the live revision,
+    // which may already include later edits.
+    const live = await currentBoardRef(repo.root).catch(() => undefined);
+    const latest = live?.sha && live.sha !== item.boardRefSha
+      ? await committedBoard(repo.root, live.sha).catch(() => undefined) : undefined;
+    return { rev: latest?.rev ?? board?.rev, evidence };
   }
 
   function land(project: Project, taskId: string, request: LandWorkItemRequest) {
