@@ -1276,3 +1276,15 @@ The frontend items wait for the person's choice of seat while Gemini is out.
 - **Q1.** Board edits move to the local ref `refs/yggdrasill/board/<branch>`. The snapshot is folded into candidates, and checks and acceptance bindings are pinned. A HUD badge offers publish and divergence choices. No more `ygg board:` commits on the branch.
 - **Q2.** Every HUD pill counts features. Merged needs a declaration of completion or a passing bound test for the agreed behaviour, and "N Tasks merged" is shown separately. Verified counts features. "Nothing needs you" becomes "No decisions pending", followed by a clickable factual line.
 - **Q3.** The coordinator owns `testCommand` (with JUnit) and bindings; the server only suggests recipes. The server validates reports. The Board shows three check-health states with one-click fixes. A coalesced upkeep wake follows each merge.
+- **Gemini review of 34.2 and 35.2** (the Claude stand-in's web work): six findings.
+  - **High:** "Show approval" does nothing in three places: the Board Task panel, the collapsed tray and the narrow drawer.
+  - **Medium:**
+    - The click tests stub React internals.
+    - The demo clock anchor leaks across project switches and is mutated during render.
+    - The mode note drops "Context could not be restored", and ZH punctuation breaks through the STRINGS proxy.
+  - **Low:**
+    - The instant worker-permission save races the dialog's Save button.
+    - ZH mixes 批准 and 审批.
+    - A settled refusal card still offers Merge.
+  - Rework goes to Gemini as 35.3, running now.
+- 36.1 (Codex, Board ref storage) and 36.2 (Codex, Board promises, report validation, check health and upkeep wake) are running.
