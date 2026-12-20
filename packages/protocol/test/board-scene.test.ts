@@ -401,15 +401,18 @@ test("inference sample tokens carry no visible label", () => {
   expect(scene.rail.features[0].samples.items[0].layer).toEqual({ code: "inference", text: null });
 });
 
-test("branch status lines count verified and unfalsified samples separately", () => {
+test("branch verification counts whole features only", () => {
   const facts = view([feature("mixed", { samples: [
     sample(0, "passed_verified"), sample(1, "passed_unfalsified"), sample(2, "passed_verified"),
   ] })]);
+  facts.hasTestCommand = true;
   const { map, rail } = compileBoardScene(facts);
-  expect(map.branches[0].statusLine).toBe("1 feature · 2 verified · 1 unfalsified");
+  expect(map.features[0].status.text).toBe("passed · unverified");
+  expect(rail.features[0].statusSentence).toContain("without independent acceptance proof");
+  expect(map.branches[0].statusLine).toBe("1 feature");
   expect(rail.branches[0].statusLine).toBe(map.branches[0].statusLine);
   expect(compileBoardScene({ ...facts, language: "zh-CN" }).map.branches[0].statusLine)
-    .toBe("1 项 · 2 项已验证 · 1 项通过且未证伪");
+    .toBe("1 项");
 });
 
 test("running verification disables every run-tests intent and preserves tree and Graph geometry", async () => {

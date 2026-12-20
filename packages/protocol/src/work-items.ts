@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { acceptanceSummarySchema } from "./acceptance.js";
 import { agentChoiceSchema } from "./agent-settings.js";
-import { falsificationSummarySchema, testTimeoutSecSchema } from "./board.js";
+import { reportProblemSchema, falsificationSummarySchema, testTimeoutSecSchema } from "./board.js";
 
 export const gitShaSchema = z.string().regex(/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/);
 
@@ -67,6 +67,7 @@ export const workItemCheckSetupSchema = z.discriminatedUnion("outcome", [
 ]);
 
 const commandCheckSchema = z.object({
+  reportProblem: reportProblemSchema.optional(),
   candidateSha: gitShaSchema,
   command: z.string().min(1),
   cwd: z.string().min(1),

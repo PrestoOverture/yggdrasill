@@ -1711,7 +1711,7 @@
           "code": "passed_unfalsified",
           "text": "passed · not falsified"
         },
-        "statusSentence": "1 of 1 sample passed and remains unfalsified.",
+        "statusSentence": "1 of 1 sample passed without independent acceptance proof.",
         "branch": {
           "text": "Board editing",
           "intent": {

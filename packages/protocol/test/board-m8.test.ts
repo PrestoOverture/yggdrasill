@@ -54,7 +54,7 @@ test("work status links executing and paused Tasks to scope, and landed Tasks on
   tasks.set("review", { executing: false });
   tasks.set("landing", { executing: true, mergedFeatureIds: ["draft"] });
   tasks.set("stalled", { executing: true });
-  tasks.set("landed", { mergedFeatureIds: ["move", "move", "gone"] });
+  tasks.set("landed", { touchedFeatureIds: ["move", "move", "gone"], mergedFeatureIds: ["move"] });
   tasks.set("other-branch", { observedFeatureIds: ["draft"] });
   const m8: BoardM8Snapshot = {
     ...snap, tasks, includeWorkStatus: true,
@@ -360,4 +360,43 @@ test("M8 intents carry only what the write routes need and are never keyed by a 
   expect(() => boardM8IntentSchema.parse({
     code: "merge_task", params: { workItemId: "t2", candidateSha: "c".repeat(40), confirmUnreviewed: true }, enabled: true, disabledReason: null,
   })).toThrow();
+});
+
+test("a landed stub is Touched, partial wins over tests, complete needs the right candidate and deferred stays grey", async () => {
+  const facts = await view();
+  const ready = (await snapshot()).workItems.find(item => item.state === "ready")!;
+  const landed = workItemSchema.parse({ ...ready, state: "landed", landedAt: ready.updatedAt });
+  const [stub, partial, complete, test, deferred] = facts.features;
+  partial.scope = { state: "partial" };
+  complete.scope = { state: "complete", candidateSha: ready.candidateSha };
+  deferred.scope = { state: "deferred" };
+  const m8 = { revision: 1, workItems: [landed], cards: [], includeWorkStatus: true,
+    tasks: new Map([[landed.id, { touchedFeatureIds: facts.features.map(f => f.id),
+      mergedFeatureIds: [partial.id, test.id, deferred.id] }]]) };
+  const scene = compileBoardScene(facts, { m8 });
+  expect(scene.m8?.mergedTasks).toHaveLength(1);
+  expect(scene.m8?.touched?.map(ref => ref.featureId)).toEqual([stub.id, partial.id]);
+  expect(scene.m8?.filterFeatureIds).toMatchObject({ merged: [complete.id, test.id], planned: [partial.id] });
+  expect(feature(scene, deferred.id).status.code).toBe("untested");
+  expect(scene.m8?.filterFeatureIds?.problems).not.toContain(deferred.id);
+  complete.scope.candidateSha = "0".repeat(40);
+  expect(compileBoardScene(facts, { m8 }).m8?.filterFeatureIds?.merged).toEqual([test.id]);
+});
+
+test("no decisions pending retains planned scope, failed and parked Tasks and unscoped problems", async () => {
+  const facts = await view();
+  const worker = (await snapshot()).workItems.find(item => item.state === "working")!;
+  const [move, save, draft] = facts.features;
+  move.scope = draft.scope = { state: "planned" };
+  const tasks = [[move.id], [move.id, save.id], []].map((featureIds, i) => workItemSchema.parse({
+    ...worker, id: String(i), number: i + 1, state: i ? "interrupted" : "failed", featureIds,
+  }));
+  const scene = compileBoardScene(facts, { m8: { revision: 1, workItems: tasks, cards: [], includeWorkStatus: true,
+    acceptanceUnavailable: "Docker is not running." } });
+  expect(scene.m8?.decisionSummary).toEqual({ text: "No decisions pending", failedTasks: 1, planned: 2,
+    untested: 1, untestedFeatureIds: [draft.id] });
+  expect(scene.m8?.filterCounts).toMatchObject({ problems: 3, planned: 2, verified: 0 });
+  expect(scene.m8?.problems).toContainEqual(expect.objectContaining({ kind: "parked_task", featureIds: [] }));
+  expect(scene.hud.verifiedReason).toBe("Docker is not running.");
+  expect(boardSceneSchema.parse(scene)).toEqual(scene);
 });

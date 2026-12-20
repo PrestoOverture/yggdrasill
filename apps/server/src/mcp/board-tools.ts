@@ -2,7 +2,7 @@ import { readFile, stat } from "node:fs/promises";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import {
-  behaviourSchema, layerSchema, placeBoardSamples, relationEvidenceSchema, sampleSchema, testIdentitySchema, testTimeoutSecSchema,
+  featureScopeSchema, behaviourSchema, layerSchema, placeBoardSamples, relationEvidenceSchema, sampleSchema, testIdentitySchema, testTimeoutSecSchema,
   UNSORTED_BRANCH_ID,
   type Behaviour, type Board, type Feature, type Layer, type SampleStatus, type SampleView,
 } from "@ygg/protocol";
@@ -41,6 +41,7 @@ const testCwd = z.string()
 const testTimeoutSec = testTimeoutSecSchema.optional();
 
 const upsertFeatureFields = {
+  scope: featureScopeSchema.optional().describe("Save agreed scope before dispatch. Mark partial or deferred explicitly. Complete requires the exact candidateSha that delivered the feature."),
   featureId: id,
   title: z.string().min(1),
   summary: z.string().optional(),
@@ -137,6 +138,7 @@ function upsertFeature(
     ...feature,
     branchId, place,
     title: args.title,
+    ...(args.scope && { scope: args.scope }),
     ...(args.summary === undefined ? {} : { summary: args.summary }),
     ...(args.shortName === undefined ? {} : { shortName: args.shortName }),
     behaviours: args.behaviours ? mergeItems(feature.behaviours, args.behaviours) : feature.behaviours,
@@ -317,6 +319,12 @@ async function applyBoardChange(projectPath: string, draft: Board, change: Board
   }
 }
 
+function junitWarning(board: Board) {
+  return board.junitPath || /\$(?:YGG_JUNIT_PATH\b|\{YGG_JUNIT_PATH\})/.test(board.testCommand ?? "") ? {} : {
+    warning: "Configure a JUnit reporter writing to $YGG_JUNIT_PATH or set junitPath. Exit status alone supplies no Board evidence.",
+  };
+}
+
 function toolResult(data: Record<string, unknown>): CallToolResult {
   return {
     isError: "error" in data,
@@ -366,7 +374,8 @@ export async function readBoardTool(projectPath: string, detail: "summary" | "fu
     relations: summaryOnly
       ? relations.map(({ evidence, ...relation }) => ({ ...relation, ...(!relation.verified && { evidence }) }))
       : relations,
-    features: features.map(({ id, title, summary, branchId, shortName, place, paths, behaviours, samples, status }) => ({
+    features: features.map(({ id, title, summary, branchId, shortName, place, paths, behaviours, samples, status, scope, unboundTests }) => ({
+      ...(scope && { scope }), ...(unboundTests && { unboundTests: unboundTests.slice(0, 20) }),
       id, title, ...(summary !== undefined && { summary }), branchId,
       ...(shortName !== undefined && { shortName }), place, paths,
       ...(summaryOnly ? { status, behaviourCount: behaviours.length, ...summarizeSamples(samples) } : {
@@ -519,7 +528,7 @@ export function registerBoardTools(
   }));
 
   server.registerTool("set_test_command", {
-    description: describe("Store the repository test command, optional repo-relative working directory (testCwd), optional repo-relative JUnit report path, and optional timeout in whole seconds (testTimeoutSec, 10–3600, default 900) without running it."),
+    description: describe("Store the repository test command with a JUnit reporter writing to $YGG_JUNIT_PATH, optional repo-relative working directory (testCwd), optional repo-relative JUnit report path, and optional timeout in whole seconds (testTimeoutSec, 10–3600, default 900) without running it."),
     inputSchema: z.strictObject({ ...boardWriteFields, ...setTestCommandFields }),
   }, async args => {
     try {
@@ -534,6 +543,7 @@ export function registerBoardTools(
       return toolResult({
         ...(conflict && { error: "Revision mismatch" }),
         rev: board.rev,
+        ...(!conflict && junitWarning(board)),
         ...(board.testCommand !== undefined && { testCommand: board.testCommand }),
         ...(board.testCwd !== undefined && { testCwd: board.testCwd }),
         ...(board.junitPath !== undefined && { junitPath: board.junitPath }),
@@ -599,6 +609,7 @@ export function registerBoardTools(
         features: board.features.filter(feature => touchedIds.has(feature.id)),
         ...(verified !== undefined && { verified }),
         ...(touchedTestCommand && {
+          ...junitWarning(board),
           testCommand: board.testCommand,
           ...(board.testCwd !== undefined && { testCwd: board.testCwd }),
           ...(board.junitPath !== undefined && { junitPath: board.junitPath }),

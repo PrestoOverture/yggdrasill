@@ -74,7 +74,7 @@ While Verify holds the repository lock, `hud.runningVerify` carries `{id, starte
 
 **Branch node** (`map.branches[]`): `name` (≤ 8 CJK chars or ≤ 24 Latin chars; the compiler ellipsizes), `statusLine` (feature count plus the non-zero worst counts in failed > stale > untested order), `status`, `salience` (max of its features), `sampleCount`, intents `zoom_to_branch`.
 
-When any sample is verified, the branch status line appends its verified sample count and any passing, unfalsified sample count as separate entries.
+For current views with command information, when any feature is verified the branch status line appends its verified feature count and any passing, unverified feature count. Older standalone views without command information retain legacy sample totals and status labels.
 
 **Feature node** (`map.features[]`, formerly `leaves`), at most two lines: line 1 `name` (`shortName`, else `title`; ≤ 6 CJK or ≤ 20 Latin chars) + status token; line 2 `signal`, the single highest-priority dynamic signal or `null`: `failed_since_seen` > `active` > `changed_since_seen` (`+N commits`). Also `sampleCount`, `twigs`, and `samples`.
 
@@ -100,7 +100,7 @@ Each item links to its feature or sample. Entries appear in this order.
 
 Below the list, when `m8.ready` is not empty, a separate calm group titled `m8.titles.readyToMerge` lists each Ready Task once (4.7), with base-behind and overdue as context. Ready Tasks are never attention items.
 
-When the list and the Ready group are both empty, the rail shows "Nothing needs you." and the last-run line.
+Show “No decisions pending” whenever no approval, question or Ready Merge waits, even with outstanding problems. Use `m8.decisionSummary` for the factual line and keep the last-run line available.
 
 ### 4.4 Rail at branch level — one branch
 
@@ -138,7 +138,18 @@ L2 carries `verifyIntent` with code `verify_sample`. It reports whether the serv
 - `ready[]` — one per Ready Task, by number: the Task fields above plus `featureIds, candidateSha, diffStat, diffFlags?, reviewVerdict? {code, text, summary}, checks {code: passed | partial | unavailable, text, counts?, hostCheckPassed?}, acceptance? {outcome, counts, text}` (the candidate's run: outcome and counts only, never package IDs, test names or details), `baseBehind? {commits, text}, overdue? {since, text}, requiredConfirmations[] {flag, text}, mergeIntent: merge_task, diffIntent: open_task (Diff tab)`.
 - `upcoming[]` — `queued` Tasks and `waiting` Tasks with reason `dependency` that declare at least one Board feature, by number: the Task fields plus `featureIds` (declared only), `scope {code: "planned", text}`, `state {code, text}`, `blocker? {workItemId, taskNumber, state, text}`, `dependsOnNumbers`.
 
-Linking. A decision or Ready Task links to the Task's declared `featureIds` plus the IDs the server observed for it (live activity, candidate diff), deduplicated, limited to features on the Board, in tree order. A coordinator question, or a Task with no linked feature, has empty `featureIds` and appears in L0 only. Coordinator permission (shell) approvals are never in the snapshot; they stay in the conversation. A card resolved anywhere disappears on the next compile.
+With work status enabled the following fields are also available.
+
+- `filterFeatureIds` lists distinct active feature IDs in tree order for `working`, `planned`, `merged`, `problems` and `verified`. Each list length equals its `filterCounts` entry. Highlight exactly the IDs in the selected list. Filters may overlap.
+- Feature `scope?` on map nodes and L1 records agreed work before dispatch. Planned includes queued and dependency-waiting work plus unfinished scope, even without Tasks. Partial stays Planned. Deferred stays grey and outside the filters.
+- `merged[]` and `touched[]` each carry `{featureId, task}`. Both require a landed candidate in HEAD history with actual path overlap. Merged additionally requires a complete declaration naming that candidate SHA or a passing bound behaviour sample on it. Touched is the remaining overlap. Use `mergedTasks.length` for the separate L0 Task total and each Task’s `openIntent` for its link.
+- `problems[]` carries `{kind, featureIds, task?, text?}` for `failure`, `acceptance`, `failed_task`, `parked_task`, `runner_error` and `report_problem`. Show empty ID lists project-wide. Multiple causes for one feature count once. Stale alone is separate.
+- `decisionSummary? {text, failedTasks, planned, untested, untestedFeatureIds}` appears only with no pending decision or Ready Merge. Link the factual counts to failed Task references in problems, planned filter IDs and untested IDs respectively.
+- `hud.counts.passed_verified` and the Verified filter count features with one or more samples, all verified by fresh qualifying hidden acceptance. L1 retains sample counts. `hud.verifiedReason` (also `m8.verifiedReason`) explains zero using the latest known acceptance readiness or the proof requirement.
+- `hud.checkHealth? {state, text, kind?}` reports `not_set_up`, `runner_error` (including timeout), or `report_problem` with kind `missing | empty | invalid | unmatched`. Healthy checks omit it. A candidate issue can supply `m8.checkHealth` when the base has no issue. `ready[].checks.reportProblem?` and `hud.lastRun.reportProblem?` carry the same kind and plain explanation. Offer coordinator configuration or repair from L0.
+- `hud.unboundTests` lists unmatched public identities `{file, name}`. L1 `unboundTests` lists possible matches by path or file suffix. Label these “Unbound test” and offer coordinator binding. Ambiguous ownership never assigns a result. `hud.unscopedFailures` lists unmatched HEAD failures without a unique zero-sample owner.
+
+Linking. A decision or Ready Task links to the Task's declared `featureIds` plus the IDs the server observed for it (live activity, candidate diff), deduplicated, limited to features on the Board, in tree order. A coordinator question, or a Task with no linked feature, has empty `featureIds` and appears in L0 only. Coordinator approvals are included. A blocked review can link them to a Task. A card resolved anywhere disappears on the next compile.
 
 Confirmations. `requiredConfirmations` mirrors the Merge route, in its order: `confirmAcceptanceFailed` (the server's acceptance decision for the candidate), `confirmChecksUnavailable`, `confirmPartialChecks` (unless a host check passed on this candidate). `mergeIntent.params` already carries each listed flag, so the renderer shows every confirmation inline and sends the intent only after the person accepts them. Merge during `reviewing`, Rebase & retest, stalled, failed, rework, cancel, discard and host checks are not Board actions; the Task's `openIntent` points to the Task panel.
 
@@ -157,12 +168,12 @@ Scenes carry **codes plus display text**; renderers map codes to visuals. Render
 | Code | Meaning | Required visual properties |
 |---|---|---|
 | `failed` | failed on HEAD | danger hue, cross symbol |
-| `passed_unfalsified` | passed on HEAD, not falsified | positive hue, **hollow** tick, label "passed · not falsified"; never solid |
+| `passed_unfalsified` | passed on HEAD without independent acceptance proof | positive hue, **hollow** tick, label "passed · unverified"; never solid |
 | `stale` | result may not hold for HEAD | warning hue, clock symbol, always with reasons |
 | `untested` | no bound test or no result | neutral, hollow circle, with reason |
 | `passed_verified` | passed with independent proof (see below) | positive hue, **solid** tick |
 
-Feature status = worst sample status (failed > stale > untested > passed_unfalsified). Branch status = worst feature status.
+Feature colour follows HEAD evidence. Failed is red, stale or a concern amber, missing evidence grey, and passes hollow or solid green. Deferred features are grey. A feature without samples is grey with reason `no_samples`, except when a failing HEAD test lies under paths only it owns, which makes it red. A Task failure alone changes Problems, never HEAD colour. Branch status uses the worst feature status.
 
 **What each status promises the person (definitions, the person 2026-12-04; revisable).** Rules for earning a status follow from these, not the other way round.
 - `failed` (red): in the latest run that applies to the current code, this behaviour's test **failed**. Something needs fixing.

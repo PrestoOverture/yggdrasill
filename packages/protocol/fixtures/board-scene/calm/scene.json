@@ -429,7 +429,7 @@
   "rail": {
     "attention": [],
     "empty": {
-      "text": "Nothing needs you.",
+      "text": "No decisions pending",
       "lastRunLine": "Last run completed · abcdef0 · 2026-11-26T04:00:00.000Z · 2 results"
     },
     "branches": [
@@ -510,7 +510,7 @@
           "code": "passed_unfalsified",
           "text": "passed · not falsified"
         },
-        "statusSentence": "1 of 1 sample passed and remains unfalsified.",
+        "statusSentence": "1 of 1 sample passed without independent acceptance proof.",
         "branch": {
           "text": "Catalog",
           "intent": {
@@ -632,7 +632,7 @@
           "code": "passed_unfalsified",
           "text": "passed · not falsified"
         },
-        "statusSentence": "1 of 1 sample passed and remains unfalsified.",
+        "statusSentence": "1 of 1 sample passed without independent acceptance proof.",
         "branch": {
           "text": "Catalog",
           "intent": {

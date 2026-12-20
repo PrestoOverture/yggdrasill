@@ -532,7 +532,7 @@
   "rail": {
     "attention": [],
     "empty": {
-      "text": "Nothing needs you.",
+      "text": "No decisions pending",
       "lastRunLine": "No test runs yet."
     },
     "branches": [

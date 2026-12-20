@@ -2,13 +2,15 @@ import { readFile } from "node:fs/promises";
 import { isDeepStrictEqual } from "node:util";
 import {
   applyBoardSceneM8, compileBoardScene, compileBoardSceneM8, type Board, type BoardM8Snapshot, type BoardM8TaskContext,
-  type BoardScene, type BoardSceneBase,
+  type BoardScene, type BoardSceneBase, type BoardRun,
 } from "@ygg/protocol";
 import { acceptanceSceneConcerns } from "../acceptance/board-evidence.js";
 import type { Store } from "../store/index.js";
 import { readBoardActivity } from "./activity.js";
-import { boardFile, boardPath, isMissing, loadBoard } from "./files.js";
-import { git, gitFields, gitLine, type Repository } from "./git.js";
+import { boardFile, boardPath, isMissing, loadBoard, reportFile } from "./files.js";
+import { bodyHash } from "./body-hash.js";
+import { boundTestMatcher, boundTestResult } from "./junit.js";
+import { git, gitFields, gitLine, isBoardMetadataPath, readCommittedSource, type Repository } from "./git.js";
 import { matchFeaturesByPaths } from "./pathspecs.js";
 import { getRunningBoardRun, getRunningBoardVerify } from "./run.js";
 import { boardStatePath, readBoardState } from "./state.js";
@@ -27,6 +29,10 @@ type BaseEntry = {
   head: string;
   root: string;
   features: Board["features"];
+  lands: Map<string, BoardRun>;
+  unscopedConcerns: Set<string>;
+  accepted: Map<string, string[]>;
+  passing: Map<string, Promise<string[]>>;
   activity: Activity;
   compile: (active: Activity["active"]) => BoardScene;
   ancestors: Map<string, Promise<boolean>>;
@@ -89,7 +95,14 @@ async function compileBase(repo: Repository, store: Store, projectId: string, ke
   const runId = getRunningBoardRun(repo)?.id ?? state.runs.at(-1)?.id ?? null;
   return {
     key, compiledAt: Date.now(), base, language: facts.language, head: facts.head, root: repo.root,
-    features: board.features, activity, candidates: new Map(), ancestors: new Map(),
+    accepted: new Map(verifications.flatMap(record =>
+      record.source === "acceptance" && record.kind === "land" ? [[record.candidateSha,
+        record.anchors.filter(anchor => anchor.proof).map(anchor => anchor.featureId)] as const] : [])),
+    unscopedConcerns: new Set(verifications.flatMap(record =>
+      record.source === "acceptance" && record.kind === "land" && record.concern &&
+        !board.features.some(feature => Object.hasOwn(record.affectedPaths, feature.id)) ? [record.workItemId] : [])),
+    lands: new Map(state.runs.filter(run => run.source === "land").map(run => [run.commit, run])),
+    passing: new Map(), features: board.features, activity, candidates: new Map(), ancestors: new Map(),
     compile(active) {
       const features = facts.features.map(feature => ({
         ...feature, active: active.has(feature.id), activeBy: active.get(feature.id),
@@ -105,12 +118,34 @@ function candidateFeatures(entry: BaseEntry, targetSha: string, candidateSha: st
   let matches = entry.candidates.get(pair);
   if (!matches) {
     matches = git(entry.root, "diff", "--name-only", "--no-renames", "-z", targetSha, candidateSha, "--")
-      .then(output => matchFeaturesByPaths(entry.root, gitFields(output), entry.features, candidateSha))
+      .then(output => matchFeaturesByPaths(entry.root, gitFields(output).filter(file => !isBoardMetadataPath(file)), entry.features, candidateSha))
       // A candidate that is gone (discarded or rebuilt) observes nothing; the next M8 revision replaces it.
       .catch(() => []);
     entry.candidates.set(pair, matches);
   }
   return matches;
+}
+
+async function passingBindings(entry: BaseEntry, sha: string, touched: string[]) {
+  const run = entry.lands.get(sha);
+  if (!run || run.exitCode !== 0 || run.dirty) return [];
+  const passing = [];
+  const files = new Set(run.results.map(row => row.file));
+  for (const feature of entry.features) {
+    if (!touched.includes(feature.id)) continue;
+    for (const { test } of feature.samples) {
+      const file = test && reportFile(entry.root, test.file);
+      if (!test || !file || !files.has(file)) continue;
+      let source: Promise<string | undefined> | undefined;
+      const read = () => source ??= readCommittedSource(entry.root, sha, file).catch(() => undefined);
+      const matcher = await boundTestMatcher(test, read);
+      if (boundTestResult(run.results, { file, name: test.name }, matcher)?.status !== "passed") continue;
+      if (test.bodyHash && bodyHash(file, await read() ?? "", test.name) !== test.bodyHash) continue;
+      passing.push(feature.id);
+      break;
+    }
+  }
+  return passing;
 }
 
 function inHistory(entry: BaseEntry, candidate: string) {
@@ -138,12 +173,17 @@ async function observe(entry: BaseEntry, snapshot: BoardM8Snapshot): Promise<Boa
   await Promise.all(snapshot.workItems.map(async item => {
     if (item.state === "landed") {
       if (await inHistory(entry, item.candidateSha)) {
-        tasks.set(item.id, { mergedFeatureIds: await candidateFeatures(entry, item.targetSha, item.candidateSha) });
+        const touchedFeatureIds = await candidateFeatures(entry, item.targetSha, item.candidateSha);
+        const passing = entry.passing.get(item.candidateSha) ?? passingBindings(entry, item.candidateSha, touchedFeatureIds);
+        entry.passing.set(item.candidateSha, passing);
+        const proved = new Set([...await passing, ...entry.accepted.get(item.candidateSha) ?? []]);
+        tasks.set(item.id, { touchedFeatureIds, mergedFeatureIds: touchedFeatureIds.filter(id => proved.has(id)),
+          acceptanceFailed: entry.unscopedConcerns.has(item.id) });
       }
       return;
     }
     const observed = new Set(item.sessionId ? bySession.get(item.sessionId) : undefined);
-    if (item.targetSha && item.candidateSha && ["working", "reviewing", "ready", "landing"].includes(item.state)) {
+    if (item.targetSha && item.candidateSha && ["working", "reviewing", "ready", "landing", "failed", "interrupted"].includes(item.state)) {
       for (const id of await candidateFeatures(entry, item.targetSha, item.candidateSha)) observed.add(id);
     }
     if (observed.size) tasks.set(item.id, { ...tasks.get(item.id), observedFeatureIds: [...observed] });

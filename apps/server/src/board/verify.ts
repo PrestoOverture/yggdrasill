@@ -127,6 +127,7 @@ export function createBoardVerifier(store: Store, dataDir: string, acceptance?: 
           if (finishedWithReport(checks) && results) {
             run = { id, startedAt, commit: head, source: "verify", dirty: false,
               exitCode: "exitCode" in checks ? checks.exitCode : null,
+              reportProblem: "reportProblem" in checks ? checks.reportProblem : undefined,
               results: identifiedCases(results).map(({ message, ...result }) => result) };
           }
           if (!results || !run) {

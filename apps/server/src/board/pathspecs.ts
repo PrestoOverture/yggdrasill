@@ -68,27 +68,35 @@ export async function matchPaths(root: string, files: readonly string[], paths: 
 }
 
 export async function matchFeaturesByPaths(
+  root: string, files: readonly string[], features: readonly PathFeature[], oid?: string,
+): Promise<string[]> {
+  return [...(await matchFeatureFiles(root, files, features, oid)).keys()];
+}
+
+/** Match all reported paths in one batch, including features with Git exclusions. */
+export async function matchFeatureFiles(
   root: string,
   files: readonly string[],
   features: readonly PathFeature[],
   oid?: string,
-): Promise<string[]> {
+) {
   const normalizedFiles = [...new Set(files.map(file => file.replace(/\/+$/, "")).filter(Boolean))];
-  if (!normalizedFiles.length) return [];
-  const matched: string[] = [];
+  const matched = new Map<string, Set<string>>();
+  if (!normalizedFiles.length) return matched;
   const pathspecs: PathFeature[] = [];
   for (const feature of features) {
     if (!feature.paths.length) continue;
     if (feature.paths.some(path => path.startsWith(":") || /[*?[\]\\]/.test(path))) {
       pathspecs.push(feature);
-    } else if (feature.paths.some(path => {
-      const prefix = posix.normalize(path).replace(/\/$/, "");
-      if (!prefix) return false;
-      return prefix === "." || normalizedFiles.some(file => file === prefix || file.startsWith(prefix + "/"));
-    })) {
-      matched.push(feature.id);
+    } else {
+      const prefixes = feature.paths.map(path => posix.normalize(path).replace(/\/$/, "")).filter(Boolean);
+      const matches = normalizedFiles.filter(file =>
+        prefixes.some(prefix => prefix === "." || file === prefix || file.startsWith(prefix + "/")));
+      if (matches.length) matched.set(feature.id, new Set(matches));
     }
   }
-  if (pathspecs.length) matched.push(...(await gitPathspecMatches(root, normalizedFiles, pathspecs, oid)).keys());
+  if (pathspecs.length) {
+    for (const [id, files] of await gitPathspecMatches(root, normalizedFiles, pathspecs, oid)) matched.set(id, files);
+  }
   return matched;
 }

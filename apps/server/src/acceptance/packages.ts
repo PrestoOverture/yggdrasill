@@ -93,12 +93,14 @@ export function createAcceptancePackages(store: Store, engine: ContainerEngine, 
   let stopped = false;
   let probe: { until: number; result: ReturnType<ContainerEngine["probe"]> } | undefined;
 
+  let lastProbe: Awaited<ReturnType<ContainerEngine["probe"]>> | undefined;
   async function readiness(projectId: string, image = db.project(projectId).settings.acceptance?.image,
     refresh = false): Promise<AcceptanceReadiness> {
     if (!probe || refresh || Date.now() >= probe.until) {
       probe = { until: Date.now() + 5000, result: engine.probe().catch(() => "unreachable" as const) };
     }
     const result = await probe.result;
+    lastProbe = result;
     if (result !== "ready") return { ready: false, reason: probeReasons[result] };
     if (!image) return { ready: false, reason: "No default acceptance image. Supply an image in acceptance_freeze." };
     return { ready: true };
@@ -219,6 +221,12 @@ export function createAcceptancePackages(store: Store, engine: ContainerEngine, 
 
   return {
     readiness,
+    // A Board refresh must never start a probe or a host check.
+    unavailableReason(projectId: string) {
+      if (lastProbe && lastProbe !== "ready") return probeReasons[lastProbe];
+      if (!db.project(projectId).settings.acceptance?.image && !db.acceptance.list(projectId).some(p => p.activeVersion && !p.retired))
+        return "No default acceptance image or active acceptance package.";
+    },
 
     version(projectId: string, { packageId, version }: Pick<PackageAttachment, "packageId" | "version">) {
       const record = db.acceptance.get(projectId, packageId);

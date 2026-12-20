@@ -95,7 +95,7 @@ if test -f "${fail}"; then exit 23; fi
         options.command ?? ":",
       ].join("\n");
       const result = await checkConfinedCommit(project, path, head, {
-        command, cwd: options.cwd ?? ".", timeoutSec: 10, junitPath: undefined, sampleFiles: undefined,
+        command, cwd: options.cwd ?? ".", timeoutSec: 10, junitPath: undefined, bindings: [],
       },
         data, attempt, new AbortController().signal, () => new Date().toISOString(), undefined, text => text,
         { clone: options.clone ?? copyForTest, hasSpace: async () => space });
