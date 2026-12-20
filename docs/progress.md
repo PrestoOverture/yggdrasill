@@ -1271,3 +1271,8 @@ The frontend items wait for the person's choice of seat while Gemini is out.
   - **Localized notices.** The mode note and the falsification skip are now localized.
   - **For Gemini's review.** The web click tests call components with stubbed React hooks, because no DOM library is installed. This is fragile.
   - **Checks.** After merging main in the worktree: 987 pass, 4 skip, 0 fail. Typecheck and build pass.
+
+**Board truth roundtable closed 2026-12-20 (consensus; `docs/board-truth-roundtable/decision.md`).**
+- **Q1.** Board edits move to the local ref `refs/yggdrasill/board/<branch>`. The snapshot is folded into candidates, and checks and acceptance bindings are pinned. A HUD badge offers publish and divergence choices. No more `ygg board:` commits on the branch.
+- **Q2.** Every HUD pill counts features. Merged needs a declaration of completion or a passing bound test for the agreed behaviour, and "N Tasks merged" is shown separately. Verified counts features. "Nothing needs you" becomes "No decisions pending", followed by a clickable factual line.
+- **Q3.** The coordinator owns `testCommand` (with JUnit) and bindings; the server only suggests recipes. The server validates reports. The Board shows three check-health states with one-click fixes. A coalesced upkeep wake follows each merge.
