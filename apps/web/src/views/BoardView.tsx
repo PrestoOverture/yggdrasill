@@ -110,7 +110,6 @@ import { BoardNodeMarkers, ConcernIcon, ConcernMarker, FeatureName, FeatureSigna
 import type { TaskPanelTab } from "./ConversationCardView.js";
 import { DraftBoardDialog } from "./DraftBoardDialog.js";
 import { MoveFeatureDialog } from "./MoveFeatureDialog.js";
-import { jumpToApprovalCard } from "./approval-jump.js";
 
 type BoardViewProps = {
   api: ApiClient;
@@ -136,8 +135,11 @@ type BoardViewProps = {
   onAskAgent: (promptText: string, anchor?: BoardAnchorSelection) => void;
   onJumpToSession: (sessionId: string) => void;
   onOpenTask?: (taskId: string, tab?: TaskPanelTab) => void;
+  onShowApproval?: (cardId: string) => void;
   rightPanelOverride?: ReactNode;
   targetAnchor?: { featureId: string; sampleId?: string; nonce: number } | null;
+  targetNav?: { nav: BoardNavState; nonce: number } | null;
+  onNavChange?: (nav: BoardNavState) => void;
   onSceneLoaded?: (scene: BoardScene | null) => void;
   m8Handlers?: BoardM8IntentHandlers;
   m8RefreshTick?: number;
@@ -870,6 +872,7 @@ export function L1FeatureRail({
   onDispatchIntent,
   onDispatchM8,
   onJumpToSession,
+  onShowApproval,
 }: {
   rail: L1RailViewModel;
   mutationBusy: boolean;
@@ -878,6 +881,7 @@ export function L1FeatureRail({
   onDispatchIntent: (intent: BoardIntent) => void;
   onDispatchM8?: BoardM8DispatchFn;
   onJumpToSession: (sessionId: string) => void;
+  onShowApproval?: (cardId: string) => void;
 }) {
   const boardStrings = getStrings(rail.boardLocale);
   const dispatchM8: BoardM8DispatchFn =
@@ -1162,7 +1166,7 @@ export function L1FeatureRail({
                               type="button"
                               className="board-m8-review-blocked"
                               data-review-blocked-by={entry.blockedBy.cardId}
-                              onClick={() => entry.blockedBy && jumpToApprovalCard(entry.blockedBy.cardId)}
+                              onClick={() => entry.blockedBy && onShowApproval?.(entry.blockedBy.cardId)}
                             >
                               <span>{boardStrings.approvalContext.reviewWaitingForApproval}</span>
                               <span className="board-m8-review-blocked-link">
@@ -1769,8 +1773,11 @@ export function BoardView({
   onAskAgent,
   onJumpToSession,
   onOpenTask,
+  onShowApproval,
   rightPanelOverride,
   targetAnchor,
+  targetNav,
+  onNavChange,
   onSceneLoaded,
   m8Handlers,
   m8RefreshTick,
@@ -1839,6 +1846,10 @@ export function BoardView({
     onSceneLoaded?.(scene);
   }, [onSceneLoaded, scene]);
 
+  useEffect(() => {
+    onNavChange?.(nav);
+  }, [nav, onNavChange]);
+
   const appliedAnchorNonceRef = useRef<number | null>(null);
   useEffect(() => {
     if (!targetAnchor || !scene || targetAnchor.nonce === appliedAnchorNonceRef.current) return;
@@ -1856,6 +1867,25 @@ export function BoardView({
       });
     }
   }, [scene, targetAnchor]);
+
+  const appliedNavNonceRef = useRef<number | null>(null);
+  useEffect(() => {
+    if (!targetNav || targetNav.nonce === appliedNavNonceRef.current) return;
+    appliedNavNonceRef.current = targetNav.nonce;
+    if (targetNav.nav.level === "L0") {
+      dispatchNav({ type: "go_to_board" });
+    } else if (targetNav.nav.level === "branch") {
+      dispatchNav({ type: "select_branch", branchId: targetNav.nav.branchId });
+    } else if (targetNav.nav.level === "L1") {
+      dispatchNav({ type: "select_feature", featureId: targetNav.nav.featureId });
+    } else {
+      dispatchNav({
+        type: "select_sample",
+        featureId: targetNav.nav.featureId,
+        sampleId: targetNav.nav.sampleId,
+      });
+    }
+  }, [targetNav]);
   const sceneBoundsKey = scene
     ? `${scene.map.bounds.x}:${scene.map.bounds.y}:${scene.map.bounds.w}:${scene.map.bounds.h}`
     : "";
@@ -3340,6 +3370,7 @@ export function BoardView({
               onDispatchIntent={intent => void dispatchIntent(intent)}
               onDispatchM8={handleDispatchM8Intent}
               onJumpToSession={onJumpToSession}
+              onShowApproval={onShowApproval}
             />
           )}
 

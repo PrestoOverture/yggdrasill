@@ -5,7 +5,7 @@ import type {
   SessionInfo,
   SessionStatus,
 } from "@ygg/protocol";
-import { STRINGS, STRINGS_ZH, getStrings, type StringsCatalog } from "../i18n/strings.js";
+import { STRINGS, type StringsCatalog } from "../i18n/strings.js";
 import type { WorkspaceState } from "./workspace.js";
 
 export type PlanEntry = {
@@ -131,8 +131,23 @@ export function getSessionModeControl({ mode, status }: Pick<SessionInfo, "mode"
   };
 }
 
-const AUTONOMOUS_MODE_IDS = new Set(["bypassPermissions", "agent-full-access"]);
-const ASK_MODE_IDS = new Set(["default", "workspace-write", "read-only", "plan"]);
+export const EFFECTIVE_MODE_AUTONOMY_BY_ID: Readonly<Record<string, "autonomous" | "ask">> = {
+  bypassPermissions: "autonomous",
+  "agent-full-access": "autonomous",
+  default: "ask",
+  "workspace-write": "ask",
+  "read-only": "ask",
+  plan: "ask",
+};
+
+/**
+ * Classifies known ACP effective mode IDs into person-facing autonomy categories.
+ */
+export function classifyEffectiveModeId(modeId: string): "autonomous" | "ask" | null {
+  return EFFECTIVE_MODE_AUTONOMY_BY_ID[modeId] ?? null;
+}
+
+const EFFECTIVE_MODE_DETAIL_SEGMENT_RE = /Effective agent mode is "(?:[^"\\]|\\.)*"\.?/;
 
 /**
  * Localized text for a status event's coded mode note. Known modes get the person-facing autonomy
@@ -141,18 +156,35 @@ const ASK_MODE_IDS = new Set(["default", "workspace-write", "read-only", "plan"]
  */
 export function formatModeNote(
   note: { code: string; mode: string } | undefined,
-  strings: StringsCatalog = getStrings(),
+  strings: StringsCatalog = STRINGS,
 ): string | null {
   if (!note || note.code !== "effective_mode" || !note.mode.trim()) return null;
   const mode = note.mode.trim();
-  const friendly = AUTONOMOUS_MODE_IDS.has(mode)
-    ? strings.settings.workerAutonomyAutonomousLabel
-    : ASK_MODE_IDS.has(mode)
-      ? strings.settings.workerAutonomyAskLabel
-      : null;
-  const open = strings === STRINGS_ZH ? "（" : " (";
-  const close = strings === STRINGS_ZH ? "）" : ")";
-  return strings.codedNotices.modeNote(friendly ? `${friendly}${open}${mode}${close}` : mode);
+  const autonomy = classifyEffectiveModeId(mode);
+  const friendly =
+    autonomy === "autonomous"
+      ? strings.settings.workerAutonomyAutonomousLabel
+      : autonomy === "ask"
+        ? strings.settings.workerAutonomyAskLabel
+        : null;
+  return strings.codedNotices.modeNote(mode, friendly);
+}
+
+/**
+ * Localizes only the `"Effective agent mode is …"` segment of a status detail so compound
+ * notices like `"Context could not be restored. Effective agent mode is …"` keep both parts.
+ */
+export function formatStatusDetailWithModeNote(
+  detail: string,
+  note: { code: string; mode: string } | undefined,
+  strings: StringsCatalog = STRINGS,
+): string {
+  const formatted = formatModeNote(note, strings);
+  if (!formatted) return detail;
+  if (EFFECTIVE_MODE_DETAIL_SEGMENT_RE.test(detail)) {
+    return detail.replace(EFFECTIVE_MODE_DETAIL_SEGMENT_RE, formatted);
+  }
+  return detail.trim() ? `${detail} ${formatted}` : formatted;
 }
 
 export function deriveSessionStatus(
@@ -164,7 +196,10 @@ export function deriveSessionStatus(
     if (event?.kind === "status") {
       if (event.detail === undefined) return { status: event.status };
       const sentinel = event.detail === "background" || event.detail === "no_output";
-      return { status: event.status, detail: (!sentinel && formatModeNote(event.modeNote)) || event.detail };
+      return {
+        status: event.status,
+        detail: sentinel ? event.detail : formatStatusDetailWithModeNote(event.detail, event.modeNote),
+      };
     }
   }
   return { status: fallbackStatus };
@@ -352,7 +387,7 @@ export function deriveSessionViewModel(
         if (event.detail && event.detail !== "background") {
           const detail = event.detail === "no_output"
             ? ["Agent returned nothing — it may need login", ...(event.authDescriptions ?? [])].join("\n")
-            : formatModeNote(event.modeNote) ?? event.detail;
+            : formatStatusDetailWithModeNote(event.detail, event.modeNote);
           timeline.push({
             kind: "status_notice",
             key: `st-${index}`,

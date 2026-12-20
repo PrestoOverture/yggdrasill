@@ -9,6 +9,7 @@ import type {
 } from "@ygg/protocol";
 import { getStrings, STRINGS, type StringsCatalog, type UiLocale } from "../i18n/strings.js";
 import { formatShortSha } from "./board.js";
+import { classifyEffectiveModeId } from "./viewModels.js";
 import {
   canRunHostCheckForWorkItem,
   getMatchingHostCheck,
@@ -475,18 +476,6 @@ export type WorkItemEffectiveModeMeta = {
   autonomy?: "ask" | "autonomous";
 };
 
-const AUTONOMOUS_EFFECTIVE_MODE_IDS = new Set([
-  "bypassPermissions",
-  "agent-full-access",
-]);
-
-const ASK_EFFECTIVE_MODE_IDS = new Set([
-  "default",
-  "workspace-write",
-  "read-only",
-  "plan",
-]);
-
 export type WorkItemHeaderBase = {
   kind: "candidate" | "dispatch";
   sha: string;
@@ -556,7 +545,8 @@ export function getWorkItemEffectiveMode(item: WorkItem): WorkItemEffectiveModeM
   if (!item.effectiveMode) return null;
   const id = item.effectiveMode.id;
   const rawLabel = item.effectiveMode.name.trim() || id;
-  if (AUTONOMOUS_EFFECTIVE_MODE_IDS.has(id)) {
+  const autonomy = classifyEffectiveModeId(id);
+  if (autonomy === "autonomous") {
     return {
       id,
       label: STRINGS.settings.workerAutonomyAutonomousLabel,
@@ -564,7 +554,7 @@ export function getWorkItemEffectiveMode(item: WorkItem): WorkItemEffectiveModeM
       autonomy: "autonomous",
     };
   }
-  if (ASK_EFFECTIVE_MODE_IDS.has(id)) {
+  if (autonomy === "ask") {
     return {
       id,
       label: STRINGS.settings.workerAutonomyAskLabel,

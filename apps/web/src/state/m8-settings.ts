@@ -34,11 +34,13 @@ export type ProjectSettingsDraft = {
   instructions: string;
   decisions: string;
   maxConcurrentTasks: string;
-  workerAutonomy: WorkerAutonomy;
+  /** Optional: ProjectSettingsDialog saves workerAutonomy immediately and omits it from Save. */
+  workerAutonomy?: WorkerAutonomy;
   autoFalsify?: boolean;
 };
 
-export type ProjectSettingsFormState = Omit<ProjectSettingsDraft, "autoFalsify"> & {
+export type ProjectSettingsFormState = Omit<ProjectSettingsDraft, "autoFalsify" | "workerAutonomy"> & {
+  workerAutonomy: WorkerAutonomy;
   autoFalsify: boolean;
   saving: boolean;
   error: string | null;
@@ -74,6 +76,7 @@ export function resolveAutoFalsify(
 
 /**
  * Returns true if the Project settings draft differs from the saved settings record.
+ * `workerAutonomy` saves immediately on choice and is excluded from the Save dirty check.
  */
 export function isProjectSettingsDraftDirty(
   current: ProjectSettings | null | undefined,
@@ -83,7 +86,6 @@ export function isProjectSettingsDraftDirty(
   if (draft.instructions !== current.instructions) return true;
   if (draft.decisions !== current.decisions) return true;
   if (draft.maxConcurrentTasks.trim() !== String(current.maxConcurrentTasks)) return true;
-  if (draft.workerAutonomy !== resolveWorkerAutonomy(current)) return true;
   if (draft.autoFalsify !== undefined && draft.autoFalsify !== resolveAutoFalsify(current)) {
     return true;
   }
@@ -169,7 +171,10 @@ export function buildProjectSettingsPatch(
   if (parsedMax !== current.maxConcurrentTasks) {
     patch.maxConcurrentTasks = parsedMax;
   }
-  if (draft.workerAutonomy !== resolveWorkerAutonomy(current)) {
+  if (
+    draft.workerAutonomy !== undefined &&
+    draft.workerAutonomy !== resolveWorkerAutonomy(current)
+  ) {
     patch.workerAutonomy = draft.workerAutonomy;
   }
   if (draft.autoFalsify !== undefined && draft.autoFalsify !== resolveAutoFalsify(current)) {
@@ -183,7 +188,7 @@ export function buildProjectSettingsPatch(
         instructions: draft.instructions,
         decisions: draft.decisions,
         maxConcurrentTasks: parsedMax,
-        workerAutonomy: draft.workerAutonomy,
+        ...(draft.workerAutonomy !== undefined ? { workerAutonomy: draft.workerAutonomy } : {}),
         ...(draft.autoFalsify !== undefined ? { autoFalsify: draft.autoFalsify } : {}),
       },
     };
@@ -287,4 +292,30 @@ export async function executeWorkerAutonomySave(params: {
  */
 export function resyncDraftField<T>(draft: T, previousSaved: T, nextSaved: T): T {
   return Object.is(draft, previousSaved) ? nextSaved : draft;
+}
+
+/**
+ * Disables the Project settings Save button while either the form Save or the instant
+ * worker autonomy update is in flight, preventing overlapping PATCH requests.
+ */
+export function isProjectSettingsSaveDisabled(
+  saving: boolean,
+  autonomySave: WorkerAutonomySaveStatus,
+): boolean {
+  return saving || autonomySave.status === "saving";
+}
+
+/**
+ * Resets a stale "saved" / "error" worker-autonomy status when an external settings update
+ * changes `workerAutonomy` to a different value than the one confirmed locally.
+ */
+export function reconcileWorkerAutonomySaveStatus(
+  status: WorkerAutonomySaveStatus,
+  previousSaved: WorkerAutonomy,
+  nextSaved: WorkerAutonomy,
+): WorkerAutonomySaveStatus {
+  if (previousSaved === nextSaved) return status;
+  if (status.status === "saving") return status;
+  if (status.status === "saved" && status.value === nextSaved) return status;
+  return { status: "idle" };
 }

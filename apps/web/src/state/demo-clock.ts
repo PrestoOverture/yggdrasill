@@ -14,6 +14,11 @@ export type DemoClockAnchor = {
   realMs: number;
 };
 
+export type ScopedDemoClockAnchor = DemoClockAnchor & {
+  /** Project scope key that owns this anchor so switching projects resets it. */
+  scopeKey: string;
+};
+
 /** How often the demo clock re-renders elapsed times. */
 export const DEMO_CLOCK_TICK_MS = 1_000;
 
@@ -37,4 +42,53 @@ export function tickDemoClock(
     return { anchor: moved, nowMs: stableDemoMs };
   }
   return { anchor, nowMs: ticked };
+}
+
+/**
+ * Pure scoped demo-clock step keyed by `scopeKey` (project ID) and `enabled` (`isDemoMode`).
+ * Switching projects or disabling demo mode resets the anchor so another project's clock
+ * never leaks across switches.
+ */
+export function advanceScopedDemoClock(
+  previous: ScopedDemoClockAnchor | null,
+  params: {
+    enabled: boolean;
+    scopeKey: string | null;
+    stableDemoMs: number;
+    realNowMs: number;
+  },
+): { anchor: ScopedDemoClockAnchor | null; nowMs: number } {
+  if (!params.enabled) {
+    return { anchor: null, nowMs: params.realNowMs };
+  }
+  if (params.scopeKey === null) {
+    return { anchor: null, nowMs: params.stableDemoMs };
+  }
+  const matchingAnchor =
+    previous && previous.scopeKey === params.scopeKey ? previous : null;
+  const stepped = tickDemoClock(matchingAnchor, params.stableDemoMs, params.realNowMs);
+  if (
+    matchingAnchor &&
+    stepped.anchor.demoMs === matchingAnchor.demoMs &&
+    stepped.anchor.realMs === matchingAnchor.realMs
+  ) {
+    return { anchor: matchingAnchor, nowMs: stepped.nowMs };
+  }
+  return {
+    anchor: {
+      scopeKey: params.scopeKey,
+      demoMs: stepped.anchor.demoMs,
+      realMs: stepped.anchor.realMs,
+    },
+    nowMs: stepped.nowMs,
+  };
+}
+
+export function demoClockAnchorEquals(
+  a: ScopedDemoClockAnchor | null,
+  b: ScopedDemoClockAnchor | null,
+): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  return a.scopeKey === b.scopeKey && a.demoMs === b.demoMs && a.realMs === b.realMs;
 }

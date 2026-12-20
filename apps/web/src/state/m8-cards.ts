@@ -656,7 +656,7 @@ export function deriveCardActions(
           canDiscard: false,
           isLandRefused: true,
           candidateSha: card.failure.candidateSha,
-          canInspectLand: workItemsById.has(card.workItemId),
+          canInspectLand: !mergedLater && workItemsById.has(card.workItemId),
           ...(mergedLater ? { mergedLater: true } : {}),
         };
       }
