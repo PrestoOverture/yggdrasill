@@ -14,7 +14,7 @@ The board is drawn by more than one renderer over time (the web app now, a deskt
 ## 2. Pipeline
 
 ```
-board.json + state.json + git + session activity
+local Board ref (fallback board.json) + state.json + git + session activity
    → createBoardView()            (server: facts + statuses)
    → compileBoardScene(view, opts) (pure function, packages/protocol)
    → GET /api/projects/:id/board/scene                          (map + rail + branch + L1 details)
@@ -65,6 +65,14 @@ The board's header (counts, HEAD, last run, buttons) is described by `scene.hud`
 `hud.head`, `hud.lastRun` (commit, time, result count, exit/timeout/error), `hud.running` (bool).
 `hud.coverageGap`: number of tracked files not covered by any feature's paths (see 6.4).
 `hud.intents` contains `run_tests`, `mark_seen`, and `draft_board`, each with its availability.
+
+`hud.boardSync?` mirrors `BoardView.boardSync` and carries `{state, branch, refSha?, refRev?, branchRev?, pendingRevs?}`. Its actions are in `hud.boardSyncIntents?` (`BoardSyncIntent[]`). The branch is the Git branch. Older scenes may omit both fields.
+
+- `in_sync` needs no badge or action.
+- `pending` gives the number of local revisions waiting to land. Show “Board edits pending merge” and “Commit to <branch>”. Merge includes the snapshot checked with that Task, leaving any later edits pending.
+- `diverged` shows “Board diverged · Compare”. Show the local and tracked revisions, including equal numbers when their files differ. A deleted branch Board has revision 0 and an unreadable revision is omitted. Offer “Keep Board edits”, “Use the branch version” and a prompt to ask the coordinator to reconcile. Both choices preserve both histories. Keeping local edits leaves publication pending.
+
+Ready entries can include `boardRefSha` and `boardRev` for the checked Board. When a public test binding or mapped paths differ from the frozen acceptance binding, `frozenBindingRev` on the Ready entry and L2 sample gives N for “Checked with frozen binding (rev N)”. Private test names and source stay off the scene.
 
 While Verify holds the repository lock, `hud.runningVerify` carries `{id, startedAt, featureId, sampleId, head, baseSha}`. `hud.running` is true and `run_tests` is disabled in the HUD and feature rail. Idle scenes omit `hud.runningVerify`.
 
@@ -260,6 +268,8 @@ Renderers send intents; they never call REST directly from UI code. Each scene n
 | `set_lens` | `all` \| `attention` | none |
 | `set_view` | `tree` \| `graph` | none (renderer state) |
 | `rearrange_graph` | expectedRev | `POST …/board/graph/rearrange` `{expectedRev}` (human only, 11.2) |
+| `commit_board` | branch, expectedHead, expectedRefSha, expectedRev | `POST …/board/commit` with those params |
+| `keep_board` / `use_branch` | same plus `choice` equal to the intent code | `POST …/board/resolve` with those params |
 | `run_tests` | — | `POST …/board/test-run` |
 | `verify_sample` | featureId, sampleId | `POST …/board/verify` `{featureId, sampleId}` |
 | `mark_seen` | — | `POST …/board/seen` |
@@ -270,6 +280,8 @@ Renderers send intents; they never call REST directly from UI code. Each scene n
 | `answer_question` | cardId | `POST …/conversation/cards/:cardId/answer` `{text}`; the person types the text (M12) |
 | `merge_task` | workItemId, candidateSha, `confirmAcceptanceFailed?`, `confirmChecksUnavailable?`, `confirmPartialChecks?` | `POST …/tasks/:workItemId/land` with the same body minus `workItemId` (M12) |
 | `open_task` | workItemId, `tab?: "diff"` | none (opens the Task panel) |
+
+Board sync requests send the exact intent params. A 200 returns BoardSync and triggers a Board refresh. On a 409 show the error and any blocking `paths`, refresh the scene and ask again.
 
 M8 intents are never keyed by a feature, and their params are strict.
 

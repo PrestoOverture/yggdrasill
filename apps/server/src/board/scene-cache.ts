@@ -4,11 +4,12 @@ import {
   applyBoardSceneM8, compileBoardScene, compileBoardSceneM8, type Board, type BoardM8Snapshot, type BoardM8TaskContext,
   type BoardScene, type BoardSceneBase,
 } from "@ygg/protocol";
-import { acceptanceSceneConcerns } from "../acceptance/board-evidence.js";
+import { acceptanceSceneConcerns, changedBindingRev } from "../acceptance/board-evidence.js";
 import type { Store } from "../store/index.js";
 import { readBoardActivity } from "./activity.js";
 import { boardFile, boardPath, isMissing, loadBoard } from "./files.js";
 import { git, gitFields, gitLine, type Repository } from "./git.js";
+import { boardSync, currentBoardRef } from "./ref.js";
 import { matchFeaturesByPaths } from "./pathspecs.js";
 import { getRunningBoardRun, getRunningBoardVerify } from "./run.js";
 import { boardStatePath, readBoardState } from "./state.js";
@@ -52,26 +53,29 @@ async function readOptional(path: string) {
 
 /** Cheap inputs of the base scene: no tree walks, diffs or pathspec matching. Live worktree content is not here. */
 async function baseKey(repo: Repository, store: Store, projectId: string) {
-  const [head, board, state] = await Promise.all([
+  const [head, ref, state] = await Promise.all([
     gitLine(repo.root, "rev-parse", "--verify", "HEAD"),
-    boardPath(repo.root, boardFile).then(readOptional),
+    currentBoardRef(repo.root),
     boardStatePath(repo).then(readOptional),
   ]);
+  const board = ref.sha || await readOptional(await boardPath(repo.root, boardFile));
   return {
-    head,
+    ref,
     key: String(Bun.hash(JSON.stringify([
-      repo.root, head, board, state, getRunningBoardRun(repo)?.id ?? null, getRunningBoardVerify(repo) ?? null,
+      repo.root, head, ref.branch, board, state, getRunningBoardRun(repo)?.id ?? null, getRunningBoardVerify(repo) ?? null,
       store.m8.verifications.listAll(projectId),
     ]))),
   };
 }
 
-async function compileBase(repo: Repository, store: Store, projectId: string, key: string, seq: number): Promise<BaseEntry> {
-  const board = await loadBoard(repo.root);
+async function compileBase(repo: Repository, store: Store, projectId: string,
+  { key, ref }: Awaited<ReturnType<typeof baseKey>>, seq: number): Promise<BaseEntry> {
+  const board = await loadBoard(repo.root, { sha: ref.sha });
   const state = readBoardState(await boardStatePath(repo));
   const verifications = store.m8.verifications.listAll(projectId);
   const activity = await readBoardActivity(repo, board.features, store, projectId);
   const facts = await createBoardView(repo.root, board, state, activity.active, getRunningBoardRun(repo), verifications, getRunningBoardVerify(repo));
+  facts.boardSync = await boardSync(repo.root, facts.head, board.rev, ref);
   const commitShasByFeature = new Map<string, string[]>();
   const changed = new Set(facts.sinceLastSeen?.changedFeatureIds);
   const features = facts.features.filter(feature => changed.has(feature.id));
@@ -125,7 +129,7 @@ function inHistory(entry: BaseEntry, candidate: string) {
 }
 
 /** Live observations and immutable candidate evidence stay distinct from declared scope. */
-async function observe(entry: BaseEntry, snapshot: BoardM8Snapshot): Promise<BoardM8Snapshot> {
+async function observe(entry: BaseEntry, snapshot: BoardM8Snapshot, store: Store): Promise<BoardM8Snapshot> {
   const bySession = new Map<string, Set<string>>();
   for (const [featureId, sources] of entry.activity.observed) {
     for (const { sessionId } of sources) {
@@ -141,6 +145,12 @@ async function observe(entry: BaseEntry, snapshot: BoardM8Snapshot): Promise<Boa
         tasks.set(item.id, { mergedFeatureIds: await candidateFeatures(entry, item.targetSha, item.candidateSha) });
       }
       return;
+    }
+    if (item.acceptance && (item.state === "ready" || item.state === "landing")) {
+      const { packageId, version } = item.acceptance;
+      const frozen = store.m8.acceptance.get(item.projectId, packageId)?.versions[version - 1]?.privateReport.frozen;
+      const frozenBindingRev = changedBindingRev(frozen, entry.features);
+      tasks.set(item.id, { ...tasks.get(item.id), frozenBindingRev: frozenBindingRev ?? null });
     }
     const observed = new Set(item.sessionId ? bySession.get(item.sessionId) : undefined);
     if (item.targetSha && item.candidateSha && ["working", "reviewing", "ready", "landing"].includes(item.state)) {
@@ -163,10 +173,10 @@ export async function readBoardScene(
   const cacheKey = `${projectId}\0${repo.root}`;
   // Allocate before async reads so a slower overlapping refresh cannot replace newer activity.
   const seq = nextSeq++;
-  const { key } = await baseKey(repo, store, projectId);
+  const inputs = await baseKey(repo, store, projectId);
   let entry = bases.get(cacheKey);
-  if (fresh || !entry || entry.key !== key || Date.now() - entry.compiledAt >= BASE_SCENE_MAX_AGE_MS) {
-    entry = await compileBase(repo, store, projectId, key, seq);
+  if (fresh || !entry || entry.key !== inputs.key || Date.now() - entry.compiledAt >= BASE_SCENE_MAX_AGE_MS) {
+    entry = await compileBase(repo, store, projectId, inputs, seq);
   } else {
     // Worktree edits and tool locations can change without moving HEAD or changing session status.
     const activity = await readBoardActivity(repo, entry.features, store, projectId);
@@ -177,7 +187,7 @@ export async function readBoardScene(
   const current = bases.get(cacheKey);
   if (!current || current.identity.seq < entry.identity.seq) bases.set(cacheKey, entry);
   if (!m8) return { scene: entry.base, base: entry.identity };
-  const snapshot = await observe(entry, m8.boardSnapshot(projectId));
+  const snapshot = await observe(entry, m8.boardSnapshot(projectId), store);
   const section = compileBoardSceneM8(entry.base, snapshot, entry.language);
   boardSceneCounters.m8++;
   return { scene: applyBoardSceneM8(entry.base, section), base: entry.identity, revision: section.revision };

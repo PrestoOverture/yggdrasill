@@ -72,6 +72,9 @@ export const boardM8DecisionSchema = z.discriminatedUnion("kind", [
 
 const tokenSchema = <T extends z.ZodType>(code: T) => z.object({ code, text: z.string() });
 export const boardM8ReadySchema = taskRefSchema.extend({
+  boardRefSha: gitShaSchema.optional(),
+  boardRev: z.int().nonnegative().optional(),
+  frozenBindingRev: z.int().nonnegative().optional(),
   personInstructionCount: z.int().nonnegative().optional(),
   featureIds: z.array(id),
   candidateSha: gitShaSchema,
@@ -165,6 +168,8 @@ export type BoardM8Markers = z.infer<typeof boardM8MarkersSchema>;
 
 /** Server-side facts the compiler cannot read from a WorkItem. */
 export type BoardM8TaskContext = {
+  /** Current binding comparison. Null clears an earlier warning if the binding matches again. */
+  frozenBindingRev?: number | null;
   /** Board feature IDs the Task's live activity or candidate diff touches. Unknown IDs are ignored. */
   observedFeatureIds?: readonly string[];
   /** True during execution, including before the first edit. A queued review stays static. */
@@ -287,6 +292,7 @@ type ReadyItem = Extract<WorkItem, { state: "ready" | "landing" }>;
 
 function readyEntry(item: ReadyItem, featureIds: string[], context: BoardM8TaskContext | undefined, text: M8Text): BoardM8Ready {
   const { candidateSha, checks, hostCheck, reviewVerdict, baseBehindBy } = item;
+  const frozenBindingRev = context?.frozenBindingRev === undefined ? item.frozenBindingRev : context.frozenBindingRev;
   const hostCheckPassed = hostCheck?.boundary === "host" && hostCheck.candidateSha === candidateSha &&
     hostCheck.outcome === "passed";
   // The same three checks, in the same order, as the Merge route.
@@ -302,6 +308,9 @@ function readyEntry(item: ReadyItem, featureIds: string[], context: BoardM8TaskC
   const disabledReason = item.hostCheckRunning ? text.hostCheckRunning : context?.mergeBlocked ? text.mergeBlocked : null;
   return {
     ...taskRef(item, text), featureIds, candidateSha, diffStat: item.diffStat,
+    ...(item.boardRefSha && { boardRefSha: item.boardRefSha }),
+    ...(item.boardRev !== undefined && { boardRev: item.boardRev }),
+    ...(frozenBindingRev != null && { frozenBindingRev }),
     ...(item.diffFlags && { diffFlags: workItemCandidateDiffFlagsSchema.parse(item.diffFlags) }),
     ...(item.personInstructionCount !== undefined && { personInstructionCount: item.personInstructionCount }),
     ...(reviewVerdict && { reviewVerdict: {

@@ -9,6 +9,7 @@ import { createIntegrationWorktree } from "../orchestration/worktrees.js";
 import type { Store } from "../store/index.js";
 import { committedBoard, validateRelativeBoardPath } from "./files.js";
 import { BoardError, git, gitFields, gitLine, isBoardMetadataPath, type Repository } from "./git.js";
+import { currentBoardRef } from "./ref.js";
 import type { JUnitCase } from "./junit.js";
 import { assertBoardTestIdle, claimBoardVerify, getRunningBoardVerify } from "./run.js";
 import { appendBoardRun, boardStatePath } from "./state.js";
@@ -30,10 +31,14 @@ export async function defaultVerifyBase(root: string, head: string, feature: Pic
   throw new BoardError(400, "No first-parent base for this feature. Provide a base commit");
 }
 
+async function verifyBoard(root: string, head: string) {
+  return committedBoard(root, (await currentBoardRef(root)).sha || head);
+}
+
 async function prepareBoardVerify(repo: Repository, request: BoardVerifyRequest) {
   assertBoardTestIdle(repo);
   const head = await gitLine(repo.root, "rev-parse", "--verify", "HEAD");
-  const board = await committedBoard(repo.root, head);
+  const board = await verifyBoard(repo.root, head);
   const feature = board?.features.find(feature => feature.id === request.featureId);
   const sample = feature?.samples.find(sample => sample.id === request.sampleId);
   if (!board || !feature || !sample) throw new BoardError(404, "Sample not found in the committed Board");
@@ -65,7 +70,7 @@ export function createBoardVerifier(store: Store, dataDir: string, acceptance?: 
       const records = store.m8.verifications.listAll(projectId);
       if (records.some(record => record.source === "acceptance" && record.kind === "land")) {
         const head = await gitLine(repo.root, "rev-parse", "--verify", "HEAD");
-        const board = await committedBoard(repo.root, head);
+        const board = await verifyBoard(repo.root, head);
         const lands = await acceptanceLandHistory(repo.root, head, records);
         const feature = board?.features.find(feature => feature.id === request.featureId);
         if (board && feature && withAcceptanceSamples(feature, lands).samples.some(sample => sample.id === request.sampleId)) {
@@ -150,7 +155,7 @@ export function createBoardVerifier(store: Store, dataDir: string, acceptance?: 
         active.delete(id);
         release();
         const latest = await gitLine(repo.root, "rev-parse", "--verify", "HEAD")
-          .then(sha => committedBoard(repo.root, sha)).catch(() => undefined);
+          .then(sha => verifyBoard(repo.root, sha)).catch(() => undefined);
         publish(latest?.rev ?? board.rev);
       });
       active.set(id, { controller, done });

@@ -66,9 +66,10 @@ export function finishedWithReport(check: WorkItemCheck): boolean {
 }
 
 export async function falsifyCommit(project: Project, attempt: string, base: string, head: string,
-  check: ReturnType<typeof boardCheck>, candidate: JUnitCase[], dataDir: string, signal: AbortSignal, date: () => string) {
+  check: ReturnType<typeof boardCheck>, candidate: JUnitCase[], dataDir: string, signal: AbortSignal, date: () => string,
+  includeBoard = false) {
   try {
-    const control = await buildControl(project, attempt, base, head, signal);
+    const control = await buildControl(project, attempt, base, head, signal, includeBoard);
     let results: JUnitCase[] | undefined;
     const outcome = await checkConfinedCommit(project, control.path, control.sha, check, dataDir, attempt,
       signal, date, cases => { results = cases; });
@@ -100,7 +101,7 @@ export async function falsifyCandidate(project: Project, candidate: WorkItemCand
     }
     const paths = (await changedPaths(project.path, targetSha, candidateSha))
       .filter(path => !isTestPath(path) && !isBoardMetadataPath(path));
-    const board = await committedBoard(project.path, targetSha);
+    const board = await committedBoard(project.path, candidate.boardRefSha ?? targetSha);
     const ignored = await matchPaths(project.path, paths, board?.coverageIgnore ?? [], candidateSha);
     if (paths.every(path => ignored.has(path))) return falsificationRecord(date, "skipped", "The candidate changes no production paths");
     if (!results) return falsificationRecord(date, "skipped", "The candidate check did not write a fresh JUnit report");
@@ -109,7 +110,8 @@ export async function falsifyCandidate(project: Project, candidate: WorkItemCand
     }
     signal.throwIfAborted();
     onStart();
-    return await falsifyCommit(project, attempt, targetSha, candidateSha, boardCheck(board), results, dataDir, signal, date);
+    return await falsifyCommit(project, attempt, targetSha, candidateSha, boardCheck(board), results, dataDir, signal, date,
+      !!candidate.boardRefSha && candidate.boardRefSha !== targetSha);
   } catch {
     return falsificationRecord(date, "error", "Could not determine the control for the candidate");
   }

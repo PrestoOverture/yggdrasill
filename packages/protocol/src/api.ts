@@ -45,6 +45,13 @@ export const rearrangeBoardGraphRequestSchema = z.strictObject({
   expectedRev: moveBoardFeatureRequestSchema.shape.expectedRev,
 });
 
+export const commitBoardRequestSchema = z.strictObject({
+  branch: z.string().min(1), expectedRev: z.int().nonnegative(), expectedHead: gitShaSchema, expectedRefSha: gitShaSchema,
+});
+export const resolveBoardRequestSchema = commitBoardRequestSchema.extend({ choice: z.enum(["keep_board", "use_branch"]) });
+export type CommitBoardRequest = z.infer<typeof commitBoardRequestSchema>;
+export type ResolveBoardRequest = z.infer<typeof resolveBoardRequestSchema>;
+
 export const createProfileRequestSchema = profileSchema.omit({ id: true }).extend({
   env: z.array(profileEnvSchema.omit({ hasValue: true })),
 });

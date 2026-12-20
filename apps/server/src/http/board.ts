@@ -1,7 +1,11 @@
 import {
+  commitBoardRequestSchema, resolveBoardRequestSchema,
   BOARD_SCENE_BASE_SEQ_HEADER, boardVerifyRequestSchema, draftBoardRequestSchema, markBoardSeenRequestSchema,
   moveBoardFeatureRequestSchema, rearrangeBoardGraphRequestSchema, type Board, type BoardPosition, type BoardState,
 } from "@ygg/protocol";
+import { boardSync } from "../board/ref.js";
+import { syncBoard } from "../board/sync.js";
+import { LandRefusal } from "../m8/land.js";
 import { readBoardActivity } from "../board/activity.js";
 import { draftBoardPrompt } from "../board/draft-prompt.js";
 import { loadBoard } from "../board/files.js";
@@ -17,7 +21,7 @@ import type { SessionManager } from "../sessions/manager.js";
 import type { Store } from "../store/index.js";
 import { ApiError, readRequestBody } from "./errors.js";
 
-type BoardAction = "view" | "scene" | "sceneM8" | "sampleScene" | "run" | "verify" | "seen" | "draft" | "move" | "rearrangeGraph";
+type BoardAction = "commitBoard" | "resolveBoard" | "view" | "scene" | "sceneM8" | "sampleScene" | "run" | "verify" | "seen" | "draft" | "move" | "rearrangeGraph";
 type PublishBoard = (projectId: string, rev: number) => void;
 
 export async function handleBoard(
@@ -48,7 +52,17 @@ export async function handleBoard(
     async function view(board: Board, state?: BoardState) {
       state ??= readBoardState(await boardStatePath(repo));
       const { active } = await readBoardActivity(repo, board.features, store, projectId);
-      return createBoardView(repo.root, board, state, active, getRunningBoardRun(repo), verifications(), getRunningBoardVerify(repo));
+      const result = await createBoardView(repo.root, board, state, active, getRunningBoardRun(repo), verifications(), getRunningBoardVerify(repo));
+      result.boardSync = await boardSync(repo.root, result.head, board.rev);
+      return result;
+    }
+
+    if (action === "commitBoard" || action === "resolveBoard") {
+      const input = action === "commitBoard" ? await readRequestBody(request, commitBoardRequestSchema)
+        : await readRequestBody(request, resolveBoardRequestSchema);
+      const result = await syncBoard(project, input);
+      publish(result.refRev ?? 0);
+      return Response.json(result);
     }
 
     if (action === "move") {
@@ -70,8 +84,13 @@ export async function handleBoard(
 
     if (action === "sampleScene") {
       if (!featureId || !sampleId) throw new ApiError(404, "Sample not found");
+      const readyBindings = store.m8.tasks.list(projectId).flatMap(({ item, acceptance }) => {
+        if (!acceptance || (item.state !== "ready" && item.state !== "landing")) return [];
+        const frozen = store.m8.acceptance.get(projectId, acceptance.packageId)?.versions[acceptance.version - 1]?.privateReport.frozen;
+        return frozen ? [frozen] : [];
+      });
       return Response.json(await createBoardSampleScene(
-        repo, decodeURIComponent(featureId), decodeURIComponent(sampleId), verifications(), verifier, projectId,
+        repo, decodeURIComponent(featureId), decodeURIComponent(sampleId), verifications(), verifier, projectId, readyBindings,
       ));
     }
 
@@ -127,6 +146,9 @@ export async function handleBoard(
     }
     if (error instanceof BoardRunConflictError) {
       return Response.json(error.operation === "run" ? { runId: error.id } : { verifyId: error.id }, { status: 409 });
+    }
+    if (error instanceof LandRefusal) {
+      return Response.json({ error: error.message, ...error.details }, { status: 409 });
     }
     if (error instanceof ApiError) return error.toResponse();
     if (error instanceof BoardError) {

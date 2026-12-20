@@ -214,7 +214,18 @@ export const featureViewSchema = featureSchema.extend({
   samples: z.array(sampleViewSchema),
 });
 
+export const boardSyncSchema = z.object({
+  state: z.enum(["in_sync", "pending", "diverged"]),
+  branch: z.string(),
+  refSha: z.string().optional(),
+  pendingRevs: z.int().nonnegative().optional(),
+  branchRev: z.int().nonnegative().optional(),
+  refRev: z.int().nonnegative().optional(),
+});
+export type BoardSync = z.infer<typeof boardSyncSchema>;
+
 export const boardViewSchema = z.object({
+  boardSync: boardSyncSchema.optional(),
   head: z.string(),
   boardRev: z.number(),
   ...treeFields,

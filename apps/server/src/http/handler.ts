@@ -74,7 +74,7 @@ export function createRequestHandler(options: {
       if (!bearer && !session) {
         return Response.json({ error: "Unauthorized" }, { status: 401 });
       }
-      const response = limitRequestBody(request, req => options.m8 ? options.m8.boardRecovery.then(() => route(req)) : route(req));
+      const response = limitRequestBody(request, route);
       return session ? Promise.resolve(response).then(res => browserAuth.withCookie(res, session)) : response;
     }
 

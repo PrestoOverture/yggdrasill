@@ -16,7 +16,7 @@ import {
   workItemCandidateChangedSchema, workItemDetailResponseSchema, workItemListResponseSchema,
   workItemMessageSchema, workItemSchema, type ConversationCard, type ConversationCardEntry, type LandRefusalDetails, type M8ServerMessage, type WorkItem,
 } from "@ygg/protocol";
-import { beginBoardCommit } from "../src/board/commit.js";
+import { saveBoard, startBoardWrite } from "../src/board/commit.js";
 import { DockerCli, DockerContainerEngine } from "../src/acceptance/docker.js";
 import type { ContainerEngine } from "../src/acceptance/runner.js";
 import { BoardError, gitBytes, gitLine, openRepository } from "../src/board/git.js";
@@ -49,6 +49,7 @@ function sandboxTest(name: string, run: () => Promise<void>, timeout: number) {
   if (sandboxSkipReason) test.skip(`${name} (${sandboxSkipReason})`, run, timeout);
   else test(name, run, timeout);
 }
+const localBoard = "refs/yggdrasill/board/main";
 const checkoutBoard = ".yggdrasill/board.json";
 const shellQuote = (value: string) => "'" + value.replaceAll("'", "'\\''") + "'";
 
@@ -4248,7 +4249,7 @@ sandboxTest("Stop revokes a Board write already preparing its commit and keeps t
   try {
     await h.select();
     await h.callResults({ name: "set_board_meta", args: { expectedRev: 1, trunk: "Keep this" } });
-    const kept = await gitLine(h.root, "rev-parse", "HEAD");
+    const kept = await gitLine(h.root, "rev-parse", localBoard);
     expect(kept).not.toBe(h.head);
     restoreGit = await traceGit(h.dir, `
       case " $* " in
@@ -4265,7 +4266,7 @@ sandboxTest("Stop revokes a Board write already preparing its commit and keeps t
     // A revision mismatch joins the serialized writer without changing the Board.
     const { board } = await updateBoard(h.root, 0, () => {});
     expect(board).toMatchObject({ rev: 2, trunk: "Keep this" });
-    expect(await gitLine(h.root, "rev-parse", "HEAD")).toBe(kept);
+    expect(await gitLine(h.root, "rev-parse", localBoard)).toBe(kept);
   } finally {
     await writeFile(release, "");
     restoreGit?.();
@@ -4283,8 +4284,8 @@ sandboxTest("commits coordinator Board tools with supplied or derived summaries"
       changes: [{ op: "upsert_feature", featureId: "one", title: "First feature" }, { op: "set_board_meta", language: "en" }],
     } });
     await h.reply('"title":"First feature"');
-    expect(await gitLine(h.root, "log", "-2", "--format=%s")).toBe(
-      "ygg board: upsert feature, set board meta\nygg board: Clarify the project trunk",
+    expect(await gitLine(h.root, "log", "-2", "--format=%s", localBoard)).toBe(
+      "upsert feature, set board meta\nClarify the project trunk",
     );
   } finally { await h.close(); }
 }, testTimeout);
@@ -4298,9 +4299,11 @@ sandboxTest("commits Board edits, keeps the person's staged files and refuses un
     const index = await readFile(join(h.root, ".git/index"));
     await h.call({ name: "set_board_meta", args: { expectedRev: 1, trunk: "New trunk" } });
     await h.reply('"trunk":"New trunk"');
-    expect(await gitLine(h.root, "rev-list", "--count", `${h.head}..HEAD`)).toBe("1");
-    expect(await gitLine(h.root, "log", "-1", "--format=%s")).toBe("ygg board: set board metadata");
-    expect(await gitLine(h.root, "diff-tree", "--no-commit-id", "--name-only", "-r", "HEAD")).toBe(checkoutBoard);
+    expect(await gitLine(h.root, "rev-parse", "HEAD")).toBe(h.head);
+    expect(await readFile(join(h.root, ".git/index"))).toEqual(index);
+    expect(await gitLine(h.root, "rev-list", "--count", `${h.head}..${localBoard}`)).toBe("1");
+    expect(await gitLine(h.root, "log", "-1", "--format=%s", localBoard)).toBe("set board metadata");
+    expect(await gitLine(h.root, "diff-tree", "--no-commit-id", "--name-only", "-r", localBoard)).toBe(checkoutBoard);
     expect(await gitLine(h.root, "diff", "--cached", "--name-only")).toBe("staged.txt");
     expect(await gitLine(h.root, "status", "--porcelain")).toBe("M  staged.txt");
     expect(await gitLine(h.root, "show", ":staged.txt")).toBe("staged by user");
@@ -4308,8 +4311,8 @@ sandboxTest("commits Board edits, keeps the person's staged files and refuses un
 
     await h.api("POST", `${h.base}/board/features/one/move`, 200, { expectedRev: 2, branchId: "main", place: 1 });
     await h.api("POST", `${h.base}/board/graph/rearrange`, 200, { expectedRev: 3 });
-    expect(await gitLine(h.root, "rev-list", "--count", `${h.head}..HEAD`)).toBe("3");
-    expect(await gitLine(h.root, "log", "-2", "--format=%s")).toBe("ygg board: rearrange graph\nygg board: move feature");
+    expect(await gitLine(h.root, "rev-list", "--count", `${h.head}..${localBoard}`)).toBe("3");
+    expect(await gitLine(h.root, "log", "-2", "--format=%s", localBoard)).toBe("rearrange graph\nmove feature");
     for (const [path, marker, pattern] of [
       [".git/MERGE_HEAD", h.head, /merge is in progress/],
       [".git/rebase-merge", "", /rebase is in progress/],
@@ -4352,49 +4355,202 @@ test("Board commit refuses a concurrent branch advance after building the commit
     const tree = await gitLine(h.root, "rev-parse", "HEAD^{tree}");
     const competing = await gitLine(h.root, "-c", "user.name=Human", "-c", "user.email=human@example.test",
       "commit-tree", tree, "-p", h.head, "-m", "Concurrent commit");
-    const commit = await beginBoardCommit(h.root, path, async () => {
-      await gitLine(h.root, "update-ref", "refs/heads/main", competing, h.head);
-    });
-    const temporary = join(h.dir, "board.tmp");
-    await writeFile(temporary, JSON.stringify({ ...JSON.parse(before.toString()), rev: 2 }));
-    await expect(commit(temporary, "update the facts")).rejects.toBeInstanceOf(BoardError);
+    const write = await startBoardWrite(h.root);
+    await gitLine(h.root, "update-ref", "refs/heads/main", competing, h.head);
+    await expect(saveBoard(write, { source: JSON.stringify({ ...JSON.parse(before.toString()), rev: 2 }),
+      summary: "update the facts" })).rejects.toBeInstanceOf(BoardError);
     expect(await gitLine(h.root, "rev-parse", "HEAD")).toBe(competing);
     expect(await readFile(path)).toEqual(before);
     expect(await readFile(join(h.root, ".git/index"))).toEqual(index);
   } finally { await h.close(); }
 }, testTimeout);
 
-test("startup repairs a Board left at its parent bytes and preserves local edits", async () => {
+test("Board ref CAS leaves HEAD, index and checkout alone and recovers at either side of a restart", async () => {
   const h = await harness();
   try {
     const path = join(h.root, checkoutBoard);
     const before = await readFile(path);
-    await updateBoard(h.root, 1, board => { board.trunk = "Committed trunk"; });
-    const head = await gitLine(h.root, "rev-parse", "HEAD");
-    const committed = await gitBytes(h.root, "show", `HEAD:${checkoutBoard}`);
     const index = await readFile(join(h.root, ".git/index"));
-
-    const localEdit = Buffer.from(JSON.stringify({ ...JSON.parse(before.toString()), trunk: "Local trunk" }));
-    await writeFile(path, localEdit);
-    await h.restart();
-    expect(await readFile(path)).toEqual(localEdit);
-
-    // Simulate a crash immediately after update-ref, before replacing the file.
-    await writeFile(path, before);
-    await h.restart();
-    const view = boardViewSchema.parse(await h.api("GET", `${h.base}/board`, 200));
-    expect(view).toMatchObject({ boardRev: 2, trunk: "Committed trunk" });
-    expect(committed.equals(await readFile(path))).toBeTrue();
-    expect(await gitLine(h.root, "rev-parse", "HEAD")).toBe(head);
+    const stale = await startBoardWrite(h.root);
+    const results = await Promise.all(["First", "Second"].map(trunk =>
+      updateBoard(h.root, 1, board => { board.trunk = trunk; })));
+    expect(results.map(result => result.conflict)).toEqual([false, true]);
+    expect(results[1].board).toMatchObject({ rev: 2, trunk: "First" });
+    await expect(saveBoard(stale, { source: before.toString(), summary: "stale writer" })).rejects.toBeInstanceOf(BoardError);
+    const first = await gitLine(h.root, "rev-parse", localBoard);
+    expect(await gitLine(h.root, "rev-parse", localBoard + "^")).toBe(h.head);
+    expect(await readFile(path)).toEqual(before);
     expect(await readFile(join(h.root, ".git/index"))).toEqual(index);
+    expect(await gitLine(h.root, "status", "--porcelain")).toBe("");
 
-    const lowerRevision = join(h.dir, "older-board.tmp");
-    await writeFile(lowerRevision, before);
-    const commit = await beginBoardCommit(h.root, path);
-    await commit(lowerRevision, "fixture with an older revision");
-    await writeFile(path, committed);
+    // The new objects exist, but the ref update never ran.
+    await expect(updateBoard(h.root, 2, board => { board.trunk = "Interrupted"; }, undefined, "interrupted",
+      () => { throw new Error("stop before update-ref"); })).rejects.toThrow("stop before update-ref");
     await h.restart();
-    expect(committed.equals(await readFile(path))).toBeTrue();
+    expect((await h.boardRefresh()).scene.map.trunk).toBe("First");
+    expect(await gitLine(h.root, "rev-parse", localBoard)).toBe(first);
+
+    // The process stops after the CAS and before acknowledging the write.
+    await expect(updateBoard(h.root, 2, board => { board.trunk = "Saved"; },
+      () => { throw new Error("stop after update-ref"); })).rejects.toThrow("stop after update-ref");
+    await h.restart();
+    const { scene } = await h.boardRefresh();
+    expect(scene.map.trunk).toBe("Saved");
+    expect(scene.hud.boardSync).toMatchObject({ state: "pending", pendingRevs: 2, refRev: 3 });
+    expect(await gitLine(h.root, "rev-parse", localBoard + "^")).toBe(first);
+    expect(await gitLine(h.root, "rev-parse", "HEAD")).toBe(h.head);
+    expect(await readFile(path)).toEqual(before);
+  } finally { await h.close(); }
+}, testTimeout);
+
+test("migration starts at the tracked Board, preserves staged edits and isolates branch refs", async () => {
+  const h = await harness();
+  try {
+    const file = join(h.root, checkoutBoard);
+    const original = await Bun.file(file).json();
+    await writeFile(file, JSON.stringify({ ...original, trunk: "My staged draft", rev: 99 }));
+    await gitLine(h.root, "add", "--", checkoutBoard);
+    const index = await readFile(join(h.root, ".git/index"));
+    const result = await updateBoard(h.root, 1, board => { board.language = "en"; });
+    expect(result.conflict).toBeFalse();
+    expect(result.board.trunk).toBeUndefined();
+    expect(await readFile(join(h.root, ".git/index"))).toEqual(index);
+    expect((await Bun.file(file).json()).trunk).toBe("My staged draft");
+    const { scene } = await h.boardRefresh();
+    expect(scene.hud.boardSync).toMatchObject({ branch: "main", state: "pending", refRev: 2 });
+    const params = scene.hud.boardSyncIntents![0].params;
+    expect(await h.api("POST", `${h.base}/board/commit`, 409, params)).toMatchObject({ paths: [checkoutBoard] });
+    await gitLine(h.root, "switch", "-c", "topic/branch");
+    await h.api("POST", `${h.base}/board/commit`, 409, params);
+    await updateBoard(h.root, 1, board => { board.trunk = "Topic"; });
+    expect((await h.boardRefresh()).scene.map.trunk).toBe("Topic");
+    await gitLine(h.root, "switch", "main");
+    expect((await h.boardRefresh()).scene.map.trunk).toBe("");
+    expect(await gitLine(h.root, "rev-parse", "HEAD")).toBe(h.head);
+  } finally { await h.close(); }
+}, testTimeout);
+
+test("commit_board refuses overlap with paths, then publishes one commit and preserves unrelated staged changes", async () => {
+  const h = await harness();
+  try {
+    const file = join(h.root, checkoutBoard);
+    const before = await readFile(file);
+    const originalScene = await h.boardRefresh();
+    await updateBoard(h.root, 1, board => { board.trunk = "Pending"; });
+    const old = await h.boardRefresh();
+    expect(old.base.seq).toBeGreaterThan(originalScene.base.seq);
+    const first = old.scene.hud.boardSyncIntents![0];
+    expect(first.code).toBe("commit_board");
+    await updateBoard(h.root, 2, board => { board.trunk = "Final"; });
+    await h.api("POST", `${h.base}/board/commit`, 409, first.params);
+    const { scene } = await h.boardRefresh();
+    const publish = (status: number) => h.api("POST", `${h.base}/board/commit`, status, scene.hud.boardSyncIntents![0].params);
+    await writeFile(join(h.root, "staged.txt"), "unrelated");
+    await gitLine(h.root, "add", "staged.txt");
+    await writeFile(file, "do not overwrite");
+    expect(await publish(409)).toMatchObject({ kind: "local_changes", paths: [checkoutBoard] });
+    expect(await readFile(file, "utf8")).toBe("do not overwrite");
+    expect(await gitLine(h.root, "rev-parse", "HEAD")).toBe(h.head);
+    await writeFile(file, before);
+    expect(await publish(200)).toMatchObject({ state: "in_sync", refRev: 3 });
+    expect(await gitLine(h.root, "rev-parse", "HEAD^")).toBe(h.head);
+    expect(await gitLine(h.root, "diff", "--name-only", h.head, "HEAD")).toBe(checkoutBoard);
+    expect(await gitLine(h.root, "status", "--porcelain")).toBe("M  staged.txt");
+    expect(await gitLine(h.root, "show", ":staged.txt")).toBe("unrelated");
+    expect(await Bun.file(file).json()).toMatchObject({ rev: 3, trunk: "Final" });
+    await publish(409);
+  } finally { await h.close(); }
+}, testTimeout);
+
+test("commit_board rolls back a prepared checkout if Git fails to advance HEAD", async () => {
+  const h = await harness();
+  let restoreGit;
+  try {
+    await updateBoard(h.root, 1, board => { board.trunk = "Pending"; });
+    const { scene } = await h.boardRefresh();
+    restoreGit = await traceGit(h.dir, `
+      case " $* " in
+        *" update-ref --stdin "*)
+          if [ ! -f "$fixture/failed-update" ]; then
+            touch "$fixture/failed-update"
+            read start
+            read command
+            read verify
+            read prepare
+            echo "start: ok"
+            echo "prepare: ok"
+            read end
+            exit 1
+          fi ;;
+      esac
+    `);
+    expect(await h.api("POST", `${h.base}/board/commit`, 409, scene.hud.boardSyncIntents![0].params))
+      .toMatchObject({ kind: "other", error: expect.stringContaining("finish Board publication") });
+    expect(await gitLine(h.root, "rev-parse", "HEAD")).toBe(h.head);
+    expect(await gitLine(h.root, "status", "--porcelain")).toBe("");
+    expect((await h.boardRefresh()).scene.map.trunk).toBe("Pending");
+  } finally {
+    restoreGit?.();
+    await h.close();
+  }
+}, testTimeout);
+
+for (const choice of ["keep_board", "use_branch"] as const) {
+  test(`Board divergence after a hand commit preserves both versions on ${choice}`, async () => {
+    const h = await harness();
+    try {
+      await updateBoard(h.root, 1, board => { board.trunk = "Local"; });
+      const live = await gitLine(h.root, "rev-parse", localBoard);
+      const file = join(h.root, checkoutBoard);
+      const branchRev = choice === "keep_board" ? 2 : 9;
+      await writeFile(file, JSON.stringify({ ...await Bun.file(file).json(), rev: branchRev, trunk: "Hand edit" }));
+      const hand = await commitFiles(h.root, "Change the tracked Board");
+      const { hud } = (await h.boardScene()).scene;
+      expect(hud.boardSync).toMatchObject({ state: "diverged", branchRev, refRev: 2, refSha: live });
+      expect(hud.boardSyncIntents?.map(action => action.code)).toEqual(["keep_board", "use_branch"]);
+      const { params } = hud.boardSyncIntents!.find(action => action.code === choice)!;
+      await h.api("POST", `${h.base}/board/commit`, 409, {
+        branch: "main", expectedRev: 2, expectedHead: hand, expectedRefSha: live,
+      });
+      const result = await h.api("POST", `${h.base}/board/resolve`, 200, params);
+      expect(result).toMatchObject(choice === "keep_board" ? { state: "pending", refRev: 2 } : { state: "in_sync", refRev: 9 });
+      expect(await gitLine(h.root, "rev-parse", "HEAD")).toBe(hand);
+      expect(await gitLine(h.root, "rev-parse", localBoard + "^1")).toBe(live);
+      expect(await gitLine(h.root, "rev-parse", localBoard + "^2")).toBe(hand);
+      expect((await h.boardRefresh()).scene.map.trunk).toBe(choice === "keep_board" ? "Local" : "Hand edit");
+      await h.api("POST", `${h.base}/board/resolve`, 409, params);
+    } finally { await h.close(); }
+  }, testTimeout);
+}
+
+sandboxTest("Ready retains its pinned Board for checks and Merge while new edits stay pending", async () => {
+  const h = await harness();
+  try {
+    await enableRevertControl(h);
+    await updateBoard(h.root, 1, board => {
+      board.trunk = "Checked";
+      board.testCommand = `grep -q Checked ${checkoutBoard} && ${m9Bun}`;
+    });
+    const pin = await gitLine(h.root, "rev-parse", localBoard);
+    await h.select();
+    await h.create({ title: "Check the pinned Board", brief: "m9:falsified" });
+    const ready = await h.ready(1);
+    expect(ready).toMatchObject({ boardRefSha: pin, boardRev: 2, targetSha: h.head,
+      checks: { outcome: "passed" }, falsification: { counts: { falsified: 1 } } });
+    expect(await gitLine(h.root, "rev-parse", ready.candidateSha + ":" + checkoutBoard))
+      .toBe(await gitLine(h.root, "rev-parse", pin + ":" + checkoutBoard));
+    await updateBoard(h.root, 2, board => { board.testCommand = "exit 42"; board.trunk = "Later"; });
+    const { candidateSha } = ready;
+    await h.api("POST", `${h.taskPath(ready)}/host-check`, 202, { candidateSha });
+    expect(await h.ready(1, item => !!item.hostCheck)).toMatchObject({ candidateSha, hostCheck: { outcome: "passed" } });
+    await h.land(ready);
+    expect(await h.item(1, item => item.state === "landed")).toMatchObject({ candidateSha, boardRefSha: pin });
+    expect(await gitLine(h.root, "rev-parse", "HEAD")).toBe(candidateSha);
+    expect(await Bun.file(join(h.root, checkoutBoard)).json()).toMatchObject({ trunk: "Checked", rev: 2 });
+    const { scene } = await h.boardRefresh();
+    expect(scene.map.trunk).toBe("Later");
+    expect(scene.hud.boardSync).toMatchObject({ state: "pending", pendingRevs: 1, refRev: 3 });
+    expect(await gitLine(h.root, "status", "--porcelain")).toBe("");
   } finally { await h.close(); }
 }, testTimeout);
 
@@ -4573,7 +4729,7 @@ for (const [kind, name, changeFeature, status, state] of [
       }
       await h.call({ name: "bind_sample", args: { ...m9Anchor, expectedRev: unbound.boardRev, test: { file: m9File, name } } });
       await until("the coordinator's binding commit", async () =>
-        (await gitLine(h.root, "log", "-1", "--format=%s")).startsWith("ygg board: bind sample") || undefined);
+        (await gitLine(h.root, "log", "-1", "--format=%s", localBoard).catch(() => "")).startsWith("bind sample") || undefined);
 
       const view = await readFalsificationBoard(h);
       const sample = view.features[0].samples[0];
@@ -4639,7 +4795,7 @@ for (const [kind, outcome, verdict, state, reason] of [
       expect(unbound.lastRun).toMatchObject({ id: record.id, source: "land", commit: item.candidateSha });
       await h.call({ name: "bind_sample", args: { ...m9Anchor, expectedRev: unbound.boardRev, test: { file: m9File, name: "case" } } });
       await until("the coordinator's binding commit", async () =>
-        (await gitLine(h.root, "log", "-1", "--format=%s")).startsWith("ygg board: bind sample") || undefined);
+        (await gitLine(h.root, "log", "-1", "--format=%s", localBoard).catch(() => "")).startsWith("bind sample") || undefined);
 
       const verification = {
         source: "revert" as const, state, reason, commit: item.candidateSha, workItemId: item.id, candidateSha: item.candidateSha,
@@ -6172,6 +6328,39 @@ for (const decision of ["rerun", "keep"] as const) {
     } finally { await h.close(); }
   }, testTimeout);
 }
+
+sandboxTest("M11 freeze pins a pending Board binding and reports later changes on Ready and L2", async () => {
+  const engine = new FakePackageEngine();
+  engine.reports.push([newRed], [newRed], [acceptanceGreen]);
+  const h = await harness({ containerEngine: engine });
+  try {
+    await updateBoard(h.root, 1, board => {
+      board.testCommand = acceptanceCheck;
+      board.features[0].samples = [{ id: "sample", text: "Behaviour", layer: "intent", test: { file: m9File, name: "first" } }];
+    });
+    const pin = await gitLine(h.root, "rev-parse", localBoard);
+    await h.select();
+    const id = await freezeForTask(h, { bindings: { [newRed.test]: m9Anchor } });
+    expect(h.store.m8.acceptance.get(h.project.id, id)?.versions[0].privateReport.frozen).toMatchObject({ sha: pin, rev: 2 });
+    await updateBoard(h.root, 2, board => { board.features[0].samples[0].test!.name = "second"; });
+    const task = await packagedTask(h, id);
+    const ready = await h.ready(task.number);
+    expect(ready).toMatchObject({ boardRev: 3, frozenBindingRev: 2 });
+    const l2 = async () => boardSampleSceneSchema.parse(await h.api("GET", `${h.base}/board/scene/samples/one/sample`, 200));
+    expect((await h.boardRefresh()).scene.m8?.ready[0]).toMatchObject({ boardRev: 3, frozenBindingRev: 2 });
+    expect((await l2()).frozenBindingRev).toBe(2);
+    await updateBoard(h.root, 3, board => { board.features[0].samples[0].test!.name = "first"; });
+    expect((await h.boardRefresh()).scene.m8?.ready[0].frozenBindingRev).toBeUndefined();
+    await updateBoard(h.root, 4, board => { board.features[0].samples[0].test!.name = "third"; });
+    expect((await h.boardRefresh()).scene.m8?.ready[0].frozenBindingRev).toBe(2);
+    await h.land(ready);
+    await h.item(task.number, item => item.state === "landed");
+    expect(proofRecords(h).find(record => record.source === "acceptance")).toMatchObject({
+      frozenBindingRev: 2, anchors: [{ ...m9Anchor, test: { name: "first" }, proof: false }],
+    });
+    expect((await l2()).frozenBindingRev).toBe(2);
+  } finally { await h.close(); }
+}, testTimeout);
 
 sandboxTest("M11 Land records why a binding to a removed explicit sample has no anchor", async () => {
   const engine = new FakePackageEngine();

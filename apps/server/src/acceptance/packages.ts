@@ -1,12 +1,13 @@
 import { randomUUID } from "node:crypto";
-import type { Board, Project, AcceptanceReadiness, AcceptanceRunReport, AcceptanceTestResult } from "@ygg/protocol";
+import type { Board, Sample, Project, AcceptanceReadiness, AcceptanceRunReport, AcceptanceTestResult } from "@ygg/protocol";
 import type {
   acceptanceCancelInputSchema, acceptanceFreezeInputSchema, acceptanceFreezeOutputSchema,
   acceptanceReviseInputSchema, acceptanceStatusOutputSchema, AcceptanceSettings,
 } from "@ygg/protocol";
 import type { z } from "zod";
 import { committedBoard } from "../board/files.js";
-import { gitLine } from "../board/git.js";
+import { currentBoardRef } from "../board/ref.js";
+import { BoardError, gitLine } from "../board/git.js";
 import { ApiError } from "../http/errors.js";
 import type { Store } from "../store/index.js";
 import { acceptanceDigest, packageFileEntries, runAcceptance, type AcceptanceRunOptions, type ContainerEngine } from "./runner.js";
@@ -16,12 +17,18 @@ type Status = z.infer<typeof acceptanceStatusOutputSchema>;
 type Problem = NonNullable<Status["problems"]>[number];
 type Settings = AcceptanceSettings & { image: string };
 
+export type FrozenBindings = {
+  sha: string;
+  rev: number;
+  anchors: { featureId: string; sampleId?: string; paths: string[]; test?: Sample["test"] }[];
+};
+
 export type PackageVersion = Omit<Status, "activeVersion" | "retired"> & {
   volume: string;
   digest: string;
   settings: Settings;
   chainId?: string;
-  privateReport: { bindings?: Freeze["bindings"]; reason?: string };
+  privateReport: { bindings?: Freeze["bindings"]; reason?: string; frozen?: FrozenBindings };
 };
 export type PackageRecord = {
   packageId: string;
@@ -154,7 +161,24 @@ export function createAcceptancePackages(store: Store, engine: ContainerEngine, 
     const done = Promise.resolve().then(async () => {
       const baseRuns: AcceptanceRunReport[] = [];
       let infraError: string | undefined;
+      const bindings = initial.privateReport.bindings;
+      let board: Board | undefined;
       try {
+        // Capture the public mapping before either base check, including for a
+        // revision. Keep only the mapped paths and tests in the private report.
+        if (bindings && Object.keys(bindings).length) {
+          const sha = (await currentBoardRef(project.path)).sha || initial.baseSha;
+          board = await committedBoard(project.path, sha);
+          if (board) {
+            const features = board.features;
+            const anchors = Object.values(bindings).flatMap(binding => {
+              const feature = features.find(feature => feature.id === binding.featureId);
+              const sample = feature?.samples.find(sample => sample.id === binding.sampleId);
+              return feature ? [{ ...binding, paths: feature.paths, test: sample?.test }] : [];
+            });
+            update({ privateReport: { ...initial.privateReport, frozen: { sha, rev: board.rev, anchors } } });
+          }
+        }
         const { image } = initial.settings;
         let digest: string;
         if (copy) {
@@ -178,23 +202,16 @@ export function createAcceptancePackages(store: Store, engine: ContainerEngine, 
         }
         const failure = baseRuns.find(run => run.outcome === "infra_error");
         if (failure) infraError = failure.infraError ?? "Acceptance run failed";
-      } catch {
+      } catch (error) {
         // Probe again on failure: Docker may have stopped since the briefing.
         const runner = !signal.aborted && await readiness(project.id, initial.settings.image, true);
-        infraError = runner && !runner.ready ? runner.reason : "Could not write or run the acceptance package.";
+        infraError = error instanceof BoardError ? "Could not read the Board for the acceptance bindings" :
+          runner && !runner.ready ? runner.reason : "Could not write or run the acceptance package.";
       }
       let problems: Problem[] | undefined;
       if (!signal.aborted && !infraError) {
         problems = checkBase(baseRuns);
-        const bindings = initial.privateReport.bindings;
-        if (bindings && Object.keys(bindings).length) {
-          try {
-            const board = await committedBoard(project.path, initial.baseSha);
-            problems.push(...checkBindings(bindings, baseRuns, board));
-          } catch {
-            infraError = "Could not read the Board at the acceptance base";
-          }
-        }
+        if (bindings) problems.push(...checkBindings(bindings, baseRuns, board));
       }
       if (signal.aborted || infraError || problems?.length) {
         try {

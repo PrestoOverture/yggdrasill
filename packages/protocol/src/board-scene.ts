@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { acceptanceConcernSchema, type AcceptanceConcern } from "./acceptance.js";
-import { boardPositionSchema, boardVerifyRequestSchema } from "./api.js";
+import { boardPositionSchema, boardVerifyRequestSchema, commitBoardRequestSchema, resolveBoardRequestSchema } from "./api.js";
 import {
   boardViewSchema, graphCellSchema, GRAPH_COLS, layerSchema, placeBoardFeatures, placeBoardSamples,
   relationViewSchema, resolveBoardRowSpans, runningBoardVerifySchema, SAMPLES_PER_ROW, sampleStatusSchema, sampleVerificationSchema,
@@ -57,8 +57,16 @@ const verifySampleCodeSchema = z.object({
 });
 const sceneControlIntentSchema = sceneControlCodeSchema.and(intentAvailability);
 const verifySampleIntentSchema = verifySampleCodeSchema.and(intentAvailability);
+const boardSyncCodeSchema = z.discriminatedUnion("code", [
+  z.object({ code: z.literal("commit_board"), params: commitBoardRequestSchema }),
+  z.object({ code: z.literal("keep_board"), params: resolveBoardRequestSchema.extend({ choice: z.literal("keep_board") }) }),
+  z.object({ code: z.literal("use_branch"), params: resolveBoardRequestSchema.extend({ choice: z.literal("use_branch") }) }),
+]);
+export const boardSyncIntentSchema = boardSyncCodeSchema.and(intentAvailability);
+export type BoardSyncIntent = z.infer<typeof boardSyncIntentSchema>;
+
 export const boardIntentSchema = z.discriminatedUnion("code", [
-  sceneControlCodeSchema, verifySampleCodeSchema, boardM8IntentCodeSchema,
+  sceneControlCodeSchema, verifySampleCodeSchema, boardM8IntentCodeSchema, boardSyncCodeSchema,
 ]).and(intentAvailability);
 
 const intentsSchema = z.array(sceneControlIntentSchema);
@@ -151,6 +159,8 @@ export const boardSceneSchema = z.object({
   version: z.literal(4),
   language: z.enum(["zh", "en"]).optional(),
   hud: z.object({
+    boardSync: boardViewSchema.shape.boardSync,
+    boardSyncIntents: z.array(boardSyncIntentSchema).optional(),
     counts: z.object({
       failed: z.number(), stale: z.number(), untested: z.number(),
       passed: z.number(), changed: z.number(), active: z.number(),
@@ -203,6 +213,7 @@ export const boardSampleSceneSchema = sampleSceneFields.extend({
   verification: sampleVerificationSchema.extend({ text: z.string().optional() }).optional(),
   runningVerify: runningBoardVerifySchema.optional(),
   verifyIntent: verifySampleIntentSchema.optional(),
+  frozenBindingRev: z.int().nonnegative().optional(),
   source: z.discriminatedUnion("code", [
     z.object({
       code: z.literal("found"), file: z.string(), startLine: z.int().positive(), endLine: z.int().positive(),
@@ -876,6 +887,7 @@ function compileBaseScene(view: BoardView, opts: Omit<BoardSceneOptions, "m8">):
     language,
     hud: {
       counts, head: view.head, lastRun, running, coverageGap: view.coverageGap.count,
+      ...(view.boardSync && { boardSync: view.boardSync, boardSyncIntents: syncIntents(view) }),
       ...(view.runningVerify && { runningVerify: runningBoardVerifySchema.parse(view.runningVerify) }),
       intents: [
         runTests,
@@ -897,6 +909,17 @@ function compileBaseScene(view: BoardView, opts: Omit<BoardSceneOptions, "m8">):
       text: text.nothingNeedsYou, lastRunLine: lastRun?.text ?? text.noRuns,
     }, branches: railBranches, titles: { ...text.titles }, features: railFeatures },
   };
+}
+
+function syncIntents(view: BoardView): BoardSyncIntent[] {
+  const sync = view.boardSync;
+  if (!sync?.refSha || sync.state === "in_sync") return [];
+  const params = { branch: sync.branch, expectedHead: view.head, expectedRev: view.boardRev, expectedRefSha: sync.refSha };
+  if (sync.state === "pending") return [{ code: "commit_board", params, ...available }];
+  return [
+    { code: "keep_board", params: { ...params, choice: "keep_board" }, ...available },
+    { code: "use_branch", params: { ...params, choice: "use_branch" }, ...available },
+  ];
 }
 
 /** Response header on `GET /board/scene` with the base scene's `seq` (see `boardSceneBaseSchema`). */
