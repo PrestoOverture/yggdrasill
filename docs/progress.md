@@ -1318,4 +1318,21 @@ The frontend items wait for the person's choice of seat while Gemini is out.
   - A durable, coalesced upkeep wake follows each merge.
 - **Merging 36.2 onto 36.1.** Four conflicts: HUD fields, imports, the landing return value and two docs paragraphs. Claude resolved them by keeping both sides.
   - Checks on `main` (`9c8b35a`): 1011 pass, 4 skip, 0 fail; typecheck and build OK.
-- **Stopped here at the person's request (they are shutting the computer down).** Next: 36.3 (Gemini), the Board UI for both. Then a UI acceptance run. Nothing from 32.x onwards after `58e514c` is pushed yet; push only on the person's word.
+- **Stopped here at the person's request (they are shutting the computer down).** Next: 36.3 (Gemini), the Board UI for both. Then a UI acceptance run.
+
+## Status at end of session (2026-12-22)
+
+**Pushed `58e514c..2c384a6` on the person's word**: 35.1–35.3, the Board truth roundtable, 36.1 and 36.2. No tasks are running and none are scheduled.
+
+Last full checks were on `9c8b35a`: 1011 pass, 4 skip, 0 fail; typecheck and build OK. Only docs changed after that.
+
+**Next, in order:**
+1. **36.3 (Gemini, `apps/web`):** the Board UI for 36.1 and 36.2. Spec: `docs/board-truth-roundtable/decision.md`. The server fields are already on `main`.
+   - Board sync badge: pending with "Commit to <branch>", diverged with the choices.
+   - Pills that count features and highlight them; "N Tasks merged" as its own line.
+   - "No decisions pending" with the clickable factual line.
+   - The three check-health states with one-click fixes; unbound tests.
+2. **UI acceptance 36:** Claude writes the scenarios and Gemini runs them, demo and live. Neither the 35.x UI nor 36.x has had a live acceptance run yet.
+3. **Small leftover:** a recovery journal for `commit_board` (see 36.1).
+
+The work after that is in `docs/roadmap.md` → Next.

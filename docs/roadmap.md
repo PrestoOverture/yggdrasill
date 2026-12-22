@@ -197,6 +197,8 @@ Design: `architecture.md` → "Board mode: act on the Board, see what is coming 
 
 ## Next
 
+**Current (2026-12-22): Board truth** (from dogfooding; roundtable closed 2026-12-20, `docs/board-truth-roundtable/decision.md`). Server side done (36.1 Board edits on a local ref, 36.2 Board counts, report validation, check health, upkeep after Merge). Open: 36.3 the Board UI (Gemini), then UI acceptance 36. Details: end of `progress.md`. This comes before the list below.
+
 Updated 2026-12-12. Since 2026-12-09: Add project opens the macOS folder window directly and fast, duplicate sidebar controls removed (tasks 22.1–22.5), found by the person while opening the app before the RealWorld warm-up. Since the 2026-12-07 night run: agent markdown, Board-language rail, coordinator "not running" state, Copy Markdown, CSP (tasks 20.1–21.2). Earlier (night run): Done since M12: worker temp cleanup (shared adapter install outside server data, orphan scratch sweep; this machine 2.2 GB → 20 MB), Task workers without the person's MCP servers / connectors / user settings (decision after looking at other agents), structured project-wide title / quota code / acceptance activity, coordinator `ask_question` (roundtable, live check PASS), M12 feature on this repo's Board (gap 0).
 
 1. **Dogfood Board mode** on real work and decide, from use, whether pre-dispatch coordinator proposals are worth adding (deferred by the M12 roundtable), whether Gemini's M12 dissent ever matters, and whether moot coordinator questions need a Dismiss control.
