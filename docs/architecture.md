@@ -1,5 +1,7 @@
 # Architecture — Yggdrasill
 
+Behaviour moves from this file to `openspec/specs/` one area at a time, as changes touch it. Where the two disagree, the spec wins.
+
 This is the contract between parallel workers. If an implementation needs to deviate, change this file in the same commit and say so in the handoff.
 
 ## Repository layout
@@ -342,7 +344,7 @@ API additions (M2) include `GET/POST /api/presets`, `PATCH/DELETE /api/presets/:
 
 ## Project conversation and Tasks (M8, decided 2026-12-03)
 
-Roundtable record: `progress.md` (2026-12-03) and `docs/m8-roundtable/`. This section is the contract; M2 runs and free sessions stay as History.
+Roundtable record: `archive/progress.md` (2026-12-03) and `docs/m8-roundtable/`. This section is the contract; M2 runs and free sessions stay as History.
 
 - **One window, one conversation per project.** A project is keyed by its Git common directory (linked worktrees of one repo are one project). It has exactly one **conversation**: a durable transcript in SQLite, driven by a **coordinator** session. The coordinator (MCP-capable) is chosen in Settings → Agents, not on project open (superseded 2026-12-13, see "Agents and models in Settings"). Changing it later, or replacing a lost session, starts a fresh coordinator from a bounded briefing (project instructions and decisions, `get_board` summary, open and recent Tasks, recent turns); switching to another provider asks first.
 - **Server-owned state.** Instructions and decisions (editable in project settings, exportable), Tasks, evidence, approvals and delivery records live in SQLite. Nothing needed to continue lives only in an agent's context. After a restart the server reconciles Tasks with Git and marks in-flight turns `interrupted`.

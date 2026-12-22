@@ -1,0 +1,35 @@
+schema: yggdrasill
+skillsScope: project
+
+context: |
+  Yggdrasill is a local app that runs many coding agents in one window, with a
+  Board that shows a project's features and the tests that prove them.
+
+  Principles:
+  - Code draws, agents fill, code checks, humans confirm.
+  - Facts come only from scripts (git, test runs). Agent-written items are inference until verified.
+  - Local only: the server binds 127.0.0.1; token and Origin checks on every request; secrets never reach the client.
+
+  Seats: Codex owns apps/server and packages/protocol. Gemini owns apps/web.
+  Claude plans, reviews, merges and archives.
+  Shared files are edited additively. A protocol change lands before the web work that uses it.
+
+  Standing checks for every change: `bun install && bun test && bun run typecheck && bun run build`, all green.
+  Tests never call real agent CLIs or the network.
+
+  openspec/specs is the source of truth for behaviour. An area with no spec yet is
+  still described by docs/architecture.md and docs/board-format.md; where they
+  disagree with a spec, the spec wins. docs/archive is history, not current behaviour.
+
+  Write artifacts in English.
+
+rules:
+  specs:
+    - Before the first change to an area that has no spec, read its section in docs/architecture.md and check it against the code. Write only the requirements this change touches; do not migrate the whole area.
+  design:
+    - Write design.md only for a roundtable decision or when the approach is not obvious from the specs. For a roundtable, record the decision, the alternatives and any dissent.
+
+operations:
+  archive:
+    guidance:
+      - Only Claude archives, after every group is merged to main, the checks are green and acceptance has passed.

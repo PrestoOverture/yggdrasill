@@ -1336,3 +1336,5 @@ Last full checks were on `9c8b35a`: 1011 pass, 4 skip, 0 fail; typecheck and bui
 3. **Small leftover:** a recovery journal for `commit_board` (see 36.1).
 
 The work after that is in `docs/roadmap.md` → Next.
+
+**Archived 2026-12-22.** The project now uses OpenSpec: work in progress is in `openspec/changes/`, finished work in `openspec/changes/archive/`, and what comes next in `docs/roadmap.md`.
