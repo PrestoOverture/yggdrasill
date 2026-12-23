@@ -1,0 +1,189 @@
+# Spec Delta
+
+## Purpose
+
+Defines who can change the live Board, how concurrent edits are handled and when a Git branch receives a snapshot.
+
+## ADDED Requirements
+
+### Requirement: Live Board per Git branch
+The server SHALL keep edits in local Git history for the registered checkout’s branch. Ordinary Board reads use that history when present and the checkout file otherwise. Saving an edit SHALL leave the branch tip, index and checkout alone.
+
+#### Scenario: Switch back after a restart
+- **WHEN** a person returns to a branch with unpublished edits
+- **THEN** the edits are still live on that branch and absent from other clones of the branch
+
+### Requirement: Starting a Board
+The first edit SHALL start from the committed Board if tracked, otherwise from the checkout draft if present, otherwise from an empty Board at revision zero.
+
+#### Scenario: Staged Board changes
+- **WHEN** a person has staged edits to a tracked Board before the first agent write
+- **THEN** the write starts from the committed version and leaves those staged changes intact
+
+### Requirement: Revision conflicts
+Each ordinary edit SHALL require the expected revision and advance it once. A revision mismatch SHALL return a conflict with the current revision and relevant Board data. A concurrent change to the Git branch tip or local Board tip during the write SHALL prevent that write from replacing it.
+
+#### Scenario: Concurrent edits
+- **WHEN** two agents edit the same revision in one server
+- **THEN** one succeeds and the other receives the new revision
+
+### Requirement: Unsafe checkout
+The server SHALL refuse edits on a detached checkout, during a merge or rebase, with an unresolved Board conflict or through a symlinked Board path.
+
+#### Scenario: Rebase in progress
+- **WHEN** an agent tries to save during a rebase
+- **THEN** the Board stays at its previous revision
+
+### Requirement: Agent access
+Board tools SHALL allow reads in read-only sessions and withhold editing tools from Task workers and read-only participants. A coordinator write SHALL require the selected session and the same active turn through authorization of the save.
+
+#### Scenario: Stop during a write
+- **WHEN** the coordinator turn ends before the final save authorization
+- **THEN** the edit is rejected
+
+### Requirement: Focused reads
+Agents SHALL be able to read the Board or select one feature or a nonempty list of unique features. Combining selectors is invalid. An unknown feature SHALL cause a 404 error. For a list, the error identifies every missing feature.
+
+#### Scenario: Focus on one feature
+- **WHEN** an agent requests one feature
+- **THEN** the reply limits features to that selection and retains the Board revision, settings, branches and project-wide coverage gap
+
+### Requirement: Summary and detail
+A summary SHALL give behaviour totals, sample counts by status, nonpassing samples with reasons and configured report and timeout overrides. Default detail SHALL give the behaviours and individual samples with their bindings and statuses.
+
+#### Scenario: Mixed passes
+- **WHEN** one sample is verified, one passed without proof and one is stale
+- **THEN** only the stale sample appears in the attention list
+
+### Requirement: Draft request
+Drafting SHALL return 409 for an agent without MCP support. The server SHALL start a Draft board session and ask it to inspect the project and existing Board, reuse identities, map user-visible features, cite relations, bind existing tests and configure JUnit where supported.
+
+#### Scenario: No reporter
+- **WHEN** the project cannot produce JUnit
+- **THEN** the draft instructions ask the agent to leave the command unset and explain why
+
+### Requirement: Board description
+Agents SHALL be able to update the trunk sentence, content language and coverage exclusions independently. The default language is English.
+
+#### Scenario: Change the language
+- **WHEN** an agent changes just the language
+- **THEN** the existing trunk and excluded paths remain
+
+### Requirement: Board branches
+Agents SHALL be able to append, rename and describe branches, and remove only empty ones. Unsorted is reserved. Assigning a feature to an unknown branch SHALL fail.
+
+#### Scenario: Occupied branch
+- **WHEN** an agent requests removal while features remain
+- **THEN** the server refuses and keeps the branch and its features
+
+### Requirement: Immediate edits
+Agent edits SHALL take effect immediately. Updating a feature merges behaviours and samples by identity, preserving omitted items and existing bindings. Legacy approval flags SHALL have no effect and disappear on the next edit.
+
+#### Scenario: Rewrite a sample
+- **WHEN** an agent changes a sample’s text
+- **THEN** the same sample keeps its test and needs no approval
+
+### Requirement: Protected entries
+Agents SHALL be able to write and switch between intent, inference and hypothesis. They SHALL NOT create, edit, rebind or remove facts or human verdicts, or delete a feature containing either.
+
+#### Scenario: Protected sample
+- **WHEN** an agent tries to replace a verdict with an inference in a batch
+- **THEN** the entire edit is rejected
+
+### Requirement: Item removal
+The server SHALL reject a missing or ambiguous removal target. When a behaviour and sample share an identity, an agent must specify which kind to remove.
+
+#### Scenario: Shared identity
+- **WHEN** the kind is omitted for a shared identity
+- **THEN** the error names both kinds and neither item is removed
+
+### Requirement: Feature mappings
+The server SHALL replace a feature’s path patterns together. Mappings, coverage exclusions, bound test files and configured test and report locations must be repository-relative and remain inside the repository after resolving links.
+
+#### Scenario: Escaping path
+- **WHEN** a report would be created under a directory linked outside the repository
+- **THEN** the setting is refused
+
+### Requirement: Test binding
+The server SHALL require an editable sample, existing file and full test name. Fully recognized JS and TS tests require exact suite and template names. A mismatch SHALL suggest up to three nearby names. Incomplete or unsupported source analysis permits an unverified binding.
+
+#### Scenario: Dynamic title
+- **WHEN** a test title cannot be resolved statically
+- **THEN** the agent can save the binding without confirmation of the name
+
+### Requirement: Saving test settings
+Saving a test command SHALL NOT run it. The command must be one nonblank line of at most 500 characters. The working directory must exist. Timeout is 10–3600 whole seconds, default 900. Replacing the command clears omitted overrides.
+
+#### Scenario: No report destination
+- **WHEN** a standalone or batched save sets neither a report path nor a reference to $YGG_JUNIT_PATH
+- **THEN** the server saves the command with a warning
+
+### Requirement: Atomic batches
+Agents SHALL be able to combine one or more edits to features, items, mappings, bindings, settings, branches, metadata and relations in order at one revision. Invalid operations abort the batch. A batch confirms its bindings only if every binding was verified.
+
+#### Scenario: Create then bind
+- **WHEN** the last operation binds a newly added sample to a missing file
+- **THEN** the error identifies the operation and no part of the batch is saved
+
+### Requirement: Acknowledging a feature
+An agent SHALL be able to acknowledge an existing feature without changing its contents.
+
+#### Scenario: No semantic change
+- **WHEN** an agent acknowledges a feature at the current revision
+- **THEN** the revision advances once and the feature stays intact
+
+### Requirement: Moving a feature
+A person SHALL be able to move a feature to an allocated place or the next place in an existing branch. Occupied targets swap the two features. A stale revision SHALL return 409 with the current view.
+
+#### Scenario: Cross-branch swap
+- **WHEN** a person moves a feature onto a feature in another branch
+- **THEN** the displaced feature takes the original branch and place of the moving feature
+
+### Requirement: Publication state
+The Board SHALL report agreement for identical snapshots, count local revisions still awaiting publication and report divergence for independent, conflicting branch edits. Divergence SHALL include available revisions, with zero for deletion.
+
+#### Scenario: Equal revision numbers
+- **WHEN** a hand commit gives the tracked Board different content at the same revision as the local Board
+- **THEN** the scene still reports divergence
+
+### Requirement: Publication safeguards
+Publication and divergence resolution SHALL require the branch, branch tip, local Board tip and revision the person inspected. A stale choice SHALL fail with a conflict.
+
+#### Scenario: Another edit before confirmation
+- **WHEN** the person tries to publish a snapshot after another edit
+- **THEN** the server rejects the request and preserves the newer edit
+
+### Requirement: Explicit publication
+A person SHALL be able to publish pending edits in one Board-only commit. The server SHALL refuse an unsafe checkout update and identify overlapping local changes. Unrelated staged changes stay staged.
+
+#### Scenario: Unpublished work overlaps
+- **WHEN** the person has uncommitted edits to the tracked Board
+- **THEN** publication reports the blocking path and leaves the local Board pending
+
+### Requirement: Resolving divergence
+For diverged versions the server SHALL offer keeping local edits pending or adopting the branch version. Both choices retain both histories and leave the Git branch unchanged. Divergence blocks direct publication and new integration.
+
+#### Scenario: Keep local edits
+- **WHEN** the person chooses the local Board
+- **THEN** the next scene offers publication against the current branch tip
+
+### Requirement: Publication through Merge
+Integration SHALL pin the target branch’s local Board when present and include it in the candidate before checks. Confined, host and control checks use the pinned settings. Merge publishes that snapshot with the candidate in the same commit.
+
+#### Scenario: Edit after Ready
+- **WHEN** a Board edit arrives after the candidate is Ready and the target stays unchanged
+- **THEN** the candidate remains usable and merging it leaves the later edit pending
+
+### Requirement: Edit summaries
+Agent writes SHALL accept an optional nonblank single-line summary of at most 120 characters for local history. The server derives a default from the operation or batch and applies session redaction to the subject.
+
+#### Scenario: Unnamed batch
+- **WHEN** an agent updates a feature and the Board description without supplying a summary
+- **THEN** the history subject names both operations
+
+### Requirement: Draft guidance
+The draft prompt SHALL request 5–12 user-visible features in 3–6 branches, content in the Board language and one to three batches. It asks for obsolete entries to be removed and unrelated files to be excluded from coverage.
+
+#### Scenario: Gaps in tooling
+- **WHEN** unmapped files support development only
+- **THEN** the draft instructions direct the agent to exclude them from coverage
