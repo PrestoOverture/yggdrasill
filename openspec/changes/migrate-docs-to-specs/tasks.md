@@ -27,9 +27,9 @@ Groups 2, 3, 4 and 5 don't depend on each other. Group 6 starts when they are al
 
 ## 5. Gemini: web
 
-- [ ] 5.1 Write `web/shell`, `web/conversation` and `web/task-panel`; evidence in `coverage/web.md`
-- [ ] 5.2 Write `web/board` and `web/settings`, same evidence rule
-- [ ] 5.3 Finish `coverage/web.md`: every old section assigned to this group has a row; strict validation passes
+- [x] 5.1 Write `web/shell`, `web/conversation` and `web/task-panel`; evidence in `coverage/web.md`
+- [x] 5.2 Write `web/board` and `web/settings`, same evidence rule
+- [x] 5.3 Finish `coverage/web.md`: every old section assigned to this group has a row; strict validation passes
 
 ## 6. Claude: review, history and cleanup
 
