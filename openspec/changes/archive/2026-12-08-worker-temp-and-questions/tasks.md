@@ -1,0 +1,15 @@
+# Tasks
+
+- [x] 19.1 Worker temp folders cleaned up (`12aebaf`)
+- [x] 19.1b Shared adapter install outside server data (`5bba9a2`, `914b235`)
+- [x] 19.2 Workers without personal MCP servers, connectors or settings (`f5e6d50`, `b1aa9f0`)
+- [x] 19.3 Structured data in place of English strings (`35f785b`, `a93e0de`)
+- [x] 19.4 Web: use that structured data (`4fee955`, `0d3e225`)
+- [x] 19.5 The coordinator can ask the person a question (`ed03962`)
+- [x] 19.6 Web: question text and replaced questions (`a469b48`)
+- [x] 20.1 The coordinator's name and "not running" state (`0c23fdc`, `8ec7f97`)
+- [x] 20.2 Render agents' Markdown (`69f84ce`, `8ed53d9`)
+- [x] 20.3 Board rail in the Board's language (`c700be7`, `8238fc9`)
+- [x] 20.4 The scene states its language (`c6fb0f2`, `6125317`)
+- [x] 21.1 Content-Security-Policy on the page (`3d3bee9`, `4a0538b`)
+- [x] 21.2 Copy Markdown (`8331167`, `123eb88`)

@@ -1,0 +1,15 @@
+# Tasks
+
+- [x] 15.11 Web: Verify from the Board scene (`4078966`, `4a94dd0`)
+- [x] 16.1 Server: the coordinator can read a Task's diff; quiet read commands (`c0654e8`, `bfc3066`)
+- [x] 16.2 Protocol and server: review before Ready (`5534793`, `373d959`)
+- [x] 16.3 Web: review state and verdict (`63f8798`, `ce6d979`)
+- [x] 16.4 Server: failed cards keep their check results (`56be55c`, `6c3e004`)
+- [x] 16.5 Fix a flaky test in `get_task_diff` (`576c7c6`)
+- [x] 16.6 Web: check results on failed cards (`334bc89`, `df6def6`)
+- [x] 16.7 Server: partial checks go through review (`7c13211`, `6da9bf1`)
+- [x] 16.8 Server: quiet line reads; a card when the target moved (`e61ca4a`, `60f5d15`)
+- [x] 16.9 Web: the Task's own tests come first (`0d0ed64`)
+- [x] 16.10 Server: the Task's own tests kept before the cap (`4e0b72e`)
+- [x] 16.11 Server fixes from acceptance round 1 (`c91ef3b`)
+- [x] 16.12 Web fixes from acceptance round 1 (`9e011e7`)

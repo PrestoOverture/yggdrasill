@@ -9,7 +9,7 @@
 - **Owner:** <!-- Codex / Gemini, and which part -->
 - **In scope:** <!-- directories or files that may change -->
 - **Out of scope:** <!-- what must not change -->
-- **Follow:** <!-- specs, docs/architecture.md sections, rules specific to this change -->
+- **Follow:** <!-- specs, rules specific to this change -->
 
 ## Success Conditions
 

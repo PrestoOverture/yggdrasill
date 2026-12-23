@@ -1,0 +1,107 @@
+# Progress — Yggdrasill
+
+## 2026-11-22 — project started
+
+- Direction set with the user in the c2c session (three-way discussion Claude / Codex / Gemini): own app from scratch, separate from c2c; MVP = many agents in one window + orchestration presets + chat ⇄ board toggle. The user delegated all M1–M3 decisions to Claude and left.
+- Repo initialised; Yggdrasill concept PRD moved to `docs/board-vision.md`; new `prd.md`, `architecture.md`, `roadmap.md`, `tech_stack.md`, `AGENTS.md`, `CLAUDE.md` written.
+- Environment: bun 1.4.0, node 24.6; installed agent CLIs: claude 2.1.330, codex 0.171.0, opencode 1.15.5, gemini 0.42.0 (individual accounts not served). Antigravity CLI not on PATH (`~/.antigravity/antigravity/bin/agy` is a broken symlink). Qwen / Kimi / MiMo / DeepSeek / MiniMax CLIs not installed → covered by the registry and fake-agent tests only.
+
+## Task log
+
+| Task | Worker / job | Result |
+|---|---|---|
+| 1.1 Scaffold | Codex `e6189b53` (92k tok) | evidence passed (6 tests); falsification n/a (empty base); merged `5002765` |
+| 1.3 Web chat mode | Gemini (worktree `gemini/t13`) | Claude re-ran install/test/typecheck/build (19 tests); 2 mutations caught; merged `b16e37f` |
+| 1.4 Board backend | Codex `e41b8f0a` (103k) + rework `a1af2399` (23k) | evidence passed, falsified; review found older-clean-run → untested (should carry over); fixed in rework; merged `c50c94c` |
+| 1.2 Agents/sessions | Codex `2088d905` (172k) + sync rework `f43b7ef0` | evidence passed, falsified; merge conflicted with 1.4 (routes, package.json) → resolved via sync_target; merged `fd2acda` |
+| 1.5 Web board mode | Gemini (`gemini/t15`) | Claude re-ran checks (45 tests on merge); merged `a06f015` |
+| live smoke (Claude) | server on :4399, real CLIs | Codex session via codex-acp: PONG streamed, turn_end OK. Claude session failed: claude-agent-acp bundled binary → "spawn Unknown system error -88"; CLAUDE_CODE_EXECUTABLE=<local claude> fixes it → folded into 1.6. Generic start error hid the cause → also 1.6 |
+| 2.2 Presets + worktrees | Codex `f285894e` (81k) | evidence passed, falsified; merged `51e7733` |
+| 2.1 MCP server + board tools | Codex `eefc7d47` (118k) | evidence passed, falsified (fixture extended, expected); merged `6c4c7cd` |
+| 2.3 Run engine | Codex `15670b22` | running |
+| 1.6 Integration + e2e | Codex `d866f456` | running |
+| 2.4 Orchestration UI | Gemini (`gemini/t24`) | running |
+| 1.6 Integration + e2e | Codex `d866f456` (130k) | evidence passed, falsified; merged `3d3e7ed` |
+| 2.4 Orchestration UI | Gemini (`gemini/t24`) | Claude merged main into branch, re-ran checks (86 tests); secret-omission mutation caught; merged `06e43eb` |
+| 2.3 Run engine | Codex `15670b22` (137k) + sync `396a18db` | evidence passed, falsified; conflict with 1.6 resolved; merged `4cb4f6c` |
+
+## Real Tests
+
+| Milestone | Result | Notes |
+|---|---|---|
+| M1 | PASS 2026-11-22 (approval not exercised live) | `bun run start` on :4401, scratch data dir, T3 browser tab. Added this repo via UI; Claude Code and Codex sessions side by side; both streamed (Claude wrote a file via its Write tool, Codex ran `rg` and answered); Codex `sleep 90` cancelled → "Turn ended: cancelled"; page reload replayed all history; Board: Run tests → 2 features passed (dashed green), Web workspace untested (its bound test was renamed by task 1.3 — the board caught the drift); L0 → L1 → L2 test detail works. Approvals not triggered live: Codex config `approval_policy = "never"`, Claude did not ask — approval path covered by the e2e test with the fake agent. Nits: tool call stays "in progress" after cancel; duration shows float noise (6.936999 ms); seeded samples are labelled `fact` though the sample↔test link is an agent inference. |
+| M2 | FAIL→fix 2026-11-22 | Scratch repo `scratchpad/ygg-rt2`. Roundtable (Claude + Codex, 2 rounds, Claude synthesizes): PASS — synthesis named the participants' disagreement (TypeError vs RangeError); snapshot worktrees removed. Lead–workers (Claude lead → Codex worker): Claude found the `yggdrasill` MCP tools, called delegate + wait_worker, worker edited files and ran tests in its worktree — but left changes uncommitted, so UI "Merge" reported merged while main was unchanged. Fix contract `75febabd` (auto-commit worker output, `nothing_to_merge` status). Re-run after fix. |
+
+(Task log continued)
+| 3.2 Board upkeep UI | Gemini (`gemini/t32`) | merged main in, re-ran checks (109 tests), WS-filter mutation caught; merged `368895c` |
+| 3.1 Board upkeep backend | Codex `f470c7f9` | running |
+| 2.5 Worker auto-commit fix | Codex `75febabd` | running |
+| 3.1 Board upkeep backend | Codex `f470c7f9` (146k) + sync `b8e2daa1` (58k) | evidence passed, falsified; 7-file conflict resolved via sync; merged `e3a5abb` |
+| — | Codex quota | 2026-11-22 ~20:00 local: Codex hit its usage limit (reset 23:19) during the 2.5 fix (`75febabd`, discarded; partial diff handed over). Remaining tasks moved to Gemini. |
+| 3.3 Polish + README + board refresh | Gemini (`gemini/t33`) | re-ran checks (117 tests); turn-end tool status mutation caught; merged `90c3aa3` |
+| 2.5 Worker auto-commit + nothing_to_merge | Gemini (`gemini/t25`) | merged main in, re-ran checks (120 tests); disabling auto-commit fails 3 tests; merged `f13d912` |
+
+| M3 | PASS 2026-11-22 | Local clone of c2c. "Draft board" with Claude → 9 behaviour-first features (e.g. "Delegate a task to Codex with a Goal Contract", "Jobs survive restarts and every outcome is logged"), all unconfirmed (dashed), 49 samples bound to real tests, slots row-major. Inefficiency: ~490 MCP tool calls (350 bind_sample) and rev 68 for one draft → add a batch write tool. UI "Confirm all drafts (9)" → 9/9 confirmed. Mark as read → commit touching `mcp/src/evidence.ts` → reload: only "Independent verification evidence for every handoff" marked changed, strip shows the commit; Mark as read clears it. |
+| M2 (re-run) | PASS 2026-11-22 | After 2.5: Codex worker failed (Codex quota exhausted) — lead reported `wait_worker` status error correctly. Re-run with worker overridden to Claude (preset override): worker edited + tested, server auto-committed `ygg worker <id>: …` on `ygg/<id>`, UI Merge → merge commit on main, `bun test` green, worktree clean. Roundtable passed in the first run. |
+
+## Status at end of 2026-11-22 session
+
+M1, M2, M3 implemented and Real-Tested (all PASS; M2 after one fix). 120 tests, typecheck and build green on `main`.
+
+Known gaps / next candidates:
+1. Board draft is token-heavy (~490 MCP calls for 9 features): add a batch write tool and have the draft set `testCommand`.
+2. ~~Board draft cost~~ fixed by 4.1; real-repo board flow fixed by 4.3–4.5.
+2b. ~~Approval flow untested live~~ tested live 2026-11-23 (Claude + Codex).
+3. Agents other than Claude / Codex not live-tested — installed + ACP initialize OK 2026-11-23, waiting on logins; `mimo acp` verified.
+4. ~~Error reason hidden~~ fixed by 4.2.
+5. Falsification (c2c evidence) not integrated: board never shows solid green by design.
+6. Server bundle 10 MB (TypeScript parser for bodyHash).
+
+## 2026-11-22 (evening) — follow-ups via Gemini (Codex out of quota; user: "Codex额度没了可以用Gemini继续", model Orchestrator Neon)
+
+| Task | Worker | Result |
+|---|---|---|
+| 4.1 Batch board writes (`apply_board_changes`, `set_test_command`), draft prompt uses them | Gemini (`gemini/t41`) | checks re-run (124 tests); disabling batch atomicity fails 2 tests; merged `2dc165a`. **Live**: redraft of a c2c clone = 10 tool calls / rev 2 (was ~490 / rev 68), 12 features, testCommand set |
+| 4.2 Real failure reasons + quota detail | Gemini (`gemini/t42`) | checks re-run (131 tests); disabling quota detection fails 4 tests; merged `0726b32`. **Live**: Codex session → `error: Agent prompt failed: You’ve hit your usage limit … 11:19 PM`, `status error detail quota` |
+| 4.3 `testCwd` + JUnit path resolution + failed-run visibility | Gemini (`gemini/t43`) | running — live redraft showed all 72 samples untested: JUnit paths are relative to `cd mcp`, samples repo-relative; run exit 1 (clone without node_modules) not visible in UI |
+| 4.3 `testCwd`, JUnit path resolution (cwd-relative + unique suffix fallback), failed-run banner | Gemini (`gemini/t43`) | checks re-run (136 tests); removing cwd-relative resolution fails the subdirectory test; merged `a12995d`. Live re-check blocked by the next defect |
+| 4.4 Async test runs + configurable timeout | Gemini (`gemini/t44`) | running — live: c2c suite takes ~132 s, board test-run is synchronous with a hard 120 s timeout → HTTP 504, no results |
+| 4.4 Async test runs (202/409, `testTimeoutSec`, `runningRun`) | Gemini (`gemini/t44`) | checks re-run (139 tests); removing the concurrent-run guard fails a test; merged `639a3f5`. **Live** on c2c clone: 202, concurrent 409, 134 results ingested, all 72 samples matched (4.3 confirmed) — but all `stale` |
+| 4.5 Per-feature dirty staleness (`dirtyFiles`, `.yggdrasill/` ignored) | Gemini (`gemini/t45`) | checks re-run (144 tests); reverting to run-wide dirt fails 4 tests; merged `5203939`. **Live end-to-end on the c2c clone**: Claude drafts 12 features in 10 tool calls → Run tests (async, 134 results, exit 0) → all 72 samples `passed_unfalsified`, every card dashed green |
+
+## 2026-11-23 (night) — live agent tests + follow-ups via Codex (user asleep; Gemini CLI not to be tested: personal-account ban risk)
+
+Live tests on `scratchpad/ygg-approve` (server :4402, scratch data dir). Claude's default model was out of credits → `Agent prompt failed: … out of usage credits` + `status error detail quota` (4.2 confirmed live); used profiles with `claude-sonnet-5-5` / `claude-haiku-5-5`.
+
+| Check | Result |
+|---|---|
+| Claude approvals (repo `.claude/settings.json` `defaultMode: default`) | PASS: approve → file edited; reject → tool failed, file unchanged; cancel while awaiting → `approval_resolved null`, turn cancelled; server restart while awaiting → session `interrupted`, approval resolved null, no orphan adapter processes; resume → `loadSession` restored context |
+| Codex approvals | `CODEX_CONFIG` approval keys ignored / `untrusted` rejected; `INITIAL_AGENT_MODE=read-only` → approval request → allow_once → command ran. PASS |
+| Claude subagents | background subagents ran; their tool calls appear flat in the parent; after turn_end Claude spoke again (agent_message never final, status idle) → task 5.3 |
+| Idle sessions after restart | prompt → 409, no UI resume → task 5.1 |
+| Other agents (installed tonight: qwen 0.28.4, kimi 2.7.2, mimo 0.1.17, dsh 0.2.2-rc.5, mcode 0.7.9) | ACP initialize OK for all. Need login: Qwen (`qwen` → /auth), Kimi (`kimi` → /login), MiniMax (`mcode login`), OpenCode (`opencode auth login`), MiMo (`mimo` first-run OAuth), DeepSeek (`DEEPSEEK_API_KEY` as a profile secret). OpenCode and MiMo end the turn with 0 tokens and no error when not signed in → task 5.3 flags empty turns. `mimo acp` verified. |
+| Dogfood: Yggdrasill's own board (clone) | Sonnet draft: 5 board tool calls, 12 features; test run 147 results exit 0 → 37 passed_unfalsified, 2 stale (bound before those tests changed — correct), 1 untested: agent bound a misspelled test name and bind_sample accepted it → task 5.4 |
+
+| Task | Worker | Result |
+|---|---|---|
+| 5.1 Idle sessions auto-resume on prompt; Resume for error sessions; 400s list zod issue paths | Codex `b1e58897` (87k) | evidence passed, falsified (4 tests fail on revert); merged `408967e` |
+| 5.2 ACP permission modes (`SessionInfo.mode`, `POST /api/sessions/:id/mode`, `profile.defaultMode`, pane dropdown) | Codex `63ba77ae` (123k) + sync `08a995ec` | evidence passed, falsified; docs conflict with 5.1 resolved; merged `f712d45`. **Live**: Claude lists default/acceptEdits/plan/auto/bypassPermissions, switch to acceptEdits → edit without approval; Codex lists read-only/workspace-write/agent/agent-full-access, switch to read-only → approval requested; unknown mode → 400 |
+| 5.3 Subagent sessions (`clientCapabilities.subagents`, `subagent` event, child updates tagged `subagentId`), post-turn `running/background` → idle after 3 s, `no_output` hint with auth descriptions, MiMo registry | Codex `03abe94d` (154k) | evidence passed, falsified; merged `9ecf7a2`. **Live**: Claude 2 parallel subagents → `subagent` events + tagged tool calls, background phase → idle, final message finalized; unsigned OpenCode → `no_output` + "Run `opencode auth login`" |
+| 5.4 bind_sample verifies the test exists (closest-name suggestions, `verified:false` for unparseable) | Codex `9a586637` (69k) | evidence passed, falsified; merged `a5a23c7`. **Live**: Claude bind with the misspelled name → rejected with the right name first; retried → sample `passed_unfalsified` |
+| 5.5 MCP `get_board` read tool (also for read-only sessions); draft prompt reads first | Codex `f5cd7165` (86k) | found live: agent could not look up feature ids/rev (2 failed binds). Evidence passed, falsified; merged `c52730c`. **Live**: one get_board call → feature id, rev 4, sample statuses |
+
+Open after this session: user logins for Qwen/Kimi/MiniMax/OpenCode/MiMo + DeepSeek API key, then live prompts; MCP tool calls ask for approval even in Claude acceptEdits (expected Claude behaviour); falsification integration (waiting on the user); map UX polish (needs the user).
+
+## Status at end of 2026-11-23 session
+
+`main` at the commit after `327d464`; 167 tests, typecheck and build green. M1–M3 plus follow-ups 4.1–4.5 and 5.1–5.5 done and verified live. Docs (`architecture.md`, `roadmap.md`, `README.md`) updated for modes, resume, subagents, `get_board` and `bind_sample` verification.
+
+Next session, in order:
+1. If the user has signed in: live-prompt Qwen, Kimi, MiniMax, OpenCode, MiMo, DeepSeek (profile with `DEEPSEEK_API_KEY` secret) — scratch data dir, scratch repo, one prompt + one tool call + one approval each. Never Gemini CLI.
+2. Falsification integration design (user said: wait a few days).
+3. Map UX polish with the user.
+4. Step 1b (other window) — user's call.
+
+Environment notes: Claude's default model was out of credits on 2026-11-23 → live tests used `claude-sonnet-5-5` / `claude-haiku-5-5` profiles. Codex user config is `approval_policy="never"`; to see Codex approvals, use mode `read-only` (profile Default mode).
+
+

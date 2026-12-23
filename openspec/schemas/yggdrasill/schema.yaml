@@ -11,7 +11,7 @@ artifacts:
 
       Sections:
       - **Goal**: One or two sentences: what is true when this is done, and why. Describe the outcome, not the steps.
-      - **Constraints**: Scope (directories or files that may change) and what is out of scope; which seat owns which part; the specs and `docs/architecture.md` sections to follow; any rule specific to this change. Standing rules live in `openspec/config.yaml`; don't repeat them.
+      - **Constraints**: Scope (directories or files that may change) and what is out of scope; which seat owns which part; the specs to follow; any rule specific to this change. Standing rules live in `openspec/config.yaml`; don't repeat them.
       - **Success Conditions**: Numbered. Each one is checkable: a command with its expected result, a test that must exist and pass, or an observable behaviour. Lasting product behaviour also becomes a requirement with scenarios in specs; refer to it here instead of restating it. The standing checks (install, test, typecheck, build) always apply and need no entry.
       - **Capabilities**: Identify which specs will be created or modified:
         - **New Capabilities**: List capabilities being introduced. Each becomes a new `specs/<capability-path>/spec.md`. Name each capability for a durable system behavior (for example, `user-auth`), not the work in this change (for example, `add-login-endpoint`). Choose a cohesive boundary that can own related requirements as the system evolves; avoid broad catch-all capabilities. Use kebab-case for path segments you introduce (e.g., `user-auth` or `identity/user-auth`) and follow the project's existing spec organization.

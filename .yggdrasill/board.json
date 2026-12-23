@@ -1,10 +1,11 @@
 {
   "version": 1,
-  "rev": 23,
+  "rev": 24,
   "testCommand": "bun test --reporter=junit --reporter-outfile=\"$YGG_JUNIT_PATH\"",
   "testTimeoutSec": 900,
   "coverageIgnore": [
     "docs",
+    "openspec",
     "prototypes",
     "README.md",
     "README.zh-CN.md",

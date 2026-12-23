@@ -34,13 +34,13 @@ Groups 2, 3, 4 and 5 don't depend on each other. Group 6 starts when they are al
 
 ## 6. Claude: review, history and cleanup
 
-- [ ] 6.1 Spot-check at least five requirements per spec against their evidence; every section of both old docs has a row in some coverage table; decide on each finding
-- [ ] 6.2 Split `docs/archive/` and the record folders under `docs/` into dated archive entries; the `log.md` files together contain every line of the old progress log; `openspec validate --archived` passes
-- [ ] 6.3 Create proposal-only changes for the Board UI (36.3) and for the Board publish recovery; both show in `openspec list`
-- [ ] 6.4 Write `openspec/ideas.md` from the open items in `docs/roadmap.md`, `docs/prd.md` and `docs/board-vision.md`; it fits on one page
-- [ ] 6.5 Move both old docs to `sources/` and remove the rest of `docs/` except `images/`; `git grep` finds no live link to a removed doc
-- [ ] 6.6 Update `CLAUDE.md`, `AGENTS.md`, `openspec/config.yaml` and the Board's ignored paths for the new layout; no mention of the old docs as a source remains
-- [ ] 6.7 Rerun the standing checks on `main`
+- [x] 6.1 Spot-check at least five requirements per spec against their evidence; every section of both old docs has a row in some coverage table; decide on each finding
+- [x] 6.2 Split `docs/archive/` and the record folders under `docs/` into dated archive entries; the `log.md` files together contain every line of the old progress log; `openspec validate --archived` passes
+- [x] 6.3 Create proposal-only changes for the Board UI (36.3) and for the Board publish recovery; both show in `openspec list`
+- [x] 6.4 Write `openspec/ideas.md` from the open items in `docs/roadmap.md`, `docs/prd.md` and `docs/board-vision.md`; it fits on one page
+- [x] 6.5 Move both old docs to `sources/` and remove the rest of `docs/` except `images/`; `git grep` finds no live link to a removed doc
+- [x] 6.6 Update `CLAUDE.md`, `AGENTS.md`, `openspec/config.yaml` and the Board's ignored paths for the new layout; no mention of the old docs as a source remains
+- [x] 6.7 Rerun the standing checks on `main`
 
 ## Workflow follow-up
 
