@@ -1,0 +1,151 @@
+# web/settings Specification
+
+## Purpose
+
+Defines what the person sees and can configure in the Settings dialog: Orchestration agent and model choices with login checks, project instructions and worker/acceptance settings, advanced profiles, paired browser sessions, and read-only session history.
+
+## Requirements
+
+### Requirement: Settings dialog tabs
+The Settings dialog SHALL present five tabs: `Agents`, `Project`, `Profiles`, `Browsers`, and `History`.
+
+#### Scenario: Switching Settings tabs
+- **WHEN** the person opens Settings and selects a different tab
+- **THEN** the dialog displays that tab's settings panel
+
+### Requirement: Unsaved-changes confirmation on close
+Closing Settings via Escape, backdrop click, or the close button SHALL close immediately when no edits are pending, and SHALL show an inline discard-changes confirmation when either the Agents or Project tab has unsaved changes.
+
+#### Scenario: Closing Settings with unsaved edits
+- **WHEN** the person edits project instructions without saving and presses Escape or clicks the close button
+- **THEN** an inline confirmation asks whether to discard changes or keep editing, and pressing Escape again dismisses the confirmation without closing Settings
+
+### Requirement: Agent settings scopes
+In Settings → Agents, the person SHALL be able to configure agents in two scopes: `App defaults` (for new setups) and `This project` (disabled when no project is selected). Saving `App defaults` while viewing a project with no coordinator configured SHALL refresh that project so the defaults take effect immediately.
+
+#### Scenario: Saving App defaults updates an unconfigured open project
+- **WHEN** the person saves `App defaults` while viewing a project that has no coordinator configured yet
+- **THEN** the app refreshes that project's settings and conversation so the defaults take effect immediately
+
+### Requirement: Coordinator and worker pool selection
+Each scope in Settings → Agents SHALL allow choosing one tool-capable coordinator (profile and optional model) and zero or more worker pool entries (allowing multiple models of one profile, or an empty pool showing "Coordinator only"). Workers ineligible for autonomous runs under an autonomous project setting SHALL show "Requires Ask mode".
+
+#### Scenario: Empty worker pool
+- **WHEN** the person leaves the worker pool empty in a scope
+- **THEN** the worker pool displays "Coordinator only"
+
+### Requirement: Confirming a coordinator provider switch
+When saving a project coordinator change switches to a different provider and the server requests confirmation, Settings → Agents SHALL display an inline provider-change confirmation showing the previous and target profiles (and model), applying the switch and any pending worker-pool changes only after confirmation.
+
+#### Scenario: Switching coordinator provider asks first
+- **WHEN** the person saves a project coordinator change that switches to a different provider and the server requests confirmation
+- **THEN** Settings → Agents displays an inline provider-change confirmation showing the previous and target profiles (and model), applying the switch and any pending worker-pool changes only after confirmation
+
+### Requirement: Automatic agent login checks
+Opening Settings → Agents SHALL load cached checks, automatically run checks (at most four at a time) for installed profiles without a fresh result, keep profiles unselectable while checking, and offer Recheck and Recheck all controls.
+
+#### Scenario: Opening Agents triggers missing checks
+- **WHEN** the person opens Settings → Agents and installed profiles lack fresh check results
+- **THEN** checks start automatically while keeping those profiles unselectable until finished
+
+### Requirement: Agent status badges and collapsed groups
+In Settings → Agents, signed-in or no-login-needed profiles SHALL show "Logged in", while profiles whose login could not be verified (timeout, incomplete check, or no login status) SHALL show "Unverified" with a localized reason and stay selectable. Profiles needing login SHALL stay unselectable inside a collapsed "Needs login (N)" section with a copyable hint and Recheck, and uninstalled agents SHALL collapse under "Unavailable (N)".
+
+#### Scenario: Unauthenticated agent appears under Needs login
+- **WHEN** a profile check reports that login is needed with a login hint
+- **THEN** that profile cannot be picked as coordinator or worker and appears inside the collapsed "Needs login (N)" section with a Copy button for the hint and a Recheck button
+
+#### Scenario: Unverified agent stays selectable with reason
+- **WHEN** a profile check finishes without a confirmed login state because of a timeout, incomplete check, or unsupported status
+- **THEN** the profile stays selectable and displays an Unverified badge with the matching localized reason
+
+### Requirement: Model combobox selection and display names
+Coordinator and worker model inputs in Settings → Agents SHALL provide a searchable combobox starting with "Agent default" followed by discovered models (plus free-text entry), displaying known human-readable model names from current or locally cached checks with raw model IDs in tooltips.
+
+#### Scenario: Selecting a discovered model
+- **WHEN** the person opens the model combobox for a checked profile
+- **THEN** "Agent default" appears first followed by unique discovered models, and picking one shows its display name while keeping the raw model ID for saving and tooltip inspection
+
+### Requirement: Project instructions, concurrency, and falsification settings
+In Settings → Project, the person SHALL be able to toggle automatic revert falsification (default off), edit max concurrent Tasks, edit Markdown instructions and decisions, and save changes with validation feedback.
+
+#### Scenario: Invalid concurrency input
+- **WHEN** the person submits a non-positive max concurrent Tasks value
+- **THEN** the form displays a validation error and does not save
+
+### Requirement: Hidden acceptance defaults in Project settings
+In Settings → Project, the person SHALL be able to configure hidden acceptance defaults—default image, setup network (`Bridge` or `None`), setup commands, and read-only cache mounts—with validation feedback before saving.
+
+#### Scenario: Invalid acceptance input
+- **WHEN** the person submits an invalid acceptance image or cache mount path
+- **THEN** the form displays a validation error and does not save
+
+### Requirement: Exporting project settings
+In Settings → Project, the person SHALL be able to export the project's settings as a JSON file.
+
+#### Scenario: Exporting project settings as JSON
+- **WHEN** the person clicks Export JSON in Settings → Project
+- **THEN** the app downloads the project's settings as a JSON file
+
+### Requirement: Immediate Task worker autonomy setting
+In Settings → Project, choosing `Ask` or `Autonomous` under Task worker permission SHALL save immediately with inline saving, saved, or error feedback and revert to the previous choice on failure, without submitting other unsaved project draft fields.
+
+#### Scenario: Toggling worker autonomy saves immediately
+- **WHEN** the person selects `Autonomous` while also having unsaved edits in instructions
+- **THEN** only the worker autonomy setting is saved immediately, showing a saved status while preserving the unsaved instructions draft; if the request fails, the radio reverts to the previous value with an error alert
+
+### Requirement: Managing custom agent profiles
+In Settings → Profiles, the person SHALL be able to inspect read-only default profiles and create, edit, or delete custom profiles (name, agent with unavailable agents disabled and explained, optional model, optional default permission mode, and environment rows with a Secret toggle). Saving or deleting a profile SHALL clear its cached check result.
+
+#### Scenario: Unavailable agent in profile form
+- **WHEN** an agent executable is unavailable on the machine
+- **THEN** it appears disabled with an explanation in the custom profile form
+
+### Requirement: Write-only profile secrets
+Stored secret environment variables in Settings → Profiles SHALL display only as a `••••` mask and SHALL be preserved unchanged if left blank on save.
+
+#### Scenario: Editing a profile with a stored secret
+- **WHEN** the person opens a custom profile that has a stored secret environment variable and saves a name change without retyping the secret
+- **THEN** the secret input stays masked and blank, and saving preserves the stored secret
+
+### Requirement: Anthropic-compatible profile template
+Settings → Profiles SHALL offer an Anthropic-compatible endpoint template that selects the Claude agent and pre-fills `ANTHROPIC_BASE_URL` (with example provider URL chips) and a write-only secret `ANTHROPIC_AUTH_TOKEN` row with no hard-coded token.
+
+#### Scenario: Applying the Anthropic-compatible template
+- **WHEN** the person clicks the Anthropic-compatible endpoint template in Settings → Profiles
+- **THEN** the form selects the Claude agent and pre-fills `ANTHROPIC_BASE_URL` (with example provider URL chips) and a write-only secret `ANTHROPIC_AUTH_TOKEN` row with no hard-coded token
+
+### Requirement: Listing paired browsers
+In Settings → Browsers, the person SHALL see all paired browser sessions sorted with the current browser first (browser and OS summary, "This browser" badge, last used, created, and expiry timestamps), along with a Refresh button.
+
+#### Scenario: Current browser appears first
+- **WHEN** multiple browsers are paired and the person opens Settings → Browsers
+- **THEN** the current browser appears first with a "This browser" badge and its session timestamps
+
+### Requirement: Creating a pairing link in Settings
+In Settings → Browsers, the person SHALL be able to create a one-time pairing link, displayed once with its expiration timestamp and a Copy button.
+
+#### Scenario: Creating a pairing link for another browser
+- **WHEN** the person clicks "Create pairing link" in Settings → Browsers
+- **THEN** the panel displays the generated link once with its expiration timestamp and a Copy button
+
+### Requirement: Signing out or revoking a browser session
+In Settings → Browsers, the person SHALL be able to sign out of the current browser or revoke any listed browser session. Signing out or revoking the current browser SHALL stop the live connection, close Settings, and return to the signed-out screen.
+
+#### Scenario: Revoking the current browser session
+- **WHEN** the person clicks Revoke on the row marked "This browser"
+- **THEN** the app signs out, stops the live connection, closes Settings, and shows the signed-out screen
+
+### Requirement: Read-only History lists
+In Settings → History, the person SHALL be able to browse read-only lists of managed sessions (coordinator and Task workers when present, with role labels and coordinator turn kinds), legacy free sessions, and legacy preset runs, showing empty-state notes for empty sections and no action to start new legacy sessions or runs.
+
+#### Scenario: Empty legacy sections in History
+- **WHEN** a project has no legacy free sessions or preset runs
+- **THEN** Settings → History displays empty-state notes and offers no control to start new legacy sessions or runs
+
+### Requirement: Inspecting a session timeline in History
+Selecting a managed or legacy session in Settings → History SHALL show its status badge, recorded event timeline, and any quota error hints in the detail pane.
+
+#### Scenario: Inspecting a session in History
+- **WHEN** the person opens Settings → History and selects a managed or legacy session from the list
+- **THEN** its recorded timeline events appear in the detail pane alongside its status badge and any quota error hints

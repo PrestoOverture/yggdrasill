@@ -1,0 +1,231 @@
+# web/conversation Specification
+
+## Purpose
+
+Defines what the person sees and interacts with in the project conversation: transcript messages and Markdown rendering, live Task rows, the pending-decisions tray, the live bar with Stop, approval controls, and the composer with routing guards.
+
+## Requirements
+
+### Requirement: No-coordinator prompt
+When no coordinator is configured for the project, the conversation SHALL display a single-line prompt with an "Open agent settings" button and disable the composer with that reason.
+
+#### Scenario: Project opened with no coordinator
+- **WHEN** the person opens a project whose coordinator is unset
+- **THEN** the conversation displays a prompt with an "Open agent settings" button and disables the composer input and Send button
+
+### Requirement: Inactive coordinator status note
+When a configured coordinator is closed or interrupted, the conversation SHALL show a status note explaining that the next message starts it.
+
+#### Scenario: Coordinator is closed after restart
+- **WHEN** the person opens a project whose configured coordinator is closed or interrupted
+- **THEN** the conversation displays a status note explaining that sending a message will start the coordinator
+
+### Requirement: Coordinator quota error banner
+When the coordinator fails due to a quota limit, the conversation SHALL display an alert banner with localized guidance to switch models and a button that opens Settings → Profiles.
+
+#### Scenario: Coordinator hits a quota error
+- **WHEN** the coordinator ends in a quota error
+- **THEN** the conversation shows an alert banner with the localized model-change hint and a button that opens Settings → Profiles
+
+### Requirement: Transcript pagination
+When older conversation entries exist before the loaded page, the transcript SHALL offer a "Load earlier" button with loading and error feedback.
+
+#### Scenario: Loading an earlier transcript page fails
+- **WHEN** the person clicks "Load earlier" and the request fails
+- **THEN** the error message appears beside the control and the button remains available to retry
+
+### Requirement: Person message formatting
+Person messages in the transcript SHALL render ordinary prose literally while styling inline code spans and triple-backtick fenced code blocks.
+
+#### Scenario: Person sends prose with code
+- **WHEN** the person sends a message containing ordinary prose, an inline code span, and a fenced code block
+- **THEN** the code span and fenced block render as styled code while the surrounding prose stays literal
+
+### Requirement: Coordinator Markdown rendering
+Coordinator replies SHALL render allowlisted Markdown (headings, emphasis, strikethrough, nested and read-only task lists, blockquotes, rules, code blocks, scrollable tables, inert `[Image: alt]` text, and escaped raw HTML), falling back to verbatim text above 65,536 characters. External links SHALL open in a new tab showing their host in the tooltip, while local links stay inert text.
+
+#### Scenario: External links and untrusted markup
+- **WHEN** a completed coordinator reply contains raw HTML, an image, an external `https://` link, and a `http://localhost` link
+- **THEN** raw HTML renders as literal text, the image renders as inert `[Image: alt]` text, the external link opens in a new tab showing its host in its tooltip, and the local link stays inert text
+
+### Requirement: Streaming coordinator replies
+While a coordinator reply is streaming, it SHALL show an animated caret and keep links inert while connected, and replace the caret with a disconnected label when offline.
+
+#### Scenario: Streaming reply while connected vs disconnected
+- **WHEN** a coordinator reply is still streaming
+- **THEN** it shows an animated caret and inert links while connected, and replaces the caret with a disconnected label when offline
+
+### Requirement: Copying coordinator replies
+Completed coordinator replies SHALL offer a Copy Markdown button.
+
+#### Scenario: Copying a completed reply
+- **WHEN** a coordinator reply has finished
+- **THEN** a Copy Markdown control appears on the reply so the person can copy its Markdown text
+
+### Requirement: Composer Board anchor chips
+Anchors attached from the Board SHALL appear in the composer as removable chips showing their label and Board revision, and SHALL be sent structurally with the message.
+
+#### Scenario: Removing a composer anchor
+- **WHEN** the person clicks the remove button on an attached anchor chip in the composer
+- **THEN** that anchor chip is removed before the message is sent
+
+### Requirement: Transcript Board anchor links
+Sent messages SHALL display their attached Board anchor chips, navigating back to the matching feature or sample on the Board when present and showing non-navigable historical chips when the target is absent.
+
+#### Scenario: Clicking a historical anchor on a message
+- **WHEN** the person clicks an anchor chip on a sent message whose feature still exists on the Board
+- **THEN** the app switches to Board view focused on that feature or sample
+
+### Requirement: Live Task row in transcript
+Each Task SHALL render as one live row at its creation point in the conversation rather than separate lifecycle cards, showing its worker mark, status icon, title (adding `#n` when titles collide), localized phase or status, live elapsed timer (or relative completion time once finished), and `Attempt N` only when greater than 1. Clicking the row SHALL open its Task panel.
+
+#### Scenario: Opening a Task from the transcript
+- **WHEN** the person clicks a Task row in the conversation
+- **THEN** the Task panel opens for that Task
+
+### Requirement: Merging from a Ready Task row
+A Ready Task row in the conversation SHALL show a Merge button. When merging requires confirmation (partial checks, unavailable checks, or failed acceptance), clicking Merge SHALL display an inline confirmation tied to that candidate beneath the row before submitting.
+
+#### Scenario: Merging from a Ready Task row
+- **WHEN** a Ready Task row's Merge button is clicked and the candidate requires a confirmation
+- **THEN** an inline confirmation box for that candidate appears beneath the row before submitting Merge
+
+### Requirement: Merge refusal and rebuild notices on a Task row
+When Merge is refused for the current candidate or triggers a rebuild because the target branch moved, the Task row SHALL display the localized refusal or rebuild notice beneath it and clear it once the candidate changes or merges.
+
+#### Scenario: Merge refused or rebuilding on a Task row
+- **WHEN** Merge is refused for the current candidate or triggers a moved-target rebuild
+- **THEN** the Task row displays the localized refusal or rebuild notice beneath it and clears it when the candidate changes or merges
+
+### Requirement: Jumping to a blocking review approval from a Task row
+When a Reviewing Task is waiting on a pending coordinator approval, its Task row SHALL show a "Show approval" button that jumps to and focuses that approval card.
+
+#### Scenario: Reviewing Task blocked on a coordinator approval
+- **WHEN** a Reviewing Task is waiting on a pending coordinator approval
+- **THEN** the Task row shows a "Show approval" button that jumps to and focuses that approval card
+
+### Requirement: Inline routed message chips
+A routed message SHALL appear as a quiet `→ title` chip beneath its originating message, or standalone when that message is on an earlier unloaded page.
+
+#### Scenario: Message routed to a Task
+- **WHEN** a message is routed to a Task
+- **THEN** a quiet `→ title` chip appears beneath its originating message
+
+### Requirement: Reassigning a queued routed message
+While a routed message is still queued for delivery, its chip SHALL offer a Reassign control allowing the person to redirect it to the coordinator (for person-authored routes) or another eligible Task.
+
+#### Scenario: Reassigning a queued Task message to the coordinator
+- **WHEN** the person opens Reassign on a queued person-authored route chip, selects Coordinator, and confirms
+- **THEN** the message is redirected to the coordinator and the chip updates to show `→ Coordinator`
+
+### Requirement: Collapsed resolved questions
+Resolved or cancelled questions SHALL collapse in the transcript to a single muted Q/A line showing origin, question, and answer or status, absorbing the linked answer message so it is not shown twice.
+
+#### Scenario: Answering a question card
+- **WHEN** a pending question is answered
+- **THEN** it disappears from the pending-decisions tray and appears in the transcript as one muted Q/A line
+
+### Requirement: Transcript acceptance and Merge-refusal notices
+Project-level blocked-acceptance notices and Merge-refusal cards SHALL remain visible in the transcript, and earlier refusal cards SHALL show a "Merged later" badge once the Task merges.
+
+#### Scenario: Earlier refusal card after Merge
+- **WHEN** a Task merges after an earlier Merge refusal
+- **THEN** the earlier refusal card stays in the transcript with a "Merged later" badge
+
+### Requirement: Live bar activity summary
+Directly above the composer, the conversation SHALL display a live bar whenever the coordinator is active, project acceptance checks are running, active or ready Tasks exist, or the connection is down, and hide it when idle. It SHALL show coordinator activity (thinking, starting, awaiting approval, or tool kind) and counts for working, needs-you, and ready Tasks.
+
+#### Scenario: Live bar hidden when idle
+- **WHEN** the coordinator is idle, no acceptance checks are running, no active or ready Tasks exist, and the connection is up
+- **THEN** the live bar is hidden
+
+### Requirement: Live bar acceptance check progress
+When an unattached project acceptance baseline or revision check is running, the live bar SHALL show its localized phase and elapsed time without exposing private package details.
+
+#### Scenario: Project acceptance check running
+- **WHEN** an unattached acceptance baseline or revision check is in progress
+- **THEN** the live bar shows its localized phase and elapsed time without exposing private package details
+
+### Requirement: Live bar disconnected state
+When the live connection drops while the conversation is open, the live bar SHALL stop animating, hide the Stop button, and display "Reconnecting · last known state".
+
+#### Scenario: Disconnected live bar
+- **WHEN** the live connection drops while the conversation is open
+- **THEN** the live bar stops animating, hides the Stop button, and displays "Reconnecting · last known state"
+
+### Requirement: Stopping an active coordinator turn
+While a cancellable coordinator turn is active and connected, the live bar SHALL display a Stop button. Clicking Stop SHALL request cancellation for that turn and display a dismissible summary of continuing working Tasks and running acceptance checks, or an already-stopped notice if the turn has already ended.
+
+#### Scenario: Stopping an active coordinator turn
+- **WHEN** the person clicks Stop in the live bar while a coordinator turn is running
+- **THEN** the app requests stop for that turn and displays a dismissible notice summarizing any working Tasks and running acceptance checks that continue
+
+### Requirement: Pending decisions tray
+Directly above the live bar, the conversation SHALL display a tray holding every unresolved approval and question card (for both Tasks and the coordinator) in oldest-first order, expanding the oldest card and collapsing additional pending decisions behind a count toggle. Clicking a Task origin SHALL open that Task, resolving a decision SHALL remove it, and resolution controls SHALL be disabled while disconnected.
+
+#### Scenario: Multiple pending decisions
+- **WHEN** three decisions are pending across Tasks and the coordinator
+- **THEN** the tray shows the oldest decision inline and a toggle button indicating two more decisions that expands or collapses the remaining cards
+
+### Requirement: Jumping to a pending decision
+Activating "Show approval" for a pending approval card SHALL expand the tray if the card is collapsed, close any narrow modal right drawer blocking it, and scroll to and focus the approval card.
+
+#### Scenario: Jumping to a hidden decision in the tray
+- **WHEN** the person activates "Show approval" for a card currently collapsed in the tray
+- **THEN** the app expands the tray, closes any narrow modal right drawer blocking it, and scrolls to and focuses the approval card
+
+### Requirement: Approval card context
+Pending approval cards across the tray, Task panel, and Board rail SHALL display the origin, an optional agent purpose when distinct from the command, an optional checkout-touch warning, an optional tool-kind badge, and the redacted command.
+
+#### Scenario: Approval with purpose and checkout warning
+- **WHEN** a pending approval includes a distinct agent purpose and touches the project checkout
+- **THEN** the approval card shows the purpose line, the checkout warning, and the redacted command
+
+### Requirement: Collapsible long approval commands
+Approval commands spanning more than two visual lines SHALL start collapsed behind a two-line preview showing a hidden-lines count and a Show/Hide full command toggle, without disabling the option buttons.
+
+#### Scenario: Long approval command toggled
+- **WHEN** a pending or resolved approval command spans more than two visual lines
+- **THEN** the card starts collapsed with a hidden-lines count and toggles between the preview and full command when the person clicks Show/Hide full command
+
+### Requirement: Approval option order and labels
+Approval options SHALL list one-time options before always-allow options and localize generic option wording while preserving specific scope text.
+
+#### Scenario: Ordering approval options
+- **WHEN** an approval presents both an always-allow option and a one-time option
+- **THEN** the one-time option appears before the always-allow option with localized generic wording and preserved scope text
+
+### Requirement: Confirming shortened always-allow options
+Clicking an always-allow option whose label was shortened with an ellipsis SHALL show an inline confirmation displaying the complete option text and submit the decision only after the person confirms.
+
+#### Scenario: Shortened always-allow option clicked
+- **WHEN** the person clicks an always-allow option whose label was shortened with an ellipsis
+- **THEN** the card displays an inline confirmation showing the complete option text and sends the approval only after the person confirms
+
+### Requirement: Submitting a message from the composer
+The composer SHALL send on Enter (unless Shift is held or text composition is active) or on Send click.
+
+#### Scenario: Pressing Enter vs Shift+Enter
+- **WHEN** the person presses Enter with a non-empty draft outside text composition
+- **THEN** the message is submitted, while Shift+Enter inserts a newline instead
+
+### Requirement: Leading Task routing chip
+When the composer draft starts with a leading `#n` Task address, a destination chip above the input SHALL name that Task (with a reset warning for Ready or Reviewing Tasks, or a not-found note) and offer a toggle to send to the coordinator instead.
+
+#### Scenario: Leading Task address on a Ready Task
+- **WHEN** the person types `#2 adjust copy` while Task #2 is Ready
+- **THEN** the destination chip shows `→ #2 · <title>` with a warning that messaging it resets Ready, plus a button to switch the destination to Coordinator
+
+### Requirement: Closed-Task routing fallback
+Submitting a leading `#n` address for a closed or unavailable Task SHALL keep the draft and display a banner offering to send the message verbatim to the coordinator or continue editing.
+
+#### Scenario: Addressing a closed Task
+- **WHEN** the person submits `#1 follow up` for a merged, failed, cancelled, or discarded Task
+- **THEN** the composer displays a banner offering "Send to Coordinator instead" and "Keep editing" without discarding the draft
+
+### Requirement: Affirmative reply guard during pending approval
+Submitting a short affirmative reply while an approval is pending (without choosing the coordinator override) SHALL nudge the person to the approval card with options to jump to the card, send as text anyway, or dismiss.
+
+#### Scenario: Typing "yes" while an approval is pending
+- **WHEN** an approval card is unresolved and the person submits `yes` without choosing Coordinator override
+- **THEN** the composer shows a nudge banner pointing to the pending approval card with buttons to jump to the card, send as text anyway, or dismiss
