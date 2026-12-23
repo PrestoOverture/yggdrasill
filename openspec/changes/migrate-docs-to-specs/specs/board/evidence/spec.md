@@ -34,6 +34,13 @@ A manual run SHALL record the starting commit and tracked changes and untracked 
 - **WHEN** HEAD changes before a passing report finishes
 - **THEN** even a passing public sample outside the changed paths has a dirty-run reason
 
+### Requirement: Recorded runs
+A manual run whose command finishes SHALL be recorded with its start time, commit, exit status and the test results that name a file and test, also when tests fail. A run without a fresh report records the problem and no results.
+
+#### Scenario: Failing tests
+- **WHEN** the command exits nonzero and writes a fresh report with one failed case
+- **THEN** the run keeps the exit status and the failed result
+
 ### Requirement: Timeout
 On timeout the server SHALL stop the manual command and its process group on Unix, record the timeout without an exit code and retain usable results already written.
 
@@ -159,6 +166,13 @@ When all mapped new cases test structure, verification SHALL also require at lea
 #### Scenario: Refactor without behaviour checks
 - **WHEN** only structural cases pass and no preservation tests ran
 - **THEN** the passing sample remains unverified
+
+### Requirement: Proof isolation
+A package run in-process or in a container SHALL be able to earn verification under the same rules. The sample's proof SHALL say which isolation it ran under.
+
+#### Scenario: In-process package
+- **WHEN** a qualifying in-process package is merged
+- **THEN** the sample is verified and its proof is labelled in-process
 
 ### Requirement: Feature-only acceptance
 The Board SHALL group feature-only mappings from a merged Task into one acceptance sample per feature, alongside any public samples. Its title follows the current Board language and its detail omits private test names and source.

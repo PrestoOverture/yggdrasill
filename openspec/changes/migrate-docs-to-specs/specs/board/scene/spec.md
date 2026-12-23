@@ -13,6 +13,13 @@ Given the same Board facts and options the compiler SHALL produce the same scene
 - **WHEN** the same Task snapshot is added to the same base separately or in a full compile
 - **THEN** both produce identical scenes with the same geometry and sample statuses
 
+### Requirement: Private acceptance data
+The scene and sample detail SHALL NOT contain acceptance package identifiers, private test names, test source or diagnostics. Acceptance appears only as outcomes, counts, proof labels and server-written reasons.
+
+#### Scenario: Acceptance-only sample
+- **WHEN** a person opens a sample proved only by a hidden package
+- **THEN** its detail shows the proof without the private test's name or source
+
 ### Requirement: Language
 The compiler SHALL use Chinese status labels, reasons and section headings for zh and tags starting with zh-, ignoring case. Other languages use English for these labels. Authored text stays in its original language.
 
@@ -91,7 +98,7 @@ A feature SHALL prioritize failure, activity, changed paths or sample status, th
 - **THEN** other passing features stay normal
 
 ### Requirement: Branch and trunk
-Branch status SHALL reflect the worst non-deferred feature. The trunk takes the worst displayed feature status. Both take the highest feature emphasis in their group. Empty groups are untested with normal emphasis.
+Branch status SHALL reflect the worst non-deferred feature. Without deferred features, the trunk takes the worst feature status. Both take the highest feature emphasis in their group. Empty groups are untested with normal emphasis.
 
 #### Scenario: Mixed branch
 - **WHEN** an active passing feature shares a branch with a failed feature
@@ -182,7 +189,7 @@ Sample detail SHALL report whether Verify can start with the default base and ex
 - **THEN** the previously available Verify request is refused
 
 ### Requirement: Board notifications
-The server SHALL notify connected clients of successful Board edits, publication or resolution, Mark seen, manual run completion and Verify start and finish.
+The server SHALL notify connected clients of successful Board edits, publication or resolution, Merge evidence, Mark seen, manual run completion and Verify start and finish.
 
 #### Scenario: Rearrange
 - **WHEN** a person saves new Graph positions

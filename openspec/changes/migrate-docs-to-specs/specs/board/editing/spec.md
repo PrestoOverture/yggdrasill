@@ -27,6 +27,13 @@ Each ordinary edit SHALL require the expected revision and advance it once. A re
 - **WHEN** two agents edit the same revision in one server
 - **THEN** one succeeds and the other receives the new revision
 
+### Requirement: Whole edits and history
+A saved edit SHALL appear as one complete new revision or not at all, even if the server stops during the save. The local history SHALL keep the earlier revisions.
+
+#### Scenario: Restart during a save
+- **WHEN** the server stops while an edit is being saved and then restarts
+- **THEN** the branch reads either the previous revision or the complete new one
+
 ### Requirement: Unsafe checkout
 The server SHALL refuse edits on a detached checkout, during a merge or rebase, with an unresolved Board conflict or through a symlinked Board path.
 

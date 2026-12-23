@@ -108,13 +108,14 @@ Paths are relative to `apps/server/src/` except `test/` for `apps/server/test/`,
 | Live Board per Git branch | `board/files.ts`, `board/commit.ts`, `test/m8.test.ts:4369` |
 | Starting a Board | `board/write.ts`, `test/m8.test.ts:4407` |
 | Revision conflicts | `board/write.ts`, `board/commit.ts`, `mcp/board-tools.ts`, `test/mcp.test.ts:1619` |
+| Whole edits and history | `board/commit.ts`, `test/m8.test.ts:4369` |
 | Unsafe checkout | `board/commit.ts`, `test/m8.test.ts:4294` |
 | Agent access | `mcp/server.ts`, `test/m8.test.ts:4246`, `test/mcp.test.ts:1472` |
 | Focused reads | `mcp/board-tools.ts`, `test/mcp.test.ts:1393` |
 | Summary and detail | `mcp/board-tools.ts`, `test/board.test.ts:430` |
 | Draft request | `http/board.ts`, `board/draft-prompt.ts`, `test/board-upkeep.test.ts:275` |
-| Board description | `mcp/board-tools.ts`, `board/view.ts` |
-| Board branches | `mcp/board-tools.ts`, `board/write.ts` |
+| Board description | `mcp/board-tools.ts`, `board/view.ts`, `test/mcp.test.ts:1034` |
+| Board branches | `mcp/board-tools.ts`, `board/write.ts`, `test/mcp.test.ts:904` |
 | Immediate edits | `mcp/board-tools.ts`, `protocol/board.ts`, `test/mcp.test.ts:1090` |
 | Protected entries | `mcp/board-tools.ts`, `test/mcp.test.ts:1120` |
 | Item removal | `mcp/board-tools.ts`, `test/mcp.test.ts:1120` |
@@ -122,7 +123,7 @@ Paths are relative to `apps/server/src/` except `test/` for `apps/server/test/`,
 | Test binding | `board/body-hash.ts`, `mcp/board-tools.ts`, `test/mcp.test.ts:1559` |
 | Saving test settings | `mcp/board-tools.ts`, `protocol/board.ts`, `test/mcp.test.ts:2025` |
 | Atomic batches | `mcp/board-tools.ts`, `test/mcp.test.ts:1814` |
-| Acknowledging a feature | `mcp/board-tools.ts`, `board/write.ts` |
+| Acknowledging a feature | `mcp/board-tools.ts`, `board/write.ts`, `test/mcp.test.ts:1619` |
 | Moving a feature | `http/board.ts`, `test/board-upkeep.test.ts:114` |
 | Publication state | `board/ref.ts`, `test/m8.test.ts:4500` |
 | Publication safeguards | `board/sync.ts`, `board/commit.ts`, `m8/land.ts` |
@@ -140,24 +141,26 @@ Paths are relative to `apps/server/src/` except `test/` for `apps/server/test/`,
 | Shared repository history | `board/state.ts`, `test/board.test.ts:1025` |
 | Exclusive Board runs | `board/run.ts`, `http/board.ts`, `protocol/board-scene.ts`, `test/board.test.ts:494` |
 | Run context | `board/run.ts`, `board/git.ts`, `test/board.test.ts:1461` |
+| Recorded runs | `board/run.ts`, `test/board.test.ts:1071`, `test/board.test.ts:944` |
 | Timeout | `board/run.ts`, `test/board-upkeep.test.ts:414` |
 | Report validation | `board/junit.ts`, `board/run.ts`, `m8/integration.ts`, `test/board.test.ts:1531` |
 | Retained results | `board/view.ts`, `board/junit.ts`, `test/board.test.ts:1594` |
 | Test identity | `board/junit.ts`, `test/board.test.ts:915`, `test/board.test.ts:1133` |
-| Parameterised tests | `board/junit.ts`, `board/body-hash.ts` |
+| Parameterised tests | `board/junit.ts`, `board/body-hash.ts`, `test/mcp.test.ts:946` |
 | Failure kinds | `board/junit.ts`, `test/board.test.ts:944` |
-| Check health | `board/run.ts`, `protocol/board-scene.ts`, `protocol/board-m8.ts` |
+| Check health | `board/run.ts`, `protocol/board-scene.ts`, `protocol/board-m8.ts`, `test/board.test.ts:1531` |
 | Latest public result | `board/view.ts`, `test/board.test.ts:834` |
 | Public result freshness | `board/view.ts`, `test/board.test.ts:641` |
 | Test body changes | `board/body-hash.ts`, `test/board.test.ts:808` |
 | Feature status | `board/view.ts`, `test/board.test.ts:430` |
 | Failures without samples | `board/view.ts`, `test/board.test.ts:1553` |
 | Unbound tests | `board/view.ts`, `protocol/board-scene.ts` |
-| Merge evidence | `m8/tasks.ts`, `board/state.ts` |
+| Merge evidence | `m8/tasks.ts`, `board/state.ts`, `test/m8.test.ts:5098` |
 | Frozen bindings | `acceptance/packages.ts`, `acceptance/board-evidence.ts`, `board/scene-cache.ts`, `board/scene-sample.ts`, `test/m8.test.ts:6334` |
 | Independent proof | `acceptance/board-evidence.ts`, `m8/tasks.ts`, `test/m8.test.ts:6292` |
 | Public binding proof | `acceptance/board-evidence.ts`, `board/verification.ts`, `test/m8.test.ts:6417` |
 | Structural proof | `acceptance/board-evidence.ts`, `board/scene-sample.ts`, `test/board.test.ts:336` |
+| Proof isolation | `acceptance/board-evidence.ts`, `board/verification.ts` |
 | Feature-only acceptance | `acceptance/board-evidence.ts`, `board/scene-sample.ts`, `test/m8.test.ts:6033` |
 | Proof freshness | `board/verification.ts`, `board/view.ts`, `test/m8.test.ts:6071` |
 | Acceptance diagnosis | `board/verify.ts`, `board/verification.ts`, `board/view.ts`, `test/m8.test.ts:6071` |
@@ -171,6 +174,7 @@ Paths are relative to `apps/server/src/` except `test/` for `apps/server/test/`,
 | Requirement | Test or source |
 |---|---|
 | Shared scene | `protocol/board-scene.ts`, `http/board.ts`, `ptest/board-m8.test.ts:317` |
+| Private acceptance data | `protocol/board-m8.ts`, `board/verification.ts`, `acceptance/board-evidence.ts`, `board/upkeep.ts`, `test/m8.test.ts:6033` |
 | Language | `protocol/board-scene.ts`, `protocol/board-m8.ts`, `ptest/board-scene.test.ts:104` |
 | Tree order | `protocol/board.ts`, `protocol/board-scene.ts`, `board/files.ts` |
 | Feature places | `mcp/board-tools.ts`, `protocol/board-scene.ts`, `test/mcp.test.ts:1619` |
@@ -191,7 +195,7 @@ Paths are relative to `apps/server/src/` except `test/` for `apps/server/test/`,
 | Mark seen | `http/board.ts`, `board/view.ts`, `test/board.test.ts:881` |
 | Changes since seen | `board/view.ts`, `board/scene-cache.ts`, `protocol/board-scene.ts`, `test/board.test.ts:972` |
 | Feature detail | `protocol/board-scene.ts` |
-| Sample summaries | `protocol/board-scene.ts`, `ptest/board-scene.test.ts:399` |
+| Sample summaries | `protocol/board-scene.ts` |
 | Sample detail | `board/scene-sample.ts`, `test/board.test.ts:549` |
 | Test source | `board/scene-sample.ts`, `board/body-hash.ts`, `test/board.test.ts:612` |
 | Verify availability | `board/scene-sample.ts`, `board/verify.ts`, `http/board.ts`, `test/board.test.ts:494` |
@@ -207,7 +211,7 @@ Paths are relative to `apps/server/src/` except `test/` for `apps/server/test/`,
 | Evidence files | `board/relations.ts`, `test/mcp.test.ts:424` |
 | Relation freshness | `board/relations.ts`, `test/mcp.test.ts:500` |
 | Focused relation reads | `mcp/board-tools.ts`, `test/mcp.test.ts:1393` |
-| Relation lifetime | `protocol/board.ts`, `board/files.ts`, `mcp/board-tools.ts` |
+| Relation lifetime | `protocol/board.ts`, `board/files.ts`, `mcp/board-tools.ts`, `test/mcp.test.ts:553` |
 | Graph membership | `protocol/board-scene.ts`, `ptest/board-graph.test.ts:42` |
 | First arrangement | `protocol/board-graph-places.ts`, `board/write.ts`, `test/mcp.test.ts:224` |
 | Stable Graph cells | `protocol/board-graph-places.ts`, `board/write.ts`, `test/mcp.test.ts:306` |
@@ -250,40 +254,45 @@ Paths are relative to `apps/server/src/` except `test/` for `apps/server/test/`,
 
 ## Findings
 
-### Publication and recovery
+None of these was reproduced by running the product. Specs describe what the code does.
 
-- **Interrupted publication can leave a prepared checkout.** `m8/land.ts` restores the staged and working files on a caught failure after preparing the checkout. The explicit Board publish path has no durable recovery record if the process exits before advancing HEAD. The local edit restart guarantee in Architecture 369 does not cover publication. `test/m8.test.ts:4466` exercises a reported Git failure, not a process crash.
-- **First edit can differ from the displayed Board.** Architecture 221 and 369 describe different starting points. Before a local ref exists, ordinary reads, manual runs and Task scope use the checkout. The first write prefers the tracked Board. Verify and integration use committed versions. A staged edit with an unchanged revision can disappear from the live view on first save while remaining staged. See `board/files.ts`, `board/write.ts`, `board/verify.ts`, `m8/task-git.ts` and `test/m8.test.ts:4407`.
-- **Adopting a deletion can leave no scene.** Board format 4.1 describes revision zero for a deleted branch Board. `board/sync.ts` accepts an absent committed Board when choosing the branch. `board/commit.ts` then adopts its tree and `board/files.ts` returns 404 on a subsequent read. An invalid Board instead fails parsing on adoption. An empty tracked blob can also report zero rather than an unknown revision in `board/ref.ts`.
-- **Equal revisions do not protect ordinary edits across a switch.** Publication and resolution check both Git tips, but moves, rearrangements and agent edits check the revision of the Board selected when the write begins. Switching branches or adopting different content at the same revision before the request can apply an old edit to new content. See `board/write.ts`, `board/sync.ts` and `http/board.ts`.
+### Confirmed differences from the old docs or the Board truth decision
+
+The source shows these.
+
+- **First edit can differ from the displayed Board.** Architecture 221 and 369 describe different starting points. Before a local ref exists, ordinary reads, manual runs and Task scope use the checkout. The first write prefers the tracked Board. Verify and integration use committed versions. See `board/files.ts`, `board/write.ts`, `board/verify.ts`, `m8/task-git.ts` and `test/m8.test.ts:4407`.
 - **Fallback snapshot differs from Architecture 379.** Without a local ref the target supplies pinned settings, but integration only replaces the candidate Board file when a local blob exists. A worker change to that file can survive the merge while checks still use the target settings. See `m8/integration.ts` and `test/m8.test.ts:3754`.
-
-### Evidence and status
-
 - **A run from a different branch can supply ordinary status.** Architecture 265–272 and Board format 5.1 refer to applicable results. `board/state.ts` shares runs across worktrees. `board/view.ts` uses the latest one without an ancestry check and compares endpoint differences. A non-ancestor run with identical relevant files can count. A change followed by a revert can also leave an ordinary result fresh. Acceptance proof checks intervening history in `board/verification.ts`.
 - **Missing body and current dirt.** Architecture 266 describes a matching body for a pass. A binding without a recorded body can still pass when both body lookups are unavailable. Ordinary freshness checks launch dirt and the current test body, not all later uncommitted production edits. Acceptance checks current dirt as well. Board format 5.2 omits the committed test-file change that stales even an unchanged body. See `board/view.ts`, `board/verification.ts` and `test/board.test.ts:641`.
 - **Some report errors bypass run recording.** Architecture 257 and 990 describe recording every finished run and classifying unreadable output. In `board/run.ts` an existing directory or inaccessible output can fail the initial report inspection before the command runs. The background request can already have returned 202. The error is caught without appending a run in `http/board.ts`. Also, only identifiable cases enter Board history, even when integration counts additional unnamed or fileless cases.
 - **Public Verify has narrower report handling.** Architecture 643 and 648 promise a completed HEAD report and comparison after any finished exit with a fresh report. `board/verify.ts` and `m8/falsification.ts` restrict qualifying HEAD checks to passes, partial passes or test failures with exit 0 or 1. The control itself can compare other finished exits. Verify can decline before a second run. It pins the command but does not inject unpublished Board bytes into the detached HEAD tree.
-- **Duplicate or partial case sets deserve review.** `board/junit.ts` takes the last exact-name row for an ordinary test, while template matches aggregate failures first. `board/verification.ts` checks that all current public rows are passing members of the proved set. It does not require every previously proved expansion to be present. A shortened report can preserve verification despite the all-cases wording in Architecture 642. A missing declaration can still trigger placeholder matching by name.
 - **Proof is independent of the revert control.** Architecture 601–656 describes older automatic controls and promotion, including a proposed rerun at Merge. The switch at 869 supersedes them. `m8/tasks.ts`, `acceptance/board-evidence.ts` and `board/view.ts` use qualifying hidden proof at exact Merge, with no extra acceptance run for an unchanged target. In-process proof is eligible. Feature-only mappings add a sample even beside public ones, superseding the narrower example at 847–859.
-- **Evidence promotion and upkeep can be lost.** Architecture 847 and 992 describe durable outcomes. `m8/tasks.ts` catches failures preparing Board evidence and upkeep separately and can still finish landing. The public run is appended before the transaction saving the Task and proof. The transaction protects successfully prepared data only.
-- **Proof selection and override scope.** Architecture 875 says other withheld proof preserves independent evidence. `board/verification.ts` selects the newest in-history acceptance mapping for the same sample even when withheld. Distinct synthetic samples keep separate evidence as in `test/m8.test.ts:5972`. Also, a public sample can retain an ordinary pass when its acceptance proof expires. Only a fresh mapped acceptance failure overrides public status.
 - **Stale and untested explanations have exceptions.** Board format 5.2 lists public reasons. In `board/verification.ts` an acceptance-only sample can receive the missing-result explanation for a diagnostic error or the binding-change explanation for a path edit. A live Board read can clear an unmatched warning after a new binding. A Ready check still carries its original diagnostic in `protocol/board-m8.ts`.
-
-### Editing, layout and scene details
-
 - **Agent summaries.** Architecture 323 describes four statuses and excludes just unverified passes from attention. `mcp/board-tools.ts` counts five and excludes both passes, as Board format 6.2 suggests. Full detail omits report and timeout overrides and sample inputs and outputs. A missing single feature gives a generic 404, while a list error names all missing features (`test/mcp.test.ts:1385`).
 - **Guidance versus enforcement.** Architecture 986–988, 996 and Board format 5.0, 6.10 include authoring instructions. `m8/coordinator.ts` and `board/draft-prompt.ts` request alignment, scope, runner setup, language, draft size and batch limits. They are not dispatch or save gates. `mcp/server.ts` also permits ordinary writable agents to edit settings and bindings. `mcp/board-tools.ts` requires a nonempty language, without validating BCP 47. `board/relations.ts` checks length, line breaks and quotes, without checking the language or sentence meaning.
 - **Human branch reordering and layer authorship.** Board format 3.3 mentions reordering, which 10 defers. There is no branch reorder action in `http/board.ts` or `protocol/board-scene.ts`. The agent restrictions in 5.3 are enforced, but stored layers alone cannot establish authorship. For 4.6, `board/scene-sample.ts` and `protocol/board-scene.ts` give an unknown binding author. Failure text is available only when a public result carries it. Private failures and Verify results with stripped diagnostics can lack a message.
 - **Synthetic leaves can move.** Board format 3.3 and 6.8–6.9 describe permanent sample places and retained wrap rows. `acceptance/board-evidence.ts` adds synthetic samples at read time. `protocol/board-scene.ts` appends them after stored places, while `board/write.ts` persists only the underlying allocation. Adding public samples or switching history can shift those leaves and change wrapping.
-- **Deferred features affect some aggregates.** Board format 4.2 and 5.1 simplify rollups. `protocol/board-scene.ts` excludes deferred features from branch worst-status and header status counts, yet includes them in branch size, the trunk’s worst status, activity and change totals. A deferred feature can make a fully passing tree’s trunk untested. Its samples retain their own evidence and emphasis. A zero-sample owned failure gets a feature-level attention item even though 4.3 lists only sample failures.
+- **Deferred features affect some aggregates.** Board format 4.2 and 5.1 simplify rollups. `protocol/board-scene.ts` excludes deferred features from branch worst-status and header status counts, yet includes them in branch size, the trunk’s worst status, activity and change totals. A deferred feature can make a fully passing tree’s trunk untested. Its samples retain their own evidence and emphasis. The trunk requirement is therefore stated only for Boards without deferred features. A zero-sample owned failure gets a feature-level attention item even though 4.3 lists only sample failures.
 - **Graph limits and labels.** Board format 11.2's extra layout space is capped at 200 saved rows, even at 999 or 1,000 features (`protocol/board-graph-places.ts`). Board format 6.10 calls unverified relations hypotheses. The Graph supplies verification, missing quotes and recheck text, without assigning a knowledge layer. For an absent pair, unknown endpoints or self-links return 400 before the 404 lookup (`board/relations.ts`).
 - **Older conformance descriptions.** Board format 5.1 lists four dot shapes despite five statuses. Section 8 says the coordinator shell approval is dropped, but the pending approval survives in the golden scene (`ptest/board-m8.test.ts:167`, `packages/protocol/fixtures/board-scene/m8/scene.json`). Section 10 still defers verification and translated chrome. Verification is implemented and the web has English and Chinese strings.
-
-### Work status and the web boundary
-
-- **Scope and counts.** Board format 4.7’s short Merged description omits qualifying hidden proof and the candidate body comparison. `board/scene-cache.ts` also accepts any matching bound sample on a successful promoted run, without testing its knowledge layer or connection to a specific agreed behaviour. `protocol/board-m8.ts` keeps partial work Planned, treats interrupted Tasks as parked and counts outstanding check issues separately from failed evidence. Completion naming a candidate outside current history alone cannot earn Merged.
+- **Scope and counts.** Board format 4.7’s short Merged description omits qualifying hidden proof and the candidate body comparison. `board/scene-cache.ts` also accepts any matching bound sample on a successful promoted run, without testing its knowledge layer or connection to a specific agreed behaviour, while decision Q2 asks for the bound test of the agreed behaviour. The spec states what the code does; the coordinator should decide which is wanted. `protocol/board-m8.ts` keeps partial work Planned, treats interrupted Tasks as parked and counts outstanding check issues separately from failed evidence. Completion naming a candidate outside current history alone cannot earn Merged.
 - **Links and refresh.** Board format 4.7 calls coordinator questions unscoped. `protocol/board-m8.ts` accepts their own feature links. Architecture 927–932 describes Ready-only candidate observation, working and waiting worktrees, a 100 ms delay and live-session cache keys. `board/scene-cache.ts`, `board/activity.ts` and `m8/board-snapshot.ts` also observe review and Merge, match available failed and interrupted candidate diffs, coalesce at 350 ms and reread activity. This supersedes the older freshness note at 972 and the path-only description at 293 and 998. There is no end-to-end five-second guarantee.
-- **Cached working-tree evidence.** Live activity refreshes even with a cached base. Uncommitted quote or test edits and current dirt need not change the base key in `board/scene-cache.ts`. A Task refresh can therefore show older relation or proof freshness for up to the reuse interval. A full read recomputes it.
 - **Localization gaps.** Board format 5.0 describes translated generated text. JUnit explanations in `board/junit.ts`, candidate health in `protocol/board-m8.ts`, unavailable acceptance reasons in `acceptance/packages.ts` and several Verify refusal reasons in `board/verify.ts` remain English on Chinese Boards.
+
+### Suspected bugs
+
+The source allows these, but the effect needs a test, or whether it is wrong is a judgement.
+
+- **A staged edit can drop out of view.** A staged Board edit with an unchanged revision is visible before the first agent write. It can leave the live view after that write while remaining staged (`board/files.ts`, `board/write.ts`).
+- **Interrupted publication can leave a prepared checkout.** `m8/land.ts` restores the staged and working files on a caught failure after preparing the checkout. The explicit Board publish path has no durable recovery record if the process exits before advancing HEAD. The local edit restart guarantee in Architecture 369 does not cover publication. `test/m8.test.ts:4466` exercises a reported Git failure, not a process crash.
+- **Adopting a deletion can leave no scene.** Board format 4.1 describes revision zero for a deleted branch Board. `board/sync.ts` accepts an absent committed Board when choosing the branch. `board/commit.ts` then adopts its tree and `board/files.ts` returns 404 on a subsequent read. An invalid Board instead fails parsing on adoption. An empty tracked blob can also report zero rather than an unknown revision in `board/ref.ts`.
+- **Equal revisions do not protect ordinary edits across a switch.** Publication and resolution check both Git tips, but moves, rearrangements and agent edits check the revision of the Board selected when the write begins. Switching branches or adopting different content at the same revision before the request can apply an old edit to new content. See `board/write.ts`, `board/sync.ts` and `http/board.ts`.
+- **Duplicate or partial case sets deserve review.** `board/junit.ts` takes the last exact-name row for an ordinary test, while template matches aggregate failures first. `board/verification.ts` checks that all current public rows are passing members of the proved set. It does not require every previously proved expansion to be present. A shortened report can preserve verification despite the all-cases wording in Architecture 642. A missing declaration can still trigger placeholder matching by name.
+- **Evidence promotion and upkeep can be lost.** Architecture 847 and 992 describe durable outcomes. `m8/tasks.ts` catches failures preparing Board evidence and upkeep separately and can still finish landing. The public run is appended before the transaction saving the Task and proof. The transaction protects successfully prepared data only.
+- **Proof selection and override scope.** Architecture 875 says other withheld proof preserves independent evidence. `board/verification.ts` selects the newest in-history acceptance mapping for the same sample even when withheld. Distinct synthetic samples keep separate evidence as in `test/m8.test.ts:5972`. Also, a public sample can retain an ordinary pass when its acceptance proof expires. Only a fresh mapped acceptance failure overrides public status.
+- **Cached working-tree evidence.** Live activity refreshes even with a cached base. Uncommitted quote or test edits and current dirt need not change the base key in `board/scene-cache.ts`. A Task refresh can therefore show older relation or proof freshness for up to the reuse interval. A full read recomputes it.
+
+### Not built, or left to other specs
+
 - **Pending web work.** Board format 4.1, 4.3, 4.7 and 7, Architecture 965–992 and the Board truth decision include planned presentation. The scene offers publish or two divergence choices. Asking for reconciliation is not a third server action. The web does not yet implement that flow, the frozen-binding notices, new health and binding prompts, separate merged Task list or full decision summary. `apps/web/src/state/board-filters.ts` uses server totals but derives highlights locally, so Planned without a Task and Task-only Problems can disagree with the counts. `apps/web/src/i18n/strings.ts` still contains the older “Nothing needs you” and “unfalsified” wording. These are follow-ups for the web group.
+- **Left to other specs.** For `web/board` and `web/conversation`: screen areas, scroll and scale, colours and shapes, lenses and focus, rail order, keyboard access, zoom order, conflict handling, Re-arrange confirmation, and inline decision and Merge confirmations (Board format 3.1, 4, 5, 7, 8, 11; Architecture 906–992). For Tasks and the coordinator: rejecting or asking for feature IDs on new Tasks, marking the reviewed Task blocked during an approval, and Task phase, stall and merge-conflict records.

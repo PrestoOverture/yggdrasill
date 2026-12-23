@@ -23,7 +23,7 @@ Groups 2, 3, 4 and 5 don't depend on each other. Group 6 starts when they are al
 
 - [x] 4.1 Write `board/editing` and `board/evidence`; evidence in `coverage/board.md`
 - [x] 4.2 Write `board/scene`, `board/relations` and `board/work-status`, same evidence rule
-- [ ] 4.3 Finish `coverage/board.md`: every section of `docs/board-format.md` and every architecture section assigned to this group has a row; strict validation passes
+- [x] 4.3 Finish `coverage/board.md`: every section of `docs/board-format.md` and every architecture section assigned to this group has a row; strict validation passes
 
 ## 5. Gemini: web
 
