@@ -8,10 +8,10 @@ Groups 2, 3, 4 and 5 don't depend on each other. Group 6 starts when they are al
 
 ## 2. Codex: foundation and agents
 
-- [ ] 2.1 Write `projects`, `sessions` and `orchestration-presets`; each requirement names its evidence in `coverage/foundation.md`
-- [ ] 2.2 Write `agents/connections` and `agents/settings`, same evidence rule
-- [ ] 2.3 Add evidence for `browser-access` and report anything in it that the code contradicts
-- [ ] 2.4 Finish `coverage/foundation.md`: every old section assigned to this group has a row; `openspec validate migrate-docs-to-specs --strict` passes
+- [x] 2.1 Write `projects`, `sessions` and `orchestration-presets`; each requirement names its evidence in `coverage/foundation.md`
+- [x] 2.2 Write `agents/connections` and `agents/settings`, same evidence rule
+- [x] 2.3 Add evidence for `browser-access` and report anything in it that the code contradicts
+- [x] 2.4 Finish `coverage/foundation.md`: every old section assigned to this group has a row; `openspec validate migrate-docs-to-specs --strict` passes
 
 ## 3. Codex: coordinator and Tasks
 
