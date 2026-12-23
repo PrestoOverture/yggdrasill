@@ -6,34 +6,89 @@ Defines what the person sees and can act on inside the Task inspector panel: hea
 
 ## ADDED Requirements
 
-### Requirement: Task panel header and metadata
-The Task panel header SHALL show the Task number, title, close button (plus a "Back to Board inspector" link when opened from Board view), live status pill, worker profile and model mark, branch and target branch, base SHA (candidate target or dispatch base), verified effective session mode when recorded, review verdict and rework count, and count-only acceptance evidence (status, isolation label, and collapsible base counts without private test names).
+### Requirement: Task panel header and navigation
+The Task panel header SHALL show the Task number, title, and a close button. When opened from Board view, the header SHALL also show a "Back to Board inspector" link.
+
+#### Scenario: Returning to the Board inspector
+- **WHEN** the person opens a Task from Board view and clicks "Back to Board inspector"
+- **THEN** the right panel returns to the Board inspector rail
+
+### Requirement: Task header status pill
+The Task panel header SHALL display a live status pill for the Task. When the live connection is down while an in-flight Task panel is open, the pill SHALL display the disconnected label with the last known Task state.
+
+#### Scenario: Offline header status
+- **WHEN** the live connection is down while an in-flight Task panel is open
+- **THEN** the header status pill displays the disconnected label with the last known Task state
+
+### Requirement: Task workspace and agent metadata
+The Task panel header SHALL display the worker profile and model mark, the Task branch and target branch, the base revision (candidate target or dispatch base), and the verified effective session mode when recorded.
+
+#### Scenario: Inspecting Task branch and worker details
+- **WHEN** the person opens a Task with a recorded session mode
+- **THEN** the header shows its worker profile and model mark, branch and target branch, base revision, and effective session mode
+
+### Requirement: Review verdict and approval link
+When coordinator review data is present, the Task panel header SHALL show the review verdict and rework count. When a Reviewing Task is waiting on an unresolved coordinator approval, the header SHALL show a "Show approval" button that navigates to and focuses that approval card.
 
 #### Scenario: Reviewing Task blocked on coordinator approval
 - **WHEN** a Reviewing Task is waiting on an unresolved coordinator approval
 - **THEN** the Task panel header shows a "Show approval" button that navigates to and focuses that approval card
 
-#### Scenario: Offline header status
-- **WHEN** the WebSocket connection is down while an in-flight Task panel is open
-- **THEN** the header status pill displays the disconnected label with the last known Task state
+### Requirement: Count-only acceptance evidence
+When acceptance check results exist for a Task, the Task panel header SHALL show count-only acceptance evidence—status, isolation label, and collapsible base counts—without exposing private test names.
 
-### Requirement: Task lifecycle actions and Discard confirmation
-The Task panel SHALL offer Rebase & retest when a Ready Task is behind its target branch and no host check is running, Cancel when a Task is queued, working, waiting, reviewing, or interrupted, and Discard when a Task is queued, ready, failed, interrupted, or cancelled without a running host check. Clicking Discard SHALL require an inline confirmation naming the Task number and branch before deleting the worktree.
+#### Scenario: Viewing Task acceptance summary
+- **WHEN** a Task has acceptance results
+- **THEN** the header shows the acceptance status, isolation label, and collapsible base counts without showing private test names
+
+### Requirement: Rebase and retest action
+When a Ready Task is behind its target branch and no host check is running, the Task panel SHALL offer a Rebase & retest action.
+
+#### Scenario: Ready Task falls behind target branch
+- **WHEN** a Ready Task is behind its target branch and no host check is running
+- **THEN** the Task panel offers the Rebase & retest button
+
+### Requirement: Cancelling an active Task
+When a Task is queued, working, waiting, reviewing, or interrupted, the Task panel SHALL offer a Cancel action.
+
+#### Scenario: Cancelling a working Task
+- **WHEN** a Task is working and the person clicks Cancel
+- **THEN** the app requests cancellation for that Task
+
+### Requirement: Discarding a Task with confirmation
+When a Task is queued, ready, failed, interrupted, or cancelled and no host check is running, the Task panel SHALL offer Discard. Clicking Discard SHALL require an inline confirmation naming the Task number and branch before deleting the worktree.
 
 #### Scenario: Confirming Discard
 - **WHEN** the person clicks Discard on a cancelled or ready Task
-- **THEN** an inline confirmation dialog appears showing the branch name, and the Task is discarded only after confirming
+- **THEN** an inline confirmation appears showing the Task number and branch name, and the Task is discarded only after confirming
+
+### Requirement: Resetting transient state when switching Tasks
+Switching the Task panel from one Task to another SHALL clear pending local confirmations, errors, and busy state while preserving each Task's unsent message draft.
 
 #### Scenario: Switching Tasks resets transient confirmations
 - **WHEN** the person switches the Task panel from one Task to another
 - **THEN** pending local confirmations, errors, and busy state reset cleanly while each Task's unsent message draft is preserved
 
-### Requirement: Task Thread brief, messages, and history cards
-The Thread tab SHALL display the Task brief (rendered as Markdown with Copy Markdown), active wait or blocked-prerequisite notice, active conflict-markers summary, durable Task messages with delivery state (coordinator messages as Markdown with Copy Markdown; person messages with literal prose and styled code blocks), and Task history cards with settled or superseded cards inert.
+### Requirement: Thread loading and empty states
+When Task detail is loading with no cached data, the Thread tab SHALL show a loading message. When loading completes with no messages, cards, or worker events, it SHALL show an empty-thread note.
 
 #### Scenario: Loading and empty Thread states
 - **WHEN** Task detail is loading with no cached data
 - **THEN** the Thread tab shows a loading message, and if loading completes with no messages, cards, or worker events it shows an empty-thread note
+
+### Requirement: Task brief and active blockers in Thread
+The Thread tab SHALL display the Task brief rendered as Markdown with Copy Markdown, along with any active wait or blocked-prerequisite notice and active conflict-markers summary.
+
+#### Scenario: Viewing a blocked Task's brief
+- **WHEN** a Task is waiting on a blocked prerequisite
+- **THEN** the Thread tab shows the Task brief as Markdown with Copy Markdown alongside the blocked-prerequisite notice
+
+### Requirement: Task messages and history cards in Thread
+The Thread tab SHALL display durable Task messages with their delivery state—coordinator messages as Markdown with Copy Markdown, and person messages with literal prose and styled code blocks—alongside Task history cards where settled or superseded cards stay inert.
+
+#### Scenario: Settled card in Task Thread
+- **WHEN** an earlier approval or question card in the Task Thread has been settled or superseded
+- **THEN** the card remains visible in history without active controls
 
 ### Requirement: Worker session timeline in Thread tab
 The Thread tab SHALL render the worker's session timeline—collapsible subagent blocks, plan checklist, streaming or completed Markdown replies, collapsible thoughts, localized tool calls with file locations and collapsible output, status notices, errors with quota hints, and abnormal turn ends—while omitting duplicate user messages and approval events already shown as cards.
@@ -42,12 +97,22 @@ The Thread tab SHALL render the worker's session timeline—collapsible subagent
 - **WHEN** the interface language is Chinese and a worker session emits a tool call with output
 - **THEN** the tool status badge and collapsible Output label render in Chinese
 
-### Requirement: Direct Task messaging and per-Task drafts
-When a Task is queued, working, waiting, reviewing, ready, or interrupted and no host check is running, the Thread tab SHALL provide a message box that preserves unsent drafts per Task across close and reopen, warns before clearing a Ready or Reviewing candidate, nudges on affirmative replies while an approval is pending, and offers Retry on retryable send errors.
+### Requirement: Direct Task messaging and draft preservation
+When a Task is queued, working, waiting, reviewing, ready, or interrupted and no host check is running, the Thread tab SHALL provide a message box that preserves unsent drafts per Task across closing and reopening the panel.
+
+#### Scenario: Preserving a draft across panel close
+- **WHEN** the person types an unsent draft in a Task's Thread tab, closes the panel, and reopens that Task
+- **THEN** the unsent draft remains in the Task message box
+
+### Requirement: Direct message warnings and approval nudge
+The Task message box SHALL warn when messaging a Ready or Reviewing Task will clear the current candidate, and SHALL nudge the person toward a pending approval card when they submit a short affirmative reply.
 
 #### Scenario: Messaging a Ready Task
 - **WHEN** the person opens the Thread tab of a Ready Task
 - **THEN** the message box is visible with a note warning that sending a follow-up clears the Ready candidate
+
+### Requirement: Retrying failed direct Task messages
+When sending a direct Task message fails with a retryable error, the Thread tab SHALL show an error banner with a Retry button and keep the person's draft in the input.
 
 #### Scenario: Direct message fails to send
 - **WHEN** sending a Task message fails with a retryable error
@@ -57,41 +122,75 @@ When a Task is queued, working, waiting, reviewing, ready, or interrupted and no
 The Diff tab SHALL display the Task's diff stat when present and its unified diff patch with distinct styling for file headers, hunks, additions, deletions, and context lines, or an empty notice when no patch is available.
 
 #### Scenario: Task with no diff yet
-- **WHEN** the person opens the Diff tab on a queued or newly started Task whose patch is null
+- **WHEN** the person opens the Diff tab on a queued or newly started Task that has no patch yet
 - **THEN** the Diff tab displays an empty-diff notice
 
-### Requirement: Confined check and falsification evidence in Checks tab
-The Checks tab SHALL display active conflict-markers evidence (up to five file paths plus overflow count), confined check details (outcome, failure kind, counts, dependency setup evidence, command, cwd, exit code, timeout, finish time, diff flag chips, and diagnostic output), and revert falsification evidence (outcome, reference-only label, Task-scoped case verdicts, and collapsible full case list), or an empty notice when no evidence exists.
+### Requirement: Conflict-markers evidence in Checks tab
+When active conflict markers are reported on a Task, the Checks tab SHALL display conflict-markers evidence listing up to five affected file paths plus an overflow count for any remaining files.
+
+#### Scenario: Viewing conflict markers across many files
+- **WHEN** conflict markers are reported in more than five files
+- **THEN** the Checks tab lists the first five paths and an overflow count for the rest
+
+### Requirement: Confined check evidence in Checks tab
+The Checks tab SHALL display confined check details—outcome, failure kind, pass/fail/skip counts, dependency setup evidence, command, working directory, exit code, timeout, finish time, diff flag chips, and diagnostic output—or an empty notice when no check evidence exists.
 
 #### Scenario: Viewing failed check evidence
-- **WHEN** a confined integration check fails with test counts and dependency setup metadata
+- **WHEN** a confined integration check fails with test counts and dependency setup details
 - **THEN** the Checks tab shows the failure kind badge, pass/fail/skip counts, setup outcome and command, and diagnostic output
 
-### Requirement: Host check confirmation and status in Checks tab
-When a Ready Task has partial confined checks and no host check is running, the Checks tab SHALL offer "Run full check on host" behind an inline SHA-bound confirmation box showing diff flags and a link to Diff. While running, it SHALL show a running host-check card and hide the trigger; once finished, it SHALL show the host check outcome and whether a pass waives partial confirmation.
+### Requirement: Revert falsification evidence in Checks tab
+When revert falsification evidence exists for a Task, the Checks tab SHALL show its outcome, a reference-only label, Task-scoped case verdicts, and a collapsible full case list.
+
+#### Scenario: Inspecting revert falsification results
+- **WHEN** a Task has revert falsification results
+- **THEN** the Checks tab displays the outcome, reference-only label, Task-scoped case verdicts, and a toggle to expand the full case list
+
+### Requirement: Starting a host check with confirmation
+When a Ready Task has partial confined checks and no host check is running, the Checks tab SHALL offer "Run full check on host" behind an inline confirmation tied to that candidate showing its short revision, diff flags, and a "Review diff" link.
 
 #### Scenario: Starting a host check on a partial candidate
 - **WHEN** the person clicks "Run full check on host" on a Ready Task with partial confined checks
-- **THEN** an inline confirmation box shows the short candidate SHA, diff flags, and a "Review diff" button, and starts the host check only after confirming
+- **THEN** an inline confirmation box shows the short candidate revision, diff flags, and a "Review diff" button, and starts the host check only after confirming
+
+### Requirement: Host check progress and result
+While a host check is running on a Task, the Checks tab SHALL display a running host-check card and hide the trigger button. Once finished, it SHALL show the host check outcome and note whether a passing run waives partial-check confirmation.
 
 #### Scenario: Host check is running
 - **WHEN** a host check is running on the Task
 - **THEN** the Checks tab displays a running host-check card and hides the trigger button until the run finishes
 
-### Requirement: Merge summary, refusals, and rebuilds in Merge tab
-The Merge tab SHALL summarize the target branch, full candidate SHA, confined and host check statuses, delivered person instruction count (linking to Thread), diff flags, diff stat, and any base-behind warning with Rebase & retest. It SHALL display active localized Merge refusal reasons (with up to five blocking paths and remaining count) and Merge rebuild notices, or a merged summary once landed.
+### Requirement: Merge tab candidate summary
+The Merge tab SHALL summarize the target branch, full candidate revision, confined and host check statuses, delivered person instruction count (linking to Thread), diff flags, diff stat, and any base-behind warning with Rebase & retest, or show a merged summary once landed.
+
+#### Scenario: Inspecting a Ready candidate before merging
+- **WHEN** the person opens the Merge tab of a Ready Task with delivered person instructions
+- **THEN** the tab shows the target branch, candidate revision, check statuses, diff summary, and a delivered instruction count linking to Thread
+
+### Requirement: Merge refusal notice in Merge tab
+When Merge is refused for the current candidate, the Merge tab SHALL display the localized refusal reason (with up to five blocking paths and any remaining count) and clear it once a new Merge starts, the candidate changes, or the Task merges.
 
 #### Scenario: Merge refused by overlapping local changes
-- **WHEN** Merge is refused for the current candidate SHA
+- **WHEN** Merge is refused for the current candidate
 - **THEN** the Merge tab displays the localized refusal reason and clears it once a new Merge starts, the candidate changes, or the Task merges
+
+### Requirement: Merge rebuild notice in Merge tab
+When Merge triggers a rebuild because the target branch moved, the Merge tab SHALL show the localized rebuilding notice and disable Merge until a fresh Ready candidate arrives.
 
 #### Scenario: Target branch moved during Merge
 - **WHEN** Merge triggers a rebuild because the target branch moved
 - **THEN** the Merge tab shows the localized rebuilding notice and disables Merge until a fresh Ready candidate arrives
 
-### Requirement: Merge action and chained SHA-bound confirmations
-The Merge tab SHALL allow Merge on Ready and Reviewing Tasks when no host check is running, requiring SHA-bound inline confirmations for failed or unavailable acceptance, unavailable checks, partial checks (unless waived by a passing host check on the same SHA), and unreviewed Reviewing candidates, carrying earlier confirmations through chained prompts for the same SHA.
+### Requirement: Merging with candidate confirmations
+The Merge tab SHALL allow Merge on Ready and Reviewing Tasks when no host check is running, requiring inline confirmations tied to that candidate for failed or unavailable acceptance, unavailable checks, partial checks (unless waived by a passing host check on that same candidate), and unreviewed Reviewing candidates.
 
 #### Scenario: Merging during coordinator review
 - **WHEN** the person opens the Merge tab of a Reviewing Task and clicks Merge
-- **THEN** an inline confirmation explains that coordinator review has not finished for that candidate SHA and merges only after confirmation
+- **THEN** an inline confirmation explains that coordinator review has not finished for that candidate and merges only after confirmation
+
+### Requirement: Chained Merge confirmations
+When multiple Merge confirmations are required for the same candidate, confirming one prompt SHALL carry earlier confirmations forward into the next prompt rather than asking again, and pending confirmations SHALL clear if the candidate changes.
+
+#### Scenario: Multiple confirmations for one candidate
+- **WHEN** a candidate requires both partial-check confirmation and failed-acceptance confirmation
+- **THEN** confirming the first carries it into the second prompt for that candidate without repeating the first prompt
