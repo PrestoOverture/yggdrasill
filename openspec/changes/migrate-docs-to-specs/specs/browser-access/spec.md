@@ -25,7 +25,7 @@ The server SHALL check the Origin header before anything else, including pairing
 - **THEN** its requests pass the Origin check
 
 ### Requirement: Sign-in required
-Apart from the app's own page and the pairing exchange, the server SHALL require a valid browser session cookie or the bearer token of the current launch for API requests and WebSocket upgrades.
+Apart from the app's own page and the pairing exchange, the server SHALL require a valid browser session cookie or the bearer token of the current launch for API requests and WebSocket upgrades. Reading the current browser session and signing out SHALL require the cookie. Agent tools use their own credential.
 
 #### Scenario: No credentials
 - **WHEN** an API request carries neither a session cookie nor a bearer token
