@@ -1,0 +1,154 @@
+# Spec Delta
+
+## Purpose
+
+Covers how a project assigns work, routes messages, handles waits and recovers worker turns. Review and Merge govern the checked candidate.
+
+## ADDED Requirements
+
+### Requirement: Task identity
+The server SHALL assign increasing project-local Task numbers, record the registered checkout's branch at creation and pin that branch's tip at dispatch. A detached checkout cannot create Tasks. Each dispatched Task gets its own managed branch, worktree and worker session.
+
+#### Scenario: Queued work
+- **WHEN** the target advances before ordinary dispatch
+- **THEN** the worker starts from the newer tip
+
+### Requirement: Worker selection
+The server SHALL reject ambiguous or disallowed worker choices and recheck the resolved profile and model at confirmation, dispatch and delivery. A pool with no entries forbids workers. Legacy projects without a pool can use profiles outside a list. The worker must verify a selected model before receiving work.
+
+#### Scenario: Pool changes
+- **WHEN** a pending Task confirmation would use a removed choice
+- **THEN** the confirmation cannot dispatch a different worker
+
+### Requirement: Feature overlap
+The server SHALL reject unknown Board features and allow unscoped work. It SHALL flag overlap with other open, non-landing Tasks when scoped paths match a common file, coincide or include one another as literal paths. Both Tasks get the warning and creation can proceed.
+
+#### Scenario: Shared path
+- **WHEN** two Tasks name features mapped to the same file
+- **THEN** the server records the overlap and posts a creation card
+
+### Requirement: Additional Tasks
+After two Tasks in any contributing request chain the server SHALL ask before creating another, including on a wake. A repeated identical proposal under the same primary request reuses its open confirmation. Acceptance creates the Task after revalidation. Declining creates none. Both decisions queue the result for the coordinator.
+
+#### Scenario: No decision
+- **WHEN** the person answers the confirmation with unrecognized text
+- **THEN** the server rejects the answer and leaves the question open
+
+### Requirement: Capacity
+The server SHALL default to two occupied worker slots per project. Active worker turns and approval waits occupy capacity. Dependency waits, questions after a turn ends and integration do not. Lowering the limit below occupancy returns 409.
+
+#### Scenario: Approval pending
+- **WHEN** one worker awaits approval at a limit of one
+- **THEN** another queued worker waits
+
+### Requirement: Prerequisites
+A Task SHALL wait for all its project prerequisites to land. A failed, cancelled, discarded or integration-blocked prerequisite makes the wait coordinator-owned and queues a wake naming the blocker and cause. Continuing a parked prerequisite restores the ordinary dependency wait when its turn starts.
+
+#### Scenario: Failed retry
+- **WHEN** a prerequisite pauses after an unsuccessful automatic repair
+- **THEN** its dependent stays waiting and reports that prerequisite as failed
+
+### Requirement: Composer destination
+Only a leading # followed by decimal digits, a colon or whitespace, and nonblank text SHALL route automatically after trimming for recognition. A missing Task returns 404 and an unavailable Task returns 409 without recording or rerouting. Explicit coordinator sends bypass address parsing and permission hints and preserve text and Board anchors.
+
+#### Scenario: Address or mention
+- **WHEN** the person sends “#2: fix this” and then “please check #2”
+- **THEN** only the first goes straight to Task 2
+
+### Requirement: Task delivery
+Direct, routed and coordinator messages SHALL queue durably behind current work. Only acceptance of the prompt by the server marks delivery. The server rechecks the destination and queue before acceptance. Landing, terminal, stopping, host-checking and recovery-blocked Tasks refuse messages. An ordinary coordinator user turn steering a Task links its route to the originating message.
+
+#### Scenario: Worker busy
+- **WHEN** a person sends a follow-up during a worker turn
+- **THEN** it stays queued until accepted for a later turn
+
+### Requirement: Reassignment
+Only a queued route SHALL move. Moving it to another eligible Task retains the message identities and records the previous destination. Redirecting a person's route to the coordinator cancels worker delivery and queues the original text and anchors once. Coordinator-authored routes cannot return to the coordinator.
+
+#### Scenario: Already delivered
+- **WHEN** the person reassigns a settled route
+- **THEN** the server returns 409
+
+### Requirement: Candidate preemption
+A queued follow-up SHALL supersede review immediately. A Ready candidate stays current until the worker accepts delivery. Queued follow-ups block Merge, retest and host checks. Prior Ready cards retain their evidence.
+
+#### Scenario: Route moved away
+- **WHEN** a queued follow-up leaves a Ready Task before delivery
+- **THEN** the original candidate remains eligible for Merge
+
+### Requirement: Worker questions
+A worker SHALL be able to ask the person a question only during an active Task turn. A linked answer settles the card once and queues a worker message. Answers precede ordinary follow-ups, preserving submission order within each group. The ledger retains original submission order.
+
+#### Scenario: Earlier follow-up
+- **WHEN** a routed message is waiting when the person answers a worker question
+- **THEN** the worker receives the answer first
+
+### Requirement: Approval decisions
+The server SHALL share one managed approval across conversation, Task where applicable and session. A person's decision must select an offered option on the pending request. An unknown option returns 400 and a settled card returns 409. Recognized typed permission replies in ordinary conversation point to pending cards without granting permission or starting a coordinator turn.
+
+#### Scenario: Typed consent
+- **WHEN** the person types “yes” with permissions pending
+- **THEN** the requests remain open
+
+### Requirement: Wait ownership
+Each wait SHALL identify its reason, owner, start and next check. Approval and input waits belong to the person, with approval taking priority. An ordinary dependency wait names the prerequisite. The server resumes scheduling when the blocking decisions settle.
+
+#### Scenario: Two open decisions
+- **WHEN** a worker awaits both a permission and an answer
+- **THEN** settling only the permission leaves an input wait
+
+### Requirement: Watchdog
+The server SHALL post one open alert per reason after three minutes without worker activity, five minutes awaiting approval or input, or thirty minutes Ready. A silent worker also triggers a coordinator wake. Dependency waits and integration do not trigger worker inactivity alerts. The watchdog uses recorded activity without asking the worker.
+
+#### Scenario: Activity resumes
+- **WHEN** a stalled worker reports a tool call
+- **THEN** the inactivity alert clears
+
+### Requirement: Worker completion
+The server SHALL direct workers to leave edits unstaged, check worktree and base, reject detected worker changes to the Board file and commit remaining work on the managed branch. When ready for integration it posts the worker base, tip and diff summary and releases worker capacity. The Task remains working through integration.
+
+#### Scenario: Worker finishes
+- **WHEN** the worker ends normally with edits and no pending follow-up
+- **THEN** the server records its committed tip before checking the candidate
+
+### Requirement: Worker failure
+A terminal worker failure SHALL mark queued deliveries failed, close open questions, post the diagnostic, notify the coordinator and close the worker. The failed Task retains its history.
+
+#### Scenario: Unverified mode
+- **WHEN** required mode verification fails at launch
+- **THEN** no brief is delivered and the Task records why it failed
+
+### Requirement: Cancellation and discard
+Cancel SHALL stop queued, working, waiting, reviewing or interrupted Tasks and retain the worktree. Discard SHALL remove the managed worktree for stopped queued, Ready, failed, interrupted or cancelled Tasks. Both cancel outstanding deliveries, retain history and return the existing result on a repeat. Other states are refused.
+
+#### Scenario: Keep work
+- **WHEN** the person cancels a working Task and later discards it
+- **THEN** the checkout remains until discard and committed evidence survives
+
+### Requirement: Restart verification
+On restart the server SHALL check recorded worktree identity, base ancestry and completed branch tips before continuing open work. Unverifiable work is interrupted and blocked pending repair and restart. An accepted worker turn interrupted by restart stays in History. Queued deliveries retain their identities and can continue after resumption or a new message.
+
+#### Scenario: Changed branch
+- **WHEN** a completed worker branch moved while the server was down
+- **THEN** the server refuses further messages until recovery
+
+### Requirement: Task evidence
+Task detail SHALL provide messages in submission order, cards in conversation order and, when available, a patch from dispatch base to worker tip or tested target to candidate. The server redacts known launch and stored profile credentials from both patches and keeps committed tips available after discard.
+
+#### Scenario: Historical work
+- **WHEN** a committed Task is discarded
+- **THEN** its patch can still be read
+
+### Requirement: Task notices
+The server SHALL post Task facts into the project conversation itself, without prompting the coordinator to report them: creation, routed messages, worker completion, Ready, failure, stall, base behind, rebuild after a moved target and Merge. Approval and question cards go directly to the person.
+
+#### Scenario: No coordinator
+- **WHEN** a Task reaches Ready while no coordinator is connected
+- **THEN** the conversation still shows its Ready card
+
+### Requirement: Outcome history
+The server SHALL append project outcomes in order for failed attempts, Ready, landing completion, cancellation and discard, identifying attempts and causes when available. Automatic repair retains the preceding rejection. Host results and Merge refusals on Ready Tasks leave that log unchanged.
+
+#### Scenario: Repair succeeds
+- **WHEN** a failed candidate is replaced by a Ready candidate
+- **THEN** the earlier failure remains visible

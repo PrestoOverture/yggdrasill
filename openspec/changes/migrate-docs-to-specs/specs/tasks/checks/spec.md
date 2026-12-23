@@ -1,0 +1,91 @@
+# Spec Delta
+
+## Purpose
+
+Defines what runs on an integration candidate, how reports count, when repair is attempted and what a person authorizes by running a host check.
+
+## ADDED Requirements
+
+### Requirement: Pinned command
+Automatic checks SHALL use the command, working directory, timeout, report path and bindings pinned from the target branch's Board snapshot. The directory defaults to the checkout root and must resolve inside it. Each phase defaults to 900 seconds. No command means checks unavailable. Task checks run independently of manual Board runs.
+
+#### Scenario: Later Board edit
+- **WHEN** the person changes the command after the candidate was built
+- **THEN** a check of that candidate still uses the pinned settings
+
+### Requirement: Confined execution
+Automatic setup and tests SHALL require macOS confinement and expose YGG_CONFINED=1. Writes are confined to the integration worktree, scratch and /dev/null, protecting Git metadata, other checkouts, server data and the scratch marker. The runner denies access to the setup cache and separate coordinator scratch and denies reading server registry, secrets and database contents. It does not inherit the worker's home or Git safeguards.
+
+#### Scenario: Sandbox unavailable
+- **WHEN** a configured check cannot launch under confinement
+- **THEN** the check reports an error without falling back to host execution
+
+### Requirement: Phase networks
+Confined setup SHALL permit outbound network access. The test phase and package manager version lookup SHALL deny off-host outbound connections while allowing local Unix sockets and addresses of this host. Version lookup also denies writes.
+
+#### Scenario: Registry access
+- **WHEN** a test tries an off-host connection that worked during installation
+- **THEN** the sandbox denies it
+
+### Requirement: Dependency setup
+Before a configured test the server SHALL select the first recognized regular lockfile committed in the resolved check directory. Bun text or binary locks take priority over npm package-lock and then pnpm. It uses frozen Bun or pnpm installation or npm ci, with lifecycle scripts disabled and scratch caches. With no recognized lock it skips setup. Attempt evidence reports command flags, duration, outcome and available exit code.
+
+#### Scenario: Only a Yarn lock
+- **WHEN** a candidate has only yarn.lock in the check directory
+- **THEN** the command runs without dependency setup
+
+### Requirement: Reusing installs
+Only a successful confined cold install with verifiable inputs and outputs SHALL populate the server cache, before testing. Reuse requires matching lock and manifest contents, platform, architecture, manager identity and version, install command, directory and relevant environment. Each run gets separate copies. Unverifiable or scratch-bound layouts, corruption or cloning errors fall back to installation. Evidence distinguishes warm, cold and fallback with a reason.
+
+#### Scenario: Test edits dependencies
+- **WHEN** a test modifies its restored dependencies
+- **THEN** later runs still receive the original install
+
+### Requirement: Cache limits
+The server SHALL retain at most three installs per project, evicting least recently used entries. Insufficient space on the cache or checkout volume clears the shared cache and bypasses reuse. The minimum defaults to 10 GiB.
+
+#### Scenario: Fourth install
+- **WHEN** a project caches a fourth distinct install
+- **THEN** the least recently used one is removed
+
+### Requirement: Fresh test evidence
+The server SHALL expose the configured report or a scratch path through YGG_JUNIT_PATH and check file identity and modification stamps from the start of testing. It counts individual cases independently of suite totals and Board matches, preserving report order, failures and errors by candidate, attempt and execution boundary. Missing, empty, invalid or unmatched reports carry a diagnostic.
+
+#### Scenario: Installer wrote a report
+- **WHEN** the test command leaves the setup report unchanged
+- **THEN** the old cases do not count
+
+### Requirement: Check result
+A zero exit with no reported failures SHALL pass even without a usable report, except that skipped cases make it partial. Fresh failing cases fail the check even on zero exit. Failures include assertion and execution errors. A timeout, launch error or nonzero exit without failing cases is a runner failure. Setup failure stops before testing.
+
+#### Scenario: Skipped tests
+- **WHEN** the command exits zero with two skips and no failures
+- **THEN** the check is partial with a skipped count of two
+
+### Requirement: Check failure handling
+The server SHALL retain each failed check snapshot on its failure card, available in Task detail and coordinator Task reads, with diagnostics and any redacted output tail. Test failures and setup failures with changed dependency files qualify for the integration repair turn. Other setup and runner failures interrupt the Task without using that turn.
+
+#### Scenario: Unchanged dependencies
+- **WHEN** setup fails and the candidate changed no recognized dependency files
+- **THEN** the Task pauses with its repair opportunity intact
+
+### Requirement: Host authorization
+Only a person's authenticated request for the exact Ready candidate SHALL authorize one host check. A stale candidate, queued follow-up, busy or ineligible Task or duplicate run is refused with guidance. While running, Merge, retest, discard and follow-ups are refused. Coordinator and worker tools cannot grant this exception.
+
+#### Scenario: Second request
+- **WHEN** a host check is running and the person requests another
+- **THEN** the server returns 409 and keeps the first running
+
+### Requirement: Host execution
+A configured host check SHALL use a disposable detached copy of the selected commit with independent Git storage. It uses pinned setup and test settings, scratch caches, a filtered environment and the same report rules. It omits the confined marker and runs with ordinary host filesystem and network access. Browser opening is disabled by environment only. Stored host diagnostics omit command output.
+
+#### Scenario: No command
+- **WHEN** a person requests a host check for unavailable confined checks
+- **THEN** the result explains that no test ran
+
+### Requirement: Host result
+The server SHALL keep the latest matching host result separate from confined evidence and append a new card only for the still-current Ready candidate. Failure leaves it Ready without automatic repair. Restart clears interrupted runs, cleans temporary checkouts and retains earlier completed evidence. Retrying requires a new request.
+
+#### Scenario: Failed host test
+- **WHEN** a host test fails after a partial confined check
+- **THEN** the Task stays Ready with both outcomes and retry guidance

@@ -15,9 +15,9 @@ Groups 2, 3, 4 and 5 don't depend on each other. Group 6 starts when they are al
 
 ## 3. Codex: coordinator and Tasks
 
-- [ ] 3.1 Write `coordinator`, `tasks/lifecycle` and `tasks/worker-confinement`; evidence in `coverage/tasks.md`
-- [ ] 3.2 Write `tasks/checks`, `tasks/review`, `tasks/acceptance` and `tasks/merge`, same evidence rule
-- [ ] 3.3 Finish `coverage/tasks.md`: every old section assigned to this group has a row; strict validation passes
+- [x] 3.1 Write `coordinator`, `tasks/lifecycle` and `tasks/worker-confinement`; evidence in `coverage/tasks.md`
+- [x] 3.2 Write `tasks/checks`, `tasks/review`, `tasks/acceptance` and `tasks/merge`, same evidence rule
+- [x] 3.3 Finish `coverage/tasks.md`: every old section assigned to this group has a row; strict validation passes
 
 ## 4. Codex: Board
 
