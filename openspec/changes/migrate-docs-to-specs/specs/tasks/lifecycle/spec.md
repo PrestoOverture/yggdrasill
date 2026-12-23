@@ -139,6 +139,13 @@ Task detail SHALL provide messages in submission order, cards in conversation or
 - **WHEN** a committed Task is discarded
 - **THEN** its patch can still be read
 
+### Requirement: Task notices
+The server SHALL post Task facts into the project conversation itself, without prompting the coordinator to report them: creation, routed messages, worker completion, Ready, failure, stall, base behind, rebuild after a moved target and Merge. Approval and question cards go directly to the person.
+
+#### Scenario: No coordinator
+- **WHEN** a Task reaches Ready while no coordinator is connected
+- **THEN** the conversation still shows its Ready card
+
 ### Requirement: Outcome history
 The server SHALL append project outcomes in order for failed attempts, Ready, landing completion, cancellation and discard, identifying attempts and causes when available. Automatic repair retains the preceding rejection. Host results and Merge refusals on Ready Tasks leave that log unchanged.
 

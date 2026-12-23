@@ -21,7 +21,7 @@ Worker writes SHALL be denied by default. Exceptions are the worker's own worktr
 - **THEN** the write still fails
 
 ### Requirement: Home protection
-The worker SHALL be denied file contents and removal under .ssh, .aws, .gnupg, .config/gh, .kube, .netrc, .npmrc, .pypirc and .docker/config.json in the account and launch homes. It cannot write .zshrc, .bashrc, .profile, .zprofile, .gitconfig or Library/LaunchAgents. Protection includes canonical targets at launch. The worker policy does not block Keychain access generally.
+The worker SHALL be denied file contents, writes and removal under .ssh, .aws, .gnupg, .config/gh, .kube, .netrc, .npmrc, .pypirc and .docker/config.json in the account and launch homes. It cannot write .zshrc, .bashrc, .profile, .zprofile, .gitconfig or Library/LaunchAgents. Protection includes canonical targets at launch. The worker policy does not block Keychain access generally.
 
 #### Scenario: Credential alias
 - **WHEN** a listed credential path points elsewhere at launch

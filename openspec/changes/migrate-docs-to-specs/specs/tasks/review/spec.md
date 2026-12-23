@@ -91,7 +91,7 @@ Undelivered reviews SHALL wait through coordinator startup or restart recovery. 
 - **THEN** the checked candidate can reach Ready without a second worker turn
 
 ### Requirement: Optional revert control
-The project SHALL default automatic revert comparison off. When enabled, approval and no-progress outcomes can trigger one confined control before Ready. It declines changed test entry points and skips unavailable checks, changes with no production paths outside Board metadata and coverage ignores, or missing identified passing cases. This evidence is diagnostic only and cannot prevent Ready or establish verified status.
+The project SHALL default automatic revert comparison off. When enabled, approval, no-progress and no-coordinator outcomes can trigger one confined control before Ready; a Task with a hidden package is eligible under any outcome. It declines changed test entry points and skips unavailable checks, changes with no production paths outside Board metadata and coverage ignores, or missing identified passing cases. This evidence is diagnostic only and cannot prevent Ready or establish verified status.
 
 #### Scenario: Disabled comparison
 - **WHEN** a normal candidate is approved in a new project

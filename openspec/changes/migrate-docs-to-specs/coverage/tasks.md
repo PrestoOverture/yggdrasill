@@ -2,6 +2,71 @@
 
 ## Sections
 
+Line numbers are those of `docs/architecture.md`. "Coordinator" is `coordinator`; other short names are under `tasks/`. Wire types, routes, storage layout and algorithms are dropped unless observable, and records of why and of test runs go to the milestone archive entries.
+
+| Architecture lines | Disposition |
+|---|---|
+| 303–304 · End of the Board section | Group 4. |
+| 305–319 · Orchestration, worktrees and engines | `orchestration-presets` (group 2; see `foundation.md`). M8 Tasks use their own lifecycle, `lifecycle`. |
+| 320–332 · Built-in MCP and preset API | `agents/connections` for transports and access, per `foundation.md`; Board tools to group 4. Coordinator tool access is `coordinator`, worker tool access `worker-confinement`. Drop routes. |
+| 343–344 · Web | Group 5. |
+| 345–348 · Project conversation and Tasks, introduction | Drop the roundtable record and contract note. |
+| 349–350 · One conversation, server-owned state | `coordinator` (one conversation, recovery); identity and settings in `projects` (group 2). |
+| 351 · Read-only coordinator | `coordinator` (filesystem access, project tools). |
+| 352 · Task | `lifecycle`. Drop protocol names and the state list, which the protocol types hold. |
+| 353 · Worker permissions | `worker-confinement`. The "ask for anything outside the worktree" wording is replaced by 426–475. |
+| 354 · Facts bypass the coordinator | `lifecycle` (Task notices, approval decisions); `coordinator` (wake scheduling). |
+| 355–356 · Approvals and watchdog | `lifecycle` (approval decisions, watchdog, wait ownership). |
+| 357 · Merge | `merge`, `checks`. |
+| 358 · Board commits | Group 4; the pinned Board at Merge is `merge`. |
+| 359–360 · Shell | Group 5. |
+| 361–363 · Server implementation, browser login | `worker-confinement` (browser helpers). |
+| 364–365 · Filesystem confinement and adapter state | `coordinator` (filesystem access), `worker-confinement` (write boundary, private data). Drop the Seatbelt details that are not observable. |
+| 366–367 · Automatic approvals, coordinator selection | `worker-confinement` (local edit approval); `coordinator` (starting, provider consent). |
+| 368 · Scheduling and restart | `coordinator` (wake scheduling, recovery); `lifecycle` (capacity, delivery, restart verification); `sessions` (group 2) for interrupted turns. |
+| 369–372 · Board history, sync, publish and commit subjects | Group 4. |
+| 373 · Worker completion | `lifecycle` (worker completion, task evidence). |
+| 374 · Legacy project recovery | `projects` and `sessions` (group 2). |
+| 375–376 · Question answer delivery | `lifecycle` (worker questions). |
+| 377–383 · Integration and Merge: build, lockfiles, repair, Ready | `merge`; check outcomes in `checks`. |
+| 384–388 · Advancing the branch, recovery, cleanup | `merge` (checkout integrity, local changes, interrupted Merge, safe reversal, merged cleanup). |
+| 389–398 · Integration check boundary | `checks`; diff flags in `review` (changed tests). Drop the roundtable record. |
+| 399–407 · Confined check results | `checks` (check result, failure handling); `review` (changed tests). |
+| 408–414 · Dependency setup and test network | `checks` (dependency setup, phase networks). |
+| 415–418 · Warm setup cache | `checks` (reusing installs, cache limits). Drop keys and layout. |
+| 419–425 · Host check | `checks` (authorization, execution, result). |
+| 426–434 · Session modes, MCP approvals, mode evidence | `worker-confinement` (ask mode, verified mode, pinned adapters); `coordinator` (starting, managed tool approvals). The unsaved "always" option is under managed tool approvals. Drop evidence of the old failure and interim limits. |
+| 435–450 · Autonomous workers, push, home protections, keychain | `worker-confinement`. Drop the rejected proxy direction. |
+| 451–452 · Align before dispatch | `coordinator` (alignment guidance). |
+| 453–454 · Proposing hidden tests | `coordinator` (acceptance proposal guidance). |
+| 455–456 · Coordinator questions | `coordinator` (blocking and superseding questions). |
+| 457–458 · Agent markdown | Group 5. |
+| 459–462 · Task worker implementation: configuration | `worker-confinement` (Claude and Codex configuration, worker tools). |
+| 463–465 · Worker autonomy settings and macOS requirement | `worker-confinement` (ask mode, autonomous workers, live changes, home protection). Drop routes. |
+| 466–468 and 473–475 · Worker probe | `worker-confinement` (worker probe, credential probe). |
+| 469–472 · Write allow-list | `worker-confinement` (write boundary, writable, Claude and Codex state). |
+| 476–600 · Identity, wire records, REST and WebSocket | `projects` and shared wire rules in group 2 (see `foundation.md`). Task behaviour behind the routes is in `lifecycle`, `merge` and `checks`: capacity 409, unknown permission option 400, refusals 409. Drop types and route tables. |
+| 601–617 · Solid green and test gates | Status, decay and Verify: group 4. Hidden packages: `acceptance`. Outcome log and test flags: `lifecycle`, `review`. Drop the roundtable record. |
+| 618–632 · Per-case results, conflict markers, outcomes, dependency blockers | `checks` (check result), `merge` (conflict markers), `lifecycle` (outcome history, prerequisites). Drop wire records and tables. |
+| 633–644 · Revert evidence and Board verification | `review` (revert control, comparison, summary). Promotion to solid green is replaced by 869–874; Verify and Board views are group 4. |
+| 645–659 · Revert follow-ups | `review` (control comparison, summary, existing tests). Stored-evidence reuse and Board explanations are group 4. |
+| 660–675 · Coordinator review | `review`; `merge` (overrides during review). Drop the record, the deferred reviewer and the pilot plan. |
+| 676–682 · Candidate evidence and command approvals | `review` (candidate diff, diff evidence); `coordinator` (quiet command requests). |
+| 683–691 · Review implementation | `review` (eligibility, amendments, verdict authority, rework, lost review). |
+| 692–697 · Review eligibility and quoted reads | `review` (eligibility); `coordinator` (single command syntax, quiet searches). |
+| 698–702 · Rebuild notices and line reads | `merge` (moved target); `coordinator` (listing and reading lines). |
+| 703–707 · Acceptance follow-up | `coordinator` (single command syntax); `lifecycle` (task evidence redaction). |
+| 708–736 · Hidden acceptance packages | `acceptance`. Board proof and markers beyond the Merge record are group 4. Drop order of work and the record. |
+| 737–834 · Package types, MCP shapes and runner | `acceptance` (package contents, disposable runs, execution identities, result contract, infrastructure errors); `worker-confinement` (private data, Docker). Drop types. |
+| 835–846 · Authoring and Task attachment | `acceptance` (readiness, authoring, freezing, attachment, worker text guard). |
+| 847–859 · Task lifecycle and Board evidence | `acceptance` (candidate gate, moved target, merge evidence, binding integrity, revision, recovery); `merge` (overrides). Board display is group 4. |
+| 860–868 · Acceptance visibility | `acceptance` (completion notices). Web display is group 5. |
+| 869–874 · Revert route reference only | `review` (optional revert control). |
+| 875–881 · Follow-ups | `acceptance` (infrastructure retry, retirement, frozen mappings); `coordinator` (starting a coordinator, provider consent). |
+| 882–887 · Structure-only tests | `acceptance` (result contract, structural proof). |
+| 888–905 · Coordinator privacy and restart context | `coordinator` (filesystem access, fresh briefing, unanswered requests, stopped context); `worker-confinement` (private data, scratch cleanup). |
+| 906–997 · Board mode, settings, legibility, upkeep | Outside this group (906–934, 955–997: groups 4 and 5; 935–954: group 2). |
+
 ## Evidence
 
 Source paths start in `apps/server/src/`. Test and script paths start in `apps/server/`. Line numbers identify tests or narrow a source reference.
@@ -56,6 +121,7 @@ Source paths start in `apps/server/src/`. Test and script paths start in `apps/s
 | Cancellation and discard | `m8/tasks.ts:39`, `m8/tasks.ts:1356`, `m8/tasks.ts:1389`, `test/m8.test.ts:1996` |
 | Restart verification | `m8/tasks.ts:1492`, `m8/tasks.ts:1718`, `m8/task-git.ts`, `test/m8.test.ts:4558` |
 | Task evidence | `m8/task-git.ts`, `m8/tasks.ts:1709`, `sessions/manager.ts`, `test/m8.test.ts:1004`, `test/m8.test.ts:1996` |
+| Task notices | `m8/tasks.ts:230`, `m8/tasks.ts:263`, `m8/tasks.ts:439`, `m8/tasks.ts:555`, `m8/tasks.ts:1012`, `m8/tasks.ts:1039`, `m8/tasks.ts:1154`, `m8/tasks.ts:1653`, `test/m8.test.ts:5522` |
 | Outcome history | `m8/tasks.ts`, `m8/index.ts`, `store/m8.ts`, `test/m8.test.ts:2551`, `test/m8.test.ts:5274`, `test/m8.test.ts:5539` |
 
 ### `tasks/worker-confinement`
@@ -177,3 +243,26 @@ Source paths start in `apps/server/src/`. Test and script paths start in `apps/s
 | Merged cleanup | `orchestration/worktrees.ts:320`, `m8/tasks.ts:1168`, `test/m8.test.ts:2203`, `test/m8.test.ts:3939` |
 
 ## Findings
+
+Found by reading the code; none was reproduced by running an attack. No product code was changed.
+
+### Confirmed gaps in the limits
+
+- **Integration checks can reach Docker.** `m8/confinement.ts` adds the Docker socket denies only for workers, and the check and lockfile networks allow Unix sockets. Automatic checks and the revert control run unreviewed candidate code, which can therefore ask the Docker daemon to act with the person's rights, including reading acceptance volumes. The M9 decision was that candidate code in checks cannot read a package. The specs claim no Docker limit for checks.
+- **Checks have no home-credential protection.** The same profile denies only registry, secret and database contents, the setup cache and coordinator scratch to candidate code; `~/.ssh`, `~/.aws` and the other paths denied to workers stay readable.
+- **The worker Docker deny covers fixed sockets only:** `/var/run/docker.sock`, two under `~/.docker/run` and a `unix:` `DOCKER_HOST` (`acceptance/docker-sockets.ts`). The acceptance readiness probe also follows the Docker CLI context, so a context socket elsewhere or a TCP daemon would remain reachable by workers.
+
+### Suspicions and accepted limits
+
+- Suspected: dependency setup and lockfile regeneration can run candidate-controlled package-manager hooks (for example `.pnpmfile.cjs` or Yarn plugins) with registry access and readable home credentials; disabling lifecycle scripts does not cover them.
+- Suspected: the coordinator profile allows everything outside the repository and server data, so it can also reach Docker and write the shared worker adapter cache.
+- Accepted by the person: the Keychain stays readable by workers. Documented limit: an in-process acceptance candidate can read or forge the tests.
+- A worker profile naming a mode that Ask does not allow falls back to the role default without a message.
+
+### Old text the code no longer follows
+
+- Lines 353 and 365 let other writes follow host permissions; workers now deny writes by default.
+- Line 437 names settings for Antigravity and Gemini autonomous workers; only Claude and Codex are accepted.
+- Line 471 says Codex `skills/` is write-denied by name; `m8/worker-codex.ts` protects `config.toml`, `AGENTS.md`, `rules` and `auth.json`, and `skills/` is denied only because it is not on the allow-list.
+- Line 637 has the revert control on by default (replaced by line 873); line 689 runs it for approval and no-progress only, but it also runs with no coordinator and for every packaged Task.
+- The route table omits `confirmAcceptanceFailed` and `confirmUnreviewed` on Merge, and its Cancel row omits `reviewing` Tasks.

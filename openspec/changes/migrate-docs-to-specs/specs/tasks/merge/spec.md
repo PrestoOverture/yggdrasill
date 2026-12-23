@@ -35,7 +35,7 @@ If only bun.lock, bun.lockb, package-lock.json, yarn.lock or pnpm-lock.yaml conf
 - **THEN** the server does not attempt lock regeneration
 
 ### Requirement: Integration repair
-Eligible failures SHALL get one automatic repair turn in the same worker session, subject to the private text guard. A repeated failure parks the Task interrupted with the latest eligible diagnostic queued and wakes the coordinator. A person or coordinator message can continue it. History resume alone is refused for parked integration failures.
+Eligible failures SHALL get one automatic repair turn in the same worker session, subject to the private text guard. A repeated failure parks the Task interrupted with the latest eligible diagnostic queued and wakes the coordinator. A person or coordinator message can continue it, and once delivered restores the one repair. History resume alone is refused after a failed integration that was not repaired.
 
 #### Scenario: Repair fails
 - **WHEN** the repaired candidate again has failing cases
