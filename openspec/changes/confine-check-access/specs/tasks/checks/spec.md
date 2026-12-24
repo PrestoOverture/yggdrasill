@@ -2,6 +2,13 @@
 
 ## MODIFIED Requirements
 
+### Requirement: Confined execution
+Automatic setup and tests SHALL require macOS confinement and expose YGG_CONFINED=1. Writes are confined to the integration worktree, scratch and /dev/null, protecting Git metadata, other checkouts, server data and the scratch marker. Denials for private data, home credentials and container engines are the ones Task workers get. The runner does not inherit the worker's adapter state or Git safeguards.
+
+#### Scenario: Sandbox unavailable
+- **WHEN** a configured check cannot launch under confinement
+- **THEN** the check reports an error without falling back to host execution
+
 ### Requirement: Phase networks
 Confined setup SHALL permit outbound network access. The test phase and package manager version lookup SHALL deny off-host outbound connections while allowing local Unix sockets and addresses of this host, except container engine endpoints. Version lookup also denies writes.
 

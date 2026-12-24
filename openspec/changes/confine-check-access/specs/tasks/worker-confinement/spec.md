@@ -3,7 +3,7 @@
 ## MODIFIED Requirements
 
 ### Requirement: Network and Docker
-Workers SHALL retain general outbound network access in either mode. The worker policy MUST deny reading, inspecting or connecting to container engine Unix sockets known at launch, including resolved aliases: the system Docker socket and the default sockets of Docker Desktop, Colima, OrbStack, Rancher Desktop and Podman in the homes.
+Workers SHALL retain general outbound network access in either mode. The worker policy MUST deny reading, inspecting or connecting to container engine Unix sockets known at launch, including resolved aliases: the system Docker socket and the default sockets of Docker Desktop, Colima, OrbStack, Rancher Desktop and Podman in the homes and the temporary directory. Default locations are denied even if the engine starts later.
 
 #### Scenario: Socket alias
 - **WHEN** a configured Docker Unix socket is a symlink at launch
