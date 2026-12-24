@@ -1950,7 +1950,7 @@ sandboxTest("agent and integration boundaries block browser helpers and LaunchSe
   }
 }, testTimeout);
 
-sandboxTest("integration setup and check profiles do not inherit the worker home or Git rules", async () => {
+sandboxTest("integration setup and check profiles share the worker's credential denials but not its Git rules", async () => {
   const h = await harness();
   let boundary: Awaited<ReturnType<typeof confine>> | undefined;
   try {
@@ -1960,7 +1960,7 @@ sandboxTest("integration setup and check profiles do not inherit the worker home
     await mkdir(credentials, { recursive: true });
     await writeFile(key, "dummy credential");
     const tree = await createTaskWorktree(h.root, "integration-boundary", h.head);
-    boundary = await confine("integration-check", tree.path, h.root, h.dataDir, randomUUID());
+    boundary = await confine("integration-check", tree.path, h.root, h.dataDir, randomUUID(), { accountHome: home });
     expect(boundary.env).not.toHaveProperty("GIT_CONFIG_COUNT");
     expect(boundary.setupLauncher).toBeDefined();
     expect(JSON.parse(await readFile(join(boundary.env.TMPDIR, ".ygg-owner"), "utf8")))
@@ -1968,7 +1968,7 @@ sandboxTest("integration setup and check profiles do not inherit the worker home
     for (const launcher of [boundary, boundary.setupLauncher!]) {
       const result = Bun.spawnSync([
         launcher.command, ...launcher.args, "/bin/sh", "-c",
-        'cat "$1" >/dev/null && ! touch "$2/.zshrc" && touch "$3/allowed" && ! rm "$TMPDIR/.ygg-owner"',
+        '! cat "$1" >/dev/null && ! touch "$2/.zshrc" && touch "$3/allowed" && ! rm "$TMPDIR/.ygg-owner"',
         "--", key, home, tree.path,
       ], { env: { ...testAgentEnvironment, ...boundary.env }, stderr: "ignore" });
       expect(result.exitCode).toBe(0);

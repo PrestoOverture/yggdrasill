@@ -13,7 +13,7 @@ import { within } from "../board/files.js";
 import { git, openRepository } from "../board/git.js";
 import { mutateWorktrees } from "../orchestration/worktrees.js";
 import { canonicalPath } from "../m8/worker-state.js";
-import { dockerSocketPaths } from "./docker-sockets.js";
+import { containerEndpoints } from "./docker-sockets.js";
 
 export const acceptanceRunLabel = "ygg.acceptance";
 export const acceptanceOwnerLabel = "ygg.acceptance.owner_pid";
@@ -296,7 +296,7 @@ export async function runAcceptance(engine: ContainerEngine, spec: AcceptanceRun
     const dataDir = spec.dataDir ?? process.env.YGG_DATA_DIR ?? join(home, ".yggdrasill");
     const privatePaths = caches.length ? [
       repo.root, repo.commonDir, temp, await canonicalPath(dataDir), await canonicalPath(join(dataDir, "acceptance")),
-      ...await dockerSocketPaths([home, process.env.HOME ?? home], [process.env.DOCKER_HOST]),
+      ...(await containerEndpoints([home, process.env.HOME ?? home], [process.env])).sockets,
     ] : [];
     const cacheMounts = await validatedCaches(caches, privatePaths);
     await mutateWorktrees(repo.root, ({ root }) => git(root, "-c", "core.hooksPath=/dev/null",

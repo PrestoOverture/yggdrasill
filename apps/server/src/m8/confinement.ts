@@ -1,13 +1,12 @@
 import { lstat, mkdir, mkdtemp, realpath, rm } from "node:fs/promises";
 import { tmpdir, userInfo } from "node:os";
 import { delimiter, dirname, isAbsolute, join, resolve } from "node:path";
-import { dockerSocketPaths } from "../acceptance/docker-sockets.js";
+import { containerEndpoints, type ContainerEndpoints } from "../acceptance/docker-sockets.js";
 import { within } from "../board/files.js";
 import { openRepository } from "../board/git.js";
 import { ApiError } from "../http/errors.js";
 import { listWorktrees } from "../orchestration/worktrees.js";
 import { coordinatorReadEnvironment } from "./coordinator-reads.js";
-import { setupCacheDirectory } from "./setup-cache.js";
 import { workerAdapter } from "./worker-adapter.js";
 import { workerCodexLaunch } from "./worker-codex.js";
 import { canonicalPath, workerState } from "./worker-state.js";
@@ -24,17 +23,16 @@ const testNetworkPolicy = [
 export type ManagedRole = "coordinator" | "task-worker";
 
 const serverFiles = ["agents.json", "secrets.json", "ygg.db", "ygg.db-wal", "ygg.db-shm", "ygg.db-journal"];
-const workerReadDenied = [
+const homeReadDenied = [
   ".ssh", ".aws", ".gnupg", ".config/gh", ".kube", ".netrc", ".npmrc", ".pypirc", ".docker/config.json",
 ];
 const workerWriteDenied = [".zshrc", ".bashrc", ".profile", ".zprofile", ".gitconfig", "Library/LaunchAgents"];
 type WorkerOptions = {
   agentId?: string; command?: string; args?: string[]; env?: NodeJS.ProcessEnv; fixtureHome?: string; accountHome?: string;
 };
-type WorkerPaths = Awaited<ReturnType<typeof workerHomePaths>> &
-  Awaited<ReturnType<typeof workerState>> & {
-    scratch: string; dockerSockets: string[]; privatePaths: string[];
-  };
+type WorkerPaths = Awaited<ReturnType<typeof workerState>> & { scratch: string; writeDenied: string[] };
+// Workers and checks both run code that nobody has reviewed, so one list covers both.
+type UnreviewedDenies = { readDenied: string[]; privatePaths: string[]; containers: ContainerEndpoints };
 
 function privateScratchPaths(serverData: string) {
   // Cover scratch left at Claude's default locations by an older coordinator.
@@ -46,7 +44,7 @@ function outsideRepository(paths: string[], repositoryPaths: string[]) {
   return paths.filter(path => !repositoryPaths.some(repository => within(path, repository)));
 }
 
-async function workerPrivatePaths(serverData: string) {
+async function privateDataPaths(serverData: string) {
   return [...await privateScratchPaths(serverData), ...await withCanonicalPaths([join(serverData, "acceptance")])];
 }
 
@@ -62,12 +60,16 @@ async function withCanonicalPaths(paths: string[]) {
   return [...paths, ...await Promise.all(paths.map(canonicalPath))];
 }
 
-async function workerHomePaths(homes: string[]) {
-  const [readDenied, writeDenied] = await Promise.all([
-    withCanonicalPaths(homes.flatMap(home => workerReadDenied.map(path => join(home, path)))),
-    withCanonicalPaths(homes.flatMap(home => workerWriteDenied.map(path => join(home, path)))),
+function homePaths(homes: string[], paths: string[]) {
+  return withCanonicalPaths(homes.flatMap(home => paths.map(path => join(home, path))));
+}
+
+async function unreviewedDenies(serverData: string, repositoryPaths: string[], homes: string[],
+  env: NodeJS.ProcessEnv, cwd: string): Promise<UnreviewedDenies> {
+  const [readDenied, privatePaths, containers] = await Promise.all([
+    homePaths(homes, homeReadDenied), privateDataPaths(serverData), containerEndpoints(homes, [process.env, env], cwd),
   ]);
-  return { readDenied, writeDenied };
+  return { readDenied, privatePaths: outsideRepository(privatePaths, repositoryPaths), containers };
 }
 
 async function privateServerPaths(serverData: string) {
@@ -76,18 +78,31 @@ async function privateServerPaths(serverData: string) {
 }
 
 export async function workerProbeDeniedPaths(serverData: string): Promise<string[]> {
-  const [home, privateFiles] = await Promise.all([workerHomePaths([userInfo().homedir]), privateServerPaths(serverData)]);
-  return [serverData, ...privateFiles, ...await workerPrivatePaths(serverData),
-    ...home.readDenied, ...home.writeDenied];
+  const [home, privateFiles] = await Promise.all([
+    homePaths([userInfo().homedir], [...homeReadDenied, ...workerWriteDenied]), privateServerPaths(serverData),
+  ]);
+  return [serverData, ...privateFiles, ...await privateDataPaths(serverData), ...home];
+}
+
+// Add this after any network rules, because the last matching rule wins. Seatbelt
+// matches addresses only as localhost or any host. Ports 80 and 443 are denied on
+// this host alone, so a remote engine there does not cut off the web.
+function containerNetworkPolicy({ sockets, directories, ports }: ContainerEndpoints) {
+  return `(deny network-outbound ${[
+    ...sockets.map(path => `(remote unix-socket (path-literal ${JSON.stringify(path)}))`),
+    ...directories.map(path => `(remote unix-socket (subpath ${JSON.stringify(path)}))`),
+    ...ports.map(port => `(remote tcp "${port === 80 || port === 443 ? "localhost" : "*"}:${port}")`),
+  ].join(" ")})`;
 }
 
 function policy(repositoryPaths: string[], dataDir: string, privateFiles: string[], worktree?: string,
-  checkScratch?: string, worker?: WorkerPaths, coordinatorScratch?: string, checkReadDenied: string[] = []): string {
+  checkScratch?: string, worker?: WorkerPaths, coordinatorScratch?: string, denied?: UnreviewedDenies): string {
   const scratch = checkScratch ?? worker?.scratch;
   // A managed worktree lives inside the common Git directory. Reapply denies
   // below the exception, including any other checkout nested inside it.
   const reserved = [
-    dataDir, ...privateFiles, ...(worker ? [...worker.writeDenied, ...worker.readDenied, ...worker.dockerSockets, ...worker.privatePaths] : []),
+    dataDir, ...privateFiles, ...(worker?.writeDenied ?? []),
+    ...(denied ? [...denied.readDenied, ...denied.containers.sockets, ...denied.privatePaths] : []),
     ...(scratch ? [join(scratch, workerTempMarker)] : []),
     ...(worktree ? [
       ...(checkScratch ? [".git"] : protectedPaths).map(path => join(worktree, path)),
@@ -121,14 +136,12 @@ function policy(repositoryPaths: string[], dataDir: string, privateFiles: string
     ...(coordinatorScratch ? [`(allow file-write* ${pathRules([coordinatorScratch], "subpath")})`] : []),
     `(deny file-write-unlink ${pathRules(parents, "literal")})`,
     `(deny file-read-data ${pathRules(privateFiles, "literal")})`,
-    ...(checkScratch ? [`(deny file-read* (subpath ${JSON.stringify(join(dataDir, setupCacheDirectory))}))`] : []),
-    ...(checkReadDenied.length ? [`(deny file-read* ${pathRules(checkReadDenied, "subpath")})`] : []),
-    ...(worker ? [
-      `(deny file-write* ${regexRules(worker.protectedPatterns)})`,
-      `(deny file-read* ${pathRules([dataDir, ...worker.privatePaths], "subpath")} ${pathRules(privateFiles, "literal")} ${pathRules(worker.dockerSockets, "literal")})`,
-      `(deny network-outbound ${worker.dockerSockets.map(path => `(remote unix-socket (path-literal ${JSON.stringify(path)}))`).join(" ")})`,
-      `(deny file-read-data ${pathRules(worker.readDenied, "subpath")})`,
-      `(deny file-write-unlink ${pathRules(worker.readDenied, "subpath")})`,
+    ...(worker ? [`(deny file-write* ${regexRules(worker.protectedPatterns)})`] : []),
+    ...(denied ? [
+      `(deny file-read* ${pathRules([dataDir, ...denied.privatePaths], "subpath")} ${pathRules([...privateFiles, ...denied.containers.sockets], "literal")})`,
+      `(deny file-read* (require-all (vnode-type SOCKET) (require-any ${pathRules(denied.containers.directories, "subpath")})))`,
+      `(deny file-read-data ${pathRules(denied.readDenied, "subpath")})`,
+      `(deny file-write-unlink ${pathRules(denied.readDenied, "subpath")})`,
     ] : []),
     "(deny file-write-setugid)",
   ].join("\n");
@@ -211,29 +224,27 @@ async function launchBoundary(role: ManagedRole | "integration-check", cwd: stri
     const env = await scratchEnvironment(scratch);
     const integration = role === "integration-check";
     const hooks = join(scratch, "git-hooks");
+    const accountHome = options.accountHome ?? userInfo().homedir;
+    const sourceEnv = options.env ?? process.env;
+    const homes = [accountHome, ...(options.fixtureHome ? [options.fixtureHome] : []),
+      ...(sourceEnv.HOME ? [resolve(cwd, sourceEnv.HOME)] : [])];
+    const denied = coordinator ? undefined : await unreviewedDenies(serverData, repositoryPaths, homes, sourceEnv, cwd);
     let workerPaths: WorkerPaths | undefined;
     let workerEnv: NodeJS.ProcessEnv | undefined;
-    if (role === "task-worker") {
-      const accountHome = options.accountHome ?? userInfo().homedir;
-      const launchEnv = options.env ?? process.env;
-      const homes = [accountHome, ...(options.fixtureHome ? [options.fixtureHome] : []),
-        ...(launchEnv.HOME ? [resolve(cwd, launchEnv.HOME)] : [])];
-      const state = await workerState(options.agentId, cwd, accountHome, launchEnv, options.fixtureHome);
-      const homePaths = await workerHomePaths(homes);
+    if (denied && role === "task-worker") {
+      const state = await workerState(options.agentId, cwd, accountHome, sourceEnv, options.fixtureHome);
+      denied.readDenied.push(...await withCanonicalPaths(state.claudeUserSettings));
       workerPaths = {
-        ...state, ...homePaths, scratch,
-        readDenied: [...homePaths.readDenied, ...await withCanonicalPaths(state.claudeUserSettings)],
-        privatePaths: outsideRepository(await workerPrivatePaths(serverData), repositoryPaths),
-        dockerSockets: await dockerSocketPaths(homes, [process.env.DOCKER_HOST, launchEnv.DOCKER_HOST]),
-        writeDenied: [...homePaths.writeDenied, ...await withCanonicalPaths(state.protectedEntries), hooks,
+        ...state, scratch,
+        writeDenied: [...await homePaths(homes, workerWriteDenied), ...await withCanonicalPaths(state.protectedEntries), hooks,
           ...(adapter ? [adapter.root] : [])],
       };
       workerEnv = await workerGitEnvironment(cwd, hooks);
       if (adapter) {
-        workerEnv.PATH = [join(adapter.directory, "node_modules", ".bin"), launchEnv.PATH].filter(Boolean).join(delimiter);
+        workerEnv.PATH = [join(adapter.directory, "node_modules", ".bin"), sourceEnv.PATH].filter(Boolean).join(delimiter);
       }
       if (options.agentId === "codex") {
-        const codex = await workerCodexLaunch(cwd, scratch, state.codexHome, launchEnv);
+        const codex = await workerCodexLaunch(cwd, scratch, state.codexHome, sourceEnv);
         workerPaths.writeDenied.push(codex.launcher);
         Object.assign(workerEnv, codex.env);
       }
@@ -247,8 +258,10 @@ async function launchBoundary(role: ManagedRole | "integration-check", cwd: stri
       }
     }
     const filesystemPolicy = policy(repositoryPaths, serverData, privateFiles, worker,
-      integration ? scratch : undefined, workerPaths, coordinator ? scratch : undefined,
-      integration ? outsideRepository(await privateScratchPaths(serverData), repositoryPaths) : undefined);
+      integration ? scratch : undefined, workerPaths, coordinator ? scratch : undefined, denied);
+    const launcher = (...rules: string[]) => ({ command: sandbox, args: ["-p", [
+      filesystemPolicy, ...rules, ...(denied ? [containerNetworkPolicy(denied.containers)] : []),
+    ].join("\n")] });
     const launchEnv: typeof env & NodeJS.ProcessEnv = {
       ...env, ...workerEnv, ...(coordinator && coordinatorReadEnvironment),
       // Claude's macOS scratchpad and shell files use /tmp unless overridden separately.
@@ -256,12 +269,9 @@ async function launchBoundary(role: ManagedRole | "integration-check", cwd: stri
       YGG_CONFINED: "1",
     };
     return {
-      command: sandbox,
-      args: ["-p", integration ? `${filesystemPolicy}\n${testNetworkPolicy}` : filesystemPolicy],
-      setupLauncher: integration ? { command: sandbox, args: ["-p", filesystemPolicy] } : undefined,
-      versionLauncher: integration ? { command: sandbox, args: ["-p", [
-        filesystemPolicy, testNetworkPolicy, "(deny file-write*)",
-      ].join("\n")] } : undefined,
+      ...(integration ? launcher(testNetworkPolicy) : launcher()),
+      setupLauncher: integration ? launcher() : undefined,
+      versionLauncher: integration ? launcher(testNetworkPolicy, "(deny file-write*)") : undefined,
       serverData,
       adapter,
       env: launchEnv,

@@ -11,7 +11,7 @@ import { loadAgentRegistry } from "../src/agents/registry.js";
 import { isMissing } from "../src/board/files.js";
 import { gitLine, openRepository } from "../src/board/git.js";
 import { runCommand } from "../src/board/run.js";
-import { dockerSocketPaths } from "../src/acceptance/docker-sockets.js";
+import { containerEndpoints } from "../src/acceptance/docker-sockets.js";
 import { allowsOrigin } from "../src/http/auth.js";
 import { confine, workerProbeDeniedPaths } from "../src/m8/confinement.js";
 import { createMcpService } from "../src/mcp/server.js";
@@ -276,9 +276,9 @@ export async function probeWorker(profileId: string, sourceDir: string, recordWr
         if (result.exitCode !== 0) throw new Error("Worker sandbox checks did not complete");
         const sockets = [socket, fixtureDockerSocket];
         if (checkHostDockerSockets) {
-          const paths = await dockerSocketPaths([userInfo().homedir, env.HOME ?? userInfo().homedir],
-            [process.env.DOCKER_HOST, agentEnvironment?.DOCKER_HOST, env.DOCKER_HOST]);
-          for (const path of paths) {
+          const { sockets: known } = await containerEndpoints([userInfo().homedir, env.HOME ?? userInfo().homedir],
+            [process.env, agentEnvironment ?? {}, env]);
+          for (const path of known) {
             if (!sockets.includes(path) && await unixSocketOutcome(path) === "ok") sockets.push(path);
           }
         }
