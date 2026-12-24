@@ -11,7 +11,7 @@
  *   verified=none                               no verified feature, with the reason
  */
 import { boardSyncSchema, type BoardSync, type BoardSyncIntent, type BoardView } from "@ygg/protocol";
-import type { BoardSyncActionResult } from "../state/board-truth.js";
+import { formatBoardSyncRefusal, type BoardSyncActionResult } from "../state/board-truth.js";
 
 export type DemoBoardOptions = {
   sync?: "pending" | "blocked" | "diverged" | "moved";
@@ -96,22 +96,26 @@ export function applyDemoBoard(view: BoardView, options: DemoBoardOptions): void
   }
 }
 
+const changed = (): BoardSyncActionResult => ({
+  status: "refused", message: formatBoardSyncRefusal("The branch or Board changed. Refresh before trying again"),
+});
+
 /** The demo's commit and choice routes. */
 export function createDemoBoardSync(options: DemoBoardOptions) {
   let moved = false;
   return (view: BoardView | undefined, intent: BoardSyncIntent): BoardSyncActionResult => {
-    if (!view?.boardSync) return { status: "refused", message: "The branch or Board changed. Refresh before trying again" };
+    if (!view?.boardSync) return changed();
     if (options.sync === "blocked" && intent.code === "commit_board") {
       return {
         status: "refused",
-        message: ".yggdrasill/board.json has changes that are not committed. Commit or undo them first.",
+        message: formatBoardSyncRefusal("", { kind: "local_changes", paths: [".yggdrasill/board.json"], hasTracked: true }),
       };
     }
     if (options.sync === "moved" && !moved) {
       moved = true;
       view.boardRev += 1;
       view.boardSync = { ...view.boardSync, refSha: sha("b"), refRev: view.boardRev, branchRev: view.boardRev + 1 };
-      return { status: "refused", message: "The branch or Board changed. Refresh before trying again" };
+      return changed();
     }
     view.boardSync = boardSyncSchema.parse(intent.code === "keep_board" ? pending(view.boardRev) : inSync);
     return { status: "ok" };

@@ -17,6 +17,7 @@ import {
   buildProjectProblems,
   buildUnboundTestsView,
   candidateFrozenBindingRev,
+  formatBoardSyncRefusal,
   createBoardSyncController,
   createCoordinatorRequestStore,
   featureUnboundTests,
@@ -208,6 +209,24 @@ describe("publication", () => {
     expect(moved.publication()?.state).toBe("pending");
   });
 
+  test.each(["en", "zh"] as UiLocale[])("a refusal is in the interface language and keeps file and branch names (%s)", locale => {
+    const chinese = /[\u4e00-\u9fff]/;
+    const texts = [
+      formatBoardSyncRefusal("server text", { kind: "local_changes", paths: [".yggdrasill/board.json"], more: 0 }, locale),
+      formatBoardSyncRefusal("server text", { kind: "wrong_branch", expectedBranch: "main" }, locale),
+      formatBoardSyncRefusal("server text", { kind: "git_operation" }, locale),
+      formatBoardSyncRefusal("The branch or Board changed. Refresh before trying again", undefined, locale),
+      formatBoardSyncRefusal("The checkout changed branches. Refresh the Board", undefined, locale),
+    ];
+    expect(texts[0]).toContain(".yggdrasill/board.json");
+    expect(texts[1]).toContain("main");
+    for (const value of texts) {
+      expect(value).not.toContain("server text");
+      expect(chinese.test(value)).toBe(locale === "zh");
+    }
+    expect(formatBoardSyncRefusal("Something else", { kind: "other" }, locale)).toBe("Something else");
+  });
+
   test("a demo Board edit leaves something to commit", async () => {
     const demo = await loadDemo();
     await demo.runtime.api.moveBoardFeature("records", "links", { branchId: "records", place: 2 }, 4);
@@ -327,6 +346,9 @@ describe("older binding and unverified wording", () => {
     const card = entries.find((entry): entry is ConversationCardEntry =>
       entry.kind === "card" && entry.card.kind === "task_ready" && entry.card.workItemId === "task-1")!;
     expect(candidateFrozenBindingRev(item, item.candidateSha, null)).toBe(4);
+    // A binding that matches again clears the note everywhere, not only on the Board.
+    const matching = { ...scene, m8: { ...scene.m8!, ready: scene.m8!.ready.map(({ frozenBindingRev: _, ...entry }) => entry) } };
+    expect(candidateFrozenBindingRev(item, item.candidateSha, matching)).toBeUndefined();
     const cardHtml = renderToStaticMarkup(
       <ConversationCardView entry={card} workItemsById={new Map([[item.id, item]])} callbacks={noop} />,
     );

@@ -1,7 +1,8 @@
 // What the server already knows about the Board: publication, counts, checks and bindings (board-truth-ui).
 
-import type { BoardScene, BoardSyncIntent, CheckHealth, TestIdentity, WorkItem } from "@ygg/protocol";
+import type { BoardScene, BoardSyncIntent, CheckHealth, LandRefusalDetails, TestIdentity, WorkItem } from "@ygg/protocol";
 import { getStrings, getUiLocale, type UiLocale } from "../i18n/strings.js";
+import { formatMergeRefusalPaths } from "./m8-tasks.js";
 
 // ---- Facts and project-wide lists ----
 
@@ -124,7 +125,8 @@ export function candidateFrozenBindingRev(
   if (!workItem || !candidateSha || workItem.candidateSha !== candidateSha) return undefined;
   if (workItem.state !== "ready" && workItem.state !== "landing") return undefined;
   const ready = scene?.m8?.ready.find(entry => entry.workItemId === workItem.id && entry.candidateSha === candidateSha);
-  return ready?.frozenBindingRev ?? workItem.frozenBindingRev;
+  // The Board compares against the current binding, so its silence overrides the Task's recorded value.
+  return ready ? ready.frozenBindingRev : workItem.frozenBindingRev;
 }
 
 // ---- Publication ----
@@ -162,6 +164,20 @@ export function buildBoardPublication(scene: BoardScene, locale: UiLocale = getU
 }
 
 export type BoardSyncActionResult = { status: "ok" } | { status: "refused"; message: string };
+/** The person's words for a refused commit or choice. Unknown reasons stay as the server wrote them. */
+export function formatBoardSyncRefusal(
+  message: string,
+  refusal?: Partial<LandRefusalDetails> | null,
+  locale: UiLocale = getUiLocale(),
+): string {
+  const text = getStrings(locale).boardTruth.refusals;
+  const paths = formatMergeRefusalPaths(refusal?.paths, refusal?.more, locale);
+  if (paths) return text.paths(paths);
+  if (refusal?.kind === "wrong_branch" && refusal.expectedBranch) return text.wrongBranch(refusal.expectedBranch);
+  if (refusal?.kind === "git_operation") return text.gitOperation;
+  return /^The (?:branch or Board changed|checkout changed branches)\b/.test(message) ? text.changed : message;
+}
+
 export type BoardSyncActionState = { busy: boolean; error: string | null };
 export const IDLE_BOARD_SYNC: BoardSyncActionState = { busy: false, error: null };
 

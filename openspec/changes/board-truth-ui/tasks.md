@@ -7,7 +7,7 @@
 - [x] 1.3 Show check health, unbound tests and the one-click requests to the coordinator; tests cover each state, a request sent once, a failure and no coordinator
 - [x] 1.4 Show the older-binding note on the Ready card, the Task panel and L2, and replace the "unfalsified" wording; tests cover English and Chinese
 - [x] 1.5 Give the demo every state above, reachable by clicking or by a documented URL parameter, and list them in the handoff
-- [ ] 1.6 Run the full checks; all green
+- [x] 1.6 Run the full checks; all green
 
 ## 2. Claude: review and acceptance
 

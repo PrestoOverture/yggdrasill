@@ -10,6 +10,7 @@ import {
   boardVerifyResponseSchema,
   boardViewSchema,
   boardSyncSchema,
+  landRefusalDetailsSchema,
   type BoardSyncIntent,
   browserSessionResponseSchema,
   browserSessionsResponseSchema,
@@ -62,7 +63,7 @@ import {
   parseDraftBoardResponse,
   type BoardSlot,
 } from "../state/board.js";
-import type { BoardSyncActionResult } from "../state/board-truth.js";
+import { formatBoardSyncRefusal, type BoardSyncActionResult } from "../state/board-truth.js";
 import {
   normalizeAgentsResponse,
   normalizeProfilesResponse,
@@ -739,7 +740,10 @@ export function createApiClient(token: string | null, options: ApiClientOptions 
           method: "POST",
           body: JSON.stringify(intent.params),
         });
-        if (!response.ok) return { status: "refused", message: await readErrorMessage(response) };
+        if (!response.ok) {
+          const refusal = landRefusalDetailsSchema.safeParse(await response.clone().json().catch(() => null));
+          return { status: "refused", message: formatBoardSyncRefusal(await readErrorMessage(response), refusal.data) };
+        }
         return boardSyncSchema.safeParse(await response.json()).success
           ? { status: "ok" }
           : { status: "refused", message: "Invalid board publication payload returned by server" };
