@@ -13,4 +13,4 @@
 
 - [x] 2.1 Review the diff and rerun the checks in the worktree and on `main`
 - [x] 2.2 Write the UI scenarios in `acceptance/`, including the coordinator approvals and blocked reviews from 35.1–35.3
-- [ ] 2.3 Another worker runs them in headless Chrome on the demo and on a live server; every step passes, with screenshots
+- [ ] 2.3 Another worker runs them in headless Chrome on the demo and on a live server; every step passes, with screenshots (first run stopped on 2026-12-24 during the live steps, before a report; run it again)

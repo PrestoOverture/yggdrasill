@@ -10,5 +10,5 @@
 
 ## 2. Claude: review and acceptance
 
-- [ ] 2.1 Review the diff and rerun the checks in the worktree and on `main`
-- [ ] 2.2 Live check on a clone of `main` with real Docker (Success Condition 6); record it in `acceptance/`
+- [ ] 2.1 Review the diff and rerun the checks in the worktree and on `main` (reviewed; the run on `main` is unfinished, see `acceptance/live.md`)
+- [ ] 2.2 Live check on a clone of `main` with real Docker (Success Condition 6); record it in `acceptance/` (Docker part passed; this repository's own check is left)
