@@ -9,6 +9,9 @@ import {
   boardVerifyRequestSchema,
   boardVerifyResponseSchema,
   boardViewSchema,
+  boardSyncSchema,
+  landRefusalDetailsSchema,
+  type BoardSyncIntent,
   browserSessionResponseSchema,
   browserSessionsResponseSchema,
   checkProfileRequestSchema,
@@ -60,6 +63,7 @@ import {
   parseDraftBoardResponse,
   type BoardSlot,
 } from "../state/board.js";
+import { formatBoardSyncRefusal, type BoardSyncActionResult } from "../state/board-truth.js";
 import {
   normalizeAgentsResponse,
   normalizeProfilesResponse,
@@ -727,6 +731,25 @@ export function createApiClient(token: string | null, options: ApiClientOptions 
         const parsed = eventEnvelopeSchema.safeParse(item);
         return parsed.success ? [parsed.data] : [];
       });
+    },
+
+    async syncBoard(projectId: string, intent: BoardSyncIntent): Promise<BoardSyncActionResult> {
+      const route = intent.code === "commit_board" ? "commit" : "resolve";
+      try {
+        const response = await request(`/api/projects/${encodeURIComponent(projectId)}/board/${route}`, {
+          method: "POST",
+          body: JSON.stringify(intent.params),
+        });
+        if (!response.ok) {
+          const refusal = landRefusalDetailsSchema.safeParse(await response.clone().json().catch(() => null));
+          return { status: "refused", message: formatBoardSyncRefusal(await readErrorMessage(response), refusal.data) };
+        }
+        return boardSyncSchema.safeParse(await response.json()).success
+          ? { status: "ok" }
+          : { status: "refused", message: "Invalid board publication payload returned by server" };
+      } catch (error) {
+        return { status: "refused", message: error instanceof Error ? error.message : "Network error" };
+      }
     },
 
     async getBoardScene(projectId: string): Promise<BoardSceneFetchResult> {

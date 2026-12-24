@@ -5,7 +5,9 @@ import type { SampleDotVisual, SceneStatusCode } from "./board-tree.js";
 
 export type BoardPrimaryFilterKey = "working" | "planned" | "merged" | "problems" | "verified";
 export type BoardMoreFilterKey = "failed" | "stale" | "untested" | "changed" | "unmapped";
-export type BoardFilterKey = BoardPrimaryFilterKey | BoardMoreFilterKey;
+/** Set by the "N untested" fact: the server's list, which is narrower than the Untested menu item. */
+export type BoardFactFilterKey = "untested_fact";
+export type BoardFilterKey = BoardPrimaryFilterKey | BoardMoreFilterKey | BoardFactFilterKey;
 
 export type BoardFilterTone =
   | "working"
@@ -250,6 +252,13 @@ export function doesFeatureMatchBoardFilter(
   const railFeature = scene.rail.features.find(feature => feature.featureId === featureId);
   const workStatus = deriveBoardFeatureWorkStatus(scene, featureId, false);
 
+  if (filter === "untested_fact") {
+    return scene.m8?.decisionSummary?.untestedFeatureIds.includes(featureId) ?? false;
+  }
+  // The server's own lists, so each count and its highlighted features always agree.
+  const listed = scene.m8?.filterFeatureIds;
+  if (listed && filter in listed) return listed[filter as BoardPrimaryFilterKey].includes(featureId);
+
   switch (filter) {
     case "working":
       return workStatus.isWorking;
@@ -385,7 +394,15 @@ export function buildBoardFilterHud(
     },
   ];
 
-  const activeMoreFilter = moreFilters.find(item => item.active) ?? null;
+  const activeMoreFilter: BoardFilterPillItem | null = activeFilter === "untested_fact"
+    ? {
+        key: activeFilter,
+        label: strings.boardFilters.untested,
+        count: countMatchingFeatures(scene, activeFilter),
+        active: true,
+        tone: "more",
+      }
+    : moreFilters.find(item => item.active) ?? null;
 
   return {
     primaryFilters,

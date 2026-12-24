@@ -1857,7 +1857,7 @@ describe("Restored scene v3 coverage from main (Finding 7)", () => {
   test("L0 rail shows empty block with formatted lastRunLine on calm boards and attention list on busy boards", () => {
     const calmRail = buildL0RailViewModel(GOLDEN_SCENES.get("calm")!, { timeZone: "UTC" });
     expect(calmRail.attention).toEqual([]);
-    expect(calmRail.empty?.text).toBe("Nothing needs you.");
+    expect(calmRail.empty?.text).toBe("No decisions pending");
     expect(calmRail.empty?.lastRunLine).toBe(
       "Last run completed · abcdef0 · Nov 26, 04:00 · 2 results",
     );
@@ -2800,7 +2800,7 @@ describe("M9.2 solid green, counts split, L2 verification provenance, Verify, an
     });
     expect(unfalsifiedHud).toEqual({
       key: "passed_unfalsified",
-      label: "Unfalsified",
+      label: "Unverified",
       count: scene.hud.counts.passed_unfalsified ?? 0,
       emphasized: false,
       statusCode: "passed_unfalsified",

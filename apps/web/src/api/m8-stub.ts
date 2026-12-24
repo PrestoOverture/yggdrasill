@@ -50,6 +50,15 @@ import {
   type WorkItemHostCheck,
   type WorkItemMessage,
 } from "@ygg/protocol";
+import {
+  applyDemoBoard,
+  createDemoBoardSync,
+  DEMO_ACCEPTANCE_UNAVAILABLE,
+  DEMO_FROZEN_BINDING_REV,
+  markDemoBoardEdited,
+  parseDemoBoardOptions,
+  type DemoBoardOptions,
+} from "./m8-stub-board.js";
 import type { CoordinatorAgentInfo } from "../state/m8-coordinator.js";
 import {
   isAffirmativeApprovalText,
@@ -65,6 +74,7 @@ import type { ConnectionStatus, WebServerMessage } from "./socket.js";
 import type { ReconnectState } from "../state/reconnect.js";
 
 export type DemoConfig = {
+  board?: DemoBoardOptions;
   mode: "m8";
   projectId?: string;
   taskId?: string;
@@ -100,7 +110,8 @@ export function parseDemoConfig(search: string): DemoConfig | null {
       : rawView === "conversation" || rawView === "chat"
         ? "chat"
         : undefined;
-  return { mode: "m8", projectId, taskId, view };
+  const board = parseDemoBoardOptions(params);
+  return { mode: "m8", projectId, taskId, view, ...(Object.keys(board).length > 0 && { board }) };
 }
 
 const SHA_A = "a".repeat(40);
@@ -469,7 +480,7 @@ export const DEMO_COORDINATOR_TABLE_MESSAGE = [
   "| #34 Export checksums | Needs approval | Approve the checksum command<br>(it only reads fixtures) |",
 ].join("\n");
 
-export function createM8StubRuntime(): M8StubRuntime {
+export function createM8StubRuntime(boardOptions: DemoBoardOptions = {}): M8StubRuntime {
   const agents: CoordinatorAgentInfo[] = [
     {
       id: "claude",
@@ -3880,6 +3891,8 @@ export function createM8StubRuntime(): M8StubRuntime {
       commit: SHA_E, candidateSha: SHA_E, workItemId: "task-29",
     },
   });
+  applyDemoBoard(seedBoard, boardOptions);
+  const syncDemoBoard = createDemoBoardSync(boardOptions);
   const boardViewByProject = new Map<string, BoardView>([["records", seedBoard]]);
 
   const legacySessions: WebSessionInfo[] = [
@@ -4047,6 +4060,24 @@ export function createM8StubRuntime(): M8StubRuntime {
     return project;
   }
 
+  if (boardOptions.decisions === "none") {
+    const items = workItemsByProject.get("records") ?? [];
+    workItemsByProject.set("records", items.filter(item => item.state !== "ready"));
+    const entries = entriesByProject.get("records") ?? [];
+    entriesByProject.set("records", entries.filter(entry => entry.kind !== "card" ||
+      (entry.card.kind !== "approval" && entry.card.kind !== "question") || entry.card.resolution !== null));
+  } else {
+    const ready = workItemsByProject.get("records")?.find(item => item.id === "task-1");
+    if (ready?.state === "ready") ready.frozenBindingRev = DEMO_FROZEN_BINDING_REV;
+  }
+  if (boardOptions.coordinator === "none") {
+    for (const settings of settingsByProject.values()) {
+      settings.coordinatorProfileId = null;
+      delete settings.agents?.orchestration?.coordinator;
+    }
+    for (const conversation of conversationsByProject.values()) conversation.coordinator = null;
+  }
+
   function getProjectWorkItems(projectId: string): WorkItem[] {
     findProject(projectId);
     let items = workItemsByProject.get(projectId);
@@ -4144,6 +4175,8 @@ export function createM8StubRuntime(): M8StubRuntime {
     const cacheKey = JSON.stringify([
       view.head,
       view.boardRev,
+      view.boardSync,
+      view.hasTestCommand,
       runId,
       view.runningVerify?.id ?? null,
       seenCommit,
@@ -4188,11 +4221,13 @@ export function createM8StubRuntime(): M8StubRuntime {
       } else if (item.id === "task-33" && item.state === "landed") {
         ctx.mergedFeatureIds = ["audit-log"];
       }
+      if (item.state === "landed") ctx.touchedFeatureIds = [...item.featureIds, ...ctx.mergedFeatureIds ?? []];
       if (
         ctx.acceptanceFailed ||
         ctx.executing !== undefined ||
         ctx.observedFeatureIds ||
-        ctx.mergedFeatureIds
+        ctx.mergedFeatureIds ||
+        ctx.touchedFeatureIds
       ) {
         tasks.set(item.id, ctx);
       }
@@ -4200,7 +4235,10 @@ export function createM8StubRuntime(): M8StubRuntime {
     const revision = projectRevisions.get(projectId) ?? 0;
     const section = compileBoardSceneM8(
       entry.baseScene,
-      { revision, workItems, cards, tasks, includeWorkStatus: true },
+      {
+        revision, workItems, cards, tasks, includeWorkStatus: true,
+        ...(boardOptions.verified === "none" && { acceptanceUnavailable: DEMO_ACCEPTANCE_UNAVAILABLE }),
+      },
       entry.language,
     );
     const scene = applyBoardSceneM8(entry.baseScene, section);
@@ -4253,6 +4291,9 @@ export function createM8StubRuntime(): M8StubRuntime {
       const entries = getProjectEntries(projectId);
       const items = getProjectWorkItems(projectId);
       const forceCoordinator = payload.route === "coordinator";
+      if (boardOptions.coordinator === "offline" && forceCoordinator) {
+        throw new ApiClientError(502, "The coordinator could not be reached");
+      }
       const explicitTaskNum = forceCoordinator ? null : parseTaskAddress(payload.text);
       const targetTask =
         explicitTaskNum !== null
@@ -5521,7 +5562,7 @@ export function createM8StubRuntime(): M8StubRuntime {
         sample.status === "passed_verified"
           ? "passed · verified"
           : sample.status === "passed_unfalsified"
-            ? "passed · not falsified"
+            ? "passed · unverified"
             : sample.status;
       const verifyDisabledReason = view.runningRun
         ? "Board tests are already running"
@@ -5568,6 +5609,7 @@ export function createM8StubRuntime(): M8StubRuntime {
           ? { failureKind: result.failureKind }
           : {}),
         ...(sample.verification ? { verification: sample.verification } : {}),
+        ...(featureId === "lookup" && sampleId === "exact-match" && { frozenBindingRev: DEMO_FROZEN_BINDING_REV }),
         ...(view.runningVerify ? { runningVerify: structuredClone(view.runningVerify) } : {}),
         verifyIntent,
         source: sample.test
@@ -5693,7 +5735,11 @@ export function createM8StubRuntime(): M8StubRuntime {
       feat.branchId = slot.branchId;
       feat.place = slot.place;
       view.boardRev += 1;
+      markDemoBoardEdited(view);
       return { status: "ok", boardRev: view.boardRev, boardView: view };
+    },
+    async syncBoard(projectId, intent) {
+      return syncDemoBoard(boardViewByProject.get(projectId), intent);
     },
     async listBrowserSessions() {
       return [];

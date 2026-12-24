@@ -1,4 +1,7 @@
 import { useState } from "react";
+import type { BoardScene } from "@ygg/protocol";
+import { candidateFrozenBindingRev } from "../state/board-truth.js";
+import { FrozenBindingNote } from "./BoardTruth.js";
 import {
   ApprovalDecisionPanel,
   ApprovalResolvedPanel,
@@ -88,6 +91,7 @@ export function ConversationCardView({
   cardSuperseding,
   openTaskId = null,
   highlighted = false,
+  boardScene,
   callbacks,
 }: {
   entry: ConversationCardEntry;
@@ -99,6 +103,7 @@ export function ConversationCardView({
   cardSuperseding?: DeriveCardActionsOptions;
   openTaskId?: string | null;
   highlighted?: boolean;
+  boardScene?: BoardScene | null;
   callbacks: CardActionCallbacks;
 }) {
   const mergedSuperseding: DeriveCardActionsOptions | undefined =
@@ -441,6 +446,11 @@ export function ConversationCardView({
                 )}
               </div>
             )}
+          <FrozenBindingNote
+            rev={actions.isSettled
+              ? undefined
+              : candidateFrozenBindingRev(liveWorkItem, card.candidate.candidateSha, boardScene)}
+          />
           <ReviewVerdictLine
             verdict={card.candidate.reviewVerdict}
             reworkCount={card.candidate.reworkCount}

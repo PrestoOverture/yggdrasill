@@ -1,4 +1,5 @@
 import { useEffect, useId, useState } from "react";
+import { FrozenBindingNote } from "./BoardTruth.js";
 import type { BoardIntent, BoardM8Decision, BoardM8Intent, BoardM8Ready, WorkItem } from "@ygg/protocol";
 import { getStrings, type UiLocale } from "../i18n/strings.js";
 import {
@@ -422,6 +423,7 @@ export function BoardM8ReadyCard({
             {item.reviewVerdict.text}
           </div>
         )}
+        <FrozenBindingNote rev={item.frozenBindingRev} locale={boardLocale} />
         {item.acceptance && (
           <div className="board-m8-status-line" data-acceptance-outcome={item.acceptance.outcome}>
             {item.acceptance.text}

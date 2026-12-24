@@ -1,4 +1,7 @@
 import { useMemo, useState, type KeyboardEvent } from "react";
+import type { BoardScene } from "@ygg/protocol";
+import { candidateFrozenBindingRev } from "../state/board-truth.js";
+import { FrozenBindingNote } from "./BoardTruth.js";
 import type {
   AgentEvent,
   ConversationEntry,
@@ -89,6 +92,7 @@ import {
 
 export type TaskPanelProps = {
   workItem: WorkItem;
+  boardScene?: BoardScene | null;
   taskOutcomes?: readonly TaskOutcome[];
   detail: WorkItemDetailResponse | null;
   detailLoading: boolean;
@@ -279,6 +283,7 @@ export function WorkerTimelineItem({
 
 export function TaskPanel({
   workItem,
+  boardScene,
   detail,
   detailLoading,
   detailError,
@@ -806,6 +811,7 @@ export function TaskPanel({
                     taskDetailsByWorkItemId={taskDetailsByWorkItemId}
                     cardSuperseding={cardSuperseding}
                     openTaskId={workItem.id}
+                    boardScene={boardScene}
                     callbacks={cardCallbacks}
                   />
                 ))}
@@ -870,6 +876,10 @@ export function TaskPanel({
                       workItem.checks.outcome === "partial",
                   )}
                   diffFlags={workItemDiffFlags}
+                />
+
+                <FrozenBindingNote
+                  rev={candidateFrozenBindingRev(workItem, workItem.candidateSha, boardScene)}
                 />
 
                 <FalsificationEvidence
