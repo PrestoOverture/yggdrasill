@@ -436,6 +436,7 @@ export type EdgeViewModel = {
 export type L0RailViewModel = {
   level: "L0";
   boardLocale: UiLocale;
+  lastRunLine: string;
   title: string;
   m8Titles: NonNullable<BoardScene["m8"]>["titles"] | null;
   attention: Readonly<BoardScene["rail"]["attention"]>;
@@ -638,6 +639,7 @@ export type L2RailViewModel = {
   boardLocale: UiLocale;
   featureId: string;
   sampleId: string;
+  frozenBindingRev?: number;
   featureTitle: string;
   concern?: BoardConcernViewModel;
   text: string;
@@ -1726,9 +1728,13 @@ export function buildL0RailViewModel(
     timestampOptions?.locale !== undefined
       ? timestampOptions
       : { ...timestampOptions, locale: uiLocale };
+  const lastRunLine = scene.hud.lastRun
+    ? localizeBoardLastRunText(scene.hud.lastRun, effectiveTimestampOptions, uiLocale)
+    : strings.board.noRunsYet;
   return {
     level: "L0",
     boardLocale: uiLocale,
+    lastRunLine,
     title: strings.board.railTitles.attention,
     m8Titles: scene.m8 ? { ...strings.board.m8.titles } : null,
     attention: scene.rail.attention,
@@ -1737,9 +1743,7 @@ export function buildL0RailViewModel(
     empty: scene.rail.empty
       ? {
           text: strings.board.railEmpty.nothingNeedsYou,
-          lastRunLine: scene.hud.lastRun
-            ? localizeBoardLastRunText(scene.hud.lastRun, effectiveTimestampOptions, uiLocale)
-            : strings.board.noRunsYet,
+          lastRunLine,
         }
       : null,
   };
@@ -2279,6 +2283,7 @@ export function buildL2RailViewModel(
     boardLocale: uiLocale,
     featureId: sample.featureId,
     sampleId: sample.id,
+    ...(sample.frozenBindingRev !== undefined && { frozenBindingRev: sample.frozenBindingRev }),
     featureTitle,
     concern: scene ? getBoardConcern(scene.rail.attention, sample.featureId, feature?.concern) : undefined,
     text: sample.text,

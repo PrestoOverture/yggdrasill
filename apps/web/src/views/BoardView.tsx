@@ -96,7 +96,32 @@ import type { AgentCatalogEntry } from "../state/catalog.js";
 import type { SessionViewModel } from "../state/viewModels.js";
 import type { BoardSignal } from "../state/workspace.js";
 import type { BoardViewMode } from "../state/preferences.js";
+import {
+  buildBoardPublication,
+  buildCheckHealthView,
+  buildUnboundTestsView,
+  createBoardSyncController,
+  featureUnboundTests,
+  IDLE_BOARD_SYNC,
+  projectUnboundTests,
+  type BoardFact,
+  type BoardSyncActionState,
+  type CoordinatorRequestStore,
+  type UnboundTestsView,
+} from "../state/board-truth.js";
 import { BoardGraph } from "./BoardGraph.js";
+import {
+  BoardHealthBadge,
+  BoardPublicationBadge,
+  CheckHealthNotice,
+  DecisionSummary,
+  FrozenBindingNote,
+  MergedTasksLine,
+  ProjectProblems,
+  UnboundTests,
+  type CoordinatorAsk,
+  type L0Truth,
+} from "./BoardTruth.js";
 import { BoardRelationRail } from "./BoardRelationRail.js";
 import {
   BoardM8ComingUpSection,
@@ -144,6 +169,8 @@ type BoardViewProps = {
   m8Handlers?: BoardM8IntentHandlers;
   m8RefreshTick?: number;
   disconnected?: boolean;
+  coordinatorRequests?: CoordinatorRequestStore;
+  onOpenAgentSettings?: () => void;
 };
 
 type SceneLoadState =
@@ -615,6 +642,7 @@ export function FeatureNode({
 
 export function L0AttentionRail({
   rail,
+  truth,
   mutationBusy = false,
   workItemsById,
   conversationEntries,
@@ -622,6 +650,7 @@ export function L0AttentionRail({
   onDispatchM8,
 }: {
   rail: L0RailViewModel;
+  truth?: L0Truth;
   mutationBusy?: boolean;
   workItemsById?: ReadonlyMap<string, WorkItem>;
   conversationEntries?: readonly ConversationEntry[];
@@ -647,6 +676,7 @@ export function L0AttentionRail({
     Boolean(rail.readyToMerge && rail.readyToMerge.items.length > 0) ||
     extraRebuildingItems.length > 0;
   const hasEntries = rail.attentionEntries.length > 0 || hasReadyItems;
+  const summarized = Boolean(truth?.scene.m8?.decisionSummary);
 
   return (
     <div className="board-rail-content" data-rail-level="L0">
@@ -655,7 +685,22 @@ export function L0AttentionRail({
       </div>
 
       <div className="board-rail-scroll">
-        {!hasEntries && rail.empty ? (
+        {truth?.health && (
+          <CheckHealthNotice health={truth.health} ask={truth.ask} locale={rail.boardLocale} />
+        )}
+        {truth && (
+          <DecisionSummary
+            scene={truth.scene}
+            lastRunLine={rail.lastRunLine}
+            activeFact={truth.activeFact}
+            onSelectFact={truth.onSelectFact}
+            locale={rail.boardLocale}
+          />
+        )}
+        {truth?.showProjectProblems && (
+          <ProjectProblems scene={truth.scene} onDispatchM8={dispatchM8} locale={rail.boardLocale} />
+        )}
+        {summarized && !hasEntries ? null : !hasEntries && rail.empty ? (
           <div className="board-rail-empty">
             <p className="board-rail-empty-title">{rail.empty.text}</p>
             <p className="board-rail-empty-meta">{rail.empty.lastRunLine}</p>
@@ -757,6 +802,14 @@ export function L0AttentionRail({
             )}
           </>
         )}
+        {truth && (
+          <MergedTasksLine
+            tasks={truth.scene.m8?.mergedTasks ?? []}
+            onDispatchM8={dispatchM8}
+            locale={rail.boardLocale}
+          />
+        )}
+        {truth?.unbound && <UnboundTests view={truth.unbound} ask={truth.ask} locale={rail.boardLocale} />}
       </div>
     </div>
   );
@@ -873,7 +926,11 @@ export function L1FeatureRail({
   onDispatchM8,
   onJumpToSession,
   onShowApproval,
+  unbound = null,
+  ask,
 }: {
+  unbound?: UnboundTestsView | null;
+  ask?: CoordinatorAsk;
   rail: L1RailViewModel;
   mutationBusy: boolean;
   workItemsById?: ReadonlyMap<string, WorkItem>;
@@ -1225,6 +1282,10 @@ export function L1FeatureRail({
           </section>
         )}
 
+        {unbound && (
+          <UnboundTests key={unbound.requestKey} view={unbound} ask={ask} locale={rail.boardLocale} />
+        )}
+
         <BoardRelationRail rail={rail} onDispatchIntent={onDispatchIntent} />
 
         <section className="board-section" aria-label={rail.titles.behaviours}>
@@ -1456,6 +1517,13 @@ export function L2SampleRail({
           {rail.boundBy && <span className="board-bound-by">{rail.boundBy}</span>}
           <ConcernMarker concern={rail.concern} showLabel />
         </div>
+
+        {rail.status.token.code === "passed_unfalsified" && (
+          <p className="board-truth-note" data-board-note="unverified">
+            {boardStrings.boardTruth.unverifiedHint}
+          </p>
+        )}
+        <FrozenBindingNote rev={rail.frozenBindingRev} locale={rail.boardLocale} />
 
         {(rail.askAgentIntent || rail.verify) && (
           <div className="board-rail-actions">
@@ -1782,6 +1850,8 @@ export function BoardView({
   m8Handlers,
   m8RefreshTick,
   disconnected = false,
+  coordinatorRequests,
+  onOpenAgentSettings,
 }: BoardViewProps) {
   const [sceneState, setSceneState] = useState<SceneLoadState>({ kind: "idle" });
   const [sampleState, setSampleState] = useState<SampleLoadState>({ kind: "idle" });
@@ -2041,6 +2111,22 @@ export function BoardView({
       syncController.setActiveProject(null);
     };
   }, [fetchScene, projectId, syncController]);
+
+  const [syncAction, setSyncAction] = useState<BoardSyncActionState>(IDLE_BOARD_SYNC);
+  const boardSyncController = useMemo(
+    () => createBoardSyncController({
+      run: (id, intent) => api.syncBoard(id, intent),
+      refresh: id => fetchScene(id, false),
+      onChange: setSyncAction,
+    }),
+    [api, fetchScene],
+  );
+  useEffect(() => boardSyncController.reset(), [boardSyncController, projectId]);
+
+  const checksHealthy = scene !== null && !scene.hud.checkHealth;
+  useEffect(() => {
+    if (projectId && checksHealthy) coordinatorRequests?.forget(projectId, "checks:");
+  }, [checksHealthy, coordinatorRequests, projectId]);
 
   const seenM8RefreshTickRef = useRef(m8RefreshTick ?? 0);
   useEffect(() => {
@@ -2637,6 +2723,30 @@ export function BoardView({
   const branchById = new Map(branchNodeVms.map(branch => [branch.branchId, branch]));
   const featureById = new Map(featureNodeVms.map(feature => [feature.featureId, feature]));
   const edgeVmByKey = new Map(edgeVms.map(edge => [edge.key, edge]));
+  const ask: CoordinatorAsk | undefined = coordinatorRequests && {
+    store: coordinatorRequests,
+    projectId: project.id,
+    onOpenAgentSettings: () => onOpenAgentSettings?.(),
+  };
+  const publication = buildBoardPublication(scene, uiLocale);
+  const checkHealth = buildCheckHealthView(scene, uiLocale);
+  const toggleFilter = (key: BoardFilterKey) => setActiveFilter(prev => toggleBoardFilter(prev, key));
+  const l0Truth: L0Truth = {
+    scene,
+    ask,
+    health: checkHealth,
+    unbound: buildUnboundTestsView(projectUnboundTests(scene), undefined, uiLocale),
+    activeFact: activeFilter === "problems" ? "failed"
+      : activeFilter === "planned" ? "planned"
+      : activeFilter === "untested_fact" ? "untested" : null,
+    showProjectProblems: activeFilter === "problems",
+    onSelectFact: (fact: BoardFact["key"]) =>
+      toggleFilter(fact === "failed" ? "problems" : fact === "planned" ? "planned" : "untested_fact"),
+  };
+  const l1Unbound = nav.level === "L1" && l1RailVm
+    ? buildUnboundTestsView(featureUnboundTests(scene, nav.featureId), l1RailVm.header.title, uiLocale)
+    : null;
+
   const moveFeature = moveDialogTarget ? featureById.get(moveDialogTarget.featureId) : undefined;
   const draftAction = hudVm.actionControls.find(c => c.intent.code === "draft_board");
   const isMapEmpty = branchNodeVms.length === 0 && featureNodeVms.length === 0;
@@ -2748,9 +2858,12 @@ export function BoardView({
 
         <div className="board-header-row board-header-hud-row">
           <div className="board-counts" role="group" aria-label="Board filters">
-            {hudVm.primaryFilters.map(pill => (
+            {hudVm.primaryFilters.map(pill => {
+              const reason = pill.key === "verified" && pill.count === 0 ? scene.hud.verifiedReason : undefined;
+              const button = (
               <button
                 key={pill.key}
+                aria-describedby={reason ? "board-verified-reason" : undefined}
                 type="button"
                 className={`board-filter-pill ${pill.active ? "is-active" : ""}`}
                 data-board-filter={pill.key}
@@ -2764,7 +2877,16 @@ export function BoardView({
                 <span>{pill.label}</span>
                 <strong>{pill.count}</strong>
               </button>
-            ))}
+              );
+              return reason ? (
+                <span key={pill.key} className="board-pill-reason">
+                  {button}
+                  <span id="board-verified-reason" role="tooltip" className="board-pill-tooltip">
+                    {reason}
+                  </span>
+                </span>
+              ) : button;
+            })}
 
             <div ref={moreMenuRef} className="board-more-wrap">
               <button
@@ -2822,6 +2944,21 @@ export function BoardView({
               )}
             </div>
           </div>
+
+          {(publication || checkHealth) && (
+            <div className="board-truth-badges">
+              {publication && (
+                <BoardPublicationBadge
+                  publication={publication}
+                  action={syncAction}
+                  onDispatch={intent => void boardSyncController.dispatch(project.id, intent)}
+                  ask={ask}
+                  locale={uiLocale}
+                />
+              )}
+              {checkHealth && <BoardHealthBadge health={checkHealth} ask={ask} locale={uiLocale} />}
+            </div>
+          )}
 
           <div className="board-run-meta">
             <span className="board-meta-item" title={`HEAD ${hudVm.head}`}>
@@ -3333,6 +3470,7 @@ export function BoardView({
               {nav.level === "L0" && (
             <L0AttentionRail
               rail={l0RailVm}
+              truth={l0Truth}
               mutationBusy={actionBusy}
               workItemsById={workItemsById}
               conversationEntries={conversationEntries}
@@ -3352,6 +3490,7 @@ export function BoardView({
           {nav.level === "branch" && !branchRailVm && (
             <L0AttentionRail
               rail={l0RailVm}
+              truth={l0Truth}
               mutationBusy={actionBusy}
               workItemsById={workItemsById}
               conversationEntries={conversationEntries}
@@ -3371,12 +3510,15 @@ export function BoardView({
               onDispatchM8={handleDispatchM8Intent}
               onJumpToSession={onJumpToSession}
               onShowApproval={onShowApproval}
+              unbound={l1Unbound}
+              ask={ask}
             />
           )}
 
           {nav.level === "L1" && !l1RailVm && (
             <L0AttentionRail
               rail={l0RailVm}
+              truth={l0Truth}
               mutationBusy={actionBusy}
               workItemsById={workItemsById}
               conversationEntries={conversationEntries}

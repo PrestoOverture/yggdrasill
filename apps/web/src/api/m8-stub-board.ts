@@ -1,0 +1,124 @@
+/**
+ * Demo states for what the Board says about itself (board-truth-ui). Add them to
+ * `?demo=m8&view=board`:
+ *
+ *   sync=pending | blocked | diverged | moved   unpublished edits; a refused commit; two versions;
+ *                                               two versions that change while the choices are open
+ *   checks=missing | report | runner            checks not set up; no test report; the run timed out
+ *   coordinator=none | offline                  no coordinator; a request that fails to send
+ *   decisions=none                              nothing waits for the person, plus a planned feature
+ *                                               that no Task names
+ *   verified=none                               no verified feature, with the reason
+ */
+import { boardSyncSchema, type BoardSync, type BoardSyncIntent, type BoardView } from "@ygg/protocol";
+import type { BoardSyncActionResult } from "../state/board-truth.js";
+
+export type DemoBoardOptions = {
+  sync?: "pending" | "blocked" | "diverged" | "moved";
+  checks?: "missing" | "report" | "runner";
+  coordinator?: "none" | "offline";
+  decisions?: "none";
+  verified?: "none";
+};
+
+const CHOICES = {
+  sync: ["pending", "blocked", "diverged", "moved"],
+  checks: ["missing", "report", "runner"],
+  coordinator: ["none", "offline"],
+  decisions: ["none"],
+  verified: ["none"],
+} as const;
+
+export function parseDemoBoardOptions(params: URLSearchParams): DemoBoardOptions {
+  return Object.fromEntries(Object.entries(CHOICES).flatMap(([key, allowed]) => {
+    const value = params.get(key);
+    return value && (allowed as readonly string[]).includes(value) ? [[key, value]] : [];
+  }));
+}
+
+export const DEMO_ACCEPTANCE_UNAVAILABLE =
+  "Acceptance can't run here: this project has no confined runner.";
+export const DEMO_FROZEN_BINDING_REV = 4;
+
+const BRANCH = "main";
+const sha = (digit: string) => digit.repeat(40);
+
+const pending = (boardRev: number): BoardSync => ({
+  state: "pending", branch: BRANCH, refSha: sha("a"), pendingRevs: 1, refRev: boardRev, branchRev: boardRev - 1,
+});
+const inSync: BoardSync = { state: "in_sync", branch: BRANCH };
+
+/** Adds the states every demo shows, then the ones asked for in the URL. */
+export function applyDemoBoard(view: BoardView, options: DemoBoardOptions): void {
+  view.hasTestCommand = true;
+  const unbound = (file: string, name: string) => ({ file, name });
+  const lookup = [unbound("test/records.test.ts", "ignores surrounding spaces in an ID")];
+  const csv = [
+    unbound("test/export.test.ts", "quotes values that contain commas"),
+    unbound("test/export.test.ts", "writes one row per record"),
+    unbound("test/export.test.ts", "keeps the column order"),
+  ];
+  const loose = [unbound("test/startup.test.ts", "starts with an empty project")];
+  for (const feature of view.features) {
+    if (feature.id === "lookup") feature.unboundTests = lookup;
+    if (feature.id === "csv") feature.unboundTests = csv;
+  }
+  view.unboundTests = [...lookup, ...csv, ...loose];
+
+  if (options.sync === "pending" || options.sync === "blocked") view.boardSync = pending(view.boardRev);
+  if (options.sync === "diverged" || options.sync === "moved") {
+    view.boardSync = { ...pending(view.boardRev), state: "diverged", branchRev: view.boardRev + 1 };
+  }
+  if (options.checks === "missing") view.hasTestCommand = false;
+  if (options.checks === "report" && view.lastRun) {
+    view.lastRun.reportProblem = { kind: "missing", text: "The test command finished without writing a JUnit report." };
+  }
+  if (options.checks === "runner" && view.lastRun) {
+    view.lastRun.timedOut = true;
+    view.lastRun.timeoutSec = 600;
+  }
+  if (options.decisions === "none") {
+    view.features.push({
+      id: "import", title: "Import records from CSV", shortName: "CSV import",
+      summary: "Bring records in from a spreadsheet export.", branchId: "export", place: 2,
+      paths: [], behaviours: [], samples: [], status: "untested", changedSinceSeen: false, active: false,
+      scope: { state: "planned" },
+    });
+    view.graphPlaces = { ...view.graphPlaces, import: { col: 0, row: 2 } };
+  }
+  if (options.verified === "none") {
+    for (const feature of view.features) {
+      for (const sample of feature.samples) {
+        if (sample.status === "passed_verified") sample.status = "passed_unfalsified";
+      }
+      if (feature.status === "passed_verified") feature.status = "passed_unfalsified";
+    }
+  }
+}
+
+/** The demo's commit and choice routes. */
+export function createDemoBoardSync(options: DemoBoardOptions) {
+  let moved = false;
+  return (view: BoardView | undefined, intent: BoardSyncIntent): BoardSyncActionResult => {
+    if (!view?.boardSync) return { status: "refused", message: "The branch or Board changed. Refresh before trying again" };
+    if (options.sync === "blocked" && intent.code === "commit_board") {
+      return {
+        status: "refused",
+        message: ".yggdrasill/board.json has changes that are not committed. Commit or undo them first.",
+      };
+    }
+    if (options.sync === "moved" && !moved) {
+      moved = true;
+      view.boardRev += 1;
+      view.boardSync = { ...view.boardSync, refSha: sha("b"), refRev: view.boardRev, branchRev: view.boardRev + 1 };
+      return { status: "refused", message: "The branch or Board changed. Refresh before trying again" };
+    }
+    view.boardSync = boardSyncSchema.parse(intent.code === "keep_board" ? pending(view.boardRev) : inSync);
+    return { status: "ok" };
+  };
+}
+
+/** A Board edit in the demo leaves something to commit, as it does with a real server. */
+export function markDemoBoardEdited(view: BoardView): void {
+  if (view.boardSync?.state !== "diverged") view.boardSync = pending(view.boardRev);
+}

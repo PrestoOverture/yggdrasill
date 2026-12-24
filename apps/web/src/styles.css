@@ -4910,3 +4910,298 @@ pre {
     transition: none !important;
   }
 }
+
+/* What the Board says about itself (board-truth-ui): quiet until something needs a look. */
+.board-truth-badges {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.board-sync,
+.board-popover-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.board-sync-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 22px;
+  padding: 0 8px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text-muted);
+  font-size: 11px;
+  line-height: 1;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.board-sync-badge:hover:not(:disabled) {
+  color: var(--text);
+}
+
+.board-sync-badge:disabled {
+  cursor: default;
+  opacity: 0.6;
+}
+
+.board-sync-badge.is-warning {
+  border-color: var(--warning);
+  background: var(--warning-bg);
+  color: var(--warning);
+}
+
+.board-sync-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.board-sync > .board-sync-error {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  z-index: 30;
+  width: max-content;
+  max-width: min(320px, 80vw);
+  padding: 6px 8px;
+  border: 1px solid var(--warning);
+  border-radius: 6px;
+  background: var(--surface);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.18);
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.board-sync-error,
+.board-ask-error {
+  color: var(--warning);
+  font-size: 11.5px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.board-popover {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  z-index: 40;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: min(320px, calc(100vw - 32px));
+  max-height: 70vh;
+  overflow-y: auto;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.22);
+  font-size: 12px;
+  white-space: normal;
+}
+
+.board-popover-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.board-sync-versions {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 2px 12px;
+  margin: 0;
+}
+
+.board-sync-versions dt {
+  color: var(--text-muted);
+}
+
+.board-sync-versions dd {
+  margin: 0;
+}
+
+.board-popover-choice {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 6px 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface-2);
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+}
+
+.board-popover-choice span {
+  color: var(--text-muted);
+  font-size: 11px;
+}
+
+.board-popover-choice:disabled {
+  cursor: default;
+  opacity: 0.6;
+}
+
+.board-pill-reason {
+  position: relative;
+  display: inline-flex;
+}
+
+.board-pill-tooltip {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  z-index: 40;
+  width: max-content;
+  max-width: min(280px, 70vw);
+  padding: 6px 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.18);
+  font-size: 11.5px;
+  line-height: 1.4;
+  white-space: normal;
+  visibility: hidden;
+}
+
+.board-pill-reason:hover .board-pill-tooltip,
+.board-pill-reason:focus-within .board-pill-tooltip {
+  visibility: visible;
+}
+
+.board-truth-summary,
+.board-truth-block {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  flex-shrink: 0;
+  min-width: 0;
+}
+
+.board-truth-summary p,
+.board-truth-block p,
+.board-truth-note {
+  margin: 0;
+}
+
+.board-truth-block.is-warning {
+  padding-left: 8px;
+  border-left: 2px solid var(--warning);
+}
+
+.board-truth-block .board-working-list {
+  align-self: stretch;
+}
+
+.board-truth-title {
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.board-truth-detail,
+.board-truth-note {
+  color: var(--text-muted);
+  font-size: 11.5px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.board-truth-note.is-warning {
+  color: var(--warning);
+}
+
+.board-truth-facts {
+  font-size: 12px;
+}
+
+.board-truth-fact,
+.board-truth-toggle,
+.board-ask-settings {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.board-truth-fact,
+.board-ask-settings {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  text-decoration-color: var(--border);
+}
+
+.board-truth-fact:hover,
+.board-ask-settings:hover {
+  text-decoration-color: currentColor;
+}
+
+.board-truth-fact[aria-pressed="true"] {
+  font-weight: 600;
+  text-decoration-color: currentColor;
+}
+
+.board-truth-toggle {
+  font-size: 12.5px;
+}
+
+.board-truth-tests,
+.board-truth-problems {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 12px;
+}
+
+.board-truth-tests li {
+  display: flex;
+  flex-direction: column;
+  overflow-wrap: anywhere;
+}
+
+.board-truth-tests code {
+  color: var(--text-muted);
+  font-size: 11px;
+}
+
+.board-ask {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+}
+
+.board-ask-settings {
+  margin-left: 6px;
+}
+
+/* A narrow header opens details from the start of the row, so they stay on screen. */
+.board-view[data-compact-header="true"] .board-truth-badges,
+.board-view[data-compact-header="true"] .board-counts {
+  position: relative;
+}
+
+.board-view[data-compact-header="true"] :is(.board-sync, .board-popover-wrap, .board-pill-reason) {
+  position: static;
+}

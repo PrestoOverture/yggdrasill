@@ -4233,8 +4233,9 @@ describe("M9.2 falsification block, autoFalsify settings, and demo fixtures (15.
       baseSha: expect.any(String),
     });
     const recordsBranch = sceneRes.scene.map.branches.find(b => b.branchId === "records");
-    expect(recordsBranch?.statusLine).toContain("verified");
-    expect(recordsBranch?.statusLine).toContain("unfalsified");
+    // Branch lines count features, so "verified" shows on the branch whose audit log is verified.
+    expect(recordsBranch?.statusLine).not.toContain("unfalsified");
+    expect(sceneRes.scene.map.branches.find(b => b.branchId === "export")?.statusLine).toContain("verified");
 
     const [
       exactMatchRes,

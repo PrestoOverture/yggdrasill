@@ -977,6 +977,7 @@ export function ConversationView({
                     workItemsById={workItemsById}
                     taskOutcomes={taskOutcomes}
                     cardSuperseding={cardSuperseding}
+                    boardScene={boardScene}
                     callbacks={cardCallbacks}
                   />
                 );

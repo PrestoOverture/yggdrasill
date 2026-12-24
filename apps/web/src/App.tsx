@@ -136,6 +136,7 @@ import {
 } from "./views/AuthScreen.js";
 import { jumpToApprovalCard } from "./views/approval-jump.js";
 import { BoardView } from "./views/BoardView.js";
+import { createCoordinatorRequestStore } from "./state/board-truth.js";
 import {
   createBoardM8IntentHandlersFromClient,
   shouldRefreshBoardForM8Update,
@@ -190,7 +191,7 @@ export function App({
   initialPairingCredential?: string | null;
 }) {
   const [demoEnabled, setDemoEnabled] = useState(Boolean(demoConfig));
-  const stubRuntime = useMemo(() => (demoEnabled ? createM8StubRuntime() : null), [demoEnabled]);
+  const stubRuntime = useMemo(() => (demoEnabled ? createM8StubRuntime(demoConfig?.board) : null), [demoEnabled]);
   const [authState, setAuthState] = useState<AuthState>(() => {
     if (demoConfig) {
       return { kind: "authenticated", session: null, authMode: "cookie" };
@@ -1047,6 +1048,20 @@ export function App({
     setAnchorsByProject(prev => ({ ...prev, [selectedProjectId]: [] }));
   }
 
+  // One store per client, so a request sent from the Board stays sent while the person moves around.
+  const sendToCoordinatorRef = useRef<(projectId: string, text: string) => Promise<void>>(async () => {});
+  sendToCoordinatorRef.current = async (projectId, text) => {
+    if (!m8) throw new Error(STRINGS.board.m8.actionFailedFallback);
+    // Not through the composer: what the person has drafted and anchored stays as it is.
+    const payload = buildConversationMessagePayload(text, [], { route: "coordinator" });
+    const entry = await m8.sendConversationMessage(projectId, payload);
+    updateProjectM8State(projectId, state => applyRestConversationEntry(state, entry));
+  };
+  const coordinatorRequests = useMemo(
+    () => createCoordinatorRequestStore((projectId, text) => sendToCoordinatorRef.current(projectId, text)),
+    [m8],
+  );
+
   async function handleStopCoordinatorTurn(turnId: string) {
     if (!m8 || !selectedProjectId) {
       throw new Error("M8 API unavailable");
@@ -1351,6 +1366,7 @@ export function App({
     const detailKey = makeTaskDetailKey(workItem.projectId, workItem.id);
     return renderTaskPanelElement({
       workItem,
+      boardScene: activeBoardScene,
       taskOutcomes,
       detail: taskDetailState.detailsByTaskKey.get(detailKey) ?? null,
       detailLoading: taskDetailState.loading,
@@ -1751,6 +1767,8 @@ export function App({
                 m8Handlers={boardM8Handlers}
                 m8RefreshTick={m8BoardRefreshTick}
                 disconnected={isDisconnected}
+                coordinatorRequests={coordinatorRequests}
+                onOpenAgentSettings={() => openAgentSettings("project")}
                 onSceneLoaded={scene => {
                   if (!selectedProjectId) return;
                   setBoardScenesByProject(prev =>

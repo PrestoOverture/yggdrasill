@@ -1,0 +1,413 @@
+import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import type { BoardScene, BoardSyncIntent } from "@ygg/protocol";
+import { getStrings, type UiLocale } from "../i18n/strings.js";
+import {
+  buildDecisionSummary,
+  buildProjectProblems,
+  buildUnboundTestsView,
+  type BoardFact,
+  type BoardPublication,
+  type BoardSyncActionState,
+  type CheckHealthView,
+  type CoordinatorRequestStore,
+  type UnboundTestsView,
+} from "../state/board-truth.js";
+import type { BoardM8DispatchFn } from "./BoardM8Cards.js";
+
+/** What the one-click buttons need. Absent in views that cannot send messages. */
+export type CoordinatorAsk = {
+  store: CoordinatorRequestStore;
+  projectId: string;
+  onOpenAgentSettings: () => void;
+};
+
+export function FrozenBindingNote({ rev, locale }: { rev: number | undefined; locale?: UiLocale }) {
+  if (rev === undefined) return null;
+  return (
+    <p className="board-truth-note is-warning" data-board-note="frozen-binding">
+      {getStrings(locale).boardTruth.frozenBinding(rev)}
+    </p>
+  );
+}
+
+export function CoordinatorAskButton({
+  ask, requestKey, message, label, locale,
+}: {
+  ask: CoordinatorAsk;
+  requestKey: string;
+  message: string;
+  label: string;
+  locale: UiLocale;
+}) {
+  const text = getStrings(locale).boardTruth;
+  useSyncExternalStore(ask.store.subscribe, ask.store.snapshot, ask.store.snapshot);
+  const state = ask.store.get(ask.projectId, requestKey);
+  const done = state?.status === "sending" || state?.status === "sent";
+  return (
+    <span className="board-ask">
+      <button
+        type="button"
+        className="btn btn-sm btn-subtle"
+        data-ask-key={requestKey}
+        data-ask-state={state?.status ?? "idle"}
+        disabled={done}
+        onClick={() => void ask.store.request(ask.projectId, requestKey, message)}
+      >
+        {state?.status === "sent" ? text.sent : state?.status === "sending" ? text.sending : label}
+      </button>
+      {state?.status === "failed" && (
+        <span className="board-ask-error" role="alert">
+          {state.noCoordinator ? text.noCoordinator : text.sendFailed(state.message)}
+          {state.noCoordinator && (
+            <button type="button" className="board-ask-settings" onClick={ask.onOpenAgentSettings}>
+              {text.openAgentSettings}
+            </button>
+          )}
+        </span>
+      )}
+    </span>
+  );
+}
+
+/** A header button with its details behind a click. Escape or a click elsewhere closes it. */
+function HeaderPopover({
+  label, className, panelLabel, children, ...data
+}: {
+  label: ReactNode;
+  className: string;
+  panelLabel: string;
+  children: (close: () => void) => ReactNode;
+  "data-board-badge": string;
+}) {
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const outside = (event: MouseEvent) => {
+      if (!ref.current?.contains(event.target as Node)) setOpen(false);
+    };
+    // Capture, so the Board does not also zoom out on the same Escape.
+    const escape = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      event.stopPropagation();
+      setOpen(false);
+    };
+    window.addEventListener("mousedown", outside);
+    window.addEventListener("keydown", escape, true);
+    return () => {
+      window.removeEventListener("mousedown", outside);
+      window.removeEventListener("keydown", escape, true);
+    };
+  }, [open]);
+  return (
+    <div className="board-popover-wrap" ref={ref}>
+      <button
+        type="button"
+        className={className}
+        aria-haspopup="dialog"
+        aria-expanded={open}
+        onClick={() => setOpen(value => !value)}
+        {...data}
+      >
+        {label}
+      </button>
+      {open && (
+        <div className="board-popover" role="dialog" aria-label={panelLabel}>
+          {children(() => setOpen(false))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+export function BoardPublicationBadge({
+  publication, action, onDispatch, ask, locale,
+}: {
+  publication: BoardPublication;
+  action: BoardSyncActionState;
+  onDispatch: (intent: BoardSyncIntent) => void;
+  ask?: CoordinatorAsk;
+  locale: UiLocale;
+}) {
+  const text = getStrings(locale).boardTruth;
+  const refusal = action.error && (
+    <span className="board-sync-error" role="alert">{text.refused(action.error)}</span>
+  );
+
+  if (publication.state === "pending") {
+    const { commit } = publication;
+    return (
+      <div className="board-sync" data-board-sync="pending">
+        <button
+          type="button"
+          className="board-sync-badge"
+          data-board-badge="commit"
+          title={text.pendingHint(publication.branch)}
+          disabled={action.busy || !commit?.enabled}
+          aria-busy={action.busy || undefined}
+          onClick={() => commit && onDispatch(commit)}
+        >
+          <span className="board-sync-dot" aria-hidden="true" />
+          {action.busy ? text.committing : text.commitTo(publication.branch)}
+        </button>
+        {refusal}
+      </div>
+    );
+  }
+
+  const choice = (intent: BoardSyncIntent | null, label: string, hint: string) => (
+    <button
+      type="button"
+      className="board-popover-choice"
+      data-sync-choice={intent?.code}
+      disabled={action.busy || !intent?.enabled}
+      onClick={() => intent && onDispatch(intent)}
+    >
+      <strong>{label}</strong>
+      <span>{hint}</span>
+    </button>
+  );
+  return (
+    <div className="board-sync" data-board-sync="diverged">
+      <HeaderPopover
+        className="board-sync-badge is-warning"
+        data-board-badge="diverged"
+        panelLabel={text.divergedTitle}
+        label={<><span className="board-sync-dot" aria-hidden="true" />{text.divergedBadge}</>}
+      >
+        {close => (
+          <>
+            <div className="board-popover-head">
+              <strong>{text.divergedTitle}</strong>
+              <button type="button" className="btn-icon" aria-label={text.close} onClick={close}>×</button>
+            </div>
+            <dl className="board-sync-versions">
+              <dt>{text.boardVersion}</dt>
+              <dd>{text.revision(publication.boardRev)}</dd>
+              <dt>{text.branchVersion(publication.branch)}</dt>
+              <dd>{text.revision(publication.branchRev)}</dd>
+            </dl>
+            {choice(publication.keep, text.keepBoard, text.keepBoardHint(publication.branch))}
+            {choice(publication.useBranch, text.useBranch, text.useBranchHint(publication.branch))}
+            {ask && (
+              <CoordinatorAskButton
+                ask={ask}
+                locale={locale}
+                label={text.askReconcile}
+                requestKey={publication.reconcileKey}
+                message={publication.reconcileMessage}
+              />
+            )}
+            {refusal}
+          </>
+        )}
+      </HeaderPopover>
+    </div>
+  );
+}
+
+function CheckHealthBody({ health, ask, locale }: { health: CheckHealthView; ask?: CoordinatorAsk; locale: UiLocale }) {
+  return (
+    <>
+      {health.detail && <p className="board-truth-detail">{health.detail}</p>}
+      {ask && (
+        <CoordinatorAskButton
+          ask={ask} locale={locale} label={health.action}
+          requestKey={health.requestKey} message={health.message}
+        />
+      )}
+    </>
+  );
+}
+
+export function BoardHealthBadge({ health, ask, locale }: { health: CheckHealthView; ask?: CoordinatorAsk; locale: UiLocale }) {
+  return (
+    <HeaderPopover
+      className="board-sync-badge is-warning"
+      data-board-badge="checks"
+      panelLabel={health.title}
+      label={<><span className="board-sync-dot" aria-hidden="true" />{health.title}</>}
+    >
+      {close => (
+        <>
+          <div className="board-popover-head">
+            <strong>{health.title}</strong>
+            <button type="button" className="btn-icon" aria-label={getStrings(locale).boardTruth.close} onClick={close}>×</button>
+          </div>
+          <CheckHealthBody health={health} ask={ask} locale={locale} />
+        </>
+      )}
+    </HeaderPopover>
+  );
+}
+
+export function CheckHealthNotice({ health, ask, locale }: { health: CheckHealthView; ask?: CoordinatorAsk; locale: UiLocale }) {
+  return (
+    <div className="board-truth-block is-warning" data-board-section="check-health" data-check-state={health.state}>
+      <p className="board-truth-title">{health.title}</p>
+      <CheckHealthBody health={health} ask={ask} locale={locale} />
+    </div>
+  );
+}
+
+export function UnboundTests({ view, ask, locale }: { view: UnboundTestsView; ask?: CoordinatorAsk; locale: UiLocale }) {
+  const text = getStrings(locale).boardTruth;
+  const [expanded, setExpanded] = useState(false);
+  const several = view.tests.length > 1;
+  return (
+    <section className="board-truth-block" data-board-section="unbound-tests">
+      {several ? (
+        <button
+          type="button"
+          className="board-truth-toggle"
+          aria-expanded={expanded}
+          onClick={() => setExpanded(value => !value)}
+        >
+          <span aria-hidden="true">{expanded ? "▾" : "▸"}</span> {view.summary}
+        </button>
+      ) : (
+        <p className="board-truth-title">{view.summary}</p>
+      )}
+      {(!several || expanded) && (
+        <ul className="board-truth-tests">
+          {view.tests.map(test => (
+            <li key={`${test.file}\n${test.name}`}>
+              <span>{test.name}</span>
+              <code>{test.file}</code>
+            </li>
+          ))}
+        </ul>
+      )}
+      {ask && (
+        <CoordinatorAskButton
+          ask={ask} locale={locale} label={text.askBind}
+          requestKey={view.requestKey} message={view.message}
+        />
+      )}
+    </section>
+  );
+}
+
+export function DecisionSummary({
+  scene, lastRunLine, onSelectFact, activeFact, locale,
+}: {
+  scene: BoardScene;
+  lastRunLine: string;
+  onSelectFact: (fact: BoardFact["key"]) => void;
+  activeFact: BoardFact["key"] | null;
+  locale: UiLocale;
+}) {
+  const summary = buildDecisionSummary(scene, locale);
+  if (!summary) return null;
+  return (
+    <div className="board-truth-summary" data-board-section="decision-summary">
+      <p className="board-rail-empty-title">{summary.title}</p>
+      {summary.facts.length > 0 && (
+        <p className="board-truth-facts">
+          {summary.facts.map((fact, index) => (
+            <span key={fact.key}>
+              {index > 0 && <span aria-hidden="true"> · </span>}
+              <button
+                type="button"
+                className="board-truth-fact"
+                data-board-fact={fact.key}
+                aria-pressed={activeFact === fact.key}
+                onClick={() => onSelectFact(fact.key)}
+              >
+                {fact.text}
+              </button>
+            </span>
+          ))}
+        </p>
+      )}
+      <p className="board-rail-empty-meta">{lastRunLine}</p>
+    </div>
+  );
+}
+
+export function MergedTasksLine({
+  tasks, onDispatchM8, locale,
+}: {
+  tasks: NonNullable<NonNullable<BoardScene["m8"]>["mergedTasks"]>;
+  onDispatchM8: BoardM8DispatchFn;
+  locale: UiLocale;
+}) {
+  const strings = getStrings(locale);
+  const [expanded, setExpanded] = useState(false);
+  if (!tasks.length) return null;
+  return (
+    <section className="board-truth-block" data-board-section="merged-task-list">
+      <button
+        type="button"
+        className="board-truth-toggle"
+        aria-expanded={expanded}
+        onClick={() => setExpanded(value => !value)}
+      >
+        <span aria-hidden="true">{expanded ? "▾" : "▸"}</span> {strings.boardTruth.tasksMerged(tasks.length)}
+      </button>
+      {expanded && (
+        <div className="board-working-list">
+          {tasks.map(task => (
+            <button
+              key={task.workItemId}
+              type="button"
+              className="board-pulse-link is-merged"
+              data-work-item-id={task.workItemId}
+              disabled={!task.openIntent.enabled}
+              title={task.title}
+              onClick={() => void onDispatchM8({ intent: task.openIntent })}
+            >
+              <span className="board-m8-merged-check" aria-hidden="true">✓</span>
+              <span className="board-m8-working-title">{task.title}</span>
+              <span className="board-m8-task-number">{strings.boardEvidence.taskRef(task.number)}</span>
+            </button>
+          ))}
+        </div>
+      )}
+    </section>
+  );
+}
+
+export function ProjectProblems({
+  scene, onDispatchM8, locale,
+}: {
+  scene: BoardScene;
+  onDispatchM8: BoardM8DispatchFn;
+  locale: UiLocale;
+}) {
+  const strings = getStrings(locale);
+  const problems = buildProjectProblems(scene, locale);
+  if (!problems.length) return null;
+  return (
+    <section className="board-truth-block" data-board-section="project-problems">
+      <p className="board-truth-title">{strings.board.m8.titles.projectWide}</p>
+      <ul className="board-truth-problems">
+        {problems.map(problem => (
+          <li key={problem.key}>
+            {problem.task ? (
+              <button
+                type="button"
+                className="board-truth-fact"
+                onClick={() => void onDispatchM8({ intent: problem.task!.openIntent })}
+              >
+                {strings.boardEvidence.taskRef(problem.task.number)} · {problem.text} · {problem.task.title}
+              </button>
+            ) : (
+              <span>{problem.text}</span>
+            )}
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+export type L0Truth = {
+  scene: BoardScene;
+  health: CheckHealthView | null;
+  unbound: ReturnType<typeof buildUnboundTestsView>;
+  activeFact: BoardFact["key"] | null;
+  showProjectProblems: boolean;
+  onSelectFact: (fact: BoardFact["key"]) => void;
+  ask?: CoordinatorAsk;
+};
