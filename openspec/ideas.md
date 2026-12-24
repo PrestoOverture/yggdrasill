@@ -4,15 +4,13 @@ Not decided and not scheduled. When one is picked, it becomes a change and leave
 
 ## Waiting for the person's choice
 
-Found while writing the specs on 2026-12-23, by reading the code. Nothing was reproduced or fixed. The full lists are under Findings in `openspec/changes/archive/2026-12-23-migrate-docs-to-specs/coverage/`.
+- **Confirming an edited coordinator profile.** When the coordinator's profile changes in place, for example to another endpoint, the next message is refused until the person selects the coordinator again.
+  - **The gap:** saving only the worker pool also counts as that confirmation, without saying so.
+  - **Not a bug:** selecting the same profile again needs no extra confirmation. That was decided in M11, because the question also appeared after ordinary restarts.
+  - **Claude suggests:** a worker-pool save stops confirming the provider, and the refused message gets a "Confirm and send" button. Without the button, the web app has no direct way to confirm.
+- **The coordinator can probably reach Docker** and write the shared worker adapter cache. Suspected from the code, not tested.
 
-1. **Checks run unreviewed code with too much access** (Claude suggests fixing this first, as one Codex change).
-   - The code can reach Docker, and so possibly the hidden acceptance tests, against the M9 decision.
-   - It can read `~/.ssh`, `~/.aws` and the other paths hidden from workers.
-   - The workers' own Docker block covers only fixed sockets, not Colima, OrbStack or TCP.
-   - Suspected: a candidate's `.pnpmfile.cjs` can run during dependency setup, with network access.
-2. **What counts as Merged.** The code accepts any passing bound test. The Board truth decision asks for the test of the agreed behaviour. Claude suggests following the decision.
-3. **Provider consent.** Saving the same edited coordinator profile again skips the provider-change confirmation.
+Other smaller findings from 2026-12-23 are under Findings in `openspec/changes/archive/2026-12-23-migrate-docs-to-specs/coverage/`.
 
 ## Using it
 
