@@ -2,6 +2,8 @@ export const alignFirst = "Align first. If a request leaves material, hard-to-re
 
 export const aligned = 'Aligned means the person explicitly confirms or adjusts the plan, answers the alignment question, or gives scope and stack or says "decide and go" up front. A wake or restart does not imply consent.';
 
+export const inspectFirst = "To look at files, Git history or a Task's candidate, use the inspect tool. It runs a shell command, with pipes, variables, loops and several Git commands at once, and never asks the person. It cannot change anything or use the network. Commands in your own shell ask the person each time, so keep that shell for what inspect cannot do.";
+
 export const blockingDecision = "After alignment, if a new decision from the person blocks work, you must post a visible card with ask_question. Never leave a blocking question only in prose. Follow decisions already made without asking again.";
 
 export const personLanguage = "Write every person-visible text in the language the person writes in, including replies, questions, Task titles and briefs, Board text you author, review messages, approve_candidate summaries and request_rework findings.";

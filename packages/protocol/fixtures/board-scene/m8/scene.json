@@ -1981,6 +1981,7 @@
           "existing"
         ],
         "text": "Task #1 · Write apps/drafts/store.ts",
+        "since": "2026-12-06T10:00:00.000Z",
         "task": {
           "workItemId": "t1",
           "number": 1,
@@ -2032,6 +2033,7 @@
         "cardId": "card-question",
         "featureIds": [],
         "text": "Coordinator · Should exports keep the old file names as aliases?",
+        "since": "2026-12-06T10:00:00.000Z",
         "kind": "question",
         "question": "Should exports keep the old file names as aliases?",
         "intent": {
@@ -2051,6 +2053,7 @@
           "existing"
         ],
         "text": "Task #1 · Keep the draft format backwards compatible?",
+        "since": "2026-12-06T10:00:00.000Z",
         "task": {
           "workItemId": "t1",
           "number": 1,
@@ -2080,6 +2083,7 @@
         "cardId": "card-shell",
         "featureIds": [],
         "text": "Coordinator · Run git status",
+        "since": "2026-12-06T10:00:00.000Z",
         "kind": "approval",
         "title": "Run git status",
         "options": [

@@ -8,9 +8,12 @@ import {
 } from "./work-items.js";
 
 export const DEFAULT_MAX_CONCURRENT_TASKS = 2;
+/** What settings without this field mean. They were saved before it existed. */
 export const DEFAULT_WORKER_AUTONOMY = "ask";
 export const workerAutonomySchema = z.enum(["ask", "autonomous"]);
 export type WorkerAutonomy = z.infer<typeof workerAutonomySchema>;
+/** What a newly added project starts with. */
+export const NEW_PROJECT_WORKER_AUTONOMY: WorkerAutonomy = "autonomous";
 
 export const projectSettingsSchema = z.object({
   projectId: z.string().min(1),
@@ -121,6 +124,11 @@ export const questionCardSchema = cardOrigin.extend({
   kind: z.literal("question"),
   text: z.string().min(1),
   featureIds: z.array(z.string().min(1)).optional(),
+  /**
+   * Set when the card asks whether to create another Task, with that Task's title. Answer it with "confirm" or
+   * "decline". Any other text is refused.
+   */
+  taskConfirmation: z.object({ title: z.string() }).optional(),
   resolution: z.discriminatedUnion("status", [
     z.object({
       status: z.literal("answered"),

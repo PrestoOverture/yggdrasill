@@ -73,7 +73,12 @@ export function createProjectState(store: Store, publish: (frame: M8ServerUpdate
       entry,
       message: (message): ConversationMessageEntry => entry({ ...newEntry(), kind: "message", message }),
       card: (card): ConversationCardEntry => entry({ ...newEntry(), kind: "card", card }),
-      task(record) {
+      task(saved) {
+        // The item tells clients since when a Ready Task waits. The record keeps the time while a Merge is tried.
+        const item = { ...saved.item };
+        if (item.state === "ready" && saved.readyAt) item.readyAt = saved.readyAt;
+        else delete item.readyAt;
+        const record = { ...saved, item };
         if (record.item.stall) stallChecks.add(record.item.id);
         db.tasks.set(projectId, record.item.id, record);
         frames.push({ type: "m8_work_item", revision, workItem: record.item });

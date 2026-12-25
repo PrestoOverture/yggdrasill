@@ -1,0 +1,80 @@
+import { useEffect, useRef } from "react";
+import type { ConversationEntry, WorkItem } from "@ygg/protocol";
+import { STRINGS } from "../i18n/strings.js";
+import type { PendingLandConfirmation } from "../state/m8-checks.js";
+import { getActiveMergeRebuild, getActiveMergeRefusal } from "../state/m8-tasks.js";
+import type { ReadyLine } from "../state/waiting.js";
+import { LandConfirmationBox, MergeRebuildNotice, MergeRefusalNotice } from "./CheckEvidence.js";
+import { WaitingTime } from "./WaitingTime.js";
+
+type ReadyTaskLinesProps = {
+  items: readonly ReadyLine[];
+  entries: readonly ConversationEntry[];
+  disconnected: boolean;
+  landBusyTaskId: string | null;
+  confirmation: { workItemId: string; confirmation: PendingLandConfirmation } | null;
+  error: { workItemId: string; message: string } | null;
+  onOpenTask: (workItemId: string) => void;
+  onLandClick: (workItem: WorkItem) => void;
+  onConfirmLand: (confirmation: PendingLandConfirmation, workItem: WorkItem) => void;
+  onCancelLand: () => void;
+};
+
+/** The Ready Tasks of the tray. Merging goes through the same code as on the Task row. */
+export function ReadyTaskLines(props: ReadyTaskLinesProps) {
+  const confirmRef = useRef<HTMLDivElement | null>(null);
+  const confirmingId = props.confirmation?.workItemId;
+  useEffect(() => {
+    confirmRef.current?.scrollIntoView({ block: "nearest" });
+  }, [confirmingId]);
+
+  return (
+    <ul className="m8-tray-ready-list">
+      {props.items.map(item => {
+        const busy = props.landBusyTaskId === item.id;
+        const merging = busy || item.state === "landing";
+        const refusal = merging ? null : getActiveMergeRefusal(item, props.entries);
+        const rebuild = merging ? null : getActiveMergeRebuild(item, props.entries);
+        const confirmation = confirmingId === item.id ? props.confirmation!.confirmation : null;
+        return (
+          <li key={item.id} className="m8-tray-ready" data-tray-ready={item.id}>
+            <div className="m8-tray-ready-line">
+              <button
+                type="button"
+                className="m8-tray-origin-btn m8-tray-ready-title"
+                title={STRINGS.legibility.taskNumberTitle(item.number, item.title)}
+                onClick={() => props.onOpenTask(item.id)}
+              >
+                {item.title}
+              </button>
+              <WaitingTime since={item.state === "ready" ? item.readyAt : undefined} />
+              <button
+                type="button"
+                className="btn btn-xs btn-primary m8-tray-merge-btn"
+                disabled={props.disconnected || merging || (item.state === "ready" && Boolean(item.hostCheckRunning))}
+                onClick={() => props.onLandClick(item)}
+              >
+                {merging ? STRINGS.legibility.states.merging : STRINGS.legibility.merge}
+              </button>
+            </div>
+            {refusal && <MergeRefusalNotice refusal={refusal} compact />}
+            {rebuild && <MergeRebuildNotice rebuild={rebuild} compact />}
+            {props.error?.workItemId === item.id && (
+              <div className="form-error" role="alert">{props.error.message}</div>
+            )}
+            {confirmation && (
+              <div ref={confirmRef}>
+                <LandConfirmationBox
+                  confirmation={confirmation}
+                  busy={busy || props.disconnected}
+                  onConfirm={() => props.onConfirmLand(confirmation, item)}
+                  onCancel={props.onCancelLand}
+                />
+              </div>
+            )}
+          </li>
+        );
+      })}
+    </ul>
+  );
+}

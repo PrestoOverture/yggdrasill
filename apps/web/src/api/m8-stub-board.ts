@@ -25,6 +25,15 @@
  *   decisions=none                              nothing waits for the person, plus a planned feature
  *                                               that no Task names
  *   verified=none                               no verified feature, with the reason
+ *   verified=off                                no hidden acceptance at all: no Verified filter
+ *   merged=clone                                features finished without a Task still count as Merged
+ *
+ * What waits for the person (waiting-for-you); these work with and without `view=board`:
+ *
+ *   waiting=projects                            a second project, "conduit", waits for an approval
+ *   waiting=arrive                              "conduit" asks for an approval and then a question, ten
+ *                                               seconds in: time to hide the tab for a notification
+ *   tasks=loose                                 two Tasks without a feature run and nothing waits
  */
 import { boardSyncSchema, type BoardSync, type BoardSyncIntent, type BoardView } from "@ygg/protocol";
 import { formatBoardSyncRefusal, type BoardSyncActionResult } from "../state/board-truth.js";
@@ -38,7 +47,10 @@ export type DemoBoardOptions = {
   checks?: "missing" | "report" | "runner";
   coordinator?: "none" | "offline" | DemoCoordinatorTrouble;
   decisions?: "none";
-  verified?: "none";
+  verified?: "none" | "off";
+  merged?: "clone";
+  waiting?: "projects" | "arrive";
+  tasks?: "loose";
 };
 
 const CHOICES = {
@@ -46,7 +58,10 @@ const CHOICES = {
   checks: ["missing", "report", "runner"],
   coordinator: ["none", "offline", "error", "error-empty", "quota", "quota-empty", "waiting", "waiting-slow", "changed", "changed-wake", "changed-busy"],
   decisions: ["none"],
-  verified: ["none"],
+  verified: ["none", "off"],
+  merged: ["clone"],
+  waiting: ["projects", "arrive"],
+  tasks: ["loose"],
 } as const;
 
 export function parseDemoBoardOptions(params: URLSearchParams): DemoBoardOptions {
@@ -89,6 +104,10 @@ export function applyDemoBoard(view: BoardView, options: DemoBoardOptions): void
   if (options.sync === "diverged" || options.sync === "moved") {
     view.boardSync = { ...pending(view.boardRev), state: "diverged", branchRev: view.boardRev + 1 };
   }
+  // Nothing in these states works on a feature.
+  if (options.tasks === "loose" || options.merged === "clone") {
+    for (const feature of view.features) feature.active = false;
+  }
   if (options.checks === "missing") view.hasTestCommand = false;
   if (options.checks === "report" && view.lastRun) {
     view.lastRun.reportProblem = { kind: "missing", text: "The test command finished without writing a JUnit report." };
@@ -106,7 +125,7 @@ export function applyDemoBoard(view: BoardView, options: DemoBoardOptions): void
     });
     view.graphPlaces = { ...view.graphPlaces, import: { col: 0, row: 2 } };
   }
-  if (options.verified === "none") {
+  if (options.verified) {
     for (const feature of view.features) {
       for (const sample of feature.samples) {
         if (sample.status === "passed_verified") sample.status = "passed_unfalsified";

@@ -45,6 +45,7 @@ import {
   type ProjectConversation,
   type ProjectCoordinator,
   type ProjectSettings,
+  type ProjectWaiting,
   type PublicProfile,
   type Run,
   type WorkItem,
@@ -97,6 +98,8 @@ export type M8StubRuntime = {
     onStatus: (status: ConnectionStatus, reconnect: ReconnectState) => void,
   ) => () => void;
   stubFiles: Readonly<Record<string, readonly StubFileEntry[]>>;
+  /** The demo's clock: waiting times count from its fixtures' dates, not from today. */
+  now: () => number;
   initialProfileChecks: readonly ProfileCheckResult[];
 };
 
@@ -119,6 +122,7 @@ export function parseDemoConfig(search: string): DemoConfig | null {
 const TROUBLE_PROJECT = "records";
 const DEMO_START_MS = 400;
 const DEMO_SLOW_START_MS = 10_000;
+const DEMO_ARRIVE_MS = 10_000;
 const DEMO_REFUSED_MODEL = "Could not start the coordinator: the agent refused the selected model.";
 const DEMO_CHANGED = "Coordinator configuration changed. Select the coordinator again to confirm the provider";
 
@@ -4060,12 +4064,93 @@ export function createM8StubRuntime(boardOptions: DemoBoardOptions = {}): M8Stub
     for (const listener of listeners) {
       listener(msg);
     }
+    if (msg.type.startsWith("m8_")) publishWaiting();
+  }
+
+  /** As the server counts it: open approvals and questions, and Ready Tasks. */
+  function waitingOf(projectId: string): ProjectWaiting {
+    const open = (kind: "approval" | "question") => (entriesByProject.get(projectId) ?? []).filter(entry =>
+      entry.kind === "card" && entry.card.kind === kind && entry.card.resolution === null).length;
+    return {
+      approvals: open("approval"),
+      questions: open("question"),
+      ready: (workItemsByProject.get(projectId) ?? []).filter(item => item.state === "ready").length,
+    };
+  }
+  const projectList = () => projects.map(project => ({ ...project, waiting: waitingOf(project.id) }));
+  const sentWaiting = new Map<string, string>();
+  function publishWaiting() {
+    for (const { id: projectId, waiting } of projectList()) {
+      const sent = JSON.stringify(waiting);
+      if (sentWaiting.get(projectId) === sent) continue;
+      sentWaiting.set(projectId, sent);
+      emit({ type: "project_waiting", projectId, waiting });
+    }
   }
 
   function findProject(projectId: string): Project {
     const project = projects.find(item => item.id === projectId);
     if (!project) throw new Error(`Unknown project ${projectId}`);
     return project;
+  }
+
+  // Waiting times: the newest fixture lies two minutes back.
+  const createdAtMs = Date.now();
+  const demoNow = Math.max(...(workItemsByProject.get("records") ?? [])
+    .map(item => Date.parse(item.updatedAt))) + 2 * 60_000;
+  // Ready Tasks have waited a few minutes each, the first one longest.
+  (workItemsByProject.get("records") ?? []).filter(item => item.state === "ready").forEach((item, index) => {
+    item.readyAt ??= new Date(demoNow - Math.max(0, 14 - index) * 60_000).toISOString();
+  });
+
+  /** "conduit" is a second project whose requests the person doesn't see while looking at Records. */
+  function askInConduit(kind: "approval" | "question") {
+    const entries = getProjectEntries("conduit");
+    const seq = (entries.at(-1)?.seq ?? 0) + 1;
+    appendEntry("conduit", {
+      id: `conduit-${kind}`,
+      projectId: "conduit",
+      seq,
+      createdAt: new Date(demoNow + (Date.now() - createdAtMs) - (boardOptions.waiting === "projects" ? 14 * 60_000 : 0)).toISOString(),
+      kind: "card",
+      card: kind === "approval"
+        ? {
+            kind: "approval",
+            sessionId: "coordinator-conduit",
+            requestId: "conduit-approval",
+            title: "bun test",
+            options: [
+              { optionId: "once", name: "Allow once", kind: "allow_once" },
+              { optionId: "reject", name: "Reject", kind: "reject_once" },
+            ],
+            resolution: null,
+          }
+        : { kind: "question", sessionId: "coordinator-conduit", text: "Should the API answer on port 4000?", resolution: null },
+    }, nextRev("conduit"));
+  }
+  if (boardOptions.waiting) {
+    projects.push({ id: "conduit", name: "conduit", path: "/workspace/conduit", addedAt: "2026-12-03T09:10:00.000Z" });
+    projectRevisions.set("conduit", 1);
+    settingsByProject.set("conduit", projectSettingsSchema.parse({
+      ...settingsByProject.get("records"), projectId: "conduit",
+    }));
+    conversationsByProject.set("conduit", projectConversationSchema.parse({
+      projectId: "conduit",
+      coordinator: { profileId: "default:claude", sessionId: "coordinator-conduit", status: "idle" },
+    }));
+    workItemsByProject.set("conduit", []);
+    entriesByProject.set("conduit", []);
+    if (boardOptions.waiting === "projects") askInConduit("approval");
+  }
+
+  if (boardOptions.tasks === "loose" || boardOptions.merged === "clone") {
+    const items = workItemsByProject.get("records") ?? [];
+    const running = items.find(item => item.id === "task-2");
+    workItemsByProject.set("records", boardOptions.merged === "clone" || running?.state !== "working" ? [] : [
+      { ...running, id: "loose-1", number: 41, title: "Rewrite the README", featureIds: [] },
+      { ...running, id: "loose-2", number: 42, title: "Pin the Node version", featureIds: [] },
+    ]);
+    entriesByProject.set("records", (entriesByProject.get("records") ?? []).filter(entry => entry.kind === "message"));
   }
 
   if (boardOptions.decisions === "none") {
@@ -4321,6 +4406,8 @@ export function createM8StubRuntime(boardOptions: DemoBoardOptions = {}): M8Stub
       } else if (item.id === "task-32") {
         ctx.executing = true;
         ctx.observedFeatureIds = ["edit"];
+      } else if (item.id.startsWith("loose-")) {
+        ctx.executing = true;
       } else if (item.id === "task-24") {
         ctx.executing = false;
         ctx.observedFeatureIds = ["lookup"];
@@ -4343,6 +4430,12 @@ export function createM8StubRuntime(boardOptions: DemoBoardOptions = {}): M8Stub
       entry.baseScene,
       {
         revision, workItems, cards, tasks, includeWorkStatus: true,
+        independentAcceptance: boardOptions.verified !== "off",
+        ...(boardOptions.merged === "clone" && {
+          finishedFeatureIds: view.features
+            .filter(f => f.samples.length > 0 && f.samples.every(sample => sample.status.startsWith("passed")))
+            .map(f => f.id),
+        }),
         ...(boardOptions.verified === "none" && { acceptanceUnavailable: DEMO_ACCEPTANCE_UNAVAILABLE }),
       },
       entry.language,
@@ -5492,7 +5585,7 @@ export function createM8StubRuntime(boardOptions: DemoBoardOptions = {}): M8Stub
 
   const api: ApiClient = {
     async listProjects() {
-      return { data: [...projects], notImplemented: false, status: 200 };
+      return { data: projectList(), notImplemented: false, status: 200 };
     },
     async addProject(path) {
       const trimmed = path.trim();
@@ -5518,8 +5611,8 @@ export function createM8StubRuntime(boardOptions: DemoBoardOptions = {}): M8Stub
       conversationsByProject.set(id, { projectId: id, coordinator: null });
       workItemsByProject.set(id, []);
       entriesByProject.set(id, []);
-      emit({ type: "snapshot", sessions: [...legacySessions], projects: [...projects] });
-      return project;
+      emit({ type: "snapshot", sessions: [...legacySessions], projects: projectList() });
+      return { ...project, waiting: waitingOf(id) };
     },
     async pickDirectory() {
       return pickDirectoryResponseSchema.parse({
@@ -5931,7 +6024,7 @@ export function createM8StubRuntime(boardOptions: DemoBoardOptions = {}): M8Stub
     onMessage({
       type: "snapshot",
       sessions: [...legacySessions],
-      projects: [...projects],
+      projects: projectList(),
     } as M8ServerMessage);
 
     for (const envelopes of sessionEvents.values()) {
@@ -5940,8 +6033,13 @@ export function createM8StubRuntime(boardOptions: DemoBoardOptions = {}): M8Stub
       }
     }
     onMessage({ type: "m8_ready" });
+    const arrivals = boardOptions.waiting === "arrive"
+      ? [setTimeout(() => askInConduit("approval"), DEMO_ARRIVE_MS),
+        setTimeout(() => askInConduit("question"), DEMO_ARRIVE_MS + 1_000)]
+      : [];
 
     return () => {
+      arrivals.forEach(clearTimeout);
       listeners.delete(onMessage);
     };
   }
@@ -5951,6 +6049,7 @@ export function createM8StubRuntime(boardOptions: DemoBoardOptions = {}): M8Stub
     m8,
     connect,
     stubFiles,
+    now: () => demoNow + (Date.now() - createdAtMs),
     initialProfileChecks: [...profileChecks.values()],
   };
 }

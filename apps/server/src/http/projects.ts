@@ -16,5 +16,5 @@ export async function postProject(request: Request, store: Store): Promise<Respo
   }
 
   const { project, created } = store.addProject(repo.root, repo.commonDir);
-  return Response.json(project, { status: created ? 201 : 200 });
+  return Response.json({ ...project, waiting: store.m8.waiting(project.id) }, { status: created ? 201 : 200 });
 }

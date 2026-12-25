@@ -51,6 +51,8 @@ const decisionFields = z.object({
   featureIds: z.array(id),
   /** One line for L0: "Task #3 · …" or "Coordinator · …". */
   text: z.string(),
+  /** When the card came in. */
+  since: z.iso.datetime().optional(),
   task: taskRefSchema.optional(),
 });
 export const boardM8DecisionSchema = z.discriminatedUnion("kind", [
@@ -78,6 +80,8 @@ export const boardM8ReadySchema = taskRefSchema.extend({
   frozenBindingRev: z.int().nonnegative().optional(),
   personInstructionCount: z.int().nonnegative().optional(),
   featureIds: z.array(id),
+  /** When the Task became Ready. */
+  since: z.iso.datetime().optional(),
   candidateSha: gitShaSchema,
   diffStat: z.string(),
   diffFlags: workItemCandidateDiffFlagsSchema.optional(),
@@ -98,13 +102,25 @@ export const boardM8ReadySchema = taskRefSchema.extend({
   mergeIntent: mergeCode.and(availabilitySchema),
   diffIntent: openTaskIntentSchema,
 });
+const prerequisites = {
+  blocker: workItemWaitBlockerSchema.extend({ text: z.string() }).optional(),
+  dependsOnNumbers: z.array(z.int().positive()),
+};
 export const boardM8UpcomingSchema = taskRefSchema.extend({
   /** Declared featureIds only (never observed), so the scope is planned. */
   featureIds: z.array(id).min(1),
   scope: tokenSchema(z.literal("planned")),
   state: tokenSchema(z.enum(["queued", "waiting"])),
-  blocker: workItemWaitBlockerSchema.extend({ text: z.string() }).optional(),
-  dependsOnNumbers: z.array(z.int().positive()),
+  ...prerequisites,
+});
+/** A running or waiting Task that names no Board feature and touches none. */
+export const boardM8WithoutFeatureSchema = taskRefSchema.extend({
+  state: tokenSchema(z.enum(["working", "reviewing", "landing", "queued", "waiting"])),
+  /** As in `working`: false for a queued, stalled or approval-blocked Task. */
+  executing: z.boolean(),
+  blockedBy: reviewBlockerSchema.optional(),
+  pendingMerge: pendingMergeSchema.optional(),
+  ...prerequisites,
 });
 
 const featureTaskRef = { featureId: id, task: taskRefSchema };
@@ -140,6 +156,12 @@ export const boardSceneM8Schema = z.object({
   upcoming: z.array(boardM8UpcomingSchema),
   /** One reference per Task/feature pair. A feature can match multiple filters and Tasks. */
   working: z.array(boardM8WorkingSchema).optional(),
+  /** Working, reviewing, merging, queued and dependency-waiting Tasks without a feature, by number. */
+  withoutFeature: z.array(boardM8WithoutFeatureSchema).optional(),
+  /**
+   * Features a landed Task delivered. `filterFeatureIds.merged` also holds features whose agreed samples pass on
+   * the current commit without such a Task, so it alone decides whether a feature is Merged.
+   */
   merged: z.array(boardM8MergedSchema).optional(),
   filterCounts: boardM8FilterCountsSchema.optional(),
   filterFeatureIds: z.object({
@@ -152,6 +174,8 @@ export const boardSceneM8Schema = z.object({
     featureIds: z.array(id), task: taskRefSchema.optional(), text: z.string().optional(),
   })).optional(),
   verifiedReason: z.string().optional(),
+  /** Whether to offer the Verified filter: the project has independent proof or a hidden acceptance package. */
+  verifiedAvailable: z.boolean().optional(),
   checkHealth: checkHealthSchema.optional(),
   decisionSummary: z.object({
     text: z.string(), failedTasks: featureCount, planned: featureCount, untested: featureCount,
@@ -181,6 +205,7 @@ export type BoardM8Intent = z.infer<typeof boardM8IntentSchema>;
 export type BoardM8Decision = z.infer<typeof boardM8DecisionSchema>;
 export type BoardM8Ready = z.infer<typeof boardM8ReadySchema>;
 export type BoardM8Upcoming = z.infer<typeof boardM8UpcomingSchema>;
+export type BoardM8WithoutFeature = z.infer<typeof boardM8WithoutFeatureSchema>;
 export type BoardM8Working = z.infer<typeof boardM8WorkingSchema>;
 export type BoardM8Merged = z.infer<typeof boardM8MergedSchema>;
 export type BoardM8FilterCounts = z.infer<typeof boardM8FilterCountsSchema>;
@@ -220,6 +245,10 @@ export type BoardM8Snapshot = {
   /** Opt in once the server supplies execution and merged-diff facts, even for an empty project. */
   includeWorkStatus?: boolean;
   acceptanceUnavailable?: string;
+  /** The project holds independent proof, fresh or not, or a hidden acceptance package. */
+  independentAcceptance?: boolean;
+  /** Features whose every agreed sample passes in a clean, successful run on HEAD, with or without a Task. */
+  finishedFeatureIds?: readonly string[];
 };
 
 const TEXT = {
@@ -231,7 +260,9 @@ const TEXT = {
     task: (number: number) => `Task #${number}`,
     coordinator: "Coordinator",
     planned: "Planned scope",
-    state: { queued: "Queued", waiting: "Waiting for dependencies" },
+    state: {
+      queued: "Queued", waiting: "Waiting for dependencies", working: "Working", reviewing: "Reviewing", landing: "Merging",
+    },
     blocker: (number: number, state: "failed" | "cancelled" | "discarded") => `Task #${number} ${state}`,
     review: { approved: "Review approved", concern: "Review raised a concern", not_reviewed: "Not reviewed" },
     checks: {
@@ -263,7 +294,7 @@ const TEXT = {
     task: (number: number) => `任务 #${number}`,
     coordinator: "协调者",
     planned: "计划范围",
-    state: { queued: "排队中", waiting: "等待依赖任务" },
+    state: { queued: "排队中", waiting: "等待依赖任务", working: "进行中", reviewing: "审查中", landing: "正在合并" },
     blocker: (number: number, state: "failed" | "cancelled" | "discarded") =>
       `任务 #${number} ${({ failed: "已失败", cancelled: "已取消", discarded: "已丢弃" })[state]}`,
     review: { approved: "评审通过", concern: "评审提出疑虑", not_reviewed: "未评审" },
@@ -312,6 +343,14 @@ function taskRef(item: WorkItem, text: M8Text) {
   };
 }
 
+function isUpcoming(item: WorkItem): item is WorkItem & { state: "queued" | "waiting" } {
+  return item.state === "queued" || (item.state === "waiting" && item.wait.reason === "dependency");
+}
+
+function isRunning(item: WorkItem): item is WorkItem & { state: "working" | "reviewing" | "landing" } {
+  return item.state === "working" || item.state === "reviewing" || item.state === "landing";
+}
+
 type ReadyItem = Extract<WorkItem, { state: "ready" | "landing" }>;
 
 function readyEntry(item: ReadyItem, featureIds: string[], context: BoardM8TaskContext | undefined, text: M8Text): BoardM8Ready {
@@ -331,7 +370,7 @@ function readyEntry(item: ReadyItem, featureIds: string[], context: BoardM8TaskC
   const run = item.acceptance?.patch;
   const disabledReason = item.hostCheckRunning ? text.hostCheckRunning : context?.mergeBlocked ? text.mergeBlocked : null;
   return {
-    ...taskRef(item, text), featureIds, candidateSha, diffStat: item.diffStat,
+    ...taskRef(item, text), featureIds, ...(item.readyAt && { since: item.readyAt }), candidateSha, diffStat: item.diffStat,
     ...(item.boardRefSha && { boardRefSha: item.boardRefSha }),
     ...(item.boardRev !== undefined && { boardRev: item.boardRev }),
     ...(frozenBindingRev != null && { frozenBindingRev }),
@@ -387,7 +426,7 @@ export function compileBoardSceneM8(
     item.state === "reviewing" && item.blockedBy ? [[item.blockedBy.cardId, item] as const] : []));
   const decisions: BoardM8Decision[] = [];
   const seen = new Set<string>();
-  for (const { id: cardId, card } of [...snapshot.cards].sort((a, b) => a.seq - b.seq)) {
+  for (const { id: cardId, createdAt, card } of [...snapshot.cards].sort((a, b) => a.seq - b.seq)) {
     if ((card.kind !== "approval" && card.kind !== "question") || card.resolution !== null || seen.has(cardId)) continue;
     const review = card.kind === "approval" && !card.workItemId ? blockedReviews.get(cardId) : undefined;
     seen.add(cardId);
@@ -398,6 +437,7 @@ export function compileBoardSceneM8(
     const questionFeatures = card.kind === "question" && !card.workItemId ? card.featureIds ?? [] : [];
     const fields = {
       cardId, featureIds: review ? linked(review) : item ? linked(item) : onBoard(questionFeatures), text: label ? `${label} · ${line}` : line,
+      since: createdAt,
       ...(item && { task: taskRef(item, text) }),
     };
     decisions.push(card.kind === "approval" ? {
@@ -418,14 +458,9 @@ export function compileBoardSceneM8(
   const ready = byNumber.flatMap(item => item.state === "ready"
     ? [readyEntry(item, linked(item), context(item.id), text)] : []);
 
-  const upcoming = byNumber.flatMap((item): BoardM8Upcoming[] => {
-    if (item.state !== "queued" && !(item.state === "waiting" && item.wait.reason === "dependency")) return [];
-    const featureIds = onBoard(item.featureIds);
-    if (!featureIds.length) return [];
+  const prerequisitesOf = (item: WorkItem): Pick<BoardM8Upcoming, "blocker" | "dependsOnNumbers"> => {
     const blocker = item.state === "waiting" ? item.wait.blocker : undefined;
-    return [{
-      ...taskRef(item, text), featureIds, scope: { code: "planned", text: text.planned },
-      state: { code: item.state, text: text.state[item.state] },
+    return {
       ...(blocker && { blocker: {
         workItemId: blocker.workItemId, taskNumber: blocker.taskNumber, state: blocker.state,
         text: text.blocker(blocker.taskNumber, blocker.state),
@@ -434,7 +469,15 @@ export function compileBoardSceneM8(
         const number = items.get(dependency)?.number ?? (blocker?.workItemId === dependency ? blocker.taskNumber : undefined);
         return number === undefined ? [] : [number];
       }))].sort((a, b) => a - b),
-    }];
+    };
+  };
+  const upcoming = byNumber.flatMap((item): BoardM8Upcoming[] => {
+    if (!isUpcoming(item)) return [];
+    const featureIds = onBoard(item.featureIds);
+    return featureIds.length ? [{
+      ...taskRef(item, text), featureIds, scope: { code: "planned", text: text.planned },
+      state: { code: item.state, text: text.state[item.state] }, ...prerequisitesOf(item),
+    }] : [];
   });
 
   const section = { revision: snapshot.revision, titles: { ...text.titles, coordinator: text.coordinator }, decisions, ready, upcoming };
@@ -444,6 +487,7 @@ export function compileBoardSceneM8(
   const active = new Map(features.map(feature => [feature.featureId, feature]));
   const visible = (ids: readonly string[]) => onBoard(ids).filter(id => active.has(id));
   const working: BoardM8Working[] = [];
+  const withoutFeature: BoardM8WithoutFeature[] = [];
   const mergedTasks = [], touched: BoardM8Merged[] = [];
   const problems: NonNullable<BoardSceneM8["problems"]> = [];
   for (const feature of features) {
@@ -461,6 +505,14 @@ export function compileBoardSceneM8(
     const facts = context(item.id);
     const task = taskRef(item, text);
     const featureIds = visible(linked(item));
+    const blockedBy = item.state === "reviewing" ? item.blockedBy : undefined;
+    const executing = facts?.executing === true && !item.stall && !blockedBy;
+    if ((isRunning(item) || isUpcoming(item)) && !linked(item).length) {
+      withoutFeature.push({
+        ...task, state: { code: item.state, text: text.state[item.state] }, executing: isRunning(item) && executing,
+        ...(blockedBy && { blockedBy }), ...(item.pendingMerge && { pendingMerge: item.pendingMerge }), ...prerequisitesOf(item),
+      });
+    }
     if (item.state === "failed" || item.state === "interrupted") {
       if (item.state === "failed") failedTasks++;
       problems.push({ kind: item.state === "failed" ? "failed_task" : "parked_task", featureIds, task });
@@ -495,21 +547,19 @@ export function compileBoardSceneM8(
         const qualifies = scope?.state !== "partial" && (complete || facts?.mergedFeatureIds?.includes(featureId));
         (qualifies ? merged : touched).push({ featureId, task });
       }
-    } else if (item.state === "working" || item.state === "reviewing" || item.state === "landing") {
-      const blockedBy = item.state === "reviewing" && item.blockedBy;
+    } else if (isRunning(item)) {
       const declared = new Set(item.featureIds);
       const observed = new Set(facts?.observedFeatureIds);
       for (const featureId of featureIds) {
         working.push({
           featureId, task: taskRef(item, text), declared: declared.has(featureId), observed: observed.has(featureId),
-          executing: facts?.executing === true && !item.stall && !blockedBy,
-          ...(blockedBy && { blockedBy }),
-          ...(item.pendingMerge && { pendingMerge: item.pendingMerge }),
+          executing, ...(blockedBy && { blockedBy }), ...(item.pendingMerge && { pendingMerge: item.pendingMerge }),
         });
       }
     }
   }
-  const mergedIds = visible(merged.map(ref => ref.featureId));
+  const mergedIds = visible([...merged.map(ref => ref.featureId),
+    ...(snapshot.finishedFeatureIds ?? []).filter(id => active.get(id)?.scope?.state !== "partial")]);
   const planned = visible([...upcoming.flatMap(item => item.featureIds),
     ...features.filter(feature => feature.scope && !mergedIds.includes(feature.featureId)).map(f => f.featureId)]);
   const filterFeatureIds = {
@@ -525,8 +575,10 @@ export function compileBoardSceneM8(
   const untestedFeatureIds = features.filter(f => f.status.code === "untested").map(f => f.featureId);
   const zh = text === TEXT.zh;
   return {
-    ...section, working, merged, mergedTasks, touched, problems, filterFeatureIds, filterCounts,
+    ...section, working, withoutFeature, merged, mergedTasks, touched, problems, filterFeatureIds, filterCounts,
     ...(!health && candidateHealth && { checkHealth: candidateHealth.health }),
+    verifiedAvailable: Boolean(snapshot.independentAcceptance) ||
+      base.map.features.some(feature => feature.samples.some(sample => sample.status.code === "passed_verified")),
     ...(!filterCounts.verified && { verifiedReason: snapshot.acceptanceUnavailable ??
       (zh ? "尚无功能的所有样例都有有效的独立验收证明。" : "No feature has fresh independent acceptance proof for every sample.") }),
     ...(!ready.length && !decisions.length && { decisionSummary: {

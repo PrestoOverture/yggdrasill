@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent } from "react";
 import type {
   AgentChoice,
   BoardScene,
@@ -82,6 +82,9 @@ import { CoordinatorNotice } from "./CoordinatorNotice.js";
 import type { CoordinatorStartStore } from "../state/coordinator-trouble.js";
 import { isCoordinatorChanged } from "../state/coordinator-confirm.js";
 import { createRepeatClickGuard } from "../state/repeat-click.js";
+import type { DraftStore } from "../state/draft-store.js";
+import { readyLines } from "../state/waiting.js";
+import { ReadyTaskLines } from "./ReadyTaskLines.js";
 import { ConfirmChangedCoordinator, useCoordinatorConfirm } from "./ConfirmChangedCoordinator.js";
 
 export function ClosedTaskOfferBanner({
@@ -389,6 +392,8 @@ function RoutedChipInline({
   );
 }
 
+const subscribeNothing = () => () => {};
+
 const INITIAL_COMPOSER_STATE: ComposerDraftState = {
   draft: "",
   routeOverride: null,
@@ -437,6 +442,9 @@ type ConversationViewProps = {
   decisionsTrayShowAll?: boolean;
   onDecisionsTrayShowAllChange?: (showAll: boolean) => void;
   cardCallbacks: CardActionCallbacks;
+  /** Keeps the half-typed message of `draftProjectId`. */
+  draftStore?: DraftStore;
+  draftProjectId?: string;
   /** Real clock; injectable so tests can drive the (demo) timers. */
   now?: () => number;
 };
@@ -475,15 +483,39 @@ export function ConversationView({
   decisionsTrayShowAll,
   onDecisionsTrayShowAllChange,
   cardCallbacks,
+  draftStore,
+  draftProjectId,
   now = Date.now,
 }: ConversationViewProps) {
   const [repeatClickGuard] = useState(createRepeatClickGuard);
-  const [composer, setComposer] = useState<ComposerDraftState>(() => ({
-    ...INITIAL_COMPOSER_STATE,
-    draft: initialDraft,
-    routeOverride: initialRouteOverride,
-    coordinatorRequired: initialCoordinatorRequired,
-  }));
+  const kept = draftStore && draftProjectId ? { store: draftStore, projectId: draftProjectId } : null;
+  const [composer, setComposer] = useState<ComposerDraftState>(() => {
+    const draft = kept?.store.get(kept.projectId);
+    return {
+      ...INITIAL_COMPOSER_STATE,
+      draft: draft?.text || initialDraft,
+      routeOverride: draft?.routeOverride ?? initialRouteOverride,
+      coordinatorRequired: initialCoordinatorRequired,
+    };
+  });
+  // A send that outlived a project switch: its outcome shows up here.
+  const sendingKept = useSyncExternalStore(
+    draftStore?.subscribe ?? subscribeNothing,
+    () => Boolean(kept?.store.isSending(kept.projectId)),
+    () => false,
+  );
+  const keptText = useSyncExternalStore(
+    draftStore?.subscribe ?? subscribeNothing,
+    () => (kept ? kept.store.get(kept.projectId).text : null),
+    () => null,
+  );
+  useEffect(() => {
+    if (keptText !== null) setComposer(prev => (prev.draft === keptText ? prev : { ...prev, draft: keptText }));
+  }, [keptText]);
+  // A message that arrived while the page was reloading must not come back.
+  useEffect(() => {
+    kept?.store.reconcile(kept.projectId, entries);
+  }, [draftStore, draftProjectId, entries]);
   const [sending, setSending] = useState(false);
   const [stopping, setStopping] = useState(false);
   const [stopNotice, setStopNotice] = useState<string | null>(null);
@@ -495,6 +527,9 @@ export function ConversationView({
     confirmation: PendingLandConfirmation;
   } | null>(null);
   const [landError, setLandError] = useState<string | null>(null);
+  /** Where the last Merge was clicked: its confirmation and errors show there. */
+  const [landOrigin, setLandOrigin] = useState<"row" | "tray">("row");
+  const [landErrorTaskId, setLandErrorTaskId] = useState<string | null>(null);
 
   const streamRef = useRef<HTMLDivElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
@@ -676,6 +711,8 @@ export function ConversationView({
     [pendingDecisions, workItems],
   );
 
+  const ready = useMemo(() => readyLines(workItems), [workItems]);
+
   const guardEntries = useMemo(() => {
     if (pendingDecisions.length === 0) return entries;
     const byId = new Map(entries.map(entry => [entry.id, entry] as const));
@@ -717,8 +754,10 @@ export function ConversationView({
     }
   }
 
-  async function handleLandRowClick(workItem: WorkItem) {
+  async function handleLandRowClick(workItem: WorkItem, origin: "row" | "tray" = "row") {
     if (workItem.state !== "ready") return;
+    setLandOrigin(origin);
+    setLandErrorTaskId(workItem.id);
     setLandBusyTaskId(workItem.id);
     setLandError(null);
     try {
@@ -744,6 +783,7 @@ export function ConversationView({
 
   async function handleConfirmRowLand(confirmation: PendingLandConfirmation, workItem: WorkItem) {
     if (workItem.state !== "ready") return;
+    setLandErrorTaskId(workItem.id);
     setLandBusyTaskId(workItem.id);
     setLandError(null);
     try {
@@ -790,7 +830,7 @@ export function ConversationView({
     text: string,
     opts: { bypassYesGuard?: boolean; route?: SendConversationMessageRequest["route"] } = {},
   ) {
-    if (!text || sending || needsCoordinator) return;
+    if (!text || sending || sendingKept || needsCoordinator) return;
     composerConfirm?.clear();
     setSending(true);
     setStopNotice(null);
@@ -805,9 +845,24 @@ export function ConversationView({
         bypassYesGuard: opts.bypassYesGuard,
         route: opts.route,
         connectionStatus,
-        onSendMessage,
+        onSendMessage: kept
+          ? async (sentText, anchors, options) => {
+              kept.store.beginSend(kept.projectId, sentText, anchors, entries.reduce((seq, e) => Math.max(seq, e.seq), 0));
+              let arrived = false;
+              try {
+                await onSendMessage(sentText, anchors, options);
+                arrived = true;
+              } finally {
+                kept.store.endSend(kept.projectId, arrived);
+              }
+            }
+          : onSendMessage,
       });
-      setComposer(prev => applyComposerSubmitResult(prev, result));
+      setComposer(prev => {
+        const next = applyComposerSubmitResult(prev, result);
+        // What was typed while the message was on its way stays.
+        return result.status === "sent" && kept ? { ...next, draft: kept.store.get(kept.projectId).text } : next;
+      });
       if (result.status === "coordinator_changed") textareaRef.current?.focus();
       if (result.status === "point_to_approval") {
         const firstId = result.pendingApprovalCardIds[0];
@@ -820,7 +875,7 @@ export function ConversationView({
 
   async function handleSubmit(bypassYesGuard = false) {
     const trimmed = composer.draft.trim();
-    if (!trimmed || sending || confirmingSend || needsCoordinator) return;
+    if (!trimmed || sending || sendingKept || confirmingSend || needsCoordinator) return;
     const route = composer.routeOverride === "coordinator" ? "coordinator" : undefined;
     await submitText(trimmed, { bypassYesGuard, route });
   }
@@ -936,7 +991,7 @@ export function ConversationView({
           )
         ) : (
           <div className="m8-transcript-items">
-            {landError && (
+            {landError && landOrigin === "row" && (
               <div className="inline-error m8-composer-error" role="alert">
                 {landError}
               </div>
@@ -953,13 +1008,13 @@ export function ConversationView({
                     disconnected={disconnected}
                     landBusy={landBusyTaskId === item.row.workItemId}
                     landConfirmation={
-                      visibleLandConfirm?.workItemId === item.row.workItemId
+                      landOrigin === "row" && visibleLandConfirm?.workItemId === item.row.workItemId
                         ? visibleLandConfirm.confirmation
                         : null
                     }
                     onOpenTask={cardCallbacks.onOpenTask}
                     onShowApproval={onShowApproval}
-                    onLandClick={wi => void handleLandRowClick(wi)}
+                    onLandClick={wi => void handleLandRowClick(wi, "row")}
                     onConfirmLand={(confirm, wi) => void handleConfirmRowLand(confirm, wi)}
                     onCancelLand={() => setPendingLandConfirm(null)}
                   />
@@ -1189,6 +1244,22 @@ export function ConversationView({
           onOpenTask={workItemId => cardCallbacks.onOpenTask(workItemId, "thread")}
           onResolveApproval={cardCallbacks.onResolveApproval}
           onAnswerQuestion={cardCallbacks.onAnswerQuestion}
+          readyLines={ready.length > 0 ? (
+            <ReadyTaskLines
+              items={ready}
+              entries={entries}
+              disconnected={disconnected}
+              landBusyTaskId={landBusyTaskId}
+              confirmation={landOrigin === "tray" ? visibleLandConfirm : null}
+              error={landOrigin === "tray" && landError && landErrorTaskId
+                ? { workItemId: landErrorTaskId, message: landError }
+                : null}
+              onOpenTask={id => cardCallbacks.onOpenTask(id, "thread")}
+              onLandClick={wi => void handleLandRowClick(wi, "tray")}
+              onConfirmLand={(confirm, wi) => void handleConfirmRowLand(confirm, wi)}
+              onCancelLand={() => setPendingLandConfirm(null)}
+            />
+          ) : null}
         />
 
         <ConversationLiveBar
@@ -1352,10 +1423,12 @@ export function ConversationView({
             chip={destinationChip}
             disabled={sending}
             onSendToCoordinator={() => {
+              kept?.store.setText(kept.projectId, composer.draft, "coordinator");
               setComposer(prev => setComposerRouteOverride(prev, "coordinator"));
               textareaRef.current?.focus();
             }}
             onRouteToTask={() => {
+              kept?.store.setText(kept.projectId, composer.draft, null);
               setComposer(prev => setComposerRouteOverride(prev, null));
               textareaRef.current?.focus();
             }}
@@ -1372,6 +1445,8 @@ export function ConversationView({
             title={needsCoordinator ? STRINGS.agents.composerDisabledReason : undefined}
             onChange={event => {
               const nextDraft = event.target.value;
+              const next = updateComposerDraft(composer, nextDraft);
+              kept?.store.setText(kept.projectId, next.draft, next.routeOverride);
               setComposer(prev => updateComposerDraft(prev, nextDraft));
             }}
             onKeyDown={handleKeyDown}
@@ -1390,10 +1465,10 @@ export function ConversationView({
             <button
               type="button"
               className="btn btn-sm btn-primary"
-              disabled={needsCoordinator || sending || confirmingSend || !composer.draft.trim()}
+              disabled={needsCoordinator || sending || sendingKept || confirmingSend || !composer.draft.trim()}
               onClick={() => void handleSubmit(false)}
             >
-              {sending ? STRINGS.conversation.sending : STRINGS.conversation.send}
+              {sending || sendingKept ? STRINGS.conversation.sending : STRINGS.conversation.send}
             </button>
           </div>
         </div>

@@ -150,7 +150,8 @@ export function deriveBoardFeatureWorkStatus(
       (mapFeature?.markers?.upcoming && mapFeature.markers.upcoming.count > 0),
   );
 
-  const isMerged = mergedRefs.length > 0;
+  // The server's list also holds features finished without a Task.
+  const isMerged = scene.m8?.filterFeatureIds?.merged.includes(featureId) ?? mergedRefs.length > 0;
   const isProblem = Boolean(
     mapFeature && (mapFeature.status.code === "failed" || mapFeature.concern),
   );
@@ -405,7 +406,10 @@ export function buildBoardFilterHud(
     : moreFilters.find(item => item.active) ?? null;
 
   return {
-    primaryFilters,
+    // Without independent proof or a hidden acceptance package, "Verified 0" would only mislead.
+    primaryFilters: scene.m8?.verifiedAvailable === false
+      ? primaryFilters.filter(pill => pill.key !== "verified")
+      : primaryFilters,
     moreFilters,
     activeFilter,
     activeMoreFilter,
