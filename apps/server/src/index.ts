@@ -54,6 +54,7 @@ export function startServer(options: {
   registerRunTools(mcp, runs);
   const m8 = createM8Engine(options.store, sessions, hub, options.dataDir, options.m8Timings,
     options.containerEngine, options.acceptanceOptions);
+  profiles.onChange(m8.profileChanged);
   const verifier = createBoardVerifier(options.store, options.dataDir, m8.acceptance);
   registerTaskTools(mcp, m8, profiles);
   const handle = createRequestHandler({

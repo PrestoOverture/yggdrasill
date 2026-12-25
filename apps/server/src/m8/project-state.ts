@@ -1,15 +1,47 @@
 import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
+import { COORDINATOR_CONFIGURATION_CHANGED } from "@ygg/protocol";
 import type {
   ConversationCard, ConversationCardEntry, ConversationEntry, ConversationMessage, ConversationMessageEntry,
-  M8ServerUpdate, WorkItemMessage,
+  M8ServerUpdate, ProjectConversation, ProjectCoordinator, WorkItemMessage,
 } from "@ygg/protocol";
 import type { Store } from "../store/index.js";
-import type { TaskRecord } from "../store/m8.js";
+import type { ProjectState, TaskRecord } from "../store/m8.js";
 
-export function createProjectState(store: Store, publish: (frame: M8ServerUpdate) => void, now: () => number) {
+export const restartDetail = "The coordinator is not running. Your next message starts a new session.";
+const notRunning = new Set<ProjectCoordinator["status"]>(["error", "closed", "interrupted"]);
+
+export function createProjectState(store: Store, publish: (frame: M8ServerUpdate) => void, now: () => number,
+  providerFingerprint: (profileId: string) => string) {
   const db = store.m8;
   const date = (ms = now()) => new Date(ms).toISOString();
+
+  /** Whether the next start depends on the confirmed configuration: a message waits for it, or a start already met a change. */
+  function awaitsStart({ conversation: { coordinator } }: ProjectState, waitingMessageIds: string[]) {
+    return Boolean(coordinator && notRunning.has(coordinator.status) && (coordinator.errorCode || waitingMessageIds.length));
+  }
+
+  /**
+   * The conversation as clients see it. A changed configuration is worked out here from the confirmed and the
+   * current one, so it shows without a refused start and goes when the edit is undone.
+   */
+  function conversationView(project: ProjectState): ProjectConversation {
+    const { conversation, settings, provider } = project;
+    const waitingMessageIds = db.waitingMessageIds(settings.projectId);
+    const view = { ...conversation, waitingMessageIds };
+    if (!conversation.coordinator || !settings.coordinatorProfileId || !awaitsStart(project, waitingMessageIds)) return view;
+    let changed: boolean;
+    try {
+      changed = providerFingerprint(settings.coordinatorProfileId) !== provider;
+    } catch {
+      return view; // Such as a deleted profile. A start reports what is wrong with it.
+    }
+    const { errorCode, ...coordinator } = conversation.coordinator;
+    // An error of its own keeps its reason next to the code. A stored code has no other reason, so it goes with the change.
+    if (changed) view.coordinator = { ...coordinator, errorCode: COORDINATOR_CONFIGURATION_CHANGED };
+    else if (errorCode) view.coordinator = { ...coordinator, status: "closed", detail: restartDetail };
+    return view;
+  }
 
   function stage<T>(projectId: string, operation: (tx: ProjectStateWrite) => T) {
     const project = db.project(projectId);
@@ -64,9 +96,8 @@ export function createProjectState(store: Store, publish: (frame: M8ServerUpdate
       conversation() { conversationChanged = true; },
     });
     // Any write can queue, deliver, stop or restore a person's turn, so the waiting messages are compared here.
-    const conversation = { ...project.conversation, waitingMessageIds: db.waitingMessageIds(projectId) };
-    if (conversationChanged || !isDeepStrictEqual(waitingBefore, conversation.waitingMessageIds)) {
-      frames.push({ type: "m8_conversation", revision, conversation });
+    if (conversationChanged || !isDeepStrictEqual(waitingBefore, db.waitingMessageIds(projectId))) {
+      frames.push({ type: "m8_conversation", revision, conversation: conversationView(project) });
     }
     for (const workItemId of stallChecks) syncStall(projectId, workItemId, revision, frames);
     // A queued review can share the coordinator session. Only the active review owns the wait.
@@ -113,14 +144,23 @@ export function createProjectState(store: Store, publish: (frame: M8ServerUpdate
     return entries.filter((entry): entry is ConversationCardEntry => entry.kind === "card");
   }
 
+  function write<T>(projectId: string, operation: (tx: ProjectStateWrite) => T): T {
+    const transaction = store.transaction(() => stage(projectId, operation));
+    transaction.publish();
+    return transaction.result;
+  }
+
   return {
-    db, date, now, stage,
-    write<T>(projectId: string, operation: (tx: ProjectStateWrite) => T): T {
-      const transaction = store.transaction(() => stage(projectId, operation));
-      transaction.publish();
-      return transaction.result;
+    db, date, now, stage, write, cards, conversationView, providerFingerprint,
+    /** Tells open pages when a saved or deleted profile may have changed what a coordinator's next start needs. */
+    profileChanged(profileId: string) {
+      for (const id of db.projectIds()) {
+        const project = db.project(id);
+        if (project.settings.coordinatorProfileId === profileId && awaitsStart(project, db.waitingMessageIds(id))) {
+          write(id, tx => tx.conversation());
+        }
+      }
     },
-    cards,
   };
 }
 

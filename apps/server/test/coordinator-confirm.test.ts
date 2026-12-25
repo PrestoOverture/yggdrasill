@@ -2,7 +2,7 @@ import { expect } from "bun:test";
 import { rm, writeFile } from "node:fs/promises";
 import { coordinatorConfigurationChangedSchema, selectCoordinatorResponseSchema, type AgentSettings } from "@ygg/protocol";
 import {
-  carrying, harness, holdStartup, refusedModel, releaseStartup, sandboxTest, startupEntered, until, type Harness,
+  carrying, failTurns, harness, holdStartup, refusedModel, releaseStartup, sandboxTest, startupEntered, until, type Harness,
 } from "./fixtures/coordinator-harness.js";
 import { isolateServerTemp } from "./fixtures/temp-root.js";
 
@@ -247,7 +247,7 @@ sandboxTest("a message that already waits is delivered once after a restart, the
     expect(await h.refusedStart()).toBe(code);
     // The refused start changed nothing, so a new session still waits for the person after the restart.
     await h.restart();
-    expect(await h.conversation()).toMatchObject({ coordinator: { status: "closed" }, waitingMessageIds: [sent.id] });
+    expect(await h.conversation()).toMatchObject({ coordinator: { status: "closed", errorCode: code }, waitingMessageIds: [sent.id] });
 
     await h.select("small", profileId);
     const started = await h.start();
@@ -316,5 +316,97 @@ sandboxTest("selecting the coordinator clears the reported code when the profile
     await h.start();
     expect((await h.status("idle")).waitingMessageIds).toEqual([]);
     expect(carrying(h, behind.seq)).toHaveLength(1);
+  } finally { await h.close(); }
+});
+
+sandboxTest("an edited profile is reported while a message waits, without a start, until it is undone or confirmed", async () => {
+  const h = await harness();
+  try {
+    const profileId = await createProfile(h);
+    await h.select(refusedModel, profileId);
+    const sent = await h.send("Waiting");
+    const failed = await h.status("error");
+    await h.listen();
+    const last = () => h.conversations().at(-1);
+    const reports = async (coordinator: object) => {
+      const current = await h.conversation();
+      expect(current.coordinator).toEqual(coordinator as typeof current.coordinator);
+      expect(current.waitingMessageIds).toEqual([sent.id]);
+    };
+
+    // An error keeps its own reason next to the code. Open pages get both when the profile is saved.
+    await edit(h, profileId);
+    await reports({ ...failed.coordinator, errorCode: code });
+    await until("pushed change", () => last()?.coordinator?.errorCode);
+    expect(last()?.coordinator).toEqual({ ...failed.coordinator!, errorCode: code });
+    await edit(h, profileId, "first");
+    await reports(failed.coordinator!);
+    await until("pushed undo", () => !last()?.coordinator?.errorCode || undefined);
+    expect(last()?.coordinator).toEqual(failed.coordinator!);
+
+    // The same for a coordinator that is only closed.
+    const { conversation: { coordinator: closed } } = await h.select("small", profileId);
+    await edit(h, profileId);
+    await reports({ ...closed, errorCode: code });
+    await h.restart();
+    await h.listen();
+    await reports({ ...closed, errorCode: code });
+    // A save that is not about the coordinator answers with it as well.
+    await saveAgents(h, { coordinator: { profileId, model: "small" }, workers });
+    await reports({ ...closed, errorCode: code });
+    expect(await h.refusedStart()).toBe(code);
+    expect(h.prompts()).toEqual([]);
+    expect(JSON.stringify([await h.history(), h.conversations()])).not.toMatch(/hunter2|second\.test/);
+
+    const { conversation } = await h.select("small", profileId);
+    expect(conversation.coordinator).toEqual(closed);
+    expect((await h.start()).coordinator?.errorCode).toBeUndefined();
+    expect((await h.status("idle")).waitingMessageIds).toEqual([]);
+    expect(carrying(h, sent.seq)).toHaveLength(1);
+    // With nothing waiting, an edit is not reported before something meets it.
+    await edit(h, profileId, "third");
+    await h.restart();
+    expect((await h.conversation()).coordinator?.errorCode).toBeUndefined();
+  } finally { await h.close(); }
+});
+
+sandboxTest("undoing an edit that an automatic start met clears the code and its reason, and a start delivers the message", async () => {
+  const h = await harness();
+  try {
+    const profileId = await configured(h);
+    await h.send("hold at coordinator approval");
+    const card = await until("approval", async () => (await h.history()).pendingDecisions?.[0]);
+    const behind = await h.send("Behind the running turn");
+    await edit(h, profileId);
+    // A running coordinator is not in trouble yet.
+    expect((await h.conversation()).coordinator).toMatchObject({ status: "awaiting_approval" });
+    expect((await h.conversation()).coordinator?.errorCode).toBeUndefined();
+    await h.api("POST", `${h.path}/cards/${card.id}/approval`, 200, { optionId: "allow-current" });
+    expect((await h.status("error")).coordinator?.errorCode).toBe(code);
+    await edit(h, profileId, "first");
+    const undone = await h.conversation();
+    expect(undone).toMatchObject({ coordinator: { status: "closed", detail: expect.not.stringContaining("changed") }, waitingMessageIds: [behind.id] });
+    expect(undone.coordinator?.errorCode).toBeUndefined();
+    await edit(h, profileId, "third");
+    expect((await h.conversation()).coordinator).toMatchObject({ status: "error", errorCode: code, detail: expect.stringContaining("configuration changed") });
+    await edit(h, profileId, "first");
+    await h.start();
+    expect((await h.status("idle")).waitingMessageIds).toEqual([]);
+    expect(carrying(h, behind.seq)).toHaveLength(1);
+  } finally { await h.close(); }
+});
+
+sandboxTest("a failed turn's message is reported with an edited profile, and a deleted profile doesn't break the conversation", async () => {
+  const h = await harness();
+  try {
+    const profileId = await configured(h);
+    await failTurns(h);
+    const sent = await h.send("Failing");
+    const failed = await h.status("error");
+    expect(failed.waitingMessageIds).toEqual([sent.id]);
+    await edit(h, profileId);
+    expect((await h.conversation()).coordinator).toEqual({ ...failed.coordinator!, errorCode: code });
+    await h.api("DELETE", `/profiles/${profileId}`, 204);
+    expect(await h.conversation()).toMatchObject({ coordinator: { status: "error" }, waitingMessageIds: [sent.id] });
   } finally { await h.close(); }
 });

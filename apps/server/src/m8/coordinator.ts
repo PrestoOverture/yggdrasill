@@ -15,13 +15,12 @@ import type { Store } from "../store/index.js";
 import type { CoordinatorTurn, ProjectState, TaskRecord } from "../store/m8.js";
 import { aligned, alignFirst, blockingDecision, personLanguage } from "./alignment.js";
 import { instructionText, personInstructions } from "./person-instructions.js";
-import type { ProjectStateManager, ProjectStateWrite } from "./project-state.js";
+import { restartDetail, type ProjectStateManager, type ProjectStateWrite } from "./project-state.js";
 import { checkSummary, isTurnActivity, readyToLandDetail, type TaskSignal } from "./tasks.js";
 
 const confirmationTtlMs = 5 * 60_000;
 const unansweredTextLimit = 128 * 1024;
 const failureDetail = "Coordinator could not start a turn";
-const restartDetail = "The coordinator is not running. Your next message starts a new session.";
 // Older queued wakes identify a Ready signal by its detail alone.
 const isReadyWakeDetail = (detail: string) => detail.startsWith("Worker finished. Integration is ready to ");
 type Confirmation = { key: string; token: string; until: number };
@@ -51,7 +50,7 @@ export function createCoordinator(store: Store, projectState: ProjectStateManage
   const tools = new Map<string, Map<string, ToolKind | undefined>>();
 
   let stopped = false;
-  const provider = (profile: string) => sessions.providerFingerprint(profile, db.providerKey);
+  const provider = projectState.providerFingerprint;
   const configurationChanged = (message: string) => new ApiError(409, message, undefined, COORDINATOR_CONFIGURATION_CHANGED);
 
   function activity(sessionId: string): ProjectCoordinatorActivity {
@@ -65,7 +64,7 @@ export function createCoordinator(store: Store, projectState: ProjectStateManage
     const state = db.project(id);
     const settings = db.effectiveSettings(state.settings);
     const choice = settings.agents.orchestration.coordinator;
-    const conversation = { ...state.conversation, waitingMessageIds: db.waitingMessageIds(id) };
+    const conversation = projectState.conversationView(state);
     if (!conversation.coordinator && choice) {
       conversation.coordinator = { ...choice, sessionId: null, status: "closed", detail: restartDetail };
     }
@@ -114,7 +113,7 @@ export function createCoordinator(store: Store, projectState: ProjectStateManage
     requireProvider(id);
     projectState.write(id, tx => { tx.project.awaitingMessage = false; });
     blocked.delete(id);
-    pump(project);
+    pump(project, true);
     const { revision, conversation } = snapshot(id);
     return { revision, conversation };
   }
@@ -490,6 +489,25 @@ export function createCoordinator(store: Store, projectState: ProjectStateManage
     ].join("\n");
   }
 
+  /** A turn that ended in an error answered nothing, so the person's messages it took wait again. */
+  function failTurn(id: string, scheduled: CoordinatorTurn) {
+    const turn = db.turns.get(id, scheduled.id) ?? scheduled;
+    const accepted = turn.state === "running";
+    const requeue = (message: CoordinatorTurn) => db.turns.set(id, message.id, { ...message, state: "queued", failed: true });
+    if (turn.kind === "user") {
+      // One that failed before its delivery is still queued.
+      if (accepted) requeue(turn);
+      return;
+    }
+    db.turns.set(id, turn.id, { ...turn, state: "interrupted" });
+    if (!accepted || !turn.carried) return;
+    const carried = new Set(turn.carried.messageIds);
+    for (const message of db.turns.list(id)) {
+      if (message.kind === "user" && message.state !== "stopped" && message.conversationMessageId &&
+          carried.has(message.conversationMessageId)) requeue(message);
+    }
+  }
+
   async function run(project: Project, scheduled: CoordinatorTurn, sessionId: string, signal: AbortSignal) {
     const id = project.id;
     const brief = scheduled.kind === "briefing" ? await briefing(project) : undefined;
@@ -527,13 +545,13 @@ export function createCoordinator(store: Store, projectState: ProjectStateManage
           const carriedIds = new Set(brief.carried.messageIds);
           for (const queued of db.turns.list(id)) {
             if (queued.state === "queued" && queued.kind === "user" && queued.conversationMessageId &&
-                carriedIds.has(queued.conversationMessageId)) db.turns.set(id, queued.id, { ...queued, state: "complete" });
+                carriedIds.has(queued.conversationMessageId)) db.turns.set(id, queued.id, { ...queued, state: "complete", failed: undefined });
           }
           // Newest message first, so its request chain leads, as it would in its own user turn.
           const [chainId, ...relatedChainIds] = brief.chains;
           turn = { ...turn, carried: brief.carried, ...(chainId && { chainId, relatedChainIds }) };
         }
-        const active = { ...turn, state: "running" as const, lastActivityAt: now() };
+        const active = { ...turn, state: "running" as const, failed: undefined, lastActivityAt: now() };
         db.turns.set(id, turn.id, active);
         tx.project.turn = active;
       }).publish, turn.review ? reviewText(project, turn, sessionId, false) :
@@ -547,24 +565,22 @@ export function createCoordinator(store: Store, projectState: ProjectStateManage
         if (result.stopReason === "end_turn" && (turn.kind !== "briefing" || turn.carried) && result.finalMessage.trim()) {
           tx.project.lastCoordinatorReplySeq = Math.max(tx.project.lastCoordinatorReplySeq ?? 0, replyThrough);
         }
-        db.turns.set(id, turn.id, { ...latest, state: completed ? "complete" : "interrupted" });
+        if (result.stopReason === "error") failTurn(id, turn);
+        else db.turns.set(id, turn.id, { ...latest, state: completed ? "complete" : "interrupted" });
         tx.project.turn = undefined;
       });
       if (result.stopReason === "error") blocked.add(id);
     } catch (error) {
       if (stopped || signal.aborted) return;
       projectState.write(id, tx => {
-        // A person's turn that failed before its delivery still waits for the next start.
-        if (turn.kind !== "user" || db.turns.get(id, turn.id)?.state !== "queued") {
-          db.turns.set(id, turn.id, { ...turn, state: "interrupted" });
-        }
+        failTurn(id, turn);
         tx.project.turn = undefined;
       });
       throw error;
     }
   }
 
-  function pump(project: Project) {
+  function pump(project: Project, personStarts = false) {
     const { id } = project;
     if (stopped || running.has(id) || blocked.has(id)) return;
     const { conversation, awaitingMessage } = db.project(id);
@@ -580,9 +596,13 @@ export function createCoordinator(store: Store, projectState: ProjectStateManage
       db.turns.set(id, turn.id, { ...turn, state: "complete" });
       return false;
     });
-    const initialRequest = queued.find(turn => turn.kind === "user");
+    // A message whose turn failed needs the person's start, a new message or other work to start a session.
+    // The briefing then carries it, and a live session takes whatever the briefing had to leave out.
+    const due = (turn: CoordinatorTurn) => !fresh || personStarts || !turn.failed;
+    if (!queued.some(due)) return;
+    const initialRequest = queued.find(turn => turn.kind === "user" && due(turn));
     const turn: CoordinatorTurn | undefined = queued.find(turn => turn.kind === "briefing") ??
-      (fresh && queued.length ? {
+      (fresh ? {
         id: randomUUID(), chainId: randomUUID(), kind: "briefing", text: "", state: "queued", availableAt: now(),
       } : initialRequest ?? queued.find(turn => turn.availableAt <= now()));
     if (!turn) return;

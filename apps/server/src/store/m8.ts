@@ -21,6 +21,8 @@ export type CoordinatorTurn = {
   kind: "user" | "wake" | "briefing";
   state: "queued" | "running" | "complete" | "interrupted" | "stopped";
   availableAt: number;
+  /** Queued again after a turn that took it ended in an error. It never starts a new session by itself. */
+  failed?: true;
   conversationMessageId?: string;
   // A briefing that delivered unanswered person messages in place of their queued user turns.
   carried?: { messageIds: string[]; throughSeq: number };
@@ -216,11 +218,11 @@ export function openM8Store(db: Database) {
     WHERE project = ? AND json_extract(body, '$.message.role') = 'coordinator'
       AND json_extract(body, '$.message.status') = 'complete'
   `);
-  const unanswered = db.query<{ body: string }, [string, number]>(`
+  const unanswered = db.query<{ body: string }, [string, number, number]>(`
     SELECT body FROM m8_entries
     WHERE project = ? AND json_extract(body, '$.message.role') = 'user'
-      AND json_extract(body, '$.seq') > ?
-    ORDER BY json_extract(body, '$.seq') DESC
+      AND json_extract(body, '$.seq') > ? AND json_extract(body, '$.seq') < ?
+    ORDER BY json_extract(body, '$.seq') DESC LIMIT 1
   `);
   // Every project write reads this, so its filter matches the partial index m8_turns_waiting.
   const waiting = db.query<{ id: string | null }, [string]>(`
@@ -379,11 +381,17 @@ export function openM8Store(db: Database) {
     personInstructionCount: (id: string, taskIds: string[]) => instructionCount.get(id, JSON.stringify(taskIds))!.count,
     personInstructions: (id: string, taskIds: string[], limit: number): WorkItemMessage[] =>
       instructions.all(id, JSON.stringify(taskIds), limit).reverse().map(row => JSON.parse(row.body)),
-    /** The person's messages whose coordinator turn is still queued, in delivery order. */
+    /** The person's messages whose coordinator turn is queued, also again after a failure, in delivery order. */
     waitingMessageIds: (id: string): string[] => waiting.all(id).flatMap(row => row.id ?? []),
     lastCoordinatorReplySeq: (id: string): number => lastCoordinatorReply.get(id)?.seq ?? 0,
+    /** Newest first, read one at a time: a caller that stops early must not leave a cached statement open. */
     *unansweredMessages(id: string, after: number) {
-      for (const row of unanswered.iterate(id, after)) yield JSON.parse(row.body) as ConversationMessageEntry;
+      let before = Number.MAX_SAFE_INTEGER;
+      for (let row = unanswered.get(id, after, before); row; row = unanswered.get(id, after, before)) {
+        const entry: ConversationMessageEntry = JSON.parse(row.body);
+        before = entry.seq;
+        yield entry;
+      }
     },
   };
 }

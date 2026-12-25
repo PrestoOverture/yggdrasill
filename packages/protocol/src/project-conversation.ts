@@ -43,7 +43,10 @@ export const projectCoordinatorSchema = z.object({
   activity: projectCoordinatorActivitySchema.optional(),
   activeTurnId: z.string().min(1).optional(),
   detail: z.string().optional(),
-  /** Set with status "error" when the person has to confirm the coordinator. Absent for every other error. */
+  /**
+   * Set when the person has to confirm the coordinator: an automatic start met the change, or a message waits for
+   * a coordinator with status "error", "closed" or "interrupted". `detail` keeps the reason of an earlier error.
+   */
   errorCode: z.enum([COORDINATOR_CONFIGURATION_CHANGED]).optional(),
   quotaError: agentQuotaErrorSchema.optional(),
 });
@@ -52,7 +55,8 @@ export const projectConversationSchema = z.object({
   projectId: projectSettingsSchema.shape.projectId,
   coordinator: projectCoordinatorSchema.nullable(),
   /**
-   * The person's messages to the coordinator that are queued and not yet delivered, in delivery order.
+   * The person's messages to the coordinator that wait for delivery, in delivery order. The ones whose turn
+   * failed with an error wait again.
    * Its length is the waiting count. Each ID is the `id` of the conversation entry returned when it was sent.
    */
   waitingMessageIds: z.array(z.string().min(1)).optional(),

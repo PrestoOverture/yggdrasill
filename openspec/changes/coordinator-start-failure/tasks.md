@@ -17,8 +17,8 @@
 
 ## 4. Codex: server rework after acceptance
 
-- [ ] 4.1 When a turn fails with an error, the person's messages it carried count as waiting again, so the notice offers "Try again" and one start delivers them once; stopped messages stay dropped, and a server restart alone doesn't run a failed turn again. Tests cover a user turn, a briefing that carried two messages, a restart, Stop, and a new message instead of the start
-- [ ] 4.2 Run the full checks; all green
+- [x] 4.1 When a turn fails with an error, the person's messages it carried count as waiting again, so the notice offers "Try again" and one start delivers them once; stopped messages stay dropped, and a server restart alone doesn't run a failed turn again. Tests cover a user turn, a briefing that carried two messages, a restart, Stop, and a new message instead of the start
+- [x] 4.2 Run the full checks; all green
 
 ## 5. Gemini: web rework after acceptance
 

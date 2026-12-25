@@ -1,8 +1,10 @@
 import { expect } from "bun:test";
 import { randomUUID } from "node:crypto";
 import { rm, writeFile } from "node:fs/promises";
+import { MAX_MESSAGE_TEXT_LENGTH } from "@ygg/protocol";
 import {
-  carrying, harness, holdStartup, profileId, refusedModel, releaseStartup, sandboxTest, startupEntered, until,
+  carrying, failTurns, harness, holdStartup, profileId, recoverTurns, refusedModel, releaseStartup, sandboxTest, startupEntered, until,
+  type Harness,
 } from "./fixtures/coordinator-harness.js";
 import { isolateServerTemp } from "./fixtures/temp-root.js";
 
@@ -226,7 +228,7 @@ for (const [text, detail] of [
   ["fail coordinator turn", "Agent prompt failed: Gateway •••• rejected ••••"],
   ["exit coordinator", "Agent process exited (7): Lost ••••"],
 ] as const) {
-  sandboxTest(`a turn that ends with an error keeps its reason and the messages behind it: ${text}`, async () => {
+  sandboxTest(`a turn that ends with an error keeps its reason, its message and the messages behind it: ${text}`, async () => {
     const h = await harness();
     try {
       const { id } = await h.api("POST", "/profiles", 201, { agentId: "claude", name: "Gateway", env: environment }) as { id: string };
@@ -240,10 +242,218 @@ for (const [text, detail] of [
       expect((await h.conversation()).waitingMessageIds).toEqual([failing.id, behind.id]);
       await h.api("POST", `${h.path}/cards/${card.id}/approval`, 200, { optionId: "allow-current" });
       const failed = await h.status("error");
-      expect(failed).toMatchObject({ coordinator: { detail }, waitingMessageIds: [behind.id] });
+      expect(failed).toMatchObject({ coordinator: { detail }, waitingMessageIds: [failing.id, behind.id] });
       await h.start();
       expect((await h.status("idle")).waitingMessageIds).toEqual([]);
+      expect(carrying(h, failing.seq)).toHaveLength(1);
       expect(carrying(h, behind.seq)).toHaveLength(1);
     } finally { await h.close(); }
   });
 }
+
+const sessions = (h: Harness) => h.store.listSessions(h.project.id).length;
+/** A live coordinator that answered one message. The next one fails in its own turn. */
+async function failedTurn(h: Harness, reason?: string) {
+  await h.select("small");
+  await h.send("Hello");
+  await h.status("idle");
+  await failTurns(h, reason);
+  const sent = await h.send("Plan the export");
+  return { sent, failed: await h.status("error") };
+}
+/** One briefing that carried two messages and failed. */
+async function failedBriefing(h: Harness, texts = ["First request", "Second request"]) {
+  await h.select("small");
+  await failTurns(h);
+  await holdStartup(h);
+  const first = await h.send(texts[0]!);
+  await startupEntered(h);
+  const second = await h.send(texts[1]!);
+  await releaseStartup(h);
+  return { first, second, failed: await h.status("error") };
+}
+
+sandboxTest("a message whose turn failed waits again, a restart leaves it alone, and one start delivers it once", async () => {
+  const h = await harness();
+  try {
+    const waiting = await h.listen();
+    const { sent, failed } = await failedTurn(h);
+    expect(failed).toMatchObject({ coordinator: { detail: "Agent prompt failed: API Error: 400 rejected" }, waitingMessageIds: [sent.id] });
+    expect(waiting().at(-1)).toEqual([sent.id]);
+    // The error text is in the conversation as a reply, but it answers nothing.
+    expect((await h.history()).entries.at(-1)).toMatchObject({ message: { role: "coordinator", text: "API Error: 400 rejected" } });
+    const before = sessions(h);
+    await h.restart();
+    h.engine.tick();
+    expect(await h.conversation()).toMatchObject({ coordinator: { status: "error", detail: failed.coordinator?.detail }, waitingMessageIds: [sent.id] });
+    expect(sessions(h)).toBe(before);
+
+    // A second failure in the briefing keeps it waiting as well.
+    await h.start();
+    expect((await h.status("error")).waitingMessageIds).toEqual([sent.id]);
+    await recoverTurns(h);
+    expect((await h.start()).waitingMessageIds).toEqual([sent.id]);
+    expect((await h.status("idle")).waitingMessageIds).toEqual([]);
+    expect(carrying(h, sent.seq)).toHaveLength(2);
+    expect(await h.refusedStart()).toBe("no_waiting_messages");
+    await h.restart();
+    await h.send("Something else");
+    await h.status("idle");
+    expect(carrying(h, sent.seq)).toHaveLength(2);
+  } finally { await h.close(); }
+});
+
+sandboxTest("a failed briefing returns both messages it carried, and one start delivers both once", async () => {
+  const h = await harness();
+  try {
+    const { first, second, failed } = await failedBriefing(h);
+    expect(failed.waitingMessageIds).toEqual([first.id, second.id]);
+    await h.restart();
+    expect((await h.conversation()).waitingMessageIds).toEqual([first.id, second.id]);
+    await recoverTurns(h);
+    const before = h.prompts().length;
+    await h.start();
+    expect((await h.status("idle")).waitingMessageIds).toEqual([]);
+    const prompts = h.prompts().slice(before);
+    expect(prompts).toHaveLength(1);
+    for (const { seq } of [first, second]) expect(prompts[0]?.text).toContain(`Person message ${seq}\n`);
+  } finally { await h.close(); }
+});
+
+sandboxTest("a new message after a failed turn delivers the failed one with it", async () => {
+  const h = await harness();
+  try {
+    const { sent } = await failedTurn(h);
+    await recoverTurns(h);
+    const next = await h.send("Use CSV");
+    expect((await h.status("idle")).waitingMessageIds).toEqual([]);
+    expect(carrying(h, sent.seq)).toHaveLength(1);
+    expect(carrying(h, sent.seq)).toEqual(carrying(h, next.seq));
+    expect(await h.refusedStart()).toBe("no_waiting_messages");
+  } finally { await h.close(); }
+});
+
+sandboxTest("Stop drops the messages of a repeated start, and before delivery only the message that started it", async () => {
+  const h = await harness();
+  try {
+    const stop = async () => h.api("POST", `${h.path}/stop`, 200, { turnId: (await h.conversation()).coordinator?.activeTurnId });
+    const { sent } = await failedTurn(h);
+    await recoverTurns(h);
+    await holdStartup(h);
+    const next = await h.send("Stop only this one");
+    await startupEntered(h);
+    await stop();
+    await releaseStartup(h);
+    // The failed message is still the person's to start. It doesn't start a session by itself.
+    expect(await h.conversation()).toMatchObject({ coordinator: { status: "closed" }, waitingMessageIds: [sent.id] });
+
+    await writeFile(h.briefingGate, "");
+    await until("start after Stop settled", () => h.start().catch(() => undefined));
+    await until("running briefing", () => h.store.m8.project(h.project.id).turn?.carried);
+    await stop();
+    await rm(h.briefingGate);
+    expect(await h.conversation()).toMatchObject({ coordinator: { status: "closed" }, waitingMessageIds: [] });
+    expect(await h.refusedStart()).toBe("no_waiting_messages");
+    await h.restart();
+    expect((await h.conversation()).waitingMessageIds).toEqual([]);
+    const later = await h.send("Only the new request");
+    await h.status("idle");
+    const [prompt] = carrying(h, later.seq);
+    expect(prompt?.text).not.toContain(`Person message ${sent.seq}\n`);
+    expect(prompt?.text).not.toContain(`Person message ${next.seq}\n`);
+  } finally { await h.close(); }
+});
+
+sandboxTest("a turn that failed on quota offers the same start", async () => {
+  const h = await harness();
+  try {
+    const { sent, failed } = await failedTurn(h, "You're out of usage credits");
+    expect(failed).toMatchObject({ coordinator: { detail: "quota", quotaError: { code: "choose_another_model" } }, waitingMessageIds: [sent.id] });
+    await recoverTurns(h);
+    await h.start();
+    expect(await h.status("idle")).toMatchObject({ waitingMessageIds: [] });
+    expect(carrying(h, sent.seq)).toHaveLength(1);
+  } finally { await h.close(); }
+});
+
+sandboxTest("failed messages that don't fit one briefing are each delivered once", async () => {
+  const h = await harness();
+  try {
+    const large = (name: string) => name.padEnd(MAX_MESSAGE_TEXT_LENGTH, ".");
+    const { first, second, failed } = await failedBriefing(h, [large("Older"), large("Newer")]);
+    expect(failed.waitingMessageIds).toEqual([first.id, second.id]);
+    // The omitted older message follows in its own turn once the newer one was answered.
+    await recoverTurns(h);
+    const before = h.prompts().length;
+    await h.start();
+    await until("both delivered", async () => (await h.conversation()).waitingMessageIds?.length === 0 && h.prompts().length === before + 2 || undefined);
+    await h.status("idle");
+    const [briefing, turn] = h.prompts().slice(before);
+    expect(briefing?.text).toContain(`Person message ${second.seq}\n`);
+    expect(briefing?.text).not.toContain(`Person message ${first.seq}\n`);
+    expect(turn?.text).toStartWith("Older.");
+  } finally { await h.close(); }
+});
+
+sandboxTest("an older message that fails in its own turn after a newer answer is still delivered", async () => {
+  const h = await harness();
+  try {
+    await h.select("small");
+    await holdStartup(h);
+    const older = await h.send("fail coordinator turn");
+    await startupEntered(h);
+    const omitted = await h.send("x".repeat(MAX_MESSAGE_TEXT_LENGTH));
+    const newest = await h.send("y".repeat(MAX_MESSAGE_TEXT_LENGTH));
+    await releaseStartup(h);
+    expect((await h.status("error")).waitingMessageIds).toEqual([older.id, omitted.id]);
+    await h.start();
+    // It is older than the last answer, so it follows the briefing as its own turn again.
+    await until("second failure", () => h.prompts().filter(({ text }) => text === "fail coordinator turn").length === 2 || undefined);
+    expect((await h.status("error")).waitingMessageIds).toEqual([older.id, omitted.id]);
+    expect(carrying(h, newest.seq)).toHaveLength(1);
+  } finally { await h.close(); }
+});
+
+sandboxTest("an answer whose turn failed waits for the person after a restart, unlike one a crash interrupted", async () => {
+  const h = await harness();
+  try {
+    await h.select("small");
+    await h.send("Hello");
+    await h.status("idle");
+    await h.send('M8 [{"name":"ask_question","args":{"text":"Which format?"}}]');
+    const card = await until("question", async () => (await h.history()).pendingDecisions?.[0]);
+    await h.status("idle");
+    await h.restart();
+    await failTurns(h);
+    const answer = await h.api("POST", `${h.path}/cards/${card.id}/answer`, 202, { text: "CSV" });
+    expect((await h.status("error")).waitingMessageIds).toEqual([answer.id]);
+    const before = sessions(h);
+    await recoverTurns(h);
+    await h.restart();
+    h.engine.tick();
+    expect(await h.conversation()).toMatchObject({ coordinator: { status: "error" }, waitingMessageIds: [answer.id] });
+    expect(sessions(h)).toBe(before);
+    await h.start();
+    expect((await h.status("idle")).waitingMessageIds).toEqual([]);
+    expect(carrying(h, answer.seq).at(-1)?.text).toContain("Coordinator question answered:\nWhich format?");
+  } finally { await h.close(); }
+});
+
+sandboxTest("a message behind a failed turn starts by itself after a restart, and its briefing carries both", async () => {
+  const h = await harness();
+  try {
+    await h.select("small");
+    await h.send("Hello");
+    await h.status("idle");
+    await h.send("hold at coordinator approval");
+    const card = await until("approval", async () => (await h.history()).pendingDecisions?.[0]);
+    const failing = await h.send("fail coordinator turn");
+    const behind = await h.send("Behind the failing turn");
+    await h.api("POST", `${h.path}/cards/${card.id}/approval`, 200, { optionId: "allow-current" });
+    expect((await h.status("error")).waitingMessageIds).toEqual([failing.id, behind.id]);
+    await h.restart();
+    expect((await h.status("idle")).waitingMessageIds).toEqual([]);
+    expect(carrying(h, failing.seq)).toHaveLength(1);
+    expect(carrying(h, failing.seq)).toEqual(carrying(h, behind.seq));
+  } finally { await h.close(); }
+});
