@@ -19,6 +19,8 @@ export function createProjectState(store: Store, publish: (frame: M8ServerUpdate
     const stallChecks = new Set<string>();
     const reviewTurn = project.turn?.review && project.turn;
     let coordinatorApprovalChanged = false;
+    const waitingBefore = db.waitingMessageIds(projectId);
+    let conversationChanged = false;
 
     function entry<T extends ConversationEntry>(value: T): T {
       db.entries.set(projectId, value.id, value);
@@ -59,10 +61,13 @@ export function createProjectState(store: Store, publish: (frame: M8ServerUpdate
       settings() {
         frames.push({ type: "m8_project_settings", revision, settings: db.effectiveSettings(project.settings) });
       },
-      conversation() {
-        frames.push({ type: "m8_conversation", revision, conversation: project.conversation });
-      },
+      conversation() { conversationChanged = true; },
     });
+    // Any write can queue, deliver, stop or restore a person's turn, so the waiting messages are compared here.
+    const conversation = { ...project.conversation, waitingMessageIds: db.waitingMessageIds(projectId) };
+    if (conversationChanged || !isDeepStrictEqual(waitingBefore, conversation.waitingMessageIds)) {
+      frames.push({ type: "m8_conversation", revision, conversation });
+    }
     for (const workItemId of stallChecks) syncStall(projectId, workItemId, revision, frames);
     // A queued review can share the coordinator session. Only the active review owns the wait.
     if (reviewTurn?.review && (coordinatorApprovalChanged || project.turn?.id !== reviewTurn.id)) {

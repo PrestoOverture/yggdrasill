@@ -56,6 +56,12 @@ export const stopCoordinatorTurnResponseSchema = z.object({
   runningAcceptanceChecks: z.int().nonnegative(),
 });
 
+/** Starting again without a new message. The request has no body. */
+export const startCoordinatorResponseSchema = z.object({ ...revision, conversation: projectConversationSchema });
+export const startCoordinatorRefusedSchema = apiErrorSchema.extend({
+  code: z.enum(["coordinator_active", "no_waiting_messages", "coordinator_configuration_changed"]),
+});
+
 export const sendConversationMessageRequestSchema = z.strictObject({
   text: boundedMessageText,
   anchors: z.array(boardAnchorSchema).optional(),
@@ -187,6 +193,8 @@ export type ProjectConversationResponse = z.infer<typeof projectConversationResp
 export type TaskUnavailable = z.infer<typeof taskUnavailableSchema>;
 export type StopCoordinatorTurnRequest = z.infer<typeof stopCoordinatorTurnRequestSchema>;
 export type StopCoordinatorTurnResponse = z.infer<typeof stopCoordinatorTurnResponseSchema>;
+export type StartCoordinatorResponse = z.infer<typeof startCoordinatorResponseSchema>;
+export type StartCoordinatorRefused = z.infer<typeof startCoordinatorRefusedSchema>;
 export type SendConversationMessageRequest = z.infer<typeof sendConversationMessageRequestSchema>;
 export type SelectCoordinatorRequest = z.infer<typeof selectCoordinatorRequestSchema>;
 export type SelectCoordinatorResponse = z.infer<typeof selectCoordinatorResponseSchema>;

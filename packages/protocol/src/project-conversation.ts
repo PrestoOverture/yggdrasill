@@ -43,6 +43,11 @@ export const projectCoordinatorSchema = z.object({
 export const projectConversationSchema = z.object({
   projectId: projectSettingsSchema.shape.projectId,
   coordinator: projectCoordinatorSchema.nullable(),
+  /**
+   * The person's messages to the coordinator that are queued and not yet delivered, in delivery order.
+   * Its length is the waiting count. Each ID is the `id` of the conversation entry returned when it was sent.
+   */
+  waitingMessageIds: z.array(z.string().min(1)).optional(),
   acceptanceChecks: z.array(z.object({
     packageId: z.string().min(1),
     phase: z.enum(["baseline", "revision"]),

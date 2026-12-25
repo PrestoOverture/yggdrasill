@@ -3,7 +3,8 @@ import { isDeepStrictEqual } from "node:util";
 import { acceptanceCheckDescription, toolKindSchema } from "@ygg/protocol";
 import type {
   AcceptanceReadiness, AgentEvent, ConversationMessageEntry, Project, ProjectCoordinatorActivity, ProviderChangeConfirmationRequired,
-  SelectCoordinatorRequest, StopCoordinatorTurnRequest, StopCoordinatorTurnResponse, ToolKind, UpdateProjectSettingsRequest,
+  SelectCoordinatorRequest, StartCoordinatorRefused, StartCoordinatorResponse, StopCoordinatorTurnRequest, StopCoordinatorTurnResponse,
+  ToolKind, UpdateProjectSettingsRequest,
 } from "@ygg/protocol";
 import type { PackageWake } from "../acceptance/packages.js";
 import { combineUpkeep, runnerRecipes, type BoardUpkeep } from "../board/upkeep.js";
@@ -19,6 +20,7 @@ import { checkSummary, isTurnActivity, readyToLandDetail, type TaskSignal } from
 
 const confirmationTtlMs = 5 * 60_000;
 const unansweredTextLimit = 128 * 1024;
+const failureDetail = "Coordinator could not start a turn";
 const restartDetail = "The coordinator is not running. Your next message starts a new session.";
 // Older queued wakes identify a Ready signal by its detail alone.
 const isReadyWakeDetail = (detail: string) => detail.startsWith("Worker finished. Integration is ready to ");
@@ -62,7 +64,7 @@ export function createCoordinator(store: Store, projectState: ProjectStateManage
     const state = db.project(id);
     const settings = db.effectiveSettings(state.settings);
     const choice = settings.agents.orchestration.coordinator;
-    const conversation = { ...state.conversation };
+    const conversation = { ...state.conversation, waitingMessageIds: db.waitingMessageIds(id) };
     if (!conversation.coordinator && choice) {
       conversation.coordinator = { ...choice, sessionId: null, status: "closed", detail: restartDetail };
     }
@@ -89,13 +91,39 @@ export function createCoordinator(store: Store, projectState: ProjectStateManage
     state.awaitingMessage = false;
   }
 
-  function requireProvider(id: string) {
+  function requireProvider(id: string, code?: StartCoordinatorRefused["code"]) {
     const { settings, provider: previous } = db.project(id);
     if (!settings.coordinatorProfileId) throw new ApiError(409, "Select a coordinator profile first");
     if (provider(settings.coordinatorProfileId) !== previous) {
-      throw new ApiError(409, "Coordinator configuration changed. Select the coordinator again to confirm the provider");
+      throw new ApiError(409, "Coordinator configuration changed. Select the coordinator again to confirm the provider", undefined, code);
     }
     return settings.coordinatorProfileId;
+  }
+
+  /** The person's action after a failure or a changed selection. It delivers what already waits, without a new message. */
+  function start(project: Project): StartCoordinatorResponse {
+    const { id } = project;
+    const refuse = (code: StartCoordinatorRefused["code"], message: string) => new ApiError(409, message, undefined, code);
+    const { coordinator } = db.project(id).conversation;
+    const connected = coordinator?.sessionId && sessions.connected(coordinator.sessionId);
+    if (running.has(id) || (connected && coordinator.status !== "idle" && coordinator.status !== "error")) {
+      throw refuse("coordinator_active", "The coordinator is already starting or active");
+    }
+    if (!db.waitingMessageIds(id).length) throw refuse("no_waiting_messages", "No message is waiting for the coordinator");
+    requireProvider(id, "coordinator_configuration_changed");
+    projectState.write(id, tx => { tx.project.awaitingMessage = false; });
+    blocked.delete(id);
+    pump(project);
+    const { revision, conversation } = snapshot(id);
+    return { revision, conversation };
+  }
+
+  function failureReason(profileId: string, text: string) {
+    try {
+      return sessions.failureReason(profileId, text);
+    } catch {
+      return ""; // Without the stored secrets the text cannot be checked.
+    }
   }
 
   function select(project: Project, { providerChangeConfirmation, ...choice }: SelectCoordinatorRequest) {
@@ -516,7 +544,10 @@ export function createCoordinator(store: Store, projectState: ProjectStateManage
     } catch (error) {
       if (stopped || signal.aborted) return;
       projectState.write(id, tx => {
-        db.turns.set(id, turn.id, { ...turn, state: "interrupted" });
+        // A person's turn that failed before its delivery still waits for the next start.
+        if (turn.kind !== "user" || db.turns.get(id, turn.id)?.state !== "queued") {
+          db.turns.set(id, turn.id, { ...turn, state: "interrupted" });
+        }
         tx.project.turn = undefined;
       });
       throw error;
@@ -576,8 +607,10 @@ export function createCoordinator(store: Store, projectState: ProjectStateManage
         projectState.write(id, tx => {
           const coordinator = tx.project.conversation.coordinator;
           if (coordinator) {
+            const reason = error instanceof Error ? failureReason(coordinator.profileId, error.message) : "";
             tx.project.conversation.coordinator = { ...coordinator, status: "error", activity: undefined, activeTurnId: undefined,
-              modeNote: undefined, detail: error instanceof ApiError ? error.message : "Coordinator could not start a turn" };
+              // Only an ApiError is written for the person, so any other reason says what failed.
+              modeNote: undefined, detail: !reason ? failureDetail : error instanceof ApiError ? reason : `${failureDetail}: ${reason}` };
             tx.conversation();
           }
         });
@@ -679,7 +712,10 @@ export function createCoordinator(store: Store, projectState: ProjectStateManage
       projectState.write(id, tx => {
         const coordinator = tx.project.conversation.coordinator;
         if (coordinator?.sessionId !== sessionId) return;
-        tx.project.conversation.coordinator = { ...coordinator, status: event.status, detail: event.detail,
+        // A failed prompt reports its reason in the error event before this one. An exit reports it here.
+        const detail = event.status !== "error" || event.detail === "quota" ? event.detail
+          : event.detail ? failureReason(coordinator.profileId, event.detail) || failureDetail : coordinator.detail;
+        tx.project.conversation.coordinator = { ...coordinator, status: event.status, detail,
           modeNote: event.modeNote,
           activeTurnId: event.detail !== "background" && (event.status === "running" || event.status === "awaiting_approval")
             ? tx.project.turn?.id : undefined,
@@ -688,11 +724,12 @@ export function createCoordinator(store: Store, projectState: ProjectStateManage
         tx.conversation();
       });
       if (event.status === "idle") queueMicrotask(() => pump(project));
-    } else if (event.kind === "error" && event.quota) {
+    } else if (event.kind === "error") {
       projectState.write(id, tx => {
         const coordinator = tx.project.conversation.coordinator;
         if (coordinator?.sessionId !== sessionId) return;
-        tx.project.conversation.coordinator = { ...coordinator, quotaError: event.quota };
+        tx.project.conversation.coordinator = event.quota ? { ...coordinator, quotaError: event.quota }
+          : { ...coordinator, detail: failureReason(coordinator.profileId, event.message) || failureDetail };
         tx.conversation();
       });
     } else if (event.kind === "agent_message" && !event.subagentId) {
@@ -769,7 +806,7 @@ export function createCoordinator(store: Store, projectState: ProjectStateManage
   }
 
   return {
-    select, save, activate, snapshot, stopTurn, wake, upkeepWake, acceptanceWake, reviewWake, cancelStalledReview, event, reconcile, pump,
+    select, save, activate, snapshot, start, stopTurn, wake, upkeepWake, acceptanceWake, reviewWake, cancelStalledReview, event, reconcile, pump,
     openQuestions, questionTurn,
     reviewStartPending(id: string) {
       if (starting.has(id) || recovering.has(id)) return true;

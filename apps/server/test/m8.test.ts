@@ -7289,9 +7289,14 @@ sandboxTest("27.2 coordinator streams only thinking and ACP tool kinds and clear
     const frames = h.connect(true);
     await until("connected", () => frames.find(frame => frame.type === "m8_ready"));
     await h.send("show coordinator activity");
-    await until("idle", () => frames.find(frame =>
-      frame.type === "m8_conversation" && frame.conversation.coordinator?.status === "idle"));
-    expect(frames.flatMap(frame => frame.type === "m8_conversation" ? [frame.conversation.coordinator?.activity] : []))
+    // The waiting message is reported while the coordinator is still idle, before its turn starts.
+    const turn = () => {
+      const updates = frames.flatMap(frame => frame.type === "m8_conversation" ? [frame.conversation.coordinator] : []);
+      const start = updates.findIndex(coordinator => coordinator?.status === "running");
+      return start < 0 ? [] : updates.slice(start);
+    };
+    await until("idle", () => turn().find(coordinator => coordinator?.status === "idle"));
+    expect(turn().map(coordinator => coordinator?.activity))
       .toEqual([{ kind: "thinking" }, { kind: "tool", toolKind: "search" }, { kind: "thinking" }, undefined]);
     expect((await h.history()).conversation.coordinator?.activity).toBeUndefined();
   } finally { await h.close(); }
