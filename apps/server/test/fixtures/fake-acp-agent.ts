@@ -196,6 +196,10 @@ const connection = new AgentApp()
     return { configOptions: configOptions() };
   })
   .onRequest("session/new", async ({ params }) => {
+    if (process.env.FAKE_LONG_STARTUP_ERROR) {
+      throw new Error(`Gateway ${process.env.FAKE_AGENT_LABEL} refused ${process.env.FAKE_AGENT_TOKEN}\n${"detail ".repeat(200)}` +
+        `via http://person:hunter2@proxy.test: account is disabled`);
+    }
     if (agentArgs.includes("--reject-session")) {
       throw new Error(`session refused ${process.env.FAKE_AGENT_TOKEN}`);
     }
@@ -231,6 +235,7 @@ const connection = new AgentApp()
   })
   .onRequest("session/set_config_option", async ({ params }) => {
     if (hasModels && params.configId === "model" && typeof params.value === "string") {
+      if (params.value === process.env.FAKE_REFUSED_MODEL) throw new Error(`Unknown model ${params.value}`);
       currentModel = process.env.FAKE_MODEL_REPORT ?? params.value;
       await traceMode("model", params.value);
       return { configOptions: configOptions() };
@@ -421,6 +426,11 @@ const connection = new AgentApp()
         const { TMPDIR, CLAUDE_CODE_TMPDIR } = process.env;
         await writeFile(join(CLAUDE_CODE_TMPDIR ?? TMPDIR!, "coordinator-marker"), "scratch fixture");
         await message(`Coordinator scratch: ${JSON.stringify({ TMPDIR, CLAUDE_CODE_TMPDIR })}`);
+      } else if (prompt.text === "fail coordinator turn") {
+        throw new RequestError(-32000, `Gateway ${process.env.FAKE_AGENT_LABEL} rejected ${process.env.FAKE_AGENT_TOKEN}`);
+      } else if (prompt.text === "exit coordinator") {
+        writeSync(2, `Lost ${process.env.FAKE_AGENT_LABEL}\n`);
+        process.exit(7);
       } else if (prompt.text === "fail-coordinator-credits") {
         throw new RequestError(-32000, "You're out of usage credits");
       } else if (prompt.text.startsWith("Server candidate review for Task #")) {

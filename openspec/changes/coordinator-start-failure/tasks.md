@@ -2,10 +2,10 @@
 
 ## 1. Codex: protocol and server
 
-- [ ] 1.1 Report the waiting messages in the conversation, additively in `packages/protocol`, on reads and on live updates; the tests for Success Condition 3 pass
-- [ ] 1.2 Keep a useful reason when startup fails, also for errors that aren't written for the person; a test shows that no secret or environment value reaches it
-- [ ] 1.3 Add the start request with its refusals, each with a code the web app can tell apart; the tests for Success Conditions 1 and 2 pass
-- [ ] 1.4 Run the full checks; all green
+- [x] 1.1 Report the waiting messages in the conversation, additively in `packages/protocol`, on reads and on live updates; the tests for Success Condition 3 pass
+- [x] 1.2 Keep a useful reason when startup fails, also for errors that aren't written for the person; a test shows that no secret or environment value reaches it
+- [x] 1.3 Add the start request with its refusals, each with a code the web app can tell apart; the tests for Success Conditions 1 and 2 pass
+- [x] 1.4 Run the full checks; all green
 
 ## 2. Gemini: web
 

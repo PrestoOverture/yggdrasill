@@ -38,6 +38,8 @@ export function m8Routes(engine: M8Engine) {
     }),
     route("POST", "/conversation/messages", async (req, project) =>
       Response.json(engine.send(project, await readRequestBody(req, sendConversationMessageRequestSchema)), { status: 202 })),
+    route("POST", "/conversation/start", (_, project) =>
+      Response.json(engine.coordinator.start(project), { status: 202 })),
     route("POST", "/conversation/stop", async (req, project) =>
       Response.json(engine.coordinator.stopTurn(project, await readRequestBody(req, stopCoordinatorTurnRequestSchema)))),
     route("PUT", "/conversation/coordinator", async (req, project) =>

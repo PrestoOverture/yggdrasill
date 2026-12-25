@@ -12,7 +12,7 @@ import {
   resolveApprovalCardRequestSchema, resolveApprovalCardResponseSchema, selectCoordinatorRequestSchema,
   runWorkItemHostCheckRequestSchema,
   selectCoordinatorResponseSchema, sendConversationMessageRequestSchema, serverMessageSchema,
-  type ServerMessage, updateProjectSettingsRequestSchema, workItemCandidateChangedSchema,
+  startCoordinatorRefusedSchema, startCoordinatorResponseSchema, type ServerMessage, updateProjectSettingsRequestSchema, workItemCandidateChangedSchema,
   workItemCandidateSchema, workItemCheckSchema, workItemDetailResponseSchema, workItemListResponseSchema,
   workItemHostCheckSchema, workItemMessageSchema, workItemSchema,
   workItemStateSchema, workItemWaitReasonSchema,
@@ -52,6 +52,18 @@ test("M8 golden round-trips every Task state, wait reason and conversation card"
   ]));
   expect(cards.flatMap(card => card.kind === "task_ready" ? [card.candidate.checks.outcome] : []))
     .toEqual(["passed", "unavailable", "partial"]);
+});
+
+test("a conversation can list the waiting messages, and each start refusal has its own code", () => {
+  const conversation = { projectId: "project", coordinator: null };
+  expect(projectConversationSchema.parse(conversation)).toEqual(conversation);
+  const waiting = { ...conversation, waitingMessageIds: ["message-1", "message-2"] };
+  expect(startCoordinatorResponseSchema.parse({ revision: 3, conversation: waiting })).toEqual({ revision: 3, conversation: waiting });
+  expect(m8ServerMessageSchema.parse({ type: "m8_conversation", revision: 3, conversation: waiting }))
+    .toEqual({ type: "m8_conversation", revision: 3, conversation: waiting });
+  for (const code of ["coordinator_active", "no_waiting_messages", "coordinator_configuration_changed"]) {
+    expect(startCoordinatorRefusedSchema.parse({ error: "Refused", code })).toEqual({ error: "Refused", code });
+  }
 });
 
 test("quota hints round-trip with and without a localization code", () => {

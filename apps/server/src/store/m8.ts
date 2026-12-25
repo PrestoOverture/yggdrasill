@@ -150,6 +150,10 @@ export function openM8Store(db: Database) {
   }
   db.exec(`CREATE INDEX IF NOT EXISTS m8_entries_by_seq ON m8_entries(project, json_extract(body, '$.seq'))`);
   db.exec(`
+    CREATE INDEX IF NOT EXISTS m8_turns_waiting ON m8_turns(project)
+      WHERE json_extract(body, '$.kind') = 'user' AND json_extract(body, '$.state') = 'queued'
+  `);
+  db.exec(`
     CREATE TABLE IF NOT EXISTS m9_check_results (
       task TEXT NOT NULL, candidate_sha TEXT NOT NULL, attempt_id TEXT NOT NULL,
       attempt INTEGER NOT NULL, boundary TEXT NOT NULL, body TEXT NOT NULL,
@@ -211,6 +215,12 @@ export function openM8Store(db: Database) {
     WHERE project = ? AND json_extract(body, '$.message.role') = 'user'
       AND json_extract(body, '$.seq') > ?
     ORDER BY json_extract(body, '$.seq') DESC
+  `);
+  // Every project write reads this, so its filter matches the partial index m8_turns_waiting.
+  const waiting = db.query<{ id: string | null }, [string]>(`
+    SELECT json_extract(body, '$.conversationMessageId') AS id FROM m8_turns
+    WHERE project = ? AND json_extract(body, '$.kind') = 'user' AND json_extract(body, '$.state') = 'queued'
+    ORDER BY rowid
   `);
   // Board mode (M12): every pending decision card, however old the conversation page that holds it.
   const pendingDecisions = db.query<{ body: string }, [string]>(`
@@ -363,6 +373,8 @@ export function openM8Store(db: Database) {
     personInstructionCount: (id: string, taskIds: string[]) => instructionCount.get(id, JSON.stringify(taskIds))!.count,
     personInstructions: (id: string, taskIds: string[], limit: number): WorkItemMessage[] =>
       instructions.all(id, JSON.stringify(taskIds), limit).reverse().map(row => JSON.parse(row.body)),
+    /** The person's messages whose coordinator turn is still queued, in delivery order. */
+    waitingMessageIds: (id: string): string[] => waiting.all(id).flatMap(row => row.id ?? []),
     lastCoordinatorReplySeq: (id: string): number => lastCoordinatorReply.get(id)?.seq ?? 0,
     *unansweredMessages(id: string, after: number) {
       for (const row of unanswered.iterate(id, after)) yield JSON.parse(row.body) as ConversationMessageEntry;

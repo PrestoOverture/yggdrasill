@@ -46,6 +46,7 @@ export interface SessionManager {
   subscribe(listener: (envelope: EventEnvelope) => void): void;
   redact(sessionId: string, text: string): string;
   redactTaskPatch(text: string, truncated: boolean): string;
+  failureReason(profileId: string, text: string): string;
   createWithMcp(request: CreateSessionRequest): Promise<SessionInfo>;
   prompt(sessionId: string, text: string): Promise<void>;
   promptAndWait(sessionId: string, text: string, accept?: () => (() => void) | void, transcriptText?: string): Promise<TurnResult>;
@@ -89,6 +90,8 @@ type TurnEnd = Extract<AgentEvent, { kind: "turn_end" }>;
 const readOnlyKinds = new Set(["read", "search", "think", "fetch"]);
 const BACKGROUND_QUIET_MS = 3_000;
 const quotaDetails = (model: string) => ({ model, hint: "Choose another model in the profile", code: "choose_another_model" as const });
+const MAX_FAILURE_REASON_CHARS = 500;
+const endpointKey = /(?:ENDPOINT|BASE_URL|API_URL|PROVIDER|_HOST)/i;
 const credentialKey = /(?:^|_)(?:API_KEY|ACCESS_KEY|TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIALS?|PRIVATE_KEY)(?:_|$)/i;
 
 function managedRole(session: SessionInfo): ManagedRole | undefined {
@@ -153,6 +156,9 @@ export function createSessionManager({
   const listeners: ((event: EventEnvelope) => void)[] = [];
   const live = new Map<string, LiveSession>();
   const resumingForPrompt = new Set<string>();
+  // Values of every launch configuration a profile has had, so an edit or deletion during a launch
+  // cannot let an old value through failureReason.
+  const environmentValues = new Map<string, Set<string>>();
   let stopping = false;
   // A close can outlast removal from live, e.g. during mode drift or startup failure.
   const closing = new Set<Promise<void>>();
@@ -288,10 +294,18 @@ export function createSessionManager({
     for (const [key, value] of Object.entries(effectiveEnv)) {
       if (value && credentialKey.test(key)) secretValues.push(value);
     }
+    const configuredEnv = Object.entries(effectiveEnv).filter(([name]) =>
+      Object.hasOwn(agentEnv, name) || credentialKey.test(name) || endpointKey.test(name));
+    const values = environmentValues.get(profileId) ?? new Set();
+    environmentValues.set(profileId, values);
+    for (const [, value] of configuredEnv) {
+      // The selected model is public. A shorter value, such as "1", would only garble the reason.
+      if (value && value.length >= 4 && value !== selectedModel) values.add(value);
+    }
     return {
       agentId: agent.id, profileName: profile.name, selectedModel, version: agent.version,
       mapped: Boolean(agent.modelArg || agent.modelEnv),
-      command: agent.resolvedCommand, args, env: agentEnv, effectiveEnv, secretValues,
+      command: agent.resolvedCommand, args, env: agentEnv, effectiveEnv, configuredEnv, secretValues,
       defaultMode: profile.defaultMode,
     };
   }
@@ -299,13 +313,20 @@ export function createSessionManager({
   const checks = createProfileChecks(profiles, launch, dataDir, workerFixtureHome, checkTimeoutMs);
   const agents = createAgentPolicy(profiles, registry, checks);
 
-  function fingerprint({ agentId, command, args, env, effectiveEnv }: ReturnType<typeof launch>, key: string): string {
+  function knownSecretValues() {
+    const values = [
+      ...profiles.secretValues(), ...[...live.values()].flatMap(session => session.secretValues),
+      ...Object.entries(agentEnvironment).flatMap(([key, value]) => value && credentialKey.test(key) ? [value] : []),
+      ...(launchToken ? [launchToken] : []),
+    ];
+    // Git prefixes individual lines, including lines from a multiline credential.
+    return values.flatMap(value => value.split(/\r?\n/));
+  }
+
+  function fingerprint({ agentId, command, args, configuredEnv }: ReturnType<typeof launch>, key: string): string {
     // Include the effective command and endpoint/auth configuration. Unknown
     // adapter configuration is treated conservatively as a provider change.
-    const effective = Object.entries(effectiveEnv)
-      .filter(([name]) => Object.hasOwn(env, name) || credentialKey.test(name) ||
-        /(?:ENDPOINT|BASE_URL|API_URL|PROVIDER|_HOST)/i.test(name))
-      .sort(([a], [b]) => a.localeCompare(b));
+    const effective = [...configuredEnv].sort(([a], [b]) => a.localeCompare(b));
     return createHmac("sha256", key).update(JSON.stringify({ agentId, command, args, effective })).digest("hex");
   }
 
@@ -774,14 +795,19 @@ export function createSessionManager({
     subscribe: listener => { listeners.push(listener); },
     redact: (id, text) => live.get(id)?.connection.redact(text) ?? text,
     redactTaskPatch(text, truncated) {
-      const values = [
-        ...profiles.secretValues(), ...[...live.values()].flatMap(session => session.secretValues),
-        ...Object.entries(agentEnvironment).flatMap(([key, value]) => value && credentialKey.test(key) ? [value] : []),
-        ...(launchToken ? [launchToken] : []),
-      ];
-      // Git prefixes individual lines, including lines from a multiline credential.
-      const redactor = createRedactor(values.flatMap(value => value.split(/\r?\n/)));
+      const redactor = createRedactor(knownSecretValues());
       return truncated ? redactor.chunk(text).text : redactor.redact(text);
+    },
+    /** A short diagnostic for the person, without secrets or the profile's environment values. */
+    failureReason(profileId, text) {
+      const { redact } = createRedactor([...knownSecretValues(), ...environmentValues.get(profileId) ?? []]);
+      const reason = redact(text)
+        .replace(/\/\/[^\s/@]+@/g, "//••••@") // Credentials inside a URL that is not itself a configured value.
+        .replace(/\x1b\[[0-9;?]*[A-Za-z]/g, "").replace(/\s+/g, " ").trim();
+      if (reason.length <= MAX_FAILURE_REASON_CHARS) return reason;
+      // The start names the failed step and the end of standard error usually holds the cause.
+      const head = reason.slice(0, 200).trimEnd();
+      return `${head} … ${reason.slice(head.length + 3 - MAX_FAILURE_REASON_CHARS).trimStart()}`;
     },
     createWithMcp: request => create(request, undefined, true),
     async prompt(id, text) {
