@@ -27,3 +27,4 @@ Each item names the step or finding in `acceptance/report.md`. A unit test cover
 - [ ] 3.6 "No coordinator is set up" disappears once a coordinator is set
 - [ ] 3.7 After an action removes or disables the control that had the keyboard focus, the focus moves to a sensible place nearby and not to the page body
 - [ ] 3.8 Run the full checks; all green
+- [ ] 3.9 (Claude, after 3.1–3.8 are merged) When an interrupted publication needs review, the refusal next to the badge says so in the interface language and gives the server's next step, instead of "Local changes are in the way"; a test covers English and Chinese
