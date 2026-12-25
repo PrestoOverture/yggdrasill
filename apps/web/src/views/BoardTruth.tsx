@@ -1,10 +1,11 @@
-import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import type { BoardScene, BoardSyncIntent } from "@ygg/protocol";
 import { getStrings, type UiLocale } from "../i18n/strings.js";
 import {
   buildDecisionSummary,
   buildProjectProblems,
   buildUnboundTestsView,
+  onScreenShift,
   type BoardFact,
   type BoardPublication,
   type BoardSyncActionState,
@@ -50,7 +51,7 @@ export function CoordinatorAskButton({
         className="btn btn-sm btn-subtle"
         data-ask-key={requestKey}
         data-ask-state={state?.status ?? "idle"}
-        disabled={done}
+        aria-disabled={done || undefined}
         onClick={() => void ask.store.request(ask.projectId, requestKey, message)}
       >
         {state?.status === "sent" ? text.sent : state?.status === "sending" ? text.sending : label}
@@ -69,6 +70,23 @@ export function CoordinatorAskButton({
   );
 }
 
+/** Moves a box that would run off the right of the window back into it. */
+function useKeepOnScreen() {
+  const [element, setElement] = useState<HTMLElement | null>(null);
+  useLayoutEffect(() => {
+    if (!element) return;
+    const place = () => {
+      element.style.marginLeft = "";
+      const { left, width } = element.getBoundingClientRect();
+      element.style.marginLeft = `${onScreenShift(left, width, document.documentElement.clientWidth)}px`;
+    };
+    place();
+    window.addEventListener("resize", place);
+    return () => window.removeEventListener("resize", place);
+  }, [element]);
+  return setElement;
+}
+
 /** A header button with its details behind a click. Escape or a click elsewhere closes it. */
 function HeaderPopover({
   label, className, panelLabel, children, ...data
@@ -81,6 +99,13 @@ function HeaderPopover({
 }) {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const panel = useKeepOnScreen();
+  // Closing from inside removes what has the focus, so hand it back to the badge.
+  const close = () => {
+    if (ref.current?.contains(document.activeElement)) trigger.current?.focus();
+    setOpen(false);
+  };
   useEffect(() => {
     if (!open) return;
     const outside = (event: MouseEvent) => {
@@ -90,7 +115,7 @@ function HeaderPopover({
     const escape = (event: KeyboardEvent) => {
       if (event.key !== "Escape") return;
       event.stopPropagation();
-      setOpen(false);
+      close();
     };
     window.addEventListener("mousedown", outside);
     window.addEventListener("keydown", escape, true);
@@ -102,6 +127,7 @@ function HeaderPopover({
   return (
     <div className="board-popover-wrap" ref={ref}>
       <button
+        ref={trigger}
         type="button"
         className={className}
         aria-haspopup="dialog"
@@ -112,8 +138,8 @@ function HeaderPopover({
         {label}
       </button>
       {open && (
-        <div className="board-popover" role="dialog" aria-label={panelLabel}>
-          {children(() => setOpen(false))}
+        <div className="board-popover" ref={panel} role="dialog" aria-label={panelLabel}>
+          {children(close)}
         </div>
       )}
     </div>
@@ -130,8 +156,9 @@ export function BoardPublicationBadge({
   locale: UiLocale;
 }) {
   const text = getStrings(locale).boardTruth;
+  const refusalBox = useKeepOnScreen();
   const refusal = action.error && (
-    <span className="board-sync-error" role="alert">{text.refused(action.error)}</span>
+    <span className="board-sync-error" role="alert" ref={publication.state === "pending" ? refusalBox : undefined}>{text.refused(action.error)}</span>
   );
 
   if (publication.state === "pending") {
@@ -143,7 +170,8 @@ export function BoardPublicationBadge({
           className="board-sync-badge"
           data-board-badge="commit"
           title={text.pendingHint(publication.branch)}
-          disabled={action.busy || !commit?.enabled}
+          disabled={!commit?.enabled}
+          aria-disabled={action.busy || undefined}
           aria-busy={action.busy || undefined}
           onClick={() => commit && onDispatch(commit)}
         >
@@ -160,12 +188,19 @@ export function BoardPublicationBadge({
       type="button"
       className="board-popover-choice"
       data-sync-choice={intent?.code}
-      disabled={action.busy || !intent?.enabled}
-      onClick={() => intent && onDispatch(intent)}
+      disabled={!intent?.enabled}
+      aria-disabled={action.busy || undefined}
+      onClick={() => intent && !action.busy && onDispatch(intent)}
     >
       <strong>{label}</strong>
       <span>{hint}</span>
     </button>
+  );
+  const version = (rev: number | null, commit: string | null) => (
+    <>
+      {text.revision(rev)}
+      {commit && <> · <code>{text.commit(commit)}</code></>}
+    </>
   );
   return (
     <div className="board-sync" data-board-sync="diverged">
@@ -183,9 +218,9 @@ export function BoardPublicationBadge({
             </div>
             <dl className="board-sync-versions">
               <dt>{text.boardVersion}</dt>
-              <dd>{text.revision(publication.boardRev)}</dd>
+              <dd>{version(publication.boardRev, publication.boardCommit)}</dd>
               <dt>{text.branchVersion(publication.branch)}</dt>
-              <dd>{text.revision(publication.branchRev)}</dd>
+              <dd>{version(publication.branchRev, publication.branchCommit)}</dd>
             </dl>
             {choice(publication.keep, text.keepBoard, text.keepBoardHint(publication.branch))}
             {choice(publication.useBranch, text.useBranch, text.useBranchHint(publication.branch))}
@@ -326,10 +361,11 @@ export function DecisionSummary({
 }
 
 export function MergedTasksLine({
-  tasks, onDispatchM8, locale,
+  tasks, onDispatchM8, onChoose, locale,
 }: {
   tasks: NonNullable<NonNullable<BoardScene["m8"]>["mergedTasks"]>;
   onDispatchM8: BoardM8DispatchFn;
+  onChoose?: () => void;
   locale: UiLocale;
 }) {
   const strings = getStrings(locale);
@@ -355,7 +391,10 @@ export function MergedTasksLine({
               data-work-item-id={task.workItemId}
               disabled={!task.openIntent.enabled}
               title={task.title}
-              onClick={() => void onDispatchM8({ intent: task.openIntent })}
+              onClick={() => {
+                onChoose?.();
+                void onDispatchM8({ intent: task.openIntent });
+              }}
             >
               <span className="board-m8-merged-check" aria-hidden="true">✓</span>
               <span className="board-m8-working-title">{task.title}</span>
@@ -403,6 +442,7 @@ export function ProjectProblems({
 }
 
 export type L0Truth = {
+  onOpenMergedTask?: () => void;
   scene: BoardScene;
   health: CheckHealthView | null;
   unbound: ReturnType<typeof buildUnboundTestsView>;

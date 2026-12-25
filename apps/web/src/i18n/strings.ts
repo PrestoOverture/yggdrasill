@@ -201,7 +201,7 @@ export const STRINGS_EN = {
         status === "passed_verified"
           ? "verified"
           : status === "passed_unfalsified"
-            ? "unfalsified"
+            ? "unverified"
             : status
       }`,
     noSamplesSentence: "No samples yet.",
@@ -1347,13 +1347,14 @@ export const STRINGS_EN = {
     boardVersion: "Your Board edits",
     branchVersion: (branch: string) => `On ${branch}`,
     revision: (rev: number | null) => (rev === null ? "Unknown revision" : `Revision ${rev}`),
+    commit: (sha: string) => `commit ${sha}`,
     keepBoard: "Keep Board edits",
     keepBoardHint: (branch: string) => `Your edits stay, ready to commit to ${branch}.`,
     useBranch: "Use the branch version",
     useBranchHint: (branch: string) => `The Board shows what is on ${branch}; your edits are set aside.`,
     askReconcile: "Ask coordinator to reconcile",
-    reconcileMessage: (branch: string, boardRev: number | null, branchRev: number | null) =>
-      `The Board has two versions: my Board edits (revision ${boardRev ?? "?"}) and the one on branch ${branch} (revision ${branchRev ?? "?"}). Please reconcile them, and check with me before dropping anything from either side.`,
+    reconcileMessage: (branch: string, boardVersion: string, branchVersion: string) =>
+      `The Board has two versions: my Board edits (${boardVersion}) and the one on branch ${branch} (${branchVersion}). Please reconcile them, and check with me before dropping anything from either side.`,
     close: "Close",
     checksNotSetUp: "Checks not set up",
     reportProblems: {
@@ -1574,7 +1575,7 @@ export const STRINGS_ZH: StringsCatalog = {
           failed: "失败",
           stale: "已过期",
           untested: "没测",
-          passed_unfalsified: "通过但无独立验收证明",
+          passed_unfalsified: "未验证",
           passed_verified: "已验证",
         })[status]
       }`,
@@ -2671,13 +2672,14 @@ export const STRINGS_ZH: StringsCatalog = {
     boardVersion: "你在看板上的改动",
     branchVersion: (branch: string) => `${branch} 分支上的版本`,
     revision: (rev: number | null) => (rev === null ? "版本未知" : `版本 ${rev}`),
+    commit: (sha: string) => `提交 ${sha}`,
     keepBoard: "保留看板改动",
     keepBoardHint: (branch: string) => `保留你的改动，之后可以提交到 ${branch}。`,
     useBranch: "使用分支版本",
     useBranchHint: (branch: string) => `看板改为 ${branch} 上的内容，你的改动会放到一边。`,
     askReconcile: "请主 Agent 合并两个版本",
-    reconcileMessage: (branch: string, boardRev: number | null, branchRev: number | null) =>
-      `看板现在有两个版本：我在看板上的改动（版本 ${boardRev ?? "?"}）和 ${branch} 分支上的版本（版本 ${branchRev ?? "?"}）。请把两者合到一起，要丢掉任何一边的内容前先问我。`,
+    reconcileMessage: (branch: string, boardVersion: string, branchVersion: string) =>
+      `看板现在有两个版本：我在看板上的改动（${boardVersion}）和 ${branch} 分支上的版本（${branchVersion}）。请把两者合到一起，要丢掉任何一边的内容前先问我。`,
     close: "关闭",
     checksNotSetUp: "检查还没配置",
     reportProblems: {

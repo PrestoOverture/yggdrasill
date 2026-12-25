@@ -2161,7 +2161,8 @@ pre {
   text-align: left;
   font: inherit;
   cursor: pointer;
-  overflow: hidden;
+  /* The subtitle wraps and may hang below the button. */
+  overflow: visible;
   z-index: 2;
   transition: opacity 0.14s ease;
 }
@@ -2189,14 +2190,16 @@ pre {
 .board-tree-branch-status {
   position: absolute;
   left: 20px;
-  right: 4px;
+  right: 0;
   top: calc(50% + 8px);
   font-size: 10px;
-  line-height: 1.2;
+  line-height: 12px;
   color: var(--text-muted);
-  white-space: nowrap;
   overflow: hidden;
-  text-overflow: ellipsis;
+}
+
+.board-tree-branch-status > span {
+  white-space: nowrap;
 }
 
 .board-free-slot {
@@ -4470,10 +4473,6 @@ pre {
   color: var(--text-muted);
 }
 
-.board-tree-feature[data-filter-dimmed="true"] {
-  opacity: 0.24;
-}
-
 .board-tree-feature[data-work-status="working"] .board-tree-feature-btn {
   background: color-mix(in srgb, var(--accent) 5%, transparent);
 }
@@ -4625,6 +4624,20 @@ pre {
 
 .board-tree-feature[data-salience="needs_you"] .board-tree-feature-name {
   font-weight: 600;
+}
+
+/*
+ * While a filter is on it alone decides how strong a feature is, over salience, hover, focus and
+ * selection. Keep these after the rules above: three classes, so the later rule wins a tie.
+ */
+.board-view .board-tree-feature[data-filter-match="true"]:not(.is-dragging) {
+  opacity: 1;
+}
+
+.board-view .board-tree-feature[data-filter-dimmed="true"],
+.board-view .board-tree-twigs > g[data-filter-dimmed="true"],
+.board-view .board-tree-samples > g[data-filter-dimmed="true"] {
+  opacity: 0.24;
 }
 
 .board-node-markers {
@@ -4943,11 +4956,12 @@ pre {
   white-space: nowrap;
 }
 
-.board-sync-badge:hover:not(:disabled) {
+.board-sync-badge:hover:not(:disabled, [aria-disabled="true"]) {
   color: var(--text);
 }
 
-.board-sync-badge:disabled {
+.board-sync-badge:disabled,
+.board-sync-badge[aria-disabled="true"] {
   cursor: default;
   opacity: 0.6;
 }
@@ -5050,9 +5064,15 @@ pre {
   font-size: 11px;
 }
 
-.board-popover-choice:disabled {
+.board-popover-choice:disabled,
+.board-popover-choice[aria-disabled="true"] {
   cursor: default;
   opacity: 0.6;
+}
+
+.board-ask .btn[aria-disabled="true"] {
+  opacity: 0.48;
+  cursor: default;
 }
 
 .board-pill-reason {
@@ -5194,6 +5214,12 @@ pre {
 
 .board-ask-settings {
   margin-left: 6px;
+}
+
+/* Under the Ready row, on the side of its Merge button. */
+.m8-live-task-binding {
+  padding: 0 8px 4px;
+  text-align: right;
 }
 
 /* A narrow header opens details from the start of the row, so they stay on screen. */

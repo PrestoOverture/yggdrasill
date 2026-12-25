@@ -129,6 +129,42 @@ export function candidateFrozenBindingRev(
   return ready ? ready.frozenBindingRev : workItem.frozenBindingRev;
 }
 
+// ---- Keyboard focus ----
+
+/**
+ * After a control the person used has gone, puts the focus on the first of `selectors` that is there.
+ * Focus that is anywhere else is left alone.
+ */
+export function focusIfLost(
+  root: Pick<ParentNode, "querySelector"> | null,
+  selectors: readonly string[],
+  doc: { activeElement: unknown; body: unknown } = document,
+): void {
+  if (!root || (doc.activeElement && doc.activeElement !== doc.body)) return;
+  for (const selector of selectors) {
+    const target = root.querySelector<HTMLElement>(selector);
+    if (target) return target.focus();
+  }
+}
+
+// ---- Staying readable ----
+
+/** How far left a box that starts at `left` has to move so that its right side stays on the screen. */
+export function onScreenShift(left: number, width: number, viewportWidth: number, margin = 8): number {
+  const over = left + width - (viewportWidth - margin);
+  return over > 0 ? -Math.max(0, Math.min(over, left - margin)) : 0;
+}
+
+/**
+ * How many lines a branch's subtitle may take before it would run into the next branch's name,
+ * given the distance between the two branches' centres. No next branch, no limit.
+ */
+export function branchSubtitleLines(centreDistancePx: number | undefined): number | undefined {
+  if (centreDistancePx === undefined) return undefined;
+  // Name half-heights (8px each side) are taken; one line is 12px.
+  return Math.max(1, Math.floor((centreDistancePx - 16) / 12));
+}
+
 // ---- Publication ----
 
 export type BoardPublication =
@@ -138,6 +174,9 @@ export type BoardPublication =
       branch: string;
       boardRev: number | null;
       branchRev: number | null;
+      /** Short commit ids: they tell the two versions apart when the revisions are equal. */
+      boardCommit: string | null;
+      branchCommit: string | null;
       keep: BoardSyncIntent | null;
       useBranch: BoardSyncIntent | null;
       reconcileMessage: string;
@@ -151,14 +190,21 @@ export function buildBoardPublication(scene: BoardScene, locale: UiLocale = getU
     scene.hud.boardSyncIntents?.find(entry => entry.code === code) ?? null;
   if (sync.state === "pending") return { state: "pending", branch: sync.branch, commit: intent("commit_board") };
   const boardRev = sync.refRev ?? null, branchRev = sync.branchRev ?? null;
+  const boardCommit = sync.refSha?.slice(0, 7) || null;
+  const branchCommit = scene.hud.head.slice(0, 7) || null;
+  const text = getStrings(locale).boardTruth;
+  const version = (rev: number | null, commit: string | null) =>
+    [text.revision(rev), commit && text.commit(commit)].filter(Boolean).join(" · ");
   return {
     state: "diverged",
     branch: sync.branch,
     boardRev,
     branchRev,
+    boardCommit,
+    branchCommit,
     keep: intent("keep_board"),
     useBranch: intent("use_branch"),
-    reconcileMessage: getStrings(locale).boardTruth.reconcileMessage(sync.branch, boardRev, branchRev),
+    reconcileMessage: text.reconcileMessage(sync.branch, version(boardRev, boardCommit), version(branchRev, branchCommit)),
     reconcileKey: `reconcile:${sync.branch}:${boardRev}:${branchRev}`,
   };
 }
@@ -256,6 +302,13 @@ export function createCoordinatorRequestStore(send: (projectId: string, text: st
           noCoordinator: (error as { code?: unknown } | null)?.code === "coordinator_required",
         });
       }
+    },
+    /** A coordinator is set now, so "none is set up" is no longer true. */
+    clearNoCoordinator(projectId: string) {
+      const prefix = id(projectId, "");
+      const next = new Map([...entries].filter(([entry, state]) =>
+        !(entry.startsWith(prefix) && state.status === "failed" && state.noCoordinator)));
+      if (next.size !== entries.size) commit(next);
     },
     /** A problem that went away may be asked about again if it comes back. */
     forget(projectId: string, keyPrefix: string) {
