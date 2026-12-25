@@ -34,6 +34,11 @@
  *   waiting=arrive                              "conduit" asks for an approval and then a question, ten
  *                                               seconds in: time to hide the tab for a notification
  *   tasks=loose                                 two Tasks without a feature run and nothing waits
+ *
+ * A remembered Merge (merge-in-one-click); Merge on Task #19 also leads there without the URL:
+ *
+ *   merge=waiting                               #19 rebuilds and merges by itself, #18 waits for it,
+ *                                               and #14 fell back: it needs a new click
  */
 import { boardSyncSchema, type BoardSync, type BoardSyncIntent, type BoardView } from "@ygg/protocol";
 import { formatBoardSyncRefusal, type BoardSyncActionResult } from "../state/board-truth.js";
@@ -51,6 +56,7 @@ export type DemoBoardOptions = {
   merged?: "clone";
   waiting?: "projects" | "arrive";
   tasks?: "loose";
+  merge?: "waiting";
 };
 
 const CHOICES = {
@@ -62,6 +68,7 @@ const CHOICES = {
   merged: ["clone"],
   waiting: ["projects", "arrive"],
   tasks: ["loose"],
+  merge: ["waiting"],
 } as const;
 
 export function parseDemoBoardOptions(params: URLSearchParams): DemoBoardOptions {

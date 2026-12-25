@@ -3,8 +3,10 @@ import type { ConversationEntry, WorkItem } from "@ygg/protocol";
 import { STRINGS } from "../i18n/strings.js";
 import type { PendingLandConfirmation } from "../state/m8-checks.js";
 import { getActiveMergeRebuild, getActiveMergeRefusal } from "../state/m8-tasks.js";
+import { waitingMergeText } from "../state/pending-merge.js";
 import type { ReadyLine } from "../state/waiting.js";
 import { LandConfirmationBox, MergeRebuildNotice, MergeRefusalNotice } from "./CheckEvidence.js";
+import { MergeFallbackLine, TakeBackButton, type TakeBackMergeFn } from "./PendingMerge.js";
 import { WaitingTime } from "./WaitingTime.js";
 
 type ReadyTaskLinesProps = {
@@ -18,6 +20,7 @@ type ReadyTaskLinesProps = {
   onLandClick: (workItem: WorkItem) => void;
   onConfirmLand: (confirmation: PendingLandConfirmation, workItem: WorkItem) => void;
   onCancelLand: () => void;
+  onTakeBack?: TakeBackMergeFn;
 };
 
 /** The Ready Tasks of the tray. Merging goes through the same code as on the Task row. */
@@ -36,8 +39,14 @@ export function ReadyTaskLines(props: ReadyTaskLinesProps) {
         const refusal = merging ? null : getActiveMergeRefusal(item, props.entries);
         const rebuild = merging ? null : getActiveMergeRebuild(item, props.entries);
         const confirmation = confirmingId === item.id ? props.confirmation!.confirmation : null;
+        const pending = merging ? undefined : item.pendingMerge;
         return (
-          <li key={item.id} className="m8-tray-ready" data-tray-ready={item.id}>
+          <li
+            key={item.id}
+            className="m8-tray-ready"
+            data-tray-ready={item.id}
+            data-merge-waiting={pending ? "true" : undefined}
+          >
             <div className="m8-tray-ready-line">
               <button
                 type="button"
@@ -47,16 +56,27 @@ export function ReadyTaskLines(props: ReadyTaskLinesProps) {
               >
                 {item.title}
               </button>
-              <WaitingTime since={item.state === "ready" ? item.readyAt : undefined} />
-              <button
-                type="button"
-                className="btn btn-xs btn-primary m8-tray-merge-btn"
-                disabled={props.disconnected || merging || (item.state === "ready" && Boolean(item.hostCheckRunning))}
-                onClick={() => props.onLandClick(item)}
-              >
-                {merging ? STRINGS.legibility.states.merging : STRINGS.legibility.merge}
-              </button>
+              {pending ? (
+                <div className="m8-merge-wait">
+                  <span role="status">{waitingMergeText(pending)}</span>
+                  <TakeBackButton taskId={item.id} onTakeBack={props.onTakeBack} disabled={props.disconnected} />
+                </div>
+              ) : (
+                <>
+                  <WaitingTime since={item.state === "ready" ? item.readyAt : undefined} />
+                  <button
+                    key="merge"
+                    type="button"
+                    className="btn btn-xs btn-primary m8-tray-merge-btn"
+                    disabled={props.disconnected || merging || (item.state === "ready" && Boolean(item.hostCheckRunning))}
+                    onClick={() => props.onLandClick(item)}
+                  >
+                    {merging ? STRINGS.legibility.states.merging : STRINGS.legibility.merge}
+                  </button>
+                </>
+              )}
             </div>
+            {!merging && !refusal && <MergeFallbackLine fallback={item.mergeFallback} />}
             {refusal && <MergeRefusalNotice refusal={refusal} compact />}
             {rebuild && <MergeRebuildNotice rebuild={rebuild} compact />}
             {props.error?.workItemId === item.id && (

@@ -37,6 +37,27 @@ function formatTaskStateZh(state: string): string {
 }
 
 export const STRINGS_EN = {
+  mergeWait: {
+    line: "Merges when checks pass",
+    lineAfter: (taskNumber: number) => `Merges when checks pass, after #${taskNumber}`,
+    takeBack: "Take back",
+    takeBackTitle: "Take back your Merge click",
+    takeBackFailed: "Couldn't take the merge back. Try again.",
+    alreadyStarted: "The merge has already started.",
+    sectionTitle: "Merging by itself",
+    status: "Merge queued",
+    fallback: (reason: string) => `Didn't merge by itself: ${reason}.`,
+    reasons: {
+      checks_incomplete: "some checks were skipped or couldn't run",
+      checks_failed: "the new checks failed",
+      conflict: "it conflicts with the target branch",
+      not_approved: "the coordinator didn't approve it",
+      acceptance_failed: "acceptance didn't pass",
+      worker_changed: "the worker had to change something",
+      new_message: "the Task got a new message",
+      interrupted: "the Task stopped before it could merge",
+    },
+  },
   waiting: {
     minutes: (minutes: number) => `waiting ${minutes} min`,
     hours: (hours: number, minutes: number) => minutes ? `waiting ${hours} h ${minutes} min` : `waiting ${hours} h`,
@@ -1477,6 +1498,27 @@ type WidenStrings<T> = T extends string
 export type StringsCatalog = WidenStrings<typeof STRINGS_EN>;
 
 export const STRINGS_ZH: StringsCatalog = {
+  mergeWait: {
+    line: "检查通过后自动合并",
+    lineAfter: (taskNumber: number) => `#${taskNumber} 处理完后，检查通过即自动合并`,
+    takeBack: "撤回",
+    takeBackTitle: "撤回这次合并点击",
+    takeBackFailed: "没能撤回合并，请再试一次。",
+    alreadyStarted: "合并已经开始。",
+    sectionTitle: "自动合并中",
+    status: "等待自动合并",
+    fallback: (reason: string) => `没有自动合并：${reason}。`,
+    reasons: {
+      checks_incomplete: "部分检查被跳过或无法运行",
+      checks_failed: "新的检查未通过",
+      conflict: "与目标分支有冲突",
+      not_approved: "主 Agent 没有批准",
+      acceptance_failed: "验收未通过",
+      worker_changed: "worker 不得不做了改动",
+      new_message: "任务收到了新消息",
+      interrupted: "任务在合并前停下了",
+    },
+  },
   waiting: {
     minutes: (minutes: number) => `已等 ${minutes} 分钟`,
     hours: (hours: number, minutes: number) => minutes ? `已等 ${hours} 小时 ${minutes} 分钟` : `已等 ${hours} 小时`,

@@ -1,3 +1,5 @@
+import type { MergeFallback } from "@ygg/protocol";
+import { MergeFallbackLine } from "./PendingMerge.js";
 import { useEffect, useId, useState } from "react";
 import { FrozenBindingNote } from "./BoardTruth.js";
 import type { BoardIntent, BoardM8Decision, BoardM8Intent, BoardM8Ready, WorkItem } from "@ygg/protocol";
@@ -313,10 +315,12 @@ export function BoardM8ReadyCard({
   mutationBusy,
   mergeRefusal = null,
   mergeRebuild = null,
+  mergeFallback,
   isLanding = false,
   onDispatchIntent,
   onDispatchM8,
 }: {
+  mergeFallback?: MergeFallback;
   item: BoardM8Ready;
   features: readonly BoardFeatureLinkViewModel[];
   featurePrefix?: string;
@@ -498,6 +502,8 @@ export function BoardM8ReadyCard({
           onCancel={() => setServerConfirmation(null)}
         />
       )}
+
+      {!isMerging && !visibleRefusal && <MergeFallbackLine fallback={mergeFallback} locale={boardLocale} />}
 
       <div className="board-m8-ready-actions">
         <button

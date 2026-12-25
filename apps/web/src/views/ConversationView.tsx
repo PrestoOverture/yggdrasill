@@ -1017,6 +1017,7 @@ export function ConversationView({
                     onLandClick={wi => void handleLandRowClick(wi, "row")}
                     onConfirmLand={(confirm, wi) => void handleConfirmRowLand(confirm, wi)}
                     onCancelLand={() => setPendingLandConfirm(null)}
+                    onTakeBack={cardCallbacks.onTakeBackMerge}
                   />
                 );
               }
@@ -1258,6 +1259,7 @@ export function ConversationView({
               onLandClick={wi => void handleLandRowClick(wi, "tray")}
               onConfirmLand={(confirm, wi) => void handleConfirmRowLand(confirm, wi)}
               onCancelLand={() => setPendingLandConfirm(null)}
+              onTakeBack={cardCallbacks.onTakeBackMerge}
             />
           ) : null}
         />

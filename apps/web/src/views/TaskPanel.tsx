@@ -85,6 +85,7 @@ import {
   MergeRefusalNotice,
   ReviewVerdictLine,
 } from "./CheckEvidence.js";
+import { MergeFallbackLine, WaitingMergeLine } from "./PendingMerge.js";
 import { WaitingTime } from "./WaitingTime.js";
 import {
   ConversationCardView,
@@ -561,8 +562,19 @@ export function TaskPanel({
             <span className="m8-tone-dot" data-tone={statusMeta.tone} aria-hidden="true" />
             <span>{statusMeta.label}</span>
           </span>
-          {workItem.state === "ready" && <WaitingTime since={workItem.readyAt} />}
+          {workItem.state === "ready" && !workItem.pendingMerge && <WaitingTime since={workItem.readyAt} />}
         </div>
+
+        {/* The Merge tab shows the same line where its button was. */}
+        {workItem.pendingMerge && activeTab !== "land" && (
+          <WaitingMergeLine
+            taskId={workItem.id}
+            pendingMerge={workItem.pendingMerge}
+            onTakeBack={cardCallbacks.onTakeBackMerge}
+            disabled={disconnected}
+          />
+        )}
+        {activeTab !== "land" && !activeMergeRefusal && <MergeFallbackLine fallback={workItem.mergeFallback} />}
 
         {reviewBlockedByCardId && (
           <button
@@ -768,7 +780,7 @@ export function TaskPanel({
                   />
                 </div>
               )}
-              {workItem.detail && !activeConflictMarkers && !activeMergeRefusal && !activeMergeRebuild && (
+              {workItem.detail && !activeConflictMarkers && !activeMergeRefusal && !activeMergeRebuild && !workItem.pendingMerge && (
                 <div className="muted-note">{workItem.detail}</div>
               )}
             </div>
@@ -1115,7 +1127,18 @@ export function TaskPanel({
                   </div>
                 )}
 
-              {!actions.canLand && !workItem.hostCheckRunning && (
+              {!landBusy && !activeMergeRefusal && <MergeFallbackLine fallback={workItem.mergeFallback} />}
+
+              {workItem.pendingMerge && (
+                <WaitingMergeLine
+                  taskId={workItem.id}
+                  pendingMerge={workItem.pendingMerge}
+                  onTakeBack={cardCallbacks.onTakeBackMerge}
+                  disabled={disconnected}
+                />
+              )}
+
+              {!actions.canLand && !workItem.hostCheckRunning && !workItem.pendingMerge && (
                 workItem.state === "landing" ? (
                   <div className="m8-land-actions">
                     <button type="button" className="btn btn-primary" disabled>

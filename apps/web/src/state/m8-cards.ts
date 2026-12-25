@@ -588,8 +588,11 @@ export function deriveCardActions(
           })
         : null;
       const hostCheckRunning = Boolean(candidateMatches && workItem?.hostCheckRunning);
+      const waitingMerge = Boolean(workItem?.pendingMerge);
       let disabledReason: string | null = null;
-      if (!candidateMatches) {
+      if (workItem?.pendingMerge && !supersededByNewerCard) {
+        disabledReason = null; // the card says that it merges by itself
+      } else if (!candidateMatches) {
         if (!workItem) {
           disabledReason = STRINGS.cards.taskUnavailableReason;
         } else if (rebuildMatch) {
@@ -610,7 +613,7 @@ export function deriveCardActions(
         disabledReason = STRINGS.cards.hostCheckRunningReason;
       }
       const baseBehind =
-        candidateMatches && workItem?.state === "ready" ? (workItem.baseBehindBy ?? 0) : 0;
+        candidateMatches && !waitingMerge && workItem?.state === "ready" ? (workItem.baseBehindBy ?? 0) : 0;
       const liveHostCheck = candidateMatches
         ? (workItem?.hostCheck ?? card.candidate.hostCheck)
         : undefined;
@@ -623,6 +626,7 @@ export function deriveCardActions(
         !hostCheckPassedForCandidate;
       const canRunHostCheck = Boolean(
         candidateMatches &&
+          !waitingMerge &&
           !hostCheckRunning &&
           card.candidate.checks.outcome === "partial" &&
           workItem?.state === "ready" &&
@@ -632,7 +636,7 @@ export function deriveCardActions(
       return {
         kind: "task_ready",
         isSettled: !candidateMatches,
-        canLand: candidateMatches && !hostCheckRunning,
+        canLand: candidateMatches && !hostCheckRunning && !waitingMerge,
         needsChecksUnavailableConfirm:
           candidateMatches && !hostCheckRunning && card.candidate.checks.outcome === "unavailable",
         needsPartialChecksConfirm: isPartialChecks,
@@ -717,6 +721,7 @@ export function deriveCardActions(
         !supersededByNewerCard &&
           workItem &&
           workItem.state === "ready" &&
+          !workItem.pendingMerge &&
           !workItem.hostCheckRunning &&
           (workItem.baseBehindBy ?? 0) > 0,
       );

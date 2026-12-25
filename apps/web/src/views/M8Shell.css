@@ -4644,3 +4644,107 @@
   justify-content: flex-end;
   min-height: 15px;
 }
+
+/* A Merge click the server remembers: one quiet line and a small way back. */
+.m8-take-back {
+  flex: none;
+  padding: 1px 4px;
+  border: 0;
+  background: none;
+  color: var(--text-muted);
+  font: inherit;
+  font-size: 12px;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.m8-take-back:hover:not(:disabled) {
+  color: var(--text);
+}
+
+.m8-take-back:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.m8-take-back-error {
+  color: var(--danger, #dc2626);
+  font-size: 12px;
+}
+
+.m8-merge-wait {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 8px;
+  color: var(--text-muted);
+  font-size: 12px;
+}
+
+.m8-merge-fallback {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: 12px;
+}
+
+.m8-live-task-fallback {
+  padding: 0 10px;
+}
+
+.m8-live-task-row-wrap[data-merge-waiting] .m8-live-task-status {
+  max-width: 70%;
+  color: var(--text-muted);
+  font-weight: 400;
+}
+
+/* In the tray the line stays where Merge was, at the same height. */
+.m8-tray-ready-line .m8-merge-wait {
+  flex: 0 1 auto;
+  justify-content: flex-end;
+  min-height: 24px;
+}
+
+/* Narrow: the status takes its own line instead of squeezing the title away. */
+@media (max-width: 640px) {
+  .m8-live-task-row-wrap[data-merge-waiting] .m8-live-task-row-btn {
+    flex-wrap: wrap;
+    row-gap: 0;
+  }
+
+  .m8-live-task-row-wrap[data-merge-waiting] .m8-live-task-status {
+    flex-basis: 100%;
+    max-width: 100%;
+    white-space: normal;
+    text-align: left;
+  }
+
+  .m8-live-task-row-wrap[data-merge-waiting] :is(.m8-live-task-sep, .m8-live-task-elapsed) {
+    display: none;
+  }
+}
+
+/* Take back stands where Merge stood, at the same height, so nothing jumps. */
+.m8-live-task-actions .m8-take-back,
+.m8-tray-ready-line .m8-take-back {
+  min-height: 28px;
+}
+
+@media (max-width: 640px) {
+  .m8-tray-ready[data-merge-waiting] .m8-tray-ready-line {
+    flex-wrap: wrap;
+    row-gap: 0;
+  }
+
+  .m8-tray-ready[data-merge-waiting] :is(.m8-tray-ready-title, .m8-merge-wait) {
+    flex-basis: 100%;
+    justify-content: space-between;
+  }
+
+  .m8-tray-ready[data-merge-waiting] .m8-take-back {
+    min-height: 0;
+  }
+
+  .m8-tray-ready[data-merge-waiting] .m8-merge-wait {
+    min-height: 0;
+  }
+}

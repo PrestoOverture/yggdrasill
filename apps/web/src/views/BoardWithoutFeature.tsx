@@ -1,6 +1,7 @@
-import type { BoardM8WithoutFeature } from "@ygg/protocol";
+import type { BoardM8WithoutFeature, WorkItem } from "@ygg/protocol";
 import { getStrings, type UiLocale } from "../i18n/strings.js";
 import type { BoardM8DispatchFn } from "./BoardM8Cards.js";
+import { WaitingMergeLine, type TakeBackMergeFn } from "./PendingMerge.js";
 
 /** Running and waiting Tasks that name no feature, which the map can't show. */
 export function WithoutFeatureSection({
@@ -9,7 +10,11 @@ export function WithoutFeatureSection({
   locale,
   onDispatchM8,
   onShowApproval,
+  workItemsById,
+  onTakeBack,
 }: {
+  workItemsById?: ReadonlyMap<string, WorkItem>;
+  onTakeBack?: TakeBackMergeFn;
   tasks: readonly BoardM8WithoutFeature[];
   disconnected: boolean;
   locale?: UiLocale;
@@ -24,6 +29,8 @@ export function WithoutFeatureSection({
       <ul className="board-m8-coming-up-list">
         {tasks.map(task => {
           const running = task.state.code === "working" || task.state.code === "reviewing" || task.state.code === "landing";
+          const live = workItemsById?.get(task.workItemId);
+          const pendingMerge = live ? live.pendingMerge : task.pendingMerge;
           return (
             <li key={task.workItemId} className="board-m8-coming-up-item" data-without-feature={task.workItemId}>
               <div className="board-m8-coming-up-row">
@@ -46,6 +53,15 @@ export function WithoutFeatureSection({
                 </button>
                 <span className="board-m8-state-pill">{task.state.text}</span>
               </div>
+              {pendingMerge && (
+                <WaitingMergeLine
+                  taskId={task.workItemId}
+                  pendingMerge={pendingMerge}
+                  onTakeBack={onTakeBack}
+                  disabled={disconnected}
+                  locale={locale}
+                />
+              )}
               {running && !task.executing && !task.blockedBy && (
                 <div className="board-m8-coming-up-blocker">{strings.waiting.notRunning}</div>
               )}

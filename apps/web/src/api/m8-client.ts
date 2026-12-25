@@ -152,6 +152,8 @@ export interface M8Client {
     taskId: string,
     payload: LandWorkItemRequest,
   ): Promise<LandWorkItemResult>;
+  /** Refused with 409 and `merge_started` or `no_pending_merge`. */
+  takeBackMerge(projectId: string, taskId: string): Promise<WorkItem>;
 }
 
 async function parseJsonBody(response: Response): Promise<unknown> {
@@ -431,6 +433,18 @@ export function createHttpM8Client(token: string | null, options: HttpM8ClientOp
         );
       }
       return { status: "accepted", workItem: workItemSchema.parse(raw) };
+    },
+
+    async takeBackMerge(projectId, taskId) {
+      const response = await request(
+        `${projectBase(projectId)}/tasks/${encodeURIComponent(taskId)}/land/take-back`,
+        { method: "POST" },
+      );
+      const raw = await parseJsonBody(response);
+      if (!response.ok) {
+        throw new ApiClientError(response.status, formatErrorPayload(response.status, raw), extractErrorCode(raw));
+      }
+      return workItemSchema.parse(raw);
     },
 
     async landWorkItem(projectId, taskId, payload) {

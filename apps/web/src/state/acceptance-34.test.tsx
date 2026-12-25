@@ -97,7 +97,7 @@ describe("34.2 D3: rebuild event and Ready header are localized", () => {
     );
   });
 
-  test("while rebuilding, the Task thread (ZH) shows the localized event and the Ready card header reads Rebuilding, not Ready to merge", async () => {
+  test("while rebuilding, the Task thread (ZH) shows the localized event and the Ready card header says the merge is queued, not Ready to merge", async () => {
     const stub = createM8StubRuntime();
     const before = (await stub.m8.listWorkItems("records")).workItems.find(w => w.id === "task-19")!;
     const landed = await stub.m8.landWorkItem("records", "task-19", {
@@ -137,10 +137,10 @@ describe("34.2 D3: rebuild event and Ready header are localized", () => {
     expect(html).not.toContain(SERVER_REBUILD_DETAIL);
     expect(html).not.toContain("Rebuilding and checking");
 
-    // The Ready card's header label is the rebuilding state, never 可以合并.
+    // The Ready card's header says that the merge waits, never 可以合并.
     const readyCardHtml = html.slice(html.indexOf('data-card-kind="task_ready"'));
     const headerLabel = /class="m8-card-kind-label"[^>]*>([^<]*)</.exec(readyCardHtml)?.[1];
-    expect(headerLabel).toBe(STRINGS_ZH.task.status.rebuilding);
+    expect(headerLabel).toBe(STRINGS_ZH.mergeWait.status);
     expect(html).not.toContain(`>${STRINGS_ZH.cards.kinds.task_ready}<`);
 
     // Same in English.
@@ -157,7 +157,8 @@ describe("34.2 D3: rebuild event and Ready header are localized", () => {
         callbacks={noopCallbacks}
       />,
     );
-    expect(enCard).toContain(`data-merge-rebuilding="true">${STRINGS_EN.task.status.rebuilding}<`);
+    expect(enCard).toContain(`>${STRINGS_EN.mergeWait.status}<`);
+    expect(enCard).toContain(STRINGS_EN.mergeWait.line);
     expect(enCard).not.toContain(`>${STRINGS_EN.cards.kinds.task_ready}<`);
   });
 });

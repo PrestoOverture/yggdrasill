@@ -32,11 +32,11 @@ export function formatWaiting(since: string | undefined, nowMs: number, strings:
   return strings.waiting.days(Math.floor(minutes / (24 * 60)));
 }
 
-export type ReadyLine = Extract<WorkItem, { state: "ready" | "landing" }>;
+export type ReadyLine = WorkItem;
 
-/** Ready and merging Tasks by number: a line keeps its place from the Merge click until it leaves. */
+/** Ready, merging and waiting-to-merge Tasks by number: a line keeps its place from the Merge click until it leaves. */
 export function readyLines(workItems: readonly WorkItem[]): ReadyLine[] {
   return workItems
-    .filter((item): item is ReadyLine => item.state === "ready" || item.state === "landing")
+    .filter(item => item.state === "ready" || item.state === "landing" || item.pendingMerge)
     .sort((a, b) => a.number - b.number);
 }

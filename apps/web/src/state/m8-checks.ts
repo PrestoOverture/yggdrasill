@@ -137,6 +137,7 @@ export function canRunHostCheckForWorkItem(workItem: WorkItem | undefined): bool
   return Boolean(
     workItem &&
       workItem.state === "ready" &&
+      !workItem.pendingMerge &&
       !workItem.hostCheckRunning &&
       workItem.checks.outcome === "partial",
   );
