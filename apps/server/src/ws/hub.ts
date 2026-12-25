@@ -1,5 +1,5 @@
 import {
-  clientMessageSchema, m8ClientMessageSchema, type BoardM8Signal, type M8ServerUpdate,
+  clientMessageSchema, m8ClientMessageSchema, type BoardM8Signal, type M8ServerUpdate, type ProjectWaiting, type ProjectWaitingSignal,
   type AgentEvent,
   type EventEnvelope,
   type Run,
@@ -25,7 +25,7 @@ export function createWebSocketHub(store: Store) {
     browserPeers.delete(peer);
   }
 
-  function broadcast(message: ServerMessage): void {
+  function broadcast(message: ServerMessage | BoardM8Signal | ProjectWaitingSignal): void {
     const encoded = JSON.stringify(message);
     for (const peer of livePeers) peer.send(encoded);
   }
@@ -61,7 +61,7 @@ export function createWebSocketHub(store: Store) {
         const snapshot: ServerMessage = {
           type: "snapshot",
           sessions: store.listSessions(),
-          projects: store.listProjects(),
+          projects: store.listProjectsWaiting(),
         };
         peer.send(JSON.stringify(snapshot));
         for (const envelope of store.replayEvents(hello.data.afterSeq)) {
@@ -115,9 +115,11 @@ export function createWebSocketHub(store: Store) {
     },
 
     publishBoardM8(projectId: string, revision: number): void {
-      const signal: BoardM8Signal = { type: "board_m8", projectId, revision };
-      const encoded = JSON.stringify(signal);
-      for (const peer of livePeers) peer.send(encoded);
+      broadcast({ type: "board_m8", projectId, revision });
+    },
+
+    publishWaiting(projectId: string, waiting: ProjectWaiting): void {
+      broadcast({ type: "project_waiting", projectId, waiting });
     },
   };
 }

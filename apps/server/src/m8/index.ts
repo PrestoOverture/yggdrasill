@@ -13,7 +13,7 @@ import type { SessionManager } from "../sessions/manager.js";
 import type { Store } from "../store/index.js";
 import type { CoordinatorTurn } from "../store/m8.js";
 import type { createWebSocketHub } from "../ws/hub.js";
-import { createBoardM8Signals, readBoardM8Snapshot } from "./board-snapshot.js";
+import { createBoardM8Signals, createWaitingSignals, readBoardM8Snapshot } from "./board-snapshot.js";
 import { inspectProject } from "./inspect.js";
 import { createCoordinator, personTurnText } from "./coordinator.js";
 import { personInstructions } from "./person-instructions.js";
@@ -44,9 +44,11 @@ export function createM8Engine(store: Store, sessions: SessionManager, hub: Retu
   acceptanceOptions?: AcceptanceRunOptions) {
   const timings = { ...defaults, ...overrides };
   const boardSignals = createBoardM8Signals(hub.publishBoardM8);
+  const waitingSignals = createWaitingSignals(store.m8.waiting, hub.publishWaiting);
   const projectState = createProjectState(store, frame => {
     hub.publishM8(frame);
     boardSignals.frame(frame);
+    waitingSignals(frame);
   }, timings.now, profileId => sessions.providerFingerprint(profileId, store.m8.providerKey));
   const { db, date, now } = projectState;
   const coordinator = createCoordinator(store, projectState, sessions, timings.wakeMs, reviewProgress, id => acceptance.readiness(id));

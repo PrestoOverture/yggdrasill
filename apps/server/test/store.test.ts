@@ -4,6 +4,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { openStore } from "../src/store/index.js";
+import type { TaskRecord } from "../src/store/m8.js";
 
 test("event sequence is global, strictly increasing, and persisted across reopen", async () => {
   const folder = await mkdtemp(join(tmpdir(), "ygg-store-"));
@@ -60,4 +61,23 @@ test("a project registered while Ask was the default keeps it, and a new one sta
   } finally {
     await rm(folder, { recursive: true, force: true });
   }
+});
+
+test("a Task that became Ready under an earlier version tells clients since when", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "ygg-ready-"));
+  try {
+    const filename = join(dir, "ygg.db");
+    const ready = "2026-12-20T10:00:00.000Z";
+    const old = openStore(filename);
+    const save = (id: string, state: string, readyAt?: string) =>
+      old.m8.tasks.set("project", id, { item: { id, state }, readyAt } as unknown as TaskRecord);
+    save("ready", "ready", ready);
+    save("unknown", "ready");
+    save("landing", "landing", ready);
+    old.close();
+    const store = openStore(filename);
+    expect(store.m8.tasks.list("project").map(({ item }) => item.readyAt)).toEqual([ready, undefined, undefined]);
+    expect(store.m8.waiting("project")).toEqual({ approvals: 0, questions: 0, ready: 2 });
+    store.close();
+  } finally { await rm(dir, { recursive: true, force: true }); }
 });

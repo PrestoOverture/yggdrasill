@@ -18,9 +18,11 @@ import { claimBoardVerify, runBoardTests } from "../src/board/run.js";
 import { boardStatePath, readBoardState, updateBoardState } from "../src/board/state.js";
 import type { BoardVerificationRecord } from "../src/board/verification.js";
 import { createBoardVerifier, type BoardVerifier } from "../src/board/verify.js";
+import { readBoardScene } from "../src/board/scene-cache.js";
 import { createBoardView } from "../src/board/view.js";
 import { boardUpkeep, runnerRecipes } from "../src/board/upkeep.js";
 import { createRequestHandler } from "../src/http/handler.js";
+import { readBoardM8Snapshot } from "../src/m8/board-snapshot.js";
 import { falsificationRecord, testCaseKey } from "../src/m8/falsification.js";
 import { readBoardTool } from "../src/mcp/board-tools.js";
 import { openStore } from "../src/store/index.js";
@@ -1596,11 +1598,82 @@ test("binding a formerly unmatched result clears the live warning and keeps the 
     await commit(root, "Tests");
     const repo = await openRepository(root);
     const testCommand = `printf '%s' '<testsuite file="${testFile}"><testcase name="${testName}"/></testsuite>' > "$YGG_JUNIT_PATH"`;
-    const run = await runBoardTests(repo, { ...board, features: [], testCommand });
+    const elsewhere = { ...board, features: [{ ...board.features[0], samples: [{ ...bound, test: { file: testFile, name: "absent" } }] }] };
+    const run = await runBoardTests(repo, { ...elsewhere, testCommand });
     expect(run.reportProblem?.kind).toBe("unmatched");
     const view = await createBoardView(root, board, { runs: [run] }, new Map());
     expect(view.features[0].status).toBe("passed_unfalsified");
     expect(compileBoardScene(view).hud.checkHealth).toBeUndefined();
     expect(readBoardState(await boardStatePath(repo)).runs[0].reportProblem?.kind).toBe("unmatched");
+  });
+});
+
+test("a report is unmatched only while a test is linked, also in runs recorded before the link or by an earlier version", async () => {
+  await withRepository(async ({ root, board }) => {
+    await commit(root, "Tests");
+    const repo = await openRepository(root);
+    const features = [{ ...board.features[0], samples: [unbound] }];
+    const linked = [{ ...board.features[0], samples: [{ ...bound, test: { file: testFile, name: "absent" } }] }];
+    const run = await runBoardTests(repo, { ...board, features });
+    expect(run).toMatchObject({ exitCode: 0 });
+    expect(run).not.toHaveProperty("reportProblem");
+    expect(run.results).toHaveLength(2);
+    const legacy = { ...run, error: "No match", reportProblem: { kind: "unmatched" as const, text: "No match" } };
+    for (const stored of [run, legacy]) {
+      const read = (features: Board["features"]) => createBoardView(root, { ...board, features }, { runs: [stored] }, new Map());
+      const before = await read(features);
+      expect(compileBoardScene(before).hud.checkHealth).toBeUndefined();
+      expect(before.lastRun).not.toHaveProperty("error");
+      expect(before.unboundTests).toContainEqual({ file: testFile, name: testName });
+      expect(compileBoardScene(await read(linked)).hud.checkHealth).toMatchObject({ state: "report_problem", kind: "unmatched" });
+      expect(compileBoardScene(await read(board.features)).hud.checkHealth).toBeUndefined();
+    }
+    const missing = await runBoardTests(repo, { ...board, features, testCommand: "true" });
+    expect(missing.reportProblem?.kind).toBe("missing");
+  });
+});
+
+test("a fresh clone counts features as Merged once every agreed sample passes in a clean run on its HEAD", async () => {
+  await withRepository(async ({ root, folder, board, store }) => {
+    const agreed: Sample = { ...bound, layer: "intent" };
+    const feature = (id: string, samples: Sample[], scope: Board["features"][number]["scope"] = { state: "planned" }) =>
+      ({ id, title: id, paths: ["src"], behaviours: [], samples, scope });
+    const skipped: Sample = { ...agreed, id: "skipped", test: { file: testFile, name: "Outer > Inner > skipped" } };
+    board.features = [
+      feature("done", [agreed, unbound]), feature("half", [agreed, { ...unbound, layer: "verdict" }]), feature("skipped", [agreed, skipped]),
+      feature("changed", [{ ...agreed, test: { ...agreed.test!, bodyHash: "000000000000" } }]),
+      feature("inferred", [bound]), feature("partial", [agreed], { state: "partial" }), feature("deferred", [agreed], { state: "deferred" }),
+    ];
+    await write(root, ".yggdrasill/board.json", JSON.stringify(board));
+    await commit(root, "Finished project");
+    const clone = join(folder, "clone");
+    await gitLine(folder, "clone", "--quiet", root, clone);
+    await gitLine(clone, "config", "user.name", "Teammate");
+    await gitLine(clone, "config", "user.email", "teammate@example.test");
+    const { project } = store.addProject(clone);
+    const repo = await openRepository(clone);
+    const source = { boardSnapshot: (id: string) => readBoardM8Snapshot(store, id, () => ({})) };
+    const filters = async () => (await readBoardScene(repo, store, project.id, source, { fresh: false })).scene.m8!.filterFeatureIds!;
+    const others = ["changed", "half", "inferred", "partial", "skipped"];
+    const unfinished = { merged: [], planned: ["changed", "done", ...others.slice(1)] };
+    expect(await filters()).toMatchObject(unfinished);
+
+    await write(clone, "src/draft.ts", "");
+    expect(await runBoardTests(repo, await loadBoard(clone))).toMatchObject({ exitCode: 0, dirty: true });
+    expect(await filters()).toMatchObject(unfinished);
+    await rm(join(clone, "src/draft.ts"));
+    const run = await runBoardTests(repo, await loadBoard(clone));
+    expect(run).toMatchObject({ exitCode: 0, dirty: false });
+    expect(await filters()).toMatchObject({ merged: ["done"], planned: others });
+
+    // A later clean run on the same commit replaces that evidence, and a new commit needs its own run.
+    const statePath = await boardStatePath(repo);
+    updateBoardState(statePath, state => { state.runs.push({ ...run, id: "failed", exitCode: 1 }); });
+    expect(await filters()).toMatchObject(unfinished);
+    updateBoardState(statePath, state => { state.runs.pop(); });
+    expect(await filters()).toMatchObject({ merged: ["done"] });
+    await write(clone, "notes.txt", "later\n");
+    await commit(clone, "Later commit");
+    expect(await filters()).toMatchObject(unfinished);
   });
 });
