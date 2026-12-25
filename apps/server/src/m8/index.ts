@@ -14,6 +14,7 @@ import type { Store } from "../store/index.js";
 import type { CoordinatorTurn } from "../store/m8.js";
 import type { createWebSocketHub } from "../ws/hub.js";
 import { createBoardM8Signals, createWaitingSignals, readBoardM8Snapshot } from "./board-snapshot.js";
+import { inspectProject } from "./inspect.js";
 import { createCoordinator, personTurnText } from "./coordinator.js";
 import { personInstructions } from "./person-instructions.js";
 import { createProjectState, type ProjectStateWrite } from "./project-state.js";
@@ -60,6 +61,8 @@ export function createM8Engine(store: Store, sessions: SessionManager, hub: Retu
   }, acceptanceOptions, (project, check): (() => void) | undefined => tasks.stageAcceptanceCheck(project, check));
   const tasks = createTasks(store, projectState, sessions, coordinator, timings.waitingMs, dataDir, hub.publishBoard, acceptance);
   let stopped = false;
+  const stopInspecting = new AbortController();
+  const inspections = new Set<Promise<unknown>>();
 
   function reviewProgress(current: Project) {
     tasks.watchReviews(current, timings.activityMs);
@@ -262,6 +265,15 @@ export function createM8Engine(store: Store, sessions: SessionManager, hub: Retu
     });
   }
 
+  /** Runs a command that can only look at the project. The sandbox replaces the person's approval. */
+  async function inspect(current: Project, command: string) {
+    const run = inspectProject(current.path, dataDir, command, { signal: stopInspecting.signal });
+    const settled = run.catch(() => {}).finally(() => inspections.delete(settled));
+    inspections.add(settled);
+    const result = await run;
+    return { ...result, output: sessions.redactTaskPatch(result.output, result.truncated) };
+  }
+
   async function createTask(current: Project, sessionId: string, input: CreateWorkItemRequest) {
     const id = current.id;
     const turn = activeCoordinator(current, sessionId);
@@ -272,15 +284,27 @@ export function createM8Engine(store: Store, sessions: SessionManager, hub: Retu
     if (activeCoordinator(current, sessionId).id !== turn.id) throw new ApiError(409, "The coordinator turn has ended");
     const result = projectState.write(id, tx => {
       const records = tasks.records(id);
-      const needsConfirmation = [turn.chainId, ...(turn.relatedChainIds ?? [])].some(chainId =>
+      // The person started this turn, so the Tasks carry out what they asked for or agreed to.
+      const personStarted = turn.kind === "user" || Boolean(turn.carried);
+      const needsConfirmation = !personStarted && [turn.chainId, ...(turn.relatedChainIds ?? [])].some(chainId =>
         records.filter(record => record.chainId === chainId || record.relatedChainIds?.includes(chainId)).length >= 2);
-      if (!needsConfirmation) return create(tx, turn.chainId, turn.relatedChainIds);
-      const pending = db.decisions.list(id).find(decision => decision.chainId === turn.chainId &&
-        JSON.stringify(decision.request) === JSON.stringify(request) &&
-        projectState.cards(id).some(({ id, card }) => id === decision.cardId && card.kind === "question" && !card.resolution));
-      if (pending) return db.entries.get(id, pending.cardId);
+      const open = db.decisions.list(id).flatMap(decision => {
+        const entry = JSON.stringify(decision.request) === JSON.stringify(request) && db.entries.get(id, decision.cardId);
+        return entry && entry.kind === "card" && entry.card.kind === "question" && !entry.card.resolution
+          ? [{ decision, entry: { ...entry, card: entry.card } }] : [];
+      });
+      if (!needsConfirmation) {
+        // A card that still asks about this same Task would create it a second time.
+        if (personStarted) for (const { entry } of open) {
+          tx.entry({ ...entry, card: { ...entry.card, resolution: { status: "cancelled", resolvedAt: date() } } });
+        }
+        return create(tx, turn.chainId, turn.relatedChainIds);
+      }
+      const pending = open.find(({ decision }) => decision.chainId === turn.chainId);
+      if (pending) return pending.entry;
       const card = tx.card({ kind: "question", sessionId,
-        text: `Start another Task from this request, “${request.title}”? Reply “confirm” or “decline”.`, resolution: null });
+        text: `Start another Task from this request, “${request.title}”? Reply “confirm” or “decline”.`,
+        taskConfirmation: { title: request.title }, resolution: null });
       db.decisions.set(id, card.id, { chainId: turn.chainId, relatedChainIds: turn.relatedChainIds, cardId: card.id, request });
       return card;
     });
@@ -344,6 +368,7 @@ export function createM8Engine(store: Store, sessions: SessionManager, hub: Retu
     profileChanged: projectState.profileChanged,
     async shutdown() {
       stopped = true;
+      stopInspecting.abort(new ApiError(409, "Server is stopping"));
       clearInterval(timer);
       clearInterval(tempTimer);
       boardSignals.stop();
@@ -351,6 +376,7 @@ export function createM8Engine(store: Store, sessions: SessionManager, hub: Retu
       coordinator.stop();
       const acceptanceDrain = acceptance.stop();
       await sessions.shutdown();
+      await Promise.all(inspections);
       await taskDrain;
       await acceptanceDrain;
       await ready;
@@ -406,6 +432,7 @@ export function createM8Engine(store: Store, sessions: SessionManager, hub: Retu
       if (role === "coordinator") {
         return { kind: "coordinator" as const,
           workerPool: () => db.project(id).settings.agents?.orchestration.workers,
+          inspect: (command: string) => inspect(current, command),
           ask: (request: AskCoordinatorQuestionRequest) => askCoordinatorQuestion(current, sessionId, request),
           acceptance: {
             readiness: () => acceptance.readiness(id),

@@ -8,6 +8,16 @@ export const autonomousWorkerModes: Readonly<Record<string, readonly string[]>> 
 };
 export const autonomousWorkerEligible = (id: string) => Object.hasOwn(autonomousWorkerModes, id);
 
+export function roleMode(agentId: string, role: "coordinator" | "task-worker"): string | undefined {
+  if (agentId === "claude") return "default";
+  if (agentId === "codex") return role === "coordinator" ? "read-only" : "workspace-write";
+}
+
+export function manualWorkerMode(agentId: string, profileMode?: string): string | undefined {
+  const allowed = agentId === "codex" ? ["read-only", "workspace-write"] : ["default", "plan", "read-only"];
+  return profileMode && allowed.includes(profileMode) ? profileMode : roleMode(agentId, "task-worker");
+}
+
 export function validModel(value: string) {
   return /^[A-Za-z0-9._:/@+-]{1,200}$/.test(value);
 }

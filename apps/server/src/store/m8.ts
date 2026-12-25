@@ -1,7 +1,7 @@
 import { randomBytes, randomUUID } from "node:crypto";
 import type { Database } from "bun:sqlite";
 import {
-  DEFAULT_MAX_CONCURRENT_TASKS, DEFAULT_WORKER_AUTONOMY, type AgentSettingsResponse, type AcceptanceRunReport, type PendingDecisionEntry, type ConversationEntry,
+  DEFAULT_MAX_CONCURRENT_TASKS, DEFAULT_WORKER_AUTONOMY, NEW_PROJECT_WORKER_AUTONOMY, type AgentSettingsResponse, type AcceptanceRunReport, type PendingDecisionEntry, type ConversationEntry,
   type ConversationMessageEntry, type CreateWorkItemRequest,
   type ProjectConversation, type ProjectSettings, type ProjectWaiting, type TaskOutcome, type TaskOutcomeCaughtBy,
   type WorkItem, type WorkItemCandidate, type WorkItemCandidateDiffFlags, type WorkItemMessage, type WorkItemReviewVerdict,
@@ -279,6 +279,21 @@ export function openM8Store(db: Database) {
   const providerKey = keys.get("", "provider-key") ?? randomBytes(32).toString("hex");
   keys.set("", "provider-key", providerKey);
 
+  const newProject = (projectId: string, workerAutonomy = NEW_PROJECT_WORKER_AUTONOMY): ProjectState => ({
+    revision: 0, seq: 0,
+    settings: { projectId, coordinatorProfileId: null, instructions: "", decisions: "",
+      maxConcurrentTasks: DEFAULT_MAX_CONCURRENT_TASKS, workerAutonomy, autoFalsify: false },
+    conversation: { projectId, coordinator: null },
+  });
+  db.transaction(() => {
+    if (keys.get("", "worker-autonomy-default")) return;
+    // A project that was only registered has no saved settings yet. Write down the default it was registered with.
+    for (const { id } of db.query<{ id: string }, []>("SELECT id FROM projects").all()) {
+      if (!projects.get(id, id)) projects.set(id, id, newProject(id, DEFAULT_WORKER_AUTONOMY));
+    }
+    keys.set("", "worker-autonomy-default", NEW_PROJECT_WORKER_AUTONOMY);
+  }).immediate();
+
   return {
     providerKey, agentSettings,
     effectiveSettings(settings: ProjectSettings) {
@@ -336,12 +351,7 @@ export function openM8Store(db: Database) {
         existing.settings.autoFalsify ??= false;
         return existing;
       }
-      return {
-        revision: 0, seq: 0,
-        settings: { projectId, coordinatorProfileId: null, instructions: "", decisions: "",
-          maxConcurrentTasks: DEFAULT_MAX_CONCURRENT_TASKS, workerAutonomy: DEFAULT_WORKER_AUTONOMY, autoFalsify: false },
-        conversation: { projectId, coordinator: null },
-      };
+      return newProject(projectId);
     },
     saveProject: (state: ProjectState) => projects.set(state.settings.projectId, state.settings.projectId, state),
     entries, tasks, messages, turns, decisions, coordinatorQuestions, acceptance,

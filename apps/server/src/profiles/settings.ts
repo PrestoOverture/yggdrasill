@@ -1,5 +1,5 @@
 import type { AgentChoice, AgentSettings, ProjectSettings } from "@ygg/protocol";
-import { autonomousWorkerEligible, validModel, type AgentRegistry } from "../agents/registry.js";
+import { manualWorkerMode, validModel, type AgentRegistry } from "../agents/registry.js";
 import { ApiError } from "../http/errors.js";
 import type { createProfileChecks } from "./checks.js";
 import type { Profiles } from "./store.js";
@@ -37,9 +37,6 @@ export function createAgentPolicy(profiles: Profiles, registry: AgentRegistry, c
     if (pool?.length === 0) throw new ApiError(409, "No workers allowed");
     const { profileId } = choice;
     const profile = profiles.get(profileId);
-    if (settings.workerAutonomy === "autonomous" && !autonomousWorkerEligible(profile.agentId)) {
-      throw new ApiError(409, "This adapter cannot be an autonomous worker. Personal MCP and connector isolation requires Claude or Codex. Use Ask mode.");
-    }
     if (!pool) return resolved ? choice : validate(choice);
     const matches = pool.filter(entry => entry.profileId === profileId)
       .map(entry => ({ profileId, model: entry.model ?? profile.model }));
@@ -55,6 +52,11 @@ export function createAgentPolicy(profiles: Profiles, registry: AgentRegistry, c
   }
 
   return {
+    /** Whether a Task worker can start with this profile. Other adapters than Claude and Codex need a manual mode in it. */
+    canWork({ profileId }: AgentChoice) {
+      const { agentId, defaultMode } = profiles.get(profileId);
+      return manualWorkerMode(agentId, defaultMode) !== undefined;
+    },
     worker, checks, validateModel,
     validate(settings: AgentSettings) {
       const { coordinator, workers } = settings.orchestration;

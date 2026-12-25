@@ -146,6 +146,7 @@ sandboxTest("a refused message, answer or redirect leaves nothing behind, and ea
     const profileId = await configured(h);
     await h.api("PATCH", `/projects/${h.project.id}/settings`, 200, { maxConcurrentTasks: 1 });
     const task = (title: string) => ({ name: "create_task", args: { title, brief: "hold", profileId: "default:codex" } });
+    const stopWakes = h.treatTurnsAsWakes();
     await h.send(`M8 ${JSON.stringify([
       { name: "ask_question", args: { text: "Which format?" } }, task("Working"), task("Queued"), task("Third"),
     ])}`);
@@ -154,6 +155,7 @@ sandboxTest("a refused message, answer or redirect leaves nothing behind, and ea
       return cards?.length === 2 ? cards : undefined;
     });
     await h.status("idle");
+    stopWakes();
     const working = () => h.store.m8.tasks.list(h.project.id).find(({ item }) => item.number === 1 && item.state === "working" && item.sessionId);
     await until("working Task", working);
     const routed = await h.send("#2 this is for the coordinator");

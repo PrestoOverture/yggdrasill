@@ -9,7 +9,7 @@ import { isQuotaFailure, PROMPT_ERROR_PREFIX, spawnAcp } from "../agents/acp/ada
 import { createRedactor } from "../agents/acp/updates.js";
 import { createProfileChecks } from "../profiles/checks.js";
 import { createAgentPolicy } from "../profiles/settings.js";
-import { autonomousWorkerEligible, autonomousWorkerModes, validModel, type AgentRegistry } from "../agents/registry.js";
+import { autonomousWorkerEligible, autonomousWorkerModes, manualWorkerMode, roleMode, validModel, type AgentRegistry } from "../agents/registry.js";
 import { ApiError } from "../http/errors.js";
 import { confine, isWorkerEditLocation, type ManagedRole } from "../m8/confinement.js";
 import { touchesCheckout } from "../m8/checkout-warning.js";
@@ -98,22 +98,12 @@ function managedRole(session: SessionInfo): ManagedRole | undefined {
   if (session.role === "coordinator" || session.role === "task-worker") return session.role;
 }
 
-function roleMode(agentId: string, role: ManagedRole): string | undefined {
-  if (agentId === "claude") return "default";
-  if (agentId === "codex") return role === "coordinator" ? "read-only" : "workspace-write";
-}
-
 // Claude saves "Always allow" to `.claude/settings.local.json` in its working directory. A confined
 // coordinator runs in the person's checkout, where that write is denied by design, so the option
 // cannot succeed. Drop it while a once-only allow remains; worker cards keep every option.
 export function withoutUnsavableAlways(role: ManagedRole | undefined, agentId: string, request: PermissionRequest): PermissionRequest {
   if (role !== "coordinator" || agentId !== "claude" || !request.options.some(option => option.kind === "allow_once")) return request;
   return { ...request, options: request.options.filter(option => option.kind !== "allow_always") };
-}
-
-function manualWorkerMode(agentId: string, profileMode?: string): string | undefined {
-  const allowed = agentId === "codex" ? ["read-only", "workspace-write"] : ["default", "plan", "read-only"];
-  return profileMode && allowed.includes(profileMode) ? profileMode : roleMode(agentId, "task-worker");
 }
 
 function modeMismatch(required: string, mode: SessionInfo["mode"]): string {
@@ -332,6 +322,8 @@ export function createSessionManager({
 
   function workerAutonomyFor(session: SessionInfo): WorkerAutonomy | undefined {
     if (session.role === "task-worker") {
+      // Only adapters that can exclude personal MCP servers and connectors may skip approvals. Others ask.
+      if (!autonomousWorkerEligible(session.agentId)) return "ask";
       const projectId = store.getProject(session.projectId)?.id ?? session.projectId;
       return store.m8.project(projectId).settings.workerAutonomy ?? DEFAULT_WORKER_AUTONOMY;
     }
@@ -363,10 +355,6 @@ export function createSessionManager({
     }
     try {
       startupSignal?.throwIfAborted();
-      // Only adapters that can exclude personal MCP servers and connectors may skip approvals.
-      if (role === "task-worker" && autonomous && !autonomousModes.length) {
-        throw ineligible("Autonomous Task workers require an adapter with personal MCP and connector isolation (Claude or Codex).");
-      }
       if (role && dataDir) boundary = await confine(role, session.cwd, store.getProject(session.projectId)!.path, dataDir, id, {
         agentId: session.agentId, command: config.command, args: config.args, env: config.effectiveEnv, fixtureHome: workerFixtureHome,
       });

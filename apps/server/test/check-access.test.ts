@@ -6,9 +6,10 @@ import { fileURLToPath } from "node:url";
 import type { Project } from "@ygg/protocol";
 import { containerEndpoints } from "../src/acceptance/docker-sockets.js";
 import { git, gitLine } from "../src/board/git.js";
-import { confine } from "../src/m8/confinement.js";
+import { confine, confineProfileCheck } from "../src/m8/confinement.js";
 import { createIntegrationWorktree, createTaskWorktree } from "../src/orchestration/worktrees.js";
 import { probeAccess, type AccessResults, type AccessTargets } from "./fixtures/access-probe.js";
+import { probeProcess, probeTools } from "./fixtures/process-probe.js";
 import type { ConfinedCheck } from "./fixtures/confined-check.js";
 
 const skipReason = process.env.YGG_CONFINED === "1" ? "sandbox-exec cannot be nested under YGG_CONFINED=1" :
@@ -110,6 +111,10 @@ async function prepare(dir: string, cleanup: (() => unknown)[]) {
     cleanup.push(checks.dispose);
     const task = await confine("task-worker", worker.path, root, data, attempt, options);
     cleanup.push(task.dispose);
+    const coordinator = await confine("coordinator", root, root, data, attempt, options);
+    cleanup.push(coordinator.dispose);
+    const profile = await confineProfileCheck(data, randomUUID(), options);
+    cleanup.push(profile.dispose);
     const run = (launcher: { command: string; args: string[] } | undefined, cwd: string, scratch: NodeJS.ProcessEnv) => {
       if (!launcher) throw new Error("Missing launcher");
       const exec = async (...command: string[]) => {
@@ -135,6 +140,11 @@ async function prepare(dir: string, cleanup: (() => unknown)[]) {
         test: run(checks, check.path, checks.env),
         version: run(checks.versionLauncher, check.path, checks.env),
       },
+      trusted: {
+        coordinator: run(coordinator, root, coordinator.env),
+        profile: run(profile, profile.cwd, profile.env),
+      },
+      worktree: worker.path,
     };
   }
 
@@ -189,6 +199,95 @@ confinedTest("workers and every check phase are denied the same private data and
     expect(await probe(denied), name).toEqual(expected(denied, "denied"));
     expect(await probe(allowed), name).toEqual(expected(allowed, "ok"));
   }
+});
+
+confinedTest("every confined role can stop its own processes and nobody else's", async h => {
+  const marker = `ygg-signal-${randomUUID()}`;
+  const outsider = Bun.spawn(["/bin/sh", "-c", `sleep 25; : ${marker}`]);
+  try {
+    const { run, trusted } = await h.launchers();
+    // The grandchild has its own session, as in an agent that starts each command in one.
+    const script = `
+      /bin/sh -c "sleep 10; : ${marker}" >/dev/null 2>&1 & child=$!
+      grandchild=$(${shellQuote(process.execPath)} -e '
+        const { spawn } = require("node:child_process");
+        console.log(spawn("/bin/sleep", ["10"], { detached: true, stdio: "ignore" }).pid); process.exit();')
+      kill -0 $child $grandchild || echo "cannot see its own"
+      kill -TERM -$grandchild || echo "cannot stop the grandchild"
+      pkill -f ${marker} 2>/dev/null
+      wait $child; [ $? -gt 128 ] || echo "child kept running"
+      sleep 0.1; kill -0 $grandchild 2>/dev/null && echo "grandchild kept running"
+      for signal in 0 TERM KILL; do kill -$signal ${outsider.pid} 2>/dev/null && echo "sent $signal"; done
+      kill -0 ${process.pid} 2>/dev/null && echo "reached the server"
+      echo done`;
+    await Promise.all(Object.entries({ ...run, ...trusted }).map(async ([name, { exec }]) => {
+      const { stdout, stderr } = await exec("/bin/zsh", "-f", "-c", script);
+      expect(stdout, `${name}: ${stderr}`).toBe("done\n");
+    }));
+    expect(outsider.exitCode).toBeNull();
+    expect(outsider.signalCode).toBeNull();
+  } finally {
+    outsider.kill();
+    await outsider.exited;
+  }
+});
+
+confinedTest("no confined role can read another process, and each still manages its own", async h => {
+  const value = `fake-key-${randomUUID()}`;
+  const outsider = Bun.spawn([process.execPath, "-e", "setTimeout(() => {}, 40_000)"], { env: { FIXTURE_TOKEN: value }, stdout: "ignore" });
+  try {
+    const { run, trusted } = await h.launchers();
+    await Bun.sleep(300);
+    // The same questions are answered outside, so the sandbox is what stops them.
+    expect({ ...probeProcess(outsider.pid, value), ...probeTools(outsider.pid) })
+      .toEqual({ environment: [true, true], info: true, memory: true, launchd: true });
+    const roles = Object.entries({ ...run, ...trusted });
+    const probe = async ([name, { exec }]: typeof roles[number], target: string) => {
+      const { stdout, stderr } = await exec(process.execPath, script("process-probe.ts"), target, value);
+      expect(stdout, `${name}: ${stderr}`).not.toBe("");
+      return JSON.parse(stdout);
+    };
+    await Promise.all(roles.map(async role => {
+      expect(await probe(role, String(outsider.pid)), role[0]).toEqual({ environment: [false, false], info: false, memory: false, launchd: false });
+      expect(await probe(role, "child"), role[0]).toEqual({ environment: [true, true], info: true, stopped: "SIGTERM" });
+    }));
+  } finally {
+    outsider.kill("SIGKILL");
+    await outsider.exited;
+  }
+});
+
+confinedTest("node, npm and bun still start child processes in every confined role", async h => {
+  const { run, trusted } = await h.launchers();
+  await Promise.all(Object.entries({ ...run, ...trusted }).filter(([name]) => name !== "version").map(async ([name, { exec }]) => {
+    const { status, stdout, stderr } = await exec("/bin/sh", "-c", `
+      set -e
+      mkdir "$TMPDIR/tools" && cd "$TMPDIR/tools"
+      echo '{"name":"fixture","private":true,"scripts":{"nested":"node -p 1+1","outer":"npm run --silent nested"}}' > package.json
+      echo 'import { expect, test } from "bun:test"; test("child", () => expect(Bun.spawnSync(["echo", "x"]).exitCode).toBe(0));' > a.test.ts
+      export npm_config_cache="$TMPDIR/npm" npm_config_update_notifier=false
+      echo 'process.send(process.pid); setInterval(() => {}, 1000)' > forked.cjs
+      node -e 'const w = require("node:child_process").fork("./forked.cjs");
+        w.on("message", pid => { console.log("fork", pid === w.pid); w.kill(); })'
+      npm run --silent outer
+      ${shellQuote(process.execPath)} run --silent nested
+      ${shellQuote(process.execPath)} test a.test.ts >/dev/null 2>&1 && echo tested
+      sleep 5 & pgrep -P $$ sleep >/dev/null && pkill -P $$ sleep && echo managed`);
+    expect({ status, stdout }, `${name}: ${stderr}`).toEqual({ status: 0, stdout: "fork true\n2\n2\ntested\nmanaged\n" });
+  }));
+});
+
+confinedTest("a worker's shell has a place for here-documents and for the Board's test report", async h => {
+  const { run, worktree } = await h.launchers();
+  await h.write(join(worktree, "sample.test.ts"), 'import { expect, test } from "bun:test";\ntest("passes", () => expect(1).toBe(1));\n');
+  const { status, stdout, stderr } = await run.worker.exec("/bin/zsh", "-f", "-c", `
+    cat > written.txt <<'END'
+from a here-document
+END
+    cat written.txt
+    ${shellQuote(process.execPath)} test --reporter=junit --reporter-outfile="$YGG_JUNIT_PATH" sample.test.ts >/dev/null 2>&1
+    grep -c 'testcase name="passes"' "$YGG_JUNIT_PATH"`);
+  expect({ status, stdout }, stderr).toEqual({ status: 0, stdout: "from a here-document\n1\n" });
 });
 
 confinedTest("links made during a check do not get around the denials", async h => {
