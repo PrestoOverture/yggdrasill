@@ -118,6 +118,7 @@ export function parseDemoConfig(search: string): DemoConfig | null {
 
 const TROUBLE_PROJECT = "records";
 const DEMO_START_MS = 400;
+const DEMO_SLOW_START_MS = 10_000;
 const DEMO_REFUSED_MODEL = "Could not start the coordinator: the agent refused the selected model.";
 const DEMO_CHANGED = "Coordinator configuration changed. Select the coordinator again to confirm the provider";
 
@@ -4086,8 +4087,8 @@ export function createM8StubRuntime(boardOptions: DemoBoardOptions = {}): M8Stub
   function seedCoordinatorTrouble(kind: DemoCoordinatorTrouble) {
     const conversation = conversationsByProject.get(TROUBLE_PROJECT)!;
     const { profileId, model } = conversation.coordinator!;
-    const stopped = kind === "waiting" || kind === "changed" || kind === "changed-busy";
-    const waitingIds = kind === "error-empty" ? [] : ["msg-waiting"];
+    const stopped = kind.startsWith("waiting") || kind === "changed" || kind === "changed-busy";
+    const waitingIds = kind.endsWith("-empty") ? [] : ["msg-waiting"];
     if (waitingIds.length) {
       const entries = getProjectEntries(TROUBLE_PROJECT);
       entries.push({
@@ -4108,8 +4109,8 @@ export function createM8StubRuntime(boardOptions: DemoBoardOptions = {}): M8Stub
         sessionId: null,
         status: stopped ? "closed" : "error",
         ...(kind.startsWith("error") && { detail: DEMO_REFUSED_MODEL }),
-        ...(kind === "changed-wake" && { detail: DEMO_CHANGED, errorCode: "coordinator_configuration_changed" as const }),
-        ...(kind === "quota" && {
+        ...(kind.startsWith("changed") && { detail: DEMO_CHANGED, errorCode: "coordinator_configuration_changed" as const }),
+        ...(kind.startsWith("quota") && {
           quotaError: { model: model ?? profileId, hint: "Choose another model.", code: "choose_another_model" as const },
         }),
       },
@@ -4123,7 +4124,8 @@ export function createM8StubRuntime(boardOptions: DemoBoardOptions = {}): M8Stub
     extra: Partial<ProjectCoordinator> = {},
   ) {
     const conversation = conversationsByProject.get(TROUBLE_PROJECT)!;
-    const { detail: _detail, errorCode: _code, quotaError: _quota, ...coordinator } = conversation.coordinator!;
+    const { detail: _detail, errorCode: _code, quotaError: _quota, activeTurnId: _turn, ...coordinator } =
+      conversation.coordinator!;
     const next: ProjectConversation = {
       ...conversation,
       waitingMessageIds,
@@ -4133,6 +4135,18 @@ export function createM8StubRuntime(boardOptions: DemoBoardOptions = {}): M8Stub
     conversationsByProject.set(TROUBLE_PROJECT, next);
     emit({ type: "m8_conversation", revision, conversation: next });
     return { revision, conversation: next };
+  }
+
+  let startTimer: ReturnType<typeof setTimeout> | undefined;
+  /** A start that Stop can still end. */
+  function beginStart(waiting: string[]) {
+    const response = moveCoordinator("starting", waiting, { activeTurnId: `turn-start-${++nextIdCounter}` });
+    startTimer = setTimeout(() => {
+      // The refused model is refused again until another one is selected.
+      if (trouble === "error") moveCoordinator("error", waiting, { detail: DEMO_REFUSED_MODEL });
+      else deliverWaiting();
+    }, trouble === "waiting-slow" ? DEMO_SLOW_START_MS : DEMO_START_MS * 2);
+    return response;
   }
 
   /** The coordinator runs: every waiting message is answered once. */
@@ -4484,11 +4498,15 @@ export function createM8StubRuntime(boardOptions: DemoBoardOptions = {}): M8Stub
       if (queued && pendingApprovals.length === 0) {
         const current = conversationsByProject.get(projectId)!;
         const waiting = [...current.waitingMessageIds ?? [], msgId];
-        const { status, detail, quotaError } = current.coordinator!;
+        const { status, detail, quotaError, activeTurnId } = current.coordinator!;
         if (queued === "error-empty") trouble = "error";
-        moveCoordinator(status, waiting, { ...(detail && { detail }), ...(quotaError && { quotaError }) });
+        if (queued === "quota-empty") trouble = "quota";
+        moveCoordinator(status, waiting, {
+          ...(detail && { detail }), ...(quotaError && { quotaError }), ...(activeTurnId && { activeTurnId }),
+        });
         // As with a real server, a new message starts a coordinator that only stopped.
         if (queued === "waiting") deliverWaiting();
+        if (queued === "waiting-slow" && status !== "starting") beginStart(waiting);
         return userEntry;
       }
 
@@ -4544,6 +4562,11 @@ export function createM8StubRuntime(boardOptions: DemoBoardOptions = {}): M8Stub
       if (!coordinator || coordinator.activeTurnId !== parsed.turnId) {
         throw new ApiClientError(409, "This coordinator turn is no longer active");
       }
+      // Stop drops what was waiting for the start it ends.
+      if (projectId === TROUBLE_PROJECT && coordinator.status === "starting") {
+        clearTimeout(startTimer);
+        trouble = undefined;
+      }
 
       const rev = nextRev(projectId);
       const { activeTurnId: _turnId, activity: _activity, ...restCoord } = coordinator;
@@ -4586,13 +4609,7 @@ export function createM8StubRuntime(boardOptions: DemoBoardOptions = {}): M8Stub
         throw new ApiClientError(409, "No message is waiting for the coordinator", "no_waiting_messages");
       }
       if (profileChanged(projectId)) throw refuseChanged();
-      const response = moveCoordinator("starting", waiting);
-      setTimeout(() => {
-        // The refused model is refused again until another one is selected.
-        if (trouble === "error") moveCoordinator("error", waiting, { detail: DEMO_REFUSED_MODEL });
-        else deliverWaiting();
-      }, DEMO_START_MS * 2);
-      return response;
+      return beginStart(waiting);
     },
 
     async selectCoordinator(projectId, payload) {

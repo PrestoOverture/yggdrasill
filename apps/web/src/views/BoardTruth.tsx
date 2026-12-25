@@ -21,7 +21,7 @@ export type CoordinatorAsk = {
   store: CoordinatorRequestStore;
   projectId: string;
   onOpenAgentSettings: () => void;
-  /** Messages a coordinator that isn't running still owes an answer. */
+  /** Messages a coordinator that isn't running yet still owes an answer. */
   waitingIds?: ReadonlySet<string>;
 };
 

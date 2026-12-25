@@ -128,7 +128,8 @@ import {
 } from "./BoardTruth.js";
 import { BoardRelationRail } from "./BoardRelationRail.js";
 import { CoordinatorNotice } from "./CoordinatorNotice.js";
-import { stoppedWaitingIds, type CoordinatorStartStore } from "../state/coordinator-trouble.js";
+import { createRepeatClickGuard } from "../state/repeat-click.js";
+import { heldMessageIds, type CoordinatorStartStore } from "../state/coordinator-trouble.js";
 import {
   BoardM8ComingUpSection,
   BoardM8DecisionCard,
@@ -2148,6 +2149,8 @@ export function BoardView({
   );
   useEffect(() => boardSyncController.reset(), [boardSyncController, projectId]);
 
+  const [repeatClickGuard] = useState(createRepeatClickGuard);
+
   // Keyboard focus, when the control that had it is removed by its own action.
   const boardViewRef = useRef<HTMLElement>(null);
   const focusAfterSyncRef = useRef(false);
@@ -2779,7 +2782,7 @@ export function BoardView({
     store: coordinatorRequests,
     projectId: project.id,
     onOpenAgentSettings: () => onOpenAgentSettings?.(),
-    waitingIds: stoppedWaitingIds(conversation),
+    waitingIds: heldMessageIds(conversation),
   };
   const publication = buildBoardPublication(scene, uiLocale);
   const checkHealth = buildCheckHealthView(scene, uiLocale);
@@ -2796,7 +2799,7 @@ export function BoardView({
         store={coordinatorStarts}
         onOpenAgentSettings={() => onOpenAgentSettings?.()}
         onOpenProfilesSettings={onOpenProfilesSettings}
-        focusFallback=".board-rail-title"
+        focusTarget=".board-rail-title"
         locale={uiLocale}
       />
     ),
@@ -3541,6 +3544,7 @@ export function BoardView({
 
         <aside
           className="board-rail-pane"
+          onClickCapture={repeatClickGuard}
           style={layout && !isStacked ? { width: `${layout.areas.railArea.width}px` } : undefined}
           aria-label="Board detail rail"
         >

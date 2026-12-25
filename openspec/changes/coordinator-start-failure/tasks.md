@@ -22,10 +22,10 @@
 
 ## 5. Gemini: web rework after acceptance
 
-- [ ] 5.1 After "Try again", "Start now" or "Confirm and start", by keyboard or mouse, the focus goes to the composer (on the Board: a lasting element of the rail) and never to the page body, also when banner and note replace each other
-- [ ] 5.2 While the coordinator starts, the Board shows the same quiet "Starting…" line as the conversation, and a request button whose message still waits reads "Waiting for the coordinator", never "Sent" first
-- [ ] 5.3 The demo gets a quota error with nothing waiting and a start slow enough to click Stop; list the URLs in the handoff
-- [ ] 5.4 Run the full checks; all green
+- [x] 5.1 After "Try again", "Start now" or "Confirm and start", by keyboard or mouse, the focus goes to the composer (on the Board: a lasting element of the rail) and never to the page body, also when banner and note replace each other
+- [x] 5.2 While the coordinator starts, the Board shows the same quiet "Starting…" line as the conversation, and a request button whose message still waits reads "Waiting for the coordinator", never "Sent" first
+- [x] 5.3 The demo gets a quota error with nothing waiting and a start slow enough to click Stop; list the URLs in the handoff
+- [x] 5.4 Run the full checks; all green
 
 ## 3. Claude: review and acceptance
 

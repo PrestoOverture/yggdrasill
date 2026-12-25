@@ -45,12 +45,16 @@ export function createCoordinatorConfirmStore(confirm: (projectId: string) => Pr
   const listeners = new Set<() => void>();
   const confirmations = new Map<string, Promise<void>>();
   const id = (projectId: string, key: string) => `${projectId}\n${key}`;
+  const offers = new Map<string, number>();
+  const notify = () => {
+    for (const listener of listeners) listener();
+  };
   const set = (entry: string, state: CoordinatorConfirmState | undefined) => {
     const next = new Map(entries);
     if (state) next.set(entry, state);
     else next.delete(entry);
     entries = next;
-    for (const listener of listeners) listener();
+    notify();
   };
   const confirmOnce = (projectId: string) => {
     let running = confirmations.get(projectId);
@@ -66,6 +70,16 @@ export function createCoordinatorConfirmStore(confirm: (projectId: string) => Pr
       return () => void listeners.delete(listener);
     },
     snapshot: () => entries,
+    /** A place that offers the confirmation counts itself while it is shown. Returns the release. */
+    offer(projectId: string): () => void {
+      const count = (change: number) => {
+        offers.set(projectId, (offers.get(projectId) ?? 0) + change);
+        notify();
+      };
+      count(1);
+      return () => count(-1);
+    },
+    offered: (projectId: string) => (offers.get(projectId) ?? 0) > 0,
     get: (projectId: string, key: string) => entries.get(id(projectId, key)),
     /** Forgets why an earlier confirmation failed. */
     clear(projectId: string, key: string) {

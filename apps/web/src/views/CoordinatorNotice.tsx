@@ -1,7 +1,6 @@
-import { useEffect, useRef, useSyncExternalStore, type ReactNode } from "react";
+import { useRef, useSyncExternalStore, type ReactNode } from "react";
 import { COORDINATOR_CONFIGURATION_CHANGED, type ProjectConversation } from "@ygg/protocol";
 import { getStrings, getUiLocale, type UiLocale } from "../i18n/strings.js";
-import { focusIfLost } from "../state/board-truth.js";
 import {
   buildCoordinatorTrouble,
   formatStartRefusal,
@@ -27,8 +26,8 @@ export type CoordinatorNoticeProps = {
   store?: CoordinatorStartStore;
   onOpenAgentSettings: () => void;
   onOpenProfilesSettings?: () => void;
-  /** Where the focus goes when the used button is gone. */
-  focusFallback: string;
+  /** What takes the focus when the start button is used: the button does not stay. */
+  focusTarget: string;
   /** Shown in this place when there is nothing to tell. */
   children?: ReactNode;
   locale?: UiLocale;
@@ -41,7 +40,7 @@ export function CoordinatorNotice({
   store,
   onOpenAgentSettings,
   onOpenProfilesSettings,
-  focusFallback,
+  focusTarget,
   children = null,
   locale = getUiLocale(),
 }: CoordinatorNoticeProps) {
@@ -60,14 +59,17 @@ export function CoordinatorNotice({
     (placement === "rail" || (placement === "note") === (trouble.kind === "waiting"))
     ? trouble : null;
 
-  const used = useRef(false);
-  useEffect(() => {
-    if (!used.current || document.querySelector(`[data-coordinator-retry="${placement}"]`)) return;
-    used.current = false;
-    focusIfLost(document, ["[data-coordinator-retry]", focusFallback]);
-  });
-
-  if (!shown) return <>{children}</>;
+  if (!shown) {
+    if (placement === "rail" && !disconnected && conversation?.coordinator?.status === "starting") {
+      return (
+        <div className="m8-coordinator-inactive-note coordinator-notice is-rail" role="status">
+          <span className="m8-tone-dot" data-tone="active" aria-hidden="true" />
+          <span>{strings.coordinatorActivity.starting}</span>
+        </div>
+      );
+    }
+    return <>{children}</>;
+  }
 
   const projectId = conversation!.projectId;
   const state = starts.get(projectId);
@@ -75,17 +77,20 @@ export function CoordinatorNotice({
   const refusal = state?.status === "refused" && state.signature === shown.signature ? state : null;
   const confirming = confirm?.confirming ?? false;
   const changed = shown.changed || refusal?.code === COORDINATOR_CONFIGURATION_CHANGED || confirming;
-  const canStart = store && !disconnected && shown.waiting > 0;
+  // A refused draft or request already offers the confirmation: here only the count is left.
+  const countOnly = changed && !confirming && (confirm?.offered ?? false);
+  const canStart = store && !disconnected && shown.waiting > 0 && !countOnly;
   const offersConfirm = Boolean(canStart && changed && confirm);
   const retry = canStart && (
     <button
       type="button"
       className="btn btn-sm btn-primary"
-      data-coordinator-retry={placement}
+      data-coordinator-retry
       aria-disabled={starting || confirming || undefined}
       onClick={() => {
         if (confirming) return;
-        used.current = true;
+        // Now, while the button still has it: the banner and the note replace each other from here on.
+        document.querySelector<HTMLElement>(focusTarget)?.focus();
         if (offersConfirm) confirm!.run(() => store.start(projectId, () => signature.current));
         else void store.start(projectId, shown.signature);
       }}
@@ -96,10 +101,10 @@ export function CoordinatorNotice({
         : shown.kind === "waiting" ? text.startNow : text.tryAgain}
     </button>
   );
-  const changedSentence = changed && confirm && (
+  const changedSentence = !countOnly && changed && confirm && (
     offersConfirm ? text.confirmSend(confirm.profileName) : text.profileChanged(confirm.profileName)
   );
-  const settings = (
+  const settings = !countOnly && (
     <button
       type="button"
       className="btn btn-sm btn-subtle"
@@ -108,7 +113,7 @@ export function CoordinatorNotice({
       {shown.kind === "quota" ? strings.coordinator.manageProfiles : strings.agents.openAgentSettings}
     </button>
   );
-  const failure = changed && confirm?.state?.status === "not_confirmed"
+  const failure = countOnly ? null : changed && confirm?.state?.status === "not_confirmed"
     ? formatNotConfirmed(confirm.state.reason, locale)
     // The sentence above already says why a start of a changed profile was refused.
     : refusal && !(changedSentence && refusal.code === COORDINATOR_CONFIGURATION_CHANGED)
@@ -144,7 +149,7 @@ export function CoordinatorNotice({
     >
       <div className="m8-quota-error-copy">
         <strong>{shown.quota ? strings.coordinator.quotaExhaustedTitle : text.notRunningTitle}</strong>
-        {changedSentence ? <span>{changedSentence}</span>
+        {countOnly ? null : changedSentence ? <span>{changedSentence}</span>
           : shown.quota ? <AgentQuotaHint {...shown.quota} /> : shown.reason && <span>{shown.reason}</span>}
         {shown.waiting > 0 && <span>{text.waiting(shown.waiting)}</span>}
         {refused}

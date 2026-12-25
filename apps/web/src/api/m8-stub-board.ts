@@ -13,7 +13,10 @@
  *                                               again" fails again until another model is selected
  *   coordinator=error-empty                     an error with nothing waiting
  *   coordinator=quota                           quota used up while a message waits; a retry works
+ *   coordinator=quota-empty                     quota used up with nothing waiting; a new message waits
  *   coordinator=waiting                         not running with a message waiting; "Start now" works
+ *   coordinator=waiting-slow                    the same, and a start takes ten seconds: time to see
+ *                                               "Starting…" or click Stop. A new message starts it too
  *   coordinator=changed                         the coordinator's profile changed: messages, answers,
  *                                               redirects and the start of the waiting message are
  *                                               refused until "Confirm and send" or "Confirm and start"
@@ -27,7 +30,8 @@ import { boardSyncSchema, type BoardSync, type BoardSyncIntent, type BoardView }
 import { formatBoardSyncRefusal, type BoardSyncActionResult } from "../state/board-truth.js";
 
 export type DemoCoordinatorTrouble =
-  "error" | "error-empty" | "quota" | "waiting" | "changed" | "changed-wake" | "changed-busy";
+  | "error" | "error-empty" | "quota" | "quota-empty" | "waiting" | "waiting-slow"
+  | "changed" | "changed-wake" | "changed-busy";
 
 export type DemoBoardOptions = {
   sync?: "pending" | "blocked" | "diverged" | "moved";
@@ -40,7 +44,7 @@ export type DemoBoardOptions = {
 const CHOICES = {
   sync: ["pending", "blocked", "diverged", "moved"],
   checks: ["missing", "report", "runner"],
-  coordinator: ["none", "offline", "error", "error-empty", "quota", "waiting", "changed", "changed-wake", "changed-busy"],
+  coordinator: ["none", "offline", "error", "error-empty", "quota", "quota-empty", "waiting", "waiting-slow", "changed", "changed-wake", "changed-busy"],
   decisions: ["none"],
   verified: ["none"],
 } as const;

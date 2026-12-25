@@ -1062,6 +1062,11 @@ export function App({
     const payload = buildConversationMessagePayload(text, [], { route: "coordinator" });
     const entry = await m8.sendConversationMessage(projectId, payload);
     updateProjectM8State(projectId, state => applyRestConversationEntry(state, entry));
+    // Before the button says "Sent": whether this message still waits. The live update may be late.
+    await m8.getConversation(projectId).then(
+      response => updateProjectM8State(projectId, state => applyCoordinatorStart(state, response)),
+      () => {}, // The request is sent all the same, and the live update follows.
+    );
     return entry.id;
   };
   const coordinatorRequests = useMemo(

@@ -228,7 +228,7 @@ describe("the coordinator notice", () => {
     <CoordinatorNotice
       conversation={value} placement="rail" locale={locale}
       store={createCoordinatorStartStore(async () => {})}
-      onOpenAgentSettings={() => {}} focusFallback="textarea"
+      onOpenAgentSettings={() => {}} focusTarget="textarea"
     />, noop(), locale,
   );
 
@@ -246,6 +246,64 @@ describe("the coordinator notice", () => {
     });
   }
 
+  for (const locale of LOCALES) {
+    test(`only counts while a refused draft offers Confirm and send (${locale})`, () => {
+      const text = getStrings(locale).coordinatorTrouble;
+      for (const status of ["closed", "error"] as const) {
+        const store = noop();
+        const value = conversation({ ...wake, status });
+        const draw = () => render(
+          <CoordinatorNotice
+            conversation={value} placement="rail" locale={locale}
+            store={createCoordinatorStartStore(async () => {})}
+            onOpenAgentSettings={() => {}} focusTarget="textarea"
+          />, store, locale,
+        );
+        const release = store.offer("p");
+        const counting = draw();
+        expect(counting).toContain(text.waiting(1));
+        expect(counting).not.toContain("<button");
+        expect(counting).not.toContain(text.confirmSend("Claude Code"));
+        expect(counting).not.toContain("Server wording");
+        release();
+        expect(draw()).toContain(text.confirmAndStart);
+      }
+    });
+  }
+
+  // The server says it in every state that isn't running, whatever else is wrong.
+  test("offers Confirm and start when closed, interrupted, over quota or after another error", () => {
+    const quotaError = { model: "opus", hint: "Pick another", code: "choose_another_model" as const };
+    const code = wake.errorCode;
+    for (const extra of [
+      { status: "closed" as const, errorCode: code },
+      { status: "interrupted" as const, errorCode: code },
+      { errorCode: code, quotaError },
+      { errorCode: code, detail: "An earlier failure" },
+    ]) {
+      const html = notice(conversation(extra));
+      expect(html).toContain("Confirm and start");
+      expect(html).not.toContain("Try again");
+      expect(html).not.toContain("Start now");
+    }
+  });
+
+  test("a refusal on screen goes once the profile edit is undone", async () => {
+    const store = createCoordinatorStartStore(async () => { throw new Error("Disk full"); });
+    const edited = conversation({ status: "closed", errorCode: wake.errorCode });
+    await store.start("p", buildCoordinatorTrouble(edited)!.signature);
+    const draw = (value: ProjectConversation) => render(
+      <CoordinatorNotice
+        conversation={value} placement="rail" locale="en" store={store}
+        onOpenAgentSettings={() => {}} focusTarget="textarea"
+      />, noop(),
+    );
+    expect(draw(edited)).toContain("Not started: Disk full");
+    const undone = draw(conversation({ status: "closed" }));
+    expect(undone).not.toContain("Not started");
+    expect(undone).toContain("Start now");
+  });
+
   test("a start refused for the change turns into Confirm and start, which starts once", async () => {
     const server = changedServer();
     let starts = 0;
@@ -259,7 +317,7 @@ describe("the coordinator notice", () => {
     const html = render(
       <CoordinatorNotice
         conversation={value} placement="rail" locale="en" store={startStore}
-        onOpenAgentSettings={() => {}} focusFallback="textarea"
+        onOpenAgentSettings={() => {}} focusTarget="textarea"
       />, store,
     );
     expect(html).toContain("Confirm and start");
@@ -344,7 +402,8 @@ describe("confirming", () => {
     test(`the demo's ${option} state`, async () => {
       const { m8 } = createM8StubRuntime({ coordinator: option });
       const trouble = buildCoordinatorTrouble((await m8.getConversation("records")).conversation)!;
-      expect(trouble.changed).toBe(option === "changed-wake");
+      // Said from the start, without a refused attempt first.
+      expect(trouble.changed).toBe(true);
       expect(trouble.waiting).toBe(1);
       await expect(m8.sendConversationMessage("records", { text: "hello", anchors: [] }))
         .rejects.toMatchObject(REFUSED);

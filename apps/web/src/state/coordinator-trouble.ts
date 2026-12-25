@@ -11,14 +11,16 @@ import { getStrings, getUiLocale, type UiLocale } from "../i18n/strings.js";
 type Conversation = Pick<ProjectConversation, "coordinator" | "waitingMessageIds">;
 
 const STOPPED = new Set(["error", "closed", "interrupted"]);
+/** A start delivers nothing until it has finished. */
+const HOLDING = new Set([...STOPPED, "starting"]);
 
 /**
- * The person's messages a coordinator that isn't running still owes an answer. Messages also wait
- * for a moment while it starts or runs, so the status decides and not the count.
+ * The person's messages a coordinator that isn't running, or is only starting, still owes an answer.
+ * Messages also wait for a moment while it runs, so the status decides and not the count.
  */
-export function stoppedWaitingIds(conversation: Conversation | null | undefined): ReadonlySet<string> {
+export function heldMessageIds(conversation: Conversation | null | undefined): ReadonlySet<string> {
   const status = conversation?.coordinator?.status;
-  return new Set(status && STOPPED.has(status) ? conversation?.waitingMessageIds : []);
+  return new Set(status && HOLDING.has(status) ? conversation?.waitingMessageIds : []);
 }
 
 export type CoordinatorTrouble = {
@@ -49,6 +51,7 @@ export function buildCoordinatorTrouble(
     changed: coordinator.errorCode === COORDINATOR_CONFIGURATION_CHANGED,
     signature: JSON.stringify([
       coordinator.profileId, coordinator.model, coordinator.sessionId, coordinator.status, coordinator.detail,
+      coordinator.errorCode,
     ]),
   };
 }
