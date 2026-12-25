@@ -376,7 +376,8 @@ describe("M8 Web Shell SSR rendering against stubbed runtime", () => {
     };
 
     const railProps = {
-      projects,
+      // With nothing waiting the rail lists no project (waiting-signals.test.tsx covers the marks).
+      projects: projects.map(({ waiting: _waiting, ...project }) => project),
       selectedProjectId: "records",
       taskGroups,
       selectedTaskId: null,

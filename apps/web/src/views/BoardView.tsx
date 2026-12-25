@@ -129,6 +129,7 @@ import {
 import { BoardRelationRail } from "./BoardRelationRail.js";
 import { CoordinatorNotice } from "./CoordinatorNotice.js";
 import { createRepeatClickGuard } from "../state/repeat-click.js";
+import { WithoutFeatureSection } from "./BoardWithoutFeature.js";
 import { heldMessageIds, type CoordinatorStartStore } from "../state/coordinator-trouble.js";
 import {
   BoardM8ComingUpSection,
@@ -669,7 +670,11 @@ export function L0AttentionRail({
   conversationEntries,
   onDispatchIntent,
   onDispatchM8,
+  onShowApproval,
+  disconnected = false,
 }: {
+  onShowApproval?: (cardId: string) => void;
+  disconnected?: boolean;
   rail: L0RailViewModel;
   truth?: L0Truth;
   mutationBusy?: boolean;
@@ -824,6 +829,13 @@ export function L0AttentionRail({
             )}
           </>
         )}
+        <WithoutFeatureSection
+          tasks={truth?.scene.m8?.withoutFeature ?? []}
+          disconnected={disconnected}
+          locale={rail.boardLocale}
+          onDispatchM8={dispatchM8}
+          onShowApproval={onShowApproval}
+        />
         {truth && (
           <MergedTasksLine
             tasks={truth.scene.m8?.mergedTasks ?? []}
@@ -2297,6 +2309,11 @@ export function BoardView({
     [scene, nav, lens, activeSampleScene, activeFilter],
   );
   const hudVm = headerVm?.hud ?? null;
+  // The Verified filter can go away while it is on.
+  const verifiedGone = scene?.m8?.verifiedAvailable === false;
+  useEffect(() => {
+    if (verifiedGone) setActiveFilter(prev => (prev === "verified" ? null : prev));
+  }, [verifiedGone]);
   const trunkSentence = useMemo(() => (scene ? buildTrunkSentence(scene) : null), [scene]);
   const trunkNodeVm = useMemo(
     () => (scene ? buildTrunkNodeViewModel(scene, lens, project?.name) : null),
@@ -3561,6 +3578,8 @@ export function BoardView({
               conversationEntries={conversationEntries}
               onDispatchIntent={intent => void dispatchIntent(intent)}
               onDispatchM8={handleDispatchM8Intent}
+              onShowApproval={onShowApproval}
+              disconnected={disconnected}
             />
           )}
 
@@ -3581,6 +3600,8 @@ export function BoardView({
               conversationEntries={conversationEntries}
               onDispatchIntent={intent => void dispatchIntent(intent)}
               onDispatchM8={handleDispatchM8Intent}
+              onShowApproval={onShowApproval}
+              disconnected={disconnected}
             />
           )}
 
@@ -3609,6 +3630,8 @@ export function BoardView({
               conversationEntries={conversationEntries}
               onDispatchIntent={intent => void dispatchIntent(intent)}
               onDispatchM8={handleDispatchM8Intent}
+              onShowApproval={onShowApproval}
+              disconnected={disconnected}
             />
           )}
 

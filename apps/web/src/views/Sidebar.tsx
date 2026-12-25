@@ -6,6 +6,7 @@ import { STRINGS } from "../i18n/strings.js";
 import type { SidebarDisplayMode } from "../state/m8-layout.js";
 import { getWorkItemStatusMeta, type TaskSidebarGroups } from "../state/m8-tasks.js";
 import { isConnectionDisconnected } from "../state/reconnect.js";
+import { waitingCount } from "../state/waiting.js";
 
 export type SidebarProps = {
   projects: readonly Project[];
@@ -182,6 +183,7 @@ export function SidebarContent({
             <ul className="m8-sidebar-list">
               {projects.map(project => {
                 const active = project.id === selectedProjectId;
+                const waiting = project.waiting ? waitingCount(project.waiting) : 0;
                 return (
                   <li key={project.id}>
                     <button
@@ -189,8 +191,14 @@ export function SidebarContent({
                       className={`m8-project-row ${active ? "is-active" : ""}`}
                       onClick={() => onSelectProject(project.id)}
                       title={project.path}
+                      aria-label={waiting ? `${project.name} · ${STRINGS.waiting.project(waiting)}` : undefined}
                     >
                       <span className="m8-project-name">{project.name}</span>
+                      {waiting > 0 && (
+                        <span className="m8-project-waiting" data-project-waiting={waiting} title={STRINGS.waiting.project(waiting)}>
+                          {waiting}
+                        </span>
+                      )}
                     </button>
                   </li>
                 );
@@ -477,6 +485,30 @@ export function SidebarView(props: SidebarViewProps) {
         >
           📁
         </button>
+
+        {props.projects.some(project => project.waiting && waitingCount(project.waiting) > 0) && (
+        <div className="m8-rail-projects">
+          {props.projects.map(project => {
+            const waiting = project.waiting ? waitingCount(project.waiting) : 0;
+            if (waiting === 0) return null;
+            const label = `${project.name} · ${STRINGS.waiting.project(waiting)}`;
+            return (
+              <button
+                key={project.id}
+                type="button"
+                className={`m8-rail-btn m8-rail-project ${project.id === props.selectedProjectId ? "is-active" : ""}`}
+                data-rail-project={project.id}
+                title={label}
+                aria-label={label}
+                onClick={() => props.onSelectProject(project.id)}
+              >
+                <span aria-hidden="true">{Array.from(project.name).slice(0, 2).join("")}</span>
+                <span className="m8-rail-badge is-warning" aria-hidden="true">{waiting}</span>
+              </button>
+            );
+          })}
+        </div>
+        )}
 
         <div className="m8-rail-spacer" />
 

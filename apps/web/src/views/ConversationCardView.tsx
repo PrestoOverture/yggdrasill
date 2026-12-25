@@ -14,6 +14,7 @@ import type { ConversationCardEntry, TaskOutcome, WorkItem, WorkItemDetailRespon
 import { wasForceLanded } from "../state/m8-acceptance.js";
 import { formatTaskRebuildingDetail } from "../state/m8-tasks.js";
 import { STRINGS } from "../i18n/strings.js";
+import { WaitingTime } from "./WaitingTime.js";
 import { formatBoardTimestamp, formatShortSha } from "../state/board.js";
 import {
   formatLocalizedDateTime,
@@ -322,6 +323,9 @@ export function ConversationCardView({
             </span>
           )}
         </div>
+        {(card.kind === "approval" || card.kind === "question") && !card.resolution && (
+          <WaitingTime since={entry.createdAt} />
+        )}
         {(() => {
           const timeTooltip = formatLocalizedDateTime(entry.createdAt) ?? undefined;
           return (

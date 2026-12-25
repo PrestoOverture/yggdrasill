@@ -5,6 +5,7 @@ import {
   useReducer,
   useRef,
   useState,
+  useSyncExternalStore,
   type ReactElement,
   type ReactNode,
 } from "react";
@@ -85,6 +86,16 @@ import {
   type ComposerAnchorChip,
 } from "./state/m8-anchors.js";
 import { findWorkItemIdsNeedingFalsificationDiff } from "./state/m8-checks.js";
+import { createDraftStore } from "./state/draft-store.js";
+import {
+  browserNotificationEnv,
+  createTabPresence,
+  createWaitingNotifier,
+  notificationSetting,
+  type WaitingNotice,
+} from "./state/notifications.js";
+import { tabTitle, totalWaiting } from "./state/waiting.js";
+import { WaitingClockContext } from "./views/WaitingTime.js";
 import {
   computeShellLayout,
   resolveDrawerTabWrapIndex,
@@ -167,6 +178,8 @@ export function renderTaskPanelElement(props: TaskPanelProps): ReactElement {
 function readBrowserStorage() {
   return typeof window !== "undefined" ? window.localStorage : undefined;
 }
+
+const NO_ANCHORS: readonly ComposerAnchorChip[] = [];
 
 type RightPanelSelection =
   | { kind: "task"; taskId: string; tab: TaskPanelTab }
@@ -267,9 +280,10 @@ export function App({
     ReadonlyMap<string, readonly AgentEvent[]>
   >(() => new Map());
 
-  const [anchorsByProject, setAnchorsByProject] = useState<
-    Readonly<Record<string, readonly ComposerAnchorChip[]>>
-  >({});
+  const draftStore = useMemo(
+    () => createDraftStore(readBrowserStorage(), demoEnabled ? "demo." : ""),
+    [demoEnabled],
+  );
   const [boardScenesByProject, setBoardScenesByProject] = useState<
     Readonly<Record<string, BoardScene | null>>
   >({});
@@ -419,6 +433,12 @@ export function App({
 
   const selectedProjectIdRef = useRef<string | null>(selectedProjectId);
   selectedProjectIdRef.current = selectedProjectId;
+
+  const activeAnchors = useSyncExternalStore(
+    draftStore.subscribe,
+    () => (selectedProjectId ? draftStore.get(selectedProjectId).anchors : NO_ANCHORS),
+    () => NO_ANCHORS,
+  );
 
   const rightPanelRef = useRef<RightPanelSelection>(rightPanel);
   rightPanelRef.current = rightPanel;
@@ -633,6 +653,11 @@ export function App({
         ) {
           void loadTaskDetail(frameProjectId, openPanel.taskId, false);
         }
+        return;
+      }
+
+      if (message.type === "project_waiting") {
+        dispatch(message);
         return;
       }
 
@@ -1051,7 +1076,6 @@ export function App({
     const payload = buildConversationMessagePayload(text, anchors, options);
     const entry = await m8.sendConversationMessage(selectedProjectId, payload);
     updateProjectM8State(selectedProjectId, state => applyRestConversationEntry(state, entry));
-    setAnchorsByProject(prev => ({ ...prev, [selectedProjectId]: [] }));
   }
 
   // One store per client, so a request sent from the Board stays sent while the person moves around.
@@ -1366,10 +1390,10 @@ export function App({
   function handleAskAgentFromBoard(_promptText: string, anchor?: BoardAnchorSelection) {
     if (!selectedProjectId) return;
     if (anchor) {
-      setAnchorsByProject(prev => ({
-        ...prev,
-        [selectedProjectId]: addComposerAnchor(prev[selectedProjectId] ?? [], anchor),
-      }));
+      draftStore.setAnchors(
+        selectedProjectId,
+        addComposerAnchor(draftStore.get(selectedProjectId).anchors, anchor),
+      );
     }
     setPreferences(prev => setProjectMode(prev, selectedProjectId, "chat"));
   }
@@ -1622,6 +1646,56 @@ export function App({
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, [handleCloseRightPanel, isRightPanelDrawer, modalOpen, sidebarDrawerOpen]);
 
+  const waitingTotal = isAuthenticated ? totalWaiting(workspace.projects) : null;
+  useEffect(() => {
+    document.title = tabTitle(waitingTotal);
+  }, [waitingTotal]);
+
+  // System notifications: the server's numbers say what is new; one tab speaks for the browser.
+  const openProjectRef = useRef(handleSelectProject);
+  openProjectRef.current = handleSelectProject;
+  const notifierRef = useRef<ReturnType<typeof createWaitingNotifier> | null>(null);
+  const presenceRef = useRef<ReturnType<typeof createTabPresence> | null>(null);
+  useEffect(() => {
+    if (typeof document === "undefined") return;
+    const env = browserNotificationEnv();
+    const presence = createTabPresence(globalThis.navigator?.locks, demoEnabled ? "demo" : "live");
+    const notifier = createWaitingNotifier({
+      enabled: () => notificationSetting(env) === "on",
+      pageHidden: () => document.visibilityState === "hidden",
+      claim: presence.claim,
+      show: ({ projectId, title, body }: WaitingNotice) => {
+        try {
+          const shown = new Notification(title, { body });
+          shown.onclick = () => {
+            window.focus();
+            openProjectRef.current(projectId);
+            shown.close();
+          };
+        } catch {
+          // Some browsers only notify through a service worker.
+        }
+      },
+    });
+    const followVisibility = () => presence.setVisible(document.visibilityState !== "hidden");
+    followVisibility();
+    document.addEventListener("visibilitychange", followVisibility);
+    notifierRef.current = notifier;
+    presenceRef.current = presence;
+    return () => {
+      document.removeEventListener("visibilitychange", followVisibility);
+      notifier.dispose();
+      presence.dispose();
+    };
+  }, [demoEnabled]);
+  const hearsServer = isAuthenticated && connectionStatus === "Connected";
+  useEffect(() => {
+    presenceRef.current?.setListening(hearsServer);
+  }, [demoEnabled, hearsServer]);
+  useEffect(() => {
+    notifierRef.current?.update(workspace.projects);
+  }, [demoEnabled, workspace.projects]);
+
   if (!demoEnabled) {
     if (authState.kind === "checking") {
       return <CheckingSessionScreen />;
@@ -1645,7 +1719,6 @@ export function App({
     }
   }
 
-  const activeAnchors = selectedProjectId ? (anchorsByProject[selectedProjectId] ?? []) : [];
   const effectiveCoordinator = resolveEffectiveCoordinatorChoice(
     activeM8State?.settings,
     activeM8State?.conversation,
@@ -1684,6 +1757,7 @@ export function App({
   const addProjectBusyLabel = getAddProjectBusyLabel(addProjectState);
 
   return (
+    <WaitingClockContext.Provider value={stubRuntime?.now ?? Date.now}>
     <CoordinatorConfirmContext.Provider value={coordinatorConfirm}>
     <div
       className="m8-app-shell"
@@ -1884,6 +1958,9 @@ export function App({
               </div>
             ) : (
               <ConversationView
+                key={selectedProject.id}
+                draftStore={draftStore}
+                draftProjectId={selectedProject.id}
                 conversation={activeM8State?.conversation ?? null}
                 effectiveCoordinator={effectiveCoordinator}
                 entries={activeM8State?.entries ?? []}
@@ -1919,10 +1996,10 @@ export function App({
                 onStopCoordinatorTurn={handleStopCoordinatorTurn}
                 onRemoveAnchor={target => {
                   if (!selectedProjectId) return;
-                  setAnchorsByProject(prev => ({
-                    ...prev,
-                    [selectedProjectId]: removeComposerAnchor(prev[selectedProjectId] ?? [], target),
-                  }));
+                  draftStore.setAnchors(
+                    selectedProjectId,
+                    removeComposerAnchor(draftStore.get(selectedProjectId).anchors, target),
+                  );
                 }}
                 onOpenBoardAnchor={handleOpenBoardAnchor}
                 onShowApproval={handleShowApproval}
@@ -2024,5 +2101,6 @@ export function App({
       )}
     </div>
     </CoordinatorConfirmContext.Provider>
+    </WaitingClockContext.Provider>
   );
 }

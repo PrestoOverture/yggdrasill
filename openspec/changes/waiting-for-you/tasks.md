@@ -11,11 +11,11 @@
 
 ## 2. Gemini: web
 
-- [ ] 2.1 Tab title, project marks and waiting time; tests cover Success Conditions 2 and 3
-- [ ] 2.2 Notifications; tests cover Success Condition 4
-- [ ] 2.3 Ready Tasks in the tray and the kept draft; tests cover Success Conditions 5 and 6
-- [ ] 2.4 Work without a feature and the Verified filter on the Board; tests cover the web part of Success Conditions 7 and 10
-- [ ] 2.5 Give the demo states for each, and run the full checks; all green
+- [x] 2.1 Tab title, project marks and waiting time; tests cover Success Conditions 2 and 3
+- [x] 2.2 Notifications; tests cover Success Condition 4
+- [x] 2.3 Ready Tasks in the tray and the kept draft; tests cover Success Conditions 5 and 6
+- [x] 2.4 Work without a feature and the Verified filter on the Board; tests cover the web part of Success Conditions 7 and 10
+- [x] 2.5 Give the demo states for each, and run the full checks; all green
 
 ## 3. Claude: review and acceptance
 

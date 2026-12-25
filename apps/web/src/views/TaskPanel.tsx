@@ -85,6 +85,7 @@ import {
   MergeRefusalNotice,
   ReviewVerdictLine,
 } from "./CheckEvidence.js";
+import { WaitingTime } from "./WaitingTime.js";
 import {
   ConversationCardView,
   type CardActionCallbacks,
@@ -560,6 +561,7 @@ export function TaskPanel({
             <span className="m8-tone-dot" data-tone={statusMeta.tone} aria-hidden="true" />
             <span>{statusMeta.label}</span>
           </span>
+          {workItem.state === "ready" && <WaitingTime since={workItem.readyAt} />}
         </div>
 
         {reviewBlockedByCardId && (
