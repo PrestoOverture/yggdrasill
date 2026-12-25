@@ -2,6 +2,7 @@
 
 import type { BoardScene, BoardSyncIntent, CheckHealth, LandRefusalDetails, TestIdentity, WorkItem } from "@ygg/protocol";
 import { getStrings, getUiLocale, type UiLocale } from "../i18n/strings.js";
+import { isCoordinatorChanged } from "./coordinator-confirm.js";
 import { formatMergeRefusalPaths } from "./m8-tasks.js";
 
 // ---- Facts and project-wide lists ----
@@ -272,7 +273,13 @@ export function createBoardSyncController(deps: {
 export type CoordinatorRequestState =
   | { status: "sending" }
   | { status: "sent"; messageId?: string }
-  | { status: "failed"; message: string; noCoordinator: boolean };
+  | {
+      status: "failed";
+      message: string;
+      noCoordinator: boolean;
+      /** The request as it was refused because the coordinator's profile changed. */
+      changedText?: string;
+    };
 
 export type CoordinatorRequestStore = ReturnType<typeof createCoordinatorRequestStore>;
 
@@ -306,6 +313,7 @@ export function createCoordinatorRequestStore(send: (projectId: string, text: st
           status: "failed",
           message: error instanceof Error ? error.message : String(error),
           noCoordinator: (error as { code?: unknown } | null)?.code === "coordinator_required",
+          ...(isCoordinatorChanged(error) && { changedText: text }),
         });
       }
     },

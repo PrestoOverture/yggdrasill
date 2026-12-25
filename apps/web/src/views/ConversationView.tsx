@@ -80,6 +80,8 @@ import { ConversationLiveBar, PendingDecisionsTray } from "./PendingDecisionsTra
 import { CopyMarkdownButton, MarkdownText, UserMessageText } from "./MarkdownText.js";
 import { CoordinatorNotice } from "./CoordinatorNotice.js";
 import type { CoordinatorStartStore } from "../state/coordinator-trouble.js";
+import { isCoordinatorChanged } from "../state/coordinator-confirm.js";
+import { ConfirmChangedCoordinator, useCoordinatorConfirm } from "./ConfirmChangedCoordinator.js";
 
 export function ClosedTaskOfferBanner({
   offer,
@@ -253,6 +255,10 @@ function RoutedChipInline({
   const [reassignOpen, setReassignOpen] = useState(false);
   const [reassignTargetId, setReassignTargetId] = useState("");
   const [reassignBusy, setReassignBusy] = useState(false);
+  const [redirectRefused, setRedirectRefused] = useState(false);
+  const [reassignError, setReassignError] = useState<string | null>(null);
+  const redirectKey = `redirect:${chip.entryId}`;
+  const redirectConfirm = useCoordinatorConfirm(redirectKey);
 
   const reassignOptions = useMemo(
     () =>
@@ -268,6 +274,31 @@ function RoutedChipInline({
   );
   const canReassign = chip.delivery === "queued" && reassignOptions.length > 0;
   const effectiveTargetId = resolveReassignSelection(reassignTargetId, reassignOptions);
+
+  async function redirect() {
+    const target = toReassignRouteTarget(effectiveTargetId);
+    if (!target) return;
+    redirectConfirm?.clear();
+    setReassignBusy(true);
+    setReassignError(null);
+    try {
+      await onReassignRoute(chip.workItemId, chip.entryId, target);
+      setRedirectRefused(false);
+      setReassignOpen(false);
+    } catch (err) {
+      const changed = isCoordinatorChanged(err);
+      setRedirectRefused(changed);
+      if (!changed) setReassignError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setReassignBusy(false);
+    }
+  }
+
+  function closeReassign() {
+    setReassignOpen(false);
+    setRedirectRefused(false);
+    setReassignError(null);
+  }
 
   if (chip.reassignedTo === "coordinator") {
     return (
@@ -305,7 +336,8 @@ function RoutedChipInline({
           disabled={reassignBusy}
           aria-expanded={reassignOpen}
           onClick={() => {
-            setReassignOpen(open => !open);
+            if (reassignOpen) closeReassign();
+            else setReassignOpen(true);
             setReassignTargetId(reassignOptions[0]?.value ?? "");
           }}
         >
@@ -321,7 +353,10 @@ function RoutedChipInline({
             id={`reassign-inline-${chip.entryId}`}
             className="select"
             value={effectiveTargetId}
-            onChange={event => setReassignTargetId(event.target.value)}
+            onChange={event => {
+              setReassignTargetId(event.target.value);
+              setRedirectRefused(false);
+            }}
           >
             {reassignOptions.map(option => (
               <option key={option.value} value={option.value}>
@@ -332,16 +367,8 @@ function RoutedChipInline({
           <button
             type="button"
             className="btn btn-sm btn-primary"
-            disabled={reassignBusy || !effectiveTargetId}
-            onClick={() => {
-              const target = toReassignRouteTarget(effectiveTargetId);
-              if (!target) return;
-              setReassignBusy(true);
-              void onReassignRoute(chip.workItemId, chip.entryId, target).finally(() => {
-                setReassignBusy(false);
-                setReassignOpen(false);
-              });
-            }}
+            disabled={reassignBusy || redirectConfirm?.confirming || !effectiveTargetId}
+            onClick={() => void redirect()}
           >
             {STRINGS.cards.confirmReassign}
           </button>
@@ -349,10 +376,12 @@ function RoutedChipInline({
             type="button"
             className="btn btn-sm btn-subtle"
             disabled={reassignBusy}
-            onClick={() => setReassignOpen(false)}
+            onClick={closeReassign}
           >
             {STRINGS.cards.cancelReassign}
           </button>
+          {redirectRefused && <ConfirmChangedCoordinator requestKey={redirectKey} repeat={redirect} />}
+          {reassignError && <span className="form-error" role="alert">{reassignError}</span>}
         </div>
       )}
     </div>
@@ -488,6 +517,7 @@ export function ConversationView({
       coordinatorRequired: false,
       pendingYesNudge: null,
       pendingClosedTaskOffer: null,
+      changedRefusal: undefined,
     }));
     setPendingLandConfirm(null);
     setLandError(null);
@@ -497,6 +527,8 @@ export function ConversationView({
   }, [projectId, coordinatorKey]);
 
   const needsCoordinator = !hasCoordinator || Boolean(composer.coordinatorRequired);
+  const composerConfirm = useCoordinatorConfirm("composer");
+  const confirmingSend = composerConfirm?.confirming ?? false;
   const openAgentSettings = onOpenAgentSettings ?? onOpenProfilesSettings ?? (() => {});
 
   const workItemsById = useMemo(
@@ -757,6 +789,7 @@ export function ConversationView({
     opts: { bypassYesGuard?: boolean; route?: SendConversationMessageRequest["route"] } = {},
   ) {
     if (!text || sending || needsCoordinator) return;
+    composerConfirm?.clear();
     setSending(true);
     setStopNotice(null);
     setStopError(null);
@@ -773,6 +806,7 @@ export function ConversationView({
         onSendMessage,
       });
       setComposer(prev => applyComposerSubmitResult(prev, result));
+      if (result.status === "coordinator_changed") textareaRef.current?.focus();
       if (result.status === "point_to_approval") {
         const firstId = result.pendingApprovalCardIds[0];
         if (firstId) jumpToCard(firstId);
@@ -784,9 +818,21 @@ export function ConversationView({
 
   async function handleSubmit(bypassYesGuard = false) {
     const trimmed = composer.draft.trim();
-    if (!trimmed || sending || needsCoordinator) return;
+    if (!trimmed || sending || confirmingSend || needsCoordinator) return;
     const route = composer.routeOverride === "coordinator" ? "coordinator" : undefined;
     await submitText(trimmed, { bypassYesGuard, route });
+  }
+
+  /** Sends what the composer holds now, the way the refused message was sent. */
+  async function handleSendConfirmed() {
+    const refused = composer.changedRefusal;
+    const text = composer.draft.trim();
+    if (!refused) return;
+    const unchanged = text === refused.text;
+    await submitText(text, {
+      route: composer.routeOverride === "coordinator" ? "coordinator" : unchanged ? refused.route : undefined,
+      bypassYesGuard: unchanged && refused.bypassYesGuard,
+    });
   }
 
   async function handleSendToCoordinatorInstead() {
@@ -1156,7 +1202,7 @@ export function ConversationView({
         {composer.pendingClosedTaskOffer && (
           <ClosedTaskOfferBanner
             offer={composer.pendingClosedTaskOffer}
-            sending={sending}
+            sending={sending || confirmingSend}
             onSendToCoordinator={() => void handleSendToCoordinatorInstead()}
             onKeepEditing={handleKeepEditing}
           />
@@ -1200,6 +1246,16 @@ export function ConversationView({
             </div>
           );
         })()}
+
+        {composer.changedRefusal && !needsCoordinator && (
+          <ConfirmChangedCoordinator
+            requestKey="composer"
+            className="m8-composer-error inline-error"
+            repeat={handleSendConfirmed}
+            onConfirmClick={() => textareaRef.current?.focus()}
+            onOpenAgentSettings={openAgentSettings}
+          />
+        )}
 
         {composer.sendError && (
           <ComposerErrorBanner
@@ -1331,7 +1387,7 @@ export function ConversationView({
             <button
               type="button"
               className="btn btn-sm btn-primary"
-              disabled={needsCoordinator || sending || !composer.draft.trim()}
+              disabled={needsCoordinator || sending || confirmingSend || !composer.draft.trim()}
               onClick={() => void handleSubmit(false)}
             >
               {sending ? STRINGS.conversation.sending : STRINGS.conversation.send}

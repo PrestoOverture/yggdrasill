@@ -1,6 +1,7 @@
-import { useEffect, useId, useState, type FocusEvent, type FormEvent, type MouseEvent } from "react";
+import { useEffect, useId, useRef, useState, type FocusEvent, type FormEvent, type MouseEvent } from "react";
 import type { ToolKind } from "@ygg/protocol";
 import { getStrings, type UiLocale } from "../i18n/strings.js";
+import { ConfirmChangedCoordinator, focusAfterConfirm, useCoordinatorConfirm } from "./ConfirmChangedCoordinator.js";
 import {
   analyzeApprovalCommand,
   formatToolKindLabel,
@@ -573,6 +574,9 @@ export function ApprovalResolvedPanel({
   );
 }
 
+/** `false` keeps what was typed; `coordinator_changed` also offers to confirm and send it. */
+export type AnswerOutcome = boolean | void | "coordinator_changed";
+
 export function QuestionAnswerForm({
   ariaLabel,
   ariaLabelledBy,
@@ -583,6 +587,7 @@ export function QuestionAnswerForm({
   submitLabel,
   submittingLabel,
   disabledReason,
+  requestKey,
   onSubmitAnswer,
 }: {
   ariaLabel?: string;
@@ -594,27 +599,48 @@ export function QuestionAnswerForm({
   submitLabel?: string;
   submittingLabel?: string;
   disabledReason?: string;
-  onSubmitAnswer: (text: string) => boolean | void | Promise<boolean | void>;
+  /** The card that is answered. */
+  requestKey: string;
+  onSubmitAnswer: (text: string) => AnswerOutcome | Promise<AnswerOutcome>;
 }) {
   const strings = getStrings(locale);
   const resolvedPlaceholder = placeholder ?? strings.cards.questionPlaceholder;
   const resolvedSubmitLabel = submitLabel ?? strings.cards.questionSubmit;
   const resolvedSubmittingLabel = submittingLabel ?? strings.cards.questionSubmitting;
   const [questionText, setQuestionText] = useState("");
+  const [refused, setRefused] = useState(false);
+  const inputRef = useRef<HTMLInputElement>(null);
+  const formId = useId();
+  const confirmKey = `answer:${requestKey}`;
+  const confirm = useCoordinatorConfirm(confirmKey);
+  const confirming = confirm?.confirming ?? false;
+  // A confirmed answer closes the question later than the confirmation itself goes away.
+  const confirmed = useRef(false);
+  useEffect(() => () => {
+    if (confirmed.current) focusAfterConfirm();
+  }, []);
 
-  async function handleSubmit(event: FormEvent) {
-    event.preventDefault();
+  async function send() {
     const trimmed = questionText.trim();
     if (!trimmed || busy || !canAnswer) return;
+    confirm?.clear();
     const outcome = await onSubmitAnswer(trimmed);
-    if (outcome !== false) {
+    setRefused(outcome === "coordinator_changed");
+    if (outcome !== false && outcome !== "coordinator_changed") {
       setQuestionText("");
     }
   }
 
+  function handleSubmit(event: FormEvent) {
+    event.preventDefault();
+    if (!confirming) void send();
+  }
+
   return (
-    <form className="m8-question-form" onSubmit={event => void handleSubmit(event)}>
+    <>
+    <form className="m8-question-form" data-question-form={formId} onSubmit={handleSubmit}>
       <input
+        ref={inputRef}
         type="text"
         className="input"
         value={questionText}
@@ -628,11 +654,21 @@ export function QuestionAnswerForm({
       <button
         type="submit"
         className="btn btn-sm btn-primary"
-        disabled={busy || !canAnswer || !questionText.trim()}
+        disabled={busy || confirming || !canAnswer || !questionText.trim()}
         title={!canAnswer ? disabledReason : undefined}
       >
         {busy ? resolvedSubmittingLabel : resolvedSubmitLabel}
       </button>
     </form>
+    {refused && (
+      <ConfirmChangedCoordinator
+        requestKey={confirmKey}
+        repeat={send}
+        onConfirmClick={() => { confirmed.current = true; }}
+        focusFallbacks={[`[data-question-form="${formId}"] input`]}
+        locale={locale}
+      />
+    )}
+    </>
   );
 }

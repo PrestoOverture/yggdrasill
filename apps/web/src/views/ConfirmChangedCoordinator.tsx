@@ -1,0 +1,127 @@
+import { createContext, useContext, useEffect, useRef, useSyncExternalStore } from "react";
+import { getStrings, getUiLocale, type UiLocale } from "../i18n/strings.js";
+import { focusIfLost } from "../state/board-truth.js";
+import {
+  formatNotConfirmed,
+  type CoordinatorConfirmState,
+  type CoordinatorConfirmStore,
+} from "../state/coordinator-confirm.js";
+
+export type CoordinatorConfirm = {
+  store: CoordinatorConfirmStore;
+  projectId: string;
+  /** The coordinator's profile, as the person knows it. Never an endpoint or an environment value. */
+  profileName: string;
+};
+
+export const CoordinatorConfirmContext = createContext<CoordinatorConfirm | null>(null);
+
+const NOTHING: ReturnType<CoordinatorConfirmStore["snapshot"]> = new Map();
+const noSubscription = () => () => {};
+const nothing = () => NOTHING;
+
+export type CoordinatorConfirmControl = {
+  profileName: string;
+  state: CoordinatorConfirmState | undefined;
+  confirming: boolean;
+  /** Confirms, then repeats the refused request. A repeat that fails says so itself. */
+  run: (repeat: () => unknown) => void;
+  clear: () => void;
+};
+
+/** The confirmation for one refused place. Null in views that cannot confirm. */
+export function useCoordinatorConfirm(key: string): CoordinatorConfirmControl | null {
+  const context = useContext(CoordinatorConfirmContext);
+  const store = context?.store;
+  useSyncExternalStore(
+    store?.subscribe ?? noSubscription, store?.snapshot ?? nothing, store?.snapshot ?? nothing,
+  );
+  if (!context) return null;
+  const { projectId, profileName } = context;
+  const state = context.store.get(projectId, key);
+  return {
+    profileName,
+    state,
+    confirming: state?.status === "confirming",
+    run: repeat => void context.store.run(projectId, key, repeat),
+    clear: () => context.store.clear(projectId, key),
+  };
+}
+
+/** Where the focus may go when a confirmation removed what had it. */
+const FOCUS_FALLBACKS = [".m8-composer-box textarea", ".board-rail-title", ".board-back-link", "[data-board-filter]"];
+
+/** Called once what was confirmed from is gone, so the focus does not stay on the page body. */
+export function focusAfterConfirm(before: readonly string[] = []): void {
+  setTimeout(() => focusIfLost(document, [...before, ...FOCUS_FALLBACKS]));
+}
+
+export type ConfirmChangedCoordinatorProps = {
+  requestKey: string;
+  /** Sends the refused request again. */
+  repeat: () => unknown;
+  onConfirmClick?: () => void;
+  onOpenAgentSettings?: () => void;
+  /** Tried before the usual places. */
+  focusFallbacks?: readonly string[];
+  className?: string;
+  locale?: UiLocale;
+};
+
+export function ConfirmChangedCoordinator({
+  requestKey, repeat, onConfirmClick, onOpenAgentSettings, focusFallbacks = [], className = "",
+  locale = getUiLocale(),
+}: ConfirmChangedCoordinatorProps) {
+  const strings = getStrings(locale);
+  const text = strings.coordinatorTrouble;
+  const confirm = useCoordinatorConfirm(requestKey);
+  const button = useRef<HTMLButtonElement>(null);
+  const used = useRef(false);
+  const fallbacks = useRef(focusFallbacks);
+  fallbacks.current = focusFallbacks;
+
+  useEffect(() => {
+    // The button that was refused may have been disabled by its own action.
+    focusIfLost(document, ["[data-confirm-coordinator] [data-confirm-button]"]);
+    return () => {
+      if (used.current) focusAfterConfirm(fallbacks.current);
+    };
+  }, []);
+
+  if (!confirm) {
+    return <span className={`confirm-coordinator ${className}`} role="alert">{text.configurationChanged}</span>;
+  }
+
+  return (
+    <span className={`confirm-coordinator ${className}`} data-confirm-coordinator={requestKey}>
+      <span className="confirm-coordinator-copy" role="alert">
+        <span>{text.confirmSend(confirm.profileName)}</span>
+        {confirm.state?.status === "not_confirmed" && (
+          <span className="confirm-coordinator-failure">{formatNotConfirmed(confirm.state.reason, locale)}</span>
+        )}
+      </span>
+      <span className="confirm-coordinator-actions">
+        <button
+          ref={button}
+          type="button"
+          className="btn btn-sm btn-primary"
+          data-confirm-button
+          aria-disabled={confirm.confirming || undefined}
+          onClick={() => {
+            if (confirm.confirming) return;
+            used.current = true;
+            onConfirmClick?.();
+            confirm.run(repeat);
+          }}
+        >
+          {confirm.confirming ? text.confirming : text.confirmAndSend}
+        </button>
+        {onOpenAgentSettings && (
+          <button type="button" className="btn btn-sm btn-subtle" onClick={onOpenAgentSettings}>
+            {strings.agents.openAgentSettings}
+          </button>
+        )}
+      </span>
+    </span>
+  );
+}

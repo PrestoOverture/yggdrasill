@@ -14,8 +14,11 @@
  *   coordinator=error-empty                     an error with nothing waiting
  *   coordinator=quota                           quota used up while a message waits; a retry works
  *   coordinator=waiting                         not running with a message waiting; "Start now" works
- *   coordinator=changed                         not running with a message waiting; the start is
- *                                               refused because the configuration changed
+ *   coordinator=changed                         the coordinator's profile changed: messages, answers,
+ *                                               redirects and the start of the waiting message are
+ *                                               refused until "Confirm and send" or "Confirm and start"
+ *   coordinator=changed-wake                    the same, after an automatic start already met it
+ *   coordinator=changed-busy                    the same, and confirming fails: the coordinator is busy
  *   decisions=none                              nothing waits for the person, plus a planned feature
  *                                               that no Task names
  *   verified=none                               no verified feature, with the reason
@@ -23,7 +26,8 @@
 import { boardSyncSchema, type BoardSync, type BoardSyncIntent, type BoardView } from "@ygg/protocol";
 import { formatBoardSyncRefusal, type BoardSyncActionResult } from "../state/board-truth.js";
 
-export type DemoCoordinatorTrouble = "error" | "error-empty" | "quota" | "waiting" | "changed";
+export type DemoCoordinatorTrouble =
+  "error" | "error-empty" | "quota" | "waiting" | "changed" | "changed-wake" | "changed-busy";
 
 export type DemoBoardOptions = {
   sync?: "pending" | "blocked" | "diverged" | "moved";
@@ -36,7 +40,7 @@ export type DemoBoardOptions = {
 const CHOICES = {
   sync: ["pending", "blocked", "diverged", "moved"],
   checks: ["missing", "report", "runner"],
-  coordinator: ["none", "offline", "error", "error-empty", "quota", "waiting", "changed"],
+  coordinator: ["none", "offline", "error", "error-empty", "quota", "waiting", "changed", "changed-wake", "changed-busy"],
   decisions: ["none"],
   verified: ["none"],
 } as const;

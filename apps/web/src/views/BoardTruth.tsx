@@ -14,6 +14,7 @@ import {
   type UnboundTestsView,
 } from "../state/board-truth.js";
 import type { BoardM8DispatchFn } from "./BoardM8Cards.js";
+import { ConfirmChangedCoordinator, useCoordinatorConfirm } from "./ConfirmChangedCoordinator.js";
 
 /** What the one-click buttons need. Absent in views that cannot send messages. */
 export type CoordinatorAsk = {
@@ -45,6 +46,9 @@ export function CoordinatorAskButton({
   const text = getStrings(locale).boardTruth;
   useSyncExternalStore(ask.store.subscribe, ask.store.snapshot, ask.store.snapshot);
   const state = ask.store.get(ask.projectId, requestKey);
+  const confirmKey = `ask:${requestKey}`;
+  const confirm = useCoordinatorConfirm(confirmKey);
+  const changedText = state?.status === "failed" ? state.changedText : undefined;
   const done = state?.status === "sending" || state?.status === "sent";
   const waiting = state?.status === "sent" && state.messageId !== undefined &&
     ask.waitingIds?.has(state.messageId);
@@ -56,12 +60,24 @@ export function CoordinatorAskButton({
         data-ask-key={requestKey}
         data-ask-state={waiting ? "waiting" : state?.status ?? "idle"}
         aria-disabled={done || undefined}
-        onClick={() => void ask.store.request(ask.projectId, requestKey, message)}
+        onClick={() => {
+          if (confirm?.confirming) return;
+          confirm?.clear();
+          void ask.store.request(ask.projectId, requestKey, message);
+        }}
       >
         {waiting ? text.waitingForCoordinator
           : state?.status === "sent" ? text.sent : state?.status === "sending" ? text.sending : label}
       </button>
-      {state?.status === "failed" && (
+      {changedText !== undefined && (
+        <ConfirmChangedCoordinator
+          requestKey={confirmKey}
+          repeat={() => ask.store.request(ask.projectId, requestKey, changedText)}
+          focusFallbacks={[`[data-ask-key="${requestKey.replace(/["\\]/g, "\\$&")}"]`]}
+          locale={locale}
+        />
+      )}
+      {state?.status === "failed" && changedText === undefined && (
         <span className="board-ask-error" role="alert">
           {state.noCoordinator ? text.noCoordinator : text.sendFailed(state.message)}
           {state.noCoordinator && (

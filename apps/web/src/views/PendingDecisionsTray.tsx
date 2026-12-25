@@ -7,7 +7,8 @@ import {
   type DecisionsTrayViewModel,
   type LiveBarViewModel,
 } from "../state/m8-legibility.js";
-import { ApprovalDecisionPanel, QuestionAnswerForm } from "./M8DecisionControls.js";
+import { isCoordinatorChanged } from "../state/coordinator-confirm.js";
+import { ApprovalDecisionPanel, QuestionAnswerForm, type AnswerOutcome } from "./M8DecisionControls.js";
 
 function DecisionTrayCard({
   item,
@@ -28,7 +29,7 @@ function DecisionTrayCard({
   onToggleCommandExpanded: (cardId: string) => void;
   onOpenTask?: (workItemId: string) => void;
   onResolveApproval: (cardId: string, optionId: string) => Promise<void>;
-  onAnswerQuestion: (cardId: string, text: string) => Promise<boolean>;
+  onAnswerQuestion: (cardId: string, text: string) => Promise<AnswerOutcome>;
 }) {
   const { entry } = item;
   const headingId = `tray-decision-title-${entry.id}`;
@@ -87,6 +88,7 @@ function DecisionTrayCard({
             {entry.card.text}
           </div>
           <QuestionAnswerForm
+            requestKey={entry.id}
             ariaLabelledBy={headingId}
             busy={busy}
             canAnswer={canResolve}
@@ -190,13 +192,14 @@ export function PendingDecisionsTray({
     }
   }
 
-  async function handleAnswerQuestion(cardId: string, text: string): Promise<boolean> {
+  async function handleAnswerQuestion(cardId: string, text: string): Promise<AnswerOutcome> {
     setBusyCardId(cardId);
     clearError(cardId);
     try {
       await onAnswerQuestion(cardId, text);
       return true;
     } catch (err) {
+      if (isCoordinatorChanged(err)) return "coordinator_changed";
       recordError(cardId, err);
       return false;
     } finally {

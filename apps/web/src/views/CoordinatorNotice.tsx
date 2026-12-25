@@ -1,5 +1,5 @@
 import { useEffect, useRef, useSyncExternalStore, type ReactNode } from "react";
-import type { ProjectConversation } from "@ygg/protocol";
+import { COORDINATOR_CONFIGURATION_CHANGED, type ProjectConversation } from "@ygg/protocol";
 import { getStrings, getUiLocale, type UiLocale } from "../i18n/strings.js";
 import { focusIfLost } from "../state/board-truth.js";
 import {
@@ -7,7 +7,9 @@ import {
   formatStartRefusal,
   type CoordinatorStartStore,
 } from "../state/coordinator-trouble.js";
+import { formatNotConfirmed } from "../state/coordinator-confirm.js";
 import { AgentQuotaHint } from "./AgentQuotaHint.js";
+import { useCoordinatorConfirm } from "./ConfirmChangedCoordinator.js";
 
 const NO_STARTS: ReturnType<CoordinatorStartStore["snapshot"]> = new Map();
 const noSubscription = () => () => {};
@@ -48,7 +50,11 @@ export function CoordinatorNotice({
   const starts = useSyncExternalStore(
     store?.subscribe ?? noSubscription, store?.snapshot ?? noStarts, store?.snapshot ?? noStarts,
   );
+  const confirm = useCoordinatorConfirm("notice");
   const trouble = buildCoordinatorTrouble(conversation);
+  // What a refused start is tied to, once the confirmation has changed the conversation.
+  const signature = useRef("");
+  signature.current = trouble?.signature ?? signature.current;
   // While disconnected the status is old news; only the quota banner stays, without its actions.
   const shown = trouble && (!disconnected || trouble.kind === "quota") &&
     (placement === "rail" || (placement === "note") === (trouble.kind === "waiting"))
@@ -67,19 +73,31 @@ export function CoordinatorNotice({
   const state = starts.get(projectId);
   const starting = state?.status === "starting";
   const refusal = state?.status === "refused" && state.signature === shown.signature ? state : null;
-  const retry = store && !disconnected && shown.waiting > 0 && (
+  const confirming = confirm?.confirming ?? false;
+  const changed = shown.changed || refusal?.code === COORDINATOR_CONFIGURATION_CHANGED || confirming;
+  const canStart = store && !disconnected && shown.waiting > 0;
+  const offersConfirm = Boolean(canStart && changed && confirm);
+  const retry = canStart && (
     <button
       type="button"
       className="btn btn-sm btn-primary"
       data-coordinator-retry={placement}
-      aria-disabled={starting || undefined}
+      aria-disabled={starting || confirming || undefined}
       onClick={() => {
+        if (confirming) return;
         used.current = true;
-        void store.start(projectId, shown.signature);
+        if (offersConfirm) confirm!.run(() => store.start(projectId, () => signature.current));
+        else void store.start(projectId, shown.signature);
       }}
     >
-      {starting ? text.starting : shown.kind === "waiting" ? text.startNow : text.tryAgain}
+      {starting ? text.starting
+        : confirming ? text.confirming
+        : offersConfirm ? text.confirmAndStart
+        : shown.kind === "waiting" ? text.startNow : text.tryAgain}
     </button>
+  );
+  const changedSentence = changed && confirm && (
+    offersConfirm ? text.confirmSend(confirm.profileName) : text.profileChanged(confirm.profileName)
   );
   const settings = (
     <button
@@ -90,9 +108,13 @@ export function CoordinatorNotice({
       {shown.kind === "quota" ? strings.coordinator.manageProfiles : strings.agents.openAgentSettings}
     </button>
   );
-  const refused = refusal && (
-    <span className="coordinator-notice-refusal" role="alert">{formatStartRefusal(refusal, locale)}</span>
-  );
+  const failure = changed && confirm?.state?.status === "not_confirmed"
+    ? formatNotConfirmed(confirm.state.reason, locale)
+    // The sentence above already says why a start of a changed profile was refused.
+    : refusal && !(changedSentence && refusal.code === COORDINATOR_CONFIGURATION_CHANGED)
+      ? formatStartRefusal(refusal, locale)
+      : null;
+  const refused = failure && <span className="coordinator-notice-refusal" role="alert">{failure}</span>;
 
   if (shown.kind === "waiting") {
     return (
@@ -104,10 +126,11 @@ export function CoordinatorNotice({
         <span className="m8-tone-dot" data-tone="warning" aria-hidden="true" />
         <span className="coordinator-notice-copy">
           <span>{text.waiting(shown.waiting)}</span>
+          {changedSentence && <span>{changedSentence}</span>}
           {refused}
         </span>
         {retry}
-        {refusal && settings}
+        {(refusal || changed) && settings}
       </div>
     );
   }
@@ -121,7 +144,8 @@ export function CoordinatorNotice({
     >
       <div className="m8-quota-error-copy">
         <strong>{shown.quota ? strings.coordinator.quotaExhaustedTitle : text.notRunningTitle}</strong>
-        {shown.quota ? <AgentQuotaHint {...shown.quota} /> : shown.reason && <span>{shown.reason}</span>}
+        {changedSentence ? <span>{changedSentence}</span>
+          : shown.quota ? <AgentQuotaHint {...shown.quota} /> : shown.reason && <span>{shown.reason}</span>}
         {shown.waiting > 0 && <span>{text.waiting(shown.waiting)}</span>}
         {refused}
       </div>
