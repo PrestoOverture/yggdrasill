@@ -9,7 +9,9 @@ import { ApiError } from "../http/errors.js";
 import { targetRef, targetTip } from "./integration.js";
 
 type Landable = Extract<WorkItem, { state: "ready" | "landing" }>;
-type CheckoutUpdate = Pick<Landable, "targetBranch" | "targetSha" | "candidateSha"> & { id?: string };
+/** Merge has a Task id. A Board publication has none. */
+export type CheckoutUpdate = Pick<Landable, "targetBranch" | "targetSha" | "candidateSha"> & { id?: string };
+const reflogReason = (item: CheckoutUpdate) => item.id ? `ygg land: ${item.id}` : "Publish Board edits";
 const retry = (item: CheckoutUpdate) => item.id ? "click Merge again" : "publish the Board again";
 const gitOptions = ["-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false"];
 
@@ -79,18 +81,23 @@ function pathOverlap(changed: string[], ignoreCase: boolean) {
   };
 }
 
+const diffNames = [...gitOptions, "--no-optional-locks", "diff", "--name-only", "--no-renames", "--ignore-submodules=none", "-z"];
+
 async function checkoutBlockers(root: string, from: string, to: string) {
   // Compare the index to the source tree explicitly. During recovery HEAD is
   // still the target, but every affected index entry must match the candidate.
-  const diff = [...gitOptions, "--no-optional-locks", "diff", "--name-only", "--no-renames", "--ignore-submodules=none", "-z"];
-  const [changed, staged, status, ignoreCase] = await Promise.all([
-    git(root, ...diff, from, to, "--"),
-    git(root, ...diff, "--cached", from, "--"),
+  return localChanges(root, from, gitFields(await git(root, ...diffNames, from, to, "--")));
+}
+
+/** Local changes, against the given tree, that overlap the listed paths. */
+export async function localChanges(root: string, from: string, changed: string[]) {
+  const [staged, status, ignoreCase] = await Promise.all([
+    git(root, ...diffNames, "--cached", from, "--"),
     git(root, ...gitOptions, "--no-optional-locks", "status", "--porcelain=v1", "-z", "--no-renames",
       "--untracked-files=all", "--ignored=matching", "--ignore-submodules=none"),
     gitLine(root, "config", "--bool", "--get", "core.ignorecase").catch(() => ""),
   ]);
-  const overlaps = pathOverlap(gitFields(changed), ignoreCase === "true");
+  const overlaps = pathOverlap(changed, ignoreCase === "true");
   const tracked = new Set(gitFields(staged).filter(overlaps));
   const untracked: string[] = [];
   const ignored: string[] = [];
@@ -115,11 +122,10 @@ async function checkoutBlockers(root: string, from: string, to: string) {
 }
 
 async function withLockedHead(root: string, item: CheckoutUpdate, command: string, action: () => Promise<void>) {
-  const reason = item.id ? `ygg land: ${item.id}` : "Publish Board edits";
   const operation = item.id ? "the merge" : "Board publication";
   // Git prepares the expected-old ref update and holds its locks while read-tree
   // updates the registered index and files. EOF aborts the ref transaction.
-  const child = spawn("git", ["-C", root, ...gitOptions, "update-ref", "--stdin", "-m", reason], {
+  const child = spawn("git", ["-C", root, ...gitOptions, "update-ref", "--stdin", "-m", reflogReason(item)], {
     env: repositoryEnv(), stdio: ["pipe", "pipe", "ignore"],
   });
   child.stdin.on("error", () => {});
@@ -148,7 +154,7 @@ async function withLockedHead(root: string, item: CheckoutUpdate, command: strin
   }
 }
 
-async function updateCheckout(root: string, item: CheckoutUpdate, direction: "advance" | "restore") {
+async function updateCheckout(root: string, item: CheckoutUpdate, direction: "advance" | "restore", beforeChange?: () => void) {
   await checkCheckoutIndex(root, item);
   const [from, to] = direction === "advance" ? [item.targetSha, item.candidateSha] : [item.candidateSha, item.targetSha];
   const { paths, hasTracked, onlyIgnored } = await checkoutBlockers(root, from, to);
@@ -166,6 +172,7 @@ async function updateCheckout(root: string, item: CheckoutUpdate, direction: "ad
     throw new LandRefusal({ kind: "local_changes", ...blockingPaths(paths), hasTracked },
       `The checkout has local changes in ${listed}. ${action}, then ${retry(item)}.`);
   }
+  beforeChange?.();
   try {
     // After preflight, refresh stat data only. read-tree otherwise rejects
     // files the person edited and then restored byte for byte.
@@ -176,24 +183,9 @@ async function updateCheckout(root: string, item: CheckoutUpdate, direction: "ad
   }
 }
 
-export async function advanceBoard(root: string, targetBranch: string, targetSha: string, candidateSha: string,
-  ref: string, expectedRefSha: string) {
-  const item = { targetBranch, targetSha, candidateSha };
-  let prepared = false;
-  try {
-    await withLockedHead(root, item, `update HEAD ${candidateSha} ${targetSha}\nverify ${ref} ${expectedRefSha}`, async () => {
-      await updateCheckout(root, item, "advance");
-      prepared = true;
-    });
-  } catch (error) {
-    // If Git failed after read-tree, reverse only the exact prepared paths,
-    // under the same old-HEAD and overlap checks used by Merge recovery.
-    if (prepared) {
-      if (await gitLine(root, "rev-parse", "--verify", "HEAD") === candidateSha) return;
-      await restorePreparedCheckout({ path: root }, item);
-    }
-    throw error;
-  }
+export async function advanceBoard(root: string, item: CheckoutUpdate, ref: string, expectedRefSha: string, beforeChange: () => void) {
+  await withLockedHead(root, item, `update HEAD ${item.candidateSha} ${item.targetSha}\nverify ${ref} ${expectedRefSha}`,
+    () => updateCheckout(root, item, "advance", beforeChange));
 }
 
 export async function advanceCandidate(project: Project, item: Landable, checkoutPrepared: () => void): Promise<
@@ -217,8 +209,8 @@ export async function restorePreparedCheckout(project: Pick<Project, "path">, it
   });
 }
 
-export async function candidateLanded(project: Project, item: Landable, head: string) {
+export async function candidateLanded(project: Pick<Project, "path">, item: CheckoutUpdate, head: string) {
   if (head === item.candidateSha) return true;
   const entries = await git(project.path, "reflog", "show", "--format=%H%x09%gs", targetRef(item));
-  return entries.split("\n").includes(`${item.candidateSha}\tygg land: ${item.id}`);
+  return entries.split("\n").includes(`${item.candidateSha}\t${reflogReason(item)}`);
 }

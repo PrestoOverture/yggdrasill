@@ -18,6 +18,7 @@ import {
 } from "@ygg/protocol";
 import { builtInPresets } from "../orchestration/presets.js";
 
+import { openBoardPublicationStore } from "./board-publications.js";
 import { projectIdentity } from "./project-identity.js";
 import { openM8Store } from "./m8.js";
 import { openBrowserAuthStore } from "./browser-auth.js";
@@ -98,6 +99,7 @@ export function openStore(filename: string) {
 
     m8,
     browserAuth,
+    boardPublications: openBoardPublicationStore(db),
 
     listProjects(): Project[] {
       identity.refresh();

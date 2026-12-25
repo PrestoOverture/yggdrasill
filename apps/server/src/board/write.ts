@@ -5,6 +5,7 @@ import {
 import { loadBoard } from "./files.js";
 import { saveBoard, startBoardWrite } from "./commit.js";
 import { BoardError } from "./git.js";
+import { publicationRecovery } from "./publication.js";
 
 const pendingWrites = new Map<string, Promise<void>>();
 export function requireBoardBranch(board: Board, branchId: string): void {
@@ -23,6 +24,7 @@ export async function updateBoard(
 ): Promise<{ board: Board; conflict: boolean }> {
   // Serialize writers in this server. The ref CAS also covers other processes.
   const result = (pendingWrites.get(root) ?? Promise.resolve()).then(async () => {
+    await publicationRecovery(root);
     const write = await startBoardWrite(root);
     // Start from the tracked version even if the person has staged their own
     // changes. A legacy checkout without a tracked Board may have a local draft.

@@ -7,6 +7,7 @@ import { DEFAULT_CONVERSATION_PAGE_SIZE, parseTaskAddress, toolKindSchema } from
 import { DockerContainerEngine } from "../acceptance/docker.js";
 import { createAcceptancePackages } from "../acceptance/packages.js";
 import type { AcceptanceRunOptions, ContainerEngine } from "../acceptance/runner.js";
+import { recoverPublications } from "../board/publication.js";
 import { ApiError } from "../http/errors.js";
 import type { SessionManager } from "../sessions/manager.js";
 import type { Store } from "../store/index.js";
@@ -118,6 +119,7 @@ export function createM8Engine(store: Store, sessions: SessionManager, hub: Retu
   sessions.subscribe(sessionEvent);
 
   const projects = store.listProjects();
+  const publicationsRecovered = recoverPublications(store);
   const ready = (async () => {
     for (const project of projects) {
       coordinator.reconcile(project);
@@ -134,6 +136,8 @@ export function createM8Engine(store: Store, sessions: SessionManager, hub: Retu
         }
       }
     }
+    // Interrupted Merges and queued Tasks use the same checkouts.
+    await publicationsRecovered;
     if (!stopped) await Promise.all(projects.map(current => tasks.reconcile(current, timings.activityMs)));
     if (!stopped) for (const project of projects) coordinator.pump(project);
   })();

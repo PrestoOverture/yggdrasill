@@ -60,7 +60,7 @@ export async function handleBoard(
     if (action === "commitBoard" || action === "resolveBoard") {
       const input = action === "commitBoard" ? await readRequestBody(request, commitBoardRequestSchema)
         : await readRequestBody(request, resolveBoardRequestSchema);
-      const result = await syncBoard(project, input);
+      const result = await syncBoard(store, project, input);
       publish(result.refRev ?? 0);
       return Response.json(result);
     }
