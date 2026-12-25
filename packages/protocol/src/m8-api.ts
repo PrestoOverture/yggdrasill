@@ -128,6 +128,9 @@ export const landWorkItemRequestSchema = rebaseWorkItemRequestSchema.extend({
   confirmAcceptanceFailed: z.literal(true).optional(),
 });
 
+/** Refuses POST /tasks/:taskId/land/take-back with 409. The request has no body and returns the Task. */
+export const takeBackMergeRefusedSchema = apiErrorSchema.extend({ code: z.enum(["merge_started", "no_pending_merge"]) });
+
 export const acceptanceFailedConfirmationRequiredSchema = apiErrorSchema.extend({
   code: z.literal("acceptance_failed_confirmation_required"),
   candidateSha: gitShaSchema,
@@ -217,6 +220,7 @@ export type ReassignWorkItemResponse = z.infer<typeof reassignWorkItemResponseSc
 export type RebaseWorkItemRequest = z.infer<typeof rebaseWorkItemRequestSchema>;
 export type RunWorkItemHostCheckRequest = z.infer<typeof runWorkItemHostCheckRequestSchema>;
 export type LandWorkItemRequest = z.infer<typeof landWorkItemRequestSchema>;
+export type TakeBackMergeRefused = z.infer<typeof takeBackMergeRefusedSchema>;
 export type ChecksUnavailableConfirmationRequired = z.infer<typeof checksUnavailableConfirmationRequiredSchema>;
 export type PartialChecksConfirmationRequired = z.infer<typeof partialChecksConfirmationRequiredSchema>;
 export type WorkItemCandidateChanged = z.infer<typeof workItemCandidateChangedSchema>;

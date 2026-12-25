@@ -446,7 +446,7 @@ confinedTest("a repository's .pnpmfile.cjs gets the same denials during setup an
   const tipSha = await h.commit({ ".pnpmfile.cjs": hook("regeneration"), "pnpm-lock.yaml": lock("worker") });
   await git(h.root, "checkout", "--quiet", "main");
   await h.commit({ "pnpm-lock.yaml": lock("target") });
-  const evidence = await h.serverRun({ item: { id: randomUUID(), number: 1, baseSha, tipSha, targetBranch: "main" } });
+  const evidence = await h.serverRun({ item: { id: randomUUID(), number: 1, title: "Change the lockfile", baseSha, tipSha, targetBranch: "main" } });
   expect(evidence.diffStat).toContain("Regenerated lockfile");
   expect(reports.regeneration).toContainEqual(expected(denied, "denied"));
   expect(reports.regeneration).toEqual(reports.regeneration.map(() => expected(denied, "denied")));

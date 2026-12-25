@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { MAX_CHANGED_TEST_FILES, workItemCandidateSchema } from "@ygg/protocol";
 import type {
-  AgentEvent, BoardM8TaskContext, BoardRun, CreateWorkItemRequest, LandRefusalDetails, LandWorkItemRequest, Project, SessionMode, TaskFailure, TaskOutcomeCaughtBy,
+  AgentEvent, BoardM8TaskContext, BoardRun, CreateWorkItemRequest, LandRefusalDetails, LandWorkItemRequest, MergeFallback, Project, SessionMode, TaskFailure, TaskOutcomeCaughtBy,
   ReassignWorkItemResponse, WorkItem, WorkItemCandidate, WorkItemCheck, WorkItemMessage, WorkItemReviewVerdict, WorkItemWait,
 } from "@ygg/protocol";
 import { changedBindingRev, makeAcceptanceLand } from "../acceptance/board-evidence.js";
@@ -33,6 +33,7 @@ import {
   boardOverlap, candidatePatch, ensureTaskWorktree, finishTaskWorktree, openTaskWorktree,
   targetBranch, taskDiff, taskDiffLimit, taskRef, validateFeatureIds, verifyTaskBase,
 } from "./task-git.js";
+import { openWorkerMerge, WorkerCheckoutError } from "./worker-merge.js";
 
 export type TaskSignal = (tx: ProjectStateWrite, record: TaskRecord, detail: string, report?: string, readyCandidateSha?: string) => void;
 export const readyToLandDetail = "Worker finished. Integration is ready to merge";
@@ -94,7 +95,9 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
   const integrations = new Map<string, { controller: AbortController; done: Promise<void> }>();
   const hostChecks = new Map<string, { controller: AbortController; done: Promise<void> }>();
   const landings = new Map<string, Promise<void>>();
+  const landTurns = new Map<string, Promise<void>>();
   const stopping = new Set<string>();
+  const cleanups = new Set<Promise<void>>();
   const workerEventTails = new Map<string, { id: string; text: string }>();
   let stopped = false;
   const records = (id: string) => db.tasks.list(id);
@@ -106,9 +109,10 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
   };
   const messages = (id: string, taskId: string) => db.messages.byField(id, "$.workItemId", taskId);
   const queuedMessages = (id: string, taskId: string) => messages(id, taskId).filter(message => message.delivery === "queued");
-  const nextMessage = (id: string, taskId: string) => {
+  /** One turn takes all of them. Answers come first, and each group keeps its order. */
+  const waitingMessages = (id: string, taskId: string) => {
     const queued = queuedMessages(id, taskId);
-    return queued.find(message => message.questionCardId) ?? queued[0];
+    return [...queued.filter(message => message.questionCardId), ...queued.filter(message => !message.questionCardId)];
   };
   const canDispatchFollowUp = ({ item, workerFinished, recoveryBlocked }: TaskRecord) => !recoveryBlocked &&
     (item.state === "ready" || item.state === "reviewing" || item.state === "interrupted" ||
@@ -132,6 +136,20 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
       delete item.stall;
     }
     const pending = record.pendingAcceptance;
+    // A click waits only while nobody has to change anything. The repair, rework and message paths name their own reason.
+    let { mergeClick } = record;
+    if (mergeClick && !["landing", "reviewing", "ready"].includes(item.state) && !(item.state === "working" && record.workerFinished)) {
+      if (mergeClick.remembered) {
+        item.mergeFallback ??= { code: "interrupted", reason: "The Task stopped before it could merge.", at: date() };
+      }
+      mergeClick = undefined;
+    }
+    if (closedStates.has(item.state)) delete item.mergeFallback;
+    if (mergeClick?.remembered && item.state !== "landing") {
+      item.pendingMerge = { clickedAt: mergeClick.at, afterTaskNumber: mergeClick.afterTaskNumber };
+    } else {
+      delete item.pendingMerge;
+    }
     if (item.state !== "working") delete item.phase;
     else if (pending) item.phase = "acceptance";
     else if (record.workerFinished) item.phase = item.candidateSha ? "checking" : "integrating";
@@ -148,7 +166,45 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
         ...record.acceptance, version: record.pendingAcceptance?.revision ?? record.acceptance.version,
       }));
     }
-    return { ...record, item };
+    return { ...record, mergeClick, item };
+  }
+
+  /** Ends a remembered Merge click. The Task then needs a new one, and shows why. */
+  function endClick(record: TaskRecord, code: MergeFallback["code"], reason: string): TaskRecord {
+    if (!record.mergeClick?.remembered) return record;
+    return update({ ...record, mergeClick: undefined }, { mergeFallback: { code, reason, at: date() } });
+  }
+
+  /** Why the person has to look at a Ready candidate themselves before it merges, although they clicked on an earlier one. */
+  function clickBlocker(record: TaskRecord): Pick<MergeFallback, "code" | "reason"> | undefined {
+    const { item, mergeClick } = record;
+    const { checks, reviewVerdict } = item;
+    if (item.tipSha !== mergeClick?.tipSha) {
+      return { code: "worker_changed", reason: "The worker's commit is no longer the one you clicked on." };
+    }
+    if (acceptanceFailed(record)) return { code: "acceptance_failed", reason: "The new candidate did not pass acceptance." };
+    if (checks?.outcome === "partial") {
+      const { skipped } = checks.counts;
+      return { code: "checks_incomplete", reason: `The new checks skipped ${skipped} test ${skipped === 1 ? "case" : "cases"}.` };
+    }
+    if (checks?.outcome !== "passed") return { code: "checks_incomplete", reason: "There are no check results for the new candidate." };
+    if (reviewVerdict?.outcome !== "approved") {
+      return { code: "not_approved", reason: reviewVerdict?.outcome === "concern"
+        ? "The review of the new candidate raised a concern." : "Nobody reviewed the new candidate." };
+    }
+  }
+
+  function settleClick(record: TaskRecord) {
+    const blocker = record.mergeClick?.remembered && clickBlocker(record);
+    return blocker ? endClick(record, blocker.code, blocker.reason) : record;
+  }
+
+  /** The click that merges before this one on the same branch, if any. */
+  function clickAhead({ item, mergeClick }: TaskRecord) {
+    if (!mergeClick) return;
+    return records(item.projectId).filter(other => other.item.targetBranch === item.targetBranch &&
+      other.mergeClick && other.mergeClick.order < mergeClick.order)
+      .sort((a, b) => a.mergeClick!.order - b.mergeClick!.order)[0]?.item;
   }
 
   function dependencyWait(projectId: string, dependsOn: readonly string[]): WorkItemWait | undefined {
@@ -252,7 +308,7 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
     const { item } = record;
     acceptsMessages(record, source, opts.route);
     guardWorkerText(record, text);
-    const target = supersedeReview(record);
+    const target = beforeMessage(record);
     if (target !== record) tx.task(target);
     const message: WorkItemMessage = {
       id: randomUUID(), workItemId: item.id, text, source, delivery: "queued", createdAt: date(),
@@ -266,6 +322,12 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
       });
     }
     return message;
+  }
+
+  /** A message changes what the person agreed to merge, and outdates the reason an earlier click ended. */
+  function beforeMessage(record: TaskRecord) {
+    const target = endClick(supersedeReview(record), "new_message", "The Task got a new message after you clicked Merge.");
+    return record.item.state === "ready" && record.item.mergeFallback ? update(target, { mergeFallback: undefined }) : target;
   }
 
   function guardWorkerText(record: TaskRecord, text: string) {
@@ -305,7 +367,7 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
     if (taskId === targetId) return { ...route, card };
     const updated = projectState.write(id, tx => {
       tx.task(check(id, taskId));
-      const revised = supersedeReview(target);
+      const revised = beforeMessage(target);
       if (revised !== target) tx.task(revised);
       tx.delivery({ ...message, workItemId: targetId });
       return tx.entry({ ...route, card: { ...card, ...cardFields(target.item), previousWorkItemId: taskId } });
@@ -403,6 +465,28 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
       .catch(() => { throw new ApiError(409, "The target branch has no commit to dispatch from"); });
   }
 
+  /** What the worker's next turn says, or undefined if nothing waits for it. */
+  function turnText({ item, started, acceptance, integrationRepairMessageId }: TaskRecord, waiting: WorkItemMessage[]) {
+    if (started && waiting.length < 2) return waiting[0]?.text;
+    const list = waiting.map((message, index) => {
+      // The worker's own words could name a hidden package, which must never fail the whole delivery.
+      const question = !acceptance && message.questionCardId && db.entries.get(item.projectId, message.questionCardId);
+      const asked = question && question.kind === "card" && question.card.kind === "question" ? question.card.text : undefined;
+      const sender = message.id === integrationRepairMessageId ? "from the server" :
+        message.source === "coordinator" ? "from the coordinator" :
+        message.questionCardId ? `the person's answer to your question${asked ? ` ${JSON.stringify(asked)}` : ""}` : "from the person";
+      return `Message ${index + 1}, ${sender}, sent ${message.createdAt}:\n${message.text}`;
+    }).join("\n\n");
+    if (started) {
+      return `${waiting.length} messages are waiting for this Task. Act on all of them in this turn. ` +
+        `Where two differ, follow the one sent later.\n\n${list}`;
+    }
+    const brief = `Task #${item.number}: ${item.title}\n\n${item.brief}\n\nWork only in the Task worktree. Use get_board to read the Board and ask_question for decisions from the person. Leave your changes unstaged. Do not run git add, commit, or push, even if repository instructions ask you to. Git metadata is read-only. The server stages and commits your changes at turn end.`;
+    if (!list) return brief;
+    return `${brief}\n\nThe Task got these messages after the brief above was written. They override the brief wherever they differ, ` +
+      `and a later message overrides an earlier one. Build the changed version from the start.\n\n${list}`;
+  }
+
   async function dispatch(project: Project, taskId: string) {
     const id = project.id;
     const current = () => check(id, taskId);
@@ -413,7 +497,7 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
     async function finish() {
       if (current().item.state === "waiting") return;
 
-      const evidence = await finishTaskWorktree(project, current().item);
+      const evidence = await finishTaskWorktree(project, current().item, current().conflictRepair);
       if (!allowed()) return;
       projectState.write(id, tx => {
         const latest = current();
@@ -421,7 +505,7 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
         const { reworkFrom } = latest;
         if (!hasQueued && reworkFrom?.tipSha === evidence.tipSha) {
           scheduleReady(tx, update({
-            ...latest, workerFinished: true, pendingFinish: undefined,
+            ...latest, workerFinished: true, pendingFinish: undefined, conflictRepair: undefined,
             acceptanceResult: latest.reworkAcceptance?.result, acceptanceRebuild: latest.reworkAcceptance?.rebuild,
           }, {
             ...reworkFrom, reworkCount: latest.item.reworkCount,
@@ -430,14 +514,14 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
           return;
         }
         const item = tx.task(update({
-          ...latest, pendingFinish: undefined, workerFinished: !hasQueued, integrationReport: latest.pendingFinish?.report,
+          ...latest, pendingFinish: undefined, conflictRepair: undefined, workerFinished: !hasQueued, integrationReport: latest.pendingFinish?.report,
         }, {
           ...clearCandidate, ...evidence, state: hasQueued ? "queued" : "working",
           detail: hasQueued ? undefined : "Worker finished. Integration and checks are pending",
         }));
         clearStalls(tx, item);
         if (!hasQueued) {
-          tx.card({ kind: "task_worker_finished", ...cardFields(item), baseSha: item.baseSha!, ...evidence });
+          tx.card({ kind: "task_worker_finished", ...cardFields(item), ...evidence });
         }
       });
     }
@@ -491,35 +575,42 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
         if (!followUp && record.item.state !== "waiting") projectState.write(id, tx => tx.task(update(record, { state: "queued" })));
         return;
       }
-      const next = record.started ? nextMessage(id, taskId) : undefined;
-      const prompt = record.started ? next?.text :
-        `Task #${record.item.number}: ${record.item.title}\n\n${record.item.brief}\n\nWork only in the Task worktree. Use get_board to read the Board and ask_question for decisions from the person. Leave your changes unstaged. Do not run git add, commit, or push, even if repository instructions ask you to. Git metadata is read-only. The server stages and commits your changes at turn end.`;
+      const waiting = waitingMessages(id, taskId);
+      const prompt = turnText(record, waiting);
       if (!prompt) {
         projectState.write(id, tx => tx.task(update(current(), { state: "interrupted", detail: "Send a message to continue the interrupted worker turn" })));
         return;
       }
+      if (record.conflictRepair) {
+        await openWorkerMerge(project, record.item, record.conflictRepair, () => {
+          if (!allowed()) throw new ApiError(409, "Task stopped before delivery");
+          projectState.write(id, tx => tx.task({ ...current(), conflictRepair: { ...record.conflictRepair!, started: true } }));
+        });
+        if (!allowed()) return;
+      }
       const result = await sessions.promptAndWait(sessionId, prompt, () => {
         if (!allowed()) throw new ApiError(409, "Task stopped before delivery");
         sessions.agents.worker(db.project(id).settings, current().item, true);
-        const queued = next && db.messages.get(id, next.id);
-        // Reassignment can race startup. Change the candidate only after revalidating the delivery.
+        // Reassignment or a new message can race startup. Change the candidate only after revalidating the delivery.
         const latest = current();
-        if ((next && (queued?.workItemId !== taskId || queued.delivery !== "queued" ||
-            nextMessage(id, taskId)?.id !== next.id)) || (followUp && !hasFollowUp(latest))) {
+        const queued = waitingMessages(id, taskId);
+        if (queued.length !== waiting.length || queued.some((message, index) => message.id !== waiting[index].id) ||
+            (followUp && !hasFollowUp(latest))) {
           throw new ApiError(409, "Queued delivery changed");
         }
         guardWorkerText(latest, prompt);
         return projectState.stage(id, tx => {
           clearStalls(tx, latest.item);
-          const integrationRepairSent = queued && queued.id !== latest.integrationRepairMessageId ? false : latest.integrationRepairSent;
+          const integrationRepairSent = queued.some(message => message.id !== latest.integrationRepairMessageId)
+            ? false : latest.integrationRepairSent;
           tx.task(update({
             ...latest, workerFinished: false, readyAt: undefined, pendingReady: undefined,
             pendingAcceptance: undefined, acceptanceResult: undefined, acceptanceRebuild: undefined,
-            integrationRepairSent, started: true, activeDelivery: queued?.id ?? taskId,
-            integrationBlocked: undefined,
+            integrationRepairSent, started: true, activeDelivery: queued[0]?.id ?? taskId,
+            integrationBlocked: undefined, approval: undefined,
           }, { ...clearCandidate, state: "working", lastActivityAt: date(), detail: undefined }));
           if (latest.integrationBlocked) refreshDependents(tx, latest.item);
-          if (queued) tx.delivery({ ...queued, delivery: "delivered" });
+          for (const message of queued) tx.delivery({ ...message, delivery: "delivered" });
         }).publish;
       });
       if (!allowed()) return;
@@ -534,6 +625,14 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
       if (!allowed()) return;
       if (error instanceof ApiError && ["Queued delivery changed", "Session is not ready for a prompt"].includes(error.message)) {
         if (!followUp) projectState.write(id, tx => tx.task(update(current(), { state: "queued" })));
+        return;
+      }
+      if (error instanceof WorkerCheckoutError) {
+        projectState.write(id, tx => {
+          const parked = update({ ...current(), recoveryBlocked: true }, { state: "interrupted", detail: error.message });
+          tx.task(parked);
+          wake(tx, parked, "The Task worktree needs attention", error.message);
+        });
         return;
       }
       if (followUp && canDispatchFollowUp(current()) && !hasFollowUp(current())) return;
@@ -565,8 +664,12 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
     const allowed = () => !stopped && !signal.aborted && current().workerFinished && current().item.state === "working";
 
     function integrationFailed(caughtBy: TaskOutcomeCaughtBy, detail: string, evidence?: Partial<WorkItem>,
-      canRepair = true, failure?: TaskFailure, conflictPrompt?: string) {
-      const record = current();
+      canRepair = true, failure?: TaskFailure, conflict?: { targetSha: string; prompt: string }) {
+      const { targetBranch } = current().item;
+      const record = caughtBy === "merge_conflict" || caughtBy === "conflict_markers"
+        ? endClick(current(), "conflict", `The Task conflicts with the newer ${targetBranch}.`)
+        : endClick(current(), "checks_failed", `The Task did not pass its checks on the newer ${targetBranch}.`);
+      const conflictPrompt = conflict?.prompt;
       const repairText = conflictPrompt ??
         `Integration of your committed work failed. Fix the issue in your worker worktree.\n\n${detail}`;
       if (canRepair) {
@@ -589,6 +692,7 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
         });
         const rejected = update({
           ...record, workerFinished: false, integrationReport: undefined, integrationBlocked: paused || undefined,
+          conflictRepair: conflict && { targetSha: conflict.targetSha },
           ...(messageId && { integrationRepairSent: true, integrationRepairMessageId: messageId }),
         }, {
           ...evidence, state: paused ? "interrupted" : "queued",
@@ -612,7 +716,8 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
       try {
         if (!allowed()) return;
         const integrationAttempt = (previous.integrationAttempt ?? (previous.integrationId ? 1 : 0)) + 1;
-        projectState.write(id, tx => tx.task(update({ ...previous, integrationAttempt }, {
+        projectState.write(id, tx => tx.task(update({ ...previous, integrationAttempt,
+          mergeClick: previous.mergeClick && { ...previous.mergeClick, afterTaskNumber: undefined } }, {
           ...(previous.item.candidateSha && clearCandidate),
           detail: "Building the integration candidate",
         })));
@@ -641,7 +746,7 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
             ...checked, acceptanceRebuild: undefined, acceptanceResult: undefined,
           }, candidate.tree)));
         } else {
-          enterReview(project, checked, candidate.tree);
+          enterReview(project, checked, candidate.tree, candidate.withoutConflict);
         }
       } catch (error) {
         if (!allowed()) return;
@@ -650,17 +755,22 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
           integrationFailed("conflict_markers", `Unresolved conflict markers in:\n${files.join("\n")}`,
             undefined, true, { kind: "conflict_markers", tipSha, files });
         } else if (error instanceof IntegrationConflict) {
-          const { targetSha, files } = error;
+          const { targetSha, files, unmarked } = error;
           const { targetBranch } = current().item;
+          const marked = files.filter(file => !unmarked.some(entry => entry.file === file));
           const prompt = [
             `Merge conflicts with ${JSON.stringify(targetBranch)} at ${targetSha}.`,
-            `Read each listed file's target version with git show ${targetSha}:<file> (quote the argument if needed).`,
-            "Edit the files in your worktree to include the target version plus your Task's changes. Keep both sides' intent and account for any files deleted on the target.",
-            "Do not use git merge, git rebase, or git checkout of other refs. Finish the turn as usual. The server commits your edits.",
-            "Conflicting files:", ...files.map(file => JSON.stringify(file)),
+            "The server merges that commit into your worktree before this turn. Files that merged cleanly are already in place and belong to the result, so don't undo them.",
+            ...(marked.length ? [
+              "Each of these files holds both versions between conflict markers, yours above ======= and the target's below it. Edit it to keep the intent of both sides, and remove every marker line:",
+              ...marked.map(file => JSON.stringify(file)),
+            ] : []),
+            ...(unmarked.length ? ["These files have no markers and need a decision:",
+              ...unmarked.map(({ file, note }) => `${JSON.stringify(file)} ${note}.`)] : []),
+            "Only edit files. Do not use git add, commit, merge, rebase or checkout. Finish the turn as usual. The server commits the merge.",
           ].join("\n");
           integrationFailed("merge_conflict", "Merge conflict", undefined, true,
-            { kind: "merge_conflict", files, targetBranch, repair: "retrying" }, prompt);
+            { kind: "merge_conflict", files, targetBranch, repair: "retrying" }, { targetSha, prompt });
         } else {
           const detail = error instanceof BoardError || error instanceof WorktreeError ? error.message : "Could not build the integration candidate";
           integrationFailed("runner", detail);
@@ -682,7 +792,7 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
   }
 
   function refuseLanding(landing: TaskRecord & { item: Landable }, detail: string, refusal: LandRefusalDetails) {
-    const refused = update({ ...landing, checkoutPrepared: undefined }, {
+    const refused = update({ ...landing, checkoutPrepared: undefined, mergeClick: undefined }, {
       state: landing.review ? "reviewing" : "ready", detail,
     });
     projectState.write(landing.item.projectId, tx => postLandRefusal(tx, refused, landing.item.candidateSha, detail, refusal));
@@ -727,7 +837,7 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
     }, { state: "working", detail: "Preparing the Ready card" }));
   }
 
-  function enterReview(project: Project, record: TaskRecord, tree: string) {
+  function enterReview(project: Project, record: TaskRecord, tree: string, withoutConflict = false) {
     projectState.write(project.id, tx => {
       const { item, reworkFrom, reworkTree } = record;
       const coordinator = tx.project.conversation.coordinator;
@@ -737,13 +847,18 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
         queueRevision(tx, record, replacement.version, tree);
       } else if (reworkFrom && reworkTree === tree) {
         scheduleReady(tx, record, concern(record), true);
+      } else if (record.approval && record.approval.tipSha === item.tipSha && withoutConflict &&
+          !record.acceptance && item.checks?.outcome === "passed") {
+        scheduleReady(tx, record, {
+          outcome: "approved", summary: `${record.approval.summary} (approval carried over: the Task's work is unchanged)`,
+        }, true);
       } else if (!starting && !coordinator?.sessionId) {
         scheduleReady(tx, record, notReviewed("no coordinator"), true);
       } else if (!starting && coordinator?.sessionId &&
           (!sessions.connected(coordinator.sessionId) || ["error", "interrupted", "closed"].includes(coordinator.status))) {
         scheduleReady(tx, record, notReviewed("the coordinator session is unavailable"), false);
       } else {
-        const reviewing = update({ ...record, reworkFrom: undefined, reworkAcceptance: undefined }, { state: "reviewing", detail: undefined });
+        const reviewing = update({ ...record, reworkFrom: undefined, reworkAcceptance: undefined, approval: undefined }, { state: "reviewing", detail: undefined });
         const turnId = reviewWake(project, reviewing, false);
         tx.task({ ...reviewing, review: { sessionId: starting ? undefined : coordinator?.sessionId ?? undefined, turnId, tree, nudged: false } });
       }
@@ -943,7 +1058,9 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
     }
     if (acceptanceFailed(record)) throw new ApiError(409, "Acceptance failed. Request rework, revise the package, or retry an infrastructure error");
     if (record.acceptance) guardWorkerText(record, summary);
-    const item = projectState.write(project.id, tx => scheduleReady(tx, record, { outcome: "approved", summary: oneLine(summary) }, true));
+    const approval = { tipSha: record.item.tipSha!, summary: oneLine(summary) };
+    const item = projectState.write(project.id, tx => scheduleReady(tx, { ...record, approval },
+      { outcome: "approved", summary: approval.summary }, true));
     pump(project);
     return item;
   }
@@ -960,7 +1077,7 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
     const item = projectState.write(project.id, tx => {
       const reworkFindings = [...(record.reworkFindings ?? []), findings];
       const revised = update({
-        ...supersedeReview(record), reworkFindings, reworkTree: record.review.tree, reworkFrom: candidate,
+        ...endClick(supersedeReview(record), "worker_changed", "The coordinator sent the Task back to the worker."), reworkFindings, reworkTree: record.review.tree, reworkFrom: candidate,
         reworkAcceptance: record.acceptance && { result: record.acceptanceResult, rebuild: record.acceptanceRebuild },
       }, { reworkCount: reworkFindings.length, detail: "Coordinator requested rework" });
       db.outcomes.append(record, date(), "failed", acceptanceFailed(record) ? "acceptance" : "review");
@@ -1015,9 +1132,9 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
         if (!allowed()) return;
         const latest = current();
         projectState.write(projectId, tx => {
-          const ready = update({ ...latest, readyAt: date(), integrationReport: undefined, pendingReady: undefined }, {
+          const ready = settleClick(update({ ...latest, readyAt: date(), integrationReport: undefined, pendingReady: undefined }, {
             ...evidence, state: "ready", baseBehindBy: baseBehindBy || undefined, detail: undefined,
-          });
+          }));
           if (falsification) db.falsifications.save(id, candidateSha, targetSha, integrationId, falsification);
           const item = tx.task(ready);
           db.outcomes.append(ready, date(), "ready");
@@ -1043,13 +1160,16 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
     void done.catch(error => console.error("Task Ready preparation failed", error));
   }
 
-  function rebuild(project: Project, record: TaskRecord, newTargetSha?: string) {
+  function rebuild(project: Project, record: TaskRecord, newTargetSha?: string, keepClick = false) {
     return projectState.write(project.id, tx => {
-      const { item } = record;
+      const { item, mergeClick } = record;
+      const remembered = keepClick && mergeClick ? { ...mergeClick, remembered: true as const } : undefined;
+      const { reviewVerdict, tipSha } = item;
       if (newTargetSha !== undefined && item.state === "landing") {
         tx.card({
           kind: "task_rebuilding", ...cardFields(item), refusedCandidateSha: item.candidateSha, newTargetSha,
           detail: "The target branch moved. Rebuilding and retesting on the new target.",
+          ...(remembered && { mergeRemembered: true as const }),
         });
       }
       clearStalls(tx, item);
@@ -1059,8 +1179,11 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
       return tx.task(update({
         ...record, workerFinished: true, readyAt: undefined, checkoutPrepared: undefined, review: undefined, pendingReady: undefined,
         pendingAcceptance: undefined, acceptanceRebuild, landOverride: undefined, suppressAcceptanceProof: undefined,
+        mergeClick: remembered,
+        approval: reviewVerdict?.outcome === "approved" && tipSha
+          ? { tipSha, summary: record.approval?.summary ?? reviewVerdict.summary } : undefined,
       }, {
-        ...clearCandidate, state: "working", detail: "Rebuilding and checking on the current target",
+        ...clearCandidate, mergeFallback: undefined, state: "working", detail: "Rebuilding and checking on the current target",
       }));
     });
   }
@@ -1120,7 +1243,10 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
             candidate: { ...workItemCandidateSchema.parse(latest.item), hostCheck } });
         }
       });
-    }).finally(() => hostChecks.delete(taskId));
+    }).finally(() => {
+      hostChecks.delete(taskId);
+      pump(project);
+    });
     hostChecks.set(taskId, { controller, done });
     void done.catch(error => console.error("Host check failed", error));
     return item;
@@ -1172,6 +1298,13 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
         if (commitsBehind) postBehind(tx, latest.item, head, commitsBehind);
       }
     });
+    // A rebuild on the old target can no longer merge. Start it again now instead of after its checks.
+    for (const { item: other, mergeClick, pendingReady, pendingAcceptance } of records(project.id)) {
+      if (mergeClick?.remembered && other.state === "working" && !pendingReady && !pendingAcceptance &&
+          other.targetBranch === item.targetBranch && other.targetSha && other.targetSha !== head) {
+        integrations.get(other.id)?.controller.abort();
+      }
+    }
     if (board?.rev !== undefined) publishBoard(project.id, board.rev);
     if (!record.acceptance) await closeWorker(item);
     await sweepTemp(item.id);
@@ -1222,7 +1355,36 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
     return { rev: latest?.rev ?? board?.rev, evidence, publicTests: run?.results };
   }
 
-  function land(project: Project, taskId: string, request: LandWorkItemRequest) {
+  /** Merges a rebuilt candidate for the click the person made earlier. */
+  function landRemembered(project: Project, record: TaskRecord) {
+    const { id, candidateSha } = record.item;
+    const settled = settleClick(record);
+    try {
+      if (settled === record) {
+        land(project, id, { candidateSha: candidateSha! }, true);
+        return;
+      }
+      projectState.write(project.id, tx => tx.task(settled));
+    } catch (error) {
+      if (!(error instanceof ApiError)) throw error;
+      projectState.write(project.id, tx => tx.task(endClick(check(project.id, id), "interrupted", `${error.message}.`)));
+    }
+    // The next click on this branch no longer waits for this one.
+    queueMicrotask(() => pump(project));
+  }
+
+  function takeBackMerge(project: Project, taskId: string) {
+    const record = check(project.id, taskId);
+    if (record.item.state === "landing" || record.item.state === "landed") {
+      throw new ApiError(409, "The merge has already started", undefined, "merge_started");
+    }
+    if (!record.mergeClick?.remembered) throw new ApiError(409, "No merge is waiting for this Task", undefined, "no_pending_merge");
+    const item = projectState.write(project.id, tx => tx.task(endClick(record, "taken_back", "You took the merge back.")));
+    pump(project);
+    return item;
+  }
+
+  function land(project: Project, taskId: string, request: LandWorkItemRequest, remembered = false) {
     let record;
     try {
       record = selectedCandidate(project, taskId, request.candidateSha, "land");
@@ -1247,16 +1409,22 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
     const { hostCheck } = record.item;
     const hostPassed = hostCheck?.boundary === "host" &&
       hostCheck.candidateSha === request.candidateSha && hostCheck.outcome === "passed";
-    if (record.item.checks.outcome === "partial" && !hostPassed && !request.confirmPartialChecks) {
+    const partial = record.item.checks.outcome === "partial" && !hostPassed ? record.item.checks : undefined;
+    if (partial && !request.confirmPartialChecks) {
       throw new CandidateActionError("Confirm merge with skipped checks", "partial_checks_confirmation_required", request.candidateSha,
-        record.item.checks.counts.skipped);
+        partial.counts.skipped);
     }
     const reviewing = record.item.state === "reviewing";
     if (reviewing && !request.confirmUnreviewed) {
       throw new CandidateActionError("Confirm merge before coordinator review", "unreviewed_confirmation_required", request.candidateSha);
     }
+    // A confirmation covers only the candidate it was given for, so such a click is never remembered.
+    const confirmed = failed || partial !== undefined || reviewing || record.item.checks.outcome === "unavailable";
+    const mergeClick = remembered ? record.mergeClick : confirmed ? undefined : {
+      order: 1 + Math.max(0, ...records(project.id).map(other => other.mergeClick?.order ?? 0)), at: date(), tipSha: record.item.tipSha,
+    };
     const prepared = update({
-      ...record, checkoutPrepared: false, landOverride: failed ? "acceptance_failed" : reviewing ? "unreviewed" : undefined,
+      ...record, mergeClick, checkoutPrepared: false, landOverride: failed ? "acceptance_failed" : reviewing ? "unreviewed" : undefined,
       suppressAcceptanceProof: record.acceptance ? failed || reviewing : undefined,
     }, { state: "landing", detail: undefined });
     const item = projectState.write(project.id, tx => {
@@ -1268,7 +1436,11 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
       landing = { ...landing, checkoutUpdate };
       db.tasks.set(project.id, taskId, landing);
     }
-    const done = Promise.resolve().then(async () => {
+    // Merges take the repository in click order. The lock alone would let a later click overtake an earlier one.
+    const turn = Promise.withResolvers<void>();
+    const previousTurn = landTurns.get(project.id);
+    landTurns.set(project.id, turn.promise);
+    const done = Promise.resolve(previousTurn).then(async () => {
       await mutateWorktrees(project.path, async () => {
         if (stopped) return;
         // True when this Merge has nothing in the checkout and has not landed.
@@ -1292,7 +1464,7 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
           if (stopped || !await settled(false)) return;
           const head = await targetTip(project, landing.item).catch(() => undefined);
           if (head && head !== landing.item.targetSha) {
-            rebuild(project, landing, head);
+            rebuild(project, landing, head, true);
           } else {
             refuseLanding(landing, error instanceof ApiError ? error.message : "Could not merge the candidate. Check the registered checkout and target branch",
               error instanceof LandRefusal ? error.details : { kind: "other" });
@@ -1300,9 +1472,9 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
           return;
         }
         if (stopped) return;
-        if (result.kind === "moved") rebuild(project, landing, result.targetSha);
+        if (result.kind === "moved") rebuild(project, landing, result.targetSha, true);
         else await finishLanding(project, landing, landing.item.candidateSha);
-      }, true);
+      }, true).finally(turn.resolve);
       const latest = check(project.id, taskId).item;
       if (latest.state === "landed") {
         await cleanupLandedWorker(project, latest);
@@ -1347,10 +1519,23 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
         if (followUp || item.state === "queued" || item.state === "cancelled") integration.controller.abort();
         continue;
       }
+      if (item.state === "ready" && record.mergeClick?.remembered && !record.recoveryBlocked && !hostChecks.has(taskId)) {
+        landRemembered(project, record);
+        continue;
+      }
       if (item.state === "working" && record.workerFinished && !record.recoveryBlocked && !hasFollowUp(record)) {
         if (record.pendingAcceptance) startAcceptance(project, record);
         else if (record.pendingReady) startReady(project, record);
-        else startIntegration(project, item.id);
+        else {
+          // Rebuild only once the clicks before this one are settled, so that each merge costs the others one rebuild.
+          const ahead = record.mergeClick?.remembered && clickAhead(record);
+          if (!ahead) startIntegration(project, item.id);
+          else if (record.mergeClick!.afterTaskNumber !== ahead.number) {
+            projectState.write(id, tx => tx.task(update({
+              ...record, mergeClick: { ...record.mergeClick!, afterTaskNumber: ahead.number },
+            }, { detail: `Waiting for #${ahead.number} to merge first` })));
+          }
+        }
         continue;
       }
       if (item.state === "waiting" && item.wait.reason === "dependency") {
@@ -1514,6 +1699,7 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
   }
 
   async function reconcile(project: Project, activityMs: number) {
+    const merged: WorkItem[] = [];
     for (let record of records(project.id)) {
       if (stopped) return;
       // Older records carry the watchdog alert only in conversation history.
@@ -1553,11 +1739,14 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
           if (head) {
             await finishLanding(project, landing, head);
             if (stopped) return;
-            await cleanupLandedWorker(project, landing.item);
+            merged.push(landing.item);
             await cleanupIntegration(project, record.integrationId).catch(() => {});
             continue;
           }
-          rebuild(project, { ...landing, checkoutUpdate: undefined });
+          // A click that already waited keeps waiting. So does one that a moved target would have sent back.
+          const tip = await targetTip(project, landing.item).catch(() => undefined);
+          rebuild(project, { ...landing, checkoutUpdate: undefined }, undefined,
+            record.mergeClick?.remembered || (tip !== undefined && tip !== landing.item.targetSha));
           record = check(project.id, record.item.id);
         } else if (outcome) {
           record = { ...record, checkoutUpdate: undefined };
@@ -1571,7 +1760,7 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
         await cleanupIntegration(project, record.integrationId).catch(() => {});
       }
       if (item.state === "landed" || item.state === "failed") await closeWorker(item);
-      if (item.state === "landed") await cleanupLandedWorker(project, item);
+      if (item.state === "landed") merged.push(item);
       if (closedStates.has(item.state)) continue;
       if (item.worktreeId) {
         try {
@@ -1606,7 +1795,7 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
           const next = { ...record, workerFinished: true, integrationAttempt: (record.integrationAttempt ?? 1) + 1 };
           projectState.write(project.id, tx => tx.task(queueAcceptance(next, tree)));
         } else {
-          rebuild(project, record);
+          rebuild(project, record, undefined, record.mergeClick?.remembered);
         }
         continue;
       }
@@ -1617,12 +1806,19 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
       if (record.activeDelivery || (item.state === "working" && !record.workerFinished && !record.pendingFinish)) {
         projectState.write(project.id, tx => {
           clearStalls(tx, item);
-          tx.task(update({ ...record, activeDelivery: undefined }, {
+          // The worker never got this conflict repair, so its turn can still start by itself.
+          const undelivered = record.conflictRepair && !record.activeDelivery;
+          tx.task(update({ ...record, activeDelivery: undefined }, undelivered ? { state: "queued" } : {
             state: "interrupted", detail: "Worker turn interrupted by a server restart",
           }));
         });
       }
     }
+    // Deleting installed dependencies can take a while, and nobody has to wait for it.
+    const cleanup = (async () => {
+      for (const item of merged) if (!stopped) await cleanupLandedWorker(project, item);
+    })().finally(() => cleanups.delete(cleanup));
+    cleanups.add(cleanup);
     watchReviews(project, activityMs);
   }
 
@@ -1720,14 +1916,14 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
   }
 
   return {
-    check, records, occupied, prepare, boardContext, queue, queuedRoute, reassign, cancel, discard, rebaseRetest, land, activity, refreshWait, reconcile, watchdog, pump,
+    check, records, occupied, prepare, boardContext, queue, queuedRoute, reassign, cancel, discard, rebaseRetest, land, takeBackMerge, activity, refreshWait, reconcile, watchdog, pump,
     sweepTemp,
     runHostCheck, approveCandidate, requestRework, decideAcceptance, retryAcceptance, stageAcceptanceCheck, watchReviews, guardWorkerText, scanWorkerEvent,
     stop() {
       stopped = true;
       const checks = [...integrations.values(), ...hostChecks.values()];
       for (const { controller } of checks) controller.abort();
-      return Promise.allSettled([...active.values(), ...landings.values(), ...checks.map(run => run.done)]);
+      return Promise.allSettled([...active.values(), ...landings.values(), ...cleanups, ...checks.map(run => run.done)]);
     },
     fromSession: (id: string, sessionId: string) => db.tasks.byField(id, "$.item.sessionId", sessionId)[0],
     async candidateDiff(project: Project, taskId: string) {

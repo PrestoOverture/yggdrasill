@@ -73,6 +73,7 @@ export function m8Routes(engine: M8Engine) {
       const request = await readRequestBody(req, landWorkItemRequestSchema);
       return Response.json(engine.tasks.land(project, taskId, request), { status: 202 });
     }),
+    route("POST", "/tasks/:taskId/land/take-back", (_, project, taskId) => Response.json(engine.tasks.takeBackMerge(project, taskId))),
     route("POST", "/tasks/:taskId/host-check", async (req, project, taskId) => {
       const { candidateSha } = await readRequestBody(req, runWorkItemHostCheckRequestSchema);
       return Response.json(engine.tasks.runHostCheck(project, taskId, candidateSha), { status: 202 });

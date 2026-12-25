@@ -11,6 +11,7 @@ import type { JUnitCase } from "../board/junit.js";
 import type { BoardVerificationRecord } from "../board/verification.js";
 import type { FalsificationRecord } from "../m8/falsification.js";
 import type { CheckoutUpdate } from "../m8/land.js";
+import type { ConflictRepair } from "../m8/worker-merge.js";
 import type { PackageAttachment, PackageRecord, PackageWake } from "../acceptance/packages.js";
 
 export type CoordinatorTurn = {
@@ -84,6 +85,13 @@ export type TaskRecord = {
   hostCheckId?: string;
   integrationRepairSent?: boolean;
   integrationRepairMessageId?: string;
+  // The next worker turn resolves this merge in the worker's checkout. Kept until its result is committed.
+  conflictRepair?: ConflictRepair;
+  // Set while a Merge that needed no confirmation runs, and `remembered` while it waits for a rebuild.
+  // `order` counts the project's clicks. Only the worker commit the person clicked on may merge.
+  mergeClick?: { order: number; at: string; tipSha: string; remembered?: true; afterTaskNumber?: number };
+  // The coordinator's approval of exactly this worker commit, without a note that it was carried over.
+  approval?: { tipSha: string; summary: string };
   readyAt?: string;
   // Saved before Merge first changes the checkout, and kept until those changes have landed or are gone.
   // It outlives a refused recovery, even if the Task gets a new candidate.

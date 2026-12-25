@@ -1,6 +1,5 @@
-import { access } from "node:fs/promises";
-import { gitLine } from "../board/git.js";
 import { boardFile, boardRef, optionalTip } from "../board/ref.js";
+import { waitForLocks } from "../orchestration/worktrees.js";
 import {
   candidateLanded, LandRefusal, localChanges, restorePreparedCheckout, retry, reviewPaths, updatedPaths, type CheckoutUpdate,
 } from "./land.js";
@@ -8,8 +7,6 @@ import {
 // Merge and Board publication change the person's index and files before Git moves the branch.
 // Both save the update before the first change and remove it once the outcome is known, so a
 // restart knows which changes in the checkout are the server's own.
-
-const lockWaitMs = 3000;
 
 /**
  * Finishes or reverses a saved update, or throws what the person has to do and leaves the checkout as it is.
@@ -40,19 +37,11 @@ async function landed(root: string, item: CheckoutUpdate) {
 // A Git command outlives the server that started it. Judging the checkout before it
 // ends would miss the changes it is about to make.
 async function waitForGit(root: string, item: CheckoutUpdate) {
-  const names = ["index", "HEAD", `refs/heads/${item.targetBranch}`, ...(item.id ? [] : [boardRef(item.targetBranch)])];
-  const locks = await Promise.all(names.map(name =>
-    gitLine(root, "rev-parse", "--path-format=absolute", "--git-path", `${name}.lock`)));
-  const end = Date.now() + lockWaitMs;
-  while (true) {
-    const present = await Promise.all(locks.map(lock => access(lock).then(() => true, () => false)));
-    const held = locks.filter((_, index) => present[index]);
-    if (!held.length) return;
-    if (Date.now() >= end) {
-      throw new LandRefusal({ kind: "other" }, `${unfinished(item)} Another Git command has locked the checkout. ` +
-        `Wait for it to end. If no Git command is running, delete its .lock files: ${held.join(", ")}. Then ${retry(item)}.`);
-    }
-    await Bun.sleep(25);
+  const held = await waitForLocks(root,
+    ["index", "HEAD", `refs/heads/${item.targetBranch}`, ...(item.id ? [] : [boardRef(item.targetBranch)])]);
+  if (held.length) {
+    throw new LandRefusal({ kind: "other" }, `${unfinished(item)} Another Git command has locked the checkout. ` +
+      `Wait for it to end. If no Git command is running, delete its .lock files: ${held.join(", ")}. Then ${retry(item)}.`);
   }
 }
 

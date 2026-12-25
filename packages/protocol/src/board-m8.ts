@@ -6,7 +6,7 @@ import { approvalContext, approvalOptionSchema, toolKindSchema } from "./events.
 import { landWorkItemRequestSchema } from "./m8-api.js";
 import type { ConversationCardEntry } from "./project-conversation.js";
 import {
-  gitShaSchema, reviewBlockerSchema, workItemCandidateDiffFlagsSchema, workItemCheckCountsSchema, workItemReviewVerdictSchema,
+  gitShaSchema, mergeFallbackSchema, pendingMergeSchema, reviewBlockerSchema, workItemCandidateDiffFlagsSchema, workItemCheckCountsSchema, workItemReviewVerdictSchema,
   workItemWaitBlockerSchema, type WorkItem,
 } from "./work-items.js";
 
@@ -95,6 +95,8 @@ export const boardM8ReadySchema = taskRefSchema.extend({
   acceptance: acceptanceRunSummarySchema.extend({ text: z.string() }).optional(),
   baseBehind: z.object({ commits: z.int().positive(), text: z.string() }).optional(),
   overdue: z.object({ since: z.iso.datetime(), text: z.string() }).optional(),
+  /** Why the person's earlier Merge click did not merge this Task by itself. */
+  mergeFallback: mergeFallbackSchema.optional(),
   /** Shown inline before Merge; mergeIntent already carries each flag. */
   requiredConfirmations: z.array(z.object({ flag: boardMergeConfirmationSchema, text: z.string() })),
   mergeIntent: mergeCode.and(availabilitySchema),
@@ -117,6 +119,7 @@ export const boardM8WithoutFeatureSchema = taskRefSchema.extend({
   /** As in `working`: false for a queued, stalled or approval-blocked Task. */
   executing: z.boolean(),
   blockedBy: reviewBlockerSchema.optional(),
+  pendingMerge: pendingMergeSchema.optional(),
   ...prerequisites,
 });
 
@@ -127,6 +130,8 @@ export const boardM8WorkingSchema = z.strictObject({
   observed: z.boolean(),
   executing: z.boolean(),
   blockedBy: reviewBlockerSchema.optional(),
+  /** The person clicked Merge. The Task merges by itself once its rebuild passes. */
+  pendingMerge: pendingMergeSchema.optional(),
 }).refine(ref => ref.declared || ref.observed, "Working scope must be declared or observed");
 export const boardM8MergedSchema = z.strictObject(featureTaskRef);
 
@@ -388,6 +393,7 @@ function readyEntry(item: ReadyItem, featureIds: string[], context: BoardM8TaskC
       text: text.acceptance(run.outcome, run.counts),
     } }),
     ...(baseBehindBy && { baseBehind: { commits: baseBehindBy, text: text.baseBehind(baseBehindBy) } }),
+    ...(item.mergeFallback && { mergeFallback: item.mergeFallback }),
     ...(context?.readyOverdueSince && { overdue: { since: context.readyOverdueSince, text: text.overdue } }),
     requiredConfirmations: flags.map(flag => ({ flag, text: text.confirm[flag](skipped) })),
     mergeIntent: {
@@ -504,7 +510,7 @@ export function compileBoardSceneM8(
     if ((isRunning(item) || isUpcoming(item)) && !linked(item).length) {
       withoutFeature.push({
         ...task, state: { code: item.state, text: text.state[item.state] }, executing: isRunning(item) && executing,
-        ...(blockedBy && { blockedBy }), ...prerequisitesOf(item),
+        ...(blockedBy && { blockedBy }), ...(item.pendingMerge && { pendingMerge: item.pendingMerge }), ...prerequisitesOf(item),
       });
     }
     if (item.state === "failed" || item.state === "interrupted") {
@@ -547,7 +553,7 @@ export function compileBoardSceneM8(
       for (const featureId of featureIds) {
         working.push({
           featureId, task: taskRef(item, text), declared: declared.has(featureId), observed: observed.has(featureId),
-          executing, ...(blockedBy && { blockedBy }),
+          executing, ...(blockedBy && { blockedBy }), ...(item.pendingMerge && { pendingMerge: item.pendingMerge }),
         });
       }
     }

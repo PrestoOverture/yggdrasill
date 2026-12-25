@@ -459,3 +459,18 @@ test("no decisions pending retains planned scope, failed and parked Tasks and un
   expect(scene.hud.verifiedReason).toBe("Docker is not running.");
   expect(boardSceneSchema.parse(scene)).toEqual(scene);
 });
+
+test("the Board shows a Merge that waits for its rebuild, and why an earlier one did not happen", async () => {
+  const facts = await view();
+  const snap = await snapshot();
+  const at = "2026-12-26T00:00:00.000Z";
+  const pendingMerge = { clickedAt: at };
+  const mergeFallback = { code: "checks_incomplete" as const, reason: "The new checks skipped 2 test cases.", at };
+  const workItems = snap.workItems.map(item => item.state === "working" ? { ...item, pendingMerge } :
+    item.state === "ready" ? { ...item, mergeFallback } : item);
+  const { m8, ...scene } = compileBoardScene(facts, { m8: { ...snap, workItems, includeWorkStatus: true } });
+  expect(boardSceneSchema.parse({ ...scene, m8 }).m8).toEqual(m8!);
+  const working = workItems.filter(item => item.state === "working").map(item => item.id);
+  expect(m8!.working!.filter(ref => working.includes(ref.task.workItemId)).map(ref => ref.pendingMerge)).toContainEqual(pendingMerge);
+  expect(m8!.ready.map(ready => ready.mergeFallback)).toContainEqual(mergeFallback);
+});
