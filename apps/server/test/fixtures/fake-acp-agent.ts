@@ -138,7 +138,6 @@ async function setMode(method: string, id: string, modeId: string) {
 let loaded = false;
 let mcpServer: McpServer | undefined;
 let finishCancellation: (() => void) | undefined;
-let conflictTarget: string | undefined;
 const conflictFiles = ["tracked.txt", "staged.txt"];
 const startupProgressDir = process.env.FAKE_STARTUP_PROGRESS_DIR;
 const connection = new AgentApp()
@@ -504,6 +503,15 @@ const connection = new AgentApp()
       return { stopReason: "end_turn" };
     }
     if (m8Role === "worker") {
+      const script = process.env.FAKE_WORKER_SCRIPT;
+      if (script) {
+        // Tests describe the turn as a shell script, which runs in the worker's checkout and sandbox.
+        const turn = Bun.spawn(["/bin/sh", script], { env: { ...process.env, PROMPT: prompt.text }, stdout: "pipe", stderr: "pipe" });
+        const errors = new Response(turn.stderr).text();
+        for await (const chunk of turn.stdout) await message(new TextDecoder().decode(chunk));
+        if (await turn.exited) throw new Error(`Worker script failed: ${await errors}`);
+        return { stopReason: "end_turn" };
+      }
       if (prompt.text === "#2 fail this fixture turn") {
         throw new RequestError(-32000, "Fixture worker failure");
       }
@@ -524,18 +532,15 @@ const connection = new AgentApp()
         return { stopReason: "end_turn" };
       }
       if (prompt.text.startsWith("Merge conflicts with ")) {
-        conflictTarget = /git show ([0-9a-f]+):<file>/.exec(prompt.text)?.[1];
-        await message("Worker received the conflict guidance but did not resolve it yet");
+        await message("Worker received the conflict guidance but left the markers in place");
         return { stopReason: "end_turn" };
       }
-      if (prompt.text === "Apply the repair guidance") {
-        if (!conflictTarget) throw new Error("Expected the conflict target SHA in the repair prompt");
+      if (prompt.text.includes("Apply the repair guidance")) {
         for (const file of conflictFiles) {
-          const target = Bun.spawnSync(["git", "show", `${conflictTarget}:${file}`]);
-          if (target.exitCode !== 0) throw new Error(`Could not read ${file} from the target`);
-          await writeFile(file, target.stdout.toString() + `worker change to ${file}\n`);
+          const both = await readFile(file, "utf8");
+          await writeFile(file, both.replace(/^(?:<<<<<<<|=======|>>>>>>>).*\n/gm, ""));
         }
-        await message("Worker rewrote both files using the target versions");
+        await message("Worker kept both versions of both files");
         return { stopReason: "end_turn" };
       }
       const fileTask = /^(file|gate):([a-z]+\.txt)$/.exec(brief ?? "");

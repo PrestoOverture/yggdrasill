@@ -176,6 +176,8 @@ export const conversationCardSchema = z.discriminatedUnion("kind", [
   taskCard.extend({
     kind: z.literal("task_rebuilding"), detail: z.string().min(1),
     refusedCandidateSha: gitShaSchema, newTargetSha: gitShaSchema,
+    /** The click was remembered when this card was posted. `WorkItem.pendingMerge` says whether it still is. */
+    mergeRemembered: z.literal(true).optional(),
   }),
   taskCard.extend({ kind: z.literal("task_ready"), candidate: workItemCandidateSchema }),
   taskCard.extend({

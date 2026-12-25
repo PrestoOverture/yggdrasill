@@ -3,7 +3,10 @@ import type { Feature, Project, WorkItem } from "@ygg/protocol";
 import { loadBoard } from "../board/files.js";
 import { git, gitFields, gitLine, isCommitId, repositoryEnv, withGitProcess } from "../board/git.js";
 import { ApiError } from "../http/errors.js";
+import { boardFile } from "../board/ref.js";
 import { createTaskWorktree, findTaskWorktree, finishWorkerWorktree, WorktreeError } from "../orchestration/worktrees.js";
+import { workerSubject } from "./commit-messages.js";
+import { waitForWorkerGit, workerMergeState, type ConflictRepair } from "./worker-merge.js";
 
 export async function targetBranch(project: Project) {
   const branch = await gitLine(project.path, "symbolic-ref", "--quiet", "HEAD").catch(() => "");
@@ -31,18 +34,23 @@ export async function verifyTaskBase(project: Project, item: WorkItem) {
   await gitLine(project.path, "merge-base", "--is-ancestor", item.baseSha, taskRef(item));
 }
 
-export async function finishTaskWorktree(project: Project, item: WorkItem) {
+export async function finishTaskWorktree(project: Project, item: WorkItem, repair?: ConflictRepair) {
   const tree = await openTaskWorktree(project, item);
+  await waitForWorkerGit(tree.path, item);
   await verifyTaskBase(project, item);
-  if (await git(tree.path, "status", "--porcelain=v1", "--", ".yggdrasill/board.json") ||
-      await git(tree.path, "diff", "--name-only", item.baseSha!, taskRef(item), "--", ".yggdrasill/board.json")) {
+  const merge = await workerMergeState(tree.path, item, repair);
+  const baseSha = merge === "none" ? item.baseSha! : repair!.targetSha;
+  // An open merge has just taken the target's Board.
+  if (merge !== "open" && (await git(tree.path, "status", "--porcelain=v1", "--", boardFile) ||
+      await git(tree.path, "diff", "--name-only", baseSha, taskRef(item), "--", boardFile))) {
     throw new ApiError(409, "The worker changed board.json. Board changes must go through the coordinator");
   }
-  const diffStat = await finishWorkerWorktree(project.path, item.id, item.title, item.baseSha!);
-  await verifyTaskBase(project, item);
+  const diffStat = await finishWorkerWorktree(project.path, item.id, item.title,
+    { base: baseSha, subject: workerSubject(item), merging: merge === "open" });
+  await verifyTaskBase(project, { ...item, baseSha });
   const tipSha = await gitLine(project.path, "rev-parse", "--verify", taskRef(item));
   await gitLine(project.path, "update-ref", `refs/yggdrasill/tasks/${item.id}`, tipSha);
-  return { diffStat, tipSha };
+  return { baseSha, diffStat, tipSha };
 }
 
 const taskDiffArgs = ["diff", "--no-ext-diff", "--no-textconv"];

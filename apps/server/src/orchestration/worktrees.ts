@@ -1,4 +1,4 @@
-import { lstat, mkdir, realpath } from "node:fs/promises";
+import { access, lstat, mkdir, realpath } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { git, gitFields, gitLine, openRepository, type Repository } from "../board/git.js";
 
@@ -31,6 +31,21 @@ export async function mutateWorktrees<T>(projectPath: string, action: (repo: Rep
   } finally {
     busyRepositories.delete(repo.commonDir);
     resolve();
+  }
+}
+
+const lockWaitMs = 3000;
+
+/** Waits briefly for the Git command that holds these locks. Returns the lock files that remain. */
+export async function waitForLocks(root: string, names: string[]): Promise<string[]> {
+  const locks = await Promise.all(names.map(name =>
+    gitLine(root, "rev-parse", "--path-format=absolute", "--git-path", `${name}.lock`)));
+  const end = Date.now() + lockWaitMs;
+  while (true) {
+    const present = await Promise.all(locks.map(lock => access(lock).then(() => true, () => false)));
+    const held = locks.filter((_, index) => present[index]);
+    if (!held.length || Date.now() >= end) return held;
+    await Bun.sleep(25);
   }
 }
 
@@ -81,7 +96,7 @@ function findManagedWorktree(worktrees: Worktree[], path: string, id: string): M
   if (worktree?.detached) return { id, path, branch: null };
 }
 
-async function requireManagedWorktree(repo: Repository, worktrees: Worktree[], id: string) {
+export async function requireManagedWorktree(repo: Repository, worktrees: Worktree[], id: string) {
   const path = await managedPath(repo, id);
   const worktree = findManagedWorktree(worktrees, path, id);
   if (!worktree) throw new WorktreeError(404, "Worktree not found");
@@ -90,7 +105,7 @@ async function requireManagedWorktree(repo: Repository, worktrees: Worktree[], i
   return worktree;
 }
 
-function worktreeStatus(path: string) {
+export function worktreeStatus(path: string) {
   return git(path, "--no-optional-locks", "status",
     "--porcelain=v1", "-z", "--untracked-files=all", "--ignore-submodules=none");
 }
@@ -110,12 +125,19 @@ function firstTaskLine(task: string | undefined): string {
   return line || "uncommitted changes";
 }
 
-async function commitPendingChanges(
+type WorkerCommit = {
+  subject: string;
+  serverManaged?: boolean;
+  /** Commits the merge the server opened here, as the worker left the files. */
+  merging?: boolean;
+};
+const runSubject = (id: string, task: string | undefined) => `ygg worker ${id}: ${firstTaskLine(task)}`;
+
+export async function commitPendingChanges(
   repo: Repository,
   worktrees: Worktree[],
   worktree: ManagedWorktree,
-  task: string | undefined,
-  serverManaged = false,
+  { subject, serverManaged = false, merging = false }: WorkerCommit,
 ): Promise<string> {
   const { id, path, branch } = worktree;
   if (!branch || branch !== `ygg/${id}`) {
@@ -133,12 +155,13 @@ async function commitPendingChanges(
   ) {
     throw new WorktreeError(409, "Worker worktree has changed");
   }
-  if (!await worktreeStatus(worker.root)) return branch;
-  if (await git(worker.root, "diff", "--name-only", "--diff-filter=U", "-z")) {
+  // A merge is committed even if its result equals the branch, because it records the target.
+  if (!merging && !await worktreeStatus(worker.root)) return branch;
+  if (!merging && await git(worker.root, "diff", "--name-only", "--diff-filter=U", "-z")) {
     throw new WorktreeError(409, "Worker worktree has unresolved conflicts");
   }
   await git(worker.root, "add", "--all");
-  if (!await git(worker.root, "diff", "--cached", "--name-only", "-z")) return branch;
+  if (!merging && !await git(worker.root, "diff", "--cached", "--name-only", "-z")) return branch;
 
   const [userName, userEmail] = await Promise.all([
     gitConfigValue(worker.root, "user.name"),
@@ -149,7 +172,7 @@ async function commitPendingChanges(
   if (!userName) commitArgs.push("-c", "user.name=Yggdrasill");
   if (!userEmail) commitArgs.push("-c", "user.email=ygg@localhost");
 
-  await git(worker.root, ...commitArgs, "commit", "-m", `ygg worker ${id}: ${firstTaskLine(task)}`);
+  await git(worker.root, ...commitArgs, "commit", "--cleanup=whitespace", "-m", subject);
   return branch;
 }
 
@@ -254,12 +277,14 @@ export async function findTaskWorktree(projectPath: string, id: string, branch: 
   return tree;
 }
 
-export function finishWorkerWorktree(projectPath: string, id: string, task: string | undefined, pinnedBase?: string): Promise<string> {
+export function finishWorkerWorktree(projectPath: string, id: string, task: string | undefined,
+  managed?: { base: string; subject: string; merging: boolean }): Promise<string> {
   return mutateWorktrees(projectPath, async repo => {
     const worktrees = await listWorktrees(repo);
     const worktree = await requireManagedWorktree(repo, worktrees, id);
-    const branch = await commitPendingChanges(repo, worktrees, worktree, task, pinnedBase !== undefined);
-    const base = pinnedBase ?? await worktreeBase(repo, branch);
+    const branch = await commitPendingChanges(repo, worktrees, worktree,
+      managed ? { ...managed, serverManaged: true } : { subject: runSubject(id, task) });
+    const base = managed?.base ?? await worktreeBase(repo, branch);
     if (!base) throw new WorktreeError(409, "Worker worktree base is missing");
     return (await gitLine(worktree.path, "diff", "--shortstat", "--no-ext-diff", "--no-textconv",
       `${base}..refs/heads/${branch}`, "--")).trim();
@@ -283,7 +308,7 @@ export function mergeWorktree(projectPath: string, id: string, task?: string): P
     const mergeHead = await gitLine(main.root, "rev-parse", "--path-format=absolute", "--git-path", "MERGE_HEAD");
     if (await statIfPresent(mergeHead)) throw new WorktreeError(409, "A merge is already in progress");
 
-    await commitPendingChanges(repo, worktrees, worktree, task);
+    await commitPendingChanges(repo, worktrees, worktree, { subject: runSubject(id, task) });
     const branch = `refs/heads/${worktree.branch}`;
     const base = await worktreeBase(repo, worktree.branch);
     if (!await gitLine(main.root, "rev-list", "-1", branch, "--not", "HEAD", ...(base ? [base] : []))) {
@@ -342,8 +367,9 @@ export function removeLandedWorktree(projectPath: string, id: string, tip: strin
       throw new WorktreeError(409, "The merged candidate does not contain the worker tip");
     });
     if (registered) {
+      // Ignored files, such as installed dependencies, go with the checkout.
       if (await git(path, "--no-optional-locks", "-c", "core.fsmonitor=false", "status", "--porcelain=v1",
-          "--untracked-files=all", "--ignored", "--ignore-submodules=none")) {
+          "--untracked-files=all", "--ignore-submodules=none")) {
         throw new WorktreeError(409, "The worker checkout contains uncommitted files or changes");
       }
       const index = gitFields(await git(path, "ls-files", "-v", "-z"));

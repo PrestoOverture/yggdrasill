@@ -2,12 +2,12 @@
 
 ## 1. Codex: server
 
-- [ ] 1.1 Deliver waiting messages with the first prompt and together later; tests cover Success Condition 4
-- [ ] 1.2 Repair conflicts by merging the target into the worker's checkout; tests cover Success Condition 3, and kills at each step
-- [ ] 1.3 Remember the Merge click, let it be taken back, and carry over the approval; tests cover Success Conditions 1 and 2
-- [ ] 1.4 Clean up merged workers that hold only ignored files; tests cover Success Condition 5
-- [ ] 1.5 Write readable commit subjects; tests cover Success Condition 6
-- [ ] 1.6 Run the full checks; all green
+- [x] 1.1 Deliver waiting messages with the first prompt and together later; tests cover Success Condition 4
+- [x] 1.2 Repair conflicts by merging the target into the worker's checkout; tests cover Success Condition 3, and kills at each step
+- [x] 1.3 Remember the Merge click, let it be taken back, and carry over the approval; tests cover Success Conditions 1 and 2
+- [x] 1.4 Clean up merged workers that hold only ignored files; tests cover Success Condition 5
+- [x] 1.5 Write readable commit subjects; tests cover Success Condition 6
+- [x] 1.6 Run the full checks; all green
 
 ## 2. Gemini: web
 

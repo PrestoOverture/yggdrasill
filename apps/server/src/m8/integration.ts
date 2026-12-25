@@ -12,6 +12,7 @@ import { validateReport, type JUnitCase } from "../board/junit.js";
 import { readChangedReport, reportStamp, runCommand } from "../board/run.js";
 import { ApiError } from "../http/errors.js";
 import { createIntegrationWorktree, discardSnapshotWorktree } from "../orchestration/worktrees.js";
+import { mergeSubject, mergeTrailers } from "./commit-messages.js";
 import { confine, scratchEnvironment } from "./confinement.js";
 import { candidateDiffEvidence, isTestPath } from "./diff-flags.js";
 import { setupCache, type SetupCacheOptions } from "./setup-cache.js";
@@ -32,7 +33,8 @@ export async function removeIntegration(project: Project, attempt: string) {
 }
 
 export class IntegrationConflict extends Error {
-  constructor(readonly targetSha: string, readonly files: string[]) {
+  /** `unmarked` explains each file that cannot hold both versions between markers. */
+  constructor(readonly targetSha: string, readonly files: string[], readonly unmarked: { file: string; note: string }[]) {
     super("The worker changes conflict with the target branch");
   }
 }
@@ -41,6 +43,28 @@ export class IntegrationConflictMarkers extends Error {
   constructor(readonly tipSha: string, readonly files: string[]) {
     super("The worker tip adds unresolved conflict markers");
   }
+}
+
+/** Reads an open merge with the target checked out. Deleted, binary and moved files get no conflict markers. */
+async function unmarkedConflicts(path: string, targetSha: string, files: string[]) {
+  const stages = new Set(gitFields(await git(path, "ls-files", "--unmerged", "-z")).map(entry => entry.slice(entry.indexOf("\t") - 1)));
+  const unmarked: { file: string; note: string }[] = [];
+  for (const file of files) {
+    const target = stages.has(`2\t${file}`);
+    const worker = stages.has(`3\t${file}`);
+    if (target && worker) {
+      const info = await lstat(join(path, file)).catch(() => undefined);
+      if (info?.isFile() && /^<{7,}(?: |\r?$)/m.test(await Bun.file(join(path, file)).text())) continue;
+      unmarked.push({ file, note: `cannot show both versions. Yours is in place. Read the target's with: git show ${targetSha}:<file>` });
+    } else if (worker) {
+      unmarked.push({ file, note: "was deleted on the target. Your changed version is in place. Delete it, or keep it if your change still matters" });
+    } else if (target) {
+      unmarked.push({ file, note: "was deleted by you and changed on the target. The target's version is in place. Keep it, or delete it if its change no longer matters" });
+    } else {
+      unmarked.push({ file, note: "was moved to different places on the two sides. Keep one of them" });
+    }
+  }
+  return unmarked;
 }
 
 const markerPrefix = "^(<<<<<<<|>>>>>>>)";
@@ -151,10 +175,12 @@ export async function buildCandidate(project: Project, item: WorkItem, attempt: 
   } catch (error) {
     const files = gitFields(await git(path, "diff", "--name-only", "--diff-filter=U", "-z"));
     if (!files.length) throw error;
+    // Regeneration replaces the conflicted lockfiles, even when it fails.
+    const unmarked = await unmarkedConflicts(path, targetSha, files);
     const rebuilt = await regenerateLockfiles(project, path, files, dataDir, attempt, signal,
       board?.testTimeoutSec ?? DEFAULT_TEST_TIMEOUT_SEC).catch(() => false);
     signal.throwIfAborted();
-    if (!rebuilt) throw new IntegrationConflict(targetSha, files);
+    if (!rebuilt) throw new IntegrationConflict(targetSha, files, unmarked);
     const names = [...new Set(files.map(file => basename(file)))].join(", ");
     regeneration = `Regenerated ${files.length === 1 ? "lockfile" : "lockfiles"} from merged manifests (${names}).`;
   }
@@ -166,8 +192,8 @@ export async function buildCandidate(project: Project, item: WorkItem, attempt: 
   const tree = await gitLine(path, "write-tree");
   const mergeHead = await gitLine(path, "rev-parse", "--verify", "MERGE_HEAD").catch(() => undefined);
   const candidateSha = await gitLine(path, ...gitOptions, "commit-tree", tree, "-p", targetSha,
-    ...(mergeHead ? ["-p", tipSha] : []), "-m", `ygg integration: task #${item.number} (${attempt})`,
-    ...(regeneration ? ["-m", regeneration] : []), ...(sha ? ["-m", snapshotTrailer(sha)] : []));
+    ...(mergeHead ? ["-p", tipSha] : []), "-m", mergeSubject(item),
+    ...(regeneration ? ["-m", regeneration] : []), "-m", mergeTrailers(item, attempt, ...(sha ? [snapshotTrailer(sha)] : [])));
   if (regeneration) {
     // Discard all installer side effects, including ignored files, before normal setup and checks.
     await discardSnapshotWorktree(project.path, `integration-${attempt}`);
@@ -180,7 +206,7 @@ export async function buildCandidate(project: Project, item: WorkItem, attempt: 
     candidateDiffEvidence(path, targetSha, candidateSha, { boardIsEntryPoint: !position?.refBlob }),
   ]);
   await git(path, ...gitOptions, "update-ref", `refs/yggdrasill/candidates/${item.id}/${candidateSha}`, candidateSha);
-  return { path, tree, check,
+  return { path, tree, check, withoutConflict: !regeneration,
     evidence: { baseSha, tipSha, targetSha, boardRefSha, boardRev: board?.rev, candidateSha,
       diffStat: [stat.trim(), regeneration].filter(Boolean).join("\n"), diffFlags,
       changedTestFiles: changedTestFiles.sort().slice(0, MAX_CHANGED_TEST_FILES) } };

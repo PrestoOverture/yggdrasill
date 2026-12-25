@@ -240,6 +240,18 @@ test("WorkItem carries a Merge refusal for the attempted SHA, including a stale 
   }
 });
 
+test("WorkItem carries a remembered Merge click and the reason it ended", () => {
+  const task = golden.workItems[0];
+  const pendingMerge = { clickedAt: task.updatedAt, afterTaskNumber: 2 };
+  const mergeFallback = { code: "taken_back", reason: "You took the merge back.", at: task.updatedAt };
+  const item = { ...task, pendingMerge, mergeFallback };
+  expect(workItemSchema.parse(item)).toEqual(item);
+  for (const invalid of [{ pendingMerge: {} }, { pendingMerge: { ...pendingMerge, afterTaskNumber: 0 } },
+    { mergeFallback: { ...mergeFallback, code: "unknown" } }, { mergeFallback: { ...mergeFallback, reason: "" } }]) {
+    expect(workItemSchema.safeParse({ ...task, ...invalid }).success).toBeFalse();
+  }
+});
+
 test("failed checks can distinguish setup, runner and test failures", () => {
   const legacyFailed = golden.workItems[8].checks;
   expect(workItemCheckSchema.parse(legacyFailed)).toEqual(legacyFailed);

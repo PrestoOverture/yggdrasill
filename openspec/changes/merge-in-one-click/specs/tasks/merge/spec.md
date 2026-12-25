@@ -13,8 +13,22 @@ When a moved target makes a Merge that needed no confirmation rebuild, the serve
 - **WHEN** the rebuilt candidate passes with skipped cases
 - **THEN** it is Ready, not merged, and says why
 
+### Requirement: Order of remembered clicks
+Merges SHALL start in the order of the clicks. The rebuild for a remembered click SHALL start once the click before it on the same branch has merged or ended. A Task whose candidate is built on the current target merges at once, even while an earlier click still rebuilds, and that rebuild starts over.
+
+#### Scenario: Earlier click still rebuilding
+- **WHEN** two clicks wait on one branch
+- **THEN** the later Task names the one it waits for and rebuilds once, after that one settles
+
+### Requirement: Remembered Merge that cannot finish
+A Git refusal of a remembered Merge SHALL end the click and leave the ordinary refusal on the Ready Task. A remembered Merge interrupted by a restart continues without a new click.
+
+#### Scenario: Local edit
+- **WHEN** the person edits a file the candidate changes while it rebuilds
+- **THEN** the Task stays Ready with the refusal, and the edit is untouched
+
 ### Requirement: Taking a click back
-The person SHALL be able to take back a remembered click until the merge itself starts. A message delivered or queued to the Task also ends it.
+The person SHALL be able to take back a remembered click until the merge itself starts. A message delivered or queued to the Task also ends it, as does anything the worker has to change. The Task keeps the reason until it merges or gets a new click or message.
 
 #### Scenario: Changed mind
 - **WHEN** the person takes the click back during the rebuild
@@ -27,8 +41,15 @@ A rebuilt candidate SHALL keep the coordinator's approval when the worker commit
 - **WHEN** another Task merges and an approved Task is rebuilt with a full pass
 - **THEN** it is Ready again without a new review
 
+### Requirement: Repair merge
+The merge in the worker's checkout SHALL take the Board file from the target. Guidance names files that cannot hold both versions, such as deleted or binary ones, and what is in place. Once committed, the target is the worker's base for later comparisons. After a restart a repair the worker was not told about continues by itself. A Git lock or unfinished merge the server cannot resolve stops the Task and is named.
+
+#### Scenario: Deleted on the target
+- **WHEN** the target deleted a file that the worker changed
+- **THEN** the guidance names the file and the worker decides whether it stays
+
 ### Requirement: Commit subjects
-Worker commits SHALL be titled with the Task's title and number, and integration commits as the merge of that Task. Internal identifiers stay out of the subject.
+Worker commits SHALL be titled with the Task's title and number, and integration commits as the merge of that Task. Internal identifiers stay out of the subject. The body of an integration commit carries them as trailers.
 
 #### Scenario: Reading the history
 - **WHEN** the person reads the one-line log after a merge
@@ -55,7 +76,7 @@ A moved target detected at Merge SHALL trigger a rebuild from the worker tip and
 - **THEN** the new candidate requires fresh confirmation
 
 ### Requirement: Merged cleanup
-The server SHALL close the merged worker and retry cleanup at startup. It removes a verified managed checkout only after checking that the candidate contains the recorded worker tip. It deletes the branch only at that tip. Ignored files don't keep the checkout. Uncommitted files, hidden index entries, moved branches and unverifiable checkouts are kept with a logged reason. History remains.
+The server SHALL close the merged worker and retry cleanup at startup. It removes a verified managed checkout only after checking that the candidate contains the recorded worker tip. It deletes the branch only at that tip. Ignored files don't keep the checkout. Startup doesn't wait for the removal. Uncommitted files, hidden index entries, moved branches and unverifiable checkouts are kept with a logged reason. History remains.
 
 #### Scenario: Installed dependencies
 - **WHEN** a merged worker's checkout holds only committed work and ignored files

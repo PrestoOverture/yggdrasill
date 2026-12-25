@@ -6,7 +6,7 @@ import { buildCandidate, checkConfinedCommit, removeIntegration } from "../../sr
 import { createIntegrationWorktree } from "../../src/orchestration/worktrees.js";
 
 export type ConfinedCheck = { project: Project; data: string } &
-  ({ sha: string; command: string } | { item: Pick<WorkItem, "id" | "number" | "baseSha" | "tipSha" | "targetBranch"> });
+  ({ sha: string; command: string } | { item: Pick<WorkItem, "id" | "number" | "title" | "baseSha" | "tipSha" | "targetBranch"> });
 
 if (import.meta.main) {
   const run: ConfinedCheck = JSON.parse(Bun.argv[2]);

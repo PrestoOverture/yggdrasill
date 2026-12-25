@@ -164,6 +164,29 @@ export const landRefusalDetailsSchema = z.object({
 });
 export type LandRefusalDetails = z.infer<typeof landRefusalDetailsSchema>;
 
+/** A clicked Merge that waits for its rebuild. The server merges once the new candidate passes. The person can take it back. */
+export const pendingMergeSchema = z.object({
+  clickedAt: z.iso.datetime(),
+  /** An earlier click on the same branch that is worked off first. */
+  afterTaskNumber: z.int().positive().optional(),
+});
+
+/** Why a remembered Merge click ended without merging. The Task needs a new click once it is Ready. */
+export const mergeFallbackSchema = z.object({
+  code: z.enum([
+    /** The rebuilt checks skipped cases or could not run. */
+    "checks_incomplete",
+    "checks_failed", "conflict", "not_approved", "acceptance_failed",
+    /** The coordinator sent the Task back, or the worker's commit is no longer the one the person clicked on. */
+    "worker_changed",
+    "new_message", "taken_back",
+    /** The Task stopped before it could be Ready again, for example because its checkout could not be verified. */
+    "interrupted",
+  ]),
+  reason: z.string().min(1),
+  at: z.iso.datetime(),
+});
+
 const workItemFields = z.object({
   id: z.string().min(1),
   projectId: z.string().min(1),
@@ -189,6 +212,8 @@ const workItemFields = z.object({
   landRefusal: landRefusalDetailsSchema.partial().extend({
     candidateSha: gitShaSchema, reason: z.string().min(1), at: z.iso.datetime(),
   }).optional(),
+  pendingMerge: pendingMergeSchema.optional(),
+  mergeFallback: mergeFallbackSchema.optional(),
   baseSha: gitShaSchema.optional(),
   tipSha: gitShaSchema.optional(),
   targetSha: gitShaSchema.optional(),
@@ -288,6 +313,8 @@ export type WorkItemHostCheck = z.infer<typeof workItemHostCheckSchema>;
 export type WorkItemCandidateDiffFlags = z.infer<typeof workItemCandidateDiffFlagsSchema>;
 export type WorkItemCandidate = z.infer<typeof workItemCandidateSchema>;
 export type WorkItemReviewVerdict = z.infer<typeof workItemReviewVerdictSchema>;
+export type PendingMerge = z.infer<typeof pendingMergeSchema>;
+export type MergeFallback = z.infer<typeof mergeFallbackSchema>;
 export type WorkItem = z.infer<typeof workItemSchema>;
 export type TaskOutcomeCaughtBy = z.infer<typeof taskOutcomeCaughtBySchema>;
 export type TaskOutcome = z.infer<typeof taskOutcomeSchema>;

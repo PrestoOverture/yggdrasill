@@ -2785,13 +2785,14 @@ for (const other of ["tracked.txt", "package.json", undefined] as const) {
       const parked = await h.item(1, item => item.state === "interrupted");
       expect(parked.candidateSha).toBeUndefined();
       expect(parked.checks).toBeUndefined();
-      expect(await h.outcomes()).toMatchObject([1, 2].map(attempt =>
-        ({ event: "failed", workItemId: parked.id, caughtBy: "merge_conflict", attempt })));
+      expect(await h.outcomes()).toMatchObject(["merge_conflict", "conflict_markers"].map((caughtBy, index) =>
+        ({ event: "failed", workItemId: parked.id, caughtBy, attempt: index + 1 })));
       const { messages } = await h.detail(parked);
       expect(messages.map(message => message.delivery)).toEqual(["delivered", "queued"]);
       expect(messages[0].text).toContain(`Merge conflicts with "main" at ${target}.`);
       expect(messages[0].text).toContain('"bun.lock"');
       if (other) expect(messages[0].text).toContain(JSON.stringify(other));
+      expect(messages[1].text).toContain("Unresolved conflict markers in:");
       expect(await gitLine(h.root, "status", "--porcelain")).toBe("");
     } finally {
       restorePath();
@@ -2821,27 +2822,27 @@ sandboxTest("conflict repair gives the worker and coordinator the exact target a
     expect(parked.candidateSha).toBeUndefined();
     const detail = await h.detail(parked);
     expect(detail.cards.some(entry => entry.card.kind === "task_ready")).toBeFalse();
-    expect(await h.outcomes()).toMatchObject([1, 2].map(attempt =>
-      ({ event: "failed", workItemId: worker.id, caughtBy: "merge_conflict", attempt })));
+    expect(await h.outcomes()).toMatchObject(["merge_conflict", "conflict_markers"].map((caughtBy, index) =>
+      ({ event: "failed", workItemId: worker.id, caughtBy, attempt: index + 1 })));
     expect(detail.messages.map(({ delivery }) => delivery)).toEqual(["delivered", "queued"]);
     const failures = detail.cards.flatMap(({ card }) => card.kind === "task_failed" ? [card] : []);
-    expect(failures).toMatchObject(["retrying", "paused"].map(repair => ({
-      detail: "Merge conflict", failure: { kind: "merge_conflict", files: [...files].sort(), targetBranch, repair },
-    })));
+    expect(failures).toMatchObject([
+      { detail: "Merge conflict", failure: { kind: "merge_conflict", files: [...files].sort(), targetBranch, repair: "retrying" } },
+      { failure: { kind: "conflict_markers", files: [...files].sort() } },
+    ]);
     expect(JSON.stringify([failures, parked.detail])).not.toContain("git show");
     expect(frames.some(frame => frame.type === "m8_work_item" && frame.workItem.phase === "repairing")).toBeTrue();
     const repair = detail.messages[0].text;
     expect(repair).toContain(`Merge conflicts with "${targetBranch}" at ${target}.`);
-    expect(repair).toContain(`git show ${target}:<file>`);
-    for (const file of files) expect(repair).toContain(file);
-    expect(repair).toContain("Do not use git merge, git rebase, or git checkout of other refs");
-    expect(repair).toContain("The server commits your edits");
+    for (const file of files) expect(repair).toContain(JSON.stringify(file));
+    expect(repair).toContain("Do not use git add, commit, merge, rebase or checkout");
+    expect(repair).toContain("The server commits the merge");
     expect(h.store.replayEvents(0, worker.sessionId).some(({ event }) =>
       event.kind === "user_message" && event.text === repair)).toBeTrue();
     h.advance(2_000);
     const wake = await h.reply("Integration still needs attention after a worker retry");
     if (wake.kind !== "message") throw new Error("Expected the coordinator wake response");
-    expect(wake.message.text).toContain(repair);
+    for (const file of files) expect(wake.message.text).toContain(file);
 
     await h.api("POST", `${h.taskPath(parked)}/message`, 202, { text: "Apply the repair guidance" });
     const ready = await h.ready(1);
@@ -2851,7 +2852,7 @@ sandboxTest("conflict repair gives the worker and coordinator the exact target a
     expect(ready.targetSha).toBe(target);
     for (const file of files) {
       expect(await gitBytes(h.root, "show", `${ready.candidateSha}:${file}`)).toEqual(
-        Buffer.from(`target change to ${file}\n${shared}worker change to ${file}\n`));
+        Buffer.from(`worker change to ${file}\ntarget change to ${file}\n${shared}`));
     }
     expect(await gitLine(h.root, "rev-parse", "HEAD")).toBe(target);
 
@@ -3952,8 +3953,8 @@ sandboxTest("Land and restart preserve a dirty worker checkout, then restart rem
     expect(await gitLine(h.root, "rev-parse", ready.branch)).toBe(ready.tipSha);
     await rm(local);
     await h.restart();
+    await until("the worker branch to go", async () => await gitLine(h.root, "branch", "--list", ready.branch) === "" || undefined);
     await expect(access(cwd)).rejects.toMatchObject({ code: "ENOENT" });
-    expect(await gitLine(h.root, "branch", "--list", ready.branch)).toBe("");
     expect(await h.card("task_landed")).toEqual(landed);
     expect((await h.detail(ready)).diff).toContain("+worker file: worker.txt");
   } finally { await h.close(); }
@@ -3979,7 +3980,8 @@ sandboxTest("delivers a question answer before earlier queued Task messages and 
     const ready = await h.ready(1);
     expect((await h.detail(ready)).messages.map(message => message.delivery)).toEqual(["delivered", "delivered", "delivered"]);
     const prompts = h.store.replayEvents(0, ready.sessionId!).flatMap(({ event }) => event.kind === "user_message" ? [event.text] : []);
-    expect(prompts.slice(1)).toEqual(["blue", "#1 first queued message", "#1 second queued message"]);
+    expect(prompts).toHaveLength(2);
+    expect(prompts[1]).toMatch(/^3 messages are waiting .*the person's answer to your question "Which colour should I use\?".*:\nblue\n.*:\n#1 first queued message\n.*:\n#1 second queued message$/s);
   } finally { await h.close(); }
 }, testTimeout);
 
@@ -5107,11 +5109,10 @@ sandboxTest("M9 Land after target movement uses the rebuilt candidate's own fals
     await writeFile(join(h.root, "tracked.txt"), "new behaviour\n");
     const newTarget = await commitFiles(h.root, "Implement the same behaviour on the target");
     await h.land(old);
-    const rebuilt = await h.ready(1, item => item.candidateSha !== old.candidateSha);
+    const rebuilt = await h.item(1, item => item.state === "landed");
+    expect(rebuilt.candidateSha).not.toBe(old.candidateSha);
     expect(rebuilt.targetSha).toBe(newTarget);
     expect(rebuilt.falsification?.outcome).toBe("skipped");
-    await h.land(rebuilt);
-    await h.card("task_landed");
     const board = await readFalsificationBoard(h);
     expect(board.lastRun).toMatchObject({ commit: rebuilt.candidateSha });
     expect(board.features[0].samples[0]).toMatchObject({
@@ -6323,7 +6324,9 @@ for (const decision of ["rerun", "keep"] as const) {
       const target = await commitFiles(h.root, "Move the integration target");
       await h.land(ready);
       expect((await h.card("task_rebuilding")).card).toMatchObject({ newTargetSha: target, refusedCandidateSha: ready.candidateSha });
+      // A hidden package needs a new review. The click waits for it.
       const rebuilt = await h.item(task.number, item => item.state === "reviewing" && item.targetSha === target);
+      expect(rebuilt.pendingMerge).toBeDefined();
       expect(await h.reviewPrompt(rebuilt)).toContain("The target moved");
       expect(engine.runs).toHaveLength(3);
       const exact = reviewTarget(h, rebuilt);
@@ -6340,7 +6343,6 @@ for (const decision of ["rerun", "keep"] as const) {
       } else {
         expect(afterKeep.isError).toBeUndefined();
       }
-      await h.land(await h.ready(task.number));
       await h.item(task.number, item => item.state === "landed");
       expect(engine.runs).toHaveLength(decision === "rerun" ? 5 : 3);
       const proof = proofRecords(h).find(proof => proof.source === "acceptance");
@@ -6349,6 +6351,34 @@ for (const decision of ["rerun", "keep"] as const) {
     } finally { await h.close(); }
   }, testTimeout);
 }
+
+sandboxTest("rework after a remembered click ends the click, and the approved result waits for a new one", async () => {
+  const engine = new FakePackageEngine();
+  engine.reports.push([newRed], [newRed], ...Array.from({ length: 5 }, () => [acceptanceGreen]));
+  const h = await harness({ containerEngine: engine, reviewMode: "scripted" });
+  try {
+    await h.configureChecks(acceptanceCheck);
+    await h.select();
+    const task = await packagedTask(h, await freezeForTask(h), "file:staged.txt");
+    await approveReview(h, await h.item(task.number, item => item.state === "reviewing"));
+    const ready = await h.ready(task.number);
+    await writeFile(join(h.root, "other.txt"), "main moved\n");
+    const target = await commitFiles(h.root, "Move the integration target");
+    await h.land(ready);
+    const rebuilt = await h.item(task.number, item => item.state === "reviewing" && item.targetSha === target);
+    expect(rebuilt.pendingMerge).toBeDefined();
+    const [rework] = await h.scriptReview(rebuilt, { name: "request_rework", args: { ...reviewTarget(h, rebuilt), findings: "Fit the newer main" } });
+    expect(rework.isError).toBeUndefined();
+    const reworked = await h.item(task.number, item => item.state === "reviewing" && item.tipSha !== ready.tipSha);
+    expect(reworked.pendingMerge).toBeUndefined();
+    await approveReview(h, reworked);
+    const again = await h.ready(task.number);
+    expect(again).toMatchObject({ reviewVerdict: { outcome: "approved" }, mergeFallback: { code: "worker_changed" } });
+    expect(await gitLine(h.root, "rev-parse", "HEAD")).toBe(target);
+    await h.land(again);
+    expect((await h.item(task.number, item => item.state === "landed")).mergeFallback).toBeUndefined();
+  } finally { await h.close(); }
+}, testTimeout);
 
 sandboxTest("M11 freeze pins a pending Board binding and reports later changes on Ready and L2", async () => {
   const engine = new FakePackageEngine();
@@ -6406,7 +6436,6 @@ sandboxTest("M11 Land records why a binding to a removed explicit sample has no 
     expect(choice.isError).toBeUndefined();
     const retested = await h.item(task.number, item => item.state === "reviewing" && item.acceptance?.merged?.outcome === "pass");
     expect((await approveReview(h, retested))[0].isError).toBeUndefined();
-    await h.land(await h.ready(task.number));
     await h.item(task.number, item => item.state === "landed");
     expect(proofRecords(h)).toContainEqual(expect.objectContaining({
       source: "acceptance", anchors: [], unanchored: [{ test: newRed.test, ...m9Anchor, reason: "binding_unknown_sample" }],
