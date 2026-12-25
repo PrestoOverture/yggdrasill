@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
-  acceptanceFreezeOutputSchema, BOARD_SCENE_BASE_SEQ_HEADER, boardM8SignalSchema, boardSceneM8RefreshResponseSchema, type BoardM8Signal,
+  acceptanceFreezeOutputSchema, BOARD_SCENE_BASE_SEQ_HEADER, boardM8SignalSchema, boardSceneM8RefreshResponseSchema, projectWaitingSignalSchema, type BoardM8Signal, type ProjectWaitingSignal,
   type BoardScene, DEFAULT_CONVERSATION_PAGE_SIZE, acceptanceFailedConfirmationRequiredSchema, acceptanceStatusOutputSchema, apiErrorSchema, boardSampleSceneSchema,
   boardSceneSchema, boardVerifyResponseSchema, boardViewSchema, checksUnavailableConfirmationRequiredSchema, conversationMessageEntrySchema,
   eventEnvelopeSchema, m8InvalidRequestBodySchema,
@@ -379,9 +379,9 @@ printf '%s\n' "$write_status" "$CODEX_CONFIG" "$@" >> "$FAKE_CODEX_LAUNCH_TRACE"
     url.protocol = "ws:";
     url.searchParams.set("token", running.token);
     const socket = new WebSocket(url);
-    const frames: (M8ServerMessage | BoardM8Signal)[] = [];
+    const frames: (M8ServerMessage | BoardM8Signal | ProjectWaitingSignal)[] = [];
     sockets.add(socket);
-    socket.addEventListener("message", ({ data }) => frames.push(m8ServerMessageSchema.or(boardM8SignalSchema).parse(JSON.parse(data))));
+    socket.addEventListener("message", ({ data }) => frames.push(m8ServerMessageSchema.or(boardM8SignalSchema).or(projectWaitingSignalSchema).parse(JSON.parse(data))));
     socket.addEventListener("open", () => socket.send(JSON.stringify({ type: "hello", afterSeq: 0, m8 })));
     return frames;
   }
@@ -6074,13 +6074,18 @@ sandboxTest("a qualifying hidden proof makes a feature Merged without passing ag
   const h = await harness({ containerEngine: engine, reviewMode: "scripted" });
   try {
     await mergedFixture(h, [{ samples: [mergedSample("first", "intent", false)] }], acceptanceCheck);
-    const task = await packagedTask(h, await freezeForTask(h), "file:alpha.txt");
+    const packageId = await freezeForTask(h);
+    const task = await packagedTask(h, packageId, "file:alpha.txt");
     const reviewing = await h.item(task.number, item => item.state === "reviewing");
+    expect((await h.boardRefresh()).scene.m8).toMatchObject({ verifiedAvailable: true, filterCounts: { verified: 0 } });
     expect((await approveReview(h, reviewing))[0].isError).toBeUndefined();
     await h.land(await h.ready(task.number));
     await h.item(task.number, item => item.state === "landed");
     expect(proofRecords(h)).toContainEqual(expect.objectContaining({ anchors: [expect.objectContaining({ featureId: "one", proof: true })] }));
+    // The earned proof keeps the filter once the package is retired.
+    h.engine.acceptance.retire(h.project.id, packageId);
     const { base, scene } = await h.boardRefresh();
+    expect(scene.m8?.verifiedAvailable).toBe(true);
     expect(scene.m8?.filterFeatureIds).toMatchObject({ merged: ["one"], planned: [] });
     await updateBoard(h.root, base.boardRev, board => { board.features[0].scope = { state: "partial" }; });
     expect((await h.boardRefresh()).scene.m8?.filterFeatureIds).toMatchObject({ merged: [], planned: ["one"] });
@@ -6620,6 +6625,80 @@ sandboxTest("M12 a Task worker's uncommitted worktree edit makes its Board featu
     const { scene } = await h.boardScene();
     expect(mapFeature(scene, "one").salience).toBe("active");
     expect(scene.m8?.decisions).toEqual([]);
+  } finally { await h.close(); }
+}, testTimeout);
+
+sandboxTest("the project list counts what waits by kind, live for a project that isn't open and across a restart", async () => {
+  const h = await harness();
+  try {
+    const otherRoot = join(h.dir, "another-project");
+    await repository(otherRoot);
+    const other = projectSchema.parse(await h.api("POST", "/projects", 201, { path: otherRoot }));
+    const none = { approvals: 0, questions: 0, ready: 0 };
+    expect([h.project.waiting, other.waiting]).toEqual([none, none]);
+    const listed = async () => projectSchema.array().parse(await h.api("GET", "/projects", 200)).map(({ id, waiting }) => [id, waiting]);
+    let frames = h.connect(true);
+    const waits = async (waiting: typeof none) => {
+      await until(JSON.stringify(waiting), () => {
+        const last = frames.filter(frame => frame.type === "project_waiting").at(-1);
+        return Bun.deepEquals(last, { type: "project_waiting", projectId: h.project.id, waiting }) || undefined;
+      });
+      expect(await listed()).toEqual([[h.project.id, waiting], [other.id, none]]);
+    };
+
+    await h.select();
+    await h.create({ title: "Needs a command", brief: "approval and hold" });
+    const approval = await h.card("approval");
+    await waits({ ...none, approvals: 1 });
+    await h.create({ title: "Ask", brief: "question" });
+    const question = await h.card("question");
+    await waits({ approvals: 1, questions: 1, ready: 0 });
+    await h.api("POST", `${h.conversation}/cards/${approval.id}/approval`, 200, { optionId: "allow-current" });
+    await waits({ ...none, questions: 1 });
+
+    await h.restart();
+    expect(await listed()).toEqual([[h.project.id, { ...none, questions: 1 }], [other.id, none]]);
+    frames = h.connect(true);
+    const snapshot = await until("snapshot", () => frames.find(frame => frame.type === "snapshot"));
+    if (snapshot.type !== "snapshot") throw new Error("Expected a snapshot");
+    expect(snapshot.projects.map(project => project.waiting)).toEqual([{ ...none, questions: 1 }, none]);
+
+    await h.api("POST", `${h.conversation}/cards/${question.id}/answer`, 202, { text: "blue" });
+    const ready = await h.ready(2);
+    await waits({ ...none, ready: 1 });
+    // The time survives unrelated writes to the Task and ends with the wait.
+    const { readyAt } = ready;
+    expect(readyAt).toBe(h.store.m8.tasks.get(h.project.id, ready.id)!.readyAt!);
+    h.advance(31 * 60_000);
+    expect(await h.ready(2, item => Boolean(item.stall))).toMatchObject({ readyAt });
+    expect((await h.boardScene()).scene.m8?.ready).toMatchObject([{ number: 2, since: readyAt }]);
+    await h.land(ready, true);
+    expect(await h.item(2, item => item.state === "landed")).not.toHaveProperty("readyAt");
+    await waits(none);
+  } finally { await h.close(); }
+}, testTimeout);
+
+sandboxTest("Tasks without a feature are listed with their state, and an approval that blocks one moves it to the decisions", async () => {
+  const h = await harness();
+  try {
+    await h.select();
+    await h.create({ title: "Reword the README", brief: "hold" }, { title: "Fix a README link", brief: "approval and hold" });
+    const running = await h.item(1, item => item.state === "working" && Boolean(item.sessionId));
+    const approval = await h.card("approval");
+    await h.call({ name: "create_task", args: { title: "Later", brief: "hold", dependsOn: [running.id], profileId: h.workerProfileId } });
+    await h.item(3, item => item.state === "waiting");
+    const { m8 } = (await h.boardRefresh()).scene;
+    expect(m8?.withoutFeature?.map(({ number, state, dependsOnNumbers }) => [number, state.code, dependsOnNumbers]))
+      .toEqual([[1, "working", []], [3, "waiting", [1]]]);
+    expect(m8).toMatchObject({ decisions: [{ cardId: approval.id, since: approval.createdAt }], verifiedAvailable: false,
+      filterCounts: { working: 0, planned: 0, merged: 0, problems: 0, verified: 0 } });
+    await h.api("POST", `${h.conversation}/cards/${approval.id}/approval`, 200, { optionId: "allow-current" });
+    const after = await until("two running Tasks", async () => {
+      const section = (await h.boardRefresh()).scene.m8!;
+      return section.withoutFeature!.filter(task => task.executing).length === 2 ? section : undefined;
+    });
+    expect(after.withoutFeature?.map(task => task.number)).toEqual([1, 2, 3]);
+    expect(after.decisionSummary?.text).toBe("No decisions pending");
   } finally { await h.close(); }
 }, testTimeout);
 
@@ -7397,6 +7476,10 @@ for (const [kind, xml] of [
 ] as const) sandboxTest(`integration exposes ${kind} JUnit evidence on Ready and after Merge`, async () => {
   const h = await harness();
   try {
+    const path = join(h.root, checkoutBoard);
+    const board = JSON.parse(await readFile(path, "utf8"));
+    board.features[0].samples = [{ id: "linked", layer: "intent", text: "works", test: { file: "public.ts", name: "works" } }];
+    await writeFile(path, JSON.stringify(board));
     await h.configureChecks(xml ? `printf '%s' '${xml}' > "$YGG_JUNIT_PATH"` : "true");
     await h.select();
     await h.create({ title: "Check report", brief: "quick", featureIds: ["one"] });

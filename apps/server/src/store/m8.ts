@@ -3,7 +3,7 @@ import type { Database } from "bun:sqlite";
 import {
   DEFAULT_MAX_CONCURRENT_TASKS, DEFAULT_WORKER_AUTONOMY, type AgentSettingsResponse, type AcceptanceRunReport, type PendingDecisionEntry, type ConversationEntry,
   type ConversationMessageEntry, type CreateWorkItemRequest,
-  type ProjectConversation, type ProjectSettings, type TaskOutcome, type TaskOutcomeCaughtBy,
+  type ProjectConversation, type ProjectSettings, type ProjectWaiting, type TaskOutcome, type TaskOutcomeCaughtBy,
   type WorkItem, type WorkItemCandidate, type WorkItemCandidateDiffFlags, type WorkItemMessage, type WorkItemReviewVerdict,
 } from "@ygg/protocol";
 import type { BoardUpkeep } from "../board/upkeep.js";
@@ -147,6 +147,10 @@ function records<T>(db: Database, table: string) {
   };
 }
 
+const openCardFilter = `json_extract(body, '$.kind') = 'card'
+  AND json_extract(body, '$.card.kind') IN ('approval', 'question')
+  AND json_type(body, '$.card.resolution') = 'null'`;
+
 export function openM8Store(db: Database) {
   for (const table of ["m8_projects", "m8_entries", "m8_tasks", "m8_messages", "m8_turns", "m8_decisions",
     "m8_coordinator_questions", "m11_acceptance"]) {
@@ -160,6 +164,14 @@ export function openM8Store(db: Database) {
   db.exec(`
     CREATE INDEX IF NOT EXISTS m8_turns_waiting ON m8_turns(project)
       WHERE json_extract(body, '$.kind') = 'user' AND json_extract(body, '$.state') = 'queued'
+  `);
+  db.exec(`CREATE INDEX IF NOT EXISTS m8_entries_open_cards ON m8_entries(project) WHERE ${openCardFilter}`);
+  db.exec(`CREATE INDEX IF NOT EXISTS m8_tasks_ready ON m8_tasks(project) WHERE json_extract(body, '$.item.state') = 'ready'`);
+  // Tasks that became Ready under an earlier version kept the time outside the item that clients see.
+  db.exec(`
+    UPDATE m8_tasks SET body = json_set(body, '$.item.readyAt', json_extract(body, '$.readyAt'))
+    WHERE json_extract(body, '$.item.state') = 'ready' AND json_extract(body, '$.readyAt') IS NOT NULL
+      AND json_extract(body, '$.item.readyAt') IS NULL
   `);
   db.exec(`
     CREATE TABLE IF NOT EXISTS m9_check_results (
@@ -233,10 +245,16 @@ export function openM8Store(db: Database) {
   // Board mode (M12): every pending decision card, however old the conversation page that holds it.
   const pendingDecisions = db.query<{ body: string }, [string]>(`
     SELECT body FROM m8_entries
-    WHERE project = ? AND json_extract(body, '$.kind') = 'card'
-      AND json_extract(body, '$.card.kind') IN ('approval', 'question')
-      AND json_type(body, '$.card.resolution') = 'null'
+    WHERE project = ? AND ${openCardFilter}
     ORDER BY json_extract(body, '$.seq')
+  `);
+  // The project list reads these for every project, so each filter matches its partial index above.
+  const openCards = db.query<{ kind: "approval" | "question"; count: number }, [string]>(`
+    SELECT json_extract(body, '$.card.kind') AS kind, count(*) AS count FROM m8_entries
+    WHERE project = ? AND ${openCardFilter} GROUP BY 1
+  `);
+  const readyTasks = db.query<{ count: number }, [string]>(`
+    SELECT count(*) AS count FROM m8_tasks WHERE project = ? AND json_extract(body, '$.item.state') = 'ready'
   `);
   const projects = records<ProjectState>(db, "m8_projects");
   const entries = records<ConversationEntry>(db, "m8_entries");
@@ -329,6 +347,11 @@ export function openM8Store(db: Database) {
     entries, tasks, messages, turns, decisions, coordinatorQuestions, acceptance,
     pendingDecisionCards: (projectId: string): PendingDecisionEntry[] =>
       pendingDecisions.all(projectId).map(row => JSON.parse(row.body)),
+    /** What waits for the person: open approval and question cards, and Ready Tasks. */
+    waiting(projectId: string): ProjectWaiting {
+      const open = Object.fromEntries(openCards.all(projectId).map(row => [row.kind, row.count]));
+      return { approvals: open.approval ?? 0, questions: open.question ?? 0, ready: readyTasks.get(projectId)!.count };
+    },
     verifications: {
       ...verifications,
       list: (projectId: string) => verifications.list(projectId).filter(record => record.source === "revert"),

@@ -23,7 +23,7 @@ export function createRoutes(
     {
       method: "GET",
       pattern: new URLPattern({ pathname: "/api/projects" }),
-      handle: () => Response.json(store.listProjects()),
+      handle: () => Response.json(store.listProjectsWaiting()),
     },
     {
       method: "POST",

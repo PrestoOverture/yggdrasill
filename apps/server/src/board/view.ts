@@ -7,7 +7,7 @@ import { acceptanceLandHistory, withAcceptanceSamples } from "../acceptance/boar
 import { bodyHash } from "./body-hash.js";
 import { readTestSource, reportFile } from "./files.js";
 import { createGitReader, gitFields, gitLine, isBoardMetadataPath, isCommitId } from "./git.js";
-import { boundTestMatcher, boundTestResult } from "./junit.js";
+import { boundTestMatcher, boundTestResult, reportProblem } from "./junit.js";
 import { matchFeatureFiles, matchFeaturesByPaths } from "./pathspecs.js";
 import { viewBoardRelations } from "./relations.js";
 import { boardVerificationReader, matchesBinding, type BoardVerificationRecord } from "./verification.js";
@@ -42,6 +42,10 @@ const lockfileNames = new Set([
   "bun.lockb", "go.sum", "npm-shrinkwrap.json", "package-lock.json", "packages.lock.json",
   "Package.resolved", "pnpm-lock.yaml",
 ]);
+
+export function hasLinkedTest(features: Board["features"]) {
+  return features.some(feature => feature.samples.some(sample => sample.test));
+}
 
 export async function coverageGap(readGit: GitReader, { features, coverageIgnore }: Board): Promise<BoardView["coverageGap"]> {
   const list = (...pathspecs: string[]) =>
@@ -230,8 +234,11 @@ export async function createBoardView(
       else if (!matchedResults.has(row)) unscopedFailures.push(test);
     }
   }
-  // Upkeep can bind an already promoted case without rerunning a host command.
-  const resolved = run?.reportProblem?.kind === "unmatched" && matchedResults.size > 0;
+  // Bindings change without a new run, so whether the retained results match is decided here and not by the record.
+  const stored = run?.reportProblem?.kind === "unmatched";
+  const unmatched = hasLinkedTest(board.features) && !matchedResults.size && (stored || Boolean(run?.results.length));
+  const resolved = stored && !unmatched;
+  const problem = resolved ? undefined : run?.reportProblem ?? (unmatched ? reportProblem("unmatched") : undefined);
   const statusChanges = state.lastSeen ? sampleStatusChanges(features, state.lastSeen) : [];
   return {
     head,
@@ -262,7 +269,7 @@ export async function createBoardView(
         ...(run.timeoutSec !== undefined && { timeoutSec: run.timeoutSec }),
         ...(run.error !== undefined && !(resolved && run.error === run.reportProblem?.text) && { error: run.error }),
         ...(run.source && { source: run.source }),
-        ...(!resolved && run.reportProblem && { reportProblem: run.reportProblem }),
+        ...(problem && { reportProblem: problem }),
         ...(run.runnerError && { runnerError: true }),
         resultCount: run.results.length,
       },
