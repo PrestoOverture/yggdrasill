@@ -10,6 +10,11 @@ Not decided and not scheduled. When one is picked, it becomes a change and leave
   - **Claude suggests:** a worker-pool save stops confirming the provider, and the refused message gets a "Confirm and send" button. Without the button, the web app has no direct way to confirm.
 - **The coordinator can probably reach Docker** and write the shared worker adapter cache. Suspected from the code, not tested.
 
+## Found in use, not planned yet
+
+- **A coordinator that can't start fails silently.** With a model the agent doesn't accept, a message to it stays queued and the only sign is a red dot in the header. The reason is in the server's events. Seen live on 2026-12-25.
+- **A commit made outside the app** turns the Board's badge amber only after the Board is loaded again.
+
 Other smaller findings from 2026-12-23 are under Findings in `openspec/changes/archive/2026-12-23-migrate-docs-to-specs/coverage/`.
 
 ## Using it
