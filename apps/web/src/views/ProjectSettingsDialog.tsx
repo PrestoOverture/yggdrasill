@@ -56,6 +56,7 @@ import { AgentSettingsPanel } from "./AgentSettingsPanel.js";
 import { BrowserSessionsView } from "./BrowserSessionsView.js";
 import { copyTextToClipboard } from "./clipboard.js";
 import { HistoryView } from "./HistoryView.js";
+import { NotificationSettings } from "./NotificationSettings.js";
 import { ProfilesManager } from "./ProfilesManager.js";
 
 export type SettingsTab = "agents" | "project" | "profiles" | "browsers" | "history";
@@ -710,6 +711,8 @@ export function ProjectSettingsDialog({
               onDelete={onDeleteProfile}
             />
           )}
+
+          {tab === "browsers" && <NotificationSettings />}
 
           {tab === "browsers" && (
             <BrowserSessionsView

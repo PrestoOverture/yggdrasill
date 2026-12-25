@@ -4487,3 +4487,160 @@
 .m8-inline-reassign > .form-error {
   flex-basis: 100%;
 }
+
+/* What waits for the person */
+.m8-waiting-time {
+  font-size: 11px;
+  font-weight: 400;
+  color: var(--text-muted);
+  white-space: nowrap;
+  flex-shrink: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.m8-project-row {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 6px;
+}
+
+.m8-project-row .m8-project-name {
+  min-width: 0;
+}
+
+.m8-project-waiting {
+  margin-left: auto;
+  flex-shrink: 0;
+  min-width: 18px;
+  padding: 0 5px;
+  border: 1px solid var(--warning);
+  border-radius: 999px;
+  background: var(--warning-bg);
+  color: var(--warning);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 16px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.m8-rail-projects {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 4px 0;
+  border-top: 1px solid var(--border);
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.m8-rail-project {
+  flex-shrink: 0;
+  font-size: 11px;
+}
+
+.m8-rail-project.is-active {
+  border-color: var(--accent);
+}
+
+/* The badge stays inside the scrolling list. */
+.m8-rail-project .m8-rail-badge {
+  top: -3px;
+  right: -3px;
+}
+
+.m8-tray-head-side {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+  flex-shrink: 0;
+}
+
+.m8-decisions-tray[data-ready-only="true"] {
+  border-color: var(--border);
+}
+
+/* Short windows: the decision keeps its buttons in reach, the Ready lines scroll first. */
+.m8-decisions-tray:has(.m8-tray-ready-list) .m8-decisions-tray-list {
+  flex-shrink: 0;
+  max-height: min(30vh, 260px);
+}
+
+.m8-tray-ready-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  flex: 0 1 auto;
+  min-height: 34px;
+  max-height: min(18vh, 176px);
+  overflow-y: auto;
+}
+
+.m8-decisions-tray:not([data-ready-only="true"]) .m8-tray-ready-list {
+  border-top: 1px solid var(--border);
+  padding-top: 4px;
+}
+
+.m8-tray-ready {
+  display: grid;
+  gap: 4px;
+  padding: 2px 0;
+}
+
+.m8-tray-ready-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.m8-tray-ready-title {
+  flex: 1;
+  white-space: nowrap;
+}
+
+.m8-tray-merge-btn {
+  flex-shrink: 0;
+  min-width: 68px;
+  justify-content: center;
+}
+
+.m8-notification-setting {
+  padding-bottom: 12px;
+  margin-bottom: 12px;
+  border-bottom: 1px solid var(--border);
+}
+
+.m8-notification-setting p {
+  margin: 4px 0 0;
+}
+
+.m8-notification-label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 600;
+}
+
+.board-m8-task-link .board-without-feature-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent);
+  flex-shrink: 0;
+  align-self: center;
+}
+
+.board-m8-task-link .board-without-feature-dot[data-executing="false"] {
+  background: var(--border-strong);
+  animation: none;
+}
+
+.board-m8-waiting-row {
+  display: flex;
+  justify-content: flex-end;
+  min-height: 15px;
+}

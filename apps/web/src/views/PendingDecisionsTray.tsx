@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import type { PendingDecisionEntry } from "@ygg/protocol";
 import { STRINGS } from "../i18n/strings.js";
 import {
@@ -9,6 +9,7 @@ import {
 } from "../state/m8-legibility.js";
 import { isCoordinatorChanged } from "../state/coordinator-confirm.js";
 import { ApprovalDecisionPanel, QuestionAnswerForm, type AnswerOutcome } from "./M8DecisionControls.js";
+import { WaitingTime } from "./WaitingTime.js";
 
 function DecisionTrayCard({
   item,
@@ -60,10 +61,13 @@ function DecisionTrayCard({
             {item.originLabel}
           </span>
         )}
-        <span className="m8-tray-kind-tag" data-decision-kind={item.kind}>
-          {item.kind === "approval"
-            ? STRINGS.legibility.states.needsApproval
-            : STRINGS.legibility.states.needsReply}
+        <span className="m8-tray-head-side">
+          <WaitingTime since={entry.createdAt} />
+          <span className="m8-tray-kind-tag" data-decision-kind={item.kind}>
+            {item.kind === "approval"
+              ? STRINGS.legibility.states.needsApproval
+              : STRINGS.legibility.states.needsReply}
+          </span>
         </span>
       </div>
 
@@ -117,8 +121,11 @@ export function PendingDecisionsTray({
   onOpenTask,
   onResolveApproval,
   onAnswerQuestion,
+  readyLines = null,
 }: {
   tray: DecisionsTrayViewModel;
+  /** One line per Ready Task, below the decisions. */
+  readyLines?: ReactNode;
   disconnected: boolean;
   initialShowAll?: boolean;
   showAll?: boolean;
@@ -137,7 +144,8 @@ export function PendingDecisionsTray({
   const [busyCardId, setBusyCardId] = useState<string | null>(null);
   const [errorsByCardId, setErrorsByCardId] = useState<ReadonlyMap<string, string>>(new Map());
 
-  if (tray.totalCount === 0 || !tray.primary) {
+  const hasDecisions = tray.totalCount > 0 && tray.primary !== null;
+  if (!hasDecisions && !readyLines) {
     return null;
   }
 
@@ -162,9 +170,11 @@ export function PendingDecisionsTray({
     }
   }
 
-  const visibleItems: readonly DecisionTrayItemViewModel[] = showAll
-    ? [tray.primary, ...tray.rest]
-    : [tray.primary];
+  const visibleItems: readonly DecisionTrayItemViewModel[] = !tray.primary
+    ? []
+    : showAll
+      ? [tray.primary, ...tray.rest]
+      : [tray.primary];
 
   function clearError(cardId: string) {
     setErrorsByCardId(prev => {
@@ -210,9 +220,13 @@ export function PendingDecisionsTray({
   return (
     <section
       className="m8-decisions-tray"
-      aria-label={STRINGS.legibility.decisionsTray.heading(tray.totalCount)}
+      aria-label={hasDecisions
+        ? STRINGS.legibility.decisionsTray.heading(tray.totalCount)
+        : STRINGS.waiting.readyLabel}
       data-disconnected={disconnected ? "true" : undefined}
+      data-ready-only={hasDecisions ? undefined : "true"}
     >
+      {hasDecisions && <>
       <div className="m8-decisions-tray-bar">
         <span className="m8-decisions-tray-count">
           {STRINGS.legibility.decisionsTray.heading(tray.totalCount)}
@@ -247,6 +261,8 @@ export function PendingDecisionsTray({
           />
         ))}
       </div>
+      </>}
+      {readyLines}
     </section>
   );
 }

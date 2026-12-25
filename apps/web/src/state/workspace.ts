@@ -1,4 +1,4 @@
-import type { AgentEvent, Project, Run, ServerMessage, SessionInfo } from "@ygg/protocol";
+import type { AgentEvent, Project, ProjectWaitingSignal, Run, ServerMessage, SessionInfo } from "@ygg/protocol";
 import type { BoardWsMessage } from "./board.js";
 import { foldSessionEvent } from "./events.js";
 
@@ -21,6 +21,7 @@ export type WorkspaceState = {
 export type WorkspaceAction =
   | ServerMessage
   | BoardWsMessage
+  | ProjectWaitingSignal
   | { type: "project_added"; project: Project }
   | { type: "projects_loaded"; projects: readonly Project[] }
   | { type: "sessions_loaded"; sessions: readonly SessionInfo[] }
@@ -71,6 +72,12 @@ export function reduceWorkspace(state: WorkspaceState, message: WorkspaceAction)
       return { ...state, sessions: upsertById(state.sessions, message.session) };
     case "project_added":
       return { ...state, projects: upsertById(state.projects, message.project) };
+    case "project_waiting":
+      return {
+        ...state,
+        projects: state.projects.map(project =>
+          project.id === message.projectId ? { ...project, waiting: message.waiting } : project),
+      };
     case "projects_loaded":
       return { ...state, projects: message.projects };
     case "sessions_loaded":

@@ -28,6 +28,7 @@ import {
   MergeRefusalNotice,
 } from "./CheckEvidence.js";
 import { ApprovalDecisionPanel, QuestionAnswerForm } from "./M8DecisionControls.js";
+import { WaitingTime } from "./WaitingTime.js";
 
 export type BoardM8DispatchFn = (opts: {
   intent: BoardM8Intent;
@@ -36,6 +37,16 @@ export type BoardM8DispatchFn = (opts: {
   requiredConfirmations?: readonly BoardM8Ready["requiredConfirmations"][number][];
   extraConfirm?: LandConfirmOptions;
 }) => Promise<DispatchBoardM8IntentResult>;
+
+/** Its own line, held from the start: a card doesn't grow when the time appears. */
+function BoardWaitingRow({ since, locale }: { since: string | undefined; locale?: UiLocale }) {
+  if (!since) return null;
+  return (
+    <div className="board-m8-waiting-row">
+      <WaitingTime since={since} locale={locale} />
+    </div>
+  );
+}
 
 function BoardM8FeatureChips({
   features,
@@ -220,6 +231,7 @@ export function BoardM8DecisionCard({
           </span>
         )}
       </div>
+      <BoardWaitingRow since={decision.since} locale={boardLocale} />
 
       <BoardM8FeatureChips
         features={features}
@@ -390,6 +402,7 @@ export function BoardM8ReadyCard({
         </button>
         {item.diffStat && <span className="board-m8-diff-stat">{item.diffStat}</span>}
       </div>
+      <BoardWaitingRow since={item.since} locale={boardLocale} />
 
       <BoardM8FeatureChips
         features={features}

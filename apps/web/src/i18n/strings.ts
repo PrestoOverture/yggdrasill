@@ -37,6 +37,28 @@ function formatTaskStateZh(state: string): string {
 }
 
 export const STRINGS_EN = {
+  waiting: {
+    minutes: (minutes: number) => `waiting ${minutes} min`,
+    hours: (hours: number, minutes: number) => minutes ? `waiting ${hours} h ${minutes} min` : `waiting ${hours} h`,
+    days: (days: number) => `waiting ${days} d`,
+    project: (count: number) => `${count} waiting for you`,
+    readyLabel: "Ready to merge",
+    withoutFeatureTitle: "Not tied to a feature",
+    notRunning: "not running",
+  },
+  notifications: {
+    label: "Notify me when something waits for me",
+    hint: "For this browser. Shown only while Yggdrasill is open in a tab that you are not looking at.",
+    denied: "The browser blocks notifications for this page. Allow them in the site settings next to the address, then turn this on.",
+    unanswered: "The browser did not allow notifications. Turn this on again and choose Allow.",
+    unsupported: "This browser can't show notifications here. Use a browser that supports them.",
+    separator: " · ",
+    kinds: {
+      approvals: (count: number) => count === 1 ? "An approval is needed" : `${count} approvals are needed`,
+      questions: (count: number) => count === 1 ? "A question for you" : `${count} questions for you`,
+      ready: (count: number) => count === 1 ? "A Task is ready to merge" : `${count} Tasks are ready to merge`,
+    },
+  },
   boardEvidence: {
     verification: "Verification",
     revertHeading: "Revert evidence",
@@ -1455,6 +1477,28 @@ type WidenStrings<T> = T extends string
 export type StringsCatalog = WidenStrings<typeof STRINGS_EN>;
 
 export const STRINGS_ZH: StringsCatalog = {
+  waiting: {
+    minutes: (minutes: number) => `已等 ${minutes} 分钟`,
+    hours: (hours: number, minutes: number) => minutes ? `已等 ${hours} 小时 ${minutes} 分钟` : `已等 ${hours} 小时`,
+    days: (days: number) => `已等 ${days} 天`,
+    project: (count: number) => `${count} 项等你处理`,
+    readyLabel: "可以合并",
+    withoutFeatureTitle: "不属于任何功能",
+    notRunning: "未在运行",
+  },
+  notifications: {
+    label: "有事等我处理时发通知",
+    hint: "仅对本浏览器生效。只在 Yggdrasill 开着、而你没在看它时发出。",
+    denied: "浏览器阻止了本页面的通知。请在地址旁的网站设置里允许通知，再打开此开关。",
+    unanswered: "浏览器没有允许通知。请再次打开此开关并选择“允许”。",
+    unsupported: "当前浏览器无法在这里显示通知。请使用支持通知的浏览器。",
+    separator: " · ",
+    kinds: {
+      approvals: (count: number) => `${count} 项审批等你处理`,
+      questions: (count: number) => `${count} 个问题等你回答`,
+      ready: (count: number) => `${count} 个任务可以合并`,
+    },
+  },
   boardEvidence: {
     verification: "验证记录",
     revertHeading: "回退检查记录",
