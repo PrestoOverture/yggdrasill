@@ -75,6 +75,7 @@ import {
   type ScopedDemoClockAnchor,
 } from "../state/demo-clock.js";
 import { ConversationTaskRow } from "./ConversationTaskRow.js";
+import { candidateFrozenBindingRev } from "../state/board-truth.js";
 import { ConversationLiveBar, PendingDecisionsTray } from "./PendingDecisionsTray.js";
 import { AgentQuotaHint } from "./AgentQuotaHint.js";
 import { CopyMarkdownButton, MarkdownText, UserMessageText } from "./MarkdownText.js";
@@ -902,6 +903,7 @@ export function ConversationView({
                     key={item.id}
                     row={item.row}
                     workItem={workItem}
+                    frozenBindingRev={candidateFrozenBindingRev(workItem, workItem?.candidateSha, boardScene)}
                     disconnected={disconnected}
                     landBusy={landBusyTaskId === item.row.workItemId}
                     landConfirmation={

@@ -2959,11 +2959,11 @@ describe("M8 Web Shell SSR rendering against stubbed runtime", () => {
       taskNumberById.set(task.id, task.number);
     }
 
-    // 1. Branch & L1 rails separate Verified from Unfalsified counts and preserve scene statusLine verbatim
+    // 1. Branch & L1 rails separate Verified from Unverified counts
     const recordsBranch = buildBranchRailViewModel(scene, "records");
     expect(recordsBranch).not.toBeNull();
     expect(recordsBranch!.statusLine).toContain("verified");
-    expect(recordsBranch!.statusLine).toContain("unfalsified");
+    expect(recordsBranch!.statusLine).toContain("unverified");
     const branchHtml = renderToStaticMarkup(
       <BranchRail rail={recordsBranch!} onDispatchIntent={() => {}} />,
     );

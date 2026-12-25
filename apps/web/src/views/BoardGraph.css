@@ -155,7 +155,8 @@
   animation: pulse 1.2s ease-in-out infinite;
 }
 
-.board-graph-node[data-filter-dimmed="true"] {
+/* Over selection, which also sets the strength. */
+.board-graph-canvas .board-graph-node[data-filter-dimmed="true"] {
   opacity: 0.24;
 }
 

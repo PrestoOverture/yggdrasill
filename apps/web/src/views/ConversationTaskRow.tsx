@@ -9,6 +9,7 @@ import {
 } from "../state/worker-mark.js";
 import { LandConfirmationBox, MergeRebuildNotice, MergeRefusalNotice } from "./CheckEvidence.js";
 import { WorkerMark } from "./WorkerMark.js";
+import { FrozenBindingNote } from "./BoardTruth.js";
 
 function TaskRowStatusIcon({
   tone,
@@ -146,6 +147,8 @@ function TaskRowStatusIcon({
 export type ConversationTaskRowProps = {
   row: TaskRowViewModel;
   workItem?: WorkItem;
+  /** Set when the Ready candidate was checked with an older binding. */
+  frozenBindingRev?: number;
   disconnected: boolean;
   landBusy: boolean;
   landConfirmation: PendingLandConfirmation | null;
@@ -159,6 +162,7 @@ export type ConversationTaskRowProps = {
 export function ConversationTaskRow({
   row,
   workItem,
+  frozenBindingRev,
   disconnected,
   landBusy,
   landConfirmation,
@@ -315,6 +319,12 @@ export function ConversationTaskRow({
           </div>
         )}
       </div>
+
+      {frozenBindingRev !== undefined && (row.canMerge || row.isMerging) && (
+        <div className="m8-live-task-binding">
+          <FrozenBindingNote rev={frozenBindingRev} />
+        </div>
+      )}
 
       {visibleMergeRefusal && (
         <div

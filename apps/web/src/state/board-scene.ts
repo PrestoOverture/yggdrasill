@@ -409,6 +409,8 @@ export type FeatureNodeViewModel = {
   workStatus: BoardFeatureWorkStatus;
   nodeMarks: BoardNodeMarksViewModel;
   filterDimmed: boolean;
+  /** A filter is on and this feature is in it: full strength, however quiet it is. */
+  filterMatch: boolean;
   visibleLines: readonly FeatureVisibleLine[];
   signal: BoardScene["map"]["features"][number]["signal"];
   samples: readonly SampleNodeViewModel[];
@@ -1659,6 +1661,7 @@ export function buildFeatureNodeViewModels(
     const filterDimmed =
       activeFilter !== null &&
       !doesFeatureMatchBoardFilter(scene, feature.featureId, activeFilter);
+    const filterMatch = activeFilter !== null && !filterDimmed;
     const salience = resolveSalience(feature.salience, lens);
     const ariaLabel = [
       fullTitle,
@@ -1684,6 +1687,7 @@ export function buildFeatureNodeViewModels(
       workStatus,
       nodeMarks,
       filterDimmed,
+      filterMatch,
       visibleLines,
       concern,
       ...(markers ? { markers } : {}),

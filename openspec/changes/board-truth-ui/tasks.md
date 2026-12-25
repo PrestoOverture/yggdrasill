@@ -19,12 +19,12 @@
 
 Each item names the step or finding in `acceptance/report.md`. A unit test covers each one that can fail in a test.
 
-- [ ] 3.1 Steps 8, 9, 12: with a filter on, the Tree shows every matching feature at full strength and every other one dimmed, whatever its salience, as the Graph does; a selected or needs-you feature that doesn't match is dimmed too
-- [ ] 3.2 Step 18: the Ready row in the coordinator conversation shows "Checked with frozen binding (rev N)" next to Merge
-- [ ] 3.3 Step 19: no "unfalsified" text a person can see, in subtitles, tooltips, labels and rails; a test covers a branch with both verified and unverified passes
-- [ ] 3.4 Step 22: at 720×800 the two-versions panel, the refusal and the Tree's branch subtitles are fully readable in both languages; check 1280 and 1024 again
-- [ ] 3.5 The two versions can be told apart when both have the same revision number, using only what the server already sends; if it sends nothing to tell them apart, say so in the handoff
-- [ ] 3.6 "No coordinator is set up" disappears once a coordinator is set
-- [ ] 3.7 After an action removes or disables the control that had the keyboard focus, the focus moves to a sensible place nearby and not to the page body
-- [ ] 3.8 Run the full checks; all green
-- [ ] 3.9 (Claude, after 3.1–3.8 are merged) When an interrupted publication needs review, the refusal next to the badge says so in the interface language and gives the server's next step, instead of "Local changes are in the way"; a test covers English and Chinese
+- [x] 3.1 Steps 8, 9, 12: with a filter on, the Tree shows every matching feature at full strength and every other one dimmed, whatever its salience, as the Graph does; a selected or needs-you feature that doesn't match is dimmed too
+- [x] 3.2 Step 18: the Ready row in the coordinator conversation shows "Checked with frozen binding (rev N)" next to Merge
+- [x] 3.3 Step 19: no "unfalsified" text a person can see, in subtitles, tooltips, labels and rails; a test covers a branch with both verified and unverified passes
+- [x] 3.4 Step 22: at 720×800 the two-versions panel, the refusal and the Tree's branch subtitles are fully readable in both languages; check 1280 and 1024 again
+- [x] 3.5 The two versions can be told apart when both have the same revision number, using only what the server already sends; if it sends nothing to tell them apart, say so in the handoff
+- [x] 3.6 "No coordinator is set up" disappears once a coordinator is set
+- [x] 3.7 After an action removes or disables the control that had the keyboard focus, the focus moves to a sensible place nearby and not to the page body
+- [x] 3.8 Run the full checks; all green
+- [x] 3.9 (Claude, after 3.1–3.8 are merged) When an interrupted publication needs review, the refusal next to the badge says so in the interface language and gives the server's next step, instead of "Local changes are in the way"; a test covers English and Chinese

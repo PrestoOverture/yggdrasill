@@ -2835,9 +2835,11 @@ describe("M9.2 solid green, counts split, L2 verification provenance, Verify, an
     const branchStatusLine = scene.rail.branches.find(b => b.branchId === branchId)!.statusLine;
     expect(branchStatusLine).toContain("verified");
     expect(branchStatusLine).toContain("unfalsified");
-    expect(branch.statusLine).toBe(branchStatusLine);
+    // The web says "unverified" for what the shared scene text still calls "unfalsified".
+    const shown = branchStatusLine.replace("unfalsified", "unverified");
+    expect(branch.statusLine).toBe(shown);
     const branchNode = buildBranchNodeViewModels(scene, "all").find(b => b.branchId === branchId)!;
-    expect(branchNode.statusLine).toBe(branchStatusLine);
+    expect(branchNode.statusLine).toBe(shown);
   });
 
   test("L2 verification provenance formats all 6 verification states and absent", () => {

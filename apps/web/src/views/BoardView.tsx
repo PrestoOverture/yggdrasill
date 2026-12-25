@@ -1,4 +1,5 @@
 import {
+  Fragment,
   useCallback,
   useEffect,
   useId,
@@ -98,9 +99,11 @@ import type { BoardSignal } from "../state/workspace.js";
 import type { BoardViewMode } from "../state/preferences.js";
 import {
   buildBoardPublication,
+  branchSubtitleLines,
   buildCheckHealthView,
   buildUnboundTestsView,
   createBoardSyncController,
+  focusIfLost,
   featureUnboundTests,
   IDLE_BOARD_SYNC,
   projectUnboundTests,
@@ -392,7 +395,9 @@ function BranchNode({
   onMouseEnter,
   onMouseLeave,
   onFocus,
+  subtitleLines,
 }: {
+  subtitleLines?: number;
   branch: BranchNodeViewModel;
   positioned: PositionedBranch;
   selected: boolean;
@@ -455,8 +460,16 @@ function BranchNode({
           />
         )}
       </div>
-      <span className="board-tree-branch-status" title={branch.statusLine}>
-        {branch.statusLine}
+      <span
+        className="board-tree-branch-status"
+        title={branch.statusLine}
+        style={subtitleLines === undefined ? undefined : { maxHeight: `${subtitleLines * 12}px` }}
+      >
+        {branch.statusLine.split(" · ").map((part, index, parts) => (
+          <Fragment key={part}>
+            <span>{index < parts.length - 1 ? `${part} ·` : part}</span>{" "}
+          </Fragment>
+        ))}
       </span>
     </button>
   );
@@ -536,6 +549,7 @@ export function FeatureNode({
       data-problem={feature.workStatus.isProblem ? "true" : undefined}
       data-verified={feature.workStatus.isVerified ? "true" : undefined}
       data-filter-dimmed={feature.filterDimmed ? "true" : undefined}
+      data-filter-match={feature.filterMatch ? "true" : undefined}
       style={{
         left: `${positioned.pxRect.left}px`,
         top: `${positioned.pxRect.top}px`,
@@ -806,6 +820,7 @@ export function L0AttentionRail({
           <MergedTasksLine
             tasks={truth.scene.m8?.mergedTasks ?? []}
             onDispatchM8={dispatchM8}
+            onChoose={truth.onOpenMergedTask}
             locale={rail.boardLocale}
           />
         )}
@@ -2123,6 +2138,28 @@ export function BoardView({
   );
   useEffect(() => boardSyncController.reset(), [boardSyncController, projectId]);
 
+  // Keyboard focus, when the control that had it is removed by its own action.
+  const boardViewRef = useRef<HTMLElement>(null);
+  const focusAfterSyncRef = useRef(false);
+  useEffect(() => {
+    if (syncAction.busy || !focusAfterSyncRef.current) return;
+    focusAfterSyncRef.current = false;
+    focusIfLost(boardViewRef.current, [
+      '[data-board-badge="commit"]', '[data-board-badge="diverged"]', "[data-board-filter]",
+    ]);
+  }, [syncAction]);
+  const panelOpen = Boolean(rightPanelOverride);
+  const openedFromMergedRef = useRef(false);
+  useEffect(() => {
+    if (!openedFromMergedRef.current) return;
+    if (panelOpen) {
+      focusIfLost(boardViewRef.current, [".board-back-link"]);
+    } else {
+      openedFromMergedRef.current = false;
+      focusIfLost(boardViewRef.current, ['[data-board-section="merged-task-list"] button', "[data-board-filter]"]);
+    }
+  }, [panelOpen]);
+
   const checksHealthy = scene !== null && !scene.hud.checkHealth;
   useEffect(() => {
     if (projectId && checksHealthy) coordinatorRequests?.forget(projectId, "checks:");
@@ -2720,6 +2757,11 @@ export function BoardView({
     );
   }
 
+  // The chosen item goes with the menu, so the focus returns to "More".
+  const closeMoreMenu = () => {
+    moreMenuRef.current?.querySelector<HTMLElement>(".board-more-trigger")?.focus();
+    setMoreMenuOpen(false);
+  };
   const branchById = new Map(branchNodeVms.map(branch => [branch.branchId, branch]));
   const featureById = new Map(featureNodeVms.map(feature => [feature.featureId, feature]));
   const edgeVmByKey = new Map(edgeVms.map(edge => [edge.key, edge]));
@@ -2732,6 +2774,7 @@ export function BoardView({
   const checkHealth = buildCheckHealthView(scene, uiLocale);
   const toggleFilter = (key: BoardFilterKey) => setActiveFilter(prev => toggleBoardFilter(prev, key));
   const l0Truth: L0Truth = {
+    onOpenMergedTask: () => { openedFromMergedRef.current = true; },
     scene,
     ask,
     health: checkHealth,
@@ -2756,6 +2799,7 @@ export function BoardView({
 
   return (
     <section
+      ref={boardViewRef}
       className="board-view"
       aria-label={`Board for ${project.name}`}
       data-stacked={isStacked ? "true" : undefined}
@@ -2919,7 +2963,7 @@ export function BoardView({
                       data-board-filter={item.key}
                       onClick={() => {
                         setActiveFilter(prev => toggleBoardFilter(prev, item.key));
-                        setMoreMenuOpen(false);
+                        closeMoreMenu();
                       }}
                     >
                       <span>{item.label}</span>
@@ -2934,7 +2978,7 @@ export function BoardView({
                       data-board-filter="clear"
                       onClick={() => {
                         setActiveFilter(null);
-                        setMoreMenuOpen(false);
+                        closeMoreMenu();
                       }}
                     >
                       <span>{STRINGS.boardFilters.clearFilter}</span>
@@ -2951,7 +2995,10 @@ export function BoardView({
                 <BoardPublicationBadge
                   publication={publication}
                   action={syncAction}
-                  onDispatch={intent => void boardSyncController.dispatch(project.id, intent)}
+                  onDispatch={intent => {
+                    focusAfterSyncRef.current = true;
+                    void boardSyncController.dispatch(project.id, intent);
+                  }}
                   ask={ask}
                   locale={uiLocale}
                 />
@@ -3132,7 +3179,10 @@ export function BoardView({
                         const highlighted =
                           highlightPath?.twigFeatureIds.has(posFeature.featureId) ?? false;
                         return (
-                          <g key={`twigs-${posFeature.featureId}`}>
+                          <g
+                            key={`twigs-${posFeature.featureId}`}
+                            data-filter-dimmed={featureVm.filterDimmed ? "true" : undefined}
+                          >
                             {posFeature.twigBridge && (
                               <line
                                 className={`board-tree-twig board-tree-twig-bridge ${highlighted ? "is-path-highlighted" : ""}`}
@@ -3183,7 +3233,10 @@ export function BoardView({
                         const bridgeLeft = posFeature.pxRect.left + posFeature.pxRect.width;
                         const bridgeWidth = Math.max(0, maxX - bridgeLeft);
                         return (
-                          <g key={`samples-${posFeature.featureId}`}>
+                          <g
+                            key={`samples-${posFeature.featureId}`}
+                            data-filter-dimmed={featureVm.filterDimmed ? "true" : undefined}
+                          >
                             {bridgeWidth > 0 && (
                               <rect
                                 x={bridgeLeft}
@@ -3314,8 +3367,13 @@ export function BoardView({
                     const highlighted = highlightPath?.branchIds.has(branch.branchId) ?? false;
                     const leaderHighlighted =
                       highlighted && Boolean(highlightPath && highlightPath.featureIds.size > 0);
+                    const below = layout.branches
+                      .map(other => other.pxRect.top + other.pxRect.height / 2 -
+                        (positioned.pxRect.top + positioned.pxRect.height / 2))
+                      .filter(distance => distance > 0);
                     return (
                       <BranchNode
+                        subtitleLines={branchSubtitleLines(below.length ? Math.min(...below) : undefined)}
                         key={branch.branchId}
                         branch={branch}
                         positioned={positioned}

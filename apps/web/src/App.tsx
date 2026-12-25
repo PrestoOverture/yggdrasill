@@ -1061,6 +1061,11 @@ export function App({
     () => createCoordinatorRequestStore((projectId, text) => sendToCoordinatorRef.current(projectId, text)),
     [m8],
   );
+  const chosenCoordinator = resolveEffectiveCoordinatorChoice(activeM8State?.settings, activeM8State?.conversation);
+  const chosenCoordinatorKey = chosenCoordinator && `${chosenCoordinator.profileId}\n${chosenCoordinator.model ?? ""}`;
+  useEffect(() => {
+    if (selectedProjectId && chosenCoordinatorKey) coordinatorRequests.clearNoCoordinator(selectedProjectId);
+  }, [chosenCoordinatorKey, coordinatorRequests, selectedProjectId]);
 
   async function handleStopCoordinatorTurn(turnId: string) {
     if (!m8 || !selectedProjectId) {
