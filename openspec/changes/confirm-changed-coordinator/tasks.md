@@ -1,0 +1,19 @@
+# Tasks
+
+## 1. Codex: server
+
+- [ ] 1.1 A settings save that leaves the coordinator choice as it is keeps the confirmed provider and the session; the tests for Success Conditions 1 and 2 fail before the change where they should and pass after it
+- [ ] 1.2 Give the refusal its own code on messages and the start request, and report it in the conversation when no message is involved; the tests for Success Condition 3 pass
+- [ ] 1.3 Run the full checks; all green
+
+## 2. Gemini: web
+
+- [ ] 2.1 Add "Confirm and send" to the refused message; tests cover Success Condition 4
+- [ ] 2.2 Add the same confirmation to the Board's request buttons and the coordinator notice; tests cover Success Condition 5
+- [ ] 2.3 Give the demo the changed-profile state, reachable by a documented URL parameter
+- [ ] 2.4 Run the full checks; all green
+
+## 3. Claude: review and acceptance
+
+- [ ] 3.1 Review both groups and rerun the checks in the worktrees and on `main`
+- [ ] 3.2 Write the UI scenarios in `acceptance/`; another worker runs them on the demo and live
