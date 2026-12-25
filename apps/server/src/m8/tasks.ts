@@ -25,7 +25,8 @@ import {
   removeHostCheck, removeIntegration, targetTip,
 } from "./integration.js";
 import { falsifyCandidate, identifiedCases, summarizeFalsification } from "./falsification.js";
-import { advanceCandidate, candidateLanded, LandRefusal, restorePreparedCheckout } from "./land.js";
+import { settleCheckoutUpdate } from "./checkout-recovery.js";
+import { advanceCandidate, candidateLanded, LandRefusal, type CheckoutUpdate } from "./land.js";
 import type { ProjectStateManager, ProjectStateWrite } from "./project-state.js";
 import { sweepWorkerTemp } from "./worker-temp.js";
 import {
@@ -687,17 +688,28 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
     projectState.write(landing.item.projectId, tx => postLandRefusal(tx, refused, landing.item.candidateSha, detail, refusal));
   }
 
-  async function recoverCheckout(project: Project, landing: TaskRecord & { item: Landable }) {
+  const checkoutUpdate = ({ id, targetBranch, targetSha, candidateSha }: Landable): CheckoutUpdate =>
+    ({ id, targetBranch, targetSha, candidateSha });
+
+  /** Null means the person has to act first. The saved update stays, so the next Merge or start tries again. */
+  async function recoverCheckout(landing: TaskRecord & { item: Landable }, settle: () => ReturnType<typeof settleCheckoutUpdate>) {
     try {
-      await restorePreparedCheckout(project, landing.item);
-      return true;
+      return await settle();
     } catch (error) {
-      const reason = error instanceof ApiError ? error.message : "Check the branch, index and files before retrying Merge.";
-      refuseLanding(landing, `Merge was interrupted. The checkout needs inspection. ${reason}`, {
-        ...(error instanceof LandRefusal && error.details), kind: "recovery_needed",
-      });
-      return false;
+      if (error instanceof LandRefusal) refuseLanding(landing, error.message, error.details);
+      else refuseLanding(landing, "Merge was interrupted. The checkout needs inspection. Check the branch, index and files, then click Merge again.",
+        { kind: "recovery_needed" });
+      return null;
     }
+  }
+
+  async function settleSaved(project: Project, { checkoutUpdate }: TaskRecord) {
+    return checkoutUpdate ? mutateWorktrees(project.path, ({ root }) => settleCheckoutUpdate(root, checkoutUpdate), true) : "reversed";
+  }
+
+  async function landedTip(project: Project, item: Landable) {
+    const head = await targetTip(project, item).catch(() => undefined);
+    return head && await candidateLanded(project, item, head) ? head : undefined;
   }
 
   const notReviewed = (summary: string): WorkItemReviewVerdict => ({ outcome: "not_reviewed", summary });
@@ -1143,7 +1155,7 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
     projectState.write(project.id, tx => {
       for (const evidence of board?.evidence ?? []) db.verifications.set(project.id, evidence.id, evidence);
       clearStalls(tx, item);
-      const landed = update({ ...record, checkoutPrepared: undefined, review: undefined }, {
+      const landed = update({ ...record, checkoutUpdate: undefined, checkoutPrepared: undefined, review: undefined }, {
         state: "landed", landedAt: date(), detail: record.packageExposed ? "Acceptance package exposed" : undefined,
         baseBehindBy: undefined,
       });
@@ -1244,30 +1256,42 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
       throw new CandidateActionError("Confirm merge before coordinator review", "unreviewed_confirmation_required", request.candidateSha);
     }
     const prepared = update({
-      ...record, landOverride: failed ? "acceptance_failed" : reviewing ? "unreviewed" : undefined,
+      ...record, checkoutPrepared: false, landOverride: failed ? "acceptance_failed" : reviewing ? "unreviewed" : undefined,
       suppressAcceptanceProof: record.acceptance ? failed || reviewing : undefined,
     }, { state: "landing", detail: undefined });
     const item = projectState.write(project.id, tx => {
       clearStalls(tx, record.item);
       return tx.task(prepared);
     });
-    const landing = { ...prepared, item: item as Landable };
+    let landing: TaskRecord & { item: Landable } = { ...prepared, item: item as Landable };
+    function saveUpdate(checkoutUpdate?: CheckoutUpdate) {
+      landing = { ...landing, checkoutUpdate };
+      db.tasks.set(project.id, taskId, landing);
+    }
     const done = Promise.resolve().then(async () => {
       await mutateWorktrees(project.path, async () => {
         if (stopped) return;
+        // True when this Merge has nothing in the checkout and has not landed.
+        async function settled(retrying: boolean) {
+          const saved = landing.checkoutUpdate;
+          if (saved) {
+            const outcome = await recoverCheckout(landing, () => settleCheckoutUpdate(project.path, saved, retrying));
+            if (!outcome || stopped) return false;
+            saveUpdate();
+          }
+          const head = await landedTip(project, landing.item);
+          if (head) await finishLanding(project, landing, head);
+          return !head;
+        }
+        // An earlier attempt may have left its changes in the checkout.
+        if (landing.checkoutUpdate && !await settled(true)) return;
         let result;
         try {
-          result = await advanceCandidate(project, landing.item, () => {
-            db.tasks.set(project.id, taskId, { ...landing, checkoutPrepared: true });
-          });
+          result = await advanceCandidate(project, landing.item, () => saveUpdate(checkoutUpdate(landing.item)));
         } catch (error) {
-          if (stopped) return;
+          if (stopped || !await settled(false)) return;
           const head = await targetTip(project, landing.item).catch(() => undefined);
-          if (head && await candidateLanded(project, landing.item, head)) {
-            await finishLanding(project, landing, head);
-          } else if (check(project.id, taskId).checkoutPrepared && !await recoverCheckout(project, landing)) {
-            return;
-          } else if (head && head !== landing.item.targetSha) {
+          if (head && head !== landing.item.targetSha) {
             rebuild(project, landing, head);
           } else {
             refuseLanding(landing, error instanceof ApiError ? error.message : "Could not merge the candidate. Check the registered checkout and target branch",
@@ -1511,19 +1535,36 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
         });
         projectState.write(project.id, tx => tx.task(record));
       }
-      if (record.item.state === "landing") {
-        const landing = { ...record, item: record.item };
-        const head = await targetTip(project, landing.item).catch(() => undefined);
-        if (head && await candidateLanded(project, landing.item, head)) {
-          await finishLanding(project, landing, head);
-          if (stopped) return;
-          await cleanupLandedWorker(project, landing.item);
-          await cleanupIntegration(project, record.integrationId).catch(() => {});
+      const interrupted = record.item.state === "landing";
+      if (interrupted || record.checkoutUpdate) {
+        const landing = { ...record, item: record.item as Landable };
+        // An earlier version saved the update only after Git had made it, so a kill in between left no trace.
+        // Without one the files may be the person's own. Put back an exact match and ask for nothing else.
+        const unsure = interrupted && !record.checkoutUpdate && record.checkoutPrepared === undefined;
+        if (unsure || record.checkoutPrepared) landing.checkoutUpdate ??= checkoutUpdate(landing.item);
+        const settle = () => settleSaved(project, landing);
+        // After an earlier refusal the person already knows what to do.
+        const outcome = unsure || !interrupted ? await settle().catch(() => null) : await recoverCheckout(landing, settle);
+        if (stopped) return;
+        const current = interrupted || (["ready", "reviewing"].includes(record.item.state) &&
+          record.checkoutUpdate?.candidateSha === record.item.candidateSha);
+        if (current && (outcome || unsure)) {
+          const head = await landedTip(project, landing.item);
+          if (head) {
+            await finishLanding(project, landing, head);
+            if (stopped) return;
+            await cleanupLandedWorker(project, landing.item);
+            await cleanupIntegration(project, record.integrationId).catch(() => {});
+            continue;
+          }
+          rebuild(project, { ...landing, checkoutUpdate: undefined });
+          record = check(project.id, record.item.id);
+        } else if (outcome) {
+          record = { ...record, checkoutUpdate: undefined };
+          db.tasks.set(project.id, record.item.id, record);
+        } else if (interrupted) {
           continue;
         }
-        if (landing.checkoutPrepared && !await recoverCheckout(project, landing)) continue;
-        rebuild(project, record);
-        record = check(project.id, record.item.id);
       }
       const { item } = record;
       if (item.state === "landed" || item.state === "discarded") {
