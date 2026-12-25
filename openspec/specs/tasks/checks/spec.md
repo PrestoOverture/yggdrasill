@@ -14,18 +14,22 @@ Automatic checks SHALL use the command, working directory, timeout, report path 
 - **THEN** a check of that candidate still uses the pinned settings
 
 ### Requirement: Confined execution
-Automatic setup and tests SHALL require macOS confinement and expose YGG_CONFINED=1. Writes are confined to the integration worktree, scratch and /dev/null, protecting Git metadata, other checkouts, server data and the scratch marker. The runner denies access to the setup cache and separate coordinator scratch and denies reading server registry, secrets and database contents. It does not inherit the worker's home or Git safeguards.
+Automatic setup and tests SHALL require macOS confinement and expose YGG_CONFINED=1. Writes are confined to the integration worktree, scratch and /dev/null, protecting Git metadata, other checkouts, server data and the scratch marker. Denials for private data, home credentials and container engines are the ones Task workers get. The runner does not inherit the worker's adapter state or Git safeguards.
 
 #### Scenario: Sandbox unavailable
 - **WHEN** a configured check cannot launch under confinement
 - **THEN** the check reports an error without falling back to host execution
 
 ### Requirement: Phase networks
-Confined setup SHALL permit outbound network access. The test phase and package manager version lookup SHALL deny off-host outbound connections while allowing local Unix sockets and addresses of this host. Version lookup also denies writes.
+Confined setup SHALL permit outbound network access. The test phase and package manager version lookup SHALL deny off-host outbound connections while allowing local Unix sockets and addresses of this host, except container engine endpoints. Version lookup also denies writes.
 
 #### Scenario: Registry access
 - **WHEN** a test tries an off-host connection that worked during installation
 - **THEN** the sandbox denies it
+
+#### Scenario: Local service
+- **WHEN** a test connects to a loopback server that is not a container engine
+- **THEN** the connection succeeds
 
 ### Requirement: Dependency setup
 Before a configured test the server SHALL select the first recognized regular lockfile committed in the resolved check directory. Bun text or binary locks take priority over npm package-lock and then pnpm. It uses frozen Bun or pnpm installation or npm ci, with lifecycle scripts disabled and scratch caches. With no recognized lock it skips setup. Attempt evidence reports command flags, duration, outcome and available exit code.
@@ -89,3 +93,28 @@ The server SHALL keep the latest matching host result separate from confined evi
 #### Scenario: Failed host test
 - **WHEN** a host test fails after a partial confined check
 - **THEN** the Task stays Ready with both outcomes and retry guidance
+
+### Requirement: Private data in checks
+Confined setup, tests, version lookup and lockfile regeneration SHALL be denied the contents and metadata of server data, acceptance storage and coordinator scratch, including resolved aliases at launch.
+
+#### Scenario: Hidden acceptance test
+- **WHEN** candidate code tries to read a file of a stored acceptance package during a check
+- **THEN** the read is denied
+
+### Requirement: Credentials in checks
+Confined setup, tests, version lookup and lockfile regeneration SHALL be denied the contents of the same home credential paths that are denied to Task workers. An unreadable package manager configuration in the home directory MUST NOT by itself fail an install from a public registry.
+
+#### Scenario: Package manager hook
+- **WHEN** a repository's package manager hook tries to read an SSH key during setup
+- **THEN** the read is denied
+
+#### Scenario: Personal registry settings
+- **WHEN** the home directory has a .npmrc and the candidate needs only public packages
+- **THEN** setup installs them
+
+### Requirement: Container engines in checks
+Confined setup, tests, version lookup and lockfile regeneration SHALL be denied the same container engine endpoints as Task workers.
+
+#### Scenario: Docker during a test
+- **WHEN** a candidate's test tries to list containers while Docker is running
+- **THEN** it cannot connect

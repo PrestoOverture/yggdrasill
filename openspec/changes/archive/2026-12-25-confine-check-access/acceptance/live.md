@@ -11,7 +11,7 @@ On a throwaway clone of `main`, with the person's real home and Docker Desktop 2
 
 Docker still worked outside the sandbox afterwards.
 
-## Not done yet
+## This repository's own check, 2026-12-25
 
-- This repository's own Board command in a confined check after the merge. The worker compared old and new on clones: 775 passed, 258 skipped and 1 failed in both, each time a different test that hit its 5-second limit.
-- One uninterrupted full test run on `main` at `155a758`. Typecheck, build and the web and protocol tests passed. The other server tests and half of `m8.test.ts` had 10 timeouts on an overloaded machine, and all 10 passed when rerun. The half of `m8.test.ts` whose names start with a capital letter was stopped before it finished.
+- **Board command in a confined check:** on a clone of `main` at `3bc22db`, setup passed, then 802 tests passed, none failed and 258 were skipped. The outcome is `partial` because of the skipped tests. The worker's comparison on clones had the same 258 skipped before and after the change.
+- **Full run on `main` at `3bc22db`, uninterrupted:** 1056 passed, none failed, 4 skipped; typecheck and build passed.
