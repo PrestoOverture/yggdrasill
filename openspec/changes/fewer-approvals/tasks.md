@@ -19,5 +19,5 @@
 ## 3. Claude: review and acceptance
 
 - [ ] 3.1 Review both groups and rerun the checks in the worktrees and on `main`
-- [ ] 3.2 Update both READMEs: Autonomous by default, the first worker
+- [x] 3.2 Update both READMEs: Autonomous by default, the first worker
 - [ ] 3.3 Run Success Condition 7 live and record it in `acceptance/`

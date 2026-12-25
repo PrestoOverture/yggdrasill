@@ -90,7 +90,7 @@ bun install
 bun run start
 ```
 
-打开终端打印的一次性链接（`http://127.0.0.1:4317/pair#token=…`），之后即使重启服务端，浏览器也会保持登录（Settings → Browsers 可查看和撤销）。填入本地 Git 仓库的绝对路径添加项目，选一个 coordinator agent 就能开始对话。可选：在 Settings → Project → Task workers 中切换为 Autonomous 模式。
+打开终端打印的一次性链接（`http://127.0.0.1:4317/pair#token=…`），之后即使重启服务端，浏览器也会保持登录（Settings → Browsers 可查看和撤销）。填入本地 Git 仓库的绝对路径添加项目，选一个主 Agent（它同时会成为第一个 worker）就能开始对话。新项目里，Claude Code 和 Codex 的 worker 不弹审批，也只能改自己那份仓库副本；想逐条审批，就在 Settings → Project → Task workers 里选 Ask。
 
 开发模式：`bun run dev`（打开打印的 Vite 地址）。选项：`--port` / `YGG_PORT`（`4317`），`--data-dir` / `YGG_DATA_DIR`（`~/.yggdrasill`）。设置 `YGG_NO_FOLDER_PICKER=1` 后，添加项目时直接输入路径，不再弹出 macOS 选文件夹窗口。
 
