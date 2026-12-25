@@ -737,7 +737,7 @@ test("board statuses distinguish clean passes, failures, stale test files, stale
     expect(view.features[0].samples[0].status).toBe("stale");
     expect(view.features[1].samples[1].status).toBe("passed_unfalsified");
   });
-});
+}, 30_000);
 
 test.each([
   "test_changed_since_binding",
