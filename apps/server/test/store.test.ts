@@ -1,3 +1,4 @@
+import { Database } from "bun:sqlite";
 import { expect, test } from "bun:test";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -33,6 +34,29 @@ test("event sequence is global, strictly increasing, and persisted across reopen
     } finally {
       reopened.close();
     }
+  } finally {
+    await rm(folder, { recursive: true, force: true });
+  }
+});
+
+test("a project registered while Ask was the default keeps it, and a new one starts Autonomous", async () => {
+  const folder = await mkdtemp(join(tmpdir(), "ygg-store-"));
+  const filename = join(folder, "ygg.db");
+  const withStore = <T>(use: (store: ReturnType<typeof openStore>) => T) => {
+    const store = openStore(filename);
+    try { return use(store); } finally { store.close(); }
+  };
+  const autonomy = (id: string) => withStore(store => store.m8.project(id).settings.workerAutonomy);
+  try {
+    // No settings were ever saved for this project, so only its age tells what it was registered with.
+    const old = withStore(store => store.addProject(join(folder, "old")).project.id);
+    const db = new Database(filename);
+    db.run("DELETE FROM m8_projects WHERE id = 'worker-autonomy-default'");
+    db.close();
+    expect(autonomy(old)).toBe("ask");
+    const added = withStore(store => store.addProject(join(folder, "new")).project.id);
+    expect(autonomy(added)).toBe("autonomous");
+    expect(autonomy(old)).toBe("ask");
   } finally {
     await rm(folder, { recursive: true, force: true });
   }

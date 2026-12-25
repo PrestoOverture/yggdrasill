@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 import type { Project } from "@ygg/protocol";
 import { containerEndpoints } from "../src/acceptance/docker-sockets.js";
 import { git, gitLine } from "../src/board/git.js";
-import { confine } from "../src/m8/confinement.js";
+import { confine, confineProfileCheck } from "../src/m8/confinement.js";
 import { createIntegrationWorktree, createTaskWorktree } from "../src/orchestration/worktrees.js";
 import { probeAccess, type AccessResults, type AccessTargets } from "./fixtures/access-probe.js";
 import type { ConfinedCheck } from "./fixtures/confined-check.js";
@@ -110,6 +110,10 @@ async function prepare(dir: string, cleanup: (() => unknown)[]) {
     cleanup.push(checks.dispose);
     const task = await confine("task-worker", worker.path, root, data, attempt, options);
     cleanup.push(task.dispose);
+    const coordinator = await confine("coordinator", root, root, data, attempt, options);
+    cleanup.push(coordinator.dispose);
+    const profile = await confineProfileCheck(data, randomUUID(), options);
+    cleanup.push(profile.dispose);
     const run = (launcher: { command: string; args: string[] } | undefined, cwd: string, scratch: NodeJS.ProcessEnv) => {
       if (!launcher) throw new Error("Missing launcher");
       const exec = async (...command: string[]) => {
@@ -135,6 +139,11 @@ async function prepare(dir: string, cleanup: (() => unknown)[]) {
         test: run(checks, check.path, checks.env),
         version: run(checks.versionLauncher, check.path, checks.env),
       },
+      trusted: {
+        coordinator: run(coordinator, root, coordinator.env),
+        profile: run(profile, profile.cwd, profile.env),
+      },
+      worktree: worker.path,
     };
   }
 
@@ -189,6 +198,50 @@ confinedTest("workers and every check phase are denied the same private data and
     expect(await probe(denied), name).toEqual(expected(denied, "denied"));
     expect(await probe(allowed), name).toEqual(expected(allowed, "ok"));
   }
+});
+
+confinedTest("every confined role can stop its own processes and nobody else's", async h => {
+  const marker = `ygg-signal-${randomUUID()}`;
+  const outsider = Bun.spawn(["/bin/sh", "-c", `sleep 25; : ${marker}`]);
+  try {
+    const { run, trusted } = await h.launchers();
+    // The grandchild has its own session, as in an agent that starts each command in one.
+    const script = `
+      /bin/sh -c "sleep 10; : ${marker}" >/dev/null 2>&1 & child=$!
+      grandchild=$(${shellQuote(process.execPath)} -e '
+        const { spawn } = require("node:child_process");
+        console.log(spawn("/bin/sleep", ["10"], { detached: true, stdio: "ignore" }).pid); process.exit();')
+      kill -0 $child $grandchild || echo "cannot see its own"
+      kill -TERM -$grandchild || echo "cannot stop the grandchild"
+      pkill -f ${marker} 2>/dev/null
+      wait $child; [ $? -gt 128 ] || echo "child kept running"
+      sleep 0.1; kill -0 $grandchild 2>/dev/null && echo "grandchild kept running"
+      for signal in 0 TERM KILL; do kill -$signal ${outsider.pid} 2>/dev/null && echo "sent $signal"; done
+      kill -0 ${process.pid} 2>/dev/null && echo "reached the server"
+      echo done`;
+    await Promise.all(Object.entries({ ...run, ...trusted }).map(async ([name, { exec }]) => {
+      const { stdout, stderr } = await exec("/bin/zsh", "-f", "-c", script);
+      expect(stdout, `${name}: ${stderr}`).toBe("done\n");
+    }));
+    expect(outsider.exitCode).toBeNull();
+    expect(outsider.signalCode).toBeNull();
+  } finally {
+    outsider.kill();
+    await outsider.exited;
+  }
+});
+
+confinedTest("a worker's shell has a place for here-documents and for the Board's test report", async h => {
+  const { run, worktree } = await h.launchers();
+  await h.write(join(worktree, "sample.test.ts"), 'import { expect, test } from "bun:test";\ntest("passes", () => expect(1).toBe(1));\n');
+  const { status, stdout, stderr } = await run.worker.exec("/bin/zsh", "-f", "-c", `
+    cat > written.txt <<'END'
+from a here-document
+END
+    cat written.txt
+    ${shellQuote(process.execPath)} test --reporter=junit --reporter-outfile="$YGG_JUNIT_PATH" sample.test.ts >/dev/null 2>&1
+    grep -c 'testcase name="passes"' "$YGG_JUNIT_PATH"`);
+  expect({ status, stdout }, stderr).toEqual({ status: 0, stdout: "from a here-document\n1\n" });
 });
 
 confinedTest("links made during a check do not get around the denials", async h => {

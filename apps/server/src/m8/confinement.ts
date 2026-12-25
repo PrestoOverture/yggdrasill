@@ -13,7 +13,7 @@ import { canonicalPath, workerState } from "./worker-state.js";
 import { workerGitEnvironment } from "./worker-git.js";
 import { registerWorkerTemp, releaseWorkerTemp, workerTempMarker } from "./worker-temp.js";
 
-const sandbox = "/usr/bin/sandbox-exec";
+export const sandbox = "/usr/bin/sandbox-exec";
 const protectedPaths = [".git", ".yggdrasill"];
 const coordinatorScratchDir = "coordinator-scratch";
 const testNetworkPolicy = [
@@ -23,7 +23,7 @@ const testNetworkPolicy = [
 export type ManagedRole = "coordinator" | "task-worker";
 
 const serverFiles = ["agents.json", "secrets.json", "ygg.db", "ygg.db-wal", "ygg.db-shm", "ygg.db-journal"];
-const homeReadDenied = [
+export const homeReadDenied = [
   ".ssh", ".aws", ".gnupg", ".config/gh", ".kube", ".netrc", ".npmrc", ".pypirc", ".docker/config.json",
 ];
 const workerWriteDenied = [".zshrc", ".bashrc", ".profile", ".zprofile", ".gitconfig", "Library/LaunchAgents"];
@@ -44,11 +44,11 @@ function outsideRepository(paths: string[], repositoryPaths: string[]) {
   return paths.filter(path => !repositoryPaths.some(repository => within(path, repository)));
 }
 
-async function privateDataPaths(serverData: string) {
+export async function privateDataPaths(serverData: string) {
   return [...await privateScratchPaths(serverData), ...await withCanonicalPaths([join(serverData, "acceptance")])];
 }
 
-function pathRules(paths: Iterable<string>, predicate: "literal" | "subpath") {
+export function pathRules(paths: Iterable<string>, predicate: "literal" | "subpath") {
   return [...new Set(paths)].map(path => `(${predicate} ${JSON.stringify(path)})`).join(" ");
 }
 
@@ -56,11 +56,11 @@ function regexRules(patterns: string[]) {
   return patterns.map(pattern => `(regex ${JSON.stringify(pattern)})`).join(" ");
 }
 
-async function withCanonicalPaths(paths: string[]) {
+export async function withCanonicalPaths(paths: string[]) {
   return [...paths, ...await Promise.all(paths.map(canonicalPath))];
 }
 
-function homePaths(homes: string[], paths: string[]) {
+export function homePaths(homes: string[], paths: string[]) {
   return withCanonicalPaths(homes.flatMap(home => paths.map(path => join(home, path))));
 }
 
@@ -72,7 +72,7 @@ async function unreviewedDenies(serverData: string, repositoryPaths: string[], h
   return { readDenied, privatePaths: outsideRepository(privatePaths, repositoryPaths), containers };
 }
 
-async function privateServerPaths(serverData: string) {
+export async function privateServerPaths(serverData: string) {
   const files = serverFiles.map(file => join(serverData, file));
   return [...files, ...await Promise.all(files.map(canonicalPath))];
 }
@@ -122,6 +122,9 @@ function policy(repositoryPaths: string[], dataDir: string, privateFiles: string
     "(deny lsopen)",
     '(deny mach-lookup (global-name "com.apple.lsd.open") (global-name "com.apple.lsd.openurl"))',
     "(deny appleevent-send)",
+    // Kills by name or pattern would otherwise reach the person's own processes.
+    "(deny signal)",
+    "(allow signal (target same-sandbox))",
     ...(worker ? [
       "(deny file-write*)",
       `(allow file-write* ${pathRules([worker.scratch, ...worker.subpaths], "subpath")} ${pathRules(worker.literals, "literal")} ${regexRules(worker.patterns)})`,
@@ -148,7 +151,7 @@ function policy(repositoryPaths: string[], dataDir: string, privateFiles: string
 }
 
 let supported: boolean | undefined;
-function supportsConfinement(): boolean {
+export function supportsConfinement(): boolean {
   return supported ??= process.platform === "darwin" &&
     Bun.spawnSync([sandbox, "-p", "(version 1) (allow default) (deny file-write*)", "/usr/bin/true"], {
       stdin: "ignore", stdout: "ignore", stderr: "ignore",
@@ -161,6 +164,8 @@ export async function scratchEnvironment(scratch: string) {
   await Promise.all([mkdir(cache), mkdir(state)]);
   return {
     TMPDIR: scratch, TMP: scratch, TEMP: scratch, XDG_CACHE_HOME: cache, XDG_STATE_HOME: state,
+    // zsh writes here-documents to this prefix, by default in /tmp, which the sandbox denies.
+    TMPPREFIX: join(scratch, "zsh"),
   };
 }
 
@@ -239,7 +244,11 @@ async function launchBoundary(role: ManagedRole | "integration-check", cwd: stri
         writeDenied: [...await homePaths(homes, workerWriteDenied), ...await withCanonicalPaths(state.protectedEntries), hooks,
           ...(adapter ? [adapter.root] : [])],
       };
-      workerEnv = await workerGitEnvironment(cwd, hooks);
+      workerEnv = {
+        ...await workerGitEnvironment(cwd, hooks),
+        // The Board's test command writes its report here. A server run sets its own path.
+        YGG_JUNIT_PATH: join(scratch, "junit.xml"),
+      };
       if (adapter) {
         workerEnv.PATH = [join(adapter.directory, "node_modules", ".bin"), sourceEnv.PATH].filter(Boolean).join(delimiter);
       }
