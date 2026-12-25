@@ -9,6 +9,7 @@ import { git, gitLine } from "../src/board/git.js";
 import { confine, confineProfileCheck } from "../src/m8/confinement.js";
 import { createIntegrationWorktree, createTaskWorktree } from "../src/orchestration/worktrees.js";
 import { probeAccess, type AccessResults, type AccessTargets } from "./fixtures/access-probe.js";
+import { probeProcess, probeTools } from "./fixtures/process-probe.js";
 import type { ConfinedCheck } from "./fixtures/confined-check.js";
 
 const skipReason = process.env.YGG_CONFINED === "1" ? "sandbox-exec cannot be nested under YGG_CONFINED=1" :
@@ -229,6 +230,51 @@ confinedTest("every confined role can stop its own processes and nobody else's",
     outsider.kill();
     await outsider.exited;
   }
+});
+
+confinedTest("no confined role can read another process, and each still manages its own", async h => {
+  const value = `fake-key-${randomUUID()}`;
+  const outsider = Bun.spawn([process.execPath, "-e", "setTimeout(() => {}, 40_000)"], { env: { FIXTURE_TOKEN: value }, stdout: "ignore" });
+  try {
+    const { run, trusted } = await h.launchers();
+    await Bun.sleep(300);
+    // The same questions are answered outside, so the sandbox is what stops them.
+    expect({ ...probeProcess(outsider.pid, value), ...probeTools(outsider.pid) })
+      .toEqual({ environment: [true, true], info: true, memory: true, launchd: true });
+    const roles = Object.entries({ ...run, ...trusted });
+    const probe = async ([name, { exec }]: typeof roles[number], target: string) => {
+      const { stdout, stderr } = await exec(process.execPath, script("process-probe.ts"), target, value);
+      expect(stdout, `${name}: ${stderr}`).not.toBe("");
+      return JSON.parse(stdout);
+    };
+    await Promise.all(roles.map(async role => {
+      expect(await probe(role, String(outsider.pid)), role[0]).toEqual({ environment: [false, false], info: false, memory: false, launchd: false });
+      expect(await probe(role, "child"), role[0]).toEqual({ environment: [true, true], info: true, stopped: "SIGTERM" });
+    }));
+  } finally {
+    outsider.kill("SIGKILL");
+    await outsider.exited;
+  }
+});
+
+confinedTest("node, npm and bun still start child processes in every confined role", async h => {
+  const { run, trusted } = await h.launchers();
+  await Promise.all(Object.entries({ ...run, ...trusted }).filter(([name]) => name !== "version").map(async ([name, { exec }]) => {
+    const { status, stdout, stderr } = await exec("/bin/sh", "-c", `
+      set -e
+      mkdir "$TMPDIR/tools" && cd "$TMPDIR/tools"
+      echo '{"name":"fixture","private":true,"scripts":{"nested":"node -p 1+1","outer":"npm run --silent nested"}}' > package.json
+      echo 'import { expect, test } from "bun:test"; test("child", () => expect(Bun.spawnSync(["echo", "x"]).exitCode).toBe(0));' > a.test.ts
+      export npm_config_cache="$TMPDIR/npm" npm_config_update_notifier=false
+      echo 'process.send(process.pid); setInterval(() => {}, 1000)' > forked.cjs
+      node -e 'const w = require("node:child_process").fork("./forked.cjs");
+        w.on("message", pid => { console.log("fork", pid === w.pid); w.kill(); })'
+      npm run --silent outer
+      ${shellQuote(process.execPath)} run --silent nested
+      ${shellQuote(process.execPath)} test a.test.ts >/dev/null 2>&1 && echo tested
+      sleep 5 & pgrep -P $$ sleep >/dev/null && pkill -P $$ sleep && echo managed`);
+    expect({ status, stdout }, `${name}: ${stderr}`).toEqual({ status: 0, stdout: "fork true\n2\n2\ntested\nmanaged\n" });
+  }));
 });
 
 confinedTest("a worker's shell has a place for here-documents and for the Board's test report", async h => {

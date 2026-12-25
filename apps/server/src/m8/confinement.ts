@@ -20,6 +20,7 @@ const testNetworkPolicy = [
   "(deny network-outbound)",
   '(allow network-outbound (remote ip "localhost:*") (remote unix-socket))',
 ].join("\n");
+const processAccess = "process-info* mach-priv-task-port mach-task-read mach-task-inspect";
 export type ManagedRole = "coordinator" | "task-worker";
 
 const serverFiles = ["agents.json", "secrets.json", "ygg.db", "ygg.db-wal", "ygg.db-shm", "ygg.db-journal"];
@@ -125,6 +126,11 @@ function policy(repositoryPaths: string[], dataDir: string, privateFiles: string
     // Kills by name or pattern would otherwise reach the person's own processes.
     "(deny signal)",
     "(allow signal (target same-sandbox))",
+    // The environment of this server, another agent or the person's programs can hold keys. The sysctl rule and
+    // the first operation close it together, and either one alone does not. A task port gives access to the memory.
+    `(deny ${processAccess})`,
+    `(allow ${processAccess} (target same-sandbox))`,
+    '(deny sysctl-read (sysctl-name-prefix "kern.procargs"))',
     ...(worker ? [
       "(deny file-write*)",
       `(allow file-write* ${pathRules([worker.scratch, ...worker.subpaths], "subpath")} ${pathRules(worker.literals, "literal")} ${regexRules(worker.patterns)})`,
