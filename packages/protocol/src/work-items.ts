@@ -181,6 +181,8 @@ const workItemFields = z.object({
   overlappingWorkItemIds: z.array(z.string().min(1)),
   createdAt: z.iso.datetime(),
   updatedAt: z.iso.datetime(),
+  /** When the Task became Ready. Present only while it waits at Ready. */
+  readyAt: z.iso.datetime().optional(),
   lastActivityAt: z.iso.datetime().optional(),
   phase: workItemPhaseSchema.optional(),
   stall: workItemStallSchema.optional(),

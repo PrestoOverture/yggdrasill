@@ -2,7 +2,7 @@ import { readFile } from "node:fs/promises";
 import { isDeepStrictEqual } from "node:util";
 import {
   applyBoardSceneM8, compileBoardScene, compileBoardSceneM8, type Board, type BoardM8Snapshot, type BoardM8TaskContext,
-  type BoardScene, type BoardSceneBase, type BoardRun, type Sample,
+  type BoardScene, type BoardSceneBase, type BoardRun, type Sample, type WorkItem,
 } from "@ygg/protocol";
 import { acceptanceSceneConcerns, changedBindingRev } from "../acceptance/board-evidence.js";
 import type { Store } from "../store/index.js";
@@ -15,7 +15,7 @@ import { boardSync, currentBoardRef } from "./ref.js";
 import { matchFeaturesByPaths } from "./pathspecs.js";
 import { getRunningBoardRun, getRunningBoardVerify } from "./run.js";
 import { boardStatePath, readBoardState } from "./state.js";
-import { createBoardView } from "./view.js";
+import { createBoardView, hasLinkedTest } from "./view.js";
 
 /** Reads the Board's M8 records (the M8 engine), or nothing when M8 is unavailable. */
 export type BoardM8Source = { boardSnapshot(projectId: string): BoardM8Snapshot };
@@ -31,6 +31,8 @@ type BaseEntry = {
   root: string;
   features: Board["features"];
   lands: Map<string, BoardRun>;
+  /** Features whose every agreed sample passes in the latest clean run on HEAD, whoever ran it. */
+  finished: string[];
   unscopedConcerns: Set<string>;
   accepted: Map<string, string[]>;
   passing: Map<string, Promise<string[]>>;
@@ -96,6 +98,7 @@ async function compileBase(repo: Repository, store: Store, projectId: string,
   const options = { hasTestCommand: Boolean(board.testCommand?.trim()), commitShasByFeature, acceptanceConcerns };
   const base = compileBoardScene(facts, options);
   boardSceneCounters.base++;
+  const headRun = state.runs.filter(run => run.commit === facts.head && !run.dirty).at(-1);
   const runId = getRunningBoardRun(repo)?.id ?? state.runs.at(-1)?.id ?? null;
   return {
     key, compiledAt: Date.now(), base, language: facts.language, head: facts.head, root: repo.root,
@@ -106,6 +109,7 @@ async function compileBase(repo: Repository, store: Store, projectId: string,
       record.source === "acceptance" && record.kind === "land" && record.concern &&
         !board.features.some(feature => Object.hasOwn(record.affectedPaths, feature.id)) ? [record.workItemId] : [])),
     lands: new Map(state.runs.filter(run => run.source === "land").map(run => [run.commit, run])),
+    finished: await passingFeatures(repo.root, headRun, board.features),
     passing: new Map(), features: board.features, activity, candidates: new Map(), ancestors: new Map(),
     compile(active) {
       const features = facts.features.map(feature => ({
@@ -130,23 +134,21 @@ function candidateFeatures(entry: BaseEntry, targetSha: string, candidateSha: st
   return matches;
 }
 
-/** Touched features whose every agreed sample is bound and passes in the candidate's clean, successful run. */
-async function passingFeatures(entry: BaseEntry, sha: string, touched: string[]) {
-  const run = entry.lands.get(sha);
+/** Features whose every agreed sample is bound and passes in this clean, successful run. */
+async function passingFeatures(root: string, run: BoardRun | undefined, features: Board["features"]) {
   if (!run || run.exitCode !== 0 || run.dirty) return [];
   const files = new Set(run.results.map(row => row.file));
   const passes = async ({ test }: Sample) => {
-    const file = test && reportFile(entry.root, test.file);
+    const file = test && reportFile(root, test.file);
     if (!test || !file || !files.has(file)) return false;
     let source: Promise<string | undefined> | undefined;
-    const read = () => source ??= readCommittedSource(entry.root, sha, file).catch(() => undefined);
+    const read = () => source ??= readCommittedSource(root, run.commit, file).catch(() => undefined);
     const matcher = await boundTestMatcher(test, read);
     if (boundTestResult(run.results, { file, name: test.name }, matcher)?.status !== "passed") return false;
     return !test.bodyHash || bodyHash(file, await read() ?? "", test.name) === test.bodyHash;
   };
   const passing = [];
-  for (const feature of entry.features) {
-    if (!touched.includes(feature.id)) continue;
+  for (const feature of features) {
     // Other layers describe what the code does, so they neither establish nor block completion.
     const agreed = feature.samples.filter(({ layer }) => layer === "intent" || layer === "verdict");
     if (agreed.length && (await Promise.all(agreed.map(passes))).every(Boolean)) passing.push(feature.id);
@@ -165,6 +167,12 @@ function inHistory(entry: BaseEntry, candidate: string) {
   return result;
 }
 
+function withoutUnmatched<T extends WorkItem>(item: T): T {
+  const clean = <C extends WorkItem["checks"] | WorkItem["hostCheck"]>(check: C): C =>
+    check && check.outcome !== "unavailable" && check.reportProblem?.kind === "unmatched" ? { ...check, reportProblem: undefined } : check;
+  return { ...item, checks: clean(item.checks), hostCheck: clean(item.hostCheck) };
+}
+
 /** Live observations and immutable candidate evidence stay distinct from declared scope. */
 async function observe(entry: BaseEntry, snapshot: BoardM8Snapshot, store: Store): Promise<BoardM8Snapshot> {
   const bySession = new Map<string, Set<string>>();
@@ -180,7 +188,8 @@ async function observe(entry: BaseEntry, snapshot: BoardM8Snapshot, store: Store
     if (item.state === "landed") {
       if (await inHistory(entry, item.candidateSha)) {
         const touchedFeatureIds = await candidateFeatures(entry, item.targetSha, item.candidateSha);
-        const passing = entry.passing.get(item.candidateSha) ?? passingFeatures(entry, item.candidateSha, touchedFeatureIds);
+        const passing = entry.passing.get(item.candidateSha) ?? passingFeatures(entry.root, entry.lands.get(item.candidateSha),
+          entry.features.filter(feature => touchedFeatureIds.includes(feature.id)));
         entry.passing.set(item.candidateSha, passing);
         const proved = new Set([...await passing, ...entry.accepted.get(item.candidateSha) ?? []]);
         tasks.set(item.id, { touchedFeatureIds, mergedFeatureIds: touchedFeatureIds.filter(id => proved.has(id)),
@@ -200,7 +209,9 @@ async function observe(entry: BaseEntry, snapshot: BoardM8Snapshot, store: Store
     }
     if (observed.size) tasks.set(item.id, { ...tasks.get(item.id), observedFeatureIds: [...observed] });
   }));
-  return { ...snapshot, tasks };
+  // Checks recorded by an earlier version report unmatched results even before the first test is linked.
+  const workItems = hasLinkedTest(entry.features) ? snapshot.workItems : snapshot.workItems.map(withoutUnmatched);
+  return { ...snapshot, workItems, tasks, finishedFeatureIds: entry.finished };
 }
 
 export type BoardSceneResult = { scene: BoardScene; base: BoardSceneBase; revision?: number };

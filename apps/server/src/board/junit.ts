@@ -211,7 +211,7 @@ const problems = {
   unmatched: "No JUnit test case matched a Board sample. Check file paths, names and bindings.",
 };
 
-function reportProblem(kind: keyof typeof problems) {
+export function reportProblem(kind: keyof typeof problems) {
   return { kind, text: problems[kind] };
 }
 
@@ -224,6 +224,8 @@ export async function validateReport(read: () => Promise<string | undefined>, ro
     if (!xml.trim()) return { problem: reportProblem("empty") };
     const report = parseJUnitReport(xml, root, { testCwd, sampleFiles: bindings.map(test => test.file) });
     if (!report.cases.length) return { report, problem: reportProblem("empty") };
+    // Before the first test is linked, no result can match and there is nothing to repair.
+    if (!bindings.length) return { report };
     const results = report.cases.filter((row): row is TestResult => Boolean(row.file && row.name));
     const files = new Set(results.map(result => result.file));
     for (const test of bindings) {

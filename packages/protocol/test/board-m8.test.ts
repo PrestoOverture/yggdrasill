@@ -101,6 +101,65 @@ test("filter counts include overlapping evidence and outstanding overrides, excl
   });
 });
 
+test("Tasks without a Board feature are listed by number with their state and never counted as features", async () => {
+  const facts = await view();
+  const snap = await snapshot();
+  const ready = snap.workItems.find(item => item.state === "ready")!;
+  const worker = snap.workItems.find(item => item.state === "working")!;
+  const task = (from: object, number: number, fields: object) =>
+    workItemSchema.parse({ ...from, id: `t${number}`, number, featureIds: [], stall: undefined, ...fields });
+  const wait = (reason: string) => ({ reason, detail: "waits", owner: { kind: "server" }, since: worker.updatedAt, nextCheckAt: worker.updatedAt });
+  const blocker = { workItemId: "t1", taskNumber: 1, state: "failed" };
+  const blockedBy = { kind: "coordinator_approval", cardId: "card" };
+  const scene = compileBoardScene(facts, { m8: {
+    revision: 1, cards: [], includeWorkStatus: true,
+    tasks: new Map([
+      ["t2", { executing: true }], ["t3", { executing: true }], ["t9", { executing: true, observedFeatureIds: ["move"] }],
+      ["t11", { executing: true, observedFeatureIds: ["gone"] }],
+    ]),
+    workItems: [
+      task(worker, 11, { featureIds: ["gone"] }), task(worker, 1, { state: "failed" }), task(worker, 2, {}),
+      task(ready, 3, { state: "reviewing", blockedBy }), task(ready, 4, { state: "landing" }), task(worker, 5, { state: "queued" }),
+      task(worker, 6, { state: "waiting", wait: { ...wait("dependency"), blocker }, dependsOn: ["t1"] }),
+      task(worker, 7, { state: "waiting", wait: wait("approval") }), task(ready, 8, { state: "ready", readyAt: worker.updatedAt }),
+      task(worker, 9, {}), task(worker, 10, { featureIds: ["save"] }),
+    ],
+  } });
+  expect(boardSceneSchema.parse(scene)).toEqual(scene);
+  const m8 = scene.m8!;
+  expect(m8.withoutFeature?.map(({ number, state, executing }) => [number, state.code, state.text, executing])).toEqual([
+    [2, "working", "Working", true], [3, "reviewing", "Reviewing", false], [4, "landing", "Merging", false],
+    [5, "queued", "Queued", false], [6, "waiting", "Waiting for dependencies", false], [11, "working", "Working", true],
+  ]);
+  expect(m8.withoutFeature![1].blockedBy).toEqual(blockedBy as never);
+  expect(m8.withoutFeature![4]).toMatchObject({ blocker: { taskNumber: 1, text: "Task #1 failed" }, dependsOnNumbers: [1] });
+  expect(m8.filterFeatureIds?.working).toEqual(["move", "save"]);
+  expect(m8.upcoming).toEqual([]);
+  expect(m8.ready[0].since).toBe(worker.updatedAt);
+});
+
+test("finished features count as Merged without a Task reference, except partial and deferred ones", async () => {
+  const facts = await view();
+  const [move, save, draft] = facts.features;
+  move.scope = { state: "planned" };
+  save.scope = { state: "partial" };
+  draft.scope = { state: "deferred" };
+  const m8 = { revision: 0, workItems: [], cards: [], includeWorkStatus: true, finishedFeatureIds: [draft.id, save.id, move.id, "gone"] };
+  expect(compileBoardScene(facts, { m8 }).m8).toMatchObject({
+    merged: [], filterFeatureIds: { merged: [move.id], planned: [save.id] }, filterCounts: { merged: 1, planned: 1 },
+  });
+});
+
+test("the Verified filter is offered for a proof or a hidden package", async () => {
+  const facts = await view();
+  const offered = (independentAcceptance?: boolean) => compileBoardScene(facts, {
+    m8: { revision: 0, workItems: [], cards: [], includeWorkStatus: true, independentAcceptance },
+  }).m8?.verifiedAvailable;
+  expect([offered(), offered(false), offered(true)]).toEqual([false, false, true]);
+  facts.features[0].samples[0].status = "passed_verified";
+  expect(offered(false)).toBe(true);
+});
+
 test("older M8 sections omit work status and new sections reject invalid refs and counts", async () => {
   const base = compileBoardScene(await view());
   const legacy = compileBoardSceneM8(base, await snapshot());

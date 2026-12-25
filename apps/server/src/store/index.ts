@@ -111,6 +111,11 @@ export function openStore(filename: string) {
       return [...canonical.values()];
     },
 
+    /** The projects as clients see them, each with what waits for the person. */
+    listProjectsWaiting(): Project[] {
+      return this.listProjects().map(project => ({ ...project, waiting: m8.waiting(project.id) }));
+    },
+
     getProject,
 
     projectIds,
