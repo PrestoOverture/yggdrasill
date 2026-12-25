@@ -2,7 +2,7 @@ import { z } from "zod";
 import { agentChoiceSchema } from "./agent-settings.js";
 import { apiErrorSchema, clientMessageSchema, serverMessageSchema } from "./api.js";
 import {
-  approvalCardSchema, boardAnchorSchema, conversationCardEntrySchema, conversationEntrySchema,
+  approvalCardSchema, boardAnchorSchema, COORDINATOR_CONFIGURATION_CHANGED, conversationCardEntrySchema, conversationEntrySchema,
   conversationMessageEntrySchema, pendingDecisionEntrySchema, projectConversationSchema, projectSettingsSchema,
   taskRoutedCardSchema,
 } from "./project-conversation.js";
@@ -59,8 +59,11 @@ export const stopCoordinatorTurnResponseSchema = z.object({
 /** Starting again without a new message. The request has no body. */
 export const startCoordinatorResponseSchema = z.object({ ...revision, conversation: projectConversationSchema });
 export const startCoordinatorRefusedSchema = apiErrorSchema.extend({
-  code: z.enum(["coordinator_active", "no_waiting_messages", "coordinator_configuration_changed"]),
+  code: z.enum(["coordinator_active", "no_waiting_messages", COORDINATOR_CONFIGURATION_CHANGED]),
 });
+
+/** Refuses a message, answer or redirect to the coordinator with 409. Selecting the same coordinator again confirms it. */
+export const coordinatorConfigurationChangedSchema = apiErrorSchema.extend({ code: z.literal(COORDINATOR_CONFIGURATION_CHANGED) });
 
 export const sendConversationMessageRequestSchema = z.strictObject({
   text: boundedMessageText,
@@ -195,6 +198,7 @@ export type StopCoordinatorTurnRequest = z.infer<typeof stopCoordinatorTurnReque
 export type StopCoordinatorTurnResponse = z.infer<typeof stopCoordinatorTurnResponseSchema>;
 export type StartCoordinatorResponse = z.infer<typeof startCoordinatorResponseSchema>;
 export type StartCoordinatorRefused = z.infer<typeof startCoordinatorRefusedSchema>;
+export type CoordinatorConfigurationChanged = z.infer<typeof coordinatorConfigurationChangedSchema>;
 export type SendConversationMessageRequest = z.infer<typeof sendConversationMessageRequestSchema>;
 export type SelectCoordinatorRequest = z.infer<typeof selectCoordinatorRequestSchema>;
 export type SelectCoordinatorResponse = z.infer<typeof selectCoordinatorResponseSchema>;

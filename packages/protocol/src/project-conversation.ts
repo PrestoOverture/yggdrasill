@@ -29,6 +29,12 @@ export const projectCoordinatorActivitySchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("tool"), toolKind: toolKindSchema.optional() }),
 ]);
 
+/**
+ * The coordinator's profile no longer matches the provider configuration this project confirmed. The same code
+ * marks a refused message, answer, redirect or start, and an automatic start that sent nothing.
+ */
+export const COORDINATOR_CONFIGURATION_CHANGED = "coordinator_configuration_changed";
+
 export const projectCoordinatorSchema = z.object({
   ...agentChoiceSchema.shape,
   sessionId: z.string().min(1).nullable(),
@@ -37,6 +43,8 @@ export const projectCoordinatorSchema = z.object({
   activity: projectCoordinatorActivitySchema.optional(),
   activeTurnId: z.string().min(1).optional(),
   detail: z.string().optional(),
+  /** Set with status "error" when the person has to confirm the coordinator. Absent for every other error. */
+  errorCode: z.enum([COORDINATOR_CONFIGURATION_CHANGED]).optional(),
   quotaError: agentQuotaErrorSchema.optional(),
 });
 

@@ -2,7 +2,7 @@ import { createHmac, randomUUID } from "node:crypto";
 import { realpath, stat } from "node:fs/promises";
 import { isAbsolute } from "node:path";
 import {
-  DEFAULT_WORKER_AUTONOMY, type AgentEvent, type CreateSessionRequest, type EventEnvelope, type PermissionRequest,
+  COORDINATOR_CONFIGURATION_CHANGED, DEFAULT_WORKER_AUTONOMY, type AgentEvent, type CreateSessionRequest, type EventEnvelope, type PermissionRequest,
   type ResolveApprovalRequest, type SessionInfo, type SessionStatus, type WorkerAutonomy,
 } from "@ygg/protocol";
 import { isQuotaFailure, PROMPT_ERROR_PREFIX, spawnAcp } from "../agents/acp/adapter.js";
@@ -683,7 +683,7 @@ export function createSessionManager({
     const config = launch(request.profileId, managed?.model);
     const confirmed = managed?.confirmedProvider;
     if (confirmed && fingerprint(launch(request.profileId), confirmed.key) !== confirmed.fingerprint) {
-      throw new ApiError(409, "Coordinator profile changed before startup");
+      throw new ApiError(409, "Coordinator profile changed before startup", undefined, COORDINATOR_CONFIGURATION_CHANGED);
     }
     const session: SessionInfo = {
       id: randomUUID(),

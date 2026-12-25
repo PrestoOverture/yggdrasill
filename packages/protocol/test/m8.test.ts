@@ -3,7 +3,7 @@ import { z } from "zod";
 import {
   agentQuotaErrorSchema, answerQuestionCardRequestSchema, approvalCardSchema, boardSceneSchema, boardViewSchema,
   checksUnavailableConfirmationRequiredSchema, clientMessageSchema, conversationCardEntrySchema,
-  conversationEntrySchema, conversationHistoryQuerySchema, createWorkItemRequestSchema,
+  conversationEntrySchema, conversationHistoryQuerySchema, coordinatorConfigurationChangedSchema, createWorkItemRequestSchema,
   landWorkItemRequestSchema, m8ClientMessageSchema, m8InvalidRequestBodySchema,
   m8ServerMessageSchema, messageWorkItemRequestSchema, partialChecksConfirmationRequiredSchema,
   parseTaskAddress, presetSchema, projectConversationResponseSchema, projectConversationSchema,
@@ -64,6 +64,19 @@ test("a conversation can list the waiting messages, and each start refusal has i
   for (const code of ["coordinator_active", "no_waiting_messages", "coordinator_configuration_changed"]) {
     expect(startCoordinatorRefusedSchema.parse({ error: "Refused", code })).toEqual({ error: "Refused", code });
   }
+});
+
+test("a changed coordinator configuration has one code on refusals and in the conversation", () => {
+  const refusal = { error: "Coordinator configuration changed", code: "coordinator_configuration_changed" };
+  expect(coordinatorConfigurationChangedSchema.parse(refusal)).toEqual(refusal);
+  expect(startCoordinatorRefusedSchema.parse(refusal)).toEqual(refusal);
+  expect(coordinatorConfigurationChangedSchema.safeParse({ ...refusal, code: "coordinator_required" }).success).toBeFalse();
+  const coordinator = { profileId: "claude", sessionId: null, status: "error", detail: refusal.error };
+  const conversation = { projectId: "project", coordinator };
+  expect(projectConversationSchema.parse(conversation)).toEqual(conversation);
+  const coded = { projectId: "project", coordinator: { ...coordinator, errorCode: refusal.code } };
+  expect(projectConversationSchema.parse(coded)).toEqual(coded);
+  expect(projectConversationSchema.safeParse({ projectId: "project", coordinator: { ...coordinator, errorCode: "other" } }).success).toBeFalse();
 });
 
 test("quota hints round-trip with and without a localization code", () => {
