@@ -1,6 +1,11 @@
 // A coordinator that isn't running, as the conversation, the header and the Board tell it.
 
-import type { AgentQuotaError, ProjectConversation, StartCoordinatorRefused } from "@ygg/protocol";
+import {
+  COORDINATOR_CONFIGURATION_CHANGED,
+  type AgentQuotaError,
+  type ProjectConversation,
+  type StartCoordinatorRefused,
+} from "@ygg/protocol";
 import { getStrings, getUiLocale, type UiLocale } from "../i18n/strings.js";
 
 type Conversation = Pick<ProjectConversation, "coordinator" | "waitingMessageIds">;
@@ -22,6 +27,8 @@ export type CoordinatorTrouble = {
   quota?: AgentQuotaError;
   reason: string | null;
   waiting: number;
+  /** An automatic start met the changed profile. */
+  changed: boolean;
   /** What a refused start is tied to: the refusal is dropped once any of this changes. */
   signature: string;
 };
@@ -39,6 +46,7 @@ export function buildCoordinatorTrouble(
     ...(kind === "quota" && { quota: coordinator.quotaError }),
     reason: kind === "error" ? coordinator.detail ?? null : null,
     waiting,
+    changed: coordinator.errorCode === COORDINATOR_CONFIGURATION_CHANGED,
     signature: JSON.stringify([
       coordinator.profileId, coordinator.model, coordinator.sessionId, coordinator.status, coordinator.detail,
     ]),
@@ -69,7 +77,8 @@ export function createCoordinatorStartStore(start: (projectId: string) => Promis
     },
     snapshot: () => entries,
     get: (projectId: string) => entries.get(projectId),
-    async start(projectId: string, signature: string): Promise<void> {
+    /** A function as `signature` is read at the refusal, for a start whose conversation just changed. */
+    async start(projectId: string, signature: string | (() => string)): Promise<void> {
       if (entries.get(projectId)?.status === "starting") return;
       set(projectId, { status: "starting" });
       try {
@@ -83,7 +92,7 @@ export function createCoordinatorStartStore(start: (projectId: string) => Promis
           status: "refused",
           message: error instanceof Error ? error.message : String(error),
           ...(typeof code === "string" && { code }),
-          signature,
+          signature: typeof signature === "function" ? signature() : signature,
         });
       }
     },

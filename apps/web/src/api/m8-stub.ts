@@ -4080,10 +4080,13 @@ export function createM8StubRuntime(boardOptions: DemoBoardOptions = {}): M8Stub
   // The one project whose coordinator the URL broke, and how. Cleared once it runs again.
   let trouble: DemoCoordinatorTrouble | undefined =
     boardOptions.coordinator === "none" || boardOptions.coordinator === "offline" ? undefined : boardOptions.coordinator;
+  /** The troubled coordinator's profile changed and nobody has confirmed it yet. */
+  const profileChanged = (projectId: string) => projectId === TROUBLE_PROJECT && Boolean(trouble?.startsWith("changed"));
+  const refuseChanged = () => new ApiClientError(409, DEMO_CHANGED, "coordinator_configuration_changed");
   function seedCoordinatorTrouble(kind: DemoCoordinatorTrouble) {
     const conversation = conversationsByProject.get(TROUBLE_PROJECT)!;
     const { profileId, model } = conversation.coordinator!;
-    const stopped = kind === "waiting" || kind === "changed";
+    const stopped = kind === "waiting" || kind === "changed" || kind === "changed-busy";
     const waitingIds = kind === "error-empty" ? [] : ["msg-waiting"];
     if (waitingIds.length) {
       const entries = getProjectEntries(TROUBLE_PROJECT);
@@ -4105,6 +4108,7 @@ export function createM8StubRuntime(boardOptions: DemoBoardOptions = {}): M8Stub
         sessionId: null,
         status: stopped ? "closed" : "error",
         ...(kind.startsWith("error") && { detail: DEMO_REFUSED_MODEL }),
+        ...(kind === "changed-wake" && { detail: DEMO_CHANGED, errorCode: "coordinator_configuration_changed" as const }),
         ...(kind === "quota" && {
           quotaError: { model: model ?? profileId, hint: "Choose another model.", code: "choose_another_model" as const },
         }),
@@ -4119,7 +4123,7 @@ export function createM8StubRuntime(boardOptions: DemoBoardOptions = {}): M8Stub
     extra: Partial<ProjectCoordinator> = {},
   ) {
     const conversation = conversationsByProject.get(TROUBLE_PROJECT)!;
-    const { detail: _detail, quotaError: _quota, ...coordinator } = conversation.coordinator!;
+    const { detail: _detail, errorCode: _code, quotaError: _quota, ...coordinator } = conversation.coordinator!;
     const next: ProjectConversation = {
       ...conversation,
       waitingMessageIds,
@@ -4407,9 +4411,7 @@ export function createM8StubRuntime(boardOptions: DemoBoardOptions = {}): M8Stub
       }
 
       const queued = !targetTask && projectId === TROUBLE_PROJECT ? trouble : undefined;
-      if (queued === "changed") {
-        throw new ApiClientError(409, DEMO_CHANGED, "coordinator_configuration_changed");
-      }
+      if (!targetTask && profileChanged(projectId)) throw refuseChanged();
 
       const rev = nextRev(projectId);
       const seq = (entries.at(-1)?.seq ?? 0) + 1;
@@ -4583,9 +4585,7 @@ export function createM8StubRuntime(boardOptions: DemoBoardOptions = {}): M8Stub
       if (!waiting.length) {
         throw new ApiClientError(409, "No message is waiting for the coordinator", "no_waiting_messages");
       }
-      if (trouble === "changed") {
-        throw new ApiClientError(409, DEMO_CHANGED, "coordinator_configuration_changed");
-      }
+      if (profileChanged(projectId)) throw refuseChanged();
       const response = moveCoordinator("starting", waiting);
       setTimeout(() => {
         // The refused model is refused again until another one is selected.
@@ -4640,6 +4640,10 @@ export function createM8StubRuntime(boardOptions: DemoBoardOptions = {}): M8Stub
         pendingProviderConfirmations.delete(payload.providerChangeConfirmation);
       }
 
+      if (profileChanged(projectId) && trouble === "changed-busy") {
+        throw new ApiClientError(409, "Coordinator is busy");
+      }
+
       const rev = nextRev(projectId);
       const nextChoice: AgentChoice = payload.model
         ? { profileId: nextProfile.id, model: payload.model }
@@ -4658,7 +4662,7 @@ export function createM8StubRuntime(boardOptions: DemoBoardOptions = {}): M8Stub
       const waiting = prevConversation?.waitingMessageIds ?? [];
       const previous = prevConversation?.coordinator;
       const changed = previous?.profileId !== nextProfile.id || previous?.model !== payload.model;
-      if (projectId === TROUBLE_PROJECT && trouble && (changed || trouble === "changed")) {
+      if (projectId === TROUBLE_PROJECT && trouble && (changed || profileChanged(projectId))) {
         trouble = waiting.length ? "waiting" : undefined;
       }
       // A waiting message is not delivered by selecting: the person starts the coordinator.
@@ -4740,6 +4744,8 @@ export function createM8StubRuntime(boardOptions: DemoBoardOptions = {}): M8Stub
       if (!target || target.card.kind !== "question") {
         throw new Error(`Question card ${cardId} not found`);
       }
+      // As on a real server, a worker's question doesn't go through the coordinator.
+      if (!target.card.workItemId && profileChanged(projectId)) throw refuseChanged();
 
       const rev = nextRev(projectId);
       const now = nextDemoTimestamp(projectId);
@@ -4943,6 +4949,7 @@ export function createM8StubRuntime(boardOptions: DemoBoardOptions = {}): M8Stub
         if (routeCard.delivery !== "queued" || routeCard.source === "coordinator") {
           throw new ApiClientError(409, "Only a queued person message can be redirected to the coordinator");
         }
+        if (profileChanged(projectId)) throw refuseChanged();
         const oldMsgs = taskMessagesByTaskId.get(oldTaskId) ?? [];
         const movedMsgIdx = oldMsgs.findIndex(m => m.id === routeCard.workItemMessageId);
         if (movedMsgIdx >= 0 && oldMsgs[movedMsgIdx]) {

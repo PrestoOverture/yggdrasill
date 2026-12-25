@@ -22,6 +22,7 @@ import type {
   ProviderChangeConfirmationRequired,
   PublicProfile,
   SendConversationMessageRequest,
+  SelectCoordinatorResponse,
   TaskOutcome,
   UpdateAgentSettingsRequest,
   UpdateProfileRequest,
@@ -70,6 +71,7 @@ import {
   refreshProjectAfterAppDefaultsSave,
   resolveCoordinatorHeaderModelId,
   resolveEffectiveCoordinatorChoice,
+  formatProfileShortName,
   type AgentsSettingsScope,
 } from "./state/agent-settings.js";
 import type {
@@ -139,6 +141,8 @@ import { jumpToApprovalCard } from "./views/approval-jump.js";
 import { BoardView } from "./views/BoardView.js";
 import { createCoordinatorRequestStore } from "./state/board-truth.js";
 import { createCoordinatorStartStore } from "./state/coordinator-trouble.js";
+import { confirmSameCoordinator, createCoordinatorConfirmStore } from "./state/coordinator-confirm.js";
+import { CoordinatorConfirmContext } from "./views/ConfirmChangedCoordinator.js";
 import {
   createBoardM8IntentHandlersFromClient,
   shouldRefreshBoardForM8Update,
@@ -888,6 +892,17 @@ export function App({
     addProjectControllerRef.current?.closeFallbackDialog();
   }, []);
 
+  function applySelectedCoordinator(projectId: string, data: SelectCoordinatorResponse) {
+    updateProjectM8State(projectId, state => {
+      const next = applySettingsSnapshot(state, { revision: data.revision, settings: data.settings });
+      return {
+        ...next,
+        conversation: data.conversation,
+        conversationMetaRev: Math.max(next.conversationMetaRev, data.revision),
+      };
+    });
+  }
+
   async function handleSelectCoordinator(
     choice: AgentChoice,
     confirmationToken?: string,
@@ -908,18 +923,7 @@ export function App({
     }
     setPendingProviderChange(null);
     setPendingProviderChangeModel(null);
-    updateProjectM8State(selectedProjectId, state => {
-      let next = applySettingsSnapshot(state, {
-        revision: res.data.revision,
-        settings: res.data.settings,
-      });
-      next = {
-        ...next,
-        conversation: res.data.conversation,
-        conversationMetaRev: Math.max(next.conversationMetaRev, res.data.revision),
-      };
-      return next;
-    });
+    applySelectedCoordinator(selectedProjectId, res.data);
     return "updated";
   }
 
@@ -1069,6 +1073,29 @@ export function App({
   useEffect(() => {
     if (selectedProjectId && chosenCoordinatorKey) coordinatorRequests.clearNoCoordinator(selectedProjectId);
   }, [chosenCoordinatorKey, coordinatorRequests, selectedProjectId]);
+
+  // Confirming a changed profile is selecting the coordinator the project already has.
+  const confirmCoordinatorRef = useRef<(projectId: string) => Promise<void>>(async () => {});
+  confirmCoordinatorRef.current = async projectId => {
+    if (!m8) throw new Error(STRINGS.board.m8.actionFailedFallback);
+    const settings = (projectId === selectedProjectId ? activeM8State?.settings : null) ??
+      (await m8.getProjectSettings(projectId)).settings;
+    applySelectedCoordinator(projectId, await confirmSameCoordinator(m8, settings));
+  };
+  const coordinatorConfirms = useMemo(
+    () => createCoordinatorConfirmStore(projectId => confirmCoordinatorRef.current(projectId)),
+    [m8],
+  );
+  const chosenProfile = profiles.find(profile => profile.id === chosenCoordinator?.profileId);
+  const chosenProfileName = chosenProfile
+    ? formatProfileShortName(chosenProfile, agents.find(agent => agent.id === chosenProfile.agentId))
+    : chosenCoordinator?.profileId ?? "";
+  const coordinatorConfirm = useMemo(
+    () => selectedProjectId
+      ? { store: coordinatorConfirms, projectId: selectedProjectId, profileName: chosenProfileName }
+      : null,
+    [coordinatorConfirms, selectedProjectId, chosenProfileName],
+  );
 
   const startCoordinatorRef = useRef<(projectId: string) => Promise<void>>(async () => {});
   startCoordinatorRef.current = async projectId => {
@@ -1652,6 +1679,7 @@ export function App({
   const addProjectBusyLabel = getAddProjectBusyLabel(addProjectState);
 
   return (
+    <CoordinatorConfirmContext.Provider value={coordinatorConfirm}>
     <div
       className="m8-app-shell"
       data-mode={mode}
@@ -1990,5 +2018,6 @@ export function App({
         />
       )}
     </div>
+    </CoordinatorConfirmContext.Provider>
   );
 }

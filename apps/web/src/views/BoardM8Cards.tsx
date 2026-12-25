@@ -176,13 +176,14 @@ export function BoardM8DecisionCard({
     if (res.error) setError(res.error);
   }
 
-  async function handleAnswerSubmit(text: string): Promise<boolean> {
+  async function handleAnswerSubmit(text: string): Promise<boolean | "coordinator_changed"> {
     if (decision.kind !== "question" || disabledAll) return false;
     setBusy(true);
     setError(null);
     try {
       const res = await onDispatchM8({ intent: decision.intent, answerText: text });
       if (!res.ok) {
+        if (res.coordinatorChanged) return "coordinator_changed";
         setError(res.error);
         return false;
       }
@@ -272,6 +273,7 @@ export function BoardM8DecisionCard({
             {headline}
           </div>
           <QuestionAnswerForm
+            requestKey={decision.cardId}
             ariaLabelledBy={headlineId}
             busy={disabledAll}
             canAnswer={decision.intent.enabled}

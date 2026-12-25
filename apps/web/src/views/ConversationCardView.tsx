@@ -6,7 +6,10 @@ import {
   ApprovalDecisionPanel,
   ApprovalResolvedPanel,
   QuestionAnswerForm,
+  type AnswerOutcome,
 } from "./M8DecisionControls.js";
+import { isCoordinatorChanged } from "../state/coordinator-confirm.js";
+import { ConfirmChangedCoordinator, useCoordinatorConfirm } from "./ConfirmChangedCoordinator.js";
 import type { ConversationCardEntry, TaskOutcome, WorkItem, WorkItemDetailResponse } from "@ygg/protocol";
 import { wasForceLanded } from "../state/m8-acceptance.js";
 import { formatTaskRebuildingDetail } from "../state/m8-tasks.js";
@@ -124,6 +127,9 @@ export function ConversationCardView({
   const [error, setError] = useState<string | null>(null);
   const [reassignOpen, setReassignOpen] = useState(false);
   const [reassignTargetId, setReassignTargetId] = useState("");
+  const [redirectRefused, setRedirectRefused] = useState(false);
+  const redirectKey = `redirect:${entry.id}`;
+  const redirectConfirm = useCoordinatorConfirm(redirectKey);
   const [pendingLandConfirm, setPendingLandConfirm] = useState<PendingLandConfirmation | null>(
     null,
   );
@@ -228,6 +234,24 @@ export function ConversationCardView({
       setBusy(false);
       if (opts?.isLand) setLandBusy(false);
     }
+  }
+
+  async function redirect() {
+    if (card.kind !== "task_routed") return;
+    const target = toReassignRouteTarget(effectiveReassignTargetId);
+    if (!target) return;
+    redirectConfirm?.clear();
+    await runBusy(async () => {
+      try {
+        await callbacks.onReassignRoute(card.workItemId, entry.id, target);
+      } catch (err) {
+        setRedirectRefused(isCoordinatorChanged(err));
+        if (isCoordinatorChanged(err)) return;
+        throw err;
+      }
+      setRedirectRefused(false);
+      setReassignOpen(false);
+    });
   }
 
   return (
@@ -367,6 +391,7 @@ export function ConversationCardView({
                 disabled={busy}
                 onClick={() => {
                   setReassignOpen(open => !open);
+                  setRedirectRefused(false);
                   setReassignTargetId(reassignOptions[0]?.value ?? "");
                 }}
               >
@@ -384,7 +409,10 @@ export function ConversationCardView({
                 id={`reassign-${entry.id}`}
                 className="select"
                 value={effectiveReassignTargetId}
-                onChange={event => setReassignTargetId(event.target.value)}
+                onChange={event => {
+                  setReassignTargetId(event.target.value);
+                  setRedirectRefused(false);
+                }}
               >
                 {reassignOptions.map(option => (
                   <option key={option.value} value={option.value}>
@@ -395,25 +423,22 @@ export function ConversationCardView({
               <button
                 type="button"
                 className="btn btn-sm btn-primary"
-                disabled={busy || !effectiveReassignTargetId}
-                onClick={() =>
-                  void runBusy(async () => {
-                    const target = toReassignRouteTarget(effectiveReassignTargetId);
-                    if (!target) return;
-                    await callbacks.onReassignRoute(card.workItemId, entry.id, target);
-                    setReassignOpen(false);
-                  })
-                }
+                disabled={busy || redirectConfirm?.confirming || !effectiveReassignTargetId}
+                onClick={() => void redirect()}
               >
                 {STRINGS.cards.confirmReassign}
               </button>
               <button
                 type="button"
                 className="btn btn-sm btn-subtle"
-                onClick={() => setReassignOpen(false)}
+                onClick={() => {
+                  setReassignOpen(false);
+                  setRedirectRefused(false);
+                }}
               >
                 {STRINGS.cards.cancelReassign}
               </button>
+              {redirectRefused && <ConfirmChangedCoordinator requestKey={redirectKey} repeat={redirect} />}
             </div>
           )}
         </div>
@@ -913,20 +938,25 @@ export function ConversationCardView({
             </div>
           ) : (
             <QuestionAnswerForm
+              requestKey={entry.id}
               ariaLabel={card.text}
               busy={busy}
               canAnswer={actions.canAnswer}
               onSubmitAnswer={async trimmed => {
-                let ok = true;
+                let outcome: AnswerOutcome = true;
                 await runBusy(async () => {
                   try {
                     await callbacks.onAnswerQuestion(entry.id, trimmed);
                   } catch (err) {
-                    ok = false;
+                    if (isCoordinatorChanged(err)) {
+                      outcome = "coordinator_changed";
+                      return;
+                    }
+                    outcome = false;
                     throw err;
                   }
                 });
-                return ok;
+                return outcome;
               }}
             />
           )}

@@ -16,6 +16,7 @@ import {
   type WorkItem,
   type WorkItemCandidateChanged,
 } from "@ygg/protocol";
+import { isCoordinatorChanged } from "./coordinator-confirm.js";
 import { getStrings, getUiLocale, type UiLocale } from "../i18n/strings.js";
 import {
   ApiClientError,
@@ -195,6 +196,8 @@ export type DispatchBoardM8IntentResult =
       ok: false;
       error: string;
       conflict?: boolean;
+      /** Refused because the coordinator's profile changed. */
+      coordinatorChanged?: boolean;
       confirmation?: LandConfirmationRequired;
       candidateChanged?: WorkItemCandidateChanged;
     };
@@ -1145,6 +1148,7 @@ export async function dispatchBoardM8Intent(opts: {
       ok: false,
       error: err instanceof Error ? err.message : strings.board.m8.actionFailedFallback,
       ...(conflict ? { conflict: true } : {}),
+      ...(isCoordinatorChanged(err) ? { coordinatorChanged: true } : {}),
     };
   }
 }

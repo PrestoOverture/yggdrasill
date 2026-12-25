@@ -8,6 +8,7 @@ import {
   type StopCoordinatorTurnResponse,
   type WorkItem,
 } from "@ygg/protocol";
+import { isCoordinatorChanged } from "./coordinator-confirm.js";
 import { STRINGS, type StringsCatalog } from "../i18n/strings.js";
 import type { ComposerAnchorChip } from "./m8-anchors.js";
 import { hasPassedHostCheck } from "./m8-checks.js";
@@ -187,6 +188,7 @@ export type SendConversationMessageFn = (
 ) => Promise<void>;
 
 export type ComposerSubmitResult =
+  | { status: "coordinator_changed"; refusal: ChangedRefusal }
   | { status: "sent" }
   | { status: "point_to_approval"; pendingApprovalCardIds: readonly string[]; text: string }
   | { status: "offer_coordinator"; offer: ClosedTaskFallbackOffer }
@@ -204,6 +206,15 @@ export type ComposerDraftState = {
     text: string;
   } | null;
   pendingClosedTaskOffer: ClosedTaskFallbackOffer | null;
+  /** The last send was refused because the coordinator's profile changed. */
+  changedRefusal?: ChangedRefusal;
+};
+
+/** How the refused message was sent, so that confirming sends it the same way. */
+export type ChangedRefusal = {
+  text: string;
+  route?: SendConversationMessageRequest["route"];
+  bypassYesGuard: boolean;
 };
 
 export function canReassignRouteToCoordinator(
@@ -1124,6 +1135,9 @@ export async function executeComposerSubmit(params: {
     await onSendMessage(text, anchors, route ? { route } : undefined);
     return { status: "sent" };
   } catch (err) {
+    if (isCoordinatorChanged(err)) {
+      return { status: "coordinator_changed", refusal: { text, bypassYesGuard, ...(route && { route }) } };
+    }
     if (isCoordinatorRequiredError(err)) {
       return { status: "coordinator_required" };
     }
@@ -1151,10 +1165,21 @@ export async function executeComposerSubmit(params: {
 }
 
 export function applyComposerSubmitResult(
-  state: ComposerDraftState,
+  previous: ComposerDraftState,
   result: ComposerSubmitResult,
 ): ComposerDraftState {
+  // Each result replaces what the last refusal offered.
+  const { changedRefusal: _refusal, ...state } = previous;
   switch (result.status) {
+    case "coordinator_changed":
+      return {
+        ...state,
+        sendError: null,
+        sendErrorCanRetry: false,
+        pendingYesNudge: null,
+        pendingClosedTaskOffer: null,
+        changedRefusal: result.refusal,
+      };
     case "sent":
       return {
         draft: "",
