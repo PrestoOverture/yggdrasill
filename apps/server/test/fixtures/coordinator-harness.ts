@@ -1,0 +1,131 @@
+import { test } from "bun:test";
+import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import {
+  conversationMessageEntrySchema, m8ServerMessageSchema, projectConversationResponseSchema, projectSchema, startCoordinatorRefusedSchema,
+  startCoordinatorResponseSchema, type M8ServerMessage, type ProjectConversation,
+} from "@ygg/protocol";
+import { gitLine } from "../../src/board/git.js";
+import { startServer } from "../../src/index.js";
+import { openStore } from "../../src/store/index.js";
+import { FakePackageEngine } from "./fake-package-engine.js";
+import { testAgentEnvironment } from "./server-env.js";
+
+const fixture = fileURLToPath(new URL("./fake-acp-agent.ts", import.meta.url));
+const testTimeout = 20_000;
+export const profileId = "default:claude";
+export const refusedModel = "wrong-model";
+const skipReason = process.env.YGG_CONFINED === "1" ? "sandbox-exec cannot be nested under YGG_CONFINED=1" :
+  process.platform !== "darwin" ? "requires macOS sandbox-exec" : undefined;
+export function sandboxTest(name: string, run: () => Promise<void>) {
+  if (skipReason) test.skip(`${name} (${skipReason})`, run, testTimeout);
+  else test(name, run, testTimeout);
+}
+
+export async function until<T>(name: string, read: () => T | undefined | Promise<T | undefined>, timeoutMs = 8000): Promise<T> {
+  const end = Date.now() + timeoutMs;
+  do {
+    const result = await read();
+    if (result !== undefined) return result;
+    await Bun.sleep(12);
+  } while (Date.now() < end);
+  throw new Error(`Timed out waiting for ${name}`);
+}
+
+export async function harness() {
+  const dir = await realpath(await mkdtemp(join(tmpdir(), "ygg-start-")));
+  const [root, dataDir, home] = ["project", "data", "home"].map(name => join(dir, name));
+  const logs = join(home, ".npm", "_logs");
+  const startupGate = join(logs, "startup");
+  const briefingGate = join(logs, "hold-briefing");
+  await Promise.all([mkdir(root), mkdir(dataDir), mkdir(logs, { recursive: true })]);
+  await gitLine(root, "init", "--quiet", "--template=", "--initial-branch=main");
+  await writeFile(join(root, "tracked.txt"), "main checkout\n");
+  await gitLine(root, "add", "-A");
+  await gitLine(root, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.test",
+    "commit", "--quiet", "--no-gpg-sign", "-m", "Initial project");
+  await writeFile(join(dataDir, "agents.json"), JSON.stringify([
+    { id: "claude", name: "Coordinator", args: ["--m8-role=coordinator", "--modes"],
+      env: { FAKE_COORDINATOR_STARTUP_GATE: startupGate, FAKE_COORDINATOR_BRIEFING_GATE: briefingGate, FAKE_REFUSED_MODEL: refusedModel } },
+    { id: "codex", name: "Worker", args: ["--m8-role=worker", "--config-modes", "--codex-modes"], env: { FAKE_M8_CHECKOUT: root } },
+  ].map(agent => ({ ...agent, command: process.execPath, args: [fixture, ...agent.args, "--models"] }))));
+
+  let store: ReturnType<typeof openStore>;
+  let running: ReturnType<typeof startServer>;
+  let socket: WebSocket | undefined;
+  const frames: M8ServerMessage[] = [];
+  const conversations = () => frames.flatMap(frame => frame.type === "m8_conversation" ? [frame.conversation] : []);
+  function boot() {
+    store = openStore(join(dataDir, "ygg.db"));
+    running = startServer({ store, agentEnvironment: { ...testAgentEnvironment, HOME: home }, dataDir, port: 0,
+      containerEngine: new FakePackageEngine(), acceptanceOptions: { minFreeGb: 0 }, m8Timings: { tickMs: 0 } });
+  }
+  async function stop() {
+    socket?.close();
+    await running.server.stop(true);
+    store.close();
+  }
+  boot();
+
+  async function api(method: string, path: string, status: number, body?: unknown) {
+    const { origin } = running.server.url;
+    const response = await fetch(`${origin}/api${path}`, {
+      method, headers: { Authorization: `Bearer ${running.token}`, Origin: origin, "Content-Type": "application/json" },
+      body: body === undefined ? undefined : JSON.stringify(body), signal: AbortSignal.timeout(6000),
+    });
+    const data = response.status !== 204 ? await response.json() : undefined;
+    if (response.status !== status) throw new Error(`${method} ${path} returned ${response.status}, expected ${status}: ${JSON.stringify(data)}`);
+    return data;
+  }
+  const project = projectSchema.parse(await api("POST", "/projects", 201, { path: root }));
+  const path = `/projects/${project.id}/conversation`;
+  const history = async () => projectConversationResponseSchema.parse(await api("GET", path, 200));
+  const conversation = async () => (await history()).conversation;
+
+  return {
+    project, path, startupGate, briefingGate, api, history, conversation,
+    get store() { return store; },
+    get engine() { return running.m8; },
+    select: (model?: string, id = profileId) => api("PUT", `${path}/coordinator`, 200, { profileId: id, model }),
+    send: async (text: string) => conversationMessageEntrySchema.parse(await api("POST", `${path}/messages`, 202, { text })),
+    start: async () => startCoordinatorResponseSchema.parse(await api("POST", `${path}/start`, 202)).conversation,
+    refusedStart: async () => startCoordinatorRefusedSchema.parse(await api("POST", `${path}/start`, 409)).code,
+    status: (status: string) => until(`coordinator status ${status}`, async () => {
+      const current = await conversation();
+      return current.coordinator?.status === status ? current : undefined;
+    }),
+    /** Every prompt any coordinator session received. */
+    prompts: () => store.listSessions(project.id).filter(session => session.role === "coordinator").flatMap(session =>
+      store.replayEvents(0, session.id).flatMap(({ event }) => event.kind === "user_message" ? [event] : [])),
+    /** The conversation updates the client saw since `listen`. */
+    conversations,
+    async listen() {
+      const url = new URL("/ws", running.server.url);
+      url.protocol = "ws:";
+      url.searchParams.set("token", running.token);
+      socket = new WebSocket(url);
+      socket.addEventListener("message", ({ data }) => {
+        const frame = m8ServerMessageSchema.safeParse(JSON.parse(data));
+        if (frame.success) frames.push(frame.data);
+      });
+      socket.addEventListener("open", () => socket!.send(JSON.stringify({ type: "hello", m8: true })));
+      await until("M8 subscription", () => frames.find(frame => frame.type === "m8_ready"));
+      /** The distinct waiting lists in the order the client saw them. */
+      return () => conversations().reduce<ProjectConversation["waitingMessageIds"][]>((seen, { waitingMessageIds }) =>
+        Bun.deepEquals(seen.at(-1), waitingMessageIds) && seen.length ? seen : [...seen, waitingMessageIds], []);
+    },
+    async restart() { await stop(); boot(); await running.m8.ready; },
+    async close() { await stop(); await rm(dir, { force: true, recursive: true }); },
+  };
+}
+
+export type Harness = Awaited<ReturnType<typeof harness>>;
+export const holdStartup = async (h: Harness) => {
+  await rm(`${h.startupGate}.entered`, { force: true });
+  await writeFile(`${h.startupGate}.hold`, "");
+};
+export const startupEntered = (h: Harness) => until("held startup", async () => await Bun.file(`${h.startupGate}.entered`).exists() || undefined);
+export const releaseStartup = (h: Harness) => rm(`${h.startupGate}.hold`);
+export const carrying = (h: Harness, seq: number) => h.prompts().filter(({ text }) => text.includes(`Person message ${seq}\n`));
