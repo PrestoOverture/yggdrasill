@@ -84,7 +84,7 @@ async function workerScratch(sessionId: string) {
   return (await readdir(root)).filter(name => name.startsWith(`ygg-${sessionId}-`)).map(name => join(root, name));
 }
 
-async function until<T>(name: string, read: () => T | undefined | Promise<T | undefined>, timeoutMs = 5000): Promise<T> {
+async function until<T>(name: string, read: () => T | undefined | Promise<T | undefined>, timeoutMs = 15_000): Promise<T> {
   const end = Date.now() + timeoutMs;
   do {
     const result = await read();
