@@ -24,6 +24,11 @@
  *   coordinator=changed-busy                    the same, and confirming fails: the coordinator is busy
  *   decisions=none                              nothing waits for the person, plus a planned feature
  *                                               that no Task names
+ *   decisions=confirm                           only two confirmations of another Task wait
+ *                                               (fewer-approvals); works without `view=board` too
+ *   setup=new                                   no worker list was ever saved in the App defaults:
+ *                                               saving the first coordinator of "New Project (Empty)"
+ *                                               also adds it as a worker
  *   verified=none                               no verified feature, with the reason
  *   verified=off                                no hidden acceptance at all: no Verified filter
  *   merged=clone                                features finished without a Task still count as Merged
@@ -46,7 +51,8 @@ export type DemoBoardOptions = {
   sync?: "pending" | "blocked" | "diverged" | "moved";
   checks?: "missing" | "report" | "runner";
   coordinator?: "none" | "offline" | DemoCoordinatorTrouble;
-  decisions?: "none";
+  decisions?: "none" | "confirm";
+  setup?: "new";
   verified?: "none" | "off";
   merged?: "clone";
   waiting?: "projects" | "arrive";
@@ -57,7 +63,8 @@ const CHOICES = {
   sync: ["pending", "blocked", "diverged", "moved"],
   checks: ["missing", "report", "runner"],
   coordinator: ["none", "offline", "error", "error-empty", "quota", "quota-empty", "waiting", "waiting-slow", "changed", "changed-wake", "changed-busy"],
-  decisions: ["none"],
+  decisions: ["none", "confirm"],
+  setup: ["new"],
   verified: ["none", "off"],
   merged: ["clone"],
   waiting: ["projects", "arrive"],

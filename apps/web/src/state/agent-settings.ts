@@ -1231,16 +1231,21 @@ export type ProfileChecksController = ReturnType<typeof createProfileChecksContr
  */
 export function buildAppAgentSettingsPatch(
   draft: OrchestrationDraft,
+  saved?: AgentSettings | null,
 ): UpdateAgentSettingsRequest {
   const coordinator = normalizeAgentChoice({
     profileId: draft.coordinatorProfileId,
     model: draft.coordinatorModel,
   });
-  const workers = normalizeWorkerChoices(draft.workers);
+  // A list sent empty means "Coordinator only" on purpose. One the person didn't touch is sent only
+  // if it was saved before: the save replaces the whole orchestration.
+  const workers = draft.workersTouched || draft.workers.length > 0
+    ? normalizeWorkerChoices(draft.workers)
+    : saved?.orchestration.workers;
   return {
     orchestration: {
       ...(coordinator ? { coordinator } : {}),
-      workers,
+      ...(workers ? { workers } : {}),
     },
   };
 }
@@ -1282,13 +1287,15 @@ export async function refreshProjectAfterAppDefaultsSave(params: {
  */
 export async function executeAppAgentSettingsSave(params: {
   draft: OrchestrationDraft;
+  /** The App defaults as last loaded. */
+  savedSettings?: AgentSettings | null;
   updateAgentSettings: (payload: UpdateAgentSettingsRequest) => Promise<AgentSettingsResponse>;
   refreshActiveProject?: () => Promise<void>;
   locale?: UiLocale;
 }): Promise<AppAgentSaveResult> {
   const s = getStrings(params.locale);
   try {
-    const response = await params.updateAgentSettings(buildAppAgentSettingsPatch(params.draft));
+    const response = await params.updateAgentSettings(buildAppAgentSettingsPatch(params.draft, params.savedSettings));
     await params.refreshActiveProject?.();
     return {
       ok: true,
@@ -1355,7 +1362,8 @@ export async function executeProjectAgentSettingsSave(params: {
       const nextAgents: AgentSettings = {
         orchestration: {
           ...(effectiveCoordinator ? { coordinator: effectiveCoordinator } : {}),
-          workers: nextWorkers,
+          // Never saved and not touched: leave it out, so the server can still choose the first worker.
+          ...(workersChanged || currentWorkers !== undefined ? { workers: nextWorkers } : {}),
         },
       };
       await params.onUpdateProjectSettings({ agents: nextAgents });

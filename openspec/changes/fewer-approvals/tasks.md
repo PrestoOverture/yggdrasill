@@ -12,9 +12,9 @@
 
 ## 2. Gemini: web
 
-- [ ] 2.1 Show the default and "Asks before acting" in the settings; tests cover both
-- [ ] 2.2 Put Confirm and Decline on the Task confirmation in the tray, the Task panel and the Board rail, with the double-click guard; tests cover them
-- [ ] 2.3 Run the full checks; all green
+- [x] 2.1 Show the default and "Asks before acting" in the settings; tests cover both
+- [x] 2.2 Put Confirm and Decline on the Task confirmation in the tray, the Task panel and the Board rail, with the double-click guard; tests cover them
+- [x] 2.3 Run the full checks; all green
 
 ## 3. Claude: review and acceptance
 

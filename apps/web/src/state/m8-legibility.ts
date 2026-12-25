@@ -38,6 +38,7 @@ import {
   resolveTaskWorkerMark,
   type TaskWorkerMarkViewModel,
 } from "./worker-mark.js";
+import { questionAnswerText, questionCardText } from "./task-confirmation.js";
 
 export const LIFECYCLE_CARD_KINDS = new Set<ConversationCard["kind"]>([
   "task_created",
@@ -1831,8 +1832,8 @@ export function buildConversationTimeline(params: {
           workItemId: card.workItemId,
           taskNumber: taskItem?.number,
           originLabel,
-          questionText: card.text,
-          answerText,
+          questionText: questionCardText(card, strings),
+          answerText: questionAnswerText(card, answerText, strings),
           cancelledByUserMessage: false,
           status: "answered",
         });
@@ -1846,7 +1847,7 @@ export function buildConversationTimeline(params: {
           workItemId: card.workItemId,
           taskNumber: taskItem?.number,
           originLabel,
-          questionText: card.text,
+          questionText: questionCardText(card, strings),
           answerText: null,
           cancelledByUserMessage,
           status: "cancelled",

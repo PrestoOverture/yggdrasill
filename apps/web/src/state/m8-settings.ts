@@ -40,7 +40,8 @@ export type ProjectSettingsDraft = {
 };
 
 export type ProjectSettingsFormState = Omit<ProjectSettingsDraft, "autoFalsify" | "workerAutonomy"> & {
-  workerAutonomy: WorkerAutonomy;
+  /** Undefined while the settings aren't loaded. */
+  workerAutonomy: WorkerAutonomy | undefined;
   autoFalsify: boolean;
   saving: boolean;
   error: string | null;
@@ -58,11 +59,16 @@ export type ProjectSettingsSaveResult =
 
 /**
  * Resolves a project's effective worker autonomy setting, treating an omitted value as "ask".
+ * Undefined while the settings aren't loaded: a new project is Autonomous, so no value may be assumed.
  */
+export function resolveWorkerAutonomy(settings: Pick<ProjectSettings, "workerAutonomy">): WorkerAutonomy;
 export function resolveWorkerAutonomy(
   settings: Pick<ProjectSettings, "workerAutonomy"> | null | undefined,
-): WorkerAutonomy {
-  return settings?.workerAutonomy ?? DEFAULT_WORKER_AUTONOMY;
+): WorkerAutonomy | undefined;
+export function resolveWorkerAutonomy(
+  settings: Pick<ProjectSettings, "workerAutonomy"> | null | undefined,
+): WorkerAutonomy | undefined {
+  return settings ? (settings.workerAutonomy ?? DEFAULT_WORKER_AUTONOMY) : undefined;
 }
 
 /**
@@ -273,7 +279,7 @@ export async function executeWorkerAutonomySave(params: {
   next: WorkerAutonomy;
   onUpdateSettings: (payload: UpdateProjectSettingsRequest) => Promise<void>;
 }): Promise<WorkerAutonomySaveStatus> {
-  const previous = resolveWorkerAutonomy(params.current);
+  const previous = resolveWorkerAutonomy(params.current ?? {});
   try {
     await params.onUpdateSettings({ workerAutonomy: params.next });
     return { status: "saved", value: params.next };

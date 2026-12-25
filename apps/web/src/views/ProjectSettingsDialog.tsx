@@ -157,7 +157,7 @@ export function ProjectSettingsDialog({
   const [maxConcurrentTasks, setMaxConcurrentTasks] = useState(
     String(settings?.maxConcurrentTasks ?? 2),
   );
-  const [workerAutonomy, setWorkerAutonomy] = useState<WorkerAutonomy>(() =>
+  const [workerAutonomy, setWorkerAutonomy] = useState<WorkerAutonomy | undefined>(() =>
     resolveWorkerAutonomy(settings),
   );
   const [autonomySave, setAutonomySave] = useState<WorkerAutonomySaveStatus>(initialAutonomySave);
@@ -596,7 +596,8 @@ export function ProjectSettingsDialog({
                         />
                         <span className="m8-autonomy-option-body">
                           <span className="m8-autonomy-option-title">
-                            {STRINGS.settings.workerAutonomyAutonomousLabel}
+                            {STRINGS.settings.workerAutonomyAutonomousLabel}{" "}
+                            <span className="meta-pill">{STRINGS.settings.workerAutonomyDefaultPill}</span>
                           </span>
                           <span className="m8-autonomy-option-desc">
                             {STRINGS.settings.workerAutonomyAutonomousBody}

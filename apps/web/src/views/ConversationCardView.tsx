@@ -8,6 +8,7 @@ import {
   QuestionAnswerForm,
   type AnswerOutcome,
 } from "./M8DecisionControls.js";
+import { questionCardText } from "../state/task-confirmation.js";
 import { isCoordinatorChanged } from "../state/coordinator-confirm.js";
 import { ConfirmChangedCoordinator, useCoordinatorConfirm } from "./ConfirmChangedCoordinator.js";
 import type { ConversationCardEntry, TaskOutcome, WorkItem, WorkItemDetailResponse } from "@ygg/protocol";
@@ -928,7 +929,7 @@ export function ConversationCardView({
 
       {card.kind === "question" && actions.kind === "question" && (
         <div className="m8-card-body">
-          <div className="m8-card-main-text m8-question-text">{card.text}</div>
+          <div className="m8-card-main-text m8-question-text">{questionCardText(card)}</div>
           {card.resolution ? (
             <div className="m8-card-resolved">
               <span
@@ -943,7 +944,8 @@ export function ConversationCardView({
           ) : (
             <QuestionAnswerForm
               requestKey={entry.id}
-              ariaLabel={card.text}
+              taskConfirmation={Boolean(card.taskConfirmation)}
+              ariaLabel={questionCardText(card)}
               busy={busy}
               canAnswer={actions.canAnswer}
               onSubmitAnswer={async trimmed => {
