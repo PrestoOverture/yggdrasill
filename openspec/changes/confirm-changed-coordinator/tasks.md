@@ -16,8 +16,8 @@
 
 ## 4. Codex: server rework after acceptance
 
-- [ ] 4.1 A coordinator that isn't running reports the changed configuration on every read while messages wait, and open pages learn of it when the profile is saved, without a refused start first. It is worked out from the confirmed and the current configuration, so undoing the edit clears it. Tests cover save, reload, server restart, undo and confirm
-- [ ] 4.2 Run the full checks; all green
+- [x] 4.1 A coordinator that isn't running reports the changed configuration on every read while messages wait, and open pages learn of it when the profile is saved, without a refused start first. It is worked out from the confirmed and the current configuration, so undoing the edit clears it. Tests cover save, reload, server restart, undo and confirm
+- [x] 4.2 Run the full checks; all green
 
 ## 5. Gemini: web rework after acceptance
 
