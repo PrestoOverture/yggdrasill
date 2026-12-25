@@ -1,3 +1,5 @@
+import type { MergeFallback, PendingMerge } from "@ygg/protocol";
+import { waitingMergeText } from "./pending-merge.js";
 import type {
   ConversationCard,
   ConversationCardEntry,
@@ -133,6 +135,9 @@ export type TaskRowViewModel = {
   showAttempt: boolean;
   attemptLabel: string | null;
   canMerge: boolean;
+  /** Set while a remembered Merge click waits. */
+  pendingMerge: PendingMerge | null;
+  mergeFallback: MergeFallback | null;
   isMerging: boolean;
   hasWarningMark: boolean;
   stallSince: string | null;
@@ -1188,7 +1193,8 @@ export function computeTaskAttempt(params: {
   let sawFailureNeedingRetry = false;
   for (const card of lifecycleCards) {
     if (card.kind === "task_rebuilding") {
-      seqAttempt += 1;
+      // A remembered Merge click only updates the same work: the person asked for no new attempt.
+      if (!card.mergeRemembered) seqAttempt += 1;
       sawCandidateOrFailure = false;
       sawFailureNeedingRetry = false;
       continue;
@@ -1474,6 +1480,13 @@ export function deriveTaskRowViewModel(params: {
     animated = !disconnected;
   }
 
+  // The click is remembered: quiet, and no longer Ready or waiting for the person.
+  const pendingMerge = item?.pendingMerge ?? null;
+  if (pendingMerge && needsYouKind === null && reviewBlockedByCardId === null && !activeStall) {
+    tone = item?.state === "ready" ? "queued" : "working";
+    statusLabel = waitingMergeText(pendingMerge, strings);
+  }
+
   let timeKind: TaskRowTimeKind = null;
   let elapsedLabel: string | null = null;
   let relativeTimeLabel: string | null = null;
@@ -1515,6 +1528,7 @@ export function deriveTaskRowViewModel(params: {
 
   const hasWarningMark =
     item?.state === "ready" &&
+    !pendingMerge &&
     (mergeRefusal !== null ||
       item.checks.outcome === "partial" ||
       item.reviewVerdict?.outcome === "concern");
@@ -1558,7 +1572,9 @@ export function deriveTaskRowViewModel(params: {
     attempt,
     showAttempt,
     attemptLabel,
-    canMerge: state === "ready",
+    canMerge: state === "ready" && !pendingMerge,
+    pendingMerge,
+    mergeFallback: item?.mergeFallback ?? null,
     isMerging: state === "landing",
     hasWarningMark,
     stallSince: activeStall?.since ?? null,
@@ -1954,7 +1970,7 @@ export function buildLiveBarViewModel(params: {
     if (item.state === "working" || item.state === "reviewing" || item.state === "landing") {
       workingCount += 1;
     } else if (item.state === "ready") {
-      readyCount += 1;
+      if (!item.pendingMerge) readyCount += 1;
     } else if (item.state === "waiting") {
       if (item.wait.reason !== "dependency" && !pendingWorkItemIds.has(item.id)) {
         fallbackWaitingWithoutCard += 1;

@@ -1,3 +1,4 @@
+import type { BoardM8Intent } from "@ygg/protocol";
 import {
   Fragment,
   useCallback,
@@ -131,6 +132,13 @@ import { BoardRelationRail } from "./BoardRelationRail.js";
 import { CoordinatorNotice } from "./CoordinatorNotice.js";
 import { createRepeatClickGuard } from "../state/repeat-click.js";
 import { WithoutFeatureSection } from "./BoardWithoutFeature.js";
+import {
+  splitWaitingReady,
+  WaitingMergeLine,
+  WaitingMergeSection,
+  waitingMergeItems,
+  type TakeBackMergeFn,
+} from "./PendingMerge.js";
 import { heldMessageIds, type CoordinatorStartStore } from "../state/coordinator-trouble.js";
 import {
   BoardM8ComingUpSection,
@@ -174,6 +182,7 @@ type BoardViewProps = {
   onJumpToSession: (sessionId: string) => void;
   onOpenTask?: (taskId: string, tab?: TaskPanelTab) => void;
   onShowApproval?: (cardId: string) => void;
+  onTakeBackMerge?: TakeBackMergeFn;
   rightPanelOverride?: ReactNode;
   targetAnchor?: { featureId: string; sampleId?: string; nonce: number } | null;
   targetNav?: { nav: BoardNavState; nonce: number } | null;
@@ -667,6 +676,9 @@ export function FeatureNode({
   );
 }
 
+const openTaskIntent = (workItemId: string): BoardM8Intent =>
+  ({ code: "open_task", params: { workItemId }, enabled: true, disabledReason: null });
+
 export function L0AttentionRail({
   rail,
   truth,
@@ -677,9 +689,11 @@ export function L0AttentionRail({
   onDispatchM8,
   onShowApproval,
   disconnected = false,
+  onTakeBack,
 }: {
   onShowApproval?: (cardId: string) => void;
   disconnected?: boolean;
+  onTakeBack?: TakeBackMergeFn;
   rail: L0RailViewModel;
   truth?: L0Truth;
   mutationBusy?: boolean;
@@ -693,6 +707,9 @@ export function L0AttentionRail({
     onDispatchM8 ??
     (async () => ({ ok: false, error: boardStrings.board.m8.actionFailedFallback }));
   const readyWorkItemIds = new Set(rail.readyToMerge?.items.map(item => item.workItemId) ?? []);
+  const readyItems = splitWaitingReady(rail.readyToMerge?.items ?? [], workItemsById);
+  const withoutFeatureIds = new Set(truth?.scene.m8?.withoutFeature?.map(task => task.workItemId) ?? []);
+  const waitingMerges = waitingMergeItems(workItemsById, item => !withoutFeatureIds.has(item.id));
   const extraRebuildingItems = workItemsById
     ? [...workItemsById.values()]
         .filter(item => !readyWorkItemIds.has(item.id))
@@ -703,9 +720,7 @@ export function L0AttentionRail({
         .filter((entry): entry is NonNullable<typeof entry> => entry !== null)
         .sort((a, b) => a.workItem.number - b.workItem.number)
     : [];
-  const hasReadyItems =
-    Boolean(rail.readyToMerge && rail.readyToMerge.items.length > 0) ||
-    extraRebuildingItems.length > 0;
+  const hasReadyItems = readyItems.length > 0 || extraRebuildingItems.length > 0;
   const hasEntries = rail.attentionEntries.length > 0 || hasReadyItems;
   const summarized = Boolean(truth?.scene.m8?.decisionSummary);
 
@@ -793,7 +808,7 @@ export function L0AttentionRail({
                   {rail.readyToMerge?.title ?? boardStrings.board.m8.titles.readyToMerge}
                 </h3>
                 <div className="board-m8-ready-list">
-                  {rail.readyToMerge?.items.map(ready => {
+                  {readyItems.map(ready => {
                     const liveItem = workItemsById?.get(ready.workItemId);
                     const mergeRefusal = liveItem
                       ? getActiveMergeRefusal(liveItem, conversationEntries, {
@@ -812,6 +827,7 @@ export function L0AttentionRail({
                         mutationBusy={mutationBusy}
                         mergeRefusal={mergeRefusal}
                         mergeRebuild={mergeRebuild}
+                        mergeFallback={liveItem ? liveItem.mergeFallback : ready.mergeFallback}
                         isLanding={liveItem?.state === "landing"}
                         onDispatchIntent={onDispatchIntent}
                         onDispatchM8={dispatchM8}
@@ -834,8 +850,17 @@ export function L0AttentionRail({
             )}
           </>
         )}
+        <WaitingMergeSection
+          items={waitingMerges}
+          onOpenTask={workItemId => void dispatchM8({ intent: openTaskIntent(workItemId) })}
+          onTakeBack={onTakeBack}
+          disabled={disconnected}
+          locale={rail.boardLocale}
+        />
         <WithoutFeatureSection
           tasks={truth?.scene.m8?.withoutFeature ?? []}
+          workItemsById={workItemsById}
+          onTakeBack={onTakeBack}
           disconnected={disconnected}
           locale={rail.boardLocale}
           onDispatchM8={dispatchM8}
@@ -966,9 +991,13 @@ export function L1FeatureRail({
   onDispatchM8,
   onJumpToSession,
   onShowApproval,
+  onTakeBack,
+  disconnected = false,
   unbound = null,
   ask,
 }: {
+  onTakeBack?: TakeBackMergeFn;
+  disconnected?: boolean;
   unbound?: UnboundTestsView | null;
   ask?: CoordinatorAsk;
   rail: L1RailViewModel;
@@ -987,6 +1016,15 @@ export function L1FeatureRail({
   const [showAllBehaviours, setShowAllBehaviours] = useState(false);
   const [showAllSamples, setShowAllSamples] = useState(false);
   const [pathsExpanded, setPathsExpanded] = useState(rail.paths.visibleCount > 0);
+  // A waiting merge leaves "Waiting for you". One that rebuilds is already listed under "Working now".
+  const waitingForYou = rail.waitingForYou?.items.filter(
+    entry => entry.kind !== "ready" || !workItemsById?.get(entry.ready.workItemId)?.pendingMerge,
+  ) ?? [];
+  const workingIds = new Set(rail.workingTasks.map(entry => entry.task.workItemId));
+  const readyIds = new Set(
+    rail.waitingForYou?.items.flatMap(entry => entry.kind === "ready" ? [entry.ready.workItemId] : []) ?? [],
+  );
+  const waitingMerges = waitingMergeItems(workItemsById, item => readyIds.has(item.id) && !workingIds.has(item.id));
 
   const visibleBehaviours = showAllBehaviours
     ? rail.behaviours.items
@@ -1094,14 +1132,14 @@ export function L1FeatureRail({
       </div>
 
       <div className="board-rail-scroll">
-        {rail.waitingForYou && (
+        {rail.waitingForYou && waitingForYou.length > 0 && (
           <section
             className="board-rail-section board-m8-waiting-section"
             data-board-section="waiting-for-you"
           >
             <h3 className="board-rail-section-title">{rail.waitingForYou.title}</h3>
             <div className="board-m8-waiting-list">
-              {rail.waitingForYou.items.map(entry =>
+              {waitingForYou.map(entry =>
                 entry.kind === "decision" ? (
                   <BoardM8DecisionCard
                     key={`decision-${entry.decision.cardId}`}
@@ -1135,6 +1173,7 @@ export function L1FeatureRail({
                       mutationBusy={mutationBusy}
                       mergeRefusal={mergeRefusal}
                       mergeRebuild={mergeRebuild}
+                      mergeFallback={liveItem ? liveItem.mergeFallback : entry.ready.mergeFallback}
                       isLanding={liveItem?.state === "landing"}
                       onDispatchIntent={onDispatchIntent}
                       onDispatchM8={dispatchM8}
@@ -1145,6 +1184,14 @@ export function L1FeatureRail({
             </div>
           </section>
         )}
+
+        <WaitingMergeSection
+          items={waitingMerges}
+          onOpenTask={workItemId => void dispatchM8({ intent: openTaskIntent(workItemId) })}
+          onTakeBack={onTakeBack}
+          disabled={disconnected}
+          locale={rail.boardLocale}
+        />
 
         {rail.comingUp && (
           <BoardM8ComingUpSection
@@ -1273,6 +1320,15 @@ export function L1FeatureRail({
                           </div>
                         )}
                         <MergeRebuildNotice rebuild={mergeRebuild} locale={rail.boardLocale} compact />
+                        {liveItem?.pendingMerge && (
+                          <WaitingMergeLine
+                            taskId={liveItem.id}
+                            pendingMerge={liveItem.pendingMerge}
+                            onTakeBack={onTakeBack}
+                            disabled={disconnected}
+                            locale={rail.boardLocale}
+                          />
+                        )}
                       </div>
                     );
                   })
@@ -1883,6 +1939,7 @@ export function BoardView({
   onJumpToSession,
   onOpenTask,
   onShowApproval,
+  onTakeBackMerge,
   rightPanelOverride,
   targetAnchor,
   targetNav,
@@ -3591,6 +3648,7 @@ export function BoardView({
                 onDispatchM8={handleDispatchM8Intent}
                 onShowApproval={onShowApproval}
                 disconnected={disconnected}
+                onTakeBack={onTakeBackMerge}
               />
             )}
 
@@ -3613,6 +3671,7 @@ export function BoardView({
                 onDispatchM8={handleDispatchM8Intent}
                 onShowApproval={onShowApproval}
                 disconnected={disconnected}
+                onTakeBack={onTakeBackMerge}
               />
             )}
 
@@ -3627,6 +3686,8 @@ export function BoardView({
                 onDispatchM8={handleDispatchM8Intent}
                 onJumpToSession={onJumpToSession}
                 onShowApproval={onShowApproval}
+                onTakeBack={onTakeBackMerge}
+                disconnected={disconnected}
                 unbound={l1Unbound}
                 ask={ask}
               />
@@ -3643,6 +3704,7 @@ export function BoardView({
                 onDispatchM8={handleDispatchM8Intent}
                 onShowApproval={onShowApproval}
                 disconnected={disconnected}
+                onTakeBack={onTakeBackMerge}
               />
             )}
 

@@ -159,6 +159,10 @@ const openCardFilter = `json_extract(body, '$.kind') = 'card'
   AND json_extract(body, '$.card.kind') IN ('approval', 'question')
   AND json_type(body, '$.card.resolution') = 'null'`;
 
+/** Ready Tasks that wait for a Merge click; one with a remembered click merges by itself. */
+const awaitingMergeFilter = `json_extract(body, '$.item.state') = 'ready'
+  AND json_type(body, '$.item.pendingMerge') IS NULL`;
+
 export function openM8Store(db: Database) {
   for (const table of ["m8_projects", "m8_entries", "m8_tasks", "m8_messages", "m8_turns", "m8_decisions",
     "m8_coordinator_questions", "m11_acceptance"]) {
@@ -174,7 +178,8 @@ export function openM8Store(db: Database) {
       WHERE json_extract(body, '$.kind') = 'user' AND json_extract(body, '$.state') = 'queued'
   `);
   db.exec(`CREATE INDEX IF NOT EXISTS m8_entries_open_cards ON m8_entries(project) WHERE ${openCardFilter}`);
-  db.exec(`CREATE INDEX IF NOT EXISTS m8_tasks_ready ON m8_tasks(project) WHERE json_extract(body, '$.item.state') = 'ready'`);
+  db.exec("DROP INDEX IF EXISTS m8_tasks_ready");
+  db.exec(`CREATE INDEX IF NOT EXISTS m8_tasks_awaiting_merge ON m8_tasks(project) WHERE ${awaitingMergeFilter}`);
   // Tasks that became Ready under an earlier version kept the time outside the item that clients see.
   db.exec(`
     UPDATE m8_tasks SET body = json_set(body, '$.item.readyAt', json_extract(body, '$.readyAt'))
@@ -262,7 +267,7 @@ export function openM8Store(db: Database) {
     WHERE project = ? AND ${openCardFilter} GROUP BY 1
   `);
   const readyTasks = db.query<{ count: number }, [string]>(`
-    SELECT count(*) AS count FROM m8_tasks WHERE project = ? AND json_extract(body, '$.item.state') = 'ready'
+    SELECT count(*) AS count FROM m8_tasks WHERE project = ? AND ${awaitingMergeFilter}
   `);
   const projects = records<ProjectState>(db, "m8_projects");
   const entries = records<ConversationEntry>(db, "m8_entries");

@@ -13,6 +13,7 @@ import { isCoordinatorChanged } from "../state/coordinator-confirm.js";
 import { ConfirmChangedCoordinator, useCoordinatorConfirm } from "./ConfirmChangedCoordinator.js";
 import type { ConversationCardEntry, TaskOutcome, WorkItem, WorkItemDetailResponse } from "@ygg/protocol";
 import { wasForceLanded } from "../state/m8-acceptance.js";
+import { MergeFallbackLine, WaitingMergeLine, type TakeBackMergeFn } from "./PendingMerge.js";
 import { formatTaskRebuildingDetail } from "../state/m8-tasks.js";
 import { STRINGS } from "../i18n/strings.js";
 import { WaitingTime } from "./WaitingTime.js";
@@ -80,6 +81,7 @@ export type CardActionCallbacks = {
     target: ReassignRouteTarget,
   ) => Promise<void>;
   onLandTask: LandTaskFn;
+  onTakeBackMerge?: TakeBackMergeFn;
   onRunHostCheckTask: RunHostCheckFn;
   onRebaseRetestTask: (taskId: string, candidateSha: string) => Promise<void>;
   onCancelTask: (taskId: string) => Promise<void>;
@@ -167,6 +169,11 @@ export function ConversationCardView({
           latestTaskRebuildingByWorkItem: mergedSuperseding?.latestTaskRebuildingByWorkItem,
         })
       : null;
+  const cardPendingMerge =
+    card.kind === "task_ready" &&
+    (mergedSuperseding?.latestReadyCardIdByWorkItem?.get(card.workItemId) ?? entry.id) === entry.id
+      ? liveWorkItem?.pendingMerge
+      : undefined;
   const readyHeaderRebuilding = card.kind === "task_ready" && activeMergeRebuild !== null;
   const refusalMergedLater =
     landRefused && actions.kind === "task_failed" && actions.mergedLater === true;
@@ -277,7 +284,9 @@ export function ConversationCardView({
             >
               {landRefused
                 ? STRINGS.cards.landRefusedTitle
-                : readyHeaderRebuilding
+                : cardPendingMerge
+                  ? STRINGS.mergeWait.status
+                  : readyHeaderRebuilding
                   ? STRINGS.task.status.rebuilding
                   : STRINGS.cards.kinds[card.kind]}
             </span>
@@ -521,9 +530,18 @@ export function ConversationCardView({
           {actions.disabledReason && (
             <div className="muted-note">{actions.disabledReason}</div>
           )}
+          {!actions.isSettled && <MergeFallbackLine fallback={liveWorkItem?.mergeFallback} />}
+          {cardPendingMerge && (
+            <WaitingMergeLine
+              taskId={card.workItemId}
+              pendingMerge={cardPendingMerge}
+              onTakeBack={callbacks.onTakeBackMerge}
+            />
+          )}
 
           <div className="m8-card-actions">
-            <button
+            {!cardPendingMerge && <button
+              key="merge"
               type="button"
               className={`btn btn-sm ${actions.canLand ? "btn-primary" : "btn-subtle"}`}
               disabled={!actions.canLand || busy}
@@ -564,7 +582,7 @@ export function ConversationCardView({
               {landBusy || liveWorkItem?.state === "landing"
                 ? STRINGS.task.actions.landing
                 : STRINGS.cards.landButton}
-            </button>
+            </button>}
             {actions.canRunHostCheck && (
               <button
                 type="button"

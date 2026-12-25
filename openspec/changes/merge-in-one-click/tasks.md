@@ -11,8 +11,8 @@
 
 ## 2. Gemini: web
 
-- [ ] 2.1 Show the waiting merge, its take-back and its fallback reason on the Task row, the Task panel and the Board rail, in the app and the demo; tests cover Success Condition 7
-- [ ] 2.2 Run the full checks; all green
+- [x] 2.1 Show the waiting merge, its take-back and its fallback reason on the Task row, the Task panel and the Board rail, in the app and the demo; tests cover Success Condition 7
+- [x] 2.2 Run the full checks; all green
 
 ## 3. Claude: review and acceptance
 

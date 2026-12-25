@@ -4154,6 +4154,42 @@ export function createM8StubRuntime(boardOptions: DemoBoardOptions = {}): M8Stub
     entriesByProject.set("records", (entriesByProject.get("records") ?? []).filter(entry => entry.kind === "message"));
   }
 
+  /** The Ready Task a remembered rebuild started from, to return to. */
+  const rebuiltFrom = new Map<string, WorkItem>();
+
+  /** A clicked Task whose target moved: the click stays on the Task while it is rebuilt. */
+  function rebuildingFrom(task: WorkItem, at: string): WorkItem {
+    rebuiltFrom.set(task.id, task);
+    const {
+      detail: _detail, landRefusal: _refusal, candidateSha: _candidate, checks: _checks, readyAt: _ready,
+      mergeFallback: _fallback, ...base
+    } = task;
+    return workItemSchema.parse({
+      ...base,
+      state: "working",
+      phase: "integrating",
+      targetSha: SHA_E,
+      detail: "Rebuilding and checking on the current target",
+      pendingMerge: { clickedAt: at },
+      updatedAt: at,
+    });
+  }
+
+  if (boardOptions.merge === "waiting") {
+    const items = workItemsByProject.get("records") ?? [];
+    const change = (id: string, next: (item: WorkItem) => unknown) => {
+      const index = items.findIndex(item => item.id === id);
+      if (index >= 0) items[index] = workItemSchema.parse(next(items[index]!));
+    };
+    const at = items.find(item => item.id === "task-19")!.updatedAt;
+    change("task-19", item => rebuildingFrom(item, at));
+    change("task-18", item => ({ ...item, pendingMerge: { clickedAt: at, afterTaskNumber: 19 } }));
+    change("task-14", item => ({
+      ...item,
+      mergeFallback: { code: "checks_incomplete", reason: "The rebuilt checks skipped cases.", at },
+    }));
+  }
+
   if (boardOptions.decisions === "none") {
     const items = workItemsByProject.get("records") ?? [];
     workItemsByProject.set("records", items.filter(item => item.state !== "ready"));
@@ -4372,6 +4408,29 @@ export function createM8StubRuntime(boardOptions: DemoBoardOptions = {}): M8Stub
     else items.push(item);
     emit({ type: "m8_work_item", revision: rev, workItem: item });
     emitBoardM8(item.projectId, rev);
+  }
+
+  function rememberRebuild(task: WorkItem, rev: number, at: string): WorkItem {
+    const rebuilding = rebuildingFrom(task, at);
+    updateWorkItem(rebuilding, rev);
+    const entries = getProjectEntries(task.projectId);
+    appendEntry(task.projectId, {
+      id: `card-${++nextCardCounter}`,
+      projectId: task.projectId,
+      seq: (entries.at(-1)?.seq ?? 0) + 1,
+      createdAt: at,
+      kind: "card",
+      card: {
+        kind: "task_rebuilding",
+        workItemId: task.id,
+        taskNumber: task.number,
+        refusedCandidateSha: SHA_9,
+        newTargetSha: SHA_E,
+        detail: "The target branch moved. Rebuilding and retesting on the new target.",
+        mergeRemembered: true,
+      },
+    }, rev);
+    return rebuilding;
   }
 
   function buildBoardSceneWithBase(
@@ -5383,6 +5442,39 @@ export function createM8StubRuntime(boardOptions: DemoBoardOptions = {}): M8Stub
       return { status: "accepted", workItem: runningTask };
     },
 
+    async takeBackMerge(projectId, taskId) {
+      const task = getProjectWorkItems(projectId).find(item => item.id === taskId);
+      if (!task) throw new Error(`Task ${taskId} not found`);
+      if (task.state === "landing" || task.state === "landed") {
+        throw new ApiClientError(409, "The merge has already started", "merge_started");
+      }
+      if (!task.pendingMerge) {
+        throw new ApiClientError(409, "No merge is waiting for this Task", "no_pending_merge");
+      }
+      const at = nextDemoTimestamp(projectId);
+      const { pendingMerge: _taken, ...rest } = task;
+      const mergeFallback = { code: "taken_back" as const, reason: "You took the merge back.", at };
+      const taken = workItemSchema.parse({ ...rest, mergeFallback, updatedAt: at });
+      updateWorkItem(taken, nextRev(projectId));
+      // Clicks that waited for this one no longer do.
+      for (const other of getProjectWorkItems(projectId)) {
+        if (other.pendingMerge?.afterTaskNumber !== task.number) continue;
+        const { clickedAt } = other.pendingMerge;
+        updateWorkItem(workItemSchema.parse({ ...other, pendingMerge: { clickedAt } }), nextRev(projectId));
+      }
+      // The rebuild still finishes, and the Task waits at Ready.
+      const before = rebuiltFrom.get(taskId);
+      if (taken.state === "working" && before && typeof window !== "undefined") {
+        window.setTimeout(() => {
+          const latest = getProjectWorkItems(projectId).find(item => item.id === taskId);
+          if (latest?.state !== "working" || latest.mergeFallback?.at !== at) return;
+          const readyAt = nextDemoTimestamp(projectId);
+          updateWorkItem(workItemSchema.parse({ ...before, mergeFallback, readyAt, updatedAt: readyAt }), nextRev(projectId));
+        }, 2500);
+      }
+      return taken;
+    },
+
     async landWorkItem(projectId, taskId, payload) {
       const items = getProjectWorkItems(projectId);
       const task = items.find(item => item.id === taskId);
@@ -5520,46 +5612,7 @@ export function createM8StubRuntime(boardOptions: DemoBoardOptions = {}): M8Stub
       }
 
       // Demo scenario: Merge on Task #19 hits a moved target branch and rebuilds/retests.
-      if (projectId === "records" && task.id === "task-19" && task.candidateSha === SHA_9) {
-        const rebuildDetail = "Rebuilding and checking on the current target";
-        const rebuildCardDetail = "The target branch moved. Rebuilding and retesting on the new target.";
-        const {
-          detail: _prevDetail,
-          landRefusal: _prevRefusal,
-          candidateSha: _prevCandidateSha,
-          checks: _prevChecks,
-          ...baseTask
-        } = task;
-        const applyRebuild = (rebuildRev: number, rebuiltAt: string) => {
-          const rebuildingTask = workItemSchema.parse({
-            ...baseTask,
-            state: "working",
-            phase: "integrating",
-            targetSha: SHA_E,
-            detail: rebuildDetail,
-            updatedAt: rebuiltAt,
-          });
-          updateWorkItem(rebuildingTask, rebuildRev);
-          const entries = getProjectEntries(projectId);
-          const rebuildingCard: ConversationCardEntry = {
-            id: `card-${++nextCardCounter}`,
-            projectId,
-            seq: (entries.at(-1)?.seq ?? 0) + 1,
-            createdAt: rebuiltAt,
-            kind: "card",
-            card: {
-              kind: "task_rebuilding",
-              workItemId: rebuildingTask.id,
-              taskNumber: rebuildingTask.number,
-              refusedCandidateSha: SHA_9,
-              newTargetSha: SHA_E,
-              detail: rebuildCardDetail,
-            },
-          };
-          appendEntry(projectId, rebuildingCard, rebuildRev);
-          return rebuildingTask;
-        };
-
+      if (projectId === "records" && task.id === "task-19" && task.candidateSha === SHA_9 && !task.mergeFallback) {
         if (typeof window !== "undefined") {
           const landingTask = workItemSchema.parse({
             ...task,
@@ -5572,16 +5625,17 @@ export function createM8StubRuntime(boardOptions: DemoBoardOptions = {}): M8Stub
             if (!latest || latest.state !== "landing" || latest.candidateSha !== payload.candidateSha) {
               return;
             }
-            applyRebuild(nextRev(projectId), nextDemoTimestamp(projectId));
+            rememberRebuild(task, nextRev(projectId), nextDemoTimestamp(projectId));
           }, 250);
           return { status: "accepted", workItem: landingTask };
         }
 
-        const rebuildingTask = applyRebuild(rev, now);
-        return { status: "accepted", workItem: rebuildingTask };
+        return { status: "accepted", workItem: rememberRebuild(task, rev, now) };
       }
 
-      const { detail: _clearedDetail, landRefusal: _clearedRefusal, ...landableTask } = task;
+      const {
+        detail: _clearedDetail, landRefusal: _clearedRefusal, mergeFallback: _clearedFallback, ...landableTask
+      } = task;
       const landed = workItemSchema.parse({
         ...landableTask,
         state: "landed",

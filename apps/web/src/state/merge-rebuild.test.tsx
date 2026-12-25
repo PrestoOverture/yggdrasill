@@ -159,8 +159,14 @@ describe("Merge rebuild notice when target branch moved (task_rebuilding)", () =
     ]);
     if (boardSceneRes.status !== "ok") throw new Error("Expected board scene");
 
-    const rebuildingTask = workItems.find(w => w.id === "task-19")!;
-    expect(rebuildingTask.state).toBe("working");
+    const remembered = workItems.find(w => w.id === "task-19")!;
+    expect(remembered.state).toBe("working");
+    expect(remembered.pendingMerge).toBeDefined();
+    // Below: a card and a Task from a server that does not remember the click.
+    const { pendingMerge: _remembered, ...rebuildingTask } = remembered;
+    for (const entry of entries) {
+      if (entry.kind === "card" && entry.card.kind === "task_rebuilding") delete entry.card.mergeRemembered;
+    }
     const readyCardEntry = entries.find(
       (entry): entry is ConversationCardEntry =>
         entry.kind === "card" &&
@@ -177,7 +183,7 @@ describe("Merge rebuild notice when target branch moved (task_rebuilding)", () =
       ),
     ).toBe(true);
 
-    const workItemsById = new Map(workItems.map(item => [item.id, item] as const));
+    const workItemsById = new Map(workItems.map(item => [item.id, item.id === "task-19" ? rebuildingTask : item] as const));
     const cardSuperseding = deriveCardSupersedingMaps(entries);
     const profiles = (await stub.api.listProfiles()).data;
 

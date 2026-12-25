@@ -81,3 +81,18 @@ test("a Task that became Ready under an earlier version tells clients since when
     store.close();
   } finally { await rm(dir, { recursive: true, force: true }); }
 });
+
+test("a Ready Task whose Merge click is remembered does not wait for the person", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "ygg-remembered-"));
+  try {
+    const store = openStore(join(dir, "ygg.db"));
+    const save = (id: string, pendingMerge?: object) => store.m8.tasks.set("project", id,
+      { item: { id, state: "ready", ...(pendingMerge && { pendingMerge }) } } as unknown as TaskRecord);
+    save("waits");
+    save("clicked", { requestedAt: "2026-12-26T10:00:00.000Z" });
+    expect(store.m8.waiting("project").ready).toBe(1);
+    save("clicked");
+    expect(store.m8.waiting("project").ready).toBe(2);
+    store.close();
+  } finally { await rm(dir, { recursive: true, force: true }); }
+});

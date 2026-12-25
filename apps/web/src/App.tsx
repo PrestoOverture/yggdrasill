@@ -1273,6 +1273,30 @@ export function App({
       return { status: "accepted" };
     },
 
+    async onTakeBackMerge(taskId) {
+      if (!m8 || !selectedProjectId) {
+        throw new Error("M8 API unavailable");
+      }
+      const projectId = selectedProjectId;
+      try {
+        const workItem = await m8.takeBackMerge(projectId, taskId);
+        updateProjectM8State(projectId, state => applyRestWorkItem(state, workItem));
+      } catch (err) {
+        const code = err instanceof ApiClientError ? err.code : undefined;
+        if (code !== "merge_started" && code !== "no_pending_merge") throw err;
+        const list = await m8.listWorkItems(projectId);
+        updateProjectM8State(projectId, state =>
+          applyWorkItemsSnapshot(state, list, { onlyWhenNotSyncing: true }),
+        );
+        // With nothing left to take back, the refreshed Task says the rest.
+        if (code === "merge_started") throw new Error(STRINGS.mergeWait.alreadyStarted);
+      }
+      if (rightPanel?.kind === "task" && rightPanel.taskId === taskId) {
+        void loadTaskDetail(projectId, taskId, false);
+      }
+      setM8BoardRefreshTick(tick => tick + 1);
+    },
+
     async onRunHostCheckTask(taskId, candidateSha) {
       if (!m8 || !selectedProjectId) {
         throw new Error("M8 API unavailable");
@@ -1887,6 +1911,7 @@ export function App({
                 onJumpToSession={handleJumpToSessionFromBoard}
                 onOpenTask={handleOpenTask}
                 onShowApproval={handleShowApproval}
+                onTakeBackMerge={cardCallbacks?.onTakeBackMerge}
                 rightPanelOverride={renderRightPanelContent(true)}
                 targetAnchor={targetBoardAnchor}
                 targetNav={targetBoardNav}

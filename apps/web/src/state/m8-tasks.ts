@@ -146,6 +146,8 @@ export type ActiveMergeRebuild = {
   newTargetSha?: string;
   detail: string;
   cardEntryId?: string;
+  /** The card says that the click was remembered, so no new one is needed. */
+  remembered?: true;
 };
 
 const REBUILDING_DETAIL_PATTERN =
@@ -323,6 +325,7 @@ export function getLatestTaskRebuildingByWorkItem(
     const { card } = entry;
     if (card.kind === "task_rebuilding") {
       latest.set(card.workItemId, {
+        ...(card.mergeRemembered && { remembered: true as const }),
         targetBranch: "main",
         refusedCandidateSha: card.refusedCandidateSha,
         newTargetSha: card.newTargetSha,
@@ -361,8 +364,11 @@ export function getActiveMergeRebuild(
     latestTaskRebuildingByWorkItem?: ReadonlyMap<string, ActiveMergeRebuild>;
   },
 ): ActiveMergeRebuild | null {
+  // A remembered click says its own line, and a fallback says why: neither asks for a click again.
   if (
     !workItem ||
+    workItem.pendingMerge ||
+    workItem.mergeFallback ||
     (workItem.state !== "working" &&
       workItem.state !== "queued" &&
       workItem.state !== "reviewing")
@@ -398,6 +404,7 @@ export function getActiveMergeRebuild(
           latestSeq = seq;
           sawSupersedingCard = false;
           resolved = {
+            ...(card.mergeRemembered && { remembered: true as const }),
             targetBranch,
             refusedCandidateSha: card.refusedCandidateSha,
             newTargetSha: card.newTargetSha,
@@ -438,6 +445,8 @@ export function getActiveMergeRebuild(
   }
 
   if (!resolved) return null;
+  // A remembered click asks for no other one; the work item carries it, or why it ended.
+  if (resolved.remembered) return null;
 
   if (options?.candidateSha) {
     if (resolved.refusedCandidateSha) {
@@ -652,7 +661,8 @@ export function classifyWorkItemGroup(item: WorkItem): TaskSidebarGroupKey {
     case "landing":
       return "working";
     case "ready":
-      return "ready";
+      // A remembered click merges it by itself: it no longer waits for the person.
+      return item.pendingMerge ? "working" : "ready";
     case "landed":
     case "cancelled":
       return "done";
@@ -772,7 +782,11 @@ export function getWorkItemStatusMeta(
     options?.mergeRebuild !== undefined
       ? options.mergeRebuild
       : getActiveMergeRebuild(item, options?.entries);
-  const base = getLiveWorkItemStatusMeta(item, mergeRefusal, mergeRebuild);
+  const live = getLiveWorkItemStatusMeta(item, mergeRefusal, mergeRebuild);
+  // An approval or question the Task waits on keeps its own label.
+  const base = item.pendingMerge && item.state !== "waiting" && !(item.state === "reviewing" && item.blockedBy)
+    ? { label: STRINGS.mergeWait.status, tone: "active" as const }
+    : live;
   if (!options?.disconnected) return base;
 
   const isInFlight =
@@ -900,9 +914,11 @@ function getLiveWorkItemStatusMeta(
 export function getWorkItemActions(item: WorkItem): WorkItemActionState {
   const isReady = item.state === "ready";
   const isReviewing = item.state === "reviewing";
-  const isLandable = isReady || isReviewing;
+  // A remembered click already merges it: nothing here merges, rebuilds or checks it again.
+  const waitingMerge = Boolean(item.pendingMerge);
+  const isLandable = (isReady || isReviewing) && !waitingMerge;
   const hostCheckRunning = Boolean(item.hostCheckRunning);
-  const behind = isReady ? (item.baseBehindBy ?? 0) : 0;
+  const behind = isReady && !waitingMerge ? (item.baseBehindBy ?? 0) : 0;
   const hostCheckPassedForCandidate =
     isLandable && hasPassedHostCheck(item.hostCheck, item.candidateSha);
   const needsPartialChecksConfirm =

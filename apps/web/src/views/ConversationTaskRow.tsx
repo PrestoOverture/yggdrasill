@@ -9,6 +9,7 @@ import {
 } from "../state/worker-mark.js";
 import { LandConfirmationBox, MergeRebuildNotice, MergeRefusalNotice } from "./CheckEvidence.js";
 import { WorkerMark } from "./WorkerMark.js";
+import { MergeFallbackLine, TakeBackButton, type TakeBackMergeFn } from "./PendingMerge.js";
 import { FrozenBindingNote } from "./BoardTruth.js";
 
 function TaskRowStatusIcon({
@@ -157,6 +158,7 @@ export type ConversationTaskRowProps = {
   onLandClick: (workItem: WorkItem) => void;
   onConfirmLand: (confirmation: PendingLandConfirmation, workItem: WorkItem) => void;
   onCancelLand: () => void;
+  onTakeBack?: TakeBackMergeFn;
 };
 
 export function ConversationTaskRow({
@@ -171,6 +173,7 @@ export function ConversationTaskRow({
   onLandClick,
   onConfirmLand,
   onCancelLand,
+  onTakeBack,
 }: ConversationTaskRowProps) {
   const showConfirmation = landConfirmation !== null && workItem !== undefined;
   const displayAttempt = row.showAttempt && row.attemptLabel ? row.attemptLabel : null;
@@ -216,6 +219,7 @@ export function ConversationTaskRow({
       data-task-tone={row.tone}
       data-merge-refused={visibleMergeRefusal ? "true" : undefined}
       data-merge-rebuilding={visibleMergeRebuild ? "true" : undefined}
+      data-merge-waiting={row.pendingMerge && !row.isMerging ? "true" : undefined}
       data-task-animated={row.animated && !disconnected ? "true" : "false"}
     >
       <div className="m8-live-task-row">
@@ -302,6 +306,12 @@ export function ConversationTaskRow({
           </div>
         )}
 
+        {row.pendingMerge && !row.isMerging && (
+          <div className="m8-live-task-actions">
+            <TakeBackButton taskId={row.workItemId} onTakeBack={onTakeBack} disabled={disconnected} />
+          </div>
+        )}
+
         {row.reviewBlockedByCardId && (
           <div className="m8-live-task-actions">
             <button
@@ -323,6 +333,12 @@ export function ConversationTaskRow({
       {frozenBindingRev !== undefined && (row.canMerge || row.isMerging) && (
         <div className="m8-live-task-binding">
           <FrozenBindingNote rev={frozenBindingRev} />
+        </div>
+      )}
+
+      {row.mergeFallback && !row.isMerging && !visibleMergeRefusal && (
+        <div className="m8-live-task-fallback">
+          <MergeFallbackLine fallback={row.mergeFallback} />
         </div>
       )}
 
