@@ -8,7 +8,7 @@
 - [x] 1.4 Default new projects to Autonomous and let other agents ask instead of being refused; tests cover Success Condition 4
 - [x] 1.5 Save the first worker with the first coordinator; tests cover Success Condition 5
 - [x] 1.6 Drop the confirmation in turns the person started, and let the web app recognise a Task confirmation card (additive protocol field); tests cover Success Condition 6
-- [ ] 1.7 Run the full checks; all green
+- [x] 1.7 Run the full checks; all green
 
 ## 2. Gemini: web
 

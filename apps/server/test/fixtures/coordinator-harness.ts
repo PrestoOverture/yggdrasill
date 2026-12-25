@@ -88,7 +88,23 @@ export async function harness() {
     project, path, startupGate, briefingGate, api, history, conversation,
     get store() { return store; },
     get engine() { return running.m8; },
-    select: (model?: string, id = profileId) => api("PUT", `${path}/coordinator`, 200, { profileId: id, model }),
+    async select(model?: string, id = profileId) {
+      const first = !store.m8.project(project.id).settings.coordinatorProfileId;
+      const saved = await api("PUT", `${path}/coordinator`, 200, { profileId: id, model });
+      // The first coordinator also becomes the only worker. These tests dispatch to another agent.
+      if (first) await api("PATCH", `/projects/${project.id}/settings`, 200, { agents: { orchestration: { coordinator: { profileId: id, model } } } });
+      return saved;
+    },
+    /** Hands the coordinator's turns to the server as wakes, which the person did not start, until the result is called. */
+    treatTurnsAsWakes() {
+      const { m8 } = store;
+      const read = m8.project;
+      m8.project = id => {
+        const state = read(id);
+        return state.turn ? { ...state, turn: { ...state.turn, kind: "wake" } } : state;
+      };
+      return () => { m8.project = read; };
+    },
     send: async (text: string) => conversationMessageEntrySchema.parse(await api("POST", `${path}/messages`, 202, { text })),
     start: async () => startCoordinatorResponseSchema.parse(await api("POST", `${path}/start`, 202)).conversation,
     refusedStart: async () => startCoordinatorRefusedSchema.parse(await api("POST", `${path}/start`, 409)).code,
