@@ -24,6 +24,8 @@ export type CoordinatorConfirmControl = {
   profileName: string;
   state: CoordinatorConfirmState | undefined;
   confirming: boolean;
+  /** Some refused draft or request is on the screen with "Confirm and send". */
+  offered: boolean;
   /** Confirms, then repeats the refused request. A repeat that fails says so itself. */
   run: (repeat: () => unknown) => void;
   clear: () => void;
@@ -36,6 +38,8 @@ export function useCoordinatorConfirm(key: string): CoordinatorConfirmControl | 
   useSyncExternalStore(
     store?.subscribe ?? noSubscription, store?.snapshot ?? nothing, store?.snapshot ?? nothing,
   );
+  const isOffered = () => Boolean(context && context.store.offered(context.projectId));
+  const offered = useSyncExternalStore(store?.subscribe ?? noSubscription, isOffered, isOffered);
   if (!context) return null;
   const { projectId, profileName } = context;
   const state = context.store.get(projectId, key);
@@ -43,6 +47,7 @@ export function useCoordinatorConfirm(key: string): CoordinatorConfirmControl | 
     profileName,
     state,
     confirming: state?.status === "confirming",
+    offered,
     run: repeat => void context.store.run(projectId, key, repeat),
     clear: () => context.store.clear(projectId, key),
   };
@@ -75,6 +80,8 @@ export function ConfirmChangedCoordinator({
   const strings = getStrings(locale);
   const text = strings.coordinatorTrouble;
   const confirm = useCoordinatorConfirm(requestKey);
+  const context = useContext(CoordinatorConfirmContext);
+  useEffect(() => context?.store.offer(context.projectId), [context?.store, context?.projectId]);
   const button = useRef<HTMLButtonElement>(null);
   const used = useRef(false);
   const fallbacks = useRef(focusFallbacks);

@@ -15,7 +15,7 @@ import {
   buildCoordinatorTrouble,
   createCoordinatorStartStore,
   formatStartRefusal,
-  stoppedWaitingIds,
+  heldMessageIds,
 } from "./coordinator-trouble.js";
 import { applyCoordinatorStart, createInitialM8ProjectState } from "./m8-store.js";
 
@@ -42,7 +42,7 @@ function notice(value: ProjectConversation, props: Partial<CoordinatorNoticeProp
       placement="rail"
       store={createCoordinatorStartStore(async () => {})}
       onOpenAgentSettings={() => {}}
-      focusFallback="textarea"
+      focusTarget="textarea"
       {...props}
     />,
   ).replaceAll("&#x27;", "'");
@@ -117,12 +117,25 @@ describe("the coordinator notice", () => {
     expect(notice(waiting, { placement: "banner" })).toBe("");
   });
 
-  test("messages wait for a moment while it starts or runs, and that says nothing", () => {
-    for (const status of ["idle", "starting", "running", "awaiting_approval"] as const) {
+  test("messages wait for a moment while it runs, and that says nothing", () => {
+    for (const status of ["idle", "running", "awaiting_approval"] as const) {
       const value = conversation({ status }, ["a"]);
       expect(buildCoordinatorTrouble(value)).toBeNull();
-      expect(stoppedWaitingIds(value).size).toBe(0);
+      expect(heldMessageIds(value).size).toBe(0);
     }
+  });
+
+  test("while it starts, the messages are still held and only the Board's rail says so", () => {
+    const value = conversation({ status: "starting" }, ["a"]);
+    expect(buildCoordinatorTrouble(value)).toBeNull();
+    expect([...heldMessageIds(value)]).toEqual(["a"]);
+    for (const locale of LOCALES) {
+      setUiLocale(locale);
+      expect(notice(value, { locale })).toContain(getStrings(locale).coordinatorActivity.starting);
+    }
+    expect(notice(value, { placement: "banner" })).toBe("");
+    expect(notice(value, { placement: "note" })).toBe("");
+    expect(notice(value, { disconnected: true })).toBe("");
   });
 });
 
@@ -174,6 +187,22 @@ describe("starting again", () => {
     expect(store.get("records")).toBeUndefined();
   });
 
+  // Right after Stop the server may still count the start that is ending.
+  test("an already active answer leaves a button that works", async () => {
+    let calls = 0;
+    const store = createCoordinatorStartStore(async () => {
+      calls += 1;
+      if (calls === 1) throw new ApiClientError(409, "Active", "coordinator_active");
+    });
+    const value = conversation({ status: "closed" }, ["a"]);
+    await store.start("records", buildCoordinatorTrouble(value)!.signature);
+    const html = notice(value, { store });
+    expect(html).toContain("Start now");
+    expect(html).not.toContain("aria-disabled");
+    await store.start("records", buildCoordinatorTrouble(value)!.signature);
+    expect(calls).toBe(2);
+  });
+
   test("an older answer does not replace a newer live state", () => {
     const state = { ...createInitialM8ProjectState("records"), conversationMetaRev: 5 };
     const value = conversation({ status: "starting" });
@@ -218,7 +247,7 @@ describe("the Board", () => {
                 placement="rail"
                 store={createCoordinatorStartStore(async () => {})}
                 onOpenAgentSettings={() => {}}
-                focusFallback=".board-rail-title"
+                focusTarget=".board-rail-title"
                 locale={locale}
               />
             ),
@@ -239,7 +268,7 @@ describe("the Board", () => {
       const text = getStrings(locale).boardTruth;
       const button = (value: ProjectConversation) => renderToStaticMarkup(
         <CoordinatorAskButton
-          ask={{ store, projectId: "records", onOpenAgentSettings: () => {}, waitingIds: stoppedWaitingIds(value) }}
+          ask={{ store, projectId: "records", onOpenAgentSettings: () => {}, waitingIds: heldMessageIds(value) }}
           requestKey="k"
           message="Fix the checks"
           label="Ask"
@@ -273,8 +302,25 @@ describe("demo states", () => {
     await expect(runtime.m8.startCoordinator("records")).rejects.toMatchObject({ code: "coordinator_active" });
   }, 10_000);
 
+  test("a quota error with nothing waiting takes a new message as waiting", async () => {
+    const { runtime, read } = await demo({ coordinator: "quota-empty" });
+    expect(buildCoordinatorTrouble(await read())).toMatchObject({ kind: "quota", waiting: 0 });
+    await runtime.m8.sendConversationMessage("records", { text: "hello", anchors: [] });
+    expect(buildCoordinatorTrouble(await read())).toMatchObject({ kind: "quota", waiting: 1 });
+  });
+
+  test("a slow start can be stopped, which drops the message for good", async () => {
+    const { runtime, read } = await demo({ coordinator: "waiting-slow" });
+    await runtime.m8.startCoordinator("records");
+    const turnId = (await read()).coordinator!.activeTurnId!;
+    await runtime.m8.stopCoordinatorTurn("records", { turnId });
+    expect(await read()).toMatchObject({ coordinator: { status: "closed" } });
+    expect((await read()).waitingMessageIds ?? []).toEqual([]);
+  });
+
   test("each URL state is the one it names", async () => {
-    const kinds = { error: "error", "error-empty": "error", quota: "quota", waiting: "waiting", changed: "waiting" } as const;
+    const kinds = { error: "error", "error-empty": "error", quota: "quota", "quota-empty": "quota",
+      waiting: "waiting", "waiting-slow": "waiting", changed: "waiting" } as const;
     for (const [option, kind] of Object.entries(kinds)) {
       const { read } = await demo({ coordinator: option as keyof typeof kinds });
       expect(buildCoordinatorTrouble(await read())?.kind).toBe(kind);

@@ -882,7 +882,7 @@ export function ConversationView({
         store={coordinatorStarts}
         onOpenAgentSettings={openAgentSettings}
         onOpenProfilesSettings={onOpenProfilesSettings}
-        focusFallback=".m8-composer-box textarea"
+        focusTarget=".m8-composer-box textarea"
       />
       <div
         ref={streamRef}
@@ -1325,7 +1325,7 @@ export function ConversationView({
             disconnected={disconnected}
             store={coordinatorStarts}
             onOpenAgentSettings={openAgentSettings}
-            focusFallback=".m8-composer-box textarea"
+            focusTarget=".m8-composer-box textarea"
           >
             {coordinatorInactive && (
               <div

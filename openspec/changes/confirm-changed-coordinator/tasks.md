@@ -21,9 +21,9 @@
 
 ## 5. Gemini: web rework after acceptance
 
-- [ ] 5.1 A double click in the Board's rail never acts on something that moved under the pointer after the first click. This holds for "Confirm and send", card answers and approval options: a second click must never reach another card's "Allow once". A later, separate click works as usual. Check it in a real browser at 80, 300 and 500 ms
-- [ ] 5.2 While a refused draft or request offers "Confirm and send", the waiting notice shows only the count, without its own button
-- [ ] 5.3 Run the full checks; all green
+- [x] 5.1 A double click in the Board's rail never acts on something that moved under the pointer after the first click. This holds for "Confirm and send", card answers and approval options: a second click must never reach another card's "Allow once". A later, separate click works as usual. Check it in a real browser at 80, 300 and 500 ms
+- [x] 5.2 While a refused draft or request offers "Confirm and send", the waiting notice shows only the count, without its own button
+- [x] 5.3 Run the full checks; all green
 
 ## 3. Claude: review and acceptance
 
