@@ -6068,6 +6068,25 @@ sandboxTest("M11 groups feature-only cases into a verified synthetic scene sampl
   } finally { await h.close(); }
 }, testTimeout);
 
+sandboxTest("a qualifying hidden proof makes a feature Merged without passing agreed samples, unless its scope is partial", async () => {
+  const engine = new FakePackageEngine();
+  engine.reports.push([newRed], [newRed], [acceptanceGreen]);
+  const h = await harness({ containerEngine: engine, reviewMode: "scripted" });
+  try {
+    await mergedFixture(h, [{ samples: [mergedSample("first", "intent", false)] }], acceptanceCheck);
+    const task = await packagedTask(h, await freezeForTask(h), "file:alpha.txt");
+    const reviewing = await h.item(task.number, item => item.state === "reviewing");
+    expect((await approveReview(h, reviewing))[0].isError).toBeUndefined();
+    await h.land(await h.ready(task.number));
+    await h.item(task.number, item => item.state === "landed");
+    expect(proofRecords(h)).toContainEqual(expect.objectContaining({ anchors: [expect.objectContaining({ featureId: "one", proof: true })] }));
+    const { base, scene } = await h.boardRefresh();
+    expect(scene.m8?.filterFeatureIds).toMatchObject({ merged: ["one"], planned: [] });
+    await updateBoard(h.root, base.boardRev, board => { board.features[0].scope = { state: "partial" }; });
+    expect((await h.boardRefresh()).scene.m8?.filterFeatureIds).toMatchObject({ merged: [], planned: ["one"] });
+  } finally { await h.close(); }
+}, testTimeout);
+
 sandboxTest("M11 lands exact checked acceptance evidence, then decays and diagnoses without restoring proof", async () => {
   const engine = new FakePackageEngine();
   engine.reports.push([newRed], [newRed], [acceptanceGreen], [acceptanceGreen]);
@@ -7420,6 +7439,107 @@ sandboxTest("two merges persist one upkeep wake with public test identities, pat
     if (response.kind !== "message") throw new Error("Expected an upkeep wake");
     expect(response.message.text).toContain('"changedPaths":["alpha.txt","beta.txt"]');
     expect(response.message.text).not.toContain("Integration is ready");
+  } finally { await h.close(); }
+}, testTimeout);
+
+const mergedFile = "public.ts";
+const mergedSample = (id: string, layer: "intent" | "verdict" | "inference" | "fact" | "hypothesis", bound = true, bodyHash?: string) =>
+  ({ id, layer, text: id, ...(bound && { test: { file: mergedFile, name: id, bodyHash } }) });
+
+/** The report always has a passing "first". The second case comes from the command, which can look at the candidate. */
+const mergedReport = (second = "true") =>
+  `{ printf '%s' '<testsuite><testcase file="${mergedFile}" name="first"/>'; ${second}; printf '%s' '</testsuite>'; } > "$YGG_JUNIT_PATH"`;
+
+async function mergeFile(h: Awaited<ReturnType<typeof harness>>, number: number, file: string) {
+  await h.create({ title: file, brief: `file:${file}` });
+  const ready = await h.ready(number);
+  await h.api("POST", `${h.taskPath(ready)}/land`, 202, { candidateSha: ready.candidateSha,
+    ...(ready.checks.outcome === "partial" && { confirmPartialChecks: true }) });
+  await h.item(number, item => item.state === "landed");
+  return { ready, m8: (await h.boardScene()).scene.m8! };
+}
+
+async function mergedFixture(h: Awaited<ReturnType<typeof harness>>, features: { samples: ReturnType<typeof mergedSample>[] }[], command: string) {
+  const path = join(h.root, checkoutBoard);
+  const board = JSON.parse(await readFile(path, "utf8"));
+  board.features = features.map((feature, place) => ({ ...board.features[0], id: ["one", "two", "three"][place], place,
+    paths: ["alpha.txt", "beta.txt"], scope: { state: "planned" }, ...feature }));
+  await writeFile(path, JSON.stringify(board));
+  await writeFile(join(h.root, mergedFile), 'test("first", () => {});\ntest("second", () => {});\n');
+  await h.configureChecks(command);
+  await h.select();
+}
+
+sandboxTest("a landed candidate is only Touched when its passing tests belong to samples nobody agreed", async () => {
+  const h = await harness();
+  try {
+    await mergedFixture(h, [
+      { samples: [mergedSample("first", "inference")] },
+      { samples: [mergedSample("first", "fact"), { ...mergedSample("first", "hypothesis"), id: "guess" }] },
+      // Agreed and passing, but one binding records a body the candidate does not have.
+      { samples: [mergedSample("first", "intent"), mergedSample("second", "intent", true, "000000000000")] },
+    ], mergedReport(`printf '%s' '<testcase file="${mergedFile}" name="second"/>'`));
+    const { m8 } = await mergeFile(h, 1, "alpha.txt");
+    expect(m8.mergedTasks).toHaveLength(1);
+    expect(m8.merged).toEqual([]);
+    expect(m8.touched?.map(ref => ref.featureId)).toEqual(["one", "two", "three"]);
+    expect(m8.filterFeatureIds).toMatchObject({ merged: [], planned: ["one", "two", "three"] });
+  } finally { await h.close(); }
+}, testTimeout);
+
+for (const kind of ["unbound", "skipped", "failing"] as const) {
+  sandboxTest(`a feature with one ${kind} agreed sample stays Planned until a later candidate passes every agreed sample`, async () => {
+    const h = await harness();
+    try {
+      const pass = `<testcase file="${mergedFile}" name="second"/>`;
+      const skip = `<testcase file="${mergedFile}" name="second"><skipped/></testcase>`;
+      await mergedFixture(h, [{ samples: [
+        mergedSample("first", "intent"), mergedSample("second", "verdict", kind !== "unbound"),
+        // Describes the code, so it never holds the feature back.
+        mergedSample("observed", "inference", false),
+      ] }], mergedReport(`if [ -f beta.txt ]; then printf '%s' '${pass}'; else ${kind === "skipped" ? `printf '%s' '${skip}'` : "true"}; fi`));
+      const first = await mergeFile(h, 1, "alpha.txt");
+      if (kind === "failing") {
+        // A failed case keeps a candidate from Ready, so record it on the landed run directly.
+        const statePath = await boardStatePath(await openRepository(h.root));
+        const run = readBoardState(statePath).runs.find(run => run.commit === first.ready.candidateSha)!;
+        appendBoardRun(statePath, { ...run, id: "land-with-failure",
+          results: [...run.results, { file: mergedFile, name: "second", status: "failed" }] });
+        first.m8 = (await h.boardScene()).scene.m8!;
+      }
+      expect(first.m8.merged).toEqual([]);
+      expect(first.m8.touched).toMatchObject([{ featureId: "one", task: { number: 1 } }]);
+      expect(first.m8.filterFeatureIds).toMatchObject({ merged: [], planned: ["one"] });
+
+      if (kind === "unbound") {
+        const { base } = await h.boardRefresh();
+        await updateBoard(h.root, base.boardRev, board => {
+          board.features[0].samples[1].test = { file: mergedFile, name: "second" };
+        });
+        // The earlier candidate never ran the new binding.
+        expect((await h.boardRefresh()).scene.m8?.merged).toEqual([]);
+      }
+      const later = await mergeFile(h, 2, "beta.txt");
+      expect(later.m8.merged).toMatchObject([{ featureId: "one", task: { number: 2 } }]);
+      expect(later.m8.touched).toMatchObject([{ featureId: "one", task: { number: 1 } }]);
+      expect(later.m8.filterFeatureIds).toMatchObject({ merged: ["one"], planned: [] });
+    } finally { await h.close(); }
+  }, testTimeout);
+}
+
+sandboxTest("completion naming the landed candidate makes a feature Merged without passing agreed samples", async () => {
+  const h = await harness();
+  try {
+    await mergedFixture(h, [{ samples: [mergedSample("first", "intent"), mergedSample("second", "intent", false)] }], mergedReport());
+    const { ready, m8 } = await mergeFile(h, 1, "alpha.txt");
+    expect(m8.merged).toEqual([]);
+    const { base } = await h.boardRefresh();
+    const declare = async (expectedRev: number, scope: object) => {
+      await updateBoard(h.root, expectedRev, board => { Object.assign(board.features[0], { scope }); });
+      return (await h.boardRefresh()).scene.m8?.filterFeatureIds;
+    };
+    expect(await declare(base.boardRev, { state: "complete", candidateSha: ready.targetSha })).toMatchObject({ merged: [], planned: ["one"] });
+    expect(await declare(base.boardRev + 1, { state: "complete", candidateSha: ready.candidateSha })).toMatchObject({ merged: ["one"], planned: [] });
   } finally { await h.close(); }
 }, testTimeout);
 

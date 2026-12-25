@@ -2,7 +2,7 @@ import { readFile } from "node:fs/promises";
 import { isDeepStrictEqual } from "node:util";
 import {
   applyBoardSceneM8, compileBoardScene, compileBoardSceneM8, type Board, type BoardM8Snapshot, type BoardM8TaskContext,
-  type BoardScene, type BoardSceneBase, type BoardRun,
+  type BoardScene, type BoardSceneBase, type BoardRun, type Sample,
 } from "@ygg/protocol";
 import { acceptanceSceneConcerns, changedBindingRev } from "../acceptance/board-evidence.js";
 import type { Store } from "../store/index.js";
@@ -130,24 +130,26 @@ function candidateFeatures(entry: BaseEntry, targetSha: string, candidateSha: st
   return matches;
 }
 
-async function passingBindings(entry: BaseEntry, sha: string, touched: string[]) {
+/** Touched features whose every agreed sample is bound and passes in the candidate's clean, successful run. */
+async function passingFeatures(entry: BaseEntry, sha: string, touched: string[]) {
   const run = entry.lands.get(sha);
   if (!run || run.exitCode !== 0 || run.dirty) return [];
-  const passing = [];
   const files = new Set(run.results.map(row => row.file));
+  const passes = async ({ test }: Sample) => {
+    const file = test && reportFile(entry.root, test.file);
+    if (!test || !file || !files.has(file)) return false;
+    let source: Promise<string | undefined> | undefined;
+    const read = () => source ??= readCommittedSource(entry.root, sha, file).catch(() => undefined);
+    const matcher = await boundTestMatcher(test, read);
+    if (boundTestResult(run.results, { file, name: test.name }, matcher)?.status !== "passed") return false;
+    return !test.bodyHash || bodyHash(file, await read() ?? "", test.name) === test.bodyHash;
+  };
+  const passing = [];
   for (const feature of entry.features) {
     if (!touched.includes(feature.id)) continue;
-    for (const { test } of feature.samples) {
-      const file = test && reportFile(entry.root, test.file);
-      if (!test || !file || !files.has(file)) continue;
-      let source: Promise<string | undefined> | undefined;
-      const read = () => source ??= readCommittedSource(entry.root, sha, file).catch(() => undefined);
-      const matcher = await boundTestMatcher(test, read);
-      if (boundTestResult(run.results, { file, name: test.name }, matcher)?.status !== "passed") continue;
-      if (test.bodyHash && bodyHash(file, await read() ?? "", test.name) !== test.bodyHash) continue;
-      passing.push(feature.id);
-      break;
-    }
+    // Other layers describe what the code does, so they neither establish nor block completion.
+    const agreed = feature.samples.filter(({ layer }) => layer === "intent" || layer === "verdict");
+    if (agreed.length && (await Promise.all(agreed.map(passes))).every(Boolean)) passing.push(feature.id);
   }
   return passing;
 }
@@ -178,7 +180,7 @@ async function observe(entry: BaseEntry, snapshot: BoardM8Snapshot, store: Store
     if (item.state === "landed") {
       if (await inHistory(entry, item.candidateSha)) {
         const touchedFeatureIds = await candidateFeatures(entry, item.targetSha, item.candidateSha);
-        const passing = entry.passing.get(item.candidateSha) ?? passingBindings(entry, item.candidateSha, touchedFeatureIds);
+        const passing = entry.passing.get(item.candidateSha) ?? passingFeatures(entry, item.candidateSha, touchedFeatureIds);
         entry.passing.set(item.candidateSha, passing);
         const proved = new Set([...await passing, ...entry.accepted.get(item.candidateSha) ?? []]);
         tasks.set(item.id, { touchedFeatureIds, mergedFeatureIds: touchedFeatureIds.filter(id => proved.has(id)),
