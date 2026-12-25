@@ -12,7 +12,7 @@ type Landable = Extract<WorkItem, { state: "ready" | "landing" }>;
 /** Merge has a Task id. A Board publication has none. */
 export type CheckoutUpdate = Pick<Landable, "targetBranch" | "targetSha" | "candidateSha"> & { id?: string };
 const reflogReason = (item: CheckoutUpdate) => item.id ? `ygg land: ${item.id}` : "Publish Board edits";
-const retry = (item: CheckoutUpdate) => item.id ? "click Merge again" : "publish the Board again";
+export const retry = (item: CheckoutUpdate) => item.id ? "click Merge again" : "publish the Board again";
 const gitOptions = ["-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false"];
 
 export class LandRefusal extends ApiError {
@@ -30,6 +30,26 @@ function listPaths(paths: string[]) {
   const shown = paths.slice(0, 5).map(path => /[\s,"\\\p{Cc}]/u.test(path) ? JSON.stringify(path) : path);
   const remaining = paths.length - shown.length;
   return shown.join(", ") + (remaining ? ` and ${remaining} more` : "");
+}
+
+/** Lists the paths recovery must leave alone, with how the person clears them. `tracked` are those Git knows. */
+export function reviewPaths(item: CheckoutUpdate, reason: string, paths: string[], tracked: string[]) {
+  const known = new Set(tracked);
+  const move = paths.filter(path => !known.has(path));
+  // A file that became a directory, or the reverse, lists both. Git refuses the inner names next to the outer one.
+  const listed = new Set(paths.filter(path => known.has(path)));
+  const restore = [...listed].filter(path => !path.split("/").some((_, i, parts) => i > 0 && listed.has(parts.slice(0, i).join("/"))));
+  // The person pastes this command into a shell. A name must not run anything or match other files there.
+  const plain = restore.every(path => /^[\w./@+][\w./@+-]*$/.test(path));
+  const command = restore.length > 5 ? `"git restore --staged --worktree" on ${listPaths(restore)}` :
+    plain ? `"git restore --staged --worktree ${restore.join(" ")}"` :
+    `"git --literal-pathspecs restore --staged --worktree -- ${restore.map(path => `'${path.replaceAll("'", "'\\''")}'`).join(" ")}"`;
+  const steps = [
+    ...(restore.length ? [`keep a copy of any changes you want, run ${command}`] : []),
+    ...(move.length ? [`move ${listPaths(move)} out of the checkout`] : []),
+  ].join(", ");
+  return new LandRefusal({ kind: "recovery_needed", ...blockingPaths(paths), hasTracked: restore.length > 0 },
+    `${reason} ${steps[0].toUpperCase()}${steps.slice(1)}, then ${retry(item)}.`);
 }
 
 async function checkCheckoutBranch(root: string, item: CheckoutUpdate) {
@@ -83,10 +103,8 @@ function pathOverlap(changed: string[], ignoreCase: boolean) {
 
 const diffNames = [...gitOptions, "--no-optional-locks", "diff", "--name-only", "--no-renames", "--ignore-submodules=none", "-z"];
 
-async function checkoutBlockers(root: string, from: string, to: string) {
-  // Compare the index to the source tree explicitly. During recovery HEAD is
-  // still the target, but every affected index entry must match the candidate.
-  return localChanges(root, from, gitFields(await git(root, ...diffNames, from, to, "--")));
+export async function updatedPaths(root: string, item: CheckoutUpdate) {
+  return gitFields(await git(root, ...diffNames, item.targetSha, item.candidateSha, "--"));
 }
 
 /** Local changes, against the given tree, that overlap the listed paths. */
@@ -118,7 +136,7 @@ export async function localChanges(root: string, from: string, changed: string[]
     }
   }
   const paths = [...new Set([...tracked, ...untracked, ...ignored])];
-  return { paths, hasTracked: tracked.size > 0, onlyIgnored: !tracked.size && !untracked.length };
+  return { paths, tracked: [...tracked], hasTracked: tracked.size > 0, onlyIgnored: !tracked.size && !untracked.length };
 }
 
 async function withLockedHead(root: string, item: CheckoutUpdate, command: string, action: () => Promise<void>) {
@@ -154,25 +172,39 @@ async function withLockedHead(root: string, item: CheckoutUpdate, command: strin
   }
 }
 
-async function updateCheckout(root: string, item: CheckoutUpdate, direction: "advance" | "restore", beforeChange?: () => void) {
-  await checkCheckoutIndex(root, item);
-  const [from, to] = direction === "advance" ? [item.targetSha, item.candidateSha] : [item.candidateSha, item.targetSha];
-  const { paths, hasTracked, onlyIgnored } = await checkoutBlockers(root, from, to);
-  if (paths.length) {
-    const listed = listPaths(paths);
-    if (direction === "restore") {
-      throw new LandRefusal({ kind: "recovery_needed", ...blockingPaths(paths), hasTracked },
-        `The index or working tree differs from the candidate at ${listed}. Review these paths before retrying ${item.id ? "Merge" : "Board publication"}.`);
-    }
-    if (onlyIgnored) {
-      throw new LandRefusal({ kind: "ignored_overlap", ...blockingPaths(paths), hasTracked },
-        `${item.id ? "Merge" : "Publishing the Board"} would overwrite ignored local files (${listed}). Move them out of the checkout, then ${retry(item)}.`);
-    }
-    const action = hasTracked ? "Commit or move the listed changes" : "Move the files out of the checkout";
-    throw new LandRefusal({ kind: "local_changes", ...blockingPaths(paths), hasTracked },
-      `The checkout has local changes in ${listed}. ${action}, then ${retry(item)}.`);
+async function checkBeforeAdvance(root: string, item: CheckoutUpdate) {
+  const { paths, hasTracked, onlyIgnored } = await localChanges(root, item.targetSha, await updatedPaths(root, item));
+  if (!paths.length) return;
+  const listed = listPaths(paths);
+  if (onlyIgnored) {
+    throw new LandRefusal({ kind: "ignored_overlap", ...blockingPaths(paths), hasTracked },
+      `${item.id ? "Merge" : "Publishing the Board"} would overwrite ignored local files (${listed}). Move them out of the checkout, then ${retry(item)}.`);
   }
-  beforeChange?.();
+  const action = hasTracked ? "Commit or move the listed changes" : "Move the files out of the checkout";
+  throw new LandRefusal({ kind: "local_changes", ...blockingPaths(paths), hasTracked },
+    `The checkout has local changes in ${listed}. ${action}, then ${retry(item)}.`);
+}
+
+async function checkBeforeRestore(root: string, item: CheckoutUpdate, retrying: boolean) {
+  // Compare the index to the candidate explicitly. HEAD is still the target, but
+  // every affected index entry and file must be exactly as Git left it.
+  const changed = await updatedPaths(root, item);
+  const { paths, hasTracked } = await localChanges(root, item.candidateSha, changed);
+  if (!paths.length) return;
+  const left = await localChanges(root, item.targetSha, changed);
+  const remaining = new Set(left.paths);
+  const unclear = paths.filter(path => remaining.has(path));
+  if (unclear.length) {
+    throw reviewPaths(item, `The server cannot tell your changes from the Merge's in ${listPaths(unclear)}.`, unclear, left.tracked);
+  }
+  // The other paths are back as the branch has them. Somebody has started to sort out
+  // the checkout, so leave the rest to them until they ask for the Merge again.
+  if (retrying) return;
+  throw new LandRefusal({ kind: "recovery_needed", ...blockingPaths(paths), hasTracked },
+    `The checkout no longer has the Merge's version of ${listPaths(paths)}, so its other files were left in place. To put them back and merge, ${retry(item)}.`);
+}
+
+async function updateCheckout(root: string, from: string, to: string) {
   try {
     // After preflight, refresh stat data only. read-tree otherwise rejects
     // files the person edited and then restored byte for byte.
@@ -183,29 +215,36 @@ async function updateCheckout(root: string, item: CheckoutUpdate, direction: "ad
   }
 }
 
-export async function advanceBoard(root: string, item: CheckoutUpdate, ref: string, expectedRefSha: string, beforeChange: () => void) {
-  await withLockedHead(root, item, `update HEAD ${item.candidateSha} ${item.targetSha}\nverify ${ref} ${expectedRefSha}`,
-    () => updateCheckout(root, item, "advance", beforeChange));
+async function advanceCheckout(root: string, item: CheckoutUpdate, beforeChange: () => void) {
+  await checkCheckoutIndex(root, item);
+  await checkBeforeAdvance(root, item);
+  beforeChange();
+  await updateCheckout(root, item.targetSha, item.candidateSha);
 }
 
-export async function advanceCandidate(project: Project, item: Landable, checkoutPrepared: () => void): Promise<
+export async function advanceBoard(root: string, item: CheckoutUpdate, ref: string, expectedRefSha: string, beforeChange: () => void) {
+  await withLockedHead(root, item, `update HEAD ${item.candidateSha} ${item.targetSha}\nverify ${ref} ${expectedRefSha}`,
+    () => advanceCheckout(root, item, beforeChange));
+}
+
+export async function advanceCandidate(project: Project, item: Landable, beforeChange: () => void): Promise<
   { kind: "landed" } | { kind: "moved"; targetSha: string }
 > {
   const root = project.path;
   const targetSha = await targetTip(project, item);
   if (targetSha !== item.targetSha) return { kind: "moved", targetSha };
   await git(root, "merge-base", "--is-ancestor", item.targetSha, item.candidateSha);
-  await withLockedHead(root, item, `update HEAD ${item.candidateSha} ${item.targetSha}`, async () => {
-    await updateCheckout(root, item, "advance");
-    checkoutPrepared();
-  });
+  await withLockedHead(root, item, `update HEAD ${item.candidateSha} ${item.targetSha}`,
+    () => advanceCheckout(root, item, beforeChange));
   return { kind: "landed" };
 }
 
-export async function restorePreparedCheckout(project: Pick<Project, "path">, item: CheckoutUpdate) {
-  const root = project.path;
+/** Puts the affected files back. `retrying` when the person has seen a refusal and asked again. */
+export async function restorePreparedCheckout(root: string, item: CheckoutUpdate, retrying: boolean) {
   await withLockedHead(root, item, `verify HEAD ${item.targetSha}`, async () => {
-    await updateCheckout(root, item, "restore");
+    await checkCheckoutIndex(root, item);
+    await checkBeforeRestore(root, item, retrying);
+    await updateCheckout(root, item.candidateSha, item.targetSha);
   });
 }
 

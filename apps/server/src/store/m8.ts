@@ -10,6 +10,7 @@ import type { BoardUpkeep } from "../board/upkeep.js";
 import type { JUnitCase } from "../board/junit.js";
 import type { BoardVerificationRecord } from "../board/verification.js";
 import type { FalsificationRecord } from "../m8/falsification.js";
+import type { CheckoutUpdate } from "../m8/land.js";
 import type { PackageAttachment, PackageRecord, PackageWake } from "../acceptance/packages.js";
 
 export type CoordinatorTurn = {
@@ -82,6 +83,11 @@ export type TaskRecord = {
   integrationRepairSent?: boolean;
   integrationRepairMessageId?: string;
   readyAt?: string;
+  // Saved before Merge first changes the checkout, and kept until those changes have landed or are gone.
+  // It outlives a refused recovery, even if the Task gets a new candidate.
+  checkoutUpdate?: CheckoutUpdate;
+  // Earlier versions set this after Git had updated the checkout, and nothing before that.
+  // False marks a Merge that saves checkoutUpdate.
   checkoutPrepared?: boolean;
   recoveryBlocked?: boolean;
   review?: PendingReview;
