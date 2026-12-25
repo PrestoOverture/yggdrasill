@@ -271,13 +271,13 @@ export function createBoardSyncController(deps: {
 
 export type CoordinatorRequestState =
   | { status: "sending" }
-  | { status: "sent" }
+  | { status: "sent"; messageId?: string }
   | { status: "failed"; message: string; noCoordinator: boolean };
 
 export type CoordinatorRequestStore = ReturnType<typeof createCoordinatorRequestStore>;
 
 /** Remembers which problems were already sent, so leaving and reopening the Board cannot send them twice. */
-export function createCoordinatorRequestStore(send: (projectId: string, text: string) => Promise<void>) {
+export function createCoordinatorRequestStore(send: (projectId: string, text: string) => Promise<string | void>) {
   let entries: ReadonlyMap<string, CoordinatorRequestState> = new Map();
   const listeners = new Set<() => void>();
   const id = (projectId: string, key: string) => `${projectId}\n${key}`;
@@ -299,8 +299,8 @@ export function createCoordinatorRequestStore(send: (projectId: string, text: st
       if (current === "sending" || current === "sent") return;
       set(entry, { status: "sending" });
       try {
-        await send(projectId, text);
-        set(entry, { status: "sent" });
+        const messageId = await send(projectId, text);
+        set(entry, { status: "sent", ...(messageId && { messageId }) });
       } catch (error) {
         set(entry, {
           status: "failed",

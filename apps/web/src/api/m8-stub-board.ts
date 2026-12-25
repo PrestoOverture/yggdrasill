@@ -6,6 +6,16 @@
  *                                               two versions that change while the choices are open
  *   checks=missing | report | runner            checks not set up; no test report; the run timed out
  *   coordinator=none | offline                  no coordinator; a request that fails to send
+ *
+ * These also work without `view=board` (coordinator-start-failure):
+ *
+ *   coordinator=error                           the model is refused while a message waits; "Try
+ *                                               again" fails again until another model is selected
+ *   coordinator=error-empty                     an error with nothing waiting
+ *   coordinator=quota                           quota used up while a message waits; a retry works
+ *   coordinator=waiting                         not running with a message waiting; "Start now" works
+ *   coordinator=changed                         not running with a message waiting; the start is
+ *                                               refused because the configuration changed
  *   decisions=none                              nothing waits for the person, plus a planned feature
  *                                               that no Task names
  *   verified=none                               no verified feature, with the reason
@@ -13,10 +23,12 @@
 import { boardSyncSchema, type BoardSync, type BoardSyncIntent, type BoardView } from "@ygg/protocol";
 import { formatBoardSyncRefusal, type BoardSyncActionResult } from "../state/board-truth.js";
 
+export type DemoCoordinatorTrouble = "error" | "error-empty" | "quota" | "waiting" | "changed";
+
 export type DemoBoardOptions = {
   sync?: "pending" | "blocked" | "diverged" | "moved";
   checks?: "missing" | "report" | "runner";
-  coordinator?: "none" | "offline";
+  coordinator?: "none" | "offline" | DemoCoordinatorTrouble;
   decisions?: "none";
   verified?: "none";
 };
@@ -24,7 +36,7 @@ export type DemoBoardOptions = {
 const CHOICES = {
   sync: ["pending", "blocked", "diverged", "moved"],
   checks: ["missing", "report", "runner"],
-  coordinator: ["none", "offline"],
+  coordinator: ["none", "offline", "error", "error-empty", "quota", "waiting", "changed"],
   decisions: ["none"],
   verified: ["none"],
 } as const;

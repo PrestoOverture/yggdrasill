@@ -12,6 +12,7 @@ import type {
   WorkItem,
   WorkItemDetailResponse,
   WorkItemListResponse,
+  StartCoordinatorResponse,
 } from "@ygg/protocol";
 import { ApiClientError } from "../api/client.js";
 
@@ -289,6 +290,15 @@ export function applyM8Frame(state: M8ProjectState, frame: M8ServerUpdate): M8Pr
       };
     }
   }
+}
+
+/** The conversation a start answered with. A newer live frame wins over it. */
+export function applyCoordinatorStart(
+  state: M8ProjectState,
+  response: StartCoordinatorResponse,
+): M8ProjectState {
+  if (state.syncing.conversation || response.revision < state.conversationMetaRev) return state;
+  return { ...state, conversation: response.conversation, conversationMetaRev: response.revision };
 }
 
 /**

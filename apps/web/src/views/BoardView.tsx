@@ -13,6 +13,7 @@ import {
   type ReactNode,
 } from "react";
 import type {
+  ProjectConversation,
   BoardIntent,
   BoardSampleScene,
   BoardScene,
@@ -126,6 +127,8 @@ import {
   type L0Truth,
 } from "./BoardTruth.js";
 import { BoardRelationRail } from "./BoardRelationRail.js";
+import { CoordinatorNotice } from "./CoordinatorNotice.js";
+import { stoppedWaitingIds, type CoordinatorStartStore } from "../state/coordinator-trouble.js";
 import {
   BoardM8ComingUpSection,
   BoardM8DecisionCard,
@@ -173,6 +176,9 @@ type BoardViewProps = {
   m8RefreshTick?: number;
   disconnected?: boolean;
   coordinatorRequests?: CoordinatorRequestStore;
+  coordinatorStarts?: CoordinatorStartStore;
+  conversation?: ProjectConversation | null;
+  onOpenProfilesSettings?: () => void;
   onOpenAgentSettings?: () => void;
 };
 
@@ -695,10 +701,11 @@ export function L0AttentionRail({
   return (
     <div className="board-rail-content" data-rail-level="L0">
       <div className="board-rail-header">
-        <h2 className="board-rail-title">{rail.title}</h2>
+        <h2 className="board-rail-title" tabIndex={-1}>{rail.title}</h2>
       </div>
 
       <div className="board-rail-scroll">
+        {truth?.coordinatorNotice}
         {truth?.health && (
           <CheckHealthNotice health={truth.health} ask={truth.ask} locale={rail.boardLocale} />
         )}
@@ -1866,6 +1873,9 @@ export function BoardView({
   m8RefreshTick,
   disconnected = false,
   coordinatorRequests,
+  coordinatorStarts,
+  conversation,
+  onOpenProfilesSettings,
   onOpenAgentSettings,
 }: BoardViewProps) {
   const [sceneState, setSceneState] = useState<SceneLoadState>({ kind: "idle" });
@@ -2769,6 +2779,7 @@ export function BoardView({
     store: coordinatorRequests,
     projectId: project.id,
     onOpenAgentSettings: () => onOpenAgentSettings?.(),
+    waitingIds: stoppedWaitingIds(conversation),
   };
   const publication = buildBoardPublication(scene, uiLocale);
   const checkHealth = buildCheckHealthView(scene, uiLocale);
@@ -2777,6 +2788,18 @@ export function BoardView({
     onOpenMergedTask: () => { openedFromMergedRef.current = true; },
     scene,
     ask,
+    coordinatorNotice: (
+      <CoordinatorNotice
+        conversation={conversation}
+        placement="rail"
+        disconnected={disconnected}
+        store={coordinatorStarts}
+        onOpenAgentSettings={() => onOpenAgentSettings?.()}
+        onOpenProfilesSettings={onOpenProfilesSettings}
+        focusFallback=".board-rail-title"
+        locale={uiLocale}
+      />
+    ),
     health: checkHealth,
     unbound: buildUnboundTestsView(projectUnboundTests(scene), undefined, uiLocale),
     activeFact: activeFilter === "problems" ? "failed"
