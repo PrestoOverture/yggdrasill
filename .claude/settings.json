@@ -1,0 +1,5 @@
+{
+  "env": {
+    "YGG_NO_FOLDER_PICKER": "1"
+  }
+}

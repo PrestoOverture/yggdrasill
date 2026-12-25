@@ -92,7 +92,7 @@ bun run start
 
 Open the printed one-time link (`http://127.0.0.1:4317/pair#token=…`); the browser then stays signed in across restarts (Settings → Browsers lists and revokes sign-ins). Add a local Git repo by absolute path, pick a coordinator agent, and start talking. Optional: enable Autonomous workers in Settings → Project → Task workers.
 
-Dev mode: `bun run dev` (open the printed Vite URL). Options: `--port` / `YGG_PORT` (`4317`), `--data-dir` / `YGG_DATA_DIR` (`~/.yggdrasill`).
+Dev mode: `bun run dev` (open the printed Vite URL). Options: `--port` / `YGG_PORT` (`4317`), `--data-dir` / `YGG_DATA_DIR` (`~/.yggdrasill`). Set `YGG_NO_FOLDER_PICKER=1` to type a project's path instead of using the macOS folder window.
 
 ## Agents and profiles
 

@@ -10,7 +10,7 @@ import { loadAgentRegistry } from "./agents/registry.js";
 import { createBoardVerifier } from "./board/verify.js";
 import { createBrowserAuth } from "./http/browser-auth.js";
 import { createRequestHandler } from "./http/handler.js";
-import { createNativeDirectoryPicker, pickDirectoryRoute, type NativeDirectoryPicker } from "./http/pick-directory.js";
+import { defaultDirectoryPicker, pickDirectoryRoute, type NativeDirectoryPicker } from "./http/pick-directory.js";
 import { createMcpService } from "./mcp/server.js";
 import { registerTaskTools } from "./mcp/task-tools.js";
 import { createM8Engine, type M8Timings } from "./m8/index.js";
@@ -33,7 +33,7 @@ export function startServer(options: {
   checkTimeoutMs?: number;
   directoryPicker?: NativeDirectoryPicker | null;
 }) {
-  const { directoryPicker = createNativeDirectoryPicker() } = options;
+  const { directoryPicker = defaultDirectoryPicker() } = options;
   const token = randomBytes(32).toString("hex");
   const hub = createWebSocketHub(options.store);
   const browserAuth = createBrowserAuth(options.store.browserAuth, hub.closeBrowserSession);
@@ -117,7 +117,7 @@ if (import.meta.main) {
   void cleanUpAcceptanceContainers(new DockerContainerEngine()).catch(() => {
     // Docker is optional until an acceptance package is used.
   });
-  const directoryPicker = createNativeDirectoryPicker();
+  const directoryPicker = defaultDirectoryPicker();
   const { server, pairingLink } = startServer({ store, dataDir, port, dev: values.dev, directoryPicker });
   let stopping = false;
   for (const signal of ["SIGINT", "SIGTERM"] as const) {

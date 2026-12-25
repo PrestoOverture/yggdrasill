@@ -32,6 +32,8 @@ bun run build
 bun run dev        # server + vite dev
 ```
 
+Start every server you test with `YGG_NO_FOLDER_PICKER=1`. Without it, "Add project" opens a macOS folder window on the person's screen.
+
 ## Handoff (task group)
 
 End with four sections: **Changed Files**, **Validation** (commands run + results), **Success Conditions** (each ticked or not, with evidence), **Risks & Deviations**.

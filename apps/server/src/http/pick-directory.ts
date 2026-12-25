@@ -137,6 +137,11 @@ export function createNativeDirectoryPicker(
   };
 }
 
+/** A test server must not open windows on the person's screen. Without a picker, the web app asks for a path. */
+export function defaultDirectoryPicker(env: NodeJS.ProcessEnv = process.env): NativeDirectoryPicker | null {
+  return env.YGG_NO_FOLDER_PICKER === "1" ? null : createNativeDirectoryPicker();
+}
+
 export function createPickDirectoryHandler(pickDirectory: DirectoryPicker | null = null) {
   let pending = false;
 

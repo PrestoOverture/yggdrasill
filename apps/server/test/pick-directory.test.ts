@@ -1,7 +1,7 @@
 import { expect, mock, test } from "bun:test";
 import { apiErrorSchema, pairingLinkResponseSchema, pickDirectoryResponseSchema } from "@ygg/protocol";
 import { createRequestHandler } from "../src/http/handler.js";
-import { createNativeDirectoryPicker, darwinPickerArgv, type DirectoryPicker } from "../src/http/pick-directory.js";
+import { createNativeDirectoryPicker, darwinPickerArgv, defaultDirectoryPicker, type DirectoryPicker } from "../src/http/pick-directory.js";
 import { openStore } from "../src/store/index.js";
 
 const origin = "http://127.0.0.1:4317";
@@ -174,6 +174,11 @@ test("a second request conflicts while the picker is open and can retry after it
     expect(pickDirectoryResponseSchema.parse(await retry.json())).toEqual({ status: "picked", path: "/other" });
     expect(pick).toHaveBeenCalledTimes(2);
   });
+});
+
+test("YGG_NO_FOLDER_PICKER=1 turns the native picker off", () => {
+  expect(defaultDirectoryPicker({ YGG_NO_FOLDER_PICKER: "1" })).toBeNull();
+  expect(defaultDirectoryPicker({}) === null).toBe(process.platform !== "darwin");
 });
 
 test("unsupported platforms return 501 without running a command", async () => {
