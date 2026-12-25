@@ -17,6 +17,7 @@ import { STRINGS } from "../i18n/strings.js";
 import { readCachedModelDisplayNames } from "../state/agent-settings.js";
 import type { AgentCatalogEntry } from "../state/catalog.js";
 import { resolveTaskWorkerMark } from "../state/worker-mark.js";
+import { createRepeatClickGuard } from "../state/repeat-click.js";
 import { AgentQuotaHint } from "./AgentQuotaHint.js";
 import { CopyMarkdownButton, MarkdownText, UserMessageText } from "./MarkdownText.js";
 import { WorkerMark } from "./WorkerMark.js";
@@ -312,6 +313,7 @@ export function TaskPanel({
   messageDraft: controlledMessageDraft,
   onChangeMessageDraft,
 }: TaskPanelProps) {
+  const [repeatClickGuard] = useState(createRepeatClickGuard);
   const [localMessageDraft, setLocalMessageDraft] = useState("");
   const isDraftControlled = controlledMessageDraft !== undefined && onChangeMessageDraft !== undefined;
   const messageDraft = isDraftControlled ? controlledMessageDraft : localMessageDraft;
@@ -525,7 +527,11 @@ export function TaskPanel({
   ];
 
   return (
-    <section className="m8-right-content" aria-label={`Task #${workItem.number}: ${workItem.title}`}>
+    <section
+      className="m8-right-content"
+      onClickCapture={repeatClickGuard}
+      aria-label={`Task #${workItem.number}: ${workItem.title}`}
+    >
       <header className="m8-task-panel-header">
         <div className="m8-task-panel-nav">
           {onBoardMode ? (

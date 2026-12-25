@@ -81,6 +81,7 @@ import { CopyMarkdownButton, MarkdownText, UserMessageText } from "./MarkdownTex
 import { CoordinatorNotice } from "./CoordinatorNotice.js";
 import type { CoordinatorStartStore } from "../state/coordinator-trouble.js";
 import { isCoordinatorChanged } from "../state/coordinator-confirm.js";
+import { createRepeatClickGuard } from "../state/repeat-click.js";
 import { ConfirmChangedCoordinator, useCoordinatorConfirm } from "./ConfirmChangedCoordinator.js";
 
 export function ClosedTaskOfferBanner({
@@ -476,6 +477,7 @@ export function ConversationView({
   cardCallbacks,
   now = Date.now,
 }: ConversationViewProps) {
+  const [repeatClickGuard] = useState(createRepeatClickGuard);
   const [composer, setComposer] = useState<ComposerDraftState>(() => ({
     ...INITIAL_COMPOSER_STATE,
     draft: initialDraft,
@@ -872,6 +874,7 @@ export function ConversationView({
   return (
     <div
       className="m8-conversation"
+      onClickCapture={repeatClickGuard}
       data-disconnected={disconnected ? "true" : undefined}
     >
       {syncErrorBanner}
