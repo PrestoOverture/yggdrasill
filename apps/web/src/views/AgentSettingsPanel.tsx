@@ -460,6 +460,7 @@ export function AgentSettingsPanel({
         }
         const res = await executeAppAgentSettingsSave({
           draft: appDraft,
+          savedSettings: savedAppSettings,
           updateAgentSettings: onUpdateAgentSettings,
         });
         if (res.ok) {
@@ -861,7 +862,7 @@ export function AgentSettingsPanel({
                     hasCachedCheck: Boolean(entry?.check),
                     cachedModelNames: workerCachedModelNames,
                   });
-                  const requiresAskMode = Boolean(
+                  const asksBeforeActing = Boolean(
                     isAutonomousWorkers && entry && !entry.autonomousEligible,
                   );
 
@@ -952,14 +953,11 @@ export function AgentSettingsPanel({
                         </button>
                       </div>
 
-                      {(requiresAskMode || entry?.unverifiedReason) && (
+                      {(asksBeforeActing || entry?.unverifiedReason) && (
                         <div className="m8-agent-row-sub">
-                          {requiresAskMode && (
-                            <span
-                              className="m8-agent-pill is-warning"
-                              data-requires-ask-mode="true"
-                            >
-                              {STRINGS.agents.requiresAskMode}
+                          {asksBeforeActing && (
+                            <span className="m8-agent-pill" data-asks-before-acting="true">
+                              {STRINGS.agents.asksBeforeActing}
                             </span>
                           )}
                           {entry?.unverifiedReason && (

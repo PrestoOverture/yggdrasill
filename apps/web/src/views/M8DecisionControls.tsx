@@ -11,6 +11,7 @@ import {
   type PendingAlwaysApprovalConfirm,
   type PreparedApprovalOption,
 } from "../state/m8-legibility.js";
+import type { TaskAnswer } from "../state/task-confirmation.js";
 
 export type ApprovalOptionControlItem = {
   optionId: string;
@@ -588,6 +589,7 @@ export function QuestionAnswerForm({
   submittingLabel,
   disabledReason,
   requestKey,
+  taskConfirmation = false,
   onSubmitAnswer,
 }: {
   ariaLabel?: string;
@@ -601,6 +603,8 @@ export function QuestionAnswerForm({
   disabledReason?: string;
   /** The card that is answered. */
   requestKey: string;
+  /** The card asks whether to create another Task: two buttons take the place of the text field. */
+  taskConfirmation?: boolean;
   onSubmitAnswer: (text: string) => AnswerOutcome | Promise<AnswerOutcome>;
 }) {
   const strings = getStrings(locale);
@@ -609,6 +613,7 @@ export function QuestionAnswerForm({
   const resolvedSubmittingLabel = submittingLabel ?? strings.cards.questionSubmitting;
   const [questionText, setQuestionText] = useState("");
   const [refused, setRefused] = useState(false);
+  const [choice, setChoice] = useState<TaskAnswer | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const formId = useId();
   const confirmKey = `answer:${requestKey}`;
@@ -620,8 +625,8 @@ export function QuestionAnswerForm({
     if (confirmed.current) focusAfterConfirm();
   }, []);
 
-  async function send() {
-    const trimmed = questionText.trim();
+  async function send(chosen: TaskAnswer | null = choice) {
+    const trimmed = taskConfirmation ? (chosen ?? "") : questionText.trim();
     if (!trimmed || busy || !canAnswer) return;
     confirm?.clear();
     const outcome = await onSubmitAnswer(trimmed);
@@ -636,36 +641,70 @@ export function QuestionAnswerForm({
     if (!confirming) void send();
   }
 
+  function choose(answer: TaskAnswer) {
+    if (confirming) return;
+    setChoice(answer);
+    void send(answer);
+  }
+
   return (
     <>
-    <form className="m8-question-form" data-question-form={formId} onSubmit={handleSubmit}>
-      <input
-        ref={inputRef}
-        type="text"
-        className="input"
-        value={questionText}
-        disabled={busy || !canAnswer}
-        placeholder={resolvedPlaceholder}
+    {taskConfirmation ? (
+      <div
+        className="m8-question-form m8-question-choices"
+        data-question-form={formId}
+        role="group"
         aria-label={ariaLabel}
         aria-labelledby={ariaLabelledBy}
-        title={!canAnswer ? disabledReason : undefined}
-        onChange={event => setQuestionText(event.target.value)}
-      />
-      <button
-        type="submit"
-        className="btn btn-sm btn-primary"
-        disabled={busy || confirming || !canAnswer || !questionText.trim()}
-        title={!canAnswer ? disabledReason : undefined}
       >
-        {busy ? resolvedSubmittingLabel : resolvedSubmitLabel}
-      </button>
-    </form>
+        {(["confirm", "decline"] as const).map(answer => (
+          <button
+            key={answer}
+            type="button"
+            className={`btn btn-sm ${answer === (refused ? choice : "confirm") ? "btn-primary" : ""}`}
+            data-task-answer={answer}
+            // A refused choice stays marked: it is what "Confirm and send" sends.
+            aria-pressed={refused ? choice === answer : undefined}
+            disabled={busy || confirming || !canAnswer}
+            title={!canAnswer ? disabledReason : undefined}
+            onClick={() => choose(answer)}
+          >
+            {busy && choice === answer
+              ? resolvedSubmittingLabel
+              : answer === "confirm" ? strings.cards.taskConfirm : strings.cards.taskDecline}
+          </button>
+        ))}
+      </div>
+    ) : (
+      <form className="m8-question-form" data-question-form={formId} onSubmit={handleSubmit}>
+        <input
+          ref={inputRef}
+          type="text"
+          className="input"
+          value={questionText}
+          disabled={busy || !canAnswer}
+          placeholder={resolvedPlaceholder}
+          aria-label={ariaLabel}
+          aria-labelledby={ariaLabelledBy}
+          title={!canAnswer ? disabledReason : undefined}
+          onChange={event => setQuestionText(event.target.value)}
+        />
+        <button
+          type="submit"
+          className="btn btn-sm btn-primary"
+          disabled={busy || confirming || !canAnswer || !questionText.trim()}
+          title={!canAnswer ? disabledReason : undefined}
+        >
+          {busy ? resolvedSubmittingLabel : resolvedSubmitLabel}
+        </button>
+      </form>
+    )}
     {refused && (
       <ConfirmChangedCoordinator
         requestKey={confirmKey}
-        repeat={send}
+        repeat={() => send()}
         onConfirmClick={() => { confirmed.current = true; }}
-        focusFallbacks={[`[data-question-form="${formId}"] input`]}
+        focusFallbacks={[`[data-question-form="${formId}"] :is(input, button)`]}
         locale={locale}
       />
     )}

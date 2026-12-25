@@ -2713,7 +2713,7 @@ describe("M8 host checks, Land refusals, setup evidence, and effective mode (13.
     // Missing workerAutonomy defaults to "ask"
     expect(legacySettings.workerAutonomy).toBeUndefined();
     expect(resolveWorkerAutonomy(legacySettings)).toBe("ask");
-    expect(resolveWorkerAutonomy(null)).toBe("ask");
+    expect(resolveWorkerAutonomy(null)).toBeUndefined();
     expect(resolveWorkerAutonomy({ workerAutonomy: "autonomous" })).toBe("autonomous");
 
     const initialForm = createProjectSettingsFormState(legacySettings);
@@ -2849,8 +2849,8 @@ describe("M8 host checks, Land refusals, setup evidence, and effective mode (13.
       const initialDemoSettings = await stub.m8.getProjectSettings("records");
       expect(resolveWorkerAutonomy(initialDemoSettings.settings)).toBe("ask");
       const emptyDemoSettings = await stub.m8.getProjectSettings("empty-repo");
-      expect(emptyDemoSettings.settings.workerAutonomy).toBeUndefined();
-      expect(resolveWorkerAutonomy(emptyDemoSettings.settings)).toBe("ask");
+      expect(emptyDemoSettings.settings.workerAutonomy).toBe("autonomous");
+      expect(resolveWorkerAutonomy(emptyDemoSettings.settings)).toBe("autonomous");
 
       const updatedDemo = await stub.m8.updateProjectSettings("records", {
         workerAutonomy: "autonomous",

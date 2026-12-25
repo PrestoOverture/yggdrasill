@@ -1,0 +1,48 @@
+// A question card that asks whether to create another Task: answered with a button, worded in the person's language.
+
+import type { ConversationCard, ConversationEntry, PendingDecisionEntry } from "@ygg/protocol";
+import { getStrings } from "../i18n/strings.js";
+
+/** What the server accepts as an answer, whatever the UI language. */
+export type TaskAnswer = "confirm" | "decline";
+
+type Strings = ReturnType<typeof getStrings>;
+type QuestionCard = Extract<ConversationCard, { kind: "question" }>;
+
+export function questionCardText(
+  card: Pick<QuestionCard, "text" | "taskConfirmation">,
+  strings: Strings = getStrings(),
+): string {
+  return card.taskConfirmation
+    ? strings.cards.taskConfirmationQuestion(card.taskConfirmation.title)
+    : card.text;
+}
+
+/** How a settled confirmation's answer reads. An answer typed in words stays as typed. */
+export function questionAnswerText(
+  card: Pick<QuestionCard, "taskConfirmation">,
+  answer: string,
+  strings: Strings = getStrings(),
+): string {
+  if (!card.taskConfirmation) return answer;
+  if (answer === "confirm") return strings.cards.taskConfirmed;
+  if (answer === "decline") return strings.cards.taskDeclined;
+  return answer;
+}
+
+/**
+ * Task titles of the open confirmations by card ID. A Board decision doesn't say what kind of question
+ * it is, so the Board looks it up among the conversation's cards, including those older than the loaded page.
+ */
+export function taskConfirmationsByCardId(
+  entries: readonly ConversationEntry[],
+  pending: readonly PendingDecisionEntry[] = [],
+): ReadonlyMap<string, string> {
+  const titles = new Map<string, string>();
+  for (const entry of [...entries, ...pending]) {
+    if (entry.kind === "card" && entry.card.kind === "question" && entry.card.taskConfirmation) {
+      titles.set(entry.id, entry.card.taskConfirmation.title);
+    }
+  }
+  return titles;
+}

@@ -708,6 +708,7 @@ export function createM8StubRuntime(boardOptions: DemoBoardOptions = {}): M8Stub
         instructions: "",
         decisions: "",
         maxConcurrentTasks: 2,
+        workerAutonomy: "autonomous",
       }),
     ],
   ]);
@@ -4163,6 +4164,30 @@ export function createM8StubRuntime(boardOptions: DemoBoardOptions = {}): M8Stub
     const ready = workItemsByProject.get("records")?.find(item => item.id === "task-1");
     if (ready?.state === "ready") ready.frozenBindingRev = DEMO_FROZEN_BINDING_REV;
   }
+  if (boardOptions.decisions === "confirm") {
+    const entries = (entriesByProject.get("records") ?? []).filter(entry => entry.kind !== "card" ||
+      (entry.card.kind !== "approval" && entry.card.kind !== "question") || entry.card.resolution !== null);
+    entriesByProject.set("records", entries);
+    let seq = entries.at(-1)?.seq ?? 0;
+    for (const [index, title] of ["Add CSV import for records", "Document the export API"].entries()) {
+      seq += 1;
+      entries.push(conversationEntrySchema.parse({
+        id: `task-confirmation-${index + 1}`,
+        projectId: "records",
+        seq,
+        createdAt: new Date(demoNow - (4 - index) * 60_000).toISOString(),
+        kind: "card",
+        card: {
+          kind: "question",
+          sessionId: "coordinator-1",
+          text: `Start another Task from this request, “${title}”? Reply “confirm” or “decline”.`,
+          taskConfirmation: { title },
+          resolution: null,
+        },
+      }));
+    }
+  }
+  if (boardOptions.setup === "new") delete appAgentSettings.orchestration.workers;
   // The one project whose coordinator the URL broke, and how. Cleared once it runs again.
   let trouble: DemoCoordinatorTrouble | undefined =
     boardOptions.coordinator === "none" || boardOptions.coordinator === "offline" ? undefined : boardOptions.coordinator;
@@ -4758,6 +4783,9 @@ export function createM8StubRuntime(boardOptions: DemoBoardOptions = {}): M8Stub
       const nextChoice: AgentChoice = payload.model
         ? { profileId: nextProfile.id, model: payload.model }
         : { profileId: nextProfile.id };
+      // As on a real server: the first coordinator also becomes the worker, unless a list was ever saved.
+      const firstWorker = !currentProfileId && !settings.agents?.orchestration.workers &&
+        !appAgentSettings.orchestration.workers && ["claude", "codex"].includes(nextProfile.agentId);
       const nextSettings: ProjectSettings = projectSettingsSchema.parse({
         ...settings,
         coordinatorProfileId: nextProfile.id,
@@ -4765,6 +4793,7 @@ export function createM8StubRuntime(boardOptions: DemoBoardOptions = {}): M8Stub
           orchestration: {
             ...(settings.agents?.orchestration ?? {}),
             coordinator: nextChoice,
+            ...(firstWorker ? { workers: [nextChoice] } : {}),
           },
         },
       });
@@ -4853,6 +4882,9 @@ export function createM8StubRuntime(boardOptions: DemoBoardOptions = {}): M8Stub
       );
       if (!target || target.card.kind !== "question") {
         throw new Error(`Question card ${cardId} not found`);
+      }
+      if (target.card.taskConfirmation && payload.text !== "confirm" && payload.text !== "decline") {
+        throw new ApiClientError(400, "Reply with confirm or decline");
       }
       // As on a real server, a worker's question doesn't go through the coordinator.
       if (!target.card.workItemId && profileChanged(projectId)) throw refuseChanged();
@@ -5607,6 +5639,7 @@ export function createM8StubRuntime(boardOptions: DemoBoardOptions = {}): M8Stub
         instructions: "",
         decisions: "",
         maxConcurrentTasks: 2,
+        workerAutonomy: "autonomous",
       });
       conversationsByProject.set(id, { projectId: id, coordinator: null });
       workItemsByProject.set(id, []);

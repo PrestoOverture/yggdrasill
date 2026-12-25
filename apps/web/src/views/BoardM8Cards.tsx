@@ -1,4 +1,4 @@
-import { useEffect, useId, useState } from "react";
+import { createContext, useContext, useEffect, useId, useState } from "react";
 import { FrozenBindingNote } from "./BoardTruth.js";
 import type { BoardIntent, BoardM8Decision, BoardM8Intent, BoardM8Ready, WorkItem } from "@ygg/protocol";
 import { getStrings, type UiLocale } from "../i18n/strings.js";
@@ -37,6 +37,9 @@ export type BoardM8DispatchFn = (opts: {
   requiredConfirmations?: readonly BoardM8Ready["requiredConfirmations"][number][];
   extraConfirm?: LandConfirmOptions;
 }) => Promise<DispatchBoardM8IntentResult>;
+
+/** Titles of the Tasks the open confirmation cards ask about, by card ID. */
+export const TaskConfirmationsContext = createContext<ReadonlyMap<string, string>>(new Map());
 
 /** Its own line, held from the start: a card doesn't grow when the time appears. */
 function BoardWaitingRow({ since, locale }: { since: string | undefined; locale?: UiLocale }) {
@@ -152,6 +155,7 @@ export function BoardM8DecisionCard({
 }) {
   const strings = getStrings(boardLocale);
   const headlineId = useId();
+  const confirmationTitle = useContext(TaskConfirmationsContext).get(decision.cardId);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -204,7 +208,11 @@ export function BoardM8DecisionCard({
     }
   }
 
-  const headline = decision.kind === "approval" ? decision.title : decision.question;
+  const headline = decision.kind === "approval"
+    ? decision.title
+    : confirmationTitle !== undefined
+      ? strings.cards.taskConfirmationQuestion(confirmationTitle)
+      : decision.question;
   const badgeLabel = needsYouTitle ?? strings.board.attentionTags.pending_decision;
   const coordinatorOriginLabel = coordinatorTitle || strings.conversation.coordinatorLabel;
 
@@ -286,6 +294,7 @@ export function BoardM8DecisionCard({
           </div>
           <QuestionAnswerForm
             requestKey={decision.cardId}
+            taskConfirmation={confirmationTitle !== undefined}
             ariaLabelledBy={headlineId}
             busy={disabledAll}
             canAnswer={decision.intent.enabled}

@@ -664,9 +664,9 @@ describe("Settings -> Agents and no-picker project open (23.3)", () => {
         onOpenProfilesTab={() => {}}
       />,
     );
-    const pillMatches = autonomousHtml.match(/data-requires-ask-mode="true"/g) ?? [];
+    const pillMatches = autonomousHtml.match(/data-asks-before-acting="true"/g) ?? [];
     expect(pillMatches).toHaveLength(1);
-    expect(autonomousHtml).toContain(STRINGS_EN.agents.requiresAskMode);
+    expect(autonomousHtml).toContain(STRINGS_EN.agents.asksBeforeActing);
 
     const askHtml = renderToStaticMarkup(
       <AgentSettingsPanel
@@ -685,8 +685,8 @@ describe("Settings -> Agents and no-picker project open (23.3)", () => {
         onOpenProfilesTab={() => {}}
       />,
     );
-    expect(askHtml).not.toContain('data-requires-ask-mode="true"');
-    expect(askHtml).not.toContain(STRINGS_EN.agents.requiresAskMode);
+    expect(askHtml).not.toContain('data-asks-before-acting="true"');
+    expect(askHtml).not.toContain(STRINGS_EN.agents.asksBeforeActing);
 
     const appDefaultsHtml = renderToStaticMarkup(
       <AgentSettingsPanel
@@ -706,7 +706,7 @@ describe("Settings -> Agents and no-picker project open (23.3)", () => {
         onOpenProfilesTab={() => {}}
       />,
     );
-    expect(appDefaultsHtml).not.toContain('data-requires-ask-mode="true"');
+    expect(appDefaultsHtml).not.toContain('data-asks-before-acting="true"');
   });
 
   it("fires login checks on opening Settings -> Agents (only stale/missing, <=4 concurrent) and on Recheck, never on app start", async () => {

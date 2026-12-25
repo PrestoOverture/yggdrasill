@@ -18,6 +18,7 @@ import type {
   BoardSampleScene,
   BoardScene,
   ConversationEntry,
+  PendingDecisionEntry,
   Profile,
   Project,
   PublicProfile,
@@ -136,8 +137,10 @@ import {
   BoardM8DecisionCard,
   BoardM8ReadyCard,
   BoardM8RebuildingCard,
+  TaskConfirmationsContext,
   type BoardM8DispatchFn,
 } from "./BoardM8Cards.js";
+import { taskConfirmationsByCardId } from "../state/task-confirmation.js";
 import { MergeRebuildNotice } from "./CheckEvidence.js";
 import { BoardNodeMarkers, ConcernIcon, ConcernMarker, FeatureName, FeatureSignal, SampleDotGlyph, StatusIcon, StatusTokenBadge, TreeStatusGlyph } from "./BoardNodeContent.js";
 import type { TaskPanelTab } from "./ConversationCardView.js";
@@ -158,6 +161,8 @@ type BoardViewProps = {
   sessions: readonly SessionViewModel[];
   workItems?: readonly WorkItem[];
   conversationEntries?: readonly ConversationEntry[];
+  /** Open cards, including those older than the loaded conversation. */
+  pendingDecisions?: readonly PendingDecisionEntry[];
   boardSignal: BoardSignal | null;
   modalOpen: boolean;
   onOpenAddProject: () => void;
@@ -1866,6 +1871,7 @@ export function BoardView({
   sessions,
   workItems,
   conversationEntries = [],
+  pendingDecisions,
   boardSignal,
   modalOpen,
   onOpenAddProject,
@@ -2162,6 +2168,10 @@ export function BoardView({
   useEffect(() => boardSyncController.reset(), [boardSyncController, projectId]);
 
   const [repeatClickGuard] = useState(createRepeatClickGuard);
+  const taskConfirmations = useMemo(
+    () => taskConfirmationsByCardId(conversationEntries ?? [], pendingDecisions),
+    [conversationEntries, pendingDecisions],
+  );
 
   // Keyboard focus, when the control that had it is removed by its own action.
   const boardViewRef = useRef<HTMLElement>(null);
@@ -3565,147 +3575,149 @@ export function BoardView({
           style={layout && !isStacked ? { width: `${layout.areas.railArea.width}px` } : undefined}
           aria-label="Board detail rail"
         >
-          {rightPanelOverride ? (
-            rightPanelOverride
-          ) : (
-            <>
-              {nav.level === "L0" && (
-            <L0AttentionRail
-              rail={l0RailVm}
-              truth={l0Truth}
-              mutationBusy={actionBusy}
-              workItemsById={workItemsById}
-              conversationEntries={conversationEntries}
-              onDispatchIntent={intent => void dispatchIntent(intent)}
-              onDispatchM8={handleDispatchM8Intent}
-              onShowApproval={onShowApproval}
-              disconnected={disconnected}
-            />
-          )}
+          <TaskConfirmationsContext.Provider value={taskConfirmations}>
+            {rightPanelOverride ? (
+              rightPanelOverride
+            ) : (
+              <>
+                {nav.level === "L0" && (
+              <L0AttentionRail
+                rail={l0RailVm}
+                truth={l0Truth}
+                mutationBusy={actionBusy}
+                workItemsById={workItemsById}
+                conversationEntries={conversationEntries}
+                onDispatchIntent={intent => void dispatchIntent(intent)}
+                onDispatchM8={handleDispatchM8Intent}
+                onShowApproval={onShowApproval}
+                disconnected={disconnected}
+              />
+            )}
 
-          {nav.level === "branch" && branchRailVm && (
-            <BranchRail
-              key={`branch:${branchRailVm.branchId}`}
-              rail={branchRailVm}
-              onDispatchIntent={intent => void dispatchIntent(intent)}
-            />
-          )}
+            {nav.level === "branch" && branchRailVm && (
+              <BranchRail
+                key={`branch:${branchRailVm.branchId}`}
+                rail={branchRailVm}
+                onDispatchIntent={intent => void dispatchIntent(intent)}
+              />
+            )}
 
-          {nav.level === "branch" && !branchRailVm && (
-            <L0AttentionRail
-              rail={l0RailVm}
-              truth={l0Truth}
-              mutationBusy={actionBusy}
-              workItemsById={workItemsById}
-              conversationEntries={conversationEntries}
-              onDispatchIntent={intent => void dispatchIntent(intent)}
-              onDispatchM8={handleDispatchM8Intent}
-              onShowApproval={onShowApproval}
-              disconnected={disconnected}
-            />
-          )}
+            {nav.level === "branch" && !branchRailVm && (
+              <L0AttentionRail
+                rail={l0RailVm}
+                truth={l0Truth}
+                mutationBusy={actionBusy}
+                workItemsById={workItemsById}
+                conversationEntries={conversationEntries}
+                onDispatchIntent={intent => void dispatchIntent(intent)}
+                onDispatchM8={handleDispatchM8Intent}
+                onShowApproval={onShowApproval}
+                disconnected={disconnected}
+              />
+            )}
 
-          {nav.level === "L1" && l1RailVm && (
-            <L1FeatureRail
-              key={`L1:${l1RailVm.featureId}`}
-              rail={l1RailVm}
-              mutationBusy={actionBusy}
-              workItemsById={workItemsById}
-              conversationEntries={conversationEntries}
-              onDispatchIntent={intent => void dispatchIntent(intent)}
-              onDispatchM8={handleDispatchM8Intent}
-              onJumpToSession={onJumpToSession}
-              onShowApproval={onShowApproval}
-              unbound={l1Unbound}
-              ask={ask}
-            />
-          )}
+            {nav.level === "L1" && l1RailVm && (
+              <L1FeatureRail
+                key={`L1:${l1RailVm.featureId}`}
+                rail={l1RailVm}
+                mutationBusy={actionBusy}
+                workItemsById={workItemsById}
+                conversationEntries={conversationEntries}
+                onDispatchIntent={intent => void dispatchIntent(intent)}
+                onDispatchM8={handleDispatchM8Intent}
+                onJumpToSession={onJumpToSession}
+                onShowApproval={onShowApproval}
+                unbound={l1Unbound}
+                ask={ask}
+              />
+            )}
 
-          {nav.level === "L1" && !l1RailVm && (
-            <L0AttentionRail
-              rail={l0RailVm}
-              truth={l0Truth}
-              mutationBusy={actionBusy}
-              workItemsById={workItemsById}
-              conversationEntries={conversationEntries}
-              onDispatchIntent={intent => void dispatchIntent(intent)}
-              onDispatchM8={handleDispatchM8Intent}
-              onShowApproval={onShowApproval}
-              disconnected={disconnected}
-            />
-          )}
+            {nav.level === "L1" && !l1RailVm && (
+              <L0AttentionRail
+                rail={l0RailVm}
+                truth={l0Truth}
+                mutationBusy={actionBusy}
+                workItemsById={workItemsById}
+                conversationEntries={conversationEntries}
+                onDispatchIntent={intent => void dispatchIntent(intent)}
+                onDispatchM8={handleDispatchM8Intent}
+                onShowApproval={onShowApproval}
+                disconnected={disconnected}
+              />
+            )}
 
-          {nav.level === "L2" && (
-            <>
-              {l2RailVm ? (
-                <L2SampleRail
-                  key={`L2:${l2RailVm.featureId}:${l2RailVm.sampleId}`}
-                  rail={l2RailVm}
-                  onVerifySample={(featureId, sampleId) => void handleVerifySample(featureId, sampleId)}
-                  onOpenTask={onOpenTask}
-                  onDispatchIntent={intent => void dispatchIntent(intent)}
-                />
-              ) : sampleState.kind === "error" || sampleState.kind === "not_found" ? (
-                <div className="board-rail-content" data-rail-level="L2">
-                  <div className="board-rail-header">
-                    <button
-                      type="button"
-                      className="board-back-link"
-                      onClick={() =>
-                        void dispatchIntent(
-                          featureById.get(nav.featureId)?.selectIntent ?? {
-                            code: "zoom_out",
-                            enabled: true,
-                            disabledReason: null,
-                          },
-                        )
-                      }
-                    >
-                      ← {l1RailVm?.header.title ?? STRINGS.board.backToFeature}
-                    </button>
+            {nav.level === "L2" && (
+              <>
+                {l2RailVm ? (
+                  <L2SampleRail
+                    key={`L2:${l2RailVm.featureId}:${l2RailVm.sampleId}`}
+                    rail={l2RailVm}
+                    onVerifySample={(featureId, sampleId) => void handleVerifySample(featureId, sampleId)}
+                    onOpenTask={onOpenTask}
+                    onDispatchIntent={intent => void dispatchIntent(intent)}
+                  />
+                ) : sampleState.kind === "error" || sampleState.kind === "not_found" ? (
+                  <div className="board-rail-content" data-rail-level="L2">
+                    <div className="board-rail-header">
+                      <button
+                        type="button"
+                        className="board-back-link"
+                        onClick={() =>
+                          void dispatchIntent(
+                            featureById.get(nav.featureId)?.selectIntent ?? {
+                              code: "zoom_out",
+                              enabled: true,
+                              disabledReason: null,
+                            },
+                          )
+                        }
+                      >
+                        ← {l1RailVm?.header.title ?? STRINGS.board.backToFeature}
+                      </button>
+                    </div>
+                    <div className="board-rail-empty">
+                      <p className="board-rail-empty-title">{STRINGS.board.l2.loadErrorTitle}</p>
+                      <p className="board-rail-empty-meta">{sampleState.message}</p>
+                      <button
+                        type="button"
+                        className="btn btn-sm btn-primary"
+                        onClick={() =>
+                          void fetchSampleScene(project.id, nav.featureId, nav.sampleId, true)
+                        }
+                      >
+                        {STRINGS.board.l2.retry}
+                      </button>
+                    </div>
                   </div>
-                  <div className="board-rail-empty">
-                    <p className="board-rail-empty-title">{STRINGS.board.l2.loadErrorTitle}</p>
-                    <p className="board-rail-empty-meta">{sampleState.message}</p>
-                    <button
-                      type="button"
-                      className="btn btn-sm btn-primary"
-                      onClick={() =>
-                        void fetchSampleScene(project.id, nav.featureId, nav.sampleId, true)
-                      }
-                    >
-                      {STRINGS.board.l2.retry}
-                    </button>
+                ) : (
+                  <div className="board-rail-content" data-rail-level="L2">
+                    <div className="board-rail-header">
+                      <button
+                        type="button"
+                        className="board-back-link"
+                        onClick={() =>
+                          void dispatchIntent(
+                            featureById.get(nav.featureId)?.selectIntent ?? {
+                              code: "zoom_out",
+                              enabled: true,
+                              disabledReason: null,
+                            },
+                          )
+                        }
+                      >
+                        ← {l1RailVm?.header.title ?? STRINGS.board.backToFeature}
+                      </button>
+                    </div>
+                    <div className="board-rail-empty">
+                      <p className="board-rail-empty-title">{STRINGS.board.l2.loading}</p>
+                    </div>
                   </div>
-                </div>
-              ) : (
-                <div className="board-rail-content" data-rail-level="L2">
-                  <div className="board-rail-header">
-                    <button
-                      type="button"
-                      className="board-back-link"
-                      onClick={() =>
-                        void dispatchIntent(
-                          featureById.get(nav.featureId)?.selectIntent ?? {
-                            code: "zoom_out",
-                            enabled: true,
-                            disabledReason: null,
-                          },
-                        )
-                      }
-                    >
-                      ← {l1RailVm?.header.title ?? STRINGS.board.backToFeature}
-                    </button>
-                  </div>
-                  <div className="board-rail-empty">
-                    <p className="board-rail-empty-title">{STRINGS.board.l2.loading}</p>
-                  </div>
-                </div>
-              )}
-            </>
-          )}
-            </>
-          )}
+                )}
+              </>
+            )}
+              </>
+            )}
+          </TaskConfirmationsContext.Provider>
         </aside>
       </div>
 

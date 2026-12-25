@@ -1875,6 +1875,7 @@ export function App({
                 sessions={sessionVms}
                 workItems={activeM8State?.workItems ?? []}
                 conversationEntries={activeM8State?.entries ?? []}
+                pendingDecisions={activeM8State?.pendingDecisions}
                 boardSignal={workspace.boardSignal}
                 modalOpen={addProjectState.fallbackDialogOpen || settingsOpen}
                 onOpenAddProject={handleStartAddProject}

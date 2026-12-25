@@ -8,6 +8,7 @@ import {
   type LiveBarViewModel,
 } from "../state/m8-legibility.js";
 import { isCoordinatorChanged } from "../state/coordinator-confirm.js";
+import { questionCardText } from "../state/task-confirmation.js";
 import { ApprovalDecisionPanel, QuestionAnswerForm, type AnswerOutcome } from "./M8DecisionControls.js";
 import { WaitingTime } from "./WaitingTime.js";
 
@@ -89,10 +90,11 @@ function DecisionTrayCard({
       ) : (
         <div className="m8-tray-question-body">
           <div id={headingId} className="m8-tray-question-text m8-question-text">
-            {entry.card.text}
+            {questionCardText(entry.card)}
           </div>
           <QuestionAnswerForm
             requestKey={entry.id}
+            taskConfirmation={Boolean(entry.card.taskConfirmation)}
             ariaLabelledBy={headingId}
             busy={busy}
             canAnswer={canResolve}
