@@ -8,3 +8,10 @@ When a request from the Board is refused because the coordinator's configuration
 #### Scenario: Ask to configure
 - **WHEN** the person clicks "Ask coordinator to configure" after the profile changed, then confirms
 - **THEN** the request appears once in the conversation and the button says that it was sent
+
+### Requirement: Double click in the rail
+The second click of a double click in the Board's rail SHALL NOT act on anything that moved under the pointer after the first click. A later, separate click works as usual.
+
+#### Scenario: A card moves up
+- **WHEN** the person double clicks "Confirm and send" and an approval card moves to that place
+- **THEN** the request is sent once and the approval stays open

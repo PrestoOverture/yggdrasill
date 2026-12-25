@@ -14,6 +14,17 @@
 - [x] 2.4 Give the demo the changed-profile state, reachable by a documented URL parameter (`?demo=m8&coordinator=changed`, `changed-wake`, `changed-busy`; see `apps/web/src/api/m8-stub-board.ts`)
 - [x] 2.5 Run the full checks; all green
 
+## 4. Codex: server rework after acceptance
+
+- [ ] 4.1 A coordinator that isn't running reports the changed configuration on every read while messages wait, and open pages learn of it when the profile is saved, without a refused start first. It is worked out from the confirmed and the current configuration, so undoing the edit clears it. Tests cover save, reload, server restart, undo and confirm
+- [ ] 4.2 Run the full checks; all green
+
+## 5. Gemini: web rework after acceptance
+
+- [ ] 5.1 A double click in the Board's rail never acts on something that moved under the pointer after the first click. This holds for "Confirm and send", card answers and approval options: a second click must never reach another card's "Allow once". A later, separate click works as usual. Check it in a real browser at 80, 300 and 500 ms
+- [ ] 5.2 While a refused draft or request offers "Confirm and send", the waiting notice shows only the count, without its own button
+- [ ] 5.3 Run the full checks; all green
+
 ## 3. Claude: review and acceptance
 
 - [x] 3.1 Review both groups and rerun the checks in the worktrees and on `main`

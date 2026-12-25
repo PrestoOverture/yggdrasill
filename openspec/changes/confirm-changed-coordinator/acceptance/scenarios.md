@@ -15,3 +15,8 @@ Same rules, demo and live setup as in `coordinator-start-failure/acceptance/scen
 11. D. The refusal, its confirmation and a failed confirmation in English and Chinese, dark and light, at 1280×800 and 720×800. Nothing cut off, no English left in the Chinese texts.
 12. D. Everything works from the keyboard. After confirming, the focus is back in the composer.
 13. D+L. No secret, endpoint or environment value of the profile is visible anywhere in these steps, and the console shows no errors except Chrome's own entries for refused requests.
+
+## Added after the first run
+
+14. D+L. On the Board, double click an answer or "Allow once" on a card with another card below it, with 80, 300 and 500 ms between the clicks. Only the first card is answered; the second one is still open.
+15. D. With a message waiting and a refused draft, only one button offers to confirm.

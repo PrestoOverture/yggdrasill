@@ -29,3 +29,8 @@ Written before the web implementation was read. Run by a worker that did not wri
 14. D. Every state in Chinese, in dark and light, and at 720×800: no English left except the server's reason, nothing cut off or overlapping. A 500-character reason stays readable and doesn't push the conversation off the screen.
 15. D. Every button in the notice works from the keyboard with a visible focus, and the focus never drops to the page body when the notice changes or goes.
 16. D+L. The browser console shows no errors except Chrome's own entries for refused requests.
+
+## Added after the first run
+
+17. L. Give the coordinator a profile whose endpoint rejects every request, and send two messages. The notice shows the reason, counts both messages and offers "Try again". Restart the server: the count is still there and nothing was sent by itself. Correct the profile and start: both are answered once.
+18. D+L. On the Board, start the coordinator from the notice. The rail says that it is starting, and the request button never reads "Sent" while its message waits.

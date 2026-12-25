@@ -10,8 +10,12 @@ A project settings save that leaves the coordinator choice as it is, such as a c
 - **THEN** the save succeeds and the next message to the coordinator is still refused until the person confirms
 
 ### Requirement: Recognisable refusal
-A message or start refused because the coordinator's configuration changed SHALL carry its own code. When an automatic start meets the change, the conversation reports that reason separately from other errors.
+A message or start refused because the coordinator's configuration changed SHALL carry its own code. When an automatic start meets the change, the conversation reports that reason separately from other errors. While messages wait for a coordinator that isn't running, the conversation reports a changed configuration without a refused start first.
 
 #### Scenario: Wake after an edited profile
 - **WHEN** a Task needs the coordinator after its profile changed
 - **THEN** nothing is sent and the conversation reports that the configuration needs confirmation
+
+#### Scenario: Profile edited while a message waits
+- **WHEN** a message waits for a coordinator that isn't running and the person edits its profile
+- **THEN** the conversation reports that the configuration needs confirmation, also after a reload or a server restart, until the person confirms or undoes the edit

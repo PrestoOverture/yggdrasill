@@ -21,7 +21,7 @@ When an answer to the coordinator's question, a Task confirmation or a redirect 
 - **THEN** the answer is sent once and the question closes
 
 ### Requirement: Confirming from the error notice
-When the coordinator isn't running because its configuration changed, the coordinator notice SHALL say so and offer "Confirm and start" in place of "Try again" while messages wait.
+When the coordinator isn't running because its configuration changed, the coordinator notice SHALL say so and offer "Confirm and start" in place of "Try again" while messages wait. While a refused draft offers "Confirm and send", the notice shows only the count, without a button of its own.
 
 #### Scenario: Changed while messages wait
 - **WHEN** a message waits and the profile changes before the coordinator starts
